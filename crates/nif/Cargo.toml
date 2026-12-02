@@ -1,0 +1,12 @@
+[package]
+name = "sky-nif"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Clean-room parser for Skyrim SE NIF meshes (20.2.0.7, BS stream 100)"
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sky-vfs = { path = "../vfs" }
