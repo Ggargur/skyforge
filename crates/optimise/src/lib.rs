@@ -1,6 +1,9 @@
 //! Offline asset optimiser.
 
 pub mod ddswrite;
+mod texture;
+
+pub use texture::{Decision, Options, Outcome, SkipReason, Target, optimise_texture, psnr};
 
 #[cfg(test)]
 mod writer_tests {
