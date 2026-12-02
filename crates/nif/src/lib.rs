@@ -7,9 +7,12 @@
 //! never prevent the rest of the file from loading.
 //!
 //! ```no_run
-//! # fn main() -> Result<(), sky_nif::NifError> {
-//! let bytes = std::fs::read("mesh.nif").map_err(|_| sky_nif::NifError::BadHeader("io".into()))?;
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let bytes = std::fs::read("mesh.nif")?;
 //! let nif = sky_nif::Nif::parse(&bytes)?;
+//! for v in nif.walk() {
+//!     println!("{:indent$}{:?}", "", nif.type_name(v.index), indent = v.depth * 2);
+//! }
 //! for mesh in nif.meshes()? {
 //!     println!("{:?}: {} vertices", mesh.name, mesh.positions.len());
 //! }

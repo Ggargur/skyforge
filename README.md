@@ -24,6 +24,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-bsa` | BSA v104/v105 archive reader (zlib + LZ4) |
 | `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
 | `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
+| `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
 
 ## Roadmap
 
