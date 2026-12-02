@@ -302,11 +302,19 @@ impl<'a> Dds<'a> {
         self.mips
     }
     /// Number of faces/slices: 1 for a plain 2D texture, 6 for a cubemap, times array size.
+    ///
+    /// Note: a legacy (non-DX10) cubemap with only some `DDSCAPS2_*` face flags set reports
+    /// the number of flagged faces; face indices then map to the present faces in
+    /// +X, -X, +Y, -Y, +Z, -Z order, not to fixed face identities.
     pub fn faces(&self) -> u32 {
         self.faces
     }
     pub fn is_cubemap(&self) -> bool {
         self.cubemap
+    }
+    /// Depth (slice count) of a mip level; 1 for non-volume textures.
+    pub fn mip_depth(&self, mip: u32) -> u32 {
+        (self.depth >> mip.min(31)).max(1)
     }
     /// Pixel dimensions of a mip level.
     pub fn mip_dims(&self, mip: u32) -> (u32, u32) {
@@ -318,7 +326,11 @@ impl<'a> Dds<'a> {
         if face >= self.faces || mip >= self.mips {
             return Err(DdsError::OutOfRange { face, mip });
         }
-        let (off, len) = self.surfaces[(face * self.mips + mip) as usize];
+        let idx = u64::from(face) * u64::from(self.mips) + u64::from(mip);
+        let (off, len) = usize::try_from(idx)
+            .ok()
+            .and_then(|i| self.surfaces.get(i).copied())
+            .ok_or(DdsError::OutOfRange { face, mip })?;
         self.data
             .get(off..off + len)
             .ok_or(DdsError::OutOfRange { face, mip })

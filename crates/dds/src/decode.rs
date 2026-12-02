@@ -8,7 +8,19 @@ impl Dds<'_> {
     /// Channel conventions: BC4/R8/L8 expand to grey, BC5 yields `(r, g, 0, 255)`,
     /// BC6H is clamped to `[0, 1]` and scaled (alpha 255), A8 yields `(0, 0, 0, a)`.
     pub fn decode_rgba8(&self, face: u32, mip: u32) -> Result<Vec<u8>> {
-        let src = self.surface(face, mip)?;
+        self.decode_rgba8_slice(face, mip, 0)
+    }
+
+    /// Like [`decode_rgba8`](Self::decode_rgba8) but selects a depth slice of a volume
+    /// texture (`slice < mip_depth(mip)`; use 0 for non-volume textures).
+    pub fn decode_rgba8_slice(&self, face: u32, mip: u32, slice: u32) -> Result<Vec<u8>> {
+        let whole = self.surface(face, mip)?;
+        let depth = self.mip_depth(mip);
+        if slice >= depth {
+            return Err(DdsError::OutOfRange { face, mip });
+        }
+        let per = whole.len() / depth as usize;
+        let src = &whole[per * slice as usize..per * (slice as usize + 1)];
         let (w, h) = self.mip_dims(mip);
         decode_surface(self.format(), w, h, src)
     }
@@ -108,6 +120,7 @@ fn decode_blocks(format: Format, w: usize, h: usize, src: &[u8], out: &mut [u8])
 mod tests {
     use crate::Dds;
     use crate::tests::{Hdr, with_body};
+    use crate::{DdsError, Format};
 
     fn dec(h: Hdr, body: &[u8], mip: u32) -> Vec<u8> {
         let f = with_body_exact(h.bytes(), body);
@@ -116,6 +129,78 @@ mod tests {
     fn with_body_exact(mut h: Vec<u8>, b: &[u8]) -> Vec<u8> {
         h.extend_from_slice(b);
         h
+    }
+
+    #[test]
+    fn volume_slices_decode_independently() {
+        // 4x4x2 DXT1 volume: slice 0 solid red, slice 1 solid green
+        let mut h = Hdr::fourcc(b"DXT1", 4, 4, 1);
+        h.caps2 = 0x200000;
+        let mut b = h.bytes();
+        b[24..28].copy_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&[0x00, 0xF8, 0, 0, 0, 0, 0, 0, 0xE0, 0x07, 0, 0, 0, 0, 0, 0]);
+        let d = Dds::parse(&b).unwrap();
+        assert_eq!(
+            d.decode_rgba8_slice(0, 0, 0).unwrap()[..4],
+            [255, 0, 0, 255]
+        );
+        assert_eq!(
+            d.decode_rgba8_slice(0, 0, 1).unwrap()[..4],
+            [0, 255, 0, 255]
+        );
+        assert_eq!(d.decode_rgba8(0, 0).unwrap()[..4], [255, 0, 0, 255]);
+        assert!(d.decode_rgba8_slice(0, 0, 2).is_err());
+    }
+
+    #[test]
+    fn short_surface_is_err() {
+        for f in [
+            Format::Bc1,
+            Format::Bc3,
+            Format::Bc7,
+            Format::Bgra8,
+            Format::Rgb8,
+        ] {
+            for n in 0..f.surface_size(8, 8) as usize {
+                let r = super::decode_surface(f, 8, 8, &vec![0xFF; n]);
+                assert!(matches!(r, Err(DdsError::Truncated { .. })), "{f:?} {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn hostile_files_never_panic() {
+        let mut s = 0xdead_beefu32;
+        let mut rnd = move || {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            s >> 8
+        };
+        for round in 0..3000 {
+            let mut h = Hdr::fourcc(b"DX10", 8, 8, 4);
+            h.dx10 = Some((
+                [71u32, 74, 77, 80, 83, 95, 96, 98, 28, 87, 61, 65][round % 12],
+                (rnd() & 4),
+                1 + rnd() % 2,
+            ));
+            let mut b = with_body(h.bytes(), 600);
+            for x in b[128 + 20..].iter_mut() {
+                *x = rnd() as u8;
+            }
+            for _ in 0..(rnd() % 4) {
+                let i = rnd() as usize % b.len();
+                b[i] = rnd() as u8;
+            }
+            let cut = b.len() - (rnd() as usize % 300);
+            if let Ok(d) = Dds::parse(&b[..cut]) {
+                for f in 0..d.faces().min(12) {
+                    for m in 0..d.mips() {
+                        for sl in 0..d.mip_depth(m).min(4) {
+                            let _ = d.decode_rgba8_slice(f, m, sl);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -171,7 +256,6 @@ mod tests {
             dx10: None,
         };
         assert_eq!(dec(h, &[1, 2, 3, 4], 0), [3, 2, 1, 4]);
-        let _ = with_body;
     }
 
     #[test]
