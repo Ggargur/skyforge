@@ -81,33 +81,69 @@ fn node_subclasses() {
 }
 
 #[test]
-fn trailing_bytes_in_known_block_are_rejected() {
+fn block_with_trailing_bytes_degrades_to_unknown() {
     let mut w = W::new();
     w.node(-1, &[]).u8(0xAA);
+    let raw = w.take();
     let mut b = NifBuilder::new();
-    b.block("NiNode", w.take());
+    b.block("NiNode", raw.clone());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert_eq!(
+        nif.block(0),
+        Some(&Block::Unknown {
+            type_name: "NiNode".into(),
+            bytes: raw
+        })
+    );
+    let w = &nif.warnings()[0];
+    assert_eq!(w.block, 0);
     assert!(matches!(
-        Nif::parse(&b.build()),
-        Err(NifError::BlockSizeMismatch {
+        w.error,
+        NifError::BlockSizeMismatch {
             block: 0,
             declared: 81,
             parsed: 80,
             ..
-        })
+        }
     ));
 }
 
 #[test]
-fn bad_string_index_is_an_error() {
-    let mut w = W::new();
-    w.node(42, &[]);
+fn bad_block_does_not_lose_its_neighbours() {
     let mut b = NifBuilder::new();
+    let name = b.string("Root");
+    let mut w = W::new();
+    w.node(name, &[1, 2]);
     b.block("NiNode", w.take());
-    let err = Nif::parse(&b.build()).unwrap_err();
-    assert!(
-        matches!(&err, NifError::InBlock { source, .. } if matches!(**source, NifError::BadStringIndex(42))),
-        "{err:?}"
+    let mut w = W::new();
+    w.node(42, &[]); // bad string index
+    b.block("NiNode", w.take());
+    let mut w = W::new();
+    w.i32(-1).u32(7);
+    b.block("BSXFlags", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert_eq!(nif.get::<NiNode>(0).unwrap().name(), Some("Root"));
+    assert!(nif.block(1).unwrap().is_unknown());
+    assert_eq!(
+        nif.get::<ExtraData>(2).unwrap().value,
+        ExtraValue::BSXFlags(7)
     );
+    assert_eq!(nif.warnings().len(), 1);
+    let w = &nif.warnings()[0];
+    assert_eq!((w.block, w.type_name.as_str()), (1, "NiNode"));
+    assert!(
+        matches!(&w.error, NifError::InBlock { source, .. } if matches!(**source, NifError::BadStringIndex(42))),
+        "{:?}",
+        w.error
+    );
+}
+
+#[test]
+fn clean_files_have_no_warnings() {
+    let mut w = W::new();
+    w.node(-1, &[]);
+    let nif = single("NiNode", w.take(), &[]);
+    assert!(nif.warnings().is_empty());
 }
 
 fn extra(type_name: &str, payload: impl FnOnce(&mut W)) -> ExtraData {

@@ -3,7 +3,7 @@
 use thiserror::Error;
 
 /// Errors produced while parsing a NIF file.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
 pub enum NifError {
     /// The input ended before a structure could be read completely.
     #[error("unexpected end of data at offset {offset:#x} while reading {what}")]
@@ -43,3 +43,15 @@ pub enum NifError {
 
 /// Convenience alias.
 pub type Result<T> = std::result::Result<T, NifError>;
+
+/// A recoverable problem found while parsing. The affected block was
+/// kept as [`crate::Block::Unknown`] so the rest of the file stays usable.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Warning {
+    /// Index of the affected block.
+    pub block: u32,
+    /// Its type name from the header.
+    pub type_name: String,
+    /// Why it could not be decoded.
+    pub error: NifError,
+}

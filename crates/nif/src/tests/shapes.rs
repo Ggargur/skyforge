@@ -68,14 +68,20 @@ fn half_precision_positions() {
 }
 
 #[test]
-fn data_size_mismatch_is_an_error() {
+fn data_size_mismatch_degrades_the_shape() {
     let mut w = triangle_shape(-1).take();
     // data size sits right after num vertices; corrupt it.
     let p = 72 + 16 + 12 + 8 + 2 + 2; // av object, bound, refs, desc, counts
     w[p..p + 4].copy_from_slice(&999u32.to_le_bytes());
     let mut b = NifBuilder::new();
     b.block("BSTriShape", w);
-    assert!(Nif::parse(&b.build()).is_err());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert!(nif.block(0).unwrap().is_unknown());
+    assert!(matches!(
+        &nif.warnings()[0].error,
+        NifError::InBlock { source, .. }
+            if matches!(**source, NifError::Invalid { what: "BSTriShape data size", value: 999 })
+    ));
 }
 
 #[test]

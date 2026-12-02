@@ -33,7 +33,7 @@ mod tests;
 mod testutil;
 
 pub use blocks::*;
-pub use error::{NifError, Result};
+pub use error::{NifError, Result, Warning};
 pub use header::{BS_VERSION_SSE, Header, VERSION_20_2_0_7};
 pub use math::{Matrix33, Transform, Vec3};
 pub use mesh::Mesh;
@@ -48,6 +48,7 @@ pub struct Nif {
     header: Header,
     blocks: Vec<Block>,
     roots: Vec<Ref>,
+    warnings: Vec<Warning>,
 }
 
 impl Nif {
@@ -59,6 +60,7 @@ impl Nif {
             bs_version: header.bs_version,
         };
         let mut blocks = Vec::with_capacity(header.num_blocks());
+        let mut warnings = Vec::new();
         for (i, &size) in header.block_sizes.iter().enumerate() {
             let type_name = header.block_type(i).unwrap_or_default();
             let size = size as usize;
@@ -69,21 +71,23 @@ impl Nif {
                     what: "block data",
                     offset: off,
                 })?;
-            let block = blocks::parse_block(type_name, slice, off, &ctx).map_err(|e| match e {
-                NifError::BlockSizeMismatch {
-                    declared, parsed, ..
-                } => NifError::BlockSizeMismatch {
-                    block: i,
-                    type_name: type_name.to_owned(),
-                    declared,
-                    parsed,
-                },
-                other => NifError::InBlock {
-                    block: i,
-                    type_name: type_name.to_owned(),
-                    source: Box::new(other),
-                },
-            })?;
+            // A block that fails to decode is kept raw: its size is known,
+            // so the rest of the file is still usable. Only the header,
+            // the block table and the footer are fatal.
+            let block = match blocks::parse_block(type_name, slice, off, &ctx) {
+                Ok(b) => b,
+                Err(e) => {
+                    warnings.push(Warning {
+                        block: i as u32,
+                        type_name: type_name.to_owned(),
+                        error: block_error(i, type_name, e),
+                    });
+                    Block::Unknown {
+                        type_name: type_name.to_owned(),
+                        bytes: slice.to_vec(),
+                    }
+                }
+            };
             blocks.push(block);
             off += size;
         }
@@ -93,7 +97,14 @@ impl Nif {
             header,
             blocks,
             roots,
+            warnings,
         })
+    }
+
+    /// Blocks that failed to decode and were kept as [`Block::Unknown`].
+    /// Empty for well-formed files.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
     }
 
     /// The file header.
@@ -141,5 +152,24 @@ impl Nif {
     /// Type name of block `i` as recorded in the header.
     pub fn type_name(&self, i: u32) -> Option<&str> {
         self.header.block_type(i as usize)
+    }
+}
+
+/// Adds block context to an error raised while decoding block `i`.
+fn block_error(i: usize, type_name: &str, e: NifError) -> NifError {
+    match e {
+        NifError::BlockSizeMismatch {
+            declared, parsed, ..
+        } => NifError::BlockSizeMismatch {
+            block: i,
+            type_name: type_name.to_owned(),
+            declared,
+            parsed,
+        },
+        other => NifError::InBlock {
+            block: i,
+            type_name: type_name.to_owned(),
+            source: Box::new(other),
+        },
     }
 }

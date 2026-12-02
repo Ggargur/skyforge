@@ -32,6 +32,10 @@ fn check(path: &str, data: &[u8], st: &mut Stats) {
         }
     };
     st.blocks += nif.blocks().len();
+    // Vanilla files must decode cleanly: a degraded block counts as a failure.
+    for w in nif.warnings() {
+        st.failures.push((path.to_owned(), w.error.to_string()));
+    }
     for (i, b) in nif.blocks().iter().enumerate() {
         let type_name = nif.type_name(i as u32).unwrap_or("?").to_owned();
         if b.is_unknown() {
