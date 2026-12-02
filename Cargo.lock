@@ -169,6 +169,7 @@ dependencies = [
 name = "sky-records"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "sky-bsa",
  "sky-esp",
  "sky-loadorder",

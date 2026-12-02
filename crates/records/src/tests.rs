@@ -1,9 +1,14 @@
 //! Unit tests with synthetic records.
+#![allow(clippy::needless_borrow)]
 
-use sky_esp::Record;
+use std::borrow::Cow;
+use std::io::Write;
+
+use sky_esp::{Record, Signature};
 use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 
 use super::*;
+use crate::items::GmstValue;
 
 fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
@@ -12,15 +17,18 @@ fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
     v
 }
 
-fn rec(sig: &[u8; 4], form_id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
-    let body: Vec<u8> = subs.concat();
+fn rec_flags(sig: &[u8; 4], flags: u32, form_id: u32, body: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
     v.extend((body.len() as u32).to_le_bytes());
-    v.extend(0u32.to_le_bytes());
+    v.extend(flags.to_le_bytes());
     v.extend(form_id.to_le_bytes());
     v.extend([0u8; 8]);
     v.extend(body);
     v
+}
+
+fn rec(sig: &[u8; 4], form_id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
+    rec_flags(sig, 0, form_id, &subs.concat())
 }
 
 fn zs(s: &str) -> Vec<u8> {
@@ -37,8 +45,30 @@ fn le(v: &[u32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-fn parse(bytes: &[u8]) -> Record<'_> {
-    Record::parse(bytes).expect("record")
+/// Test-only: leaks the buffers so views can outlive the call.
+fn body(bytes: &[u8]) -> &'static RecordBody<'static> {
+    let bytes: &'static [u8] = Vec::leak(bytes.to_vec());
+    let rec = Record::parse(bytes).expect("record");
+    Box::leak(Box::new(RecordBody::new(&rec).expect("body")))
+}
+
+/// Decodes `bytes`, asserts the round trip, and returns nothing: used where
+/// only the fidelity matters.
+fn assert_round_trip(bytes: &[u8]) {
+    let b = body(bytes);
+    let t = decode(&b, false).unwrap().expect("supported");
+    assert_eq!(t.subrecords_raw(), b.data());
+}
+
+fn weap_dnam() -> Vec<u8> {
+    let mut d = vec![0u8; 100];
+    d[0] = 1;
+    d[4..8].copy_from_slice(&f(1.0));
+    d[8..12].copy_from_slice(&f(0.7));
+    d[12..14].copy_from_slice(&3u16.to_le_bytes());
+    d[20] = 0xAA; // padding with data: must survive the round trip
+    d[96..100].copy_from_slice(&f(0.25));
+    d
 }
 
 #[test]
@@ -46,10 +76,12 @@ fn weap_core_fields_and_unknown_kept() {
     let mut data = 25u32.to_le_bytes().to_vec();
     data.extend(f(9.0));
     data.extend(7u16.to_le_bytes());
-    let mut dnam = vec![1u8, 0, 0, 0];
-    dnam.extend(f(1.0));
-    dnam.extend(f(0.7));
-    dnam.extend(3u16.to_le_bytes());
+    let mut crdt = 5u16.to_le_bytes().to_vec();
+    crdt.extend([0, 0]);
+    crdt.extend(f(1.5));
+    crdt.extend([1, 0, 0, 0]);
+    crdt.extend(0x77u32.to_le_bytes());
+    crdt.extend([0u8; 8]);
     let bytes = rec(
         b"WEAP",
         0x12EB7,
@@ -60,38 +92,99 @@ fn weap_core_fields_and_unknown_kept() {
             sub(b"KWDA", &le(&[0x1E711, 0x1E712])),
             sub(b"ZZZZ", &[1, 2, 3]),
             sub(b"DATA", &data),
-            sub(b"DNAM", &dnam),
+            sub(b"DNAM", &weap_dnam()),
+            sub(b"CRDT", &crdt),
         ],
     );
-    let w = Weap::decode(&parse(&bytes), false).unwrap();
+    let b = body(&bytes);
+    let w = Weap::decode(&b, false).unwrap();
     assert_eq!(w.form_id, 0x12EB7);
     assert_eq!(w.edid, "IronSword");
+    assert!(matches!(w.edid, Cow::Borrowed(_)), "EDID is zero-copy");
     assert_eq!(w.full, Some(LString::Inline("Iron Sword".into())));
-    assert_eq!(w.keywords, vec![FormRef(0x1E711), FormRef(0x1E712)]);
+    assert_eq!(w.keywords.count, Some(2));
+    assert_eq!(w.keywords.forms, vec![FormRef(0x1E711), FormRef(0x1E712)]);
     assert_eq!(w.data.unwrap().damage, 7);
     assert_eq!(w.data.unwrap().value, 25);
-    assert_eq!(w.stats.unwrap().reach, 0.7);
+    let st = w.stats.unwrap();
+    assert_eq!((st.reach, st.flags, st.stagger), (0.7, 3, 0.25));
+    assert_eq!(w.crit.unwrap().percent_mult, 1.5);
+    assert_eq!(w.crit.unwrap().effect, FormRef(0x77));
     assert_eq!(w.unknown.len(), 1);
-    assert_eq!(w.unknown[0].signature, sky_esp::Signature(*b"ZZZZ"));
-    assert_eq!(w.unknown[0].data, vec![1, 2, 3]);
+    assert_eq!(w.unknown[0].signature, Signature(*b"ZZZZ"));
+    assert_eq!(w.unknown[0].data, &[1, 2, 3]);
+    assert_eq!(w.subrecords().len(), 8);
+    assert_eq!(w.subrecords_raw(), b.data());
 }
 
 #[test]
-fn localized_full_is_id() {
-    let bytes = rec(b"MISC", 1, &[sub(b"FULL", &0x42u32.to_le_bytes())]);
-    let m = Misc::decode(&parse(&bytes), true).unwrap();
-    assert_eq!(m.full, Some(LString::Id(0x42)));
-    // 3-byte id is invalid when localized.
+fn ksiz_disagreeing_with_kwda_round_trips() {
+    let bytes = rec(
+        b"MISC",
+        1,
+        &[sub(b"KSIZ", &9u32.to_le_bytes()), sub(b"KWDA", &le(&[1]))],
+    );
+    let b = body(&bytes);
+    let m = Misc::decode(&b, false).unwrap();
+    assert_eq!(m.keywords.count, Some(9));
+    assert_eq!(m.keywords.forms.len(), 1);
+    assert_eq!(m.subrecords_raw(), b.data());
+}
+
+#[test]
+fn localized_fields_pick_their_table() {
+    let bytes = rec(
+        b"BOOK",
+        1,
+        &[
+            sub(b"FULL", &0x42u32.to_le_bytes()),
+            sub(b"DESC", &0x43u32.to_le_bytes()),
+        ],
+    );
+    let b = body(&bytes);
+    let bk = Book::decode(&b, true).unwrap();
+    assert_eq!(
+        bk.full,
+        Some(LString::Id {
+            id: 0x42,
+            table: StringTable::Strings
+        })
+    );
+    assert_eq!(
+        bk.text,
+        Some(LString::Id {
+            id: 0x43,
+            table: StringTable::DlStrings
+        })
+    );
+    // A 3-byte id is invalid when localized.
     let bad = rec(b"MISC", 1, &[sub(b"FULL", &[1, 2, 3])]);
-    assert!(Misc::decode(&parse(&bad), true).is_err());
+    assert!(Misc::decode(&body(&bad), true).is_err());
+}
+
+#[test]
+fn inline_strings_are_windows_1252_lossless() {
+    let bytes = rec(b"MISC", 1, &[sub(b"FULL", b"Caf\xe9 \x80\x99\0")]);
+    let b = body(&bytes);
+    let m = Misc::decode(&b, false).unwrap();
+    assert_eq!(
+        m.full,
+        Some(LString::Inline("Caf\u{e9} \u{20ac}\u{2122}".into()))
+    );
+    // Non-ASCII bytes after the NUL stay available in the raw payload.
+    let bytes = rec(b"MISC", 1, &[sub(b"EDID", b"ab\0\xff\xfe")]);
+    let b = body(&bytes);
+    let m = Misc::decode(&b, false).unwrap();
+    assert_eq!(m.edid, "ab");
+    assert_eq!(m.subrecords_raw(), b.data());
 }
 
 #[test]
 fn error_has_record_and_subrecord_context() {
     let bytes = rec(b"MISC", 0xABCD, &[sub(b"DATA", &[1, 2])]);
-    let e = Misc::decode(&parse(&bytes), false).unwrap_err();
+    let e = Misc::decode(&body(&bytes), false).unwrap_err();
     assert_eq!(e.form_id, 0xABCD);
-    assert_eq!(e.subrecord, Some(sky_esp::Signature(*b"DATA")));
+    assert_eq!(e.subrecord, Some(Signature(*b"DATA")));
     let s = e.to_string();
     assert!(
         s.contains("MISC") && s.contains("0000ABCD") && s.contains("DATA"),
@@ -100,22 +193,49 @@ fn error_has_record_and_subrecord_context() {
 }
 
 #[test]
-fn wrong_record_type_is_error() {
-    let bytes = rec(b"STAT", 1, &[]);
-    assert!(Weap::decode(&parse(&bytes), false).is_err());
+fn trailing_bytes_on_fixed_fields_are_errors() {
+    let long = rec(b"MISC", 1, &[sub(b"DATA", &[0; 9])]);
+    let e = Misc::decode(&body(&long), false).unwrap_err();
+    assert!(
+        matches!(e.kind, ErrorKind::TrailingBytes { extra: 1 }),
+        "{e}"
+    );
+    let rnam = rec(b"NPC_", 1, &[sub(b"RNAM", &[0; 5])]);
+    assert!(Npc::decode(&body(&rnam), false).is_err());
+    let bad_dnam = rec(b"WEAP", 1, &[sub(b"DNAM", &[0; 99])]);
+    assert!(matches!(
+        Weap::decode(&body(&bad_dnam), false).unwrap_err().kind,
+        ErrorKind::BadSize { actual: 99, .. }
+    ));
 }
 
 #[test]
-fn gmst_value_types() {
+fn wrong_record_type_is_error() {
+    let bytes = rec(b"STAT", 1, &[]);
+    assert!(Weap::decode(&body(&bytes), false).is_err());
+}
+
+#[test]
+fn gmst_value_types_independent_of_order() {
     let f_ = rec(
         b"GMST",
         1,
         &[sub(b"EDID", &zs("fJumpHeight")), sub(b"DATA", &f(76.0))],
     );
     assert_eq!(
-        Gmst::decode(&parse(&f_), false).unwrap().value,
-        Some(items::GmstValue::Float(76.0))
+        Gmst::decode(&body(&f_), false).unwrap().value,
+        Some(GmstValue::Float(76.0))
     );
+    // DATA before EDID still types correctly.
+    let rev = rec(
+        b"GMST",
+        1,
+        &[sub(b"DATA", &f(76.0)), sub(b"EDID", &zs("fJumpHeight"))],
+    );
+    let b = body(&rev);
+    let g = Gmst::decode(&b, false).unwrap();
+    assert_eq!(g.value, Some(GmstValue::Float(76.0)));
+    assert_eq!(g.subrecords_raw(), b.data());
     let i = rec(
         b"GMST",
         2,
@@ -125,8 +245,8 @@ fn gmst_value_types() {
         ],
     );
     assert_eq!(
-        Gmst::decode(&parse(&i), false).unwrap().value,
-        Some(items::GmstValue::Int(-3))
+        Gmst::decode(&body(&i), false).unwrap().value,
+        Some(GmstValue::Int(-3))
     );
     let s = rec(
         b"GMST",
@@ -137,8 +257,11 @@ fn gmst_value_types() {
         ],
     );
     assert_eq!(
-        Gmst::decode(&parse(&s), true).unwrap().value,
-        Some(items::GmstValue::String(LString::Id(9)))
+        Gmst::decode(&body(&s), true).unwrap().value,
+        Some(GmstValue::String(LString::Id {
+            id: 9,
+            table: StringTable::Strings
+        }))
     );
 }
 
@@ -153,7 +276,7 @@ fn glob_kywd_txst() {
             sub(b"FLTV", &f(20.0)),
         ],
     );
-    let g = Glob::decode(&parse(&g), false).unwrap();
+    let g = Glob::decode(&body(&g), false).unwrap();
     assert_eq!((g.kind, g.value), (Some(b'f'), Some(20.0)));
     let k = rec(
         b"KYWD",
@@ -164,7 +287,7 @@ fn glob_kywd_txst() {
         ],
     );
     assert_eq!(
-        Kywd::decode(&parse(&k), false).unwrap().color,
+        Kywd::decode(&body(&k), false).unwrap().color,
         Some(0x04030201)
     );
     let t = rec(
@@ -176,7 +299,7 @@ fn glob_kywd_txst() {
             sub(b"DNAM", &[1, 0]),
         ],
     );
-    let t = Txst::decode(&parse(&t), false).unwrap();
+    let t = Txst::decode(&body(&t), false).unwrap();
     assert_eq!(t.textures[0].as_deref(), Some("a.dds"));
     assert_eq!(t.textures[7].as_deref(), Some("h.dds"));
     assert_eq!(t.flags, Some(1));
@@ -198,9 +321,10 @@ fn armo_alch_book_ingr() {
             sub(b"DNAM", &2500i32.to_le_bytes()),
         ],
     );
-    let a = Armo::decode(&parse(&a), false).unwrap();
-    assert_eq!(a.body, Some((4, 1)));
-    assert_eq!((a.value, a.weight), (Some(100), Some(2.5)));
+    let a = Armo::decode(&body(&a), false).unwrap();
+    assert_eq!(a.body.unwrap().slots, 4);
+    assert_eq!(a.data.unwrap().value, 100);
+    assert_eq!(a.data.unwrap().weight, 2.5);
     assert_eq!(a.armor_rating, Some(2500));
 
     let mut enit = 5i32.to_le_bytes().to_vec();
@@ -219,21 +343,24 @@ fn armo_alch_book_ingr() {
             sub(b"EFIT", &efit),
         ],
     );
-    let al = Alch::decode(&parse(&al), false).unwrap();
+    let b = body(&al);
+    let al = Alch::decode(&b, false).unwrap();
     assert_eq!(al.weight, Some(0.5));
+    assert_eq!(al.data.unwrap().value, 5);
     assert_eq!(al.effects.len(), 1);
     assert_eq!(al.effects[0].effect, FormRef(0x3EB4));
     assert_eq!(al.effects[0].duration, 10);
+    assert_eq!(al.subrecords_raw(), b.data());
     // EFIT without EFID is an error.
     let bad = rec(b"ALCH", 3, &[sub(b"EFIT", &efit)]);
-    assert!(Alch::decode(&parse(&bad), false).is_err());
+    assert!(Alch::decode(&body(&bad), false).is_err());
 
     let mut bk = vec![0u8, 255, 0, 0];
     bk.extend(0u32.to_le_bytes());
     bk.extend(30u32.to_le_bytes());
     bk.extend(f(1.0));
     let b = rec(b"BOOK", 4, &[sub(b"DESC", &zs("text")), sub(b"DATA", &bk)]);
-    let b = Book::decode(&parse(&b), false).unwrap();
+    let b = Book::decode(&body(&b), false).unwrap();
     assert_eq!(b.data.unwrap().book_type, 255);
     assert_eq!(b.data.unwrap().value, 30);
     assert_eq!(b.text, Some(LString::Inline("text".into())));
@@ -241,7 +368,7 @@ fn armo_alch_book_ingr() {
     let mut ienit = 7i32.to_le_bytes().to_vec();
     ienit.extend(0u32.to_le_bytes());
     let i = rec(b"INGR", 5, &[sub(b"ENIT", &ienit), sub(b"DATA", &[0u8; 8])]);
-    assert_eq!(Ingr::decode(&parse(&i), false).unwrap().base_cost, Some(7));
+    assert_eq!(Ingr::decode(&body(&i), false).unwrap().base_cost, Some(7));
 }
 
 #[test]
@@ -252,7 +379,7 @@ fn npc_fields() {
     }
     assert_eq!(acbs.len(), 24);
     let mut snam = 0x28348u32.to_le_bytes().to_vec();
-    snam.extend([2, 0, 0, 0]);
+    snam.extend([2, 7, 8, 9]);
     let mut cnto = 0xFu32.to_le_bytes().to_vec();
     cnto.extend(500i32.to_le_bytes());
     let n = rec(
@@ -269,7 +396,8 @@ fn npc_fields() {
             sub(b"COED", &[0; 12]),
         ],
     );
-    let n = Npc::decode(&parse(&n), false).unwrap();
+    let b = body(&n);
+    let n = Npc::decode(&b, false).unwrap();
     let base = n.base.unwrap();
     assert_eq!((base.flags, base.level, base.calc_max_level), (1, 12, 50));
     assert_eq!(n.factions[0].rank, 2);
@@ -278,6 +406,33 @@ fn npc_fields() {
     assert_eq!(n.race, Some(FormRef(0x13746)));
     assert_eq!(n.class, Some(FormRef(0x1CE9A)));
     assert_eq!(n.unknown.len(), 1);
+    assert_eq!(n.subrecords_raw(), b.data(), "SNAM padding preserved");
+}
+
+fn cell_data_round_trip(data_len: usize, xclc_len: usize) {
+    let bytes = rec(
+        b"CELL",
+        2,
+        &[
+            sub(b"DATA", &vec![1u8; data_len][..]),
+            sub(b"XCLC", &vec![0u8; xclc_len][..]),
+        ],
+    );
+    let b = body(&bytes);
+    let c = Cell::decode(&b, false).unwrap();
+    assert_eq!(c.flags, Some(0x01 | if data_len == 2 { 0x0100 } else { 0 }));
+    assert_eq!(c.grid.unwrap().flags.is_some(), xclc_len == 12);
+    assert_eq!(c.subrecords_raw(), b.data());
+}
+
+#[test]
+fn cell_data_and_xclc_keep_their_length() {
+    cell_data_round_trip(1, 8);
+    cell_data_round_trip(2, 12);
+    let bad = rec(b"CELL", 2, &[sub(b"DATA", &[0; 3])]);
+    assert!(Cell::decode(&body(&bad), false).is_err());
+    let bad = rec(b"CELL", 2, &[sub(b"XCLC", &[0; 9])]);
+    assert!(Cell::decode(&body(&bad), false).is_err());
 }
 
 #[test]
@@ -291,13 +446,17 @@ fn race_cell_refr_stat_ligh() {
         rd.extend(f(x));
     }
     rd.extend(5u32.to_le_bytes());
-    let r = Race::decode(&parse(&rec(b"RACE", 1, &[sub(b"DATA", &rd)])), false).unwrap();
+    rd.resize(128, 0xEE);
+    let b = rec(b"RACE", 1, &[sub(b"DATA", &rd)]);
+    let bb = body(&b);
+    let r = Race::decode(&bb, false).unwrap();
     assert_eq!(r.data.unwrap().skill_boosts[3], (3, 10));
     assert_eq!(r.data.unwrap().flags, 5);
+    assert_eq!(r.subrecords_raw(), bb.data());
 
     let mut xclc = 3i32.to_le_bytes().to_vec();
     xclc.extend((-4i32).to_le_bytes());
-    xclc.push(1);
+    xclc.extend(1u32.to_le_bytes());
     let mut xcll = Vec::new();
     xcll.extend(0x11223344u32.to_le_bytes());
     xcll.extend(0x55667788u32.to_le_bytes());
@@ -308,6 +467,8 @@ fn race_cell_refr_stat_ligh() {
     xcll.extend(f(1.0));
     xcll.extend(f(2.0));
     xcll.extend(f(3.0));
+    xcll.extend(le(&[1, 2, 3, 4, 5, 6]));
+    xcll.resize(92, 0x5A);
     let c = rec(
         b"CELL",
         2,
@@ -317,18 +478,23 @@ fn race_cell_refr_stat_ligh() {
             sub(b"XCLL", &xcll),
         ],
     );
-    let c = Cell::decode(&parse(&c), false).unwrap();
+    let cb = body(&c);
+    let c = Cell::decode(&cb, false).unwrap();
     assert_eq!(c.flags, Some(1));
     assert_eq!((c.grid.unwrap().x, c.grid.unwrap().y), (3, -4));
-    assert_eq!(c.lighting.unwrap().fog_far, 100.0);
-    assert_eq!(c.lighting.unwrap().fog_power, 3.0);
+    let l = c.lighting.unwrap();
+    assert_eq!(l.fog_far, 100.0);
+    assert_eq!(l.fog_power, 3.0);
+    assert_eq!(l.ambient_cube, Some([1, 2, 3, 4, 5, 6]));
+    assert_eq!(l.tail.len(), 28);
+    assert_eq!(c.subrecords_raw(), cb.data());
 
     let mut data = Vec::new();
     for x in [1.0f32, 2.0, 3.0, 0.0, 0.0, 1.5] {
         data.extend(f(x));
     }
     let mut xesp = 0x77u32.to_le_bytes().to_vec();
-    xesp.extend([1, 0, 0, 0]);
+    xesp.extend([1, 4, 5, 6]);
     let mut xtel = 0x99u32.to_le_bytes().to_vec();
     for x in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0] {
         xtel.extend(f(x));
@@ -346,7 +512,10 @@ fn race_cell_refr_stat_ligh() {
             sub(b"XLOC", &[9; 4]),
         ],
     );
-    let r = Refr::decode(&parse(&refr), false).unwrap().0;
+    let rb = body(&refr);
+    let r = Refr::decode(&rb, false).unwrap();
+    assert_eq!(r.subrecords_raw(), rb.data());
+    let r = r.0;
     assert_eq!(r.base, Some(FormRef(0x55)));
     assert_eq!(r.scale, Some(2.0));
     assert_eq!(r.placement.unwrap().rotation[2], 1.5);
@@ -354,7 +523,7 @@ fn race_cell_refr_stat_ligh() {
     assert_eq!(r.teleport.unwrap().rotation, [4.0, 5.0, 6.0]);
     assert_eq!(r.unknown.len(), 1);
     let achr = rec(b"ACHR", 4, &[sub(b"NAME", &1u32.to_le_bytes())]);
-    assert!(Achr::decode(&parse(&achr), false).is_ok());
+    assert!(Achr::decode(&body(&achr), false).is_ok());
 
     let mut dnam = f(60.0).to_vec();
     dnam.extend(0x1234u32.to_le_bytes());
@@ -363,7 +532,7 @@ fn race_cell_refr_stat_ligh() {
         5,
         &[sub(b"MODL", &zs("m.nif")), sub(b"DNAM", &dnam)],
     );
-    let s = Stat::decode(&parse(&s), false).unwrap();
+    let s = Stat::decode(&body(&s), false).unwrap();
     assert_eq!(s.model.as_deref(), Some("m.nif"));
     assert_eq!(s.material, Some(FormRef(0x1234)));
 
@@ -375,11 +544,7 @@ fn race_cell_refr_stat_ligh() {
     }
     let l = rec(b"LIGH", 6, &[sub(b"DATA", &ld)]);
     assert_eq!(
-        Ligh::decode(&parse(&l), false)
-            .unwrap()
-            .data
-            .unwrap()
-            .radius,
+        Ligh::decode(&body(&l), false).unwrap().data.unwrap().radius,
         256
     );
 }
@@ -387,12 +552,61 @@ fn race_cell_refr_stat_ligh() {
 #[test]
 fn dispatch_by_signature() {
     let b = rec(b"STAT", 1, &[]);
-    assert!(matches!(
-        decode(&parse(&b), false),
-        Ok(Some(Typed::Stat(_)))
-    ));
+    assert!(matches!(decode(&body(&b), false), Ok(Some(Typed::Stat(_)))));
     let b = rec(b"DIAL", 1, &[]);
-    assert!(matches!(decode(&parse(&b), false), Ok(None)));
+    assert!(matches!(decode(&body(&b), false), Ok(None)));
+}
+
+#[test]
+fn compressed_records_decode_and_round_trip() {
+    let inner = [sub(b"EDID", &zs("Zlib")), sub(b"DATA", &[0; 8])].concat();
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(&inner).unwrap();
+    let mut payload = (inner.len() as u32).to_le_bytes().to_vec();
+    payload.extend(enc.finish().unwrap());
+    let bytes = rec_flags(b"MISC", 0x0004_0000, 9, &payload);
+    let b = body(&bytes);
+    let m = Misc::decode(&b, false).unwrap();
+    assert_eq!(m.edid, "Zlib");
+    assert_eq!(m.subrecords_raw(), inner);
+}
+
+#[test]
+fn oversized_subrecord_round_trips_via_xxxx() {
+    let big = vec![7u8; 70_000];
+    let mut inner = sub(b"XXXX", &(big.len() as u32).to_le_bytes());
+    inner.extend(b"ZZZZ");
+    inner.extend(0u16.to_le_bytes());
+    inner.extend(&big);
+    let bytes = rec_flags(b"STAT", 0, 1, &inner);
+    let b = body(&bytes);
+    let s = Stat::decode(&b, false).unwrap();
+    assert_eq!(s.unknown[0].data.len(), 70_000);
+    assert_eq!(s.subrecords_raw(), inner);
+}
+
+#[test]
+fn every_type_round_trips() {
+    let samples: Vec<(&[u8; 4], Vec<Vec<u8>>)> = vec![
+        (
+            b"WEAP",
+            vec![sub(b"DNAM", &weap_dnam()), sub(b"QQQQ", &[1])],
+        ),
+        (b"ARMO", vec![sub(b"BOD2", &[0; 8]), sub(b"DATA", &[0; 8])]),
+        (b"NPC_", vec![sub(b"ACBS", &[9; 24]), sub(b"SNAM", &[7; 8])]),
+        (b"CELL", vec![sub(b"XCLL", &[3; 40]), sub(b"XCLC", &[2; 8])]),
+        (b"REFR", vec![sub(b"XTEL", &[4; 36]), sub(b"XESP", &[5; 8])]),
+        (b"ACHR", vec![sub(b"DATA", &[6; 24])]),
+        (b"LIGH", vec![sub(b"DATA", &[1; 48])]),
+        (
+            b"TXST",
+            vec![sub(b"TX03", &zs("x")), sub(b"DODT", &[1; 36])],
+        ),
+        (b"KYWD", vec![sub(b"CNAM", &[1; 4])]),
+    ];
+    for (sig, subs) in samples {
+        assert_round_trip(&rec(sig, 1, &subs));
+    }
 }
 
 #[test]
@@ -401,47 +615,68 @@ fn truncated_subrecord_data_never_panics() {
     let samples: Vec<(&[u8; 4], Vec<Vec<u8>>)> = vec![
         (
             b"WEAP",
-            vec![sub(b"DATA", &[0; 10]), sub(b"DNAM", &[0; 14])],
+            vec![
+                sub(b"DATA", &[0; 10]),
+                sub(b"DNAM", &[0; 100]),
+                sub(b"CRDT", &[0; 24]),
+            ],
         ),
         (b"ARMO", vec![sub(b"BOD2", &[0; 8]), sub(b"DATA", &[0; 8])]),
         (
             b"NPC_",
             vec![
                 sub(b"ACBS", &[0; 24]),
-                sub(b"SNAM", &[0; 5]),
+                sub(b"SNAM", &[0; 8]),
                 sub(b"CNTO", &[0; 8]),
             ],
         ),
-        (b"RACE", vec![sub(b"DATA", &[0; 36])]),
-        (b"CELL", vec![sub(b"XCLL", &[0; 40]), sub(b"XCLC", &[0; 8])]),
+        (b"RACE", vec![sub(b"DATA", &[0; 128])]),
+        (
+            b"CELL",
+            vec![sub(b"XCLL", &[0; 92]), sub(b"XCLC", &[0; 12])],
+        ),
         (
             b"REFR",
             vec![
                 sub(b"DATA", &[0; 24]),
                 sub(b"XTEL", &[0; 32]),
-                sub(b"XESP", &[0; 5]),
+                sub(b"XESP", &[0; 8]),
             ],
         ),
         (b"LIGH", vec![sub(b"DATA", &[0; 48])]),
         (b"BOOK", vec![sub(b"DATA", &[0; 16])]),
         (b"STAT", vec![sub(b"OBND", &[0; 12]), sub(b"DNAM", &[0; 8])]),
+        (b"ALCH", vec![sub(b"ENIT", &[0; 20])]),
     ];
     for (sig, subs) in samples {
         for s in &subs {
             let (ssig, full) = (&s[0..4], &s[6..]);
+            let mut ssg = [0u8; 4];
+            ssg.copy_from_slice(ssig);
+            // Every shorter length is an error (the size lists are exact,
+            // except where an older shorter layout is valid).
             for n in 0..full.len() {
-                let mut ssg = [0u8; 4];
-                ssg.copy_from_slice(ssig);
                 let bytes = rec(sig, 1, &[sub(&ssg, &full[..n])]);
-                let r = decode(&parse(&bytes), false);
-                assert!(r.is_err(), "{:?} {:?} len {n} should fail", sig, ssg);
+                let r = decode(&body(&bytes), false);
+                let old_layout = matches!((sig, &ssg), (b"CELL", b"XCLL") | (b"CELL", b"XCLC"))
+                    && matches!(n, 8 | 40 | 64);
+                assert!(r.is_err() || old_layout, "{sig:?} {ssg:?} len {n}");
+            }
+            // And one byte too many is an error as well.
+            let mut longer = full.to_vec();
+            longer.push(0);
+            let bytes = rec(sig, 1, &[sub(&ssg, &longer)]);
+            if !matches!(&ssg, b"CNTO") {
+                assert!(decode(&body(&bytes), false).is_err(), "{sig:?} {ssg:?} +1");
             }
         }
         // Whole-record truncation: Record::parse or decode must not panic.
         let bytes = rec(sig, 1, &subs);
         for n in 0..bytes.len() {
-            if let Ok(r) = Record::parse(&bytes[..n]) {
-                let _ = decode(&r, false);
+            if let Ok(r) = Record::parse(&bytes[..n])
+                && let Ok(b) = RecordBody::new(&r)
+            {
+                let _ = decode(&b, false);
             }
         }
     }

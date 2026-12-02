@@ -12,3 +12,4 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 sky-bsa = { path = "../bsa" }
+flate2 = { workspace = true }

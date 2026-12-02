@@ -16,6 +16,13 @@ pub enum ErrorKind {
         needed: usize,
         available: usize,
     },
+    #[error("{extra} unexpected trailing bytes")]
+    TrailingBytes { extra: usize },
+    #[error("unexpected size {actual}, expected one of {allowed:?}")]
+    BadSize {
+        allowed: &'static [usize],
+        actual: usize,
+    },
     #[error("size {actual} is not a multiple of {unit}")]
     NotMultiple { unit: usize, actual: usize },
     #[error("expected record {expected}, found {found}")]

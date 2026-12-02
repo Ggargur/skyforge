@@ -1,16 +1,18 @@
 //! Typed views for cells and placed references.
 
-use sky_esp::{Record, decode_zstring};
+use std::borrow::Cow;
+
+use sky_esp::Subrecord;
 
 use crate::error::Result;
 use crate::field::*;
-use crate::items::RecordView;
-use crate::strings::LString;
+use crate::items::{RecordView, decode_with, view_accessors};
+use crate::strings::{LString, StringTable};
 
-/// Core leading fields of CELL `XCLL`.
+/// CELL `XCLL` (40, 64 or 92 bytes). Colours are RGBA bytes as
+/// stored. Fields past the documented ones stay in `tail`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct CellLighting {
-    /// Colours are RGBA bytes as stored.
+pub struct CellLighting<'a> {
     pub ambient: u32,
     pub directional: u32,
     pub fog_near_color: u32,
@@ -21,55 +23,68 @@ pub struct CellLighting {
     pub directional_fade: f32,
     pub fog_clip_distance: f32,
     pub fog_power: f32,
+    /// Directional ambient cube (+X, -X, +Y, -Y, +Z, -Z); SSE only.
+    pub ambient_cube: Option<[u32; 6]>,
+    /// Bytes after the ambient cube (specular, fresnel, far fog, fade, ...).
+    pub tail: &'a [u8],
 }
 
+/// CELL `XCLC` (12 bytes; 8 in old files).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellGrid {
     pub x: i32,
     pub y: i32,
-    pub flags: u8,
+    /// Absent in 8-byte files.
+    pub flags: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Cell {
+pub struct Cell<'a> {
     pub form_id: u32,
-    pub edid: String,
-    pub full: Option<LString>,
-    /// DATA flags (1 or 2 bytes on disk).
+    pub edid: Cow<'a, str>,
+    pub full: Option<LString<'a>>,
+    /// DATA flags; the field is 1 or 2 bytes on disk (see the raw subrecord).
     pub flags: Option<u16>,
-    pub lighting: Option<CellLighting>,
+    pub lighting: Option<CellLighting<'a>>,
     pub grid: Option<CellGrid>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Cell {
+impl<'a> RecordView<'a> for Cell<'a> {
     const SIGNATURE: [u8; 4] = *b"CELL";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Cell {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"CELL", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Cell, b"CELL", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = decode_zstring(d),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
+                b"EDID" => v.edid = text(d),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.flags = Some(match d.len() {
-                        1 => u16::from(c.u8()?),
-                        _ => c.u16()?,
-                    });
+                    check_size(d, &[1, 2])?;
+                    v.flags = Some(parse(d, |c| {
+                        Ok(if d.len() == 1 {
+                            u16::from(c.u8()?)
+                        } else {
+                            c.u16()?
+                        })
+                    })?);
                 }
                 b"XCLC" => {
-                    let mut c = Cursor::new(d);
-                    let (x, y) = (c.i32()?, c.i32()?);
-                    // The flags byte is absent in older files.
-                    let flags = if c.remaining() > 0 { c.u8()? } else { 0 };
-                    v.grid = Some(CellGrid { x, y, flags });
+                    check_size(d, &[8, 12])?;
+                    v.grid = Some(parse(d, |c| {
+                        let (x, y) = (c.i32()?, c.i32()?);
+                        let flags = if c.remaining() > 0 {
+                            Some(c.u32()?)
+                        } else {
+                            None
+                        };
+                        Ok(CellGrid { x, y, flags })
+                    })?);
                 }
                 b"XCLL" => {
+                    check_size(d, &[40, 64, 92])?;
                     let mut c = Cursor::new(d);
-                    v.lighting = Some(CellLighting {
+                    let mut l = CellLighting {
                         ambient: c.u32()?,
                         directional: c.u32()?,
                         fog_near_color: c.u32()?,
@@ -80,13 +95,22 @@ impl RecordView for Cell {
                         directional_fade: c.f32()?,
                         fog_clip_distance: c.f32()?,
                         fog_power: c.f32()?,
-                    });
+                        ..Default::default()
+                    };
+                    if c.remaining() > 0 {
+                        let mut cube = [0u32; 6];
+                        for x in &mut cube {
+                            *x = c.u32()?;
+                        }
+                        l.ambient_cube = Some(cube);
+                    }
+                    l.tail = c.bytes(c.remaining())?;
+                    v.lighting = Some(l);
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
@@ -96,90 +120,119 @@ pub struct Placement {
     pub rotation: [f32; 3],
 }
 
+/// XESP (8 bytes: parent, flags, 3 padding bytes kept in raw).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnableParent {
     pub parent: FormRef,
     pub flags: u8,
 }
 
+/// XTEL door teleport.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DoorTeleport {
     pub destination: FormRef,
     pub position: [f32; 3],
     pub rotation: [f32; 3],
     pub flags: u32,
+    /// Trailing reference present in 36-byte SSE records.
+    pub extra: Option<FormRef>,
 }
 
-/// A placed reference (REFR or ACHR); the two share one layout here.
+/// A placed reference (REFR or ACHR). The two share this layout; ACHR-only
+/// subrecords simply land in `unknown`.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Placed {
+pub struct Placed<'a> {
     pub form_id: u32,
-    pub edid: Option<String>,
+    pub edid: Option<Cow<'a, str>>,
     /// Base object (NAME).
     pub base: Option<FormRef>,
     pub placement: Option<Placement>,
     pub scale: Option<f32>,
     pub enable_parent: Option<EnableParent>,
     pub teleport: Option<DoorTeleport>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-fn decode_placed(rec: &Record<'_>, sig4: &[u8; 4]) -> Result<Placed> {
+fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<'a>> {
     let mut v = Placed {
-        form_id: rec.form_id(),
+        form_id: body.form_id,
         ..Default::default()
     };
-    v.unknown = walk(rec, sig4, |sig, d| {
+    let (all, unknown) = walk(body, sig4, |sig, d| {
         match sig {
-            b"EDID" => v.edid = Some(decode_zstring(d)),
-            b"NAME" => v.base = Some(Cursor::new(d).form()?),
-            b"XSCL" => v.scale = Some(Cursor::new(d).f32()?),
+            b"EDID" => v.edid = Some(text(d)),
+            b"NAME" => v.base = Some(parse(d, |c| c.form())?),
+            b"XSCL" => v.scale = Some(parse(d, |c| c.f32())?),
             b"DATA" => {
-                let mut c = Cursor::new(d);
-                v.placement = Some(Placement {
-                    position: c.f32x3()?,
-                    rotation: c.f32x3()?,
-                });
+                v.placement = Some(parse(d, |c| {
+                    Ok(Placement {
+                        position: c.f32x3()?,
+                        rotation: c.f32x3()?,
+                    })
+                })?)
             }
             b"XESP" => {
-                let mut c = Cursor::new(d);
-                v.enable_parent = Some(EnableParent {
-                    parent: c.form()?,
-                    flags: c.u8()?,
-                });
+                v.enable_parent = Some(parse(d, |c| {
+                    let e = EnableParent {
+                        parent: c.form()?,
+                        flags: c.u8()?,
+                    };
+                    c.skip(3)?;
+                    Ok(e)
+                })?)
             }
             b"XTEL" => {
-                let mut c = Cursor::new(d);
-                v.teleport = Some(DoorTeleport {
-                    destination: c.form()?,
-                    position: c.f32x3()?,
-                    rotation: c.f32x3()?,
-                    flags: c.u32()?,
-                });
+                check_size(d, &[32, 36])?;
+                v.teleport = Some(parse(d, |c| {
+                    let t = DoorTeleport {
+                        destination: c.form()?,
+                        position: c.f32x3()?,
+                        rotation: c.f32x3()?,
+                        flags: c.u32()?,
+                        extra: None,
+                    };
+                    Ok(if c.remaining() > 0 {
+                        DoorTeleport {
+                            extra: Some(c.form()?),
+                            ..t
+                        }
+                    } else {
+                        t
+                    })
+                })?)
             }
             _ => return Ok(false),
         }
         Ok(true)
     })?;
+    v.subrecords = all;
+    v.unknown = unknown;
     Ok(v)
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Refr(pub Placed);
+pub struct Refr<'a>(pub Placed<'a>);
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Achr(pub Placed);
+pub struct Achr<'a>(pub Placed<'a>);
 
-impl RecordView for Refr {
+impl<'a> RecordView<'a> for Refr<'a> {
     const SIGNATURE: [u8; 4] = *b"REFR";
-    fn decode(rec: &Record<'_>, _: bool) -> Result<Self> {
-        decode_placed(rec, b"REFR").map(Refr)
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_placed(body, b"REFR").map(Refr)
+    }
+    fn subrecords(&self) -> &[Subrecord<'a>] {
+        &self.0.subrecords
     }
 }
 
-impl RecordView for Achr {
+impl<'a> RecordView<'a> for Achr<'a> {
     const SIGNATURE: [u8; 4] = *b"ACHR";
-    fn decode(rec: &Record<'_>, _: bool) -> Result<Self> {
-        decode_placed(rec, b"ACHR").map(Achr)
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_placed(body, b"ACHR").map(Achr)
+    }
+    fn subrecords(&self) -> &[Subrecord<'a>] {
+        &self.0.subrecords
     }
 }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use sky_bsa::Archive;
 use sky_esp::Plugin;
-use sky_records::{RecordView, StringTables, Typed, Weap, decode};
+use sky_records::{RecordBody, RecordView, StringTables, Typed, Weap, decode};
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("SKYRIM_DATA").expect("set SKYRIM_DATA to the Data directory"))
@@ -50,6 +50,7 @@ fn decode_all_supported_records() {
     }
 
     let mut total_failures = 0usize;
+    let mut seen = std::collections::HashSet::new();
     let mut skyrim_tables = None;
     for name in [
         "Skyrim.esm",
@@ -71,10 +72,22 @@ fn decode_all_supported_records() {
 
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         let (mut failures, mut named, mut unresolved, mut unknown_subs) = (0usize, 0, 0, 0);
+        let mut round_trip_ok = 0usize;
         for rec in plugin.records() {
             let rec = rec.unwrap_or_else(|e| panic!("{name}: {e}"));
-            match decode(&rec, localized) {
+            let body = RecordBody::new(&rec).unwrap_or_else(|e| panic!("{name}: {e}"));
+            match decode(&body, localized) {
                 Ok(Some(t)) => {
+                    if t.subrecords_raw() == body.data() {
+                        round_trip_ok += 1;
+                    } else {
+                        failures += 1;
+                        println!(
+                            "  ROUND-TRIP MISMATCH {} {:08X}",
+                            rec.signature(),
+                            rec.form_id()
+                        );
+                    }
                     *counts.entry(rec.signature().to_string()).or_default() += 1;
                     let full = match &t {
                         Typed::Weap(v) => {
@@ -99,7 +112,8 @@ fn decode_all_supported_records() {
                 Ok(None) => {}
                 Err(e) => {
                     failures += 1;
-                    if failures <= 10 {
+                    let kind = format!("{} {:?} {}", e.record, e.subrecord, e.kind);
+                    if seen.insert(kind) {
                         println!("  FAIL {e}");
                     }
                 }
@@ -107,7 +121,7 @@ fn decode_all_supported_records() {
         }
         println!("  decoded {counts:?}");
         println!(
-            "  names resolved={named} unresolved={unresolved} weap-unknown-subs={unknown_subs} failures={failures}"
+            "  names resolved={named} unresolved={unresolved} weap-unknown-subs={unknown_subs} byte-identical round trips={round_trip_ok} failures={failures}"
         );
         total_failures += failures;
         if name == "Skyrim.esm" {
@@ -122,7 +136,8 @@ fn decode_all_supported_records() {
         .filter_map(Result::ok)
         .find(|r| r.signature() == b"WEAP" && r.form_id() == 0x00012EB7)
         .expect("Iron Sword record");
-    let w = Weap::decode(&iron, plugin.header().is_localized()).expect("decode");
+    let body = RecordBody::new(&iron).expect("body");
+    let w = Weap::decode(&body, plugin.header().is_localized()).expect("decode");
     let name = w.full.as_ref().and_then(|f| f.resolve(&tables));
     println!(
         "WEAP 00012EB7 {} => {:?} damage={:?}",

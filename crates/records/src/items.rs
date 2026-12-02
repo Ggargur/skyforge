@@ -1,160 +1,191 @@
 //! Typed views for simple and item-like records.
 //!
-//! Every view keeps subrecords it does not interpret in `unknown`, in file
-//! order. Large `DATA`/`DNAM` structs are decoded for their core leading
-//! fields; trailing bytes beyond those are not retained.
+//! Views borrow from a [`RecordBody`]. Besides the decoded fields every view
+//! keeps `subrecords`: all subrecords in file order with their raw payloads,
+//! so [`RecordView::subrecords_raw`] reproduces the record data byte for
+//! byte. `unknown` is the subset this crate does not interpret.
 
-use sky_esp::{Record, decode_zstring};
+use std::borrow::Cow;
 
-use crate::error::Result;
+use sky_esp::Subrecord;
+
+use crate::error::{DecodeError, ErrorKind, Result};
 use crate::field::*;
-use crate::strings::LString;
+use crate::strings::{LString, StringTable};
 
-/// Common constructor shared by all views.
-pub trait RecordView: Sized {
+/// Shared interface of all views.
+pub trait RecordView<'a>: Sized {
     const SIGNATURE: [u8; 4];
-    /// Decodes `rec`. `localized` is the plugin's localized flag: it decides
+    /// Decodes `body`. `localized` is the plugin's localized flag: it decides
     /// whether string fields hold ids or inline text.
-    fn decode(rec: &Record<'_>, localized: bool) -> Result<Self>;
+    fn decode(body: &'a RecordBody<'_>, localized: bool) -> Result<Self>;
+    /// Every subrecord in file order with its raw payload.
+    fn subrecords(&self) -> &[Subrecord<'a>];
+    /// Re-emits the subrecord list; equals the original record data.
+    fn subrecords_raw(&self) -> Vec<u8> {
+        emit_subrecords(self.subrecords())
+    }
 }
 
-fn zs(d: &[u8]) -> String {
-    decode_zstring(d)
+/// Decoding scaffold: creates the view, walks subrecords, stores raw lists.
+macro_rules! decode_with {
+    ($ty:ident, $sig:literal, $body:ident, $v:ident, |$s:ident, $d:ident| $blk:block) => {{
+        let mut $v = $ty {
+            form_id: $body.form_id,
+            ..Default::default()
+        };
+        let (all, unknown) = walk($body, $sig, |$s, $d| $blk)?;
+        $v.subrecords = all;
+        $v.unknown = unknown;
+        Ok($v)
+    }};
 }
+pub(crate) use decode_with;
+
+macro_rules! view_accessors {
+    () => {
+        fn subrecords(&self) -> &[Subrecord<'a>] {
+            &self.subrecords
+        }
+    };
+}
+pub(crate) use view_accessors;
 
 /// GMST value, typed by the EDID prefix (`f`, `i`, `b`, `s`).
 #[derive(Debug, Clone, PartialEq)]
-pub enum GmstValue {
+pub enum GmstValue<'a> {
     Float(f32),
     Int(i32),
     Bool(bool),
-    String(LString),
+    String(LString<'a>),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Gmst {
+pub struct Gmst<'a> {
     pub form_id: u32,
-    pub edid: String,
-    pub value: Option<GmstValue>,
-    pub unknown: Vec<Unknown>,
+    pub edid: Cow<'a, str>,
+    pub value: Option<GmstValue<'a>>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Gmst {
+impl<'a> RecordView<'a> for Gmst<'a> {
     const SIGNATURE: [u8; 4] = *b"GMST";
-    fn decode(rec: &Record<'_>, localized: bool) -> Result<Self> {
-        let mut v = Gmst {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"GMST", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, localized: bool) -> Result<Self> {
+        let mut data = None;
+        let mut v: Gmst<'a> = decode_with!(Gmst, b"GMST", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
+                // Typing needs EDID, so DATA is decoded after the walk.
                 b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.value = Some(match v.edid.as_bytes().first() {
-                        Some(b'f') => GmstValue::Float(c.f32()?),
-                        Some(b'b') => GmstValue::Bool(c.u32()? != 0),
-                        Some(b's') => GmstValue::String(decode_lstring(d, localized)?),
-                        _ => GmstValue::Int(c.i32()?),
-                    });
+                    check_size(d, &[4])?;
+                    data = Some(d);
                 }
                 _ => return Ok(false),
             }
             Ok(true)
         })?;
+        if let Some(d) = data {
+            let err = |kind| DecodeError {
+                record: body.signature,
+                form_id: body.form_id,
+                subrecord: Some(sky_esp::Signature(*b"DATA")),
+                kind,
+            };
+            v.value = Some(match v.edid.as_bytes().first() {
+                Some(b'f') => GmstValue::Float(parse(d, |c| c.f32()).map_err(err)?),
+                Some(b'b') => GmstValue::Bool(parse(d, |c| c.u32()).map_err(err)? != 0),
+                Some(b's') => GmstValue::String(
+                    decode_lstring(d, localized, StringTable::Strings).map_err(err)?,
+                ),
+                _ => GmstValue::Int(parse(d, |c| c.i32()).map_err(err)?),
+            });
+        }
         Ok(v)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Glob {
+pub struct Glob<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     /// `s`, `l` or `f`.
     pub kind: Option<u8>,
     pub value: Option<f32>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Glob {
+impl<'a> RecordView<'a> for Glob<'a> {
     const SIGNATURE: [u8; 4] = *b"GLOB";
-    fn decode(rec: &Record<'_>, _: bool) -> Result<Self> {
-        let mut v = Glob {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"GLOB", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Glob, b"GLOB", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = zs(d),
-                b"FNAM" => v.kind = Some(Cursor::new(d).u8()?),
-                b"FLTV" => v.value = Some(Cursor::new(d).f32()?),
+                b"EDID" => v.edid = text(d),
+                b"FNAM" => v.kind = Some(parse(d, |c| c.u8())?),
+                b"FLTV" => v.value = Some(parse(d, |c| c.f32())?),
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Kywd {
+pub struct Kywd<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     /// Debug colour as stored (RGBA bytes).
     pub color: Option<u32>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Kywd {
+impl<'a> RecordView<'a> for Kywd<'a> {
     const SIGNATURE: [u8; 4] = *b"KYWD";
-    fn decode(rec: &Record<'_>, _: bool) -> Result<Self> {
-        let mut v = Kywd {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"KYWD", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Kywd, b"KYWD", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = zs(d),
-                b"CNAM" => v.color = Some(Cursor::new(d).u32()?),
+                b"EDID" => v.edid = text(d),
+                b"CNAM" => v.color = Some(parse(d, |c| c.u32())?),
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Txst {
+pub struct Txst<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
     /// TX00..TX07 texture paths.
-    pub textures: [Option<String>; 8],
+    pub textures: [Option<Cow<'a, str>>; 8],
     pub flags: Option<u16>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Txst {
+impl<'a> RecordView<'a> for Txst<'a> {
     const SIGNATURE: [u8; 4] = *b"TXST";
-    fn decode(rec: &Record<'_>, _: bool) -> Result<Self> {
-        let mut v = Txst {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"TXST", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Txst, b"TXST", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"DNAM" => v.flags = Some(Cursor::new(d).u16()?),
+                b"DNAM" => v.flags = Some(parse(d, |c| c.u16())?),
                 [b'T', b'X', b'0', n @ b'0'..=b'7'] => {
-                    v.textures[usize::from(n - b'0')] = Some(zs(d));
+                    v.textures[usize::from(n - b'0')] = Some(text(d));
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
@@ -165,179 +196,272 @@ pub struct WeaponData {
     pub damage: u16,
 }
 
-/// Core leading fields of WEAP `DNAM`.
+/// WEAP `DNAM` (100 bytes, SSE). Padding bytes are only in the raw payload.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WeaponStats {
     pub animation_type: u8,
     pub speed: f32,
     pub reach: f32,
     pub flags: u16,
+    pub sight_fov: f32,
+    pub vats_chance: u8,
+    pub attack_animation: u8,
+    pub num_projectiles: u8,
+    pub embedded_av: u8,
+    pub range_min: f32,
+    pub range_max: f32,
+    pub on_hit: u32,
+    pub flags2: u32,
+    pub attack_mult: f32,
+    pub rumble_left: f32,
+    pub rumble_right: f32,
+    pub rumble_duration: f32,
+    pub skill: u32,
+    pub resist: u32,
+    pub stagger: f32,
+}
+
+/// WEAP `CRDT` (24 bytes in SSE; the last 8 are padding kept in the raw payload).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WeaponCrit {
+    pub damage: u16,
+    pub percent_mult: f32,
+    pub flags: u8,
+    pub effect: FormRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Weap {
+pub struct Weap<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
-    pub full: Option<LString>,
-    pub model: Option<String>,
-    pub keywords: Vec<FormRef>,
-    pub description: Option<LString>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    pub keywords: Keywords,
+    pub description: Option<LString<'a>>,
     pub data: Option<WeaponData>,
     pub stats: Option<WeaponStats>,
-    pub unknown: Vec<Unknown>,
+    pub crit: Option<WeaponCrit>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Weap {
+impl<'a> RecordView<'a> for Weap<'a> {
     const SIGNATURE: [u8; 4] = *b"WEAP";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Weap {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"WEAP", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Weap, b"WEAP", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"MODL" => v.model = Some(zs(d)),
-                b"DESC" => v.description = Some(decode_lstring(d, loc)?),
-                b"KSIZ" => {
-                    Cursor::new(d).u32()?;
-                }
-                b"KWDA" => v.keywords = decode_form_array(d)?,
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.data = Some(WeaponData {
-                        value: c.u32()?,
-                        weight: c.f32()?,
-                        damage: c.u16()?,
-                    });
+                    v.data = Some(parse(d, |c| {
+                        Ok(WeaponData {
+                            value: c.u32()?,
+                            weight: c.f32()?,
+                            damage: c.u16()?,
+                        })
+                    })?)
                 }
                 b"DNAM" => {
+                    check_size(d, &[100])?;
                     let mut c = Cursor::new(d);
                     let animation_type = c.u8()?;
                     c.skip(3)?;
-                    let (speed, reach) = (c.f32()?, c.f32()?);
-                    let flags = c.u16()?;
+                    let (speed, reach, flags) = (c.f32()?, c.f32()?, c.u16()?);
+                    c.skip(2)?;
+                    let sight_fov = c.f32()?;
+                    c.skip(4)?;
+                    let (vats_chance, attack_animation, num_projectiles, embedded_av) =
+                        (c.u8()?, c.u8()?, c.u8()?, c.u8()?);
+                    let (range_min, range_max) = (c.f32()?, c.f32()?);
+                    let (on_hit, flags2, attack_mult) = (c.u32()?, c.u32()?, c.f32()?);
+                    c.skip(4)?;
+                    let (rumble_left, rumble_right, rumble_duration) =
+                        (c.f32()?, c.f32()?, c.f32()?);
+                    c.skip(12)?;
+                    let skill = c.u32()?;
+                    c.skip(8)?;
+                    let resist = c.u32()?;
+                    c.skip(4)?;
+                    let stagger = c.f32()?;
+                    c.done()?;
                     v.stats = Some(WeaponStats {
                         animation_type,
                         speed,
                         reach,
                         flags,
+                        sight_fov,
+                        vats_chance,
+                        attack_animation,
+                        num_projectiles,
+                        embedded_av,
+                        range_min,
+                        range_max,
+                        on_hit,
+                        flags2,
+                        attack_mult,
+                        rumble_left,
+                        rumble_right,
+                        rumble_duration,
+                        skill,
+                        resist,
+                        stagger,
                     });
                 }
+                b"CRDT" => {
+                    v.crit = Some(parse(d, |c| {
+                        let damage = c.u16()?;
+                        c.skip(2)?;
+                        let percent_mult = c.f32()?;
+                        let flags = c.u8()?;
+                        c.skip(3)?;
+                        let effect = c.form()?;
+                        c.skip(8)?; // padding/unknown, kept in the raw payload
+                        Ok(WeaponCrit {
+                            damage,
+                            percent_mult,
+                            flags,
+                            effect,
+                        })
+                    })?)
+                }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArmorBody {
+    /// Biped slot mask.
+    pub slots: u32,
+    pub armor_type: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmorData {
+    pub value: i32,
+    pub weight: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Armo {
+pub struct Armo<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
-    pub full: Option<LString>,
-    pub keywords: Vec<FormRef>,
-    pub description: Option<LString>,
+    pub full: Option<LString<'a>>,
+    pub keywords: Keywords,
+    pub description: Option<LString<'a>>,
     /// Armor race (RNAM).
     pub race: Option<FormRef>,
-    /// BOD2: (biped slot mask, armor type).
-    pub body: Option<(u32, u32)>,
-    /// DATA: (value, weight).
-    pub value: Option<i32>,
-    pub weight: Option<f32>,
+    pub body: Option<ArmorBody>,
+    pub data: Option<ArmorData>,
     /// DNAM armor rating, stored x100.
     pub armor_rating: Option<i32>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Armo {
+impl<'a> RecordView<'a> for Armo<'a> {
     const SIGNATURE: [u8; 4] = *b"ARMO";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Armo {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"ARMO", |sig, d| {
-            match sig {
-                b"EDID" => v.edid = zs(d),
-                b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"DESC" => v.description = Some(decode_lstring(d, loc)?),
-                b"RNAM" => v.race = Some(Cursor::new(d).form()?),
-                b"KSIZ" => {
-                    Cursor::new(d).u32()?;
-                }
-                b"KWDA" => v.keywords = decode_form_array(d)?,
-                b"BOD2" => {
-                    let mut c = Cursor::new(d);
-                    v.body = Some((c.u32()?, c.u32()?));
-                }
-                b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.value = Some(c.i32()?);
-                    v.weight = Some(c.f32()?);
-                }
-                b"DNAM" => v.armor_rating = Some(Cursor::new(d).i32()?),
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        Ok(v)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Alch {
-    pub form_id: u32,
-    pub edid: String,
-    pub bounds: Option<Bounds>,
-    pub full: Option<LString>,
-    pub keywords: Vec<FormRef>,
-    pub description: Option<LString>,
-    pub weight: Option<f32>,
-    /// ENIT: (value, flags).
-    pub value: Option<i32>,
-    pub flags: Option<u32>,
-    pub effects: Vec<Effect>,
-    pub unknown: Vec<Unknown>,
-}
-
-impl RecordView for Alch {
-    const SIGNATURE: [u8; 4] = *b"ALCH";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Alch {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"ALCH", |sig, d| {
-            if decode_effect(&mut v.effects, sig, d)? {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Armo, b"ARMO", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
                 return Ok(true);
             }
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"DESC" => v.description = Some(decode_lstring(d, loc)?),
-                b"KSIZ" => {
-                    Cursor::new(d).u32()?;
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"RNAM" => v.race = Some(parse(d, |c| c.form())?),
+                b"BOD2" => {
+                    v.body = Some(parse(d, |c| {
+                        Ok(ArmorBody {
+                            slots: c.u32()?,
+                            armor_type: c.u32()?,
+                        })
+                    })?)
                 }
-                b"KWDA" => v.keywords = decode_form_array(d)?,
-                b"DATA" => v.weight = Some(Cursor::new(d).f32()?),
+                b"DATA" => {
+                    v.data = Some(parse(d, |c| {
+                        Ok(ArmorData {
+                            value: c.i32()?,
+                            weight: c.f32()?,
+                        })
+                    })?)
+                }
+                b"DNAM" => v.armor_rating = Some(parse(d, |c| c.i32())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// ALCH `ENIT` (20 bytes).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PotionData {
+    pub value: i32,
+    pub flags: u32,
+    pub addiction: FormRef,
+    pub addiction_chance: u32,
+    pub use_sound: FormRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Alch<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub keywords: Keywords,
+    pub description: Option<LString<'a>>,
+    pub weight: Option<f32>,
+    pub data: Option<PotionData>,
+    pub effects: Vec<Effect>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Alch<'a> {
+    const SIGNATURE: [u8; 4] = *b"ALCH";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Alch, b"ALCH", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? || decode_effect(&mut v.effects, sig, d)? {
+                return Ok(true);
+            }
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"DATA" => v.weight = Some(parse(d, |c| c.f32())?),
                 b"ENIT" => {
-                    let mut c = Cursor::new(d);
-                    v.value = Some(c.i32()?);
-                    v.flags = Some(c.u32()?);
+                    v.data = Some(parse(d, |c| {
+                        Ok(PotionData {
+                            value: c.i32()?,
+                            flags: c.u32()?,
+                            addiction: c.form()?,
+                            addiction_chance: c.u32()?,
+                            use_sound: c.form()?,
+                        })
+                    })?)
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
@@ -352,183 +476,177 @@ pub struct BookData {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Book {
+pub struct Book<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
-    pub full: Option<LString>,
-    pub keywords: Vec<FormRef>,
-    /// Book text (DESC).
-    pub text: Option<LString>,
+    pub full: Option<LString<'a>>,
+    pub keywords: Keywords,
+    /// Book text (DESC, a .DLSTRINGS entry).
+    pub text: Option<LString<'a>>,
     pub data: Option<BookData>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Book {
+impl<'a> RecordView<'a> for Book<'a> {
     const SIGNATURE: [u8; 4] = *b"BOOK";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Book {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"BOOK", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Book, b"BOOK", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"DESC" => v.text = Some(decode_lstring(d, loc)?),
-                b"KSIZ" => {
-                    Cursor::new(d).u32()?;
-                }
-                b"KWDA" => v.keywords = decode_form_array(d)?,
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"DESC" => v.text = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    let (flags, book_type) = (c.u8()?, c.u8()?);
-                    c.skip(2)?;
-                    v.data = Some(BookData {
-                        flags,
-                        book_type,
-                        teaches: c.u32()?,
-                        value: c.u32()?,
-                        weight: c.f32()?,
-                    });
+                    v.data = Some(parse(d, |c| {
+                        let (flags, book_type) = (c.u8()?, c.u8()?);
+                        c.skip(2)?;
+                        Ok(BookData {
+                            flags,
+                            book_type,
+                            teaches: c.u32()?,
+                            value: c.u32()?,
+                            weight: c.f32()?,
+                        })
+                    })?)
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Misc {
-    pub form_id: u32,
-    pub edid: String,
-    pub bounds: Option<Bounds>,
-    pub full: Option<LString>,
-    pub keywords: Vec<FormRef>,
-    pub value: Option<i32>,
-    pub weight: Option<f32>,
-    pub unknown: Vec<Unknown>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ValueWeight {
+    pub value: i32,
+    pub weight: f32,
 }
 
-impl RecordView for Misc {
+fn value_weight(d: &[u8]) -> Result<ValueWeight, ErrorKind> {
+    parse(d, |c| {
+        Ok(ValueWeight {
+            value: c.i32()?,
+            weight: c.f32()?,
+        })
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Misc<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub keywords: Keywords,
+    pub data: Option<ValueWeight>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Misc<'a> {
     const SIGNATURE: [u8; 4] = *b"MISC";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Misc {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"MISC", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Misc, b"MISC", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"KSIZ" => {
-                    Cursor::new(d).u32()?;
-                }
-                b"KWDA" => v.keywords = decode_form_array(d)?,
-                b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.value = Some(c.i32()?);
-                    v.weight = Some(c.f32()?);
-                }
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"DATA" => v.data = Some(value_weight(d)?),
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Ingr {
+pub struct Ingr<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
-    pub full: Option<LString>,
-    pub keywords: Vec<FormRef>,
-    pub value: Option<i32>,
-    pub weight: Option<f32>,
+    pub full: Option<LString<'a>>,
+    pub keywords: Keywords,
+    pub data: Option<ValueWeight>,
     /// ENIT: (base cost, flags).
     pub base_cost: Option<i32>,
     pub flags: Option<u32>,
     pub effects: Vec<Effect>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Ingr {
+impl<'a> RecordView<'a> for Ingr<'a> {
     const SIGNATURE: [u8; 4] = *b"INGR";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Ingr {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"INGR", |sig, d| {
-            if decode_effect(&mut v.effects, sig, d)? {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Ingr, b"INGR", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? || decode_effect(&mut v.effects, sig, d)? {
                 return Ok(true);
             }
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"KSIZ" => {
-                    Cursor::new(d).u32()?;
-                }
-                b"KWDA" => v.keywords = decode_form_array(d)?,
-                b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.value = Some(c.i32()?);
-                    v.weight = Some(c.f32()?);
-                }
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"DATA" => v.data = Some(value_weight(d)?),
                 b"ENIT" => {
-                    let mut c = Cursor::new(d);
-                    v.base_cost = Some(c.i32()?);
-                    v.flags = Some(c.u32()?);
+                    let (cost, flags) = parse(d, |c| Ok((c.i32()?, c.u32()?)))?;
+                    v.base_cost = Some(cost);
+                    v.flags = Some(flags);
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Stat {
+pub struct Stat<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
-    pub model: Option<String>,
+    pub model: Option<Cow<'a, str>>,
     /// DNAM: (max angle, material FormID).
     pub max_angle: Option<f32>,
     pub material: Option<FormRef>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Stat {
+impl<'a> RecordView<'a> for Stat<'a> {
     const SIGNATURE: [u8; 4] = *b"STAT";
-    fn decode(rec: &Record<'_>, _: bool) -> Result<Self> {
-        let mut v = Stat {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"STAT", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Stat, b"STAT", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"MODL" => v.model = Some(zs(d)),
+                b"MODL" => v.model = Some(text(d)),
                 b"DNAM" => {
-                    let mut c = Cursor::new(d);
-                    v.max_angle = Some(c.f32()?);
-                    v.material = Some(c.form()?);
+                    let (angle, material) = parse(d, |c| {
+                        let r = (c.f32()?, c.form()?);
+                        if c.remaining() == 4 {
+                            c.skip(4)?; // leaf amplitude (12-byte form)
+                        }
+                        Ok(r)
+                    })?;
+                    v.max_angle = Some(angle);
+                    v.material = Some(material);
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }
 
@@ -550,52 +668,50 @@ pub struct LightData {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Ligh {
+pub struct Ligh<'a> {
     pub form_id: u32,
-    pub edid: String,
+    pub edid: Cow<'a, str>,
     pub bounds: Option<Bounds>,
-    pub model: Option<String>,
-    pub full: Option<LString>,
+    pub model: Option<Cow<'a, str>>,
+    pub full: Option<LString<'a>>,
     pub fade: Option<f32>,
     pub data: Option<LightData>,
-    pub unknown: Vec<Unknown>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
 }
 
-impl RecordView for Ligh {
+impl<'a> RecordView<'a> for Ligh<'a> {
     const SIGNATURE: [u8; 4] = *b"LIGH";
-    fn decode(rec: &Record<'_>, loc: bool) -> Result<Self> {
-        let mut v = Ligh {
-            form_id: rec.form_id(),
-            ..Default::default()
-        };
-        v.unknown = walk(rec, b"LIGH", |sig, d| {
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Ligh, b"LIGH", body, v, |sig, d| {
             match sig {
-                b"EDID" => v.edid = zs(d),
+                b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
-                b"MODL" => v.model = Some(zs(d)),
-                b"FULL" => v.full = Some(decode_lstring(d, loc)?),
-                b"FNAM" => v.fade = Some(Cursor::new(d).f32()?),
+                b"MODL" => v.model = Some(text(d)),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"FNAM" => v.fade = Some(parse(d, |c| c.f32())?),
                 b"DATA" => {
-                    let mut c = Cursor::new(d);
-                    v.data = Some(LightData {
-                        time: c.i32()?,
-                        radius: c.u32()?,
-                        color: c.u32()?,
-                        flags: c.u32()?,
-                        falloff_exponent: c.f32()?,
-                        fov: c.f32()?,
-                        near_clip: c.f32()?,
-                        flicker_period: c.f32()?,
-                        flicker_intensity: c.f32()?,
-                        flicker_movement: c.f32()?,
-                        value: c.u32()?,
-                        weight: c.f32()?,
-                    });
+                    v.data = Some(parse(d, |c| {
+                        Ok(LightData {
+                            time: c.i32()?,
+                            radius: c.u32()?,
+                            color: c.u32()?,
+                            flags: c.u32()?,
+                            falloff_exponent: c.f32()?,
+                            fov: c.f32()?,
+                            near_clip: c.f32()?,
+                            flicker_period: c.f32()?,
+                            flicker_intensity: c.f32()?,
+                            flicker_movement: c.f32()?,
+                            value: c.u32()?,
+                            weight: c.f32()?,
+                        })
+                    })?)
                 }
                 _ => return Ok(false),
             }
             Ok(true)
-        })?;
-        Ok(v)
+        })
     }
 }

@@ -1,24 +1,36 @@
 //! Localized string tables (.STRINGS, .DLSTRINGS, .ILSTRINGS).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use sky_esp::decode_zstring;
 
 use crate::error::StringsError;
 
-/// A string field: inline text (non-localized plugin) or a table id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LString {
-    Inline(String),
-    Id(u32),
+/// Which strings file a localized field indexes (ids are per file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringTable {
+    /// `.STRINGS`: names (FULL).
+    Strings,
+    /// `.DLSTRINGS`: long text (DESC, book text).
+    DlStrings,
+    /// `.ILSTRINGS`: dialogue/info text.
+    IlStrings,
 }
 
-impl LString {
-    /// The text, looking ids up in `tables`. `None` if the id is unknown.
-    pub fn resolve<'a>(&'a self, tables: &'a StringTables) -> Option<&'a str> {
+/// A string field: inline text (non-localized plugin) or a table id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LString<'a> {
+    Inline(Cow<'a, str>),
+    Id { id: u32, table: StringTable },
+}
+
+impl LString<'_> {
+    /// The text, looking ids up in the field's own table of `tables`.
+    pub fn resolve<'s>(&'s self, tables: &'s StringTables) -> Option<&'s str> {
         match self {
             LString::Inline(s) => Some(s),
-            LString::Id(id) => tables.get(*id),
+            LString::Id { id, table } => tables.get(*table, *id),
         }
     }
 }
@@ -143,12 +155,14 @@ impl StringTables {
         })
     }
 
-    /// Looks an id up in .STRINGS, then .DLSTRINGS, then .ILSTRINGS.
-    pub fn get(&self, id: u32) -> Option<&str> {
-        self.strings
-            .get(id)
-            .or_else(|| self.dlstrings.get(id))
-            .or_else(|| self.ilstrings.get(id))
+    /// Looks `id` up in one specific table.
+    pub fn get(&self, table: StringTable, id: u32) -> Option<&str> {
+        match table {
+            StringTable::Strings => &self.strings,
+            StringTable::DlStrings => &self.dlstrings,
+            StringTable::IlStrings => &self.ilstrings,
+        }
+        .get(id)
     }
 }
 
@@ -216,9 +230,12 @@ mod tests {
         let s = build(&[(1, b"A")], false);
         let d = build(&[(2, b"B")], true);
         let t = StringTables::from_bytes(Some(&s), Some(&d), None).unwrap();
-        assert_eq!(LString::Id(1).resolve(&t), Some("A"));
-        assert_eq!(LString::Id(2).resolve(&t), Some("B"));
-        assert_eq!(LString::Id(3).resolve(&t), None);
+        let id = |id, table| LString::Id { id, table };
+        assert_eq!(id(1, StringTable::Strings).resolve(&t), Some("A"));
+        assert_eq!(id(2, StringTable::DlStrings).resolve(&t), Some("B"));
+        // Ids are per file: no cross-table lookups.
+        assert_eq!(id(1, StringTable::DlStrings).resolve(&t), None);
+        assert_eq!(id(2, StringTable::Strings).resolve(&t), None);
         assert_eq!(LString::Inline("x".into()).resolve(&t), Some("x"));
     }
 
