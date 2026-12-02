@@ -14,7 +14,17 @@ pub(crate) struct Hdr {
 
 impl Hdr {
     pub fn fourcc(cc: &[u8; 4], w: u32, h: u32, mips: u32) -> Hdr {
-        Hdr { w, h, mips, pf_flags: DDPF_FOURCC, fourcc: *cc, bpp: 0, masks: [0; 4], caps2: 0, dx10: None }
+        Hdr {
+            w,
+            h,
+            mips,
+            pf_flags: DDPF_FOURCC,
+            fourcc: *cc,
+            bpp: 0,
+            masks: [0; 4],
+            caps2: 0,
+            dx10: None,
+        }
     }
     pub fn bytes(&self) -> Vec<u8> {
         let mut v = Vec::new();
@@ -67,7 +77,10 @@ fn header_is_128_bytes() {
 fn dxt1_mip_chain() {
     let f = with_body(Hdr::fourcc(b"DXT1", 8, 8, 4).bytes(), 32 + 8 + 8 + 8);
     let d = Dds::parse(&f).unwrap();
-    assert_eq!((d.format(), d.width(), d.height(), d.mips(), d.faces()), (Format::Bc1, 8, 8, 4, 1));
+    assert_eq!(
+        (d.format(), d.width(), d.height(), d.mips(), d.faces()),
+        (Format::Bc1, 8, 8, 4, 1)
+    );
     assert_eq!(d.surface(0, 0).unwrap().len(), 32);
     assert_eq!(d.surface(0, 1).unwrap().len(), 8);
     assert_eq!(d.surface(0, 3).unwrap().len(), 8); // 1x1 still one block
@@ -99,7 +112,10 @@ fn dx10_bc7_srgb_array() {
     h.dx10 = Some((99, 0, 3));
     let f = with_body(h.bytes(), 48);
     let d = Dds::parse(&f).unwrap();
-    assert_eq!((d.format(), d.is_srgb(), d.faces(), d.is_cubemap()), (Format::Bc7, true, 3, false));
+    assert_eq!(
+        (d.format(), d.is_srgb(), d.faces(), d.is_cubemap()),
+        (Format::Bc7, true, 3, false)
+    );
     assert_eq!(d.surface(2, 0).unwrap().len(), 16);
 }
 
@@ -126,24 +142,55 @@ fn legacy_cubemap_face_major_order() {
 #[test]
 fn uncompressed_masks() {
     let mk = |flags, bpp, m: [u32; 4], n| {
-        let h = Hdr { w: 2, h: 2, mips: 1, pf_flags: flags, fourcc: [0; 4], bpp, masks: m, caps2: 0, dx10: None };
+        let h = Hdr {
+            w: 2,
+            h: 2,
+            mips: 1,
+            pf_flags: flags,
+            fourcc: [0; 4],
+            bpp,
+            masks: m,
+            caps2: 0,
+            dx10: None,
+        };
         let f = with_body(h.bytes(), n);
         Dds::parse(&f).map(|d| (d.format(), d.surface(0, 0).unwrap().len()))
     };
     let rgba = DDPF_RGB | DDPF_ALPHAPIXELS;
-    assert_eq!(mk(rgba, 32, [0xff0000, 0xff00, 0xff, 0xff000000], 16), Ok((Format::Bgra8, 16)));
-    assert_eq!(mk(rgba, 32, [0xff, 0xff00, 0xff0000, 0xff000000], 16), Ok((Format::Rgba8, 16)));
-    assert_eq!(mk(DDPF_RGB, 32, [0xff0000, 0xff00, 0xff, 0], 16), Ok((Format::Bgrx8, 16)));
-    assert_eq!(mk(DDPF_RGB, 24, [0xff0000, 0xff00, 0xff, 0], 12), Ok((Format::Bgr8, 12)));
-    assert_eq!(mk(DDPF_LUMINANCE, 8, [0xff, 0, 0, 0], 4), Ok((Format::L8, 4)));
-    assert!(matches!(mk(DDPF_RGB, 16, [0xf800, 0x7e0, 0x1f, 0], 8), Err(DdsError::Unsupported(_))));
+    assert_eq!(
+        mk(rgba, 32, [0xff0000, 0xff00, 0xff, 0xff000000], 16),
+        Ok((Format::Bgra8, 16))
+    );
+    assert_eq!(
+        mk(rgba, 32, [0xff, 0xff00, 0xff0000, 0xff000000], 16),
+        Ok((Format::Rgba8, 16))
+    );
+    assert_eq!(
+        mk(DDPF_RGB, 32, [0xff0000, 0xff00, 0xff, 0], 16),
+        Ok((Format::Bgrx8, 16))
+    );
+    assert_eq!(
+        mk(DDPF_RGB, 24, [0xff0000, 0xff00, 0xff, 0], 12),
+        Ok((Format::Bgr8, 12))
+    );
+    assert_eq!(
+        mk(DDPF_LUMINANCE, 8, [0xff, 0, 0, 0], 4),
+        Ok((Format::L8, 4))
+    );
+    assert!(matches!(
+        mk(DDPF_RGB, 16, [0xf800, 0x7e0, 0x1f, 0], 8),
+        Err(DdsError::Unsupported(_))
+    ));
 }
 
 #[test]
 fn errors_not_panics() {
     assert!(matches!(Dds::parse(&[]), Err(DdsError::Truncated { .. })));
     assert_eq!(Dds::parse(b"NOPE").unwrap_err(), DdsError::BadMagic);
-    let good = with_body(Hdr::fourcc(b"DXT5", 16, 16, 5).bytes(), 256 + 64 + 16 + 16 + 16);
+    let good = with_body(
+        Hdr::fourcc(b"DXT5", 16, 16, 5).bytes(),
+        256 + 64 + 16 + 16 + 16,
+    );
     assert!(Dds::parse(&good).is_ok());
     for n in 0..good.len() {
         assert!(Dds::parse(&good[..n]).is_err(), "len {n}");
@@ -184,4 +231,19 @@ fn garbage_never_panics() {
             }
         }
     }
+}
+
+#[test]
+fn volume_texture_layout() {
+    // 4x4x4 DXT1 volume with 3 mips: 4 slices * 8, 2 slices * 8, 1 slice * 8
+    let mut h = Hdr::fourcc(b"DXT1", 4, 4, 3);
+    h.caps2 = DDSCAPS2_VOLUME;
+    let mut b = h.bytes();
+    b[24..28].copy_from_slice(&4u32.to_le_bytes());
+    let f = with_body(b, 32 + 16 + 8);
+    let d = Dds::parse(&f).unwrap();
+    assert_eq!((d.depth(), d.faces()), (4, 1));
+    assert_eq!(d.surface(0, 0).unwrap().len(), 32);
+    assert_eq!(d.surface(0, 1).unwrap().len(), 16);
+    assert_eq!(d.surface(0, 2).unwrap().len(), 8);
 }

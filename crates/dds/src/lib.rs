@@ -82,7 +82,12 @@ impl Format {
     pub fn block_bytes(self) -> u32 {
         match self {
             Format::Bc1 | Format::Bc4 => 8,
-            Format::Bc2 | Format::Bc3 | Format::Bc5 | Format::Bc6hUf16 | Format::Bc6hSf16 | Format::Bc7 => 16,
+            Format::Bc2
+            | Format::Bc3
+            | Format::Bc5
+            | Format::Bc6hUf16
+            | Format::Bc6hSf16
+            | Format::Bc7 => 16,
             Format::Rgba8 | Format::Bgra8 | Format::Rgbx8 | Format::Bgrx8 => 4,
             Format::Rgb8 | Format::Bgr8 => 3,
             Format::L8 | Format::A8 | Format::R8 => 1,
@@ -116,7 +121,8 @@ const DDSCAPS2_VOLUME: u32 = 0x200000;
 const DX10_MISC_CUBE: u32 = 0x4;
 
 fn u32_at(d: &[u8], off: usize) -> u32 {
-    d.get(off..off + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    d.get(off..off + 4)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// A parsed DDS file borrowing its bytes.
@@ -126,6 +132,7 @@ pub struct Dds<'a> {
     srgb: bool,
     width: u32,
     height: u32,
+    depth: u32,
     mips: u32,
     faces: u32,
     cubemap: bool,
@@ -140,7 +147,10 @@ impl<'a> Dds<'a> {
             if data.len() >= 4 && &data[..4] != MAGIC {
                 return Err(DdsError::BadMagic);
             }
-            return Err(DdsError::Truncated { needed: (4 + HEADER_SIZE) as u64, have: data.len() });
+            return Err(DdsError::Truncated {
+                needed: (4 + HEADER_SIZE) as u64,
+                have: data.len(),
+            });
         }
         if &data[..4] != MAGIC {
             return Err(DdsError::BadMagic);
@@ -162,16 +172,19 @@ impl<'a> Dds<'a> {
             return Err(DdsError::BadHeader("too many mips"));
         }
         let caps2 = u32_at(data, 112);
-        if caps2 & DDSCAPS2_VOLUME != 0 {
-            return Err(DdsError::Unsupported("volume texture".into()));
-        }
+        let mut volume = caps2 & DDSCAPS2_VOLUME != 0;
         if u32_at(data, 76) != 32 {
             return Err(DdsError::BadHeader("pixel format size != 32"));
         }
         let pf_flags = u32_at(data, 80);
         let fourcc = &data[84..88];
         let bpp = u32_at(data, 88);
-        let masks = [u32_at(data, 92), u32_at(data, 96), u32_at(data, 100), u32_at(data, 104)];
+        let masks = [
+            u32_at(data, 92),
+            u32_at(data, 96),
+            u32_at(data, 100),
+            u32_at(data, 104),
+        ];
 
         let mut data_off = 4 + HEADER_SIZE;
         let mut array_size = 1u32;
@@ -180,15 +193,16 @@ impl<'a> Dds<'a> {
         let (format, srgb);
         if pf_flags & DDPF_FOURCC != 0 && fourcc == b"DX10" {
             if data.len() < data_off + DX10_SIZE {
-                return Err(DdsError::Truncated { needed: (data_off + DX10_SIZE) as u64, have: data.len() });
+                return Err(DdsError::Truncated {
+                    needed: (data_off + DX10_SIZE) as u64,
+                    have: data.len(),
+                });
             }
             let dxgi = u32_at(data, data_off);
             let dim = u32_at(data, data_off + 4);
             let misc = u32_at(data, data_off + 8);
             array_size = u32_at(data, data_off + 12);
-            if dim == 4 {
-                return Err(DdsError::Unsupported("3D texture".into()));
-            }
+            volume |= dim == 4;
             if array_size == 0 {
                 return Err(DdsError::BadHeader("array size 0"));
             }
@@ -202,6 +216,15 @@ impl<'a> Dds<'a> {
             (format, srgb) = (format_from_masks(pf_flags, bpp, masks)?, false);
         }
 
+        let depth = if volume {
+            u32_at(data, 24).clamp(1, MAX_DIM)
+        } else {
+            1
+        };
+        if volume {
+            cubemap = false;
+            array_size = 1;
+        }
         let faces = if cubemap {
             let per = if legacy_faces {
                 match (caps2 & DDSCAPS2_FACES).count_ones() {
@@ -211,7 +234,8 @@ impl<'a> Dds<'a> {
             } else {
                 6
             };
-            per.checked_mul(array_size).ok_or(DdsError::BadHeader("face count overflow"))?
+            per.checked_mul(array_size)
+                .ok_or(DdsError::BadHeader("face count overflow"))?
         } else {
             array_size
         };
@@ -219,7 +243,10 @@ impl<'a> Dds<'a> {
         let count = u64::from(faces) * u64::from(mips);
         let body = (data.len() - data_off) as u64;
         if count > body {
-            return Err(DdsError::Truncated { needed: data_off as u64 + count, have: data.len() });
+            return Err(DdsError::Truncated {
+                needed: data_off as u64 + count,
+                have: data.len(),
+            });
         }
         let mut surfaces = Vec::with_capacity(count as usize);
         let mut off = data_off as u64;
@@ -227,16 +254,30 @@ impl<'a> Dds<'a> {
             for m in 0..mips {
                 let w = (width >> m).max(1);
                 let h = (height >> m).max(1);
-                let sz = format.surface_size(w, h);
+                let sz = format.surface_size(w, h) * u64::from((depth >> m).max(1));
                 let end = off + sz;
                 if end > data.len() as u64 {
-                    return Err(DdsError::Truncated { needed: end, have: data.len() });
+                    return Err(DdsError::Truncated {
+                        needed: end,
+                        have: data.len(),
+                    });
                 }
                 surfaces.push((off as usize, sz as usize));
                 off = end;
             }
         }
-        Ok(Dds { format, srgb, width, height, mips, faces, cubemap, surfaces, data })
+        Ok(Dds {
+            format,
+            srgb,
+            width,
+            height,
+            depth,
+            mips,
+            faces,
+            cubemap,
+            surfaces,
+            data,
+        })
     }
 
     pub fn format(&self) -> Format {
@@ -251,6 +292,11 @@ impl<'a> Dds<'a> {
     }
     pub fn height(&self) -> u32 {
         self.height
+    }
+    /// Depth in slices (1 unless this is a volume texture). For volumes, a surface holds
+    /// all slices of that mip back to back.
+    pub fn depth(&self) -> u32 {
+        self.depth
     }
     pub fn mips(&self) -> u32 {
         self.mips
@@ -273,7 +319,9 @@ impl<'a> Dds<'a> {
             return Err(DdsError::OutOfRange { face, mip });
         }
         let (off, len) = self.surfaces[(face * self.mips + mip) as usize];
-        self.data.get(off..off + len).ok_or(DdsError::OutOfRange { face, mip })
+        self.data
+            .get(off..off + len)
+            .ok_or(DdsError::OutOfRange { face, mip })
     }
 }
 
@@ -284,7 +332,12 @@ fn format_from_fourcc(cc: &[u8]) -> Result<Format> {
         b"DXT5" => Format::Bc3,
         b"ATI1" | b"BC4U" => Format::Bc4,
         b"ATI2" | b"BC5U" => Format::Bc5,
-        _ => return Err(DdsError::Unsupported(format!("fourcc {:?}", String::from_utf8_lossy(cc)))),
+        _ => {
+            return Err(DdsError::Unsupported(format!(
+                "fourcc {:?}",
+                String::from_utf8_lossy(cc)
+            )));
+        }
     })
 }
 
@@ -319,7 +372,11 @@ fn format_from_dxgi(d: u32) -> Result<(Format, bool)> {
 fn format_from_masks(flags: u32, bpp: u32, m: [u32; 4]) -> Result<Format> {
     let [r, g, b, a] = m;
     let has_a = flags & DDPF_ALPHAPIXELS != 0 && a != 0;
-    let unsupported = || DdsError::Unsupported(format!("pixel format flags {flags:#x} bpp {bpp} masks {m:x?}"));
+    let unsupported = || {
+        DdsError::Unsupported(format!(
+            "pixel format flags {flags:#x} bpp {bpp} masks {m:x?}"
+        ))
+    };
     if flags & DDPF_RGB != 0 {
         return match (bpp, r, g, b) {
             (32, 0xff, 0xff00, 0xff0000) if has_a && a == 0xff00_0000 => Ok(Format::Rgba8),
