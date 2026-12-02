@@ -13,7 +13,11 @@ fn pixels(w: u32, h: u32, seed: u32, alpha: bool, noise: bool) -> Vec<u8> {
             let r = (100 + x * 100 / w.max(1)) as u8;
             let g = (80 + y * 100 / h.max(1)) as u8;
             let b = (60 + (x + y) / 2 + seed * 10) as u8;
-            let a = if alpha { (x * 255 / w.max(1)) as u8 } else { 255 };
+            let a = if alpha {
+                (x * 255 / w.max(1)) as u8
+            } else {
+                255
+            };
             if noise {
                 v.extend_from_slice(&[n, n.wrapping_mul(7), n.wrapping_mul(13), a]);
             } else {
@@ -30,8 +34,13 @@ fn box_down(src: &[u8], w: u32, h: u32) -> Vec<u8> {
     for y in 0..nh {
         for x in 0..nw {
             for c in 0..4 {
-                let at = |xx: u32, yy: u32| u32::from(src[((yy.min(h - 1) * w + xx.min(w - 1)) * 4 + c) as usize]);
-                let s = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                let at = |xx: u32, yy: u32| {
+                    u32::from(src[((yy.min(h - 1) * w + xx.min(w - 1)) * 4 + c) as usize])
+                };
+                let s = at(2 * x, 2 * y)
+                    + at(2 * x + 1, 2 * y)
+                    + at(2 * x, 2 * y + 1)
+                    + at(2 * x + 1, 2 * y + 1);
                 out.push((s / 4) as u8);
             }
         }
@@ -39,6 +48,7 @@ fn box_down(src: &[u8], w: u32, h: u32) -> Vec<u8> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build(
     fmt: OutFormat,
     srgb: bool,
@@ -74,7 +84,13 @@ fn build(
 
 fn converted(o: &sky_optimise::Outcome) -> (Target, f64, u64, u64) {
     match &o.decision {
-        Decision::Converted { to, psnr, before, after, .. } => (*to, *psnr, *before, *after),
+        Decision::Converted {
+            to,
+            psnr,
+            before,
+            after,
+            ..
+        } => (*to, *psnr, *before, *after),
         d => panic!("expected conversion, got {d:?}"),
     }
 }
@@ -89,7 +105,10 @@ fn opaque_bgrx_goes_to_bc1_keeping_mips_and_size() {
     assert!(after * 6 < before);
     let data = o.data.expect("data");
     let d = Dds::parse(&data).expect("parse");
-    assert_eq!((d.format(), d.width(), d.height(), d.mips()), (Format::Bc1, 64, 64, 7));
+    assert_eq!(
+        (d.format(), d.width(), d.height(), d.mips()),
+        (Format::Bc1, 64, 64, 7)
+    );
     assert!(!d.is_srgb());
 }
 
@@ -151,7 +170,10 @@ fn already_compressed_left_alone() {
         .data
         .expect("data");
     let again = optimise_texture(&packed, "textures/a_d.dds", &Options::default());
-    assert_eq!(again.decision, Decision::Skipped(SkipReason::NotUncompressedColour(Format::Bc1)));
+    assert_eq!(
+        again.decision,
+        Decision::Skipped(SkipReason::NotUncompressedColour(Format::Bc1))
+    );
     assert!(again.data.is_none());
 }
 
@@ -159,22 +181,39 @@ fn already_compressed_left_alone() {
 fn noisy_texture_fails_gate_and_is_kept() {
     let src = build(OutFormat::Bgrx8, false, 32, 32, 1, 1, false, true);
     let o = optimise_texture(&src, "textures/noise_d.dds", &Options::default());
-    assert!(matches!(o.decision, Decision::Skipped(SkipReason::BelowThreshold { .. })), "{:?}", o.decision);
+    assert!(
+        matches!(
+            o.decision,
+            Decision::Skipped(SkipReason::BelowThreshold { .. })
+        ),
+        "{:?}",
+        o.decision
+    );
     assert!(o.data.is_none());
 }
 
 #[test]
 fn thresholds_are_configurable() {
     let src = build(OutFormat::Bgrx8, false, 32, 32, 1, 1, false, false);
-    let strict = Options { bc1_psnr: 200.0, bc7_psnr: 200.0, ..Options::default() };
+    let strict = Options {
+        bc1_psnr: 200.0,
+        bc7_psnr: 200.0,
+        ..Options::default()
+    };
     let o = optimise_texture(&src, "textures/a_d.dds", &strict);
-    assert!(matches!(o.decision, Decision::Skipped(SkipReason::BelowThreshold { .. })));
+    assert!(matches!(
+        o.decision,
+        Decision::Skipped(SkipReason::BelowThreshold { .. })
+    ));
 }
 
 #[test]
 fn garbage_is_skipped_not_fatal() {
     let o = optimise_texture(b"nope", "textures/z.dds", &Options::default());
-    assert!(matches!(o.decision, Decision::Skipped(SkipReason::Unreadable(_))));
+    assert!(matches!(
+        o.decision,
+        Decision::Skipped(SkipReason::Unreadable(_))
+    ));
 }
 
 #[test]

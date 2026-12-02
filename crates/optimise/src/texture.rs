@@ -207,7 +207,8 @@ pub fn optimise_texture(data: &[u8], path: &str, opts: &Options) -> Outcome {
         Format::Bgrx8 | Format::Rgbx8 | Format::Bgr8 | Format::Rgb8 => false,
         other => return skip(SkipReason::NotUncompressedColour(other)),
     };
-    let layout_ok = dds.depth() == 1 && (dds.faces() == 1 || (dds.is_cubemap() && dds.faces() == 6));
+    let layout_ok =
+        dds.depth() == 1 && (dds.faces() == 1 || (dds.is_cubemap() && dds.faces() == 6));
     if !layout_ok {
         return skip(SkipReason::UnsupportedLayout);
     }
@@ -220,7 +221,7 @@ pub fn optimise_texture(data: &[u8], path: &str, opts: &Options) -> Outcome {
             match dds.decode_rgba8(f, m) {
                 Ok(px) => {
                     if has_alpha_channel && !any_alpha {
-                        any_alpha = px.chunks_exact(4).any(|p| p[3] != 255);
+                        any_alpha = px.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
                     }
                     mips.push(px);
                 }

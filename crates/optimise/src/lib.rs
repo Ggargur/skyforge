@@ -1,7 +1,10 @@
 //! Offline asset optimiser.
 
 pub mod ddswrite;
+mod run;
 mod texture;
+
+pub use run::{Error, FileResult, Report, Run, Summary, optimise_vfs};
 
 pub use texture::{Decision, Options, Outcome, SkipReason, Target, optimise_texture, psnr};
 
