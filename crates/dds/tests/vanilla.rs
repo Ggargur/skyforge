@@ -31,7 +31,9 @@ fn parse_every_vanilla_dds() {
     let mut cubemaps = 0;
     #[allow(unused_mut)]
     let mut decoded = 0u64;
-    for (_idx, p) in paths.iter().enumerate() {
+    for (idx, p) in paths.iter().enumerate() {
+        #[allow(unused_variables)]
+        let sample = idx % 50 == 0;
         let bytes = match vfs.read(p) {
             Ok(b) => b,
             Err(e) => {
@@ -55,7 +57,7 @@ fn parse_every_vanilla_dds() {
                 #[cfg(feature = "decode")]
                 {
                     // decode the smallest mip of face 0 to exercise every codec
-                    if _idx % 50 == 0 {
+                    if sample {
                         // full-size mip 0 on a sample so edge clipping is exercised
                         match d.decode_rgba8(0, 0) {
                             Ok(px)
