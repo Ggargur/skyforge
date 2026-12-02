@@ -1,0 +1,110 @@
+//! Clean-room parser for Skyrim Special Edition NIF meshes.
+//!
+//! Supports file version 20.2.0.7, user version 12, Bethesda stream
+//! version 100 (SSE). The layout follows the public niftools `nif.xml`
+//! documentation. Every block carries its size in the header, so block
+//! types this crate does not decode are kept as [`Block::Unknown`] and
+//! never prevent the rest of the file from loading.
+//!
+
+pub mod blocks;
+mod error;
+pub mod half;
+mod header;
+pub mod math;
+mod reader;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod testutil;
+
+pub use blocks::*;
+pub use error::{NifError, Result};
+pub use header::{BS_VERSION_SSE, Header, VERSION_20_2_0_7};
+pub use math::{Matrix33, Transform, Vec3};
+pub use reader::Ref;
+
+use reader::Reader;
+
+/// A parsed NIF file: header, blocks and root references.
+#[derive(Debug, Clone)]
+pub struct Nif {
+    header: Header,
+    blocks: Vec<Block>,
+    roots: Vec<Ref>,
+}
+
+impl Nif {
+    /// Parses a complete NIF file from memory.
+    pub fn parse(data: &[u8]) -> Result<Nif> {
+        let (header, mut off) = Header::parse(data)?;
+        let mut blocks = Vec::with_capacity(header.num_blocks());
+        for (i, &size) in header.block_sizes.iter().enumerate() {
+            let type_name = header.block_type(i).unwrap_or_default();
+            let size = size as usize;
+            let slice = off
+                .checked_add(size)
+                .and_then(|end| data.get(off..end))
+                .ok_or(NifError::Truncated {
+                    what: "block data",
+                    offset: off,
+                })?;
+            let block = blocks::parse_block(type_name, slice).map_err(|e| match e {
+                NifError::BlockSizeMismatch {
+                    declared, parsed, ..
+                } => NifError::BlockSizeMismatch {
+                    block: i,
+                    type_name: type_name.to_owned(),
+                    declared,
+                    parsed,
+                },
+                other => NifError::InBlock {
+                    block: i,
+                    type_name: type_name.to_owned(),
+                    source: Box::new(other),
+                },
+            })?;
+            blocks.push(block);
+            off += size;
+        }
+        let mut r = Reader::new(data.get(off..).unwrap_or(&[]), off);
+        let roots = r.ref_list("roots")?;
+        Ok(Nif {
+            header,
+            blocks,
+            roots,
+        })
+    }
+
+    /// The file header.
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// All blocks in file order.
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+
+    /// Block at index `i`.
+    pub fn block(&self, i: u32) -> Option<&Block> {
+        self.blocks.get(i as usize)
+    }
+
+    /// Indices of the root blocks listed in the footer.
+    pub fn root_refs(&self) -> &[Ref] {
+        &self.roots
+    }
+
+    /// Root blocks with their indices.
+    pub fn roots(&self) -> impl Iterator<Item = (u32, &Block)> {
+        self.roots
+            .iter()
+            .filter_map(|r| r.and_then(|i| Some((i, self.block(i)?))))
+    }
+
+    /// Type name of block `i` as recorded in the header.
+    pub fn type_name(&self, i: u32) -> Option<&str> {
+        self.header.block_type(i as usize)
+    }
+}
