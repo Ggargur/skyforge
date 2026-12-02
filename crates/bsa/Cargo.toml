@@ -1,0 +1,17 @@
+[package]
+name = "sky-bsa"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Clean-room reader (and optional writer) for Bethesda BSA v104/v105 archives"
+
+[features]
+default = []
+# Archive writer (used by tests and by the later asset optimiser).
+writer = []
+
+[dependencies]
+thiserror = { workspace = true }
+flate2 = { workspace = true }
+lz4_flex = { workspace = true }
+memmap2 = { workspace = true }
