@@ -64,14 +64,12 @@ impl Nif {
     }
 
     /// Geometry of the shape at block `i`; `Ok(None)` if it is not a shape.
+    /// The transform is the one along the first path reaching the shape.
     pub fn mesh(&self, i: u32) -> Result<Option<Mesh>> {
         let Some(b) = self.block(i) else {
             return Ok(None);
         };
-        let tf = self
-            .walk()
-            .find(|v| v.index == i)
-            .map_or(Transform::IDENTITY, |v| v.transform);
+        let tf = self.transform_of(i).unwrap_or(Transform::IDENTITY);
         self.build_mesh(i, b, tf)
     }
 

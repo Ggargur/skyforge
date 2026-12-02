@@ -17,13 +17,29 @@ pub struct Visit<'a> {
     pub transform: Transform,
 }
 
+/// Upper bound on the visits of one [`Walk`] over a file of `blocks` blocks.
+///
+/// Sharing a block between parents is legal, so a walk visits it once per
+/// parent path; a hostile file of stacked "diamonds" would otherwise have
+/// exponentially many paths. Real files stay far below this bound.
+pub(crate) fn max_visits(blocks: usize) -> usize {
+    blocks.saturating_mul(16).saturating_add(1024)
+}
+
 /// Depth-first, pre-order traversal of the scene graph starting at the
-/// footer roots. Follows `NiNode` children; every block is visited at most
-/// once, so malformed cyclic graphs terminate.
+/// footer roots, following `NiNode` children.
+///
+/// A block reachable through several parents is visited once per parent
+/// path, each time with that path's transform. A child that is already an
+/// ancestor on the current path is skipped, so cyclic files terminate; the
+/// total number of visits is also capped (see [`Nif::walk`]).
 pub struct Walk<'a> {
     nif: &'a Nif,
+    /// Pending `(index, parent, depth, parent transform)`.
     stack: Vec<(u32, Option<u32>, usize, Transform)>,
-    visited: Vec<bool>,
+    /// Blocks on the path from the root to the last visited block.
+    path: Vec<u32>,
+    budget: usize,
 }
 
 impl<'a> Iterator for Walk<'a> {
@@ -31,20 +47,24 @@ impl<'a> Iterator for Walk<'a> {
 
     fn next(&mut self) -> Option<Visit<'a>> {
         while let Some((index, parent, depth, parent_tf)) = self.stack.pop() {
-            let Some(seen) = self.visited.get_mut(index as usize) else {
-                continue;
-            };
-            if *seen {
+            // Pre-order DFS: entries at `depth` are children of path[..depth].
+            self.path.truncate(depth);
+            if self.path.contains(&index) {
                 continue;
             }
-            *seen = true;
             let Some(block) = self.nif.block(index) else {
                 continue;
             };
+            if self.budget == 0 {
+                self.stack.clear();
+                return None;
+            }
+            self.budget -= 1;
             let transform = match block.av_object() {
                 Some(av) => parent_tf.compose(&av.transform),
                 None => parent_tf,
             };
+            self.path.push(index);
             if let Block::Node(n) = block {
                 for c in n.children.iter().rev().flatten() {
                     self.stack.push((*c, Some(index), depth + 1, transform));
@@ -63,7 +83,9 @@ impl<'a> Iterator for Walk<'a> {
 }
 
 impl Nif {
-    /// Traverses the scene graph from the roots.
+    /// Traverses the scene graph from the roots. The number of visits is
+    /// capped at 16 per block (plus a small constant) to defuse files that
+    /// share blocks in exponentially many ways.
     pub fn walk(&self) -> Walk<'_> {
         let stack = self
             .root_refs()
@@ -75,7 +97,8 @@ impl Nif {
         Walk {
             nif: self,
             stack,
-            visited: vec![false; self.blocks().len()],
+            path: Vec::new(),
+            budget: max_visits(self.blocks().len()),
         }
     }
 
@@ -85,5 +108,20 @@ impl Nif {
             Some(Block::Node(n)) => &n.children,
             _ => &[],
         }
+    }
+
+    /// Root-space transform of block `i` along the first path that reaches
+    /// it; `None` if no root reaches it. Computed once, in a single walk.
+    pub fn transform_of(&self, i: u32) -> Option<Transform> {
+        let table = self.first_transforms.get_or_init(|| {
+            let mut t = vec![None; self.blocks().len()];
+            for v in self.walk() {
+                if let Some(slot @ None) = t.get_mut(v.index as usize) {
+                    *slot = Some(v.transform);
+                }
+            }
+            t
+        });
+        table.get(i as usize).copied().flatten()
     }
 }

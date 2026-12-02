@@ -99,3 +99,86 @@ fn walk_handles_non_node_roots() {
     assert_eq!(v.len(), 1);
     assert!(matches!(v[0].block, Block::Unknown { .. }));
 }
+
+#[test]
+fn shared_block_is_visited_once_per_parent_path() {
+    // Root(0) → [A(1, t=(1,0,0)), B(2, t=(0,5,0))]; both A and B → S(3).
+    let mut b = NifBuilder::new();
+    let mut w = W::new();
+    w.node(-1, &[1, 2]);
+    b.block("NiNode", w.take());
+    for t in [[1.0, 0.0, 0.0], [0.0, 5.0, 0.0]] {
+        let mut w = W::new();
+        w.av_object(-1, &[], t, 1.0).refs(&[3]).refs(&[]);
+        b.block("NiNode", w.take());
+    }
+    let mut w = W::new();
+    w.av_object(-1, &[], [0.0, 0.0, 2.0], 1.0)
+        .refs(&[])
+        .refs(&[]);
+    b.block("NiNode", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let s: Vec<_> = nif.walk().filter(|v| v.index == 3).collect();
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[0].parent, Some(1));
+    assert_eq!(s[0].transform.translation, [1.0, 0.0, 2.0]);
+    assert_eq!(s[1].parent, Some(2));
+    assert_eq!(s[1].transform.translation, [0.0, 5.0, 2.0]);
+}
+
+#[test]
+fn diamond_chains_cannot_explode_the_walk() {
+    // 24 stacked diamonds: 2^24 root-to-leaf paths.
+    let levels = 24;
+    let mut b = NifBuilder::new();
+    for l in 0..levels {
+        let top = 3 * l;
+        let mut w = W::new();
+        w.node(-1, &[top + 1, top + 2]);
+        b.block("NiNode", w.take());
+        for _ in 0..2 {
+            let mut w = W::new();
+            w.node(-1, &[top + 3]);
+            b.block("NiNode", w.take());
+        }
+    }
+    let mut w = W::new();
+    w.node(-1, &[]);
+    b.block("NiNode", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let n = nif.walk().count();
+    assert!(
+        n <= crate::scene::max_visits(nif.blocks().len()),
+        "{n} visits"
+    );
+}
+
+#[test]
+fn mesh_uses_the_first_path_transform() {
+    use super::{ShapeSpec, tri_shape, triangle_vertices};
+    let v = triangle_vertices();
+    let shape = || {
+        tri_shape(&ShapeSpec {
+            num_vertices: 3,
+            vertex_bytes: &v,
+            triangles: &[[0, 1, 2]],
+            ..ShapeSpec::default()
+        })
+        .take()
+    };
+    let mut b = NifBuilder::new();
+    let mut w = W::new();
+    w.av_object(-1, &[], [3.0, 0.0, 0.0], 1.0)
+        .refs(&[1])
+        .refs(&[]);
+    b.block("NiNode", w.take());
+    b.block("BSTriShape", shape());
+    b.block("BSTriShape", shape());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let m = nif.mesh(1).unwrap().unwrap();
+    assert_eq!(m.transform.translation, [3.0, 0.0, 0.0]);
+    // Block 2 is not reachable from a root: identity transform.
+    let m = nif.mesh(2).unwrap().unwrap();
+    assert_eq!(m.transform, crate::Transform::IDENTITY);
+    assert!(nif.mesh(0).unwrap().is_none());
+}

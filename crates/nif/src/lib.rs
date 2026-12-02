@@ -49,6 +49,8 @@ pub struct Nif {
     blocks: Vec<Block>,
     roots: Vec<Ref>,
     warnings: Vec<Warning>,
+    /// Lazily computed by [`Nif::transform_of`].
+    first_transforms: std::sync::OnceLock<Vec<Option<Transform>>>,
 }
 
 impl Nif {
@@ -98,6 +100,7 @@ impl Nif {
             blocks,
             roots,
             warnings,
+            first_transforms: std::sync::OnceLock::new(),
         })
     }
 
