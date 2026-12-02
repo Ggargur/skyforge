@@ -31,6 +31,18 @@ struct Cli {
     /// Minimum PSNR in dB for BC7 results.
     #[arg(long, default_value_t = 40.0)]
     bc7_psnr: f64,
+    /// Minimum PSNR in dB for BC7 results of non-colour maps (_n, _msn, _s, ...).
+    #[arg(long, default_value_t = 45.0)]
+    data_psnr: f64,
+    /// Minimum PSNR in dB of the alpha channel alone.
+    #[arg(long, default_value_t = 45.0)]
+    alpha_psnr: f64,
+    /// Alpha-test threshold that cutout textures must not cross.
+    #[arg(long, default_value_t = 128)]
+    alpha_threshold: u8,
+    /// BC1 quality level, 0 to 18.
+    #[arg(long, default_value_t = 10)]
+    bc1_level: u32,
     /// BC7 effort, 0 (fast) to 6 (slow).
     #[arg(long, default_value_t = 1)]
     bc7_level: u32,
@@ -40,6 +52,15 @@ struct Cli {
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if cli.archives.is_empty() && cli.loose.is_empty() {
+        return Err("no inputs: give at least one --archive or --loose".into());
+    }
+    if cli.bc7_level > 6 {
+        return Err("--bc7-level must be in 0..=6".into());
+    }
+    if cli.bc1_level > 18 {
+        return Err("--bc1-level must be in 0..=18".into());
+    }
     let mut b = Vfs::builder().archives(&cli.archives);
     for l in &cli.loose {
         b = b.loose_dir(l);
@@ -48,15 +69,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let opts = Options {
         bc1_psnr: cli.bc1_psnr,
         bc7_psnr: cli.bc7_psnr,
+        data_psnr: cli.data_psnr,
+        alpha_psnr: cli.alpha_psnr,
+        alpha_threshold: cli.alpha_threshold,
         bc7_level: cli.bc7_level,
+        bc1_level: cli.bc1_level,
         prefer_bc7: cli.prefer_bc7,
-        ..Options::default()
     };
     let t = Instant::now();
     let run = optimise_vfs(&vfs, &opts, cli.limit)?;
     let s = run.report.summary();
     if run.converted_count() > 0 {
         run.write(&cli.out)?;
+    } else {
+        println!("nothing to write: no texture was converted");
     }
     if let Some(p) = &cli.report {
         std::fs::write(p, run.report.to_tsv())?;

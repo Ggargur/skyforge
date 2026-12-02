@@ -48,7 +48,31 @@ fn sample_of_vanilla_uncompressed_textures() {
         .par_iter()
         .map(|&p| {
             let bytes = vfs.read(p).expect("read");
-            optimise_texture(&bytes, p, &opts).decision
+            let o = optimise_texture(&bytes, p, &opts);
+            if let Some(out) = &o.data {
+                let a = Dds::parse(&bytes).expect("src");
+                let b = Dds::parse(out).expect("out");
+                assert_eq!(
+                    (
+                        a.width(),
+                        a.height(),
+                        a.mips(),
+                        a.faces(),
+                        a.is_srgb(),
+                        a.is_cubemap()
+                    ),
+                    (
+                        b.width(),
+                        b.height(),
+                        b.mips(),
+                        b.faces(),
+                        b.is_srgb(),
+                        b.is_cubemap()
+                    ),
+                    "{p}"
+                );
+            }
+            o.decision
         })
         .collect();
     let (mut before, mut after, mut skipped_q, mut skipped_o) = (0u64, 0u64, 0, 0);
@@ -95,5 +119,16 @@ fn sample_of_vanilla_uncompressed_textures() {
         q(1.0)
     );
     assert!(psnrs.iter().all(|&p| p >= 36.0));
+    eprintln!(
+        "{:?}",
+        results
+            .iter()
+            .filter_map(|r| match r {
+                Decision::Skipped(s) => Some(format!("{s:?}")),
+                _ => None,
+            })
+            .take(10)
+            .collect::<Vec<_>>()
+    );
     assert!(after < before);
 }

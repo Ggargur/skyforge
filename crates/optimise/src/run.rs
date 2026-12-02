@@ -144,6 +144,8 @@ impl Run {
 }
 
 /// Optimise every `textures/**.dds` reachable through `vfs` (at most `limit` files when given).
+/// Paths are stored as the VFS reports them (lowercase, `/`); BSA lookup is case-insensitive,
+/// so the engine still resolves them.
 /// Source files are never touched; converted files are collected into a new BSA v105.
 pub fn optimise_vfs(vfs: &Vfs, opts: &Options, limit: Option<usize>) -> Result<Run, Error> {
     let mut paths: Vec<&str> = vfs

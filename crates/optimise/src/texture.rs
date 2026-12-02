@@ -9,10 +9,16 @@ use crate::ddswrite::{DdsImage, OutFormat};
 /// Tunables for the optimiser.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Minimum mip-0 PSNR (dB) for a BC1 result to be accepted.
+    /// Minimum RGB PSNR (dB) of the worst mip of the worst face for a BC1 result.
     pub bc1_psnr: f64,
-    /// Minimum mip-0 PSNR (dB) for a BC7 result to be accepted.
+    /// Same, for a BC7 result of a diffuse colour map.
     pub bc7_psnr: f64,
+    /// Same, for BC7 results of non-colour maps (`_n`, `_msn`, `_s`, ...).
+    pub data_psnr: f64,
+    /// Minimum PSNR (dB) of the alpha channel alone, worst mip, when the texture has alpha.
+    pub alpha_psnr: f64,
+    /// Alpha-test threshold; cutout textures must not have any texel cross it.
+    pub alpha_threshold: u8,
     /// BC7 effort, 0 (fastest) to 6 (slowest).
     pub bc7_level: u32,
     /// BC1 quality level, 0 to 18.
@@ -26,6 +32,9 @@ impl Default for Options {
         Options {
             bc1_psnr: 36.0,
             bc7_psnr: 40.0,
+            data_psnr: 45.0,
+            alpha_psnr: 45.0,
+            alpha_threshold: 128,
             bc7_level: 1,
             bc1_level: 10,
             prefer_bc7: false,
@@ -64,8 +73,12 @@ pub enum SkipReason {
     UnsupportedLayout,
     /// The file could not be parsed or decoded.
     Unreadable(String),
-    /// Best encoding fell below the quality threshold.
+    /// Best encoding fell below the RGB quality threshold.
     BelowThreshold { target: Target, psnr: f64 },
+    /// RGB was fine but the alpha channel PSNR fell below its threshold.
+    AlphaBelowThreshold { psnr: f64 },
+    /// Cutout texture where `texels` texels would cross the alpha-test threshold.
+    AlphaCutoutCrossed { texels: u64 },
     /// The result would not be smaller.
     NotSmaller,
     /// Encoder failure.
@@ -78,7 +91,7 @@ pub enum Decision {
     Converted {
         from: Format,
         to: Target,
-        /// Worst mip-0 PSNR over all faces.
+        /// Worst RGB PSNR over all mips of all faces.
         psnr: f64,
         before: u64,
         after: u64,
@@ -120,8 +133,58 @@ pub fn psnr(a: &[u8], b: &[u8]) -> f64 {
     10.0 * (255.0f64 * 255.0 / mse).log10()
 }
 
-fn is_normal_map(path: &str) -> bool {
-    path.to_ascii_lowercase().ends_with("_n.dds")
+/// Suffixes (UESP naming) of maps that hold data rather than colour: normals, model-space
+/// normals, specular, glow, environment, parallax/height, subsurface, metalness, masks.
+const DATA_SUFFIXES: &[&str] = &[
+    "n", "msn", "s", "g", "e", "p", "sk", "m", "em", "b", "h", "l", "envmask", "mask",
+];
+
+/// True for diffuse colour maps (`_d` or no recognised suffix); only these may use BC1.
+fn is_colour_map(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".dds").unwrap_or(&lower);
+    let name = stem.rsplit('/').next().unwrap_or(stem);
+    match name.rsplit_once('_') {
+        Some((_, suffix)) => !DATA_SUFFIXES.contains(&suffix),
+        None => true,
+    }
+}
+
+fn psnr_channels(a: &[u8], b: &[u8], channels: &[usize]) -> f64 {
+    let mut sum = 0u64;
+    let mut n = 0u64;
+    for (x, y) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+        for &c in channels {
+            let d = i64::from(x[c]) - i64::from(y[c]);
+            sum += (d * d) as u64;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    if sum == 0 {
+        return f64::INFINITY;
+    }
+    10.0 * (255.0f64 * 255.0 / (sum as f64 / n as f64)).log10()
+}
+
+/// Alpha that is almost all fully transparent or fully opaque is used for alpha testing.
+fn is_cutout(rgba: &[u8]) -> bool {
+    let px = rgba.as_chunks::<4>().0;
+    let extreme = px.iter().filter(|p| p[3] <= 16 || p[3] >= 239).count();
+    let low = px.iter().any(|p| p[3] <= 16);
+    let high = px.iter().any(|p| p[3] >= 239);
+    low && high && extreme * 10 >= px.len() * 9
+}
+
+fn crossings(src: &[u8], dec: &[u8], threshold: u8) -> u64 {
+    src.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dec.as_chunks::<4>().0)
+        .filter(|(a, b)| (a[3] >= threshold) != (b[3] >= threshold))
+        .count() as u64
 }
 
 fn encode_surface(
@@ -151,14 +214,20 @@ fn encode_surface(
 
 struct Encoded {
     bytes: Vec<u8>,
-    psnr: f64,
+    /// Worst RGB PSNR over every mip of every face.
+    rgb: f64,
+    /// Worst alpha PSNR over every mip of every face.
+    alpha: f64,
+    /// Texels crossing the alpha-test threshold (cutout textures only).
+    crossed: u64,
 }
 
-/// Encode every surface, rebuild the DDS, and measure mip-0 PSNR per face.
+/// Encode every surface, rebuild the DDS, and measure every mip of every face.
 fn try_target(
     src: &Dds<'_>,
     rgba: &[Vec<Vec<u8>>],
     target: Target,
+    cutout: bool,
     opts: &Options,
 ) -> Result<Encoded, String> {
     let mut surfaces = Vec::new();
@@ -187,12 +256,25 @@ fn try_target(
     {
         return Err("output layout differs from source".into());
     }
-    let mut worst = f64::INFINITY;
+    let (mut rgb, mut alpha, mut crossed) = (f64::INFINITY, f64::INFINITY, 0u64);
     for (f, face) in rgba.iter().enumerate() {
-        let dec = out.decode_rgba8(f as u32, 0).map_err(|e| e.to_string())?;
-        worst = worst.min(psnr(&face[0], &dec));
+        for (m, px) in face.iter().enumerate() {
+            let dec = out
+                .decode_rgba8(f as u32, m as u32)
+                .map_err(|e| e.to_string())?;
+            rgb = rgb.min(psnr_channels(px, &dec, &[0, 1, 2]));
+            alpha = alpha.min(psnr_channels(px, &dec, &[3]));
+            if cutout {
+                crossed += crossings(px, &dec, opts.alpha_threshold);
+            }
+        }
     }
-    Ok(Encoded { bytes, psnr: worst })
+    Ok(Encoded {
+        bytes,
+        rgb,
+        alpha,
+        crossed,
+    })
 }
 
 /// Apply the policy to one DDS file.
@@ -231,45 +313,60 @@ pub fn optimise_texture(data: &[u8], path: &str, opts: &Options) -> Outcome {
         rgba.push(mips);
     }
 
-    // Policy: alpha or normal maps need BC7; opaque colour tries BC1 first.
+    // Policy: BC1 is for opaque diffuse colour maps only. BC1 is therefore only reached
+    // when every texel of every mip is alpha 255 (any_alpha is false). Everything else,
+    // including every non-colour suffix, goes to BC7 with its own gate.
+    let colour = is_colour_map(path);
+    let cutout = any_alpha && rgba.iter().flatten().any(|px| is_cutout(px));
     let mut plan = Vec::new();
-    if any_alpha || is_normal_map(path) || opts.prefer_bc7 {
-        plan.push(Target::Bc7);
-    } else {
+    if colour && !any_alpha && !opts.prefer_bc7 {
         plan.push(Target::Bc1);
-        plan.push(Target::Bc7);
     }
+    plan.push(Target::Bc7);
 
     let before = data.len() as u64;
     let mut last_fail = None;
     for target in plan {
-        let threshold = match target {
-            Target::Bc1 => opts.bc1_psnr,
-            Target::Bc7 => opts.bc7_psnr,
+        let threshold = match (target, colour) {
+            (Target::Bc1, _) => opts.bc1_psnr,
+            (Target::Bc7, true) => opts.bc7_psnr,
+            (Target::Bc7, false) => opts.data_psnr,
         };
-        match try_target(&dds, &rgba, target, opts) {
+        let enc = match try_target(&dds, &rgba, target, cutout, opts) {
             Err(e) => return skip(SkipReason::EncodeFailed(e)),
-            Ok(enc) if enc.psnr >= threshold => {
-                let after = enc.bytes.len() as u64;
-                if after >= before {
-                    return skip(SkipReason::NotSmaller);
-                }
-                return Outcome {
-                    decision: Decision::Converted {
-                        from: fmt,
-                        to: target,
-                        psnr: enc.psnr,
-                        before,
-                        after,
-                    },
-                    data: Some(enc.bytes),
-                };
-            }
-            Ok(enc) => last_fail = Some((target, enc.psnr)),
+            Ok(enc) => enc,
+        };
+        if enc.rgb < threshold {
+            last_fail = Some(SkipReason::BelowThreshold {
+                target,
+                psnr: enc.rgb,
+            });
+            continue;
         }
+        if any_alpha && enc.alpha < opts.alpha_psnr {
+            last_fail = Some(SkipReason::AlphaBelowThreshold { psnr: enc.alpha });
+            continue;
+        }
+        if enc.crossed > 0 {
+            last_fail = Some(SkipReason::AlphaCutoutCrossed {
+                texels: enc.crossed,
+            });
+            continue;
+        }
+        let after = enc.bytes.len() as u64;
+        if after >= before {
+            return skip(SkipReason::NotSmaller);
+        }
+        return Outcome {
+            decision: Decision::Converted {
+                from: fmt,
+                to: target,
+                psnr: enc.rgb,
+                before,
+                after,
+            },
+            data: Some(enc.bytes),
+        };
     }
-    match last_fail {
-        Some((target, psnr)) => skip(SkipReason::BelowThreshold { target, psnr }),
-        None => skip(SkipReason::UnsupportedLayout),
-    }
+    skip(last_fail.unwrap_or(SkipReason::UnsupportedLayout))
 }
