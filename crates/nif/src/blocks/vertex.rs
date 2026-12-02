@@ -113,7 +113,16 @@ fn f(v: &[u8], o: usize) -> f32 {
 }
 
 /// Decodes `count` vertices of `desc` from `data`.
-pub(crate) fn decode(desc: VertexDesc, data: &[u8], count: usize) -> Result<VertexBuffer> {
+/// Decodes `count` packed vertices. `sse` selects the Skyrim SE layout
+/// (`BSVertexDataSSE` in nif.xml), whose positions are always 32-bit floats
+/// whatever the `FULL_PRECISION` flag says; otherwise (FO4-style streams)
+/// that flag chooses between float and half positions.
+pub(crate) fn decode(
+    desc: VertexDesc,
+    data: &[u8],
+    count: usize,
+    sse: bool,
+) -> Result<VertexBuffer> {
     let stride = desc.vertex_size();
     let a = desc.attributes();
     let invalid = || NifError::Invalid {
@@ -123,7 +132,7 @@ pub(crate) fn decode(desc: VertexDesc, data: &[u8], count: usize) -> Result<Vert
     if count > 0 && stride == 0 {
         return Err(invalid());
     }
-    let full = a.has(VertexAttributes::FULL_PRECISION);
+    let full = sse || a.has(VertexAttributes::FULL_PRECISION);
     let has_tangents = a.has(VertexAttributes::TANGENTS);
     // Every present attribute must fit inside the stride.
     let mut fields: Vec<(usize, usize)> = Vec::new();
@@ -241,27 +250,47 @@ mod tests {
     #[test]
     fn decodes_second_uv_set() {
         let d = desc(VertexAttributes::VERTEX | VertexAttributes::UVS | VertexAttributes::UVS_2);
-        assert_eq!(d.vertex_size(), 16);
-        assert_eq!(d.uv2_offset(), 12);
-        // pos (0,0,0) + w, uv (0, 1), uv2 (0.5, 2)
-        let v: Vec<u8> = [0u16, 0, 0, 0, 0, 0x3c00, 0x3800, 0x4000]
-            .iter()
-            .flat_map(|x| x.to_le_bytes())
-            .collect();
-        let vb = decode(d, &v, 1).unwrap();
+        assert_eq!(d.vertex_size(), 24);
+        assert_eq!(d.uv2_offset(), 20);
+        // pos (0,0,0) + w as floats, uv (0, 1), uv2 (0.5, 2)
+        let mut v = vec![0u8; 16];
+        for x in [0u16, 0x3c00, 0x3800, 0x4000] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        let vb = decode(d, &v, 1, true).unwrap();
         assert_eq!(vb.uvs, vec![[0.0, 1.0]]);
         assert_eq!(vb.uvs2, vec![[0.5, 2.0]]);
     }
 
     #[test]
+    fn sse_positions_are_full_precision_without_the_flag() {
+        // SSE (BS 100) always stores `Vector3 + Bitangent X` as floats
+        // (nif.xml BSVertexDataSSE); the FULL_PRECISION flag is often clear.
+        let flags = VertexAttributes::VERTEX | VertexAttributes::UVS;
+        // stride 20, uv at offset 16
+        let d = VertexDesc((u64::from(flags) << 44) | (4 << 8) | 5);
+        let mut v = Vec::new();
+        for x in [1.0f32, -2.0, 57.5, 0.25] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v.extend_from_slice(&0x3800u16.to_le_bytes());
+        v.extend_from_slice(&0x3c00u16.to_le_bytes());
+        let vb = decode(d, &v, 1, true).unwrap();
+        assert_eq!(vb.positions, vec![[1.0, -2.0, 57.5]]);
+        assert_eq!(vb.uvs, vec![[0.5, 1.0]]);
+    }
+
+    #[test]
     fn decodes_half_precision_positions() {
-        let d = desc(VertexAttributes::VERTEX | VertexAttributes::UVS);
+        // FO4-style stream: 8-byte half positions, uv at offset 8, stride 12.
+        let flags = VertexAttributes::VERTEX | VertexAttributes::UVS;
+        let d = VertexDesc((u64::from(flags) << 44) | (2 << 8) | 3);
         // pos (1, -2, 0.5) as halves, w unused, uv (0.5, 1)
         let v: Vec<u8> = [0x3c00u16, 0xc000, 0x3800, 0, 0x3800, 0x3c00]
             .iter()
             .flat_map(|x| x.to_le_bytes())
             .collect();
-        let vb = decode(d, &v, 1).unwrap();
+        let vb = decode(d, &v, 1, false).unwrap();
         assert_eq!(vb.positions, vec![[1.0, -2.0, 0.5]]);
         assert_eq!(vb.uvs, vec![[0.5, 1.0]]);
         assert!(vb.normals.is_empty());
@@ -291,7 +320,7 @@ mod tests {
             v.extend_from_slice(&w.to_le_bytes());
         }
         v.extend_from_slice(&[7, 0, 0, 0]);
-        let vb = decode(d, &v, 1).unwrap();
+        let vb = decode(d, &v, 1, false).unwrap();
         assert_eq!(vb.positions, vec![[1.0, 2.0, 3.0]]);
         assert_eq!(vb.uvs, vec![[1.0, 0.0]]);
         assert_eq!(vb.normals, vec![[1.0, -1.0, 1.0]]);
@@ -308,12 +337,12 @@ mod tests {
         let d = VertexDesc(
             2 | (4 << 8) | (u64::from(VertexAttributes::VERTEX | VertexAttributes::UVS) << 44),
         );
-        assert!(decode(d, &[0; 64], 2).is_err());
+        assert!(decode(d, &[0; 64], 2, false).is_err());
     }
 
     #[test]
     fn rejects_short_data() {
         let d = desc(VertexAttributes::VERTEX | VertexAttributes::FULL_PRECISION);
-        assert!(decode(d, &[0; 20], 2).is_err());
+        assert!(decode(d, &[0; 20], 2, false).is_err());
     }
 }

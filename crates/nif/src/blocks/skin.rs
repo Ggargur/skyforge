@@ -284,7 +284,7 @@ pub(crate) fn parse_partition(r: &mut Reader, ctx: &Ctx) -> Result<NiSkinPartiti
                 value: desc.0,
             });
         }
-        (desc, vertex_size, vertex::decode(desc, raw, count)?)
+        (desc, vertex_size, vertex::decode(desc, raw, count, true)?)
     } else {
         (VertexDesc::default(), 0, VertexBuffer::default())
     };

@@ -115,7 +115,7 @@ pub(crate) fn parse(kind: &'static str, r: &mut Reader, ctx: &Ctx) -> Result<BST
             });
         }
         let raw = r.bytes(stride * nv, "vertex data")?;
-        let vertices = vertex::decode(vertex_desc, raw, nv)?;
+        let vertices = vertex::decode(vertex_desc, raw, nv, ctx.bs_version < 130)?;
         (vertices, read_triangles(r, nt)?)
     } else {
         (VertexBuffer::default(), Vec::new())

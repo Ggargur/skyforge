@@ -184,13 +184,14 @@ impl NifBuilder {
 
 /// Builds a vertex descriptor from attribute flags using the standard
 /// sequential SSE layout (position, uv, normal, tangent, colour, skin, eye).
+/// SSE positions are always `Vector3 + float` (16 bytes).
 pub(crate) fn vertex_desc(flags: u16) -> crate::blocks::VertexDesc {
     use crate::blocks::VertexAttributes as A;
     let a = A(flags);
     let mut off = 0usize;
     let mut d: u64 = u64::from(flags) << 44;
     if a.has(A::VERTEX) {
-        off += if a.has(A::FULL_PRECISION) { 16 } else { 8 };
+        off += 16;
     }
     let mut place = |shift: u32, size: usize, present: bool| {
         if present {
