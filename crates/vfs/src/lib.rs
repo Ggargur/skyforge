@@ -84,7 +84,8 @@ impl VfsBuilder {
         I: IntoIterator<Item = P>,
         P: AsRef<Path>,
     {
-        self.archives.extend(paths.into_iter().map(|p| p.as_ref().to_path_buf()));
+        self.archives
+            .extend(paths.into_iter().map(|p| p.as_ref().to_path_buf()));
         self
     }
 
@@ -101,7 +102,10 @@ impl VfsBuilder {
         let mut mounted = Vec::with_capacity(self.archives.len());
         let mut index: HashMap<String, Entry> = HashMap::new();
         for (i, path) in self.archives.into_iter().enumerate() {
-            let archive = Archive::open(&path).map_err(|source| VfsError::Archive { path: path.clone(), source })?;
+            let archive = Archive::open(&path).map_err(|source| VfsError::Archive {
+                path: path.clone(),
+                source,
+            })?;
             index.reserve(archive.len());
             for f in archive.files() {
                 index.insert(normalize_path(f.path()), Entry::Archive(i));
@@ -111,13 +115,22 @@ impl VfsBuilder {
         for root in &self.loose {
             walk_loose(root, root, &mut index)?;
         }
-        Ok(Vfs { archives: mounted, index })
+        Ok(Vfs {
+            archives: mounted,
+            index,
+        })
     }
 }
 
 fn walk_loose(root: &Path, dir: &Path, index: &mut HashMap<String, Entry>) -> Result<()> {
-    let io = |source| VfsError::Io { path: dir.to_path_buf(), source };
-    let mut entries: Vec<_> = fs::read_dir(dir).map_err(io)?.collect::<std::io::Result<_>>().map_err(io)?;
+    let io = |source| VfsError::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(io)?
+        .collect::<std::io::Result<_>>()
+        .map_err(io)?;
     // Deterministic winner if two files differ only by case.
     entries.sort_by_key(fs::DirEntry::file_name);
     for e in entries {
@@ -128,7 +141,8 @@ fn walk_loose(root: &Path, dir: &Path, index: &mut HashMap<String, Entry>) -> Re
             continue;
         }
         // Follow symlinks to files only (directory symlinks could loop).
-        let is_file = ft.is_file() || (ft.is_symlink() && fs::metadata(&p).is_ok_and(|m| m.is_file()));
+        let is_file =
+            ft.is_file() || (ft.is_symlink() && fs::metadata(&p).is_ok_and(|m| m.is_file()));
         if !is_file {
             continue;
         }
@@ -182,12 +196,16 @@ impl Vfs {
         let key = normalize_path(path);
         match self.index.get(&key) {
             None => Err(VfsError::NotFound(key)),
-            Some(Entry::Loose(p)) => {
-                fs::read(p).map(Cow::Owned).map_err(|source| VfsError::Io { path: p.clone(), source })
-            }
+            Some(Entry::Loose(p)) => fs::read(p).map(Cow::Owned).map_err(|source| VfsError::Io {
+                path: p.clone(),
+                source,
+            }),
             Some(Entry::Archive(i)) => {
                 let m = &self.archives[*i];
-                let archive_err = |source| VfsError::Archive { path: m.path.clone(), source };
+                let archive_err = |source| VfsError::Archive {
+                    path: m.path.clone(),
+                    source,
+                };
                 match m.archive.get(&key) {
                     Some(entry) => m.archive.read(entry).map_err(archive_err),
                     None => Err(VfsError::NotFound(key)),
@@ -204,7 +222,10 @@ impl Vfs {
         if !p.is_empty() && !p.ends_with('/') {
             p.push('/');
         }
-        self.index.keys().map(String::as_str).filter(move |k| k.starts_with(&p))
+        self.index
+            .keys()
+            .map(String::as_str)
+            .filter(move |k| k.starts_with(&p))
     }
 }
 
@@ -212,10 +233,14 @@ impl Vfs {
 /// `<Plugin> - Textures.bsa`, matched case-insensitively inside `data_dir`.
 /// Only existing files are returned, in load (priority) order.
 pub fn archives_for_plugin(data_dir: &Path, plugin_name: &str) -> Vec<PathBuf> {
-    let stem = Path::new(plugin_name).file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_lowercase());
+    let stem = Path::new(plugin_name)
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().to_lowercase());
     let wanted = [format!("{stem}.bsa"), format!("{stem} - textures.bsa")];
     let mut found: [Option<PathBuf>; 2] = [None, None];
-    let Ok(rd) = fs::read_dir(data_dir) else { return Vec::new() };
+    let Ok(rd) = fs::read_dir(data_dir) else {
+        return Vec::new();
+    };
     let mut names: Vec<_> = rd.filter_map(std::result::Result::ok).collect();
     names.sort_by_key(fs::DirEntry::file_name);
     for e in names {

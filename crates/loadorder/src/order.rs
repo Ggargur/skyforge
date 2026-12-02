@@ -118,7 +118,9 @@ impl LoadOrder {
         plugins.sort_by_key(|p| {
             (
                 !p.is_master,
-                rank.get(&p.name.to_ascii_lowercase()).copied().unwrap_or(usize::MAX),
+                rank.get(&p.name.to_ascii_lowercase())
+                    .copied()
+                    .unwrap_or(usize::MAX),
             )
         });
 
@@ -226,14 +228,11 @@ impl LoadOrder {
         let slot = (raw >> 24) as u8;
         let local = raw & FULL_ID_MASK;
         let target = match usize::from(slot).cmp(&plugin.masters.len()) {
-            std::cmp::Ordering::Less => {
-                self.master_slots[plugin_idx][usize::from(slot)].ok_or_else(|| {
-                    Error::MissingMaster {
-                        plugin: plugin.name.clone(),
-                        master: plugin.masters[usize::from(slot)].clone(),
-                    }
-                })?
-            }
+            std::cmp::Ordering::Less => self.master_slots[plugin_idx][usize::from(slot)]
+                .ok_or_else(|| Error::MissingMaster {
+                    plugin: plugin.name.clone(),
+                    master: plugin.masters[usize::from(slot)].clone(),
+                })?,
             std::cmp::Ordering::Equal => plugin_idx,
             std::cmp::Ordering::Greater => {
                 return Err(Error::BadModIndex {

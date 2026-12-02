@@ -13,7 +13,9 @@ fn real_data_masters_all_resolve() {
         .map(|e| e.path())
         .filter(|p| {
             p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                ["esm", "esl", "esp"].iter().any(|x| e.eq_ignore_ascii_case(x))
+                ["esm", "esl", "esp"]
+                    .iter()
+                    .any(|x| e.eq_ignore_ascii_case(x))
             })
         })
         .collect();
@@ -36,5 +38,10 @@ fn real_data_masters_all_resolve() {
             refs += 1;
         }
     }
-    println!("{} plugins, {} master refs resolved, legacy_fits={}", lo.len(), refs, lo.legacy_fits());
+    println!(
+        "{} plugins, {} master refs resolved, legacy_fits={}",
+        lo.len(),
+        refs,
+        lo.legacy_fits()
+    );
 }
