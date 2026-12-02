@@ -1,0 +1,455 @@
+//! Interior cell assembly.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use sky_esp::Signature;
+use sky_loadorder::GlobalFormId;
+use sky_records::items::LightData;
+use sky_records::world::Placed;
+use sky_records::{Cell, Ligh, RecordBody, RecordView, Refr, world_model};
+
+use crate::error::{Error, Result};
+use crate::index::{IdMap, Loc, World};
+
+/// Record header flag: the record is deleted.
+const FLAG_DELETED: u32 = 0x0000_0020;
+/// Record header flag: the reference starts disabled.
+const FLAG_INITIALLY_DISABLED: u32 = 0x0000_0800;
+/// Record header flag: persistent reference.
+const FLAG_PERSISTENT: u32 = 0x0000_0400;
+/// `XESP` flag: set enable state to the opposite of the parent's.
+const XESP_OPPOSITE: u8 = 0x01;
+
+/// Cell lighting (`XCLL`), owned copy of the record data.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CellLighting {
+    pub ambient: u32,
+    pub directional: u32,
+    pub fog_near_color: u32,
+    pub fog_near: f32,
+    pub fog_far: f32,
+    pub directional_rot_xy: i32,
+    pub directional_rot_z: i32,
+    pub directional_fade: f32,
+    pub fog_clip_distance: f32,
+    pub fog_power: f32,
+    /// Directional ambient cube (+X, -X, +Y, -Y, +Z, -Z); SSE only.
+    pub ambient_cube: Option<[u32; 6]>,
+    /// Bytes after the ambient cube, undecoded.
+    pub tail: Vec<u8>,
+}
+
+/// World transform parts as stored. See the crate docs for the rotation
+/// convention; [`rotation_matrix`] converts it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform {
+    pub position: [f32; 3],
+    /// Euler angles in radians, `R = Rz * Ry * Rx`.
+    pub rotation: [f32; 3],
+    pub scale: f32,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Transform {
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: 1.0,
+        }
+    }
+}
+
+/// Enable-parent link (`XESP`). The engine resolves it at runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnableParent {
+    pub parent: GlobalFormId,
+    /// This reference is enabled when the parent is disabled and vice versa.
+    pub opposite_state: bool,
+    /// Raw `XESP` flag byte.
+    pub raw_flags: u8,
+}
+
+/// Per-reference flags. Visibility is decided by the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RefFlags {
+    pub initially_disabled: bool,
+    pub persistent: bool,
+    pub enable_parent: Option<EnableParent>,
+}
+
+/// A placed mesh.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instance {
+    /// The winning REFR.
+    pub reference: GlobalFormId,
+    pub base: GlobalFormId,
+    /// Record type of the base (`STAT`, `DOOR`, ...).
+    pub base_type: Signature,
+    /// Normalised `meshes/...` path (lowercase, `/` separators).
+    pub model: Arc<str>,
+    pub transform: Transform,
+    pub flags: RefFlags,
+}
+
+/// A placed light source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LightInstance {
+    pub reference: GlobalFormId,
+    pub base: GlobalFormId,
+    pub data: LightData,
+    /// `XRDS` radius override on the reference, if present.
+    pub radius_override: Option<f32>,
+    /// Normalised mesh of the light base (e.g. a torch), also emitted as an
+    /// [`Instance`].
+    pub model: Option<Arc<str>>,
+    pub transform: Transform,
+    pub flags: RefFlags,
+}
+
+impl LightInstance {
+    /// The `XRDS` override when present, else the LIGH record radius.
+    pub fn effective_radius(&self) -> f32 {
+        self.radius_override.unwrap_or(self.data.radius as f32)
+    }
+}
+
+/// Why a reference produced no instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkipReason {
+    /// The REFR has no `NAME`.
+    NoBase,
+    /// `NAME` does not resolve to any record in the load order.
+    UnresolvedBase,
+    /// The base record exists but has no world model (markers, sounds,
+    /// decals...). Informational.
+    NoModel(Signature),
+    /// A LIGH base without `DATA`.
+    NoLightData,
+    /// A record failed to decode.
+    Decode(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    pub reference: GlobalFormId,
+    pub base: Option<GlobalFormId>,
+    pub reason: SkipReason,
+}
+
+/// An assembled interior cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CellScene {
+    pub id: GlobalFormId,
+    pub edid: String,
+    pub lighting: Option<CellLighting>,
+    pub instances: Vec<Instance>,
+    pub lights: Vec<LightInstance>,
+    pub skipped: Vec<Skipped>,
+}
+
+impl CellScene {
+    /// References whose base could not be found or decoded (as opposed to
+    /// bases that simply have no model).
+    pub fn problems(&self) -> impl Iterator<Item = &Skipped> {
+        self.skipped
+            .iter()
+            .filter(|s| !matches!(s.reason, SkipReason::NoModel(_)))
+    }
+}
+
+/// Normalises a record model path: lowercase, `/` separators, `meshes/`
+/// prefix.
+pub fn normalize_model_path(raw: &str) -> String {
+    let mut p: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    while p.starts_with('/') {
+        p.remove(0);
+    }
+    if !p.starts_with("meshes/") {
+        p.insert_str(0, "meshes/");
+    }
+    p
+}
+
+/// Row-major 3x3 rotation matrix for Skyrim Euler angles (radians):
+/// `R = Rz * Ry * Rx`.
+pub fn rotation_matrix(rot: [f32; 3]) -> [[f32; 3]; 3] {
+    let (sx, cx) = rot[0].sin_cos();
+    let (sy, cy) = rot[1].sin_cos();
+    let (sz, cz) = rot[2].sin_cos();
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+}
+
+/// What a base record contributes, cached per scene.
+enum Base {
+    Model(Signature, Arc<str>),
+    Light {
+        data: Option<LightData>,
+        model: Option<Arc<str>>,
+    },
+    NoModel(Signature),
+    Unresolved,
+    Failed(String),
+}
+
+impl World<'_> {
+    /// Assembles the interior cell named `edid` (case-insensitive).
+    pub fn interior(&self, edid: &str) -> Result<CellScene> {
+        let (cell_id, name) = self
+            .cells
+            .get(&edid.to_ascii_lowercase())
+            .ok_or_else(|| Error::CellNotFound(edid.to_owned()))?;
+        let cell_loc = self
+            .records
+            .get(cell_id)
+            .copied()
+            .ok_or_else(|| Error::CellNotFound(edid.to_owned()))?;
+        let rec = self.record_at(cell_loc)?;
+        let body = RecordBody::new(&rec)?;
+        let localized = self
+            .plugins
+            .get(cell_loc.plugin as usize)
+            .is_some_and(|p| p.header().is_localized());
+        let cell = Cell::decode(&body, localized)?;
+        let lighting = cell.lighting.map(|l| CellLighting {
+            ambient: l.ambient,
+            directional: l.directional,
+            fog_near_color: l.fog_near_color,
+            fog_near: l.fog_near,
+            fog_far: l.fog_far,
+            directional_rot_xy: l.directional_rot_xy,
+            directional_rot_z: l.directional_rot_z,
+            directional_fade: l.directional_fade,
+            fog_clip_distance: l.fog_clip_distance,
+            fog_power: l.fog_power,
+            ambient_cube: l.ambient_cube,
+            tail: l.tail.to_vec(),
+        });
+
+        let mut scene = CellScene {
+            id: *cell_id,
+            edid: name.clone(),
+            lighting,
+            instances: Vec::new(),
+            lights: Vec::new(),
+            skipped: Vec::new(),
+        };
+
+        // Every reference id seen in any plugin's groups for this cell, in
+        // load order, plus the byte ranges of those groups.
+        let mut spans: Vec<(u32, u32, u32)> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut refs = Vec::new();
+        for g in self.children.get(cell_id).map(Vec::as_slice).unwrap_or(&[]) {
+            let group = self.group_at(g.loc)?;
+            spans.push((
+                g.loc.plugin,
+                g.loc.offset,
+                g.loc.offset + group.header.group_size,
+            ));
+            for r in group.records() {
+                let r = r?;
+                if r.signature() != Signature(*b"REFR") {
+                    continue;
+                }
+                let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;
+                if seen.insert(id) {
+                    refs.push(id);
+                }
+            }
+        }
+
+        let mut bases: IdMap<Base> = IdMap::default();
+        for id in refs {
+            let Some(&loc) = self.records.get(&id) else {
+                continue;
+            };
+            // A reference moved to another cell by a later plugin is placed
+            // there, not here.
+            if !spans
+                .iter()
+                .any(|&(p, s, e)| p == loc.plugin && (s..e).contains(&loc.offset))
+            {
+                continue;
+            }
+            let rec = self.record_at(loc)?;
+            if rec.signature() != Signature(*b"REFR") || rec.flags() & FLAG_DELETED != 0 {
+                continue;
+            }
+            let flags_raw = rec.flags();
+            let body = match RecordBody::new(&rec) {
+                Ok(b) => b,
+                Err(e) => {
+                    scene.skip(id, None, SkipReason::Decode(e.to_string()));
+                    continue;
+                }
+            };
+            let placed = match Refr::decode(&body, false) {
+                Ok(r) => r.0,
+                Err(e) => {
+                    scene.skip(id, None, SkipReason::Decode(e.to_string()));
+                    continue;
+                }
+            };
+            self.place(&mut scene, &mut bases, id, loc, flags_raw, &placed);
+        }
+        Ok(scene)
+    }
+
+    fn place(
+        &self,
+        scene: &mut CellScene,
+        bases: &mut IdMap<Base>,
+        reference: GlobalFormId,
+        loc: Loc,
+        record_flags: u32,
+        placed: &Placed<'_>,
+    ) {
+        let plugin = loc.plugin as usize;
+        let Some(name) = placed.base.filter(|b| !b.is_null()) else {
+            scene.skip(reference, None, SkipReason::NoBase);
+            return;
+        };
+        let Ok(base_id) = name.resolve(&self.order, plugin) else {
+            scene.skip(reference, None, SkipReason::UnresolvedBase);
+            return;
+        };
+        let base = bases
+            .entry(base_id)
+            .or_insert_with(|| self.load_base(base_id));
+
+        let enable_parent = match placed.enable_parent {
+            None => None,
+            Some(e) => e
+                .parent
+                .resolve(&self.order, plugin)
+                .ok()
+                .map(|parent| EnableParent {
+                    parent,
+                    opposite_state: e.flags & XESP_OPPOSITE != 0,
+                    raw_flags: e.flags,
+                }),
+        };
+        let flags = RefFlags {
+            initially_disabled: record_flags & FLAG_INITIALLY_DISABLED != 0,
+            persistent: record_flags & FLAG_PERSISTENT != 0,
+            enable_parent,
+        };
+        let transform = placed
+            .placement
+            .map(|p| Transform {
+                position: p.position,
+                rotation: p.rotation,
+                scale: placed.scale.unwrap_or(1.0),
+            })
+            .unwrap_or(Transform {
+                scale: placed.scale.unwrap_or(1.0),
+                ..Transform::default()
+            });
+
+        match base {
+            Base::Model(sig, model) => scene.instances.push(Instance {
+                reference,
+                base: base_id,
+                base_type: *sig,
+                model: model.clone(),
+                transform,
+                flags,
+            }),
+            Base::Light { data, model } => {
+                if let Some(model) = model {
+                    scene.instances.push(Instance {
+                        reference,
+                        base: base_id,
+                        base_type: Signature(*b"LIGH"),
+                        model: model.clone(),
+                        transform,
+                        flags,
+                    });
+                }
+                match data {
+                    Some(data) => scene.lights.push(LightInstance {
+                        reference,
+                        base: base_id,
+                        data: *data,
+                        radius_override: radius_override(placed),
+                        model: model.clone(),
+                        transform,
+                        flags,
+                    }),
+                    None => scene.skip(reference, Some(base_id), SkipReason::NoLightData),
+                }
+            }
+            Base::NoModel(sig) => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
+            Base::Unresolved => scene.skip(reference, Some(base_id), SkipReason::UnresolvedBase),
+            Base::Failed(msg) => {
+                scene.skip(reference, Some(base_id), SkipReason::Decode(msg.clone()))
+            }
+        }
+    }
+
+    fn load_base(&self, id: GlobalFormId) -> Base {
+        let Some(&loc) = self.records.get(&id) else {
+            return Base::Unresolved;
+        };
+        let rec = match self.record_at(loc) {
+            Ok(r) => r,
+            Err(e) => return Base::Failed(e.to_string()),
+        };
+        let sig = rec.signature();
+        let body = match RecordBody::new(&rec) {
+            Ok(b) => b,
+            Err(e) => return Base::Failed(e.to_string()),
+        };
+        let model = match world_model(&body) {
+            Ok(m) => m.map(|m| Arc::<str>::from(normalize_model_path(&m))),
+            Err(e) => return Base::Failed(e.to_string()),
+        };
+        if sig == Signature(*b"LIGH") {
+            let localized = false;
+            return match Ligh::decode(&body, localized) {
+                Ok(l) => Base::Light {
+                    data: l.data,
+                    model,
+                },
+                Err(e) => Base::Failed(e.to_string()),
+            };
+        }
+        match model {
+            Some(m) => Base::Model(sig, m),
+            None => Base::NoModel(sig),
+        }
+    }
+}
+
+impl CellScene {
+    fn skip(&mut self, reference: GlobalFormId, base: Option<GlobalFormId>, reason: SkipReason) {
+        self.skipped.push(Skipped {
+            reference,
+            base,
+            reason,
+        });
+    }
+}
+
+fn radius_override(p: &Placed<'_>) -> Option<f32> {
+    p.subrecords
+        .iter()
+        .find(|s| s.signature == Signature(*b"XRDS"))
+        .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+        .map(f32::from_le_bytes)
+}

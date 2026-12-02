@@ -7,8 +7,8 @@ pub mod header;
 pub mod plugin;
 pub mod record;
 pub mod subrecord;
-#[cfg(test)]
-mod testutil;
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;
 
 pub use error::{EspError, Result};
 pub use group::{Entries, Entry, Group, Records};

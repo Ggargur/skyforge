@@ -7,3 +7,7 @@ edition.workspace = true
 thiserror = { workspace = true }
 flate2 = { workspace = true }
 memmap2 = { workspace = true }
+
+[features]
+# Exposes `testutil`: builders for synthetic plugin bytes, for downstream tests.
+testutil = []
