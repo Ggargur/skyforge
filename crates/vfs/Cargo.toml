@@ -1,0 +1,14 @@
+[package]
+name = "sky-vfs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Virtual filesystem for Skyrim SE data: loose files over BSA archives, by load-order priority"
+
+[dependencies]
+sky-bsa = { path = "../bsa" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sky-bsa = { path = "../bsa", features = ["writer"] }
+tempfile = "3"
