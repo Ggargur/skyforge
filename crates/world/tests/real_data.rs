@@ -15,6 +15,20 @@ const MASTERS: [&str; 5] = [
     "Dragonborn.esm",
 ];
 
+/// Meshes referenced by vanilla developer test cells (and one duplicated
+/// navmesh-generation cell) that Bethesda did not ship in the BSAs. They are
+/// the only expected misses.
+const SHIPPED_BROKEN: [&str; 8] = [
+    "meshes/architecture/farmhouse/farmwall01.nif",
+    "meshes/architecture/farmhouse/farmwallentrance02.nif",
+    "meshes/dlc01/architecture/snowelfruins/testbossroom01.nif",
+    "meshes/effects/testlightingspheres.nif",
+    "meshes/effects/testphosdrips01.nif",
+    "meshes/effects/testpuddle01.nif",
+    "meshes/effects/testteapot01.nif",
+    "meshes/magic/fxfirepillar01.nif",
+];
+
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("SKYRIM_DATA").expect("set SKYRIM_DATA to the Data directory"))
 }
@@ -61,7 +75,7 @@ fn assemble_vanilla_interiors() {
     for edid in [
         "WhiterunBanneredMare",
         "RiverwoodSleepingGiantInn",
-        "DragonsreachDungeon",
+        "WhiterunDragonsreachBasement",
     ] {
         let t = Instant::now();
         let scene = world.interior(edid).expect(edid);
@@ -148,5 +162,12 @@ fn assemble_every_vanilla_interior() {
         println!("  {m} (e.g. {})", cells[0]);
     }
     assert!(problems.is_empty(), "unresolved/failed references");
-    assert!(missing.is_empty(), "models absent from the vanilla BSAs");
+    let unexpected: Vec<_> = missing
+        .keys()
+        .filter(|m| !SHIPPED_BROKEN.contains(&m.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "models absent from the BSAs: {unexpected:?}"
+    );
 }

@@ -10,7 +10,7 @@ use sky_records::world::Placed;
 use sky_records::{Cell, Ligh, RecordBody, RecordView, Refr, world_model};
 
 use crate::error::{Error, Result};
-use crate::index::{IdMap, Loc, World};
+use crate::index::{IdMap, Loc, World, resolve};
 
 /// Record header flag: the record is deleted.
 const FLAG_DELETED: u32 = 0x0000_0020;
@@ -266,7 +266,7 @@ impl World<'_> {
                 if r.signature() != Signature(*b"REFR") {
                     continue;
                 }
-                let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;
+                let id = resolve(&self.order, g.loc.plugin as usize, r.form_id())?;
                 if seen.insert(id) {
                     refs.push(id);
                 }
@@ -324,7 +324,7 @@ impl World<'_> {
             scene.skip(reference, None, SkipReason::NoBase);
             return;
         };
-        let Ok(base_id) = name.resolve(&self.order, plugin) else {
+        let Ok(base_id) = resolve(&self.order, plugin, name.raw()) else {
             scene.skip(reference, None, SkipReason::UnresolvedBase);
             return;
         };
@@ -334,9 +334,7 @@ impl World<'_> {
 
         let enable_parent = match placed.enable_parent {
             None => None,
-            Some(e) => e
-                .parent
-                .resolve(&self.order, plugin)
+            Some(e) => resolve(&self.order, plugin, e.parent.raw())
                 .ok()
                 .map(|parent| EnableParent {
                     parent,

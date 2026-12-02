@@ -393,3 +393,18 @@ fn rotation_order_is_rz_ry_rx() {
     let v = [m[0][0], m[1][0], m[2][0]];
     assert!(close(v[0], 0.0) && close(v[1], 1.0) && close(v[2], 0.0));
 }
+
+#[test]
+fn mod_index_beyond_master_count_means_the_plugin_itself() {
+    // Vanilla AE Skyrim.esm has no masters yet uses mod index 1.
+    let mut f = tes4(1, 0, &[], None);
+    f.extend(group(*b"STAT", 0, &stat(0x0100_0800, "S", Some("a.nif"))));
+    let r = Refr::new(0x0100_0A00, 0x0100_0800);
+    f.extend(cell(0x0100_0900, "Odd", false, &[], &[r]));
+    let files = [("Odd.esm", f)];
+    let w = build(&files);
+    let s = w.interior("Odd").expect("cell");
+    assert_eq!(s.instances.len(), 1);
+    assert_eq!(s.instances[0].base, gid(0, 0x800));
+    assert_eq!(&*s.instances[0].model, "meshes/a.nif");
+}
