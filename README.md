@@ -25,12 +25,15 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
 | `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
+| `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
+| `sky-records` | Zero-copy typed record views with byte-exact round trip; localized string tables |
+| `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 
 ## Roadmap
 
-1. **Data layer** (current): esp, bsa, loadorder, vfs
-2. NIF mesh parser, DDS textures, record definitions (typed views over records)
-3. Renderer (wgpu), cell/worldspace streaming, terrain
+1. ~~Data layer~~: esp, bsa, loadorder, vfs
+2. ~~Asset formats~~: NIF meshes, DDS textures, typed records, texture optimiser
+3. **Renderer** (current) (wgpu), cell/worldspace streaming, terrain
 4. Papyrus VM (PEX bytecode), AI packages, combat, physics (Havok replacement)
 5. Audio, UI (Scaleform replacement), save games
 6. Asset optimiser, SKSE compatibility layer

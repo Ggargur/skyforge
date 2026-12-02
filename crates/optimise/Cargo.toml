@@ -1,0 +1,25 @@
+[package]
+name = "sky-optimise"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Offline asset optimiser: recompresses uncompressed textures into a cache BSA mounted above vanilla"
+
+[lib]
+name = "sky_optimise"
+
+[[bin]]
+name = "skyforge-optimise"
+path = "src/main.rs"
+
+[dependencies]
+sky-bsa = { path = "../bsa", features = ["writer"] }
+sky-dds = { path = "../dds", features = ["decode"] }
+sky-vfs = { path = "../vfs" }
+rustbcx = { version = "0.9", default-features = false }
+rayon = "1"
+clap = { version = "4", features = ["derive"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
