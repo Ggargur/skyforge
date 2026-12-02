@@ -1,0 +1,103 @@
+//! `BSTriShape` family and `meshes()` on static shapes.
+
+use super::{STATIC_FLAGS, ShapeSpec, tri_shape, triangle_vertices};
+use crate::blocks::VertexAttributes as A;
+use crate::testutil::{NifBuilder, W};
+use crate::{BSTriShape, Nif, TriShapeKind};
+
+fn triangle_shape(name: i32) -> W {
+    let v = triangle_vertices();
+    tri_shape(&ShapeSpec {
+        name,
+        num_vertices: 3,
+        vertex_bytes: &v,
+        triangles: &[[0, 1, 2]],
+        shader: 1,
+        ..ShapeSpec::default()
+    })
+}
+
+#[test]
+fn bs_tri_shape_decodes_vertices_and_triangles() {
+    let mut b = NifBuilder::new();
+    let name = b.string("Tri");
+    b.block("BSTriShape", triangle_shape(name).take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let s = nif.get::<BSTriShape>(0).unwrap();
+    assert_eq!(s.kind, TriShapeKind::BSTriShape);
+    assert_eq!(s.name(), Some("Tri"));
+    assert_eq!(s.shader_property, Some(1));
+    assert_eq!(s.alpha_property, None);
+    assert_eq!(s.vertex_desc.attributes().0, STATIC_FLAGS);
+    assert_eq!(s.num_vertices, 3);
+    assert_eq!(s.num_triangles, 1);
+    assert_eq!(s.data_size, 3 * 24 + 6);
+    assert_eq!(s.vertices.len(), 3);
+    assert_eq!(s.vertices.positions[1], [1.0, 0.0, 0.0]);
+    assert_eq!(s.vertices.uvs[2], [0.0, 1.0]);
+    let n = s.vertices.normals[0];
+    assert!(
+        n[0].abs() < 0.01 && n[1].abs() < 0.01 && (n[2] - 1.0).abs() < 1e-6,
+        "{n:?}"
+    );
+    assert_eq!(s.triangles, vec![[0, 1, 2]]);
+}
+
+#[test]
+fn half_precision_positions() {
+    let mut v = W::new();
+    for p in [[0u16, 0, 0], [0x3c00, 0, 0], [0, 0x4000, 0]] {
+        v.u16(p[0]).u16(p[1]).u16(p[2]).u16(0);
+    }
+    let v = v.take();
+    let mut body = tri_shape(&ShapeSpec {
+        flags: A::VERTEX,
+        num_vertices: 3,
+        vertex_bytes: &v,
+        triangles: &[[0, 1, 2]],
+        ..ShapeSpec::default()
+    });
+    let mut b = NifBuilder::new();
+    b.block("BSTriShape", body.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let s = nif.get::<BSTriShape>(0).unwrap();
+    assert_eq!(
+        s.vertices.positions,
+        vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]]
+    );
+}
+
+#[test]
+fn data_size_mismatch_is_an_error() {
+    let mut w = triangle_shape(-1).take();
+    // data size sits right after num vertices; corrupt it.
+    let p = 72 + 16 + 12 + 8 + 2 + 2; // av object, bound, refs, desc, counts
+    w[p..p + 4].copy_from_slice(&999u32.to_le_bytes());
+    let mut b = NifBuilder::new();
+    b.block("BSTriShape", w);
+    assert!(Nif::parse(&b.build()).is_err());
+}
+
+#[test]
+fn subclasses_trailing_fields() {
+    let mut w = triangle_shape(-1);
+    w.u32(48)
+        .f32s(&[1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0, 7.0, 8.0, 9.0, 0.0]);
+    let mut b = NifBuilder::new();
+    b.block("BSDynamicTriShape", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let s = nif.get::<BSTriShape>(0).unwrap();
+    assert!(matches!(&s.kind, TriShapeKind::BSDynamicTriShape { vertices } if vertices.len() == 3));
+
+    let mut w = triangle_shape(-1);
+    w.u32(1).u32(0).u32(0);
+    let mut b = NifBuilder::new();
+    b.block("BSMeshLODTriShape", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert_eq!(
+        nif.get::<BSTriShape>(0).unwrap().kind,
+        TriShapeKind::BSMeshLODTriShape {
+            lod_sizes: [1, 0, 0]
+        }
+    );
+}

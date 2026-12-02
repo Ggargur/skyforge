@@ -1,7 +1,5 @@
 //! Test-only NIF writer used to build synthetic fixtures.
 
-#![allow(dead_code)]
-
 use crate::math::{Matrix33, Vec3};
 
 /// Little-endian byte sink.
@@ -182,4 +180,29 @@ impl NifBuilder {
         }
         w.take()
     }
+}
+
+/// Builds a vertex descriptor from attribute flags using the standard
+/// sequential SSE layout (position, uv, normal, tangent, colour, skin, eye).
+pub(crate) fn vertex_desc(flags: u16) -> crate::blocks::VertexDesc {
+    use crate::blocks::VertexAttributes as A;
+    let a = A(flags);
+    let mut off = 0usize;
+    let mut d: u64 = u64::from(flags) << 44;
+    if a.has(A::VERTEX) {
+        off += if a.has(A::FULL_PRECISION) { 16 } else { 8 };
+    }
+    let mut place = |shift: u32, size: usize, present: bool| {
+        if present {
+            d |= ((off / 4) as u64) << shift;
+            off += size;
+        }
+    };
+    place(8, 4, a.has(A::UVS));
+    place(16, 4, a.has(A::NORMALS));
+    place(20, 4, a.has(A::TANGENTS));
+    place(24, 4, a.has(A::VERTEX_COLORS));
+    place(28, 12, a.has(A::SKINNED));
+    place(36, 4, a.has(A::EYE_DATA));
+    crate::blocks::VertexDesc(d | (off / 4) as u64)
 }
