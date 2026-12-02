@@ -39,6 +39,9 @@ pub struct Walk<'a> {
     stack: Vec<(u32, Option<u32>, usize, Transform)>,
     /// Blocks on the path from the root to the last visited block.
     path: Vec<u32>,
+    /// `on_path[i]` mirrors `path.contains(&i)` in O(1), so deep chains stay
+    /// linear instead of quadratic.
+    on_path: Vec<bool>,
     budget: usize,
 }
 
@@ -48,8 +51,12 @@ impl<'a> Iterator for Walk<'a> {
     fn next(&mut self) -> Option<Visit<'a>> {
         while let Some((index, parent, depth, parent_tf)) = self.stack.pop() {
             // Pre-order DFS: entries at `depth` are children of path[..depth].
-            self.path.truncate(depth);
-            if self.path.contains(&index) {
+            for popped in self.path.drain(depth.min(self.path.len())..) {
+                if let Some(flag) = self.on_path.get_mut(popped as usize) {
+                    *flag = false;
+                }
+            }
+            if self.on_path.get(index as usize).copied().unwrap_or(false) {
                 continue;
             }
             let Some(block) = self.nif.block(index) else {
@@ -65,6 +72,9 @@ impl<'a> Iterator for Walk<'a> {
                 None => parent_tf,
             };
             self.path.push(index);
+            if let Some(flag) = self.on_path.get_mut(index as usize) {
+                *flag = true;
+            }
             if let Block::Node(n) = block {
                 for c in n.children.iter().rev().flatten() {
                     self.stack.push((*c, Some(index), depth + 1, transform));
@@ -98,6 +108,7 @@ impl Nif {
             nif: self,
             stack,
             path: Vec::new(),
+            on_path: vec![false; self.blocks().len()],
             budget: max_visits(self.blocks().len()),
         }
     }
