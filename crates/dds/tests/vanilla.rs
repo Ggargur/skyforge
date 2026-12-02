@@ -29,6 +29,7 @@ fn parse_every_vanilla_dds() {
     let mut hist: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new(); // count, bytes, pixels
     let mut failures = Vec::new();
     let mut cubemaps = 0;
+    #[allow(unused_mut)]
     let mut decoded = 0u64;
     for p in &paths {
         let bytes = match vfs.read(p) {

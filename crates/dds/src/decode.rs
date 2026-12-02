@@ -32,7 +32,8 @@ fn decode_surface(format: Format, w: u32, h: u32, src: &[u8]) -> Result<Vec<u8>>
         decode_blocks(format, w, h, src, &mut out);
     } else {
         let bpp = format.block_bytes() as usize;
-        for (px, o) in src.chunks_exact(bpp).zip(out.chunks_exact_mut(4)) {
+        for (i, px) in src.chunks_exact(bpp).take(w * h).enumerate() {
+            let o = &mut out[i * 4..i * 4 + 4];
             o.copy_from_slice(&match format {
                 Format::Rgba8 => [px[0], px[1], px[2], px[3]],
                 Format::Bgra8 => [px[2], px[1], px[0], px[3]],
