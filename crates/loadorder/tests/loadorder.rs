@@ -1,7 +1,12 @@
 use sky_loadorder::*;
 
 fn info(name: &str, masters: &[&str], is_master: bool, light: bool) -> PluginInfo {
-    PluginInfo::new(name, masters.iter().map(|s| s.to_string()).collect(), is_master, light)
+    PluginInfo::new(
+        name,
+        masters.iter().map(|s| s.to_string()).collect(),
+        is_master,
+        light,
+    )
 }
 fn names(lo: &LoadOrder) -> Vec<String> {
     lo.plugins().iter().map(|p| p.name.clone()).collect()
@@ -16,7 +21,12 @@ fn plugins_txt_parses_active_inactive_comments_crlf() {
     let got: Vec<_> = e.iter().map(|p| (p.name.as_str(), p.active)).collect();
     assert_eq!(
         got,
-        vec![("Skyrim.esm", true), ("Mod A.esp", true), ("Inactive.esp", false), ("Spaced.esp", true)]
+        vec![
+            ("Skyrim.esm", true),
+            ("Mod A.esp", true),
+            ("Inactive.esp", false),
+            ("Spaced.esp", true)
+        ]
     );
 }
 
@@ -33,7 +43,15 @@ fn implicit_plugins_vanilla_then_cc_existing_only() {
     let got = implicit_plugins(Some(ccc), exists);
     assert_eq!(
         got,
-        vec!["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm", "ccA.esl", "ccB.esm"]
+        vec![
+            "Skyrim.esm",
+            "Update.esm",
+            "Dawnguard.esm",
+            "HearthFires.esm",
+            "Dragonborn.esm",
+            "ccA.esl",
+            "ccB.esm"
+        ]
     );
     assert_eq!(implicit_plugins(None, |_| true).len(), 5);
 }
@@ -41,8 +59,15 @@ fn implicit_plugins_vanilla_then_cc_existing_only() {
 #[test]
 fn merge_order_puts_implicit_first_case_insensitive() {
     let implicit = vec!["Skyrim.esm".to_string(), "Update.esm".to_string()];
-    let listed = vec!["a.esp".to_string(), "UPDATE.ESM".to_string(), "b.esp".to_string()];
-    assert_eq!(merge_order(&implicit, &listed), vec!["Skyrim.esm", "Update.esm", "a.esp", "b.esp"]);
+    let listed = vec![
+        "a.esp".to_string(),
+        "UPDATE.ESM".to_string(),
+        "b.esp".to_string(),
+    ];
+    assert_eq!(
+        merge_order(&implicit, &listed),
+        vec!["Skyrim.esm", "Update.esm", "a.esp", "b.esp"]
+    );
 }
 
 // ---------- ordering ----------
@@ -55,7 +80,9 @@ fn masters_before_non_masters() {
         info("c.esp", &[], false, false),
         info("d.esl", &[], true, true),
     ];
-    let pref: Vec<String> = ["a.esp", "b.esm", "c.esp", "d.esl"].map(String::from).to_vec();
+    let pref: Vec<String> = ["a.esp", "b.esm", "c.esp", "d.esl"]
+        .map(String::from)
+        .to_vec();
     let (lo, rep) = LoadOrder::build(infos, &pref);
     assert_eq!(names(&lo), vec!["b.esm", "d.esl", "a.esp", "c.esp"]);
     assert!(rep.is_clean());
@@ -63,7 +90,10 @@ fn masters_before_non_masters() {
 
 #[test]
 fn lookup_is_case_insensitive_and_dedups() {
-    let infos = vec![info("Skyrim.esm", &[], true, false), info("SKYRIM.ESM", &[], true, false)];
+    let infos = vec![
+        info("Skyrim.esm", &[], true, false),
+        info("SKYRIM.ESM", &[], true, false),
+    ];
     let (lo, _) = LoadOrder::build(infos, &[]);
     assert_eq!(lo.len(), 1);
     assert_eq!(lo.index_of("skyrim.ESM"), Some(0));
@@ -126,8 +156,14 @@ fn missing_and_misordered_masters_reported_not_fatal() {
     let pref: Vec<String> = ["base.esm", "a.esp", "b.esp"].map(String::from).to_vec();
     let (lo, rep) = LoadOrder::build(infos, &pref);
     assert_eq!(lo.len(), 3);
-    assert!(rep.issues.contains(&Issue::MisorderedMaster { plugin: "a.esp".into(), master: "b.esp".into() }));
-    assert!(rep.issues.contains(&Issue::MissingMaster { plugin: "b.esp".into(), master: "ghost.esm".into() }));
+    assert!(rep.issues.contains(&Issue::MisorderedMaster {
+        plugin: "a.esp".into(),
+        master: "b.esp".into()
+    }));
+    assert!(rep.issues.contains(&Issue::MissingMaster {
+        plugin: "b.esp".into(),
+        master: "ghost.esm".into()
+    }));
     assert_eq!(rep.issues.len(), 2);
 }
 
@@ -144,9 +180,18 @@ fn resolve_maps_through_master_list() {
     assert!(rep.is_clean());
     let c = lo.index_of("C.esp").expect("c");
     // index 0 -> B (pos 1), 1 -> A (pos 0), 2 -> self (pos 2)
-    assert_eq!(lo.resolve(c, 0x0000_0123).expect("r"), GlobalFormId::new(1, 0x123));
-    assert_eq!(lo.resolve(c, 0x0100_0456).expect("r"), GlobalFormId::new(0, 0x456));
-    assert_eq!(lo.resolve(c, 0x0200_0789).expect("r"), GlobalFormId::new(2, 0x789));
+    assert_eq!(
+        lo.resolve(c, 0x0000_0123).expect("r"),
+        GlobalFormId::new(1, 0x123)
+    );
+    assert_eq!(
+        lo.resolve(c, 0x0100_0456).expect("r"),
+        GlobalFormId::new(0, 0x456)
+    );
+    assert_eq!(
+        lo.resolve(c, 0x0200_0789).expect("r"),
+        GlobalFormId::new(2, 0x789)
+    );
     assert_eq!(GlobalFormId::new(2, 0x789).0, (2u64 << 32) | 0x789);
     assert_eq!(GlobalFormId::new(2, 0x789).plugin_index(), 2);
     assert_eq!(GlobalFormId::new(2, 0x789).local_id(), 0x789);
@@ -154,7 +199,10 @@ fn resolve_maps_through_master_list() {
 
 #[test]
 fn override_resolves_to_master_global_id() {
-    let infos = vec![info("A.esm", &[], true, false), info("B.esp", &["A.esm"], false, false)];
+    let infos = vec![
+        info("A.esm", &[], true, false),
+        info("B.esp", &["A.esm"], false, false),
+    ];
     let (lo, _) = LoadOrder::build(infos, &[]);
     let a = lo.resolve(0, 0x0000_0D62).expect("a own record");
     let b = lo.resolve(1, 0x0000_0D62).expect("b override");
@@ -164,25 +212,49 @@ fn override_resolves_to_master_global_id() {
 
 #[test]
 fn resolve_errors() {
-    let infos = vec![info("A.esm", &[], true, false), info("B.esp", &["A.esm", "ghost.esm"], false, false)];
+    let infos = vec![
+        info("A.esm", &[], true, false),
+        info("B.esp", &["A.esm", "ghost.esm"], false, false),
+    ];
     let (lo, _) = LoadOrder::build(infos, &[]);
-    assert!(matches!(lo.resolve(1, 0x0100_0001), Err(Error::MissingMaster { .. })));
-    assert!(matches!(lo.resolve(1, 0x0500_0001), Err(Error::BadModIndex { .. })));
+    assert!(matches!(
+        lo.resolve(1, 0x0100_0001),
+        Err(Error::MissingMaster { .. })
+    ));
+    assert!(matches!(
+        lo.resolve(1, 0x0500_0001),
+        Err(Error::BadModIndex { .. })
+    ));
     assert!(matches!(lo.resolve(9, 1), Err(Error::NoSuchPlugin(9))));
     assert_eq!(lo.resolve(1, 0).expect("null"), GlobalFormId::NULL);
 }
 
 #[test]
 fn light_plugin_owns_only_12_bits() {
-    let infos = vec![info("L.esl", &[], true, true), info("M.esp", &["L.esl"], false, false)];
+    let infos = vec![
+        info("L.esl", &[], true, true),
+        info("M.esp", &["L.esl"], false, false),
+    ];
     let (lo, _) = LoadOrder::build(infos, &[]);
     // own record inside range
-    assert_eq!(lo.resolve(0, 0x0000_0FFF).expect("ok"), GlobalFormId::new(0, 0xFFF));
+    assert_eq!(
+        lo.resolve(0, 0x0000_0FFF).expect("ok"),
+        GlobalFormId::new(0, 0xFFF)
+    );
     // own record out of range
-    assert!(matches!(lo.resolve(0, 0x0000_1000), Err(Error::LightIdOutOfRange { .. })));
+    assert!(matches!(
+        lo.resolve(0, 0x0000_1000),
+        Err(Error::LightIdOutOfRange { .. })
+    ));
     // reference to light master out of range
-    assert!(matches!(lo.resolve(1, 0x0000_1000), Err(Error::LightIdOutOfRange { .. })));
-    assert_eq!(lo.resolve(1, 0x0000_0001).expect("ok"), GlobalFormId::new(0, 1));
+    assert!(matches!(
+        lo.resolve(1, 0x0000_1000),
+        Err(Error::LightIdOutOfRange { .. })
+    ));
+    assert_eq!(
+        lo.resolve(1, 0x0000_0001).expect("ok"),
+        GlobalFormId::new(0, 1)
+    );
 }
 
 // ---------- legacy ----------
@@ -195,7 +267,9 @@ fn to_legacy_small_order() {
         info("B.esp", &[], false, false),
         info("L2.esl", &[], true, true),
     ];
-    let pref: Vec<String> = ["A.esm", "L1.esl", "B.esp", "L2.esl"].map(String::from).to_vec();
+    let pref: Vec<String> = ["A.esm", "L1.esl", "B.esp", "L2.esl"]
+        .map(String::from)
+        .to_vec();
     let (lo, _) = LoadOrder::build(infos, &pref);
     // order: A, L1, L2, B
     assert!(lo.legacy_fits());
@@ -230,10 +304,16 @@ fn no_plugin_limit_300_full_5000_light() {
     assert_eq!(g, GlobalFormId::new(last_light as u32, 0xABC));
     assert_eq!(lo.to_legacy(g), None);
     let f299 = lo.index_of("full299.esp").expect("f");
-    assert_eq!(lo.resolve(f299, 0x00FF_FFFF).expect("full").local_id(), 0xFF_FFFF);
+    assert_eq!(
+        lo.resolve(f299, 0x00FF_FFFF).expect("full").local_id(),
+        0xFF_FFFF
+    );
     // override of light0 from top
     let o = lo.resolve(top, 0x0000_0042).expect("o");
-    assert_eq!(o, GlobalFormId::new(lo.index_of("light0.esl").expect("l0") as u32, 0x42));
+    assert_eq!(
+        o,
+        GlobalFormId::new(lo.index_of("light0.esl").expect("l0") as u32, 0x42)
+    );
     // distinct from any other plugin's id
     assert_ne!(lo.resolve(f299, 0x42).expect("x"), o);
 }

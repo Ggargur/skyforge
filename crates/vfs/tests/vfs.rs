@@ -24,7 +24,10 @@ fn put(dir: &Path, rel: &str, data: &[u8]) {
 
 #[test]
 fn normalize_handles_case_slashes_and_data_prefix() {
-    assert_eq!(normalize_path("Meshes\\Actors\\Character\\Skeleton.NIF"), "meshes/actors/character/skeleton.nif");
+    assert_eq!(
+        normalize_path("Meshes\\Actors\\Character\\Skeleton.NIF"),
+        "meshes/actors/character/skeleton.nif"
+    );
     assert_eq!(normalize_path("Data/Textures/a.dds"), "textures/a.dds");
     assert_eq!(normalize_path("\\data\\textures//a.dds"), "textures/a.dds");
     assert_eq!(normalize_path("/textures/a.dds"), "textures/a.dds");
@@ -45,13 +48,24 @@ fn reads_from_archive_case_insensitively() {
 #[test]
 fn later_archive_wins() {
     let t = TempDir::new().expect("tmp");
-    let a = make_bsa(t.path(), "a.bsa", &[("x/f.txt", b"low"), ("x/only_a.txt", b"a")]);
+    let a = make_bsa(
+        t.path(),
+        "a.bsa",
+        &[("x/f.txt", b"low"), ("x/only_a.txt", b"a")],
+    );
     let b = make_bsa(t.path(), "b.bsa", &[("x/f.txt", b"high")]);
-    let vfs = Vfs::builder().archive(&a).archive(&b).build().expect("build");
+    let vfs = Vfs::builder()
+        .archive(&a)
+        .archive(&b)
+        .build()
+        .expect("build");
     assert_eq!(&*vfs.read("x/f.txt").expect("read"), b"high");
     assert_eq!(&*vfs.read("x/only_a.txt").expect("read"), b"a");
     assert_eq!(vfs.source("x/f.txt"), Some(Source::Archive(b.as_path())));
-    assert_eq!(vfs.source("x/only_a.txt"), Some(Source::Archive(a.as_path())));
+    assert_eq!(
+        vfs.source("x/only_a.txt"),
+        Some(Source::Archive(a.as_path()))
+    );
 }
 
 #[test]
@@ -60,9 +74,16 @@ fn loose_overrides_archives_regardless_of_builder_order() {
     let data = t.path().join("Data");
     put(&data, "Meshes/Foo.NIF", b"loose");
     let a = make_bsa(t.path(), "a.bsa", &[("meshes/foo.nif", b"packed")]);
-    let vfs = Vfs::builder().loose_dir(&data).archive(&a).build().expect("build");
+    let vfs = Vfs::builder()
+        .loose_dir(&data)
+        .archive(&a)
+        .build()
+        .expect("build");
     assert_eq!(&*vfs.read("meshes/foo.nif").expect("read"), b"loose");
-    assert_eq!(vfs.source("meshes/foo.nif"), Some(Source::Loose(data.join("Meshes/Foo.NIF").as_path())));
+    assert_eq!(
+        vfs.source("meshes/foo.nif"),
+        Some(Source::Loose(data.join("Meshes/Foo.NIF").as_path()))
+    );
 }
 
 #[test]
@@ -97,12 +118,27 @@ fn list_merges_dedups_and_filters_by_prefix() {
     let a = make_bsa(
         t.path(),
         "a.bsa",
-        &[("meshes/actors/bear.nif", b"p"), ("meshes/actors/draugr.nif", b"p"), ("meshes/armor/x.nif", b"p")],
+        &[
+            ("meshes/actors/bear.nif", b"p"),
+            ("meshes/actors/draugr.nif", b"p"),
+            ("meshes/armor/x.nif", b"p"),
+        ],
     );
-    let vfs = Vfs::builder().archive(&a).loose_dir(&data).build().expect("build");
+    let vfs = Vfs::builder()
+        .archive(&a)
+        .loose_dir(&data)
+        .build()
+        .expect("build");
     let mut got: Vec<&str> = vfs.list("Meshes\\Actors\\").collect();
     got.sort_unstable();
-    assert_eq!(got, ["meshes/actors/bear.nif", "meshes/actors/draugr.nif", "meshes/actors/wolf/wolf.nif"]);
+    assert_eq!(
+        got,
+        [
+            "meshes/actors/bear.nif",
+            "meshes/actors/draugr.nif",
+            "meshes/actors/wolf/wolf.nif"
+        ]
+    );
     // Prefix without trailing slash must not match sibling folders.
     assert_eq!(vfs.list("meshes/act").count(), 0);
     assert_eq!(vfs.list("").count(), vfs.len());
@@ -116,7 +152,13 @@ fn archives_for_plugin_finds_case_insensitive() {
     put(t.path(), "mymod - textures.bsa", b"x");
     put(t.path(), "Other.bsa", b"x");
     let got = archives_for_plugin(t.path(), "MyMod.esp");
-    assert_eq!(got, vec![t.path().join("MyMod.BSA"), t.path().join("mymod - textures.bsa")]);
+    assert_eq!(
+        got,
+        vec![
+            t.path().join("MyMod.BSA"),
+            t.path().join("mymod - textures.bsa")
+        ]
+    );
     assert!(archives_for_plugin(t.path(), "Nothing.esm").is_empty());
     assert!(archives_for_plugin(&t.path().join("nodir"), "MyMod.esp").is_empty());
 }
@@ -124,11 +166,22 @@ fn archives_for_plugin_finds_case_insensitive() {
 #[test]
 fn concurrent_reads() {
     let t = TempDir::new().expect("tmp");
-    let files: Vec<(String, Vec<u8>)> = (0..32).map(|i| (format!("f/{i}.bin"), vec![i as u8; 100 + i])).collect();
-    let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (p.as_str(), d.as_slice())).collect();
+    let files: Vec<(String, Vec<u8>)> = (0..32)
+        .map(|i| (format!("f/{i}.bin"), vec![i as u8; 100 + i]))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, d)| (p.as_str(), d.as_slice()))
+        .collect();
     let a = make_bsa(t.path(), "a.bsa", &refs);
     put(t.path(), "loose/g/x.bin", b"loose");
-    let vfs = Arc::new(Vfs::builder().archive(&a).loose_dir(t.path().join("loose")).build().expect("build"));
+    let vfs = Arc::new(
+        Vfs::builder()
+            .archive(&a)
+            .loose_dir(t.path().join("loose"))
+            .build()
+            .expect("build"),
+    );
     let handles: Vec<_> = (0..8)
         .map(|_| {
             let vfs = Arc::clone(&vfs);
