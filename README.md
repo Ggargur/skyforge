@@ -1,0 +1,45 @@
+# Skyforge — clean-room reimplementation of the Skyrim SE engine
+
+An open-source Rust engine that runs Skyrim Special Edition using the game data
+you own, in the spirit of OpenMW. It is **not** a decompilation: no Bethesda
+code is copied or disassembled. Behaviour is rebuilt from publicly documented
+file formats (UESP, xEdit, nif.xml) and from observing the original game.
+
+## Goals
+
+| Goal | How |
+|---|---|
+| Native Linux + Windows | Pure Rust, no platform-specific code outside `std` and portable crates |
+| Mod support | Reads ESM/ESP/ESL, BSA and loose files exactly like the original; SKSE plugins need a translation layer (later phase) |
+| No plugin limit | FormIDs are remapped into an internal 32-bit-per-plugin global id space; the 254 full / 4096 light caps do not exist |
+| Same gameplay | Formats and record semantics follow the original; optimisations never change observable behaviour |
+| Faster loading | Memory-mapped archives, parallel plugin parsing, lazy record decoding, asset streaming instead of load screens |
+| Leaner assets | Offline optimiser (later phase): BC7 textures, mesh optimisation, deduplicated archives |
+
+## Workspace
+
+| Crate | Role |
+|---|---|
+| `sky-esp` | Plugin (ESM/ESP/ESL) parser: header, groups, records, subrecords, compressed records |
+| `sky-bsa` | BSA v104/v105 archive reader (zlib + LZ4) |
+| `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
+| `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
+
+## Roadmap
+
+1. **Data layer** (current): esp, bsa, loadorder, vfs
+2. NIF mesh parser, DDS textures, record definitions (typed views over records)
+3. Renderer (wgpu), cell/worldspace streaming, terrain
+4. Papyrus VM (PEX bytecode), AI packages, combat, physics (Havok replacement)
+5. Audio, UI (Scaleform replacement), save games
+6. Asset optimiser, SKSE compatibility layer
+
+## Conventions (all crates)
+
+- **Test-driven**: write a failing test first, then the minimum code, then refactor.
+- Unit tests build **synthetic binary fixtures in code**; no copyrighted data in the repo.
+- Integration tests against real game data read the `SKYRIM_DATA` env var
+  (path to `Data/`) and are `#[ignore]` so CI runs without the game:
+  `SKYRIM_DATA=... cargo test -- --ignored`
+- Errors via `thiserror`, no `unwrap()` in library code, no `unsafe` except mmap.
+- Parsers are zero-copy where practical (`&[u8]` borrowed from an mmap).
