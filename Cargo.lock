@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "bcdec_rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -130,6 +136,15 @@ dependencies = [
  "flate2",
  "lz4_flex",
  "memmap2",
+ "thiserror",
+]
+
+[[package]]
+name = "sky-dds"
+version = "0.1.0"
+dependencies = [
+ "bcdec_rs",
+ "sky-vfs",
  "thiserror",
 ]
 
