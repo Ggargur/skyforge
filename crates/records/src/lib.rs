@@ -1,0 +1,78 @@
+//! `sky-records`: typed views over plugin records and localized string tables.
+//!
+//! Usage: build a [`RecordBody`] from a `sky_esp::Record` (decompressing it
+//! if needed), then decode a view that borrows from it. Views never drop
+//! data: each keeps every subrecord's raw payload in file order, and
+//! [`RecordView::subrecords_raw`] re-emits the original record data.
+//! FormIDs are exposed raw as [`FormRef`] with a helper to resolve them
+//! through a `LoadOrder`.
+
+pub mod actors;
+pub mod error;
+pub mod field;
+pub mod items;
+pub mod strings;
+pub mod world;
+
+#[cfg(test)]
+mod tests;
+
+pub use actors::{Npc, Race};
+pub use error::{DecodeError, ErrorKind, Result, StringsError};
+pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
+pub use items::{
+    Alch, Armo, Book, Glob, Gmst, Ingr, Kywd, Ligh, Misc, RecordView, Stat, Txst, Weap,
+};
+pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
+pub use world::{Achr, Cell, Refr};
+
+use sky_esp::Subrecord;
+
+macro_rules! typed {
+    ($($variant:ident($ty:ident) = $sig:literal),* $(,)?) => {
+        /// Any supported record, decoded.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Typed<'a> {
+            $($variant($ty<'a>)),*
+        }
+
+        impl<'a> Typed<'a> {
+            /// Every subrecord in file order with its raw payload.
+            pub fn subrecords(&self) -> &[Subrecord<'a>] {
+                match self { $(Typed::$variant(v) => v.subrecords()),* }
+            }
+            /// Re-emits the record data; equals the original byte for byte.
+            pub fn subrecords_raw(&self) -> Vec<u8> {
+                emit_subrecords(self.subrecords())
+            }
+        }
+
+        /// Decodes `body` by its signature; `Ok(None)` for unsupported types.
+        pub fn decode<'a>(body: &'a RecordBody<'_>, localized: bool) -> Result<Option<Typed<'a>>> {
+            Ok(Some(match &body.signature.0 {
+                $($sig => Typed::$variant($ty::decode(body, localized)?),)*
+                _ => return Ok(None),
+            }))
+        }
+    };
+}
+
+typed! {
+    Gmst(Gmst) = b"GMST",
+    Glob(Glob) = b"GLOB",
+    Kywd(Kywd) = b"KYWD",
+    Txst(Txst) = b"TXST",
+    Weap(Weap) = b"WEAP",
+    Armo(Armo) = b"ARMO",
+    Alch(Alch) = b"ALCH",
+    Book(Book) = b"BOOK",
+    Misc(Misc) = b"MISC",
+    Ingr(Ingr) = b"INGR",
+    Npc(Npc) = b"NPC_",
+    Race(Race) = b"RACE",
+    Cell(Cell) = b"CELL",
+    Refr(Refr) = b"REFR",
+    Achr(Achr) = b"ACHR",
+    Stat(Stat) = b"STAT",
+    Ligh(Ligh) = b"LIGH",
+}
