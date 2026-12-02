@@ -1,6 +1,7 @@
 //! Block types and the per-type dispatcher.
 
 mod extra;
+mod legacy;
 mod node;
 mod object;
 mod property;
@@ -9,6 +10,7 @@ mod skin;
 mod vertex;
 
 pub use extra::{ExtraData, ExtraValue, FurniturePosition};
+pub use legacy::{GeometryKind, NiGeometry, NiTriGeometryData};
 pub use node::{NiNode, NodeKind};
 pub use object::{AvObject, ObjectNet};
 pub use property::{
@@ -52,6 +54,10 @@ pub enum Block {
     Node(Box<NiNode>),
     /// `BSTriShape` and its subclasses.
     TriShape(Box<BSTriShape>),
+    /// Legacy `NiTriShape` / `NiTriStrips` / `BSLODTriShape`.
+    Geometry(Box<NiGeometry>),
+    /// `NiTriShapeData` / `NiTriStripsData`.
+    GeometryData(Box<NiTriGeometryData>),
     /// The `NiExtraData` family.
     ExtraData(Box<ExtraData>),
     /// `NiSkinInstance` / `BSDismemberSkinInstance`.
@@ -93,6 +99,7 @@ impl Block {
         match self {
             Block::Node(n) => Some(&n.av),
             Block::TriShape(s) => Some(&s.av),
+            Block::Geometry(g) => Some(&g.av),
             _ => None,
         }
     }
@@ -123,6 +130,8 @@ macro_rules! block_kind {
 block_kind! {
     NiNode => Node,
     BSTriShape => TriShape,
+    NiGeometry => Geometry,
+    NiTriGeometryData => GeometryData,
     ExtraData => ExtraData,
     NiSkinInstance => SkinInstance,
     NiSkinData => SkinData,
@@ -141,6 +150,10 @@ pub(crate) fn parse_block(type_name: &str, data: &[u8], base: usize, ctx: &Ctx) 
         Block::Node(Box::new(node::parse(kind, &mut r, ctx)?))
     } else if let Some(kind) = shape::kind_for(type_name) {
         Block::TriShape(Box::new(shape::parse(kind, &mut r, ctx)?))
+    } else if let Some(kind) = legacy::geometry_kind(type_name) {
+        Block::Geometry(Box::new(legacy::parse_geometry(kind, &mut r, ctx)?))
+    } else if matches!(type_name, "NiTriShapeData" | "NiTriStripsData") {
+        Block::GeometryData(Box::new(legacy::parse_data(type_name, &mut r)?))
     } else if extra::is_extra(type_name) {
         Block::ExtraData(Box::new(extra::parse(type_name, &mut r, ctx)?))
     } else {

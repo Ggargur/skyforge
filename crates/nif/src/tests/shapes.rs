@@ -1,9 +1,9 @@
-//! `BSTriShape` family and `meshes()` on static shapes.
+//! `BSTriShape` family, legacy geometry and `meshes()` on static shapes.
 
 use super::{STATIC_FLAGS, ShapeSpec, tri_shape, triangle_vertices};
 use crate::blocks::VertexAttributes as A;
 use crate::testutil::{NifBuilder, W};
-use crate::{BSTriShape, Nif, NifError, TriShapeKind};
+use crate::{BSTriShape, Block, GeometryKind, NiGeometry, Nif, NifError, TriShapeKind};
 
 fn triangle_shape(name: i32) -> W {
     let v = triangle_vertices();
@@ -152,4 +152,61 @@ fn meshes_rejects_out_of_range_indices() {
             value: 3
         })
     ));
+}
+
+/// `NiTriShapeData` with 3 vertices, normals, one UV set and one triangle.
+fn tri_shape_data() -> Vec<u8> {
+    let mut w = W::new();
+    w.i32(0).u16(3).u8(0).u8(0);
+    w.u8(1)
+        .vec3([0.0; 3])
+        .vec3([2.0, 0.0, 0.0])
+        .vec3([0.0, 2.0, 0.0]);
+    w.u16(1).u32(0); // vector flags (1 UV set), material crc
+    w.u8(1);
+    for _ in 0..3 {
+        w.vec3([0.0, 0.0, 1.0]);
+    }
+    w.vec3([0.5, 0.5, 0.0]).f32(1.5);
+    w.u8(1);
+    for _ in 0..3 {
+        w.f32s(&[1.0, 0.0, 0.0, 1.0]);
+    }
+    w.f32s(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    w.u16(0).i32(-1); // consistency, additional data
+    w.u16(1); // num triangles
+    w.u32(3).u8(1).u16(0).u16(1).u16(2);
+    w.u16(0); // match groups
+    w.take()
+}
+
+#[test]
+fn legacy_bslod_tri_shape_and_data() {
+    let mut b = NifBuilder::new();
+    let name = b.string("Leaves");
+    let mut w = W::new();
+    w.av_object(name, &[], [0.0; 3], 1.0);
+    w.i32(1).i32(-1); // data, skin
+    w.u32(0).i32(0).u8(0); // materials, active, needs update
+    w.i32(-1).i32(-1); // shader, alpha
+    w.u32(1).u32(0).u32(0);
+    b.block("BSLODTriShape", w.take());
+    b.block("NiTriShapeData", tri_shape_data());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let g = nif.get::<NiGeometry>(0).unwrap();
+    assert_eq!(
+        g.kind,
+        GeometryKind::BSLODTriShape {
+            lod_sizes: [1, 0, 0]
+        }
+    );
+    assert_eq!(g.data, Some(1));
+    assert!(matches!(nif.block(1), Some(Block::GeometryData(d)) if d.radius == 1.5));
+    let m = nif.meshes().unwrap();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].name.as_deref(), Some("Leaves"));
+    assert_eq!(m[0].positions[1], [2.0, 0.0, 0.0]);
+    assert_eq!(m[0].uvs[2], [0.0, 1.0]);
+    assert_eq!(m[0].colors[0], [255, 0, 0, 255]);
+    assert_eq!(m[0].indices, vec![0, 1, 2]);
 }

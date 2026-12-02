@@ -1,6 +1,9 @@
 //! Renderer-friendly geometry extracted from shape blocks.
 
-use crate::blocks::{BSTriShape, NiSkinInstance, NiSkinPartition, TriShapeKind, VertexBuffer};
+use crate::blocks::{
+    BSTriShape, NiGeometry, NiSkinInstance, NiSkinPartition, NiTriGeometryData, TriShapeKind,
+    VertexBuffer,
+};
 use crate::error::{NifError, Result};
 use crate::math::{Transform, Vec3};
 use crate::{Block, Nif, Ref};
@@ -27,7 +30,7 @@ pub struct Mesh {
     pub indices: Vec<u16>,
     /// Skinning weights / bone indices as stored in the packed vertex
     /// format (bone indices refer to the partition bone palette); empty for
-    /// static meshes.
+    /// static meshes and legacy geometry.
     pub bone_weights: Vec<[f32; 4]>,
     pub bone_indices: Vec<[u8; 4]>,
     pub skin: Ref,
@@ -36,7 +39,8 @@ pub struct Mesh {
 }
 
 impl Nif {
-    /// Geometry of every `BSTriShape`-family shape reachable from the roots,
+    /// Geometry of every shape (`BSTriShape` family and legacy
+    /// `NiTriShape`/`NiTriStrips`/`BSLODTriShape`) reachable from the roots,
     /// in traversal order, followed by any unreachable shapes.
     pub fn meshes(&self) -> Result<Vec<Mesh>> {
         let mut out = Vec::new();
@@ -74,6 +78,10 @@ impl Nif {
     fn build_mesh(&self, i: u32, b: &Block, transform: Transform) -> Result<Option<Mesh>> {
         let mut m = match b {
             Block::TriShape(s) => self.tri_shape_mesh(s),
+            Block::Geometry(g) => match self.get_ref::<NiTriGeometryData>(g.data) {
+                Some(d) => legacy_mesh(g, d),
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         };
         m.block = i;
@@ -133,5 +141,27 @@ impl Nif {
             alpha_property: s.alpha_property,
             ..Mesh::default()
         }
+    }
+}
+
+fn legacy_mesh(g: &NiGeometry, d: &NiTriGeometryData) -> Mesh {
+    let to_u8 = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Mesh {
+        name: g.av.net.name.clone(),
+        positions: d.vertices.clone(),
+        normals: d.normals.clone(),
+        tangents: d.tangents.clone(),
+        bitangents: d.bitangents.clone(),
+        uvs: d.uv_sets.first().cloned().unwrap_or_default(),
+        colors: d
+            .vertex_colors
+            .iter()
+            .map(|c| [to_u8(c[0]), to_u8(c[1]), to_u8(c[2]), to_u8(c[3])])
+            .collect(),
+        indices: d.triangles.iter().flatten().copied().collect(),
+        skin: g.skin,
+        shader_property: g.shader_property,
+        alpha_property: g.alpha_property,
+        ..Mesh::default()
     }
 }
