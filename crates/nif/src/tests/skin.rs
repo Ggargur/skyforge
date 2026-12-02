@@ -135,7 +135,7 @@ fn sse_skin_partition_with_global_vertex_buffer() {
 #[test]
 fn skinned_mesh_reads_partition_buffer() {
     let nif = skinned_nif();
-    let meshes = nif.meshes().unwrap();
+    let meshes = nif.meshes().collect::<crate::Result<Vec<_>>>().unwrap();
     assert_eq!(meshes.len(), 1);
     let m = &meshes[0];
     assert_eq!(m.name.as_deref(), Some("Body"));

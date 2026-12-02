@@ -87,7 +87,12 @@ fn walk_terminates_on_cycles_and_bad_refs() {
     let nif = Nif::parse(&b.build()).unwrap();
     let idx: Vec<u32> = nif.walk().map(|v| v.index).collect();
     assert_eq!(idx, vec![0, 1]);
-    assert!(nif.meshes().unwrap().is_empty());
+    assert!(
+        nif.meshes()
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

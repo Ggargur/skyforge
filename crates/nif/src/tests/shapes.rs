@@ -94,7 +94,7 @@ fn subclasses_trailing_fields() {
     let nif = Nif::parse(&b.build()).unwrap();
     let s = nif.get::<BSTriShape>(0).unwrap();
     assert!(matches!(&s.kind, TriShapeKind::BSDynamicTriShape { vertices } if vertices.len() == 3));
-    let m = nif.meshes().unwrap();
+    let m = nif.meshes().collect::<crate::Result<Vec<_>>>().unwrap();
     assert_eq!(
         m[0].positions,
         vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]
@@ -123,7 +123,7 @@ fn meshes_from_bs_tri_shape() {
     b.block("BSFadeNode", w.take());
     b.block("BSTriShape", triangle_shape(tri).take());
     let nif = Nif::parse(&b.build()).unwrap();
-    let meshes = nif.meshes().unwrap();
+    let meshes = nif.meshes().collect::<crate::Result<Vec<_>>>().unwrap();
     assert_eq!(meshes.len(), 1);
     let m = &meshes[0];
     assert_eq!(m.block, 1);
@@ -140,24 +140,29 @@ fn meshes_from_bs_tri_shape() {
 }
 
 #[test]
-fn meshes_rejects_out_of_range_indices() {
+fn bad_shape_does_not_lose_the_other_meshes() {
     let v = triangle_vertices();
-    let mut body = tri_shape(&ShapeSpec {
+    let mut b = NifBuilder::new();
+    let mut w = W::new();
+    w.node(-1, &[1, 2]);
+    b.block("NiNode", w.take());
+    let mut bad = tri_shape(&ShapeSpec {
         num_vertices: 3,
         vertex_bytes: &v,
         triangles: &[[0, 1, 3]],
         ..ShapeSpec::default()
     });
-    let mut b = NifBuilder::new();
-    b.block("BSTriShape", body.take());
+    b.block("BSTriShape", bad.take());
+    b.block("BSTriShape", triangle_shape(-1).take());
     let nif = Nif::parse(&b.build()).unwrap();
+    let results: Vec<_> = nif.meshes().collect();
+    assert_eq!(results.len(), 2);
     assert!(matches!(
-        nif.meshes(),
-        Err(NifError::Invalid {
-            what: "triangle index",
-            value: 3
-        })
+        &results[0],
+        Err(NifError::InBlock { block: 1, source, .. })
+            if matches!(**source, NifError::Invalid { what: "triangle index", value: 3 })
     ));
+    assert_eq!(results[1].as_ref().unwrap().block, 2);
 }
 
 /// `NiTriShapeData` with 3 vertices, normals, one UV set and one triangle.
@@ -208,7 +213,7 @@ fn legacy_bslod_tri_shape_and_data() {
     );
     assert_eq!(g.data, Some(1));
     assert!(matches!(nif.block(1), Some(Block::GeometryData(d)) if d.radius == 1.5));
-    let m = nif.meshes().unwrap();
+    let m = nif.meshes().collect::<crate::Result<Vec<_>>>().unwrap();
     assert_eq!(m.len(), 1);
     assert_eq!(m[0].name.as_deref(), Some("Leaves"));
     assert_eq!(m[0].positions[1], [2.0, 0.0, 0.0]);

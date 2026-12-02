@@ -80,7 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    for m in nif.meshes()? {
+    for m in nif.meshes() {
+        let m = m?;
         println!(
             "mesh [{}] {:?}: {} verts, {} tris",
             m.block,

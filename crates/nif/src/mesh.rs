@@ -40,37 +40,50 @@ pub struct Mesh {
 
 impl Nif {
     /// Geometry of every shape (`BSTriShape` family and legacy
-    /// `NiTriShape`/`NiTriStrips`/`BSLODTriShape`) reachable from the roots,
-    /// in traversal order, followed by any unreachable shapes.
-    pub fn meshes(&self) -> Result<Vec<Mesh>> {
-        let mut out = Vec::new();
-        let mut done = vec![false; self.blocks().len()];
+    /// `NiTriShape`/`NiTriStrips`/`BSLODTriShape`): one item per path from
+    /// a root (in traversal order), then one per unreachable shape.
+    ///
+    /// Each shape decodes independently, so one bad shape yields an `Err`
+    /// (with its block index) without losing the others.
+    pub fn meshes(&self) -> impl Iterator<Item = Result<Mesh>> + '_ {
+        let is_shape = |b: &Block| matches!(b, Block::TriShape(_) | Block::Geometry(_));
+        let mut reached = vec![false; self.blocks().len()];
+        let mut instances: Vec<(u32, Transform)> = Vec::new();
         for v in self.walk() {
-            if let Some(m) = self.build_mesh(v.index, v.block, v.transform)? {
-                out.push(m);
-                if let Some(d) = done.get_mut(v.index as usize) {
-                    *d = true;
+            if is_shape(v.block) {
+                instances.push((v.index, v.transform));
+                if let Some(r) = reached.get_mut(v.index as usize) {
+                    *r = true;
                 }
             }
         }
         for (i, b) in self.blocks().iter().enumerate() {
-            if done.get(i) == Some(&false)
-                && let Some(m) = self.build_mesh(i as u32, b, Transform::IDENTITY)?
-            {
-                out.push(m);
+            if is_shape(b) && reached.get(i) == Some(&false) {
+                instances.push((i as u32, Transform::IDENTITY));
             }
         }
-        Ok(out)
+        instances
+            .into_iter()
+            .filter_map(|(i, tf)| self.mesh_at(i, tf).transpose())
     }
 
     /// Geometry of the shape at block `i`; `Ok(None)` if it is not a shape.
     /// The transform is the one along the first path reaching the shape.
     pub fn mesh(&self, i: u32) -> Result<Option<Mesh>> {
+        self.mesh_at(i, self.transform_of(i).unwrap_or(Transform::IDENTITY))
+    }
+
+    /// Builds the mesh of block `i`, adding block context to errors.
+    fn mesh_at(&self, i: u32, transform: Transform) -> Result<Option<Mesh>> {
         let Some(b) = self.block(i) else {
             return Ok(None);
         };
-        let tf = self.transform_of(i).unwrap_or(Transform::IDENTITY);
-        self.build_mesh(i, b, tf)
+        self.build_mesh(i, b, transform)
+            .map_err(|e| NifError::InBlock {
+                block: i as usize,
+                type_name: self.type_name(i).unwrap_or_default().to_owned(),
+                source: Box::new(e),
+            })
     }
 
     fn build_mesh(&self, i: u32, b: &Block, transform: Transform) -> Result<Option<Mesh>> {

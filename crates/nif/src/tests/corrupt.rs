@@ -43,7 +43,13 @@ fn rich_file_parses() {
     let nif = Nif::parse(&rich_file()).unwrap();
     assert_eq!(nif.blocks().len(), 5);
     assert!(nif.blocks().iter().all(|b| !b.is_unknown()));
-    assert_eq!(nif.meshes().unwrap().len(), 1);
+    assert_eq!(
+        nif.meshes()
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -75,7 +81,7 @@ fn random_corruption_never_panics() {
             d[i] = (next() & 0xff) as u8;
         }
         if let Ok(nif) = Nif::parse(&d) {
-            let _ = nif.meshes();
+            let _ = nif.meshes().count();
             let _ = nif.walk().count();
         }
     }

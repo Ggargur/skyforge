@@ -51,17 +51,17 @@ fn check(path: &str, data: &[u8], st: &mut Stats) {
             }
         }
     }
-    match nif.meshes() {
-        Ok(ms) => {
-            st.meshes += ms.len();
-            for m in ms {
+    for m in nif.meshes() {
+        match m {
+            Ok(m) => {
+                st.meshes += 1;
                 st.vertices += m.positions.len();
                 st.triangles += m.indices.len() / 3;
             }
+            Err(e) => st
+                .failures
+                .push((path.to_owned(), format!("meshes(): {e}"))),
         }
-        Err(e) => st
-            .failures
-            .push((path.to_owned(), format!("meshes(): {e}"))),
     }
 }
 
@@ -193,7 +193,7 @@ fn corrupted_real_files_never_panic() {
                 d[i] = (next() & 0xff) as u8;
             }
             if let Ok(nif) = Nif::parse(&d) {
-                let _ = nif.meshes();
+                let _ = nif.meshes().count();
             }
             cases += 2;
         }

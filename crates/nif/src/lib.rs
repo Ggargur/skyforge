@@ -13,7 +13,8 @@
 //! for v in nif.walk() {
 //!     println!("{:indent$}{:?}", "", nif.type_name(v.index), indent = v.depth * 2);
 //! }
-//! for mesh in nif.meshes()? {
+//! for mesh in nif.meshes() {
+//!     let mesh = mesh?;
 //!     println!("{:?}: {} vertices", mesh.name, mesh.positions.len());
 //! }
 //! # Ok(()) }
