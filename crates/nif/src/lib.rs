@@ -6,13 +6,24 @@
 //! types this crate does not decode are kept as [`Block::Unknown`] and
 //! never prevent the rest of the file from loading.
 //!
+//! ```no_run
+//! # fn main() -> Result<(), sky_nif::NifError> {
+//! let bytes = std::fs::read("mesh.nif").map_err(|_| sky_nif::NifError::BadHeader("io".into()))?;
+//! let nif = sky_nif::Nif::parse(&bytes)?;
+//! for mesh in nif.meshes()? {
+//!     println!("{:?}: {} vertices", mesh.name, mesh.positions.len());
+//! }
+//! # Ok(()) }
+//! ```
 
 pub mod blocks;
 mod error;
 pub mod half;
 mod header;
 pub mod math;
+mod mesh;
 mod reader;
+mod scene;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -22,7 +33,9 @@ pub use blocks::*;
 pub use error::{NifError, Result};
 pub use header::{BS_VERSION_SSE, Header, VERSION_20_2_0_7};
 pub use math::{Matrix33, Transform, Vec3};
+pub use mesh::Mesh;
 pub use reader::Ref;
+pub use scene::{Visit, Walk};
 
 use reader::Reader;
 

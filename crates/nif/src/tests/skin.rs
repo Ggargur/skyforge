@@ -133,6 +133,19 @@ fn sse_skin_partition_with_global_vertex_buffer() {
 }
 
 #[test]
+fn skinned_mesh_reads_partition_buffer() {
+    let nif = skinned_nif();
+    let meshes = nif.meshes().unwrap();
+    assert_eq!(meshes.len(), 1);
+    let m = &meshes[0];
+    assert_eq!(m.name.as_deref(), Some("Body"));
+    assert_eq!(m.positions.len(), 4);
+    assert_eq!(m.indices, vec![0, 1, 2, 1, 3, 2]);
+    assert_eq!(m.bone_indices.len(), 4);
+    assert_eq!(m.skin, Some(3));
+}
+
+#[test]
 fn strips_and_vertex_map_without_sse_copy() {
     use crate::blocks::SkinPartition;
     let p = SkinPartition {

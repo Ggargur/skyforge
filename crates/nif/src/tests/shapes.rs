@@ -3,7 +3,7 @@
 use super::{STATIC_FLAGS, ShapeSpec, tri_shape, triangle_vertices};
 use crate::blocks::VertexAttributes as A;
 use crate::testutil::{NifBuilder, W};
-use crate::{BSTriShape, Nif, TriShapeKind};
+use crate::{BSTriShape, Nif, NifError, TriShapeKind};
 
 fn triangle_shape(name: i32) -> W {
     let v = triangle_vertices();
@@ -88,6 +88,11 @@ fn subclasses_trailing_fields() {
     let nif = Nif::parse(&b.build()).unwrap();
     let s = nif.get::<BSTriShape>(0).unwrap();
     assert!(matches!(&s.kind, TriShapeKind::BSDynamicTriShape { vertices } if vertices.len() == 3));
+    let m = nif.meshes().unwrap();
+    assert_eq!(
+        m[0].positions,
+        vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]
+    );
 
     let mut w = triangle_shape(-1);
     w.u32(1).u32(0).u32(0);
@@ -100,4 +105,51 @@ fn subclasses_trailing_fields() {
             lod_sizes: [1, 0, 0]
         }
     );
+}
+
+#[test]
+fn meshes_from_bs_tri_shape() {
+    let mut b = NifBuilder::new();
+    let root = b.string("Root");
+    let tri = b.string("Tri");
+    let mut w = W::new();
+    w.node(root, &[1]);
+    b.block("BSFadeNode", w.take());
+    b.block("BSTriShape", triangle_shape(tri).take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    let meshes = nif.meshes().unwrap();
+    assert_eq!(meshes.len(), 1);
+    let m = &meshes[0];
+    assert_eq!(m.block, 1);
+    assert_eq!(m.name.as_deref(), Some("Tri"));
+    assert_eq!(
+        m.positions,
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    );
+    assert_eq!(m.uvs, vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    assert_eq!(m.normals.len(), 3);
+    assert_eq!(m.indices, vec![0, 1, 2]);
+    assert_eq!(m.shader_property, Some(1));
+    assert!(m.bone_weights.is_empty());
+}
+
+#[test]
+fn meshes_rejects_out_of_range_indices() {
+    let v = triangle_vertices();
+    let mut body = tri_shape(&ShapeSpec {
+        num_vertices: 3,
+        vertex_bytes: &v,
+        triangles: &[[0, 1, 3]],
+        ..ShapeSpec::default()
+    });
+    let mut b = NifBuilder::new();
+    b.block("BSTriShape", body.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert!(matches!(
+        nif.meshes(),
+        Err(NifError::Invalid {
+            what: "triangle index",
+            value: 3
+        })
+    ));
 }
