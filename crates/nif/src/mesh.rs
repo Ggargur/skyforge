@@ -24,6 +24,8 @@ pub struct Mesh {
     pub bitangents: Vec<Vec3>,
     /// First UV set; empty when absent.
     pub uvs: Vec<[f32; 2]>,
+    /// Second UV set; empty when absent.
+    pub uvs2: Vec<[f32; 2]>,
     /// RGBA vertex colours; empty when absent.
     pub colors: Vec<[u8; 4]>,
     /// Triangle list, three indices per triangle.
@@ -143,6 +145,7 @@ impl Nif {
             tangents: vb.tangents.clone(),
             bitangents: vb.bitangents.clone(),
             uvs: vb.uvs.clone(),
+            uvs2: vb.uvs2.clone(),
             colors: vb.colors.clone(),
             indices: triangles.iter().flatten().copied().collect(),
             bone_weights: vb.bone_weights.clone(),
@@ -164,6 +167,7 @@ fn legacy_mesh(g: &NiGeometry, d: &NiTriGeometryData) -> Mesh {
         tangents: d.tangents.clone(),
         bitangents: d.bitangents.clone(),
         uvs: d.uv_sets.first().cloned().unwrap_or_default(),
+        uvs2: d.uv_sets.get(1).cloned().unwrap_or_default(),
         colors: d
             .vertex_colors
             .iter()

@@ -145,6 +145,68 @@ fn skinned_mesh_reads_partition_buffer() {
     assert_eq!(m.skin, Some(3));
 }
 
+/// SSE partition triangles (and their copy) index the shared vertex
+/// buffer directly. Partitions here use scrambled vertex maps, so reading
+/// the triangles as partition-local indices would give different results.
+#[test]
+fn multi_partition_triangles_copy_is_global() {
+    let desc = vertex_desc(SKIN_FLAGS);
+    let mut v = W::new();
+    for i in 0..6 {
+        skinned_vertex(&mut v, [i as f32, 0.0, 0.0], 0);
+    }
+    let v = v.take();
+    let mut w = W::new();
+    w.u32(3);
+    w.u32(v.len() as u32)
+        .u32(desc.vertex_size() as u32)
+        .u64(desc.0);
+    w.bytes(&v);
+    let parts: [(&[u16], [u16; 3]); 3] = [
+        (&[5, 0, 3], [5, 3, 0]),
+        (&[1, 4, 2], [2, 4, 1]),
+        (&[3, 4, 5], [5, 4, 3]),
+    ];
+    for (map, tri) in parts {
+        w.u16(3).u16(1).u16(1).u16(0).u16(1);
+        w.u16(0);
+        w.u8(1);
+        for &m in map {
+            w.u16(m);
+        }
+        w.u8(0); // no weights
+        w.u8(1).u16(tri[0]).u16(tri[1]).u16(tri[2]);
+        w.u8(0); // no bone indices
+        w.u8(0).u8(1);
+        w.u64(desc.0).u16(tri[0]).u16(tri[1]).u16(tri[2]);
+    }
+    let mut b = NifBuilder::new();
+    let shape = tri_shape(&ShapeSpec {
+        skin: 1,
+        flags: SKIN_FLAGS,
+        num_vertices: 6,
+        triangles: &[[0, 0, 0]; 3],
+        inline: false,
+        ..ShapeSpec::default()
+    })
+    .take();
+    b.block("BSTriShape", shape);
+    let mut inst = W::new();
+    inst.i32(-1).i32(2).i32(-1).refs(&[]);
+    b.block("NiSkinInstance", inst.take());
+    b.block("NiSkinPartition", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert!(nif.warnings().is_empty(), "{:?}", nif.warnings());
+    let p = nif.get::<NiSkinPartition>(2).unwrap();
+    for (part, (_, tri)) in p.partitions.iter().zip(parts) {
+        assert_eq!(part.triangles_copy, vec![tri]);
+        assert_eq!(part.global_triangles(), vec![tri]);
+    }
+    let m = nif.mesh(0).unwrap().unwrap();
+    assert_eq!(m.indices, vec![5, 3, 0, 2, 4, 1, 5, 4, 3]);
+    assert_eq!(m.positions[5], [5.0, 0.0, 0.0]);
+}
+
 #[test]
 fn strips_and_vertex_map_without_sse_copy() {
     use crate::blocks::SkinPartition;

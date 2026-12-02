@@ -199,6 +199,7 @@ pub(crate) fn vertex_desc(flags: u16) -> crate::blocks::VertexDesc {
         }
     };
     place(8, 4, a.has(A::UVS));
+    place(12, 4, a.has(A::UVS_2));
     place(16, 4, a.has(A::NORMALS));
     place(20, 4, a.has(A::TANGENTS));
     place(24, 4, a.has(A::VERTEX_COLORS));

@@ -68,13 +68,16 @@ impl VertexDesc {
 }
 
 /// Decoded vertices in structure-of-arrays form. A vector is empty when
-/// the attribute is absent from the vertex format.
+/// the attribute is absent from the vertex format. Landscape data
+/// (`LAND_DATA`, unused by mesh files) is not decoded.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VertexBuffer {
     /// Number of vertices (positions may be absent, e.g. for dynamic shapes).
     pub count: usize,
     pub positions: Vec<Vec3>,
     pub uvs: Vec<[f32; 2]>,
+    /// Second UV set (`UVS_2`).
+    pub uvs2: Vec<[f32; 2]>,
     pub normals: Vec<Vec3>,
     pub tangents: Vec<Vec3>,
     /// Bitangent assembled from the spare components of position, normal and tangent.
@@ -130,6 +133,9 @@ pub(crate) fn decode(desc: VertexDesc, data: &[u8], count: usize) -> Result<Vert
     if a.has(VertexAttributes::UVS) {
         fields.push((desc.uv_offset(), 4));
     }
+    if a.has(VertexAttributes::UVS_2) {
+        fields.push((desc.uv2_offset(), 4));
+    }
     if a.has(VertexAttributes::NORMALS) {
         fields.push((desc.normal_offset(), 4));
     }
@@ -177,6 +183,10 @@ pub(crate) fn decode(desc: VertexDesc, data: &[u8], count: usize) -> Result<Vert
         if a.has(VertexAttributes::UVS) {
             let o = desc.uv_offset();
             vb.uvs.push([h(v, o), h(v, o + 2)]);
+        }
+        if a.has(VertexAttributes::UVS_2) {
+            let o = desc.uv2_offset();
+            vb.uvs2.push([h(v, o), h(v, o + 2)]);
         }
         if a.has(VertexAttributes::NORMALS) {
             let o = desc.normal_offset();
@@ -226,6 +236,21 @@ mod tests {
         assert_eq!(d.uv_offset(), 16);
         assert_eq!(d.normal_offset(), 20);
         assert!(d.attributes().has(VertexAttributes::FULL_PRECISION));
+    }
+
+    #[test]
+    fn decodes_second_uv_set() {
+        let d = desc(VertexAttributes::VERTEX | VertexAttributes::UVS | VertexAttributes::UVS_2);
+        assert_eq!(d.vertex_size(), 16);
+        assert_eq!(d.uv2_offset(), 12);
+        // pos (0,0,0) + w, uv (0, 1), uv2 (0.5, 2)
+        let v: Vec<u8> = [0u16, 0, 0, 0, 0, 0x3c00, 0x3800, 0x4000]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let vb = decode(d, &v, 1).unwrap();
+        assert_eq!(vb.uvs, vec![[0.0, 1.0]]);
+        assert_eq!(vb.uvs2, vec![[0.5, 2.0]]);
     }
 
     #[test]

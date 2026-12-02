@@ -45,7 +45,15 @@ fn check(path: &str, data: &[u8], st: &mut Stats) {
         }
         if let Block::SkinPartition(p) = b {
             for part in &p.partitions {
-                if part.triangles != part.triangles_copy {
+                // Pins SSE indexing: both triangle lists are identical and
+                // index the shared buffer, so every corner is a vertex the
+                // partition maps (i.e. appears in its vertex map).
+                let global = part
+                    .triangles_copy
+                    .iter()
+                    .flatten()
+                    .all(|i| part.vertex_map.contains(i));
+                if part.triangles != part.triangles_copy || !global {
                     st.partition_mismatches += 1;
                 }
             }
@@ -122,7 +130,7 @@ fn parse_every_vanilla_nif() {
         st.files, st.blocks, st.meshes, st.vertices, st.triangles
     );
     println!(
-        "skin partitions whose triangles differ from the SSE copy: {}",
+        "skin partitions whose triangles differ from the SSE copy or leave the vertex map: {}",
         st.partition_mismatches
     );
     println!("decoded block types ({}):", st.decoded.len());
@@ -150,6 +158,7 @@ fn parse_every_vanilla_nif() {
         println!("  {n:>6} x {k}  (e.g. {p})");
     }
     assert!(st.failures.is_empty(), "{} files failed", st.failures.len());
+    assert_eq!(st.partition_mismatches, 0);
 }
 
 /// Truncates and corrupts a sample of real files: parsing must fail or
