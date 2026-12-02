@@ -1,0 +1,135 @@
+//! Integration test against real game data. Run with:
+//! `SKYRIM_DATA=/path/to/Data cargo test --release -p sky-records -- --ignored --nocapture`
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use sky_bsa::Archive;
+use sky_esp::Plugin;
+use sky_records::{RecordView, StringTables, Typed, Weap, decode};
+
+fn data_dir() -> PathBuf {
+    PathBuf::from(std::env::var("SKYRIM_DATA").expect("set SKYRIM_DATA to the Data directory"))
+}
+
+/// Finds `path` (lowercase, forward slashes) in the interface archive first,
+/// then in any other archive, then as a loose file.
+fn read_string_file(archives: &[Archive], dir: &std::path::Path, path: &str) -> Option<Vec<u8>> {
+    for a in archives {
+        if let Some(e) = a.get(path) {
+            return a.read(e).ok().map(|c| c.into_owned());
+        }
+    }
+    std::fs::read(dir.join(path)).ok()
+}
+
+fn load_tables(archives: &[Archive], dir: &std::path::Path, stem: &str) -> StringTables {
+    let get = |ext: &str| read_string_file(archives, dir, &format!("strings/{stem}_english.{ext}"));
+    let (s, d, i) = (get("strings"), get("dlstrings"), get("ilstrings"));
+    StringTables::from_bytes(s.as_deref(), d.as_deref(), i.as_deref())
+        .unwrap_or_else(|e| panic!("{stem}: {e}"))
+}
+
+#[test]
+#[ignore]
+fn decode_all_supported_records() {
+    let dir = data_dir();
+    // Interface archive first, then the others.
+    let mut archives =
+        vec![Archive::open(dir.join("Skyrim - Interface.bsa")).expect("interface bsa")];
+    for n in [
+        "Skyrim - Misc.bsa",
+        "Update.bsa",
+        "Dawnguard.bsa",
+        "HearthFires.bsa",
+        "Dragonborn.bsa",
+    ] {
+        if let Ok(a) = Archive::open(dir.join(n)) {
+            archives.push(a);
+        }
+    }
+
+    let mut total_failures = 0usize;
+    let mut skyrim_tables = None;
+    for name in [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ] {
+        let plugin = Plugin::open(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let localized = plugin.header().is_localized();
+        let stem = name.trim_end_matches(".esm").to_ascii_lowercase();
+        let tables = load_tables(&archives, &dir, &stem);
+        println!(
+            "{name}: localized={localized} strings={} dl={} il={}",
+            tables.strings.len(),
+            tables.dlstrings.len(),
+            tables.ilstrings.len()
+        );
+
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        let (mut failures, mut named, mut unresolved, mut unknown_subs) = (0usize, 0, 0, 0);
+        for rec in plugin.records() {
+            let rec = rec.unwrap_or_else(|e| panic!("{name}: {e}"));
+            match decode(&rec, localized) {
+                Ok(Some(t)) => {
+                    *counts.entry(rec.signature().to_string()).or_default() += 1;
+                    let full = match &t {
+                        Typed::Weap(v) => {
+                            unknown_subs += v.unknown.len();
+                            v.full.as_ref()
+                        }
+                        Typed::Armo(v) => v.full.as_ref(),
+                        Typed::Npc(v) => v.full.as_ref(),
+                        Typed::Misc(v) => v.full.as_ref(),
+                        Typed::Book(v) => v.full.as_ref(),
+                        Typed::Alch(v) => v.full.as_ref(),
+                        Typed::Ingr(v) => v.full.as_ref(),
+                        _ => None,
+                    };
+                    if let Some(f) = full {
+                        match f.resolve(&tables) {
+                            Some(_) => named += 1,
+                            None => unresolved += 1,
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    failures += 1;
+                    if failures <= 10 {
+                        println!("  FAIL {e}");
+                    }
+                }
+            }
+        }
+        println!("  decoded {counts:?}");
+        println!(
+            "  names resolved={named} unresolved={unresolved} weap-unknown-subs={unknown_subs} failures={failures}"
+        );
+        total_failures += failures;
+        if name == "Skyrim.esm" {
+            skyrim_tables = Some((plugin, tables));
+        }
+    }
+
+    // Sanity check: Iron Sword.
+    let (plugin, tables) = skyrim_tables.expect("Skyrim.esm");
+    let iron = plugin
+        .records()
+        .filter_map(Result::ok)
+        .find(|r| r.signature() == b"WEAP" && r.form_id() == 0x00012EB7)
+        .expect("Iron Sword record");
+    let w = Weap::decode(&iron, plugin.header().is_localized()).expect("decode");
+    let name = w.full.as_ref().and_then(|f| f.resolve(&tables));
+    println!(
+        "WEAP 00012EB7 {} => {:?} damage={:?}",
+        w.edid,
+        name,
+        w.data.map(|d| d.damage)
+    );
+    assert_eq!(name, Some("Iron Sword"));
+    assert_eq!(total_failures, 0, "decode failures");
+}

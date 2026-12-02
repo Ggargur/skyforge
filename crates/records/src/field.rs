@@ -131,15 +131,18 @@ pub fn decode_lstring(d: &[u8], localized: bool) -> Result<LString, ErrorKind> {
 
 /// An array of FormIDs (e.g. KWDA).
 pub fn decode_form_array(d: &[u8]) -> Result<Vec<FormRef>, ErrorKind> {
-    if d.len() % 4 != 0 {
+    let mut c = Cursor::new(d);
+    let mut out = Vec::with_capacity(d.len() / 4);
+    while c.remaining() >= 4 {
+        out.push(c.form()?);
+    }
+    if c.remaining() != 0 {
         return Err(ErrorKind::NotMultiple {
             unit: 4,
             actual: d.len(),
         });
     }
-    Ok(d.chunks_exact(4)
-        .map(|c| FormRef(u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
-        .collect())
+    Ok(out)
 }
 
 /// A magic effect entry (EFID + EFIT).
