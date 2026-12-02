@@ -76,7 +76,8 @@ mod writer_tests {
             cubemap: false,
             surfaces: &s,
         };
-        let d = Dds::parse(&img.to_bytes()).unwrap();
+        let b = img.to_bytes();
+        let d = Dds::parse(&b).unwrap();
         assert_eq!(d.format(), Format::Bgra8);
     }
 }
