@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-records"
+version = "0.1.0"
+dependencies = [
+ "sky-bsa",
+ "sky-esp",
+ "sky-loadorder",
+ "thiserror",
+]
+
+[[package]]
 name = "sky-vfs"
 version = "0.1.0"
 dependencies = [
