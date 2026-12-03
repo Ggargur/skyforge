@@ -129,8 +129,45 @@ fn decode_all_supported_records() {
         }
     }
 
-    // Sanity check: Iron Sword.
     let (plugin, tables) = skyrim_tables.expect("Skyrim.esm");
+
+    // Landscape sanity: quadrants, VTXT positions, normals pointing up.
+    let (mut lands, mut up, mut normals, mut max_layers) = (0usize, 0usize, 0usize, 0usize);
+    for rec in plugin.records().filter_map(Result::ok) {
+        if rec.signature() != b"LAND" {
+            continue;
+        }
+        let body = RecordBody::new(&rec).expect("body");
+        let land = sky_records::Land::decode(&body, false).expect("LAND");
+        lands += 1;
+        let mut per_quad = [0usize; 4];
+        for l in &land.layers {
+            let (q, pts) = match l {
+                sky_records::LandLayer::Base { quadrant, .. } => (*quadrant, &[][..]),
+                sky_records::LandLayer::Alpha {
+                    quadrant, points, ..
+                } => (*quadrant, &points[..]),
+            };
+            assert!(q < 4, "quadrant {q}");
+            assert!(pts.iter().all(|p| p.position < 289));
+            if !pts.is_empty() {
+                per_quad[usize::from(q)] += 1;
+            }
+        }
+        max_layers = max_layers.max(per_quad.into_iter().max().unwrap_or(0));
+        for i in 0..sky_records::land::LAND_POINTS {
+            if let Some(n) = land.normal(i) {
+                normals += 1;
+                up += usize::from(n[2] > 0);
+            }
+        }
+    }
+    println!(
+        "LAND: {lands} records, max alpha layers per quadrant {max_layers}, normals with z>0 {up}/{normals}"
+    );
+    assert!(up as f64 > normals as f64 * 0.99, "VNML z should point up");
+
+    // Sanity check: Iron Sword.
     let iron = plugin
         .records()
         .filter_map(Result::ok)

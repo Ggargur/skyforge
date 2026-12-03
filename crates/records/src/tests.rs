@@ -711,3 +711,6 @@ fn form_refs_resolve_through_load_order() {
     );
     assert!(FormRef(0).is_null());
 }
+
+#[path = "land_tests.rs"]
+mod land_tests;
