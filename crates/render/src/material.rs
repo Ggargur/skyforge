@@ -448,6 +448,10 @@ impl Material {
         set(self.shading == Shading::Effect, material_flags::UNLIT);
         set(self.textures.normal.is_some(), material_flags::NORMAL_MAP);
         set(self.two_sided, material_flags::TWO_SIDED);
+        set(
+            self.alpha.blend.is_some_and(|b| b.dst == BlendFactor::One),
+            material_flags::FOG_TO_BLACK,
+        );
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -482,6 +486,8 @@ pub mod material_flags {
     pub const UNLIT: u32 = 64;
     pub const NORMAL_MAP: u32 = 128;
     pub const TWO_SIDED: u32 = 256;
+    /// Additive blend (destination factor One): fog fades to black.
+    pub const FOG_TO_BLACK: u32 = 512;
 }
 
 /// Per-material uniform block (80 bytes, `vec4` aligned).
@@ -621,6 +627,17 @@ mod tests {
         assert_eq!((b.src, b.dst), (BlendFactor::One, BlendFactor::One));
         assert!(a.no_sort);
         assert_eq!(b.src.to_wgpu(), wgpu::BlendFactor::One);
+    }
+
+    #[test]
+    fn additive_materials_fog_to_black() {
+        let mk = |flags| {
+            let mut m = Material::from_lighting(&lighting(0, 0), None, Some(&alpha(flags, 0)));
+            m.alpha = AlphaState::from_nif(&alpha(flags, 0));
+            m.uniform(G).flags[0] & material_flags::FOG_TO_BLACK != 0
+        };
+        assert!(mk(0x2001));
+        assert!(!mk(0x12ED));
     }
 
     #[test]

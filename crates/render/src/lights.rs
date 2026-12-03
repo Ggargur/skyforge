@@ -73,9 +73,73 @@ pub struct PointLight {
     pub falloff: f32,
 }
 
+/// Distance fog (cell `XCLL`).
+///
+/// Equation (public sources: UESP `XCLL`, Creation Kit "Fog Near / Far /
+/// Power / Max"; the exact engine code is not public, so the details marked
+/// UNVERIFIED are best guesses):
+///
+/// ```text
+/// t      = saturate((d - near) / (far - near))      d = distance to the eye
+/// amount = min(t ^ power, max)                      power <= 0 reads as 1,
+///                                                   max <= 0 reads as 1 (UNVERIFIED)
+/// fog    = mix(near_color, far_color, t)            UNVERIFIED blend of the two colours
+/// out    = mix(shaded, fog, amount)                 in the shading space (gamma by default)
+/// ```
+///
+/// Additive-blended geometry fades to black instead of the fog colour
+/// (fogging an additive layer with a bright colour would add light).
+/// `XCLL` "fog clip distance" is a cull distance and is not applied.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fog {
+    pub near: f32,
+    pub far: f32,
+    pub near_color: Vec3,
+    pub far_color: Vec3,
+    pub power: f32,
+    pub max: f32,
+}
+
+impl Fog {
+    /// Fog colour and opacity at `distance`; the Rust twin of `apply_fog` in
+    /// `shader.wgsl`.
+    pub fn at(&self, distance: f32) -> (Vec3, f32) {
+        let range = self.far - self.near;
+        let t = if range > 0.0 {
+            ((distance - self.near) / range).clamp(0.0, 1.0)
+        } else if distance >= self.far {
+            1.0
+        } else {
+            0.0
+        };
+        let power = if self.power > 0.0 { self.power } else { 1.0 };
+        let max = if self.max > 0.0 {
+            self.max.min(1.0)
+        } else {
+            1.0
+        };
+        (
+            self.near_color.lerp(self.far_color, t),
+            t.powf(power).min(max),
+        )
+    }
+
+    /// Applies the fog to a shaded colour at `distance`.
+    pub fn apply(&self, color: Vec3, distance: f32) -> Vec3 {
+        let (fog, amount) = self.at(distance);
+        color.lerp(fog, amount)
+    }
+
+    /// What the original clears to: the colour at infinity.
+    pub fn clear_color(&self) -> Vec3 {
+        self.far_color
+    }
+}
+
 /// Sun, ambient and local lights.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lighting {
+    pub fog: Option<Fog>,
     /// Direction the sunlight travels (from the sun toward the scene).
     pub sun_direction: Vec3,
     pub sun_color: Vec3,
@@ -91,6 +155,7 @@ impl Default for Lighting {
             sun_color: Vec3::new(1.0, 0.95, 0.85),
             ambient: Vec3::splat(0.35),
             points: Vec::new(),
+            fog: None,
         }
     }
 }
@@ -114,6 +179,12 @@ pub struct FrameUniform {
     pub to_sun: [f32; 4],
     pub sun_color: [f32; 4],
     pub ambient: [f32; 4],
+    /// rgb near colour, w near distance.
+    pub fog_near: [f32; 4],
+    /// rgb far colour, w far distance.
+    pub fog_far: [f32; 4],
+    /// x power, y max, z 1 when fog is on.
+    pub fog_params: [f32; 4],
     /// x: number of valid point lights; y: 1 when shading is linear
     /// (vertex colours are then linearised in the shader).
     pub counts: [u32; 4],
@@ -138,6 +209,14 @@ impl Lighting {
                 color: space.color(l.color).extend(l.falloff).to_array(),
             };
         }
+        let (fog_near, fog_far, fog_params) = match &self.fog {
+            Some(f) => (
+                space.color(f.near_color).extend(f.near).to_array(),
+                space.color(f.far_color).extend(f.far).to_array(),
+                [f.power, f.max, 1.0, 0.0],
+            ),
+            None => ([0.0; 4], [0.0; 4], [0.0; 4]),
+        };
         let to_sun = (-self.sun_direction).normalize_or(Vec3::Z);
         FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -145,6 +224,9 @@ impl Lighting {
             to_sun: to_sun.extend(0.0).to_array(),
             sun_color: space.color(self.sun_color).extend(1.0).to_array(),
             ambient: space.color(self.ambient).extend(1.0).to_array(),
+            fog_near,
+            fog_far,
+            fog_params,
             counts: [
                 lights.len() as u32,
                 u32::from(space == ShadingSpace::Linear),
@@ -158,6 +240,73 @@ impl Lighting {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fog_factor_at_near_far_and_beyond() {
+        let f = super::Fog {
+            near: 100.0,
+            far: 300.0,
+            near_color: Vec3::new(1.0, 0.0, 0.0),
+            far_color: Vec3::new(0.0, 0.0, 1.0),
+            power: 2.0,
+            max: 0.8,
+        };
+        assert_eq!(f.at(0.0).1, 0.0);
+        assert_eq!(f.at(100.0).1, 0.0);
+        let (c, a) = f.at(200.0);
+        assert!((a - 0.25).abs() < 1e-6);
+        assert!((c - Vec3::new(0.5, 0.0, 0.5)).length() < 1e-6);
+        // At and beyond far the clamp (max) holds, colour is the far colour.
+        for d in [300.0, 5000.0] {
+            let (c, a) = f.at(d);
+            assert!((a - 0.8).abs() < 1e-6);
+            assert_eq!(c, f.far_color);
+        }
+        assert_eq!(f.apply(Vec3::ONE, 5000.0), Vec3::ONE.lerp(f.far_color, 0.8));
+        assert_eq!(f.clear_color(), f.far_color);
+    }
+
+    #[test]
+    fn fog_defaults_for_unset_power_max_and_empty_range() {
+        let f = super::Fog {
+            near: 0.0,
+            far: 100.0,
+            near_color: Vec3::ZERO,
+            far_color: Vec3::ONE,
+            power: 0.0,
+            max: 0.0,
+        };
+        assert!((f.at(50.0).1 - 0.5).abs() < 1e-6);
+        assert_eq!(f.at(200.0).1, 1.0);
+        let g = super::Fog {
+            near: 50.0,
+            far: 50.0,
+            ..f
+        };
+        assert_eq!((g.at(49.0).1, g.at(50.0).1), (0.0, 1.0));
+    }
+
+    #[test]
+    fn uniform_carries_fog() {
+        let f = super::Fog {
+            near: 1.0,
+            far: 2.0,
+            near_color: Vec3::splat(0.5),
+            far_color: Vec3::splat(0.25),
+            power: 3.0,
+            max: 0.9,
+        };
+        let l = Lighting {
+            fog: Some(f),
+            ..Lighting::default()
+        };
+        let u = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!(u.fog_near, [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(u.fog_far, [0.25, 0.25, 0.25, 2.0]);
+        assert_eq!(u.fog_params, [3.0, 0.9, 1.0, 0.0]);
+        let off = Lighting::default().uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!(off.fog_params[2], 0.0);
+    }
+
     use super::*;
 
     #[test]

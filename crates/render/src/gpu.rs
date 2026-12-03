@@ -859,6 +859,7 @@ mod tests {
             ("UNLIT", f::UNLIT),
             ("NORMAL_MAP", f::NORMAL_MAP),
             ("TWO_SIDED", f::TWO_SIDED),
+            ("FOG_TO_BLACK", f::FOG_TO_BLACK),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");

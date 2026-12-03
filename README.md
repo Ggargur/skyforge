@@ -55,7 +55,7 @@ cargo run --release -p sky-game --bin skyforge-viewer -- \
 
 The camera spawns at the first `XMarkerHeading`/`COCMarkerHeading`, else the
 centre of the placed references. Initially-disabled references are hidden;
-enable-parent logic needs the script phase. Fog is parsed but not drawn yet.
+enable-parent logic needs the script phase. Cell fog (XCLL near/far, colours, power, max) is drawn in every pass and the clear colour is the far fog colour; the formula is documented on `sky_render::Fog`.
 
 WASD to move, Space/C up and down, Shift to go faster, hold a mouse button to look
 around, L toggles a torch light, Esc quits. Meshes and textures load on worker
