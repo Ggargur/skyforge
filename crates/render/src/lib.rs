@@ -9,6 +9,7 @@ pub mod lights;
 pub mod material;
 pub mod mesh;
 pub mod model;
+pub mod terrain;
 pub mod texture;
 
 pub use batch::{Instance, plan_frame};
