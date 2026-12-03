@@ -237,16 +237,18 @@ mod tests {
 
     #[test]
     fn weather_joins_cloud_parameters_by_layer() {
-        let mut w = Wthr::default();
-        w.edid = "T".into();
-        w.cloud_textures = vec![
-            (3, "Sky\\B.dds".into()),
-            (0, "Sky\\A.dds".into()),
-            (5, "".into()),
-        ];
-        w.cloud_speed_x = vec![130; 32];
-        w.cloud_colors = vec![[[1, 2, 3, 0]; 4]; 4];
-        w.cloud_alphas = vec![[0.5; 4]; 2];
+        let w = Wthr {
+            edid: "T".into(),
+            cloud_textures: vec![
+                (3, "Sky\\B.dds".into()),
+                (0, "Sky\\A.dds".into()),
+                (5, "".into()),
+            ],
+            cloud_speed_x: vec![130; 32],
+            cloud_colors: vec![[[1, 2, 3, 0]; 4]; 4],
+            cloud_alphas: vec![[0.5; 4]; 2],
+            ..Wthr::default()
+        };
         let t = Weather::from_record(&w);
         assert_eq!(t.clouds.len(), 2);
         assert_eq!(

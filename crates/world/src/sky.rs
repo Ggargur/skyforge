@@ -33,9 +33,10 @@ pub const DAY_HOURS: f32 = 24.0;
 /// How far the sun's arc leans toward the south at noon, radians.
 pub const SUN_TILT: f32 = 0.35;
 
-/// Cloud UV scroll for a speed byte of 127 + 127, per second of game time.
+/// Cloud UV scroll for a speed byte of 127 + 127, per second of game time
+/// (at the default 20x timescale: one UV repeat in about 8 real minutes).
 /// UNVERIFIED visual estimate.
-pub const CLOUD_SPEED_UV_PER_SECOND: f32 = 0.002;
+pub const CLOUD_SPEED_UV_PER_SECOND: f32 = 0.0001;
 
 /// A linear RGB colour, 0..1 per channel but not clamped.
 pub type Rgb = [f32; 3];

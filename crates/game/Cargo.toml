@@ -19,6 +19,7 @@ sky-records = { path = "../records" }
 sky-world = { path = "../world" }
 sky-render = { path = "../render" }
 sky-vfs = { path = "../vfs" }
+sky-dds = { path = "../dds" }
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.34.3"

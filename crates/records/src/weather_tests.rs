@@ -127,7 +127,7 @@ fn wthr_decodes_every_field() {
             sub(b"LNAM", &le32(&[29])),
             sub(b"MNAM", &le32(&[0x77])),
             sub(b"NNAM", &le32(&[0x78])),
-            sub(b"RNAM", &vec![127u8; 32]),
+            sub(b"RNAM", &[127u8; 32]),
             sub(b"QNAM", &qnam),
             sub(b"PNAM", &pnam),
             sub(b"JNAM", &jnam),
