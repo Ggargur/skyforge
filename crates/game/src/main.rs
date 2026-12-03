@@ -27,8 +27,8 @@ use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::setup::{CellSetup, load_cell};
 use sky_game::stream::StreamConfig;
 use sky_render::{
-    FlyCamera, Gpu, Instance, LightSelector, Lighting, MoveInput, PointLight, Renderer, Scene,
-    ShadingSpace, parse_instances, plan_frame,
+    FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
+    Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -75,6 +75,11 @@ struct Args {
     /// decoding instead of the original's gamma-space shading.
     #[arg(long)]
     linear_lighting: bool,
+    /// Debug: draw effect shapes (BSEffectShaderProperty, water/sky shaders,
+    /// particle systems) as static geometry. Off by default: without the
+    /// effect shader path they show as white or pink geometry.
+    #[arg(long)]
+    draw_effects: bool,
     /// Loader threads per asset kind.
     #[arg(long, default_value_t = 4)]
     threads: usize,
@@ -126,6 +131,7 @@ struct Gfx {
 struct App {
     vfs: Option<Arc<Vfs>>,
     threads: usize,
+    model_options: ModelOptions,
     space: ShadingSpace,
     instances: Vec<Instance>,
     /// Cell being assembled on a worker thread; the window opens first.
@@ -332,7 +338,7 @@ impl App {
         if self.scene.is_none()
             && let Some(vfs) = &self.vfs
         {
-            let mut scene = Scene::new(Arc::clone(vfs), self.threads);
+            let mut scene = Scene::with_options(Arc::clone(vfs), self.threads, self.model_options);
             scene.add_instances(std::mem::take(&mut self.instances));
             self.scene = Some(scene);
         }
@@ -590,6 +596,9 @@ fn main() -> Result<()> {
     let mut app = App {
         vfs,
         threads: args.threads,
+        model_options: ModelOptions {
+            draw_effects: args.draw_effects,
+        },
         space: if args.linear_lighting {
             ShadingSpace::Linear
         } else {

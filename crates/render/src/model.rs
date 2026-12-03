@@ -4,14 +4,72 @@ use glam::Mat4;
 use sky_nif::{Mesh, Nif};
 
 use crate::error::Result;
-use crate::material::Material;
+use crate::material::{Material, Shading};
 use crate::mesh::{Aabb, PackedMesh, pack_mesh};
 
-/// Shapes named `EditorMarker` are editor-only helpers inside otherwise
+/// Objects named `EditorMarker` are editor-only helpers inside otherwise
 /// visible models (catapult `fireweaponmarker.nif`, `impactmarker01.nif`
-/// ...); the game never draws them.
-pub fn is_editor_marker_shape(name: Option<&str>) -> bool {
+/// ...). The game culls them together with their whole subtree.
+pub fn is_editor_marker_name(name: Option<&str>) -> bool {
     name.is_some_and(|n| n.eq_ignore_ascii_case("EditorMarker"))
+}
+
+/// Particle system blocks: simulated at runtime, never static geometry.
+pub fn is_particle_system(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "NiParticleSystem" | "BSStripParticleSystem" | "NiMeshParticleSystem"
+    )
+}
+
+/// What a model load includes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ModelOptions {
+    /// Debug: also draw effect shapes (`BSEffectShaderProperty`, particle
+    /// systems). Off by default: without the effect shader's controllers
+    /// and billboarding (#9) they show as static white or pink geometry.
+    pub draw_effects: bool,
+}
+
+/// Whether a shape's shader property (by block type) needs a shader path
+/// this renderer lacks: anything but `BSLightingShaderProperty`
+/// (`BSEffectShaderProperty`, `BSWaterShaderProperty`, sky...). Shapes
+/// without a shader property are ordinary geometry.
+pub fn is_effect_shader(shader_type: Option<&str>) -> bool {
+    shader_type.is_some_and(|t| t != "BSLightingShaderProperty")
+}
+
+/// Whether a shape is drawn: never under an `EditorMarker`; effect-shaded
+/// or particle shapes only with [`ModelOptions::draw_effects`].
+pub fn keep_shape(
+    under_marker: bool,
+    under_particles: bool,
+    effect: bool,
+    opts: ModelOptions,
+) -> bool {
+    !under_marker && (opts.draw_effects || (!under_particles && !effect))
+}
+
+/// Per block: (inside an `EditorMarker` subtree, inside a particle system),
+/// along the first path that reaches it.
+fn cull_flags(nif: &Nif) -> Vec<Option<(bool, bool)>> {
+    let mut out: Vec<Option<(bool, bool)>> = vec![None; nif.blocks().len()];
+    for v in nif.walk() {
+        let parent = v
+            .parent
+            .and_then(|p| out.get(p as usize).copied().flatten())
+            .unwrap_or((false, false));
+        let name = v.block.av_object().and_then(|a| a.name());
+        let ty = nif.type_name(v.index).unwrap_or("");
+        let here = (
+            parent.0 || is_editor_marker_name(name),
+            parent.1 || is_particle_system(ty),
+        );
+        if let Some(slot @ None) = out.get_mut(v.index as usize) {
+            *slot = Some(here);
+        }
+    }
+    out
 }
 
 /// One drawable shape of a model.
@@ -55,8 +113,13 @@ impl Model {
     /// Parses a NIF and translates every visible shape. Hidden shapes
     /// (`NiAVObject` flag bit 0, e.g. editor markers) are skipped.
     pub fn from_nif_bytes(bytes: &[u8]) -> Result<Model> {
+        Model::from_nif_bytes_with(bytes, ModelOptions::default())
+    }
+
+    /// [`from_nif_bytes`](Self::from_nif_bytes) with explicit options.
+    pub fn from_nif_bytes_with(bytes: &[u8], opts: ModelOptions) -> Result<Model> {
         let nif = Nif::parse(bytes)?;
-        Model::from_nif(&nif)
+        Model::from_nif_with(&nif, opts)
     }
 
     /// Editor markers are hidden per reference by the base record's
@@ -64,6 +127,13 @@ impl Model {
     /// content: `BSXFlags` bit 0x20 is also set on visible meshes (traps,
     /// effects).
     pub fn from_nif(nif: &Nif) -> Result<Model> {
+        Model::from_nif_with(nif, ModelOptions::default())
+    }
+
+    /// [`from_nif`](Self::from_nif) with explicit options: `EditorMarker`
+    /// subtrees are always culled, effect shapes unless `draw_effects`.
+    pub fn from_nif_with(nif: &Nif, opts: ModelOptions) -> Result<Model> {
+        let flags = cull_flags(nif);
         let mut parts = Vec::new();
         for mesh in nif.meshes() {
             let mesh = mesh?;
@@ -71,11 +141,20 @@ impl Model {
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
                 .is_some_and(|av| av.flags & 1 != 0);
-            if hidden || is_editor_marker_shape(mesh.name.as_deref()) {
+            if hidden {
                 continue;
             }
+            let (marker, particles) = flags
+                .get(mesh.block as usize)
+                .copied()
+                .flatten()
+                .unwrap_or((is_editor_marker_name(mesh.name.as_deref()), false));
             let material = Material::for_mesh(nif, &mesh);
-            parts.push((mesh, material));
+            let shader_type = mesh.shader_property.and_then(|i| nif.type_name(i));
+            let effect = material.shading == Shading::Effect || is_effect_shader(shader_type);
+            if keep_shape(marker, particles, effect, opts) {
+                parts.push((mesh, material));
+            }
         }
         Model::from_meshes(parts)
     }
@@ -156,11 +235,31 @@ mod tests {
     }
 
     #[test]
-    fn editor_marker_shapes_are_recognised_by_name() {
-        assert!(is_editor_marker_shape(Some("EditorMarker")));
-        assert!(is_editor_marker_shape(Some("editormarker")));
-        assert!(!is_editor_marker_shape(Some("EditorMarkerless")));
-        assert!(!is_editor_marker_shape(None));
+    fn editor_markers_are_recognised_by_exact_name() {
+        assert!(is_editor_marker_name(Some("EditorMarker")));
+        assert!(is_editor_marker_name(Some("editormarker")));
+        assert!(!is_editor_marker_name(Some("EditorMarkerless")));
+        assert!(!is_editor_marker_name(None));
+    }
+
+    #[test]
+    fn effect_and_particle_shapes_are_dropped_unless_opted_in() {
+        let def = ModelOptions::default();
+        let dbg = ModelOptions { draw_effects: true };
+        assert!(keep_shape(false, false, false, def));
+        assert!(!keep_shape(false, false, true, def));
+        assert!(!keep_shape(false, true, false, def));
+        assert!(keep_shape(false, false, true, dbg));
+        assert!(keep_shape(false, true, false, dbg));
+        // Editor markers stay hidden even in debug mode.
+        assert!(!keep_shape(true, false, false, dbg));
+        assert!(!is_effect_shader(Some("BSLightingShaderProperty")));
+        assert!(!is_effect_shader(None));
+        assert!(is_effect_shader(Some("BSEffectShaderProperty")));
+        assert!(is_effect_shader(Some("BSWaterShaderProperty")));
+        assert!(is_particle_system("NiParticleSystem"));
+        assert!(is_particle_system("BSStripParticleSystem"));
+        assert!(!is_particle_system("BSTriShape"));
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub use instances::parse_instances;
 pub use lights::{Fog, LightSelector, Lighting, PointLight, ShadingSpace};
 pub use material::{Material, PipelineKey};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
-pub use model::Model;
+pub use model::{Model, ModelOptions};
 pub use texture::{TextureUpload, gpu_format};
 pub mod gpu;
 pub use gpu::{Gpu, Offscreen, Renderer, TerrainId};

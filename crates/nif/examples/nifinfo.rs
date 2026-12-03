@@ -83,11 +83,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for m in nif.meshes() {
         let m = m?;
         println!(
-            "mesh [{}] {:?}: {} verts, {} tris",
+            "mesh [{}] {:?}: {} verts, {} tris, shader {:?}",
             m.block,
             m.name,
             m.positions.len(),
-            m.indices.len() / 3
+            m.indices.len() / 3,
+            m.shader_property.and_then(|i| nif.type_name(i))
         );
     }
     Ok(())

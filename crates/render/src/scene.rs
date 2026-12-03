@@ -25,7 +25,7 @@ use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
 use crate::material::Material;
 use crate::mesh::Aabb;
-use crate::model::Model;
+use crate::model::{Model, ModelOptions};
 use crate::residency::Lru;
 use crate::texture::TextureUpload;
 
@@ -154,10 +154,16 @@ pub struct Scene {
 impl Scene {
     /// Starts `threads` loader threads per asset kind reading from `vfs`.
     pub fn new(vfs: Arc<Vfs>, threads: usize) -> Scene {
+        Scene::with_options(vfs, threads, ModelOptions::default())
+    }
+
+    /// [`new`](Self::new) with explicit model options (e.g. the
+    /// `draw_effects` debug switch).
+    pub fn with_options(vfs: Arc<Vfs>, threads: usize, opts: ModelOptions) -> Scene {
         let v = Arc::clone(&vfs);
         let models = AssetCache::new(threads, move |path: &str| {
             let bytes = v.read(path).map_err(|e| e.to_string())?;
-            Model::from_nif_bytes(&bytes).map_err(|e| e.to_string())
+            Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
         });
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;

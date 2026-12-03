@@ -24,6 +24,10 @@
 //! of the original (`fLandTextureTilingMult` 3 × 8 repeats per cell, as
 //! documented by the xLODGen author). `u` grows east and `v` grows south,
 //! so a texture's top edge faces north.
+//!
+//! TODO(unverified): that orientation is a guess; no public source settles
+//! it (the repeat count and the SW/SE/NW/NE quadrant order are sourced).
+//! Terrain LOD (#25) must use the same convention.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};

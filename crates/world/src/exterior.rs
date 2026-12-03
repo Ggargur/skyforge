@@ -58,6 +58,9 @@ pub struct Worldspace {
     pub id: GlobalFormId,
     pub edid: String,
     pub parent: Option<GlobalFormId>,
+    /// `PNAM`: which parts are inherited from `parent` (0x01 land data,
+    /// 0x02 LOD data, 0x04 map, 0x08 water, 0x20 climate, 0x40 sky cell).
+    pub parent_flags: u16,
     pub flags: u8,
     /// `NAM0`/`NAM9` object bounds (x, y) in game units.
     pub bounds: Option<([f32; 2], [f32; 2])>,
@@ -148,6 +151,7 @@ impl World<'_> {
             parent: w
                 .parent
                 .and_then(|p| self.order.resolve(plugin, p.raw()).ok()),
+            parent_flags: w.parent_flags.unwrap_or(0),
             flags: w.flags.unwrap_or(0),
             bounds: w.bounds_min.zip(w.bounds_max),
             default_land_height: w.land_data.map(|d| d[0]),
@@ -219,6 +223,10 @@ impl World<'_> {
     /// Assembles the exterior cell at grid `(x, y)` of `world`: its own
     /// references, the persistent references positioned inside it, and its
     /// landscape. `Ok(None)` when no plugin defines that cell.
+    ///
+    /// TODO: child worldspaces whose `PNAM` inherits land or LOD data from
+    /// their `WNAM` parent should fall back to the parent's cells, `LAND`
+    /// and LOD (#25); only the worldspace's own cells are read today.
     pub fn exterior(&self, world: GlobalFormId, x: i32, y: i32) -> Result<Option<ExteriorCell>> {
         let Some(cell_id) = self.exterior_id(world, x, y) else {
             return Ok(None);
