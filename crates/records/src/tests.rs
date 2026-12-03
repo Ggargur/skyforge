@@ -468,6 +468,10 @@ fn race_cell_refr_stat_ligh() {
     xcll.extend(f(2.0));
     xcll.extend(f(3.0));
     xcll.extend(le(&[1, 2, 3, 4, 5, 6]));
+    xcll.extend(0x01020304u32.to_le_bytes());
+    xcll.extend(f(2.0));
+    xcll.extend(0x0A0B0C0Du32.to_le_bytes());
+    xcll.extend(f(0.75));
     xcll.resize(92, 0x5A);
     let c = rec(
         b"CELL",
@@ -487,6 +491,9 @@ fn race_cell_refr_stat_ligh() {
     assert_eq!(l.fog_power, 3.0);
     assert_eq!(l.ambient_cube, Some([1, 2, 3, 4, 5, 6]));
     assert_eq!(l.tail.len(), 28);
+    let e = l.extra.unwrap();
+    assert_eq!((e.specular, e.fresnel_power), (0x01020304, 2.0));
+    assert_eq!((e.fog_far_color, e.fog_max), (0x0A0B0C0D, 0.75));
     assert_eq!(c.subrecords_raw(), cb.data());
 
     let mut data = Vec::new();
