@@ -10,7 +10,7 @@ use sky_records::world::Placed;
 use sky_records::{Cell, Ligh, RecordBody, RecordView, Refr, world_model};
 
 use crate::error::{Error, Result};
-use crate::index::{IdMap, Loc, World, resolve};
+use crate::index::{IdMap, Loc, World};
 
 /// Record header flag: the record is deleted.
 const FLAG_DELETED: u32 = 0x0000_0020;
@@ -45,7 +45,7 @@ pub struct CellLighting {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
     pub position: [f32; 3],
-    /// Euler angles in radians, `R = Rz * Ry * Rx`.
+    /// Euler angles in radians, clockwise-positive as stored.
     pub rotation: [f32; 3],
     pub scale: f32,
 }
@@ -124,6 +124,9 @@ pub enum SkipReason {
     /// The base record exists but has no world model (markers, sounds,
     /// decals...). Informational.
     NoModel(Signature),
+    /// The `XESP` enable parent does not resolve; the instance is still
+    /// emitted, without its enable-parent link.
+    UnresolvedEnableParent,
     /// A LIGH base without `DATA`.
     NoLightData,
     /// A record failed to decode.
@@ -181,17 +184,18 @@ pub fn normalize_model_path(raw: &str) -> String {
     p
 }
 
-/// Row-major 3x3 rotation matrix for Skyrim Euler angles (radians):
-/// `R = Rz * Ry * Rx`.
+/// Row-major rotation matrix for stored Euler angles (clockwise-positive,
+/// `R = Rz(-z) * Ry(-y) * Rx(-x)`); see
+/// [`sky_records::world::rotation_matrix`] for the exact convention.
 pub fn rotation_matrix(rot: [f32; 3]) -> [[f32; 3]; 3] {
-    let (sx, cx) = rot[0].sin_cos();
-    let (sy, cy) = rot[1].sin_cos();
-    let (sz, cz) = rot[2].sin_cos();
-    [
-        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
-        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
-        [-sy, cy * sx, cy * cx],
-    ]
+    sky_records::world::rotation_matrix(rot)
+}
+
+impl Transform {
+    /// Orientation matrix, applied as `R * p`.
+    pub fn rotation_matrix(&self) -> [[f32; 3]; 3] {
+        rotation_matrix(self.rotation)
+    }
 }
 
 /// What a base record contributes, cached per scene.
@@ -266,13 +270,14 @@ impl World<'_> {
                 if r.signature() != Signature(*b"REFR") {
                     continue;
                 }
-                let id = resolve(&self.order, g.loc.plugin as usize, r.form_id())?;
+                let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;
                 if seen.insert(id) {
                     refs.push(id);
                 }
             }
         }
 
+        spans.sort_unstable();
         let mut bases: IdMap<Base> = IdMap::default();
         for id in refs {
             let Some(&loc) = self.records.get(&id) else {
@@ -280,10 +285,7 @@ impl World<'_> {
             };
             // A reference moved to another cell by a later plugin is placed
             // there, not here.
-            if !spans
-                .iter()
-                .any(|&(p, s, e)| p == loc.plugin && (s..e).contains(&loc.offset))
-            {
+            if !in_spans(&spans, loc) {
                 continue;
             }
             let rec = self.record_at(loc)?;
@@ -324,7 +326,7 @@ impl World<'_> {
             scene.skip(reference, None, SkipReason::NoBase);
             return;
         };
-        let Ok(base_id) = resolve(&self.order, plugin, name.raw()) else {
+        let Ok(base_id) = self.order.resolve(plugin, name.raw()) else {
             scene.skip(reference, None, SkipReason::UnresolvedBase);
             return;
         };
@@ -334,13 +336,17 @@ impl World<'_> {
 
         let enable_parent = match placed.enable_parent {
             None => None,
-            Some(e) => resolve(&self.order, plugin, e.parent.raw())
-                .ok()
-                .map(|parent| EnableParent {
+            Some(e) => match self.order.resolve(plugin, e.parent.raw()) {
+                Ok(parent) => Some(EnableParent {
                     parent,
                     opposite_state: e.flags & XESP_OPPOSITE != 0,
                     raw_flags: e.flags,
                 }),
+                Err(_) => {
+                    scene.skip(reference, Some(base_id), SkipReason::UnresolvedEnableParent);
+                    None
+                }
+            },
         };
         let flags = RefFlags {
             initially_disabled: record_flags & FLAG_INITIALLY_DISABLED != 0,
@@ -450,4 +456,14 @@ fn radius_override(p: &Placed<'_>) -> Option<f32> {
         .find(|s| s.signature == Signature(*b"XRDS"))
         .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
         .map(f32::from_le_bytes)
+}
+
+/// Whether `loc` lies inside one of the sorted, non-overlapping `spans`
+/// `(plugin, start, end)`. O(log groups).
+fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
+    let i = spans.partition_point(|&(p, s, _)| (p, s) <= (loc.plugin, loc.offset));
+    i > 0 && {
+        let (p, s, e) = spans[i - 1];
+        p == loc.plugin && (s..e).contains(&loc.offset)
+    }
 }

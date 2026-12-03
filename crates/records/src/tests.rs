@@ -698,6 +698,9 @@ fn form_refs_resolve_through_load_order() {
         FormRef(0x01000800).resolve(&lo, 1).unwrap(),
         GlobalFormId::new(1, 0x800)
     );
-    assert!(FormRef(0x05000800).resolve(&lo, 1).is_err());
+    assert_eq!(
+        FormRef(0x05000800).resolve(&lo, 1).unwrap(),
+        GlobalFormId::new(1, 0x800)
+    );
     assert!(FormRef(0).is_null());
 }

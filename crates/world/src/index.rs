@@ -30,22 +30,6 @@ impl Hasher for IdHasher {
 
 pub(crate) type IdMap<V> = HashMap<GlobalFormId, V, BuildHasherDefault<IdHasher>>;
 
-/// Resolves a raw FormID found in plugin `idx`.
-///
-/// A mod index above the plugin's master count is read as the plugin itself,
-/// as xEdit and the game's loader do. The vanilla Anniversary Edition
-/// `Skyrim.esm` relies on this: it has no masters yet contains FormIDs
-/// with mod index 1.
-pub(crate) fn resolve(order: &LoadOrder, idx: usize, raw: u32) -> Result<GlobalFormId> {
-    match order.resolve(idx, raw) {
-        Err(sky_loadorder::Error::BadModIndex { .. }) => {
-            let own = order.get(idx).map_or(0, |p| p.masters.len() as u32);
-            Ok(order.resolve(idx, own << 24 | (raw & 0x00FF_FFFF))?)
-        }
-        r => Ok(r?),
-    }
-}
-
 /// Where a record lives: plugin position in the load order and the byte
 /// offset of its header inside that plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,13 +133,17 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
     };
     for rec in plugin.records() {
         let rec = rec?;
-        let id = resolve(order, idx, rec.form_id())?;
-        out.records.push((id, rec.offset() as u32));
+        let id = order.resolve(idx, rec.form_id())?;
+        out.records.push((id, offset32(rec.offset(), &name())?));
     }
     if let Some(top) = plugin.top_group(Signature(*b"CELL"))? {
         walk_cells(order, idx, top.entries(), &mut out)?;
     }
     Ok(out)
+}
+
+fn offset32(off: usize, name: &str) -> Result<u32> {
+    u32::try_from(off).map_err(|_| Error::PluginTooLarge(name.to_owned()))
 }
 
 fn walk_cells(
@@ -178,7 +166,7 @@ fn walk_cells(
                 }
                 if let Some(edid) = edid {
                     out.cells.push(CellEntry {
-                        id: resolve(order, idx, r.form_id())?,
+                        id: order.resolve(idx, r.form_id())?,
                         edid,
                     });
                 }
@@ -192,7 +180,7 @@ fn walk_cells(
                     let GroupLabel::Parent(raw) = g.header.label() else {
                         continue;
                     };
-                    let cell = resolve(order, idx, raw)?;
+                    let cell = order.resolve(idx, raw)?;
                     for child in g.entries() {
                         if let Entry::Group(c) = child? {
                             let kind = match c.header.group_type {
@@ -200,7 +188,8 @@ fn walk_cells(
                                 GroupType::CellTemporaryChildren => ChildKind::Temporary,
                                 _ => continue,
                             };
-                            out.children.push((cell, kind, c.offset() as u32));
+                            out.children
+                                .push((cell, kind, offset32(c.offset(), "plugin")?));
                         }
                     }
                 }

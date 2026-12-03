@@ -6,12 +6,6 @@ pub enum Error {
     Esp(#[from] sky_esp::EspError),
     #[error("no plugin at load-order position {0}")]
     NoSuchPlugin(usize),
-    #[error("{plugin}: master index {index} out of range (plugin has {masters} masters)")]
-    BadModIndex {
-        plugin: String,
-        index: u8,
-        masters: usize,
-    },
     #[error("{plugin}: master {master} is not in the load order")]
     MissingMaster { plugin: String, master: String },
     #[error("light plugin {plugin}: object id {id:#x} exceeds 0xFFF")]

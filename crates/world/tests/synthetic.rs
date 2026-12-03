@@ -379,19 +379,24 @@ fn model_path_normalisation() {
 }
 
 #[test]
-fn rotation_order_is_rz_ry_rx() {
-    let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+fn rotation_is_clockwise_positive_rz_ry_rx_of_negated_angles() {
+    let close = |v: [f32; 3], w: [f32; 3]| v.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-6);
+    let col = |m: [[f32; 3]; 3], c: usize| [m[0][c], m[1][c], m[2][c]];
     let half = std::f32::consts::FRAC_PI_2;
-    // Pure Z quarter turn maps +X to +Y.
+    // Z is a compass heading: +Y (north) turned by +90 degrees faces +X
+    // (east), and +X turns to -Y.
     let m = rotation_matrix([0.0, 0.0, half]);
-    assert!(close(m[0][0], 0.0) && close(m[1][0], 1.0) && close(m[2][0], 0.0));
-    // X then Z: +Y rotated about X by 90 degrees becomes +Z; Z leaves it.
+    assert!(close(col(m, 1), [1.0, 0.0, 0.0]));
+    assert!(close(col(m, 0), [0.0, -1.0, 0.0]));
+    // X is applied first: +Y goes to -Z (clockwise about +X), Z leaves it.
     let m = rotation_matrix([half, 0.0, half]);
-    let v = [m[0][1], m[1][1], m[2][1]];
-    assert!(close(v[0], 0.0) && close(v[1], 0.0) && close(v[2], 1.0));
-    // Z then X would differ: with X applied first, +X goes to +Y after Z.
-    let v = [m[0][0], m[1][0], m[2][0]];
-    assert!(close(v[0], 0.0) && close(v[1], 1.0) && close(v[2], 0.0));
+    assert!(close(col(m, 1), [0.0, 0.0, -1.0]));
+    assert!(close(col(m, 0), [0.0, -1.0, 0.0]));
+    let t = sky_world::Transform {
+        rotation: [half, 0.0, half],
+        ..Default::default()
+    };
+    assert_eq!(t.rotation_matrix(), m);
 }
 
 #[test]

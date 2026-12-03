@@ -216,7 +216,7 @@ impl LoadOrder {
     }
 
     /// Resolves a raw on-disk FormID found in plugin `plugin_idx`. The high
-    /// byte indexes that plugin's masters; `masters.len()` means itself.
+    /// byte indexes that plugin's masters; `masters.len()` or more means itself.
     pub fn resolve(&self, plugin_idx: usize, raw: u32) -> Result<GlobalFormId> {
         let plugin = self
             .plugins
@@ -227,20 +227,18 @@ impl LoadOrder {
         }
         let slot = (raw >> 24) as u8;
         let local = raw & FULL_ID_MASK;
-        let target = match usize::from(slot).cmp(&plugin.masters.len()) {
-            std::cmp::Ordering::Less => self.master_slots[plugin_idx][usize::from(slot)]
-                .ok_or_else(|| Error::MissingMaster {
+        // An index at or past the master count refers to the plugin itself,
+        // as the game's loader does (vanilla AE Skyrim.esm has no masters but
+        // uses index 1).
+        let target = match self.master_slots[plugin_idx].get(usize::from(slot)) {
+            Some(&Some(t)) => t,
+            Some(&None) => {
+                return Err(Error::MissingMaster {
                     plugin: plugin.name.clone(),
                     master: plugin.masters[usize::from(slot)].clone(),
-                })?,
-            std::cmp::Ordering::Equal => plugin_idx,
-            std::cmp::Ordering::Greater => {
-                return Err(Error::BadModIndex {
-                    plugin: plugin.name.clone(),
-                    index: slot,
-                    masters: plugin.masters.len(),
                 });
             }
+            None => plugin_idx,
         };
         let local = self.check_local(target, local)?;
         Ok(GlobalFormId::new(target as u32, local))

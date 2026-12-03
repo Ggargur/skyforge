@@ -171,3 +171,61 @@ fn assemble_every_vanilla_interior() {
         "models absent from the BSAs: {unexpected:?}"
     );
 }
+
+/// Checks the rotation sign on vanilla data. A door's `XTEL` spawn point is in
+/// front of the destination door, and the player spawns facing away from it,
+/// so the spawn offset from that door must lie along the heading. With
+/// clockwise-positive angles the heading is `(sin z, cos z)`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn door_teleport_headings_are_clockwise_positive() {
+    use sky_records::{RecordBody, RecordView, Refr};
+    let world = World::open(data_dir(), &MASTERS).expect("world");
+    let (mut n, mut cw, mut ccw) = (0u32, 0u32, 0u32);
+    for edid in world.interior_edids() {
+        let scene = world.interior(edid).expect("scene");
+        for i in scene.instances.iter().filter(|i| &i.base_type.0 == b"DOOR") {
+            let Some(Ok(rec)) = world.record(i.reference) else {
+                continue;
+            };
+            let Ok(body) = RecordBody::new(&rec) else {
+                continue;
+            };
+            let Ok(Refr(r)) = Refr::decode(&body, false) else {
+                continue;
+            };
+            let (Some(t), Some(plugin)) = (r.teleport, world.winner(i.reference)) else {
+                continue;
+            };
+            let Ok(dest) = world.load_order().resolve(plugin, t.destination.raw()) else {
+                continue;
+            };
+            let Some(Ok(drec)) = world.record(dest) else {
+                continue;
+            };
+            let Ok(dbody) = RecordBody::new(&drec) else {
+                continue;
+            };
+            let Some(dp) = Refr::decode(&dbody, false).ok().and_then(|d| d.0.placement) else {
+                continue;
+            };
+            let (vx, vy) = (
+                t.position[0] - dp.position[0],
+                t.position[1] - dp.position[1],
+            );
+            let len = vx.hypot(vy);
+            if len < 20.0 {
+                continue;
+            }
+            let (vx, vy) = (vx / len, vy / len);
+            let (s, c) = t.rotation[2].sin_cos();
+            n += 1;
+            cw += u32::from(vx * s + vy * c > 0.9);
+            ccw += u32::from(-vx * s + vy * c > 0.9);
+        }
+    }
+    println!("{n} door teleports: clockwise match {cw}, counter-clockwise match {ccw}");
+    assert!(n > 500);
+    assert!(cw * 10 > n * 9, "clockwise heading should match >90%");
+    assert!(ccw * 2 < cw);
+}

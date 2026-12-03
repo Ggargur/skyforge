@@ -13,10 +13,12 @@
 //! # Rotation convention
 //!
 //! A placed reference stores three Euler angles in radians (`DATA`), in a
-//! right-handed, Z-up space. The orientation is built as
-//! `R = Rz(z) * Ry(y) * Rx(x)` (rotate about X first, then Y, then Z, all
-//! about the fixed world axes), which is Gamebryo's `FromEulerAnglesXYZ`.
-//! [`rotation_matrix`] implements it.
+//! right-handed, Z-up space. They are clockwise-positive (Z is a compass
+//! heading), so a renderer builds `R = Rz(-z) * Ry(-y) * Rx(-x)` with
+//! standard counter-clockwise elementary matrices, applied as `R * p`
+//! (X first, then Y, then Z, about fixed world axes).
+//! [`Transform::rotation_matrix`] / [`rotation_matrix`] do exactly that. The
+//! Z sign is checked against vanilla door teleports in the real-data tests.
 
 mod error;
 mod index;
