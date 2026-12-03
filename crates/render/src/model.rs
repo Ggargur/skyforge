@@ -1,7 +1,7 @@
 //! A NIF file decoded into GPU-ready shapes (CPU side, runs on workers).
 
 use glam::Mat4;
-use sky_nif::{Mesh, Nif};
+use sky_nif::{BSSkyShaderProperty, Mesh, Nif};
 
 use crate::error::Result;
 use crate::material::{Material, Shading};
@@ -29,6 +29,10 @@ pub struct ModelOptions {
     /// systems). Off by default: without the effect shader's controllers
     /// and billboarding (#9) they show as static white or pink geometry.
     pub draw_effects: bool,
+    /// Keep `BSSkyShaderProperty` shapes (atmosphere, clouds, stars) and
+    /// describe them in [`ModelShape::sky`]. Only the sky dome sets this;
+    /// everywhere else sky shapes stay hidden like any effect shape.
+    pub sky_dome: bool,
 }
 
 /// Whether a shape's shader property (by block type) needs a shader path
@@ -48,6 +52,59 @@ pub fn keep_shape(
     opts: ModelOptions,
 ) -> bool {
     !under_marker && (opts.draw_effects || (!under_particles && !effect))
+}
+
+/// Whether a sky-shader shape is kept: only for the sky dome, never under an
+/// `EditorMarker`.
+pub fn keep_sky_shape(under_marker: bool, opts: ModelOptions) -> bool {
+    opts.sky_dome && !under_marker
+}
+
+/// `BSSkyShaderProperty` object types (nif.xml `SkyObjectType`) the sky
+/// pass draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkyKind {
+    /// Type 2: the gradient dome, coloured by vertex colour weights
+    /// (red horizon, green lower, blue upper, alpha fades below the horizon).
+    Atmosphere,
+    /// Type 3: a cloud layer; the texture comes from the weather.
+    Clouds,
+    /// Type 5: stars, galaxy and constellations (own texture, additive).
+    Stars,
+    /// Anything else (sun glare, sky quad, moon mask): not drawn yet.
+    Other(u32),
+}
+
+impl SkyKind {
+    pub fn from_object_type(t: u32) -> SkyKind {
+        match t {
+            2 => SkyKind::Atmosphere,
+            3 => SkyKind::Clouds,
+            5 => SkyKind::Stars,
+            o => SkyKind::Other(o),
+        }
+    }
+}
+
+/// What a sky-shader shape asks of the sky pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkyShape {
+    pub kind: SkyKind,
+    /// Normalised texture path (empty for atmosphere and clouds).
+    pub texture: Option<String>,
+    pub uv_offset: [f32; 2],
+    pub uv_scale: [f32; 2],
+}
+
+impl SkyShape {
+    fn from_property(p: &BSSkyShaderProperty) -> SkyShape {
+        SkyShape {
+            kind: SkyKind::from_object_type(p.sky_object_type),
+            texture: crate::material::texture_path(&p.source_texture),
+            uv_offset: p.uv_offset,
+            uv_scale: p.uv_scale,
+        }
+    }
 }
 
 /// Per block: (inside an `EditorMarker` subtree, inside a particle system),
@@ -78,6 +135,8 @@ pub struct ModelShape {
     pub name: Option<String>,
     pub mesh: PackedMesh,
     pub material: Material,
+    /// Set for sky-shader shapes of a [`ModelOptions::sky_dome`] load.
+    pub sky: Option<SkyShape>,
 }
 
 /// All drawable shapes of a NIF, in model-root space.
@@ -91,8 +150,14 @@ pub struct Model {
 impl Model {
     /// Packs shapes, dropping ones with no triangles.
     pub fn from_meshes(parts: impl IntoIterator<Item = (Mesh, Material)>) -> Result<Model> {
+        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)))
+    }
+
+    fn from_parts(
+        parts: impl IntoIterator<Item = (Mesh, Material, Option<SkyShape>)>,
+    ) -> Result<Model> {
         let mut shapes = Vec::new();
-        for (mesh, material) in parts {
+        for (mesh, material, sky) in parts {
             let packed = pack_mesh(&mesh)?;
             if packed.indices.is_empty() {
                 continue;
@@ -101,6 +166,7 @@ impl Model {
                 name: mesh.name,
                 mesh: packed,
                 material,
+                sky,
             });
         }
         let bounds = shapes
@@ -149,14 +215,21 @@ impl Model {
                 .copied()
                 .flatten()
                 .unwrap_or((is_editor_marker_name(mesh.name.as_deref()), false));
+            if let Some(sky) = nif.get_ref::<BSSkyShaderProperty>(mesh.shader_property) {
+                if keep_sky_shape(marker, opts) {
+                    let shape = SkyShape::from_property(sky);
+                    parts.push((mesh, Material::default(), Some(shape)));
+                }
+                continue;
+            }
             let material = Material::for_mesh(nif, &mesh);
             let shader_type = mesh.shader_property.and_then(|i| nif.type_name(i));
             let effect = material.shading == Shading::Effect || is_effect_shader(shader_type);
             if keep_shape(marker, particles, effect, opts) {
-                parts.push((mesh, material));
+                parts.push((mesh, material, None));
             }
         }
-        Model::from_meshes(parts)
+        Model::from_parts(parts)
     }
 
     /// Every texture path any shape references (deduplicated).
@@ -235,6 +308,27 @@ mod tests {
     }
 
     #[test]
+    fn sky_shapes_are_kept_for_the_dome_only() {
+        let dome = ModelOptions {
+            sky_dome: true,
+            ..ModelOptions::default()
+        };
+        assert!(keep_sky_shape(false, dome));
+        assert!(!keep_sky_shape(true, dome));
+        assert!(!keep_sky_shape(false, ModelOptions::default()));
+        // The debug effect switch does not reveal sky shapes either.
+        let dbg = ModelOptions {
+            draw_effects: true,
+            ..ModelOptions::default()
+        };
+        assert!(!keep_sky_shape(false, dbg));
+        assert_eq!(SkyKind::from_object_type(2), SkyKind::Atmosphere);
+        assert_eq!(SkyKind::from_object_type(3), SkyKind::Clouds);
+        assert_eq!(SkyKind::from_object_type(5), SkyKind::Stars);
+        assert_eq!(SkyKind::from_object_type(1), SkyKind::Other(1));
+    }
+
+    #[test]
     fn editor_markers_are_recognised_by_exact_name() {
         assert!(is_editor_marker_name(Some("EditorMarker")));
         assert!(is_editor_marker_name(Some("editormarker")));
@@ -245,7 +339,10 @@ mod tests {
     #[test]
     fn effect_and_particle_shapes_are_dropped_unless_opted_in() {
         let def = ModelOptions::default();
-        let dbg = ModelOptions { draw_effects: true };
+        let dbg = ModelOptions {
+            draw_effects: true,
+            ..ModelOptions::default()
+        };
         assert!(keep_shape(false, false, false, def));
         assert!(!keep_shape(false, false, true, def));
         assert!(!keep_shape(false, true, false, def));

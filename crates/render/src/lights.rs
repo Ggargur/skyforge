@@ -144,6 +144,10 @@ pub struct Lighting {
     pub sun_direction: Vec3,
     pub sun_color: Vec3,
     pub ambient: Vec3,
+    /// Directional ambient (+X, -X, +Y, -Y, +Z, -Z), e.g. a weather's
+    /// `DALC`. When set, the shaders blend the six faces by the squared
+    /// normal instead of using the flat `ambient`.
+    pub ambient_cube: Option<[Vec3; 6]>,
     pub points: Vec<PointLight>,
 }
 
@@ -154,6 +158,7 @@ impl Default for Lighting {
             sun_direction: Vec3::new(-0.4, 0.5, -0.75).normalize(),
             sun_color: Vec3::new(1.0, 0.95, 0.85),
             ambient: Vec3::splat(0.35),
+            ambient_cube: None,
             points: Vec::new(),
             fog: None,
         }
@@ -186,8 +191,11 @@ pub struct FrameUniform {
     /// x power, y max, z 1 when fog is on.
     pub fog_params: [f32; 4],
     /// x: number of valid point lights; y: 1 when shading is linear
-    /// (vertex colours are then linearised in the shader).
+    /// (vertex colours are then linearised in the shader); z: 1 when
+    /// `ambient_cube` is valid.
     pub counts: [u32; 4],
+    /// Directional ambient, +X, -X, +Y, -Y, +Z, -Z (rgb, w unused).
+    pub ambient_cube: [[f32; 4]; 6],
     pub points: [PointLightRaw; MAX_POINT_LIGHTS],
 }
 
@@ -217,6 +225,12 @@ impl Lighting {
             ),
             None => ([0.0; 4], [0.0; 4], [0.0; 4]),
         };
+        let mut ambient_cube = [[0.0; 4]; 6];
+        if let Some(cube) = &self.ambient_cube {
+            for (slot, c) in ambient_cube.iter_mut().zip(cube) {
+                *slot = space.color(*c).extend(0.0).to_array();
+            }
+        }
         let to_sun = (-self.sun_direction).normalize_or(Vec3::Z);
         FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -230,9 +244,10 @@ impl Lighting {
             counts: [
                 lights.len() as u32,
                 u32::from(space == ShadingSpace::Linear),
-                0,
+                u32::from(self.ambient_cube.is_some()),
                 0,
             ],
+            ambient_cube,
             points,
         }
     }
