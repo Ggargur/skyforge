@@ -48,6 +48,14 @@ pub struct ParticleData {
     pub consistency_flags: u16,
     pub additional_data: Ref,
     pub num_active: u16,
+    /// The `has_*` flags as stored. SSE does not store the arrays they
+    /// announce (the simulation owns them), but renderers may want the hints.
+    pub has_radii: bool,
+    pub has_sizes: bool,
+    pub has_rotations: bool,
+    pub has_rotation_angles: bool,
+    pub has_rotation_axes: bool,
+    pub has_texture_indices: bool,
     /// Sub-texture atlas cells: left, top, right, bottom in UV space.
     pub subtexture_offsets: Vec<[f32; 4]>,
     pub aspect_ratio: f32,
@@ -372,11 +380,14 @@ pub(crate) fn parse_data(t: &str, r: &mut Reader) -> Result<ParticleData> {
     r.u8("has vertex colors")?;
     let consistency_flags = r.u16("consistency flags")?;
     let additional_data = r.block_ref("additional data")?;
-    // has radii, (num active), has sizes, has rotations, has rotation
-    // angles, has rotation axes, has texture indices: arrays are not stored.
-    r.u8("has radii")?;
+    // The arrays these flags announce are not stored in SSE streams.
+    let has_radii = r.bool("has radii")?;
     let num_active = r.u16("num active")?;
-    r.bytes(5, "particle array flags")?;
+    let has_sizes = r.bool("has sizes")?;
+    let has_rotations = r.bool("has rotations")?;
+    let has_rotation_angles = r.bool("has rotation angles")?;
+    let has_rotation_axes = r.bool("has rotation axes")?;
+    let has_texture_indices = r.bool("has texture indices")?;
     let n = r.u32("num subtexture offsets")?;
     let n = r.count(n, 16, "subtexture offsets")?;
     let subtexture_offsets = (0..n)
@@ -425,6 +436,12 @@ pub(crate) fn parse_data(t: &str, r: &mut Reader) -> Result<ParticleData> {
         consistency_flags,
         additional_data,
         num_active,
+        has_radii,
+        has_sizes,
+        has_rotations,
+        has_rotation_angles,
+        has_rotation_axes,
+        has_texture_indices,
         subtexture_offsets,
         aspect_ratio,
         aspect_flags,

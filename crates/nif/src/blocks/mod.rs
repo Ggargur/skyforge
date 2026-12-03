@@ -21,7 +21,7 @@ pub use anim::{
 pub use extra::{DecalVectorBlock, ExtraData, ExtraValue, FurniturePosition};
 pub use keys::{
     Key, KeyGroup, KeyTangents, KeyType, KeyValue, Quat, RotationKeys, TransformData,
-    TransformSample, quat_mul, slerp,
+    TransformSample, quat_mul, slerp, squad,
 };
 pub use legacy::{GeometryKind, NiGeometry, NiTriGeometryData};
 pub use misc::{MultiBound, MultiBoundData, NiCamera};

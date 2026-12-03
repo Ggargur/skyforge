@@ -101,8 +101,8 @@ pub struct BSSkyShaderProperty {
     pub uv_offset: [f32; 2],
     pub uv_scale: [f32; 2],
     pub source_texture: String,
-    /// 0 texture, 1 sun, 2 sun glare, 3 atmosphere, 4 clouds, 5 sky quad,
-    /// 6 stars, 7 moon, 8 moon shadow.
+    /// 0 texture, 1 sun glare, 2 atmosphere, 3 clouds, 4 sky quad, 5 stars,
+    /// 6 moon/stars mask (nif.xml `SkyObjectType`).
     pub sky_object_type: u32,
 }
 

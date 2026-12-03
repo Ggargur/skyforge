@@ -5,9 +5,13 @@
 //!
 //! * `Linear`: straight lerp (slerp for rotations).
 //! * `Quadratic`: cubic Hermite spline using the stored forward/backward
-//!   tangents (already expressed per segment, so no time scaling).
+//!   tangents, used as stored (per segment; not verifiable from vanilla,
+//!   which has no quadratic float keys with uneven spacing).
 //! * `Tbc`: Kochanek-Bartels spline; tangents are derived from the
-//!   neighbouring keys and each key's tension / bias / continuity.
+//!   neighbouring keys and each key's tension / bias / continuity, then
+//!   corrected for uneven key spacing (see `tbc_tangents`).
+//! * Quaternion keys with `Quadratic` or `Tbc` interpolation use [`squad`]
+//!   with intermediate control quaternions.
 //! * `Const`: the value of the last key at or before `t`.
 //! * Bool keys always step.
 
@@ -166,6 +170,11 @@ fn hermite<T: KeyValue>(p0: T, p1: T, m0: T, m1: T, u: f32) -> T {
 
 /// Outgoing and incoming Kochanek-Bartels tangents of key `i`.
 ///
+/// With `dp = t_i - t_{i-1}` and `dn = t_{i+1} - t_i`, the standard
+/// non-uniform-spacing correction scales the outgoing tangent by
+/// `2 dn / (dp + dn)` and the incoming one by `2 dp / (dp + dn)`. End keys
+/// have one neighbour and are not scaled.
+///
 /// A missing neighbour (first/last key) is replaced by the existing
 /// difference, so evenly spaced linear data stays linear.
 fn tbc_tangents<T: KeyValue>(keys: &[Key<T>], i: usize) -> Option<(T, T)> {
@@ -192,7 +201,19 @@ fn tbc_tangents<T: KeyValue>(keys: &[Key<T>], i: usize) -> Option<(T, T)> {
     let inc = d_prev
         .scale((1.0 - t) * (1.0 + b) * (1.0 - c) * 0.5)
         .add(d_next.scale((1.0 - t) * (1.0 - b) * (1.0 + c) * 0.5));
-    Some((out, inc))
+    let (k_out, k_in) = match (i.checked_sub(1).and_then(|p| keys.get(p)), keys.get(i + 1)) {
+        (Some(p), Some(n)) => {
+            let (dp, dn) = (k.time - p.time, n.time - k.time);
+            let sum = dp + dn;
+            if sum > 0.0 {
+                (2.0 * dn / sum, 2.0 * dp / sum)
+            } else {
+                (1.0, 1.0)
+            }
+        }
+        _ => (1.0, 1.0),
+    };
+    Some((out.scale(k_out), inc.scale(k_in)))
 }
 
 impl<T: KeyValue> KeyGroup<T> {
@@ -268,6 +289,58 @@ pub fn slerp(a: Quat, b: Quat, t: f32) -> Quat {
     if n > 0.0 { q.map(|x| x / n) } else { a }
 }
 
+fn quat_conj(q: Quat) -> Quat {
+    [q[0], -q[1], -q[2], -q[3]]
+}
+
+/// Logarithm of a unit quaternion: the rotation vector divided by two.
+fn quat_log(q: Quat) -> Vec3 {
+    let v = [q[1], q[2], q[3]];
+    let s = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if s < 1e-6 {
+        return [0.0; 3];
+    }
+    let k = s.atan2(q[0]) / s;
+    [v[0] * k, v[1] * k, v[2] * k]
+}
+
+fn quat_exp(v: Vec3) -> Quat {
+    let a = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if a < 1e-6 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let k = a.sin() / a;
+    [a.cos(), v[0] * k, v[1] * k, v[2] * k]
+}
+
+/// Intermediate squad control quaternion of key `i`:
+/// `s_i = q_i * exp(-(log(q_i^-1 q_next) + log(q_i^-1 q_prev)) / 4)`.
+/// A missing neighbour is replaced by `q_i`; neighbours are flipped into
+/// `q_i`'s hemisphere first so the shortest arcs are used.
+fn squad_control(keys: &[Key<Quat>], i: usize) -> Quat {
+    let q = keys.get(i).map_or([1.0, 0.0, 0.0, 0.0], |k| k.value);
+    let near = |j: Option<usize>| {
+        let n = j.and_then(|j| keys.get(j)).map_or(q, |k| k.value);
+        let dot: f32 = q.iter().zip(&n).map(|(a, b)| a * b).sum();
+        if dot < 0.0 { n.map(|x| -x) } else { n }
+    };
+    let qi = quat_conj(q);
+    let ln = quat_log(quat_mul(qi, near(Some(i + 1))));
+    let lp = quat_log(quat_mul(qi, near(i.checked_sub(1))));
+    let e = quat_exp([
+        -(ln[0] + lp[0]) / 4.0,
+        -(ln[1] + lp[1]) / 4.0,
+        -(ln[2] + lp[2]) / 4.0,
+    ]);
+    quat_mul(q, e)
+}
+
+/// Spherical cubic interpolation between `q0` and `q1` with control
+/// quaternions `s0`, `s1`: `slerp(slerp(q0,q1,t), slerp(s0,s1,t), 2t(1-t))`.
+pub fn squad(q0: Quat, q1: Quat, s0: Quat, s1: Quat, t: f32) -> Quat {
+    slerp(slerp(q0, q1, t), slerp(s0, s1, t), 2.0 * t * (1.0 - t))
+}
+
 /// Hamilton product of two `(w, x, y, z)` quaternions.
 pub fn quat_mul(a: Quat, b: Quat) -> Quat {
     [
@@ -302,9 +375,9 @@ pub enum RotationKeys {
 }
 
 impl RotationKeys {
-    /// Rotation at time `t` as a quaternion. Quaternion keys are slerped
-    /// (also for `Quadratic`/`Tbc`, whose tangents are not applied);
-    /// Euler keys are composed as `Rz * Ry * Rx`.
+    /// Rotation at time `t` as a quaternion. `Linear` quaternion keys are
+    /// slerped, `Quadratic` and `Tbc` keys use [`squad`] (TBC parameters are
+    /// not applied to quaternions); Euler keys are composed as `Rz * Ry * Rx`.
     pub fn evaluate(&self, t: f32) -> Option<Quat> {
         match self {
             RotationKeys::Quaternion {
@@ -331,7 +404,20 @@ impl RotationKeys {
                 if *interpolation == KeyType::Const {
                     return Some(a.value);
                 }
-                Some(slerp(a.value, b.value, (t - a.time) / span))
+                let u = (t - a.time) / span;
+                if matches!(*interpolation, KeyType::Quadratic | KeyType::Tbc) {
+                    let (s0, s1) = (squad_control(keys, i), squad_control(keys, i + 1));
+                    // Keep both ends in one hemisphere, as slerp does.
+                    let dot: f32 = a.value.iter().zip(&b.value).map(|(x, y)| x * y).sum();
+                    let b_val = if dot < 0.0 {
+                        b.value.map(|x| -x)
+                    } else {
+                        b.value
+                    };
+                    let s1 = if dot < 0.0 { s1.map(|x| -x) } else { s1 };
+                    return Some(squad(a.value, b_val, s0, s1, u));
+                }
+                Some(slerp(a.value, b.value, u))
             }
             RotationKeys::Xyz { x, y, z } => {
                 let ax = x.evaluate(t).unwrap_or(0.0);

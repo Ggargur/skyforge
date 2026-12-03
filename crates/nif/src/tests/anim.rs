@@ -443,3 +443,253 @@ fn particle_modifiers() {
         }
     );
 }
+
+// ---- spacing, squad, hostile input ------------------------------------------
+
+#[test]
+fn tbc_tangents_scale_with_uneven_spacing() {
+    // Keys at 0, 1, 3 with values 0, 1, 4 and t = b = c = 0. Key 1: d_prev = 1,
+    // d_next = 3, so the unscaled outgoing tangent is 2; the spacing
+    // correction 2*dn/(dp+dn) = 2*2/3 makes it 8/3. The last key has no
+    // next neighbour: incoming tangent 3, unscaled.
+    let g = group(
+        KeyType::Tbc,
+        vec![
+            tbc(0.0, 0.0, 0.0, 0.0, 0.0),
+            tbc(1.0, 1.0, 0.0, 0.0, 0.0),
+            tbc(3.0, 4.0, 0.0, 0.0, 0.0),
+        ],
+    );
+    // u = 0.5: 2.5 + (8/3) * 0.125 - 3 * 0.125 = 2.458333
+    assert!(close(g.evaluate(2.0).unwrap(), 2.458_333_4));
+    // Even spacing is untouched (factor 1).
+    let even = group(
+        KeyType::Tbc,
+        vec![
+            tbc(0.0, 0.0, 0.0, 0.0, 0.0),
+            tbc(1.0, 1.0, 0.0, 0.0, 0.0),
+            tbc(2.0, 4.0, 0.0, 0.0, 0.0),
+        ],
+    );
+    assert!(close(even.evaluate(1.5).unwrap(), 2.375));
+}
+
+fn qz(angle: f32) -> [f32; 4] {
+    [(angle / 2.0).cos(), 0.0, 0.0, (angle / 2.0).sin()]
+}
+
+#[test]
+fn squad_matches_endpoints_and_smooths() {
+    let keys = |ty| RotationKeys::Quaternion {
+        interpolation: ty,
+        keys: vec![
+            Key::new(0.0, qz(0.0)),
+            Key::new(1.0, qz(1.0)),
+            Key::new(2.0, qz(1.5)),
+            Key::new(3.0, qz(3.0)),
+        ],
+    };
+    let sq = keys(KeyType::Quadratic);
+    let lin = keys(KeyType::Linear);
+    for (t, angle) in [(1.0, 1.0), (2.0, 1.5)] {
+        let q = sq.evaluate(t).unwrap();
+        assert!(close(q[0], qz(angle)[0]) && close(q[3], qz(angle)[3]));
+    }
+    // Rotation about a single axis: the squad angle at t = 1.5 differs from
+    // slerp's (0.5 * (1.0 + 1.5) = 1.25) because the neighbours bend the
+    // curve, and the result stays a unit quaternion about z.
+    let q = sq.evaluate(1.5).unwrap();
+    let angle = 2.0 * q[3].atan2(q[0]);
+    assert!((angle - 1.25).abs() > 1e-3, "squad should not equal slerp");
+    assert!(angle > 1.0 && angle < 1.5);
+    assert!(close(q.iter().map(|x| x * x).sum::<f32>(), 1.0));
+    let l = lin.evaluate(1.5).unwrap();
+    assert!(close(2.0 * l[3].atan2(l[0]), 1.25));
+    // TBC quaternion keys also use squad.
+    let t = keys(KeyType::Tbc).evaluate(1.5).unwrap();
+    assert!(close(t[3], q[3]));
+}
+
+#[test]
+fn slerp_negative_dot_takes_the_short_arc() {
+    let a = qz(0.2);
+    let b = qz(0.6).map(|x| -x); // same rotation as qz(0.6), opposite sign
+    let h = slerp(a, b, 0.5);
+    let angle = 2.0 * h[3].atan2(h[0]);
+    assert!(close(angle, 0.4), "got {angle}");
+    // A single-key group clamps to that key at any time.
+    let one = group(KeyType::Linear, vec![Key::new(5.0, 7.0)]);
+    assert_eq!(one.evaluate(-3.0), Some(7.0));
+    assert_eq!(one.evaluate(99.0), Some(7.0));
+}
+
+#[test]
+fn unsorted_and_nan_keys_do_not_panic() {
+    let g = group(
+        KeyType::Tbc,
+        vec![
+            tbc(2.0, 0.0, 0.0, 0.0, 0.0),
+            tbc(1.0, f32::NAN, 0.0, 0.0, 0.0),
+            tbc(f32::NAN, 1.0, 0.0, 0.0, 0.0),
+            tbc(0.0, 1.0, 0.0, 0.0, 0.0),
+        ],
+    );
+    for t in [-1.0, 0.0, 0.5, 1.5, 2.0, 9.0, f32::NAN] {
+        let _ = g.evaluate(t);
+    }
+    let r = RotationKeys::Quaternion {
+        interpolation: KeyType::Quadratic,
+        keys: vec![
+            Key::new(1.0, [f32::NAN; 4]),
+            Key::new(1.0, [0.0; 4]),
+            Key::new(0.0, [1.0, 0.0, 0.0, 0.0]),
+        ],
+    };
+    for t in [-1.0, 0.5, 1.0, 2.0] {
+        let _ = r.evaluate(t);
+    }
+}
+
+/// One valid fixture body per new block family.
+fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut v = Vec::new();
+    let tc = |w: &mut W| {
+        w.i32(-1)
+            .u16(0x4c)
+            .f32(1.0)
+            .f32(0.0)
+            .f32(0.0)
+            .f32(2.0)
+            .i32(3);
+    };
+    let mut w = W::new();
+    w.u32(2)
+        .u32(2)
+        .f32s(&[0.0, 1.0, 0.5, 0.25, 1.0, 3.0, -0.5, -0.25]);
+    v.push(("NiFloatData", w.take()));
+    let mut w = W::new();
+    w.u32(2).u32(3);
+    w.f32s(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3]);
+    w.f32s(&[1.0, 1.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3]);
+    w.u32(1).u32(1).f32s(&[0.0, 1.0, 2.0, 3.0]);
+    w.u32(0);
+    v.push(("NiTransformData", w.take()));
+    let mut w = W::new();
+    tc(&mut w);
+    w.i32(7);
+    v.push(("NiTransformController", w.take()));
+    let mut w = W::new();
+    tc(&mut w);
+    w.u8(1).refs(&[4, 5]).i32(6);
+    v.push(("NiControllerManager", w.take()));
+    let mut w = W::new();
+    w.i32(0).u32(1).u32(1);
+    w.i32(5).i32(6).u8(0).i32(0).i32(-1).i32(0).i32(-1).i32(-1);
+    w.f32(1.0)
+        .i32(9)
+        .u32(2)
+        .f32(1.0)
+        .f32(0.0)
+        .f32(0.6)
+        .i32(2)
+        .i32(-1);
+    w.u16(1).i32(4);
+    v.push(("NiControllerSequence", w.take()));
+    let mut w = W::new();
+    w.u8(1).u8(2).f32(0.0).f32(0.0).f32(0.0).f32(0.0);
+    v.push(("NiBlendPoint3Interpolator", w.take()));
+    let mut w = W::new();
+    w.object_net(-1, &[])
+        .u32(1)
+        .u32(2)
+        .f32s(&[0.0, 0.0, 1.0, 1.0]);
+    w.sized_string("a.dds").u32(6);
+    v.push(("BSSkyShaderProperty", w.take()));
+    let mut w = W::new();
+    w.i32(0).u32(7).i32(2).u8(1);
+    w.u32(3).f32s(&[1.0, 0.5, 0.25]);
+    v.push(("BSPSysScaleModifier", w.take()));
+    let mut w = W::new();
+    w.f32s(&[0.0; 15]);
+    v.push(("BSMultiBoundOBB", w.take()));
+    let mut w = W::new();
+    w.i32(0).u32(2).f32(0.5).i32(0).f32(1.0).i32(0);
+    v.push(("NiTextKeyExtraData", w.take()));
+    let mut w = W::new();
+    w.av_object(0, &[], [0.0; 3], 1.0);
+    w.u16(0).f32s(&[-1.0, 1.0, 1.0, -1.0, 1.0, 100.0]).u8(0);
+    w.f32s(&[0.0, 1.0, 1.0, 0.0, 1.0]).i32(-1).u32(0).u32(0);
+    v.push(("NiCamera", w.take()));
+    v
+}
+
+#[test]
+fn fixtures_parse_cleanly() {
+    for (t, body) in fixtures() {
+        let nif = single(t, body, &["a", "b"]);
+        assert!(nif.warnings().is_empty(), "{t}: {:?}", nif.warnings());
+    }
+}
+
+#[test]
+fn every_truncation_is_rejected_without_panic() {
+    for (t, body) in fixtures() {
+        for cut in 0..body.len() {
+            let nif = single(t, body[..cut].to_vec(), &["a", "b"]);
+            assert!(
+                nif.block(0).is_some_and(Block::is_unknown),
+                "{t} truncated to {cut} bytes decoded"
+            );
+        }
+    }
+}
+
+#[test]
+fn random_corruption_never_panics() {
+    let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    for (t, body) in fixtures() {
+        for _ in 0..300 {
+            let mut d = body.clone();
+            for _ in 0..3 {
+                let i = (next() % d.len() as u64) as usize;
+                d[i] = next() as u8;
+            }
+            let nif = single(t, d, &["a", "b"]);
+            if let Some(Block::AnimData(a)) = nif.block(0) {
+                match &**a {
+                    AnimData::Float(g) => {
+                        let _ = g.evaluate(0.5);
+                    }
+                    AnimData::Transform(x) => {
+                        let _ = x.evaluate(0.5);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn huge_counts_with_few_bytes_fail_cleanly() {
+    let mut w = W::new();
+    w.u32(u32::MAX).u32(1).f32(0.0);
+    let nif = single("NiFloatData", w.take(), &[]);
+    assert!(nif.block(0).unwrap().is_unknown());
+
+    let mut w = W::new();
+    w.i32(0).u32(u32::MAX).f32(0.0).i32(0);
+    let nif = single("NiTextKeyExtraData", w.take(), &["a"]);
+    assert!(nif.block(0).unwrap().is_unknown());
+
+    let mut w = W::new();
+    w.i32(0).u32(7).i32(2).u8(1).u32(u32::MAX).f32(1.0);
+    let nif = single("BSPSysScaleModifier", w.take(), &["a"]);
+    assert!(nif.block(0).unwrap().is_unknown());
+}

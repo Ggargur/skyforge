@@ -248,6 +248,8 @@ pub(crate) fn parse_controller(t: &str, r: &mut Reader, ctx: &Ctx) -> Result<Con
             for slot in &mut interpolators {
                 *slot = r.block_ref("lightning interpolator")?;
             }
+            // The controller's `interpolator` is the first (generation) one.
+            interpolator = interpolators[0];
             ControllerKind::Lightning(Box::new(Lightning {
                 interpolators,
                 subdivisions: r.u16("subdivisions")?,
