@@ -94,14 +94,15 @@ pub struct Instance {
     pub flags: RefFlags,
 }
 
-/// Base record flag on `STAT`: an editor marker (`markerx.nif`, furniture
-/// markers...) that the game never draws.
-pub const STAT_IS_MARKER: u32 = 0x0080_0000;
+/// Base record header flag "Is Marker" (any base type: `STAT`, `FURN`,
+/// `ACTI`, `MSTT`...): an editor marker (`markerx.nif`, furniture markers...)
+/// that the game never draws.
+pub const RECORD_IS_MARKER: u32 = 0x0080_0000;
 
 impl Instance {
     /// Whether the base is an editor-only marker the game does not draw.
     pub fn is_marker(&self) -> bool {
-        self.base_type == Signature(*b"STAT") && self.base_flags & STAT_IS_MARKER != 0
+        self.base_flags & RECORD_IS_MARKER != 0
     }
 }
 

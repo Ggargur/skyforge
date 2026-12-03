@@ -52,13 +52,11 @@ impl Model {
         Model::from_nif(&nif)
     }
 
-    /// A NIF whose root `BSXFlags` has the editor-marker bit (0x20) is an
-    /// editor-only helper (`markerx.nif`, furniture markers...) that the
-    /// game never draws, so it yields an empty model.
+    /// Editor markers are hidden per reference by the base record's
+    /// "Is Marker" flag (`sky_world::Instance::is_marker`), never by NIF
+    /// content: `BSXFlags` bit 0x20 is also set on visible meshes (traps,
+    /// effects).
     pub fn from_nif(nif: &Nif) -> Result<Model> {
-        if nif.is_editor_marker() {
-            return Ok(Model::default());
-        }
         let mut parts = Vec::new();
         for mesh in nif.meshes() {
             let mesh = mesh?;

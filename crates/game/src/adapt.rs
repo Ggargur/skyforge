@@ -50,10 +50,10 @@ pub fn is_visible(flags: &RefFlags) -> bool {
 }
 
 /// Draw instances for every visible reference of the cell. Editor markers
-/// are dropped the way the game does it, not by file name: `STAT` bases
-/// with the record "marker" flag (`markerx.nif`...), and meshes whose root
-/// `BSXFlags` has the editor-marker bit 0x20 (furniture markers), which the
-/// renderer skips when it loads the NIF (`sky_render::Model::from_nif`).
+/// are dropped the way the game does it: the base record's "Is Marker"
+/// flag, for every base type (`markerx.nif`, `counterleanmarker.nif`...).
+/// The NIF `BSXFlags` editor bit is not used (it is set on visible traps
+/// and effects too).
 pub fn instances(scene: &CellScene) -> Vec<Instance> {
     scene
         .instances
@@ -392,12 +392,22 @@ mod tests {
     #[test]
     fn instances_drop_flagged_markers() {
         let mut marker = inst(0x3b, "meshes/markerx.nif", [0.0; 3], 0.0, false);
-        marker.base_flags = sky_world::STAT_IS_MARKER;
-        let mut not_stat = inst(0x3c, "meshes/c.nif", [0.0; 3], 0.0, false);
-        not_stat.base_type = sky_esp::Signature(*b"ACTI");
-        not_stat.base_flags = sky_world::STAT_IS_MARKER;
-        let s = cell(vec![marker, not_stat]);
-        assert_eq!(instances(&s).len(), 1);
+        marker.base_flags = sky_world::RECORD_IS_MARKER;
+        let mut furn = inst(
+            0x3c,
+            "meshes/furniture/counterleanmarker.nif",
+            [0.0; 3],
+            0.0,
+            false,
+        );
+        furn.base_type = sky_esp::Signature(*b"FURN");
+        furn.base_flags = sky_world::RECORD_IS_MARKER;
+        let mut trap = inst(0x3d, "meshes/traps/beartrap01.nif", [0.0; 3], 0.0, false);
+        trap.base_type = sky_esp::Signature(*b"ACTI");
+        let s = cell(vec![marker, furn, trap]);
+        let v = instances(&s);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].model.contains("beartrap"));
     }
 
     #[test]

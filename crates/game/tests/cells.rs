@@ -131,30 +131,77 @@ fn renders_riverwood_sleeping_giant_inn() {
     render_cell(&gpu(), "RiverwoodSleepingGiantInn");
 }
 
+/// Markers are hidden by the base record flag only; BSX-0x20 meshes that are
+/// not flagged (traps, effects) must still be drawn.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn editor_markers_are_hidden_by_bsx_flags() {
+fn marker_flag_hides_markers_and_never_drops_bsx_meshes() {
+    use sky_world::World;
     let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
-    let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("load cell");
-    {
-        let p = "meshes/furniture/counterleanmarker.nif";
-        let bytes = setup.vfs.read(p).expect("marker nif");
-        assert!(
-            sky_nif::Nif::parse(&bytes)
-                .expect("parse")
-                .is_editor_marker(),
-            "{p} lacks the editor-marker BSXFlags bit"
-        );
-        let model = sky_render::Model::from_nif_bytes(&bytes).expect("model");
-        assert!(model.shapes.is_empty(), "{p} would be drawn");
+    let world = World::open(&data, &sky_loadorder::IMPLICIT_PLUGINS).expect("world");
+    let vfs = load_cell(&data, None, None, "WhiterunBanneredMare")
+        .expect("load cell")
+        .vfs;
+    let mut bsx: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let (mut hidden, mut kept, mut kept_bsx) = (0, 0, 0);
+    let mut cells = 0;
+    let names: Vec<String> = world.interior_edids().map(str::to_owned).collect();
+    for edid in names {
+        let Ok(scene) = world.interior(&edid) else {
+            continue;
+        };
+        cells += 1;
+        let drawn: std::collections::HashSet<String> = sky_game::adapt::instances(&scene)
+            .into_iter()
+            .map(|i| i.model)
+            .collect();
+        for i in &scene.instances {
+            let flagged = bsx
+                .entry(i.model.to_string())
+                .or_insert_with(|| {
+                    vfs.read(&i.model)
+                        .ok()
+                        .and_then(|b| sky_nif::Nif::parse(&b).ok())
+                        .is_some_and(|n| n.is_editor_marker())
+                })
+                .to_owned();
+            let visible = !i.flags.initially_disabled;
+            if i.is_marker() {
+                hidden += 1;
+                assert!(!i.model.contains("beartrap") && !i.model.contains("spiketrap"));
+            } else if visible {
+                kept += 1;
+                assert!(drawn.contains(&*i.model));
+                if flagged {
+                    kept_bsx += 1;
+                }
+            }
+        }
+        if cells % 200 == 0 {
+            println!("{cells} cells scanned");
+        }
     }
-    // STAT marker-flag markers never reach the renderer.
-    for i in &setup.instances {
-        assert!(
-            !i.model.starts_with("meshes/marker"),
-            "{} is drawn",
-            i.model
-        );
+    println!("{cells} cells: {hidden} marker refs hidden, {kept} drawn ({kept_bsx} with BSX 0x20)");
+    assert!(hidden > 0 && kept_bsx > 0);
+
+    // The Mare's counter markers are FURN with the flag.
+    let mare = world.interior("WhiterunBanneredMare").expect("mare");
+    let marker = mare
+        .instances
+        .iter()
+        .find(|i| i.model.ends_with("counterleanmarker.nif"))
+        .expect("counterleanmarker ref");
+    assert!(marker.is_marker());
+    // And visible BSX-0x20 traps render.
+    for p in [
+        "meshes/traps/beartrap01.nif",
+        "meshes/traps/spiketrap01.nif",
+    ] {
+        if let Ok(b) = vfs.read(p) {
+            let nif = sky_nif::Nif::parse(&b).expect("parse");
+            let model = sky_render::Model::from_nif(&nif).expect("model");
+            assert!(!model.shapes.is_empty(), "{p} must render");
+        }
     }
 }
 

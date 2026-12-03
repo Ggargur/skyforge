@@ -168,8 +168,9 @@ impl Nif {
         })
     }
 
-    /// `BSXFlags` bit 5 (0x20): an editor-only marker mesh, which the game
-    /// never draws.
+    /// Informational only: `BSXFlags` bit 5 (0x20). This is NOT a visibility
+    /// rule: vanilla sets it on visible meshes too (traps, effect meshes).
+    /// Editor markers are hidden by the base record's "Is Marker" flag.
     pub fn is_editor_marker(&self) -> bool {
         self.bsx_flags().is_some_and(|f| f & BSX_EDITOR_MARKER != 0)
     }
