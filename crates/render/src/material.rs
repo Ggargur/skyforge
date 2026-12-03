@@ -425,7 +425,8 @@ impl Material {
     }
 
     /// Shader-visible parameters.
-    pub fn uniform(&self) -> MaterialUniform {
+    /// Shader parameters; colours are converted for `space`.
+    pub fn uniform(&self, space: crate::lights::ShadingSpace) -> MaterialUniform {
         let mut flags = 0u32;
         let mut set = |on: bool, bit: u32| {
             if on {
@@ -451,8 +452,8 @@ impl Material {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
         };
-        // NIF colours are gamma-encoded; shading is linear.
-        let lin = |c: [f32; 3]| crate::lights::srgb_to_linear3(glam::Vec3::from(c)).to_array();
+        // NIF colours are gamma-encoded: kept as-is for gamma shading.
+        let lin = |c: [f32; 3]| space.color(glam::Vec3::from(c)).to_array();
         let [er, eg, eb] = lin(self.emissive_color);
         let [sr, sg, sb] = lin(self.specular_color);
         MaterialUniform {
@@ -513,6 +514,8 @@ pub struct PipelineKey {
 mod tests {
     use super::*;
     use sky_nif::ObjectNet;
+
+    const G: crate::lights::ShadingSpace = crate::lights::ShadingSpace::Gamma;
 
     fn alpha(flags: u16, threshold: u8) -> NiAlphaProperty {
         NiAlphaProperty {
@@ -742,7 +745,7 @@ mod tests {
         assert_eq!(m.emissive_color, [1.0, 0.5, 0.25]);
         assert_eq!(m.opacity, 0.8);
         assert!(m.vertex_colors);
-        assert_ne!(m.uniform().flags[0] & material_flags::UNLIT, 0);
+        assert_ne!(m.uniform(G).flags[0] & material_flags::UNLIT, 0);
     }
 
     #[test]
@@ -753,7 +756,7 @@ mod tests {
             Some(&set(&["d.dds", "n.dds", "g.dds"])),
             Some(&alpha(4844, 51)),
         );
-        let u = m.uniform();
+        let u = m.uniform(G);
         let f = u.flags[0];
         assert_ne!(f & material_flags::VERTEX_COLORS, 0);
         assert_ne!(f & material_flags::SPECULAR, 0);
@@ -767,13 +770,16 @@ mod tests {
     }
 
     #[test]
-    fn uniform_colours_are_linear() {
+    fn uniform_colours_are_raw_by_default_and_linear_on_request() {
         let m = Material {
             emissive_color: [0.5, 1.0, 0.0],
             specular_color: [0.5, 0.5, 0.5],
             ..Material::default()
         };
-        let u = m.uniform();
+        let g = m.uniform(G);
+        assert_eq!(&g.emissive[..3], &[0.5, 1.0, 0.0]);
+        assert_eq!(g.specular[0], 0.5);
+        let u = m.uniform(crate::lights::ShadingSpace::Linear);
         let half = crate::lights::srgb_to_linear(0.5);
         assert_eq!(&u.emissive[..3], &[half, 1.0, 0.0]);
         assert_eq!(u.specular[0], half);
@@ -782,6 +788,6 @@ mod tests {
     #[test]
     fn glow_flag_without_texture_is_ignored_in_uniform() {
         let m = Material::from_lighting(&lighting(0, slsf2::GLOW_MAP), None, None);
-        assert_eq!(m.uniform().flags[0] & material_flags::GLOW_MAP, 0);
+        assert_eq!(m.uniform(G).flags[0] & material_flags::GLOW_MAP, 0);
     }
 }

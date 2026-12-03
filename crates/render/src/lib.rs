@@ -16,7 +16,7 @@ pub use cache::{AssetCache, AssetState};
 pub use camera::{FlyCamera, MoveInput};
 pub use error::{RenderError, Result};
 pub use instances::parse_instances;
-pub use lights::{Lighting, PointLight};
+pub use lights::{Lighting, PointLight, ShadingSpace};
 pub use material::{Material, PipelineKey};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
 pub use model::Model;

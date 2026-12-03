@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::{Mat4, Vec3};
-use sky_render::{FlyCamera, Gpu, Instance, Lighting, Offscreen, Renderer, Scene, plan_frame};
+use sky_render::{
+    FlyCamera, Gpu, Instance, Lighting, Offscreen, Renderer, Scene, ShadingSpace, plan_frame,
+};
 use sky_vfs::Vfs;
 
 const CLEAR: wgpu::Color = wgpu::Color {
@@ -74,8 +76,14 @@ fn stream(scene: &mut Scene, renderer: &mut Renderer, name: &str) {
 }
 
 /// Renders `instances` framed by the camera; returns RGBA8 pixels.
-fn render(gpu: &Gpu, instances: Vec<Instance>, size: u32, name: &str) -> (Vec<u8>, f64) {
-    let mut renderer = Renderer::new(gpu, Offscreen::FORMAT);
+fn render(
+    gpu: &Gpu,
+    instances: Vec<Instance>,
+    size: u32,
+    name: &str,
+    space: ShadingSpace,
+) -> (Vec<u8>, f64) {
+    let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, space);
     let mut scene = Scene::new(vanilla_vfs(), 4);
     scene.add_instances(instances);
     stream(&mut scene, &mut renderer, name);
@@ -97,7 +105,7 @@ fn draw(
         let z: f32 = z.parse().expect("zoom");
         camera.position = bounds.center() + (camera.position - bounds.center()) / z;
     }
-    let target = Offscreen::new(&gpu.device, size, size);
+    let target = Offscreen::new(&gpu.device, size, size, renderer.color_format());
     let plan = plan_frame(&scene.draw_items(), camera.position);
     renderer.render(
         &target.view,
@@ -150,8 +158,30 @@ fn renders_vanilla_barrel() {
         }],
         512,
         "barrel01",
+        ShadingSpace::default(),
     );
     assert!(coverage > 0.05, "only {:.2}% covered", coverage * 100.0);
+}
+
+/// The default pipeline renders the original's way (UNORM target, gamma
+/// maths); the opt-in linear one differs only in look, not coverage.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn gamma_is_default_and_linear_is_opt_in() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let gamma = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    assert_eq!(gamma.color_format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(gamma.shading_space(), ShadingSpace::Gamma);
+    let barrel = || {
+        vec![Instance {
+            model: "meshes/clutter/barrel01.nif".into(),
+            transform: Mat4::IDENTITY,
+        }]
+    };
+    let (g, gc) = render(&gpu, barrel(), 256, "barrel01-gamma", ShadingSpace::Gamma);
+    let (l, lc) = render(&gpu, barrel(), 256, "barrel01-linear", ShadingSpace::Linear);
+    assert!(gc > 0.05 && lc > 0.05);
+    assert_ne!(g, l, "linear shading should change the look");
 }
 
 #[test]
@@ -163,7 +193,13 @@ fn renders_instanced_and_alpha_tested_meshes() {
         model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
     });
-    let (_, coverage) = render(&gpu, instances, 768, "barrels_and_pine");
+    let (_, coverage) = render(
+        &gpu,
+        instances,
+        768,
+        "barrels_and_pine",
+        ShadingSpace::default(),
+    );
     assert!(coverage > 0.03, "only {:.2}% covered", coverage * 100.0);
 }
 
@@ -171,7 +207,7 @@ fn renders_instanced_and_alpha_tested_meshes() {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn unused_assets_are_evicted_over_budget_and_stream_back() {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
-    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT);
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
     let mut scene = Scene::new(vanilla_vfs(), 4);
     let pine = pine_path();
     scene.add_instances([

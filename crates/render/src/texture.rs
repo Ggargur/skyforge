@@ -157,6 +157,15 @@ impl TextureUpload {
         self.format.add_srgb_suffix()
     }
 
+    /// View format for colour slots under `space`: raw UNORM for gamma
+    /// shading (as the original samples them), sRGB-decoding for linear.
+    pub fn color_format(&self, space: crate::lights::ShadingSpace) -> wgpu::TextureFormat {
+        match space {
+            crate::lights::ShadingSpace::Gamma => self.linear_format(),
+            crate::lights::ShadingSpace::Linear => self.srgb_format(),
+        }
+    }
+
     /// Total bytes of level data.
     pub fn byte_len(&self) -> usize {
         self.levels.iter().map(|l| l.data.len()).sum()
@@ -445,6 +454,19 @@ pub(crate) mod tests {
         assert_eq!(d.format, T::Bc7RgbaUnorm);
         assert_eq!(d.mip_level_count, 1);
         assert_eq!(up.levels[0].layout().bytes_per_row, Some(256));
+    }
+
+    #[test]
+    fn gamma_shading_samples_colour_as_unorm() {
+        use crate::lights::ShadingSpace;
+        // Vanilla-style BC3 diffuse, and a mod texture flagged sRGB.
+        for (dxgi, stored) in [(77, T::Bc3RgbaUnorm), (78, T::Bc3RgbaUnormSrgb)] {
+            let bytes = dx10(dxgi, 4, 4, 1, false, &[0; 16]);
+            let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+            assert_eq!(up.format, stored);
+            assert_eq!(up.color_format(ShadingSpace::default()), T::Bc3RgbaUnorm);
+            assert_eq!(up.color_format(ShadingSpace::Linear), T::Bc3RgbaUnormSrgb);
+        }
     }
 
     #[test]

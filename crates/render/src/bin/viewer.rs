@@ -8,6 +8,9 @@
 //!
 //! Controls: WASD move, Space/C up/down, Shift fast, hold a mouse button
 //! to look, L toggles a torch light at the camera, Esc quits.
+//!
+//! Shading matches the original (gamma space) unless `--linear-lighting`
+//! opts into the non-default linear pipeline.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,8 +20,8 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
 use sky_render::{
-    FlyCamera, Gpu, Instance, Lighting, MoveInput, PointLight, Renderer, Scene, parse_instances,
-    plan_frame,
+    FlyCamera, Gpu, Instance, Lighting, MoveInput, PointLight, Renderer, Scene, ShadingSpace,
+    parse_instances, plan_frame,
 };
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -39,6 +42,10 @@ struct Args {
     /// Instance list: `model-path` + 16 column-major floats per line.
     #[arg(long)]
     instances: Option<PathBuf>,
+    /// Non-default enhancement: shade in linear space with sRGB texture
+    /// decoding instead of the original's gamma-space shading.
+    #[arg(long)]
+    linear_lighting: bool,
     /// Loader threads per asset kind.
     #[arg(long, default_value_t = 4)]
     threads: usize,
@@ -82,6 +89,7 @@ struct Gfx {
 struct App {
     vfs: Arc<Vfs>,
     threads: usize,
+    space: ShadingSpace,
     instances: Vec<Instance>,
     gfx: Option<Gfx>,
     scene: Option<Scene>,
@@ -115,15 +123,19 @@ impl App {
         eprintln!("adapter: {}", gpu.adapter_name());
         let size = window.inner_size();
         let caps = surface.get_capabilities(&gpu.adapter);
-        // Shading is linear: render through an sRGB view of the surface.
-        let format = caps
+        // Gamma shading (default) renders to a UNORM view, linear shading
+        // to an sRGB one; prefer a surface format that already matches.
+        let first = caps
             .formats
-            .iter()
+            .first()
             .copied()
-            .find(|f| f.is_srgb())
-            .or_else(|| caps.formats.first().copied())
             .context("surface has no formats")?;
-        let view_format = format.add_srgb_suffix();
+        let view_format = self.space.target_format(first);
+        let format = if caps.formats.contains(&view_format) {
+            view_format
+        } else {
+            first
+        };
         let mut config = surface
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .context("surface unsupported by adapter")?;
@@ -133,7 +145,7 @@ impl App {
         }
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, view_format);
+        let renderer = Renderer::new(&gpu, view_format, self.space);
         if !renderer.bc_supported {
             eprintln!("warning: adapter lacks BC textures; meshes will be untextured");
         }
@@ -329,6 +341,11 @@ fn main() -> Result<()> {
     let mut app = App {
         vfs,
         threads: args.threads,
+        space: if args.linear_lighting {
+            ShadingSpace::Linear
+        } else {
+            ShadingSpace::Gamma
+        },
         instances,
         gfx: None,
         scene: None,

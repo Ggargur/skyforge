@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 use crate::batch::{FramePlan, InstanceRaw, MaterialId, MeshId};
 use crate::camera::FlyCamera;
 use crate::error::{RenderError, Result};
-use crate::lights::{FrameUniform, Lighting};
+use crate::lights::{FrameUniform, Lighting, ShadingSpace};
 use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
 use crate::texture::TextureUpload;
@@ -89,10 +89,11 @@ struct GpuMaterial {
 
 /// Both views of one uploaded texture.
 struct GpuTexture {
-    /// sRGB-decoding view for colour slots (diffuse, glow).
-    srgb: wgpu::TextureView,
+    /// View for colour slots (diffuse, glow): raw UNORM in gamma shading,
+    /// sRGB-decoding in linear shading.
+    color: wgpu::TextureView,
     /// Raw view for data slots (normal maps).
-    linear: wgpu::TextureView,
+    data: wgpu::TextureView,
 }
 
 struct Fallbacks {
@@ -106,6 +107,7 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     color_format: wgpu::TextureFormat,
+    space: ShadingSpace,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -189,9 +191,11 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 impl Renderer {
-    /// Creates a renderer drawing into `color_format` targets. Shading is
-    /// linear, so use an sRGB format to get gamma-encoded output.
-    pub fn new(gpu: &Gpu, color_format: wgpu::TextureFormat) -> Renderer {
+    /// Creates a renderer shading in `space` (default: gamma, as the
+    /// original). Targets must use [`color_format`](Self::color_format),
+    /// i.e. `base` with or without the sRGB suffix as `space` requires.
+    pub fn new(gpu: &Gpu, base: wgpu::TextureFormat, space: ShadingSpace) -> Renderer {
+        let color_format = space.target_format(base);
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -253,6 +257,7 @@ impl Renderer {
             device,
             queue,
             color_format,
+            space,
             shader,
             layout,
             material_layout,
@@ -277,6 +282,15 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
+    }
+
+    /// Format render targets must have.
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+
+    pub fn shading_space(&self) -> ShadingSpace {
+        self.space
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -372,8 +386,8 @@ impl Renderer {
             })
         };
         let views = GpuTexture {
-            srgb: view(up.srgb_format()),
-            linear: view(up.linear_format()),
+            color: view(up.color_format(self.space)),
+            data: view(up.linear_format()),
         };
         self.textures.insert(path.to_owned(), Arc::new(views));
         Ok(up.byte_len() as u64)
@@ -408,11 +422,11 @@ impl Renderer {
     ) -> (wgpu::BindGroup, bool) {
         let sampler = self.sampler(m.clamp);
         let mut complete = true;
-        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, srgb: bool| match path
+        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, color: bool| match path
         {
             Some(p) => match self.textures.get(p) {
-                Some(v) if srgb => v.srgb.clone(),
-                Some(v) => v.linear.clone(),
+                Some(v) if color => v.color.clone(),
+                Some(v) => v.data.clone(),
                 None => {
                     complete = false;
                     fallback.clone()
@@ -464,7 +478,7 @@ impl Renderer {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("material"),
-                contents: bytemuck::bytes_of(&material.uniform()),
+                contents: bytemuck::bytes_of(&material.uniform(self.space)),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let (bind_group, complete) = self.material_bind_group(&material, &uniform);
@@ -621,7 +635,7 @@ impl Renderer {
         clear: wgpu::Color,
     ) {
         let aspect = w as f32 / h.max(1) as f32;
-        let frame = lighting.uniform(camera.view_projection(aspect), camera.position);
+        let frame = lighting.uniform(camera.view_projection(aspect), camera.position, self.space);
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
         let need = plan.instances.len() as u64;
@@ -706,10 +720,17 @@ pub struct Offscreen {
 }
 
 impl Offscreen {
-    /// sRGB-encoding target: shading is linear.
-    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+    /// Base format; pass it to [`Renderer::new`] and create the target
+    /// with [`Renderer::color_format`].
+    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Offscreen {
+    /// `format`: [`Renderer::color_format`] (RGBA8, sRGB or not).
+    pub fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Offscreen {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen"),
             size: wgpu::Extent3d {
@@ -720,7 +741,7 @@ impl Offscreen {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: Self::FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
