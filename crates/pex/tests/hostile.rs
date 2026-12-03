@@ -1,6 +1,6 @@
 mod common;
 
-use sky_pex::{Pex, disassemble};
+use sky_pex::{Error, Pex, disassemble};
 
 struct Rng(u64);
 impl Rng {
@@ -55,13 +55,30 @@ fn random_corruption_never_panics() {
 }
 
 #[test]
-fn huge_counts_do_not_allocate_or_panic() {
+fn huge_counts_fail_cleanly() {
     let mut b = common::sample();
-    // string table count lives right after the header strings
+    // The string-table count follows magic, version, game id, compile time and
+    // the three header strings of the sample ("Sample.psc", "user", "machine").
     let at = 4 + 1 + 1 + 2 + 8 + (2 + 10) + (2 + 4) + (2 + 7);
+    assert_eq!(
+        &b[at..at + 2],
+        &(common::STRINGS.len() as u16).to_be_bytes()
+    );
     b[at] = 0xFF;
     b[at + 1] = 0xFF;
-    exercise(&b);
-    exercise(&[0xFA, 0x57, 0xC0, 0xDE]);
-    exercise(&[]);
+    let e = Pex::parse(&b).expect_err("65535 strings cannot fit");
+    assert!(
+        matches!(
+            e,
+            Error::UnexpectedEof { .. }
+                | Error::ObjectSizeMismatch { .. }
+                | Error::BadValueType { .. }
+                | Error::BadOpcode { .. }
+                | Error::TrailingData { .. }
+        ),
+        "{e:?}"
+    );
+    assert!(e.offset() <= b.len());
+    assert!(Pex::parse(&[0xFA, 0x57, 0xC0, 0xDE]).is_err());
+    assert!(Pex::parse(&[]).is_err());
 }

@@ -1,7 +1,8 @@
 //! Strongly typed PEX structures. All `u16` name fields are indices into
 //! [`Pex::strings`]; resolve them with [`Pex::string`].
 
-use crate::opcode::Opcode;
+use crate::error::ArgError;
+use crate::opcode::{ArgKind, Opcode};
 use std::borrow::Cow;
 
 /// A `VariableData` value: type tag followed by a payload.
@@ -149,8 +150,10 @@ pub struct Property {
     pub type_name: u16,
     pub doc_string: u16,
     pub user_flags: u32,
-    /// Raw flags (`PROP_READ`, `PROP_WRITE`, `PROP_AUTOVAR`). On write, the
-    /// [`PropertyBody`] decides what is emitted.
+    /// Raw flags as parsed. On write they are normalised from `body`: for
+    /// functions the flags are exactly READ if a getter exists | WRITE if a
+    /// setter exists; for an auto property AUTOVAR is forced on and the
+    /// READ/WRITE bits are kept from this field.
     pub flags: u8,
     pub body: PropertyBody,
 }
@@ -223,4 +226,71 @@ pub struct Instruction {
     /// Extra arguments of CallMethod/CallParent/CallStatic (the count is
     /// stored on disk as an integer `VariableData` and derived on write).
     pub varargs: Vec<Value>,
+}
+
+impl Instruction {
+    /// Check the argument count and each argument's kind against the opcode
+    /// table. Parsing does not require this; a VM can call it once up front.
+    pub fn validate_args(&self) -> Result<(), ArgError> {
+        let op = self.op.mnemonic();
+        let kinds = self.op.arg_kinds();
+        if self.args.len() != kinds.len() {
+            return Err(ArgError::WrongCount {
+                op,
+                expected: kinds.len(),
+                found: self.args.len(),
+            });
+        }
+        if !self.op.has_varargs() && !self.varargs.is_empty() {
+            return Err(ArgError::UnexpectedVarargs { op });
+        }
+        for (index, (a, k)) in self.args.iter().zip(kinds).enumerate() {
+            let ok = match k {
+                ArgKind::Ident => matches!(a, Value::Identifier(_)),
+                ArgKind::Int => matches!(a, Value::Int(_)),
+                ArgKind::Any => true,
+            };
+            if !ok {
+                return Err(ArgError::WrongKind {
+                    op,
+                    index,
+                    expected: *k,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn same_name(p: &Pex, index: u16, name: &str) -> bool {
+    p.strings
+        .get(index as usize)
+        .is_some_and(|s| s.eq_ignore_ascii_case(name.as_bytes()))
+}
+
+impl Pex {
+    /// Find an object by name (Papyrus names are case-insensitive).
+    pub fn find_object(&self, name: &str) -> Option<&Object> {
+        self.objects.iter().find(|o| same_name(self, o.name, name))
+    }
+    /// Find a state of `object` by name; the empty string finds the unnamed
+    /// default state.
+    pub fn find_state<'a>(&self, object: &'a Object, name: &str) -> Option<&'a State> {
+        object.states.iter().find(|s| same_name(self, s.name, name))
+    }
+    /// Find a function of `state` by name.
+    pub fn find_function<'a>(&self, state: &'a State, name: &str) -> Option<&'a Function> {
+        state
+            .functions
+            .iter()
+            .find(|f| same_name(self, f.name, name))
+            .map(|f| &f.function)
+    }
+    /// Find a property of `object` by name.
+    pub fn find_property<'a>(&self, object: &'a Object, name: &str) -> Option<&'a Property> {
+        object
+            .properties
+            .iter()
+            .find(|p| same_name(self, p.name, name))
+    }
 }

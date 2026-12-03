@@ -157,3 +157,78 @@ pub fn sample() -> Vec<u8> {
     v.extend_from_slice(&body);
     v
 }
+
+/// Bytes of a function body (no name) with the given flags and raw
+/// instruction bytes (`n` instructions).
+pub fn fn_bytes(flags: u8, n: u16, instrs: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    u16b(&mut v, 0); // return
+    u16b(&mut v, 0); // doc
+    u32b(&mut v, 0);
+    u8b(&mut v, flags);
+    u16b(&mut v, 0); // params
+    u16b(&mut v, 0); // locals
+    u16b(&mut v, n);
+    v.extend_from_slice(instrs);
+    v
+}
+
+/// A one-object file; `after_auto` is everything after the auto-state field
+/// (variable count, variables, property count, ..., states). The object size
+/// is computed unless `size_override` is given.
+pub fn object_file(after_auto: &[u8], size_override: Option<u32>) -> Vec<u8> {
+    let mut v = Vec::new();
+    u32b(&mut v, 0xFA57C0DE);
+    u8b(&mut v, 3);
+    u8b(&mut v, 2);
+    u16b(&mut v, 1);
+    u64b(&mut v, 0);
+    wstr(&mut v, "");
+    wstr(&mut v, "");
+    wstr(&mut v, "");
+    u16b(&mut v, 1);
+    wstr(&mut v, "a");
+    u8b(&mut v, 0); // no debug
+    u16b(&mut v, 0); // no user flags
+    u16b(&mut v, 1); // one object
+    u16b(&mut v, 0);
+    let mut body = Vec::new();
+    u16b(&mut body, 0);
+    u16b(&mut body, 0);
+    u32b(&mut body, 0);
+    u16b(&mut body, 0);
+    body.extend_from_slice(after_auto);
+    u32b(&mut v, size_override.unwrap_or(body.len() as u32 + 4));
+    v.extend_from_slice(&body);
+    v
+}
+
+/// After-auto bytes: no variables, no properties, one state "a" with one
+/// function "a" whose body is `f`.
+pub fn one_function(f: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    u16b(&mut v, 0); // vars
+    u16b(&mut v, 0); // props
+    u16b(&mut v, 1); // states
+    u16b(&mut v, 0);
+    u16b(&mut v, 1);
+    u16b(&mut v, 0);
+    v.extend_from_slice(f);
+    v
+}
+
+/// After-auto bytes: one property (name/type/doc 0, flags, then `rest`) and no
+/// states.
+pub fn one_property(flags: u8, rest: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    u16b(&mut v, 0);
+    u16b(&mut v, 1);
+    u16b(&mut v, 0);
+    u16b(&mut v, 0);
+    u16b(&mut v, 0);
+    u32b(&mut v, 0);
+    u8b(&mut v, flags);
+    v.extend_from_slice(rest);
+    u16b(&mut v, 0); // states
+    v
+}

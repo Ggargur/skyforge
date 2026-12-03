@@ -36,7 +36,7 @@ fn parses_sample() {
 fn round_trips_exactly() {
     let bytes = common::sample();
     let pex = Pex::parse(&bytes).expect("parse");
-    assert_eq!(pex.write(), bytes);
+    assert_eq!(pex.write().expect("write"), bytes);
 }
 
 #[test]

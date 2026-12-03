@@ -50,3 +50,30 @@ impl Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Failure while serialising: a count or length does not fit the format's
+/// `u16` field.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    #[error("{what} has {len} entries/bytes, more than the format's 65535 limit")]
+    TooLarge { what: &'static str, len: usize },
+}
+
+/// An instruction whose arguments do not fit its opcode.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ArgError {
+    #[error("{op} takes {expected} fixed arguments, found {found}")]
+    WrongCount {
+        op: &'static str,
+        expected: usize,
+        found: usize,
+    },
+    #[error("{op} argument {index} must be {expected:?}")]
+    WrongKind {
+        op: &'static str,
+        index: usize,
+        expected: crate::opcode::ArgKind,
+    },
+    #[error("{op} takes no variable arguments")]
+    UnexpectedVarargs { op: &'static str },
+}

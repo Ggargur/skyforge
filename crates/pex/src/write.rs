@@ -1,7 +1,8 @@
+use crate::error::WriteError;
 use crate::model::*;
 use crate::parse::MAGIC;
 
-struct W(Vec<u8>);
+struct W(Vec<u8>, Option<WriteError>);
 
 impl W {
     fn u8(&mut self, x: u8) {
@@ -16,8 +17,18 @@ impl W {
     fn u64(&mut self, x: u64) {
         self.0.extend_from_slice(&x.to_be_bytes());
     }
-    fn wstring(&mut self, s: &[u8]) {
-        self.u16(s.len() as u16);
+    /// Write a count, recording an error if it exceeds `u16`.
+    fn count(&mut self, what: &'static str, len: usize) {
+        match u16::try_from(len) {
+            Ok(n) => self.u16(n),
+            Err(_) => {
+                self.1.get_or_insert(WriteError::TooLarge { what, len });
+                self.u16(0);
+            }
+        }
+    }
+    fn wstring(&mut self, what: &'static str, s: &[u8]) {
+        self.count(what, s.len());
         self.0.extend_from_slice(s);
     }
     fn value(&mut self, v: &Value) {
@@ -46,7 +57,7 @@ impl W {
         }
     }
     fn typed_names(&mut self, v: &[TypedName]) {
-        self.u16(v.len() as u16);
+        self.count("parameter or local list", v.len());
         for t in v {
             self.u16(t.name);
             self.u16(t.type_name);
@@ -59,7 +70,7 @@ impl W {
         self.u8(f.flags);
         self.typed_names(&f.params);
         self.typed_names(&f.locals);
-        self.u16(f.instructions.len() as u16);
+        self.count("instruction list", f.instructions.len());
         for i in &f.instructions {
             self.u8(i.op as u8);
             for a in &i.args {
@@ -75,28 +86,39 @@ impl W {
     }
     fn object(&mut self, o: &Object) {
         self.u16(o.name);
-        let mut b = W(Vec::new());
+        let mut b = W(Vec::new(), None);
         b.u16(o.parent);
         b.u16(o.doc_string);
         b.u32(o.user_flags);
         b.u16(o.auto_state);
-        b.u16(o.variables.len() as u16);
+        b.count("variable list", o.variables.len());
         for v in &o.variables {
             b.u16(v.name);
             b.u16(v.type_name);
             b.u32(v.user_flags);
             b.value(&v.value);
         }
-        b.u16(o.properties.len() as u16);
+        b.count("property list", o.properties.len());
         for p in &o.properties {
             b.u16(p.name);
             b.u16(p.type_name);
             b.u16(p.doc_string);
             b.u32(p.user_flags);
-            b.u8(p.flags);
+            // Flags are normalised from the body so they always match it.
             match &p.body {
-                PropertyBody::AutoVar(n) => b.u16(*n),
+                PropertyBody::AutoVar(n) => {
+                    b.u8((p.flags & (PROP_READ | PROP_WRITE)) | PROP_AUTOVAR);
+                    b.u16(*n);
+                }
                 PropertyBody::Functions { getter, setter } => {
+                    let mut flags = 0;
+                    if getter.is_some() {
+                        flags |= PROP_READ;
+                    }
+                    if setter.is_some() {
+                        flags |= PROP_WRITE;
+                    }
+                    b.u8(flags);
                     if let Some(g) = getter {
                         b.function(g);
                     }
@@ -106,65 +128,71 @@ impl W {
                 }
             }
         }
-        b.u16(o.states.len() as u16);
+        b.count("state list", o.states.len());
         for s in &o.states {
             b.u16(s.name);
-            b.u16(s.functions.len() as u16);
+            b.count("function list", s.functions.len());
             for f in &s.functions {
                 b.u16(f.name);
                 b.function(&f.function);
             }
         }
         // The size field counts itself plus the body.
-        self.u32(b.0.len() as u32 + 4);
+        if let Some(e) = b.1.take() {
+            self.1.get_or_insert(e);
+        }
+        self.u32((b.0.len() as u32).wrapping_add(4));
         self.0.extend_from_slice(&b.0);
     }
 }
 
 impl Pex {
     /// Serialise to Skyrim big-endian PEX bytes. Counts are written as
-    /// `u16`; structures larger than the format allows are truncated in count.
-    pub fn write(&self) -> Vec<u8> {
-        let mut w = W(Vec::new());
+    /// `u16`; a count or length that does not fit is a [`WriteError`].
+    pub fn write(&self) -> Result<Vec<u8>, WriteError> {
+        let mut w = W(Vec::new(), None);
         w.u32(MAGIC);
         w.u8(self.major);
         w.u8(self.minor);
         w.u16(self.game_id);
         w.u64(self.compile_time);
-        w.wstring(&self.source);
-        w.wstring(&self.user);
-        w.wstring(&self.machine);
-        w.u16(self.strings.len() as u16);
+        w.wstring("source name", &self.source);
+        w.wstring("user name", &self.user);
+        w.wstring("machine name", &self.machine);
+        w.count("string table", self.strings.len());
         for s in &self.strings {
-            w.wstring(s);
+            w.wstring("string table entry", s);
         }
         match &self.debug {
             None => w.u8(0),
             Some(d) => {
                 w.u8(1);
                 w.u64(d.modification_time);
-                w.u16(d.functions.len() as u16);
+                w.count("debug function list", d.functions.len());
                 for f in &d.functions {
                     w.u16(f.object);
                     w.u16(f.state);
                     w.u16(f.name);
                     w.u8(f.kind.to_u8());
-                    w.u16(f.lines.len() as u16);
+                    w.count("debug line list", f.lines.len());
                     for l in &f.lines {
                         w.u16(*l);
                     }
                 }
             }
         }
-        w.u16(self.user_flags.len() as u16);
+        w.count("user flag table", self.user_flags.len());
         for f in &self.user_flags {
             w.u16(f.name);
             w.u8(f.bit);
         }
-        w.u16(self.objects.len() as u16);
+        w.count("object list", self.objects.len());
         for o in &self.objects {
             w.object(o);
         }
-        w.0
+        match w.1 {
+            Some(e) => Err(e),
+            None => Ok(w.0),
+        }
     }
 }

@@ -62,7 +62,7 @@ fn every_vanilla_pex_parses_and_round_trips() {
                 Err(e) => failures.push(format!("{}: parse: {e}", entry.path())),
                 Ok(pex) => {
                     let t = Instant::now();
-                    let out = pex.write();
+                    let out = pex.write().expect("write");
                     t_write += t.elapsed().as_secs_f64();
                     if out[..] != data[..] {
                         failures.push(format!("{}: round trip differs", entry.path()));
@@ -79,6 +79,9 @@ fn every_vanilla_pex_parses_and_round_trips() {
                             );
                         for f in funcs {
                             for i in &f.instructions {
+                                if let Err(e) = i.validate_args() {
+                                    failures.push(format!("{}: {e}", entry.path()));
+                                }
                                 *hist.entry(i.op).or_default() += 1;
                             }
                         }
@@ -124,7 +127,18 @@ fn disassembles_well_known_scripts() {
     let pex = Pex::parse(&data).expect("parse");
     let text = sky_pex::disassemble(&pex);
     assert!(text.contains(".object Actor ObjectReference"));
-    assert!(text.contains(".function GetActorBase native"));
+    let obj = pex.find_object("actor").expect("Actor object");
+    let state = pex.find_state(obj, "").expect("default state");
+    let scripted = pex
+        .find_function(state, "GetActorBase")
+        .expect("GetActorBase");
+    assert!(!scripted.is_native() && !scripted.instructions.is_empty());
+    let native = pex
+        .find_function(state, "SetIntimidated")
+        .expect("SetIntimidated");
+    assert!(native.is_native() && native.instructions.is_empty());
+    assert!(text.contains(".function SetIntimidated native"));
+    assert!(!text.contains(".function GetActorBase native"));
 
     // Truncation sweep over a real script: always an error, never a panic.
     for n in (0..data.len()).step_by(7) {

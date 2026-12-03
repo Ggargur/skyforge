@@ -13,6 +13,6 @@ mod parse;
 mod write;
 
 pub use disasm::disassemble;
-pub use error::{Error, Result};
+pub use error::{ArgError, Error, Result, WriteError};
 pub use model::*;
-pub use opcode::Opcode;
+pub use opcode::{ArgKind, Opcode};

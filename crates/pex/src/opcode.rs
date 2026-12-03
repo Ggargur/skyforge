@@ -186,6 +186,57 @@ impl Opcode {
     }
 }
 
+/// What kind of `VariableData` an argument position accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArgKind {
+    /// Must be an identifier (a variable, parameter, name or destination).
+    Ident,
+    /// Must be an integer (jump offsets).
+    Int,
+    /// Identifier or any literal.
+    Any,
+}
+
+impl Opcode {
+    /// Expected kinds of the fixed arguments (`fixed_args()` entries).
+    /// Variable arguments of calls are always [`ArgKind::Any`].
+    pub fn arg_kinds(self) -> &'static [ArgKind] {
+        use ArgKind::{Any, Ident, Int};
+        match self {
+            Opcode::Nop => &[],
+            Opcode::IAdd
+            | Opcode::FAdd
+            | Opcode::ISub
+            | Opcode::FSub
+            | Opcode::IMul
+            | Opcode::FMul
+            | Opcode::IDiv
+            | Opcode::FDiv
+            | Opcode::IMod
+            | Opcode::CmpEq
+            | Opcode::CmpLt
+            | Opcode::CmpLe
+            | Opcode::CmpGt
+            | Opcode::CmpGe
+            | Opcode::StrCat => &[Ident, Any, Any],
+            Opcode::Not | Opcode::INeg | Opcode::FNeg | Opcode::Assign | Opcode::Cast => {
+                &[Ident, Any]
+            }
+            Opcode::Jmp => &[Int],
+            Opcode::JmpT | Opcode::JmpF => &[Any, Int],
+            Opcode::CallMethod | Opcode::CallStatic | Opcode::PropGet => &[Ident, Ident, Ident],
+            Opcode::CallParent => &[Ident, Ident],
+            Opcode::PropSet => &[Ident, Ident, Any],
+            Opcode::Return => &[Any],
+            Opcode::ArrayCreate => &[Ident, Any],
+            Opcode::ArrayLength => &[Ident, Ident],
+            Opcode::ArrayGetElement => &[Ident, Ident, Any],
+            Opcode::ArraySetElement => &[Ident, Any, Any],
+            Opcode::ArrayFindElement | Opcode::ArrayRFindElement => &[Ident, Ident, Any, Any],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
