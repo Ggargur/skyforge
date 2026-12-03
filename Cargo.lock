@@ -1867,6 +1867,7 @@ dependencies = [
  "bytemuck",
  "clap",
  "glam",
+ "naga",
  "png",
  "pollster",
  "sky-dds",

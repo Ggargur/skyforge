@@ -21,3 +21,7 @@ pub use material::{Material, PipelineKey};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
 pub use model::Model;
 pub use texture::{TextureUpload, gpu_format};
+pub mod gpu;
+pub use gpu::{Gpu, Offscreen, Renderer};
+pub mod scene;
+pub use scene::Scene;

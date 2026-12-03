@@ -26,4 +26,6 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
+sky-dds = { path = "../dds", features = ["decode"] }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
 png = "0.18"

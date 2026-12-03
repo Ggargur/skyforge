@@ -80,8 +80,9 @@ struct MeshStats {
     blended: usize,
     alpha_tested: usize,
     textures: usize,
-    /// Stored NIF bitangent agrees with dP/du / tangent with dP/dv.
-    frame_agree: [u64; 2],
+    /// Stored NIF bitangent agrees with dP/du / tangent with dP/dv /
+    /// counter-clockwise winding agrees with the vertex normal.
+    frame_agree: [u64; 3],
     frame_total: u64,
 }
 
@@ -90,7 +91,7 @@ fn uv_agreement(nif: &Nif, st: &mut MeshStats) {
         if m.tangents.is_empty() || m.uvs.is_empty() {
             continue;
         }
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(usize::from);
             let p = |i: usize| glam::Vec3::from(m.positions[i]);
             let (e1, e2) = (p(b) - p(a), p(c) - p(a));
@@ -112,6 +113,9 @@ fn uv_agreement(nif: &Nif, st: &mut MeshStats) {
             }
             if glam::Vec3::from(m.tangents[a]).dot(dpdv) > 0.0 {
                 st.frame_agree[1] += 1;
+            }
+            if e1.cross(e2).dot(glam::Vec3::from(m.normals[a])) > 0.0 {
+                st.frame_agree[2] += 1;
             }
         }
     }
@@ -168,6 +172,7 @@ fn pack_and_translate_every_vanilla_nif() {
             t.textures += s.textures;
             t.frame_agree[0] += s.frame_agree[0];
             t.frame_agree[1] += s.frame_agree[1];
+            t.frame_agree[2] += s.frame_agree[2];
             t.frame_total += s.frame_total;
         },
     );
@@ -185,15 +190,18 @@ fn pack_and_translate_every_vanilla_nif() {
     );
     let pct = |n: u64| 100.0 * n as f64 / st.frame_total.max(1) as f64;
     println!(
-        "tangent frames over {} triangles: NIF bitangent ~ +dP/du {:.1}%, NIF tangent ~ +dP/dv {:.1}%",
+        "tangent frames over {} triangles: NIF bitangent ~ +dP/du {:.1}%, NIF tangent ~ +dP/dv {:.1}%, CCW winding faces the normal {:.1}%",
         st.frame_total,
         pct(st.frame_agree[0]),
-        pct(st.frame_agree[1])
+        pct(st.frame_agree[1]),
+        pct(st.frame_agree[2])
     );
     report(&fails);
     assert!(fails.is_empty(), "{} files failed", fails.len());
     // Pins the Bethesda naming the mesh packer relies on.
     assert!(pct(st.frame_agree[0]) > 90.0 && pct(st.frame_agree[1]) > 90.0);
+    // Pins `FrontFace::Ccw` in the pipelines.
+    assert!(pct(st.frame_agree[2]) > 90.0);
 }
 
 #[test]
@@ -232,4 +240,107 @@ fn map_every_vanilla_dds() {
     }
     report(&fails);
     assert!(fails.is_empty(), "{} textures failed", fails.len());
+}
+
+/// Observes the channel layout of model-space normal maps: samples each
+/// map at the vertex UVs of the first 40 `Model_Space_Normals` shapes and
+/// scores every signed axis permutation against the geometric normals.
+/// The shader decodes `(r, b, g) * 2 - 1`, which this pins.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn model_space_normal_maps_store_xzy() {
+    let data = data_dir();
+    let mut archives: Vec<PathBuf> = std::fs::read_dir(&data)
+        .expect("Data dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let n = p.to_string_lossy();
+            n.contains("Skyrim - Textures") || n.contains("Skyrim - Meshes")
+        })
+        .collect();
+    archives.sort();
+    let vfs = Vfs::builder().archives(archives).build().expect("mount");
+    const PERMS: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let mut score = [0f64; 48];
+    let (mut shapes, mut verts) = (0, 0usize);
+    let mut paths: Vec<&str> = vfs
+        .list("meshes/")
+        .filter(|p| p.ends_with(".nif"))
+        .collect();
+    paths.sort_unstable();
+    'files: for p in paths {
+        let Ok(nif) = vfs
+            .read(p)
+            .map_err(|_| ())
+            .and_then(|b| Nif::parse(&b).map_err(|_| ()))
+        else {
+            continue;
+        };
+        for m in nif.meshes().flatten() {
+            let mat = sky_render::Material::for_mesh(&nif, &m);
+            let Some(tex) = mat.textures.normal.as_deref() else {
+                continue;
+            };
+            if !mat.model_space_normals || m.uvs.is_empty() {
+                continue;
+            }
+            let Ok(bytes) = vfs.read(tex) else { continue };
+            let Ok(dds) = Dds::parse(&bytes) else {
+                continue;
+            };
+            let Ok(px) = dds.decode_rgba8(0, 0) else {
+                continue;
+            };
+            let (w, h) = (dds.width() as usize, dds.height() as usize);
+            // MSN shapes carry no vertex normals; the packer rebuilds them.
+            let packed = sky_render::pack_mesh(&m).expect("pack");
+            for (uv, v) in m.uvs.iter().zip(&packed.vertices) {
+                let x = (uv[0].rem_euclid(1.0) * w as f32) as usize % w;
+                let y = (uv[1].rem_euclid(1.0) * h as f32) as usize % h;
+                let t = &px[(y * w + x) * 4..][..3];
+                let c = t
+                    .iter()
+                    .map(|&b| f32::from(b) / 127.5 - 1.0)
+                    .collect::<Vec<_>>();
+                for (pi, pm) in PERMS.iter().enumerate() {
+                    for signs in 0..8 {
+                        let d: f32 = (0..3)
+                            .map(|k| {
+                                let s = if signs >> k & 1 == 1 { -1.0 } else { 1.0 };
+                                c[pm[k]] * s * v.normal[k]
+                            })
+                            .sum();
+                        score[pi * 8 + signs] += f64::from(d);
+                    }
+                }
+            }
+            verts += m.uvs.len();
+            shapes += 1;
+            if shapes >= 40 {
+                break 'files;
+            }
+        }
+    }
+    assert!(shapes > 0, "no model-space normal mapped shapes found");
+    let (best, i) = score
+        .iter()
+        .copied()
+        .zip(0..)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("scores");
+    let mean = best / verts as f64;
+    println!(
+        "{shapes} shapes / {verts} vertices: best layout perm {:?} signs {:03b}, mean cos {mean:.3}",
+        PERMS[i / 8],
+        i % 8
+    );
+    assert_eq!((PERMS[i / 8], i % 8), ([0, 2, 1], 0));
+    assert!(mean > 0.8);
 }

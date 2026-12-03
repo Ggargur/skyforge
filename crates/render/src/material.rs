@@ -32,6 +32,7 @@ pub mod slsf2 {
     pub const VERTEX_COLORS: u32 = 1 << 5;
     pub const GLOW_MAP: u32 = 1 << 6;
     pub const BACK_LIGHTING: u32 = 1 << 27;
+    pub const TREE_ANIM: u32 = 1 << 29;
 }
 
 /// `AlphaFunction` (blend factor) from `nif.xml`.
@@ -254,7 +255,11 @@ pub struct Material {
     /// Address modes (u, v) from `TexClampMode`.
     pub clamp: [wgpu::AddressMode; 2],
     pub vertex_colors: bool,
+    /// Vertex alpha multiplies opacity (`Vertex_Alpha`, unless the shape
+    /// is a tree, whose vertex alpha holds wind weights).
     pub vertex_alpha: bool,
+    /// `Tree_Anim`: wind-animated tree geometry.
+    pub tree_anim: bool,
     pub two_sided: bool,
     pub model_space_normals: bool,
     pub specular: bool,
@@ -286,6 +291,7 @@ impl Default for Material {
             clamp: [wgpu::AddressMode::Repeat; 2],
             vertex_colors: false,
             vertex_alpha: false,
+            tree_anim: false,
             two_sided: false,
             model_space_normals: false,
             specular: false,
@@ -318,7 +324,8 @@ fn clamp_modes(mode: u32) -> [wgpu::AddressMode; 2] {
 
 impl Material {
     fn apply_flags(&mut self, f1: u32, f2: u32) {
-        self.vertex_alpha = f1 & slsf1::VERTEX_ALPHA != 0;
+        self.tree_anim = f2 & slsf2::TREE_ANIM != 0;
+        self.vertex_alpha = f1 & slsf1::VERTEX_ALPHA != 0 && !self.tree_anim;
         self.vertex_colors = f2 & slsf2::VERTEX_COLORS != 0;
         self.two_sided = f2 & slsf2::DOUBLE_SIDED != 0;
         self.model_space_normals = f1 & slsf1::MODEL_SPACE_NORMALS != 0;
@@ -643,6 +650,17 @@ mod tests {
         assert!(m.two_sided && m.vertex_colors && m.glow_map);
         assert!(m.z_test && !m.z_write && !m.decal);
         assert_eq!(m.shading, Shading::Lit);
+    }
+
+    #[test]
+    fn tree_anim_vertex_alpha_is_not_opacity() {
+        // Tree shapes keep wind weights in vertex alpha.
+        let m = Material::from_lighting(
+            &lighting(slsf1::VERTEX_ALPHA, slsf2::TREE_ANIM | slsf2::VERTEX_COLORS),
+            None,
+            None,
+        );
+        assert!(!m.vertex_alpha && m.vertex_colors && m.tree_anim);
     }
 
     #[test]

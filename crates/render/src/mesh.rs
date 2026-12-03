@@ -194,7 +194,7 @@ pub fn pack_mesh(mesh: &Mesh) -> Result<PackedMesh> {
     check_len("bitangents", mesh.bitangents.len(), n)?;
     check_len("uvs", mesh.uvs.len(), n)?;
     check_len("colors", mesh.colors.len(), n)?;
-    if mesh.indices.len() % 3 != 0 {
+    if !mesh.indices.len().is_multiple_of(3) {
         return Err(RenderError::IndexCount(mesh.indices.len()));
     }
     if let Some(&bad) = mesh.indices.iter().find(|&&i| usize::from(i) >= n) {
@@ -217,7 +217,9 @@ pub fn pack_mesh(mesh: &Mesh) -> Result<PackedMesh> {
         .collect();
     let tris: Vec<[usize; 3]> = mesh
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| [usize::from(t[0]), usize::from(t[1]), usize::from(t[2])])
         .filter(|t| t.iter().all(|&i| finite[i]))
         .collect();
