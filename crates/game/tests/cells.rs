@@ -136,7 +136,8 @@ fn renders_riverwood_sleeping_giant_inn() {
 fn editor_markers_are_hidden_by_bsx_flags() {
     let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
     let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("load cell");
-    for p in ["meshes/furniture/counterleanmarker.nif"] {
+    {
+        let p = "meshes/furniture/counterleanmarker.nif";
         let bytes = setup.vfs.read(p).expect("marker nif");
         assert!(
             sky_nif::Nif::parse(&bytes)

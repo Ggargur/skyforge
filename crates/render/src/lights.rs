@@ -342,20 +342,20 @@ mod selector_tests {
 
     #[test]
     fn hysteresis_prevents_flapping_near_a_tie() {
-        // 16 lights at x=0..; light 16 sits just beyond the 16th.
-        let mut xs: Vec<f32> = (0..15).map(|_| 0.0).collect();
-        xs.push(100.0);
-        xs.push(110.0);
+        // 16 holders at x=100 and a challenger at x=-100.
+        let mut xs: Vec<f32> = vec![100.0; 16];
+        xs.push(-100.0);
         let all = lights(&xs);
         let mut s = LightSelector::new(50.0);
-        let first = s.select(&all, Vec3::ZERO);
-        assert!(first.iter().any(|l| l.position.x == 100.0));
-        // Camera moves so the challenger is slightly closer: no swap.
-        let again = s.select(&all, Vec3::new(130.0, 0.0, 0.0));
+        let first = s.select(&all, Vec3::new(0.0, 0.0, 0.0));
+        assert!(first.iter().all(|l| l.position.x == 100.0));
+        // The camera moves so the challenger is nearer by 40 (< margin).
+        let again = s.select(&all, Vec3::new(-20.0, 0.0, 0.0));
         assert_eq!(first, again);
-        // Far enough that the challenger wins by more than the margin.
-        let far = s.select(&all, Vec3::new(1000.0, 0.0, 0.0));
-        assert_eq!(far.len(), MAX_POINT_LIGHTS);
+        // Nearer by 120 (> margin): it takes a slot.
+        let swapped = s.select(&all, Vec3::new(-60.0, 0.0, 0.0));
+        assert_eq!(swapped.len(), MAX_POINT_LIGHTS);
+        assert!(swapped.iter().any(|l| l.position.x == -100.0));
     }
 
     #[test]
