@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use sky_nif::{Block, Nif};
+use sky_nif::{BSTriShape, Block, Nif};
 use sky_vfs::Vfs;
 
 #[derive(Default)]
@@ -20,6 +20,81 @@ struct Stats {
     decoded: BTreeMap<String, usize>,
     failures: Vec<(String, String)>,
     partition_mismatches: usize,
+    /// `path#shape` of BSTriShapes holding a non-finite position.
+    non_finite: Vec<String>,
+    /// BSTriShapes with a vertex outside their bound sphere, by how much
+    /// (fraction of the radius; infinite for an absurd coordinate).
+    outside_bound: Vec<(String, f32)>,
+    bound_checked: usize,
+    skinned_unbounded: usize,
+    facegen: usize,
+}
+
+/// Vanilla shapes whose packed positions really are NaN (the same
+/// `lightRays:0` effect shape, copied into four files). The list must match
+/// exactly, so any new non-finite position fails the test.
+const KNOWN_NON_FINITE: [&str; 4] = [
+    "meshes/effects/irkngthandpipeexplosion.nif#lightRays:0",
+    "meshes/magic/explosionatronachstormattack.nif#lightRays:0",
+    "meshes/magic/explosionilusiondark01.nif#lightRays:0",
+    "meshes/magic/tg08irkngthandmercershockwave.nif#lightRays:0",
+];
+
+/// A vertex may sit this far outside the bound sphere: absolute units plus
+/// a fraction of the radius. Vanilla static shapes never exceed it.
+const BOUND_TOLERANCE_ABS: f32 = 0.01;
+const BOUND_TOLERANCE_REL: f32 = 0.001;
+/// FaceGen geometry is morphed per NPC but keeps the template's sphere
+/// (vanilla overshoots by up to 75% of the radius, on eye shapes).
+const FACEGEN_TOLERANCE_REL: f32 = 1.0;
+/// Magnitude cap for skinned shapes, which have no sphere to check against
+/// (actors are a few hundred units; a cell is 4096).
+const MAX_COORD: f32 = 1.0e5;
+
+/// Value sanity for every BSTriShape with positions: every coordinate is
+/// finite and every vertex lies inside the shape's
+/// bound sphere. Skinned shapes leave the sphere at zero (their bounds come
+/// from the skeleton), so they only get the magnitude check. Counting
+/// blocks alone let a wrong position decoding (half floats read instead of
+/// floats) pass unnoticed.
+fn check_values(path: &str, nif: &Nif, st: &mut Stats) {
+    for m in nif.meshes().flatten() {
+        let Some(shape) = nif.get::<BSTriShape>(m.block) else {
+            continue;
+        };
+        if m.positions.is_empty() {
+            continue;
+        }
+        let id = format!("{path}#{}", m.name.as_deref().unwrap_or("?"));
+        if m.positions.iter().flatten().any(|x| !x.is_finite()) {
+            st.non_finite.push(id);
+            continue;
+        }
+        let [cx, cy, cz] = shape.bound.center;
+        let r = shape.bound.radius;
+        if r == 0.0 && m.skin.is_some() {
+            st.skinned_unbounded += 1;
+            if m.positions.iter().flatten().any(|x| x.abs() > MAX_COORD) {
+                st.outside_bound.push((id, f32::INFINITY));
+            }
+            continue;
+        }
+        let worst = m
+            .positions
+            .iter()
+            .map(|p| ((p[0] - cx).powi(2) + (p[1] - cy).powi(2) + (p[2] - cz).powi(2)).sqrt() - r)
+            .fold(f32::MIN, f32::max);
+        let rel = if path.contains("/facegendata/") {
+            st.facegen += 1;
+            FACEGEN_TOLERANCE_REL
+        } else {
+            BOUND_TOLERANCE_REL
+        };
+        st.bound_checked += 1;
+        if worst > BOUND_TOLERANCE_ABS + rel * r {
+            st.outside_bound.push((id, worst / r.max(1e-6)));
+        }
+    }
 }
 
 fn check(path: &str, data: &[u8], st: &mut Stats) {
@@ -71,6 +146,7 @@ fn check(path: &str, data: &[u8], st: &mut Stats) {
                 .push((path.to_owned(), format!("meshes(): {e}"))),
         }
     }
+    check_values(path, &nif, st);
 }
 
 #[test]
@@ -112,6 +188,11 @@ fn parse_every_vanilla_nif() {
                 t.vertices += st.vertices;
                 t.triangles += st.triangles;
                 t.partition_mismatches += st.partition_mismatches;
+                t.non_finite.extend(st.non_finite);
+                t.outside_bound.extend(st.outside_bound);
+                t.bound_checked += st.bound_checked;
+                t.skinned_unbounded += st.skinned_unbounded;
+                t.facegen += st.facegen;
                 t.failures.extend(st.failures);
                 for (k, v) in st.unknown {
                     *t.unknown.entry(k).or_default() += v;
@@ -159,6 +240,27 @@ fn parse_every_vanilla_nif() {
     }
     assert!(st.failures.is_empty(), "{} files failed", st.failures.len());
     assert_eq!(st.partition_mismatches, 0);
+
+    let mut non_finite = st.non_finite.clone();
+    non_finite.sort();
+    let mut outside = st.outside_bound.clone();
+    outside.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!(
+        "value check: {} shapes inside their bound sphere ({} FaceGen), {} skinned with no sphere, {} outside, non-finite: {non_finite:?}",
+        st.bound_checked,
+        st.facegen,
+        st.skinned_unbounded,
+        outside.len()
+    );
+    for (p, over) in outside.iter().take(20) {
+        println!("  outside by {:.1}% of radius: {p}", over * 100.0);
+    }
+    assert_eq!(non_finite, KNOWN_NON_FINITE, "non-finite positions changed");
+    assert!(
+        outside.is_empty(),
+        "{} shapes leave their bound sphere",
+        outside.len()
+    );
 }
 
 /// Truncates and corrupts a sample of real files: parsing must fail or

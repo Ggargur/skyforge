@@ -112,7 +112,6 @@ fn f(v: &[u8], o: usize) -> f32 {
     f32::from_le_bytes([v[o], v[o + 1], v[o + 2], v[o + 3]])
 }
 
-/// Decodes `count` vertices of `desc` from `data`.
 /// Decodes `count` packed vertices. `sse` selects the Skyrim SE layout
 /// (`BSVertexDataSSE` in nif.xml), whose positions are always 32-bit floats
 /// whatever the `FULL_PRECISION` flag says; otherwise (FO4-style streams)
@@ -278,6 +277,32 @@ mod tests {
         let vb = decode(d, &v, 1, true).unwrap();
         assert_eq!(vb.positions, vec![[1.0, -2.0, 57.5]]);
         assert_eq!(vb.uvs, vec![[0.5, 1.0]]);
+    }
+
+    /// The descriptor of vanilla `meshes/clutter/barrel01.nif`: position,
+    /// UV, normal, tangent; FULL_PRECISION clear; stride 28 with the UV at
+    /// byte 16. Reading it through the FO4 half path (the original bug)
+    /// turns a vertex at (24, 0, 16) into garbage.
+    #[test]
+    fn vanilla_descriptor_decodes_float_positions() {
+        let d = VertexDesc(0x1b00000650407);
+        let a = d.attributes();
+        assert!(a.has(VertexAttributes::VERTEX) && !a.has(VertexAttributes::FULL_PRECISION));
+        assert_eq!((d.vertex_size(), d.uv_offset()), (28, 16));
+        assert_eq!(desc(a.0), d, "test helper must follow the SSE layout");
+        let mut v = Vec::new();
+        for x in [24.0f32, 0.0, 16.0, -0.3] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v.extend_from_slice(&[0x00, 0x3e, 0x00, 0x3c]); // uv (1.5, 1.0)
+        v.extend_from_slice(&[255, 127, 108, 255]); // normal + bitangent y
+        v.extend_from_slice(&[108, 126, 0, 126]); // tangent + bitangent z
+        let vb = decode(d, &v, 1, true).unwrap();
+        assert_eq!(vb.positions, vec![[24.0, 0.0, 16.0]]);
+        assert_eq!(vb.uvs, vec![[1.5, 1.0]]);
+        assert_eq!(vb.bitangents[0][0], -0.3);
+        let wrong = decode(d, &v, 1, false).unwrap();
+        assert_ne!(wrong.positions, vb.positions);
     }
 
     #[test]
