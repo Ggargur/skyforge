@@ -223,13 +223,17 @@ impl TextureSlots {
 }
 
 /// Normalises a texture reference to a VFS key under `textures/`;
-/// `None` for an empty slot.
+/// `None` for an empty slot. Some vanilla meshes store absolute build
+/// paths (`skyrimhd\build\pc\data\textures\plants\...`); those are
+/// cut to the part from the `textures` folder on, which the game loads.
 pub fn texture_path(s: &str) -> Option<String> {
     let p = normalize_path(s.trim());
     if p.is_empty() {
         None
     } else if p.starts_with("textures/") {
         Some(p)
+    } else if let Some(i) = p.find("/textures/") {
+        Some(p[i + 1..].to_owned())
     } else {
         Some(format!("textures/{p}"))
     }
@@ -571,6 +575,10 @@ mod tests {
             Some("textures/clutter/barrel01_n.dds")
         );
         assert_eq!(texture_path(""), None);
+        assert_eq!(
+            texture_path("skyrimhd\\build\\pc\\data\\textures\\plants\\thistle01.dds").as_deref(),
+            Some("textures/plants/thistle01.dds")
+        );
     }
 
     #[test]

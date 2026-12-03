@@ -272,6 +272,22 @@ fn assemble_tamriel_around_whiterun_and_riverwood() {
                         assert!(vfs.exists(&l.texture.diffuse), "{}", l.texture.diffuse);
                     }
                 }
+                // VNML agrees with the slope of the heights (x east, y north).
+                let n = land.normals.as_ref().expect("normals");
+                let mut agree = 0.0;
+                for r in 1..32 {
+                    for c in 1..32 {
+                        let dx = (h[r * 33 + c + 1] - h[r * 33 + c - 1]) / 256.0;
+                        let dy = (h[(r + 1) * 33 + c] - h[(r - 1) * 33 + c]) / 256.0;
+                        let s = [-dx, -dy, 1.0];
+                        let v = n[r * 33 + c].map(f32::from);
+                        let dot: f32 = (0..3).map(|i| s[i] * v[i]).sum();
+                        let len = |a: [f32; 3]| a.iter().map(|x| x * x).sum::<f32>().sqrt();
+                        agree += dot / (len(s) * len(v));
+                    }
+                }
+                let agree = agree / (31.0 * 31.0);
+                assert!(agree > 0.95, "VNML vs heights {agree}");
                 // The east neighbour's west column equals our east column.
                 if let Some(e) = world.exterior(tam, x + 1, y).expect("east") {
                     let eh = e.land.and_then(|l| l.heights).expect("east heights");

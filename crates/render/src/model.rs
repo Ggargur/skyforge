@@ -7,6 +7,13 @@ use crate::error::Result;
 use crate::material::Material;
 use crate::mesh::{Aabb, PackedMesh, pack_mesh};
 
+/// Shapes named `EditorMarker` are editor-only helpers inside otherwise
+/// visible models (catapult `fireweaponmarker.nif`, `impactmarker01.nif`
+/// ...); the game never draws them.
+pub fn is_editor_marker_shape(name: Option<&str>) -> bool {
+    name.is_some_and(|n| n.eq_ignore_ascii_case("EditorMarker"))
+}
+
 /// One drawable shape of a model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelShape {
@@ -64,7 +71,7 @@ impl Model {
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
                 .is_some_and(|av| av.flags & 1 != 0);
-            if hidden {
+            if hidden || is_editor_marker_shape(mesh.name.as_deref()) {
                 continue;
             }
             let material = Material::for_mesh(nif, &mesh);
@@ -146,6 +153,14 @@ mod tests {
     fn texture_paths_are_deduplicated() {
         let m = Model::from_meshes([(tri(0.0), mat("a")), (tri(2.0), mat("b"))]).unwrap();
         assert_eq!(m.texture_paths(), ["a", "b", "textures/n.dds"]);
+    }
+
+    #[test]
+    fn editor_marker_shapes_are_recognised_by_name() {
+        assert!(is_editor_marker_shape(Some("EditorMarker")));
+        assert!(is_editor_marker_shape(Some("editormarker")));
+        assert!(!is_editor_marker_shape(Some("EditorMarkerless")));
+        assert!(!is_editor_marker_shape(None));
     }
 
     #[test]
