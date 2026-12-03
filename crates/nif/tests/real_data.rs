@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use sky_nif::{BSTriShape, Block, Nif};
+use sky_nif::{
+    AnimData, BSTriShape, Block, ControllerKind, Interpolator, KeyGroup, KeyValue, Nif, Ref,
+    RotationKeys,
+};
 use sky_vfs::Vfs;
 
 #[derive(Default)]
@@ -28,6 +31,9 @@ struct Stats {
     bound_checked: usize,
     skinned_unbounded: usize,
     facegen: usize,
+    /// Dangling or wrongly typed references in animation/particle blocks.
+    bad_refs: Vec<String>,
+    key_groups: usize,
 }
 
 /// Vanilla shapes whose packed positions really are NaN (the same
@@ -97,6 +103,108 @@ fn check_values(path: &str, nif: &Nif, st: &mut Stats) {
     }
 }
 
+fn keys_ok<T: KeyValue>(g: &KeyGroup<T>) -> bool {
+    g.keys
+        .windows(2)
+        .all(|w| w[0].time <= w[1].time && w[0].time.is_finite())
+}
+
+/// Reference integrity of the animation and particle blocks: every set
+/// reference resolves to a block of the expected family, and key times are
+/// finite and sorted. A misaligned decode would break this immediately.
+fn check_refs(path: &str, nif: &Nif, st: &mut Stats) {
+    let mut bad = |i: usize, what: &str| st.bad_refs.push(format!("{path}#{i}: {what}"));
+    for (i, b) in nif.blocks().iter().enumerate() {
+        let is = |r: Ref, f: fn(&Block) -> bool| r.is_none_or(|x| nif.block(x).is_some_and(f));
+        let interp = |b: &Block| matches!(b, Block::Interpolator(_));
+        let data = |b: &Block| matches!(b, Block::AnimData(_));
+        match b {
+            Block::Controller(c) => {
+                if !is(c.interpolator, interp) {
+                    bad(i, "controller interpolator");
+                }
+                if !is(c.base.target, |_| true)
+                    || !is(c.base.next, |b| matches!(b, Block::Controller(_)))
+                {
+                    bad(i, "controller target/next");
+                }
+                if let ControllerKind::Manager { sequences, .. } = &c.kind
+                    && !sequences
+                        .iter()
+                        .all(|s| is(*s, |b| matches!(b, Block::Sequence(_))))
+                {
+                    bad(i, "manager sequences");
+                }
+            }
+            Block::Interpolator(ip) => {
+                let refs: Vec<Ref> = match &**ip {
+                    Interpolator::Transform { data, .. }
+                    | Interpolator::Float { data, .. }
+                    | Interpolator::Bool { data, .. }
+                    | Interpolator::Point3 { data, .. } => vec![*data],
+                    Interpolator::Path(p) => vec![p.path_data, p.percent_data],
+                    _ => vec![],
+                };
+                if !refs.iter().all(|r| is(*r, data)) {
+                    bad(i, "interpolator data");
+                }
+            }
+            Block::Sequence(s) => {
+                st.key_groups += 1;
+                for cb in &s.blocks {
+                    if !is(cb.interpolator, interp)
+                        || !is(cb.controller, |b| matches!(b, Block::Controller(_)))
+                        || cb.node_name.is_none()
+                    {
+                        bad(i, "controlled block");
+                    }
+                }
+                if !is(s.text_keys, |b| matches!(b, Block::ExtraData(_))) {
+                    bad(i, "text keys");
+                }
+            }
+            Block::AnimData(d) => {
+                st.key_groups += 1;
+                let ok = match &**d {
+                    AnimData::Float(g) => keys_ok(g),
+                    AnimData::Bool(g) => keys_ok(g),
+                    AnimData::Pos(g) => keys_ok(g),
+                    AnimData::Transform(t) => {
+                        keys_ok(&t.translation)
+                            && keys_ok(&t.scale)
+                            && match &t.rotation {
+                                // Vanilla ships a few NaN keys (dragonmoundmarker.nif).
+                                RotationKeys::Quaternion { keys, .. } => {
+                                    keys.windows(2).all(|w| w[0].time <= w[1].time)
+                                        && keys.iter().all(|k| {
+                                            let n: f32 = k.value.iter().map(|x| x * x).sum();
+                                            n.is_nan() || (n - 1.0).abs() < 0.01
+                                        })
+                                }
+                                RotationKeys::Xyz { x, y, z } => {
+                                    keys_ok(x) && keys_ok(y) && keys_ok(z)
+                                }
+                            }
+                    }
+                };
+                if !ok {
+                    bad(i, "unsorted keys or non-unit quaternion");
+                }
+            }
+            Block::ParticleSystem(p)
+                if !is(p.data, |b| matches!(b, Block::ParticleData(_)))
+                    || !p
+                        .modifiers
+                        .iter()
+                        .all(|m| is(*m, |b| matches!(b, Block::PSysModifier(_)))) =>
+            {
+                bad(i, "particle system refs");
+            }
+            _ => {}
+        }
+    }
+}
+
 fn check(path: &str, data: &[u8], st: &mut Stats) {
     st.files += 1;
     let nif = match Nif::parse(data) {
@@ -147,6 +255,7 @@ fn check(path: &str, data: &[u8], st: &mut Stats) {
         }
     }
     check_values(path, &nif, st);
+    check_refs(path, &nif, st);
 }
 
 #[test]
@@ -193,6 +302,8 @@ fn parse_every_vanilla_nif() {
                 t.bound_checked += st.bound_checked;
                 t.skinned_unbounded += st.skinned_unbounded;
                 t.facegen += st.facegen;
+                t.bad_refs.extend(st.bad_refs);
+                t.key_groups += st.key_groups;
                 t.failures.extend(st.failures);
                 for (k, v) in st.unknown {
                     *t.unknown.entry(k).or_default() += v;
@@ -240,6 +351,20 @@ fn parse_every_vanilla_nif() {
     }
     assert!(st.failures.is_empty(), "{} files failed", st.failures.len());
     assert_eq!(st.partition_mismatches, 0);
+    println!(
+        "reference check: {} sequences/key blocks, {} bad",
+        st.key_groups,
+        st.bad_refs.len()
+    );
+    for b in st.bad_refs.iter().take(20) {
+        println!("  {b}");
+    }
+    assert!(st.bad_refs.is_empty(), "bad animation/particle references");
+    assert!(
+        st.unknown.is_empty(),
+        "block types still decode as Unknown: {:?}",
+        st.unknown
+    );
 
     let mut non_finite = st.non_finite.clone();
     non_finite.sort();

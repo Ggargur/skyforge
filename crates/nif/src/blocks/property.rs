@@ -92,6 +92,37 @@ pub struct BSEffectShaderProperty {
     pub greyscale_texture: String,
 }
 
+/// `BSSkyShaderProperty`: sky dome, clouds, stars and the like.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BSSkyShaderProperty {
+    pub net: ObjectNet,
+    pub shader_flags1: u32,
+    pub shader_flags2: u32,
+    pub uv_offset: [f32; 2],
+    pub uv_scale: [f32; 2],
+    pub source_texture: String,
+    /// 0 texture, 1 sun, 2 sun glare, 3 atmosphere, 4 clouds, 5 sky quad,
+    /// 6 stars, 7 moon, 8 moon shadow.
+    pub sky_object_type: u32,
+}
+
+/// `BSWaterShaderProperty`: water surface; the water parameters live in the
+/// `WATR` record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BSWaterShaderProperty {
+    pub net: ObjectNet,
+    pub shader_flags1: u32,
+    pub shader_flags2: u32,
+    pub uv_offset: [f32; 2],
+    pub uv_scale: [f32; 2],
+    /// `SkyrimWaterShaderFlags` (bit 0 displacement, 1 LOD, 2 depth, 3 actor
+    /// in water, 4 actor in water is moving, 5 underwater, 6 reflections,
+    /// 7 refractions).
+    pub water_flags: u8,
+    pub water_direction: u8,
+    pub unknown: u16,
+}
+
 /// Texture paths, indexed by slot (diffuse, normal, glow, ...).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BSShaderTextureSet {
@@ -235,5 +266,30 @@ pub(crate) fn parse_alpha(r: &mut Reader, ctx: &Ctx) -> Result<NiAlphaProperty> 
         net: ObjectNet::parse(r, ctx)?,
         flags: r.u16("alpha flags")?,
         threshold: r.u8("alpha threshold")?,
+    })
+}
+
+pub(crate) fn parse_sky(r: &mut Reader, ctx: &Ctx) -> Result<BSSkyShaderProperty> {
+    Ok(BSSkyShaderProperty {
+        net: ObjectNet::parse(r, ctx)?,
+        shader_flags1: r.u32("shader flags 1")?,
+        shader_flags2: r.u32("shader flags 2")?,
+        uv_offset: r.vec2("uv offset")?,
+        uv_scale: r.vec2("uv scale")?,
+        source_texture: r.sized_string("source texture")?,
+        sky_object_type: r.u32("sky object type")?,
+    })
+}
+
+pub(crate) fn parse_water(r: &mut Reader, ctx: &Ctx) -> Result<BSWaterShaderProperty> {
+    Ok(BSWaterShaderProperty {
+        net: ObjectNet::parse(r, ctx)?,
+        shader_flags1: r.u32("shader flags 1")?,
+        shader_flags2: r.u32("shader flags 2")?,
+        uv_offset: r.vec2("uv offset")?,
+        uv_scale: r.vec2("uv scale")?,
+        water_flags: r.u8("water flags")?,
+        water_direction: r.u8("water direction")?,
+        unknown: r.u16("water unknown")?,
     })
 }
