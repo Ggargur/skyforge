@@ -1,12 +1,31 @@
 //! VM object handles and the Papyrus type of each record type.
 
-use sky_loadorder::GlobalFormId;
+use sky_loadorder::{GlobalFormId, LoadOrder};
 use sky_papyrus::Handle;
 
-/// The player's reference (`PlayerRef`, `00000014`).
-pub const PLAYER_REF: GlobalFormId = GlobalFormId(0x14);
-/// The player's base actor (`Player`, `00000007`).
-pub const PLAYER_BASE: GlobalFormId = GlobalFormId(0x7);
+/// Local id of the player's reference (`PlayerRef`, `00000014`).
+const PLAYER_REF_ID: u32 = 0x14;
+/// Local id of the player's base actor (`Player`, `00000007`).
+const PLAYER_BASE_ID: u32 = 0x7;
+
+/// Position of `Skyrim.esm`, which defines the player; plugin 0 when it is
+/// not loaded (test setups).
+fn player_plugin(order: &LoadOrder) -> u32 {
+    order
+        .index_of("Skyrim.esm")
+        .and_then(|i| u32::try_from(i).ok())
+        .unwrap_or(0)
+}
+
+/// The player's reference (`PlayerRef`, `Skyrim.esm:000014`).
+pub fn player_ref(order: &LoadOrder) -> GlobalFormId {
+    GlobalFormId::new(player_plugin(order), PLAYER_REF_ID)
+}
+
+/// The player's base actor (`Player`, `Skyrim.esm:000007`).
+pub fn player_base(order: &LoadOrder) -> GlobalFormId {
+    GlobalFormId::new(player_plugin(order), PLAYER_BASE_ID)
+}
 
 /// Bit marking a quest alias handle; the low bits index the alias table.
 /// Form handles are the `GlobalFormId` itself, whose top bits (the plugin

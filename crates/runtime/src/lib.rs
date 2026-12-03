@@ -16,7 +16,8 @@
 //!
 //! - Handles: a form or reference is `Handle(GlobalFormId)`; a quest alias
 //!   is a tagged index into the runtime's alias table. The player is
-//!   [`PLAYER_REF`] (`00000014`).
+//!   `000014` in `Skyrim.esm` ([`player_ref`], [`Runtime::player`]; plugin
+//!   0 when `Skyrim.esm` is not loaded).
 //! - State lives in one place shared with the natives (references:
 //!   enabled, position, angle; quests: running, stage, stages done,
 //!   objectives, completed; aliases; global values). Records are read
@@ -54,8 +55,8 @@
 //!   stages" flag, is refused (returns false). The current stage is the
 //!   last one set.
 //! - Log entry conditions are not evaluated: the first log entry of a
-//!   stage is the one used (its complete/fail flags and its fragment, the
-//!   VMAD fragment with log entry index 0).
+//!   stage gives the complete/fail flags, and the stage's VMAD fragment
+//!   with the lowest log entry index runs (index 0 when there is one).
 //! - `SetStage` returns at once; the fragment runs on its own stack
 //!   shortly after. Fragments on one quest still run in order (the
 //!   fragment script instance runs one stack at a time).
@@ -75,6 +76,8 @@
 //!   radians in records.
 //! - A reference's scripts are its base object's then its own; a script on
 //!   both keeps the base's property values unless the reference sets them.
+//!   A script the reference's VMAD marks removed (status 2 or 3) is taken
+//!   off the base's list.
 //! - Objects handed to scripts are typed by record signature (`REFR` is
 //!   `ObjectReference`, `ACHR` is `Actor`, ...), not by the declared type
 //!   of the receiving variable.
@@ -82,15 +85,22 @@
 //!   order fits vanilla limits, else the plugin-local id.
 //! - `Utility.RandomInt`/`RandomFloat` use a seeded xorshift64*, so runs
 //!   are reproducible.
-//! - Update registrations are per object (not per script) and clock: a new
-//!   `RegisterFor[Single]Update` replaces the previous one. Real-time
+//! - Update registrations are per script instance and clock: a new
+//!   `RegisterFor[Single]Update` from the same script replaces its previous
+//!   one, and the event goes to that script (and scripts extending it)
+//!   only. `RegisterForUpdate` with an interval of zero or less only
+//!   unregisters. Real-time
 //!   updates count unpaused time; a repeating update fires at most once
 //!   per [`Runtime::update`] however much time passed. Events are sent at
 //!   the start of an update, before queued work runs.
 //! - `Form.HasKeyword` on a reference checks its base object's `KWDA`
 //!   (race and location-ref-type keywords are not considered).
-//! - `Debug.OpenUserLog` returns false for a log that is already open;
-//!   `TraceUser` returns false for a log that is not open.
+//! - `Debug.OpenUserLog` returns false for a log that is already open or
+//!   when [`MAX_USER_LOGS`] are open; `TraceUser` returns false for a log
+//!   that is not open.
+//! - `Debug` messages wait in a buffer of [`MAX_MESSAGES`] until
+//!   [`Runtime::take_messages`]; when it is full the oldest is dropped and
+//!   counted ([`Runtime::messages_dropped`]).
 //! - At startup every script is attached before any property is filled,
 //!   so object properties can be cast to the script types of their targets;
 //!   then all `OnInit` events are sent, then start-up stage fragments run.
@@ -107,11 +117,11 @@ mod state;
 mod summary;
 
 pub use error::{Error, Result};
-pub use handle::{PLAYER_BASE, PLAYER_REF, Target, form_handle, papyrus_type};
+pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use runtime::{Runtime, RuntimeStats, StartupReport};
-pub use state::Message;
+pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
 
 /// Instructions the runtime lets the VM run between passes over its

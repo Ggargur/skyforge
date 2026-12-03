@@ -28,6 +28,9 @@ pub enum PropValue {
 pub struct ScriptAttach {
     pub name: String,
     pub properties: Vec<(String, PropValue)>,
+    /// Status 2/3 in the VMAD: the record removes this script (one it
+    /// would inherit from its base object). Never attached itself.
+    pub removed: bool,
 }
 
 fn object(o: &ObjectValue, order: &LoadOrder, plugin: usize) -> PropValue {
@@ -71,29 +74,44 @@ fn value(v: &PropertyValue<'_>, order: &LoadOrder, plugin: usize) -> PropValue {
     }
 }
 
-/// Resolves VMAD scripts read from plugin `plugin`. Removed scripts and
-/// removed properties are skipped.
+/// Resolves VMAD scripts read from plugin `plugin`. Removed properties
+/// are skipped; removed scripts are kept as markers (`removed`) so
+/// [`merge`] can take them off the base object's list. Pass the result
+/// through [`attachable`] or [`merge`] before attaching.
 pub fn resolve(scripts: &[VmadScript<'_>], order: &LoadOrder, plugin: usize) -> Vec<ScriptAttach> {
     scripts
         .iter()
-        .filter(|s| !s.is_removed())
         .map(|s| ScriptAttach {
             name: s.name.as_str().into_owned(),
-            properties: s
-                .properties
-                .iter()
-                .filter(|p| !p.is_removed())
-                .map(|p| (p.name.as_str().into_owned(), value(&p.value, order, plugin)))
-                .collect(),
+            properties: if s.is_removed() {
+                Vec::new()
+            } else {
+                s.properties
+                    .iter()
+                    .filter(|p| !p.is_removed())
+                    .map(|p| (p.name.as_str().into_owned(), value(&p.value, order, plugin)))
+                    .collect()
+            },
+            removed: s.is_removed(),
         })
         .collect()
 }
 
+/// The scripts of `list` that attach (drops removed markers).
+pub fn attachable(list: Vec<ScriptAttach>) -> Vec<ScriptAttach> {
+    merge(Vec::new(), list)
+}
+
 /// A reference's scripts: its base object's, then its own. A script on
-/// both keeps the base's place; the reference's property values win.
+/// both keeps the base's place; the reference's property values win. A
+/// script the reference marks removed is taken off the base's list.
 pub fn merge(base: Vec<ScriptAttach>, own: Vec<ScriptAttach>) -> Vec<ScriptAttach> {
-    let mut out = base;
+    let mut out: Vec<ScriptAttach> = base.into_iter().filter(|s| !s.removed).collect();
     for s in own {
+        if s.removed {
+            out.retain(|b| !b.name.eq_ignore_ascii_case(&s.name));
+            continue;
+        }
         match out
             .iter_mut()
             .find(|b| b.name.eq_ignore_ascii_case(&s.name))

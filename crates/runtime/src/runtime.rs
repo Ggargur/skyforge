@@ -89,7 +89,8 @@ impl Runtime {
         natives::register(&mut vm, &shared);
         // The player has no record to read a type from; a missing `Actor`
         // script only matters to casts, so the error is ignored.
-        let _ = vm.set_native_type(form_handle(crate::PLAYER_REF), "Actor");
+        let player = lock(&shared).player;
+        let _ = vm.set_native_type(form_handle(player), "Actor");
         Runtime {
             vm,
             shared,
@@ -197,20 +198,18 @@ impl Runtime {
                 Vec::new()
             }
         };
-        let scripts = match base {
-            Some(b) => {
-                let base_scripts = match self.base_scripts.get(&b) {
-                    Some(s) => s.clone(),
-                    None => {
-                        let s = own_scripts(&world, b).unwrap_or_default();
-                        self.base_scripts.insert(b, s.clone());
-                        s
-                    }
-                };
-                merge(base_scripts, own)
-            }
-            None => own,
+        let base_scripts = match base {
+            Some(b) => match self.base_scripts.get(&b) {
+                Some(s) => s.clone(),
+                None => {
+                    let s = own_scripts(&world, b).unwrap_or_default();
+                    self.base_scripts.insert(b, s.clone());
+                    s
+                }
+            },
+            None => Vec::new(),
         };
+        let scripts = merge(base_scripts, own);
         if scripts.is_empty() {
             return 0;
         }
@@ -382,8 +381,8 @@ impl Runtime {
     fn run(&mut self, max_ops: u64, deadline: Option<(Instant, Duration)>) -> UpdateStats {
         let mut total = UpdateStats::default();
         let due = lock(&self.shared).due_updates();
-        for (handle, event) in due {
-            self.vm.send_event(handle, event, vec![]);
+        for (handle, script, event) in due {
+            self.vm.send_event_to(handle, &script, event, vec![]);
         }
         loop {
             self.apply_commands();
@@ -453,9 +452,20 @@ impl Runtime {
         lock(&self.shared).global(id)
     }
 
-    /// Take the `Debug` messages (traces, notifications, message boxes).
+    /// Take the `Debug` messages (traces, notifications, message boxes):
+    /// the newest [`crate::MAX_MESSAGES`] since the last take.
     pub fn take_messages(&mut self) -> Vec<Message> {
-        std::mem::take(&mut lock(&self.shared).messages)
+        lock(&self.shared).take_messages()
+    }
+
+    /// Messages dropped so far because nobody took them in time.
+    pub fn messages_dropped(&self) -> u64 {
+        lock(&self.shared).messages_dropped
+    }
+
+    /// The player's reference (`Skyrim.esm:000014`).
+    pub fn player(&self) -> GlobalFormId {
+        lock(&self.shared).player
     }
 
     /// Quests currently running.

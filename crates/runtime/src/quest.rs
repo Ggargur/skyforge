@@ -8,7 +8,7 @@ use sky_records::quest::{AliasKind, LogEntry, QuestData, Qust};
 use sky_world::World;
 
 use crate::error::Result;
-use crate::scripts::{ScriptAttach, resolve};
+use crate::scripts::{ScriptAttach, attachable, resolve};
 
 /// How an alias is filled when its quest starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +101,7 @@ impl QuestDef {
                 .collect();
             let (scripts, fragments, alias_scripts) = match &q.vmad {
                 Some(v) => {
-                    let scripts = resolve(&v.scripts, order, info.plugin);
+                    let scripts = attachable(resolve(&v.scripts, order, info.plugin));
                     let (frags, alias) = match v.quest() {
                         Some(f) => (
                             f.stages
@@ -119,7 +119,7 @@ impl QuestDef {
                                 .map(|a| {
                                     (
                                         a.object.alias as u32,
-                                        resolve(&a.scripts, order, info.plugin),
+                                        attachable(resolve(&a.scripts, order, info.plugin)),
                                     )
                                 })
                                 .collect(),

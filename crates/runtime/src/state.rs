@@ -16,7 +16,7 @@ use sky_records::world::{Achr, Placed, Refr};
 use sky_records::{Glob, RecordView};
 use sky_world::World;
 
-use crate::handle::{PLAYER_BASE, PLAYER_REF, alias_handle, form_handle, papyrus_type};
+use crate::handle::{alias_handle, form_handle, papyrus_type, player_base, player_ref};
 use crate::quest::{AliasFill, QuestDef, QuestState};
 use crate::scripts::PropValue;
 
@@ -26,6 +26,12 @@ const FLAG_INITIALLY_DISABLED: u32 = 0x800;
 const XESP_OPPOSITE: u8 = 0x01;
 /// Longest enable-parent chain followed (guards against cycles).
 const MAX_PARENT_DEPTH: usize = 32;
+/// Messages kept until they are taken; older ones are dropped (and
+/// counted) so a script that traces in a loop cannot grow memory without
+/// bound.
+pub const MAX_MESSAGES: usize = 10_000;
+/// Open user logs at most; `OpenUserLog` fails past this.
+pub const MAX_USER_LOGS: usize = 256;
 
 /// Something scripts showed or logged through `Debug`.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,8 +101,12 @@ pub(crate) struct State {
     types: HashMap<GlobalFormId, &'static str>,
     /// Unique actor base to its placed reference, built on first use.
     unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
-    pub messages: Vec<Message>,
-    /// Open user logs (`Debug.OpenUserLog`), lowercase.
+    /// The newest [`MAX_MESSAGES`] messages.
+    messages: VecDeque<Message>,
+    /// Messages dropped because the buffer was full.
+    pub messages_dropped: u64,
+    /// Open user logs (`Debug.OpenUserLog`), lowercase; at most
+    /// [`MAX_USER_LOGS`].
     pub user_logs: std::collections::HashSet<String>,
     pub commands: VecDeque<Command>,
     /// Records that failed to decode when first used.
@@ -104,6 +114,9 @@ pub(crate) struct State {
     /// Non-optional reference aliases left empty on quest start.
     pub unfilled_aliases: usize,
     rng: u64,
+    /// `PlayerRef` and `Player`, in `Skyrim.esm`.
+    pub player: GlobalFormId,
+    pub player_base: GlobalFormId,
     /// Vanilla FormID prefix (load-order byte, or 0xFE + light index) to
     /// plugin position, built on first use.
     legacy_prefixes: Option<HashMap<u32, usize>>,
@@ -114,9 +127,11 @@ pub(crate) struct State {
     clock_game: f64,
 }
 
-/// An update registration (`RegisterForUpdate` and friends).
+/// An update registration (`RegisterForUpdate` and friends), owned by one
+/// script on an object.
 struct Timer {
     handle: Handle,
+    script: String,
     game_time: bool,
     due: f64,
     /// Repeat interval; None for single updates.
@@ -125,6 +140,8 @@ struct Timer {
 
 impl State {
     pub fn new(world: Arc<World<'static>>) -> State {
+        let player = player_ref(world.load_order());
+        let player_base = player_base(world.load_order());
         State {
             world,
             defs: HashMap::new(),
@@ -136,12 +153,15 @@ impl State {
             globals: HashMap::new(),
             types: HashMap::new(),
             unique_refs: None,
-            messages: Vec::new(),
+            messages: VecDeque::new(),
+            messages_dropped: 0,
             user_logs: Default::default(),
             commands: VecDeque::new(),
             data_errors: Vec::new(),
             unfilled_aliases: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
+            player,
+            player_base,
             legacy_prefixes: None,
             keywords: HashMap::new(),
             timers: Vec::new(),
@@ -154,7 +174,7 @@ impl State {
 
     /// Papyrus type of a form, from its record signature.
     pub fn form_type(&mut self, id: GlobalFormId) -> &'static str {
-        if id == PLAYER_REF {
+        if id == self.player {
             return "Actor";
         }
         if let Some(t) = self.types.get(&id) {
@@ -169,7 +189,7 @@ impl State {
     }
 
     pub fn exists(&self, id: GlobalFormId) -> bool {
-        id == PLAYER_REF || self.world.winner(id).is_some()
+        id == self.player || self.world.winner(id).is_some()
     }
 
     /// A form as a script value; None for the null form.
@@ -307,10 +327,13 @@ impl State {
             }
         }
         let stop_after = stage_def.flags & STAGE_SHUT_DOWN != 0;
+        // Log entry conditions are not evaluated, so the fragment of the
+        // lowest log entry that has one runs (usually entry 0).
         match def
             .fragments
             .iter()
-            .find(|f| f.stage == index && f.log_entry == 0)
+            .filter(|f| f.stage == index)
+            .min_by_key(|f| f.log_entry)
         {
             Some(f) => self.commands.push_back(Command::RunFragment {
                 quest: id,
@@ -357,8 +380,8 @@ impl State {
     /// The placed reference of unique actor `npc` (first `ACHR` in FormID
     /// order whose base it is).
     fn unique_ref(&mut self, npc: GlobalFormId) -> Option<GlobalFormId> {
-        if npc == PLAYER_BASE {
-            return Some(PLAYER_REF);
+        if npc == self.player_base {
+            return Some(self.player);
         }
         if self.unique_refs.is_none() {
             let world = self.world.clone();
@@ -416,9 +439,9 @@ impl State {
         });
         match loaded {
             Some(Ok(r)) => r,
-            None if id == PLAYER_REF => Some(RefState {
+            None if id == self.player => Some(RefState {
                 signature: *b"ACHR",
-                base: Some(PLAYER_BASE),
+                base: Some(self.player_base),
                 disabled: false,
                 position: [0.0; 3],
                 angle: [0.0; 3],
@@ -534,6 +557,30 @@ impl State {
         k
     }
 
+    // --------------------------------------------------------- messages
+
+    /// Queue a message, dropping the oldest past [`MAX_MESSAGES`].
+    pub fn push_message(&mut self, m: Message) {
+        if self.messages.len() >= MAX_MESSAGES {
+            self.messages.pop_front();
+            self.messages_dropped += 1;
+        }
+        self.messages.push_back(m);
+    }
+
+    pub fn take_messages(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.messages).into()
+    }
+
+    /// `OpenUserLog`: false when already open or at [`MAX_USER_LOGS`].
+    pub fn open_user_log(&mut self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        if self.user_logs.len() >= MAX_USER_LOGS && !self.user_logs.contains(&name) {
+            return false;
+        }
+        self.user_logs.insert(name)
+    }
+
     // ----------------------------------------------------------- timers
 
     /// Advance the clocks update registrations count on.
@@ -552,27 +599,43 @@ impl State {
         }
     }
 
-    /// `RegisterFor[Single]Update[GameTime]`: one registration per object
-    /// and clock; a new one replaces the old.
-    pub fn register_update(&mut self, handle: Handle, game_time: bool, after: f64, repeat: bool) {
-        self.unregister_update(handle, game_time);
+    /// `RegisterFor[Single]Update[GameTime]`: one registration per script,
+    /// object and clock; a new one replaces the old. A repeating
+    /// registration with an interval of zero or less only unregisters
+    /// (unverified: it is the safe reading, as it would fire every frame).
+    pub fn register_update(
+        &mut self,
+        handle: Handle,
+        script: &str,
+        game_time: bool,
+        after: f64,
+        repeat: bool,
+    ) {
+        self.unregister_update(handle, script, game_time);
+        if repeat && (after.is_nan() || after <= 0.0) {
+            return;
+        }
         let after = if after > 0.0 { after } else { 0.0 };
         self.timers.push(Timer {
             handle,
+            script: script.to_owned(),
             game_time,
             due: self.now(game_time) + after,
             interval: repeat.then_some(after),
         });
     }
 
-    pub fn unregister_update(&mut self, handle: Handle, game_time: bool) {
-        self.timers
-            .retain(|t| !(t.handle == handle && t.game_time == game_time));
+    pub fn unregister_update(&mut self, handle: Handle, script: &str, game_time: bool) {
+        self.timers.retain(|t| {
+            !(t.handle == handle
+                && t.game_time == game_time
+                && t.script.eq_ignore_ascii_case(script))
+        });
     }
 
-    /// Timers that are due, as `(object, event)`, rescheduling repeating
-    /// ones (one event per check even if several periods passed).
-    pub fn due_updates(&mut self) -> Vec<(Handle, &'static str)> {
+    /// Timers that are due, as `(object, script, event)`, rescheduling
+    /// repeating ones (one event per check even if several periods passed).
+    pub fn due_updates(&mut self) -> Vec<(Handle, String, &'static str)> {
         let (real, game) = (self.clock_real, self.clock_game);
         let mut out = Vec::new();
         self.timers.retain_mut(|t| {
@@ -582,6 +645,7 @@ impl State {
             }
             out.push((
                 t.handle,
+                t.script.clone(),
                 if t.game_time {
                     "OnUpdateGameTime"
                 } else {

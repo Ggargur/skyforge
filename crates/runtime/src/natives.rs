@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, NativeResult, Value, Vm};
 
-use crate::handle::{PLAYER_REF, Target, target};
+use crate::handle::{Target, target};
 use crate::state::{Message, State};
 
 pub(crate) type Shared = Arc<Mutex<State>>;
@@ -373,40 +373,48 @@ fn has_keyword(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::Bool(st.keywords(id).contains(&k)))
 }
 
-fn this_handle(c: &NativeCall<'_>) -> Result<sky_papyrus::Handle, String> {
+/// The calling object and script: update registrations belong to the
+/// script that made them.
+fn this_script(c: &NativeCall<'_>) -> Result<(sky_papyrus::Handle, String), String> {
     c.this
         .as_ref()
-        .map(|o| o.handle)
+        .map(|o| (o.handle, o.class.to_string()))
         .ok_or_else(|| format!("{}.{} needs an object", c.class, c.name))
 }
 
 fn update_every(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.register_update(this_handle(c)?, false, f64::from(float(c, 0, 0.0)), true);
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, false, f64::from(float(c, 0, 0.0)), true);
     Ok(Value::None)
 }
 
 fn update_once(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.register_update(this_handle(c)?, false, f64::from(float(c, 0, 0.0)), false);
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, false, f64::from(float(c, 0, 0.0)), false);
     Ok(Value::None)
 }
 
 fn update_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.unregister_update(this_handle(c)?, false);
+    let (h, script) = this_script(c)?;
+    st.unregister_update(h, &script, false);
     Ok(Value::None)
 }
 
 fn game_update_every(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.register_update(this_handle(c)?, true, f64::from(float(c, 0, 0.0)), true);
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, true, f64::from(float(c, 0, 0.0)), true);
     Ok(Value::None)
 }
 
 fn game_update_once(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.register_update(this_handle(c)?, true, f64::from(float(c, 0, 0.0)), false);
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, true, f64::from(float(c, 0, 0.0)), false);
     Ok(Value::None)
 }
 
 fn game_update_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.unregister_update(this_handle(c)?, true);
+    let (h, script) = this_script(c)?;
+    st.unregister_update(h, &script, true);
     Ok(Value::None)
 }
 
@@ -421,7 +429,8 @@ fn get_form(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 }
 
 fn get_player(st: &mut State, _: &NativeCall<'_>) -> Result<Value, String> {
-    Ok(st.form_value(PLAYER_REF))
+    let player = st.player;
+    Ok(st.form_value(player))
 }
 
 fn get_form_from_file(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -445,7 +454,7 @@ fn get_form_from_file(st: &mut State, c: &NativeCall<'_>) -> Result<Value, Strin
 }
 
 fn trace(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.messages.push(Message::Trace {
+    st.push_message(Message::Trace {
         text: string(c, 0),
         severity: int(c, 1, 0),
     });
@@ -453,19 +462,17 @@ fn trace(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 }
 
 fn notification(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.messages.push(Message::Notification(string(c, 0)));
+    st.push_message(Message::Notification(string(c, 0)));
     Ok(Value::None)
 }
 
 fn message_box(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    st.messages.push(Message::MessageBox(string(c, 0)));
+    st.push_message(Message::MessageBox(string(c, 0)));
     Ok(Value::None)
 }
 
 fn open_user_log(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    Ok(Value::Bool(
-        st.user_logs.insert(string(c, 0).to_ascii_lowercase()),
-    ))
+    Ok(Value::Bool(st.open_user_log(&string(c, 0))))
 }
 
 fn close_user_log(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -478,7 +485,7 @@ fn trace_user(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     if !st.user_logs.contains(&log.to_ascii_lowercase()) {
         return Ok(Value::Bool(false));
     }
-    st.messages.push(Message::UserTrace {
+    st.push_message(Message::UserTrace {
         log,
         text: string(c, 1),
         severity: int(c, 2, 0),

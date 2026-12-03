@@ -5,8 +5,12 @@ mod common;
 use common::*;
 use std::time::Duration;
 
+use sky_esp::testutil::tes4;
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, LogEntry, ObjRef, Severity, Value};
-use sky_runtime::{Message, PLAYER_REF, Runtime, form_handle, summarize_log};
+use sky_runtime::quest::QuestDef;
+use sky_runtime::scripts::PropValue;
+use sky_runtime::{MAX_MESSAGES, MAX_USER_LOGS, Message, Runtime, form_handle, summarize_log};
 
 fn traces(rt: &mut Runtime) -> Vec<String> {
     rt.take_messages()
@@ -41,7 +45,7 @@ fn startup_starts_game_enabled_quests_fills_aliases_and_runs_scripts() {
     let (mut rt, log) = runtime();
     let report = rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
-    assert_eq!(report.quests, 2);
+    assert_eq!(report.quests, 3);
     assert_eq!(report.started, 1);
     assert_eq!(report.refs_with_scripts, 1);
 
@@ -54,7 +58,7 @@ fn startup_starts_game_enabled_quests_fills_aliases_and_runs_scripts() {
 
     assert_eq!(rt.alias_ref(gid(START_QUEST), 0), Some(gid(MARKER)));
     assert_eq!(rt.alias_ref(gid(START_QUEST), 1), Some(gid(BOSS)));
-    assert_eq!(rt.alias_ref(gid(START_QUEST), 2), Some(PLAYER_REF));
+    assert_eq!(rt.alias_ref(gid(START_QUEST), 2), Some(rt.player()));
     // A property typed by a script on a reference attached after the quest
     // still sees it (everything is attached before properties are filled).
     let lever = rt.vm().get_variable(
@@ -186,7 +190,7 @@ fn reference_natives_enable_state_positions_and_forms() {
     let player = call_static(&mut rt, "Game", "GetPlayer", vec![]);
     match &player {
         Value::Object(o) => {
-            assert_eq!(o.handle, form_handle(PLAYER_REF));
+            assert_eq!(o.handle, form_handle(rt.player()));
             assert_eq!(&*o.class, "Actor");
         }
         other => panic!("{other:?}"),
@@ -410,7 +414,9 @@ fn get_form_and_keywords() {
 fn update_registrations_send_on_update() {
     let (mut rt, log) = booted();
     traces(&mut rt);
-    let lever = || obj(LEVER, "ObjectReference");
+    // Registrations belong to the calling script, not the whole object:
+    // RefExtra on the same reference must not see these updates.
+    let lever = || obj(LEVER, "LeverScript");
     let step = |rt: &mut Runtime, secs: f64, hours: f64| {
         rt.advance_time(Duration::from_secs_f64(secs), false, hours);
         rt.run_ops(100_000);
@@ -456,4 +462,148 @@ fn update_registrations_send_on_update() {
     step(&mut rt, 0.0, 1.5);
     assert_eq!(traces(&mut rt), ["lever game time"]);
     assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn a_reference_can_remove_the_script_its_base_carries() {
+    let (rt, log) = booted();
+    let attached = rt.attached_handles();
+    assert!(attached.contains(&form_handle(gid(LEVER))));
+    assert!(
+        !attached.contains(&form_handle(gid(BARE_LEVER))),
+        "removed base script must not attach"
+    );
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn stage_fragments_fall_back_to_the_lowest_log_entry() {
+    let (mut rt, log) = booted();
+    traces(&mut rt);
+    assert!(rt.set_stage(gid(LATER_QUEST), 5));
+    rt.run_ops(100_000);
+    let t = traces(&mut rt);
+    assert!(t.contains(&"later stage 5".to_owned()), "{t:?}");
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn run_once_quests_do_not_restart_and_repeated_stages_can_run_again() {
+    let (mut rt, _log) = booted();
+    let q = gid(ONCE_QUEST);
+    let obj_q = || obj(ONCE_QUEST, "Quest");
+    assert!(matches!(
+        call(&mut rt, obj_q(), "Start", vec![]),
+        Value::Bool(true)
+    ));
+    // Allow-repeated-stages: stage 10 can be set twice.
+    assert!(rt.set_stage(q, 10));
+    assert!(rt.set_stage(q, 10));
+    call(&mut rt, obj_q(), "Stop", vec![]);
+    assert!(!rt.quest(q).expect("state").running);
+    assert!(matches!(
+        call(&mut rt, obj_q(), "Start", vec![]),
+        Value::Bool(false)
+    ));
+    assert!(!rt.quest(q).expect("state").running);
+    // A quest without the flag refuses a stage it already did.
+    assert!(rt.set_stage(gid(START_QUEST), 10));
+    assert!(!rt.set_stage(gid(START_QUEST), 10));
+}
+
+#[test]
+fn vmad_forms_resolve_through_masters_and_light_plugins() {
+    let world = world_of(vec![("Test.esm", plugin()), ("Light.esp", light_plugin())]);
+    let light = GlobalFormId::new(1, 0x800);
+    let def = QuestDef::load(&world, light)
+        .expect("decodes")
+        .expect("is a quest");
+    let props = &def.scripts[0].properties;
+    assert_eq!(
+        props[0],
+        ("Marker".to_owned(), PropValue::Form(gid(MARKER)))
+    );
+    assert_eq!(
+        props[1],
+        (
+            "Own".to_owned(),
+            PropValue::Alias {
+                quest: light,
+                id: 0
+            }
+        )
+    );
+    // The vanilla id of a light plugin's form is FE, the light index and
+    // the local id.
+    let (mut rt, _log) = runtime_over(world);
+    let raw = i32::from_le_bytes(0xFE00_0800u32.to_le_bytes());
+    let got = call_static(&mut rt, "Game", "GetForm", vec![Value::Int(raw)]);
+    assert_eq!(as_obj(&got), Some(form_handle(light)));
+}
+
+#[test]
+fn register_for_update_with_zero_interval_unregisters() {
+    let (mut rt, log) = booted();
+    traces(&mut rt);
+    let lever = || obj(LEVER, "LeverScript");
+    call(
+        &mut rt,
+        lever(),
+        "RegisterForUpdate",
+        vec![Value::Float(1.0)],
+    );
+    call(
+        &mut rt,
+        lever(),
+        "RegisterForUpdate",
+        vec![Value::Float(0.0)],
+    );
+    for _ in 0..3 {
+        rt.advance_time(Duration::from_secs(1), false, 0.0);
+        rt.run_ops(100_000);
+    }
+    assert!(traces(&mut rt).is_empty());
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn messages_are_capped_and_drops_counted() {
+    let (mut rt, _log) = booted();
+    traces(&mut rt);
+    let n = i32::try_from(MAX_MESSAGES + 5).expect("fits");
+    call_static(&mut rt, "Spammer", "Spam", vec![Value::Int(n)]);
+    let kept = rt.take_messages();
+    assert_eq!(kept.len(), MAX_MESSAGES);
+    assert_eq!(rt.messages_dropped(), 5);
+}
+
+#[test]
+fn user_logs_are_capped() {
+    let (mut rt, _log) = booted();
+    let open = |rt: &mut Runtime, name: String| {
+        call_static(rt, "Debug", "OpenUserLog", vec![Value::String(name.into())])
+    };
+    for i in 0..MAX_USER_LOGS {
+        assert!(matches!(
+            open(&mut rt, format!("log{i}")),
+            Value::Bool(true)
+        ));
+    }
+    assert!(matches!(
+        open(&mut rt, "one more".to_owned()),
+        Value::Bool(false)
+    ));
+}
+
+#[test]
+fn the_player_is_found_through_skyrim_esm_position() {
+    let world = world_of(vec![
+        ("First.esm", tes4(1, 0, &[], None)),
+        ("Skyrim.esm", plugin()),
+    ]);
+    let (mut rt, _log) = runtime_over(world);
+    let player = GlobalFormId::new(1, 0x14);
+    assert_eq!(rt.player(), player);
+    let got = call_static(&mut rt, "Game", "GetPlayer", vec![]);
+    assert_eq!(as_obj(&got), Some(form_handle(player)));
 }

@@ -25,6 +25,8 @@ pub const BOSS: u32 = 0xA04;
 pub const OPPOSITE_CHILD: u32 = 0xA05;
 pub const START_QUEST: u32 = 0xD00;
 pub const LATER_QUEST: u32 = 0xD01;
+pub const ONCE_QUEST: u32 = 0xD02;
+pub const BARE_LEVER: u32 = 0xA06;
 
 const PERSISTENT: u32 = 0x400;
 const DISABLED: u32 = 0x800;
@@ -56,8 +58,17 @@ fn obj(form: u32, alias: i16) -> Vec<u8> {
 fn scripts(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
     let mut d = (list.len() as u16).to_le_bytes().to_vec();
     for (name, props) in list {
-        d.extend(w(name));
-        d.push(0);
+        // A leading '-' marks the script "inherited and removed" (status 3).
+        match name.strip_prefix('-') {
+            Some(n) => {
+                d.extend(w(n));
+                d.push(3);
+            }
+            None => {
+                d.extend(w(name));
+                d.push(0);
+            }
+        }
         d.extend((props.len() as u16).to_le_bytes());
         for (p, v) in props {
             d.extend(w(p));
@@ -83,12 +94,12 @@ fn vmad(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
     d
 }
 
-/// A quest VMAD: scripts, stage fragments (stage, fragment) on `file`, and
+/// A quest VMAD: scripts, stage fragments (stage, log entry, fragment) on `file`, and
 /// alias scripts.
 fn quest_vmad(
     list: &[(&str, Vec<(&str, P)>)],
     file: &str,
-    stages: &[(u16, &str)],
+    stages: &[(u16, i32, &str)],
     quest: u32,
     aliases: &[(i16, &str)],
 ) -> Vec<u8> {
@@ -96,10 +107,10 @@ fn quest_vmad(
     d.push(2);
     d.extend((stages.len() as u16).to_le_bytes());
     d.extend(w(file));
-    for (stage, frag) in stages {
+    for (stage, entry, frag) in stages {
         d.extend(stage.to_le_bytes());
         d.extend(0i16.to_le_bytes());
-        d.extend(0i32.to_le_bytes());
+        d.extend(entry.to_le_bytes());
         d.push(1);
         d.extend(w(file));
         d.extend(w(frag));
@@ -221,7 +232,11 @@ pub fn plugin() -> Vec<u8> {
                     ],
                 )],
                 "QF_StartQuest",
-                &[(0, "Fragment_0"), (10, "Fragment_10"), (20, "Fragment_20")],
+                &[
+                    (0, 0, "Fragment_0"),
+                    (10, 0, "Fragment_10"),
+                    (20, 0, "Fragment_20"),
+                ],
                 START_QUEST,
                 &[(0, "MarkerAlias")],
             ),
@@ -242,14 +257,40 @@ pub fn plugin() -> Vec<u8> {
     .concat();
     let later = [
         sub(b"EDID", &zstr("LaterQuest")),
-        sub(b"VMAD", &vmad(&[("LaterScript", vec![])])),
+        // The stage 5 fragment belongs to log entry 2 only.
+        sub(
+            b"VMAD",
+            &quest_vmad(
+                &[("LaterScript", vec![])],
+                "LaterScript",
+                &[(5, 2, "Fragment_5")],
+                LATER_QUEST,
+                &[],
+            ),
+        ),
         sub(b"DNAM", &dnam(0)),
         sub(b"INDX", &indx(5, 0)),
+        sub(b"QSDT", &[0]),
+        sub(b"QSDT", &[0]),
+        sub(b"QSDT", &[0]),
+    ]
+    .concat();
+    let once = [
+        sub(b"EDID", &zstr("OnceQuest")),
+        sub(
+            b"DNAM",
+            &dnam(
+                sky_records::quest::QUEST_RUN_ONCE
+                    | sky_records::quest::QUEST_ALLOW_REPEATED_STAGES,
+            ),
+        ),
+        sub(b"INDX", &indx(10, 0)),
         sub(b"QSDT", &[0]),
     ]
     .concat();
     let mut quests = record(b"QUST", 0, START_QUEST, &start);
     quests.extend(record(b"QUST", 0, LATER_QUEST, &later));
+    quests.extend(record(b"QUST", 0, ONCE_QUEST, &once));
     f.extend(group(*b"QUST", 0, &quests));
 
     // One interior cell with persistent references.
@@ -295,6 +336,16 @@ pub fn plugin() -> Vec<u8> {
             None,
         ),
         placed(b"ACHR", BOSS, p, BOSS_NPC, [100.0, 0.0, 0.0], None, None),
+        // Removes the script its base object carries.
+        placed(
+            b"REFR",
+            BARE_LEVER,
+            p,
+            LEVER_BASE,
+            [0.0; 3],
+            None,
+            Some(vmad(&[("-LeverScript", vec![])])),
+        ),
     ]
     .concat();
     let label = 0x900u32.to_le_bytes();
@@ -306,12 +357,47 @@ pub fn plugin() -> Vec<u8> {
 }
 
 pub fn world() -> Arc<World<'static>> {
-    let bytes: &'static [u8] = Vec::leak(plugin());
-    let info = PluginInfo::from_bytes("Test.esm", bytes).expect("info");
-    let (order, report) = LoadOrder::build(vec![info], &["Test.esm".to_owned()]);
+    world_of(vec![("Test.esm", plugin())])
+}
+
+/// A world over several plugins, in this load order.
+pub fn world_of(files: Vec<(&str, Vec<u8>)>) -> Arc<World<'static>> {
+    let mut infos = Vec::new();
+    let mut plugins = Vec::new();
+    let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
+    for (name, data) in files {
+        let bytes: &'static [u8] = Vec::leak(data);
+        infos.push(PluginInfo::from_bytes(name, bytes).expect("info"));
+        plugins.push(Plugin::from_bytes(bytes).expect("plugin"));
+    }
+    let (order, report) = LoadOrder::build(infos, &names);
     assert!(report.is_clean(), "{report:?}");
-    let plugins = vec![Plugin::from_bytes(bytes).expect("plugin")];
     Arc::new(World::build(order, plugins).expect("world"))
+}
+
+/// A light plugin (ESL flag) mastered on Test.esm: QUST `FE000800`
+/// (raw `01000800`) whose script points at Test.esm's marker and at its
+/// own alias 0.
+pub fn light_plugin() -> Vec<u8> {
+    let mut f = tes4(0x200, 0, &["Test.esm"], None);
+    let q = [
+        sub(b"EDID", &zstr("LightQuest")),
+        sub(
+            b"VMAD",
+            &vmad(&[(
+                "LightScript",
+                vec![
+                    ("Marker", P::Obj(MARKER, -1)),
+                    ("Own", P::Obj(0x0100_0800, 0)),
+                ],
+            )]),
+        ),
+        sub(b"DNAM", &dnam(0)),
+        alias(0, "Thing", b"ALFR", MARKER),
+    ]
+    .concat();
+    f.extend(group(*b"QUST", 0, &record(b"QUST", 0, 0x0100_0800, &q)));
+    f
 }
 
 // --------------------------------------------------------------- scripts
@@ -489,7 +575,8 @@ pub fn game_scripts() -> Vec<Script> {
         ),
         Script::new("LaterScript")
             .extends("Quest")
-            .func("", "OnInit", event(&trace("later init"))),
+            .func("", "OnInit", event(&trace("later init")))
+            .func("", "Fragment_5", event(&trace("later stage 5"))),
         Script::new("LeverScript")
             .extends("ObjectReference")
             .func("", "OnUpdate", event(&trace("lever update")))
@@ -506,10 +593,21 @@ pub fn game_scripts() -> Vec<Script> {
                          CallStatic Debug Trace ::NoneVar s 0",
                     ),
             ),
-        Script::new("RefExtra").extends("ObjectReference").func(
+        Script::new("RefExtra")
+            .extends("ObjectReference")
+            .func("", "OnInit", event(&trace("ref extra")))
+            .func("", "OnUpdate", event(&trace("extra update"))),
+        Script::new("Spammer").func(
             "",
-            "OnInit",
-            event(&trace("ref extra")),
+            "Spam",
+            Func::new("None")
+                .params(&[("n", "Int")])
+                .locals(&[("::NoneVar", "None"), ("i", "Int"), ("b", "Bool")])
+                .code(
+                    "Assign i 0\nCmpLt b i n\nJmpF b 4\n\
+                     CallStatic Debug Trace ::NoneVar \"x\" 0\nIAdd i i 1\nJmp -4",
+                )
+                .global(),
         ),
         Script::new("Caller").func(
             "",
@@ -523,12 +621,16 @@ pub fn game_scripts() -> Vec<Script> {
 }
 
 pub fn runtime() -> (Runtime, MemoryLog) {
+    runtime_over(world())
+}
+
+pub fn runtime_over(world: Arc<World<'static>>) -> (Runtime, MemoryLog) {
     let mut src = MemorySource::default();
     for s in library().iter().chain(game_scripts().iter()) {
         src.insert(s.name(), s.build());
     }
     let log = MemoryLog::default();
-    (Runtime::new(world(), src, log.clone()), log)
+    (Runtime::new(world, src, log.clone()), log)
 }
 
 /// Runs `obj.name(args)` to completion and returns the result.
