@@ -1819,6 +1819,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-game"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "glam",
+ "png",
+ "pollster",
+ "sky-esp",
+ "sky-loadorder",
+ "sky-records",
+ "sky-render",
+ "sky-vfs",
+ "sky-world",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "sky-loadorder"
 version = "0.1.0"
 dependencies = [
@@ -1863,9 +1882,7 @@ dependencies = [
 name = "sky-render"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "bytemuck",
- "clap",
  "glam",
  "naga",
  "png",
@@ -1875,7 +1892,6 @@ dependencies = [
  "sky-vfs",
  "thiserror 2.0.21",
  "wgpu",
- "winit",
 ]
 
 [[package]]
