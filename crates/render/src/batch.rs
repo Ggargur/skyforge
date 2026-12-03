@@ -1,0 +1,217 @@
+//! Placed instances → instanced draw batches.
+//!
+//! Opaque and alpha-tested draws are grouped by `(material, mesh)` so each
+//! group is one instanced draw. Blended draws are sorted back to front by
+//! distance from the eye; only *adjacent* draws sharing a key are merged,
+//! which keeps the painter's order intact.
+
+use std::ops::Range;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3};
+
+/// A model placed in the world. The input contract for world streaming:
+/// `model` is a VFS path (`meshes/...nif`), `transform` model → world.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instance {
+    pub model: String,
+    pub transform: Mat4,
+}
+
+/// Identifies uploaded geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MeshId(pub u32);
+
+/// Identifies an uploaded material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MaterialId(pub u32);
+
+/// One shape to draw once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawItem {
+    pub mesh: MeshId,
+    pub material: MaterialId,
+    /// Shape → world.
+    pub transform: Mat4,
+    /// Drawn in the sorted transparent pass.
+    pub blended: bool,
+    /// World-space point used for back-to-front sorting.
+    pub center: Vec3,
+}
+
+/// Per-instance vertex data: the model matrix, column-major.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct InstanceRaw {
+    pub model: [[f32; 4]; 4],
+}
+
+impl InstanceRaw {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4,
+    ];
+
+    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<InstanceRaw>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}
+
+/// One instanced draw: `instances` indexes [`FramePlan::instances`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Batch {
+    pub mesh: MeshId,
+    pub material: MaterialId,
+    pub instances: Range<u32>,
+}
+
+/// Everything to draw this frame.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FramePlan {
+    pub instances: Vec<InstanceRaw>,
+    pub opaque: Vec<Batch>,
+    /// In draw order (far to near).
+    pub blended: Vec<Batch>,
+}
+
+impl FramePlan {
+    pub fn draw_count(&self) -> usize {
+        self.opaque.len() + self.blended.len()
+    }
+}
+
+/// Groups and orders draw items for a camera at `eye`.
+pub fn plan_frame(items: &[DrawItem], eye: Vec3) -> FramePlan {
+    let mut opaque: Vec<&DrawItem> = items.iter().filter(|d| !d.blended).collect();
+    opaque.sort_by_key(|d| (d.material, d.mesh));
+    let mut blended: Vec<(f32, &DrawItem)> = items
+        .iter()
+        .filter(|d| d.blended)
+        .map(|d| (d.center.distance_squared(eye), d))
+        .collect();
+    blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut plan = FramePlan::default();
+    plan.opaque = push_runs(&mut plan.instances, opaque.into_iter());
+    plan.blended = push_runs(&mut plan.instances, blended.into_iter().map(|(_, d)| d));
+    plan
+}
+
+/// Appends instances in order, merging consecutive items with equal keys.
+fn push_runs<'a>(
+    out: &mut Vec<InstanceRaw>,
+    items: impl Iterator<Item = &'a DrawItem>,
+) -> Vec<Batch> {
+    let mut batches: Vec<Batch> = Vec::new();
+    for d in items {
+        let i = out.len() as u32;
+        out.push(InstanceRaw {
+            model: d.transform.to_cols_array_2d(),
+        });
+        match batches.last_mut() {
+            Some(b) if b.mesh == d.mesh && b.material == d.material => b.instances.end = i + 1,
+            _ => batches.push(Batch {
+                mesh: d.mesh,
+                material: d.material,
+                instances: i..i + 1,
+            }),
+        }
+    }
+    batches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(mesh: u32, material: u32, x: f32, blended: bool) -> DrawItem {
+        let transform = Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        DrawItem {
+            mesh: MeshId(mesh),
+            material: MaterialId(material),
+            transform,
+            blended,
+            center: Vec3::new(x, 0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn instance_layout_is_a_mat4() {
+        assert_eq!(size_of::<InstanceRaw>(), 64);
+        assert_eq!(
+            InstanceRaw::layout().step_mode,
+            wgpu::VertexStepMode::Instance
+        );
+    }
+
+    #[test]
+    fn opaque_items_group_by_mesh_and_material() {
+        let items = [
+            item(1, 0, 0.0, false),
+            item(2, 0, 1.0, false),
+            item(1, 0, 2.0, false),
+            item(1, 1, 3.0, false),
+        ];
+        let p = plan_frame(&items, Vec3::ZERO);
+        assert_eq!(p.opaque.len(), 3);
+        let b = p
+            .opaque
+            .iter()
+            .find(|b| b.mesh == MeshId(1) && b.material == MaterialId(0))
+            .unwrap();
+        assert_eq!(b.instances.len(), 2);
+        let xs: Vec<f32> = b
+            .instances
+            .clone()
+            .map(|i| p.instances[i as usize].model[3][0])
+            .collect();
+        assert_eq!(xs, [0.0, 2.0]);
+        assert_eq!(p.instances.len(), 4);
+    }
+
+    #[test]
+    fn blended_items_sort_far_to_near() {
+        let items = [
+            item(1, 0, 5.0, true),
+            item(2, 0, 50.0, true),
+            item(3, 0, 20.0, true),
+        ];
+        let p = plan_frame(&items, Vec3::ZERO);
+        let order: Vec<u32> = p.blended.iter().map(|b| b.mesh.0).collect();
+        assert_eq!(order, [2, 3, 1]);
+        assert!(p.opaque.is_empty());
+    }
+
+    #[test]
+    fn blended_merge_only_adjacent_equal_keys() {
+        // Same key at 30 and 20 with a different key at 25 between them.
+        let items = [
+            item(1, 0, 30.0, true),
+            item(2, 0, 25.0, true),
+            item(1, 0, 20.0, true),
+            item(1, 0, 19.0, true),
+        ];
+        let p = plan_frame(&items, Vec3::ZERO);
+        let runs: Vec<(u32, usize)> = p
+            .blended
+            .iter()
+            .map(|b| (b.mesh.0, b.instances.len()))
+            .collect();
+        assert_eq!(runs, [(1, 1), (2, 1), (1, 2)]);
+    }
+
+    #[test]
+    fn instance_ranges_index_shared_buffer() {
+        let items = [item(1, 0, 0.0, false), item(1, 0, 9.0, true)];
+        let p = plan_frame(&items, Vec3::ZERO);
+        assert_eq!(p.opaque[0].instances, 0..1);
+        assert_eq!(p.blended[0].instances, 1..2);
+        assert_eq!(p.draw_count(), 2);
+    }
+}
