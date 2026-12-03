@@ -1,0 +1,867 @@
+//! GPU side: device setup, pipelines, resource uploads and frame drawing.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use wgpu::util::DeviceExt;
+
+use crate::batch::{FramePlan, InstanceRaw, MaterialId, MeshId};
+use crate::camera::FlyCamera;
+use crate::error::{RenderError, Result};
+use crate::lights::{FrameUniform, Lighting, ShadingSpace};
+use crate::material::{Material, PipelineKey};
+use crate::mesh::{PackedMesh, Vertex};
+use crate::texture::TextureUpload;
+
+/// Depth format (reverse-Z: cleared to 0, nearer is greater).
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// WGSL source of the lighting shader.
+pub const SHADER: &str = include_str!("shader.wgsl");
+
+/// Adapter, device and queue.
+pub struct Gpu {
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+impl Gpu {
+    /// Picks an adapter (compatible with `surface` when given) and opens a
+    /// device, enabling BC texture compression when available.
+    pub async fn new(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Gpu> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: surface,
+                ..wgpu::RequestAdapterOptions::default()
+            })
+            .await
+            .map_err(|e| RenderError::Gpu(format!("no adapter: {e}")))?;
+        let required_features = adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("sky-render"),
+                required_features,
+                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                ..wgpu::DeviceDescriptor::default()
+            })
+            .await
+            .map_err(|e| RenderError::Gpu(format!("device: {e}")))?;
+        Ok(Gpu {
+            instance,
+            adapter,
+            device,
+            queue,
+        })
+    }
+
+    /// Headless device (no surface).
+    pub async fn headless() -> Result<Gpu> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        Gpu::new(instance, None).await
+    }
+
+    /// Human-readable adapter description.
+    pub fn adapter_name(&self) -> String {
+        let i = self.adapter.get_info();
+        format!("{} ({:?}, {})", i.name, i.backend, i.driver)
+    }
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    format: wgpu::IndexFormat,
+}
+
+struct GpuMaterial {
+    material: Material,
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    /// Every referenced texture was bound (no fallback left).
+    complete: bool,
+}
+
+/// Both views of one uploaded texture.
+struct GpuTexture {
+    /// View for colour slots (diffuse, glow): raw UNORM in gamma shading,
+    /// sRGB-decoding in linear shading.
+    color: wgpu::TextureView,
+    /// Raw view for data slots (normal maps).
+    data: wgpu::TextureView,
+}
+
+struct Fallbacks {
+    white: wgpu::TextureView,
+    flat_normal: wgpu::TextureView,
+    black: wgpu::TextureView,
+}
+
+/// Owns pipelines and uploaded resources; draws [`FramePlan`]s.
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    color_format: wgpu::TextureFormat,
+    space: ShadingSpace,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    material_layout: wgpu::BindGroupLayout,
+    frame_buffer: wgpu::Buffer,
+    frame_group: wgpu::BindGroup,
+    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    samplers: HashMap<[wgpu::AddressMode; 2], wgpu::Sampler>,
+    fallbacks: Fallbacks,
+    /// Slots are `None` once removed; ids are never reused.
+    meshes: Vec<Option<GpuMesh>>,
+    materials: Vec<Option<GpuMaterial>>,
+    textures: HashMap<String, Arc<GpuTexture>>,
+    instance_buffer: wgpu::Buffer,
+    instance_capacity: u64,
+    depth: Option<(wgpu::TextureView, u32, u32)>,
+    /// Shows whether BC formats can be sampled.
+    pub bc_supported: bool,
+}
+
+fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fallback"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+impl Renderer {
+    /// Creates a renderer shading in `space` (default: gamma, as the
+    /// original). Targets must use [`color_format`](Self::color_format),
+    /// i.e. `base` with or without the sRGB suffix as `space` requires.
+    pub fn new(gpu: &Gpu, base: wgpu::TextureFormat, space: ShadingSpace) -> Renderer {
+        let color_format = space.target_format(base);
+        let device = gpu.device.clone();
+        let queue = gpu.queue.clone();
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lighting"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("frame"),
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            )],
+        });
+        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("material"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+                texture_entry(1),
+                texture_entry(2),
+                texture_entry(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lighting"),
+            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
+            immediate_size: 0,
+        });
+        let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: size_of::<FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_buffer.as_entire_binding(),
+            }],
+        });
+        let fallbacks = Fallbacks {
+            white: solid_texture(&device, &queue, [255; 4]),
+            flat_normal: solid_texture(&device, &queue, [128, 128, 255, 255]),
+            black: solid_texture(&device, &queue, [0, 0, 0, 255]),
+        };
+        let instance_capacity = 1024;
+        let instance_buffer = Self::instance_buffer(&device, instance_capacity);
+        Renderer {
+            bc_supported: device
+                .features()
+                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            device,
+            queue,
+            color_format,
+            space,
+            shader,
+            layout,
+            material_layout,
+            frame_buffer,
+            frame_group,
+            pipelines: HashMap::new(),
+            samplers: HashMap::new(),
+            fallbacks,
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            textures: HashMap::new(),
+            instance_buffer,
+            instance_capacity,
+            depth: None,
+        }
+    }
+
+    fn instance_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instances"),
+            size: capacity * size_of::<InstanceRaw>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Format render targets must have.
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+
+    pub fn shading_space(&self) -> ShadingSpace {
+        self.space
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Uploads geometry and returns its id.
+    pub fn upload_mesh(&mut self, mesh: &PackedMesh) -> MeshId {
+        let vertices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("vertices"),
+                contents: bytemuck::cast_slice(&mesh.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let indices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("indices"),
+                contents: &mesh.indices.to_bytes(),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        self.meshes.push(Some(GpuMesh {
+            vertices,
+            indices,
+            index_count: mesh.indices.len() as u32,
+            format: mesh.indices.format(),
+        }));
+        MeshId(self.meshes.len() as u32 - 1)
+    }
+
+    /// Frees a mesh's buffers.
+    pub fn remove_mesh(&mut self, id: MeshId) {
+        if let Some(slot) = self.meshes.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Frees a material's uniform and bind group.
+    pub fn remove_material(&mut self, id: MaterialId) {
+        if let Some(slot) = self.materials.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Frees a texture; materials still bound to it keep it alive until
+    /// they are rebound (see [`invalidate_materials`](Self::invalidate_materials)).
+    pub fn remove_texture(&mut self, path: &str) -> bool {
+        self.textures.remove(path).is_some()
+    }
+
+    /// Uploads every level of a texture under its (normalised) path and
+    /// returns the bytes written.
+    pub fn upload_texture(&mut self, path: &str, up: &TextureUpload) -> Result<u64> {
+        if up.format.is_compressed() && !self.bc_supported {
+            return Err(RenderError::Gpu(
+                "adapter lacks BC texture compression".into(),
+            ));
+        }
+        if up.view_dimension != wgpu::TextureViewDimension::D2 {
+            // Cubemaps/arrays/volumes are not bound by this first pass.
+            return Err(RenderError::UnsupportedTexture(format!(
+                "{path}: {:?} views are not bound yet",
+                up.view_dimension
+            )));
+        }
+        let tex = self.device.create_texture(&up.descriptor(Some(path)));
+        for l in &up.levels {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: l.mip,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: l.layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &l.data,
+                l.layout(),
+                l.size,
+            );
+        }
+        let view = |format| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(format),
+                ..wgpu::TextureViewDescriptor::default()
+            })
+        };
+        let views = GpuTexture {
+            color: view(up.color_format(self.space)),
+            data: view(up.linear_format()),
+        };
+        self.textures.insert(path.to_owned(), Arc::new(views));
+        Ok(up.byte_len() as u64)
+    }
+
+    pub fn has_texture(&self, path: &str) -> bool {
+        self.textures.contains_key(path)
+    }
+
+    fn sampler(&mut self, clamp: [wgpu::AddressMode; 2]) -> wgpu::Sampler {
+        self.samplers
+            .entry(clamp)
+            .or_insert_with(|| {
+                self.device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some("material"),
+                    address_mode_u: clamp[0],
+                    address_mode_v: clamp[1],
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                    anisotropy_clamp: 8,
+                    ..wgpu::SamplerDescriptor::default()
+                })
+            })
+            .clone()
+    }
+
+    fn material_bind_group(
+        &mut self,
+        m: &Material,
+        uniform: &wgpu::Buffer,
+    ) -> (wgpu::BindGroup, bool) {
+        let sampler = self.sampler(m.clamp);
+        let mut complete = true;
+        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, color: bool| match path
+        {
+            Some(p) => match self.textures.get(p) {
+                Some(v) if color => v.color.clone(),
+                Some(v) => v.data.clone(),
+                None => {
+                    complete = false;
+                    fallback.clone()
+                }
+            },
+            None => fallback.clone(),
+        };
+        let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white, true);
+        let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal, false);
+        let glow = if m.glow_map {
+            pick(&m.textures.glow, &self.fallbacks.black, true)
+        } else {
+            self.fallbacks.black.clone()
+        };
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("material"),
+            layout: &self.material_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&diffuse),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&normal),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&glow),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        (group, complete)
+    }
+
+    /// Creates a material, binding whatever textures are already uploaded
+    /// (fallbacks for the rest; see [`refresh_materials`](Self::refresh_materials)).
+    pub fn add_material(&mut self, m: &Material) -> MaterialId {
+        let material = m.clone();
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("material"),
+                contents: bytemuck::bytes_of(&material.uniform(self.space)),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let (bind_group, complete) = self.material_bind_group(&material, &uniform);
+        self.materials.push(Some(GpuMaterial {
+            material,
+            uniform,
+            bind_group,
+            complete,
+        }));
+        MaterialId(self.materials.len() as u32 - 1)
+    }
+
+    /// Rebinds incomplete materials whose textures have arrived; returns
+    /// how many changed.
+    pub fn refresh_materials(&mut self, ids: impl IntoIterator<Item = MaterialId>) -> usize {
+        self.rebind(ids, false)
+    }
+
+    /// Rebinds materials unconditionally, e.g. after one of their textures
+    /// was removed (they fall back to neutral textures until it returns).
+    pub fn invalidate_materials(&mut self, ids: impl IntoIterator<Item = MaterialId>) -> usize {
+        self.rebind(ids, true)
+    }
+
+    /// Every texture of the material is bound (no fallback left).
+    pub fn material_complete(&self, id: MaterialId) -> bool {
+        self.material(id).is_some_and(|m| m.complete)
+    }
+
+    fn material(&self, id: MaterialId) -> Option<&GpuMaterial> {
+        self.materials.get(id.0 as usize).and_then(Option::as_ref)
+    }
+
+    fn rebind(&mut self, ids: impl IntoIterator<Item = MaterialId>, force: bool) -> usize {
+        let mut n = 0;
+        for id in ids {
+            let Some(gm) = self.material(id) else {
+                continue;
+            };
+            if gm.complete && !force {
+                continue;
+            }
+            let (m, u) = (gm.material.clone(), gm.uniform.clone());
+            let (group, complete) = self.material_bind_group(&m, &u);
+            if let Some(Some(gm)) = self.materials.get_mut(id.0 as usize) {
+                gm.bind_group = group;
+                gm.complete = complete;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    fn pipeline(&mut self, key: PipelineKey) -> &wgpu::RenderPipeline {
+        let (device, layout, shader, color_format) =
+            (&self.device, &self.layout, &self.shader, self.color_format);
+        self.pipelines.entry(key).or_insert_with(|| {
+            let blend = key.blend.map(|b| {
+                let c = wgpu::BlendComponent {
+                    src_factor: b.src.to_wgpu(),
+                    dst_factor: b.dst.to_wgpu(),
+                    operation: wgpu::BlendOperation::Add,
+                };
+                wgpu::BlendState { color: c, alpha: c }
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("lighting"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: if key.two_sided {
+                        None
+                    } else {
+                        Some(wgpu::Face::Back)
+                    },
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(key.depth_write),
+                    depth_compare: Some(if key.depth_test {
+                        wgpu::CompareFunction::GreaterEqual
+                    } else {
+                        wgpu::CompareFunction::Always
+                    }),
+                    stencil: wgpu::StencilState::default(),
+                    bias: if key.decal {
+                        wgpu::DepthBiasState {
+                            constant: 2,
+                            slope_scale: 1.0,
+                            clamp: 0.0,
+                        }
+                    } else {
+                        wgpu::DepthBiasState::default()
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color_format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        })
+    }
+
+    fn depth_view(&mut self, w: u32, h: u32) -> wgpu::TextureView {
+        if let Some((v, dw, dh)) = &self.depth
+            && (*dw, *dh) == (w, h)
+        {
+            return v.clone();
+        }
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let v = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.depth = Some((v.clone(), w, h));
+        v
+    }
+
+    /// Records and submits one frame into `target` (`w`×`h`).
+    pub fn render(
+        &mut self,
+        target: &wgpu::TextureView,
+        (w, h): (u32, u32),
+        camera: &FlyCamera,
+        lighting: &Lighting,
+        plan: &FramePlan,
+        clear: wgpu::Color,
+    ) {
+        let aspect = w as f32 / h.max(1) as f32;
+        let frame = lighting.uniform(camera.view_projection(aspect), camera.position, self.space);
+        self.queue
+            .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
+        let need = plan.instances.len() as u64;
+        if need > self.instance_capacity {
+            self.instance_capacity = need.next_power_of_two();
+            self.instance_buffer = Self::instance_buffer(&self.device, self.instance_capacity);
+        }
+        if need > 0 {
+            self.queue.write_buffer(
+                &self.instance_buffer,
+                0,
+                bytemuck::cast_slice(&plan.instances),
+            );
+        }
+        // Make sure every pipeline exists before the pass borrows `self`.
+        for b in plan.opaque.iter().chain(&plan.blended) {
+            if let Some(m) = self.material(b.material) {
+                let key = m.material.pipeline_key();
+                self.pipeline(key);
+            }
+        }
+        let depth = self.depth_view(w, h);
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("main"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            // Opaque and alpha-tested first, then blended far to near.
+            for b in plan.opaque.iter().chain(&plan.blended) {
+                let (Some(mesh), Some(mat)) = (
+                    self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
+                    self.material(b.material),
+                ) else {
+                    continue;
+                };
+                let Some(pipe) = self.pipelines.get(&mat.material.pipeline_key()) else {
+                    continue;
+                };
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(1, &mat.bind_group, &[]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
+                pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+            }
+        }
+        self.queue.submit([enc.finish()]);
+    }
+}
+
+/// An offscreen RGBA8 target with CPU readback (headless rendering).
+pub struct Offscreen {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Offscreen {
+    /// Base format; pass it to [`Renderer::new`] and create the target
+    /// with [`Renderer::color_format`].
+    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+    /// `format`: [`Renderer::color_format`] (RGBA8, sRGB or not).
+    pub fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Offscreen {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Offscreen {
+            texture,
+            view,
+            width,
+            height,
+        }
+    }
+
+    /// Copies the target back to tightly packed RGBA8 rows.
+    pub fn read_rgba8(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Vec<u8>> {
+        let row = self.width * 4;
+        let pitch = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(pitch) * u64::from(self.height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("readback"),
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(pitch),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |r| {
+            let _ = tx.send(r);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| RenderError::Gpu(format!("poll: {e}")))?;
+        rx.recv()
+            .map_err(|e| RenderError::Gpu(e.to_string()))?
+            .map_err(|e| RenderError::Gpu(format!("map: {e}")))?;
+        let mapped = buffer
+            .get_mapped_range(..)
+            .map_err(|e| RenderError::Gpu(format!("mapped range: {e}")))?;
+        let mut out = Vec::with_capacity((row * self.height) as usize);
+        for r in mapped.chunks_exact(pitch as usize) {
+            out.extend_from_slice(&r[..row as usize]);
+        }
+        drop(mapped);
+        buffer.unmap();
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_parses_and_validates() {
+        let module = naga::front::wgsl::parse_str(SHADER).expect("parse");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("validate");
+    }
+
+    #[test]
+    fn shader_frame_and_material_sizes_match_rust() {
+        let module = naga::front::wgsl::parse_str(SHADER).expect("parse");
+        let mut layouter = naga::proc::Layouter::default();
+        layouter.update(module.to_ctx()).expect("layout");
+        let size_of_type = |name: &str| {
+            module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some(name))
+                .map(|(h, _)| layouter[h].size as usize)
+        };
+        assert_eq!(size_of_type("Frame"), Some(size_of::<FrameUniform>()));
+        assert_eq!(
+            size_of_type("Material"),
+            Some(size_of::<crate::material::MaterialUniform>())
+        );
+    }
+
+    #[test]
+    fn shader_flag_constants_match_rust() {
+        use crate::material::material_flags as f;
+        for (name, v) in [
+            ("VERTEX_COLORS", f::VERTEX_COLORS),
+            ("VERTEX_ALPHA", f::VERTEX_ALPHA),
+            ("MODEL_SPACE_NORMALS", f::MODEL_SPACE_NORMALS),
+            ("SPECULAR", f::SPECULAR),
+            ("GLOW_MAP", f::GLOW_MAP),
+            ("OWN_EMIT", f::OWN_EMIT),
+            ("UNLIT", f::UNLIT),
+            ("NORMAL_MAP", f::NORMAL_MAP),
+            ("TWO_SIDED", f::TWO_SIDED),
+        ] {
+            let decl = format!("const {name}: u32 = {v}u;");
+            assert!(SHADER.contains(&decl), "missing `{decl}`");
+        }
+    }
+}

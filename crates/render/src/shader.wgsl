@@ -1,0 +1,214 @@
+// First-pass BSLightingShader approximation.
+//
+// Default (gamma) mode matches the original: textures sampled as UNORM,
+// colours used as authored, lighting maths on gamma-encoded values, UNORM
+// target. The optional linear mode (frame.counts.y == 1) samples colour
+// through sRGB views, linearises vertex colours here and uniform colours on
+// the CPU, and writes to an sRGB target.
+// base * (ambient + diffuse) + specular + emissive. Normal maps are tangent space (DirectX convention:
+// green follows +dP/dv in NIF UV space) or model space; the normal map
+// alpha masks specular.
+
+struct PointLight {
+    position_radius: vec4<f32>,
+    color: vec4<f32>,
+};
+
+struct Frame {
+    view_proj: mat4x4<f32>,
+    eye: vec4<f32>,
+    to_sun: vec4<f32>,
+    sun_color: vec4<f32>,
+    ambient: vec4<f32>,
+    counts: vec4<u32>,
+    points: array<PointLight, 16>,
+};
+
+struct Material {
+    uv: vec4<f32>,
+    emissive: vec4<f32>,
+    specular: vec4<f32>,
+    // glossiness, opacity, alpha threshold, envmap scale
+    params: vec4<f32>,
+    // flag bits, alpha function
+    flags: vec4<u32>,
+};
+
+const VERTEX_COLORS: u32 = 1u;
+const VERTEX_ALPHA: u32 = 2u;
+const MODEL_SPACE_NORMALS: u32 = 4u;
+const SPECULAR: u32 = 8u;
+const GLOW_MAP: u32 = 16u;
+const OWN_EMIT: u32 = 32u;
+const UNLIT: u32 = 64u;
+const NORMAL_MAP: u32 = 128u;
+const TWO_SIDED: u32 = 256u;
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+
+@group(1) @binding(0) var<uniform> mat: Material;
+@group(1) @binding(1) var t_diffuse: texture_2d<f32>;
+@group(1) @binding(2) var t_normal: texture_2d<f32>;
+@group(1) @binding(3) var t_glow: texture_2d<f32>;
+@group(1) @binding(4) var s_tex: sampler;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+};
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    // Model rotation columns, for model-space normal maps.
+    @location(5) r0: vec3<f32>,
+    @location(6) r1: vec3<f32>,
+    @location(7) r2: vec3<f32>,
+};
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+@vertex
+fn vs_main(v: VsIn) -> VsOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let rot = mat3x3<f32>(v.m0.xyz, v.m1.xyz, v.m2.xyz);
+    let world = model * vec4<f32>(v.position, 1.0);
+    var o: VsOut;
+    o.clip = frame.view_proj * world;
+    o.world = world.xyz;
+    // Placement scale is uniform in Skyrim, so the rotation part is a
+    // valid normal matrix up to length.
+    o.normal = rot * v.normal;
+    o.tangent = vec4<f32>(rot * v.tangent.xyz, v.tangent.w);
+    o.uv = v.uv * mat.uv.zw + mat.uv.xy;
+    // Vertex colours are gamma-encoded like textures.
+    var rgb = v.color.rgb;
+    if frame.counts.y == 1u {
+        rgb = srgb_to_linear(rgb);
+    }
+    o.color = vec4<f32>(rgb, v.color.a);
+    o.r0 = v.m0.xyz;
+    o.r1 = v.m1.xyz;
+    o.r2 = v.m2.xyz;
+    return o;
+}
+
+fn alpha_passes(func: u32, a: f32, t: f32) -> bool {
+    switch func {
+        case 1u: { return a < t; }
+        case 2u: { return a == t; }
+        case 3u: { return a <= t; }
+        case 4u: { return a > t; }
+        case 5u: { return a != t; }
+        case 6u: { return a >= t; }
+        case 7u: { return false; }
+        default: { return true; }
+    }
+}
+
+fn has(bit: u32) -> bool {
+    return (mat.flags.x & bit) != 0u;
+}
+
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // Sample everything up front (uniform control flow).
+    let diffuse = textureSample(t_diffuse, s_tex, in.uv);
+    let nmap = textureSample(t_normal, s_tex, in.uv);
+    let glow = textureSample(t_glow, s_tex, in.uv);
+
+    var base = diffuse;
+    if has(VERTEX_COLORS) {
+        base = vec4<f32>(base.rgb * in.color.rgb, base.a);
+    }
+    if has(VERTEX_ALPHA) {
+        base.a = base.a * in.color.a;
+    }
+    base.a = base.a * mat.params.y;
+    if !alpha_passes(mat.flags.y, base.a, mat.params.z) {
+        discard;
+    }
+
+    if has(UNLIT) {
+        return vec4<f32>(base.rgb * mat.emissive.rgb * mat.emissive.w, base.a);
+    }
+
+    var n = normalize(in.normal);
+    if !front && has(TWO_SIDED) {
+        n = -n;
+    }
+    var spec_mask = 1.0;
+    if has(NORMAL_MAP) {
+        let t_n = nmap.xyz * 2.0 - 1.0;
+        if has(MODEL_SPACE_NORMALS) {
+            // Model-space maps store (x, z, y) in (r, g, b); see
+            // tests/real_data.rs `model_space_normal_maps_store_xzy`.
+            n = normalize(mat3x3<f32>(in.r0, in.r1, in.r2) * t_n.xzy);
+            if !front && has(TWO_SIDED) {
+                n = -n;
+            }
+        } else {
+            let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
+            let b = cross(n, t) * in.tangent.w;
+            n = normalize(t * t_n.x + b * t_n.y + n * t_n.z);
+            spec_mask = nmap.a;
+        }
+    }
+
+    let view = normalize(frame.eye.xyz - in.world);
+    let gloss = max(mat.params.x, 1.0);
+    let spec_on = has(SPECULAR);
+
+    var light = frame.ambient.rgb;
+    var spec = vec3<f32>(0.0);
+
+    let l_sun = frame.to_sun.xyz;
+    let ndl_sun = max(dot(n, l_sun), 0.0);
+    light += frame.sun_color.rgb * ndl_sun;
+    if spec_on {
+        let h = normalize(l_sun + view);
+        spec += frame.sun_color.rgb * pow(max(dot(n, h), 0.0), gloss) * ndl_sun;
+    }
+
+    let count = min(frame.counts.x, 16u);
+    for (var i = 0u; i < count; i++) {
+        let p = frame.points[i];
+        let to_l = p.position_radius.xyz - in.world;
+        let d = length(to_l);
+        let r = max(p.position_radius.w, 1e-3);
+        let x = clamp(1.0 - (d * d) / (r * r), 0.0, 1.0);
+        let att = x * x;
+        let l = to_l / max(d, 1e-4);
+        let ndl = max(dot(n, l), 0.0);
+        light += p.color.rgb * ndl * att;
+        if spec_on {
+            let h = normalize(l + view);
+            spec += p.color.rgb * pow(max(dot(n, h), 0.0), gloss) * ndl * att;
+        }
+    }
+
+    var emit = vec3<f32>(0.0);
+    if has(GLOW_MAP) {
+        emit = glow.rgb * mat.emissive.rgb * mat.emissive.w;
+    } else if has(OWN_EMIT) {
+        emit = mat.emissive.rgb * mat.emissive.w;
+    }
+
+    let color = base.rgb * light
+        + spec * mat.specular.rgb * mat.specular.w * spec_mask
+        + emit;
+    return vec4<f32>(color, base.a);
+}

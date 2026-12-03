@@ -44,10 +44,10 @@ fn bs_tri_shape_decodes_vertices_and_triangles() {
 }
 
 #[test]
-fn half_precision_positions() {
+fn sse_positions_are_floats_without_full_precision_flag() {
     let mut v = W::new();
-    for p in [[0u16, 0, 0], [0x3c00, 0, 0], [0, 0x4000, 0]] {
-        v.u16(p[0]).u16(p[1]).u16(p[2]).u16(0);
+    for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]] {
+        v.f32s(&p).f32(0.0);
     }
     let v = v.take();
     let mut body = tri_shape(&ShapeSpec {

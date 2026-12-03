@@ -1,0 +1,248 @@
+//! Headless GPU render of vanilla meshes. Needs a GPU (or a software
+//! adapter such as lavapipe) and the game data; never runs in CI:
+//! `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored --nocapture`
+//! PNGs go to `$SKY_RENDER_OUT` (default: `sky-render-out` in the system
+//! temp directory).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use glam::{Mat4, Vec3};
+use sky_render::{
+    FlyCamera, Gpu, Instance, Lighting, Offscreen, Renderer, Scene, ShadingSpace, plan_frame,
+};
+use sky_vfs::Vfs;
+
+const CLEAR: wgpu::Color = wgpu::Color {
+    r: 0.1,
+    g: 0.2,
+    b: 0.3,
+    a: 1.0,
+};
+
+fn vanilla_vfs() -> Arc<Vfs> {
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
+    let mut archives: Vec<PathBuf> = std::fs::read_dir(&data)
+        .expect("Data dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("Skyrim - ") && n.ends_with(".bsa"))
+        })
+        .collect();
+    archives.sort();
+    Arc::new(Vfs::builder().archives(archives).build().expect("mount"))
+}
+
+fn out_dir() -> PathBuf {
+    let d = std::env::var_os("SKY_RENDER_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("sky-render-out"));
+    std::fs::create_dir_all(&d).expect("create output dir");
+    d
+}
+
+fn pine_path() -> String {
+    // An alpha-tested tree, wherever the archive keeps it.
+    vanilla_vfs()
+        .list("meshes/")
+        .find(|p| p.ends_with("/treepineforest01.nif"))
+        .expect("treepineforest01.nif")
+        .to_owned()
+}
+
+fn barrel_at(x: f32) -> Instance {
+    Instance {
+        model: "Meshes\\Clutter\\Barrel01.nif".into(),
+        transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+    }
+}
+
+/// Streams everything in, checking nothing failed.
+fn stream(scene: &mut Scene, renderer: &mut Renderer, name: &str) {
+    assert!(
+        scene.wait_idle(renderer, Duration::from_secs(120)),
+        "streaming timed out"
+    );
+    let stats = scene.stats();
+    println!("{name}: {stats:?}");
+    for (path, err) in scene.failures() {
+        println!("  failed {path}: {err}");
+    }
+    assert!(stats.models_resident > 0 && stats.models_failed == 0);
+    assert_eq!(stats.textures_failed, 0);
+}
+
+/// Renders `instances` framed by the camera; returns RGBA8 pixels.
+fn render(
+    gpu: &Gpu,
+    instances: Vec<Instance>,
+    size: u32,
+    name: &str,
+    space: ShadingSpace,
+) -> (Vec<u8>, f64) {
+    let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, space);
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    scene.add_instances(instances);
+    stream(&mut scene, &mut renderer, name);
+    draw(gpu, &mut renderer, &scene, size, name)
+}
+
+/// Draws a streamed scene; returns RGBA8 pixels and non-background coverage.
+fn draw(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    scene: &Scene,
+    size: u32,
+    name: &str,
+) -> (Vec<u8>, f64) {
+    let mut camera = FlyCamera::default();
+    let bounds = scene.bounds().expect("bounds");
+    camera.frame(&bounds);
+    if let Ok(z) = std::env::var("SKY_ZOOM") {
+        let z: f32 = z.parse().expect("zoom");
+        camera.position = bounds.center() + (camera.position - bounds.center()) / z;
+    }
+    let target = Offscreen::new(&gpu.device, size, size, renderer.color_format());
+    let plan = plan_frame(&scene.draw_items(), camera.position);
+    renderer.render(
+        &target.view,
+        (size, size),
+        &camera,
+        &Lighting::default(),
+        &plan,
+        CLEAR,
+    );
+    let pixels = target
+        .read_rgba8(&gpu.device, &gpu.queue)
+        .expect("readback");
+    // The clear colour is linear and stored sRGB-encoded: read it back
+    // from a corner the framed scene never reaches.
+    let bg = [pixels[0], pixels[1], pixels[2]];
+    let covered = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3].iter().zip(&bg).any(|(a, b)| a.abs_diff(*b) > 2))
+        .count();
+    let coverage = covered as f64 / f64::from(size * size);
+
+    let path = out_dir().join(format!("{name}.png"));
+    let file = std::fs::File::create(&path).expect("png file");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size, size);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("png header");
+    w.write_image_data(&pixels).expect("png data");
+    println!(
+        "{name}: {} draws, coverage {:.1}%, saved {}",
+        plan.draw_count(),
+        coverage * 100.0,
+        path.display()
+    );
+    (pixels, coverage)
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_vanilla_barrel() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    println!("adapter: {}", gpu.adapter_name());
+    let (_, coverage) = render(
+        &gpu,
+        vec![Instance {
+            model: "meshes/clutter/barrel01.nif".into(),
+            transform: Mat4::IDENTITY,
+        }],
+        512,
+        "barrel01",
+        ShadingSpace::default(),
+    );
+    assert!(coverage > 0.05, "only {:.2}% covered", coverage * 100.0);
+}
+
+/// The default pipeline renders the original's way (UNORM target, gamma
+/// maths); the opt-in linear one differs only in look, not coverage.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn gamma_is_default_and_linear_is_opt_in() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let gamma = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    assert_eq!(gamma.color_format(), wgpu::TextureFormat::Rgba8Unorm);
+    assert_eq!(gamma.shading_space(), ShadingSpace::Gamma);
+    let barrel = || {
+        vec![Instance {
+            model: "meshes/clutter/barrel01.nif".into(),
+            transform: Mat4::IDENTITY,
+        }]
+    };
+    let (g, gc) = render(&gpu, barrel(), 256, "barrel01-gamma", ShadingSpace::Gamma);
+    let (l, lc) = render(&gpu, barrel(), 256, "barrel01-linear", ShadingSpace::Linear);
+    assert!(gc > 0.05 && lc > 0.05);
+    assert_ne!(g, l, "linear shading should change the look");
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_instanced_and_alpha_tested_meshes() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut instances: Vec<Instance> = (0..5).map(|i| barrel_at(i as f32 * 60.0)).collect();
+    instances.push(Instance {
+        model: pine_path(),
+        transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
+    });
+    let (_, coverage) = render(
+        &gpu,
+        instances,
+        768,
+        "barrels_and_pine",
+        ShadingSpace::default(),
+    );
+    assert!(coverage > 0.03, "only {:.2}% covered", coverage * 100.0);
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn unused_assets_are_evicted_over_budget_and_stream_back() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    let pine = pine_path();
+    scene.add_instances([
+        barrel_at(0.0),
+        Instance {
+            model: pine.clone(),
+            transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
+        },
+    ]);
+    stream(&mut scene, &mut renderer, "evict-before");
+    let full = scene.stats();
+    assert_eq!(full.models_resident, 2);
+
+    // The pine leaves; a budget of one byte forces out everything unused.
+    scene.set_gpu_budget(1);
+    scene.retain_instances(|k, _| k.ends_with("barrel01.nif"));
+    scene.update(&mut renderer, usize::MAX);
+    let after = scene.stats();
+    println!("evict-after: {after:?}");
+    assert_eq!(after.models_evicted, 1);
+    assert!(after.textures_evicted >= 2, "pine textures stay resident");
+    assert_eq!(after.models_resident, 1);
+    assert!(after.gpu_bytes < full.gpu_bytes);
+    // What the barrel uses was touched this frame and survives.
+    let (_, coverage) = draw(&gpu, &mut renderer, &scene, 256, "evict-barrel");
+    assert!(coverage > 0.05);
+
+    // Bring the pine back: it streams in again from the VFS.
+    scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
+    scene.add_instances([Instance {
+        model: pine,
+        transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
+    }]);
+    stream(&mut scene, &mut renderer, "evict-reload");
+    let back = scene.stats();
+    assert_eq!(back.models_resident, 2);
+    assert_eq!(back.gpu_bytes, full.gpu_bytes);
+}

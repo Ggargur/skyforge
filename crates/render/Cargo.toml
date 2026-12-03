@@ -1,0 +1,31 @@
+[package]
+name = "sky-render"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "wgpu renderer for Skyrim SE assets: mesh packing, BSLightingShader materials, compressed texture upload, streamed asset cache"
+
+[lib]
+name = "sky_render"
+
+[[bin]]
+name = "skyforge-viewer"
+path = "src/bin/viewer.rs"
+
+[dependencies]
+sky-nif = { path = "../nif" }
+sky-dds = { path = "../dds" }
+sky-vfs = { path = "../vfs" }
+thiserror = { workspace = true }
+wgpu = "30.0.2"
+winit = "0.30.13"
+glam = { version = "0.34.3", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+sky-dds = { path = "../dds", features = ["decode"] }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+png = "0.18"
