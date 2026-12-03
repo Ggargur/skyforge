@@ -5,8 +5,16 @@
 //! calls [`AssetCache::poll`] once per frame to collect finished loads and
 //! simply skips whatever is still pending, so streaming never stalls a
 //! frame (no loading screens).
+//!
+//! A loader that panics marks its asset [`AssetState::Failed`]; the worker
+//! keeps running. Once the caller has moved an asset to the GPU it calls
+//! [`AssetCache::take`], which drops the cache's CPU copy and leaves an
+//! [`AssetState::Consumed`] marker; [`AssetCache::forget`] clears the entry
+//! so a later request loads it again (after GPU eviction or device loss,
+//! the source is simply re-read from the VFS).
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -22,7 +30,9 @@ pub enum AssetState<T> {
     /// Queued or loading.
     Pending,
     Ready(Arc<T>),
-    /// Loading failed; not retried.
+    /// Loaded and handed off with [`AssetCache::take`]; the payload is gone.
+    Consumed,
+    /// Loading failed (or the loader panicked); not retried.
     Failed(Arc<str>),
 }
 
@@ -32,6 +42,7 @@ impl<T> Clone for AssetState<T> {
             AssetState::Unknown => AssetState::Unknown,
             AssetState::Pending => AssetState::Pending,
             AssetState::Ready(a) => AssetState::Ready(Arc::clone(a)),
+            AssetState::Consumed => AssetState::Consumed,
             AssetState::Failed(e) => AssetState::Failed(Arc::clone(e)),
         }
     }
@@ -84,7 +95,10 @@ impl<T: Send + Sync + 'static> AssetCache<T> {
                             Err(_) => return,
                         };
                         let Ok(path) = job else { return };
-                        let result = loader(&path);
+                        let result = catch_unwind(AssertUnwindSafe(|| loader(&path)))
+                            .unwrap_or_else(|p| {
+                                Err(format!("loader panicked: {}", panic_message(&*p)))
+                            });
                         if tx.send((path, result)).is_err() {
                             return;
                         }
@@ -126,6 +140,28 @@ impl<T: Send + Sync + 'static> AssetCache<T> {
             .unwrap_or(AssetState::Unknown)
     }
 
+    /// Hands a ready asset to the caller and drops the cached copy.
+    pub fn take(&mut self, path: &str) -> Option<Arc<T>> {
+        let key = normalize_path(path);
+        let slot = self.states.get_mut(&key)?;
+        if !matches!(slot, AssetState::Ready(_)) {
+            return None;
+        }
+        match std::mem::replace(slot, AssetState::Consumed) {
+            AssetState::Ready(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// Clears a finished entry (ready, consumed or failed) so the next
+    /// request reloads it. Loads in flight are left alone.
+    pub fn forget(&mut self, path: &str) {
+        let key = normalize_path(path);
+        if !matches!(self.states.get(&key), Some(AssetState::Pending)) {
+            self.states.remove(&key);
+        }
+    }
+
     /// Collects finished loads without blocking; returns their keys.
     pub fn poll(&mut self) -> Vec<String> {
         let mut keys = Vec::new();
@@ -165,6 +201,13 @@ impl<T: Send + Sync + 'static> AssetCache<T> {
         }
         (keys, self.pending == 0)
     }
+}
+
+fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_owned())
 }
 
 impl<T: Send + Sync + 'static> Drop for AssetCache<T> {
@@ -247,6 +290,59 @@ mod tests {
         release_tx.send(()).unwrap();
         assert!(c.wait_idle(T).1);
         assert!(c.get("slow").ready().is_some());
+    }
+
+    #[test]
+    fn a_panicking_loader_fails_the_asset_and_the_worker_survives() {
+        let mut c = AssetCache::new(1, |p: &str| {
+            if p == "bad" {
+                panic!("corrupt asset");
+            }
+            Ok(p.len())
+        });
+        c.request("bad");
+        c.request("good");
+        assert!(c.wait_idle(T).1, "a panic must not leave the asset pending");
+        match c.get("bad") {
+            AssetState::Failed(e) => assert!(e.contains("corrupt asset"), "{e}"),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert_eq!(**c.get("good").ready().unwrap(), 4);
+        c.request("later");
+        assert!(c.wait_idle(T).1);
+        assert!(c.get("later").ready().is_some(), "worker died");
+    }
+
+    #[test]
+    fn take_drops_the_cached_payload() {
+        let mut c = AssetCache::new(1, |_: &str| Ok(vec![0u8; 1024]));
+        c.request("x");
+        c.wait_idle(T);
+        let payload = c.take("x").unwrap();
+        assert!(matches!(c.get("x"), AssetState::Consumed));
+        assert_eq!(Arc::strong_count(&payload), 1, "cache still holds a copy");
+        assert!(c.take("x").is_none());
+        // Consumed assets are not reloaded by a plain request.
+        assert!(matches!(c.request("x"), AssetState::Consumed));
+        assert_eq!(c.pending(), 0);
+    }
+
+    #[test]
+    fn forget_allows_a_reload() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let c2 = Arc::clone(&count);
+        let mut c = AssetCache::new(1, move |_: &str| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        c.request("x");
+        c.wait_idle(T);
+        c.take("x");
+        c.forget("x");
+        assert!(matches!(c.get("x"), AssetState::Unknown));
+        assert!(c.request("x").is_pending());
+        c.wait_idle(T);
+        assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 
     #[test]
