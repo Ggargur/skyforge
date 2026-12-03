@@ -1,11 +1,23 @@
 //! Renderer for Skyrim SE assets.
 
+pub mod batch;
+pub mod cache;
+pub mod camera;
 mod error;
-pub mod mesh;
-
-pub use error::{RenderError, Result};
-pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
+pub mod instances;
+pub mod lights;
 pub mod material;
-pub use material::{Material, PipelineKey};
+pub mod mesh;
+pub mod model;
 pub mod texture;
+
+pub use batch::{Instance, plan_frame};
+pub use cache::{AssetCache, AssetState};
+pub use camera::{FlyCamera, MoveInput};
+pub use error::{RenderError, Result};
+pub use instances::parse_instances;
+pub use lights::{Lighting, PointLight};
+pub use material::{Material, PipelineKey};
+pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
+pub use model::Model;
 pub use texture::{TextureUpload, gpu_format};
