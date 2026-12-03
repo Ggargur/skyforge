@@ -25,3 +25,4 @@ pub mod gpu;
 pub use gpu::{Gpu, Offscreen, Renderer};
 pub mod scene;
 pub use scene::Scene;
+pub mod residency;
