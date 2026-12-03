@@ -31,6 +31,8 @@ use crate::texture::TextureUpload;
 
 #[path = "scene_terrain.rs"]
 mod terrain;
+#[path = "scene_water.rs"]
+mod water;
 
 /// Default GPU budget for streamed meshes and textures.
 pub const DEFAULT_GPU_BUDGET: u64 = 2 << 30;
@@ -149,6 +151,7 @@ pub struct Scene {
     stats: StreamStats,
     failures: Vec<(String, String)>,
     terrain: terrain::TerrainState,
+    water: water::WaterState,
 }
 
 impl Scene {
@@ -186,6 +189,7 @@ impl Scene {
             stats: StreamStats::default(),
             failures: Vec::new(),
             terrain: terrain::TerrainState::default(),
+            water: water::WaterState::default(),
         }
     }
 
@@ -256,6 +260,7 @@ impl Scene {
         }
         r.refresh_materials(touched);
         self.update_terrain(r);
+        self.update_water(r);
         self.touch_and_restream(r);
         self.evict(r);
         self.stats.models_pending = self.models.pending() + self.ready_models.len();

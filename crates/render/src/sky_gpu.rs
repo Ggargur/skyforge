@@ -285,6 +285,15 @@ impl Renderer {
         v
     }
 
+    /// The current sky colours (what water reflects); `None` without a sky.
+    pub(super) fn sky_colors(&self) -> Option<crate::water::SkyColors> {
+        self.sky.frame.as_ref().map(|f| crate::water::SkyColors {
+            horizon: f.horizon,
+            upper: f.upper,
+            lower: f.lower,
+        })
+    }
+
     /// Sets the sky parameters drawn by the next frames; `None` hides the sky.
     pub fn set_sky(&mut self, frame: Option<SkyFrame>) {
         self.sky.frame = frame;
