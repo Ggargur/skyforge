@@ -1,7 +1,7 @@
 //! Inheritance, states, events, latent natives, scheduling and limits.
 
 use sky_papyrus::testutil::*;
-use sky_papyrus::{Handle, LinkError, NativeResult, StackStatus, Value, Vm};
+use sky_papyrus::{ArrayRef, Handle, LinkError, NativeResult, ObjRef, StackStatus, Value, Vm};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -602,6 +602,68 @@ fn inherited_variables_properties_and_detach() {
     vm.attach(Handle(5), "Pa").expect("attach");
     assert_eq!(vm.remove_object(Handle(5)), 2);
     assert_eq!(vm.send_event(Handle(5), "OnInit", vec![]), 0);
+}
+
+#[test]
+fn filled_properties_take_their_declared_type() {
+    // A quest form with two scripts; a property typed as the second one
+    // must reach it, not whichever script the engine's type finds first.
+    let base = Script::new("Quest");
+    let a = Script::new("QA").extends("Quest").var("x", "Int", "1");
+    let b = Script::new("QB")
+        .extends("Quest")
+        .var("::y_var", "Int", "5")
+        .auto_prop("Y", "Int", "::y_var");
+    let user = Script::new("User")
+        .var("::q_var", "QB", "none")
+        .auto_prop("Q", "QB", "::q_var")
+        .var("::qs_var", "QB[]", "none")
+        .auto_prop("QS", "QB[]", "::qs_var")
+        .var("::f_var", "Float", "0.0")
+        .auto_prop("F", "Float", "::f_var")
+        .func(
+            "",
+            "Read",
+            Func::new("Int")
+                .locals(&[("r", "Int")])
+                .code("PropGet Y ::q_var r\nReturn r"),
+        );
+    let (mut vm, log) = vm_with(&[base, a, b, user]);
+    vm.attach(Handle(1), "QA").expect("attach");
+    vm.attach(Handle(1), "QB").expect("attach");
+    let u = vm.attach(Handle(2), "User").expect("attach");
+    let quest = Value::Object(ObjRef::new(Handle(1), "Quest"));
+    assert!(vm.set_property(Handle(2), "User", "Q", quest.clone()));
+    assert!(vm.set_property(
+        Handle(2),
+        "User",
+        "QS",
+        Value::Array(ArrayRef::new(vec![quest, Value::Int(3)]))
+    ));
+    assert!(vm.set_property(Handle(2), "User", "F", Value::Int(2)));
+    let id = vm.call_method(u, "Read", vec![]);
+    vm.run_ops(1000);
+    assert!(
+        matches!(vm.take_result(id), Some(Value::Int(5))),
+        "{}",
+        log.text()
+    );
+    match vm.get_variable(Handle(2), "User", "::q_var") {
+        Some(Value::Object(o)) => assert_eq!(&*o.class, "QB"),
+        other => panic!("{other:?}"),
+    }
+    match vm.get_variable(Handle(2), "User", "::qs_var") {
+        Some(Value::Array(a)) => {
+            let e = a.elements();
+            assert!(matches!(&e[0], Value::Object(o) if &*o.class == "QB"));
+            assert!(matches!(e[1], Value::None), "not a QB: None");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        vm.get_variable(Handle(2), "User", "::f_var"),
+        Some(Value::Float(f)) if f == 2.0
+    ));
 }
 
 #[test]

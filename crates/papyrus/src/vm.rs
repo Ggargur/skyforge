@@ -552,7 +552,10 @@ impl Vm {
     /// Fill an auto property (own or inherited) without running code, as
     /// the engine does with VMAD property values on load. Returns false
     /// when there is no such auto property (function-backed properties are
-    /// not filled).
+    /// not filled). The value is cast to the property's declared type, as
+    /// the engine assigns it: an object becomes that script type (so a form
+    /// carrying several scripts is seen through the right one), or None
+    /// when the object is not one; array elements are cast likewise.
     pub fn set_property(&mut self, handle: Handle, script: &str, prop: &str, v: Value) -> bool {
         let Some(i) = self.instance_of(handle, script) else {
             return false;
@@ -562,20 +565,40 @@ impl Vm {
             .chain
             .iter()
             .enumerate()
-            .find_map(|(depth, &c)| self.classes[c].props.get(&key).map(|p| (depth, p.auto_var)));
-        match found {
-            Some((depth, Some(slot))) => match self.instances[i]
-                .blocks
-                .get_mut(depth)
-                .and_then(|b| b.get_mut(slot as usize))
-            {
-                Some(x) => {
-                    *x = v;
-                    true
-                }
-                None => false,
-            },
-            _ => false,
+            .find_map(|(depth, &c)| {
+                self.classes[c]
+                    .props
+                    .get(&key)
+                    .map(|p| (depth, c, p.auto_var))
+            });
+        let Some((depth, class, Some(slot))) = found else {
+            return false;
+        };
+        let Some(ty) = self.classes[class]
+            .vars
+            .get(slot as usize)
+            .map(|var| var.1.clone())
+        else {
+            return false;
+        };
+        let v = match (&ty, v) {
+            (crate::value::PType::Array(elem), Value::Array(a)) => {
+                let items: Vec<Value> = a.elements().clone();
+                let cast = items.into_iter().map(|x| self.cast(x, elem)).collect();
+                Value::Array(crate::value::ArrayRef::new(cast))
+            }
+            (ty, v) => self.cast(v, ty),
+        };
+        match self.instances[i]
+            .blocks
+            .get_mut(depth)
+            .and_then(|b| b.get_mut(slot as usize))
+        {
+            Some(x) => {
+                *x = v;
+                true
+            }
+            None => false,
         }
     }
 
