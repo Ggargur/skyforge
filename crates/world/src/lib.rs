@@ -27,6 +27,6 @@ mod scene;
 pub use error::{Error, Result};
 pub use index::{ChildKind, World, WorldStats};
 pub use scene::{
-    CellLighting, CellScene, EnableParent, Instance, LightInstance, RefFlags, SkipReason, Skipped,
-    Transform, normalize_model_path, rotation_matrix,
+    CellLighting, CellScene, EnableParent, Instance, LightInstance, RECORD_IS_MARKER, RefFlags,
+    SkipReason, Skipped, Transform, normalize_model_path, rotation_matrix,
 };

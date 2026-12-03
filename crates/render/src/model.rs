@@ -52,6 +52,10 @@ impl Model {
         Model::from_nif(&nif)
     }
 
+    /// Editor markers are hidden per reference by the base record's
+    /// "Is Marker" flag (`sky_world::Instance::is_marker`), never by NIF
+    /// content: `BSXFlags` bit 0x20 is also set on visible meshes (traps,
+    /// effects).
     pub fn from_nif(nif: &Nif) -> Result<Model> {
         let mut parts = Vec::new();
         for mesh in nif.meshes() {

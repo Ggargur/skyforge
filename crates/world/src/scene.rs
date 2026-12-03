@@ -88,8 +88,22 @@ pub struct Instance {
     pub base_type: Signature,
     /// Normalised `meshes/...` path (lowercase, `/` separators).
     pub model: Arc<str>,
+    /// Record header flags of the base record.
+    pub base_flags: u32,
     pub transform: Transform,
     pub flags: RefFlags,
+}
+
+/// Base record header flag "Is Marker" (any base type: `STAT`, `FURN`,
+/// `ACTI`, `MSTT`...): an editor marker (`markerx.nif`, furniture markers...)
+/// that the game never draws.
+pub const RECORD_IS_MARKER: u32 = 0x0080_0000;
+
+impl Instance {
+    /// Whether the base is an editor-only marker the game does not draw.
+    pub fn is_marker(&self) -> bool {
+        self.base_flags & RECORD_IS_MARKER != 0
+    }
 }
 
 /// A placed light source.
@@ -98,6 +112,8 @@ pub struct LightInstance {
     pub reference: GlobalFormId,
     pub base: GlobalFormId,
     pub data: LightData,
+    /// LIGH `FNAM` fade value (default 1.0), scales the light's intensity.
+    pub fade: f32,
     /// `XRDS` radius override on the reference, if present.
     pub radius_override: Option<f32>,
     /// Normalised mesh of the light base (e.g. a torch), also emitted as an
@@ -200,9 +216,10 @@ impl Transform {
 
 /// What a base record contributes, cached per scene.
 enum Base {
-    Model(Signature, Arc<str>),
+    Model(Signature, Arc<str>, u32),
     Light {
         data: Option<LightData>,
+        fade: f32,
         model: Option<Arc<str>>,
     },
     NoModel(Signature),
@@ -366,21 +383,23 @@ impl World<'_> {
             });
 
         match base {
-            Base::Model(sig, model) => scene.instances.push(Instance {
+            Base::Model(sig, model, base_flags) => scene.instances.push(Instance {
                 reference,
                 base: base_id,
                 base_type: *sig,
                 model: model.clone(),
+                base_flags: *base_flags,
                 transform,
                 flags,
             }),
-            Base::Light { data, model } => {
+            Base::Light { data, fade, model } => {
                 if let Some(model) = model {
                     scene.instances.push(Instance {
                         reference,
                         base: base_id,
                         base_type: Signature(*b"LIGH"),
                         model: model.clone(),
+                        base_flags: 0,
                         transform,
                         flags,
                     });
@@ -390,6 +409,7 @@ impl World<'_> {
                         reference,
                         base: base_id,
                         data: *data,
+                        fade: *fade,
                         radius_override: radius_override(placed),
                         model: model.clone(),
                         transform,
@@ -428,13 +448,14 @@ impl World<'_> {
             return match Ligh::decode(&body, localized) {
                 Ok(l) => Base::Light {
                     data: l.data,
+                    fade: l.fade.unwrap_or(1.0),
                     model,
                 },
                 Err(e) => Base::Failed(e.to_string()),
             };
         }
         match model {
-            Some(m) => Base::Model(sig, m),
+            Some(m) => Base::Model(sig, m, rec.flags()),
             None => Base::NoModel(sig),
         }
     }

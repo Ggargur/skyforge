@@ -61,12 +61,16 @@ pub fn srgb_to_linear3(c: Vec3) -> Vec3 {
 /// Point lights the shader evaluates per fragment.
 pub const MAX_POINT_LIGHTS: usize = 16;
 
-/// A spherical light with a finite radius (attenuation reaches 0 there).
+/// A spherical light with a finite radius (attenuation reaches 0 there):
+/// `att = saturate(1 - d / radius) ^ falloff`. A negative `color` subtracts
+/// light (the game's "negative" lights); the shader clamps the total at 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointLight {
     pub position: Vec3,
     pub color: Vec3,
     pub radius: f32,
+    /// Falloff exponent (LIGH `DATA`, 1 = linear).
+    pub falloff: f32,
 }
 
 /// Sun, ambient and local lights.
@@ -96,6 +100,7 @@ impl Default for Lighting {
 pub struct PointLightRaw {
     /// xyz position, w radius.
     pub position_radius: [f32; 4],
+    /// rgb colour, w falloff exponent.
     pub color: [f32; 4],
 }
 
@@ -130,7 +135,7 @@ impl Lighting {
         for (slot, l) in points.iter_mut().zip(&lights) {
             *slot = PointLightRaw {
                 position_radius: l.position.extend(l.radius).to_array(),
-                color: space.color(l.color).extend(1.0).to_array(),
+                color: space.color(l.color).extend(l.falloff).to_array(),
             };
         }
         let to_sun = (-self.sun_direction).normalize_or(Vec3::Z);
@@ -204,6 +209,7 @@ mod tests {
                 position: Vec3::ZERO,
                 color: Vec3::new(1.0, 0.5, 0.0),
                 radius: 1.0,
+                falloff: 1.0,
             }],
             ..Lighting::default()
         };
@@ -232,6 +238,7 @@ mod tests {
                 position: Vec3::new(i as f32 * 100.0, 0.0, 0.0),
                 color: Vec3::ONE,
                 radius: 10.0,
+                falloff: 1.0,
             })
             .collect();
         let l = Lighting {
@@ -251,5 +258,115 @@ mod tests {
             .map(|p| p.position_radius[0])
             .fold(0.0, f32::max);
         assert_eq!(max_x, (MAX_POINT_LIGHTS - 1) as f32 * 100.0);
+    }
+}
+
+/// Picks the point lights to evaluate, keeping the choice stable.
+///
+/// Each frame the lights ranked by `distance - radius` to the eye compete
+/// for [`MAX_POINT_LIGHTS`] slots, but a light that already holds a slot is
+/// only displaced by one that is closer by more than `margin` units, so
+/// lights do not pop in and out while the camera hovers around a boundary.
+#[derive(Debug, Clone, Default)]
+pub struct LightSelector {
+    selected: Vec<usize>,
+    pub margin: f32,
+}
+
+impl LightSelector {
+    pub fn new(margin: f32) -> Self {
+        LightSelector {
+            selected: Vec::new(),
+            margin,
+        }
+    }
+
+    /// Chooses up to 16 of `all` for a camera at `eye`.
+    pub fn select(&mut self, all: &[PointLight], eye: Vec3) -> Vec<PointLight> {
+        let score = |i: usize| all[i].position.distance(eye) - all[i].radius;
+        self.selected.retain(|&i| i < all.len());
+        let mut order: Vec<usize> = (0..all.len()).collect();
+        order.sort_by(|&a, &b| score(a).total_cmp(&score(b)));
+        for i in order {
+            if self.selected.contains(&i) {
+                continue;
+            }
+            if self.selected.len() < MAX_POINT_LIGHTS {
+                self.selected.push(i);
+                continue;
+            }
+            // Challenger vs the worst holder.
+            let Some((slot, worst)) = self
+                .selected
+                .iter()
+                .enumerate()
+                .map(|(s, &j)| (s, score(j)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+            else {
+                break;
+            };
+            if score(i) + self.margin < worst {
+                self.selected[slot] = i;
+            } else {
+                break;
+            }
+        }
+        self.selected.iter().map(|&i| all[i]).collect()
+    }
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::*;
+
+    fn lights(xs: &[f32]) -> Vec<PointLight> {
+        xs.iter()
+            .map(|&x| PointLight {
+                position: Vec3::new(x, 0.0, 0.0),
+                color: Vec3::ONE,
+                radius: 0.0,
+                falloff: 1.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keeps_the_nearest_sixteen_initially() {
+        let xs: Vec<f32> = (0..20).map(|i| i as f32 * 100.0).collect();
+        let all = lights(&xs);
+        let mut s = LightSelector::new(50.0);
+        let got = s.select(&all, Vec3::ZERO);
+        assert_eq!(got.len(), MAX_POINT_LIGHTS);
+        assert!(got.iter().all(|l| l.position.x <= 1500.0));
+    }
+
+    #[test]
+    fn hysteresis_prevents_flapping_near_a_tie() {
+        // 16 holders at x=100 and a challenger at x=-100.
+        let mut xs: Vec<f32> = vec![100.0; 16];
+        xs.push(-100.0);
+        let all = lights(&xs);
+        let mut s = LightSelector::new(50.0);
+        let first = s.select(&all, Vec3::new(0.0, 0.0, 0.0));
+        assert!(first.iter().all(|l| l.position.x == 100.0));
+        // The camera moves so the challenger is nearer by 40 (< margin).
+        let again = s.select(&all, Vec3::new(-20.0, 0.0, 0.0));
+        assert_eq!(first, again);
+        // Nearer by 120 (> margin): it takes a slot.
+        let swapped = s.select(&all, Vec3::new(-60.0, 0.0, 0.0));
+        assert_eq!(swapped.len(), MAX_POINT_LIGHTS);
+        assert!(swapped.iter().any(|l| l.position.x == -100.0));
+    }
+
+    #[test]
+    fn a_clearly_closer_light_displaces_the_farthest() {
+        let mut xs: Vec<f32> = (0..16).map(|i| 500.0 + i as f32).collect();
+        xs.push(0.0);
+        let all = lights(&xs);
+        let mut s = LightSelector::new(50.0);
+        s.selected = (0..16).collect();
+        let got = s.select(&all, Vec3::ZERO);
+        assert!(got.iter().any(|l| l.position.x == 0.0));
+        assert!(!got.iter().any(|l| l.position.x == 515.0));
     }
 }

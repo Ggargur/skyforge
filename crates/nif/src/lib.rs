@@ -43,6 +43,9 @@ pub use scene::{Visit, Walk};
 
 use reader::Reader;
 
+/// `BSXFlags` bit 5: marks editor-only meshes.
+pub const BSX_EDITOR_MARKER: u32 = 0x20;
+
 /// A parsed NIF file: header, blocks and root references.
 #[derive(Debug, Clone)]
 pub struct Nif {
@@ -151,6 +154,25 @@ impl Nif {
         self.roots
             .iter()
             .filter_map(|r| r.and_then(|i| Some((i, self.block(i)?))))
+    }
+
+    /// `BSXFlags` of the first root that carries them.
+    pub fn bsx_flags(&self) -> Option<u32> {
+        self.roots().find_map(|(_, b)| {
+            b.av_object()?.net.extra_data.iter().find_map(|r| {
+                match &self.get_ref::<ExtraData>(*r)?.value {
+                    ExtraValue::BSXFlags(f) => Some(*f),
+                    _ => None,
+                }
+            })
+        })
+    }
+
+    /// Informational only: `BSXFlags` bit 5 (0x20). This is NOT a visibility
+    /// rule: vanilla sets it on visible meshes too (traps, effect meshes).
+    /// Editor markers are hidden by the base record's "Is Marker" flag.
+    pub fn is_editor_marker(&self) -> bool {
+        self.bsx_flags().is_some_and(|f| f & BSX_EDITOR_MARKER != 0)
     }
 
     /// Type name of block `i` as recorded in the header.

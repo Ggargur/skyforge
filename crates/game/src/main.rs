@@ -4,6 +4,7 @@
 //! ```text
 //! skyforge-viewer --data <Skyrim Data dir> --mesh meshes/clutter/barrel01.nif
 //! skyforge-viewer --data <Data> --instances placed.txt
+//! skyforge-viewer --data <Data> --cell WhiterunBanneredMare [--plugins plugins.txt]
 //! ```
 //!
 //! Controls: WASD move, Space/C up/down, Shift fast, hold a mouse button
@@ -12,16 +13,19 @@
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
+use sky_game::adapt::Spawn;
+use sky_game::setup::{CellSetup, load_cell};
 use sky_render::{
-    FlyCamera, Gpu, Instance, Lighting, MoveInput, PointLight, Renderer, Scene, ShadingSpace,
-    parse_instances, plan_frame,
+    FlyCamera, Gpu, Instance, LightSelector, Lighting, MoveInput, PointLight, Renderer, Scene,
+    ShadingSpace, parse_instances, plan_frame,
 };
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -39,6 +43,17 @@ struct Args {
     /// Mesh to show at the origin (repeatable), e.g. `meshes/clutter/barrel01.nif`.
     #[arg(long)]
     mesh: Vec<String>,
+    /// Interior cell EditorID to render (e.g. `WhiterunBanneredMare`): loads
+    /// the five masters plus `--plugins`, their archives and loose files.
+    #[arg(long)]
+    cell: Option<String>,
+    /// `plugins.txt` listing extra plugins for `--cell` (`*Name` is active).
+    #[arg(long)]
+    plugins: Option<PathBuf>,
+    /// `Skyrim.ini` (or SkyrimPrefs) whose `sResourceArchiveList`/`2` give the
+    /// vanilla archive order; defaults to the SSE order.
+    #[arg(long)]
+    ini: Option<PathBuf>,
     /// Instance list: `model-path` + 16 column-major floats per line.
     #[arg(long)]
     instances: Option<PathBuf>,
@@ -53,29 +68,14 @@ struct Args {
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
+/// Black, as behind the original's interior shells (the fog colour once fog
+/// is drawn).
 const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.32,
-    g: 0.38,
-    b: 0.45,
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
     a: 1.0,
 };
-
-fn vanilla_archives(data: &Path) -> Result<Vec<PathBuf>> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(data)
-        .with_context(|| format!("reading {}", data.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("Skyrim - ") && n.to_lowercase().ends_with(".bsa"))
-        })
-        .collect();
-    v.sort();
-    if v.is_empty() {
-        bail!("no `Skyrim - *.bsa` archives in {}", data.display());
-    }
-    Ok(v)
-}
 
 struct Gfx {
     window: Arc<Window>,
@@ -87,12 +87,24 @@ struct Gfx {
 }
 
 struct App {
-    vfs: Arc<Vfs>,
+    vfs: Option<Arc<Vfs>>,
     threads: usize,
     space: ShadingSpace,
     instances: Vec<Instance>,
+    /// Cell being assembled on a worker thread; the window opens first.
+    pending: Option<Receiver<Result<CellSetup>>>,
+    lighting: Lighting,
+    /// Stable choice of the 16 evaluated point lights.
+    selector: LightSelector,
+    /// Set when `--cell` supplies a spawn point.
+    spawn: Option<Spawn>,
+    started: Instant,
+    first_frame: bool,
+    all_resident: bool,
+    cell: Option<String>,
     gfx: Option<Gfx>,
     scene: Option<Scene>,
+    placeholder: Scene,
     camera: FlyCamera,
     framed: bool,
     input: MoveInput,
@@ -149,9 +161,6 @@ impl App {
         if !renderer.bc_supported {
             eprintln!("warning: adapter lacks BC textures; meshes will be untextured");
         }
-        let mut scene = Scene::new(Arc::clone(&self.vfs), self.threads);
-        scene.add_instances(std::mem::take(&mut self.instances));
-        self.scene = Some(scene);
         self.gfx = Some(Gfx {
             window,
             surface,
@@ -163,9 +172,60 @@ impl App {
         Ok(())
     }
 
+    /// Takes a finished cell from the worker, if any, and starts streaming.
+    fn poll_setup(&mut self) {
+        let Some(rx) = &self.pending else { return };
+        let setup = match rx.try_recv() {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                self.error = Some(e);
+                self.pending = None;
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => {
+                self.error = Some(anyhow::anyhow!("cell loader thread died"));
+                self.pending = None;
+                return;
+            }
+        };
+        self.pending = None;
+        eprintln!(
+            "cell {}: {} instances, {} point lights, {} problem refs, assembled in {:.2?}",
+            setup.edid,
+            setup.instances.len(),
+            setup.lighting.points.len(),
+            setup.problems,
+            setup.elapsed
+        );
+        if setup.fog.is_some() {
+            eprintln!("note: the cell has fog, which the renderer does not draw yet");
+        }
+        self.lighting = setup.lighting;
+        self.camera.position = setup.spawn.position;
+        self.camera.yaw = setup.spawn.yaw;
+        self.camera.speed = 400.0;
+        self.spawn = Some(setup.spawn);
+        self.vfs = Some(setup.vfs);
+        self.instances = setup.instances;
+    }
+
     fn redraw(&mut self) {
-        let (Some(gfx), Some(scene)) = (self.gfx.as_mut(), self.scene.as_mut()) else {
+        self.poll_setup();
+        if self.scene.is_none()
+            && let Some(vfs) = &self.vfs
+        {
+            let mut scene = Scene::new(Arc::clone(vfs), self.threads);
+            scene.add_instances(std::mem::take(&mut self.instances));
+            self.scene = Some(scene);
+        }
+        let Some(gfx) = self.gfx.as_mut() else {
             return;
+        };
+        // Until the cell arrives, an empty scene keeps the frame loop going.
+        let scene = match self.scene.as_mut() {
+            Some(s) => s,
+            None => &mut self.placeholder,
         };
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
@@ -179,18 +239,23 @@ impl App {
         }
         self.failures_logged = scene.failures().len();
         if !self.framed
+            && self.spawn.is_none()
             && let Some(b) = scene.bounds()
         {
             self.camera.frame(&b);
             self.framed = true;
         }
 
-        let mut lighting = Lighting::default();
+        let mut lighting = self.lighting.clone();
+        lighting.points = self
+            .selector
+            .select(&self.lighting.points, self.camera.position);
         if self.torch {
             lighting.points.push(PointLight {
                 position: self.camera.position,
                 color: Vec3::new(1.0, 0.8, 0.55),
                 radius: 600.0,
+                falloff: 1.0,
             });
         }
         let plan = plan_frame(&scene.draw_items(), self.camera.position);
@@ -218,6 +283,27 @@ impl App {
         );
         gfx.window.pre_present_notify();
         gfx.gpu.queue.present(frame);
+        if !self.first_frame {
+            self.first_frame = true;
+            eprintln!("time to first frame: {:.2?}", self.started.elapsed());
+        }
+        let s = scene.stats();
+        if self.cell.is_some()
+            && !self.all_resident
+            && self.pending.is_none()
+            && s.models_pending == 0
+            && s.textures_pending == 0
+            && s.models_resident > 0
+        {
+            self.all_resident = true;
+            eprintln!(
+                "time to all resident: {:.2?} ({} models, {} textures, {} failed)",
+                self.started.elapsed(),
+                s.models_resident,
+                s.textures_resident,
+                s.models_failed + s.textures_failed
+            );
+        }
 
         self.frames += 1;
         let since = now - self.title_at;
@@ -310,9 +396,7 @@ impl ApplicationHandler for App {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let archives = vanilla_archives(&args.data)?;
-    eprintln!("mounting {} archives", archives.len());
-    let vfs = Arc::new(Vfs::builder().archives(archives).build()?);
+    let started = Instant::now();
 
     let mut instances: Vec<Instance> = args
         .mesh
@@ -327,14 +411,33 @@ fn main() -> Result<()> {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         instances.extend(parse_instances(&text)?);
     }
-    if instances.is_empty() {
-        bail!("nothing to show: pass --mesh or --instances");
-    }
-    for i in &instances {
-        if !vfs.exists(&i.model) {
-            eprintln!("warning: {} not found in the archives", i.model);
+    let (vfs, pending) = if let Some(cell) = args.cell.clone() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(load_cell(&data, plugins.as_deref(), ini.as_deref(), &cell));
+        });
+        (None, Some(rx))
+    } else {
+        if instances.is_empty() {
+            bail!("nothing to show: pass --cell, --mesh or --instances");
         }
-    }
+        let ini_text = args
+            .ini
+            .as_ref()
+            .map(std::fs::read_to_string)
+            .transpose()
+            .context("reading --ini")?;
+        let archives = sky_game::load::archive_paths(&args.data, &[], ini_text.as_deref())?;
+        eprintln!("mounting {} archives", archives.len());
+        let vfs = Arc::new(Vfs::builder().archives(archives).build()?);
+        for i in &instances {
+            if !vfs.exists(&i.model) {
+                eprintln!("warning: {} not found in the archives", i.model);
+            }
+        }
+        (Some(vfs), None)
+    };
 
     let event_loop = EventLoop::new()?;
     let now = Instant::now();
@@ -347,8 +450,17 @@ fn main() -> Result<()> {
             ShadingSpace::Gamma
         },
         instances,
+        pending,
+        lighting: Lighting::default(),
+        selector: LightSelector::new(64.0),
+        spawn: None,
+        started,
+        first_frame: false,
+        all_resident: false,
+        cell: args.cell,
         gfx: None,
         scene: None,
+        placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
         camera: FlyCamera::default(),
         framed: false,
         input: MoveInput::default(),
