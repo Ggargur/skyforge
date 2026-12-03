@@ -32,6 +32,7 @@ mod exterior;
 mod index;
 mod scene;
 pub mod sky;
+pub mod water;
 pub mod weather;
 
 pub use error::{Error, Result};
@@ -44,3 +45,4 @@ pub use scene::{
     CellLighting, CellScene, EnableParent, Instance, LightInstance, RECORD_IS_MARKER, RefFlags,
     SkipReason, Skipped, Transform, normalize_model_path, rotation_matrix,
 };
+pub use water::{CellWater, WaterType, water_height};

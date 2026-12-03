@@ -413,6 +413,7 @@ mod tests {
             id: GlobalFormId::new(0, 9),
             edid: "Test".into(),
             lighting: None,
+            water: None,
             instances,
             lights: Vec::new(),
             skipped: Vec::new(),
