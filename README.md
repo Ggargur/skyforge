@@ -27,6 +27,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
 | `sky-records` | Zero-copy typed record views with byte-exact round trip; localized string tables |
+| `sky-world` | Whole-load-order record index (parallel, override-aware) and interior cell assembly into placed instances and lights |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 
 ## Roadmap

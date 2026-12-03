@@ -221,12 +221,31 @@ fn resolve_errors() {
         lo.resolve(1, 0x0100_0001),
         Err(Error::MissingMaster { .. })
     ));
-    assert!(matches!(
-        lo.resolve(1, 0x0500_0001),
-        Err(Error::BadModIndex { .. })
-    ));
     assert!(matches!(lo.resolve(9, 1), Err(Error::NoSuchPlugin(9))));
     assert_eq!(lo.resolve(1, 0).expect("null"), GlobalFormId::NULL);
+}
+
+#[test]
+fn mod_index_at_or_past_master_count_is_the_plugin_itself() {
+    let infos = vec![
+        info("A.esm", &[], true, false),
+        info("B.esp", &["A.esm"], false, false),
+    ];
+    let (lo, _) = LoadOrder::build(infos, &[]);
+    // A has no masters, yet uses index 1 (vanilla AE Skyrim.esm does).
+    assert_eq!(
+        lo.resolve(0, 0x0100_0800).expect("a"),
+        GlobalFormId::new(0, 0x800)
+    );
+    // B has one master: index 1 is itself, and so is anything above.
+    assert_eq!(
+        lo.resolve(1, 0x0100_0800).expect("b"),
+        GlobalFormId::new(1, 0x800)
+    );
+    assert_eq!(
+        lo.resolve(1, 0x0500_0800).expect("b"),
+        GlobalFormId::new(1, 0x800)
+    );
 }
 
 #[test]

@@ -11,9 +11,12 @@ pub mod actors;
 pub mod error;
 pub mod field;
 pub mod items;
+pub mod model;
 pub mod strings;
 pub mod world;
 
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +26,7 @@ pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, 
 pub use items::{
     Alch, Armo, Book, Glob, Gmst, Ingr, Kywd, Ligh, Misc, RecordView, Stat, Txst, Weap,
 };
+pub use model::world_model;
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use world::{Achr, Cell, Refr};
 

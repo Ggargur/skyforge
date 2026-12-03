@@ -120,6 +120,38 @@ pub struct Placement {
     pub rotation: [f32; 3],
 }
 
+impl Placement {
+    /// Orientation matrix for a renderer; see [`rotation_matrix`].
+    pub fn rotation_matrix(&self) -> [[f32; 3]; 3] {
+        rotation_matrix(self.rotation)
+    }
+}
+
+/// Row-major 3x3 matrix (apply as `R * p`, column vectors) for stored
+/// Skyrim Euler angles, in a right-handed Z-up frame.
+///
+/// The stored angles are **clockwise-positive** when looking down the
+/// rotation axis (a compass heading for Z: +Y is north, Z = pi/2 faces
+/// +X). The matrix is therefore `R = Rz(-z) * Ry(-y) * Rx(-x)` with the
+/// usual counter-clockwise-positive elementary rotations: X is applied
+/// first, then Y, then Z, about the fixed world axes.
+///
+/// Verified on vanilla data for Z: for 1196 door teleports the player's
+/// spawn offset from the destination door lies along `(sin z, cos z)` in 94%
+/// of cases, against 26% for the opposite sign. X and Y follow the same
+/// convention as documented by the community; they are not independently
+/// verified here.
+pub fn rotation_matrix(rot: [f32; 3]) -> [[f32; 3]; 3] {
+    let (sx, cx) = (-rot[0]).sin_cos();
+    let (sy, cy) = (-rot[1]).sin_cos();
+    let (sz, cz) = (-rot[2]).sin_cos();
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+}
+
 /// XESP (8 bytes: parent, flags, 3 padding bytes kept in raw).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnableParent {
