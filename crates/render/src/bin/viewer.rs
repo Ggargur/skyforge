@@ -104,11 +104,10 @@ impl App {
                     .with_inner_size(winit::dpi::LogicalSize::new(1280, 720)),
             )?,
         );
-        let instance = wgpu::Instance::new(
-            wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
-                el.owned_display_handle(),
-            )),
-        );
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(
+                Box::new(el.owned_display_handle()),
+            ));
         let surface = instance.create_surface(Arc::clone(&window))?;
         let gpu = pollster::block_on(Gpu::new(instance, Some(&surface)))?;
         eprintln!("adapter: {}", gpu.adapter_name());
@@ -174,7 +173,8 @@ impl App {
         let plan = plan_frame(&scene.draw_items(), self.camera.position);
 
         let frame = match gfx.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 gfx.surface.configure(&gfx.gpu.device, &gfx.config);
                 return;
@@ -299,8 +299,8 @@ fn main() -> Result<()> {
         })
         .collect();
     if let Some(path) = &args.instances {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         instances.extend(parse_instances(&text)?);
     }
     if instances.is_empty() {

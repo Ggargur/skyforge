@@ -29,6 +29,25 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-records` | Zero-copy typed record views with byte-exact round trip; localized string tables |
 | `sky-world` | Whole-load-order record index (parallel, override-aware) and interior cell assembly into placed instances and lights |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
+| `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming (`skyforge-viewer` CLI) |
+
+## Renderer
+
+`sky-render` uses **wgpu 30.0.2**, **winit 0.30.13** (latest stable; 0.31 is
+still in beta) and **glam 0.34.3**. Vulkan on Linux, DX12/Vulkan on Windows.
+
+```sh
+cargo run --release -p sky-render --bin skyforge-viewer -- \
+    --data "<Skyrim>/Data" --mesh meshes/clutter/barrel01.nif
+# or placed instances: one `model-path m0..m15` (column-major) per line
+cargo run --release -p sky-render --bin skyforge-viewer -- --data "<Skyrim>/Data" --instances placed.txt
+```
+
+WASD to move, Space/C up and down, Shift to go faster, hold a mouse button to look
+around, L toggles a torch light, Esc quits. Meshes and textures load on worker
+threads and appear when they are ready, so the frame loop never waits on IO.
+The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
+`SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`.
 
 ## Roadmap
 

@@ -145,6 +145,6 @@ fn renders_instanced_and_alpha_tested_meshes() {
         model: fern,
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
     });
-    let (_, coverage) = render(&gpu, instances, 768, "barrels_and_fern");
+    let (_, coverage) = render(&gpu, instances, 768, "barrels_and_pine");
     assert!(coverage > 0.03, "only {:.2}% covered", coverage * 100.0);
 }
