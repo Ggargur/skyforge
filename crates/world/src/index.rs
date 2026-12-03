@@ -62,6 +62,11 @@ struct PluginIndex {
     records: Vec<(GlobalFormId, u32)>,
     cells: Vec<CellEntry>,
     children: Vec<(GlobalFormId, ChildKind, u32)>,
+    worldspaces: Vec<CellEntry>,
+    /// (worldspace, grid x, grid y, cell).
+    exteriors: Vec<(GlobalFormId, i32, i32, GlobalFormId)>,
+    /// (worldspace, persistent cell).
+    persistent: Vec<(GlobalFormId, GlobalFormId)>,
 }
 
 /// Counts reported by [`World::stats`].
@@ -71,6 +76,9 @@ pub struct WorldStats {
     /// Distinct FormIDs (after override resolution).
     pub records: usize,
     pub interior_cells: usize,
+    pub worldspaces: usize,
+    /// Distinct exterior cells over every worldspace.
+    pub exterior_cells: usize,
 }
 
 /// Index over a whole load order. Build once, query many times.
@@ -81,6 +89,21 @@ pub struct World<'a> {
     /// Lowercase EditorID to (cell id, EditorID as written).
     pub(crate) cells: HashMap<String, (GlobalFormId, String)>,
     pub(crate) children: IdMap<Vec<ChildGroup>>,
+    /// Lowercase EditorID to (worldspace id, EditorID as written).
+    pub(crate) worldspaces: HashMap<String, (GlobalFormId, String)>,
+    /// (worldspace, grid x, grid y) to exterior cell.
+    pub(crate) exteriors: HashMap<(GlobalFormId, i32, i32), GlobalFormId>,
+    /// Worldspace to its persistent cell(s), plus the lazily built map of
+    /// persistent references by the grid cell their position falls in.
+    pub(crate) persistent: IdMap<PersistentCells>,
+}
+
+/// The persistent cells of a worldspace (normally one, overridden by later
+/// plugins) and their references bucketed by grid cell, built on first use.
+#[derive(Debug, Default)]
+pub(crate) struct PersistentCells {
+    pub cells: Vec<GlobalFormId>,
+    pub by_grid: std::sync::OnceLock<HashMap<(i32, i32), Vec<GlobalFormId>>>,
 }
 
 impl std::fmt::Debug for World<'_> {
@@ -130,6 +153,9 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
         records: Vec::with_capacity(plugin.header().num_records as usize),
         cells: Vec::new(),
         children: Vec::new(),
+        worldspaces: Vec::new(),
+        exteriors: Vec::new(),
+        persistent: Vec::new(),
     };
     for rec in plugin.records() {
         let rec = rec?;
@@ -139,11 +165,139 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
     if let Some(top) = plugin.top_group(Signature(*b"CELL"))? {
         walk_cells(order, idx, top.entries(), &mut out)?;
     }
+    if let Some(top) = plugin.top_group(Signature(*b"WRLD"))? {
+        walk_worlds(order, idx, top.entries(), &mut out)?;
+    }
     Ok(out)
 }
 
 fn offset32(off: usize, name: &str) -> Result<u32> {
     u32::try_from(off).map_err(|_| Error::PluginTooLarge(name.to_owned()))
+}
+
+/// First `EDID` of a record, if any.
+fn record_edid(r: &Record<'_>) -> Result<Option<String>> {
+    let data = r.data()?;
+    for s in sky_esp::Subrecords::new(&data) {
+        let s = s?;
+        if s.signature == Signature(*b"EDID") {
+            return Ok(Some(s.as_zstring()));
+        }
+    }
+    Ok(None)
+}
+
+/// `XCLC` grid of a CELL record, if any.
+fn record_grid(r: &Record<'_>) -> Result<Option<(i32, i32)>> {
+    let data = r.data()?;
+    for s in sky_esp::Subrecords::new(&data) {
+        let s = s?;
+        if s.signature == Signature(*b"XCLC")
+            && let (Some(x), Some(y)) = (s.data.get(0..4), s.data.get(4..8))
+        {
+            let i = |b: &[u8]| {
+                let mut a = [0u8; 4];
+                a.copy_from_slice(b);
+                i32::from_le_bytes(a)
+            };
+            return Ok(Some((i(x), i(y))));
+        }
+    }
+    Ok(None)
+}
+
+/// Records the persistent/temporary groups of a `CellChildren` group.
+fn push_children(
+    order: &LoadOrder,
+    idx: usize,
+    g: &Group<'_>,
+    out: &mut PluginIndex,
+) -> Result<()> {
+    let GroupLabel::Parent(raw) = g.header.label() else {
+        return Ok(());
+    };
+    let cell = order.resolve(idx, raw)?;
+    for child in g.entries() {
+        if let Entry::Group(c) = child? {
+            let kind = match c.header.group_type {
+                GroupType::CellPersistentChildren => ChildKind::Persistent,
+                GroupType::CellTemporaryChildren => ChildKind::Temporary,
+                _ => continue,
+            };
+            out.children
+                .push((cell, kind, offset32(c.offset(), "plugin")?));
+        }
+    }
+    Ok(())
+}
+
+/// Walks the `WRLD` top group: worldspaces, their persistent cell and the
+/// exterior cells in block/sub-block groups.
+fn walk_worlds(
+    order: &LoadOrder,
+    idx: usize,
+    entries: Entries<'_>,
+    out: &mut PluginIndex,
+) -> Result<()> {
+    for entry in entries {
+        match entry? {
+            Entry::Record(r) if r.signature() == Signature(*b"WRLD") => {
+                if let Some(edid) = record_edid(&r)? {
+                    out.worldspaces.push(CellEntry {
+                        id: order.resolve(idx, r.form_id())?,
+                        edid,
+                    });
+                }
+            }
+            Entry::Record(_) => {}
+            Entry::Group(g) if g.header.group_type == GroupType::WorldChildren => {
+                let GroupLabel::Parent(raw) = g.header.label() else {
+                    continue;
+                };
+                let world = order.resolve(idx, raw)?;
+                walk_world_children(order, idx, world, g.entries(), out)?;
+            }
+            Entry::Group(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Record header flag of a worldspace's persistent cell.
+const FLAG_PERSISTENT_CELL: u32 = 0x400;
+
+fn walk_world_children(
+    order: &LoadOrder,
+    idx: usize,
+    world: GlobalFormId,
+    entries: Entries<'_>,
+    out: &mut PluginIndex,
+) -> Result<()> {
+    for entry in entries {
+        match entry? {
+            Entry::Record(r) if r.signature() == Signature(*b"CELL") => {
+                let id = order.resolve(idx, r.form_id())?;
+                match record_grid(&r)? {
+                    // A cell with a grid is an exterior cell; the one flagged
+                    // persistent (directly under the worldspace, no grid) is
+                    // the worldspace's persistent cell.
+                    Some((x, y)) if r.flags() & FLAG_PERSISTENT_CELL == 0 => {
+                        out.exteriors.push((world, x, y, id));
+                    }
+                    _ => out.persistent.push((world, id)),
+                }
+            }
+            Entry::Record(_) => {}
+            Entry::Group(g) => match g.header.group_type {
+                GroupType::ExteriorCellBlock | GroupType::ExteriorCellSubBlock => {
+                    walk_world_children(order, idx, world, g.entries(), out)?;
+                }
+                GroupType::CellChildren => push_children(order, idx, &g, out)?,
+                _ => {}
+            },
+        }
+    }
+    Ok(())
 }
 
 fn walk_cells(
@@ -155,16 +309,7 @@ fn walk_cells(
     for entry in entries {
         match entry? {
             Entry::Record(r) if r.signature() == Signature(*b"CELL") => {
-                let mut edid = None;
-                let data = r.data()?;
-                for s in sky_esp::Subrecords::new(&data) {
-                    let s = s?;
-                    if s.signature == Signature(*b"EDID") {
-                        edid = Some(s.as_zstring());
-                        break;
-                    }
-                }
-                if let Some(edid) = edid {
+                if let Some(edid) = record_edid(&r)? {
                     out.cells.push(CellEntry {
                         id: order.resolve(idx, r.form_id())?,
                         edid,
@@ -176,23 +321,7 @@ fn walk_cells(
                 GroupType::InteriorCellBlock | GroupType::InteriorCellSubBlock => {
                     walk_cells(order, idx, g.entries(), out)?;
                 }
-                GroupType::CellChildren => {
-                    let GroupLabel::Parent(raw) = g.header.label() else {
-                        continue;
-                    };
-                    let cell = order.resolve(idx, raw)?;
-                    for child in g.entries() {
-                        if let Entry::Group(c) = child? {
-                            let kind = match c.header.group_type {
-                                GroupType::CellPersistentChildren => ChildKind::Persistent,
-                                GroupType::CellTemporaryChildren => ChildKind::Temporary,
-                                _ => continue,
-                            };
-                            out.children
-                                .push((cell, kind, offset32(c.offset(), "plugin")?));
-                        }
-                    }
-                }
+                GroupType::CellChildren => push_children(order, idx, &g, out)?,
                 _ => {}
             },
         }
@@ -218,6 +347,9 @@ impl<'a> World<'a> {
         let mut records = IdMap::with_capacity_and_hasher(total, Default::default());
         let mut cells = HashMap::new();
         let mut children: IdMap<Vec<ChildGroup>> = IdMap::default();
+        let mut worldspaces = HashMap::new();
+        let mut exteriors = HashMap::new();
+        let mut persistent: IdMap<PersistentCells> = IdMap::default();
         for (plugin, idx) in per_plugin.into_iter().zip(0u32..) {
             let p = plugin?;
             for (id, offset) in p.records {
@@ -231,6 +363,18 @@ impl<'a> World<'a> {
             }
             for c in p.cells {
                 cells.insert(c.edid.to_ascii_lowercase(), (c.id, c.edid));
+            }
+            for w in p.worldspaces {
+                worldspaces.insert(w.edid.to_ascii_lowercase(), (w.id, w.edid));
+            }
+            for (world, x, y, cell) in p.exteriors {
+                exteriors.insert((world, x, y), cell);
+            }
+            for (world, cell) in p.persistent {
+                let cells = &mut persistent.entry(world).or_default().cells;
+                if !cells.contains(&cell) {
+                    cells.push(cell);
+                }
             }
             for (cell, kind, offset) in p.children {
                 children.entry(cell).or_default().push(ChildGroup {
@@ -248,6 +392,9 @@ impl<'a> World<'a> {
             records,
             cells,
             children,
+            worldspaces,
+            exteriors,
+            persistent,
         })
     }
 
@@ -257,6 +404,8 @@ impl<'a> World<'a> {
             plugins: self.plugins.len(),
             records: self.records.len(),
             interior_cells: self.cells.len(),
+            worldspaces: self.worldspaces.len(),
+            exterior_cells: self.exteriors.len(),
         }
     }
 
@@ -268,6 +417,31 @@ impl<'a> World<'a> {
     /// EditorIDs (as written) of every interior cell.
     pub fn interior_edids(&self) -> impl Iterator<Item = &str> {
         self.cells.values().map(|(_, e)| e.as_str())
+    }
+
+    /// FormID of the worldspace named `edid` (case-insensitive).
+    pub fn worldspace_id(&self, edid: &str) -> Option<GlobalFormId> {
+        self.worldspaces
+            .get(&edid.to_ascii_lowercase())
+            .map(|(id, _)| *id)
+    }
+
+    /// EditorIDs (as written) of every worldspace.
+    pub fn worldspace_edids(&self) -> impl Iterator<Item = &str> {
+        self.worldspaces.values().map(|(_, e)| e.as_str())
+    }
+
+    /// The exterior cell at grid `(x, y)` of `world`.
+    pub fn exterior_id(&self, world: GlobalFormId, x: i32, y: i32) -> Option<GlobalFormId> {
+        self.exteriors.get(&(world, x, y)).copied()
+    }
+
+    /// Grid coordinates of every exterior cell of `world`.
+    pub fn exterior_grids(&self, world: GlobalFormId) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.exteriors
+            .keys()
+            .filter(move |(w, _, _)| *w == world)
+            .map(|&(_, x, y)| (x, y))
     }
 
     /// The winning record for `id`, if any plugin defines it.

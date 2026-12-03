@@ -229,3 +229,86 @@ fn door_teleport_headings_are_clockwise_positive() {
     assert!(cw * 10 > n * 9, "clockwise heading should match >90%");
     assert!(ccw * 2 < cw);
 }
+
+/// Exterior cells of Tamriel around Whiterun and Riverwood: grid lookup,
+/// persistent references assigned by position, landscape with textures
+/// that exist in the archives, and seamless heights between neighbours.
+#[test]
+#[ignore]
+fn assemble_tamriel_around_whiterun_and_riverwood() {
+    let dir = data_dir();
+    let t0 = Instant::now();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    println!("indexed in {:.2?}: {:?}", t0.elapsed(), world.stats());
+    let tam = world.worldspace_id("Tamriel").expect("Tamriel");
+    let ws = world.worldspace(tam).expect("wrld");
+    println!("{ws:?}");
+    let vfs = vanilla_vfs(&dir);
+    assert!(
+        vfs.exists(sky_world::DEFAULT_LAND_DIFFUSE),
+        "default land texture"
+    );
+
+    // (name, centre, a model path fragment expected nearby)
+    for (name, (cx, cy), fragment) in [
+        ("Whiterun", (4, -3), "whiterun"),
+        ("Riverwood", (5, -11), "riverwood"),
+    ] {
+        let t = Instant::now();
+        let mut found = 0;
+        let mut cells = 0;
+        for y in cy - 1..=cy + 1 {
+            for x in cx - 1..=cx + 1 {
+                let c = world.exterior(tam, x, y).expect("assemble").expect("cell");
+                cells += 1;
+                if (x, y) == (cx, cy) {
+                    assert!(c.scene.edid.starts_with(name), "{}", c.scene.edid);
+                }
+                let land = c.land.as_ref().expect("land");
+                let h = land.heights.as_ref().expect("heights");
+                for q in &land.quadrants {
+                    assert!(vfs.exists(&q.base.diffuse), "{}", q.base.diffuse);
+                    for l in &q.layers {
+                        assert!(vfs.exists(&l.texture.diffuse), "{}", l.texture.diffuse);
+                    }
+                }
+                // The east neighbour's west column equals our east column.
+                if let Some(e) = world.exterior(tam, x + 1, y).expect("east") {
+                    let eh = e.land.and_then(|l| l.heights).expect("east heights");
+                    for r in 0..33 {
+                        assert_eq!(h[r * 33 + 32], eh[r * 33], "seam {x},{y} row {r}");
+                    }
+                }
+                found += c
+                    .scene
+                    .instances
+                    .iter()
+                    .filter(|i| i.model.contains(fragment))
+                    .count();
+                let p = c
+                    .scene
+                    .instances
+                    .iter()
+                    .filter(|i| i.flags.persistent)
+                    .count();
+                println!(
+                    "{name} ({x},{y}) {:?}: {} instances ({p} persistent), {} lights, height {:.0}..{:.0}",
+                    c.scene.edid,
+                    c.scene.instances.len(),
+                    c.scene.lights.len(),
+                    h.iter().copied().fold(f32::MAX, f32::min),
+                    h.iter().copied().fold(f32::MIN, f32::max),
+                );
+                for i in c.scene.instances.iter().filter(|i| i.flags.persistent) {
+                    let p = i.transform.position;
+                    assert_eq!(sky_world::grid_of(p[0], p[1]), (x, y));
+                }
+            }
+        }
+        println!(
+            "{name}: {cells} cells in {:.2?}, {found} '{fragment}' meshes",
+            t.elapsed()
+        );
+        assert!(found > 0, "no {fragment} meshes around {name}");
+    }
+}

@@ -273,12 +273,27 @@ impl World<'_> {
             skipped: Vec::new(),
         };
 
-        // Every reference id seen in any plugin's groups for this cell, in
-        // load order, plus the byte ranges of those groups.
+        let (refs, mut spans) = self.gather_refs(self.cell_children(*cell_id))?;
+        spans.sort_unstable();
+        self.place_refs(&mut scene, refs, &spans)?;
+        Ok(scene)
+    }
+
+    /// The child groups of `cell` in every plugin.
+    pub(crate) fn cell_children(&self, cell: GlobalFormId) -> &[crate::index::ChildGroup] {
+        self.children.get(&cell).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Every reference id seen in `groups` (in load order, deduplicated),
+    /// plus the byte ranges `(plugin, start, end)` of those groups.
+    pub(crate) fn gather_refs(
+        &self,
+        groups: &[crate::index::ChildGroup],
+    ) -> Result<(Vec<GlobalFormId>, Vec<Span>)> {
         let mut spans: Vec<(u32, u32, u32)> = Vec::new();
         let mut seen = HashSet::new();
         let mut refs = Vec::new();
-        for g in self.children.get(cell_id).map(Vec::as_slice).unwrap_or(&[]) {
+        for g in groups {
             let group = self.group_at(g.loc)?;
             spans.push((
                 g.loc.plugin,
@@ -296,16 +311,24 @@ impl World<'_> {
                 }
             }
         }
+        Ok((refs, spans))
+    }
 
-        spans.sort_unstable();
+    /// Places every reference of `refs` whose winning record lies inside
+    /// the sorted `spans` (a reference moved to another cell by a later
+    /// plugin is placed there, not here).
+    pub(crate) fn place_refs(
+        &self,
+        scene: &mut CellScene,
+        refs: Vec<GlobalFormId>,
+        spans: &[(u32, u32, u32)],
+    ) -> Result<()> {
         let mut bases: IdMap<Base> = IdMap::default();
         for id in refs {
             let Some(&loc) = self.records.get(&id) else {
                 continue;
             };
-            // A reference moved to another cell by a later plugin is placed
-            // there, not here.
-            if !in_spans(&spans, loc) {
+            if !in_spans(spans, loc) {
                 continue;
             }
             let rec = self.record_at(loc)?;
@@ -327,9 +350,9 @@ impl World<'_> {
                     continue;
                 }
             };
-            self.place(&mut scene, &mut bases, id, loc, flags_raw, &placed);
+            self.place(scene, &mut bases, id, loc, flags_raw, &placed);
         }
-        Ok(scene)
+        Ok(())
     }
 
     fn place(
@@ -482,9 +505,12 @@ fn radius_override(p: &Placed<'_>) -> Option<f32> {
         .map(f32::from_le_bytes)
 }
 
+/// A group byte range `(plugin, start, end)`.
+pub(crate) type Span = (u32, u32, u32);
+
 /// Whether `loc` lies inside one of the sorted, non-overlapping `spans`
 /// `(plugin, start, end)`. O(log groups).
-fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
+pub(crate) fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
     let i = spans.partition_point(|&(p, s, _)| (p, s) <= (loc.plugin, loc.offset));
     i > 0 && {
         let (p, s, e) = spans[i - 1];

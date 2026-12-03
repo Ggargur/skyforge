@@ -1,0 +1,429 @@
+//! Exterior cell assembly: worldspace grid lookup, references (including
+//! persistent ones from the worldspace's persistent cell) and landscape.
+
+use std::collections::{HashMap, HashSet};
+
+use sky_esp::Signature;
+use sky_loadorder::GlobalFormId;
+use sky_records::land::{LAND_POINTS, QUAD_GRID};
+use sky_records::{Cell, Land, LandLayer, Ltex, RecordBody, RecordView, Refr, Txst, Wrld};
+
+use crate::error::{Error, Result};
+use crate::index::{ChildKind, World};
+use crate::scene::{CellLighting, CellScene};
+
+/// Game units per exterior cell side.
+pub const CELL_SIZE: f32 = 4096.0;
+
+/// Diffuse map the engine uses where a quadrant has no base texture
+/// (UESP: a null `BTXT` falls back to `dirt02.dds`).
+pub const DEFAULT_LAND_DIFFUSE: &str = "textures/landscape/dirt02.dds";
+/// Normal map paired with [`DEFAULT_LAND_DIFFUSE`].
+pub const DEFAULT_LAND_NORMAL: &str = "textures/landscape/dirt02_n.dds";
+
+/// Grid cell containing world position `(x, y)`.
+pub fn grid_of(x: f32, y: f32) -> (i32, i32) {
+    (
+        (x / CELL_SIZE).floor() as i32,
+        (y / CELL_SIZE).floor() as i32,
+    )
+}
+
+/// Normalises a `TXST` texture path: lowercase, `/` separators, `textures/`
+/// prefix.
+pub fn normalize_texture_path(raw: &str) -> String {
+    let mut p: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    while p.starts_with('/') {
+        p.remove(0);
+    }
+    if !p.starts_with("textures/") {
+        p.insert_str(0, "textures/");
+    }
+    p
+}
+
+/// Worldspace facts from the winning `WRLD`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Worldspace {
+    pub id: GlobalFormId,
+    pub edid: String,
+    pub parent: Option<GlobalFormId>,
+    pub flags: u8,
+    /// `NAM0`/`NAM9` object bounds (x, y) in game units.
+    pub bounds: Option<([f32; 2], [f32; 2])>,
+    /// `DNAM`: default land height and default water height.
+    pub default_land_height: Option<f32>,
+    pub default_water_height: Option<f32>,
+}
+
+/// A landscape texture resolved through `LTEX` → `TXST`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LandTexture {
+    /// The `LTEX`; `None` for the engine default.
+    pub ltex: Option<GlobalFormId>,
+    /// Normalised `textures/...` paths.
+    pub diffuse: String,
+    pub normal: Option<String>,
+}
+
+impl LandTexture {
+    /// The engine's default land texture.
+    pub fn default_texture() -> LandTexture {
+        LandTexture {
+            ltex: None,
+            diffuse: DEFAULT_LAND_DIFFUSE.to_owned(),
+            normal: Some(DEFAULT_LAND_NORMAL.to_owned()),
+        }
+    }
+}
+
+/// An alpha layer of one quadrant.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextureLayer {
+    pub texture: LandTexture,
+    /// `ATXT` layer number; layers are kept sorted by it.
+    pub layer: u16,
+    /// Opacity per point of the quadrant's 17×17 grid (`row * 17 + col`).
+    pub opacity: Vec<f32>,
+}
+
+/// Textures of one quadrant (0 south-west, 1 south-east, 2 north-west,
+/// 3 north-east).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quadrant {
+    pub base: LandTexture,
+    pub layers: Vec<TextureLayer>,
+}
+
+/// A cell's landscape, owned and resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Landscape {
+    pub id: GlobalFormId,
+    /// Absolute heights in game units, `row * 33 + col` from the south-west
+    /// corner; `None` when the LAND has no `VHGT`.
+    pub heights: Option<Vec<f32>>,
+    /// `VNML` per vertex (unnormalised signed bytes).
+    pub normals: Option<Vec<[i8; 3]>>,
+    /// `VCLR` per vertex.
+    pub colors: Option<Vec<[u8; 3]>>,
+    pub quadrants: [Quadrant; 4],
+}
+
+/// An assembled exterior cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExteriorCell {
+    pub world: GlobalFormId,
+    pub grid: (i32, i32),
+    /// References and lights (persistent references whose position falls
+    /// in this cell included).
+    pub scene: CellScene,
+    pub land: Option<Landscape>,
+}
+
+impl World<'_> {
+    /// Decodes the winning `WRLD` record of `id`.
+    pub fn worldspace(&self, id: GlobalFormId) -> Result<Worldspace> {
+        let not_found = || Error::WorldspaceNotFound(format!("{id:?}"));
+        let loc = *self.records.get(&id).ok_or_else(not_found)?;
+        let rec = self.record_at(loc)?;
+        if rec.signature() != Signature(*b"WRLD") {
+            return Err(not_found());
+        }
+        let body = RecordBody::new(&rec)?;
+        let w = Wrld::decode(&body, false)?;
+        let plugin = loc.plugin as usize;
+        Ok(Worldspace {
+            id,
+            edid: w.edid.to_string(),
+            parent: w
+                .parent
+                .and_then(|p| self.order.resolve(plugin, p.raw()).ok()),
+            flags: w.flags.unwrap_or(0),
+            bounds: w.bounds_min.zip(w.bounds_max),
+            default_land_height: w.land_data.map(|d| d[0]),
+            default_water_height: w.land_data.map(|d| d[1]),
+        })
+    }
+
+    /// Persistent references of `world`, by the grid cell their (winning)
+    /// position falls in. Built once per worldspace.
+    fn persistent_by_grid(&self, world: GlobalFormId) -> &HashMap<(i32, i32), Vec<GlobalFormId>> {
+        static EMPTY: std::sync::OnceLock<HashMap<(i32, i32), Vec<GlobalFormId>>> =
+            std::sync::OnceLock::new();
+        let Some(p) = self.persistent.get(&world) else {
+            return EMPTY.get_or_init(HashMap::new);
+        };
+        p.by_grid.get_or_init(|| {
+            let mut out: HashMap<(i32, i32), Vec<GlobalFormId>> = HashMap::new();
+            for &cell in &p.cells {
+                let Ok((refs, _)) = self.gather_refs(self.cell_children(cell)) else {
+                    continue;
+                };
+                for id in refs {
+                    let Some(Ok(rec)) = self.record(id) else {
+                        continue;
+                    };
+                    let Ok(body) = RecordBody::new(&rec) else {
+                        continue;
+                    };
+                    let Some(pos) = Refr::decode(&body, false).ok().and_then(|r| r.0.placement)
+                    else {
+                        continue;
+                    };
+                    out.entry(grid_of(pos.position[0], pos.position[1]))
+                        .or_default()
+                        .push(id);
+                }
+            }
+            out
+        })
+    }
+
+    /// Byte ranges of the persistent cells' child groups of `world`.
+    fn persistent_spans(&self, world: GlobalFormId) -> Result<Vec<(u32, u32, u32)>> {
+        let mut spans = Vec::new();
+        for &cell in self
+            .persistent
+            .get(&world)
+            .map(|p| p.cells.as_slice())
+            .unwrap_or(&[])
+        {
+            spans.extend(self.gather_refs_spans(cell)?);
+        }
+        Ok(spans)
+    }
+
+    fn gather_refs_spans(&self, cell: GlobalFormId) -> Result<Vec<(u32, u32, u32)>> {
+        let mut spans = Vec::new();
+        for g in self.cell_children(cell) {
+            let group = self.group_at(g.loc)?;
+            spans.push((
+                g.loc.plugin,
+                g.loc.offset,
+                g.loc.offset + group.header.group_size,
+            ));
+        }
+        Ok(spans)
+    }
+
+    /// Assembles the exterior cell at grid `(x, y)` of `world`: its own
+    /// references, the persistent references positioned inside it, and its
+    /// landscape. `Ok(None)` when no plugin defines that cell.
+    pub fn exterior(&self, world: GlobalFormId, x: i32, y: i32) -> Result<Option<ExteriorCell>> {
+        let Some(cell_id) = self.exterior_id(world, x, y) else {
+            return Ok(None);
+        };
+        let Some(&cell_loc) = self.records.get(&cell_id) else {
+            return Ok(None);
+        };
+        let rec = self.record_at(cell_loc)?;
+        let body = RecordBody::new(&rec)?;
+        let localized = self
+            .plugins
+            .get(cell_loc.plugin as usize)
+            .is_some_and(|p| p.header().is_localized());
+        let cell = Cell::decode(&body, localized)?;
+        let lighting = cell.lighting.map(|l| CellLighting {
+            ambient: l.ambient,
+            directional: l.directional,
+            fog_near_color: l.fog_near_color,
+            fog_near: l.fog_near,
+            fog_far: l.fog_far,
+            directional_rot_xy: l.directional_rot_xy,
+            directional_rot_z: l.directional_rot_z,
+            directional_fade: l.directional_fade,
+            fog_clip_distance: l.fog_clip_distance,
+            fog_power: l.fog_power,
+            ambient_cube: l.ambient_cube,
+            tail: l.tail.to_vec(),
+        });
+        let mut scene = CellScene {
+            id: cell_id,
+            edid: cell.edid.to_string(),
+            lighting,
+            instances: Vec::new(),
+            lights: Vec::new(),
+            skipped: Vec::new(),
+        };
+
+        // Own references: any winner inside this cell's groups. Persistent
+        // references: only those whose winning position lies in this cell.
+        let groups = self.cell_children(cell_id);
+        let (mut refs, mut own_spans) = self.gather_refs(groups)?;
+        own_spans.sort_unstable();
+        let mut persistent_spans = self.persistent_spans(world)?;
+        persistent_spans.sort_unstable();
+        let in_grid: HashSet<GlobalFormId> = self
+            .persistent_by_grid(world)
+            .get(&(x, y))
+            .map(|v| v.iter().copied().collect())
+            .unwrap_or_default();
+        refs.retain(|id| {
+            // Drop own refs whose winner moved into the persistent cell but
+            // positioned elsewhere.
+            let Some(&loc) = self.records.get(id) else {
+                return false;
+            };
+            !crate::scene::in_spans(&persistent_spans, loc) || in_grid.contains(id)
+        });
+        let mut seen: HashSet<GlobalFormId> = refs.iter().copied().collect();
+        for id in self
+            .persistent_by_grid(world)
+            .get(&(x, y))
+            .into_iter()
+            .flatten()
+        {
+            if seen.insert(*id) {
+                refs.push(*id);
+            }
+        }
+        let mut spans = own_spans;
+        spans.extend(persistent_spans);
+        spans.sort_unstable();
+        self.place_refs(&mut scene, refs, &spans)?;
+
+        let land = self.landscape(cell_id)?;
+        Ok(Some(ExteriorCell {
+            world,
+            grid: (x, y),
+            scene,
+            land,
+        }))
+    }
+
+    /// The winning `LAND` among the temporary children of `cell`.
+    fn landscape(&self, cell: GlobalFormId) -> Result<Option<Landscape>> {
+        let mut land_id = None;
+        for g in self.cell_children(cell) {
+            if g.kind != ChildKind::Temporary {
+                continue;
+            }
+            for r in self.group_at(g.loc)?.records() {
+                let r = r?;
+                if r.signature() == Signature(*b"LAND") {
+                    land_id = Some(self.order.resolve(g.loc.plugin as usize, r.form_id())?);
+                }
+            }
+        }
+        let Some(id) = land_id else { return Ok(None) };
+        let Some(&loc) = self.records.get(&id) else {
+            return Ok(None);
+        };
+        let rec = self.record_at(loc)?;
+        if rec.signature() != Signature(*b"LAND") || rec.flags() & 0x20 != 0 {
+            return Ok(None);
+        }
+        let body = RecordBody::new(&rec)?;
+        let land = Land::decode(&body, false)?;
+        let plugin = loc.plugin as usize;
+
+        let heights = land.heights.map(|h| h.heights().to_vec());
+        let normals = land
+            .normals
+            .map(|_| (0..LAND_POINTS).filter_map(|i| land.normal(i)).collect());
+        let colors = land
+            .colors
+            .map(|_| (0..LAND_POINTS).filter_map(|i| land.color(i)).collect());
+
+        let mut textures: HashMap<GlobalFormId, LandTexture> = HashMap::new();
+        let mut resolve = |raw: sky_records::FormRef| -> LandTexture {
+            if raw.is_null() {
+                return LandTexture::default_texture();
+            }
+            let Ok(id) = self.order.resolve(plugin, raw.raw()) else {
+                return LandTexture::default_texture();
+            };
+            textures
+                .entry(id)
+                .or_insert_with(|| self.land_texture(id))
+                .clone()
+        };
+        let mut quadrants: [Quadrant; 4] = std::array::from_fn(|_| Quadrant {
+            base: LandTexture::default_texture(),
+            layers: Vec::new(),
+        });
+        for l in &land.layers {
+            match l {
+                LandLayer::Base {
+                    texture, quadrant, ..
+                } => {
+                    if let Some(q) = quadrants.get_mut(usize::from(*quadrant)) {
+                        q.base = resolve(*texture);
+                    }
+                }
+                LandLayer::Alpha {
+                    texture,
+                    quadrant,
+                    layer,
+                    points,
+                    ..
+                } => {
+                    let Some(q) = quadrants.get_mut(usize::from(*quadrant)) else {
+                        continue;
+                    };
+                    let mut opacity = vec![0.0f32; QUAD_GRID * QUAD_GRID];
+                    for p in points {
+                        if let Some(o) = opacity.get_mut(usize::from(p.position)) {
+                            *o = p.opacity.clamp(0.0, 1.0);
+                        }
+                    }
+                    q.layers.push(TextureLayer {
+                        texture: resolve(*texture),
+                        layer: *layer,
+                        opacity,
+                    });
+                }
+            }
+        }
+        for q in &mut quadrants {
+            q.layers.sort_by_key(|l| l.layer);
+        }
+        Ok(Some(Landscape {
+            id,
+            heights,
+            normals,
+            colors,
+            quadrants,
+        }))
+    }
+
+    /// Resolves an `LTEX` to its `TXST` diffuse and normal maps; the
+    /// default texture when anything is missing.
+    fn land_texture(&self, ltex: GlobalFormId) -> LandTexture {
+        let resolve = || -> Option<LandTexture> {
+            let loc = *self.records.get(&ltex)?;
+            let rec = self.record_at(loc).ok()?;
+            let body = RecordBody::new(&rec).ok()?;
+            let lt = Ltex::decode(&body, false).ok()?;
+            let txst_id = self
+                .order
+                .resolve(loc.plugin as usize, lt.texture_set?.raw())
+                .ok()?;
+            let rec = self.record(txst_id)?.ok()?;
+            let body = RecordBody::new(&rec).ok()?;
+            let t = Txst::decode(&body, false).ok()?;
+            let path = |i: usize| {
+                t.textures[i]
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(normalize_texture_path)
+            };
+            Some(LandTexture {
+                ltex: Some(ltex),
+                diffuse: path(0)?,
+                normal: path(1),
+            })
+        };
+        resolve().unwrap_or_else(LandTexture::default_texture)
+    }
+}
