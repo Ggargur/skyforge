@@ -13,6 +13,10 @@ use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
 use crate::texture::TextureUpload;
 
+#[path = "terrain_gpu.rs"]
+mod terrain;
+pub use terrain::{TerrainId, terrain_shader_source};
+
 /// Depth format (reverse-Z: cleared to 0, nearer is greater).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -125,6 +129,8 @@ pub struct Renderer {
     depth: Option<(wgpu::TextureView, u32, u32)>,
     /// Shows whether BC formats can be sampled.
     pub bc_supported: bool,
+    /// Landscape pipeline and quadrants, drawn before the meshes.
+    terrain: terrain::TerrainPass,
 }
 
 fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
@@ -248,6 +254,7 @@ impl Renderer {
             flat_normal: solid_texture(&device, &queue, [128, 128, 255, 255]),
             black: solid_texture(&device, &queue, [0, 0, 0, 255]),
         };
+        let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
         Renderer {
@@ -272,6 +279,7 @@ impl Renderer {
             instance_buffer,
             instance_capacity,
             depth: None,
+            terrain,
         }
     }
 
@@ -657,6 +665,10 @@ impl Renderer {
                 self.pipeline(key);
             }
         }
+        if self.terrain.live() {
+            self.terrain
+                .ensure_pipeline(&self.device, self.color_format);
+        }
         let depth = self.depth_view(w, h);
         let mut enc = self
             .device
@@ -688,6 +700,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.frame_group, &[]);
+            self.terrain.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             // Opaque and alpha-tested first, then blended far to near.
             for b in plan.opaque.iter().chain(&plan.blended) {
