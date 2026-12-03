@@ -130,6 +130,10 @@ fn every_record_texture_path_resolves_or_is_known_missing() {
         .iter()
         .filter(|(t, _)| !MISSING_IN_VANILLA.contains(&t.as_str()))
         .collect();
+    let stale: Vec<_> = MISSING_IN_VANILLA
+        .iter()
+        .filter(|t| !missing.contains_key(**t))
+        .collect();
     println!(
         "{refs} record texture references, {} distinct missing ({} allowlisted)",
         missing.len(),
@@ -138,5 +142,9 @@ fn every_record_texture_path_resolves_or_is_known_missing() {
     for (t, ex) in &unexpected {
         println!("  UNEXPECTED {t}  e.g. {ex}");
     }
+    for t in &stale {
+        println!("  STALE allowlist entry {t}");
+    }
     assert!(unexpected.is_empty(), "unexpected missing textures");
+    assert!(stale.is_empty(), "allowlist entries that now resolve");
 }

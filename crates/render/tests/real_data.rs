@@ -473,6 +473,10 @@ fn nif_texture_refs(nif: &Nif) -> Vec<(&'static str, usize, String)> {
     out
 }
 
+/// Raw texture strings `texture_path` rejects (stray C0 control bytes in
+/// `leveranimatingmetal.nif`); anything else dropped is a bug.
+const REJECTED_RAW: &[&str] = &["\u{8}ERR", "\u{8}NOR"];
+
 /// Texture paths that vanilla NIFs reference (after normalisation) but
 /// the vanilla archives do not contain: leftovers of Bethesda's own data.
 const MISSING_IN_VANILLA: &[&str] = &[
@@ -686,10 +690,19 @@ fn every_nif_texture_path_resolves_or_is_known_missing() {
     let (missing, fails) = par_check(
         &paths,
         &vfs,
-        |p, bytes, st: &mut (usize, BTreeMap<String, String>)| {
+        |p,
+         bytes,
+         st: &mut (
+            usize,
+            BTreeMap<String, String>,
+            std::collections::BTreeSet<String>,
+        )| {
             let nif = Nif::parse(bytes).map_err(|e| e.to_string())?;
             for (kind, slot, raw) in nif_texture_refs(&nif) {
                 let Some(t) = sky_render::material::texture_path(&raw) else {
+                    if !raw.trim().is_empty() {
+                        st.2.insert(raw.clone());
+                    }
                     continue;
                 };
                 st.0 += 1;
@@ -709,9 +722,16 @@ fn every_nif_texture_path_resolves_or_is_known_missing() {
             for (k, v) in s.1 {
                 t.1.entry(k).or_insert(v);
             }
+            t.2.extend(s.2);
         },
     );
     report(&fails);
+    println!("rejected raw strings: {:?}", missing.2);
+    assert_eq!(
+        missing.2.iter().map(String::as_str).collect::<Vec<_>>(),
+        REJECTED_RAW,
+        "texture_path dropped a different set of strings"
+    );
     let unexpected: Vec<_> = missing
         .1
         .iter()
@@ -737,4 +757,65 @@ fn every_nif_texture_path_resolves_or_is_known_missing() {
     assert!(fails.is_empty());
     assert!(unexpected.is_empty(), "unexpected missing textures");
     assert!(stale.is_empty(), "allowlist entries that now resolve");
+}
+
+/// Census of vanilla shapes with the Refraction / Fire_Refraction flags:
+/// pure distortion surfaces (heat shimmer, no colour) are hidden by default,
+/// refraction shapes with a real colour map still draw.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn refraction_census() {
+    use sky_render::ModelOptions;
+    let vfs = vanilla_with_dlc();
+    let mut paths: Vec<&str> = vfs
+        .list("meshes/")
+        .filter(|p| p.ends_with(".nif"))
+        .collect();
+    paths.sort_unstable();
+    let debug = ModelOptions {
+        draw_effects: true,
+        ..ModelOptions::default()
+    };
+    // (shapes with the flag, of which pure distortion, meshes, drawn shapes)
+    let (c, fails) = par_check(
+        &paths,
+        &vfs,
+        |p, bytes, st: &mut (usize, usize, Vec<String>, usize)| {
+            let all = Model::from_nif_bytes_with(bytes, debug).map_err(|e| e.to_string())?;
+            let shown = Model::from_nif_bytes(bytes).map_err(|e| e.to_string())?;
+            let n = all.shapes.iter().filter(|s| s.material.refraction).count();
+            if n > 0 {
+                st.0 += n;
+                st.1 += all
+                    .shapes
+                    .iter()
+                    .filter(|s| s.material.is_pure_distortion())
+                    .count();
+                st.2.push(p.to_owned());
+            }
+            st.3 += shown
+                .shapes
+                .iter()
+                .filter(|s| s.material.refraction)
+                .count();
+            Ok(())
+        },
+        |t, s| {
+            t.0 += s.0;
+            t.1 += s.1;
+            t.2.extend(s.2);
+            t.3 += s.3;
+        },
+    );
+    report(&fails);
+    println!(
+        "refraction-flagged shapes {} in {} meshes: {} pure distortion (hidden), {} drawn with colour",
+        c.0,
+        c.2.len(),
+        c.1,
+        c.3
+    );
+    assert!(fails.is_empty());
+    assert!(c.1 > 0, "no pure distortion shapes found");
+    assert_eq!(c.0 - c.1, c.3, "coloured refraction shapes must all draw");
 }

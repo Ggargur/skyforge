@@ -234,8 +234,9 @@ impl TextureSlots {
 /// inside (`clutter/textures/x.dds`), are kept under `textures/`.
 /// Strings with control characters are not paths: `None`.
 pub fn texture_path(s: &str) -> Option<String> {
-    // Some vanilla meshes carry garbage ("\x08ERR"): not a path.
-    if s.chars().any(char::is_control) {
+    // Some vanilla meshes carry garbage ("\x08ERR"): C0 controls only; C1
+    // code points are legitimate cp1252 text (0x92 is a right quote).
+    if s.chars().any(|c| c < ' ') {
         return None;
     }
     let p = normalize_path(s.trim());
@@ -441,6 +442,27 @@ impl Material {
                 ..Material::default()
             }
         }
+    }
+
+    /// A refraction shape whose texture contributes no colour: no diffuse,
+    /// a normal map or distortion tile (`..._n`, `normal`, `vaportile*`) or
+    /// plain black. The original draws these as screen-space warping only,
+    /// so without a distortion pass they must not draw. Refraction shapes
+    /// with a real colour map are not pure distortion.
+    pub fn is_pure_distortion(&self) -> bool {
+        if !self.refraction {
+            return false;
+        }
+        let Some(d) = self.textures.diffuse.as_deref() else {
+            return true;
+        };
+        let stem = d.rsplit('/').next().unwrap_or(d);
+        let stem = stem.strip_suffix(".dds").unwrap_or(stem);
+        stem.ends_with("_n")
+            || stem.ends_with("_nrm")
+            || stem.contains("normal")
+            || stem.starts_with("vaportile")
+            || d == "textures/black.dds"
     }
 
     /// Drawn in the sorted transparent pass.
@@ -744,6 +766,19 @@ mod tests {
         assert_eq!(texture_path("\u{8}ERR"), None);
         assert_eq!(texture_path("textures\\a\u{1}b.dds"), None);
         assert_eq!(texture_path("a.dds").as_deref(), Some("textures/a.dds"));
+    }
+
+    #[test]
+    fn cp1252_characters_are_legitimate_in_paths() {
+        // Latin-1 decoding turns cp1252 0x92 (right quote) into U+0092.
+        assert_eq!(
+            texture_path("clothes\\caf\u{e9}\\bob\u{92}s \u{fc}ber.dds").as_deref(),
+            Some("textures/clothes/caf\u{e9}/bob\u{92}s \u{fc}ber.dds")
+        );
+        assert_eq!(
+            texture_path("a\u{80}b.dds").as_deref(),
+            Some("textures/a\u{80}b.dds")
+        );
     }
 
     #[test]

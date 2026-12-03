@@ -44,9 +44,11 @@ pub fn is_effect_shader(shader_type: Option<&str>) -> bool {
 }
 
 /// Whether a shape's material needs the effect path: an effect shader
-/// property, or a refraction (heat shimmer) surface.
+/// property, or a pure-distortion refraction (heat shimmer) surface.
 pub fn is_effect_material(material: &Material, shader_type: Option<&str>) -> bool {
-    material.shading == Shading::Effect || material.refraction || is_effect_shader(shader_type)
+    material.shading == Shading::Effect
+        || material.is_pure_distortion()
+        || is_effect_shader(shader_type)
 }
 
 /// Whether a shape is drawn: never under an `EditorMarker`; effect-shaded
@@ -346,13 +348,39 @@ mod tests {
     }
 
     #[test]
-    fn refraction_shapes_are_effects() {
-        let refr = Material {
-            refraction: true,
+    fn only_pure_distortion_refraction_shapes_are_effects() {
+        let with = |diffuse: Option<&str>, refraction: bool| Material {
+            refraction,
+            textures: crate::material::TextureSlots {
+                diffuse: diffuse.map(str::to_owned),
+                ..Default::default()
+            },
             ..Material::default()
         };
-        assert!(is_effect_material(&refr, None));
-        assert!(!is_effect_material(&Material::default(), None));
+        // Heat shimmer: the "diffuse" is a normal map or a distortion tile.
+        assert!(is_effect_material(
+            &with(Some("textures/effects/vaportilenormal_n.dds"), true),
+            None
+        ));
+        assert!(is_effect_material(
+            &with(Some("textures/effects/vaportile01.dds"), true),
+            None
+        ));
+        assert!(is_effect_material(
+            &with(Some("textures/black.dds"), true),
+            None
+        ));
+        assert!(is_effect_material(&with(None, true), None));
+        // Refraction flag but a real colour map: drawn, without distortion.
+        assert!(!is_effect_material(
+            &with(Some("textures/architecture/windhelm/whoutwall.dds"), true),
+            None
+        ));
+        // No refraction: ordinary.
+        assert!(!is_effect_material(
+            &with(Some("textures/effects/vaportilenormal_n.dds"), false),
+            None
+        ));
         assert!(is_effect_material(
             &Material::default(),
             Some("BSEffectShaderProperty")
