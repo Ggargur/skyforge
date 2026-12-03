@@ -12,6 +12,7 @@ pub mod model;
 pub mod sky;
 pub mod terrain;
 pub mod texture;
+pub mod water;
 
 pub use batch::{Instance, plan_frame};
 pub use cache::{AssetCache, AssetState};
@@ -24,8 +25,9 @@ pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
 pub use model::{Model, ModelOptions, SkyKind, SkyShape};
 pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};
+pub use water::{WaterLayer, WaterPlane, WaterStyle};
 pub mod gpu;
-pub use gpu::{Gpu, Offscreen, Renderer, TerrainId};
+pub use gpu::{Gpu, Offscreen, Renderer, TerrainId, WaterId};
 pub mod scene;
 pub use scene::Scene;
 pub mod residency;

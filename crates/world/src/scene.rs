@@ -164,6 +164,8 @@ pub struct CellScene {
     pub id: GlobalFormId,
     pub edid: String,
     pub lighting: Option<CellLighting>,
+    /// The cell's water plane, if it has water.
+    pub water: Option<crate::water::CellWater>,
     pub instances: Vec<Instance>,
     pub lights: Vec<LightInstance>,
     pub skipped: Vec<Skipped>,
@@ -268,6 +270,7 @@ impl World<'_> {
             id: *cell_id,
             edid: name.clone(),
             lighting,
+            water: self.cell_water(&cell, cell_loc.plugin as usize, None),
             instances: Vec::new(),
             lights: Vec::new(),
             skipped: Vec::new(),

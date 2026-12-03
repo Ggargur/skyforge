@@ -14,6 +14,7 @@ pub mod items;
 pub mod land;
 pub mod model;
 pub mod strings;
+pub mod water;
 pub mod weather;
 pub mod world;
 
@@ -21,6 +22,8 @@ pub mod world;
 mod model_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod water_tests;
 #[cfg(test)]
 mod weather_tests;
 
@@ -33,6 +36,7 @@ pub use items::{
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use model::world_model;
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
+pub use water::Watr;
 pub use weather::{Clmt, Wthr};
 pub use world::{Achr, Cell, Refr};
 
@@ -90,4 +94,5 @@ typed! {
     Ltex(Ltex) = b"LTEX",
     Clmt(Clmt) = b"CLMT",
     Wthr(Wthr) = b"WTHR",
+    Watr(Watr) = b"WATR",
 }

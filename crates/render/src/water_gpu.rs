@@ -1,0 +1,439 @@
+//! GPU side of water: one pipeline drawn after the opaque pass with the
+//! depth buffer bound read-only, a unit quad instanced per plane, and one
+//! uniform buffer per water style. A child of `gpu`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::Mat4;
+use wgpu::util::DeviceExt;
+
+use super::{DEPTH_FORMAT, Renderer};
+use crate::batch::InstanceRaw;
+use crate::mesh::Vertex;
+use crate::water::{SkyColors, WaterPlane, WaterStyle, WaterUniform};
+
+/// WGSL body of the water shader (see [`water_shader_source`]).
+pub const WATER_SHADER_BODY: &str = include_str!("water.wgsl");
+
+/// The water shader: the lighting shader's frame uniform, fog and ambient
+/// declarations, then the water body.
+pub fn water_shader_source() -> String {
+    format!(
+        "{}\n{}",
+        super::terrain::shared_prelude(),
+        WATER_SHADER_BODY
+    )
+}
+
+/// Depth bias of the water pipeline: pulls water toward the camera
+/// (reverse-Z: larger is nearer) so a plane at the land height does not
+/// z-fight with the terrain.
+pub(super) fn water_depth_bias() -> wgpu::DepthBiasState {
+    wgpu::DepthBiasState {
+        constant: 4,
+        slope_scale: 1.5,
+        clamp: 0.0,
+    }
+}
+
+/// Identifies an uploaded water plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WaterId(pub u32);
+
+struct GpuStyle {
+    style: Arc<WaterStyle>,
+    uniform: wgpu::Buffer,
+}
+
+struct GpuPlane {
+    style: usize,
+    model: InstanceRaw,
+}
+
+pub(super) struct WaterPass {
+    layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
+    pipeline: Option<wgpu::RenderPipeline>,
+    sampler: wgpu::Sampler,
+    quad_vertices: wgpu::Buffer,
+    quad_indices: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    instance_capacity: u64,
+    styles: Vec<GpuStyle>,
+    style_ids: HashMap<String, usize>,
+    planes: Vec<Option<GpuPlane>>,
+    /// Style of water meshes placed from NIFs (`BSWaterShaderProperty`).
+    mesh_style: Option<usize>,
+    /// Seconds, drives the normal-map scroll.
+    time: f32,
+}
+
+fn quad_vertex(x: f32, y: f32) -> Vertex {
+    Vertex {
+        position: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        tangent: [1.0, 0.0, 0.0, 1.0],
+        uv: [x, y],
+        color: [255; 4],
+    }
+}
+
+impl WaterPass {
+    pub(super) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> WaterPass {
+        let vis = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water"),
+            entries: &[
+                super::uniform_entry(0, vis),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                super::texture_entry(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("water"),
+            bind_group_layouts: &[Some(frame_layout), Some(&layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("water"),
+            source: wgpu::ShaderSource::Wgsl(water_shader_source().into()),
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("water"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..wgpu::SamplerDescriptor::default()
+        });
+        let verts = [
+            quad_vertex(0.0, 0.0),
+            quad_vertex(1.0, 0.0),
+            quad_vertex(1.0, 1.0),
+            quad_vertex(0.0, 1.0),
+        ];
+        let quad_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("water quad"),
+            contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let quad_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("water quad indices"),
+            contents: bytemuck::cast_slice(&[0u16, 1, 2, 0, 2, 3]),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        WaterPass {
+            layout,
+            pipeline_layout,
+            shader,
+            pipeline: None,
+            sampler,
+            quad_vertices,
+            quad_indices,
+            instances: Renderer::instance_buffer(device, 64),
+            instance_capacity: 64,
+            styles: Vec::new(),
+            style_ids: HashMap::new(),
+            planes: Vec::new(),
+            mesh_style: None,
+            time: 0.0,
+        }
+    }
+
+    pub(super) fn live(&self) -> bool {
+        self.planes.iter().any(Option::is_some)
+    }
+
+    pub(super) fn has_mesh_style(&self) -> bool {
+        self.mesh_style.is_some()
+    }
+
+    fn ensure_pipeline(&mut self, device: &wgpu::Device, color: wgpu::TextureFormat) {
+        if self.pipeline.is_some() {
+            return;
+        }
+        self.pipeline = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("water"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_water"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: water_depth_bias(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_water"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            }),
+        );
+    }
+}
+
+/// What the main pass hands the water pass.
+pub(super) struct WaterFrame<'a> {
+    pub view_proj: Mat4,
+    pub screen: (u32, u32),
+    pub sky: Option<SkyColors>,
+    /// Water meshes from the frame plan: (mesh, instance range).
+    pub meshes: &'a [(crate::batch::MeshId, std::ops::Range<u32>)],
+}
+
+impl Renderer {
+    /// Registers a water style (deduplicated by name) and returns its slot.
+    fn water_style_slot(&mut self, style: &Arc<WaterStyle>) -> usize {
+        if let Some(&i) = self.water.style_ids.get(&style.name) {
+            self.water.styles[i].style = style.clone();
+            return i;
+        }
+        let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("water style"),
+            size: size_of::<WaterUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.water.styles.push(GpuStyle {
+            style: style.clone(),
+            uniform,
+        });
+        let i = self.water.styles.len() - 1;
+        self.water.style_ids.insert(style.name.clone(), i);
+        i
+    }
+
+    /// Uploads a water plane; its noise texture must be uploaded with
+    /// [`upload_texture`](Self::upload_texture) to show ripples (flat water
+    /// until then).
+    pub fn add_water_plane(&mut self, plane: &WaterPlane) -> WaterId {
+        let style = self.water_style_slot(&plane.style);
+        self.water.planes.push(Some(GpuPlane {
+            style,
+            model: InstanceRaw {
+                model: plane.model().to_cols_array_2d(),
+            },
+        }));
+        WaterId(self.water.planes.len() as u32 - 1)
+    }
+
+    pub fn remove_water_plane(&mut self, id: WaterId) {
+        if let Some(slot) = self.water.planes.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Live water planes.
+    pub fn water_plane_count(&self) -> usize {
+        self.water.planes.iter().flatten().count()
+    }
+
+    /// The style water meshes of NIFs (`BSWaterShaderProperty`) use.
+    pub fn set_mesh_water_style(&mut self, style: &Arc<WaterStyle>) {
+        let slot = self.water_style_slot(style);
+        self.water.mesh_style = Some(slot);
+    }
+
+    /// Water animation clock, in seconds.
+    pub fn set_water_time(&mut self, seconds: f32) {
+        self.water.time = seconds;
+    }
+
+    /// Whether the noise texture of a style is on the GPU.
+    pub fn water_style_ready(&self, style: &WaterStyle) -> bool {
+        style
+            .noise_texture
+            .as_deref()
+            .is_none_or(|p| self.textures.contains_key(p))
+    }
+
+    /// Prepares the pipeline and instance data; call before the pass.
+    pub(super) fn prepare_water(&mut self, frame: &WaterFrame<'_>) -> bool {
+        if !self.water.live() && frame.meshes.is_empty() {
+            return false;
+        }
+        self.water.ensure_pipeline(&self.device, self.color_format);
+        let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
+        planes.sort_by_key(|p| p.style);
+        let raw: Vec<InstanceRaw> = planes.iter().map(|p| p.model).collect();
+        let need = raw.len() as u64;
+        if need > self.water.instance_capacity {
+            self.water.instance_capacity = need.next_power_of_two();
+            self.water.instances =
+                Self::instance_buffer(&self.device, self.water.instance_capacity);
+        }
+        if need > 0 {
+            self.queue
+                .write_buffer(&self.water.instances, 0, bytemuck::cast_slice(&raw));
+        }
+        let inv = frame.view_proj.inverse();
+        for gs in &self.water.styles {
+            let u = gs
+                .style
+                .uniform(self.space, inv, frame.sky, self.water.time, frame.screen);
+            self.queue
+                .write_buffer(&gs.uniform, 0, bytemuck::bytes_of(&u));
+        }
+        true
+    }
+
+    fn water_bind_group(&self, style: usize, depth: &wgpu::TextureView) -> wgpu::BindGroup {
+        let gs = &self.water.styles[style];
+        let noise = gs
+            .style
+            .noise_texture
+            .as_deref()
+            .and_then(|p| self.textures.get(p))
+            .map_or(&self.fallbacks.flat_normal, |t| &t.data);
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("water"),
+            layout: &self.water.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: gs.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(noise),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.water.sampler),
+                },
+            ],
+        })
+    }
+
+    /// Records the water into `pass` (frame group set, instance slot 1 is
+    /// switched here).
+    pub(super) fn draw_water(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        depth: &wgpu::TextureView,
+        frame: &WaterFrame<'_>,
+        plan_instances: &wgpu::Buffer,
+    ) {
+        let Some(pipe) = &self.water.pipeline else {
+            return;
+        };
+        pass.set_pipeline(pipe);
+        // Planes, grouped by style (instances were sorted the same way).
+        let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
+        planes.sort_by_key(|p| p.style);
+        if !planes.is_empty() {
+            pass.set_vertex_buffer(0, self.water.quad_vertices.slice(..));
+            pass.set_vertex_buffer(1, self.water.instances.slice(..));
+            pass.set_index_buffer(self.water.quad_indices.slice(..), wgpu::IndexFormat::Uint16);
+            let mut i = 0usize;
+            while i < planes.len() {
+                let style = planes[i].style;
+                let mut j = i;
+                while j < planes.len() && planes[j].style == style {
+                    j += 1;
+                }
+                let group = self.water_bind_group(style, depth);
+                pass.set_bind_group(1, &group, &[]);
+                pass.draw_indexed(0..6, 0, i as u32..j as u32);
+                i = j;
+            }
+        }
+        // Water meshes from NIFs.
+        if let Some(style) = self.water.mesh_style
+            && !frame.meshes.is_empty()
+        {
+            let group = self.water_bind_group(style, depth);
+            pass.set_bind_group(1, &group, &[]);
+            pass.set_vertex_buffer(1, plan_instances.slice(..));
+            for (mesh, range) in frame.meshes {
+                let Some(m) = self.meshes.get(mesh.0 as usize).and_then(Option::as_ref) else {
+                    continue;
+                };
+                pass.set_vertex_buffer(0, m.vertices.slice(..));
+                pass.set_index_buffer(m.indices.slice(..), m.format);
+                pass.draw_indexed(0..m.index_count, 0, range.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn water_pipeline_biases_toward_the_camera() {
+        let b = water_depth_bias();
+        assert!(b.constant > 0 && b.slope_scale > 0.0);
+    }
+
+    #[test]
+    fn water_shader_parses_and_validates() {
+        let src = water_shader_source();
+        assert!(src.contains("struct Frame") && src.contains("fn apply_fog"));
+        let module = naga::front::wgsl::parse_str(&src).expect("parse");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("validate");
+    }
+
+    #[test]
+    fn water_uniform_matches_the_rust_block() {
+        let module = naga::front::wgsl::parse_str(&water_shader_source()).expect("parse");
+        let mut layouter = naga::proc::Layouter::default();
+        layouter.update(module.to_ctx()).expect("layout");
+        let size = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Water"))
+            .map(|(h, _)| layouter[h].size as usize);
+        assert_eq!(size, Some(size_of::<WaterUniform>()));
+    }
+}

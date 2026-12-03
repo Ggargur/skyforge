@@ -13,7 +13,7 @@ use sky_loadorder::GlobalFormId;
 use sky_render::terrain::{
     TerrainInput, TerrainLayer, TerrainMesh, TerrainQuadInput, TerrainTexture, build_terrain,
 };
-use sky_render::{Instance, Lighting, PointLight, Scene};
+use sky_render::{Instance, Lighting, PointLight, Scene, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::{LandTexture, Landscape, World};
 
@@ -64,6 +64,8 @@ pub struct LoadedCell {
     pub instances: Vec<Instance>,
     pub lights: Vec<PointLight>,
     pub terrain: Option<TerrainMesh>,
+    /// The cell's water plane, when it has water that can show.
+    pub water: Option<WaterPlane>,
     /// Highest landscape point, for placing the camera.
     pub max_height: Option<f32>,
 }
@@ -84,7 +86,21 @@ pub fn load_cell(world: &World<'_>, ws: GlobalFormId, x: i32, y: i32) -> Result<
         .as_ref()
         .and_then(|l| l.heights.as_ref())
         .and_then(|h| h.iter().copied().reduce(f32::max));
+    let land_min = cell
+        .land
+        .as_ref()
+        .and_then(|l| l.heights.as_ref())
+        .and_then(|h| h.iter().copied().reduce(f32::min));
+    let water = cell.scene.water.and_then(|w| {
+        if !crate::water::plane_visible(w.height, land_min) {
+            return None;
+        }
+        let id = w.water_type?;
+        let style = crate::water::style_of(world, id)?;
+        Some(crate::water::exterior_plane(&w, style, (x, y)))
+    });
     Ok(LoadedCell {
+        water,
         edid: cell.scene.edid.clone(),
         instances: adapt::instances(&cell.scene),
         lights: adapt::point_lights(&cell.scene),
@@ -99,6 +115,8 @@ pub struct ExteriorSetup {
     pub worldspace: GlobalFormId,
     pub edid: String,
     pub vfs: Arc<Vfs>,
+    /// Style for NIF water meshes (`DefaultWater`).
+    pub mesh_water: Option<Arc<sky_render::WaterStyle>>,
     /// Camera start: above the centre of the start cell, facing north.
     pub spawn: adapt::Spawn,
     /// Indexing and mounting time.
@@ -131,7 +149,9 @@ pub fn open_worldspace(
     let start = load_cell(&world, ws, at.0, at.1)?;
     let ground = start.max_height.or(info.default_land_height).unwrap_or(0.0);
     let centre = (Vec2::new(at.0 as f32, at.1 as f32) + 0.5) * sky_world::CELL_SIZE;
+    let mesh_water = crate::water::default_style(&world);
     Ok(ExteriorSetup {
+        mesh_water,
         world: Arc::new(world),
         worldspace: ws,
         edid: info.edid,
@@ -208,6 +228,9 @@ impl ExteriorStream {
                     if let Some(t) = c.terrain.take() {
                         scene.add_terrain(terrain_key(g), t);
                     }
+                    if let Some(w) = c.water.take() {
+                        scene.add_water(terrain_key(g), w);
+                    }
                     scene.add_instances(c.instances.iter().cloned());
                     self.lights_dirty |= !c.lights.is_empty();
                     self.cells.insert(g, c);
@@ -220,6 +243,7 @@ impl ExteriorStream {
 
     fn unload(&mut self, scene: &mut Scene, g: Grid) {
         scene.remove_terrain(terrain_key(g));
+        scene.remove_water(terrain_key(g));
         let Some(c) = self.cells.remove(&g) else {
             return;
         };

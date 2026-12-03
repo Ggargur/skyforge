@@ -6,3 +6,4 @@ pub mod load;
 pub mod setup;
 pub mod sky;
 pub mod stream;
+pub mod water;

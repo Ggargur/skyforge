@@ -17,8 +17,11 @@ use crate::texture::TextureUpload;
 mod sky_pass;
 #[path = "terrain_gpu.rs"]
 mod terrain;
+#[path = "water_gpu.rs"]
+mod water_pass;
 pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
+pub use water_pass::{WaterId, water_shader_source};
 
 /// Depth format (reverse-Z: cleared to 0, nearer is greater).
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -136,6 +139,8 @@ pub struct Renderer {
     terrain: terrain::TerrainPass,
     /// Sky dome and sun, drawn before everything else.
     sky: sky_pass::SkyPass,
+    /// Water planes and meshes, drawn after everything opaque.
+    water: water_pass::WaterPass,
 }
 
 fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
@@ -261,6 +266,7 @@ impl Renderer {
         };
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
+        let water = water_pass::WaterPass::new(&device, &frame_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
         Renderer {
@@ -287,6 +293,7 @@ impl Renderer {
             depth: None,
             terrain,
             sky,
+            water,
         }
     }
 
@@ -631,7 +638,7 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let v = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -665,9 +672,28 @@ impl Renderer {
                 bytemuck::cast_slice(&plan.instances),
             );
         }
+        // Water meshes (NIF `BSWaterShaderProperty`) are drawn by the water
+        // pass; everything else by the main pass.
+        let is_water = |r: &Self, b: &crate::batch::Batch| {
+            r.material(b.material)
+                .is_some_and(|m| m.material.shading == crate::material::Shading::Water)
+        };
+        let water_meshes: Vec<(crate::batch::MeshId, std::ops::Range<u32>)> =
+            if self.water.has_mesh_style() {
+                plan.opaque
+                    .iter()
+                    .chain(&plan.blended)
+                    .filter(|b| is_water(self, b))
+                    .map(|b| (b.mesh, b.instances.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
         // Make sure every pipeline exists before the pass borrows `self`.
         for b in plan.opaque.iter().chain(&plan.blended) {
-            if let Some(m) = self.material(b.material) {
+            if let Some(m) = self.material(b.material)
+                && m.material.shading != crate::material::Shading::Water
+            {
                 let key = m.material.pipeline_key();
                 self.pipeline(key);
             }
@@ -677,6 +703,13 @@ impl Renderer {
                 .ensure_pipeline(&self.device, self.color_format);
         }
         self.prepare_sky();
+        let water_frame = water_pass::WaterFrame {
+            view_proj: camera.view_projection(aspect),
+            screen: (w, h),
+            sky: self.sky_colors(),
+            meshes: &water_meshes,
+        };
+        let water_on = self.prepare_water(&water_frame);
         let depth = self.depth_view(w, h);
         let mut enc = self
             .device
@@ -719,6 +752,9 @@ impl Renderer {
                 ) else {
                     continue;
                 };
+                if mat.material.shading == crate::material::Shading::Water {
+                    continue;
+                }
                 let Some(pipe) = self.pipelines.get(&mat.material.pipeline_key()) else {
                     continue;
                 };
@@ -728,6 +764,32 @@ impl Renderer {
                 pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
                 pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
             }
+        }
+        if water_on {
+            // A second pass so the depth buffer can be sampled: it is bound
+            // read-only (no depth writes) while water tests against it.
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("water"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            self.draw_water(&mut pass, &depth, &water_frame, &self.instance_buffer);
         }
         self.queue.submit([enc.finish()]);
     }

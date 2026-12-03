@@ -1,7 +1,7 @@
 //! A NIF file decoded into GPU-ready shapes (CPU side, runs on workers).
 
 use glam::Mat4;
-use sky_nif::{BSSkyShaderProperty, Mesh, Nif};
+use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Mesh, Nif};
 
 use crate::error::Result;
 use crate::material::{Material, Shading};
@@ -219,6 +219,17 @@ impl Model {
                 if keep_sky_shape(marker, opts) {
                     let shape = SkyShape::from_property(sky);
                     parts.push((mesh, Material::default(), Some(shape)));
+                }
+                continue;
+            }
+            if nif
+                .get_ref::<BSWaterShaderProperty>(mesh.shader_property)
+                .is_some()
+            {
+                // Water surfaces (streams, waterfalls): drawn by the water
+                // pass when the renderer has a style for them, else hidden.
+                if !marker {
+                    parts.push((mesh, Material::water(), None));
                 }
                 continue;
             }

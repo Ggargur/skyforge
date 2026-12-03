@@ -145,6 +145,7 @@ fn pack_and_translate_every_vanilla_nif() {
                 match s.material.shading {
                     sky_render::material::Shading::Lit => st.lit += 1,
                     sky_render::material::Shading::Effect => st.effect += 1,
+                    sky_render::material::Shading::Water => st.effect += 1,
                 }
                 st.blended += usize::from(s.material.is_blended());
                 st.alpha_tested += usize::from(s.material.alpha.test.is_some());

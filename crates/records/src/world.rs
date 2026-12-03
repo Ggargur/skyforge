@@ -54,6 +54,13 @@ pub struct CellGrid {
     pub flags: Option<u32>,
 }
 
+/// `CELL` `DATA` flags (UESP).
+pub const CELL_INTERIOR: u16 = 0x0001;
+/// The cell has water (interiors: at `XCLW`; exteriors: the cell's `XCLW`
+/// or else the worldspace default height).
+pub const CELL_HAS_WATER: u16 = 0x0002;
+pub const CELL_NO_LOD_WATER: u16 = 0x0008;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Cell<'a> {
     pub form_id: u32,
@@ -63,6 +70,10 @@ pub struct Cell<'a> {
     pub flags: Option<u16>,
     pub lighting: Option<CellLighting<'a>>,
     pub grid: Option<CellGrid>,
+    /// `XCLW`: water height (a huge value such as `f32::MAX` means none).
+    pub water_height: Option<f32>,
+    /// `XCWT`: water type (`WATR`).
+    pub water_type: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -97,6 +108,8 @@ impl<'a> RecordView<'a> for Cell<'a> {
                         Ok(CellGrid { x, y, flags })
                     })?);
                 }
+                b"XCLW" => v.water_height = Some(parse(d, |c| c.f32())?),
+                b"XCWT" => v.water_type = Some(parse(d, |c| c.form())?),
                 b"XCLL" => {
                     check_size(d, &[40, 64, 92])?;
                     let mut c = Cursor::new(d);

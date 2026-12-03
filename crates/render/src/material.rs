@@ -250,6 +250,8 @@ pub enum Shading {
     #[default]
     Lit,
     Effect,
+    /// `BSWaterShaderProperty`: drawn by the water pass.
+    Water,
 }
 
 /// Everything the renderer needs to draw one shape's surface.
@@ -399,6 +401,16 @@ impl Material {
         };
         m.apply_flags(shader.shader_flags1, shader.shader_flags2);
         m
+    }
+
+    /// A water-shader surface: the water pass supplies all shading.
+    pub fn water() -> Material {
+        Material {
+            shading: Shading::Water,
+            two_sided: true,
+            z_write: false,
+            ..Material::default()
+        }
     }
 
     /// Material of a decoded shape, resolving its property references.

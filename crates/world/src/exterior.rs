@@ -260,6 +260,16 @@ impl World<'_> {
             id: cell_id,
             edid: cell.edid.to_string(),
             lighting,
+            water: self.cell_water(
+                &cell,
+                cell_loc.plugin as usize,
+                Some((
+                    world,
+                    self.worldspace(world)
+                        .ok()
+                        .and_then(|w| w.default_water_height),
+                )),
+            ),
             instances: Vec::new(),
             lights: Vec::new(),
             skipped: Vec::new(),

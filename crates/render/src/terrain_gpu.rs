@@ -18,6 +18,12 @@ pub const TERRAIN_SHADER_BODY: &str = include_str!("terrain.wgsl");
 /// lighting shader, then the landscape body. Sharing the declarations keeps
 /// one frame uniform for both pipelines.
 pub fn terrain_shader_source() -> String {
+    format!("{}\n{}", shared_prelude(), TERRAIN_SHADER_BODY)
+}
+
+/// The frame uniform declaration, distance fog and ambient cube lookup of
+/// the lighting shader, for the passes with their own shaders.
+pub(super) fn shared_prelude() -> String {
     let start = super::SHADER.find("struct PointLight").unwrap_or(0);
     let frame = super::SHADER[start..]
         .find("struct Frame")
@@ -49,11 +55,10 @@ pub fn terrain_shader_source() -> String {
             "fn ambient_light(n: vec3<f32>) -> vec3<f32> {\n    return frame.ambient.rgb;\n}\n",
         );
     format!(
-        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}\n{}",
+        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}",
         &super::SHADER[start..end],
         fog,
-        ambient,
-        TERRAIN_SHADER_BODY
+        ambient
     )
 }
 
