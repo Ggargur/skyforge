@@ -249,6 +249,10 @@ pub struct Wrld<'a> {
     pub water: Option<FormRef>,
     /// `CNAM`: climate.
     pub climate: Option<FormRef>,
+    /// `NAM3`: LOD water type.
+    pub lod_water: Option<FormRef>,
+    /// `NAM4`: LOD water height.
+    pub lod_water_height: Option<f32>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -269,6 +273,8 @@ impl<'a> RecordView<'a> for Wrld<'a> {
                 b"DNAM" => v.land_data = Some(parse(d, |c| Ok([c.f32()?, c.f32()?]))?),
                 b"NAM2" => v.water = Some(parse(d, |c| c.form())?),
                 b"CNAM" => v.climate = Some(parse(d, |c| c.form())?),
+                b"NAM3" => v.lod_water = Some(parse(d, |c| c.form())?),
+                b"NAM4" => v.lod_water_height = Some(parse(d, |c| c.f32())?),
                 _ => return Ok(false),
             }
             Ok(true)
