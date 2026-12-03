@@ -24,7 +24,7 @@ use clap::Parser;
 use glam::{Mat4, Vec3};
 use sky_game::adapt::Spawn;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
-use sky_game::setup::{CellSetup, load_cell};
+use sky_game::setup::CellSetup;
 use sky_game::sky::{DEFAULT_TIME_SCALE, Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
 use sky_render::{
@@ -81,6 +81,14 @@ struct Args {
     /// effect shader path they show as white or pink geometry.
     #[arg(long)]
     draw_effects: bool,
+    /// Draw a water plane in interiors with the has-water flag, at the
+    /// cell's XCLW height. Off by default: the rule is unverified (#36).
+    #[arg(long)]
+    interior_water_planes: bool,
+    /// Draw BSWaterShaderProperty meshes (streams, pools, falls) with the
+    /// default water shading. Off by default: unverified (#36).
+    #[arg(long)]
+    draw_nif_water: bool,
     /// Loader threads per asset kind.
     #[arg(long, default_value_t = 4)]
     threads: usize,
@@ -151,6 +159,7 @@ struct App {
     /// and the style of NIF water meshes.
     water_plane: Option<sky_render::WaterPlane>,
     mesh_water: Option<Arc<sky_render::WaterStyle>>,
+    draw_nif_water: bool,
     /// Cell being assembled on a worker thread; the window opens first.
     pending: Option<Receiver<Result<CellSetup>>>,
     lighting: Lighting,
@@ -279,7 +288,7 @@ impl App {
         self.vfs = Some(setup.vfs);
         self.instances = setup.instances;
         self.water_plane = setup.water;
-        self.mesh_water = setup.mesh_water;
+        self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
     }
 
     /// Takes the opened worldspace from the worker, if any.
@@ -327,7 +336,7 @@ impl App {
                 return;
             }
         }
-        self.mesh_water = setup.mesh_water.clone();
+        self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.exterior = Some(ExteriorStream::new(
             Arc::clone(&setup.world),
@@ -625,7 +634,17 @@ fn main() -> Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(load_cell(&data, plugins.as_deref(), ini.as_deref(), &cell));
+            let opts = sky_game::water::WaterOptions {
+                interior_planes: args.interior_water_planes,
+                nif_meshes: args.draw_nif_water,
+            };
+            let _ = tx.send(sky_game::setup::load_cell_with(
+                &data,
+                plugins.as_deref(),
+                ini.as_deref(),
+                &cell,
+                opts,
+            ));
         });
         (None, Some(rx))
     } else {
@@ -666,6 +685,7 @@ fn main() -> Result<()> {
         instances,
         water_plane: None,
         mesh_water: None,
+        draw_nif_water: args.draw_nif_water,
         pending,
         lighting: Lighting::default(),
         selector: LightSelector::new(64.0),

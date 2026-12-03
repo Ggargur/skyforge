@@ -5,13 +5,24 @@
 //! `WATR` wind speed unit, depth range) are not documented anywhere public;
 //! they were tuned by eye against the original's look and are marked as
 //! such. The colours, wind directions and speeds, and the `DefaultWater`
-//! fallback are data.
+//! fallback are data. Everything else (fog far as depth range, opacity 0.9)
+//! is not faithful: see the unverified notes in `sky_records::water`.
 
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use sky_render::{WaterLayer, WaterPlane, WaterStyle};
 use sky_world::{CELL_SIZE, WaterType, World};
+
+/// Opt-in water features that are off by default because their semantics
+/// are unverified (see #36).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WaterOptions {
+    /// Draw a plane for interiors with the has-water flag (at `XCLW`).
+    pub interior_planes: bool,
+    /// Draw `BSWaterShaderProperty` meshes with the default water style.
+    pub nif_meshes: bool,
+}
 
 /// UV units per world unit of the three noise layers (tuned by eye).
 pub const LAYER_SCALES: [f32; 3] = [1.0 / 2048.0, 1.0 / 1024.0, 1.0 / 640.0];
@@ -43,7 +54,8 @@ pub fn style(w: &WaterType) -> WaterStyle {
         deep: rgb(v.deep_color),
         reflection: rgb(v.reflection_color),
         depth_range: (v.fog_far * 0.25).clamp(96.0, 512.0),
-        fog_near: v.fog_near,
+        // Offset 28 reads 0 in every record: unverified, not used.
+        fog_near: 0.0,
         fog_far: v.fog_far.max(1.0),
         fog_amount: v.fog_amount.clamp(0.0, 1.0),
         fresnel_amount: v.fresnel_amount.clamp(0.0, 1.0),
@@ -133,6 +145,12 @@ mod tests {
                 ..WaterVisual::default()
             },
         }
+    }
+
+    #[test]
+    fn unverified_water_features_are_off_by_default() {
+        let o = WaterOptions::default();
+        assert!(!o.interior_planes && !o.nif_meshes);
     }
 
     #[test]

@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sky_game::exterior::{ExteriorStream, open_worldspace};
-use sky_game::setup::load_cell;
 use sky_game::sky::{Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
 use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace, plan_frame};
@@ -88,7 +87,7 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
     if let Some(s) = setup
         .mesh_water
         .clone()
-        .filter(|_| std::env::var_os("NO_MESH_WATER").is_none())
+        .filter(|_| std::env::var_os("DRAW_NIF_WATER").is_some())
     {
         scene.set_water_mesh_style(s);
     }
@@ -211,7 +210,12 @@ fn renders_whiterun_creek_at_noon() {
 fn renders_an_interior_with_water() {
     let cell = std::env::var("WATER_CELL").unwrap_or_else(|_| "DeepwoodRedoubt01".to_owned());
     let gpu = gpu();
-    let setup = load_cell(&data_dir(), None, None, &cell).expect("load cell");
+    let opts = sky_game::water::WaterOptions {
+        interior_planes: true,
+        nif_meshes: std::env::var_os("DRAW_NIF_WATER").is_some(),
+    };
+    let setup =
+        sky_game::setup::load_cell_with(&data_dir(), None, None, &cell, opts).expect("load cell");
     let water = setup.water.clone().expect("cell has water");
     println!(
         "{cell}: water at z {} over {:?}..{:?}, style {}",
@@ -226,7 +230,7 @@ fn renders_an_interior_with_water() {
     if let Some(s) = setup
         .mesh_water
         .clone()
-        .filter(|_| std::env::var_os("NO_MESH_WATER").is_none())
+        .filter(|_| std::env::var_os("DRAW_NIF_WATER").is_some())
     {
         scene.set_water_mesh_style(s);
     }

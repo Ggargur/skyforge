@@ -12,6 +12,7 @@ use sky_world::World;
 
 use crate::adapt::{self, Spawn};
 use crate::load;
+use crate::water::WaterOptions;
 
 /// A cell ready to hand to the renderer.
 pub struct CellSetup {
@@ -39,6 +40,17 @@ pub fn load_cell(
     ini: Option<&Path>,
     cell: &str,
 ) -> Result<CellSetup> {
+    load_cell_with(data, plugins_txt, ini, cell, WaterOptions::default())
+}
+
+/// [`load_cell`] with the opt-in water features of `water`.
+pub fn load_cell_with(
+    data: &Path,
+    plugins_txt: Option<&Path>,
+    ini: Option<&Path>,
+    cell: &str,
+    water: WaterOptions,
+) -> Result<CellSetup> {
     let t0 = Instant::now();
     let plugins = load::resolve_plugins(data, plugins_txt)?;
     let names: Vec<&str> = plugins.iter().map(String::as_str).collect();
@@ -56,7 +68,7 @@ pub fn load_cell(
     let mut lighting = adapt::cell_lighting(scene.lighting.as_ref());
     lighting.points = adapt::point_lights(&scene);
     let instances = adapt::instances(&scene);
-    let water = scene.water.and_then(|w| {
+    let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
         let style = crate::water::style_of(&world, w.water_type?)?;
         let pts = instances
             .iter()
@@ -67,7 +79,7 @@ pub fn load_cell(
         Some(crate::water::interior_plane(w.height, style, bounds))
     });
     Ok(CellSetup {
-        water,
+        water: water_plane,
         mesh_water: crate::water::default_style(&world),
         edid: scene.edid.clone(),
         vfs: Arc::new(vfs),

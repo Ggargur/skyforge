@@ -26,6 +26,17 @@ pub fn water_shader_source() -> String {
     )
 }
 
+/// Depth bias of the water pipeline: pulls water toward the camera
+/// (reverse-Z: larger is nearer) so a plane at the land height does not
+/// z-fight with the terrain.
+pub(super) fn water_depth_bias() -> wgpu::DepthBiasState {
+    wgpu::DepthBiasState {
+        constant: 4,
+        slope_scale: 1.5,
+        clamp: 0.0,
+    }
+}
+
 /// Identifies an uploaded water plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WaterId(pub u32);
@@ -181,7 +192,7 @@ impl WaterPass {
                     depth_write_enabled: Some(false),
                     depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                     stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
+                    bias: water_depth_bias(),
                 }),
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
@@ -393,6 +404,12 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_pipeline_biases_toward_the_camera() {
+        let b = water_depth_bias();
+        assert!(b.constant > 0 && b.slope_scale > 0.0);
+    }
 
     #[test]
     fn water_shader_parses_and_validates() {

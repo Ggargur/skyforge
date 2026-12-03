@@ -10,7 +10,9 @@
 //! wind direction (degrees) and speed triples decode to sensible values in
 //! every record. Names of the other floats are best guesses from the CK
 //! dialog and from how the values vary between water types; they are marked
-//! "guess" and kept in [`WaterVisual::tail`] as raw floats where unnamed.
+//! "guess" (unverified: offset 28 reads 0 everywhere while offset 16 reads
+//! 1000..2700, so the fog near/far names may be misassigned; xEdit's order
+//! could not be checked offline) and kept in [`WaterVisual::tail`] as raw floats where unnamed.
 
 use std::borrow::Cow;
 
