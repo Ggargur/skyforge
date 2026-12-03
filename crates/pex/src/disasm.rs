@@ -53,7 +53,7 @@ impl D<'_> {
         for _ in 0..depth {
             self.out.push_str("  ");
         }
-        self.out.push_str(text.as_ref());
+        self.out.push_str(text.as_ref().trim_end());
         self.out.push('\n');
     }
 

@@ -25,6 +25,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
 | `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
+| `sky-pex` | Papyrus PEX (compiled script) reader, writer (byte-exact round trip) and disassembler |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
 | `sky-records` | Zero-copy typed record views with byte-exact round trip; localized string tables |
 | `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly |

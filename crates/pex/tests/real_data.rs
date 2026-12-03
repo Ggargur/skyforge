@@ -4,7 +4,7 @@
 use sky_bsa::Archive;
 use sky_pex::{Opcode, Pex};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const VANILLA: [&str; 4] = [
@@ -18,7 +18,7 @@ fn data_dir() -> Option<PathBuf> {
     std::env::var_os("SKYRIM_DATA").map(PathBuf::from)
 }
 
-fn vanilla_archives(dir: &PathBuf) -> Vec<PathBuf> {
+fn vanilla_archives(dir: &Path) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -98,4 +98,36 @@ fn every_vanilla_pex_parses_and_round_trips() {
     }
     assert!(total > 0, "no .pex found");
     assert!(failures.is_empty(), "{} failures", failures.len());
+}
+
+fn read_script(dir: &Path, name: &str) -> Vec<u8> {
+    let archive = Archive::open(dir.join("Skyrim - Misc.bsa")).expect("open Misc.bsa");
+    let entry = archive.get(name).expect("script present");
+    archive.read(entry).expect("read").into_owned()
+}
+
+#[test]
+#[ignore]
+fn disassembles_well_known_scripts() {
+    let Some(dir) = data_dir() else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = read_script(&dir, "scripts/defaultequipitemonload.pex");
+    let pex = Pex::parse(&data).expect("parse");
+    let text = sky_pex::disassemble(&pex);
+    eprintln!("{text}");
+    assert!(text.contains(".object defaultEquipItemOnLoad"));
+    assert!(text.contains("CallMethod"));
+
+    let data = read_script(&dir, "scripts/actor.pex");
+    let pex = Pex::parse(&data).expect("parse");
+    let text = sky_pex::disassemble(&pex);
+    assert!(text.contains(".object Actor ObjectReference"));
+    assert!(text.contains(".function GetActorBase native"));
+
+    // Truncation sweep over a real script: always an error, never a panic.
+    for n in (0..data.len()).step_by(7) {
+        assert!(Pex::parse(&data[..n]).is_err());
+    }
 }
