@@ -7,7 +7,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-const VANILLA: [&str; 4] = ["Update.bsa", "Dawnguard.bsa", "HearthFires.bsa", "Dragonborn.bsa"];
+const VANILLA: [&str; 4] = [
+    "Update.bsa",
+    "Dawnguard.bsa",
+    "HearthFires.bsa",
+    "Dragonborn.bsa",
+];
 
 fn data_dir() -> Option<PathBuf> {
     std::env::var_os("SKYRIM_DATA").map(PathBuf::from)
@@ -18,7 +23,9 @@ fn vanilla_archives(dir: &PathBuf) -> Vec<PathBuf> {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with("Skyrim - ") && name.ends_with(".bsa") || VANILLA.contains(&name.as_str()) {
+            if name.starts_with("Skyrim - ") && name.ends_with(".bsa")
+                || VANILLA.contains(&name.as_str())
+            {
                 v.push(e.path());
             }
         }
@@ -65,7 +72,11 @@ fn every_vanilla_pex_parses_and_round_trips() {
                             .states
                             .iter()
                             .flat_map(|s| s.functions.iter().map(|f| &f.function))
-                            .chain(o.properties.iter().flat_map(|p| p.getter().into_iter().chain(p.setter())));
+                            .chain(
+                                o.properties
+                                    .iter()
+                                    .flat_map(|p| p.getter().into_iter().chain(p.setter())),
+                            );
                         for f in funcs {
                             for i in &f.instructions {
                                 *hist.entry(i.op).or_default() += 1;

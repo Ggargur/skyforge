@@ -53,3 +53,27 @@ fn truncation_reports_offset() {
     let err = Pex::parse(&bytes[..bytes.len() - 3]).unwrap_err();
     assert!(err.offset() <= bytes.len());
 }
+
+#[test]
+fn disassembles_sample() {
+    let pex = Pex::parse(&common::sample()).expect("parse");
+    let text = sky_pex::disassemble(&pex);
+    for needle in [
+        ".source \"Sample.psc\"",
+        ".object Sample ObjectReference",
+        ".autoState",
+        ".variable ::x_var Int",
+        ".initialValue Int 42",
+        ".property Prop Int",
+        ".autoVar ::x_var",
+        ".function OnActivate",
+        "IAdd ::temp x 7",
+        "CallStatic Debug Notification ::temp \"hello\"",
+        "CallMethod GetState x ::temp",
+        "Return 5",
+        ".function GetState native",
+        ".endObject",
+    ] {
+        assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+    }
+}
