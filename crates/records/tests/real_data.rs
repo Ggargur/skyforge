@@ -185,3 +185,51 @@ fn decode_all_supported_records() {
     assert_eq!(name, Some("Iron Sword"));
     assert_eq!(total_failures, 0, "decode failures");
 }
+
+#[test]
+#[ignore]
+fn climates_and_weathers_decode_and_round_trip() {
+    use sky_records::weather::{TimeOfDay, WeatherColor};
+    use sky_records::{Clmt, Wthr};
+
+    let dir = data_dir();
+    let plugin = Plugin::open(dir.join("Skyrim.esm")).expect("Skyrim.esm");
+    let (mut climates, mut weathers, mut full_tables) = (0, 0, 0);
+    for rec in plugin.records().filter_map(Result::ok) {
+        let body = RecordBody::new(&rec).expect("body");
+        match rec.signature().to_string().as_str() {
+            "CLMT" => {
+                let c = Clmt::decode(&body, false).expect("CLMT");
+                assert_eq!(c.subrecords_raw(), body.data(), "{}", c.edid);
+                assert!(c.timing.is_some() && !c.weathers.is_empty(), "{}", c.edid);
+                climates += 1;
+            }
+            "WTHR" => {
+                let w = Wthr::decode(&body, false).expect("WTHR");
+                assert_eq!(w.subrecords_raw(), body.data(), "{}", w.edid);
+                assert!(w.fog.is_some() && w.data.is_some(), "{}", w.edid);
+                if w.colors.len() == 17 {
+                    full_tables += 1;
+                    assert_eq!(w.directional_ambient.len(), 4, "{}", w.edid);
+                }
+                if w.edid == "SkyrimClear" {
+                    // Stars show at night only; the day sky is blue.
+                    let day = w
+                        .color(WeatherColor::SkyUpper, TimeOfDay::Day)
+                        .expect("sky");
+                    assert!(day[2] > day[0]);
+                    assert_eq!(
+                        w.color(WeatherColor::Stars, TimeOfDay::Night),
+                        Some([255, 255, 255, 0])
+                    );
+                    assert_eq!(w.cloud_textures.len(), 12);
+                }
+                weathers += 1;
+            }
+            _ => {}
+        }
+    }
+    println!("{climates} climates, {weathers} weathers, {full_tables} with 17 colour slots");
+    assert_eq!((climates, weathers), (6, 84));
+    assert!(full_tables >= 72);
+}

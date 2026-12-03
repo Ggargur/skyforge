@@ -29,8 +29,8 @@ pub const DOME_RADIUS: f32 = 480.0;
 pub const SUN_DISTANCE: f32 = 400.0;
 
 /// Half-size of the sun disc and of its glare, as angular tangents.
-pub const SUN_HALF_SIZE: f32 = 0.055;
-pub const GLARE_HALF_SIZE: f32 = 0.45;
+pub const SUN_HALF_SIZE: f32 = 0.6;
+pub const GLARE_HALF_SIZE: f32 = 1.6;
 
 /// One weather cloud layer for this frame.
 #[derive(Debug, Clone, PartialEq)]

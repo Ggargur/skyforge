@@ -20,6 +20,10 @@
 //!   same arc is traced by the moon over `[sunset_end, sunrise_begin]`. It
 //!   rises in the east (+X) and sets in the west, culminating `SUN_TILT`
 //!   radians toward the south. UNVERIFIED (the real arc and tilt).
+//! * Stars: the authored `Stars` colour scaled by the night weight (several
+//!   vanilla weathers author white stars at every time of day, so something
+//!   else must hide them by day; the original's rule is not documented).
+//!   UNVERIFIED.
 //! * Cloud speed bytes: `(byte - 127) / 127 * CLOUD_SPEED_UV_PER_SECOND` UV
 //!   units per game-time second is a visual estimate. UNVERIFIED.
 
@@ -306,7 +310,7 @@ pub fn sky_state(weather: &Weather, timing: &Timing, hour: f32) -> SkyState {
         sun_color: color(WeatherColor::Sun),
         sun_disc: color(WeatherColor::Sun),
         sun_glare: color(WeatherColor::SunGlare),
-        stars: color(WeatherColor::Stars),
+        stars: color(WeatherColor::Stars).map(|c| c * w.night),
         sunlight: color(WeatherColor::Sunlight),
         ambient_cube,
         fog,

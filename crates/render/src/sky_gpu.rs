@@ -323,6 +323,8 @@ impl Renderer {
         };
         let space = self.space;
         let mut draws = Vec::new();
+        // Clouds are drawn after the sun so they can cover it.
+        let mut cloud_draws = Vec::new();
         for p in &self.sky.parts {
             let mut u = SkyUniform::new(match p.kind {
                 SkyKind::Atmosphere => code::ATMOSPHERE,
@@ -356,11 +358,16 @@ impl Renderer {
             if let Some(group) = self.sky_group(&p.uniform, texture, false) {
                 self.queue
                     .write_buffer(&p.uniform, 0, bytemuck::bytes_of(&u));
-                draws.push(SkyDraw {
+                let d = SkyDraw {
                     pipe,
                     group,
                     mesh: Some(p.mesh),
-                });
+                };
+                if p.kind == SkyKind::Clouds {
+                    cloud_draws.push(d);
+                } else {
+                    draws.push(d);
+                }
             }
         }
         if let Some(sun) = &frame.sun {
@@ -384,6 +391,7 @@ impl Renderer {
                 }
             }
         }
+        draws.append(&mut cloud_draws);
         self.sky.draws = draws;
     }
 }
