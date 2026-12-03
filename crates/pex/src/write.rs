@@ -59,18 +59,16 @@ impl W {
         self.u8(f.flags);
         self.typed_names(&f.params);
         self.typed_names(&f.locals);
-        if !f.is_native() {
-            self.u16(f.instructions.len() as u16);
-            for i in &f.instructions {
-                self.u8(i.op as u8);
-                for a in &i.args {
+        self.u16(f.instructions.len() as u16);
+        for i in &f.instructions {
+            self.u8(i.op as u8);
+            for a in &i.args {
+                self.value(a);
+            }
+            if i.op.has_varargs() {
+                self.value(&Value::Int(i.varargs.len() as i32));
+                for a in &i.varargs {
                     self.value(a);
-                }
-                if i.op.has_varargs() {
-                    self.value(&Value::Int(i.varargs.len() as i32));
-                    for a in &i.varargs {
-                        self.value(a);
-                    }
                 }
             }
         }

@@ -122,13 +122,12 @@ impl<'a> Reader<'a> {
         let flags = self.u8()?;
         let params = self.typed_names()?;
         let locals = self.typed_names()?;
-        let mut instructions = Vec::new();
-        if flags & FUNC_NATIVE == 0 {
-            let n = self.u16()? as usize;
-            instructions.reserve(self.cap(n, 1));
-            for _ in 0..n {
-                instructions.push(self.instruction()?);
-            }
+        // Native functions still store an instruction count (always 0 in
+        // practice), so it is read unconditionally.
+        let n = self.u16()? as usize;
+        let mut instructions = Vec::with_capacity(self.cap(n, 1));
+        for _ in 0..n {
+            instructions.push(self.instruction()?);
         }
         Ok(Function {
             return_type,

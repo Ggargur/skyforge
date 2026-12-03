@@ -61,7 +61,9 @@ fn function(v: &mut Vec<u8>, ret: u16, native: bool) {
     u16b(v, 1); // locals
     u16b(v, 13);
     u16b(v, 4);
-    if !native {
+    if native {
+        u16b(v, 0); // natives still carry an (empty) instruction count
+    } else {
         u16b(v, 4); // instructions
         u8b(v, 1); // IAdd
         var_ident(v, 13);

@@ -202,7 +202,7 @@ pub struct Function {
     pub flags: u8,
     pub params: Vec<TypedName>,
     pub locals: Vec<TypedName>,
-    /// Empty (and not serialised) for native functions.
+    /// Empty for native functions (the count is still stored).
     pub instructions: Vec<Instruction>,
 }
 
