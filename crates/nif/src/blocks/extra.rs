@@ -44,6 +44,22 @@ pub enum ExtraValue {
     InvMarker { rotation: [u16; 3], zoom: f32 },
     /// `BSFurnitureMarker` / `BSFurnitureMarkerNode`.
     Furniture(Vec<FurniturePosition>),
+    /// `NiTextKeyExtraData`: `(time, text)` annotations of an animation.
+    TextKeys(Vec<(f32, Option<String>)>),
+    /// `BSDecalPlacementVectorExtraData`.
+    DecalPlacement {
+        float: f32,
+        blocks: Vec<DecalVectorBlock>,
+    },
+    /// `BSBoneLODExtraData`: `(distance, bone name)` per LOD.
+    BoneLod(Vec<(u32, Option<String>)>),
+}
+
+/// Decal placement points and normals for one shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecalVectorBlock {
+    pub points: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
 }
 
 /// An extra-data block attached to an object by name.
@@ -67,6 +83,9 @@ const TYPES: &[&str] = &[
     "BSInvMarker",
     "BSFurnitureMarker",
     "BSFurnitureMarkerNode",
+    "NiTextKeyExtraData",
+    "BSDecalPlacementVectorExtraData",
+    "BSBoneLODExtraData",
 ];
 
 pub(crate) fn is_extra(t: &str) -> bool {
@@ -115,6 +134,39 @@ pub(crate) fn parse(t: &str, r: &mut Reader, ctx: &Ctx) -> Result<ExtraData> {
             ],
             zoom: r.f32("zoom")?,
         },
+        "NiTextKeyExtraData" => {
+            let n = r.u32("num text keys")?;
+            let n = r.count(n, 8, "text keys")?;
+            ExtraValue::TextKeys(
+                (0..n)
+                    .map(|_| Ok((r.f32("key time")?, ctx.string(r, "key text")?)))
+                    .collect::<Result<_>>()?,
+            )
+        }
+        "BSDecalPlacementVectorExtraData" => {
+            let float = r.f32("float data")?;
+            let n = u32::from(r.u16("num vector blocks")?);
+            let n = r.count(n, 2, "vector blocks")?;
+            let blocks = (0..n)
+                .map(|_| {
+                    let k = u32::from(r.u16("num vectors")?);
+                    let k = r.count(k, 24, "decal vectors")?;
+                    let points = (0..k).map(|_| r.vec3("point")).collect::<Result<_>>()?;
+                    let normals = (0..k).map(|_| r.vec3("normal")).collect::<Result<_>>()?;
+                    Ok(DecalVectorBlock { points, normals })
+                })
+                .collect::<Result<_>>()?;
+            ExtraValue::DecalPlacement { float, blocks }
+        }
+        "BSBoneLODExtraData" => {
+            let n = r.u32("num bone lods")?;
+            let n = r.count(n, 8, "bone lods")?;
+            ExtraValue::BoneLod(
+                (0..n)
+                    .map(|_| Ok((r.u32("distance")?, ctx.string(r, "bone name")?)))
+                    .collect::<Result<_>>()?,
+            )
+        }
         _ => {
             // BSFurnitureMarker / BSFurnitureMarkerNode
             let n = r.u32("num positions")?;

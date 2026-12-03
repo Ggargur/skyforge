@@ -1,5 +1,6 @@
 //! Unit tests over synthetic fixtures built with [`crate::testutil`].
 
+mod anim;
 mod blocks;
 mod corrupt;
 mod header;
