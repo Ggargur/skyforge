@@ -25,9 +25,23 @@ pub fn terrain_shader_source() -> String {
     let end = super::SHADER[frame..]
         .find("};")
         .map_or(frame, |i| frame + i + 2);
+    // Distance fog: the lighting shader's `apply_fog`, without the
+    // per-material fade-to-black (landscape is never additive).
+    let fog = super::SHADER
+        .find("fn apply_fog")
+        .and_then(|f| {
+            let body = &super::SHADER[f..];
+            body.find("\n}\n").map(|e| &body[..e + 3])
+        })
+        .map(|f| f.replace("has(FOG_TO_BLACK)", "false"))
+        .unwrap_or_else(|| {
+            "fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {\n    return color;\n}\n"
+                .to_owned()
+        });
     format!(
-        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}",
+        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}",
         &super::SHADER[start..end],
+        fog,
         TERRAIN_SHADER_BODY
     )
 }
@@ -284,6 +298,7 @@ mod tests {
     fn terrain_shader_parses_and_validates() {
         let src = terrain_shader_source();
         assert!(src.contains("struct Frame"));
+        assert!(src.contains("fn apply_fog") && !src.contains("has("));
         let module = naga::front::wgsl::parse_str(&src).expect("parse");
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),

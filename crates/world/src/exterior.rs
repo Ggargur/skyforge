@@ -245,6 +245,7 @@ impl World<'_> {
             fog_clip_distance: l.fog_clip_distance,
             fog_power: l.fog_power,
             ambient_cube: l.ambient_cube,
+            extra: l.extra,
             tail: l.tail.to_vec(),
         });
         let mut scene = CellScene {

@@ -5,7 +5,7 @@
 // Each quadrant binds up to 8 diffuse and 8 normal maps; per-vertex weights
 // (two vec4) blend them. Lighting follows the lighting shader: ambient plus
 // sun plus point lights, in gamma space by default. Vertex colours (VCLR)
-// tint the blended diffuse.
+// tint the blended diffuse. Distance fog is the lighting shader's.
 
 @group(1) @binding(0) var d0: texture_2d<f32>;
 @group(1) @binding(1) var d1: texture_2d<f32>;
@@ -105,5 +105,5 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         light += p.color.rgb * max(dot(n, to_l / max(d, 1e-4)), 0.0) * att;
     }
     let albedo = base.rgb * in.color;
-    return vec4<f32>(albedo * max(light, vec3<f32>(0.0)), 1.0);
+    return vec4<f32>(apply_fog(albedo * max(light, vec3<f32>(0.0)), in.world), 1.0);
 }

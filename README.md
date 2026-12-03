@@ -27,7 +27,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
 | `sky-records` | Zero-copy typed record views with byte-exact round trip; localized string tables |
-| `sky-world` | Whole-load-order record index (parallel, override-aware) and interior cell assembly into placed instances and lights |
+| `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 | `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming |
 | `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the `skyforge-viewer` CLI |
@@ -52,6 +52,20 @@ and the log prints time to first frame and to all resident):
 cargo run --release -p sky-game --bin skyforge-viewer -- \
     --data "<Skyrim>/Data" --cell WhiterunBanneredMare
 ```
+
+Exterior worldspaces stream the (2k+1)² cells around the camera on worker
+threads (`--grids-to-load 5`, the original's `uGridsToLoad`), prefetch the
+next ring in the direction of travel and unload with hysteresis; the frame
+never waits on a load. Landscape is drawn from `LAND` (heights, normals,
+vertex colours, base + alpha texture layers per quadrant via `LTEX` → `TXST`).
+The log prints time to first frame and to the full grid being resident:
+
+```sh
+cargo run --release -p sky-game --bin skyforge-viewer -- \
+    --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
+```
+
+Distant LOD, water, sky/weather and grass are not drawn yet.
 
 The camera spawns at the first `XMarkerHeading`/`COCMarkerHeading`, else the
 centre of the placed references. Initially-disabled references are hidden;
