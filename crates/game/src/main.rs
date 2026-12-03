@@ -147,6 +147,10 @@ struct App {
     model_options: ModelOptions,
     space: ShadingSpace,
     instances: Vec<Instance>,
+    /// Water to hand to the scene when it is created: the interior's plane
+    /// and the style of NIF water meshes.
+    water_plane: Option<sky_render::WaterPlane>,
+    mesh_water: Option<Arc<sky_render::WaterStyle>>,
     /// Cell being assembled on a worker thread; the window opens first.
     pending: Option<Receiver<Result<CellSetup>>>,
     lighting: Lighting,
@@ -274,6 +278,8 @@ impl App {
         self.spawn = Some(setup.spawn);
         self.vfs = Some(setup.vfs);
         self.instances = setup.instances;
+        self.water_plane = setup.water;
+        self.mesh_water = setup.mesh_water;
     }
 
     /// Takes the opened worldspace from the worker, if any.
@@ -321,6 +327,7 @@ impl App {
                 return;
             }
         }
+        self.mesh_water = setup.mesh_water.clone();
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.exterior = Some(ExteriorStream::new(
             Arc::clone(&setup.world),
@@ -373,6 +380,12 @@ impl App {
         {
             let mut scene = Scene::with_options(Arc::clone(vfs), self.threads, self.model_options);
             scene.add_instances(std::mem::take(&mut self.instances));
+            if let Some(p) = self.water_plane.take() {
+                scene.add_water(u64::MAX, p);
+            }
+            if let Some(s) = self.mesh_water.take() {
+                scene.set_water_mesh_style(s);
+            }
             self.scene = Some(scene);
         }
         if self.gfx.is_none() {
@@ -402,6 +415,8 @@ impl App {
             None => &mut self.placeholder,
         };
 
+        gfx.renderer
+            .set_water_time(self.started.elapsed().as_secs_f32());
         // Never blocks: uploads whatever finished loading since last frame.
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         for (path, err) in scene.failures().iter().skip(self.failures_logged) {
@@ -649,6 +664,8 @@ fn main() -> Result<()> {
             ShadingSpace::Gamma
         },
         instances,
+        water_plane: None,
+        mesh_water: None,
         pending,
         lighting: Lighting::default(),
         selector: LightSelector::new(64.0),

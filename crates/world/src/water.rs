@@ -30,8 +30,9 @@ pub const PARENT_USE_WATER: u16 = 0x08;
 pub const DEFAULT_WATER_FORM: u32 = 0x0000_0018;
 
 /// XCLW values at or beyond this magnitude mean "no height" (vanilla uses
-/// `f32::MAX`).
-const NO_HEIGHT: f32 = 1.0e30;
+/// `f32::MAX` in exteriors and `i32::MIN` as a float in interiors; checked in
+/// the real-data tally).
+const NO_HEIGHT: f32 = 1.0e9;
 
 /// A cell's water plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +61,16 @@ pub fn water_height(
         Some(h) => Some(h),
         None if interior => None,
         None => default_height.filter(|&h| usable(h)),
+    }
+}
+
+/// Normalises a water noise texture path (`Data\\Textures\\Water\\X.dds`
+/// as stored) to `textures/water/x.dds`.
+pub fn water_texture_path(raw: &str) -> String {
+    let p = normalize_texture_path(raw);
+    match p.strip_prefix("textures/data/") {
+        Some(rest) if rest.starts_with("textures/") => rest.to_owned(),
+        _ => p,
     }
 }
 
@@ -103,7 +114,7 @@ impl World<'_> {
                 .noise_textures
                 .iter()
                 .filter(|t| !t.is_empty())
-                .map(|t| normalize_texture_path(t))
+                .map(|t| water_texture_path(t))
                 .collect(),
             visual: w.visual.unwrap_or_default(),
         })
@@ -163,6 +174,18 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_texture_paths_drop_the_data_prefix() {
+        assert_eq!(
+            water_texture_path("Data\\Textures\\Water\\DefaultWater.dds"),
+            "textures/water/defaultwater.dds"
+        );
+        assert_eq!(
+            water_texture_path("Water\\RiverFlow.dds"),
+            "textures/water/riverflow.dds"
+        );
+    }
 
     #[test]
     fn flag_decides_and_default_applies_to_exteriors_only() {
