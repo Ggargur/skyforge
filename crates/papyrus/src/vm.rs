@@ -93,6 +93,10 @@ pub struct UpdateStats {
     pub stacks_finished: u64,
 }
 
+/// The original's default `fUpdateBudgetMS` (Papyrus INI section):
+/// 1.2 ms of script time per frame.
+pub const DEFAULT_UPDATE_BUDGET: Duration = Duration::from_micros(1200);
+
 /// Tunables. Defaults are documented choices, not verified values.
 #[derive(Clone, Debug)]
 pub struct VmConfig {
@@ -926,6 +930,7 @@ impl Vm {
             st.ops_since_yield = 0;
             let class = self.classes[func.class].name.clone();
             let key = (lower(&class), lower(&func.name));
+            let receiver = target.this.clone();
             let mut call = NativeCall {
                 this: target.this,
                 args: &args,
@@ -950,15 +955,13 @@ impl Vm {
                     Flow::Stop
                 }
                 Some(NativeResult::Error(msg)) => {
-                    self.error(Some(st), msg);
+                    self.native_error(st, receiver.as_ref(), &class, &func.name, msg);
                     self.write_dest(st, dest, Value::None);
                     Flow::Continue
                 }
                 None => {
-                    self.error(
-                        Some(st),
-                        format!("Unbound native function \"{}\" called", func.name),
-                    );
+                    let msg = format!("Unbound native function \"{}\" called", func.name);
+                    self.native_error(st, receiver.as_ref(), &class, &func.name, msg);
                     self.write_dest(st, dest, Value::None);
                     Flow::Continue
                 }
@@ -1026,10 +1029,7 @@ impl Vm {
             .iter()
             .rev()
             .map(|f| {
-                let this = match &f.this {
-                    Some(o) => Value::Object(o.clone()).to_pstring(),
-                    None => "<unknown self>".to_owned(),
-                };
+                let this = describe(f.this.as_ref());
                 let class = &self.classes[f.func.class];
                 let line = f
                     .func
@@ -1045,6 +1045,27 @@ impl Vm {
             .collect()
     }
 
+    /// Error raised inside a native: its frame heads the stack trace.
+    fn native_error(
+        &mut self,
+        st: &Stack,
+        this: Option<&ObjRef>,
+        class: &str,
+        name: &str,
+        message: String,
+    ) {
+        let mut stack = vec![format!(
+            "{}.{class}.{name}() - \"<native>\" Line ?",
+            describe(this)
+        )];
+        stack.extend(self.trace(st));
+        self.log.log(LogEntry {
+            severity: Severity::Error,
+            message,
+            stack,
+        });
+    }
+
     pub(crate) fn error(&mut self, st: Option<&Stack>, message: String) {
         let stack = st.map(|s| self.trace(s)).unwrap_or_default();
         self.log.log(LogEntry {
@@ -1052,6 +1073,14 @@ impl Vm {
             message,
             stack,
         });
+    }
+}
+
+/// How a frame's receiver prints in a stack trace.
+fn describe(this: Option<&ObjRef>) -> String {
+    match this {
+        Some(o) => Value::Object(o.clone()).to_pstring(),
+        None => "<unknown self>".to_owned(),
     }
 }
 

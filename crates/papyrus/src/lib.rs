@@ -1,9 +1,91 @@
 //! Papyrus virtual machine core (clean-room).
+//!
+//! Runs compiled Skyrim scripts parsed by `sky-pex`. Semantics come from the
+//! public Creation Kit wiki (Papyrus language reference, Cast Reference,
+//! Operator Reference, States, Events, Arrays, Utility.Wait*, threading
+//! notes and the Papyrus INI `fUpdateBudgetMS` setting) and from what the
+//! compiler emits (e.g. the generated `GotoState` that calls `onEndState`,
+//! assigns `::State`, then calls `onBeginState`).
+//!
+//! # Interface
+//!
+//! - [`Vm::new`] takes a [`ScriptSource`] (scripts load lazily, by name, so
+//!   the engine can serve `.pex` from its VFS) and a [`VmLog`] sink.
+//! - [`Vm::attach`] binds a script to an engine object [`Handle`];
+//!   [`Vm::set_native_type`] gives a script-less object its engine type;
+//!   [`Vm::set_variable`] fills properties (VMAD) without running setters.
+//! - [`Vm::register_native`] binds `Class.Function`; natives may return a
+//!   value, an error, or suspend the stack ([`NativeResult::Suspend`] until
+//!   [`Vm::resume`], or a timed [`NativeResult::Wait`]).
+//! - [`Vm::send_event`], [`Vm::call_method`] and [`Vm::call_static`] queue
+//!   green threads; [`Vm::update`] runs them within a time budget
+//!   ([`DEFAULT_UPDATE_BUDGET`]), [`Vm::run_ops`] within an instruction
+//!   budget (deterministic). [`Vm::advance_time`] drives timed waits.
+//!
+//! # Semantics
+//!
+//! - Values: None, Int (i32, wrapping), Float (f32), Bool, String
+//!   (case-insensitive `==`), Object (handle + the type it is seen as),
+//!   Array (shared reference, 1..=128 elements from `new`).
+//! - Names of scripts, functions, properties, variables and states are
+//!   case-insensitive.
+//! - Function lookup: for each class from the instance's own up through its
+//!   parents, the current state's function, then the empty state's.
+//!   `Parent.F()` starts at the parent of the calling function's class.
+//! - Variables are private per class; properties are found through parents.
+//! - A script instance runs one stack at a time: a stack that enters an
+//!   instance takes its lock and keeps it until it moves to another
+//!   instance, waits in a latent native or ends (the wiki's threading
+//!   notes); other stacks wanting the instance wait.
+//! - Events go to every attached script (attach order), each on its own
+//!   stack, using the state each script is in when the event is sent.
+//! - Errors are logged with a Papyrus.0.log-shaped stack trace and the
+//!   failing operation yields None; execution continues. Calls on None,
+//!   missing methods and unbound natives return None.
+//!
+//! # Unverified choices
+//!
+//! The public docs do not settle these; each is a documented guess:
+//!
+//! - Integer and float division (and modulus) by zero log "Cannot divide
+//!   by zero" and yield 0.
+//! - Float to String prints like `printf("%f")` ("1.000000"); infinities
+//!   and NaN print as `inf`, `-inf`, `nan`.
+//! - String to Int/Float parse like the C runtime's `atoi`/`atof` (longest
+//!   decimal prefix, else 0; Int clamps on overflow). Float to Int truncates
+//!   and saturates; NaN gives 0.
+//! - Object to String prints `[Type < (XXXXXXXX)>]` with the handle in hex
+//!   (the original prints the form's name and FormID); Array to String
+//!   prints `[a, b, c]`. An array is true when it has elements.
+//! - String `<`/`>` compare ASCII-case-insensitively. String interning
+//!   keeps case (the original's case-folding interning quirk is not
+//!   emulated).
+//! - Out-of-range array access logs and reads None / writes nothing; a
+//!   `new T[n]` outside 1..=128 logs and yields None; a None array has
+//!   length 0 and `Find` gives -1.
+//! - `RFind` with a negative or past-the-end start searches from the last
+//!   element; `Find` clamps a negative start to 0.
+//! - A child without an auto state inherits its parent's. Entering the auto
+//!   state on attach queues its `OnBeginState` (if it has code); `OnInit`
+//!   is left to the engine.
+//! - Scheduling is round-robin with [`VmConfig::slice_ops`] instructions
+//!   per turn; the depth limit ([`VmConfig::max_stack_depth`], 512) and the
+//!   runaway guard ([`VmConfig::runaway_ops`]: instructions without a
+//!   native call or wait) are this VM's own safety nets. Both abort the
+//!   stack with an error log.
+//! - `Utility.Wait` counts real time outside menu mode, `WaitMenuMode` all
+//!   real time and `WaitGameTime` game hours, as the wiki describes; the
+//!   engine supplies the clocks through [`Vm::advance_time`].
+//!
+//! There is no global state: everything lives in the [`Vm`], and the same
+//! calls in the same order give the same results and log.
+
 mod exec;
 mod link;
 mod log;
 pub mod value;
 mod vm;
+
 pub use link::LinkError;
 pub use log::*;
 pub use value::*;

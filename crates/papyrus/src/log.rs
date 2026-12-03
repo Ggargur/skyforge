@@ -83,3 +83,25 @@ impl VmLog for MemoryLog {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).push(entry);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_like_papyrus_log_lines() {
+        let mut log = MemoryLog::default();
+        log.log(LogEntry {
+            severity: Severity::Warning,
+            message: "w".into(),
+            stack: vec![],
+        });
+        log.log(LogEntry {
+            severity: Severity::Error,
+            message: "e".into(),
+            stack: vec!["a".into(), "b".into()],
+        });
+        assert_eq!(log.text(), "warning: w\nerror: e\nstack:\n\ta\n\tb");
+        assert_eq!(log.entries().len(), 2);
+    }
+}

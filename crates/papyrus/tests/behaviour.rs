@@ -393,3 +393,51 @@ fn same_inputs_same_outputs() {
     };
     assert_eq!(run(), run());
 }
+
+#[test]
+fn default_budget_matches_the_original_ini_default() {
+    // Papyrus INI: fUpdateBudgetMS defaults to 1.2 ms.
+    assert_eq!(
+        sky_papyrus::DEFAULT_UPDATE_BUDGET,
+        Duration::from_micros(1200)
+    );
+}
+
+#[test]
+fn native_errors_are_logged_and_return_none() {
+    let s = Script::new("E")
+        .func("", "Boom", Func::new("Int").native().global())
+        .func(
+            "",
+            "Run",
+            Func::new("Int")
+                .locals(&[("r", "Int")])
+                .code("Assign r 3\nCallStatic E Boom r\nReturn r")
+                .global(),
+        );
+    let (mut vm, log) = vm_with(&[s]);
+    vm.register_native("E", "Boom", |_| NativeResult::Error("kaboom".into()));
+    assert!(vm.is_native_bound("e", "BOOM"));
+    let id = vm.call_static("E", "Run", vec![]).expect("call");
+    vm.run_ops(1000);
+    assert!(matches!(vm.take_result(id), Some(Value::None)));
+    assert!(log.text().starts_with(
+        "error: kaboom\nstack:\n\t<unknown self>.E.Boom() - \"<native>\" Line ?\n\t<unknown self>.E.Run() - \"E.psc\" Line 2"
+    ), "{}", log.text());
+}
+
+#[test]
+fn auto_state_on_begin_state_is_queued_on_attach() {
+    let s = Script::new("A").auto_state("Start").func(
+        "Start",
+        "OnBeginState",
+        method(&note("begin start")),
+    );
+    let (mut vm, _log) = vm_with(&[s, recorder()]);
+    let notes = install_recorder(&mut vm);
+    vm.attach(Handle(3), "A").expect("attach");
+    vm.attach(Handle(3), "a")
+        .expect("attaching twice is a no-op");
+    vm.run_ops(1000);
+    assert_eq!(*notes.lock().unwrap(), ["begin start"]);
+}

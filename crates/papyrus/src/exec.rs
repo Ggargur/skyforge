@@ -218,15 +218,17 @@ impl Vm {
             Ins::ArrayGet(d, a, i) => {
                 let (a, i) = (self.get(st, a), self.get(st, i).to_int());
                 let v = match self.array_slot(st, &a, i) {
-                    Some((arr, i)) => arr.elements()[i].clone(),
+                    Some((arr, i)) => arr.elements().get(i).cloned().unwrap_or_default(),
                     None => Value::None,
                 };
                 self.set(st, d, v);
             }
             Ins::ArraySet(a, i, v) => {
                 let (a, i, v) = (self.get(st, a), self.get(st, i).to_int(), self.get(st, v));
-                if let Some((arr, i)) = self.array_slot(st, &a, i) {
-                    arr.elements()[i] = v;
+                if let Some((arr, i)) = self.array_slot(st, &a, i)
+                    && let Some(slot) = arr.elements().get_mut(i)
+                {
+                    *slot = v;
                 }
             }
             Ins::ArrayFind {
