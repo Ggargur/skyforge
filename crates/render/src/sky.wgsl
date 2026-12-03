@@ -26,6 +26,7 @@ struct Sky {
 const KIND_ATMOSPHERE: u32 = 0u;
 const KIND_CLOUDS: u32 = 1u;
 const KIND_STARS: u32 = 2u;
+const KIND_DISC: u32 = 4u;
 const SUN_DISTANCE: f32 = 400.0;
 
 struct VOut {
@@ -84,6 +85,12 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
     if kind == KIND_CLOUDS {
         return vec4<f32>(t.rgb * sky.c0.rgb, t.a * in.color.a * alpha);
     }
-    // Stars and the sun quads: additive, alpha scales the strength.
+    if kind == KIND_DISC {
+        // The sun disc covers the sky behind it (premultiplied over): the
+        // coverage is the texture's alpha, the colour the NAM0 `Sun`
+        // colour times the texture.
+        return vec4<f32>(t.rgb * sky.c0.rgb * t.a * alpha, t.a * alpha);
+    }
+    // Stars and the sun glare: additive, alpha scales the strength.
     return vec4<f32>(t.rgb * sky.c0.rgb, t.a * alpha);
 }

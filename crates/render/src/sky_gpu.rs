@@ -34,6 +34,7 @@ enum Pipe {
     Alpha,
     Additive,
     Billboard,
+    Disc,
 }
 
 struct SkyPart {
@@ -58,6 +59,7 @@ pub(super) struct SkyPass {
     alpha: wgpu::RenderPipeline,
     additive: wgpu::RenderPipeline,
     billboard: wgpu::RenderPipeline,
+    disc: wgpu::RenderPipeline,
     repeat: wgpu::Sampler,
     clamp: wgpu::Sampler,
     /// Sun disc and glare uniforms.
@@ -172,6 +174,12 @@ impl SkyPass {
             ),
             additive: make("sky additive", "vs_dome", additive_blend, true),
             billboard: make("sky billboard", "vs_billboard", additive_blend, false),
+            disc: make(
+                "sky disc",
+                "vs_billboard",
+                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                false,
+            ),
             repeat: sampler(wgpu::AddressMode::Repeat),
             clamp: sampler(wgpu::AddressMode::ClampToEdge),
             quads: [
@@ -193,6 +201,7 @@ impl SkyPass {
                 Pipe::Alpha => &self.alpha,
                 Pipe::Additive => &self.additive,
                 Pipe::Billboard => &self.billboard,
+                Pipe::Disc => &self.disc,
             };
             pass.set_pipeline(pipe);
             pass.set_bind_group(1, &d.group, &[]);
@@ -373,18 +382,24 @@ impl Renderer {
         if let Some(sun) = &frame.sun {
             // The glare first, so the disc is on top.
             let quads = [
-                (&sun.glare_texture, sun.glare_color, GLARE_HALF_SIZE, 1),
-                (&sun.texture, sun.disc_color, SUN_HALF_SIZE, 0),
+                (
+                    &sun.glare_texture,
+                    sun.glare_color,
+                    GLARE_HALF_SIZE,
+                    1,
+                    false,
+                ),
+                (&sun.texture, sun.disc_color, SUN_HALF_SIZE, 0, true),
             ];
-            for (tex, color, half, slot) in quads {
-                let mut u = SkyUniform::new(code::BILLBOARD);
+            for (tex, color, half, slot, disc) in quads {
+                let mut u = SkyUniform::new(if disc { code::DISC } else { code::BILLBOARD });
                 u.c0 = color4(space, color);
                 u.dir = sun.to_sun.extend(half).to_array();
                 let buffer = &self.sky.quads[slot];
                 if let Some(group) = self.sky_group(buffer, Some(tex), true) {
                     self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&u));
                     draws.push(SkyDraw {
-                        pipe: Pipe::Billboard,
+                        pipe: if disc { Pipe::Disc } else { Pipe::Billboard },
                         group,
                         mesh: None,
                     });

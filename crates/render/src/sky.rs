@@ -73,6 +73,7 @@ pub mod code {
     pub const CLOUDS: f32 = 1.0;
     pub const STARS: f32 = 2.0;
     pub const BILLBOARD: f32 = 3.0;
+    pub const DISC: f32 = 4.0;
 }
 
 /// Per-draw uniform block (mirrored by `Sky` in `sky.wgsl`).
@@ -166,6 +167,28 @@ mod tests {
         // Up stays toward the sky for a sun above the horizon.
         let (_, u) = billboard_axes(Vec3::new(1.0, 0.0, 0.3).normalize());
         assert!(u.z > 0.0);
+    }
+
+    #[test]
+    fn nam0_sun_colour_maps_to_the_shader_in_rgb_order() {
+        // Vanilla DefaultWeather-style day sun (79, 72, 66), via the same
+        // byte to float conversion the model uses.
+        let c = Vec3::new(79.0, 72.0, 66.0) / 255.0;
+        let u = color4(ShadingSpace::Gamma, c);
+        assert_eq!(u, [79.0 / 255.0, 72.0 / 255.0, 66.0 / 255.0, 1.0]);
+        assert!(
+            u[0] > u[1] && u[1] > u[2],
+            "warm grey: red >= green >= blue"
+        );
+        // Sky colours use the same path: red stays in slot 0.
+        assert_eq!(
+            color4(ShadingSpace::Gamma, Vec3::new(1.0, 0.0, 0.0))[..3],
+            [1.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            color4(ShadingSpace::Gamma, Vec3::new(0.0, 0.0, 1.0))[..3],
+            [0.0, 0.0, 1.0]
+        );
     }
 
     #[test]
