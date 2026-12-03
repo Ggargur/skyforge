@@ -38,7 +38,7 @@ fn every_vanilla_vmad_round_trips() {
             match vmad_of(&body) {
                 Ok(Some(v)) => {
                     *by_sig.entry(body.signature.to_string()).or_default() += 1;
-                    if Some(v.encode().as_slice()) != raw {
+                    if v.encode().ok().as_deref() != raw {
                         failures.push(format!("{name} {:08X}: re-encode differs", body.form_id));
                     }
                     if let Some(Fragments::Quest(q)) = &v.fragments {

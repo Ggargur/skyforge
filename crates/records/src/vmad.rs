@@ -290,12 +290,12 @@ fn scripts<'a>(
     format: i16,
     count: u16,
 ) -> Result<Vec<VmadScript<'a>>, ErrorKind> {
-    let mut out = Vec::with_capacity(usize::from(count));
+    let mut out = Vec::with_capacity(usize::from(count).min(c.remaining()));
     for _ in 0..count {
         let name = wstr(c)?;
         let status = if version >= 4 { Some(c.u8()?) } else { None };
         let n = c.u16()?;
-        let mut properties = Vec::with_capacity(usize::from(n));
+        let mut properties = Vec::with_capacity(usize::from(n).min(c.remaining()));
         for _ in 0..n {
             let name = wstr(c)?;
             let ty = c.u8()?;
@@ -343,7 +343,7 @@ fn quest_fragments<'a>(c: &mut Cursor<'a>, format: i16) -> Result<QuestFragments
     let version = c.i8()?;
     let count = c.u16()?;
     let file_name = wstr(c)?;
-    let mut stages = Vec::with_capacity(usize::from(count));
+    let mut stages = Vec::with_capacity(usize::from(count).min(c.remaining()));
     for _ in 0..count {
         stages.push(StageFragment {
             stage: c.u16()?,
@@ -355,7 +355,7 @@ fn quest_fragments<'a>(c: &mut Cursor<'a>, format: i16) -> Result<QuestFragments
         });
     }
     let n = c.u16()?;
-    let mut aliases = Vec::with_capacity(usize::from(n));
+    let mut aliases = Vec::with_capacity(usize::from(n).min(c.remaining()));
     for _ in 0..n {
         let object = object(c, format)?;
         let version = c.i16()?;
@@ -384,7 +384,7 @@ fn scene_fragments<'a>(c: &mut Cursor<'a>) -> Result<SceneFragments<'a>, ErrorKi
         fragments,
     } = flag_fragments(c)?;
     let n = c.u16()?;
-    let mut phases = Vec::with_capacity(usize::from(n));
+    let mut phases = Vec::with_capacity(usize::from(n).min(c.remaining()));
     for _ in 0..n {
         phases.push(PhaseFragment {
             flags: c.u8()?,
@@ -436,52 +436,54 @@ impl<'a> Vmad<'a> {
     }
 
     /// Re-encodes the payload; equals the decoded input byte for byte.
-    pub fn encode(&self) -> Vec<u8> {
+    /// Fails when a hand-built value has a count or length that does not
+    /// fit its on-disk field.
+    pub fn encode(&self) -> Result<Vec<u8>, ErrorKind> {
         let mut o = Vec::new();
         o.extend(self.version.to_le_bytes());
         o.extend(self.object_format.to_le_bytes());
-        put_scripts(&mut o, &self.scripts, self.version, self.object_format);
+        put_scripts(&mut o, &self.scripts, self.version, self.object_format)?;
         match &self.fragments {
             None => {}
             Some(Fragments::Quest(q)) => {
                 o.push(q.version as u8);
-                o.extend((q.stages.len() as u16).to_le_bytes());
-                put_wstr(&mut o, q.file_name);
+                o.extend(len16(q.stages.len())?);
+                put_wstr(&mut o, q.file_name)?;
                 for s in &q.stages {
                     o.extend(s.stage.to_le_bytes());
                     o.extend(s.unknown.to_le_bytes());
                     o.extend(s.log_entry.to_le_bytes());
                     o.push(s.unknown2 as u8);
-                    put_wstr(&mut o, s.script);
-                    put_wstr(&mut o, s.fragment);
+                    put_wstr(&mut o, s.script)?;
+                    put_wstr(&mut o, s.fragment)?;
                 }
-                o.extend((q.aliases.len() as u16).to_le_bytes());
+                o.extend(len16(q.aliases.len())?);
                 for a in &q.aliases {
                     put_object(&mut o, &a.object, self.object_format);
                     o.extend(a.version.to_le_bytes());
                     o.extend(a.object_format.to_le_bytes());
-                    put_scripts(&mut o, &a.scripts, a.version, a.object_format);
+                    put_scripts(&mut o, &a.scripts, a.version, a.object_format)?;
                 }
             }
-            Some(Fragments::Info(f) | Fragments::Package(f)) => put_flag_fragments(&mut o, f),
+            Some(Fragments::Info(f) | Fragments::Package(f)) => put_flag_fragments(&mut o, f)?,
             Some(Fragments::Scene(s)) => {
                 o.push(s.version as u8);
                 o.push(s.flags);
-                put_wstr(&mut o, s.file_name);
+                put_wstr(&mut o, s.file_name)?;
                 for f in &s.fragments {
-                    put_fragment(&mut o, f);
+                    put_fragment(&mut o, f)?;
                 }
-                o.extend((s.phases.len() as u16).to_le_bytes());
+                o.extend(len16(s.phases.len())?);
                 for p in &s.phases {
                     o.push(p.flags);
                     o.push(p.index);
                     o.extend(p.unknown);
-                    put_fragment(&mut o, &p.fragment);
+                    put_fragment(&mut o, &p.fragment)?;
                 }
             }
             Some(Fragments::Raw(r)) => o.extend_from_slice(r),
         }
-        o
+        Ok(o)
     }
 
     /// The quest fragment section, if any.
@@ -512,9 +514,22 @@ pub fn vmad_of<'a>(body: &'a RecordBody<'_>) -> Result<Option<Vmad<'a>>> {
     Ok(None)
 }
 
-fn put_wstr(o: &mut Vec<u8>, s: WStr<'_>) {
-    o.extend((s.0.len() as u16).to_le_bytes());
+fn len16(n: usize) -> Result<[u8; 2], ErrorKind> {
+    u16::try_from(n)
+        .map(u16::to_le_bytes)
+        .map_err(|_| ErrorKind::Invalid("VMAD count or string length over 65535"))
+}
+
+fn len32(n: usize) -> Result<[u8; 4], ErrorKind> {
+    u32::try_from(n)
+        .map(u32::to_le_bytes)
+        .map_err(|_| ErrorKind::Invalid("VMAD array length over u32"))
+}
+
+fn put_wstr(o: &mut Vec<u8>, s: WStr<'_>) -> Result<(), ErrorKind> {
+    o.extend(len16(s.0.len())?);
     o.extend_from_slice(s.0);
+    Ok(())
 }
 
 fn put_object(o: &mut Vec<u8>, v: &ObjectValue, format: i16) {
@@ -529,75 +544,82 @@ fn put_object(o: &mut Vec<u8>, v: &ObjectValue, format: i16) {
     }
 }
 
-fn put_fragment(o: &mut Vec<u8>, f: &ScriptFragment<'_>) {
+fn put_fragment(o: &mut Vec<u8>, f: &ScriptFragment<'_>) -> Result<(), ErrorKind> {
     o.push(f.unknown as u8);
-    put_wstr(o, f.script);
-    put_wstr(o, f.fragment);
+    put_wstr(o, f.script)?;
+    put_wstr(o, f.fragment)
 }
 
-fn put_flag_fragments(o: &mut Vec<u8>, f: &FlagFragments<'_>) {
+fn put_flag_fragments(o: &mut Vec<u8>, f: &FlagFragments<'_>) -> Result<(), ErrorKind> {
     o.push(f.version as u8);
     o.push(f.flags);
-    put_wstr(o, f.file_name);
+    put_wstr(o, f.file_name)?;
     for x in &f.fragments {
-        put_fragment(o, x);
+        put_fragment(o, x)?;
     }
+    Ok(())
 }
 
-fn put_scripts(o: &mut Vec<u8>, scripts: &[VmadScript<'_>], version: i16, format: i16) {
-    o.extend((scripts.len() as u16).to_le_bytes());
+fn put_scripts(
+    o: &mut Vec<u8>,
+    scripts: &[VmadScript<'_>],
+    version: i16,
+    format: i16,
+) -> Result<(), ErrorKind> {
+    o.extend(len16(scripts.len())?);
     for s in scripts {
-        put_wstr(o, s.name);
+        put_wstr(o, s.name)?;
         if let (true, Some(st)) = (version >= 4, s.status) {
             o.push(st);
         }
-        o.extend((s.properties.len() as u16).to_le_bytes());
+        o.extend(len16(s.properties.len())?);
         for p in &s.properties {
-            put_wstr(o, p.name);
+            put_wstr(o, p.name)?;
             o.push(p.value.type_code());
             if let (true, Some(st)) = (version >= 4, p.status) {
                 o.push(st);
             }
-            put_value(o, &p.value, format);
+            put_value(o, &p.value, format)?;
         }
     }
+    Ok(())
 }
 
-fn put_value(o: &mut Vec<u8>, v: &PropertyValue<'_>, format: i16) {
-    let len = |o: &mut Vec<u8>, n: usize| o.extend((n as u32).to_le_bytes());
+fn put_value(o: &mut Vec<u8>, v: &PropertyValue<'_>, format: i16) -> Result<(), ErrorKind> {
     match v {
         PropertyValue::Object(x) => put_object(o, x, format),
-        PropertyValue::String(s) => put_wstr(o, *s),
+        PropertyValue::String(s) => put_wstr(o, *s)?,
         PropertyValue::Int(i) => o.extend(i.to_le_bytes()),
         PropertyValue::Float(f) => o.extend(f.to_le_bytes()),
         PropertyValue::Bool(b) => o.push(*b),
         PropertyValue::ObjectArray(a) => {
-            len(o, a.len());
+            o.extend(len32(a.len())?);
             for x in a {
                 put_object(o, x, format);
             }
         }
         PropertyValue::StringArray(a) => {
-            len(o, a.len());
+            o.extend(len32(a.len())?);
             for s in a {
-                put_wstr(o, *s);
+                put_wstr(o, *s)?;
             }
         }
         PropertyValue::IntArray(a) => {
-            len(o, a.len());
+            o.extend(len32(a.len())?);
             for i in a {
                 o.extend(i.to_le_bytes());
             }
         }
         PropertyValue::FloatArray(a) => {
-            len(o, a.len());
+            o.extend(len32(a.len())?);
             for f in a {
                 o.extend(f.to_le_bytes());
             }
         }
         PropertyValue::BoolArray(a) => {
-            len(o, a.len());
+            o.extend(len32(a.len())?);
             o.extend_from_slice(a);
         }
     }
+    Ok(())
 }

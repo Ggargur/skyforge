@@ -101,7 +101,7 @@ fn decodes_scripts_and_every_property_type() {
     assert_eq!(p("Bools"), &PropertyValue::BoolArray(vec![0, 1]));
     assert_eq!(s.properties[0].status, Some(1));
     assert!(v.fragments.is_none());
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn object_format_1_puts_the_form_first() {
         PropertyValue::Object(o) => assert_eq!((o.form, o.alias), (FormRef(0x1234), -1)),
         other => panic!("{other:?}"),
     }
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn version_3_has_no_status_bytes() {
     assert_eq!(v.scripts[0].status, None);
     assert_eq!(v.scripts[0].properties[0].status, None);
     assert_eq!(v.scripts[0].properties[0].value, PropertyValue::Int(9));
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 }
 
 fn quest_vmad() -> Vec<u8> {
@@ -185,7 +185,7 @@ fn quest_fragments_and_alias_scripts() {
     assert_eq!(q.aliases.len(), 1);
     assert_eq!(q.aliases[0].object.alias, 4);
     assert_eq!(q.aliases[0].scripts[0].name.as_str(), "AliasScript");
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn info_package_and_scene_fragments() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 
     // PACK: change only.
     let mut d = header(5, 2, 0);
@@ -220,7 +220,7 @@ fn info_package_and_scene_fragments() {
     frag(&mut d, "PF_X", "Fragment_0");
     let v = Vmad::decode(&d, FragmentKind::Package).unwrap();
     assert!(matches!(&v.fragments, Some(Fragments::Package(f)) if f.fragments.len() == 1));
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 
     // SCEN: begin, plus one phase fragment.
     let mut d = header(5, 2, 0);
@@ -242,7 +242,7 @@ fn info_package_and_scene_fragments() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn unknown_fragment_kinds_are_kept_raw_and_bad_input_errors() {
     d.extend([9, 8, 7]);
     let v = Vmad::decode(&d, FragmentKind::Other).unwrap();
     assert_eq!(v.fragments, Some(Fragments::Raw(&[9, 8, 7][..])));
-    assert_eq!(v.encode(), d);
+    assert_eq!(v.encode().unwrap(), d);
     // Trailing bytes on a record without fragments are an error.
     assert!(Vmad::decode(&d, FragmentKind::None).is_err());
     // Truncated and unknown property types are errors, never panics.
@@ -273,4 +273,31 @@ fn fragment_kind_follows_the_record_signature() {
     assert_eq!(FragmentKind::for_record(b"SCEN"), FragmentKind::Scene);
     assert_eq!(FragmentKind::for_record(b"PERK"), FragmentKind::Other);
     assert_eq!(FragmentKind::for_record(b"REFR"), FragmentKind::None);
+}
+
+#[test]
+fn encoding_rejects_counts_that_do_not_fit() {
+    let script = VmadScript {
+        name: WStr(b"S"),
+        status: Some(0),
+        properties: vec![],
+    };
+    let too_many = Vmad {
+        version: 5,
+        object_format: 2,
+        scripts: vec![script.clone(); 65_536],
+        fragments: None,
+    };
+    assert!(too_many.encode().is_err());
+    let long = vec![b'a'; 65_536];
+    let long_name = Vmad {
+        version: 5,
+        object_format: 2,
+        scripts: vec![VmadScript {
+            name: WStr(&long),
+            ..script
+        }],
+        fragments: None,
+    };
+    assert!(long_name.encode().is_err());
 }

@@ -30,7 +30,6 @@ pub const LOG_FAIL_QUEST: u8 = 0x02;
 
 /// Alias `FNAM` flags.
 pub const ALIAS_OPTIONAL: u32 = 0x0002;
-pub const ALIAS_INITIALLY_DISABLED: u32 = 0x8000;
 
 /// `DNAM` (12 bytes in SSE): flags, priority, an unknown byte, an unknown
 /// `u32` and the quest type. Shorter variants keep what is present.
