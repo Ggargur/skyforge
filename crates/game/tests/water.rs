@@ -85,7 +85,11 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
     let setup = open_worldspace(&data_dir(), None, None, "Tamriel", at).expect("open Tamriel");
     let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
-    if let Some(s) = setup.mesh_water.clone() {
+    if let Some(s) = setup
+        .mesh_water
+        .clone()
+        .filter(|_| std::env::var_os("NO_MESH_WATER").is_none())
+    {
         scene.set_water_mesh_style(s);
     }
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
@@ -98,7 +102,7 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
     let data = open_sky(&setup.world, setup.worldspace, None)
         .expect("sky")
         .expect("climate");
-    let mut sky = Sky::new(data, SkyClock::new(hour, 0.0));
+    let sky = Sky::new(data, SkyClock::new(hour, 0.0));
     sky.load(&mut renderer, &setup.vfs);
     let mut points = Vec::new();
     for v in views {
@@ -180,13 +184,23 @@ fn renders_riverwood_river_at_noon() {
 fn renders_whiterun_creek_at_noon() {
     render_exterior(
         &gpu(),
-        (4, -3),
-        &[View {
-            name: "water-whiterun-creek",
-            eye: Vec3::new(17000.0, -8000.0, 1500.0),
-            heading: 180.0,
-            pitch: -30.0,
-        }],
+        (5, -4),
+        &[
+            // Above the stream south-east of Whiterun (water at z -4700).
+            View {
+                name: "water-whiterun-creek-above",
+                eye: Vec3::new(22500.0, -14300.0, -2800.0),
+                heading: 0.0,
+                pitch: -80.0,
+            },
+            // Low along the stream.
+            View {
+                name: "water-whiterun-creek",
+                eye: Vec3::new(22500.0, -16800.0, -4000.0),
+                heading: 0.0,
+                pitch: -20.0,
+            },
+        ],
         12.0,
     );
 }
@@ -206,8 +220,14 @@ fn renders_an_interior_with_water() {
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
     scene.add_instances(setup.instances.clone());
-    scene.add_water(u64::MAX, water.clone());
-    if let Some(s) = setup.mesh_water.clone() {
+    if std::env::var_os("NO_WATER").is_none() {
+        scene.add_water(u64::MAX, water.clone());
+    }
+    if let Some(s) = setup
+        .mesh_water
+        .clone()
+        .filter(|_| std::env::var_os("NO_MESH_WATER").is_none())
+    {
         scene.set_water_mesh_style(s);
     }
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
@@ -250,7 +270,7 @@ fn renders_an_interior_with_water() {
         scene.water_planes(),
         path.display()
     );
-    assert_eq!(scene.water_planes(), 1);
+    assert!(scene.water_planes() <= 1);
 }
 
 /// Lists vanilla interiors with water (flag and finite height).
@@ -265,7 +285,7 @@ fn lists_interiors_with_water() {
         "HearthFires.esm",
         "Dragonborn.esm",
     ];
-    let world = World::open(&data_dir(), &names).expect("world");
+    let world = World::open(data_dir(), &names).expect("world");
     let mut found = Vec::new();
     for edid in world
         .interior_edids()
@@ -275,7 +295,7 @@ fn lists_interiors_with_water() {
         if let Ok(scene) = world.interior(&edid)
             && let Some(w) = scene.water
         {
-            found.push((edid, w.height, scene.instances.len()));
+            found.push((edid, w.height, sky_game::adapt::spawn(&scene).position.z));
         }
     }
     println!("{} interiors with water", found.len());
@@ -284,7 +304,7 @@ fn lists_interiors_with_water() {
         .filter(|f| f.1 != 0.0)
         .chain(found.iter().take(5))
     {
-        println!("  {} z={} instances={}", f.0, f.1, f.2);
+        println!("  {} water z={} spawn z={}", f.0, f.1, f.2);
     }
     assert!(!found.is_empty());
 }
@@ -301,7 +321,7 @@ fn probe_exterior_water() {
         "HearthFires.esm",
         "Dragonborn.esm",
     ];
-    let world = World::open(&data_dir(), &names).expect("world");
+    let world = World::open(data_dir(), &names).expect("world");
     let ws = world.worldspace_id("Tamriel").expect("Tamriel");
     let info = world.worldspace(ws).expect("info");
     println!("default water height {:?}", info.default_water_height);

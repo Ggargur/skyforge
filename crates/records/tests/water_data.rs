@@ -12,6 +12,7 @@ fn water_records_decode_and_round_trip() {
     let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("set SKYRIM_DATA"));
     let (mut waters, mut cells_with_water, mut worlds) = (0, 0, 0);
     let mut tally = std::collections::BTreeMap::new();
+    let mut heights = std::collections::BTreeMap::new();
     for name in [
         "Skyrim.esm",
         "Update.esm",
@@ -43,6 +44,11 @@ fn water_records_decode_and_round_trip() {
                         cells_with_water += 1;
                     }
                     let flags = c.flags.unwrap_or(0);
+                    if flags & 1 != 0 && c.water_height.is_some_and(|h| h.abs() < 1e9) {
+                        *heights
+                            .entry((flags & 2 != 0, c.water_height.map(|h| h as i64)))
+                            .or_insert(0usize) += 1;
+                    }
                     let valid = c.water_height.is_some_and(|h| h.abs() < 1e30);
                     *tally
                         .entry((
@@ -63,6 +69,7 @@ fn water_records_decode_and_round_trip() {
         }
     }
     println!("(interior, has_water flag, has XCLW, XCLW finite) -> cells: {tally:?}");
+    println!("interior finite XCLW by (flag, height): {heights:?}");
     println!("{waters} WATR, {cells_with_water} cells with XCLW, {worlds} WRLD");
     assert!(waters >= 60 && cells_with_water > 1000);
 }

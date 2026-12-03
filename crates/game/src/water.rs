@@ -147,7 +147,7 @@ mod tests {
         );
         // 90 degrees compass heading scrolls toward +X, 0 toward +Y, 180 to -Y.
         assert!(s.layers[0].velocity.x > 0.0 && s.layers[0].velocity.y.abs() < 1e-6);
-        assert_eq!(s.layers[1].velocity, Vec2::ZERO);
+        assert!(s.layers[1].velocity.y > 0.0 && s.layers[1].velocity.x.abs() < 1e-6);
         assert!(s.layers[2].velocity.y < 0.0);
         assert!((s.depth_range - 255.25).abs() < 1e-3);
     }
