@@ -250,7 +250,10 @@ fn map_every_vanilla_dds() {
 fn effect_and_marker_shapes_are_filtered() {
     use sky_render::ModelOptions;
     let vfs = vanilla("Skyrim - Meshes");
-    let debug = ModelOptions { draw_effects: true };
+    let debug = ModelOptions {
+        draw_effects: true,
+        ..ModelOptions::default()
+    };
     let load = |p: &str, o: ModelOptions| {
         let bytes = vfs.read(p).unwrap_or_else(|e| panic!("{p}: {e}"));
         Model::from_nif_bytes_with(&bytes, o)

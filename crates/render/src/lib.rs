@@ -9,6 +9,7 @@ pub mod lights;
 pub mod material;
 pub mod mesh;
 pub mod model;
+pub mod sky;
 pub mod terrain;
 pub mod texture;
 
@@ -20,7 +21,8 @@ pub use instances::parse_instances;
 pub use lights::{Fog, LightSelector, Lighting, PointLight, ShadingSpace};
 pub use material::{Material, PipelineKey};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
-pub use model::{Model, ModelOptions};
+pub use model::{Model, ModelOptions, SkyKind, SkyShape};
+pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};
 pub mod gpu;
 pub use gpu::{Gpu, Offscreen, Renderer, TerrainId};

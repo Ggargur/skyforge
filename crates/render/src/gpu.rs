@@ -13,8 +13,11 @@ use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
 use crate::texture::TextureUpload;
 
+#[path = "sky_gpu.rs"]
+mod sky_pass;
 #[path = "terrain_gpu.rs"]
 mod terrain;
+pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
 
 /// Depth format (reverse-Z: cleared to 0, nearer is greater).
@@ -131,6 +134,8 @@ pub struct Renderer {
     pub bc_supported: bool,
     /// Landscape pipeline and quadrants, drawn before the meshes.
     terrain: terrain::TerrainPass,
+    /// Sky dome and sun, drawn before everything else.
+    sky: sky_pass::SkyPass,
 }
 
 fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
@@ -255,6 +260,7 @@ impl Renderer {
             black: solid_texture(&device, &queue, [0, 0, 0, 255]),
         };
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
+        let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
         Renderer {
@@ -280,6 +286,7 @@ impl Renderer {
             instance_capacity,
             depth: None,
             terrain,
+            sky,
         }
     }
 
@@ -669,6 +676,7 @@ impl Renderer {
             self.terrain
                 .ensure_pipeline(&self.device, self.color_format);
         }
+        self.prepare_sky();
         let depth = self.depth_view(w, h);
         let mut enc = self
             .device
@@ -700,6 +708,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.frame_group, &[]);
+            self.sky.draw(&mut pass, self);
             self.terrain.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             // Opaque and alpha-tested first, then blended far to near.
