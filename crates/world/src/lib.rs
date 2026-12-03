@@ -31,6 +31,8 @@ mod error;
 mod exterior;
 mod index;
 mod scene;
+pub mod sky;
+pub mod weather;
 
 pub use error::{Error, Result};
 pub use exterior::{
