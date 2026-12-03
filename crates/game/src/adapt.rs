@@ -21,7 +21,7 @@
 //! initially-disabled flag is honoured.
 
 use glam::{Mat4, Vec3};
-use sky_render::{Instance, Lighting, PointLight};
+use sky_render::{Fog, Instance, Lighting, PointLight};
 use sky_world::{CellLighting, CellScene, LightInstance, RefFlags, Transform};
 
 /// Eye height of the player above a spawn marker, in units.
@@ -72,14 +72,6 @@ pub fn color(raw: u32) -> Vec3 {
     Vec3::new(f32::from(r), f32::from(g), f32::from(b)) / 255.0
 }
 
-/// Distance fog from `XCLL`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Fog {
-    pub near: f32,
-    pub far: f32,
-    pub color: Vec3,
-}
-
 /// Unit direction the directional light travels, from `XCLL` rotation in
 /// degrees.
 ///
@@ -95,24 +87,32 @@ pub fn sun_direction(rot_xy_deg: i32, rot_z_deg: i32) -> Vec3 {
     Vec3::new(h.sin() * p.cos(), h.cos() * p.cos(), -p.sin()).normalize_or(Vec3::NEG_Z)
 }
 
-/// Ambient, directional light and fog of a cell. Without `XCLL` the
+/// Ambient, directional light and fog of a cell (see [`Fog`]). Without `XCLL` the
 /// renderer default stays.
-pub fn cell_lighting(l: Option<&CellLighting>) -> (Lighting, Option<Fog>) {
+pub fn cell_lighting(l: Option<&CellLighting>) -> Lighting {
     let Some(l) = l else {
-        return (Lighting::default(), None);
+        return Lighting::default();
     };
-    let lighting = Lighting {
-        sun_direction: sun_direction(l.directional_rot_xy, l.directional_rot_z),
-        sun_color: color(l.directional),
-        ambient: color(l.ambient),
-        points: Vec::new(),
+    // 40/64-byte XCLL has one fog colour and no fog max (0 reads as 1).
+    let (far_color, max) = match &l.extra {
+        Some(e) => (color(e.fog_far_color), e.fog_max),
+        None => (color(l.fog_near_color), 0.0),
     };
     let fog = (l.fog_far > l.fog_near).then(|| Fog {
         near: l.fog_near,
         far: l.fog_far,
-        color: color(l.fog_near_color),
+        near_color: color(l.fog_near_color),
+        far_color,
+        power: l.fog_power,
+        max,
     });
-    (lighting, fog)
+    Lighting {
+        sun_direction: sun_direction(l.directional_rot_xy, l.directional_rot_z),
+        sun_color: color(l.directional),
+        ambient: color(l.ambient),
+        points: Vec::new(),
+        fog,
+    }
 }
 
 /// LIGH `DATA` flag: the light starts switched off (no scripts: stays off).
@@ -291,13 +291,42 @@ mod tests {
             fog_far: 100.0,
             ..CellLighting::default()
         };
-        assert!(cell_lighting(Some(&l)).1.is_none());
+        assert!(cell_lighting(Some(&l)).fog.is_none());
         let l = CellLighting {
             fog_far: 500.0,
             ..l
         };
-        assert_eq!(cell_lighting(Some(&l)).1.map(|f| f.far), Some(500.0));
-        assert_eq!(cell_lighting(None).0, Lighting::default());
+        assert_eq!(cell_lighting(Some(&l)).fog.map(|f| f.far), Some(500.0));
+        assert_eq!(cell_lighting(None), Lighting::default());
+    }
+
+    #[test]
+    fn fog_maps_40_and_92_byte_variants() {
+        // 40/64 bytes: one colour, power as stored, max unset.
+        let l = CellLighting {
+            fog_near_color: 0x0000_00FF,
+            fog_near: 10.0,
+            fog_far: 500.0,
+            fog_power: 1.5,
+            ..CellLighting::default()
+        };
+        let f = cell_lighting(Some(&l)).fog.unwrap();
+        assert_eq!((f.near, f.far, f.power, f.max), (10.0, 500.0, 1.5, 0.0));
+        assert_eq!(f.near_color, Vec3::X);
+        assert_eq!(f.far_color, Vec3::X);
+        // 92 bytes: separate far colour and fog max.
+        let l = CellLighting {
+            extra: Some(sky_records::world::CellLightingExtra {
+                fog_far_color: 0x00FF_0000,
+                fog_max: 0.6,
+                ..Default::default()
+            }),
+            ..l
+        };
+        let f = cell_lighting(Some(&l)).fog.unwrap();
+        assert_eq!(f.far_color, Vec3::Z);
+        assert_eq!(f.max, 0.6);
+        assert_eq!(f.clear_color(), Vec3::Z);
     }
 
     fn light(radius: u32, ovr: Option<f32>, color: u32, disabled: bool) -> LightInstance {

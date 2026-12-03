@@ -68,14 +68,30 @@ struct Args {
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
-/// Black, as behind the original's interior shells (the fog colour once fog
-/// is drawn).
+/// Black, as behind the original's interior shells; cells with fog clear to
+/// the far fog colour instead (see [`clear_color`]).
 const CLEAR: wgpu::Color = wgpu::Color {
     r: 0.0,
     g: 0.0,
     b: 0.0,
     a: 1.0,
 };
+
+/// The original clears to the far fog colour; black without fog.
+fn clear_color(l: &Lighting, space: ShadingSpace) -> wgpu::Color {
+    match &l.fog {
+        Some(f) => {
+            let c = space.color(f.clear_color());
+            wgpu::Color {
+                r: f64::from(c.x),
+                g: f64::from(c.y),
+                b: f64::from(c.z),
+                a: 1.0,
+            }
+        }
+        None => CLEAR,
+    }
+}
 
 struct Gfx {
     window: Arc<Window>,
@@ -198,9 +214,6 @@ impl App {
             setup.problems,
             setup.elapsed
         );
-        if setup.fog.is_some() {
-            eprintln!("note: the cell has fog, which the renderer does not draw yet");
-        }
         self.lighting = setup.lighting;
         self.camera.position = setup.spawn.position;
         self.camera.yaw = setup.spawn.yaw;
@@ -279,7 +292,7 @@ impl App {
             &self.camera,
             &lighting,
             &plan,
-            CLEAR,
+            clear_color(&lighting, self.space),
         );
         gfx.window.pre_present_notify();
         gfx.gpu.queue.present(frame);

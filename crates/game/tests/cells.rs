@@ -70,9 +70,21 @@ fn render_cell(gpu: &Gpu, cell: &str) {
         yaw: setup.spawn.yaw,
         ..FlyCamera::default()
     };
-    let draw = |scene: &Scene, camera: &FlyCamera, renderer: &mut Renderer| {
+    // Coverage is measured against magenta; the PNGs use the fog clear colour
+    // like the viewer does.
+    let fog_clear = setup.lighting.fog.map_or(wgpu::Color::BLACK, |f| {
+        let c = f.clear_color();
+        wgpu::Color {
+            r: f64::from(c.x),
+            g: f64::from(c.y),
+            b: f64::from(c.z),
+            a: 1.0,
+        }
+    });
+    println!("{cell}: fog {:?}", setup.lighting.fog);
+    let draw = |scene: &Scene, camera: &FlyCamera, renderer: &mut Renderer, clear| {
         let plan = plan_frame(&scene.draw_items(), camera.position);
-        renderer.render(&target.view, SIZE, camera, &setup.lighting, &plan, CLEAR);
+        renderer.render(&target.view, SIZE, camera, &setup.lighting, &plan, clear);
         target
             .read_rgba8(&gpu.device, &gpu.queue)
             .expect("readback")
@@ -81,7 +93,7 @@ fn render_cell(gpu: &Gpu, cell: &str) {
     // First frame: nothing streamed yet, the frame must not block.
     let t1 = Instant::now();
     scene.update(&mut renderer, 64 << 20);
-    draw(&scene, &camera, &mut renderer);
+    draw(&scene, &camera, &mut renderer, CLEAR);
     println!("{cell}: first frame {:.2?} after assembling", t1.elapsed());
     assert!(scene.wait_idle(&mut renderer, Duration::from_secs(300)));
     let resident = t0.elapsed();
@@ -95,8 +107,9 @@ fn render_cell(gpu: &Gpu, cell: &str) {
     let mut spawn_coverage = 0.0;
     for k in 0..4 {
         camera.yaw = setup.spawn.yaw + k as f32 * std::f32::consts::FRAC_PI_2;
-        let px = draw(&scene, &camera, &mut renderer);
+        let px = draw(&scene, &camera, &mut renderer, CLEAR);
         let cov = coverage(&px);
+        let px = draw(&scene, &camera, &mut renderer, fog_clear);
         if k == 0 {
             spawn_coverage = cov;
         }

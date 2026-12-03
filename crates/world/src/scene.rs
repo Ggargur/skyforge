@@ -36,6 +36,8 @@ pub struct CellLighting {
     pub fog_power: f32,
     /// Directional ambient cube (+X, -X, +Y, -Y, +Z, -Z); SSE only.
     pub ambient_cube: Option<[u32; 6]>,
+    /// 92-byte variant only: far fog colour, fog max, specular, fade.
+    pub extra: Option<sky_records::world::CellLightingExtra>,
     /// Bytes after the ambient cube, undecoded.
     pub tail: Vec<u8>,
 }
@@ -258,6 +260,7 @@ impl World<'_> {
             fog_clip_distance: l.fog_clip_distance,
             fog_power: l.fog_power,
             ambient_cube: l.ambient_cube,
+            extra: l.extra,
             tail: l.tail.to_vec(),
         });
 

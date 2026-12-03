@@ -25,8 +25,24 @@ pub struct CellLighting<'a> {
     pub fog_power: f32,
     /// Directional ambient cube (+X, -X, +Y, -Y, +Z, -Z); SSE only.
     pub ambient_cube: Option<[u32; 6]>,
+    /// Fields of the 92-byte variant past the ambient cube.
+    pub extra: Option<CellLightingExtra>,
     /// Bytes after the ambient cube (specular, fresnel, far fog, fade, ...).
     pub tail: &'a [u8],
+}
+
+/// `XCLL` bytes 64..92 (UESP, Skyrim SE): specular colour, fresnel power,
+/// far fog colour, fog max, light fade begin and end, inherit flags.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CellLightingExtra {
+    pub specular: u32,
+    pub fresnel_power: f32,
+    pub fog_far_color: u32,
+    /// Maximum fog opacity (0..1).
+    pub fog_max: f32,
+    pub light_fade_begin: f32,
+    pub light_fade_end: f32,
+    pub inherits: u32,
 }
 
 /// CELL `XCLC` (12 bytes; 8 in old files).
@@ -104,7 +120,22 @@ impl<'a> RecordView<'a> for Cell<'a> {
                         }
                         l.ambient_cube = Some(cube);
                     }
-                    l.tail = c.bytes(c.remaining())?;
+                    if c.remaining() >= 28 {
+                        let rest = c.bytes(28)?;
+                        let mut e = Cursor::new(rest);
+                        l.extra = Some(CellLightingExtra {
+                            specular: e.u32()?,
+                            fresnel_power: e.f32()?,
+                            fog_far_color: e.u32()?,
+                            fog_max: e.f32()?,
+                            light_fade_begin: e.f32()?,
+                            light_fade_end: e.f32()?,
+                            inherits: e.u32()?,
+                        });
+                        l.tail = rest;
+                    } else {
+                        l.tail = c.bytes(c.remaining())?;
+                    }
                     v.lighting = Some(l);
                 }
                 _ => return Ok(false),

@@ -10,7 +10,7 @@ use sky_render::{Instance, Lighting};
 use sky_vfs::Vfs;
 use sky_world::World;
 
-use crate::adapt::{self, Fog, Spawn};
+use crate::adapt::{self, Spawn};
 use crate::load;
 
 /// A cell ready to hand to the renderer.
@@ -18,9 +18,8 @@ pub struct CellSetup {
     pub edid: String,
     pub vfs: Arc<Vfs>,
     pub instances: Vec<Instance>,
-    /// Sun, ambient and every visible point light of the cell.
+    /// Sun, ambient, fog and every visible point light of the cell.
     pub lighting: Lighting,
-    pub fog: Option<Fog>,
     pub spawn: Spawn,
     /// References with a missing or undecodable base record.
     pub problems: usize,
@@ -50,14 +49,13 @@ pub fn load_cell(
     let scene = world
         .interior(cell)
         .with_context(|| format!("assembling cell {cell}"))?;
-    let (mut lighting, fog) = adapt::cell_lighting(scene.lighting.as_ref());
+    let mut lighting = adapt::cell_lighting(scene.lighting.as_ref());
     lighting.points = adapt::point_lights(&scene);
     Ok(CellSetup {
         edid: scene.edid.clone(),
         vfs: Arc::new(vfs),
         instances: adapt::instances(&scene),
         lighting,
-        fog,
         spawn: adapt::spawn(&scene),
         problems: scene.problems().count(),
         elapsed: t0.elapsed(),

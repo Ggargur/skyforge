@@ -20,6 +20,9 @@ struct Frame {
     to_sun: vec4<f32>,
     sun_color: vec4<f32>,
     ambient: vec4<f32>,
+    fog_near: vec4<f32>,
+    fog_far: vec4<f32>,
+    fog_params: vec4<f32>,
     counts: vec4<u32>,
     points: array<PointLight, 16>,
 };
@@ -43,6 +46,7 @@ const OWN_EMIT: u32 = 32u;
 const UNLIT: u32 = 64u;
 const NORMAL_MAP: u32 = 128u;
 const TWO_SIDED: u32 = 256u;
+const FOG_TO_BLACK: u32 = 512u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -123,6 +127,29 @@ fn has(bit: u32) -> bool {
     return (mat.flags.x & bit) != 0u;
 }
 
+// Distance fog; twin of `Fog::at` in lights.rs (formula documented there).
+// Additive layers fade to black instead of the fog colour.
+fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    if frame.fog_params.z == 0.0 {
+        return color;
+    }
+    let near = frame.fog_near.w;
+    let far = frame.fog_far.w;
+    let d = distance(frame.eye.xyz, world);
+    var t = select(0.0, 1.0, d >= far);
+    if far > near {
+        t = clamp((d - near) / (far - near), 0.0, 1.0);
+    }
+    let power = select(1.0, frame.fog_params.x, frame.fog_params.x > 0.0);
+    let fmax = select(1.0, min(frame.fog_params.y, 1.0), frame.fog_params.y > 0.0);
+    let amount = min(pow(t, power), fmax);
+    var fog = mix(frame.fog_near.rgb, frame.fog_far.rgb, t);
+    if has(FOG_TO_BLACK) {
+        fog = vec3<f32>(0.0);
+    }
+    return mix(color, fog, amount);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample everything up front (uniform control flow).
@@ -143,7 +170,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
 
     if has(UNLIT) {
-        return vec4<f32>(base.rgb * mat.emissive.rgb * mat.emissive.w, base.a);
+        return vec4<f32>(apply_fog(base.rgb * mat.emissive.rgb * mat.emissive.w, in.world), base.a);
     }
 
     var n = normalize(in.normal);
@@ -211,5 +238,5 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let color = base.rgb * max(light, vec3<f32>(0.0))
         + spec * mat.specular.rgb * mat.specular.w * spec_mask
         + emit;
-    return vec4<f32>(color, base.a);
+    return vec4<f32>(apply_fog(color, in.world), base.a);
 }
