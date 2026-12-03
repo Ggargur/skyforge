@@ -184,7 +184,9 @@ fn check_len(attr: &'static str, len: usize, expected: usize) -> Result<()> {
 /// Packs a decoded NIF shape into interleaved vertices plus indices.
 ///
 /// Missing normals are rebuilt from the triangles; missing tangents from
-/// the UVs; missing UVs become zero and missing colours white.
+/// the UVs; missing UVs become zero and missing colours white. Vertices
+/// with non-finite positions (present in a few vanilla effect meshes) are
+/// zeroed and every triangle using them is dropped.
 pub fn pack_mesh(mesh: &Mesh) -> Result<PackedMesh> {
     let n = mesh.positions.len();
     check_len("normals", mesh.normals.len(), n)?;
@@ -202,11 +204,22 @@ pub fn pack_mesh(mesh: &Mesh) -> Result<PackedMesh> {
         });
     }
 
-    let positions: Vec<Vec3> = mesh.positions.iter().map(|&p| Vec3::from(p)).collect();
+    let finite: Vec<bool> = mesh
+        .positions
+        .iter()
+        .map(|p| p.iter().all(|x| x.is_finite()))
+        .collect();
+    let positions: Vec<Vec3> = mesh
+        .positions
+        .iter()
+        .zip(&finite)
+        .map(|(&p, &ok)| if ok { Vec3::from(p) } else { Vec3::ZERO })
+        .collect();
     let tris: Vec<[usize; 3]> = mesh
         .indices
         .chunks_exact(3)
         .map(|t| [usize::from(t[0]), usize::from(t[1]), usize::from(t[2])])
+        .filter(|t| t.iter().all(|&i| finite[i]))
         .collect();
 
     let normals: Vec<Vec3> = if mesh.normals.is_empty() {
@@ -221,7 +234,16 @@ pub fn pack_mesh(mesh: &Mesh) -> Result<PackedMesh> {
     let uvs: Vec<[f32; 2]> = if mesh.uvs.is_empty() {
         vec![[0.0, 0.0]; n]
     } else {
-        mesh.uvs.clone()
+        mesh.uvs
+            .iter()
+            .map(|&uv| {
+                if uv.iter().all(|x| x.is_finite()) {
+                    uv
+                } else {
+                    [0.0; 2]
+                }
+            })
+            .collect()
     };
 
     // (dP/du, dP/dv) per vertex.
@@ -251,8 +273,14 @@ pub fn pack_mesh(mesh: &Mesh) -> Result<PackedMesh> {
 
     Ok(PackedMesh {
         vertices,
-        indices: Indices::new(mesh.indices.iter().map(|&i| u32::from(i)), n),
-        bounds: Aabb::from_points(positions.iter().copied()),
+        indices: Indices::new(tris.iter().flatten().map(|&i| i as u32), n),
+        bounds: Aabb::from_points(
+            positions
+                .iter()
+                .zip(&finite)
+                .filter(|&(_, &ok)| ok)
+                .map(|(&p, _)| p),
+        ),
         transform: transform_to_mat4(&mesh.transform),
     })
 }
@@ -403,6 +431,20 @@ mod tests {
             pack_mesh(&m),
             Err(RenderError::IndexOutOfRange { index: 3, .. })
         ));
+    }
+
+    #[test]
+    fn non_finite_vertices_are_zeroed_and_their_triangles_dropped() {
+        // Some vanilla effect meshes contain NaN positions.
+        let mut m = tri();
+        m.positions.push([f32::NAN, 0.0, 0.0]);
+        m.uvs.push([f32::INFINITY, 0.0]);
+        m.indices.extend_from_slice(&[0, 1, 3]);
+        let p = pack_mesh(&m).unwrap();
+        assert_eq!(p.indices, Indices::U16(vec![0, 1, 2]));
+        assert_eq!(p.vertices[3].position, [0.0; 3]);
+        assert_eq!(p.vertices[3].uv, [0.0; 2]);
+        assert_eq!(p.bounds.unwrap().max, Vec3::new(1.0, 1.0, 0.0));
     }
 
     #[test]
