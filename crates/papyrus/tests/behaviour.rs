@@ -667,6 +667,44 @@ fn filled_properties_take_their_declared_type() {
 }
 
 #[test]
+fn filling_a_property_whose_type_cannot_load_fails_with_a_warning() {
+    let user = Script::new("User2")
+        .var("::m_var", "MissingType", "none")
+        .auto_prop("M", "MissingType", "::m_var");
+    let (mut vm, log) = vm_with(&[user]);
+    vm.attach(Handle(3), "User2").expect("attach");
+    let v = Value::Object(ObjRef::new(Handle(1), "Form"));
+    assert!(!vm.set_property(Handle(3), "User2", "M", v));
+    let e = log.entries();
+    assert_eq!(e.len(), 1, "{}", log.text());
+    assert_eq!(e[0].severity, sky_papyrus::Severity::Warning);
+    assert!(e[0].message.contains("MissingType"), "{}", e[0].message);
+}
+
+#[test]
+fn targeted_events_reach_one_script_and_its_children() {
+    let a = Script::new("EA").func(
+        "",
+        "OnPing",
+        Func::new("None").locals(&nl()).code(&note("a")),
+    );
+    let b = Script::new("EB").func(
+        "",
+        "OnPing",
+        Func::new("None").locals(&nl()).code(&note("b")),
+    );
+    let c = Script::new("EC").extends("EB");
+    let (mut vm, _log) = vm_with(&[a, b, c, recorder()]);
+    let notes = install_recorder(&mut vm);
+    vm.attach(Handle(9), "EA").expect("attach");
+    vm.attach(Handle(9), "EC").expect("attach");
+    assert_eq!(vm.send_event_to(Handle(9), "EB", "OnPing", vec![]), 1);
+    assert_eq!(vm.send_event_to(Handle(9), "Nope", "OnPing", vec![]), 0);
+    vm.run_ops(10_000);
+    assert_eq!(*notes.lock().unwrap(), ["b"]);
+}
+
+#[test]
 fn oversized_functions_fail_to_link() {
     let params: Vec<(&str, &str)> = vec![("p", "Int"); 40_000];
     let locals: Vec<(&str, &str)> = vec![("l", "Int"); 30_000];
