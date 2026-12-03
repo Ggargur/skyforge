@@ -1,8 +1,8 @@
 // First-pass BSLightingShader approximation.
 //
-// Lighting runs in gamma space on UNORM (non-sRGB) textures and a UNORM
-// target, like the original renderer: base * (ambient + diffuse) +
-// specular + emissive. Normal maps are tangent space (DirectX convention:
+// Lighting runs in linear space: colour textures are sampled through sRGB
+// views, vertex colours and uniform colours are linearised, and the target
+// is sRGB. base * (ambient + diffuse) + specular + emissive. Normal maps are tangent space (DirectX convention:
 // green follows +dP/dv in NIF UV space) or model space; the normal map
 // alpha masks specular.
 
@@ -74,6 +74,10 @@ struct VsOut {
     @location(7) r2: vec3<f32>,
 };
 
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
@@ -87,7 +91,8 @@ fn vs_main(v: VsIn) -> VsOut {
     o.normal = rot * v.normal;
     o.tangent = vec4<f32>(rot * v.tangent.xyz, v.tangent.w);
     o.uv = v.uv * mat.uv.zw + mat.uv.xy;
-    o.color = v.color;
+    // Vertex colours are gamma-encoded like textures.
+    o.color = vec4<f32>(srgb_to_linear(v.color.rgb), v.color.a);
     o.r0 = v.m0.xyz;
     o.r1 = v.m1.xyz;
     o.r2 = v.m2.xyz;

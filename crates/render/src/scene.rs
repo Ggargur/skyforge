@@ -5,8 +5,14 @@
 //! a per-frame byte budget, and instances whose model is not resident yet
 //! are skipped. Textures arrive after their meshes: materials start with
 //! neutral fallbacks and are rebound when the real textures land.
+//!
+//! Memory: once an asset is on the GPU its CPU copy is dropped
+//! ([`AssetCache::take`]). GPU residency is bounded by a byte budget
+//! ([`Scene::set_gpu_budget`]); models and textures not used by the current
+//! instances are evicted least-recently-used first and re-read from the VFS
+//! if they are needed again.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,16 +23,31 @@ use sky_vfs::{Vfs, normalize_path};
 use crate::batch::{DrawItem, Instance, MaterialId, MeshId};
 use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
+use crate::material::Material;
 use crate::mesh::Aabb;
 use crate::model::Model;
+use crate::residency::Lru;
 use crate::texture::TextureUpload;
+
+/// Default GPU budget for streamed meshes and textures.
+pub const DEFAULT_GPU_BUDGET: u64 = 2 << 30;
 
 struct ResidentShape {
     mesh: MeshId,
     material: MaterialId,
     local: Mat4,
     blended: bool,
+    no_sort: bool,
     center: Vec3,
+    /// Textures the shader binds for this shape's material.
+    textures: Vec<String>,
+}
+
+/// A GPU-resident resource tracked by the LRU.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Res {
+    Model(String),
+    Texture(String),
 }
 
 /// Load counters for diagnostics.
@@ -35,28 +56,62 @@ pub struct StreamStats {
     pub models_resident: usize,
     pub models_pending: usize,
     pub models_failed: usize,
+    pub models_evicted: usize,
     pub textures_resident: usize,
     pub textures_pending: usize,
     pub textures_failed: usize,
+    pub textures_evicted: usize,
+    /// Bytes of meshes and textures currently on the GPU.
+    pub gpu_bytes: u64,
 }
 
-/// Placed instances plus the streaming state of their assets.
-pub struct Scene {
-    models: AssetCache<Model>,
-    textures: AssetCache<TextureUpload>,
-    instances: Vec<(String, Mat4)>,
-    resident: HashMap<String, Vec<ResidentShape>>,
-    model_bounds: HashMap<String, Aabb>,
-    /// Materials waiting on each texture path.
-    waiting: HashMap<String, Vec<MaterialId>>,
-    ready_models: VecDeque<String>,
-    ready_textures: VecDeque<String>,
-    stats: StreamStats,
-    failures: Vec<(String, String)>,
+/// Materials to rebind when a texture lands.
+#[derive(Debug, Default)]
+pub(crate) struct TextureWaiters(HashMap<String, Vec<MaterialId>>);
+
+impl TextureWaiters {
+    /// Makes `material` wait for `tex` unless the texture is already on the
+    /// GPU (`resident`) or can never arrive. Queues the load when needed.
+    /// A texture that finished loading but is still queued for upload
+    /// (`Ready`) counts as arriving. Returns whether it now waits.
+    pub(crate) fn wait_for<T: Send + Sync + 'static>(
+        &mut self,
+        cache: &mut AssetCache<T>,
+        tex: &str,
+        resident: bool,
+        material: MaterialId,
+    ) -> bool {
+        if resident {
+            return false;
+        }
+        match cache.request(tex) {
+            AssetState::Pending | AssetState::Ready(_) => {
+                let list = self.0.entry(tex.to_owned()).or_default();
+                if !list.contains(&material) {
+                    list.push(material);
+                }
+                true
+            }
+            // Failed, or consumed by an upload that failed: never arrives.
+            _ => false,
+        }
+    }
+
+    /// Materials waiting on `tex`, which just arrived.
+    pub(crate) fn take(&mut self, tex: &str) -> Vec<MaterialId> {
+        self.0.remove(tex).unwrap_or_default()
+    }
+
+    /// Drops a material that no longer exists.
+    pub(crate) fn forget_material(&mut self, m: MaterialId) {
+        for list in self.0.values_mut() {
+            list.retain(|&x| x != m);
+        }
+    }
 }
 
-/// Textures bound by the current shader.
-fn bound_textures(m: &crate::material::Material) -> impl Iterator<Item = &String> {
+/// Textures the current shader binds for `m`.
+fn bound_textures(m: &Material) -> Vec<String> {
     let glow = if m.glow_map {
         m.textures.glow.as_ref()
     } else {
@@ -69,6 +124,27 @@ fn bound_textures(m: &crate::material::Material) -> impl Iterator<Item = &String
     ]
     .into_iter()
     .flatten()
+    .cloned()
+    .collect()
+}
+
+/// Placed instances plus the streaming state of their assets.
+pub struct Scene {
+    models: AssetCache<Model>,
+    textures: AssetCache<TextureUpload>,
+    instances: Vec<(String, Mat4)>,
+    resident: HashMap<String, Vec<ResidentShape>>,
+    model_bounds: HashMap<String, Aabb>,
+    waiters: TextureWaiters,
+    /// Texture → resident materials that bind it.
+    users: HashMap<String, Vec<MaterialId>>,
+    ready_models: VecDeque<String>,
+    ready_textures: VecDeque<String>,
+    lru: Lru<Res>,
+    budget: u64,
+    frame: u64,
+    stats: StreamStats,
+    failures: Vec<(String, String)>,
 }
 
 impl Scene {
@@ -90,12 +166,22 @@ impl Scene {
             instances: Vec::new(),
             resident: HashMap::new(),
             model_bounds: HashMap::new(),
-            waiting: HashMap::new(),
+            waiters: TextureWaiters::default(),
+            users: HashMap::new(),
             ready_models: VecDeque::new(),
             ready_textures: VecDeque::new(),
+            lru: Lru::default(),
+            budget: DEFAULT_GPU_BUDGET,
+            frame: 0,
             stats: StreamStats::default(),
             failures: Vec::new(),
         }
+    }
+
+    /// GPU bytes (meshes + textures) to keep resident before evicting
+    /// assets the current instances do not use.
+    pub fn set_gpu_budget(&mut self, bytes: u64) {
+        self.budget = bytes;
     }
 
     /// Places instances and queues their models.
@@ -107,69 +193,137 @@ impl Scene {
         }
     }
 
-    /// Uploads finished assets, spending at most about `budget_bytes` of
-    /// texture data; returns the number of assets made resident.
-    pub fn update(&mut self, r: &mut Renderer, budget_bytes: usize) -> usize {
+    /// Keeps only the instances `keep` accepts (e.g. when cells unload).
+    /// Their assets stay resident until the budget needs the room.
+    pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
+        self.instances.retain(|(k, m)| keep(k, m));
+    }
+
+    /// Uploads finished assets (spending at most about `upload_budget`
+    /// bytes of texture data), then evicts least-recently-used assets over
+    /// the GPU budget. Returns the number of assets made resident.
+    pub fn update(&mut self, r: &mut Renderer, upload_budget: usize) -> usize {
+        self.frame += 1;
         self.ready_models.extend(self.models.poll());
         self.ready_textures.extend(self.textures.poll());
         let mut uploaded = 0;
         // Meshes are small: upload all that are ready.
         while let Some(key) = self.ready_models.pop_front() {
-            match self.models.get(&key) {
-                AssetState::Ready(model) => {
-                    self.make_resident(r, &key, &model);
-                    uploaded += 1;
-                }
-                AssetState::Failed(e) => {
-                    self.stats.models_failed += 1;
-                    self.failures.push((key, e.to_string()));
-                }
-                _ => {}
+            if let Some(model) = self.models.take(&key) {
+                self.make_resident(r, &key, &model);
+                uploaded += 1;
+            } else if let AssetState::Failed(e) = self.models.get(&key) {
+                self.stats.models_failed += 1;
+                self.failures.push((key, e.to_string()));
             }
         }
         let mut spent = 0usize;
         let mut touched = Vec::new();
-        while spent < budget_bytes {
+        while spent < upload_budget {
             let Some(key) = self.ready_textures.pop_front() else {
                 break;
             };
-            match self.textures.get(&key) {
-                AssetState::Ready(up) => {
-                    spent += up.byte_len();
-                    match r.upload_texture(&key, &up) {
-                        Ok(()) => {
-                            self.stats.textures_resident += 1;
-                            uploaded += 1;
-                        }
-                        Err(e) => {
-                            self.stats.textures_failed += 1;
-                            self.failures.push((key.clone(), e.to_string()));
-                        }
+            if let Some(up) = self.textures.take(&key) {
+                spent += up.byte_len();
+                match r.upload_texture(&key, &up) {
+                    Ok(bytes) => {
+                        self.lru
+                            .insert(Res::Texture(key.clone()), bytes, self.frame);
+                        self.stats.textures_resident += 1;
+                        uploaded += 1;
+                    }
+                    Err(e) => {
+                        self.stats.textures_failed += 1;
+                        self.failures.push((key.clone(), e.to_string()));
                     }
                 }
-                AssetState::Failed(e) => {
-                    self.stats.textures_failed += 1;
-                    self.failures.push((key.clone(), e.to_string()));
-                }
-                _ => {}
+            } else if let AssetState::Failed(e) = self.textures.get(&key) {
+                self.stats.textures_failed += 1;
+                self.failures.push((key.clone(), e.to_string()));
             }
-            touched.extend(self.waiting.remove(&key).unwrap_or_default());
+            touched.extend(self.waiters.take(&key));
         }
         r.refresh_materials(touched);
+        self.touch_and_restream(r);
+        self.evict(r);
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
+        self.stats.gpu_bytes = self.lru.total();
         uploaded
+    }
+
+    /// Marks what the current instances use; re-requests evicted models
+    /// and the missing textures of incomplete materials.
+    fn touch_and_restream(&mut self, r: &Renderer) {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (key, _) in &self.instances {
+            if !seen.insert(key) {
+                continue;
+            }
+            let Some(shapes) = self.resident.get(key) else {
+                if matches!(self.models.get(key), AssetState::Unknown) {
+                    self.models.request(key);
+                }
+                continue;
+            };
+            self.lru.touch(&Res::Model(key.clone()), self.frame);
+            for s in shapes {
+                for t in &s.textures {
+                    self.lru.touch(&Res::Texture(t.clone()), self.frame);
+                }
+                if !r.material_complete(s.material) {
+                    for t in &s.textures {
+                        self.waiters
+                            .wait_for(&mut self.textures, t, r.has_texture(t), s.material);
+                    }
+                }
+            }
+        }
+    }
+
+    fn evict(&mut self, r: &mut Renderer) {
+        for res in self.lru.evict(self.budget, self.frame) {
+            match res {
+                Res::Model(key) => {
+                    for s in self.resident.remove(&key).unwrap_or_default() {
+                        r.remove_mesh(s.mesh);
+                        r.remove_material(s.material);
+                        self.waiters.forget_material(s.material);
+                        for t in &s.textures {
+                            if let Some(u) = self.users.get_mut(t) {
+                                u.retain(|&m| m != s.material);
+                            }
+                        }
+                    }
+                    self.model_bounds.remove(&key);
+                    self.models.forget(&key);
+                    self.stats.models_resident = self.stats.models_resident.saturating_sub(1);
+                    self.stats.models_evicted += 1;
+                }
+                Res::Texture(path) => {
+                    r.remove_texture(&path);
+                    self.textures.forget(&path);
+                    let users = self.users.get(&path).cloned().unwrap_or_default();
+                    r.invalidate_materials(users);
+                    self.stats.textures_resident = self.stats.textures_resident.saturating_sub(1);
+                    self.stats.textures_evicted += 1;
+                }
+            }
+        }
     }
 
     fn make_resident(&mut self, r: &mut Renderer, key: &str, model: &Model) {
         let mut shapes = Vec::with_capacity(model.shapes.len());
+        let mut bytes = 0u64;
         for s in &model.shapes {
             let mesh = r.upload_mesh(&s.mesh);
+            bytes += s.mesh.gpu_bytes();
             let material = r.add_material(&s.material);
-            for tex in bound_textures(&s.material) {
-                if !r.has_texture(tex) && self.textures.request(tex).is_pending() {
-                    self.waiting.entry(tex.clone()).or_default().push(material);
-                }
+            let textures = bound_textures(&s.material);
+            for tex in &textures {
+                self.users.entry(tex.clone()).or_default().push(material);
+                self.waiters
+                    .wait_for(&mut self.textures, tex, r.has_texture(tex), material);
             }
             let center = s
                 .mesh
@@ -180,13 +334,17 @@ impl Scene {
                 material,
                 local: s.mesh.transform,
                 blended: s.material.is_blended(),
+                no_sort: s.material.alpha.no_sort,
                 center,
+                textures,
             });
         }
         if let Some(b) = model.bounds {
             self.model_bounds.insert(key.to_owned(), b);
         }
         self.resident.insert(key.to_owned(), shapes);
+        self.lru
+            .insert(Res::Model(key.to_owned()), bytes, self.frame);
         self.stats.models_resident += 1;
     }
 
@@ -205,6 +363,7 @@ impl Scene {
                     transform: *xf * s.local,
                     blended: s.blended,
                     center: xf.transform_point3(s.center),
+                    no_sort: s.no_sort,
                 });
             }
         }
@@ -248,5 +407,79 @@ impl Scene {
             let (t, _) = self.textures.wait_idle(slice);
             self.ready_textures.extend(t);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T: Duration = Duration::from_secs(5);
+
+    fn cache() -> AssetCache<u32> {
+        AssetCache::new(1, |_: &str| Ok(7))
+    }
+
+    #[test]
+    fn texture_ready_but_not_uploaded_still_gets_its_waiter() {
+        // The race: the texture finished loading but sits behind the upload
+        // budget when a model using it becomes resident.
+        let mut c = cache();
+        c.request("textures/a.dds");
+        c.wait_idle(T);
+        assert!(c.get("textures/a.dds").ready().is_some());
+        let mut w = TextureWaiters::default();
+        assert!(w.wait_for(&mut c, "textures/a.dds", false, MaterialId(3)));
+        assert_eq!(w.take("textures/a.dds"), [MaterialId(3)]);
+    }
+
+    #[test]
+    fn pending_and_unknown_textures_get_waiters() {
+        let mut c = cache();
+        let mut w = TextureWaiters::default();
+        // Unknown: requested now, so it waits.
+        assert!(w.wait_for(&mut c, "textures/b.dds", false, MaterialId(1)));
+        assert!(w.wait_for(&mut c, "textures/b.dds", false, MaterialId(1)));
+        assert_eq!(w.take("textures/b.dds"), [MaterialId(1)], "no duplicates");
+    }
+
+    #[test]
+    fn resident_failed_and_consumed_textures_do_not_wait() {
+        let mut c: AssetCache<u32> = AssetCache::new(1, |p: &str| {
+            if p.contains("bad") {
+                Err("no".into())
+            } else {
+                Ok(1)
+            }
+        });
+        let mut w = TextureWaiters::default();
+        assert!(!w.wait_for(&mut c, "textures/up.dds", true, MaterialId(1)));
+        c.request("textures/bad.dds");
+        c.request("textures/gone.dds");
+        c.wait_idle(T);
+        c.take("textures/gone.dds");
+        assert!(!w.wait_for(&mut c, "textures/bad.dds", false, MaterialId(1)));
+        assert!(!w.wait_for(&mut c, "textures/gone.dds", false, MaterialId(1)));
+        assert!(w.take("textures/bad.dds").is_empty());
+    }
+
+    #[test]
+    fn forgotten_materials_stop_waiting() {
+        let mut c = cache();
+        let mut w = TextureWaiters::default();
+        w.wait_for(&mut c, "textures/c.dds", false, MaterialId(1));
+        w.wait_for(&mut c, "textures/c.dds", false, MaterialId(2));
+        w.forget_material(MaterialId(1));
+        assert_eq!(w.take("textures/c.dds"), [MaterialId(2)]);
+    }
+
+    #[test]
+    fn glow_is_bound_only_with_the_glow_flag() {
+        let mut m = Material::default();
+        m.textures.diffuse = Some("textures/d.dds".into());
+        m.textures.glow = Some("textures/g.dds".into());
+        assert_eq!(bound_textures(&m), ["textures/d.dds"]);
+        m.glow_map = true;
+        assert_eq!(bound_textures(&m), ["textures/d.dds", "textures/g.dds"]);
     }
 }

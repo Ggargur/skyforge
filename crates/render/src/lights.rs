@@ -1,7 +1,29 @@
 //! Scene lighting and the per-frame uniform block.
+//!
+//! Colours are authored like the game's (gamma-encoded, as in the ESP
+//! records and NIF properties); the uniform carries them converted to
+//! linear because shading runs in linear space.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+
+/// sRGB transfer function, gamma-encoded → linear.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// [`srgb_to_linear`] per RGB channel.
+pub fn srgb_to_linear3(c: Vec3) -> Vec3 {
+    Vec3::new(
+        srgb_to_linear(c.x),
+        srgb_to_linear(c.y),
+        srgb_to_linear(c.z),
+    )
+}
 
 /// Point lights the shader evaluates per fragment.
 pub const MAX_POINT_LIGHTS: usize = 16;
@@ -74,7 +96,7 @@ impl Lighting {
         for (slot, l) in points.iter_mut().zip(&lights) {
             *slot = PointLightRaw {
                 position_radius: l.position.extend(l.radius).to_array(),
-                color: l.color.extend(1.0).to_array(),
+                color: srgb_to_linear3(l.color).extend(1.0).to_array(),
             };
         }
         let to_sun = (-self.sun_direction).normalize_or(Vec3::Z);
@@ -82,8 +104,8 @@ impl Lighting {
             view_proj: view_proj.to_cols_array_2d(),
             eye: eye.extend(1.0).to_array(),
             to_sun: to_sun.extend(0.0).to_array(),
-            sun_color: self.sun_color.extend(1.0).to_array(),
-            ambient: self.ambient.extend(1.0).to_array(),
+            sun_color: srgb_to_linear3(self.sun_color).extend(1.0).to_array(),
+            ambient: srgb_to_linear3(self.ambient).extend(1.0).to_array(),
             counts: [lights.len() as u32, 0, 0, 0],
             points,
         }
@@ -101,6 +123,33 @@ mod tests {
             size_of::<FrameUniform>(),
             64 + 5 * 16 + MAX_POINT_LIGHTS * 32
         );
+    }
+
+    #[test]
+    fn srgb_transfer_matches_reference_points() {
+        assert_eq!(srgb_to_linear(0.0), 0.0);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        assert!((srgb_to_linear(0.5) - 0.214_041).abs() < 1e-5);
+        assert!((srgb_to_linear(0.04) - 0.04 / 12.92).abs() < 1e-7);
+    }
+
+    #[test]
+    fn light_colours_reach_the_shader_linear() {
+        let l = Lighting {
+            sun_color: Vec3::splat(0.5),
+            ambient: Vec3::splat(0.5),
+            points: vec![PointLight {
+                position: Vec3::ZERO,
+                color: Vec3::new(1.0, 0.5, 0.0),
+                radius: 1.0,
+            }],
+            ..Lighting::default()
+        };
+        let u = l.uniform(Mat4::IDENTITY, Vec3::ZERO);
+        let half = srgb_to_linear(0.5);
+        assert_eq!(u.sun_color, [half, half, half, 1.0]);
+        assert_eq!(u.ambient[0], half);
+        assert_eq!(u.points[0].color, [1.0, half, 0.0, 1.0]);
     }
 
     #[test]

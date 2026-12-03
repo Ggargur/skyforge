@@ -116,7 +116,12 @@ impl UploadLevel {
 /// A texture description plus all its level data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextureUpload {
+    /// Storage format (sRGB only when the DDS says so).
     pub format: wgpu::TextureFormat,
+    /// The sRGB/linear twin of `format`, when it has one: colour slots
+    /// sample through the sRGB view, data slots (normals) through the
+    /// linear one, whatever the file's own flag says.
+    pub view_formats: Vec<wgpu::TextureFormat>,
     /// Base size (rounded up to whole blocks); `depth_or_array_layers` is
     /// the face count (6 for cubemaps) or the volume depth.
     pub size: wgpu::Extent3d,
@@ -128,7 +133,7 @@ pub struct TextureUpload {
 
 impl TextureUpload {
     /// Texture descriptor for `Device::create_texture`.
-    pub fn descriptor<'a>(&self, label: Option<&'a str>) -> wgpu::TextureDescriptor<'a> {
+    pub fn descriptor<'a>(&'a self, label: Option<&'a str>) -> wgpu::TextureDescriptor<'a> {
         wgpu::TextureDescriptor {
             label,
             size: self.size,
@@ -137,8 +142,19 @@ impl TextureUpload {
             dimension: self.dimension,
             format: self.format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+            view_formats: &self.view_formats,
         }
+    }
+
+    /// Format to view data (normal maps) with: no sRGB decode.
+    pub fn linear_format(&self) -> wgpu::TextureFormat {
+        self.format.remove_srgb_suffix()
+    }
+
+    /// Format to view colour (diffuse, glow) with: sRGB decode when the
+    /// format has an sRGB variant.
+    pub fn srgb_format(&self) -> wgpu::TextureFormat {
+        self.format.add_srgb_suffix()
     }
 
     /// Total bytes of level data.
@@ -237,8 +253,18 @@ impl TextureUpload {
                 });
             }
         }
+        let twin = if format.is_srgb() {
+            format.remove_srgb_suffix()
+        } else {
+            format.add_srgb_suffix()
+        };
         Ok(TextureUpload {
             format,
+            view_formats: if twin == format {
+                Vec::new()
+            } else {
+                vec![twin]
+            },
             size: wgpu::Extent3d {
                 width: pw,
                 height: ph,
@@ -419,5 +445,26 @@ pub(crate) mod tests {
         assert_eq!(d.format, T::Bc7RgbaUnorm);
         assert_eq!(d.mip_level_count, 1);
         assert_eq!(up.levels[0].layout().bytes_per_row, Some(256));
+    }
+
+    #[test]
+    fn colour_formats_get_both_srgb_and_linear_views() {
+        // Linear BC7 storage, viewable as sRGB for colour slots.
+        let bytes = dx10(98, 4, 4, 1, false, &[0; 16]);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(up.linear_format(), T::Bc7RgbaUnorm);
+        assert_eq!(up.srgb_format(), T::Bc7RgbaUnormSrgb);
+        assert_eq!(up.descriptor(None).view_formats, [T::Bc7RgbaUnormSrgb]);
+        // sRGB-flagged storage keeps a linear view for data slots.
+        let bytes = dx10(99, 4, 4, 1, false, &[0; 16]);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(up.format, T::Bc7RgbaUnormSrgb);
+        assert_eq!(up.linear_format(), T::Bc7RgbaUnorm);
+        assert_eq!(up.descriptor(None).view_formats, [T::Bc7RgbaUnorm]);
+        // Formats without an sRGB twin need no extra view.
+        let bytes = dx10(83, 4, 4, 1, false, &[0; 16]);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(up.srgb_format(), T::Bc5RgUnorm);
+        assert!(up.descriptor(None).view_formats.is_empty());
     }
 }

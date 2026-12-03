@@ -1,7 +1,8 @@
 //! Headless GPU render of vanilla meshes. Needs a GPU (or a software
 //! adapter such as lavapipe) and the game data; never runs in CI:
 //! `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored --nocapture`
-//! PNGs go to `$SKY_RENDER_OUT` (default `/tmp/claude-1000/render-out`).
+//! PNGs go to `$SKY_RENDER_OUT` (default: `sky-render-out` in the system
+//! temp directory).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,20 +35,33 @@ fn vanilla_vfs() -> Arc<Vfs> {
 }
 
 fn out_dir() -> PathBuf {
-    let d =
-        std::env::var("SKY_RENDER_OUT").unwrap_or_else(|_| "/tmp/claude-1000/render-out".into());
-    let d = PathBuf::from(d);
+    let d = std::env::var_os("SKY_RENDER_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("sky-render-out"));
     std::fs::create_dir_all(&d).expect("create output dir");
     d
 }
 
-/// Renders `instances` framed by the camera; returns RGBA8 pixels.
-fn render(gpu: &Gpu, instances: Vec<Instance>, size: u32, name: &str) -> (Vec<u8>, f64) {
-    let mut renderer = Renderer::new(gpu, Offscreen::FORMAT);
-    let mut scene = Scene::new(vanilla_vfs(), 4);
-    scene.add_instances(instances);
+fn pine_path() -> String {
+    // An alpha-tested tree, wherever the archive keeps it.
+    vanilla_vfs()
+        .list("meshes/")
+        .find(|p| p.ends_with("/treepineforest01.nif"))
+        .expect("treepineforest01.nif")
+        .to_owned()
+}
+
+fn barrel_at(x: f32) -> Instance {
+    Instance {
+        model: "Meshes\\Clutter\\Barrel01.nif".into(),
+        transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+    }
+}
+
+/// Streams everything in, checking nothing failed.
+fn stream(scene: &mut Scene, renderer: &mut Renderer, name: &str) {
     assert!(
-        scene.wait_idle(&mut renderer, Duration::from_secs(120)),
+        scene.wait_idle(renderer, Duration::from_secs(120)),
         "streaming timed out"
     );
     let stats = scene.stats();
@@ -57,7 +71,25 @@ fn render(gpu: &Gpu, instances: Vec<Instance>, size: u32, name: &str) -> (Vec<u8
     }
     assert!(stats.models_resident > 0 && stats.models_failed == 0);
     assert_eq!(stats.textures_failed, 0);
+}
 
+/// Renders `instances` framed by the camera; returns RGBA8 pixels.
+fn render(gpu: &Gpu, instances: Vec<Instance>, size: u32, name: &str) -> (Vec<u8>, f64) {
+    let mut renderer = Renderer::new(gpu, Offscreen::FORMAT);
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    scene.add_instances(instances);
+    stream(&mut scene, &mut renderer, name);
+    draw(gpu, &mut renderer, &scene, size, name)
+}
+
+/// Draws a streamed scene; returns RGBA8 pixels and non-background coverage.
+fn draw(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    scene: &Scene,
+    size: u32,
+    name: &str,
+) -> (Vec<u8>, f64) {
     let mut camera = FlyCamera::default();
     let bounds = scene.bounds().expect("bounds");
     camera.frame(&bounds);
@@ -78,11 +110,9 @@ fn render(gpu: &Gpu, instances: Vec<Instance>, size: u32, name: &str) -> (Vec<u8
     let pixels = target
         .read_rgba8(&gpu.device, &gpu.queue)
         .expect("readback");
-    let bg = [
-        (CLEAR.r * 255.0).round() as u8,
-        (CLEAR.g * 255.0).round() as u8,
-        (CLEAR.b * 255.0).round() as u8,
-    ];
+    // The clear colour is linear and stored sRGB-encoded: read it back
+    // from a corner the framed scene never reaches.
+    let bg = [pixels[0], pixels[1], pixels[2]];
     let covered = pixels
         .as_chunks::<4>()
         .0
@@ -128,23 +158,55 @@ fn renders_vanilla_barrel() {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn renders_instanced_and_alpha_tested_meshes() {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
-    let mut instances: Vec<Instance> = (0..5)
-        .map(|i| Instance {
-            model: "Meshes\\Clutter\\Barrel01.nif".into(),
-            transform: Mat4::from_translation(Vec3::new(i as f32 * 60.0, 0.0, 0.0)),
-        })
-        .collect();
-    // An alpha-tested tree, wherever the archive keeps it.
-    let fern = vanilla_vfs()
-        .list("meshes/")
-        .find(|p| p.ends_with("/treepineforest01.nif"))
-        .expect("treepineforest01.nif")
-        .to_owned();
-    println!("alpha-tested mesh: {fern}");
+    let mut instances: Vec<Instance> = (0..5).map(|i| barrel_at(i as f32 * 60.0)).collect();
     instances.push(Instance {
-        model: fern,
+        model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
     });
     let (_, coverage) = render(&gpu, instances, 768, "barrels_and_pine");
     assert!(coverage > 0.03, "only {:.2}% covered", coverage * 100.0);
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn unused_assets_are_evicted_over_budget_and_stream_back() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT);
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    let pine = pine_path();
+    scene.add_instances([
+        barrel_at(0.0),
+        Instance {
+            model: pine.clone(),
+            transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
+        },
+    ]);
+    stream(&mut scene, &mut renderer, "evict-before");
+    let full = scene.stats();
+    assert_eq!(full.models_resident, 2);
+
+    // The pine leaves; a budget of one byte forces out everything unused.
+    scene.set_gpu_budget(1);
+    scene.retain_instances(|k, _| k.ends_with("barrel01.nif"));
+    scene.update(&mut renderer, usize::MAX);
+    let after = scene.stats();
+    println!("evict-after: {after:?}");
+    assert_eq!(after.models_evicted, 1);
+    assert!(after.textures_evicted >= 2, "pine textures stay resident");
+    assert_eq!(after.models_resident, 1);
+    assert!(after.gpu_bytes < full.gpu_bytes);
+    // What the barrel uses was touched this frame and survives.
+    let (_, coverage) = draw(&gpu, &mut renderer, &scene, 256, "evict-barrel");
+    assert!(coverage > 0.05);
+
+    // Bring the pine back: it streams in again from the VFS.
+    scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
+    scene.add_instances([Instance {
+        model: pine,
+        transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
+    }]);
+    stream(&mut scene, &mut renderer, "evict-reload");
+    let back = scene.stats();
+    assert_eq!(back.models_resident, 2);
+    assert_eq!(back.gpu_bytes, full.gpu_bytes);
 }

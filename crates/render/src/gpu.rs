@@ -87,6 +87,14 @@ struct GpuMaterial {
     complete: bool,
 }
 
+/// Both views of one uploaded texture.
+struct GpuTexture {
+    /// sRGB-decoding view for colour slots (diffuse, glow).
+    srgb: wgpu::TextureView,
+    /// Raw view for data slots (normal maps).
+    linear: wgpu::TextureView,
+}
+
 struct Fallbacks {
     white: wgpu::TextureView,
     flat_normal: wgpu::TextureView,
@@ -106,9 +114,10 @@ pub struct Renderer {
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     samplers: HashMap<[wgpu::AddressMode; 2], wgpu::Sampler>,
     fallbacks: Fallbacks,
-    meshes: Vec<GpuMesh>,
-    materials: Vec<GpuMaterial>,
-    textures: HashMap<String, Arc<wgpu::TextureView>>,
+    /// Slots are `None` once removed; ids are never reused.
+    meshes: Vec<Option<GpuMesh>>,
+    materials: Vec<Option<GpuMaterial>>,
+    textures: HashMap<String, Arc<GpuTexture>>,
     instance_buffer: wgpu::Buffer,
     instance_capacity: u64,
     depth: Option<(wgpu::TextureView, u32, u32)>,
@@ -180,8 +189,8 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 impl Renderer {
-    /// Creates a renderer drawing into `color_format` targets. Use a
-    /// non-sRGB format to match the original's gamma-space lighting.
+    /// Creates a renderer drawing into `color_format` targets. Shading is
+    /// linear, so use an sRGB format to get gamma-encoded output.
     pub fn new(gpu: &Gpu, color_format: wgpu::TextureFormat) -> Renderer {
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
@@ -294,17 +303,38 @@ impl Renderer {
                 contents: &mesh.indices.to_bytes(),
                 usage: wgpu::BufferUsages::INDEX,
             });
-        self.meshes.push(GpuMesh {
+        self.meshes.push(Some(GpuMesh {
             vertices,
             indices,
             index_count: mesh.indices.len() as u32,
             format: mesh.indices.format(),
-        });
+        }));
         MeshId(self.meshes.len() as u32 - 1)
     }
 
-    /// Uploads every level of a texture under its (normalised) path.
-    pub fn upload_texture(&mut self, path: &str, up: &TextureUpload) -> Result<()> {
+    /// Frees a mesh's buffers.
+    pub fn remove_mesh(&mut self, id: MeshId) {
+        if let Some(slot) = self.meshes.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Frees a material's uniform and bind group.
+    pub fn remove_material(&mut self, id: MaterialId) {
+        if let Some(slot) = self.materials.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Frees a texture; materials still bound to it keep it alive until
+    /// they are rebound (see [`invalidate_materials`](Self::invalidate_materials)).
+    pub fn remove_texture(&mut self, path: &str) -> bool {
+        self.textures.remove(path).is_some()
+    }
+
+    /// Uploads every level of a texture under its (normalised) path and
+    /// returns the bytes written.
+    pub fn upload_texture(&mut self, path: &str, up: &TextureUpload) -> Result<u64> {
         if up.format.is_compressed() && !self.bc_supported {
             return Err(RenderError::Gpu(
                 "adapter lacks BC texture compression".into(),
@@ -335,9 +365,18 @@ impl Renderer {
                 l.size,
             );
         }
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.textures.insert(path.to_owned(), Arc::new(view));
-        Ok(())
+        let view = |format| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(format),
+                ..wgpu::TextureViewDescriptor::default()
+            })
+        };
+        let views = GpuTexture {
+            srgb: view(up.srgb_format()),
+            linear: view(up.linear_format()),
+        };
+        self.textures.insert(path.to_owned(), Arc::new(views));
+        Ok(up.byte_len() as u64)
     }
 
     pub fn has_texture(&self, path: &str) -> bool {
@@ -369,9 +408,11 @@ impl Renderer {
     ) -> (wgpu::BindGroup, bool) {
         let sampler = self.sampler(m.clamp);
         let mut complete = true;
-        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView| match path {
+        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, srgb: bool| match path
+        {
             Some(p) => match self.textures.get(p) {
-                Some(v) => (**v).clone(),
+                Some(v) if srgb => v.srgb.clone(),
+                Some(v) => v.linear.clone(),
                 None => {
                     complete = false;
                     fallback.clone()
@@ -379,10 +420,10 @@ impl Renderer {
             },
             None => fallback.clone(),
         };
-        let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white);
-        let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal);
+        let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white, true);
+        let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal, false);
         let glow = if m.glow_map {
-            pick(&m.textures.glow, &self.fallbacks.black)
+            pick(&m.textures.glow, &self.fallbacks.black, true)
         } else {
             self.fallbacks.black.clone()
         };
@@ -427,29 +468,48 @@ impl Renderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let (bind_group, complete) = self.material_bind_group(&material, &uniform);
-        self.materials.push(GpuMaterial {
+        self.materials.push(Some(GpuMaterial {
             material,
             uniform,
             bind_group,
             complete,
-        });
+        }));
         MaterialId(self.materials.len() as u32 - 1)
     }
 
     /// Rebinds incomplete materials whose textures have arrived; returns
     /// how many changed.
     pub fn refresh_materials(&mut self, ids: impl IntoIterator<Item = MaterialId>) -> usize {
+        self.rebind(ids, false)
+    }
+
+    /// Rebinds materials unconditionally, e.g. after one of their textures
+    /// was removed (they fall back to neutral textures until it returns).
+    pub fn invalidate_materials(&mut self, ids: impl IntoIterator<Item = MaterialId>) -> usize {
+        self.rebind(ids, true)
+    }
+
+    /// Every texture of the material is bound (no fallback left).
+    pub fn material_complete(&self, id: MaterialId) -> bool {
+        self.material(id).is_some_and(|m| m.complete)
+    }
+
+    fn material(&self, id: MaterialId) -> Option<&GpuMaterial> {
+        self.materials.get(id.0 as usize).and_then(Option::as_ref)
+    }
+
+    fn rebind(&mut self, ids: impl IntoIterator<Item = MaterialId>, force: bool) -> usize {
         let mut n = 0;
         for id in ids {
-            let Some(gm) = self.materials.get(id.0 as usize) else {
+            let Some(gm) = self.material(id) else {
                 continue;
             };
-            if gm.complete {
+            if gm.complete && !force {
                 continue;
             }
             let (m, u) = (gm.material.clone(), gm.uniform.clone());
             let (group, complete) = self.material_bind_group(&m, &u);
-            if let Some(gm) = self.materials.get_mut(id.0 as usize) {
+            if let Some(Some(gm)) = self.materials.get_mut(id.0 as usize) {
                 gm.bind_group = group;
                 gm.complete = complete;
                 n += 1;
@@ -578,7 +638,7 @@ impl Renderer {
         }
         // Make sure every pipeline exists before the pass borrows `self`.
         for b in plan.opaque.iter().chain(&plan.blended) {
-            if let Some(m) = self.materials.get(b.material.0 as usize) {
+            if let Some(m) = self.material(b.material) {
                 let key = m.material.pipeline_key();
                 self.pipeline(key);
             }
@@ -618,8 +678,8 @@ impl Renderer {
             // Opaque and alpha-tested first, then blended far to near.
             for b in plan.opaque.iter().chain(&plan.blended) {
                 let (Some(mesh), Some(mat)) = (
-                    self.meshes.get(b.mesh.0 as usize),
-                    self.materials.get(b.material.0 as usize),
+                    self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
+                    self.material(b.material),
                 ) else {
                     continue;
                 };
@@ -646,7 +706,8 @@ pub struct Offscreen {
 }
 
 impl Offscreen {
-    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+    /// sRGB-encoding target: shading is linear.
+    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
     pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Offscreen {
         let texture = device.create_texture(&wgpu::TextureDescriptor {

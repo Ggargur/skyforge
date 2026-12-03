@@ -451,8 +451,10 @@ impl Material {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
         };
-        let [er, eg, eb] = self.emissive_color;
-        let [sr, sg, sb] = self.specular_color;
+        // NIF colours are gamma-encoded; shading is linear.
+        let lin = |c: [f32; 3]| crate::lights::srgb_to_linear3(glam::Vec3::from(c)).to_array();
+        let [er, eg, eb] = lin(self.emissive_color);
+        let [sr, sg, sb] = lin(self.specular_color);
         MaterialUniform {
             uv: [
                 self.uv_offset[0],
@@ -762,6 +764,19 @@ mod tests {
         assert!((u.params[2] - 0.2).abs() < 1e-6);
         assert_eq!(u.uv, [0.25, 0.5, 2.0, 3.0]);
         assert_eq!(size_of::<MaterialUniform>(), 80);
+    }
+
+    #[test]
+    fn uniform_colours_are_linear() {
+        let m = Material {
+            emissive_color: [0.5, 1.0, 0.0],
+            specular_color: [0.5, 0.5, 0.5],
+            ..Material::default()
+        };
+        let u = m.uniform();
+        let half = crate::lights::srgb_to_linear(0.5);
+        assert_eq!(&u.emissive[..3], &[half, 1.0, 0.0]);
+        assert_eq!(u.specular[0], half);
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //! Opaque and alpha-tested draws are grouped by `(material, mesh)` so each
 //! group is one instanced draw. Blended draws are sorted back to front by
 //! distance from the eye; only *adjacent* draws sharing a key are merged,
-//! which keeps the painter's order intact.
+//! which keeps the painter's order intact. Blended draws whose
+//! `NiAlphaProperty` sets "No Sorter" are not sorted: they follow the
+//! sorted ones in submission order.
 
 use std::ops::Range;
 
@@ -37,6 +39,8 @@ pub struct DrawItem {
     pub blended: bool,
     /// World-space point used for back-to-front sorting.
     pub center: Vec3,
+    /// Blended but exempt from sorting (`NiAlphaProperty` "No Sorter").
+    pub no_sort: bool,
 }
 
 /// Per-instance vertex data: the model matrix, column-major.
@@ -76,7 +80,8 @@ pub struct Batch {
 pub struct FramePlan {
     pub instances: Vec<InstanceRaw>,
     pub opaque: Vec<Batch>,
-    /// In draw order (far to near).
+    /// In draw order: sorted far to near, then "No Sorter" draws in
+    /// submission order.
     pub blended: Vec<Batch>,
 }
 
@@ -92,14 +97,18 @@ pub fn plan_frame(items: &[DrawItem], eye: Vec3) -> FramePlan {
     opaque.sort_by_key(|d| (d.material, d.mesh));
     let mut blended: Vec<(f32, &DrawItem)> = items
         .iter()
-        .filter(|d| d.blended)
+        .filter(|d| d.blended && !d.no_sort)
         .map(|d| (d.center.distance_squared(eye), d))
         .collect();
     blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let unsorted = items.iter().filter(|d| d.blended && d.no_sort);
 
     let mut plan = FramePlan::default();
     plan.opaque = push_runs(&mut plan.instances, opaque.into_iter());
-    plan.blended = push_runs(&mut plan.instances, blended.into_iter().map(|(_, d)| d));
+    plan.blended = push_runs(
+        &mut plan.instances,
+        blended.into_iter().map(|(_, d)| d).chain(unsorted),
+    );
     plan
 }
 
@@ -138,7 +147,20 @@ mod tests {
             transform,
             blended,
             center: Vec3::new(x, 0.0, 0.0),
+            no_sort: false,
         }
+    }
+
+    #[test]
+    fn no_sorter_draws_follow_sorted_ones_in_submission_order() {
+        let mut near = item(7, 0, 1.0, true);
+        near.no_sort = true;
+        let mut far = item(8, 0, 90.0, true);
+        far.no_sort = true;
+        let items = [near, item(1, 0, 10.0, true), far, item(2, 0, 50.0, true)];
+        let p = plan_frame(&items, Vec3::ZERO);
+        let order: Vec<u32> = p.blended.iter().map(|b| b.mesh.0).collect();
+        assert_eq!(order, [2, 1, 7, 8]);
     }
 
     #[test]

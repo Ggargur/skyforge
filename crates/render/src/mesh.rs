@@ -161,6 +161,13 @@ pub struct PackedMesh {
     pub transform: Mat4,
 }
 
+impl PackedMesh {
+    /// Bytes the vertex and index buffers take on the GPU.
+    pub fn gpu_bytes(&self) -> u64 {
+        (self.vertices.len() * size_of::<Vertex>()) as u64 + self.indices.to_bytes().len() as u64
+    }
+}
+
 /// Converts a NIF transform (`R * (s * p) + t`, row-major `R`) to a matrix.
 pub fn transform_to_mat4(t: &Transform) -> Mat4 {
     let rot = Mat3::from_cols_array_2d(&t.rotation).transpose();
@@ -485,6 +492,12 @@ mod tests {
         let want = Vec3::from(t.apply(p));
         let got = transform_to_mat4(&t).transform_point3(Vec3::from(p));
         assert!((want - got).length() < 1e-5, "{want} vs {got}");
+    }
+
+    #[test]
+    fn gpu_bytes_count_vertices_and_padded_indices() {
+        // 3 vertices * 52 + 3 u16 indices padded to 8.
+        assert_eq!(pack_mesh(&tri()).unwrap().gpu_bytes(), 156 + 8);
     }
 
     #[test]

@@ -74,6 +74,7 @@ struct Gfx {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    view_format: wgpu::TextureFormat,
     gpu: Gpu,
     renderer: Renderer,
 }
@@ -92,6 +93,7 @@ struct App {
     last: Instant,
     title_at: Instant,
     frames: u32,
+    failures_logged: usize,
     error: Option<anyhow::Error>,
 }
 
@@ -113,21 +115,25 @@ impl App {
         eprintln!("adapter: {}", gpu.adapter_name());
         let size = window.inner_size();
         let caps = surface.get_capabilities(&gpu.adapter);
-        // Non-sRGB target: lighting runs in gamma space like the original.
+        // Shading is linear: render through an sRGB view of the surface.
         let format = caps
             .formats
             .iter()
             .copied()
-            .find(|f| !f.is_srgb())
+            .find(|f| f.is_srgb())
             .or_else(|| caps.formats.first().copied())
             .context("surface has no formats")?;
+        let view_format = format.add_srgb_suffix();
         let mut config = surface
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .context("surface unsupported by adapter")?;
         config.format = format;
+        if view_format != format {
+            config.view_formats.push(view_format);
+        }
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, format);
+        let renderer = Renderer::new(&gpu, view_format);
         if !renderer.bc_supported {
             eprintln!("warning: adapter lacks BC textures; meshes will be untextured");
         }
@@ -138,6 +144,7 @@ impl App {
             window,
             surface,
             config,
+            view_format,
             gpu,
             renderer,
         });
@@ -155,6 +162,10 @@ impl App {
 
         // Never blocks: uploads whatever finished loading since last frame.
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
+        for (path, err) in scene.failures().iter().skip(self.failures_logged) {
+            eprintln!("failed to load {path}: {err}");
+        }
+        self.failures_logged = scene.failures().len();
         if !self.framed
             && let Some(b) = scene.bounds()
         {
@@ -181,9 +192,10 @@ impl App {
             }
             _ => return,
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(gfx.view_format),
+            ..wgpu::TextureViewDescriptor::default()
+        });
         gfx.renderer.render(
             &view,
             (gfx.config.width, gfx.config.height),
@@ -328,6 +340,7 @@ fn main() -> Result<()> {
         last: now,
         title_at: now,
         frames: 0,
+        failures_logged: 0,
         error: None,
     };
     event_loop.run_app(&mut app)?;
