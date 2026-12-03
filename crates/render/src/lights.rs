@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(size_of::<FrameUniform>() % 16, 0);
         assert_eq!(
             size_of::<FrameUniform>(),
-            64 + 5 * 16 + MAX_POINT_LIGHTS * 32
+            64 + 8 * 16 + MAX_POINT_LIGHTS * 32
         );
     }
 
