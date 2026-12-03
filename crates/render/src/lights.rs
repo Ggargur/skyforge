@@ -325,11 +325,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ambient_cube_is_packed_and_flagged() {
+        let mut l = Lighting::default();
+        let off = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!(off.counts[2], 0);
+        l.ambient_cube = Some([
+            Vec3::new(0.1, 0.0, 0.0),
+            Vec3::new(0.2, 0.0, 0.0),
+            Vec3::new(0.3, 0.0, 0.0),
+            Vec3::new(0.4, 0.0, 0.0),
+            Vec3::new(0.5, 0.0, 0.0),
+            Vec3::new(0.6, 0.0, 0.0),
+        ]);
+        let u = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!(u.counts[2], 1);
+        assert_eq!(u.ambient_cube[0][0], 0.1);
+        assert_eq!(u.ambient_cube[5][0], 0.6);
+    }
+
+    #[test]
     fn uniform_size_is_16_byte_multiple() {
         assert_eq!(size_of::<FrameUniform>() % 16, 0);
         assert_eq!(
             size_of::<FrameUniform>(),
-            64 + 8 * 16 + MAX_POINT_LIGHTS * 32
+            64 + 8 * 16 + 6 * 16 + MAX_POINT_LIGHTS * 32
         );
     }
 
