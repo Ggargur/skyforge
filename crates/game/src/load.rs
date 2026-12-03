@@ -47,23 +47,90 @@ pub fn resolve_plugins(data: &Path, plugins_txt: Option<&Path>) -> Result<Vec<St
     Ok(out)
 }
 
-/// Archive mount order, lowest priority first: vanilla `Skyrim - *.bsa`,
-/// then each plugin's own archives in load order.
-pub fn archive_paths(data: &Path, plugins: &[String]) -> Result<Vec<PathBuf>> {
-    let mut vanilla: Vec<PathBuf> = std::fs::read_dir(data)
+/// SSE `Skyrim_Default.ini` `sResourceArchiveList`, then
+/// `sResourceArchiveList2`, in the game's order (later archives win).
+pub const DEFAULT_ARCHIVES: [&str; 18] = [
+    "Skyrim - Misc.bsa",
+    "Skyrim - Shaders.bsa",
+    "Skyrim - Interface.bsa",
+    "Skyrim - Animations.bsa",
+    "Skyrim - Meshes0.bsa",
+    "Skyrim - Meshes1.bsa",
+    "Skyrim - Sounds.bsa",
+    "Skyrim - Voices_en0.bsa",
+    "Skyrim - Textures0.bsa",
+    "Skyrim - Textures1.bsa",
+    "Skyrim - Textures2.bsa",
+    "Skyrim - Textures3.bsa",
+    "Skyrim - Textures4.bsa",
+    "Skyrim - Textures5.bsa",
+    "Skyrim - Textures6.bsa",
+    "Skyrim - Textures7.bsa",
+    "Skyrim - Textures8.bsa",
+    "Skyrim - Patch.bsa",
+];
+
+/// Reads `sResourceArchiveList` and `sResourceArchiveList2` from an INI's
+/// text (any section; keys case-insensitive), concatenated in that order.
+/// `None` when neither key is present.
+pub fn parse_ini_archives(text: &str) -> Option<Vec<String>> {
+    let mut lists: [Option<Vec<String>>; 2] = [None, None];
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let slot = match k.trim().to_ascii_lowercase().as_str() {
+            "sresourcearchivelist" => 0,
+            "sresourcearchivelist2" => 1,
+            _ => continue,
+        };
+        lists[slot] = Some(
+            v.split(',')
+                .map(|n| n.trim().to_owned())
+                .filter(|n| !n.is_empty())
+                .collect(),
+        );
+    }
+    if lists.iter().all(Option::is_none) {
+        return None;
+    }
+    Some(lists.into_iter().flatten().flatten().collect())
+}
+
+/// Vanilla archive names in mount order: the INI's lists when `ini_text`
+/// has them, else [`DEFAULT_ARCHIVES`].
+pub fn vanilla_archive_names(ini_text: Option<&str>) -> Vec<String> {
+    ini_text
+        .and_then(parse_ini_archives)
+        .unwrap_or_else(|| DEFAULT_ARCHIVES.iter().map(|s| (*s).to_owned()).collect())
+}
+
+/// Archive mount order, lowest priority first: the vanilla list in the
+/// game's INI order (files that do not exist are skipped), then each
+/// plugin's own archives in load order.
+pub fn archive_paths(
+    data: &Path,
+    plugins: &[String],
+    ini_text: Option<&str>,
+) -> Result<Vec<PathBuf>> {
+    let files: Vec<(String, PathBuf)> = std::fs::read_dir(data)
         .with_context(|| format!("reading {}", data.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.to_lowercase().starts_with("skyrim - ") && n.to_lowercase().ends_with(".bsa")
-            })
+        .filter_map(|e| e.ok())
+        .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
+        .collect();
+    let mut out: Vec<PathBuf> = vanilla_archive_names(ini_text)
+        .iter()
+        .filter_map(|n| {
+            let n = n.to_lowercase();
+            files.iter().find(|(f, _)| *f == n).map(|(_, p)| p.clone())
         })
         .collect();
-    vanilla.sort();
-    if vanilla.is_empty() {
-        bail!("no `Skyrim - *.bsa` archives in {}", data.display());
+    if out.is_empty() {
+        bail!(
+            "no vanilla archives from the archive list found in {}",
+            data.display()
+        );
     }
-    let mut out = vanilla;
     for p in plugins {
         for a in archives_for_plugin(data, p) {
             if !out.contains(&a) {
@@ -76,8 +143,11 @@ pub fn archive_paths(data: &Path, plugins: &[String]) -> Result<Vec<PathBuf>> {
 
 /// Mounts the archives for `plugins`, then loose files from `data` over
 /// them (as the game does).
-pub fn build_vfs(data: &Path, plugins: &[String]) -> Result<Vfs> {
-    let archives = archive_paths(data, plugins)?;
+pub fn build_vfs(data: &Path, plugins: &[String], ini: Option<&Path>) -> Result<Vfs> {
+    let text = ini
+        .map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display())))
+        .transpose()?;
+    let archives = archive_paths(data, plugins, text.as_deref())?;
     Ok(Vfs::builder().archives(archives).loose_dir(data).build()?)
 }
 
@@ -96,5 +166,24 @@ mod tests {
     #[test]
     fn no_plugins_txt_gives_just_the_masters() {
         assert_eq!(plugin_names(None, |_| true).len(), 5);
+    }
+
+    #[test]
+    fn default_order_puts_patch_last_and_textures_before_it() {
+        let v = vanilla_archive_names(None);
+        assert_eq!(v.first().map(String::as_str), Some("Skyrim - Misc.bsa"));
+        assert_eq!(v.last().map(String::as_str), Some("Skyrim - Patch.bsa"));
+        let t8 = v.iter().position(|n| n.ends_with("Textures8.bsa"));
+        assert_eq!(t8, Some(v.len() - 2));
+    }
+
+    #[test]
+    fn ini_lists_override_the_defaults_in_order() {
+        let ini = "[Archive]\nsResourceArchiveList=A.bsa, B.bsa\nSRESOURCEARCHIVELIST2 = C.bsa\n";
+        assert_eq!(
+            vanilla_archive_names(Some(ini)),
+            ["A.bsa", "B.bsa", "C.bsa"]
+        );
+        assert_eq!(vanilla_archive_names(Some("[General]\n")).len(), 18);
     }
 }

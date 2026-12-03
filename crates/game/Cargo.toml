@@ -28,3 +28,4 @@ clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 png = "0.18"
+sky-nif = { path = "../nif" }

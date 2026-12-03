@@ -187,3 +187,32 @@ fn mesh_uses_the_first_path_transform() {
     assert_eq!(m.transform, crate::Transform::IDENTITY);
     assert!(nif.mesh(0).unwrap().is_none());
 }
+
+#[test]
+fn bsx_flags_read_from_the_root_and_editor_marker_bit() {
+    let nif = tree();
+    assert_eq!(nif.bsx_flags(), Some(0x82));
+    assert!(!nif.is_editor_marker());
+}
+
+#[test]
+fn editor_marker_is_bit_5_of_bsx_flags() {
+    let mut b = NifBuilder::new();
+    let name = b.string("Root");
+    let mut w = W::new();
+    w.av_object(name, &[1], [0.0; 3], 1.0).refs(&[]).refs(&[]);
+    b.block("BSFadeNode", w.take());
+    let mut w = W::new();
+    w.i32(-1).u32(0x23);
+    b.block("BSXFlags", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert!(nif.is_editor_marker());
+    let mut b = NifBuilder::new();
+    let name = b.string("Root");
+    let mut w = W::new();
+    w.av_object(name, &[], [0.0; 3], 1.0).refs(&[]).refs(&[]);
+    b.block("BSFadeNode", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert_eq!(nif.bsx_flags(), None);
+    assert!(!nif.is_editor_marker());
+}

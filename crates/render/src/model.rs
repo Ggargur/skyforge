@@ -52,7 +52,13 @@ impl Model {
         Model::from_nif(&nif)
     }
 
+    /// A NIF whose root `BSXFlags` has the editor-marker bit (0x20) is an
+    /// editor-only helper (`markerx.nif`, furniture markers...) that the
+    /// game never draws, so it yields an empty model.
     pub fn from_nif(nif: &Nif) -> Result<Model> {
+        if nif.is_editor_marker() {
+            return Ok(Model::default());
+        }
         let mut parts = Vec::new();
         for mesh in nif.meshes() {
             let mesh = mesh?;

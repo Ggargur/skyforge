@@ -49,21 +49,16 @@ pub fn is_visible(flags: &RefFlags) -> bool {
     !flags.initially_disabled
 }
 
-/// Whether a model is an editor-only marker (never drawn by the game).
-pub fn is_editor_marker(model: &str) -> bool {
-    // `markerx.nif`, `markerxheading.nif`...; not `markers/blackplane01.nif`,
-    // which is real geometry.
-    model
-        .strip_prefix("meshes/")
-        .is_some_and(|m| m.starts_with("marker") && !m.contains('/'))
-}
-
-/// Draw instances for every visible, drawable reference of the cell.
+/// Draw instances for every visible reference of the cell. Editor markers
+/// are dropped the way the game does it, not by file name: `STAT` bases
+/// with the record "marker" flag (`markerx.nif`...), and meshes whose root
+/// `BSXFlags` has the editor-marker bit 0x20 (furniture markers), which the
+/// renderer skips when it loads the NIF (`sky_render::Model::from_nif`).
 pub fn instances(scene: &CellScene) -> Vec<Instance> {
     scene
         .instances
         .iter()
-        .filter(|i| is_visible(&i.flags) && !is_editor_marker(&i.model))
+        .filter(|i| is_visible(&i.flags) && !i.is_marker())
         .map(|i| Instance {
             model: i.model.to_string(),
             transform: model_matrix(&i.transform),
@@ -86,7 +81,13 @@ pub struct Fog {
 }
 
 /// Unit direction the directional light travels, from `XCLL` rotation in
-/// degrees: `xy` is a compass heading (clockwise from +Y) the light comes
+/// degrees.
+///
+/// TODO(unverified): this convention is a guess from the field layout, not
+/// checked against the game. `real_data_sun_pitch_is_mostly_downward` in
+/// `tests/cells.rs` only sanity-checks the pitch range of vanilla data.
+///
+/// Convention used: `xy` is a compass heading (clockwise from +Y) the light comes
 /// from the opposite side of, `z` the downward pitch.
 pub fn sun_direction(rot_xy_deg: i32, rot_z_deg: i32) -> Vec3 {
     let h = (rot_xy_deg as f32).to_radians();
@@ -114,9 +115,17 @@ pub fn cell_lighting(l: Option<&CellLighting>) -> (Lighting, Option<Fog>) {
     (lighting, fog)
 }
 
+/// LIGH `DATA` flag: the light starts switched off (no scripts: stays off).
+pub const LIGHT_OFF_BY_DEFAULT: u32 = 0x0020;
+/// LIGH `DATA` flag: a negative light, which removes light.
+pub const LIGHT_NEGATIVE: u32 = 0x0004;
+
 /// The `XRDS` override when it is a positive radius, else the `LIGH` record
-/// radius. Vanilla stores negative `XRDS` values on some references, which
-/// cannot be radii; those are treated as "no override".
+/// radius.
+///
+/// TODO(unverified): vanilla stores negative `XRDS` values on many
+/// references. They cannot be radii, so they are treated as "no override".
+/// What the field really encodes there is unknown.
 pub fn light_radius(l: &LightInstance) -> f32 {
     match l.radius_override {
         Some(r) if r > 0.0 => r,
@@ -124,21 +133,39 @@ pub fn light_radius(l: &LightInstance) -> f32 {
     }
 }
 
-/// A point light for one placed `LIGH` reference; `None` when hidden or
-/// useless (zero radius, black).
+/// A point light for one placed `LIGH` reference; `None` when hidden,
+/// off by default, or useless (zero radius or intensity).
+///
+/// * colour = authored RGB * `fade` (LIGH `FNAM`), negated for negative
+///   lights (they subtract, the shader clamps the total at zero);
+/// * attenuation is `saturate(1 - d / radius) ^ falloff` with the LIGH
+///   falloff exponent (1 = linear). This is the best public description
+///   (Creation Kit wiki) and is not verified against the game;
+/// * spotlights are treated as point lights and flicker/pulse are ignored
+///   (they need time-driven state).
 pub fn point_light(l: &LightInstance) -> Option<PointLight> {
     let radius = light_radius(l);
-    let color = color(l.data.color);
-    (is_visible(&l.flags) && radius > 0.0 && color != Vec3::ZERO).then(|| PointLight {
+    let intensity = l.fade.max(0.0);
+    let mut color = color(l.data.color) * intensity;
+    if l.data.flags & LIGHT_NEGATIVE != 0 {
+        color = -color;
+    }
+    let off = l.data.flags & LIGHT_OFF_BY_DEFAULT != 0;
+    (is_visible(&l.flags) && !off && radius > 0.0 && color != Vec3::ZERO).then(|| PointLight {
         position: Vec3::from(l.transform.position),
         color,
         radius,
+        falloff: if l.data.falloff_exponent > 0.0 {
+            l.data.falloff_exponent
+        } else {
+            1.0
+        },
     })
 }
 
 /// Every visible point light of the cell. The renderer evaluates 16 per
-/// frame and, when there are more, picks the ones nearest to the camera
-/// each frame ([`Lighting::uniform`]), so all of them are handed over.
+/// frame: the viewer runs them through a [`sky_render::LightSelector`]
+/// (nearest to the camera, with hysteresis) each frame.
 pub fn point_lights(scene: &CellScene) -> Vec<PointLight> {
     scene.lights.iter().filter_map(point_light).collect()
 }
@@ -242,15 +269,6 @@ mod tests {
     }
 
     #[test]
-    fn markers_are_recognised() {
-        assert!(is_editor_marker("meshes/marker_arrow.nif"));
-        assert!(!is_editor_marker("meshes/markers/blackplane01.nif"));
-        assert!(!is_editor_marker(
-            "meshes/architecture/whiterun/wrbanneredmare.nif"
-        ));
-    }
-
-    #[test]
     fn colour_unpacks_rgb_bytes() {
         assert!(close(
             color(0xFF_00_80_FF),
@@ -291,6 +309,7 @@ mod tests {
                 color,
                 ..Default::default()
             },
+            fade: 1.0,
             radius_override: ovr,
             model: None,
             transform: xf([1.0, 2.0, 3.0], [0.0; 3], 1.0),
@@ -299,6 +318,23 @@ mod tests {
                 ..RefFlags::default()
             },
         }
+    }
+
+    #[test]
+    fn light_flags_fade_and_falloff() {
+        let c = 0x0000_80FF;
+        let mut l = light(512, None, c, false);
+        l.fade = 0.5;
+        l.data.falloff_exponent = 2.0;
+        let p = point_light(&l).unwrap();
+        assert!(close(p.color, Vec3::new(1.0, 128.0 / 255.0, 0.0) * 0.5));
+        assert_eq!(p.falloff, 2.0);
+        l.data.falloff_exponent = 0.0;
+        assert_eq!(point_light(&l).unwrap().falloff, 1.0);
+        l.data.flags = LIGHT_NEGATIVE;
+        assert!(point_light(&l).unwrap().color.x < 0.0);
+        l.data.flags = LIGHT_OFF_BY_DEFAULT;
+        assert!(point_light(&l).is_none());
     }
 
     #[test]
@@ -333,6 +369,7 @@ mod tests {
             base: GlobalFormId::new(0, base),
             base_type: sky_esp::Signature(*b"STAT"),
             model: model.into(),
+            base_flags: 0,
             transform: xf(pos, [0.0, 0.0, rot_z], 1.0),
             flags: RefFlags {
                 initially_disabled: disabled,
@@ -353,17 +390,21 @@ mod tests {
     }
 
     #[test]
-    fn instances_drop_disabled_and_markers() {
+    fn instances_drop_flagged_markers() {
+        let mut marker = inst(0x3b, "meshes/markerx.nif", [0.0; 3], 0.0, false);
+        marker.base_flags = sky_world::STAT_IS_MARKER;
+        let mut not_stat = inst(0x3c, "meshes/c.nif", [0.0; 3], 0.0, false);
+        not_stat.base_type = sky_esp::Signature(*b"ACTI");
+        not_stat.base_flags = sky_world::STAT_IS_MARKER;
+        let s = cell(vec![marker, not_stat]);
+        assert_eq!(instances(&s).len(), 1);
+    }
+
+    #[test]
+    fn instances_drop_disabled() {
         let s = cell(vec![
             inst(0x100, "meshes/a.nif", [1.0, 0.0, 0.0], 0.0, false),
             inst(0x101, "meshes/b.nif", [2.0, 0.0, 0.0], 0.0, true),
-            inst(
-                0x34,
-                "meshes/markerxheading.nif",
-                [3.0, 0.0, 0.0],
-                0.0,
-                false,
-            ),
         ]);
         let v = instances(&s);
         assert_eq!(v.len(), 1);

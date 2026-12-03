@@ -30,13 +30,18 @@ pub struct CellSetup {
 
 /// Loads the five masters plus `plugins_txt`, mounts archives and loose files
 /// and assembles the interior `cell`.
-pub fn load_cell(data: &Path, plugins_txt: Option<&Path>, cell: &str) -> Result<CellSetup> {
+pub fn load_cell(
+    data: &Path,
+    plugins_txt: Option<&Path>,
+    ini: Option<&Path>,
+    cell: &str,
+) -> Result<CellSetup> {
     let t0 = Instant::now();
     let plugins = load::resolve_plugins(data, plugins_txt)?;
     let names: Vec<&str> = plugins.iter().map(String::as_str).collect();
     // The index and the VFS are independent: build them side by side.
     let (world, vfs) = std::thread::scope(|s| {
-        let vfs = s.spawn(|| load::build_vfs(data, &plugins));
+        let vfs = s.spawn(|| load::build_vfs(data, &plugins, ini));
         let world = World::open(data, &names).context("indexing plugins");
         (world, vfs.join())
     });

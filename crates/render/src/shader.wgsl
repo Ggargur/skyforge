@@ -189,8 +189,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let to_l = p.position_radius.xyz - in.world;
         let d = length(to_l);
         let r = max(p.position_radius.w, 1e-3);
-        let x = clamp(1.0 - (d * d) / (r * r), 0.0, 1.0);
-        let att = x * x;
+        // Linear fade to the radius, shaped by the light's falloff exponent
+        // (color.w); negative lights carry a negative colour.
+        let att = pow(clamp(1.0 - d / r, 0.0, 1.0), max(p.color.w, 0.01));
         let l = to_l / max(d, 1e-4);
         let ndl = max(dot(n, l), 0.0);
         light += p.color.rgb * ndl * att;
@@ -207,7 +208,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         emit = mat.emissive.rgb * mat.emissive.w;
     }
 
-    let color = base.rgb * light
+    let color = base.rgb * max(light, vec3<f32>(0.0))
         + spec * mat.specular.rgb * mat.specular.w * spec_mask
         + emit;
     return vec4<f32>(color, base.a);

@@ -24,8 +24,8 @@ use glam::{Mat4, Vec3};
 use sky_game::adapt::Spawn;
 use sky_game::setup::{CellSetup, load_cell};
 use sky_render::{
-    FlyCamera, Gpu, Instance, Lighting, MoveInput, PointLight, Renderer, Scene, ShadingSpace,
-    parse_instances, plan_frame,
+    FlyCamera, Gpu, Instance, LightSelector, Lighting, MoveInput, PointLight, Renderer, Scene,
+    ShadingSpace, parse_instances, plan_frame,
 };
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -50,6 +50,10 @@ struct Args {
     /// `plugins.txt` listing extra plugins for `--cell` (`*Name` is active).
     #[arg(long)]
     plugins: Option<PathBuf>,
+    /// `Skyrim.ini` (or SkyrimPrefs) whose `sResourceArchiveList`/`2` give the
+    /// vanilla archive order; defaults to the SSE order.
+    #[arg(long)]
+    ini: Option<PathBuf>,
     /// Instance list: `model-path` + 16 column-major floats per line.
     #[arg(long)]
     instances: Option<PathBuf>,
@@ -64,10 +68,12 @@ struct Args {
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
+/// Black, as behind the original's interior shells (the fog colour once fog
+/// is drawn).
 const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.32,
-    g: 0.38,
-    b: 0.45,
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
     a: 1.0,
 };
 
@@ -88,6 +94,8 @@ struct App {
     /// Cell being assembled on a worker thread; the window opens first.
     pending: Option<Receiver<Result<CellSetup>>>,
     lighting: Lighting,
+    /// Stable choice of the 16 evaluated point lights.
+    selector: LightSelector,
     /// Set when `--cell` supplies a spawn point.
     spawn: Option<Spawn>,
     started: Instant,
@@ -239,11 +247,15 @@ impl App {
         }
 
         let mut lighting = self.lighting.clone();
+        lighting.points = self
+            .selector
+            .select(&self.lighting.points, self.camera.position);
         if self.torch {
             lighting.points.push(PointLight {
                 position: self.camera.position,
                 color: Vec3::new(1.0, 0.8, 0.55),
                 radius: 600.0,
+                falloff: 1.0,
             });
         }
         let plan = plan_frame(&scene.draw_items(), self.camera.position);
@@ -401,16 +413,22 @@ fn main() -> Result<()> {
     }
     let (vfs, pending) = if let Some(cell) = args.cell.clone() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (data, plugins) = (args.data.clone(), args.plugins.clone());
+        let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(load_cell(&data, plugins.as_deref(), &cell));
+            let _ = tx.send(load_cell(&data, plugins.as_deref(), ini.as_deref(), &cell));
         });
         (None, Some(rx))
     } else {
         if instances.is_empty() {
             bail!("nothing to show: pass --cell, --mesh or --instances");
         }
-        let archives = sky_game::load::archive_paths(&args.data, &[])?;
+        let ini_text = args
+            .ini
+            .as_ref()
+            .map(std::fs::read_to_string)
+            .transpose()
+            .context("reading --ini")?;
+        let archives = sky_game::load::archive_paths(&args.data, &[], ini_text.as_deref())?;
         eprintln!("mounting {} archives", archives.len());
         let vfs = Arc::new(Vfs::builder().archives(archives).build()?);
         for i in &instances {
@@ -434,6 +452,7 @@ fn main() -> Result<()> {
         instances,
         pending,
         lighting: Lighting::default(),
+        selector: LightSelector::new(64.0),
         spawn: None,
         started,
         first_frame: false,

@@ -50,7 +50,7 @@ fn coverage(px: &[u8]) -> f64 {
 fn render_cell(gpu: &Gpu, cell: &str) {
     let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
     let t0 = Instant::now();
-    let setup = load_cell(&data, None, cell).expect("load cell");
+    let setup = load_cell(&data, None, None, cell).expect("load cell");
     let assembled = t0.elapsed();
     println!(
         "{cell}: {} instances, {} lights, spawn {:?}, assembled in {assembled:.2?}",
@@ -129,4 +129,55 @@ fn renders_whiterun_bannered_mare() {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn renders_riverwood_sleeping_giant_inn() {
     render_cell(&gpu(), "RiverwoodSleepingGiantInn");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn editor_markers_are_hidden_by_bsx_flags() {
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
+    let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("load cell");
+    for p in ["meshes/furniture/counterleanmarker.nif"] {
+        let bytes = setup.vfs.read(p).expect("marker nif");
+        assert!(
+            sky_nif::Nif::parse(&bytes)
+                .expect("parse")
+                .is_editor_marker(),
+            "{p} lacks the editor-marker BSXFlags bit"
+        );
+        let model = sky_render::Model::from_nif_bytes(&bytes).expect("model");
+        assert!(model.shapes.is_empty(), "{p} would be drawn");
+    }
+    // STAT marker-flag markers never reach the renderer.
+    for i in &setup.instances {
+        assert!(
+            !i.model.starts_with("meshes/marker"),
+            "{} is drawn",
+            i.model
+        );
+    }
+}
+
+/// Sanity check only (the sun convention is unverified, see
+/// `adapt::sun_direction`): vanilla XCLL pitch values are mostly 0..=90, so
+/// the light mostly travels downward.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn real_data_sun_pitch_is_mostly_downward() {
+    use sky_world::World;
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
+    let world = World::open(&data, &sky_loadorder::IMPLICIT_PLUGINS).expect("world");
+    let (mut down, mut total) = (0, 0);
+    for edid in world.interior_edids().take(400) {
+        let Ok(scene) = world.interior(edid) else {
+            continue;
+        };
+        if let Some(l) = scene.lighting {
+            total += 1;
+            if sky_game::adapt::sun_direction(l.directional_rot_xy, l.directional_rot_z).z <= 0.0 {
+                down += 1;
+            }
+        }
+    }
+    println!("{down}/{total} cells light downward");
+    assert!(total > 50 && down * 10 >= total * 8);
 }

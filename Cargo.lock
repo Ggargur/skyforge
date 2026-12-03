@@ -1829,6 +1829,7 @@ dependencies = [
  "pollster",
  "sky-esp",
  "sky-loadorder",
+ "sky-nif",
  "sky-records",
  "sky-render",
  "sky-vfs",
