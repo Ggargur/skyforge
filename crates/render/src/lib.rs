@@ -5,3 +5,5 @@ pub mod mesh;
 
 pub use error::{RenderError, Result};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
+pub mod material;
+pub use material::{Material, PipelineKey};
