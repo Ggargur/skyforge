@@ -3,3 +3,4 @@
 pub mod adapt;
 pub mod load;
 pub mod setup;
+pub mod stream;
