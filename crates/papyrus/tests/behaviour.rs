@@ -1,7 +1,6 @@
 //! Inheritance, states, events, latent natives, scheduling and limits.
-mod common;
 
-use common::*;
+use sky_papyrus::testutil::*;
 use sky_papyrus::{Handle, LinkError, NativeResult, StackStatus, Value, Vm};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
