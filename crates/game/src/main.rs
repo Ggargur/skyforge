@@ -5,6 +5,7 @@
 //! skyforge-viewer --data <Skyrim Data dir> --mesh meshes/clutter/barrel01.nif
 //! skyforge-viewer --data <Data> --instances placed.txt
 //! skyforge-viewer --data <Data> --cell WhiterunBanneredMare [--plugins plugins.txt]
+//! skyforge-viewer --data <Data> --worldspace Tamriel --at 4 -3
 //! ```
 //!
 //! Controls: WASD move, Space/C up/down, Shift fast, hold a mouse button
@@ -22,10 +23,12 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
 use sky_game::adapt::Spawn;
+use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::setup::{CellSetup, load_cell};
+use sky_game::stream::StreamConfig;
 use sky_render::{
-    FlyCamera, Gpu, Instance, LightSelector, Lighting, MoveInput, PointLight, Renderer, Scene,
-    ShadingSpace, parse_instances, plan_frame,
+    FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
+    Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
@@ -47,7 +50,18 @@ struct Args {
     /// the five masters plus `--plugins`, their archives and loose files.
     #[arg(long)]
     cell: Option<String>,
-    /// `plugins.txt` listing extra plugins for `--cell` (`*Name` is active).
+    /// Exterior worldspace EditorID (e.g. `Tamriel`): streams the cells
+    /// around the camera, starting above the cell given by `--at`.
+    #[arg(long)]
+    worldspace: Option<String>,
+    /// Start cell grid coordinates for `--worldspace`, e.g. `--at 4 -3`.
+    #[arg(long, num_args = 2, value_names = ["X", "Y"], allow_negative_numbers = true)]
+    at: Option<Vec<i32>>,
+    /// Cells loaded around the camera per side, as the original's
+    /// `uGridsToLoad` (odd; 5 loads a 5×5 grid).
+    #[arg(long, default_value_t = 5)]
+    grids_to_load: u32,
+    /// `plugins.txt` listing extra plugins for `--cell`/`--worldspace` (`*Name` is active).
     #[arg(long)]
     plugins: Option<PathBuf>,
     /// `Skyrim.ini` (or SkyrimPrefs) whose `sResourceArchiveList`/`2` give the
@@ -61,6 +75,11 @@ struct Args {
     /// decoding instead of the original's gamma-space shading.
     #[arg(long)]
     linear_lighting: bool,
+    /// Debug: draw effect shapes (BSEffectShaderProperty, water/sky shaders,
+    /// particle systems) as static geometry. Off by default: without the
+    /// effect shader path they show as white or pink geometry.
+    #[arg(long)]
+    draw_effects: bool,
     /// Loader threads per asset kind.
     #[arg(long, default_value_t = 4)]
     threads: usize,
@@ -74,6 +93,13 @@ const CLEAR: wgpu::Color = wgpu::Color {
     r: 0.0,
     g: 0.0,
     b: 0.0,
+    a: 1.0,
+};
+/// Behind exteriors until the sky is drawn.
+const EXTERIOR_CLEAR: wgpu::Color = wgpu::Color {
+    r: 0.55,
+    g: 0.65,
+    b: 0.8,
     a: 1.0,
 };
 
@@ -105,6 +131,7 @@ struct Gfx {
 struct App {
     vfs: Option<Arc<Vfs>>,
     threads: usize,
+    model_options: ModelOptions,
     space: ShadingSpace,
     instances: Vec<Instance>,
     /// Cell being assembled on a worker thread; the window opens first.
@@ -118,6 +145,13 @@ struct App {
     first_frame: bool,
     all_resident: bool,
     cell: Option<String>,
+    /// Worldspace being opened on a worker thread.
+    pending_exterior: Option<Receiver<Result<ExteriorSetup>>>,
+    exterior: Option<ExteriorStream>,
+    exterior_setup: Option<ExteriorSetup>,
+    stream_config: StreamConfig,
+    grid_logged: bool,
+    clear: wgpu::Color,
     gfx: Option<Gfx>,
     scene: Option<Scene>,
     placeholder: Scene,
@@ -130,6 +164,7 @@ struct App {
     title_at: Instant,
     frames: u32,
     failures_logged: usize,
+    failures_logged_cells: usize,
     error: Option<anyhow::Error>,
 }
 
@@ -223,15 +258,98 @@ impl App {
         self.instances = setup.instances;
     }
 
+    /// Takes the opened worldspace from the worker, if any.
+    fn poll_exterior(&mut self) {
+        let Some(rx) = &self.pending_exterior else {
+            return;
+        };
+        let setup = match rx.try_recv() {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                self.error = Some(e);
+                self.pending_exterior = None;
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => {
+                self.error = Some(anyhow::anyhow!("worldspace loader thread died"));
+                self.pending_exterior = None;
+                return;
+            }
+        };
+        self.pending_exterior = None;
+        eprintln!(
+            "worldspace {}: opened in {:.2?}, camera at {:?}",
+            setup.edid, setup.elapsed, setup.spawn.position
+        );
+        self.camera.position = setup.spawn.position;
+        self.camera.yaw = setup.spawn.yaw;
+        self.camera.speed = 800.0;
+        self.spawn = Some(setup.spawn);
+        self.lighting = ExteriorStream::default_lighting();
+        self.clear = EXTERIOR_CLEAR;
+        self.vfs = Some(Arc::clone(&setup.vfs));
+        self.exterior = Some(ExteriorStream::new(
+            Arc::clone(&setup.world),
+            setup.worldspace,
+            self.stream_config,
+            self.threads,
+        ));
+        self.exterior_setup = Some(setup);
+    }
+
+    /// Streams exterior cells around the camera and logs when the grid
+    /// around the start point is fully resident.
+    fn update_exterior(&mut self, dt: f32) {
+        let (Some(ext), Some(scene)) = (self.exterior.as_mut(), self.scene.as_mut()) else {
+            return;
+        };
+        ext.update(scene, self.camera.position, dt);
+        for (g, e) in ext.failures().iter().skip(self.failures_logged_cells) {
+            eprintln!("failed to load cell {g:?}: {e}");
+        }
+        self.failures_logged_cells = ext.failures().len();
+        if let Some(points) = ext.take_lights() {
+            self.lighting.points = points;
+        }
+        let s = scene.stats();
+        if !self.grid_logged
+            && ext.grid_resident(self.camera.position)
+            && scene.terrain_pending() == 0
+            && s.models_pending == 0
+            && s.textures_pending == 0
+        {
+            self.grid_logged = true;
+            let k = self.stream_config.radius * 2 + 1;
+            eprintln!(
+                "time to {k}x{k} grid resident: {:.2?} ({} cells, {} models, {} textures, {} failed)",
+                self.started.elapsed(),
+                ext.cells_loaded(),
+                s.models_resident,
+                s.textures_resident,
+                s.models_failed + s.textures_failed
+            );
+        }
+    }
+
     fn redraw(&mut self) {
         self.poll_setup();
+        self.poll_exterior();
         if self.scene.is_none()
             && let Some(vfs) = &self.vfs
         {
-            let mut scene = Scene::new(Arc::clone(vfs), self.threads);
+            let mut scene = Scene::with_options(Arc::clone(vfs), self.threads, self.model_options);
             scene.add_instances(std::mem::take(&mut self.instances));
             self.scene = Some(scene);
         }
+        if self.gfx.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(0.1);
+        self.last = now;
+        self.camera.update(&self.input, dt);
+        self.update_exterior(dt);
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
@@ -240,10 +358,6 @@ impl App {
             Some(s) => s,
             None => &mut self.placeholder,
         };
-        let now = Instant::now();
-        let dt = (now - self.last).as_secs_f32().min(0.1);
-        self.last = now;
-        self.camera.update(&self.input, dt);
 
         // Never blocks: uploads whatever finished loading since last frame.
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
@@ -292,7 +406,11 @@ impl App {
             &self.camera,
             &lighting,
             &plan,
-            clear_color(&lighting, self.space),
+            if lighting.fog.is_some() {
+                clear_color(&lighting, self.space)
+            } else {
+                self.clear
+            },
         );
         gfx.window.pre_present_notify();
         gfx.gpu.queue.present(frame);
@@ -424,7 +542,28 @@ fn main() -> Result<()> {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         instances.extend(parse_instances(&text)?);
     }
-    let (vfs, pending) = if let Some(cell) = args.cell.clone() {
+    let stream_config = StreamConfig::from_grids_to_load(args.grids_to_load);
+    let mut pending_exterior = None;
+    let (vfs, pending) = if let Some(ws) = args.worldspace.clone() {
+        let at = match args.at.as_deref() {
+            Some(&[x, y]) => (x, y),
+            Some(_) => bail!("--at takes two numbers"),
+            None => (0, 0),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(open_worldspace(
+                &data,
+                plugins.as_deref(),
+                ini.as_deref(),
+                &ws,
+                at,
+            ));
+        });
+        pending_exterior = Some(rx);
+        (None, None)
+    } else if let Some(cell) = args.cell.clone() {
         let (tx, rx) = std::sync::mpsc::channel();
         let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
         std::thread::spawn(move || {
@@ -433,7 +572,7 @@ fn main() -> Result<()> {
         (None, Some(rx))
     } else {
         if instances.is_empty() {
-            bail!("nothing to show: pass --cell, --mesh or --instances");
+            bail!("nothing to show: pass --worldspace, --cell, --mesh or --instances");
         }
         let ini_text = args
             .ini
@@ -457,6 +596,9 @@ fn main() -> Result<()> {
     let mut app = App {
         vfs,
         threads: args.threads,
+        model_options: ModelOptions {
+            draw_effects: args.draw_effects,
+        },
         space: if args.linear_lighting {
             ShadingSpace::Linear
         } else {
@@ -471,6 +613,12 @@ fn main() -> Result<()> {
         first_frame: false,
         all_resident: false,
         cell: args.cell,
+        pending_exterior,
+        exterior: None,
+        exterior_setup: None,
+        stream_config,
+        grid_logged: false,
+        clear: CLEAR,
         gfx: None,
         scene: None,
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
@@ -483,6 +631,7 @@ fn main() -> Result<()> {
         title_at: now,
         frames: 0,
         failures_logged: 0,
+        failures_logged_cells: 0,
         error: None,
     };
     event_loop.run_app(&mut app)?;

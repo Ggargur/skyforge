@@ -242,6 +242,48 @@ fn map_every_vanilla_dds() {
     assert!(fails.is_empty(), "{} textures failed", fails.len());
 }
 
+/// Effect meshes draw nothing by default and something with
+/// `draw_effects`; `EditorMarker` subtrees never draw; ordinary geometry
+/// is unaffected.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn effect_and_marker_shapes_are_filtered() {
+    use sky_render::ModelOptions;
+    let vfs = vanilla("Skyrim - Meshes");
+    let debug = ModelOptions { draw_effects: true };
+    let load = |p: &str, o: ModelOptions| {
+        let bytes = vfs.read(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        Model::from_nif_bytes_with(&bytes, o)
+            .unwrap_or_else(|e| panic!("{p}: {e}"))
+            .shapes
+            .len()
+    };
+    // (path, lit shapes that stay: creek beds and rocks are ordinary geometry)
+    for (p, lit) in [
+        ("meshes/effects/ambient/fxsmokelargeclose01.nif", 0),
+        ("meshes/effects/ambient/fxglowfillrndlitmid.nif", 0),
+        ("meshes/effects/fxcreekflatlong01.nif", 3),
+    ] {
+        let (def, dbg) = (load(p, ModelOptions::default()), load(p, debug));
+        println!("{p}: default {def}, draw_effects {dbg}");
+        assert_eq!(def, lit, "{p} draws effect shapes by default");
+        assert!(dbg > def, "{p}: draw_effects adds nothing");
+    }
+    for p in [
+        "meshes/markers/fireweaponmarker.nif",
+        "meshes/markers/impactmarker01.nif",
+    ] {
+        assert_eq!(load(p, debug), 0, "{p}");
+    }
+    for p in [
+        "meshes/clutter/barrel01.nif",
+        "meshes/architecture/whiterun/wrcitywalls/wrwallmaingate01ext.nif",
+    ] {
+        let n = load(p, ModelOptions::default());
+        assert!(n > 0 && n == load(p, debug), "{p}");
+    }
+}
+
 /// Observes the channel layout of model-space normal maps: samples each
 /// map at the vertex UVs of the first 40 `Model_Space_Normals` shapes and
 /// scores every signed axis permutation against the geometric normals.

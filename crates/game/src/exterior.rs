@@ -1,0 +1,331 @@
+//! Exterior worldspaces: per-cell loading on worker threads (instances,
+//! lights, landscape mesh) and the glue that streams them into a
+//! [`Scene`] around the camera.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow};
+use glam::{Mat4, Vec2, Vec3};
+use sky_loadorder::GlobalFormId;
+use sky_render::terrain::{
+    TerrainInput, TerrainLayer, TerrainMesh, TerrainQuadInput, TerrainTexture, build_terrain,
+};
+use sky_render::{Instance, Lighting, PointLight, Scene};
+use sky_vfs::Vfs;
+use sky_world::{LandTexture, Landscape, World};
+
+use crate::adapt;
+use crate::load;
+use crate::stream::{CellStreamer, Grid, StreamConfig, StreamEvents};
+
+/// Camera height above the highest point of the start cell.
+pub const SPAWN_CLEARANCE: f32 = 300.0;
+
+fn texture(t: &LandTexture) -> TerrainTexture {
+    TerrainTexture {
+        diffuse: t.diffuse.clone(),
+        normal: t.normal.clone(),
+    }
+}
+
+/// Converts a resolved `LAND` to the renderer's landscape input for grid
+/// cell `grid`. `None` without heights.
+pub fn terrain_input(land: &Landscape, grid: Grid) -> Option<TerrainInput> {
+    let heights = land.heights.clone()?;
+    Some(TerrainInput {
+        origin: Vec2::new(grid.0 as f32, grid.1 as f32) * sky_world::CELL_SIZE,
+        heights,
+        normals: land.normals.clone(),
+        colors: land.colors.clone(),
+        quadrants: std::array::from_fn(|i| {
+            let q = &land.quadrants[i];
+            TerrainQuadInput {
+                base: texture(&q.base),
+                layers: q
+                    .layers
+                    .iter()
+                    .map(|l| TerrainLayer {
+                        texture: texture(&l.texture),
+                        opacity: l.opacity.clone(),
+                    })
+                    .collect(),
+            }
+        }),
+    })
+}
+
+/// One exterior cell ready for the renderer.
+#[derive(Debug, Clone, Default)]
+pub struct LoadedCell {
+    pub edid: String,
+    pub instances: Vec<Instance>,
+    pub lights: Vec<PointLight>,
+    pub terrain: Option<TerrainMesh>,
+    /// Highest landscape point, for placing the camera.
+    pub max_height: Option<f32>,
+}
+
+/// Assembles grid cell `(x, y)` of `world` (an empty cell when the
+/// worldspace has none there). Runs on worker threads.
+pub fn load_cell(world: &World<'_>, ws: GlobalFormId, x: i32, y: i32) -> Result<LoadedCell> {
+    let Some(cell) = world.exterior(ws, x, y)? else {
+        return Ok(LoadedCell::default());
+    };
+    let terrain = cell
+        .land
+        .as_ref()
+        .and_then(|l| terrain_input(l, (x, y)))
+        .map(|i| build_terrain(&i));
+    let max_height = cell
+        .land
+        .as_ref()
+        .and_then(|l| l.heights.as_ref())
+        .and_then(|h| h.iter().copied().reduce(f32::max));
+    Ok(LoadedCell {
+        edid: cell.scene.edid.clone(),
+        instances: adapt::instances(&cell.scene),
+        lights: adapt::point_lights(&cell.scene),
+        terrain,
+        max_height,
+    })
+}
+
+/// A worldspace opened for streaming.
+pub struct ExteriorSetup {
+    pub world: Arc<World<'static>>,
+    pub worldspace: GlobalFormId,
+    pub edid: String,
+    pub vfs: Arc<Vfs>,
+    /// Camera start: above the centre of the start cell, facing north.
+    pub spawn: adapt::Spawn,
+    /// Indexing and mounting time.
+    pub elapsed: Duration,
+}
+
+/// Loads the five masters plus `plugins_txt`, mounts archives and loose
+/// files, and finds `worldspace`; the camera starts above cell `at`.
+pub fn open_worldspace(
+    data: &Path,
+    plugins_txt: Option<&Path>,
+    ini: Option<&Path>,
+    worldspace: &str,
+    at: Grid,
+) -> Result<ExteriorSetup> {
+    let t0 = Instant::now();
+    let plugins = load::resolve_plugins(data, plugins_txt)?;
+    let names: Vec<&str> = plugins.iter().map(String::as_str).collect();
+    let (world, vfs) = std::thread::scope(|s| {
+        let vfs = s.spawn(|| load::build_vfs(data, &plugins, ini));
+        let world = World::open(data, &names).context("indexing plugins");
+        (world, vfs.join())
+    });
+    let world = world?;
+    let vfs = vfs.map_err(|_| anyhow!("vfs thread panicked"))??;
+    let ws = world
+        .worldspace_id(worldspace)
+        .ok_or_else(|| anyhow!("no worldspace {worldspace}"))?;
+    let info = world.worldspace(ws)?;
+    let start = load_cell(&world, ws, at.0, at.1)?;
+    let ground = start.max_height.or(info.default_land_height).unwrap_or(0.0);
+    let centre = (Vec2::new(at.0 as f32, at.1 as f32) + 0.5) * sky_world::CELL_SIZE;
+    Ok(ExteriorSetup {
+        world: Arc::new(world),
+        worldspace: ws,
+        edid: info.edid,
+        vfs: Arc::new(vfs),
+        spawn: adapt::Spawn {
+            position: centre.extend(ground + SPAWN_CLEARANCE),
+            yaw: std::f32::consts::FRAC_PI_2,
+            from_marker: false,
+        },
+        elapsed: t0.elapsed(),
+    })
+}
+
+/// Key of a cell's landscape in the [`Scene`].
+pub fn terrain_key(g: Grid) -> u64 {
+    (u64::from(g.0 as u32) << 32) | u64::from(g.1 as u32)
+}
+
+type Loaded = Result<LoadedCell, String>;
+
+/// Matrix bits identifying a placed instance exactly.
+fn instance_key(i: &Instance) -> (String, [u32; 16]) {
+    (
+        i.model.clone(),
+        i.transform.to_cols_array().map(f32::to_bits),
+    )
+}
+
+/// Streams exterior cells into a scene around the camera.
+pub struct ExteriorStream {
+    streamer: CellStreamer<(Grid, Loaded)>,
+    cells: HashMap<Grid, LoadedCell>,
+    lights_dirty: bool,
+    failures: Vec<(Grid, String)>,
+}
+
+impl ExteriorStream {
+    /// Starts `threads` cell loaders over `world`'s worldspace `ws`.
+    pub fn new(
+        world: Arc<World<'static>>,
+        ws: GlobalFormId,
+        cfg: StreamConfig,
+        threads: usize,
+    ) -> ExteriorStream {
+        let streamer = CellStreamer::new(cfg, threads, move |x, y| {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                load_cell(&world, ws, x, y).map_err(|e| format!("{e:#}"))
+            }))
+            .unwrap_or_else(|_| Err("cell loader panicked".to_owned()));
+            ((x, y), r)
+        });
+        ExteriorStream {
+            streamer,
+            cells: HashMap::new(),
+            lights_dirty: false,
+            failures: Vec::new(),
+        }
+    }
+
+    /// Applies finished loads and unloads to `scene` for a camera at
+    /// `camera`; never blocks. Returns whether the set of cells changed.
+    pub fn update(&mut self, scene: &mut Scene, camera: Vec3, dt: f32) -> bool {
+        let StreamEvents { loaded, unloaded } = self.streamer.update(camera.truncate(), dt);
+        let changed = !loaded.is_empty() || !unloaded.is_empty();
+        for g in unloaded {
+            self.unload(scene, g);
+        }
+        for (_, (g, cell)) in loaded {
+            match cell {
+                Ok(mut c) => {
+                    if !self.streamer.loaded().contains(&g) {
+                        continue;
+                    }
+                    if let Some(t) = c.terrain.take() {
+                        scene.add_terrain(terrain_key(g), t);
+                    }
+                    scene.add_instances(c.instances.iter().cloned());
+                    self.lights_dirty |= !c.lights.is_empty();
+                    self.cells.insert(g, c);
+                }
+                Err(e) => self.failures.push((g, e)),
+            }
+        }
+        changed
+    }
+
+    fn unload(&mut self, scene: &mut Scene, g: Grid) {
+        scene.remove_terrain(terrain_key(g));
+        let Some(c) = self.cells.remove(&g) else {
+            return;
+        };
+        self.lights_dirty |= !c.lights.is_empty();
+        let mut drop: HashMap<(String, [u32; 16]), usize> = HashMap::new();
+        for i in &c.instances {
+            *drop.entry(instance_key(i)).or_default() += 1;
+        }
+        scene.retain_instances(|model, m: &Mat4| {
+            let key = (model.to_owned(), m.to_cols_array().map(f32::to_bits));
+            match drop.get_mut(&key) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
+
+    /// Point lights of every loaded cell, when they changed since the last
+    /// call.
+    pub fn take_lights(&mut self) -> Option<Vec<PointLight>> {
+        if !std::mem::take(&mut self.lights_dirty) {
+            return None;
+        }
+        Some(
+            self.cells
+                .values()
+                .flat_map(|c| c.lights.iter().copied())
+                .collect(),
+        )
+    }
+
+    /// Whether the full (2k+1)² grid around `camera` is loaded and handed
+    /// to the scene.
+    pub fn grid_resident(&self, camera: Vec3) -> bool {
+        self.streamer.grid_resident(camera.truncate())
+    }
+
+    pub fn cells_loaded(&self) -> usize {
+        self.cells.len()
+    }
+
+    pub fn in_flight(&self) -> usize {
+        self.streamer.in_flight()
+    }
+
+    /// Cells that failed to assemble, with the reason.
+    pub fn failures(&self) -> &[(Grid, String)] {
+        &self.failures
+    }
+
+    /// The default exterior lighting until weather drives the sun: neutral
+    /// daylight with no point lights.
+    pub fn default_lighting() -> Lighting {
+        Lighting::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky_world::{Quadrant, TextureLayer};
+
+    fn lt(name: &str) -> LandTexture {
+        LandTexture {
+            ltex: None,
+            diffuse: format!("textures/landscape/{name}.dds"),
+            normal: None,
+        }
+    }
+
+    #[test]
+    fn terrain_keys_are_unique_per_grid() {
+        let keys: std::collections::HashSet<u64> = (-3..3)
+            .flat_map(|x| (-3..3).map(move |y| terrain_key((x, y))))
+            .collect();
+        assert_eq!(keys.len(), 36);
+    }
+
+    #[test]
+    fn landscape_converts_to_terrain_input_at_the_cell_origin() {
+        let mut land = Landscape {
+            id: GlobalFormId::new(0, 1),
+            heights: Some(vec![5.0; 1089]),
+            normals: None,
+            colors: None,
+            quadrants: std::array::from_fn(|_| Quadrant {
+                base: lt("dirt02"),
+                layers: Vec::new(),
+            }),
+        };
+        land.quadrants[2].layers.push(TextureLayer {
+            texture: lt("snow"),
+            layer: 0,
+            opacity: vec![0.5; 289],
+        });
+        let i = terrain_input(&land, (4, -3)).expect("input");
+        assert_eq!(i.origin, Vec2::new(16384.0, -12288.0));
+        assert_eq!(
+            i.quadrants[2].layers[0].texture.diffuse,
+            "textures/landscape/snow.dds"
+        );
+        assert_eq!(i.quadrants[0].base.diffuse, "textures/landscape/dirt02.dds");
+        land.heights = None;
+        assert!(terrain_input(&land, (0, 0)).is_none());
+    }
+}

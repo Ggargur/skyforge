@@ -1,10 +1,17 @@
-//! `sky-world`: a record index over the whole load order and interior cell
-//! assembly.
+//! `sky-world`: a record index over the whole load order, interior cell
+//! assembly and exterior (worldspace grid) cell assembly with landscape.
 //!
 //! [`World::build`] indexes every record once (in parallel, one task per
 //! plugin): FormID to winning record, interior cells by EditorID, and cell to
 //! child groups. [`World::interior`] then assembles a [`CellScene`]: lighting,
 //! placed instances with normalised model paths and transforms, and lights.
+//!
+//! Exteriors: the index also walks `WRLD` → world children (persistent cell,
+//! exterior block/sub-block groups) and maps `(worldspace, XCLC x, y)` to
+//! cells. [`World::exterior`] assembles one grid cell: its own references,
+//! the worldspace's persistent references whose position falls inside it
+//! (4096 units per cell), and its `LAND` resolved through `LTEX` → `TXST`
+//! into a [`Landscape`].
 //!
 //! Override semantics: the last plugin in load order that defines a FormID
 //! wins. The engine, not this crate, decides visibility: initially-disabled
@@ -21,10 +28,15 @@
 //! Z sign is checked against vanilla door teleports in the real-data tests.
 
 mod error;
+mod exterior;
 mod index;
 mod scene;
 
 pub use error::{Error, Result};
+pub use exterior::{
+    CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,
+    Quadrant, TextureLayer, Worldspace, grid_of, normalize_texture_path,
+};
 pub use index::{ChildKind, World, WorldStats};
 pub use scene::{
     CellLighting, CellScene, EnableParent, Instance, LightInstance, RECORD_IS_MARKER, RefFlags,

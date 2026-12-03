@@ -223,13 +223,22 @@ impl TextureSlots {
 }
 
 /// Normalises a texture reference to a VFS key under `textures/`;
-/// `None` for an empty slot.
+/// `None` for an empty slot. Some vanilla meshes store absolute build
+/// paths (`skyrimhd\build\pc\data\textures\plants\...`); those are
+/// cut at their `data\textures\` folder (case-insensitive, either
+/// separator). Other relative paths, even ones with a `textures` folder
+/// inside (`clutter/textures/x.dds`), are kept under `textures/`.
 pub fn texture_path(s: &str) -> Option<String> {
     let p = normalize_path(s.trim());
     if p.is_empty() {
         None
     } else if p.starts_with("textures/") {
         Some(p)
+    } else if let Some(i) = p
+        .find("data/textures/")
+        .filter(|&i| i == 0 || p[..i].ends_with('/'))
+    {
+        Some(p[i + "data/".len()..].to_owned())
     } else {
         Some(format!("textures/{p}"))
     }
@@ -571,6 +580,23 @@ mod tests {
             Some("textures/clutter/barrel01_n.dds")
         );
         assert_eq!(texture_path(""), None);
+        assert_eq!(
+            texture_path("skyrimhd\\build\\pc\\data\\textures\\plants\\thistle01.dds").as_deref(),
+            Some("textures/plants/thistle01.dds")
+        );
+        assert_eq!(
+            texture_path("C:/Build/PC/Data/Textures/Plants/A.dds").as_deref(),
+            Some("textures/plants/a.dds")
+        );
+        // A `textures` folder that is not `data/textures` stays relative.
+        assert_eq!(
+            texture_path("clutter/textures/x.dds").as_deref(),
+            Some("textures/clutter/textures/x.dds")
+        );
+        assert_eq!(
+            texture_path("mydata/textures/x.dds").as_deref(),
+            Some("textures/mydata/textures/x.dds")
+        );
     }
 
     #[test]
