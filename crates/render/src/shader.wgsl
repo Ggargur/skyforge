@@ -24,6 +24,7 @@ struct Frame {
     fog_far: vec4<f32>,
     fog_params: vec4<f32>,
     counts: vec4<u32>,
+    ambient_cube: array<vec4<f32>, 6>,
     points: array<PointLight, 16>,
 };
 
@@ -150,6 +151,20 @@ fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return mix(color, fog, amount);
 }
 
+// Ambient light for normal `n`: the directional cube when set, else the flat
+// colour. Cube faces are +X, -X, +Y, -Y, +Z, -Z weighted by the squared
+// normal (the usual ambient cube).
+fn ambient_light(n: vec3<f32>) -> vec3<f32> {
+    if frame.counts.z == 0u {
+        return frame.ambient.rgb;
+    }
+    let w = n * n;
+    let cx = select(frame.ambient_cube[1].rgb, frame.ambient_cube[0].rgb, n.x >= 0.0);
+    let cy = select(frame.ambient_cube[3].rgb, frame.ambient_cube[2].rgb, n.y >= 0.0);
+    let cz = select(frame.ambient_cube[5].rgb, frame.ambient_cube[4].rgb, n.z >= 0.0);
+    return cx * w.x + cy * w.y + cz * w.z;
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample everything up front (uniform control flow).
@@ -199,7 +214,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let gloss = max(mat.params.x, 1.0);
     let spec_on = has(SPECULAR);
 
-    var light = frame.ambient.rgb;
+    var light = ambient_light(n);
     var spec = vec3<f32>(0.0);
 
     let l_sun = frame.to_sun.xyz;

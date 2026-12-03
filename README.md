@@ -65,7 +65,9 @@ cargo run --release -p sky-game --bin skyforge-viewer -- \
     --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
 ```
 
-Distant LOD, water, sky/weather and grass are not drawn yet.
+Exteriors have a sky and weather: the worldspace's climate (`WRLD` `CNAM`, `CLMT`) picks a weather (`WTHR`; the first by chance, or `--weather <EditorID>`), whose colours per time of day drive the sun, directional ambient (`DALC`) and fog on terrain and objects, and the sky dome (atmosphere gradient, scrolling cloud layers, stars, sun and glare). `--hour <0-24>` sets the start hour (default 8, the original's `GameHour`) and `--time-scale` the game seconds per real second (default 20, the original's `TimeScale`; 0 freezes the clock). The time-of-day model is `sky_world::sky`; its unverified parts (blend shape, sun arc, star visibility, cloud speed, sun size) are listed in its module docs. Weather transitions and moons are not done (#31, #32).
+
+Distant LOD, water and grass are not drawn yet.
 
 The camera spawns at the first `XMarkerHeading`/`COCMarkerHeading`, else the
 centre of the placed references. Initially-disabled references are hidden;
@@ -76,7 +78,8 @@ around, L toggles a torch light, Esc quits. Meshes and textures load on worker
 threads and appear when they are ready, so the frame loop never waits on IO.
 The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
 `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`;
-the cell renders are `cargo test -p sky-game --release --test cells -- --ignored --nocapture`.
+the cell renders are `cargo test -p sky-game --release --test cells -- --ignored --nocapture`;
+the sky renders (Whiterun at hours 6, 12, 19, 23) are `cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture`.
 
 ## Roadmap
 

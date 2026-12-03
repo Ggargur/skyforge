@@ -63,6 +63,7 @@ struct PluginIndex {
     cells: Vec<CellEntry>,
     children: Vec<(GlobalFormId, ChildKind, u32)>,
     worldspaces: Vec<CellEntry>,
+    weathers: Vec<CellEntry>,
     /// (worldspace, grid x, grid y, cell).
     exteriors: Vec<(GlobalFormId, i32, i32, GlobalFormId)>,
     /// (worldspace, persistent cell).
@@ -91,6 +92,8 @@ pub struct World<'a> {
     pub(crate) children: IdMap<Vec<ChildGroup>>,
     /// Lowercase EditorID to (worldspace id, EditorID as written).
     pub(crate) worldspaces: HashMap<String, (GlobalFormId, String)>,
+    /// Lowercase EditorID to (weather id, EditorID as written).
+    pub(crate) weathers: HashMap<String, (GlobalFormId, String)>,
     /// (worldspace, grid x, grid y) to exterior cell.
     pub(crate) exteriors: HashMap<(GlobalFormId, i32, i32), GlobalFormId>,
     /// Worldspace to its persistent cell(s), plus the lazily built map of
@@ -154,6 +157,7 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
         cells: Vec::new(),
         children: Vec::new(),
         worldspaces: Vec::new(),
+        weathers: Vec::new(),
         exteriors: Vec::new(),
         persistent: Vec::new(),
     };
@@ -167,6 +171,18 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
     }
     if let Some(top) = plugin.top_group(Signature(*b"WRLD"))? {
         walk_worlds(order, idx, top.entries(), &mut out)?;
+    }
+    if let Some(top) = plugin.top_group(Signature(*b"WTHR"))? {
+        for entry in top.entries() {
+            if let Entry::Record(r) = entry?
+                && let Some(edid) = record_edid(&r)?
+            {
+                out.weathers.push(CellEntry {
+                    id: order.resolve(idx, r.form_id())?,
+                    edid,
+                });
+            }
+        }
     }
     Ok(out)
 }
@@ -348,6 +364,7 @@ impl<'a> World<'a> {
         let mut cells = HashMap::new();
         let mut children: IdMap<Vec<ChildGroup>> = IdMap::default();
         let mut worldspaces = HashMap::new();
+        let mut weathers = HashMap::new();
         let mut exteriors = HashMap::new();
         let mut persistent: IdMap<PersistentCells> = IdMap::default();
         for (plugin, idx) in per_plugin.into_iter().zip(0u32..) {
@@ -366,6 +383,9 @@ impl<'a> World<'a> {
             }
             for w in p.worldspaces {
                 worldspaces.insert(w.edid.to_ascii_lowercase(), (w.id, w.edid));
+            }
+            for w in p.weathers {
+                weathers.insert(w.edid.to_ascii_lowercase(), (w.id, w.edid));
             }
             for (world, x, y, cell) in p.exteriors {
                 exteriors.insert((world, x, y), cell);
@@ -393,6 +413,7 @@ impl<'a> World<'a> {
             cells,
             children,
             worldspaces,
+            weathers,
             exteriors,
             persistent,
         })

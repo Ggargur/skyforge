@@ -14,6 +14,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("no interior cell with editor id {0:?}")]
     CellNotFound(String),
+    #[error("no {0}")]
+    RecordNotFound(String),
     #[error("no worldspace {0}")]
     WorldspaceNotFound(String),
     #[error("{plugins} plugins supplied but the load order has {expected}")]

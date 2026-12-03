@@ -4,4 +4,5 @@ pub mod adapt;
 pub mod exterior;
 pub mod load;
 pub mod setup;
+pub mod sky;
 pub mod stream;

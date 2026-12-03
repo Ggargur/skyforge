@@ -38,10 +38,21 @@ pub fn terrain_shader_source() -> String {
             "fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {\n    return color;\n}\n"
                 .to_owned()
         });
+    // The directional ambient cube lookup, shared as well.
+    let ambient = super::SHADER
+        .find("fn ambient_light")
+        .and_then(|f| {
+            let body = &super::SHADER[f..];
+            body.find("\n}\n").map(|e| &body[..e + 3])
+        })
+        .unwrap_or(
+            "fn ambient_light(n: vec3<f32>) -> vec3<f32> {\n    return frame.ambient.rgb;\n}\n",
+        );
     format!(
-        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}",
+        "{}\n\n@group(0) @binding(0) var<uniform> frame: Frame;\n\n{}\n{}\n{}",
         &super::SHADER[start..end],
         fog,
+        ambient,
         TERRAIN_SHADER_BODY
     )
 }

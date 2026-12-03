@@ -14,12 +14,15 @@ pub mod items;
 pub mod land;
 pub mod model;
 pub mod strings;
+pub mod weather;
 pub mod world;
 
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weather_tests;
 
 pub use actors::{Npc, Race};
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
@@ -30,6 +33,7 @@ pub use items::{
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use model::world_model;
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
+pub use weather::{Clmt, Wthr};
 pub use world::{Achr, Cell, Refr};
 
 use sky_esp::Subrecord;
@@ -84,4 +88,6 @@ typed! {
     Wrld(Wrld) = b"WRLD",
     Land(Land) = b"LAND",
     Ltex(Ltex) = b"LTEX",
+    Clmt(Clmt) = b"CLMT",
+    Wthr(Wthr) = b"WTHR",
 }

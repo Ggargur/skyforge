@@ -1827,6 +1827,7 @@ dependencies = [
  "glam",
  "png",
  "pollster",
+ "sky-dds",
  "sky-esp",
  "sky-loadorder",
  "sky-nif",

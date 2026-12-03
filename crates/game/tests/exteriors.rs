@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sky_game::exterior::{ExteriorStream, open_worldspace};
+use sky_game::sky::{DEFAULT_TIME_SCALE, Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
 use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace, plan_frame};
 
@@ -57,9 +58,17 @@ struct View {
     eye: Vec3,
     heading: f32,
     pitch: f32,
+    /// Aims at the sun (or moon) at each hour instead of `heading`/`pitch`.
+    sun: bool,
 }
 
 fn render_views(gpu: &Gpu, at: (i32, i32), views: &[View]) {
+    render_views_at(gpu, at, views, &[]);
+}
+
+/// Renders every view, once without sky when `hours` is empty (the legacy
+/// fixed lighting) or once per hour with the worldspace's default weather.
+fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
     let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
     let t0 = Instant::now();
     let setup = open_worldspace(&data, None, None, "Tamriel", at).expect("open Tamriel");
@@ -74,6 +83,20 @@ fn render_views(gpu: &Gpu, at: (i32, i32), views: &[View]) {
         4,
     );
     let mut lighting = ExteriorStream::default_lighting();
+    let mut sky = if hours.is_empty() {
+        None
+    } else {
+        let data = open_sky(&setup.world, setup.worldspace, None)
+            .expect("sky")
+            .expect("Tamriel has a climate");
+        println!(
+            "climate {}, weather {}",
+            data.climate.edid, data.weather.edid
+        );
+        let sky = Sky::new(data, SkyClock::new(12.0, DEFAULT_TIME_SCALE));
+        sky.load(&mut renderer, &setup.vfs);
+        Some(sky)
+    };
     let dir = out_dir();
     for v in views {
         let h = v.heading.to_radians();
@@ -117,21 +140,85 @@ fn render_views(gpu: &Gpu, at: (i32, i32), views: &[View]) {
         }
         assert!(stream.failures().is_empty());
         let plan = plan_frame(&scene.draw_items(), camera.position);
-        renderer.render(&target.view, SIZE, &camera, &lighting, &plan, CLEAR);
-        let px = target
-            .read_rgba8(&gpu.device, &gpu.queue)
-            .expect("readback");
-        let path = dir.join(format!("{}.png", v.name));
-        save_png(&path, &px);
-        let cov = coverage(&px);
-        println!(
-            "{}: coverage {:.1}%, {}",
-            v.name,
-            cov * 100.0,
-            path.display()
-        );
-        assert!(cov > 0.3, "{}: mostly empty", v.name);
+        let runs: Vec<Option<f32>> = if hours.is_empty() {
+            vec![None]
+        } else {
+            hours.iter().map(|h| Some(*h)).collect()
+        };
+        let mut means = Vec::new();
+        for hour in runs {
+            let (name, clear) = match (hour, sky.as_mut()) {
+                (Some(h), Some(sky)) => {
+                    sky.clock = SkyClock::new(h, 0.0);
+                    let points = std::mem::take(&mut lighting.points);
+                    lighting = sky.apply(&mut renderer, points);
+                    let c = lighting.fog.map_or(Vec3::ZERO, |f| f.clear_color());
+                    let clear = wgpu::Color {
+                        r: f64::from(c.x),
+                        g: f64::from(c.y),
+                        b: f64::from(c.z),
+                        a: 1.0,
+                    };
+                    (format!("{}-h{h:02.0}", v.name), clear)
+                }
+                _ => (v.name.to_owned(), CLEAR),
+            };
+            let mut camera = camera;
+            if v.sun
+                && let Some(sky) = sky.as_ref()
+            {
+                let d = sky.state().sun.to_sun;
+                let heading = d[0].atan2(d[1]);
+                camera.yaw = std::f32::consts::FRAC_PI_2 - heading;
+                camera.pitch = d[2].asin() - 0.1;
+            }
+            renderer.render(&target.view, SIZE, &camera, &lighting, &plan, clear);
+            let px = target
+                .read_rgba8(&gpu.device, &gpu.queue)
+                .expect("readback");
+            let path = dir.join(format!("{name}.png"));
+            save_png(&path, &px);
+            let cov = coverage(&px);
+            println!("{name}: coverage {:.1}%, {}", cov * 100.0, path.display());
+            if hour.is_none() {
+                assert!(cov > 0.3, "{name}: mostly empty");
+            } else {
+                means.push((hour.unwrap_or(0.0), mean_rgb(&px, 0..SIZE.1 / 4)));
+            }
+        }
+        // The top of the frame is sky: the day sky is bluer and brighter
+        // than the night sky.
+        let at = |h: f32| means.iter().find(|m| m.0 == h).map(|m| m.1);
+        if let (Some(day), Some(night)) = (at(12.0), at(23.0)) {
+            println!("sky mean rgb: day {day:?} night {night:?}");
+            assert!(day[2] > day[0], "day sky is blue");
+            assert!(
+                day.iter().sum::<f32>() > night.iter().sum::<f32>() * 1.5,
+                "day brighter than night"
+            );
+        }
     }
+}
+
+/// Mean RGB (0..255) over the pixel rows `rows`.
+fn mean_rgb(px: &[u8], rows: std::ops::Range<u32>) -> [f32; 3] {
+    let w = SIZE.0 as usize;
+    let mut sum = [0.0f64; 3];
+    let mut n = 0.0;
+    for y in rows {
+        for x in 0..w {
+            let i = (y as usize * w + x) * 4;
+            for c in 0..3 {
+                sum[c] += f64::from(px[i + c]);
+            }
+            n += 1.0;
+        }
+    }
+    [
+        (sum[0] / n) as f32,
+        (sum[1] / n) as f32,
+        (sum[2] / n) as f32,
+    ]
 }
 
 fn gpu() -> Gpu {
@@ -151,6 +238,7 @@ fn renders_whiterun_from_outside_the_gate() {
                 eye: Vec3::new(19300.0, -11500.0, -3000.0),
                 heading: 0.0,
                 pitch: -8.0,
+                sun: false,
             },
             // High above the plains, looking down at the cell seams.
             View {
@@ -158,6 +246,7 @@ fn renders_whiterun_from_outside_the_gate() {
                 eye: Vec3::new(18432.0, -14000.0, 1500.0),
                 heading: 0.0,
                 pitch: -45.0,
+                sun: false,
             },
         ],
     );
@@ -176,6 +265,7 @@ fn renders_riverwood() {
                 eye: Vec3::new(21500.0, -47800.0, 700.0),
                 heading: 10.0,
                 pitch: -12.0,
+                sun: false,
             },
             // Close to the ground, for texture tiling and layer blending.
             View {
@@ -183,7 +273,52 @@ fn renders_riverwood() {
                 eye: Vec3::new(21000.0, -46500.0, 300.0),
                 heading: 45.0,
                 pitch: -35.0,
+                sun: false,
             },
         ],
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_whiterun_sky_at_hours() {
+    render_views_at(
+        &gpu(),
+        (4, -3),
+        &[
+            // The approach to the gate, looking north with the sky above it.
+            View {
+                name: "sky-whiterun-north",
+                eye: Vec3::new(19300.0, -11500.0, -3000.0),
+                heading: 0.0,
+                pitch: 12.0,
+                sun: false,
+            },
+            // Looking east, where the sun rises.
+            View {
+                name: "sky-whiterun-east",
+                eye: Vec3::new(19300.0, -11500.0, -3000.0),
+                heading: 90.0,
+                pitch: 18.0,
+                sun: false,
+            },
+            // Straight at the sun (the moon at night).
+            View {
+                name: "sky-whiterun-sun",
+                eye: Vec3::new(19300.0, -11500.0, -3000.0),
+                heading: 0.0,
+                pitch: 0.0,
+                sun: true,
+            },
+            // Looking west, where it sets.
+            View {
+                name: "sky-whiterun-west",
+                eye: Vec3::new(19300.0, -11500.0, -3000.0),
+                heading: 270.0,
+                pitch: 18.0,
+                sun: false,
+            },
+        ],
+        &[6.0, 12.0, 19.0, 23.0],
     );
 }

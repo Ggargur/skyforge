@@ -25,6 +25,7 @@ use glam::{Mat4, Vec3};
 use sky_game::adapt::Spawn;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::setup::{CellSetup, load_cell};
+use sky_game::sky::{DEFAULT_TIME_SCALE, Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
 use sky_render::{
     FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
@@ -83,6 +84,18 @@ struct Args {
     /// Loader threads per asset kind.
     #[arg(long, default_value_t = 4)]
     threads: usize,
+    /// Game hour (0-24) the exterior starts at. The original's `GameHour`
+    /// global starts at 8.
+    #[arg(long, default_value_t = 8.0)]
+    hour: f32,
+    /// Weather EditorID for `--worldspace` (e.g. `SkyrimClear`); default: the
+    /// first weather of the worldspace's climate by chance.
+    #[arg(long)]
+    weather: Option<String>,
+    /// Game seconds per real second (the original's `TimeScale`, 20); 0
+    /// freezes the clock.
+    #[arg(long, default_value_t = DEFAULT_TIME_SCALE)]
+    time_scale: f32,
 }
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
@@ -150,6 +163,11 @@ struct App {
     exterior: Option<ExteriorStream>,
     exterior_setup: Option<ExteriorSetup>,
     stream_config: StreamConfig,
+    /// `--hour`, `--weather`, `--time-scale` for the exterior's sky.
+    sky_args: (f32, Option<String>, f32),
+    /// The exterior's climate and weather; its textures load on first draw.
+    sky: Option<Sky>,
+    sky_loaded: bool,
     grid_logged: bool,
     clear: wgpu::Color,
     gfx: Option<Gfx>,
@@ -288,6 +306,21 @@ impl App {
         self.spawn = Some(setup.spawn);
         self.lighting = ExteriorStream::default_lighting();
         self.clear = EXTERIOR_CLEAR;
+        let (hour, weather, time_scale) = self.sky_args.clone();
+        match open_sky(&setup.world, setup.worldspace, weather.as_deref()) {
+            Ok(Some(data)) => {
+                eprintln!(
+                    "sky: climate {}, weather {}, hour {hour:.2}, time scale {time_scale}",
+                    data.climate.edid, data.weather.edid
+                );
+                self.sky = Some(Sky::new(data, SkyClock::new(hour, time_scale)));
+            }
+            Ok(None) => eprintln!("sky: worldspace has no climate; using the default lighting"),
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        }
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.exterior = Some(ExteriorStream::new(
             Arc::clone(&setup.world),
@@ -353,6 +386,16 @@ impl App {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
+        if let Some(sky) = self.sky.as_mut()
+            && let Some(vfs) = &self.vfs
+        {
+            if !self.sky_loaded {
+                self.sky_loaded = true;
+                sky.load(&mut gfx.renderer, vfs);
+            }
+            let points = std::mem::take(&mut self.lighting.points);
+            self.lighting = sky.update(&mut gfx.renderer, dt, points);
+        }
         // Until the cell arrives, an empty scene keeps the frame loop going.
         let scene = match self.scene.as_mut() {
             Some(s) => s,
@@ -598,6 +641,7 @@ fn main() -> Result<()> {
         threads: args.threads,
         model_options: ModelOptions {
             draw_effects: args.draw_effects,
+            ..ModelOptions::default()
         },
         space: if args.linear_lighting {
             ShadingSpace::Linear
@@ -617,6 +661,9 @@ fn main() -> Result<()> {
         exterior: None,
         exterior_setup: None,
         stream_config,
+        sky_args: (args.hour, args.weather, args.time_scale),
+        sky: None,
+        sky_loaded: false,
         grid_logged: false,
         clear: CLEAR,
         gfx: None,

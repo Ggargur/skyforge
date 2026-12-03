@@ -110,6 +110,7 @@ pub fn cell_lighting(l: Option<&CellLighting>) -> Lighting {
         sun_direction: sun_direction(l.directional_rot_xy, l.directional_rot_z),
         sun_color: color(l.directional),
         ambient: color(l.ambient),
+        ambient_cube: None,
         points: Vec::new(),
         fog,
     }
