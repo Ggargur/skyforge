@@ -1,7 +1,7 @@
 //! Instruction execution.
 
 use crate::link::{BinOp, Ins, Operand, UnOp, lower};
-use crate::value::{ArrayRef, MAX_ARRAY_LEN, PStr, PType, Value};
+use crate::value::{ArrayRef, MAX_ARRAY_LEN, MAX_STRING_LEN, PStr, PType, Value};
 use crate::vm::{Dest, Flow, Frame, Stack, Target, Vm};
 
 /// A property found on an instance: chain depth of the declaring class,
@@ -223,8 +223,20 @@ impl Vm {
                 };
                 self.set(st, d, v);
             }
-            Ins::ArraySet(a, i, v) => {
+            Ins::ArraySet(a, i, v, elem) => {
                 let (a, i, v) = (self.get(st, a), self.get(st, i).to_int(), self.get(st, v));
+                if matches!(v, Value::Array(_)) {
+                    self.error(
+                        Some(st),
+                        "Cannot store an array in an array, the element is left unchanged"
+                            .to_owned(),
+                    );
+                    return Flow::Continue;
+                }
+                let v = match elem {
+                    PType::Int | PType::Float | PType::Bool | PType::String => self.cast(v, elem),
+                    _ => v,
+                };
                 if let Some((arr, i)) = self.array_slot(st, &a, i)
                     && let Some(slot) = arr.elements().get_mut(i)
                 {
@@ -302,7 +314,18 @@ impl Vm {
             BinOp::CmpGt => cmp(&[Greater]),
             BinOp::CmpGe => cmp(&[Greater, Equal]),
             BinOp::StrCat => {
-                let s = a.to_pstring() + &b.to_pstring();
+                let mut s = a.to_pstring() + &b.to_pstring();
+                if s.len() > MAX_STRING_LEN {
+                    let mut end = MAX_STRING_LEN;
+                    while !s.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    s.truncate(end);
+                    self.warn(
+                        st,
+                        format!("String too long, truncated to {MAX_STRING_LEN} bytes"),
+                    );
+                }
                 Value::String(PStr::from(s))
             }
         }

@@ -448,3 +448,98 @@ fn object_casts_check_the_type() {
     vm.run_ops(1000);
     assert_eq!(int(vm.take_result(id).expect("done")), 1);
 }
+
+#[test]
+fn integer_min_over_minus_one_wraps() {
+    let l = [("a", "Int")];
+    assert_eq!(
+        int(eval("Int", &l, "IDiv a -2147483648 -1\nReturn a").0),
+        i32::MIN
+    );
+    assert_eq!(int(eval("Int", &l, "IMod a -2147483648 -1\nReturn a").0), 0);
+}
+
+#[test]
+fn jumps_use_truthiness_of_strings_objects_and_arrays() {
+    let l = [("a", "Int[]"), ("o", "T"), ("r", "Int")];
+    // empty string false, non-empty true
+    let t = |pre: &str, cond: &str, jt: &str| {
+        let code = format!("{pre}\n{jt} {cond} 2\nReturn 0\nReturn 1");
+        int(eval("Int", &l, &code).0)
+    };
+    assert_eq!(t("Nop", "\"\"", "JmpT"), 0);
+    assert_eq!(t("Nop", "\"x\"", "JmpT"), 1);
+    assert_eq!(t("Nop", "\"\"", "JmpF"), 1);
+    assert_eq!(t("Nop", "o", "JmpT"), 0); // None object
+    assert_eq!(t("Nop", "a", "JmpF"), 1); // None array
+    assert_eq!(t("ArrayCreate a 1", "a", "JmpT"), 1);
+    // A real object is true.
+    let s = Script::new("T").func(
+        "",
+        "F",
+        Func::new("Int").code("JmpT self 2\nReturn 0\nReturn 1"),
+    );
+    let (mut vm, _log) = vm_with(&[s]);
+    let me = vm.attach(Handle(1), "T").expect("attach");
+    let id = vm.call_method(me, "F", vec![]);
+    vm.run_ops(100);
+    assert_eq!(int(vm.take_result(id).expect("done")), 1);
+}
+
+#[test]
+fn find_with_start_past_the_end() {
+    let l = [("a", "Int[]"), ("i", "Int"), ("j", "Int")];
+    let code = "\
+        ArrayCreate a 3
+        ArraySetElement a 2 5
+        ArrayFindElement a i 5 3
+        ArrayRFindElement a j 5 10
+        IMul i i 10
+        IAdd i i j
+        Return i";
+    // Find from past the end finds nothing (-1); RFind from past the end
+    // starts at the last element (2).
+    assert_eq!(int(eval("Int", &l, code).0), -8);
+}
+
+#[test]
+fn arrays_cannot_hold_arrays_and_elements_take_the_array_type() {
+    let l = [("a", "Int[]"), ("s", "String"), ("x", "Int")];
+    let (v, log) = eval(
+        "String",
+        &l,
+        "ArrayCreate a 2\nArraySetElement a 0 a\nArraySetElement a 1 2.9\nCast s a\nReturn s",
+    );
+    assert_eq!(string(v), "[0, 2]");
+    assert!(
+        log.text()
+            .contains("error: Cannot store an array in an array"),
+        "{}",
+        log.text()
+    );
+    let (v, _) = eval(
+        "Int",
+        &l,
+        "ArrayCreate a 1\nArraySetElement a 0 \"7\"\nArrayGetElement x a 0\nReturn x",
+    );
+    assert_eq!(int(v), 7);
+}
+
+#[test]
+fn strcat_output_is_capped() {
+    let l = [("s", "String"), ("i", "Int"), ("c", "Bool")];
+    let code = "\
+        Assign s \"0123456789abcdef\"
+        StrCat s s s
+        IAdd i i 1
+        CmpLt c i 30
+        JmpT c -3
+        Return s";
+    let (v, log) = eval("String", &l, code);
+    assert_eq!(string(v).len(), sky_papyrus::MAX_STRING_LEN);
+    assert!(
+        log.text().contains("warning: String too long"),
+        "{}",
+        log.text()
+    );
+}

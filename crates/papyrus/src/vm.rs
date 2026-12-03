@@ -181,6 +181,8 @@ pub(crate) struct Stack {
     pub id: StackId,
     pub frames: Vec<Frame>,
     pub start: Option<(Target, Vec<Value>)>,
+    /// Event name: the handler is looked up again when the stack starts.
+    pub event: Option<PStr>,
     pub status: StackStatus,
     pub result: Option<Value>,
     /// Destination of a latent native's result.
@@ -302,9 +304,10 @@ impl Vm {
                 LinkError::Cycle { .. } => LinkError::Cycle {
                     script: name.to_owned(),
                 },
-                _ => LinkError::MissingParent {
+                source => LinkError::MissingParent {
                     script: name.to_owned(),
                     parent: parent_name.clone(),
+                    source: Box::new(source),
                 },
             })?)
         };
@@ -498,32 +501,118 @@ impl Vm {
             .find(|&i| self.instances[i].class == c)
     }
 
-    /// Read an object variable (or auto property backing variable) of the
-    /// script `script` attached to `handle`.
-    pub fn get_variable(&self, handle: Handle, script: &str, var: &str) -> Option<Value> {
+    /// Chain depth and slot of variable `var` as seen from the script
+    /// `script` on `handle`: its own variables first, then its parents'.
+    fn variable_slot(
+        &self,
+        handle: Handle,
+        script: &str,
+        var: &str,
+    ) -> Option<(InstId, usize, usize)> {
         let i = self.instance_of(handle, script)?;
-        let inst = &self.instances[i];
-        let slot = *self.classes[inst.class].var_index.get(&lower(var))?;
-        inst.blocks[0].get(slot as usize).cloned()
+        let key = lower(var);
+        self.instances[i]
+            .chain
+            .iter()
+            .enumerate()
+            .find_map(|(depth, &c)| {
+                self.classes[c]
+                    .var_index
+                    .get(&key)
+                    .map(|&slot| (i, depth, slot as usize))
+            })
     }
 
-    /// Write an object variable directly (e.g. VMAD property values on
-    /// load); does not run setters. Returns false when there is no such
-    /// variable.
+    /// Read an object variable (or auto property backing variable) of the
+    /// script `script` attached to `handle`, or of one of its parents.
+    pub fn get_variable(&self, handle: Handle, script: &str, var: &str) -> Option<Value> {
+        let (i, depth, slot) = self.variable_slot(handle, script, var)?;
+        self.instances[i].blocks.get(depth)?.get(slot).cloned()
+    }
+
+    /// Write an object variable directly (own or inherited); does not run
+    /// setters. Returns false when there is no such variable.
     pub fn set_variable(&mut self, handle: Handle, script: &str, var: &str, v: Value) -> bool {
-        let Some(i) = self.instance_of(handle, script) else {
+        let Some((i, depth, slot)) = self.variable_slot(handle, script, var) else {
             return false;
         };
-        let c = self.instances[i].class;
-        let Some(&slot) = self.classes[c].var_index.get(&lower(var)) else {
-            return false;
-        };
-        match self.instances[i].blocks[0].get_mut(slot as usize) {
+        match self.instances[i]
+            .blocks
+            .get_mut(depth)
+            .and_then(|b| b.get_mut(slot))
+        {
             Some(x) => {
                 *x = v;
                 true
             }
             None => false,
+        }
+    }
+
+    /// Fill an auto property (own or inherited) without running code, as
+    /// the engine does with VMAD property values on load. Returns false
+    /// when there is no such auto property (function-backed properties are
+    /// not filled).
+    pub fn set_property(&mut self, handle: Handle, script: &str, prop: &str, v: Value) -> bool {
+        let Some(i) = self.instance_of(handle, script) else {
+            return false;
+        };
+        let key = lower(prop);
+        let found = self.instances[i]
+            .chain
+            .iter()
+            .enumerate()
+            .find_map(|(depth, &c)| self.classes[c].props.get(&key).map(|p| (depth, p.auto_var)));
+        match found {
+            Some((depth, Some(slot))) => match self.instances[i]
+                .blocks
+                .get_mut(depth)
+                .and_then(|b| b.get_mut(slot as usize))
+            {
+                Some(x) => {
+                    *x = v;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Detach the script `script` from `handle`, freeing its variables.
+    /// Stacks already running in it finish against empty storage (reads
+    /// give None); no new calls or events reach it. Returns false when it
+    /// was not attached.
+    pub fn detach(&mut self, handle: Handle, script: &str) -> bool {
+        let Some(i) = self.instance_of(handle, script) else {
+            return false;
+        };
+        self.free_instance(i);
+        if let Some(e) = self.objects.get_mut(&handle) {
+            e.instances.retain(|&x| x != i);
+            if e.instances.is_empty() && e.native.is_none() {
+                self.objects.remove(&handle);
+            }
+        }
+        true
+    }
+
+    /// Forget an object: detach every script and its engine type. Returns
+    /// how many scripts were detached.
+    pub fn remove_object(&mut self, handle: Handle) -> usize {
+        let Some(e) = self.objects.remove(&handle) else {
+            return 0;
+        };
+        for &i in &e.instances {
+            self.free_instance(i);
+        }
+        e.instances.len()
+    }
+
+    fn free_instance(&mut self, i: InstId) {
+        if let Some(inst) = self.instances.get_mut(i) {
+            inst.blocks = Vec::new();
+            inst.state = PStr::from("");
         }
     }
 
@@ -602,6 +691,7 @@ impl Vm {
                 id,
                 frames: Vec::new(),
                 start: Some((target, args)),
+                event: None,
                 status: StackStatus::Running,
                 result: None,
                 pending: None,
@@ -624,6 +714,7 @@ impl Vm {
                 id,
                 frames: Vec::new(),
                 start: None,
+                event: None,
                 status: StackStatus::Finished,
                 result: Some(value),
                 pending: None,
@@ -683,16 +774,25 @@ impl Vm {
     }
 
     /// Queue event `name` to every script attached to `handle`, in attach
-    /// order. Each script whose current state (or empty state, or parent)
-    /// handles the event gets its own stack. Returns how many were queued.
+    /// order, one stack per script that handles it in any state. The
+    /// handler is chosen when the stack starts, from the state the script
+    /// is in then (current state, empty state, then parents); a script with
+    /// no handler in that state does nothing. Returns how many were queued.
     pub fn send_event(&mut self, handle: Handle, name: &str, args: Vec<Value>) -> usize {
         let Some(e) = self.objects.get(&handle) else {
             return 0;
         };
+        let key = lower(name);
         let mut targets = Vec::new();
         for &i in &e.instances {
             let inst = &self.instances[i];
-            if let Some(f) = self.lookup(inst.class, &inst.state, name) {
+            let handler = inst.chain.iter().find_map(|&c| {
+                self.classes[c]
+                    .states
+                    .values()
+                    .find_map(|m| m.get(&key).copied())
+            });
+            if let Some(f) = handler {
                 targets.push(Target {
                     func: f,
                     inst: Some(i),
@@ -704,8 +804,12 @@ impl Vm {
             }
         }
         let n = targets.len();
+        let event = self.strings.get(name);
         for t in targets {
-            self.spawn(t, args.clone(), false);
+            let id = self.spawn(t, args.clone(), false);
+            if let Some(st) = self.stacks.get_mut(&id) {
+                st.event = Some(event.clone());
+            }
         }
         n
     }
@@ -765,6 +869,8 @@ impl Vm {
     }
 
     pub(crate) fn sleep(&mut self, st: &mut Stack, clock: WaitClock, amount: f64) {
+        // NaN or negative waits end at the next update.
+        let amount = if amount > 0.0 { amount } else { 0.0 };
         st.wake = Some((clock, self.now(clock) + amount));
         st.status = StackStatus::Waiting;
         self.sleepers.push(st.id);
@@ -824,7 +930,13 @@ impl Vm {
             let slice = self.cfg.slice_ops.max(1).min(max_ops - stats.ops);
             let used = self.run_slice(&mut st, slice);
             stats.ops += used;
-            idle = if used == 0 { idle + 1 } else { 0 };
+            // Count only stacks that made no progress and are still
+            // runnable (blocked on an instance lock).
+            idle = if used == 0 && st.status == StackStatus::Running {
+                idle + 1
+            } else {
+                0
+            };
             match st.status {
                 StackStatus::Running => self.queue.push_back(id),
                 StackStatus::Finished | StackStatus::Aborted => {
@@ -862,6 +974,17 @@ impl Vm {
             {
                 st.start = Some((target, args));
                 return 0;
+            }
+            let mut target = target;
+            if let (Some(name), Some(i)) = (st.event.take(), target.inst) {
+                let inst = &self.instances[i];
+                match self.lookup(inst.class, &inst.state, &name) {
+                    Some(f) => target.func = f,
+                    None => {
+                        st.status = StackStatus::Finished;
+                        return 0;
+                    }
+                }
             }
             if let Flow::Stop = self.invoke(st, target, args, Dest::StackResult) {
                 return 0;
@@ -1061,6 +1184,15 @@ impl Vm {
         stack.extend(self.trace(st));
         self.log.log(LogEntry {
             severity: Severity::Error,
+            message,
+            stack,
+        });
+    }
+
+    pub(crate) fn warn(&mut self, st: &Stack, message: String) {
+        let stack = self.trace(st);
+        self.log.log(LogEntry {
+            severity: Severity::Warning,
             message,
             stack,
         });

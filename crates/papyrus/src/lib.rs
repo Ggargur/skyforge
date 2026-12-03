@@ -13,7 +13,9 @@
 //!   the engine can serve `.pex` from its VFS) and a [`VmLog`] sink.
 //! - [`Vm::attach`] binds a script to an engine object [`Handle`];
 //!   [`Vm::set_native_type`] gives a script-less object its engine type;
-//!   [`Vm::set_variable`] fills properties (VMAD) without running setters.
+//!   [`Vm::set_property`] / [`Vm::set_variable`] fill auto properties and
+//!   variables (own or inherited, e.g. VMAD) without running code;
+//!   [`Vm::detach`] and [`Vm::remove_object`] free instances.
 //! - [`Vm::register_native`] binds `Class.Function`; natives may return a
 //!   value, an error, or suspend the stack ([`NativeResult::Suspend`] until
 //!   [`Vm::resume`], or a timed [`NativeResult::Wait`]).
@@ -21,6 +23,8 @@
 //!   green threads; [`Vm::update`] runs them within a time budget
 //!   ([`DEFAULT_UPDATE_BUDGET`]), [`Vm::run_ops`] within an instruction
 //!   budget (deterministic). [`Vm::advance_time`] drives timed waits.
+//!   Results of `call_*` stacks are kept until [`Vm::take_result`]; callers
+//!   must take them (event stacks are dropped when they end).
 //!
 //! # Semantics
 //!
@@ -37,8 +41,11 @@
 //!   instance takes its lock and keeps it until it moves to another
 //!   instance, waits in a latent native or ends (the wiki's threading
 //!   notes); other stacks wanting the instance wait.
-//! - Events go to every attached script (attach order), each on its own
-//!   stack, using the state each script is in when the event is sent.
+//! - Events go to every attached script that handles them in some state
+//!   (attach order), each on its own stack; the handler is chosen when the
+//!   stack starts, from the script's state at that moment.
+//! - Arrays cannot hold arrays: storing one logs an error and leaves the
+//!   element unchanged; other values are cast to the array's element type.
 //! - Errors are logged with a Papyrus.0.log-shaped stack trace and the
 //!   failing operation yields None; execution continues. Calls on None,
 //!   missing methods and unbound natives return None.
@@ -65,6 +72,19 @@
 //!   length 0 and `Find` gives -1.
 //! - `RFind` with a negative or past-the-end start searches from the last
 //!   element; `Find` clamps a negative start to 0.
+//! - Function lookup order is per class, child first: the current state,
+//!   then the empty state, then the parent (so a child's empty-state
+//!   function hides a parent's state function).
+//! - Lock scope: a stack holds one instance lock at a time, taken when it
+//!   runs code in that instance and kept until it runs code in another
+//!   instance, waits in a latent native or ends. Returning into a global
+//!   function keeps the lock; while the stack is inside another instance,
+//!   other stacks may enter the first one (the stack then waits to get
+//!   back in). The wiki only says one thread runs in a script at a time.
+//! - Event handlers resolve when the stack starts, not when sent.
+//! - `StrCat` results longer than [`MAX_STRING_LEN`] (1 MiB) are truncated
+//!   with a warning.
+//! - A wait with a NaN or negative time ends at the next update.
 //! - A child without an auto state inherits its parent's. Entering the auto
 //!   state on attach queues its `OnBeginState` (if it has code); `OnInit`
 //!   is left to the engine.

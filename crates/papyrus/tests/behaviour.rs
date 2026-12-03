@@ -160,7 +160,7 @@ fn events_go_to_every_attached_script_in_state_aware_dispatch() {
     let notes = install_recorder(&mut vm);
     vm.attach(Handle(9), "A").expect("attach");
     let bref = vm.attach(Handle(9), "B").expect("attach");
-    assert_eq!(vm.send_event(Handle(9), "onping", vec![Value::Int(1)]), 1);
+    assert_eq!(vm.send_event(Handle(9), "onping", vec![Value::Int(1)]), 2);
     vm.run_ops(10_000);
     vm.call_method(bref, "GotoState", vec![Value::from("Ready")]);
     vm.run_ops(10_000);
@@ -440,4 +440,185 @@ fn auto_state_on_begin_state_is_queued_on_attach() {
         .expect("attaching twice is a no-op");
     vm.run_ops(1000);
     assert_eq!(*notes.lock().unwrap(), ["begin start"]);
+}
+
+#[test]
+fn child_empty_state_beats_parent_state_function() {
+    // UNVERIFIED rule pinned here: per class (child first), current state
+    // then empty state, then the parent.
+    let parent = Script::new("P")
+        .auto_state("X")
+        .func("X", "Who", method(&note("parent X")))
+        .func("", "Who", method(&note("parent empty")));
+    let child = Script::new("C2")
+        .extends("P")
+        .func("", "Who", method(&note("child empty")));
+    let (mut vm, _log) = vm_with(&[parent, child, recorder()]);
+    let notes = install_recorder(&mut vm);
+    let me = vm.attach(Handle(1), "C2").expect("attach");
+    vm.call_method(me, "Who", vec![]);
+    vm.run_ops(1000);
+    assert_eq!(*notes.lock().unwrap(), ["child empty"]);
+}
+
+#[test]
+fn events_resolve_the_handler_when_the_stack_starts() {
+    let s = Script::new("Q")
+        .with_state_functions()
+        .func(
+            "",
+            "OnSwitch",
+            method("CallMethod GotoState self ::NoneVar \"On\""),
+        )
+        .func("", "OnPing", method(&note("empty ping")))
+        .func("On", "OnPing", method(&note("on ping")));
+    let (mut vm, _log) = vm_with(&[s, recorder()]);
+    let notes = install_recorder(&mut vm);
+    vm.attach(Handle(1), "Q").expect("attach");
+    vm.send_event(Handle(1), "OnSwitch", vec![]);
+    vm.send_event(Handle(1), "OnPing", vec![]);
+    vm.run_ops(10_000);
+    assert_eq!(*notes.lock().unwrap(), ["on ping"]);
+}
+
+#[test]
+fn lock_blocked_stack_runs_when_the_holder_waits() {
+    let utility = Script::new("Utility").func(
+        "",
+        "Wait",
+        Func::new("None")
+            .params(&[("s", "Float")])
+            .native()
+            .global(),
+    );
+    let s = Script::new("K")
+        .var("busy", "Int", "0")
+        .var("seen", "Int", "-1")
+        .var("i", "Int", "0")
+        .func(
+            "",
+            "OnA",
+            Func::new("None")
+                .locals(&[("c", "Bool"), ("::NoneVar", "None")])
+                .code(
+                    "Assign busy 1\n\
+                 IAdd i i 1\n\
+                 CmpLt c i 500\n\
+                 JmpT c -2\n\
+                 CallStatic Utility Wait ::NoneVar 5.0\n\
+                 Assign busy 0",
+                ),
+        )
+        .func("", "OnB", Func::new("None").code("Assign seen busy"));
+    let (mut vm, _log) = vm_with(&[utility, s]);
+    vm.attach(Handle(1), "K").expect("attach");
+    vm.send_event(Handle(1), "OnA", vec![]);
+    vm.send_event(Handle(1), "OnB", vec![]);
+    vm.run_ops(100_000);
+    assert_eq!(
+        vm.get_variable(Handle(1), "K", "seen").map(|v| v.to_int()),
+        Some(1)
+    );
+}
+
+#[test]
+fn wait_with_nan_or_negative_time_does_not_hang() {
+    let utility = Script::new("Utility").func(
+        "",
+        "Wait",
+        Func::new("None")
+            .params(&[("s", "Float")])
+            .native()
+            .global(),
+    );
+    let s = Script::new("W").func(
+        "",
+        "F",
+        Func::new("Int")
+            .params(&[("t", "Float")])
+            .locals(&nl())
+            .code("CallStatic Utility Wait ::NoneVar t\nReturn 1")
+            .global(),
+    );
+    let (mut vm, _log) = vm_with(&[utility, s]);
+    for t in [f32::NAN, -3.0] {
+        let id = vm
+            .call_static("W", "F", vec![Value::Float(t)])
+            .expect("call");
+        vm.run_ops(100);
+        vm.advance_time(Duration::ZERO, false, 0.0);
+        vm.run_ops(100);
+        assert!(vm.take_result(id).is_some(), "wait {t} hung");
+    }
+}
+
+#[test]
+fn run_ops_does_not_stop_early_while_stacks_are_runnable() {
+    let utility = Script::new("Utility").func(
+        "",
+        "Wait",
+        Func::new("None")
+            .params(&[("s", "Float")])
+            .native()
+            .global(),
+    );
+    let (mut vm, _log) = vm_with(&[utility]);
+    let ids: Vec<_> = (0..6)
+        .map(|_| {
+            vm.call_static("Utility", "Wait", vec![Value::Float(1.0)])
+                .expect("call")
+        })
+        .collect();
+    vm.run_ops(1000);
+    for id in ids {
+        assert_eq!(vm.stack_status(id), Some(StackStatus::Waiting));
+    }
+}
+
+#[test]
+fn inherited_variables_properties_and_detach() {
+    let parent = Script::new("Pa")
+        .var("::pv_var", "Int", "7")
+        .auto_prop("PV", "Int", "::pv_var");
+    let child = Script::new("Ch").extends("Pa").var("own", "Int", "1");
+    let (mut vm, _log) = vm_with(&[parent, child]);
+    vm.attach(Handle(4), "Ch").expect("attach");
+    assert_eq!(
+        vm.get_variable(Handle(4), "Ch", "::pv_var")
+            .map(|v| v.to_int()),
+        Some(7)
+    );
+    assert!(vm.set_variable(Handle(4), "Ch", "::PV_VAR", Value::Int(8)));
+    assert!(vm.set_property(Handle(4), "Ch", "pv", Value::Int(9)));
+    assert!(!vm.set_property(Handle(4), "Ch", "nope", Value::Int(9)));
+    assert_eq!(
+        vm.get_variable(Handle(4), "Ch", "::pv_var")
+            .map(|v| v.to_int()),
+        Some(9)
+    );
+    assert!(vm.detach(Handle(4), "ch"));
+    assert!(!vm.detach(Handle(4), "ch"));
+    assert!(vm.get_variable(Handle(4), "Ch", "own").is_none());
+    vm.attach(Handle(5), "Ch").expect("attach");
+    vm.attach(Handle(5), "Pa").expect("attach");
+    assert_eq!(vm.remove_object(Handle(5)), 2);
+    assert_eq!(vm.send_event(Handle(5), "OnInit", vec![]), 0);
+}
+
+#[test]
+fn oversized_functions_fail_to_link() {
+    let params: Vec<(&str, &str)> = vec![("p", "Int"); 40_000];
+    let locals: Vec<(&str, &str)> = vec![("l", "Int"); 30_000];
+    let s = Script::new("Big").func("", "F", Func::new("None").params(&params).locals(&locals));
+    let (mut vm, _log) = vm_with(&[s]);
+    assert!(matches!(vm.link("Big"), Err(LinkError::TooLarge { .. })));
+}
+
+#[test]
+fn missing_parent_keeps_the_underlying_error() {
+    let orphan = Script::new("Orphan2").extends("Gone");
+    let (mut vm, _log) = vm_with(&[orphan]);
+    let err = vm.link("Orphan2").expect_err("missing parent");
+    let source = std::error::Error::source(&err).map(|e| e.to_string());
+    assert_eq!(source.as_deref(), Some("script Gone not found"));
 }

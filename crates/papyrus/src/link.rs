@@ -25,7 +25,14 @@ pub enum LinkError {
     #[error("script {script} has no object")]
     NoObject { script: String },
     #[error("script {script} extends {parent}, which could not be loaded")]
-    MissingParent { script: String, parent: String },
+    MissingParent {
+        script: String,
+        parent: String,
+        #[source]
+        source: Box<LinkError>,
+    },
+    #[error("script {script}: too many {what} (more than 65535)")]
+    TooLarge { script: String, what: &'static str },
     #[error("script {script} is part of an inheritance cycle")]
     Cycle { script: String },
     #[error("script {script}, function {function}: {error}")]
@@ -117,7 +124,8 @@ pub(crate) enum Ins {
     ArrayCreate(Operand, Operand, PType),
     ArrayLength(Operand, Operand),
     ArrayGet(Operand, Operand, Operand),
-    ArraySet(Operand, Operand, Operand),
+    /// Array, index, value, element type of the array.
+    ArraySet(Operand, Operand, Operand, PType),
     ArrayFind {
         arr: Operand,
         dest: Operand,
@@ -263,7 +271,8 @@ impl<'a> Linker<'a> {
             let vname = pex.name(v.name);
             let ty = PType::parse(&pex.name(v.type_name));
             let init = initial(literal(pex, &v.value, self.strings), &ty);
-            self.var_index.insert(lower(&vname), i as u16);
+            let slot = u16::try_from(i).map_err(|_| self.too_large("variables"))?;
+            self.var_index.insert(lower(&vname), slot);
             self.var_types.push(ty.clone());
             vars.push((self.strings.get(&vname), ty, init));
         }
@@ -317,6 +326,13 @@ impl<'a> Linker<'a> {
         })
     }
 
+    fn too_large(&self, what: &'static str) -> LinkError {
+        LinkError::TooLarge {
+            script: self.script.clone(),
+            what,
+        }
+    }
+
     fn function(
         &mut self,
         fname: &str,
@@ -328,7 +344,8 @@ impl<'a> Linker<'a> {
         let mut slots = HashMap::new();
         let mut slot_types = Vec::new();
         for (i, tn) in f.params.iter().chain(&f.locals).enumerate() {
-            slots.entry(lower(&pex.name(tn.name))).or_insert(i as u16);
+            let slot = u16::try_from(i).map_err(|_| self.too_large("parameters and locals"))?;
+            slots.entry(lower(&pex.name(tn.name))).or_insert(slot);
             slot_types.push(PType::parse(&pex.name(tn.type_name)));
         }
         let mut code = Vec::with_capacity(f.instructions.len());
@@ -497,7 +514,14 @@ impl<'a> Linker<'a> {
             }
             Opcode::ArrayLength => Ins::ArrayLength(op(0), op(1)),
             Opcode::ArrayGetElement => Ins::ArrayGet(op(0), op(1), op(2)),
-            Opcode::ArraySetElement => Ins::ArraySet(op(0), op(1), op(2)),
+            Opcode::ArraySetElement => {
+                let (arr, i, v) = (op(0), op(1), op(2));
+                let elem = match self.type_of(&arr, slot_types) {
+                    PType::Array(e) => *e,
+                    _ => PType::None,
+                };
+                Ins::ArraySet(arr, i, v, elem)
+            }
             Opcode::ArrayFindElement | Opcode::ArrayRFindElement => Ins::ArrayFind {
                 arr: op(0),
                 dest: op(1),

@@ -38,6 +38,11 @@ impl ObjRef {
 #[derive(Clone, Debug)]
 pub struct ArrayRef(Arc<Mutex<Vec<Value>>>);
 
+/// Longest string `StrCat` builds, in bytes; longer results are truncated
+/// with a warning. UNVERIFIED: the original's limit is not documented; this
+/// cap only stops runaway growth.
+pub const MAX_STRING_LEN: usize = 1 << 20;
+
 /// Largest array the original allows (`new T[n]` with 1 <= n <= 128).
 pub const MAX_ARRAY_LEN: usize = 128;
 
@@ -210,7 +215,17 @@ impl Value {
             Value::String(s) => s.to_string(),
             Value::Object(o) => format!("[{} < ({:08X})>]", o.class, o.handle.0),
             Value::Array(a) => {
-                let parts: Vec<String> = a.elements().iter().map(Value::to_pstring).collect();
+                // Copy out first so no lock is held while formatting;
+                // nested arrays (only natives can build them) print as
+                // `[...]`, so a self-containing array cannot recurse.
+                let elements = a.elements().clone();
+                let parts: Vec<String> = elements
+                    .iter()
+                    .map(|v| match v {
+                        Value::Array(_) => "[...]".to_owned(),
+                        v => v.to_pstring(),
+                    })
+                    .collect();
                 format!("[{}]", parts.join(", "))
             }
         }
@@ -398,6 +413,16 @@ mod tests {
         assert_eq!(obj(0x14).to_pstring(), "[Actor < (00000014)>]");
         let a = ArrayRef::new(vec![Value::Int(1), Value::from("x"), Value::None]);
         assert_eq!(Value::Array(a).to_pstring(), "[1, x, None]");
+    }
+
+    #[test]
+    fn self_containing_array_prints_without_deadlock() {
+        let a = ArrayRef::new(vec![Value::Int(1)]);
+        a.elements().push(Value::Array(a.clone()));
+        assert_eq!(Value::Array(a.clone()).to_pstring(), "[1, [...]]");
+        assert!(Value::Array(a.clone()).truthy());
+        // Break the cycle so the test does not leak.
+        a.elements().clear();
     }
 
     #[test]
