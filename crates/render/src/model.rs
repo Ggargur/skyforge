@@ -43,6 +43,12 @@ pub fn is_effect_shader(shader_type: Option<&str>) -> bool {
     shader_type.is_some_and(|t| t != "BSLightingShaderProperty")
 }
 
+/// Whether a shape's material needs the effect path: an effect shader
+/// property, or a refraction (heat shimmer) surface.
+pub fn is_effect_material(material: &Material, shader_type: Option<&str>) -> bool {
+    material.shading == Shading::Effect || material.refraction || is_effect_shader(shader_type)
+}
+
 /// Whether a shape is drawn: never under an `EditorMarker`; effect-shaded
 /// or particle shapes only with [`ModelOptions::draw_effects`].
 pub fn keep_shape(
@@ -235,7 +241,7 @@ impl Model {
             }
             let material = Material::for_mesh(nif, &mesh);
             let shader_type = mesh.shader_property.and_then(|i| nif.type_name(i));
-            let effect = material.shading == Shading::Effect || is_effect_shader(shader_type);
+            let effect = is_effect_material(&material, shader_type);
             if keep_shape(marker, particles, effect, opts) {
                 parts.push((mesh, material, None));
             }
@@ -337,6 +343,20 @@ mod tests {
         assert_eq!(SkyKind::from_object_type(3), SkyKind::Clouds);
         assert_eq!(SkyKind::from_object_type(5), SkyKind::Stars);
         assert_eq!(SkyKind::from_object_type(1), SkyKind::Other(1));
+    }
+
+    #[test]
+    fn refraction_shapes_are_effects() {
+        let refr = Material {
+            refraction: true,
+            ..Material::default()
+        };
+        assert!(is_effect_material(&refr, None));
+        assert!(!is_effect_material(&Material::default(), None));
+        assert!(is_effect_material(
+            &Material::default(),
+            Some("BSEffectShaderProperty")
+        ));
     }
 
     #[test]

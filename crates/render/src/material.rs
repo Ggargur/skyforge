@@ -19,6 +19,10 @@ pub mod slsf1 {
     pub const ENVIRONMENT_MAPPING: u32 = 1 << 7;
     pub const PARALLAX: u32 = 1 << 11;
     pub const MODEL_SPACE_NORMALS: u32 = 1 << 12;
+    /// Screen-space refraction (heat shimmer, glass): needs a distortion
+    /// pass; the "diffuse" is a normal map, never a colour.
+    pub const REFRACTION: u32 = 1 << 15;
+    pub const FIRE_REFRACTION: u32 = 1 << 16;
     pub const OWN_EMIT: u32 = 1 << 22;
     pub const DECAL: u32 = 1 << 26;
     pub const DYNAMIC_DECAL: u32 = 1 << 27;
@@ -228,7 +232,12 @@ impl TextureSlots {
 /// cut at their `data\textures\` folder (case-insensitive, either
 /// separator). Other relative paths, even ones with a `textures` folder
 /// inside (`clutter/textures/x.dds`), are kept under `textures/`.
+/// Strings with control characters are not paths: `None`.
 pub fn texture_path(s: &str) -> Option<String> {
+    // Some vanilla meshes carry garbage ("\x08ERR"): not a path.
+    if s.chars().any(char::is_control) {
+        return None;
+    }
     let p = normalize_path(s.trim());
     if p.is_empty() {
         None
@@ -277,6 +286,9 @@ pub struct Material {
     pub glow_map: bool,
     pub own_emit: bool,
     pub decal: bool,
+    /// `Refraction` / `Fire_Refraction`: a distortion surface (heat shimmer
+    /// over fires), not drawn as colour.
+    pub refraction: bool,
     pub z_test: bool,
     pub z_write: bool,
     pub alpha: AlphaState,
@@ -309,6 +321,7 @@ impl Default for Material {
             glow_map: false,
             own_emit: false,
             decal: false,
+            refraction: false,
             z_test: true,
             z_write: true,
             alpha: AlphaState::default(),
@@ -344,6 +357,7 @@ impl Material {
         self.glow_map = f2 & slsf2::GLOW_MAP != 0;
         self.own_emit = f1 & slsf1::OWN_EMIT != 0;
         self.decal = f1 & (slsf1::DECAL | slsf1::DYNAMIC_DECAL) != 0;
+        self.refraction = f1 & (slsf1::REFRACTION | slsf1::FIRE_REFRACTION) != 0;
         self.z_test = f1 & slsf1::ZBUFFER_TEST != 0;
         self.z_write = f2 & slsf2::ZBUFFER_WRITE != 0;
     }
@@ -710,6 +724,26 @@ mod tests {
         assert!(m.two_sided && m.vertex_colors && m.glow_map);
         assert!(m.z_test && !m.z_write && !m.decal);
         assert_eq!(m.shading, Shading::Lit);
+    }
+
+    #[test]
+    fn refraction_flags_mark_heat_shimmer_shapes() {
+        // `fxfirewithembers01.nif` `L2_Plane03:0`: the heat-distortion plane
+        // above fires, whose "diffuse" is a normal map.
+        let m = Material::from_lighting(&lighting(0x8241_8309, 0x8031), None, None);
+        assert!(m.refraction);
+        let f = Material::from_lighting(&lighting(slsf1::FIRE_REFRACTION, 0), None, None);
+        assert!(f.refraction);
+        let plain = Material::from_lighting(&lighting(0x8240_0300, 0x8021), None, None);
+        assert!(!plain.refraction);
+    }
+
+    #[test]
+    fn control_characters_make_a_texture_path_invalid() {
+        // Vanilla `leveranimatingmetal.nif` stores "\x08ERR" / "\x08NOR".
+        assert_eq!(texture_path("\u{8}ERR"), None);
+        assert_eq!(texture_path("textures\\a\u{1}b.dds"), None);
+        assert_eq!(texture_path("a.dds").as_deref(), Some("textures/a.dds"));
     }
 
     #[test]
