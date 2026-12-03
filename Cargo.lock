@@ -1915,6 +1915,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-runtime"
+version = "0.1.0"
+dependencies = [
+ "sky-esp",
+ "sky-loadorder",
+ "sky-papyrus",
+ "sky-records",
+ "sky-vfs",
+ "sky-world",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sky-vfs"
 version = "0.1.0"
 dependencies = [

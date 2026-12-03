@@ -1,0 +1,613 @@
+//! Mutable game state shared between the runtime and its natives.
+//!
+//! Natives cannot reach the VM, so whatever needs it (running a fragment,
+//! attaching scripts on quest start) is queued as a [`Command`] that the
+//! runtime applies between VM slices.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use sky_esp::Subrecords;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ArrayRef, Handle, ObjRef, Value};
+use sky_records::field::decode_form_array;
+use sky_records::quest::{AliasKind, QUEST_RUN_ONCE, STAGE_SHUT_DOWN};
+use sky_records::world::{Achr, Placed, Refr};
+use sky_records::{Glob, RecordView};
+use sky_world::World;
+
+use crate::handle::{PLAYER_BASE, PLAYER_REF, alias_handle, form_handle, papyrus_type};
+use crate::quest::{AliasFill, QuestDef, QuestState};
+use crate::scripts::PropValue;
+
+/// Record header flag: initially disabled (references).
+const FLAG_INITIALLY_DISABLED: u32 = 0x800;
+/// `XESP` flag: the child's state is the opposite of the parent's.
+const XESP_OPPOSITE: u8 = 0x01;
+/// Longest enable-parent chain followed (guards against cycles).
+const MAX_PARENT_DEPTH: usize = 32;
+
+/// Something scripts showed or logged through `Debug`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    /// `Debug.Trace(text, severity)`.
+    Trace { text: String, severity: i32 },
+    /// `Debug.Notification`.
+    Notification(String),
+    /// `Debug.MessageBox`.
+    MessageBox(String),
+    /// `Debug.TraceUser(log, text, severity)` to an open user log.
+    UserTrace {
+        log: String,
+        text: String,
+        severity: i32,
+    },
+}
+
+/// A placed reference's mutable state, loaded from its record on first use.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RefState {
+    pub signature: [u8; 4],
+    pub base: Option<GlobalFormId>,
+    pub disabled: bool,
+    pub position: [f32; 3],
+    /// Radians, as stored in `DATA`.
+    pub angle: [f32; 3],
+    /// Parent and whether the child takes the opposite state.
+    pub enable_parent: Option<(GlobalFormId, bool)>,
+    /// `BlockActivation`.
+    pub activation_blocked: bool,
+}
+
+pub(crate) struct AliasSlot {
+    pub quest: GlobalFormId,
+    pub id: u32,
+    pub kind: AliasKind,
+    pub name: String,
+    pub filled: Option<GlobalFormId>,
+}
+
+/// Work for the runtime, which owns the VM.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Command {
+    /// The quest started: attach its alias scripts (and reset its own
+    /// scripts when `reset`), then send `OnInit`.
+    QuestStarted { quest: GlobalFormId, reset: bool },
+    /// Run a stage fragment; stop the quest when it ends if `stop_after`.
+    RunFragment {
+        quest: GlobalFormId,
+        script: String,
+        fragment: String,
+        stop_after: bool,
+    },
+}
+
+pub(crate) struct State {
+    pub world: Arc<World<'static>>,
+    defs: HashMap<GlobalFormId, Option<Arc<QuestDef>>>,
+    pub quests: HashMap<GlobalFormId, QuestState>,
+    /// Quests that have run at least once (for the run-once flag).
+    started_once: std::collections::HashSet<GlobalFormId>,
+    pub aliases: Vec<AliasSlot>,
+    alias_index: HashMap<(GlobalFormId, u32), usize>,
+    refs: HashMap<GlobalFormId, Option<RefState>>,
+    globals: HashMap<GlobalFormId, Option<f32>>,
+    types: HashMap<GlobalFormId, &'static str>,
+    /// Unique actor base to its placed reference, built on first use.
+    unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
+    pub messages: Vec<Message>,
+    /// Open user logs (`Debug.OpenUserLog`), lowercase.
+    pub user_logs: std::collections::HashSet<String>,
+    pub commands: VecDeque<Command>,
+    /// Records that failed to decode when first used.
+    pub data_errors: Vec<String>,
+    /// Non-optional reference aliases left empty on quest start.
+    pub unfilled_aliases: usize,
+    rng: u64,
+    /// Vanilla FormID prefix (load-order byte, or 0xFE + light index) to
+    /// plugin position, built on first use.
+    legacy_prefixes: Option<HashMap<u32, usize>>,
+    keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    timers: Vec<Timer>,
+    /// Unpaused real seconds and game hours since startup.
+    clock_real: f64,
+    clock_game: f64,
+}
+
+/// An update registration (`RegisterForUpdate` and friends).
+struct Timer {
+    handle: Handle,
+    game_time: bool,
+    due: f64,
+    /// Repeat interval; None for single updates.
+    interval: Option<f64>,
+}
+
+impl State {
+    pub fn new(world: Arc<World<'static>>) -> State {
+        State {
+            world,
+            defs: HashMap::new(),
+            quests: HashMap::new(),
+            started_once: Default::default(),
+            aliases: Vec::new(),
+            alias_index: HashMap::new(),
+            refs: HashMap::new(),
+            globals: HashMap::new(),
+            types: HashMap::new(),
+            unique_refs: None,
+            messages: Vec::new(),
+            user_logs: Default::default(),
+            commands: VecDeque::new(),
+            data_errors: Vec::new(),
+            unfilled_aliases: 0,
+            rng: 0x9E37_79B9_7F4A_7C15,
+            legacy_prefixes: None,
+            keywords: HashMap::new(),
+            timers: Vec::new(),
+            clock_real: 0.0,
+            clock_game: 0.0,
+        }
+    }
+
+    // ------------------------------------------------------------- forms
+
+    /// Papyrus type of a form, from its record signature.
+    pub fn form_type(&mut self, id: GlobalFormId) -> &'static str {
+        if id == PLAYER_REF {
+            return "Actor";
+        }
+        if let Some(t) = self.types.get(&id) {
+            return t;
+        }
+        let t = match self.world.with_record(id, |info, _| info.signature.0) {
+            Some(Ok(sig)) => papyrus_type(sig),
+            _ => "Form",
+        };
+        self.types.insert(id, t);
+        t
+    }
+
+    pub fn exists(&self, id: GlobalFormId) -> bool {
+        id == PLAYER_REF || self.world.winner(id).is_some()
+    }
+
+    /// A form as a script value; None for the null form.
+    pub fn form_value(&mut self, id: GlobalFormId) -> Value {
+        if id == GlobalFormId::NULL {
+            return Value::None;
+        }
+        let t = self.form_type(id);
+        Value::Object(ObjRef::new(form_handle(id), t))
+    }
+
+    /// The vanilla runtime FormID (`Form.GetFormID`), or the local id when
+    /// the load order exceeds the vanilla limits.
+    pub fn legacy_id(&self, id: GlobalFormId) -> i32 {
+        self.world
+            .load_order()
+            .to_legacy(id)
+            .unwrap_or(id.local_id()) as i32
+    }
+
+    pub fn prop_value(&mut self, v: &PropValue) -> Value {
+        match v {
+            PropValue::None => Value::None,
+            PropValue::Form(id) => self.form_value(*id),
+            PropValue::Alias { quest, id } => match self.alias_slot(*quest, *id) {
+                Some(i) => self.alias_value(i),
+                None => Value::None,
+            },
+            PropValue::String(s) => Value::from(s.as_str()),
+            PropValue::Int(i) => Value::Int(*i),
+            PropValue::Float(f) => Value::Float(*f),
+            PropValue::Bool(b) => Value::Bool(*b),
+            PropValue::Array(a) => Value::Array(ArrayRef::new(
+                a.iter().map(|x| self.prop_value(x)).collect(),
+            )),
+        }
+    }
+
+    // ----------------------------------------------------------- quests
+
+    pub fn quest_def(&mut self, id: GlobalFormId) -> Option<Arc<QuestDef>> {
+        if let Some(d) = self.defs.get(&id) {
+            return d.clone();
+        }
+        let def = match QuestDef::load(&self.world, id) {
+            Ok(d) => d.map(Arc::new),
+            Err(e) => {
+                self.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+        };
+        self.defs.insert(id, def.clone());
+        def
+    }
+
+    pub fn quest_state(&mut self, id: GlobalFormId) -> &mut QuestState {
+        self.quests.entry(id).or_default()
+    }
+
+    /// Starts a quest: fills its aliases, marks it running, queues the
+    /// script work and sets the start-up stage. `reset` re-initialises the
+    /// quest's own scripts (any start except a start-game-enabled quest's
+    /// first one). Returns false when it cannot start.
+    pub fn start_quest(&mut self, id: GlobalFormId, reset: bool) -> bool {
+        let Some(def) = self.quest_def(id) else {
+            return false;
+        };
+        if self.quest_state(id).running {
+            return true;
+        }
+        if def.data.flags & QUEST_RUN_ONCE != 0 && self.started_once.contains(&id) {
+            return false;
+        }
+        for a in &def.aliases {
+            let Some(slot) = self.alias_slot(id, a.id) else {
+                continue;
+            };
+            let filled = match a.fill {
+                AliasFill::Forced(r) | AliasFill::Location(r) => Some(r),
+                AliasFill::UniqueActor(npc) => self.unique_ref(npc),
+                AliasFill::Other => None,
+            };
+            let optional = a.flags & sky_records::quest::ALIAS_OPTIONAL != 0;
+            if filled.is_none() && !optional && a.kind == AliasKind::Reference {
+                self.unfilled_aliases += 1;
+            }
+            self.aliases[slot].filled = filled;
+        }
+        self.started_once.insert(id);
+        self.quest_state(id).running = true;
+        self.commands
+            .push_back(Command::QuestStarted { quest: id, reset });
+        if let Some(stage) = def.start_up_stage() {
+            self.set_stage(id, i32::from(stage));
+        }
+        true
+    }
+
+    /// Stops a quest and clears its aliases. Stages done are kept.
+    pub fn stop_quest(&mut self, id: GlobalFormId) {
+        self.quest_state(id).running = false;
+        for a in self.aliases.iter_mut().filter(|a| a.quest == id) {
+            a.filled = None;
+        }
+    }
+
+    /// `SetStage`: see the crate docs for the rules. Returns whether the
+    /// stage was set.
+    pub fn set_stage(&mut self, id: GlobalFormId, stage: i32) -> bool {
+        let Ok(index) = u16::try_from(stage) else {
+            return false;
+        };
+        let Some(def) = self.quest_def(id) else {
+            return false;
+        };
+        let Some(stage_def) = def.stage(index).cloned() else {
+            return false;
+        };
+        if !self.quest_state(id).running && !self.start_quest(id, true) {
+            return false;
+        }
+        let st = self.quest_state(id);
+        if st.stages_done.contains(&index) && !def.data.allow_repeated_stages() {
+            return false;
+        }
+        st.stage = stage;
+        st.stages_done.insert(index);
+        // Log entry conditions are not evaluated: the first entry is used.
+        if let Some(entry) = stage_def.log_entries.first() {
+            if entry.completes_quest() {
+                st.completed = true;
+            }
+            if entry.fails_quest() {
+                st.failed = true;
+            }
+        }
+        let stop_after = stage_def.flags & STAGE_SHUT_DOWN != 0;
+        match def
+            .fragments
+            .iter()
+            .find(|f| f.stage == index && f.log_entry == 0)
+        {
+            Some(f) => self.commands.push_back(Command::RunFragment {
+                quest: id,
+                script: f.script.clone(),
+                fragment: f.fragment.clone(),
+                stop_after,
+            }),
+            None if stop_after => self.stop_quest(id),
+            None => {}
+        }
+        true
+    }
+
+    // ---------------------------------------------------------- aliases
+
+    /// The alias table slot of `(quest, alias)`, created on first use.
+    pub fn alias_slot(&mut self, quest: GlobalFormId, alias: u32) -> Option<usize> {
+        if let Some(&i) = self.alias_index.get(&(quest, alias)) {
+            return Some(i);
+        }
+        let def = self.quest_def(quest)?;
+        let a = def.aliases.iter().find(|a| a.id == alias)?;
+        let i = self.aliases.len();
+        self.aliases.push(AliasSlot {
+            quest,
+            id: alias,
+            kind: a.kind,
+            name: a.name.clone(),
+            filled: None,
+        });
+        self.alias_index.insert((quest, alias), i);
+        Some(i)
+    }
+
+    pub fn alias_value(&self, slot: usize) -> Value {
+        let class = match self.aliases.get(slot).map(|a| a.kind) {
+            Some(AliasKind::Location) => "LocationAlias",
+            Some(AliasKind::Reference) => "ReferenceAlias",
+            None => return Value::None,
+        };
+        Value::Object(ObjRef::new(alias_handle(slot), class))
+    }
+
+    /// The placed reference of unique actor `npc` (first `ACHR` in FormID
+    /// order whose base it is).
+    fn unique_ref(&mut self, npc: GlobalFormId) -> Option<GlobalFormId> {
+        if npc == PLAYER_BASE {
+            return Some(PLAYER_REF);
+        }
+        if self.unique_refs.is_none() {
+            let world = self.world.clone();
+            let order = world.load_order();
+            let mut map = HashMap::new();
+            for id in world.ids_with_signature(*b"ACHR") {
+                let base = world.with_record(id, |info, body| {
+                    Achr::decode(body, false)
+                        .ok()
+                        .and_then(|a| a.0.base)
+                        .and_then(|b| b.resolve(order, info.plugin).ok())
+                });
+                if let Some(Ok(Some(b))) = base {
+                    map.entry(b).or_insert(id);
+                }
+            }
+            self.unique_refs = Some(map);
+        }
+        self.unique_refs.as_ref()?.get(&npc).copied()
+    }
+
+    // ------------------------------------------------------- references
+
+    /// A reference's state, loaded on first use; None for non-references.
+    pub fn reference(&mut self, id: GlobalFormId) -> Option<&mut RefState> {
+        if !self.refs.contains_key(&id) {
+            let r = self.load_ref(id);
+            self.refs.insert(id, r);
+        }
+        self.refs.get_mut(&id)?.as_mut()
+    }
+
+    fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {
+        let order = self.world.load_order();
+        let loaded = self.world.with_record(id, |info, body| {
+            let placed: Option<Placed<'_>> = match &info.signature.0 {
+                b"REFR" => Refr::decode(body, false).ok().map(|r| r.0),
+                b"ACHR" => Achr::decode(body, false).ok().map(|a| a.0),
+                _ => return None,
+            };
+            let p = placed?;
+            let res = |f: sky_records::FormRef| f.resolve(order, info.plugin).ok();
+            let place = p.placement.unwrap_or_default();
+            Some(RefState {
+                signature: info.signature.0,
+                base: p.base.and_then(res),
+                disabled: info.flags & FLAG_INITIALLY_DISABLED != 0,
+                position: place.position,
+                angle: place.rotation,
+                enable_parent: p
+                    .enable_parent
+                    .and_then(|e| res(e.parent).map(|g| (g, e.flags & XESP_OPPOSITE != 0))),
+                activation_blocked: false,
+            })
+        });
+        match loaded {
+            Some(Ok(r)) => r,
+            None if id == PLAYER_REF => Some(RefState {
+                signature: *b"ACHR",
+                base: Some(PLAYER_BASE),
+                disabled: false,
+                position: [0.0; 3],
+                angle: [0.0; 3],
+                enable_parent: None,
+                activation_blocked: false,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether a reference is disabled: its own flag, or its enable
+    /// parent's state (inverted for opposite children).
+    pub fn is_disabled(&mut self, id: GlobalFormId) -> bool {
+        let mut cur = id;
+        let mut invert = false;
+        for _ in 0..MAX_PARENT_DEPTH {
+            let Some(r) = self.reference(cur) else {
+                return invert;
+            };
+            match r.enable_parent {
+                Some((parent, opposite)) => {
+                    invert ^= opposite;
+                    cur = parent;
+                }
+                None => return r.disabled ^ invert,
+            }
+        }
+        invert
+    }
+
+    // ---------------------------------------------------------- globals
+
+    pub fn global(&mut self, id: GlobalFormId) -> Option<f32> {
+        if let Some(v) = self.globals.get(&id) {
+            return *v;
+        }
+        let v = match self.world.with_record(id, |info, body| {
+            (info.signature.0 == *b"GLOB")
+                .then(|| {
+                    Glob::decode(body, false)
+                        .ok()
+                        .map(|g| g.value.unwrap_or(0.0))
+                })
+                .flatten()
+        }) {
+            Some(Ok(v)) => v,
+            _ => None,
+        };
+        self.globals.insert(id, v);
+        v
+    }
+
+    /// Sets a global; false when `id` is not a `GLOB`.
+    pub fn set_global(&mut self, id: GlobalFormId, v: f32) -> bool {
+        if self.global(id).is_none() {
+            return false;
+        }
+        self.globals.insert(id, Some(v));
+        true
+    }
+
+    // ----------------------------------------------------- forms by id
+
+    /// `Game.GetForm`: a vanilla runtime FormID back to a form.
+    pub fn form_by_legacy_id(&mut self, raw: u32) -> Option<GlobalFormId> {
+        if self.legacy_prefixes.is_none() {
+            let order = self.world.load_order();
+            let map = (0..order.len())
+                .filter_map(|i| {
+                    order
+                        .to_legacy(GlobalFormId::new(i as u32, 0))
+                        .map(|p| (p, i))
+                })
+                .collect();
+            self.legacy_prefixes = Some(map);
+        }
+        let light = raw >> 24 == 0xFE;
+        let (prefix, local) = if light {
+            (raw & 0xFFFF_F000, raw & 0xFFF)
+        } else {
+            (raw & 0xFF00_0000, raw & 0x00FF_FFFF)
+        };
+        let idx = *self.legacy_prefixes.as_ref()?.get(&prefix)?;
+        let id = GlobalFormId::new(idx as u32, local);
+        self.exists(id).then_some(id)
+    }
+
+    /// Keywords (`KWDA`) of a form; a reference has its base's.
+    pub fn keywords(&mut self, id: GlobalFormId) -> Vec<GlobalFormId> {
+        let id = match self.reference(id).map(|r| r.base) {
+            Some(Some(base)) => base,
+            _ => id,
+        };
+        if let Some(k) = self.keywords.get(&id) {
+            return k.clone();
+        }
+        let order = self.world.load_order();
+        let k = self
+            .world
+            .with_record(id, |info, body| {
+                Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find(|s| s.signature.0 == *b"KWDA")
+                    .and_then(|s| decode_form_array(s.data).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|f| f.resolve(order, info.plugin).ok())
+                    .collect::<Vec<_>>()
+            })
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
+        self.keywords.insert(id, k.clone());
+        k
+    }
+
+    // ----------------------------------------------------------- timers
+
+    /// Advance the clocks update registrations count on.
+    pub fn advance(&mut self, real: f64, menu_mode: bool, game_hours: f64) {
+        if !menu_mode {
+            self.clock_real += real;
+        }
+        self.clock_game += game_hours;
+    }
+
+    fn now(&self, game_time: bool) -> f64 {
+        if game_time {
+            self.clock_game
+        } else {
+            self.clock_real
+        }
+    }
+
+    /// `RegisterFor[Single]Update[GameTime]`: one registration per object
+    /// and clock; a new one replaces the old.
+    pub fn register_update(&mut self, handle: Handle, game_time: bool, after: f64, repeat: bool) {
+        self.unregister_update(handle, game_time);
+        let after = if after > 0.0 { after } else { 0.0 };
+        self.timers.push(Timer {
+            handle,
+            game_time,
+            due: self.now(game_time) + after,
+            interval: repeat.then_some(after),
+        });
+    }
+
+    pub fn unregister_update(&mut self, handle: Handle, game_time: bool) {
+        self.timers
+            .retain(|t| !(t.handle == handle && t.game_time == game_time));
+    }
+
+    /// Timers that are due, as `(object, event)`, rescheduling repeating
+    /// ones (one event per check even if several periods passed).
+    pub fn due_updates(&mut self) -> Vec<(Handle, &'static str)> {
+        let (real, game) = (self.clock_real, self.clock_game);
+        let mut out = Vec::new();
+        self.timers.retain_mut(|t| {
+            let now = if t.game_time { game } else { real };
+            if now < t.due {
+                return true;
+            }
+            out.push((
+                t.handle,
+                if t.game_time {
+                    "OnUpdateGameTime"
+                } else {
+                    "OnUpdate"
+                },
+            ));
+            match t.interval {
+                Some(i) if i > 0.0 => {
+                    t.due = now + i;
+                    true
+                }
+                _ => false,
+            }
+        });
+        out
+    }
+
+    // ------------------------------------------------------------- misc
+
+    /// xorshift64*: deterministic, seeded per runtime.
+    pub fn next_random(&mut self) -> u64 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+}

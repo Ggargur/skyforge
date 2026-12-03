@@ -1,0 +1,545 @@
+//! A synthetic plugin and script set for runtime tests: an engine script
+//! library declaring the natives, quests with VMAD fragments and aliases,
+//! and persistent references with scripts.
+#![allow(dead_code)]
+
+use std::sync::Arc;
+
+use sky_esp::Plugin;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemoryLog, MemorySource, Value};
+use sky_runtime::Runtime;
+use sky_world::World;
+
+pub const GLOB: u32 = 0x800;
+pub const BOSS_NPC: u32 = 0x801;
+pub const MARKER_BASE: u32 = 0x802;
+pub const LEVER_BASE: u32 = 0x803;
+pub const KEYWORD: u32 = 0x804;
+pub const MARKER: u32 = 0xA01;
+pub const LEVER: u32 = 0xA02;
+pub const CHILD: u32 = 0xA03;
+pub const BOSS: u32 = 0xA04;
+pub const OPPOSITE_CHILD: u32 = 0xA05;
+pub const START_QUEST: u32 = 0xD00;
+pub const LATER_QUEST: u32 = 0xD01;
+
+const PERSISTENT: u32 = 0x400;
+const DISABLED: u32 = 0x800;
+
+pub fn gid(local: u32) -> GlobalFormId {
+    GlobalFormId::new(0, local)
+}
+
+// ------------------------------------------------------------------ VMAD
+
+pub enum P {
+    Obj(u32, i16),
+    Int(i32),
+}
+
+fn w(s: &str) -> Vec<u8> {
+    let mut v = (s.len() as u16).to_le_bytes().to_vec();
+    v.extend(s.as_bytes());
+    v
+}
+
+fn obj(form: u32, alias: i16) -> Vec<u8> {
+    let mut v = 0u16.to_le_bytes().to_vec();
+    v.extend(alias.to_le_bytes());
+    v.extend(form.to_le_bytes());
+    v
+}
+
+fn scripts(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
+    let mut d = (list.len() as u16).to_le_bytes().to_vec();
+    for (name, props) in list {
+        d.extend(w(name));
+        d.push(0);
+        d.extend((props.len() as u16).to_le_bytes());
+        for (p, v) in props {
+            d.extend(w(p));
+            match v {
+                P::Obj(f, a) => {
+                    d.extend([1, 1]);
+                    d.extend(obj(*f, *a));
+                }
+                P::Int(i) => {
+                    d.extend([3, 1]);
+                    d.extend(i.to_le_bytes());
+                }
+            }
+        }
+    }
+    d
+}
+
+fn vmad(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
+    let mut d = 5i16.to_le_bytes().to_vec();
+    d.extend(2i16.to_le_bytes());
+    d.extend(scripts(list));
+    d
+}
+
+/// A quest VMAD: scripts, stage fragments (stage, fragment) on `file`, and
+/// alias scripts.
+fn quest_vmad(
+    list: &[(&str, Vec<(&str, P)>)],
+    file: &str,
+    stages: &[(u16, &str)],
+    quest: u32,
+    aliases: &[(i16, &str)],
+) -> Vec<u8> {
+    let mut d = vmad(list);
+    d.push(2);
+    d.extend((stages.len() as u16).to_le_bytes());
+    d.extend(w(file));
+    for (stage, frag) in stages {
+        d.extend(stage.to_le_bytes());
+        d.extend(0i16.to_le_bytes());
+        d.extend(0i32.to_le_bytes());
+        d.push(1);
+        d.extend(w(file));
+        d.extend(w(frag));
+    }
+    d.extend((aliases.len() as u16).to_le_bytes());
+    for (id, script) in aliases {
+        d.extend(obj(quest, *id));
+        d.extend(5i16.to_le_bytes());
+        d.extend(2i16.to_le_bytes());
+        d.extend(scripts(&[(script, vec![])]));
+    }
+    d
+}
+
+// --------------------------------------------------------------- records
+
+fn f32s(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn placed(
+    sig: &[u8; 4],
+    id: u32,
+    flags: u32,
+    base: u32,
+    pos: [f32; 3],
+    xesp: Option<(u32, u8)>,
+    vm: Option<Vec<u8>>,
+) -> Vec<u8> {
+    let mut b = Vec::new();
+    if let Some(v) = vm {
+        b.extend(sub(b"VMAD", &v));
+    }
+    b.extend(sub(b"NAME", &base.to_le_bytes()));
+    if let Some((p, f)) = xesp {
+        let mut d = p.to_le_bytes().to_vec();
+        d.extend([f, 0, 0, 0]);
+        b.extend(sub(b"XESP", &d));
+    }
+    let rot = [0.0, 0.0, std::f32::consts::FRAC_PI_2];
+    b.extend(sub(b"DATA", &f32s(&[pos, rot].concat())));
+    record(sig, flags, id, &b)
+}
+
+fn u32s(x: u32) -> Vec<u8> {
+    x.to_le_bytes().to_vec()
+}
+
+fn indx(stage: u16, flags: u8) -> Vec<u8> {
+    let mut v = stage.to_le_bytes().to_vec();
+    v.extend([flags, 0]);
+    v
+}
+
+fn dnam(flags: u16) -> Vec<u8> {
+    let mut d = flags.to_le_bytes().to_vec();
+    d.extend([50, 0]);
+    d.extend(0u32.to_le_bytes());
+    d.extend(0u32.to_le_bytes());
+    d
+}
+
+fn alias(id: u32, name: &str, fill: &[u8; 4], target: u32) -> Vec<u8> {
+    [
+        sub(b"ALST", &u32s(id)),
+        sub(b"ALID", &zstr(name)),
+        sub(b"FNAM", &u32s(0)),
+        sub(fill, &u32s(target)),
+        sub(b"ALED", &[]),
+    ]
+    .concat()
+}
+
+pub fn plugin() -> Vec<u8> {
+    let mut f = tes4(1, 0, &[], None);
+    let mut glob = sub(b"EDID", &zstr("TestGlobal"));
+    glob.extend(sub(b"FNAM", b"f"));
+    glob.extend(sub(b"FLTV", &1.5f32.to_le_bytes()));
+    f.extend(group(*b"GLOB", 0, &record(b"GLOB", 0, GLOB, &glob)));
+    f.extend(group(
+        *b"NPC_",
+        0,
+        &record(b"NPC_", 0, BOSS_NPC, &sub(b"EDID", &zstr("Boss"))),
+    ));
+    f.extend(group(
+        *b"STAT",
+        0,
+        &record(
+            b"STAT",
+            0,
+            MARKER_BASE,
+            &[sub(b"EDID", &zstr("Marker")), sub(b"KWDA", &u32s(KEYWORD))].concat(),
+        ),
+    ));
+    f.extend(group(
+        *b"KYWD",
+        0,
+        &record(b"KYWD", 0, KEYWORD, &sub(b"EDID", &zstr("IsMarker"))),
+    ));
+    let mut acti = sub(b"EDID", &zstr("Lever"));
+    acti.extend(sub(
+        b"VMAD",
+        &vmad(&[("LeverScript", vec![("Power", P::Int(5))])]),
+    ));
+    f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, LEVER_BASE, &acti)));
+
+    // Quests.
+    let start = [
+        sub(b"EDID", &zstr("StartQuest")),
+        sub(
+            b"VMAD",
+            &quest_vmad(
+                &[(
+                    "QF_StartQuest",
+                    vec![
+                        ("Marker", P::Obj(MARKER, -1)),
+                        ("Glob", P::Obj(GLOB, -1)),
+                        ("Lever", P::Obj(LEVER, -1)),
+                    ],
+                )],
+                "QF_StartQuest",
+                &[(0, "Fragment_0"), (10, "Fragment_10"), (20, "Fragment_20")],
+                START_QUEST,
+                &[(0, "MarkerAlias")],
+            ),
+        ),
+        sub(b"DNAM", &dnam(sky_records::quest::QUEST_START_GAME_ENABLED)),
+        sub(b"INDX", &indx(0, sky_records::quest::STAGE_START_UP)),
+        sub(b"QSDT", &[0]),
+        sub(b"INDX", &indx(10, 0)),
+        sub(b"QSDT", &[sky_records::quest::LOG_COMPLETE_QUEST]),
+        sub(b"INDX", &indx(20, sky_records::quest::STAGE_SHUT_DOWN)),
+        sub(b"QSDT", &[0]),
+        sub(b"QOBJ", &10u16.to_le_bytes()),
+        sub(b"FNAM", &u32s(0)),
+        alias(0, "Marker", b"ALFR", MARKER),
+        alias(1, "Boss", b"ALUA", BOSS_NPC),
+        alias(2, "Hero", b"ALUA", 0x7),
+    ]
+    .concat();
+    let later = [
+        sub(b"EDID", &zstr("LaterQuest")),
+        sub(b"VMAD", &vmad(&[("LaterScript", vec![])])),
+        sub(b"DNAM", &dnam(0)),
+        sub(b"INDX", &indx(5, 0)),
+        sub(b"QSDT", &[0]),
+    ]
+    .concat();
+    let mut quests = record(b"QUST", 0, START_QUEST, &start);
+    quests.extend(record(b"QUST", 0, LATER_QUEST, &later));
+    f.extend(group(*b"QUST", 0, &quests));
+
+    // One interior cell with persistent references.
+    let p = PERSISTENT;
+    let refs = [
+        placed(
+            b"REFR",
+            MARKER,
+            p,
+            MARKER_BASE,
+            [10.0, 20.0, 30.0],
+            None,
+            None,
+        ),
+        placed(
+            b"REFR",
+            LEVER,
+            p | DISABLED,
+            LEVER_BASE,
+            [0.0; 3],
+            None,
+            Some(vmad(&[
+                ("LeverScript", vec![("Power", P::Int(9))]),
+                ("RefExtra", vec![]),
+            ])),
+        ),
+        placed(
+            b"REFR",
+            CHILD,
+            p,
+            MARKER_BASE,
+            [0.0; 3],
+            Some((LEVER, 0)),
+            None,
+        ),
+        placed(
+            b"REFR",
+            OPPOSITE_CHILD,
+            p,
+            MARKER_BASE,
+            [0.0; 3],
+            Some((LEVER, 1)),
+            None,
+        ),
+        placed(b"ACHR", BOSS, p, BOSS_NPC, [100.0, 0.0, 0.0], None, None),
+    ]
+    .concat();
+    let label = 0x900u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("TestCell")));
+    contents.extend(group(label, 6, &group(label, 8, &refs)));
+    let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    f
+}
+
+pub fn world() -> Arc<World<'static>> {
+    let bytes: &'static [u8] = Vec::leak(plugin());
+    let info = PluginInfo::from_bytes("Test.esm", bytes).expect("info");
+    let (order, report) = LoadOrder::build(vec![info], &["Test.esm".to_owned()]);
+    assert!(report.is_clean(), "{report:?}");
+    let plugins = vec![Plugin::from_bytes(bytes).expect("plugin")];
+    Arc::new(World::build(order, plugins).expect("world"))
+}
+
+// --------------------------------------------------------------- scripts
+
+fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
+    Func::new(ret).params(params).native()
+}
+
+fn trace(text: &str) -> String {
+    format!("CallStatic Debug Trace ::NoneVar \"{text}\" 0")
+}
+
+fn event(code: &str) -> Func {
+    Func::new("None")
+        .locals(&[("::NoneVar", "None")])
+        .code(code)
+}
+
+/// The engine scripts: declarations of the natives the runtime binds.
+pub fn library() -> Vec<Script> {
+    let b = ("b", "Bool");
+    let i = ("i", "Int");
+    let f = ("f", "Float");
+    vec![
+        Script::new("Form")
+            .func("", "GetFormID", nat("Int", &[]))
+            .func("", "HasKeyword", nat("Bool", &[("k", "Keyword")]))
+            .func("", "RegisterForUpdate", nat("None", &[f]))
+            .func("", "RegisterForSingleUpdate", nat("None", &[f]))
+            .func("", "UnregisterForUpdate", nat("None", &[]))
+            .func("", "RegisterForUpdateGameTime", nat("None", &[f]))
+            .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
+            .func("", "UnregisterForUpdateGameTime", nat("None", &[])),
+        Script::new("Keyword").extends("Form"),
+        Script::new("ObjectReference")
+            .extends("Form")
+            .func("", "Enable", nat("None", &[b]))
+            .func("", "Disable", nat("None", &[b]))
+            .func("", "IsDisabled", nat("Bool", &[]))
+            .func(
+                "",
+                "MoveTo",
+                nat(
+                    "None",
+                    &[
+                        ("t", "ObjectReference"),
+                        ("x", "Float"),
+                        ("y", "Float"),
+                        ("z", "Float"),
+                        b,
+                    ],
+                ),
+            )
+            .func("", "GetPositionX", nat("Float", &[]))
+            .func("", "GetPositionY", nat("Float", &[]))
+            .func("", "GetPositionZ", nat("Float", &[]))
+            .func(
+                "",
+                "SetPosition",
+                nat("None", &[f, ("g", "Float"), ("h", "Float")]),
+            )
+            .func("", "GetAngleZ", nat("Float", &[]))
+            .func(
+                "",
+                "SetAngle",
+                nat("None", &[f, ("g", "Float"), ("h", "Float")]),
+            )
+            .func("", "GetBaseObject", nat("Form", &[]))
+            .func("", "BlockActivation", nat("None", &[b]))
+            .func("", "IsActivationBlocked", nat("Bool", &[])),
+        Script::new("Actor").extends("ObjectReference"),
+        Script::new("Quest")
+            .extends("Form")
+            .func("", "GetCurrentStageID", nat("Int", &[]))
+            .func("", "SetCurrentStageID", nat("Bool", &[i]))
+            .func("", "IsStageDone", nat("Bool", &[i]))
+            .func(
+                "",
+                "SetObjectiveDisplayed",
+                nat("None", &[i, b, ("c", "Bool")]),
+            )
+            .func("", "SetObjectiveCompleted", nat("None", &[i, b]))
+            .func("", "SetObjectiveFailed", nat("None", &[i, b]))
+            .func("", "IsObjectiveDisplayed", nat("Bool", &[i]))
+            .func("", "IsObjectiveCompleted", nat("Bool", &[i]))
+            .func("", "IsObjectiveFailed", nat("Bool", &[i]))
+            .func("", "IsRunning", nat("Bool", &[]))
+            .func("", "IsCompleted", nat("Bool", &[]))
+            .func("", "Start", nat("Bool", &[]))
+            .func("", "Stop", nat("None", &[]))
+            .func("", "GetAlias", nat("Alias", &[i]))
+            .func(
+                "",
+                "SetStage",
+                Func::new("Bool")
+                    .params(&[("s", "Int")])
+                    .locals(&[("r", "Bool")])
+                    .code("CallMethod SetCurrentStageID self r s\nReturn r"),
+            ),
+        Script::new("Alias")
+            .func("", "GetOwningQuest", nat("Quest", &[]))
+            .func("", "GetName", nat("String", &[]))
+            .func("", "GetID", nat("Int", &[])),
+        Script::new("ReferenceAlias")
+            .extends("Alias")
+            .func("", "GetReference", nat("ObjectReference", &[]))
+            .func("", "ForceRefTo", nat("None", &[("r", "ObjectReference")]))
+            .func("", "Clear", nat("None", &[])),
+        Script::new("GlobalVariable")
+            .extends("Form")
+            .func("", "GetValue", nat("Float", &[]))
+            .func("", "SetValue", nat("None", &[f])),
+        Script::new("Game")
+            .func("", "GetPlayer", nat("Actor", &[]).global())
+            .func("", "GetForm", nat("Form", &[i]).global()),
+        Script::new("Debug")
+            .func("", "Trace", nat("None", &[("s", "String"), i]).global())
+            .func("", "Notification", nat("None", &[("s", "String")]).global())
+            .func("", "MessageBox", nat("None", &[("s", "String")]).global())
+            .func("", "OpenUserLog", nat("Bool", &[("s", "String")]).global())
+            .func("", "CloseUserLog", nat("None", &[("s", "String")]).global())
+            .func(
+                "",
+                "TraceUser",
+                nat("Bool", &[("l", "String"), ("s", "String"), i]).global(),
+            ),
+        Script::new("Utility").func("", "Unbound", nat("None", &[]).global()),
+    ]
+}
+
+/// The game's scripts for the fixture plugin.
+pub fn game_scripts() -> Vec<Script> {
+    vec![
+        Script::new("QF_StartQuest")
+            .extends("Quest")
+            .var("::Marker_var", "ObjectReference", "none")
+            .var("::Glob_var", "GlobalVariable", "none")
+            .auto_prop("Marker", "ObjectReference", "::Marker_var")
+            .auto_prop("Glob", "GlobalVariable", "::Glob_var")
+            .var("::Lever_var", "LeverScript", "none")
+            .auto_prop("Lever", "LeverScript", "::Lever_var")
+            .func("", "OnInit", event(&trace("quest init")))
+            .func(
+                "",
+                "Fragment_0",
+                event(&format!(
+                    "{}\nCallMethod SetObjectiveDisplayed self ::NoneVar 10 true false\n\
+                     CallMethod Disable ::Marker_var ::NoneVar false",
+                    trace("stage 0")
+                )),
+            )
+            .func(
+                "",
+                "Fragment_10",
+                event(&format!(
+                    "{}\nCallMethod SetValue ::Glob_var ::NoneVar 3.0",
+                    trace("stage 10")
+                )),
+            )
+            .func("", "Fragment_20", event(&trace("stage 20"))),
+        Script::new("MarkerAlias").extends("ReferenceAlias").func(
+            "",
+            "OnInit",
+            Func::new("None")
+                .locals(&[
+                    ("::NoneVar", "None"),
+                    ("r", "ObjectReference"),
+                    ("id", "Int"),
+                    ("s", "String"),
+                ])
+                .code(
+                    "CallMethod GetReference self r\nCallMethod GetFormID r id\nCast s id\n\
+                     StrCat s \"alias init \" s\nCallStatic Debug Trace ::NoneVar s 0",
+                ),
+        ),
+        Script::new("LaterScript")
+            .extends("Quest")
+            .func("", "OnInit", event(&trace("later init"))),
+        Script::new("LeverScript")
+            .extends("ObjectReference")
+            .func("", "OnUpdate", event(&trace("lever update")))
+            .func("", "OnUpdateGameTime", event(&trace("lever game time")))
+            .var("::Power_var", "Int", "0")
+            .auto_prop("Power", "Int", "::Power_var")
+            .func(
+                "",
+                "OnInit",
+                Func::new("None")
+                    .locals(&[("::NoneVar", "None"), ("s", "String")])
+                    .code(
+                        "Cast s ::Power_var\nStrCat s \"lever \" s\n\
+                         CallStatic Debug Trace ::NoneVar s 0",
+                    ),
+            ),
+        Script::new("RefExtra").extends("ObjectReference").func(
+            "",
+            "OnInit",
+            event(&trace("ref extra")),
+        ),
+        Script::new("Caller").func(
+            "",
+            "CallUnbound",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None")])
+                .code("CallStatic Utility Unbound ::NoneVar")
+                .global(),
+        ),
+    ]
+}
+
+pub fn runtime() -> (Runtime, MemoryLog) {
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let log = MemoryLog::default();
+    (Runtime::new(world(), src, log.clone()), log)
+}
+
+/// Runs `obj.name(args)` to completion and returns the result.
+pub fn call(rt: &mut Runtime, obj: sky_papyrus::ObjRef, name: &str, args: Vec<Value>) -> Value {
+    let id = rt.vm_mut().call_method(obj, name, args);
+    rt.run_ops(1_000_000);
+    rt.vm_mut().take_result(id).expect("finished")
+}
+
+pub fn call_static(rt: &mut Runtime, class: &str, name: &str, args: Vec<Value>) -> Value {
+    let id = rt.vm_mut().call_static(class, name, args).expect("link");
+    rt.run_ops(1_000_000);
+    rt.vm_mut().take_result(id).expect("finished")
+}
