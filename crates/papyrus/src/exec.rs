@@ -467,8 +467,10 @@ impl Vm {
         };
         match self.find_prop(inst, name) {
             Some((depth, Some(slot), _, _)) => {
-                let v = self.instances[inst].blocks[depth]
-                    .get(slot as usize)
+                let v = self.instances[inst]
+                    .blocks
+                    .get(depth)
+                    .and_then(|b| b.get(slot as usize))
                     .cloned()
                     .unwrap_or_default();
                 self.set(st, dest, v);
@@ -506,7 +508,11 @@ impl Vm {
         };
         match self.find_prop(inst, name) {
             Some((depth, Some(slot), _, _)) => {
-                if let Some(s) = self.instances[inst].blocks[depth].get_mut(slot as usize) {
+                if let Some(s) = self.instances[inst]
+                    .blocks
+                    .get_mut(depth)
+                    .and_then(|b| b.get_mut(slot as usize))
+                {
                     *s = v;
                 }
                 Flow::Continue

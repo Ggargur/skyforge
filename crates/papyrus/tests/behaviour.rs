@@ -622,3 +622,36 @@ fn missing_parent_keeps_the_underlying_error() {
     let source = std::error::Error::source(&err).map(|e| e.to_string());
     assert_eq!(source.as_deref(), Some("script Gone not found"));
 }
+
+#[test]
+fn property_access_after_detach_does_not_panic() {
+    let utility = Script::new("Utility").func(
+        "",
+        "Wait",
+        Func::new("None")
+            .params(&[("s", "Float")])
+            .native()
+            .global(),
+    );
+    let s = Script::new("D")
+        .var("::pv_var", "Int", "3")
+        .auto_prop("PV", "Int", "::pv_var")
+        .func(
+            "",
+            "OnA",
+            Func::new("None")
+                .locals(&[("x", "Int"), ("::NoneVar", "None")])
+                .code(
+                    "CallStatic Utility Wait ::NoneVar 1.0\n\
+                     PropGet PV self x\n\
+                     PropSet PV self 5",
+                ),
+        );
+    let (mut vm, _log) = vm_with(&[utility, s]);
+    vm.attach(Handle(6), "D").expect("attach");
+    vm.send_event(Handle(6), "OnA", vec![]);
+    vm.run_ops(1000);
+    assert!(vm.detach(Handle(6), "D"));
+    vm.advance_time(Duration::from_secs(2), false, 0.0);
+    vm.run_ops(1000);
+}
