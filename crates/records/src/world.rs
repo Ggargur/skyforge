@@ -203,7 +203,14 @@ pub struct EnableParent {
     pub flags: u8,
 }
 
-/// XTEL door teleport.
+/// `XTEL` flag: no alarm (UESP).
+pub const XTEL_NO_ALARM: u32 = 0x0000_0001;
+
+/// `XTEL` door teleport (UESP, xEdit): the linked door (`REFR`), the
+/// position and rotation (radians) the activator arrives at, flags, and in
+/// SSE's 36-byte form a trailing form id (its use is not documented
+/// publicly; it is kept, not interpreted). 32 or 36 bytes; the raw
+/// subrecord is kept, so it round-trips exactly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DoorTeleport {
     pub destination: FormRef,

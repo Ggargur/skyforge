@@ -13,6 +13,11 @@
 //! (4096 units per cell), and its `LAND` resolved through `LTEX` → `TXST`
 //! into a [`Landscape`].
 //!
+//! Doors: [`World::reference_cell`] finds the cell a reference is placed
+//! in (the cell whose child group holds its winning record) and
+//! [`World::cell_space`] whether that cell is an interior or belongs to a
+//! worldspace, which is what a load door's `XTEL` destination needs.
+//!
 //! Override semantics: the last plugin in load order that defines a FormID
 //! wins. The engine, not this crate, decides visibility: initially-disabled
 //! references are kept and flagged, deleted references are dropped.
@@ -27,14 +32,18 @@
 //! [`Transform::rotation_matrix`] / [`rotation_matrix`] do exactly that. The
 //! Z sign is checked against vanilla door teleports in the real-data tests.
 
+mod cells;
 mod error;
 mod exterior;
 mod index;
 mod scene;
 pub mod sky;
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;
 pub mod water;
 pub mod weather;
 
+pub use cells::CellSpace;
 pub use error::{Error, Result};
 pub use exterior::{
     CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,
@@ -42,7 +51,7 @@ pub use exterior::{
 };
 pub use index::{ChildKind, RecordInfo, World, WorldStats};
 pub use scene::{
-    CellLighting, CellScene, EnableParent, Instance, LightInstance, RECORD_IS_MARKER, RefFlags,
+    CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, RECORD_IS_MARKER, RefFlags,
     SkipReason, Skipped, Transform, normalize_model_path, rotation_matrix,
 };
 pub use water::{CellWater, WaterType, water_height};

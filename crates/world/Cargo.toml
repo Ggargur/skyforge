@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Whole-load-order record index and interior cell assembly into renderable scenes"
 
+[features]
+# Exposes `testutil`: a synthetic plugin with doors, for downstream tests.
+testutil = ["sky-esp/testutil"]
+
 [dependencies]
 sky-esp = { path = "../esp" }
 sky-loadorder = { path = "../loadorder" }

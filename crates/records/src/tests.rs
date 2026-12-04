@@ -594,6 +594,45 @@ fn oversized_subrecord_round_trips_via_xxxx() {
 }
 
 #[test]
+fn xtel_decodes_both_sizes_and_round_trips_byte_exact() {
+    let xtel = |extra: Option<u32>| {
+        let mut d = 0x0001_2345u32.to_le_bytes().to_vec();
+        for x in [5000.0f32, -9000.5, 10.25, 0.0, -0.5, 3.0] {
+            d.extend(f(x));
+        }
+        d.extend(world::XTEL_NO_ALARM.to_le_bytes());
+        if let Some(e) = extra {
+            d.extend(e.to_le_bytes());
+        }
+        d
+    };
+    for extra in [None, Some(0x0000_0ABC)] {
+        let bytes = rec(
+            b"REFR",
+            7,
+            &[
+                sub(b"NAME", &0x55u32.to_le_bytes()),
+                sub(b"XTEL", &xtel(extra)),
+                sub(b"DATA", &[0; 24]),
+            ],
+        );
+        let b = body(&bytes);
+        let r = Refr::decode(&b, false).unwrap();
+        assert_eq!(r.subrecords_raw(), b.data(), "byte-exact round trip");
+        let t = r.0.teleport.expect("teleport");
+        assert_eq!(t.destination, FormRef(0x0001_2345));
+        assert_eq!(t.position, [5000.0, -9000.5, 10.25]);
+        assert_eq!(t.rotation, [0.0, -0.5, 3.0]);
+        assert_eq!(t.flags, world::XTEL_NO_ALARM);
+        assert_eq!(t.extra, extra.map(FormRef));
+        assert!(r.0.unknown.is_empty());
+    }
+    // Any other size is an error, not a silent misread.
+    let bad = rec(b"REFR", 7, &[sub(b"XTEL", &[0; 40])]);
+    assert!(Refr::decode(&body(&bad), false).is_err());
+}
+
+#[test]
 fn every_type_round_trips() {
     let samples: Vec<(&[u8; 4], Vec<Vec<u8>>)> = vec![
         (

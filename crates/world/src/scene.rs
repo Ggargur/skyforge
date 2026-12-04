@@ -94,6 +94,18 @@ pub struct Instance {
     pub base_flags: u32,
     pub transform: Transform,
     pub flags: RefFlags,
+    /// `XTEL`: set on load doors.
+    pub teleport: Option<DoorLink>,
+}
+
+/// A load door's `XTEL`, resolved: the door it leads to and where the
+/// activator arrives (feet position and Euler angles in radians, as
+/// stored).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DoorLink {
+    pub door: GlobalFormId,
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
 }
 
 /// Base record header flag "Is Marker" (any base type: `STAT`, `FURN`,
@@ -234,16 +246,22 @@ enum Base {
 impl World<'_> {
     /// Assembles the interior cell named `edid` (case-insensitive).
     pub fn interior(&self, edid: &str) -> Result<CellScene> {
-        let (cell_id, name) = self
+        let (cell_id, _) = self
             .cells
             .get(&edid.to_ascii_lowercase())
             .ok_or_else(|| Error::CellNotFound(edid.to_owned()))?;
-        let cell_loc = self
-            .records
-            .get(cell_id)
-            .copied()
-            .ok_or_else(|| Error::CellNotFound(edid.to_owned()))?;
+        self.interior_cell(*cell_id)
+    }
+
+    /// Assembles the interior cell `cell_id` (also one without an
+    /// EditorID, which [`World::interior`] cannot name).
+    pub fn interior_cell(&self, cell_id: GlobalFormId) -> Result<CellScene> {
+        let not_found = || Error::CellNotFound(format!("{cell_id:?}"));
+        let cell_loc = self.records.get(&cell_id).copied().ok_or_else(not_found)?;
         let rec = self.record_at(cell_loc)?;
+        if rec.signature() != Signature(*b"CELL") {
+            return Err(not_found());
+        }
         let body = RecordBody::new(&rec)?;
         let localized = self
             .plugins
@@ -267,8 +285,8 @@ impl World<'_> {
         });
 
         let mut scene = CellScene {
-            id: *cell_id,
-            edid: name.clone(),
+            id: cell_id,
+            edid: cell.edid.to_string(),
             lighting,
             water: self.cell_water(&cell, cell_loc.plugin as usize, None),
             instances: Vec::new(),
@@ -276,7 +294,7 @@ impl World<'_> {
             skipped: Vec::new(),
         };
 
-        let (refs, mut spans) = self.gather_refs(self.cell_children(*cell_id))?;
+        let (refs, mut spans) = self.gather_refs(self.cell_children(cell_id))?;
         spans.sort_unstable();
         self.place_refs(&mut scene, refs, &spans)?;
         Ok(scene)
@@ -430,6 +448,14 @@ impl World<'_> {
             persistent: record_flags & FLAG_PERSISTENT != 0,
             enable_parent,
         };
+        let teleport = placed.teleport.and_then(|t| {
+            let door = self.order.resolve(plugin, t.destination.raw()).ok()?;
+            (door != GlobalFormId::NULL).then_some(DoorLink {
+                door,
+                position: t.position,
+                rotation: t.rotation,
+            })
+        });
         let transform = placed
             .placement
             .map(|p| Transform {
@@ -451,6 +477,7 @@ impl World<'_> {
                 base_flags: *base_flags,
                 transform,
                 flags,
+                teleport,
             }),
             Base::Light { data, fade, model } => {
                 if let Some(model) = model {
@@ -462,6 +489,7 @@ impl World<'_> {
                         base_flags: 0,
                         transform,
                         flags,
+                        teleport,
                     });
                 }
                 match data {
