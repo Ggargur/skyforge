@@ -115,10 +115,7 @@ mod tests {
         assert_eq!(w.reference_cell(gid(INNKEEPER)), Some(gid(INN)));
         assert_eq!(w.reference_cell(gid(CELLAR_DOOR)), Some(gid(CELLAR)));
         assert_eq!(w.reference_cell(gid(TOWN_INN_DOOR)), Some(gid(TOWN_CELL)));
-        assert_eq!(
-            w.reference_cell(gid(TOWN_GATE)),
-            Some(gid(TOWN_PERSISTENT))
-        );
+        assert_eq!(w.reference_cell(gid(TOWN_GATE)), Some(gid(TOWN_PERSISTENT)));
         // Base objects and cells are not placed in a cell.
         assert_eq!(w.reference_cell(gid(LOAD_DOOR_BASE)), None);
         assert_eq!(w.reference_cell(gid(INN)), None);

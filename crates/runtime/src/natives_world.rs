@@ -170,14 +170,15 @@ fn location_is_child(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn activate(st: &mut State, c: &NativeCall<'_>) -> Res {
     let target = this_ref(st, c)?;
     let activator = form_arg(c, 0);
-    // `abDefaultProcessingOnly`: only the default processing runs and the
-    // object's scripts get no `OnActivate`. There is no default processing
-    // yet, so nothing happens (and `Activate(x, true)` from inside
-    // `OnActivate` cannot loop).
-    if !boolean(c, 1, false) {
-        st.commands
-            .push_back(Command::Activate { target, activator });
-    }
+    // `abDefaultProcessingOnly`: only the default processing runs (also
+    // when activation is blocked) and the object's scripts get no
+    // `OnActivate`, so `Activate(x, true)` from inside `OnActivate` cannot
+    // loop.
+    st.commands.push_back(Command::Activate {
+        target,
+        activator,
+        default_only: boolean(c, 1, false),
+    });
     Ok(Value::Bool(true))
 }
 

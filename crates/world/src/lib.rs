@@ -51,7 +51,7 @@ pub use exterior::{
 };
 pub use index::{ChildKind, RecordInfo, World, WorldStats};
 pub use scene::{
-    CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, RECORD_IS_MARKER, RefFlags,
-    SkipReason, Skipped, Transform, normalize_model_path, rotation_matrix,
+    CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, RECORD_IS_MARKER,
+    RefFlags, SkipReason, Skipped, Transform, normalize_model_path, rotation_matrix,
 };
 pub use water::{CellWater, WaterType, water_height};

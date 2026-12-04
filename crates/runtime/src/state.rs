@@ -81,6 +81,9 @@ pub(crate) struct RefState {
     pub lock_level: u8,
     /// `GetOpenState`: 0 none, 1 open, 2 opening, 3 closed, 4 closing.
     pub open_state: i32,
+    /// `XTEL`: the linked door, and the position and angles the activator
+    /// arrives at.
+    pub teleport: Option<(GlobalFormId, [f32; 3], [f32; 3])>,
     pub destroyed: bool,
     pub no_favor_allowed: bool,
     pub ignores_friendly_hits: bool,
@@ -121,6 +124,7 @@ impl RefState {
             locked: false,
             lock_level: 0,
             open_state: 0,
+            teleport: None,
             destroyed: false,
             no_favor_allowed: false,
             ignores_friendly_hits: false,
@@ -150,10 +154,13 @@ pub(crate) enum Command {
     /// The quest started: attach its alias scripts (and reset its own
     /// scripts when `reset`), then send `OnInit`.
     QuestStarted { quest: GlobalFormId, reset: bool },
-    /// `Activate`: send `OnActivate(activator)` to the target's scripts.
+    /// `Activate`: the default processing (ignoring `BlockActivation`
+    /// when `default_only`), and unless `default_only` `OnActivate`
+    /// to the target's scripts.
     Activate {
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
+        default_only: bool,
     },
     /// A stage was set: pick its log entry (conditions may read script
     /// variables, so the runtime does it), apply the entry's flags and run
@@ -599,6 +606,10 @@ impl State {
                 locked: p.lock.is_some(),
                 lock_level: p.lock.map_or(0, |l| l.level),
                 open_state: 0,
+                teleport: p.teleport.and_then(|t| {
+                    let door = res(t.destination).filter(|g| *g != GlobalFormId::NULL)?;
+                    Some((door, t.position, t.rotation))
+                }),
                 destroyed: false,
                 no_favor_allowed: false,
                 ignores_friendly_hits: false,
@@ -649,6 +660,7 @@ impl State {
                 locked: false,
                 lock_level: 0,
                 open_state: 0,
+                teleport: None,
                 destroyed: false,
                 no_favor_allowed: false,
                 ignores_friendly_hits: false,

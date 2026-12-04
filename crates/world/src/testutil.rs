@@ -98,7 +98,14 @@ fn base(sig: &[u8; 4], id: u32, edid: &str, full: Option<&str>, model: Option<&s
     record(sig, 0, id, &b)
 }
 
-fn placed(sig: &[u8; 4], id: u32, flags: u32, base: u32, pos: [f32; 3], extra: &[Vec<u8>]) -> Vec<u8> {
+fn placed(
+    sig: &[u8; 4],
+    id: u32,
+    flags: u32,
+    base: u32,
+    pos: [f32; 3],
+    extra: &[Vec<u8>],
+) -> Vec<u8> {
     let mut b = sub(b"NAME", &base.to_le_bytes());
     for e in extra {
         b.extend(e);
@@ -186,12 +193,7 @@ pub fn doors_plugin() -> Vec<u8> {
             [0.0; 3],
             &[sub(
                 b"XTEL",
-                &xtel(
-                    TOWN_INN_DOOR,
-                    TOWN_ARRIVAL,
-                    FRONT_DOOR_XTEL_FLAGS,
-                    Some(0),
-                ),
+                &xtel(TOWN_INN_DOOR, TOWN_ARRIVAL, FRONT_DOOR_XTEL_FLAGS, Some(0)),
             )],
         ),
         placed(
