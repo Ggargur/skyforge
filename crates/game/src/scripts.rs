@@ -44,6 +44,20 @@
 //! are set from it every frame. `GameDaysPassed` is the start hour plus the
 //! elapsed game time, in days (the original's starting value is unverified).
 //!
+//! # Unverified choices
+//!
+//! - Event order and meaning (`OnCellAttach`, `OnLoad`, `OnCellDetach`,
+//!   `OnUnload`, `OnLoad` only for enabled references, state kept while
+//!   unloaded, update registrations paused): see the `sky-runtime` docs.
+//! - The cell's references load in the order the cell lists them, a few
+//!   per frame, so a script on one reference can run before a neighbour's
+//!   scripts are attached (the original loads a cell's objects together).
+//! - The activate key reaches [`pick::ACTIVATE_REACH`] units, picks the first
+//!   box the ray enters (not one it starts inside) and skips statics; there
+//!   is no other activation filter (no activate text, no blocked or locked
+//!   state, no default processing: a door does not open).
+//! - `GameDaysPassed` starts at the start hour over 24.
+//!
 //! # Not done
 //!
 //! The player is the camera: its position and heading are copied to the

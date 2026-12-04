@@ -14,11 +14,12 @@
 //!
 //! # Visibility
 //!
-//! References flagged initially disabled are hidden, as in the original with
-//! no scripts running. References with an `XESP` enable parent are resolved
-//! by the game at runtime from the parent's state (which scripts and quests
-//! change), so they need the script/AI phase; until then only the
-//! initially-disabled flag is honoured.
+//! [`instances`] and [`point_lights`] hide references flagged initially
+//! disabled, as in the original with no scripts running (`--no-scripts`).
+//! References with an `XESP` enable parent follow the parent's state, which
+//! scripts and quests change; that needs the runtime, so with scripts on the
+//! viewer takes [`cell_refs`] to [`crate::scripts::ScriptHost`], which shows
+//! each reference as the runtime says.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
