@@ -13,6 +13,7 @@ use sky_papyrus::{MemoryLog, MemorySource, Value};
 use sky_runtime::Runtime;
 use sky_world::World;
 
+pub mod fills;
 pub mod social;
 
 pub const GLOB: u32 = 0x800;
@@ -157,6 +158,35 @@ fn placed(
     record(sig, flags, id, &b)
 }
 
+/// A `CTDA` subrecord: `function(p1, p2) <op> value` run on the subject;
+/// `kind` is the type byte (operator and flags).
+pub fn ctda(kind: u8, value: f32, function: u16, p1: u32, p2: u32) -> Vec<u8> {
+    ctda_on(kind, value, function, p1, p2, 0, 0, -1)
+}
+
+/// A `CTDA` with a run-on type, reference and parameter 3.
+#[allow(clippy::too_many_arguments)]
+pub fn ctda_on(
+    kind: u8,
+    value: f32,
+    function: u16,
+    p1: u32,
+    p2: u32,
+    run_on: u32,
+    reference: u32,
+    p3: i32,
+) -> Vec<u8> {
+    let mut d = vec![kind, 0, 0, 0];
+    d.extend(value.to_le_bytes());
+    d.extend(function.to_le_bytes());
+    d.extend([0, 0]);
+    for v in [p1, p2, run_on, reference] {
+        d.extend(v.to_le_bytes());
+    }
+    d.extend(p3.to_le_bytes());
+    sub(b"CTDA", &d)
+}
+
 fn u32s(x: u32) -> Vec<u8> {
     x.to_le_bytes().to_vec()
 }
@@ -272,9 +302,13 @@ pub fn plugin() -> Vec<u8> {
         ),
         sub(b"DNAM", &dnam(0)),
         sub(b"INDX", &indx(5, 0)),
+        // Entries 0 and 1 fail (stage 99 is never done), so entry 2 is
+        // chosen: its flags apply and its fragment runs.
         sub(b"QSDT", &[0]),
-        sub(b"QSDT", &[0]),
-        sub(b"QSDT", &[0]),
+        ctda(0, 1.0, 59, LATER_QUEST, 99),
+        sub(b"QSDT", &[sky_records::quest::LOG_FAIL_QUEST]),
+        ctda(0, 1.0, 59, LATER_QUEST, 99),
+        sub(b"QSDT", &[sky_records::quest::LOG_COMPLETE_QUEST]),
     ]
     .concat();
     let once = [
@@ -452,7 +486,8 @@ pub fn library() -> Vec<Script> {
         Script::new("Location")
             .extends("Form")
             .func("", "SetKeywordData", nat("None", &[("k", "Keyword"), f]))
-            .func("", "GetKeywordData", nat("Float", &[("k", "Keyword")])),
+            .func("", "GetKeywordData", nat("Float", &[("k", "Keyword")]))
+            .func("", "IsChild", nat("Bool", &[("o", "Location")])),
         Script::new("Faction")
             .extends("Form")
             .func(
@@ -521,6 +556,12 @@ pub fn library() -> Vec<Script> {
             .func("", "SetNoFavorAllowed", nat("None", &[b]))
             .func("", "IgnoreFriendlyHits", nat("None", &[b]))
             .func("", "GetEditorLocation", nat("Location", &[]))
+            .func("", "GetCurrentLocation", nat("Location", &[]))
+            .func(
+                "",
+                "GetLinkedRef",
+                nat("ObjectReference", &[("k", "Keyword")]),
+            )
             .func("", "Activate", nat("Bool", &[("a", "ObjectReference"), b]))
             .func("", "Lock", nat("None", &[b, ("c", "Bool")]))
             .func("", "IsLocked", nat("Bool", &[]))
@@ -699,6 +740,12 @@ pub fn game_scripts() -> Vec<Script> {
                      StrCat s \"alias init \" s\nCallStatic Debug Trace ::NoneVar s 0",
                 ),
         ),
+        Script::new("QF_Fills")
+            .extends("Quest")
+            .var("::Ready_var", "Int", "0")
+            .auto_prop("Ready", "Int", "::Ready_var")
+            .func("", "Fragment_0", event(&trace("fills entry 0")))
+            .func("", "Fragment_1", event(&trace("fills entry 1"))),
         Script::new("LaterScript")
             .extends("Quest")
             .func("", "OnInit", event(&trace("later init")))

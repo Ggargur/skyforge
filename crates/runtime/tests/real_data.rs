@@ -65,7 +65,7 @@ fn new_game_startup_over_vanilla_masters() {
         .build()
         .expect("vfs");
     let log = MemoryLog::default();
-    let mut rt = Runtime::new(world, VfsScripts(vfs), log.clone());
+    let mut rt = Runtime::new(world.clone(), VfsScripts(vfs), log.clone());
     eprintln!("world + vfs in {:?}", t.elapsed());
 
     let t = Instant::now();
@@ -120,6 +120,26 @@ fn new_game_startup_over_vanilla_masters() {
             if !e.message.starts_with("Unbound") && seen.insert(e.message.clone()) {
                 eprintln!("sample: {}", e.render());
             }
+        }
+    }
+    let unknown = rt.unknown_condition_functions();
+    eprintln!(
+        "unknown condition functions: {} evaluations over {} functions",
+        unknown.values().sum::<usize>(),
+        unknown.len()
+    );
+    for l in top(&unknown, 20) {
+        eprintln!("{l}");
+    }
+    eprintln!(
+        "refused quests: {} at startup ({} refusals in all); unfilled aliases by fill: {:?}",
+        report.refused,
+        rt.refused_quests().len(),
+        rt.unfilled_aliases_by_fill()
+    );
+    for q in rt.refused_quests() {
+        if let Ok(Some(d)) = sky_runtime::quest::QuestDef::load(&world, q) {
+            eprintln!("refused: {}", d.edid);
         }
     }
     eprintln!("missing scripts: {:?}", top(&stats.missing_scripts, 10));

@@ -1,0 +1,579 @@
+//! Conditions over the game state: the runtime's answers to condition
+//! queries, the choice of a stage's log entry and the alias fill types.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use sky_conditions::{Cond, Queries, Subjects};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{Value, Vm};
+use sky_records::quest::{
+    ALIAS_ALLOW_DEAD, ALIAS_ALLOW_DESTROYED, ALIAS_ALLOW_DISABLED, ALIAS_ALLOW_RESERVED,
+    ALIAS_ALLOW_REUSE_IN_QUEST, ALIAS_MATCHING_CLOSEST, ALIAS_MATCHING_IN_LOADED_AREA,
+    ALIAS_OPTIONAL, ALIAS_RESERVES, AliasKind,
+};
+use sky_records::{Lctn, RecordView};
+
+use crate::handle::form_handle;
+use crate::quest::{AliasDef, AliasFill, QuestDef};
+use crate::state::{RefState, State};
+
+/// Plugin index of references created at runtime (created reference
+/// aliases): never a load-order position, and below the alias handle tag.
+pub(crate) const CREATED_PLUGIN: u32 = 0x3FFF_FFFF;
+/// Record header flags of references.
+const FLAG_DELETED: u32 = 0x20;
+const FLAG_PERSISTENT: u32 = 0x400;
+/// Longest parent-location chain followed (guards against cycles).
+const MAX_LOCATION_DEPTH: usize = 64;
+
+/// What a `LCTN` gives conditions and fills.
+#[derive(Debug, Default)]
+struct LocationInfo {
+    parent: Option<GlobalFormId>,
+    /// Special references as (ref type, reference), master then added.
+    special: Vec<(GlobalFormId, GlobalFormId)>,
+}
+
+/// Caches built on first use.
+#[derive(Default)]
+pub(crate) struct Lookups {
+    /// Persistent, non-deleted `REFR`/`ACHR`, in FormID order.
+    persistent: Option<Arc<Vec<GlobalFormId>>>,
+    /// Every `LCTN`, in FormID order.
+    all_locations: Option<Arc<Vec<GlobalFormId>>>,
+    locations: HashMap<GlobalFormId, Arc<LocationInfo>>,
+    cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
+    /// References created so far.
+    created: u32,
+}
+
+/// Condition queries answered from the state, for conditions of `quest`.
+/// With a VM, `GetVMQuestVariable` reads the quest's script variables.
+pub(crate) struct StateQueries<'a> {
+    pub st: &'a mut State,
+    pub quest: GlobalFormId,
+    pub vm: Option<&'a Vm>,
+}
+
+impl StateQueries<'_> {
+    fn alias(&mut self, alias: i32, kind: AliasKind) -> Option<GlobalFormId> {
+        let alias = u32::try_from(alias).ok()?;
+        let slot = self.st.alias_slot(self.quest, alias)?;
+        let a = self.st.aliases.get(slot)?;
+        (a.kind == kind).then_some(a.filled).flatten()
+    }
+}
+
+impl Queries for StateQueries<'_> {
+    fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
+        self.st.global(global)
+    }
+    fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
+        self.st.quests.get(&quest).map_or(0, |q| q.stage)
+    }
+    fn quest_stage_done(&mut self, quest: GlobalFormId, stage: i32) -> bool {
+        let Ok(stage) = u16::try_from(stage) else {
+            return false;
+        };
+        self.st
+            .quests
+            .get(&quest)
+            .is_some_and(|q| q.stages_done.contains(&stage))
+    }
+    fn quest_running(&mut self, quest: GlobalFormId) -> bool {
+        self.st.quests.get(&quest).is_some_and(|q| q.running)
+    }
+    fn quest_completed(&mut self, quest: GlobalFormId) -> bool {
+        self.st.quests.get(&quest).is_some_and(|q| q.completed)
+    }
+    fn quest_variable(&mut self, quest: GlobalFormId, name: &str) -> Option<f32> {
+        let vm = self.vm?;
+        let def = self.st.quest_def(quest)?;
+        def.scripts.iter().find_map(|s| {
+            vm.get_variable(form_handle(quest), &s.name, name)
+                .map(|v| match v {
+                    Value::Int(i) => i as f32,
+                    Value::Float(f) => f,
+                    Value::Bool(b) => f32::from(u8::from(b)),
+                    Value::Object(_) => 1.0,
+                    _ => 0.0,
+                })
+        })
+    }
+    fn alias_ref(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.alias(alias, AliasKind::Reference)
+    }
+    fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.alias(alias, AliasKind::Location)
+    }
+    fn base_object(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.reference(reference)?.base
+    }
+    fn is_disabled(&mut self, reference: GlobalFormId) -> bool {
+        self.st.is_disabled(reference)
+    }
+    fn is_dead(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_dead(actor).unwrap_or(false)
+    }
+    fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
+        self.st.faction_rank(actor, faction)
+    }
+    fn race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.actor_race(actor)
+    }
+    fn is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.st.actor_is_female(actor)
+    }
+    fn is_child(&mut self, actor: GlobalFormId) -> bool {
+        self.st.actor_is_child(actor)
+    }
+    fn level(&mut self, actor: GlobalFormId) -> Option<i32> {
+        self.st.actor_level(actor)
+    }
+    fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.st.keywords(form).contains(&keyword)
+    }
+    fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
+        self.st
+            .reference(reference)
+            .map(|r| r.ref_types.clone())
+            .unwrap_or_default()
+    }
+    fn location_has_ref_type(&mut self, location: GlobalFormId, ref_type: GlobalFormId) -> bool {
+        self.st
+            .location_info(location)
+            .is_some_and(|l| l.special.iter().any(|(t, _)| *t == ref_type))
+    }
+    fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {
+        self.st.cell_refs(cell).contains(&reference)
+    }
+    fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.current_location(reference)
+    }
+    fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.reference(reference)?.editor_location
+    }
+    fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.parent_location(location)
+    }
+    fn linked_ref(
+        &mut self,
+        reference: GlobalFormId,
+        keyword: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        self.st.linked_ref(reference, keyword)
+    }
+    fn random_percent(&mut self) -> i32 {
+        (self.st.next_random() % 100) as i32
+    }
+}
+
+impl State {
+    fn location_info(&mut self, location: GlobalFormId) -> Option<Arc<LocationInfo>> {
+        if let Some(l) = self.lookups.locations.get(&location) {
+            return Some(l.clone());
+        }
+        let order = self.world.load_order();
+        let info = self
+            .world
+            .with_record(location, |info, body| {
+                if info.signature.0 != *b"LCTN" {
+                    return None;
+                }
+                let l = Lctn::decode(body, info.localized).ok()?;
+                let res = |f: sky_records::FormRef| {
+                    f.resolve(order, info.plugin)
+                        .ok()
+                        .filter(|g| *g != GlobalFormId::NULL)
+                };
+                Some(LocationInfo {
+                    parent: l.parent.and_then(res),
+                    special: l
+                        .special_refs()
+                        .iter()
+                        .filter_map(|s| Some((res(s.ref_type)?, res(s.reference)?)))
+                        .collect(),
+                })
+            })
+            .and_then(Result::ok)
+            .flatten()?;
+        let info = Arc::new(info);
+        self.lookups.locations.insert(location, info.clone());
+        Some(info)
+    }
+
+    /// A location's parent (`PNAM`).
+    pub fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
+        self.location_info(location)?.parent
+    }
+
+    /// Whether `location` is `of` or one of its descendants.
+    pub fn location_within(&mut self, location: GlobalFormId, of: GlobalFormId) -> bool {
+        let mut cur = location;
+        for _ in 0..MAX_LOCATION_DEPTH {
+            if cur == of {
+                return true;
+            }
+            match self.parent_location(cur) {
+                Some(p) => cur = p,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Where a reference is: its editor location, as nothing moves between
+    /// locations yet; None for the player.
+    pub fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.reference(reference)?.editor_location
+    }
+
+    /// The linked reference with `keyword` (None: the one without a
+    /// keyword).
+    pub fn linked_ref(
+        &mut self,
+        reference: GlobalFormId,
+        keyword: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        self.reference(reference)?
+            .linked
+            .iter()
+            .find(|(k, _)| *k == keyword)
+            .map(|(_, r)| *r)
+    }
+
+    fn cell_refs(&mut self, cell: GlobalFormId) -> Arc<HashSet<GlobalFormId>> {
+        if let Some(c) = self.lookups.cells.get(&cell) {
+            return c.clone();
+        }
+        let set: HashSet<_> = match self.world.cell_refs(cell) {
+            Ok(v) => v.into_iter().collect(),
+            Err(e) => {
+                self.data_errors.push(format!("{cell:?}: {e}"));
+                HashSet::new()
+            }
+        };
+        let set = Arc::new(set);
+        self.lookups.cells.insert(cell, set.clone());
+        set
+    }
+
+    fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {
+        if let Some(p) = &self.lookups.persistent {
+            return p.clone();
+        }
+        let world = self.world.clone();
+        let mut ids = world.ids_with_signature(*b"REFR");
+        ids.extend(world.ids_with_signature(*b"ACHR"));
+        ids.retain(|&id| {
+            world
+                .with_record(id, |info, _| {
+                    info.flags & FLAG_PERSISTENT != 0 && info.flags & FLAG_DELETED == 0
+                })
+                .and_then(Result::ok)
+                .unwrap_or(false)
+        });
+        ids.sort_unstable();
+        let ids = Arc::new(ids);
+        self.lookups.persistent = Some(ids.clone());
+        ids
+    }
+
+    fn all_locations(&mut self) -> Arc<Vec<GlobalFormId>> {
+        if let Some(l) = &self.lookups.all_locations {
+            return l.clone();
+        }
+        let l = Arc::new(self.world.ids_with_signature(*b"LCTN"));
+        self.lookups.all_locations = Some(l.clone());
+        l
+    }
+
+    /// Whether `conditions` of `quest` pass for `subject`.
+    pub fn evaluate(
+        &mut self,
+        quest: GlobalFormId,
+        conditions: &[Cond],
+        subject: Option<GlobalFormId>,
+        vm: Option<&Vm>,
+    ) -> bool {
+        if conditions.is_empty() {
+            return true;
+        }
+        let mut ev = std::mem::take(&mut self.evaluator);
+        let ok = ev.evaluate(
+            conditions,
+            Subjects::subject(subject),
+            &mut StateQueries {
+                st: self,
+                quest,
+                vm,
+            },
+        );
+        self.evaluator = ev;
+        ok
+    }
+
+    /// The log entry of `stage` to use: the first whose conditions pass,
+    /// run on the player.
+    pub fn choose_log_entry(
+        &mut self,
+        quest: GlobalFormId,
+        stage: u16,
+        vm: Option<&Vm>,
+    ) -> Option<usize> {
+        let def = self.quest_def(quest)?;
+        let stage = def.stage(stage)?;
+        let player = self.player;
+        stage
+            .log_entries
+            .iter()
+            .position(|e| self.evaluate(quest, &e.conditions, Some(player), vm))
+    }
+
+    // ------------------------------------------------------------ fills
+
+    /// Fills the aliases of `quest` in order. When a non-optional alias
+    /// cannot be filled the quest refuses to start: every alias is cleared,
+    /// the failures are counted and false is returned.
+    pub fn fill_aliases(&mut self, quest: GlobalFormId, def: &QuestDef) -> bool {
+        let slots: Vec<_> = def
+            .aliases
+            .iter()
+            .map(|a| self.alias_slot(quest, a.id))
+            .collect();
+        for &s in slots.iter().flatten() {
+            self.aliases[s].filled = None;
+        }
+        let mut failed = Vec::new();
+        for (a, slot) in def.aliases.iter().zip(&slots) {
+            let Some(slot) = *slot else {
+                continue;
+            };
+            if self.aliases[slot].filled.is_none() {
+                let filled = self.fill_alias(quest, a);
+                self.aliases[slot].filled = filled;
+            }
+            let filled = self.aliases[slot].filled;
+            if let (Some(r), Some(into)) = (filled, a.force_into) {
+                let target = u32::try_from(into)
+                    .ok()
+                    .and_then(|i| self.alias_slot(quest, i));
+                if let Some(t) = target {
+                    self.aliases[t].filled = Some(r);
+                }
+            }
+            if filled.is_none() && a.flags & ALIAS_OPTIONAL == 0 {
+                failed.push(a.fill.name());
+            }
+        }
+        if failed.is_empty() {
+            return true;
+        }
+        self.unfilled_aliases += failed.len();
+        for f in failed {
+            *self.unfilled_by_fill.entry(f).or_default() += 1;
+        }
+        for &s in slots.iter().flatten() {
+            self.aliases[s].filled = None;
+        }
+        self.refused_quests.push(quest);
+        false
+    }
+
+    /// The filled value of alias `alias` of `quest` (any kind).
+    fn alias_filled(&mut self, quest: GlobalFormId, alias: i32) -> Option<GlobalFormId> {
+        let alias = u32::try_from(alias).ok()?;
+        let slot = self.alias_slot(quest, alias)?;
+        self.aliases.get(slot)?.filled
+    }
+
+    fn fill_alias(&mut self, quest: GlobalFormId, a: &AliasDef) -> Option<GlobalFormId> {
+        match a.fill {
+            AliasFill::Forced(r) | AliasFill::Location(r) => r,
+            AliasFill::UniqueActor(npc) => self.unique_ref(npc?),
+            AliasFill::External {
+                quest: other,
+                alias,
+            } => self.alias_filled(other?, alias),
+            AliasFill::Create {
+                object, at_alias, ..
+            } => {
+                let at = self.alias_filled(quest, i32::from(at_alias));
+                Some(self.create_ref(object?, at))
+            }
+            AliasFill::LocationAliasRef { alias, ref_type } => {
+                let loc = self.alias_filled(quest, alias)?;
+                let info = self.location_info(loc)?;
+                let candidates: Vec<_> = info
+                    .special
+                    .iter()
+                    .filter(|(t, _)| ref_type.is_none_or(|rt| rt == *t))
+                    .map(|(_, r)| *r)
+                    .collect();
+                if let Some(r) = self.pick(quest, a, &candidates) {
+                    return Some(r);
+                }
+                // Fallback: persistent refs carrying the ref type (XLRT)
+                // whose editor location is the location or a descendant.
+                let rt = ref_type?;
+                let persistent = self.persistent_refs();
+                let mut more = Vec::new();
+                for &r in persistent.iter() {
+                    let Some(state) = self.reference(r) else {
+                        continue;
+                    };
+                    if !state.ref_types.contains(&rt) {
+                        continue;
+                    }
+                    if let Some(l) = state.editor_location
+                        && self.location_within(l, loc)
+                    {
+                        more.push(r);
+                    }
+                }
+                self.pick(quest, a, &more)
+            }
+            AliasFill::RefAliasLocation { alias, keyword } => {
+                let r = self.alias_filled(quest, alias)?;
+                let mut loc = self.current_location(r)?;
+                if let Some(k) = keyword {
+                    let mut found = None;
+                    for _ in 0..MAX_LOCATION_DEPTH {
+                        if self.keywords(loc).contains(&k) {
+                            found = Some(loc);
+                            break;
+                        }
+                        loc = self.parent_location(loc)?;
+                    }
+                    loc = found?;
+                }
+                self.pick(quest, a, &[loc])
+            }
+            AliasFill::FindMatching { near_alias } => {
+                // Without conditions the alias is left for scripts or
+                // other aliases to fill (see the crate docs).
+                if a.conditions.is_empty() && near_alias.is_none() {
+                    return None;
+                }
+                let candidates = match a.kind {
+                    AliasKind::Location => self.all_locations().to_vec(),
+                    AliasKind::Reference => {
+                        let mut c = vec![self.player];
+                        if a.flags & ALIAS_MATCHING_IN_LOADED_AREA == 0 {
+                            c.extend(self.persistent_refs().iter().copied());
+                        }
+                        if let Some(n) = near_alias {
+                            let near = self.alias_filled(quest, n)?;
+                            c.retain(|&r| {
+                                self.reference(r)
+                                    .is_some_and(|s| s.linked.iter().any(|(_, l)| *l == near))
+                            });
+                        }
+                        c
+                    }
+                };
+                self.pick(quest, a, &candidates)
+            }
+            AliasFill::FromEvent => None,
+        }
+    }
+
+    /// The first candidate (or, with "closest", the one nearest the
+    /// player) that the alias may take and whose match conditions pass.
+    fn pick(
+        &mut self,
+        quest: GlobalFormId,
+        a: &AliasDef,
+        candidates: &[GlobalFormId],
+    ) -> Option<GlobalFormId> {
+        let refs = a.kind == AliasKind::Reference;
+        let (taken, reserved) = if refs {
+            self.taken_refs(quest)
+        } else {
+            Default::default()
+        };
+        let closest = refs && a.flags & ALIAS_MATCHING_CLOSEST != 0;
+        let origin = self.reference(self.player).map(|r| r.position);
+        let mut best: Option<(f32, GlobalFormId)> = None;
+        for &c in candidates {
+            if refs && !self.eligible(a.flags, c, &taken, &reserved) {
+                continue;
+            }
+            if !self.evaluate(quest, &a.conditions, Some(c), None) {
+                continue;
+            }
+            if !closest {
+                return Some(c);
+            }
+            let d = match (origin, self.reference(c).map(|r| r.position)) {
+                (Some(o), Some(p)) => (0..3).map(|i| (p[i] - o[i]) * (p[i] - o[i])).sum::<f32>(),
+                _ => f32::INFINITY,
+            };
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, c));
+            }
+        }
+        best.map(|(_, c)| c)
+    }
+
+    /// References already in an alias of `quest`, and those reserved by an
+    /// alias of another running quest.
+    fn taken_refs(&self, quest: GlobalFormId) -> (HashSet<GlobalFormId>, HashSet<GlobalFormId>) {
+        let mut taken = HashSet::new();
+        let mut reserved = HashSet::new();
+        for a in &self.aliases {
+            let Some(r) = a.filled else {
+                continue;
+            };
+            if a.quest == quest {
+                taken.insert(r);
+            } else if a.flags & ALIAS_RESERVES != 0
+                && self.quests.get(&a.quest).is_some_and(|q| q.running)
+            {
+                reserved.insert(r);
+            }
+        }
+        (taken, reserved)
+    }
+
+    fn eligible(
+        &mut self,
+        flags: u32,
+        r: GlobalFormId,
+        taken: &HashSet<GlobalFormId>,
+        reserved: &HashSet<GlobalFormId>,
+    ) -> bool {
+        let allow = |f: u32| flags & f != 0;
+        if taken.contains(&r) && !allow(ALIAS_ALLOW_REUSE_IN_QUEST) {
+            return false;
+        }
+        if reserved.contains(&r) && !allow(ALIAS_ALLOW_RESERVED) {
+            return false;
+        }
+        if !allow(ALIAS_ALLOW_DISABLED) && self.is_disabled(r) {
+            return false;
+        }
+        if !allow(ALIAS_ALLOW_DEAD) && self.is_dead(r) == Some(true) {
+            return false;
+        }
+        !(!allow(ALIAS_ALLOW_DESTROYED) && self.reference(r).is_some_and(|s| s.destroyed))
+    }
+
+    /// A runtime-only reference to `object`, placed at the reference `at`
+    /// (the origin without one). Nothing is spawned yet.
+    fn create_ref(&mut self, object: GlobalFormId, at: Option<GlobalFormId>) -> GlobalFormId {
+        self.lookups.created += 1;
+        let id = GlobalFormId::new(CREATED_PLUGIN, self.lookups.created);
+        let actor = self.form_type(object) == "ActorBase";
+        let position = at
+            .and_then(|r| self.reference(r).map(|s| s.position))
+            .unwrap_or([0.0; 3]);
+        let mut r = RefState::created(if actor { *b"ACHR" } else { *b"REFR" }, Some(object));
+        r.position = position;
+        self.refs.insert(id, Some(r));
+        self.types
+            .insert(id, if actor { "Actor" } else { "ObjectReference" });
+        id
+    }
+}

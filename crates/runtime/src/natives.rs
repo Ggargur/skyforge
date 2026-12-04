@@ -508,6 +508,9 @@ fn random_float(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 /// Every native this crate implements, as `(class, function)`.
 pub const IMPLEMENTED: &[(&str, &str)] = &[
+    ("ObjectReference", "GetCurrentLocation"),
+    ("ObjectReference", "GetLinkedRef"),
+    ("Location", "IsChild"),
     ("Form", "GetFormID"),
     ("Form", "HasKeyword"),
     ("Form", "RegisterForUpdate"),

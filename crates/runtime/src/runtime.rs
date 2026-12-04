@@ -9,7 +9,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{
     Handle, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Value, Vm, VmLog,
 };
-use sky_records::quest::AliasKind;
+use sky_records::quest::{AliasKind, STAGE_SHUT_DOWN};
 use sky_world::World;
 
 use crate::SLICE_OPS;
@@ -66,7 +66,11 @@ pub struct StartupReport {
     pub not_started: usize,
     /// Persistent references with scripts (own or from the base object).
     pub refs_with_scripts: usize,
-    /// Non-optional reference aliases left empty (fill type not supported).
+    /// Start-game-enabled quests refused because a non-optional alias
+    /// could not be filled (counted in `not_started` too).
+    pub refused: usize,
+    /// Non-optional aliases that could not be filled (each refused start
+    /// counts its failed aliases).
     pub unfilled_aliases: usize,
     /// Records that failed to decode.
     pub data_errors: usize,
@@ -92,8 +96,9 @@ pub struct Runtime {
 struct Deferred {
     /// Handles whose properties to fill and that get `OnInit`, in order.
     inits: Vec<(Handle, Vec<ScriptAttach>)>,
-    /// Stage fragments: quest, script, fragment, stop after.
-    fragments: Vec<(GlobalFormId, String, String, bool)>,
+    /// Stages set, in order: their log entries are chosen and fragments
+    /// run once every property is filled.
+    stages: Vec<(GlobalFormId, u16)>,
 }
 
 impl Runtime {
@@ -159,10 +164,18 @@ impl Runtime {
                 continue;
             };
             if def.data.start_game_enabled() {
+                let refused_before = lock(&self.shared).refused_quests.len();
                 if lock(&self.shared).start_quest(q, false) {
                     report.started += 1;
                 } else {
                     report.not_started += 1;
+                    if lock(&self.shared).refused_quests.len() > refused_before {
+                        report.refused += 1;
+                    }
+                    // Like any quest that is not running: scripts attached.
+                    if !def.scripts.is_empty() {
+                        self.attach_quest(q, &def, false);
+                    }
                 }
             } else if !def.scripts.is_empty() {
                 self.attach_quest(q, &def, false);
@@ -189,8 +202,8 @@ impl Runtime {
         for (handle, _) in &d.inits {
             self.vm.send_event(*handle, "OnInit", vec![]);
         }
-        for (quest, script, fragment, stop) in d.fragments {
-            self.run_fragment(quest, &script, &fragment, stop);
+        for (quest, stage) in d.stages {
+            self.stage_set(quest, stage);
         }
         let st = lock(&self.shared);
         report.unfilled_aliases = st.unfilled_aliases;
@@ -333,16 +346,49 @@ impl Runtime {
                     self.vm
                         .send_event(form_handle(target), "OnActivate", vec![arg]);
                 }
-                Command::RunFragment {
-                    quest,
-                    script,
-                    fragment,
-                    stop_after,
-                } => match &mut self.deferred {
-                    Some(d) => d.fragments.push((quest, script, fragment, stop_after)),
-                    None => self.run_fragment(quest, &script, &fragment, stop_after),
+                Command::StageSet { quest, stage } => match &mut self.deferred {
+                    Some(d) => d.stages.push((quest, stage)),
+                    None => self.stage_set(quest, stage),
                 },
             }
+        }
+    }
+
+    /// A stage was set: the first log entry whose conditions pass gives
+    /// the complete/fail flags and the fragment that runs. A stage without
+    /// log entries runs the fragment of entry 0.
+    fn stage_set(&mut self, quest: GlobalFormId, stage: u16) {
+        let (fragment, stop) = {
+            let mut st = lock(&self.shared);
+            let Some(def) = st.quest_def(quest) else {
+                return;
+            };
+            let Some(sd) = def.stage(stage) else {
+                return;
+            };
+            let stop = sd.flags & STAGE_SHUT_DOWN != 0;
+            let entry = if sd.log_entries.is_empty() {
+                Some(0)
+            } else {
+                st.choose_log_entry(quest, stage, Some(&self.vm))
+            };
+            if let Some(e) = entry.and_then(|i| sd.log_entries.get(i)) {
+                let q = st.quest_state(quest);
+                q.completed |= e.completes_quest();
+                q.failed |= e.fails_quest();
+            }
+            let fragment = entry.and_then(|i| {
+                def.fragments
+                    .iter()
+                    .find(|f| f.stage == stage && usize::try_from(f.log_entry) == Ok(i))
+                    .map(|f| (f.script.clone(), f.fragment.clone()))
+            });
+            (fragment, stop)
+        };
+        match fragment {
+            Some((script, f)) => self.run_fragment(quest, &script, &f, stop),
+            None if stop => lock(&self.shared).stop_quest(quest),
+            None => {}
         }
     }
 
@@ -550,6 +596,28 @@ impl Runtime {
     /// The player's reference (`Skyrim.esm:000014`).
     pub fn player(&self) -> GlobalFormId {
         lock(&self.shared).player
+    }
+
+    /// Condition functions the evaluator does not know, by name, with how
+    /// often each was evaluated (such a condition passes).
+    pub fn unknown_condition_functions(&self) -> BTreeMap<String, usize> {
+        lock(&self.shared).evaluator.unknown_functions().clone()
+    }
+
+    /// Quests that refused to start because a non-optional alias could not
+    /// be filled, in order.
+    pub fn refused_quests(&self) -> Vec<GlobalFormId> {
+        lock(&self.shared).refused_quests.clone()
+    }
+
+    /// Non-optional aliases that could not be filled, by fill type.
+    pub fn unfilled_aliases_by_fill(&self) -> BTreeMap<&'static str, usize> {
+        lock(&self.shared).unfilled_by_fill.clone()
+    }
+
+    /// The location filling location alias `alias` of `quest`.
+    pub fn alias_location(&self, quest: GlobalFormId, alias: u32) -> Option<GlobalFormId> {
+        self.alias_ref(quest, alias)
     }
 
     /// Quests currently running.
