@@ -94,9 +94,9 @@ pub trait Queries {
     fn dead_count(&mut self, base: GlobalFormId) -> i32 {
         0
     }
-    /// The cell a reference is in.
-    fn cell(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
-        None
+    /// Whether a reference is in `cell`.
+    fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {
+        false
     }
     fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         None
@@ -278,10 +278,10 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         56 => b(form(p1).is_some_and(|quest| q.quest_running(quest))),
         58 => form(p1).map_or(0.0, |quest| q.quest_stage(quest) as f32),
         59 => b(form(p1).is_some_and(|quest| q.quest_stage_done(quest, number(p2)))),
-        67 => {
-            let cell = form(p1);
-            b(cell.is_some() && on.and_then(|s| q.cell(s)) == cell)
-        }
+        67 => b(match (on, form(p1)) {
+            (Some(s), Some(cell)) => q.in_cell(s, cell),
+            _ => false,
+        }),
         69 => {
             let race = form(p1);
             b(race.is_some() && on.and_then(|s| q.race(s)) == race)

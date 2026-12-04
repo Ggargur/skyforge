@@ -191,8 +191,8 @@ impl Queries for Mock {
     fn location_has_ref_type(&mut self, l: GlobalFormId, t: GlobalFormId) -> bool {
         self.loc_ref_types.contains(&(l, t))
     }
-    fn cell(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
-        self.cells.get(&r).copied()
+    fn in_cell(&mut self, r: GlobalFormId, c: GlobalFormId) -> bool {
+        self.cells.get(&r) == Some(&c)
     }
     fn current_location(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
         self.current.get(&r).copied()
