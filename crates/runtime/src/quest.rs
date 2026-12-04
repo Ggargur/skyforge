@@ -37,7 +37,7 @@ pub struct AliasDef {
 pub struct StageDef {
     pub index: u16,
     pub flags: u8,
-    pub log_entries: Vec<LogEntry>,
+    pub log_entries: Vec<LogEntry<'static>>,
 }
 
 /// A stage fragment: `script.fragment()` runs when `stage` is set and
@@ -140,7 +140,7 @@ impl QuestDef {
                     .map(|s| StageDef {
                         index: s.index,
                         flags: s.flags,
-                        log_entries: s.log_entries.clone(),
+                        log_entries: s.log_entries.iter().map(owned_entry).collect(),
                     })
                     .collect(),
                 objectives: q.objectives.iter().map(|o| o.index).collect(),
@@ -170,6 +170,18 @@ impl QuestDef {
 
     pub fn has_scripts(&self) -> bool {
         !self.scripts.is_empty() || !self.alias_scripts.is_empty()
+    }
+}
+
+fn owned_entry(e: &LogEntry<'_>) -> LogEntry<'static> {
+    LogEntry {
+        flags: e.flags,
+        conditions: e
+            .conditions
+            .iter()
+            .map(|c| c.clone().into_owned())
+            .collect(),
+        next_quest: e.next_quest,
     }
 }
 

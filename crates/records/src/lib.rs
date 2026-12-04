@@ -8,11 +8,13 @@
 //! through a `LoadOrder`.
 
 pub mod actors;
+pub mod condition;
 pub mod error;
 pub mod field;
 pub mod items;
 pub mod land;
 pub mod lists;
+pub mod location;
 pub mod model;
 pub mod quest;
 pub mod social;
@@ -22,6 +24,10 @@ pub mod water;
 pub mod weather;
 pub mod world;
 
+#[cfg(test)]
+mod condition_tests;
+#[cfg(test)]
+mod location_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
@@ -38,6 +44,7 @@ mod water_tests;
 mod weather_tests;
 
 pub use actors::{Npc, Race};
+pub use condition::Condition;
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use items::{
@@ -45,6 +52,7 @@ pub use items::{
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Flst, Lvli};
+pub use location::Lctn;
 pub use model::world_model;
 pub use quest::Qust;
 pub use social::{Fact, Rela};
@@ -114,4 +122,5 @@ typed! {
     Rela(Rela) = b"RELA",
     Flst(Flst) = b"FLST",
     Lvli(Lvli) = b"LVLI",
+    Lctn(Lctn) = b"LCTN",
 }

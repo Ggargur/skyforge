@@ -528,7 +528,8 @@ fn race_cell_refr_stat_ligh() {
     assert_eq!(r.placement.unwrap().rotation[2], 1.5);
     assert_eq!(r.enable_parent.unwrap().parent, FormRef(0x77));
     assert_eq!(r.teleport.unwrap().rotation, [4.0, 5.0, 6.0]);
-    assert_eq!(r.unknown.len(), 1);
+    assert!(r.unknown.is_empty());
+    assert_eq!(r.location_ref_types, vec![FormRef(0x0909_0909)]);
     let achr = rec(b"ACHR", 4, &[sub(b"NAME", &1u32.to_le_bytes())]);
     assert!(Achr::decode(&body(&achr), false).is_ok());
 
