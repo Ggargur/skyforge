@@ -1,0 +1,569 @@
+//! The script host over a synthetic plugin: scripts change what the scene
+//! shows, cells attach and detach scripts as they load and unload.
+//!
+//! No game data and no GPU: the scene is a [`RecordingScene`] and the
+//! cells are handed to the host by hand, as the streamer would.
+
+use std::time::Duration;
+
+use glam::Vec3;
+use sky_esp::Plugin;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_game::adapt::{CellRef, Draw};
+use sky_game::boot::GameLog;
+use sky_game::scripts::{
+    CellKey, FrameInput, GAME_DAYS_PASSED, GAME_HOUR, HostConfig, ScriptHost, TIME_SCALE,
+};
+use sky_game::sink::RecordingScene;
+use sky_game::sky::SkyClock;
+use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
+use sky_papyrus::MemorySource;
+use sky_papyrus::testutil::{Func, Script};
+use sky_render::Aabb;
+use sky_runtime::{Message, Runtime};
+use sky_world::{Transform, World};
+
+const STATIC: u32 = 0x802;
+const ACTIVATOR: u32 = 0x803;
+const LEVER: u32 = 0xA01;
+const TARGET: u32 = 0xA02;
+const HIDDEN: u32 = 0xA03;
+const PARENT: u32 = 0xA04;
+const CHILD: u32 = 0xA05;
+const OPPOSITE: u32 = 0xA06;
+const WATCHED: u32 = 0xA07;
+const MOVER: u32 = 0xA08;
+const DISABLED: u32 = 0x800;
+
+fn gid(local: u32) -> GlobalFormId {
+    GlobalFormId::new(0, local)
+}
+
+// ------------------------------------------------------------ plugin
+
+fn w(s: &str) -> Vec<u8> {
+    let mut v = (s.len() as u16).to_le_bytes().to_vec();
+    v.extend(s.as_bytes());
+    v
+}
+
+/// A VMAD with scripts whose properties are objects: `(script, [(prop, form)])`.
+fn vmad(list: &[(&str, Vec<(&str, u32)>)]) -> Vec<u8> {
+    let mut d = 5i16.to_le_bytes().to_vec();
+    d.extend(2i16.to_le_bytes());
+    d.extend((list.len() as u16).to_le_bytes());
+    for (name, props) in list {
+        d.extend(w(name));
+        d.push(0);
+        d.extend((props.len() as u16).to_le_bytes());
+        for (p, form) in props {
+            d.extend(w(p));
+            d.extend([1, 1]);
+            d.extend(0u16.to_le_bytes());
+            d.extend((-1i16).to_le_bytes());
+            d.extend(form.to_le_bytes());
+        }
+    }
+    d
+}
+
+fn placed(
+    id: u32,
+    flags: u32,
+    base: u32,
+    pos: [f32; 3],
+    parent: Option<(u32, u8)>,
+    v: Option<Vec<u8>>,
+) -> Vec<u8> {
+    let mut b = Vec::new();
+    if let Some(v) = v {
+        b.extend(sub(b"VMAD", &v));
+    }
+    b.extend(sub(b"NAME", &base.to_le_bytes()));
+    if let Some((p, f)) = parent {
+        let mut d = p.to_le_bytes().to_vec();
+        d.extend([f, 0, 0, 0]);
+        b.extend(sub(b"XESP", &d));
+    }
+    let mut data = Vec::new();
+    for f in [pos[0], pos[1], pos[2], 0.0, 0.0, 0.0] {
+        data.extend(f.to_le_bytes());
+    }
+    b.extend(sub(b"DATA", &data));
+    record(b"REFR", flags, id, &b)
+}
+
+fn plugin() -> Vec<u8> {
+    let mut f = tes4(1, 0, &[], None);
+    let mut globs = Vec::new();
+    for (id, name) in [
+        (0x38, "GameHour"),
+        (0x39, "GameDaysPassed"),
+        (0x3A, "TimeScale"),
+    ] {
+        let mut g = sub(b"EDID", &zstr(name));
+        g.extend(sub(b"FNAM", b"f"));
+        g.extend(sub(b"FLTV", &0.0f32.to_le_bytes()));
+        globs.extend(record(b"GLOB", 0, id, &g));
+    }
+    f.extend(group(*b"GLOB", 0, &globs));
+    f.extend(group(
+        *b"STAT",
+        0,
+        &record(b"STAT", 0, STATIC, &sub(b"EDID", &zstr("Thing"))),
+    ));
+    f.extend(group(
+        *b"ACTI",
+        0,
+        &record(b"ACTI", 0, ACTIVATOR, &sub(b"EDID", &zstr("Lever"))),
+    ));
+    let lever = vmad(&[(
+        "Lever",
+        vec![("Target", TARGET), ("Hidden", HIDDEN), ("Parent", PARENT)],
+    )]);
+    let refs = [
+        placed(LEVER, 0, ACTIVATOR, [100.0, 0.0, 0.0], None, Some(lever)),
+        placed(TARGET, 0, STATIC, [1000.0, 0.0, 0.0], None, None),
+        placed(HIDDEN, DISABLED, STATIC, [1100.0, 0.0, 0.0], None, None),
+        placed(PARENT, 0, STATIC, [1200.0, 0.0, 0.0], None, None),
+        placed(
+            CHILD,
+            0,
+            STATIC,
+            [1300.0, 0.0, 0.0],
+            Some((PARENT, 0)),
+            None,
+        ),
+        placed(
+            OPPOSITE,
+            0,
+            STATIC,
+            [1400.0, 0.0, 0.0],
+            Some((PARENT, 1)),
+            None,
+        ),
+        placed(
+            WATCHED,
+            0,
+            STATIC,
+            [1500.0, 0.0, 0.0],
+            None,
+            Some(vmad(&[("CellWatch", vec![])])),
+        ),
+        placed(
+            MOVER,
+            0,
+            ACTIVATOR,
+            [0.0, 100.0, 0.0],
+            None,
+            Some(vmad(&[("Mover", vec![])])),
+        ),
+    ]
+    .concat();
+    let label = 0x900u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
+    contents.extend(group(label, 6, &group(label, 9, &refs)));
+    let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    f
+}
+
+// ----------------------------------------------------------- scripts
+
+fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
+    Func::new(ret).params(params).native()
+}
+
+fn event(code: &str) -> Func {
+    Func::new("None")
+        .locals(&[("::NoneVar", "None")])
+        .code(code)
+}
+
+fn trace(text: &str) -> String {
+    format!("CallStatic Debug Trace ::NoneVar \"{text}\" 0")
+}
+
+fn scripts() -> Vec<Script> {
+    let b = ("b", "Bool");
+    let f = ("f", "Float");
+    let obj_prop = |s: Script, name: &str| {
+        let var = format!("::{name}_var");
+        s.var(&var, "ObjectReference", "none")
+            .auto_prop(name, "ObjectReference", &var)
+    };
+    let lever = ["Target", "Hidden", "Parent"]
+        .into_iter()
+        .fold(Script::new("Lever").extends("ObjectReference"), obj_prop)
+        .func(
+            "",
+            "OnActivate",
+            event(
+                "CallMethod Disable ::Target_var ::NoneVar false\n\
+                 CallMethod Enable ::Hidden_var ::NoneVar false\n\
+                 CallMethod Disable ::Parent_var ::NoneVar false",
+            )
+            .params(&[("a", "ObjectReference")]),
+        );
+    vec![
+        Script::new("Form"),
+        Script::new("ObjectReference")
+            .extends("Form")
+            .func("", "Enable", nat("None", &[b]))
+            .func("", "Disable", nat("None", &[b]))
+            .func(
+                "",
+                "SetPosition",
+                nat("None", &[f, ("g", "Float"), ("h", "Float")]),
+            ),
+        Script::new("Actor").extends("ObjectReference"),
+        Script::new("Debug").func(
+            "",
+            "Trace",
+            nat("None", &[("s", "String"), ("i", "Int")]).global(),
+        ),
+        lever,
+        Script::new("Mover").extends("ObjectReference").func(
+            "",
+            "OnActivate",
+            event("CallMethod SetPosition self ::NoneVar 1.0 2.0 3.0")
+                .params(&[("a", "ObjectReference")]),
+        ),
+        Script::new("CellWatch")
+            .extends("ObjectReference")
+            .var("::loads", "Int", "0")
+            .func("", "OnInit", event(&trace("init")))
+            .func("", "OnCellAttach", event(&trace("cell attach")))
+            .func("", "OnCellDetach", event(&trace("cell detach")))
+            .func("", "OnUnload", event(&trace("unload")))
+            .func(
+                "",
+                "OnLoad",
+                Func::new("None")
+                    .locals(&[("::NoneVar", "None"), ("s", "String")])
+                    .code(
+                        "IAdd ::loads ::loads 1\nCast s ::loads\nStrCat s \"load \" s\n\
+                         CallStatic Debug Trace ::NoneVar s 0",
+                    ),
+            ),
+    ]
+}
+
+fn world() -> std::sync::Arc<World<'static>> {
+    let bytes: &'static [u8] = Vec::leak(plugin());
+    let info = PluginInfo::from_bytes("Game.esm", bytes).expect("info");
+    let (order, report) = LoadOrder::build(vec![info], &["Game.esm".to_owned()]);
+    assert!(report.is_clean(), "{report:?}");
+    let plugin = Plugin::from_bytes(bytes).expect("plugin");
+    std::sync::Arc::new(World::build(order, vec![plugin]).expect("world"))
+}
+
+fn runtime(log: GameLog) -> Runtime {
+    let mut src = MemorySource::default();
+    for s in scripts() {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(world(), src, log);
+    rt.start_new_game().expect("startup");
+    rt
+}
+
+// ------------------------------------------------------------- cells
+
+fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -> CellRef {
+    CellRef {
+        id: gid(id),
+        draw: Some(Draw {
+            model: model.to_owned(),
+            transform: Transform {
+                position: [x, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0],
+                scale: 1.0,
+            },
+        }),
+        light: None,
+        enable_parent: parent.map(gid),
+        initially_disabled: disabled,
+        // Statics cannot be picked; the others can.
+        activatable: model.contains("lever"),
+    }
+}
+
+/// The fixture cell as the loader would list it. The mover sits on the Y axis.
+fn cell() -> Vec<CellRef> {
+    let mut mover = cell_ref(MOVER, "meshes/lever2.nif", 0.0, false, None);
+    if let Some(d) = mover.draw.as_mut() {
+        d.transform.position = [0.0, 100.0, 0.0];
+    }
+    vec![
+        cell_ref(LEVER, "meshes/lever.nif", 100.0, false, None),
+        cell_ref(TARGET, "meshes/target.nif", 1000.0, false, None),
+        cell_ref(HIDDEN, "meshes/hidden.nif", 1100.0, true, None),
+        cell_ref(PARENT, "meshes/parent.nif", 1200.0, false, None),
+        cell_ref(CHILD, "meshes/child.nif", 1300.0, false, Some(PARENT)),
+        cell_ref(OPPOSITE, "meshes/opposite.nif", 1400.0, false, Some(PARENT)),
+        cell_ref(WATCHED, "meshes/watched.nif", 1500.0, false, None),
+        mover,
+    ]
+}
+
+fn input() -> FrameInput {
+    FrameInput {
+        dt: Duration::from_millis(16),
+        clock: SkyClock::new(8.0, 20.0),
+        player: Vec3::ZERO,
+        yaw: 0.0,
+    }
+}
+
+fn scene() -> RecordingScene {
+    RecordingScene {
+        bounds: Some(Aabb {
+            min: Vec3::splat(-5.0),
+            max: Vec3::splat(5.0),
+        }),
+        ..RecordingScene::default()
+    }
+}
+
+/// A host with the runtime running over the cell, settled.
+fn started() -> (ScriptHost, RecordingScene, GameLog) {
+    let log = GameLog::new(None).expect("log");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(log.clone()));
+    let mut scene = scene();
+    host.cell_loaded(CellKey::Interior, cell());
+    settle(&mut host, &mut scene);
+    (host, scene, log)
+}
+
+fn settle(host: &mut ScriptHost, scene: &mut RecordingScene) {
+    for _ in 0..100 {
+        let r = host.frame(scene, &input());
+        if r.jobs_pending == 0 && r.ops == 0 {
+            return;
+        }
+    }
+    panic!("scripts did not settle");
+}
+
+fn shown(scene: &RecordingScene) -> Vec<String> {
+    let mut v: Vec<String> = scene
+        .instances
+        .iter()
+        .map(|i| {
+            i.model
+                .trim_start_matches("meshes/")
+                .trim_end_matches(".nif")
+                .to_owned()
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn traces(host: &mut ScriptHost) -> Vec<String> {
+    host.runtime_mut()
+        .expect("runtime")
+        .take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------- tests
+
+#[test]
+fn visibility_comes_from_the_runtime_not_the_static_flag() {
+    let (host, scene, log) = started();
+    // `hidden` starts disabled; `opposite` follows its enabled parent the
+    // other way, which the static flag cannot know.
+    assert_eq!(
+        shown(&scene),
+        ["child", "lever", "lever2", "parent", "target", "watched"]
+    );
+    assert!(!host.is_shown(gid(HIDDEN)) && !host.is_shown(gid(OPPOSITE)));
+    let stats = host.stats();
+    // Only `opposite` differs from what the flags said.
+    assert_eq!(stats.load_corrections, 1);
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+#[test]
+fn a_script_disabling_a_reference_hides_its_instance() {
+    let (mut host, mut scene, log) = started();
+    // The camera looks along +X at the lever.
+    let hit = host
+        .activate(Vec3::ZERO, Vec3::X, &scene)
+        .expect("lever in reach");
+    assert_eq!(hit.target, gid(LEVER));
+    assert_eq!(hit.handlers, 1);
+    settle(&mut host, &mut scene);
+    // Target disabled; hidden enabled; parent disabled, so its child
+    // follows and the opposite child appears.
+    assert_eq!(
+        shown(&scene),
+        ["hidden", "lever", "lever2", "opposite", "watched"]
+    );
+    assert!(host.stats().script_changes >= 4);
+    let changes = host.runtime().expect("runtime").enable_changes();
+    assert_eq!(changes.references, 3);
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+#[test]
+fn a_script_moving_a_reference_moves_its_instance() {
+    let (mut host, mut scene, _log) = started();
+    let before = host.shown_transform(gid(MOVER)).expect("shown");
+    assert_eq!(before.w_axis.truncate(), Vec3::new(0.0, 100.0, 0.0));
+    let hit = host
+        .activate(Vec3::ZERO, Vec3::Y, &scene)
+        .expect("mover in reach");
+    assert_eq!(hit.target, gid(MOVER));
+    settle(&mut host, &mut scene);
+    let after = host.shown_transform(gid(MOVER)).expect("shown");
+    assert_eq!(after.w_axis.truncate(), Vec3::new(1.0, 2.0, 3.0));
+    // One instance moved, none duplicated or lost.
+    assert_eq!(scene.count("meshes/lever2.nif"), 1);
+    assert_eq!(scene.instances.len(), 6);
+}
+
+#[test]
+fn nothing_in_reach_activates_nothing() {
+    let (mut host, scene, _log) = started();
+    assert!(host.activate(Vec3::ZERO, Vec3::NEG_X, &scene).is_none());
+    assert!(host.activate(Vec3::ZERO, Vec3::Z, &scene).is_none());
+    assert_eq!(host.stats().activations, 0);
+}
+
+#[test]
+fn a_cell_load_attaches_scripts_and_sends_events_then_unload_detaches_keeping_state() {
+    let (mut host, mut scene, log) = started();
+    // The watched reference was attached by the load, not at startup.
+    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1"]);
+    let stats = host.stats();
+    assert_eq!(stats.refs_loaded, 8);
+    assert!(stats.scripted_refs >= 2, "{stats:?}");
+
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    assert!(scene.instances.is_empty(), "instances left behind");
+    assert_eq!(host.reference_count(), 0);
+    assert_eq!(traces(&mut host), ["cell detach", "unload"]);
+    assert_eq!(host.stats().refs_unloaded, 8);
+    assert!(
+        !host
+            .runtime()
+            .expect("runtime")
+            .is_reference_loaded(gid(WATCHED))
+    );
+
+    // Back again: no second OnInit, the load counter kept its value.
+    host.cell_loaded(CellKey::Interior, cell());
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["cell attach", "load 2"]);
+    assert_eq!(scene.instances.len(), 6);
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+#[test]
+fn a_cell_shown_before_the_runtime_is_reconciled_when_it_arrives() {
+    let mut host = ScriptHost::new(HostConfig::default());
+    let mut scene = scene();
+    host.cell_loaded(CellKey::Interior, cell());
+    host.frame(&mut scene, &input());
+    // By the static flag: only the initially disabled one is missing.
+    assert_eq!(scene.instances.len(), 7);
+    assert!(host.is_shown(gid(OPPOSITE)));
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    settle(&mut host, &mut scene);
+    assert_eq!(scene.instances.len(), 6);
+    assert!(!host.is_shown(gid(OPPOSITE)));
+    assert_eq!(traces(&mut host), ["init", "cell attach", "load 1"]);
+}
+
+#[test]
+fn cell_work_is_spread_over_frames_by_the_budget() {
+    // A zero budget still moves one reference per frame.
+    let cfg = HostConfig {
+        attach_budget: Duration::ZERO,
+        ..HostConfig::default()
+    };
+    let mut host = ScriptHost::new(cfg);
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    let mut scene = scene();
+    host.cell_loaded(CellKey::Interior, cell());
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        let r = host.frame(&mut scene, &input());
+        assert!(r.refs_processed <= 1, "{r:?}");
+        seen.push(scene.instances.len());
+    }
+    // The cell fills in gradually, in order, and ends complete.
+    assert!(seen.windows(2).all(|p| p[0] <= p[1]), "{seen:?}");
+    assert!(seen[0] < 6, "everything appeared in the first frame");
+    settle(&mut host, &mut scene);
+    assert_eq!(scene.instances.len(), 6);
+}
+
+#[test]
+fn unloading_a_cell_whose_work_is_still_queued_drops_that_work() {
+    let cfg = HostConfig {
+        attach_budget: Duration::ZERO,
+        ..HostConfig::default()
+    };
+    let mut host = ScriptHost::new(cfg);
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    let mut scene = scene();
+    host.cell_loaded(CellKey::Interior, cell());
+    host.frame(&mut scene, &input());
+    host.frame(&mut scene, &input());
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    assert!(scene.instances.is_empty());
+    // Only the references the runtime saw were unloaded in it.
+    let s = host.stats();
+    assert!(s.refs_loaded < 8, "{s:?}");
+    assert!(
+        !host
+            .runtime()
+            .expect("runtime")
+            .is_reference_loaded(gid(MOVER))
+    );
+}
+
+#[test]
+fn the_game_clock_drives_the_runtime_globals() {
+    let (mut host, mut scene, _log) = started();
+    let mut clock = SkyClock::new(8.0, 20.0);
+    // One real minute at 20 game seconds per second is 20 game minutes.
+    for _ in 0..60 {
+        clock.advance(1.0);
+        host.frame(&mut scene, &FrameInput { clock, ..input() });
+    }
+    let rt = host.runtime().expect("runtime");
+    let hour = rt.global(gid(GAME_HOUR)).expect("GameHour");
+    assert!((hour - (8.0 + 20.0 / 60.0)).abs() < 0.01, "{hour}");
+    assert_eq!(rt.global(gid(TIME_SCALE)), Some(20.0));
+    let days = rt.global(gid(GAME_DAYS_PASSED)).expect("days");
+    assert!((days - (8.0 + 20.0 / 60.0) / 24.0).abs() < 1e-3, "{days}");
+}
+
+#[test]
+fn the_player_follows_the_camera() {
+    let (mut host, mut scene, _log) = started();
+    let input = FrameInput {
+        player: Vec3::new(10.0, 20.0, 30.0),
+        yaw: 0.0,
+        ..input()
+    };
+    host.frame(&mut scene, &input);
+    let rt = host.runtime().expect("runtime");
+    let p = rt.placement(rt.player()).expect("player");
+    assert_eq!(p.position, [10.0, 20.0, 30.0]);
+    // Yaw 0 looks along +X, which is a compass heading of 90 degrees.
+    assert!((p.angle[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+}

@@ -409,6 +409,15 @@ impl State {
     /// relates them), -1 rival, -2 foe, -3 enemy, -4 archnemesis.
     pub fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<i32> {
         let (ba, bb) = (self.actor_base(a)?, self.actor_base(b)?);
+        self.ensure_relationships();
+        let map = self.actors.relationships.as_ref()?;
+        let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));
+        Some(code.map_or(0, |&c| (4 - i32::from(c)).clamp(-4, 4)))
+    }
+
+    /// Reads every `RELA` once (about 100 ms over the vanilla masters);
+    /// the first `GetRelationshipRank` would otherwise stall a frame.
+    pub fn ensure_relationships(&mut self) {
         if self.actors.relationships.is_none() {
             let world = self.world.clone();
             let order = world.load_order();
@@ -425,8 +434,5 @@ impl State {
             }
             self.actors.relationships = Some(map);
         }
-        let map = self.actors.relationships.as_ref()?;
-        let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));
-        Some(code.map_or(0, |&c| (4 - i32::from(c)).clamp(-4, 4)))
     }
 }

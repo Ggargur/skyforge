@@ -27,14 +27,14 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
 | `sky-pex` | Papyrus PEX (compiled script) reader, writer (byte-exact round trip) and disassembler |
 | `sky-papyrus` | Papyrus VM core: lazy script linking, values and casts, all 36 opcodes, states, events, natives, latent waits, green-thread scheduler with a per-frame budget |
-| `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, alias fills, new-game quest startup and the core Papyrus natives |
+| `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, alias fills, new-game quest startup, cell load/unload events and the core Papyrus natives |
 | `sky-conditions` | `CTDA` condition evaluator over a query trait (OR binds tighter than AND); the condition functions vanilla quests use most |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
 | `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` with log entries and alias fill types, `CTDA` conditions with the xEdit function table, `LCTN`, `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`); localized string tables |
 | `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 | `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming |
-| `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the `skyforge-viewer` CLI |
+| `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the script host that runs `sky-runtime` in the frame loop; the `skyforge-viewer` CLI |
 
 ## Renderer
 
@@ -74,11 +74,14 @@ Exteriors have a sky and weather: the worldspace's climate (`WRLD` `CNAM`, `CLMT
 Water: every exterior cell with the has-water flag gets a plane at its `XCLW` height (else the worldspace `DNAM` default, hidden under the land when below it); interiors with the flag use `XCLW`. The type is `XCWT`, else the worldspace `NAM2`, else `DefaultWater`. The water pass runs after the opaque pass with the depth buffer bound read-only: shallow-to-deep colour by water thickness, three scrolling noise-normal layers from the `WATR` wind directions and speeds, fresnel between the body colour and the sky (time-of-day colours) tinted by the reflection colour, sun specular and water fog. Shapes with `BSWaterShaderProperty` use the same shading with `DefaultWater`. Screen-space reflections, refraction and the weather water multiplier are not done; the `WATR` `DNAM` fields other than colours, wind and fog are partly guessed (see `sky_records::water`). Distant LOD and grass are not drawn yet.
 
 The camera spawns at the first `XMarkerHeading`/`COCMarkerHeading`, else the
-centre of the placed references. Initially-disabled references are hidden;
-enable-parent logic needs the script phase. Cell fog (XCLL near/far, colours, power, max) is drawn in every pass and the clear colour is the far fog colour; the formula is documented on `sky_render::Fog`.
+centre of the placed references. With scripts running (the default for `--cell` and
+`--worldspace`) whether a reference shows, and where, comes from the script runtime:
+initially-disabled and enable-parent references, and whatever scripts enable, disable
+or move. With `--no-scripts` only the initially-disabled flag hides a reference. Cell fog (XCLL near/far, colours, power, max) is drawn in every pass and the clear colour is the far fog colour; the formula is documented on `sky_render::Fog`.
 
 WASD to move, Space/C up and down, Shift to go faster, hold a mouse button to look
-around, L toggles a torch light, Esc quits. Meshes and textures load on worker
+around, E activates the reference under the crosshair (sends `OnActivate`), L toggles a
+torch light, Esc quits. Meshes and textures load on worker
 threads and appear when they are ready, so the frame loop never waits on IO.
 The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
 `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`;
@@ -107,6 +110,34 @@ semantics the public docs leave open are listed in the crate docs.
 SKYRIM_DATA=... cargo test -p sky-runtime --release --test real_data -- --ignored --nocapture
 # Count the condition functions and alias fill types vanilla quests use:
 SKYRIM_DATA=... cargo test -p sky-conditions --release --test usage -- --ignored --nocapture
+```
+
+### Scripts in the viewer
+
+With `--cell` or `--worldspace` the viewer runs Papyrus scripts in the frame loop;
+`--no-scripts` turns them off. The runtime starts a new game on a worker thread (about
+1.4 s over the vanilla masters), so the window and the first frame never wait for it;
+cells that stream in before it is ready show by their record flags and are reconciled when it
+arrives. After that every frame gives the VM at most 1.2 ms (`fUpdateBudgetMS`) and cell
+work at most 1 ms:
+
+- the scripts of non-persistent references attach when their cell loads (`OnInit` once, then
+  `OnCellAttach` and `OnLoad`; `OnLoad` only for enabled references, since it means the 3D is
+  there) and get `OnCellDetach`/`OnUnload` when it unloads, with their state and update
+  registrations kept for the next load;
+- what scripts enable, disable or move shows in the scene on the next frame, enable parents
+  and lights included;
+- the game clock is the sky's (`--hour`, `--time-scale`) and feeds `GameHour`,
+  `GameDaysPassed` and `TimeScale`; the camera is the player;
+- `E` sends `OnActivate` to the reference the crosshair ray enters first (a ray against the
+  bounds of the shown instances, up to 512 units, statics excluded);
+- on exit a summary lists script time per frame (p50/p99/max), cells and references handled,
+  Papyrus errors and the unbound natives scripts called; `--papyrus-log <file>` writes every
+  log entry to a file; `--max-frames N` exits after N frames for timing runs.
+
+```sh
+# Headless run over the real data (Whiterun's exterior, then the Bannered Mare), no GPU:
+SKYRIM_DATA=... cargo test -p sky-game --release --test scripts_real -- --ignored --nocapture
 ```
 
 ## Roadmap

@@ -166,6 +166,36 @@
 //!   the script) is counted in
 //!   [`RuntimeStats::unfilled_properties`].
 //!
+//! Cells (for a host that streams them, see [`Runtime::reference_loaded`]):
+//!
+//! - Scripts of a non-persistent reference attach when its cell loads, not
+//!   at startup; `OnInit` is sent once, on that first attach.
+//! - Order on a load: `OnInit` (first time only), `OnCellAttach`, `OnLoad`;
+//!   on an unload: `OnCellDetach`, `OnUnload`. Each goes to the
+//!   reference's scripts and then to the aliases holding it. The CK wiki
+//!   describes the events but not their order relative to each other or
+//!   to `OnInit`, so this order is an unverified choice. A reference with
+//!   no scripts and no alias gets nothing; a deleted one is never loaded.
+//! - `OnLoad`/`OnUnload` mean "the 3D is there", which only an enabled
+//!   reference has: a disabled reference gets `OnCellAttach` but no
+//!   `OnLoad` until a script enables it, and `OnUnload` when a script
+//!   disables it (and on a cell unload only if it had been sent `OnLoad`).
+//!   Only `Enable`/`Disable` on the reference itself is followed; a child
+//!   whose enable parent flips gets no `OnLoad`/`OnUnload` (gap). Vanilla
+//!   needs this: `CWArrowVolleyParentScript` starts a loop on `OnLoad`
+//!   that would otherwise run in every Whiterun frame.
+//! - "Detached" means not live: the script instances and their variables
+//!   stay in the VM, so a reload finds the state as it was, and there is
+//!   no second `OnInit` (unverified: the original may serialise the
+//!   instance and re-create it). Persistent references are attached at
+//!   startup and also get the load events when their cell is shown.
+//! - Update registrations of an unloaded reference wait (the original's
+//!   behaviour is unverified): a reference registration due meanwhile
+//!   fires once on the first [`Runtime::update`] after the reload.
+//! - [`Runtime::take_changed_references`] lists references scripts
+//!   enabled, disabled, moved or turned, and [`Runtime::activate`] is the
+//!   player's activate key.
+//!
 //! Factions, actors and relationships:
 //!
 //! - Faction membership starts from the base `NPC_` `SNAM` list (template
@@ -293,7 +323,9 @@ pub use forms::{EventKind, LeveledAddition};
 pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
-pub use runtime::{RefInfo, Runtime, RuntimeStats, StartupReport};
+pub use runtime::{
+    EnableChanges, LoadedRef, Placement, RefInfo, Runtime, RuntimeStats, StartupReport,
+};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
 

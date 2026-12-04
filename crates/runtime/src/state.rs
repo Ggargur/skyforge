@@ -4,7 +4,7 @@
 //! attaching scripts on quest start) is queued as a [`Command`] that the
 //! runtime applies between VM slices.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use sky_esp::Subrecords;
@@ -211,6 +211,22 @@ pub(crate) struct State {
     pub(crate) actors: ActorData,
     /// Form lists, leveled lists, location data, registrations.
     pub(crate) forms: FormData,
+    /// References scripts enabled, disabled, moved or turned since the
+    /// caller last took them.
+    changed: BTreeSet<GlobalFormId>,
+    /// Enable/Disable calls that flipped a reference's state, and the
+    /// distinct references they flipped.
+    pub(crate) enable_flips: usize,
+    enable_flipped: HashSet<GlobalFormId>,
+    /// References whose cell is loaded (see `Runtime::reference_loaded`).
+    pub(crate) loaded_refs: HashSet<GlobalFormId>,
+    /// Objects whose cell unloaded: their update registrations wait.
+    pub(crate) paused: HashSet<Handle>,
+    /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
+    pub(crate) three_d: HashSet<GlobalFormId>,
+    /// References flipped by Enable/Disable that the runtime has not yet
+    /// looked at for `OnLoad`/`OnUnload`.
+    pub(crate) flipped: Vec<GlobalFormId>,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -259,7 +275,38 @@ impl State {
             clock_game: 0.0,
             actors: ActorData::default(),
             forms: FormData::default(),
+            changed: BTreeSet::new(),
+            enable_flips: 0,
+            enable_flipped: HashSet::new(),
+            loaded_refs: HashSet::new(),
+            paused: HashSet::new(),
+            three_d: HashSet::new(),
+            flipped: Vec::new(),
         }
+    }
+
+    // ------------------------------------------------------ change journal
+
+    /// Notes that scripts changed a reference's visibility or placement.
+    pub fn note_changed(&mut self, id: GlobalFormId) {
+        self.changed.insert(id);
+    }
+
+    /// Notes an Enable/Disable that flipped `id`.
+    pub fn note_enable_flip(&mut self, id: GlobalFormId) {
+        self.enable_flips += 1;
+        self.enable_flipped.insert(id);
+        self.changed.insert(id);
+        self.flipped.push(id);
+    }
+
+    pub fn enable_flipped_refs(&self) -> usize {
+        self.enable_flipped.len()
+    }
+
+    /// The changed references in FormID order, clearing the journal.
+    pub fn take_changed(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut self.changed).into_iter().collect()
     }
 
     // ------------------------------------------------------------- forms
@@ -810,8 +857,12 @@ impl State {
     /// repeating ones (one event per check even if several periods passed).
     pub fn due_updates(&mut self) -> Vec<(Handle, String, &'static str)> {
         let (real, game) = (self.clock_real, self.clock_game);
+        let paused = &self.paused;
         let mut out = Vec::new();
         self.timers.retain_mut(|t| {
+            if paused.contains(&t.handle) {
+                return true;
+            }
             let now = if t.game_time { game } else { real };
             if now < t.due {
                 return true;

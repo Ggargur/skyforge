@@ -395,6 +395,12 @@ impl Scene {
             .reduce(|a, b| a.union(&b))
     }
 
+    /// Local bounds of a resident model (`None` while it loads or when it
+    /// failed); the box of one instance is this box under its transform.
+    pub fn model_aabb(&self, model: &str) -> Option<Aabb> {
+        self.model_bounds.get(&normalize_path(model)).copied()
+    }
+
     pub fn stats(&self) -> StreamStats {
         self.stats
     }

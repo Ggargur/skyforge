@@ -1,0 +1,911 @@
+//! Papyrus scripts in the game loop: the glue between [`sky_runtime`] and
+//! the streamed scene.
+//!
+//! [`ScriptHost`] owns the [`Runtime`] and the per-reference state of every
+//! loaded cell. The viewer calls [`ScriptHost::cell_loaded`] and
+//! [`ScriptHost::cell_unloaded`] as cells stream in and out, and
+//! [`ScriptHost::frame`] once per frame.
+//!
+//! # Frame budget
+//!
+//! Nothing here blocks the frame. A frame runs the VM for at most
+//! [`HostConfig::vm_budget`] (the original's `fUpdateBudgetMS`, 1.2 ms) and
+//! the per-reference work of cells loading and unloading for at most
+//! [`HostConfig::attach_budget`] (at least one reference, so work always
+//! advances). The runtime is built on a worker thread
+//! ([`crate::boot::spawn_boot`]) and handed over with
+//! [`ScriptHost::set_runtime`]; it then lives on the main thread. It is
+//! `Send` but not shared, so there are no locks around the VM.
+//!
+//! # What a cell does
+//!
+//! - **Load**: every reference of the cell is entered into the table. With
+//!   the runtime running, each reference (a few per frame) gets
+//!   [`Runtime::reference_loaded`] (scripts attached on first sight,
+//!   `OnInit`, `OnCellAttach`, `OnLoad`) and is shown only if the
+//!   *runtime* says it is enabled, at the position the runtime says. So a
+//!   reference a script disabled before its cell loaded never appears.
+//!   While the runtime is still starting, the cell is shown by the static
+//!   flag (initially disabled hides) so the world appears at once, and the
+//!   references are reconciled when the runtime arrives.
+//! - **Unload**: the cell's instances and lights go away at once; each
+//!   reference gets [`Runtime::reference_unloaded`] (`OnCellDetach`,
+//!   `OnUnload`). Script state is kept (see the `sky-runtime` docs), so a
+//!   reload continues where it stopped.
+//! - **Changes**: references scripts enable, disable, move or turn
+//!   ([`Runtime::take_changed_references`]) are re-shown; children of an
+//!   enable parent follow it, chains included.
+//!
+//! # Game clock
+//!
+//! The clock is the viewer's [`SkyClock`] (the same one that drives the
+//! sky, or a plain one in interiors): its game time advances the VM's game
+//! clock, and `GameHour`, `GameDaysPassed` and `TimeScale` of `Skyrim.esm`
+//! are set from it every frame. `GameDaysPassed` is the start hour plus the
+//! elapsed game time, in days (the original's starting value is unverified).
+//!
+//! # Unverified choices
+//!
+//! - Event order and meaning (`OnCellAttach`, `OnLoad`, `OnCellDetach`,
+//!   `OnUnload`, `OnLoad` only for enabled references, state kept while
+//!   unloaded, update registrations paused): see the `sky-runtime` docs.
+//! - The cell's references load in the order the cell lists them, a few
+//!   per frame, so a script on one reference can run before a neighbour's
+//!   scripts are attached (the original loads a cell's objects together).
+//! - The activate key reaches [`pick::ACTIVATE_REACH`] units, picks the first
+//!   box the ray enters (not one it starts inside) and skips statics; there
+//!   is no other activation filter (no activate text, no blocked or locked
+//!   state, no default processing: a door does not open).
+//! - `GameDaysPassed` starts at the start hour over 24.
+//!
+//! # Not done
+//!
+//! The player is the camera: its position and heading are copied to the
+//! player reference every frame. There is no cell transition logic, so
+//! `OnLoad` of the cell the player is in is not special.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+use glam::{Mat4, Vec3};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::DEFAULT_UPDATE_BUDGET;
+use sky_render::{Instance, PointLight};
+use sky_runtime::{Placement, Runtime};
+use sky_world::Transform;
+
+use crate::adapt::{CellRef, Draw, model_matrix};
+use crate::pick;
+use crate::sink::SceneSink;
+use crate::sky::SkyClock;
+use crate::stream::Grid;
+
+/// Local ids in `Skyrim.esm` of the clock globals.
+pub const GAME_HOUR: u32 = 0x38;
+pub const GAME_DAYS_PASSED: u32 = 0x39;
+pub const TIME_SCALE: u32 = 0x3A;
+
+/// Per-frame time for cell work (attaching scripts, sending events).
+pub const ATTACH_BUDGET: Duration = Duration::from_micros(1000);
+
+/// Frame times kept for [`ScriptHost::frame_percentiles`].
+const TIMES_KEPT: usize = 1 << 14;
+
+/// A loaded cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CellKey {
+    Interior,
+    Grid(Grid),
+}
+
+/// Budgets of one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostConfig {
+    /// Wall time the VM may run per frame.
+    pub vm_budget: Duration,
+    /// Wall time cells loading and unloading may take per frame.
+    pub attach_budget: Duration,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        HostConfig {
+            vm_budget: DEFAULT_UPDATE_BUDGET,
+            attach_budget: ATTACH_BUDGET,
+        }
+    }
+}
+
+/// What the viewer tells the host every frame.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameInput {
+    /// Real time since the previous frame.
+    pub dt: Duration,
+    /// Game time: the sky's clock, or the viewer's own in interiors.
+    pub clock: SkyClock,
+    /// The camera, which stands in for the player.
+    pub player: Vec3,
+    /// Camera yaw (see [`crate::adapt`]).
+    pub yaw: f32,
+}
+
+/// What one [`ScriptHost::frame`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameReport {
+    /// Wall time of the whole call.
+    pub elapsed: Duration,
+    /// VM instructions run.
+    pub ops: u64,
+    /// References loaded or unloaded in the runtime.
+    pub refs_processed: usize,
+    /// Cell work still waiting.
+    pub jobs_pending: usize,
+}
+
+/// Counters over the host's life.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostStats {
+    pub frames: u64,
+    pub cells_loaded: usize,
+    pub cells_unloaded: usize,
+    /// References given to the runtime on a cell load, and on an unload.
+    pub refs_loaded: usize,
+    pub refs_unloaded: usize,
+    /// Of those, references that got scripts or whose events had handlers.
+    pub scripted_refs: usize,
+    pub scripts_attached: usize,
+    /// Event handlers queued by load and unload events.
+    pub handlers: usize,
+    /// Drawn references the runtime did not show as the record says at
+    /// load (disabled by a script or an enable parent, or moved).
+    pub load_corrections: usize,
+    /// Times a script change (enable, disable, move) altered what is shown.
+    pub script_changes: usize,
+    pub vm_ops: u64,
+    pub activations: usize,
+}
+
+/// What the activate key did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Activation {
+    pub target: GlobalFormId,
+    /// Distance from the camera to where the ray enters the target's box.
+    pub distance: f32,
+    /// `OnActivate` handlers queued.
+    pub handlers: usize,
+}
+
+/// The `p`th percentile (0..=100) of sorted samples, nearest rank.
+pub fn percentile(sorted: &[Duration], p: f64) -> Duration {
+    if sorted.is_empty() {
+        return Duration::ZERO;
+    }
+    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
+    sorted[rank.clamp(1, sorted.len()) - 1]
+}
+
+fn bits(m: &Mat4) -> [u32; 16] {
+    m.to_cols_array().map(f32::to_bits)
+}
+
+/// One reference of a loaded cell.
+struct Entry {
+    cell: CellKey,
+    draw: Option<Draw>,
+    light: Option<PointLight>,
+    /// Where the record places it: what a light moves relative to.
+    origin: Option<Vec3>,
+    enable_parent: Option<GlobalFormId>,
+    static_visible: bool,
+    activatable: bool,
+    /// The runtime has seen the reference load (and decided its state).
+    processed: bool,
+    /// The instance in the scene.
+    shown: Option<Mat4>,
+    /// The light in the light list.
+    lit: Option<PointLight>,
+}
+
+impl Entry {
+    fn new(cell: CellKey, r: CellRef) -> Entry {
+        let static_visible = r.statically_visible();
+        let origin = r
+            .draw
+            .as_ref()
+            .map(|d| Vec3::from(d.transform.position))
+            .or(r.light.map(|l| l.position));
+        Entry {
+            cell,
+            draw: r.draw,
+            light: r.light,
+            origin,
+            enable_parent: r.enable_parent,
+            static_visible,
+            activatable: r.activatable,
+            processed: false,
+            shown: None,
+            lit: None,
+        }
+    }
+
+    fn visual(&self) -> bool {
+        self.draw.is_some() || self.light.is_some()
+    }
+}
+
+/// The references of loaded cells and what of them is in the scene.
+#[derive(Default)]
+struct Table {
+    entries: HashMap<GlobalFormId, Entry>,
+    cells: HashMap<CellKey, Vec<GlobalFormId>>,
+    /// Enable parent to the children that follow it.
+    children: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    add: Vec<Instance>,
+    /// Instances to take out: matrix bits to model paths.
+    remove: HashMap<[u32; 16], Vec<String>>,
+    lights_dirty: bool,
+}
+
+impl Table {
+    /// Makes the scene show `id` as asked: enabled or not, at `placement`
+    /// (the record's when None). Returns whether anything changed.
+    fn apply(&mut self, id: GlobalFormId, visible: bool, placement: Option<Placement>) -> bool {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        let mut changed = false;
+        let moved = |draw: &Draw| match placement {
+            Some(p) => Transform {
+                position: p.position,
+                rotation: p.angle,
+                scale: draw.transform.scale,
+            },
+            None => draw.transform,
+        };
+        if let Some(d) = &e.draw {
+            let want = visible.then(|| model_matrix(&moved(d)));
+            if want != e.shown {
+                if let Some(old) = e.shown {
+                    self.remove
+                        .entry(bits(&old))
+                        .or_default()
+                        .push(d.model.clone());
+                }
+                if let Some(m) = want {
+                    self.add.push(Instance {
+                        model: d.model.clone(),
+                        transform: m,
+                    });
+                }
+                e.shown = want;
+                changed = true;
+            }
+        }
+        if let Some(base) = e.light {
+            let shift = match (placement, e.origin) {
+                (Some(p), Some(o)) => Vec3::from(p.position) - o,
+                _ => Vec3::ZERO,
+            };
+            let want = visible.then_some(PointLight {
+                position: base.position + shift,
+                ..base
+            });
+            if want != e.lit {
+                e.lit = want;
+                self.lights_dirty = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Forgets the cell's references, queueing the removal of what is
+    /// shown. Returns the references the cell owned.
+    fn remove_cell(&mut self, cell: CellKey) -> Vec<GlobalFormId> {
+        let mut owned = Vec::new();
+        for id in self.cells.remove(&cell).unwrap_or_default() {
+            if self.entries.get(&id).is_none_or(|e| e.cell != cell) {
+                continue;
+            }
+            let Some(e) = self.entries.remove(&id) else {
+                continue;
+            };
+            if let (Some(m), Some(d)) = (e.shown, &e.draw) {
+                self.remove
+                    .entry(bits(&m))
+                    .or_default()
+                    .push(d.model.clone());
+            }
+            self.lights_dirty |= e.lit.is_some();
+            if let Some(p) = e.enable_parent
+                && let Some(kids) = self.children.get_mut(&p)
+            {
+                kids.retain(|k| *k != id);
+                if kids.is_empty() {
+                    self.children.remove(&p);
+                }
+            }
+            owned.push(id);
+        }
+        owned
+    }
+
+    /// Hands pending additions and removals to the scene. An instance that
+    /// was added and removed before the scene ever saw it never reaches it.
+    fn flush(&mut self, scene: &mut dyn SceneSink) {
+        let mut remove = std::mem::take(&mut self.remove);
+        if remove.is_empty() && self.add.is_empty() {
+            return;
+        }
+        let take = |remove: &mut HashMap<[u32; 16], Vec<String>>, m: &Mat4, model: &str| {
+            let Some(models) = remove.get_mut(&bits(m)) else {
+                return false;
+            };
+            match models.iter().position(|x| x == model) {
+                Some(p) => {
+                    models.swap_remove(p);
+                    true
+                }
+                None => false,
+            }
+        };
+        if !remove.is_empty() {
+            self.add
+                .retain(|i| !take(&mut remove, &i.transform, &i.model));
+            remove.retain(|_, v| !v.is_empty());
+        }
+        if !remove.is_empty() {
+            scene.retain_instances(&mut |model, m| !take(&mut remove, m, model));
+        }
+        if !self.add.is_empty() {
+            scene.add_instances(std::mem::take(&mut self.add));
+        }
+    }
+}
+
+/// Per-reference cell work waiting for a frame.
+enum Job {
+    Load { cell: CellKey, next: usize },
+    Unload { ids: Vec<GlobalFormId>, next: usize },
+}
+
+/// Game time already given to the runtime.
+#[derive(Default)]
+struct ClockSync {
+    last_game_seconds: Option<f64>,
+    start_hour: f32,
+    elapsed_hours: f64,
+}
+
+/// The script runtime inside the game loop. See the module docs.
+pub struct ScriptHost {
+    cfg: HostConfig,
+    runtime: Option<Runtime>,
+    table: Table,
+    jobs: VecDeque<Job>,
+    clock: ClockSync,
+    stats: HostStats,
+    times: VecDeque<Duration>,
+}
+
+impl ScriptHost {
+    /// A host with no runtime yet: cells show by their static flags until
+    /// [`ScriptHost::set_runtime`].
+    pub fn new(cfg: HostConfig) -> ScriptHost {
+        ScriptHost {
+            cfg,
+            runtime: None,
+            table: Table::default(),
+            jobs: VecDeque::new(),
+            clock: ClockSync::default(),
+            stats: HostStats::default(),
+            times: VecDeque::new(),
+        }
+    }
+
+    /// Hands over the started runtime. Cells loaded so far are reconciled
+    /// with it a few references per frame.
+    pub fn set_runtime(&mut self, runtime: Runtime) {
+        self.runtime = Some(runtime);
+        let mut cells: Vec<CellKey> = self.table.cells.keys().copied().collect();
+        cells.sort_unstable();
+        for cell in cells {
+            self.jobs.push_back(Job::Load { cell, next: 0 });
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.runtime.is_some()
+    }
+
+    pub fn runtime(&self) -> Option<&Runtime> {
+        self.runtime.as_ref()
+    }
+
+    pub fn runtime_mut(&mut self) -> Option<&mut Runtime> {
+        self.runtime.as_mut()
+    }
+
+    pub fn stats(&self) -> HostStats {
+        self.stats
+    }
+
+    /// Cell work (references to load or unload in the runtime) waiting.
+    pub fn jobs_pending(&self) -> usize {
+        self.jobs.len()
+    }
+
+    /// Whether the scene currently shows an instance for `id`.
+    pub fn is_shown(&self, id: GlobalFormId) -> bool {
+        self.table
+            .entries
+            .get(&id)
+            .is_some_and(|e| e.shown.is_some())
+    }
+
+    /// The matrix of the instance shown for `id`.
+    pub fn shown_transform(&self, id: GlobalFormId) -> Option<Mat4> {
+        self.table.entries.get(&id).and_then(|e| e.shown)
+    }
+
+    /// References of loaded cells.
+    pub fn reference_count(&self) -> usize {
+        self.table.entries.len()
+    }
+
+    /// p50, p99 and the maximum of the last frames' [`FrameReport::elapsed`].
+    pub fn frame_percentiles(&self) -> Option<(Duration, Duration, Duration)> {
+        if self.times.is_empty() {
+            return None;
+        }
+        let mut v: Vec<Duration> = self.times.iter().copied().collect();
+        v.sort_unstable();
+        Some((percentile(&v, 50.0), percentile(&v, 99.0), v[v.len() - 1]))
+    }
+
+    /// A cell was loaded with these references. Its instances reach the
+    /// scene in the next [`ScriptHost::frame`].
+    pub fn cell_loaded(&mut self, cell: CellKey, refs: Vec<CellRef>) {
+        if self.table.cells.contains_key(&cell) {
+            self.cell_unloaded(cell);
+        }
+        self.stats.cells_loaded += 1;
+        let mut ids = Vec::with_capacity(refs.len());
+        for r in refs {
+            let id = r.id;
+            // A reference listed by two cells belongs to the newer one.
+            if let Some(old) = self.table.entries.get(&id).map(|e| e.cell) {
+                self.table
+                    .cells
+                    .entry(old)
+                    .and_modify(|v| v.retain(|x| *x != id));
+                self.forget(id);
+            }
+            if let Some(p) = r.enable_parent {
+                self.table.children.entry(p).or_default().push(id);
+            }
+            self.table.entries.insert(id, Entry::new(cell, r));
+            ids.push(id);
+        }
+        if self.runtime.is_some() {
+            self.table.cells.insert(cell, ids);
+            self.jobs.push_back(Job::Load { cell, next: 0 });
+        } else {
+            // No runtime yet: show by the static flag, reconcile later.
+            for &id in &ids {
+                let visible = self
+                    .table
+                    .entries
+                    .get(&id)
+                    .is_some_and(|e| e.static_visible);
+                self.table.apply(id, visible, None);
+            }
+            self.table.cells.insert(cell, ids);
+        }
+    }
+
+    /// Takes one entry out of the table (its instance and light go).
+    fn forget(&mut self, id: GlobalFormId) {
+        let Some(e) = self.table.entries.remove(&id) else {
+            return;
+        };
+        if let (Some(m), Some(d)) = (e.shown, &e.draw) {
+            self.table
+                .remove
+                .entry(bits(&m))
+                .or_default()
+                .push(d.model.clone());
+        }
+        self.table.lights_dirty |= e.lit.is_some();
+        if let Some(p) = e.enable_parent
+            && let Some(kids) = self.table.children.get_mut(&p)
+        {
+            kids.retain(|k| *k != id);
+        }
+    }
+
+    /// A cell was unloaded: its instances and lights go at the next frame,
+    /// its references get the unload events a few per frame.
+    pub fn cell_unloaded(&mut self, cell: CellKey) {
+        self.jobs
+            .retain(|j| !matches!(j, Job::Load { cell: c, .. } if *c == cell));
+        let ids = self.table.remove_cell(cell);
+        self.stats.cells_unloaded += 1;
+        if self.runtime.is_some() {
+            self.jobs.push_back(Job::Unload { ids, next: 0 });
+        }
+    }
+
+    /// The lights of the shown references, when they changed since the
+    /// last call.
+    pub fn take_lights(&mut self) -> Option<Vec<PointLight>> {
+        if !std::mem::take(&mut self.table.lights_dirty) {
+            return None;
+        }
+        Some(self.table.entries.values().filter_map(|e| e.lit).collect())
+    }
+
+    /// One frame of scripts: advances the game clock, does cell work, runs
+    /// the VM, applies what scripts changed and hands the scene its
+    /// additions and removals. Never waits on anything.
+    pub fn frame(&mut self, scene: &mut dyn SceneSink, input: &FrameInput) -> FrameReport {
+        let t0 = Instant::now();
+        let mut report = FrameReport::default();
+        if self.runtime.is_some() {
+            self.sync_runtime(input);
+            report.refs_processed = self.run_jobs();
+            if let Some(rt) = self.runtime.as_mut() {
+                report.ops = rt.update(self.cfg.vm_budget).ops;
+            }
+            self.apply_changes();
+        }
+        self.table.flush(scene);
+        report.jobs_pending = self.jobs.len();
+        report.elapsed = t0.elapsed();
+        self.stats.frames += 1;
+        self.stats.vm_ops += report.ops;
+        if self.times.len() == TIMES_KEPT {
+            self.times.pop_front();
+        }
+        self.times.push_back(report.elapsed);
+        report
+    }
+
+    /// Player, game clock and clock globals.
+    fn sync_runtime(&mut self, input: &FrameInput) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        let heading = std::f32::consts::FRAC_PI_2 - input.yaw;
+        rt.set_player_placement(input.player.to_array(), [0.0, 0.0, heading]);
+        let c = &mut self.clock;
+        let game = input.clock.game_seconds;
+        let delta_hours = match c.last_game_seconds {
+            Some(prev) => ((game - prev) / 3600.0).max(0.0),
+            None => {
+                c.start_hour = input.clock.hour;
+                0.0
+            }
+        };
+        c.last_game_seconds = Some(game);
+        c.elapsed_hours += delta_hours;
+        rt.advance_time(input.dt, false, delta_hours);
+        let plugin = rt.player().plugin_index();
+        let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
+        for (local, value) in [
+            (GAME_HOUR, input.clock.hour),
+            (GAME_DAYS_PASSED, days as f32),
+            (TIME_SCALE, input.clock.time_scale),
+        ] {
+            rt.set_global(GlobalFormId::new(plugin, local), value);
+        }
+    }
+
+    /// Cell work for up to the attach budget (at least one reference).
+    fn run_jobs(&mut self) -> usize {
+        let start = Instant::now();
+        let mut done = 0;
+        while let Some(job) = self.jobs.front_mut() {
+            match job {
+                Job::Load { cell, next } => {
+                    let id = self
+                        .table
+                        .cells
+                        .get(cell)
+                        .and_then(|v| v.get(*next))
+                        .copied();
+                    *next += 1;
+                    match id {
+                        Some(id) => self.load_reference(id),
+                        None => {
+                            self.jobs.pop_front();
+                            continue;
+                        }
+                    }
+                }
+                Job::Unload { ids, next } => match ids.get(*next).copied() {
+                    Some(id) => {
+                        *next += 1;
+                        self.unload_reference(id);
+                    }
+                    None => {
+                        self.jobs.pop_front();
+                        continue;
+                    }
+                },
+            }
+            done += 1;
+            if start.elapsed() >= self.cfg.attach_budget {
+                break;
+            }
+        }
+        done
+    }
+
+    fn load_reference(&mut self, id: GlobalFormId) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        let r = rt.reference_loaded(id);
+        self.stats.refs_loaded += 1;
+        self.stats.scripts_attached += r.newly_attached;
+        self.stats.handlers += r.handlers;
+        self.stats.scripted_refs += usize::from(r.newly_attached > 0 || r.handlers > 0);
+        let Some(e) = self.table.entries.get_mut(&id) else {
+            return;
+        };
+        e.processed = true;
+        if !e.visual() {
+            return;
+        }
+        let static_visible = e.static_visible;
+        let record = e
+            .draw
+            .as_ref()
+            .map(|d| (d.transform.position, d.transform.rotation));
+        let visible = !rt.is_disabled(id);
+        let placement = rt.placement(id);
+        let moved = matches!(
+            (placement, record),
+            (Some(p), Some((pos, rot))) if p.position != pos || p.angle != rot
+        );
+        self.stats.load_corrections += usize::from(visible != static_visible || moved);
+        self.table.apply(id, visible, placement);
+    }
+
+    fn unload_reference(&mut self, id: GlobalFormId) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        // A reference that a newer cell took over stays loaded.
+        if self.table.entries.contains_key(&id) {
+            return;
+        }
+        let handlers = rt.reference_unloaded(id);
+        self.stats.refs_unloaded += 1;
+        self.stats.handlers += handlers;
+    }
+
+    /// Re-shows what scripts enabled, disabled or moved, and the children
+    /// of enable parents that changed.
+    fn apply_changes(&mut self) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        let mut queue: VecDeque<GlobalFormId> = rt.take_changed_references().into();
+        let mut seen = HashSet::new();
+        while let Some(id) = queue.pop_front() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if self
+                .table
+                .entries
+                .get(&id)
+                .is_some_and(|e| e.processed && e.visual())
+            {
+                let visible = !rt.is_disabled(id);
+                let placement = rt.placement(id);
+                if self.table.apply(id, visible, placement) {
+                    self.stats.script_changes += 1;
+                }
+            }
+            if let Some(kids) = self.table.children.get(&id) {
+                queue.extend(kids.iter().copied());
+            }
+        }
+    }
+
+    /// The reference the ray hits first within [`pick::ACTIVATE_REACH`]:
+    /// only shown, activatable ones whose model bounds are known.
+    pub fn pick(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+    ) -> Option<(GlobalFormId, f32)> {
+        let boxes = self.table.entries.iter().filter_map(|(&id, e)| {
+            let (m, d) = (e.shown?, e.draw.as_ref()?);
+            e.activatable
+                .then(|| {
+                    scene
+                        .model_bounds(&d.model)
+                        .map(|b| (id, b.transformed(&m)))
+                })
+                .flatten()
+        });
+        pick::nearest(origin, dir, pick::ACTIVATE_REACH, boxes)
+    }
+
+    /// The activate key: `OnActivate` goes to the reference under the
+    /// crosshair. `None` when nothing is in reach or scripts are not
+    /// running yet.
+    pub fn activate(
+        &mut self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+    ) -> Option<Activation> {
+        self.runtime.as_ref()?;
+        let (target, distance) = self.pick(origin, dir, scene)?;
+        let rt = self.runtime.as_mut()?;
+        let player = rt.player();
+        let handlers = rt.activate(target, Some(player));
+        self.stats.activations += 1;
+        Some(Activation {
+            target,
+            distance,
+            handlers,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sink::RecordingScene;
+
+    fn id(n: u32) -> GlobalFormId {
+        GlobalFormId::new(0, n)
+    }
+
+    fn at(x: f32) -> Transform {
+        Transform {
+            position: [x, 0.0, 0.0],
+            ..Transform::default()
+        }
+    }
+
+    fn drawn(n: u32, model: &str, x: f32) -> CellRef {
+        CellRef {
+            id: id(n),
+            draw: Some(Draw {
+                model: model.to_owned(),
+                transform: at(x),
+            }),
+            light: None,
+            enable_parent: None,
+            initially_disabled: false,
+            activatable: true,
+        }
+    }
+
+    fn input() -> FrameInput {
+        FrameInput {
+            dt: Duration::from_millis(16),
+            clock: SkyClock::new(8.0, 20.0),
+            player: Vec3::ZERO,
+            yaw: 0.0,
+        }
+    }
+
+    #[test]
+    fn percentiles_use_nearest_rank() {
+        let v: Vec<Duration> = (1..=100).map(Duration::from_millis).collect();
+        assert_eq!(percentile(&v, 50.0), Duration::from_millis(50));
+        assert_eq!(percentile(&v, 99.0), Duration::from_millis(99));
+        assert_eq!(percentile(&v, 100.0), Duration::from_millis(100));
+        assert_eq!(percentile(&[], 50.0), Duration::ZERO);
+        assert_eq!(percentile(&v[..1], 99.0), Duration::from_millis(1));
+    }
+
+    #[test]
+    fn before_the_runtime_arrives_cells_show_by_their_static_flag() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        let mut off = drawn(2, "meshes/b.nif", 20.0);
+        off.initially_disabled = true;
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 10.0), off]);
+        // Nothing reaches the scene until the frame.
+        assert!(scene.instances.is_empty());
+        let r = host.frame(&mut scene, &input());
+        assert_eq!(scene.instances.len(), 1);
+        assert_eq!(scene.instances[0].model, "meshes/a.nif");
+        assert!(host.is_shown(id(1)) && !host.is_shown(id(2)));
+        assert_eq!((r.ops, r.refs_processed, r.jobs_pending), (0, 0, 0));
+        assert!(!host.is_running());
+        assert_eq!(host.reference_count(), 2);
+    }
+
+    #[test]
+    fn unloading_removes_exactly_the_cells_instances() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        // Two cells, identical stacked duplicates of one model.
+        host.cell_loaded(CellKey::Grid((0, 0)), vec![drawn(1, "meshes/a.nif", 10.0)]);
+        host.cell_loaded(CellKey::Grid((1, 0)), vec![drawn(2, "meshes/a.nif", 10.0)]);
+        host.frame(&mut scene, &input());
+        assert_eq!(scene.count("meshes/a.nif"), 2);
+        host.cell_unloaded(CellKey::Grid((0, 0)));
+        host.frame(&mut scene, &input());
+        assert_eq!(scene.count("meshes/a.nif"), 1);
+        assert!(!host.is_shown(id(1)) && host.is_shown(id(2)));
+        assert_eq!(host.reference_count(), 1);
+    }
+
+    #[test]
+    fn a_cell_loaded_and_unloaded_within_a_frame_never_reaches_the_scene() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 1.0)]);
+        host.cell_unloaded(CellKey::Interior);
+        host.frame(&mut scene, &input());
+        assert_eq!((scene.added, scene.removed), (0, 0));
+    }
+
+    #[test]
+    fn lights_follow_their_reference_and_are_reported_when_they_change() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        let mut torch = drawn(1, "meshes/torch.nif", 5.0);
+        torch.light = Some(PointLight {
+            position: Vec3::new(5.0, 0.0, 50.0),
+            color: Vec3::ONE,
+            radius: 300.0,
+            falloff: 1.0,
+        });
+        let mut dark = torch.clone();
+        dark.id = id(2);
+        dark.initially_disabled = true;
+        host.cell_loaded(CellKey::Interior, vec![torch, dark]);
+        host.frame(&mut scene, &input());
+        let lights = host.take_lights().expect("changed");
+        assert_eq!(lights.len(), 1);
+        assert_eq!(lights[0].position, Vec3::new(5.0, 0.0, 50.0));
+        assert!(host.take_lights().is_none(), "reported once");
+        host.cell_unloaded(CellKey::Interior);
+        assert_eq!(host.take_lights().expect("changed").len(), 0);
+    }
+
+    #[test]
+    fn reloading_a_cell_replaces_its_instances() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 1.0)]);
+        host.frame(&mut scene, &input());
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 2.0)]);
+        host.frame(&mut scene, &input());
+        assert_eq!(scene.instances.len(), 1);
+        assert_eq!(scene.instances[0].transform.w_axis.x, 2.0);
+    }
+
+    #[test]
+    fn nothing_activates_before_the_runtime_runs() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene {
+            bounds: Some(sky_render::Aabb {
+                min: Vec3::splat(-5.0),
+                max: Vec3::splat(5.0),
+            }),
+            ..RecordingScene::default()
+        };
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 100.0)]);
+        host.frame(&mut scene, &input());
+        // The box is there to be picked, but scripts are not running.
+        assert_eq!(
+            host.pick(Vec3::ZERO, Vec3::X, &scene).map(|p| p.0),
+            Some(id(1))
+        );
+        assert!(host.activate(Vec3::ZERO, Vec3::X, &scene).is_none());
+    }
+}

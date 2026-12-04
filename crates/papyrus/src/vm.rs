@@ -1004,16 +1004,32 @@ impl Vm {
     /// `fUpdateBudgetMS`) or nothing is runnable.
     pub fn update(&mut self, budget: Duration) -> UpdateStats {
         let start = Instant::now();
-        self.run(u64::MAX, Some((start, budget)))
+        self.run(u64::MAX, Some((start, budget)), true)
     }
 
     /// Like [`Vm::update`] but bounded by instruction count: deterministic.
     pub fn run_ops(&mut self, max_ops: u64) -> UpdateStats {
-        self.run(max_ops, None)
+        self.run(max_ops, None, true)
     }
 
-    fn run(&mut self, max_ops: u64, deadline: Option<(Instant, Duration)>) -> UpdateStats {
-        self.wake_sleepers();
+    /// [`Vm::run_ops`] that continues the same update: sleeping stacks are
+    /// not woken again, so a wait of zero seconds (which ends at the next
+    /// update) does not resume inside the update that started it. A host
+    /// that runs the VM in several slices per frame calls [`Vm::run_ops`]
+    /// for the first and this for the rest.
+    pub fn run_ops_resume(&mut self, max_ops: u64) -> UpdateStats {
+        self.run(max_ops, None, false)
+    }
+
+    fn run(
+        &mut self,
+        max_ops: u64,
+        deadline: Option<(Instant, Duration)>,
+        wake: bool,
+    ) -> UpdateStats {
+        if wake {
+            self.wake_sleepers();
+        }
         let mut stats = UpdateStats::default();
         let mut idle = 0usize;
         while stats.ops < max_ops {

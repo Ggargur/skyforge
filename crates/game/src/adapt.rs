@@ -14,13 +14,15 @@
 //!
 //! # Visibility
 //!
-//! References flagged initially disabled are hidden, as in the original with
-//! no scripts running. References with an `XESP` enable parent are resolved
-//! by the game at runtime from the parent's state (which scripts and quests
-//! change), so they need the script/AI phase; until then only the
-//! initially-disabled flag is honoured.
+//! [`instances`] and [`point_lights`] hide references flagged initially
+//! disabled, as in the original with no scripts running (`--no-scripts`).
+//! References with an `XESP` enable parent follow the parent's state, which
+//! scripts and quests change; that needs the runtime, so with scripts on the
+//! viewer takes [`cell_refs`] to [`crate::scripts::ScriptHost`], which shows
+//! each reference as the runtime says.
 
 use glam::{Mat4, Vec3};
+use sky_loadorder::GlobalFormId;
 use sky_render::{Fog, Instance, Lighting, PointLight};
 use sky_world::{CellLighting, CellScene, LightInstance, RefFlags, Transform};
 
@@ -145,6 +147,15 @@ pub fn light_radius(l: &LightInstance) -> f32 {
 /// * spotlights are treated as point lights and flicker/pulse are ignored
 ///   (they need time-driven state).
 pub fn point_light(l: &LightInstance) -> Option<PointLight> {
+    if !is_visible(&l.flags) {
+        return None;
+    }
+    point_light_when_enabled(l)
+}
+
+/// [`point_light`] without the visibility rule: the light as it shines
+/// whenever its reference is enabled (the script host decides that).
+pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
     let radius = light_radius(l);
     let intensity = l.fade.max(0.0);
     let mut color = color(l.data.color) * intensity;
@@ -152,7 +163,7 @@ pub fn point_light(l: &LightInstance) -> Option<PointLight> {
         color = -color;
     }
     let off = l.data.flags & LIGHT_OFF_BY_DEFAULT != 0;
-    (is_visible(&l.flags) && !off && radius > 0.0 && color != Vec3::ZERO).then(|| PointLight {
+    (!off && radius > 0.0 && color != Vec3::ZERO).then(|| PointLight {
         position: Vec3::from(l.transform.position),
         color,
         radius,
@@ -169,6 +180,97 @@ pub fn point_light(l: &LightInstance) -> Option<PointLight> {
 /// (nearest to the camera, with hysteresis) each frame.
 pub fn point_lights(scene: &CellScene) -> Vec<PointLight> {
     scene.lights.iter().filter_map(point_light).collect()
+}
+
+/// How to draw a reference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draw {
+    /// Normalised `meshes/...` path.
+    pub model: String,
+    /// Placement as stored; scripts may move it later.
+    pub transform: Transform,
+}
+
+/// A placed reference of a loaded cell, with what the script host needs to
+/// show it and follow its state: every reference of the cell is listed, also
+/// those with nothing to draw (markers, actors, triggers), because scripts
+/// attach to them too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CellRef {
+    pub id: GlobalFormId,
+    /// None for markers and references without a model.
+    pub draw: Option<Draw>,
+    /// The light the reference casts when enabled.
+    pub light: Option<PointLight>,
+    /// `XESP` parent, as stored.
+    pub enable_parent: Option<GlobalFormId>,
+    /// The record's "initially disabled" flag: how it shows until the
+    /// runtime says otherwise.
+    pub initially_disabled: bool,
+    /// Whether the crosshair can pick it (everything but statics).
+    pub activatable: bool,
+}
+
+impl CellRef {
+    fn bare(id: GlobalFormId) -> CellRef {
+        CellRef {
+            id,
+            draw: None,
+            light: None,
+            enable_parent: None,
+            initially_disabled: false,
+            activatable: true,
+        }
+    }
+
+    /// The reference as it shows when no script ever touched it (the rule
+    /// of [`instances`] and [`point_lights`]): disabled by flag or enable
+    /// parent hides it.
+    pub fn statically_visible(&self) -> bool {
+        !self.initially_disabled
+    }
+}
+
+/// Every reference of the cell, in order: instances, then light-only,
+/// skipped and `extra` references (e.g. [`sky_world::World::cell_refs`],
+/// which also lists actors), without repeats.
+pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
+    let mut out: Vec<CellRef> = Vec::new();
+    let mut index: std::collections::HashMap<GlobalFormId, usize> =
+        std::collections::HashMap::new();
+    let mut entry = |id: GlobalFormId, out: &mut Vec<CellRef>| -> usize {
+        *index.entry(id).or_insert_with(|| {
+            out.push(CellRef::bare(id));
+            out.len() - 1
+        })
+    };
+    for i in &scene.instances {
+        let r = entry(i.reference, &mut out);
+        let r = &mut out[r];
+        r.draw = (!i.is_marker()).then(|| Draw {
+            model: i.model.to_string(),
+            transform: i.transform,
+        });
+        r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
+        r.initially_disabled = i.flags.initially_disabled;
+        r.activatable = !matches!(&i.base_type.0, b"STAT" | b"SCOL");
+    }
+    for l in &scene.lights {
+        let r = entry(l.reference, &mut out);
+        let r = &mut out[r];
+        r.light = point_light_when_enabled(l);
+        r.enable_parent = r.enable_parent.or(l.flags.enable_parent.map(|p| p.parent));
+        r.initially_disabled |= l.flags.initially_disabled;
+    }
+    for id in scene
+        .skipped
+        .iter()
+        .map(|s| s.reference)
+        .chain(extra.iter().copied())
+    {
+        entry(id, &mut out);
+    }
+    out
 }
 
 /// Where the camera starts.
@@ -481,5 +583,71 @@ mod tests {
         assert!(!sp.from_marker);
         assert!(close(sp.position, Vec3::new(50.0, 20.0, 5.0 + EYE_HEIGHT)));
         assert_eq!(spawn(&cell(Vec::new())).position, Vec3::Z * EYE_HEIGHT);
+    }
+
+    fn ref_id(n: u32) -> GlobalFormId {
+        GlobalFormId::new(0, n)
+    }
+
+    #[test]
+    fn cell_refs_list_every_reference_once_with_its_draw_data() {
+        let mut a = inst(0x100, "meshes/a.nif", [1.0, 2.0, 3.0], 0.0, false);
+        a.reference = ref_id(0xA1);
+        let mut hidden = inst(0x101, "meshes/b.nif", [0.0; 3], 0.0, true);
+        hidden.reference = ref_id(0xA2);
+        hidden.flags.enable_parent = Some(sky_world::EnableParent {
+            parent: ref_id(0xA1),
+            opposite_state: false,
+            raw_flags: 0,
+        });
+        let mut marker = inst(0x3b, "meshes/markerx.nif", [0.0; 3], 0.0, false);
+        marker.reference = ref_id(0xA3);
+        marker.base_flags = sky_world::RECORD_IS_MARKER;
+        marker.base_type = sky_esp::Signature(*b"ACTI");
+        let mut s = cell(vec![a, hidden, marker]);
+        // A torch: instance and light share the reference.
+        let mut torch = inst(0x102, "meshes/torch.nif", [5.0; 3], 0.0, false);
+        torch.reference = ref_id(0xA4);
+        s.instances.push(torch);
+        let mut l = light(512, None, 0x0000_80FF, false);
+        l.reference = ref_id(0xA4);
+        s.lights.push(l);
+        s.skipped.push(sky_world::Skipped {
+            reference: ref_id(0xA5),
+            base: None,
+            reason: sky_world::SkipReason::NoModel(sky_esp::Signature(*b"SOUN")),
+        });
+        let v = cell_refs(&s, &[ref_id(0xA1), ref_id(0xA6)]);
+        let ids: Vec<u32> = v.iter().map(|r| r.id.local_id()).collect();
+        assert_eq!(ids, [0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6]);
+        let draw = v[0].draw.as_ref().expect("drawn");
+        assert_eq!(draw.model, "meshes/a.nif");
+        assert_eq!(draw.transform.position, [1.0, 2.0, 3.0]);
+        assert!(v[0].statically_visible() && !v[1].statically_visible());
+        assert_eq!(v[1].enable_parent, Some(ref_id(0xA1)));
+        // Markers keep no draw data but stay listed for their scripts.
+        assert!(v[2].draw.is_none() && v[2].activatable);
+        assert!(v[3].draw.is_some() && v[3].light.is_some());
+        assert!(v[4].draw.is_none() && v[5].draw.is_none());
+        // Statics cannot be picked with the crosshair, activators can.
+        assert!(!v[0].activatable);
+    }
+
+    #[test]
+    fn a_light_keeps_its_data_when_its_reference_starts_disabled() {
+        let c = 0x0000_80FF;
+        let off = light(512, None, c, true);
+        assert!(point_light(&off).is_none());
+        // The host decides visibility; the light itself is unchanged.
+        let on = point_light_when_enabled(&off).expect("light");
+        assert_eq!(on.radius, 512.0);
+        // Lights that start switched off stay off whatever the reference does.
+        let mut dark = light(512, None, c, false);
+        dark.data.flags = LIGHT_OFF_BY_DEFAULT;
+        assert!(point_light_when_enabled(&dark).is_none());
+        let mut s = cell(Vec::new());
+        s.lights.push(off);
+        let v = cell_refs(&s, &[]);
+        assert!(v[0].light.is_some() && !v[0].statically_visible());
     }
 }

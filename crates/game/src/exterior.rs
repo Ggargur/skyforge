@@ -13,12 +13,14 @@ use sky_loadorder::GlobalFormId;
 use sky_render::terrain::{
     TerrainInput, TerrainLayer, TerrainMesh, TerrainQuadInput, TerrainTexture, build_terrain,
 };
-use sky_render::{Instance, Lighting, PointLight, Scene, WaterPlane};
+use sky_render::{Instance, Lighting, PointLight, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::{LandTexture, Landscape, World};
 
-use crate::adapt;
+use crate::adapt::{self, CellRef};
 use crate::load;
+use crate::scripts::{CellKey, ScriptHost};
+use crate::sink::SceneSink;
 use crate::stream::{CellStreamer, Grid, StreamConfig, StreamEvents};
 
 /// Camera height above the highest point of the start cell.
@@ -68,11 +70,26 @@ pub struct LoadedCell {
     pub water: Option<WaterPlane>,
     /// Highest landscape point, for placing the camera.
     pub max_height: Option<f32>,
+    /// With scripts on: every reference of the cell, for the script host.
+    /// Then `instances` and `lights` are empty: the host shows them.
+    pub refs: Vec<CellRef>,
 }
 
 /// Assembles grid cell `(x, y)` of `world` (an empty cell when the
 /// worldspace has none there). Runs on worker threads.
 pub fn load_cell(world: &World<'_>, ws: GlobalFormId, x: i32, y: i32) -> Result<LoadedCell> {
+    load_cell_with_refs(world, ws, x, y, false)
+}
+
+/// [`load_cell`]; with `with_refs` the instances and lights come as
+/// [`LoadedCell::refs`] for the script host instead.
+pub fn load_cell_with_refs(
+    world: &World<'_>,
+    ws: GlobalFormId,
+    x: i32,
+    y: i32,
+    with_refs: bool,
+) -> Result<LoadedCell> {
     let Some(cell) = world.exterior(ws, x, y)? else {
         return Ok(LoadedCell::default());
     };
@@ -99,13 +116,30 @@ pub fn load_cell(world: &World<'_>, ws: GlobalFormId, x: i32, y: i32) -> Result<
         let style = crate::water::style_of(world, id)?;
         Some(crate::water::exterior_plane(&w, style, (x, y)))
     });
+    let (instances, lights, refs) = if with_refs {
+        // Actors and other references without a model are not in the
+        // scene; scripts attach to them too.
+        let extra = world.cell_refs(cell.scene.id).unwrap_or_default();
+        (
+            Vec::new(),
+            Vec::new(),
+            adapt::cell_refs(&cell.scene, &extra),
+        )
+    } else {
+        (
+            adapt::instances(&cell.scene),
+            adapt::point_lights(&cell.scene),
+            Vec::new(),
+        )
+    };
     Ok(LoadedCell {
         water,
         edid: cell.scene.edid.clone(),
-        instances: adapt::instances(&cell.scene),
-        lights: adapt::point_lights(&cell.scene),
+        instances,
+        lights,
         terrain,
         max_height,
+        refs,
     })
 }
 
@@ -196,9 +230,22 @@ impl ExteriorStream {
         cfg: StreamConfig,
         threads: usize,
     ) -> ExteriorStream {
+        ExteriorStream::with_refs(world, ws, cfg, threads, false)
+    }
+
+    /// [`new`](Self::new) for a script host: cells carry their references
+    /// ([`LoadedCell::refs`]) and are applied with
+    /// [`update_scripted`](Self::update_scripted).
+    pub fn with_refs(
+        world: Arc<World<'static>>,
+        ws: GlobalFormId,
+        cfg: StreamConfig,
+        threads: usize,
+        scripted: bool,
+    ) -> ExteriorStream {
         let streamer = CellStreamer::new(cfg, threads, move |x, y| {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                load_cell(&world, ws, x, y).map_err(|e| format!("{e:#}"))
+                load_cell_with_refs(&world, ws, x, y, scripted).map_err(|e| format!("{e:#}"))
             }))
             .unwrap_or_else(|_| Err("cell loader panicked".to_owned()));
             ((x, y), r)
@@ -213,11 +260,42 @@ impl ExteriorStream {
 
     /// Applies finished loads and unloads to `scene` for a camera at
     /// `camera`; never blocks. Returns whether the set of cells changed.
-    pub fn update(&mut self, scene: &mut Scene, camera: Vec3, dt: f32) -> bool {
+    pub fn update(&mut self, scene: &mut impl SceneSink, camera: Vec3, dt: f32) -> bool {
+        self.step(scene, None, camera, dt)
+    }
+
+    /// [`update`](Self::update) with the script host owning the instances
+    /// and lights: loaded cells give it their references, unloaded ones
+    /// are dropped from it. Needs a stream made with `scripted = true`.
+    pub fn update_scripted(
+        &mut self,
+        scene: &mut impl SceneSink,
+        host: &mut ScriptHost,
+        camera: Vec3,
+        dt: f32,
+    ) -> bool {
+        self.step(scene, Some(host), camera, dt)
+    }
+
+    fn step(
+        &mut self,
+        scene: &mut impl SceneSink,
+        mut host: Option<&mut ScriptHost>,
+        camera: Vec3,
+        dt: f32,
+    ) -> bool {
         let StreamEvents { loaded, unloaded } = self.streamer.update(camera.truncate(), dt);
         let changed = !loaded.is_empty() || !unloaded.is_empty();
         for g in unloaded {
-            self.unload(scene, g);
+            match host.as_deref_mut() {
+                Some(h) => {
+                    scene.remove_terrain(terrain_key(g));
+                    scene.remove_water(terrain_key(g));
+                    self.cells.remove(&g);
+                    h.cell_unloaded(CellKey::Grid(g));
+                }
+                None => self.unload(scene, g),
+            }
         }
         for (_, (g, cell)) in loaded {
             match cell {
@@ -231,8 +309,13 @@ impl ExteriorStream {
                     if let Some(w) = c.water.take() {
                         scene.add_water(terrain_key(g), w);
                     }
-                    scene.add_instances(c.instances.iter().cloned());
-                    self.lights_dirty |= !c.lights.is_empty();
+                    match host.as_deref_mut() {
+                        Some(h) => h.cell_loaded(CellKey::Grid(g), std::mem::take(&mut c.refs)),
+                        None => {
+                            scene.add_instances(c.instances.clone());
+                            self.lights_dirty |= !c.lights.is_empty();
+                        }
+                    }
                     self.cells.insert(g, c);
                 }
                 Err(e) => self.failures.push((g, e)),
@@ -241,7 +324,7 @@ impl ExteriorStream {
         changed
     }
 
-    fn unload(&mut self, scene: &mut Scene, g: Grid) {
+    fn unload(&mut self, scene: &mut impl SceneSink, g: Grid) {
         scene.remove_terrain(terrain_key(g));
         scene.remove_water(terrain_key(g));
         let Some(c) = self.cells.remove(&g) else {
@@ -252,7 +335,7 @@ impl ExteriorStream {
         for i in &c.instances {
             *drop.entry(instance_key(i)).or_default() += 1;
         }
-        scene.retain_instances(|model, m: &Mat4| {
+        scene.retain_instances(&mut |model, m: &Mat4| {
             let key = (model.to_owned(), m.to_cols_array().map(f32::to_bits));
             match drop.get_mut(&key) {
                 Some(n) if *n > 0 => {
