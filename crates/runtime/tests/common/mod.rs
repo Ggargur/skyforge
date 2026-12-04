@@ -90,7 +90,7 @@ fn scripts(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
     d
 }
 
-fn vmad(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
+pub fn vmad(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
     let mut d = 5i16.to_le_bytes().to_vec();
     d.extend(2i16.to_le_bytes());
     d.extend(scripts(list));
