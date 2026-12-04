@@ -64,21 +64,58 @@
 //!   exist in the `QUST`, or one already done without the "allow repeated
 //!   stages" flag, is refused (returns false). The current stage is the
 //!   last one set.
-//! - Log entry conditions are not evaluated: the first log entry of a
-//!   stage gives the complete/fail flags, and the stage's VMAD fragment
-//!   with the lowest log entry index runs (index 0 when there is one).
+//! - Log entries: the first entry of a stage whose `CTDA` conditions
+//!   pass gives the complete/fail flags and the VMAD fragment with that
+//!   entry's index; no passing entry means no flags and no fragment. A
+//!   stage without entries uses entry 0. The subject of log entry
+//!   conditions is the player. The entry is chosen when the stage's work
+//!   runs (between VM slices, and after the startup property fills), not
+//!   inside `SetStage`, so the flags apply then.
 //! - `SetStage` returns at once; the fragment runs on its own stack
 //!   shortly after. Fragments on one quest still run in order (the
 //!   fragment script instance runs one stack at a time).
 //! - A shut-down stage stops the quest when its fragment ends.
 //! - Stopping a quest clears its aliases and keeps its stages and
 //!   objectives. A run-once quest cannot start again.
-//! - Alias fills: forced reference, unique actor (the first `ACHR` in
-//!   FormID order whose base is that actor; the player base `00000007`
-//!   gives the player) and forced location. Other fill types leave the
-//!   alias empty and the quest starts anyway (the original would refuse to
-//!   start when a non-optional alias fails); they are counted in
-//!   [`StartupReport::unfilled_aliases`].
+//! - Alias fills, in alias order: forced reference or location, unique
+//!   actor (the first `ACHR` in FormID order whose base is that actor; the
+//!   player base `00000007` gives the player), external alias (the other
+//!   quest's current fill), created reference (a runtime-only reference
+//!   at the `ALCA` alias's position, else the origin; it is never
+//!   written to a plugin), location alias reference (the location's
+//!   `LCSR` special references with the ref type, then persistent
+//!   references with that type in `XLRT` whose editor location is the
+//!   location or one of its descendants), reference alias location (the
+//!   reference's editor location, walked up `PNAM` to the first one with
+//!   the keyword), linked-ref child of another alias, and find matching.
+//!   Fill from event always fails (there is no story manager). An alias
+//!   with `ALFI` also forces its reference into the named alias.
+//! - Find matching reference searches the player and every persistent,
+//!   non-deleted reference in FormID order ("in loaded area": the player
+//!   only, as nothing is loaded); find matching location searches every
+//!   `LCTN`. An alias without conditions is left empty for scripts.
+//!   "Closest" picks the smallest squared distance to the player. A
+//!   reference is skipped when it is dead (without "allow dead"), disabled
+//!   (without "allow disabled"), destroyed (without "allow destroyed"),
+//!   already in an alias of the quest (without "allow reuse"), or
+//!   reserved by another running quest (without "allow reserved").
+//! - A location's special references and parent merge every version of
+//!   its `LCTN` in load order: the `LC..` lists, plus each version's
+//!   `AC..` lists, minus any reference in an `RC..` list; `PNAM` from the
+//!   last version that has one.
+//! - A non-optional alias that cannot be filled makes the quest refuse to
+//!   start: it stays stopped with its aliases cleared and
+//!   [`Runtime::refused_quests`] lists it. A refused start-game-enabled
+//!   quest still gets its scripts attached, like any quest with scripts.
+//!   Unfilled aliases are counted by fill type
+//!   ([`Runtime::unfilled_aliases_by_fill`]).
+//! - Conditions use `sky-conditions`; functions it does not evaluate pass
+//!   and are counted ([`Runtime::unknown_condition_functions`]).
+//!   `GetVMQuestVariable` reads 0 when the variable cannot be read (the
+//!   quest's script is not attached yet). A reference's current location
+//!   is its editor location (`GetCurrentLocation` too); `Location.IsChild`
+//!   is a strict descendant test. `GetIsChild` is the race `DATA` flag `0x4`,
+//!   `GetIsSex` the `ACBS` female flag.
 //! - A reference with an enable parent follows the parent (inverted for
 //!   "opposite" children) and ignores `Enable`/`Disable` on itself.
 //!   `Enable`/`Disable` are instant (the original waits for 3D).
@@ -98,9 +135,10 @@
 //! - Update registrations are per script instance and clock: a new
 //!   `RegisterFor[Single]Update` from the same script replaces its previous
 //!   one, and the event goes to that script (and scripts extending it)
-//!   only. `RegisterForUpdate` with an interval of zero or less only
-//!   unregisters. Real-time
-//!   updates count unpaused time; a repeating update fires at most once
+//!   only. A registration made through a reference typed as a parent
+//!   script is keyed to the first attached script deriving from it.
+//!   `RegisterForUpdate` with an interval of zero or less only
+//!   unregisters. Real-time updates count unpaused time; a repeating update fires at most once
 //!   per [`Runtime::update`] however much time passed. Events are sent at
 //!   the start of an update, before queued work runs.
 //! - `Form.HasKeyword` on a reference checks its base object's `KWDA`
@@ -118,8 +156,9 @@
 //!   setter on its own stack, queued before every `OnInit` and so run
 //!   after all auto properties are filled; a setter that takes long may
 //!   still overlap an `OnInit` of another object, but not of its own
-//!   (a script instance runs one stack at a time). A property with neither an auto variable nor a setter
-//!   (read-only, or not declared by the script) is counted in
+//!   (a script instance runs one stack at a time). A property with
+//!   neither an auto variable nor a setter (read-only, or not declared by
+//!   the script) is counted in
 //!   [`RuntimeStats::unfilled_properties`].
 //!
 //! Factions, actors and relationships:
@@ -130,7 +169,8 @@
 //!   `AddToFaction` joins at rank 0 and keeps an existing rank;
 //!   `SetFactionRank` also joins the faction when needed and saturates the
 //!   rank to a signed byte. `RemoveFromFaction` sets a member's rank to -1,
-//!   so it is no longer a member and joining again starts at rank 0. A non-faction argument or `None` does nothing.
+//!   so it is no longer a member and joining again starts at rank 0. A
+//!   non-faction argument or `None` does nothing.
 //! - Faction reactions start from `FACT` `XNAM` (0 neutral, 1 enemy, 2
 //!   ally, 3 friend; none listed is neutral). `SetAlly` and `SetEnemy`
 //!   set both directions; the first bool softens this faction's reaction
@@ -178,8 +218,8 @@
 //! - `SetDestroyed` and `ClearDestruction` only flip a flag
 //!   ([`RefInfo::destroyed`]).
 //! - `GetEditorLocation` is the reference's `XLCN` (persistent location),
-//!   else `XLRL`, each only when it is a `LCTN` (`XLRL` may name a
-//!   location ref type); the location of its cell is not consulted, so a
+//!   else `XLRL`, each only when it is a `LCTN` (either may name a
+//!   location ref type; such a value is skipped); the location of its cell is not consulted, so a
 //!   reference without either gives `None`.
 //! - `Activate(activator, defaultProcessingOnly)` returns true. Unless
 //!   `defaultProcessingOnly` is set it sends `OnActivate(activator)` to
@@ -208,6 +248,7 @@
 //!   global variable; quest text display globals are not modelled.
 
 mod actors;
+mod conditions;
 mod error;
 mod forms;
 mod handle;

@@ -352,6 +352,52 @@ fn ref_moved_to_another_cell_by_override_is_not_placed_here() {
     assert_eq!(there.instances.len(), 1);
     assert_eq!(there.instances[0].reference, gid(0, 0xA01));
     assert!(there.lighting.is_none());
+    // `cell_refs` agrees: the moved ref is listed in its new cell only.
+    let refs = w.cell_refs(gid(0, 0x900)).expect("refs");
+    assert!(!refs.contains(&gid(0, 0xA01)));
+    assert!(refs.contains(&gid(0, 0xA02)));
+    assert_eq!(w.cell_refs(gid(1, 0x900)).expect("refs"), [gid(0, 0xA01)]);
+}
+
+#[test]
+fn cell_refs_lists_every_placed_reference_of_a_cell() {
+    let files = [("Base.esm", base_esm()), ("Mod.esp", mod_esp())];
+    let w = build(&files);
+    let refs: Vec<_> = w
+        .cell_refs(gid(0, 0x900))
+        .expect("refs")
+        .iter()
+        .map(|g| (g.plugin_index(), g.local_id()))
+        .collect();
+    // Deleted references included (callers check flags); every ref once.
+    assert_eq!(
+        refs,
+        [
+            (0, 0xA02),
+            (0, 0xA01),
+            (0, 0xA03),
+            (0, 0xA04),
+            (0, 0xA05),
+            (0, 0xA06),
+            (0, 0xA07),
+            (0, 0xA08),
+            (1, 0x900)
+        ]
+    );
+    assert!(w.cell_refs(gid(0, 0x777)).expect("none").is_empty());
+}
+
+#[test]
+fn every_version_of_a_record_in_load_order() {
+    let files = [("Base.esm", base_esm()), ("Mod.esp", mod_esp())];
+    let w = build(&files);
+    let plugins = |id| {
+        w.with_record_versions(id, |info, _| info.plugin)
+            .map(|r| r.expect("versions"))
+    };
+    assert_eq!(plugins(gid(0, 0x800)), Some(vec![0, 1]));
+    assert_eq!(plugins(gid(0, 0x801)), Some(vec![0]));
+    assert_eq!(plugins(gid(0, 0x777)), None);
 }
 
 #[test]

@@ -102,6 +102,8 @@ pub struct World<'a> {
     pub(crate) order: LoadOrder,
     pub(crate) plugins: Vec<Plugin<'a>>,
     pub(crate) records: IdMap<Loc>,
+    /// Earlier (overridden) versions of records, in load order.
+    pub(crate) overridden: IdMap<Vec<Loc>>,
     /// Lowercase EditorID to (cell id, EditorID as written).
     pub(crate) cells: HashMap<String, (GlobalFormId, String)>,
     pub(crate) children: IdMap<Vec<ChildGroup>>,
@@ -376,6 +378,7 @@ impl<'a> World<'a> {
             .map(|r| r.as_ref().map_or(0, |p| p.records.len()))
             .sum();
         let mut records = IdMap::with_capacity_and_hasher(total, Default::default());
+        let mut overridden: IdMap<Vec<Loc>> = IdMap::default();
         let mut cells = HashMap::new();
         let mut children: IdMap<Vec<ChildGroup>> = IdMap::default();
         let mut worldspaces = HashMap::new();
@@ -385,13 +388,13 @@ impl<'a> World<'a> {
         for (plugin, idx) in per_plugin.into_iter().zip(0u32..) {
             let p = plugin?;
             for (id, offset) in p.records {
-                records.insert(
-                    id,
-                    Loc {
-                        plugin: idx,
-                        offset,
-                    },
-                );
+                let loc = Loc {
+                    plugin: idx,
+                    offset,
+                };
+                if let Some(prev) = records.insert(id, loc) {
+                    overridden.entry(id).or_default().push(prev);
+                }
             }
             for c in p.cells {
                 cells.insert(c.edid.to_ascii_lowercase(), (c.id, c.edid));
@@ -425,6 +428,7 @@ impl<'a> World<'a> {
             order,
             plugins,
             records,
+            overridden,
             cells,
             children,
             worldspaces,
@@ -511,21 +515,49 @@ impl<'a> World<'a> {
         f: impl FnOnce(RecordInfo, &RecordBody<'_>) -> T,
     ) -> Option<Result<T>> {
         let loc = *self.records.get(&id)?;
-        let run = || {
-            let rec = self.record_at(loc)?;
-            let body = RecordBody::new(&rec)?;
-            let info = RecordInfo {
-                signature: rec.signature(),
-                flags: rec.flags(),
-                plugin: loc.plugin as usize,
-                localized: self
-                    .plugins
-                    .get(loc.plugin as usize)
-                    .is_some_and(|p| p.header().is_localized()),
-            };
-            Ok(f(info, &body))
+        Some(self.with_record_at(loc, f))
+    }
+
+    /// Like [`World::with_record`], for every version of `id` in load order
+    /// (the defining plugin first, the winner last). For records whose
+    /// overrides only carry their own changes, such as `LCTN` added lists.
+    pub fn with_record_versions<T>(
+        &self,
+        id: GlobalFormId,
+        mut f: impl FnMut(RecordInfo, &RecordBody<'_>) -> T,
+    ) -> Option<Result<Vec<T>>> {
+        let winner = *self.records.get(&id)?;
+        let earlier = self
+            .overridden
+            .get(&id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        Some(
+            earlier
+                .iter()
+                .chain(std::iter::once(&winner))
+                .map(|&loc| self.with_record_at(loc, &mut f))
+                .collect(),
+        )
+    }
+
+    fn with_record_at<T>(
+        &self,
+        loc: Loc,
+        f: impl FnOnce(RecordInfo, &RecordBody<'_>) -> T,
+    ) -> Result<T> {
+        let rec = self.record_at(loc)?;
+        let body = RecordBody::new(&rec)?;
+        let info = RecordInfo {
+            signature: rec.signature(),
+            flags: rec.flags(),
+            plugin: loc.plugin as usize,
+            localized: self
+                .plugins
+                .get(loc.plugin as usize)
+                .is_some_and(|p| p.header().is_localized()),
         };
-        Some(run())
+        Ok(f(info, &body))
     }
 
     /// Plugin position (load order) of the winning definition of `id`.

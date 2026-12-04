@@ -10,6 +10,7 @@ sky-esp = { path = "../esp" }
 sky-loadorder = { path = "../loadorder" }
 sky-papyrus = { path = "../papyrus" }
 sky-records = { path = "../records" }
+sky-conditions = { path = "../conditions" }
 sky-world = { path = "../world" }
 thiserror = { workspace = true }
 

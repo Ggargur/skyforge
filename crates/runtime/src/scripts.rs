@@ -134,7 +134,9 @@ pub fn merge(base: Vec<ScriptAttach>, own: Vec<ScriptAttach>) -> Vec<ScriptAttac
     out
 }
 
-/// The scripts of one record's own VMAD.
+/// The scripts of one record's own VMAD, removed-script markers
+/// included (see [`resolve`]); pass them through [`attachable`] or
+/// [`merge`] before attaching.
 pub fn own_scripts(world: &World<'_>, id: GlobalFormId) -> Result<Vec<ScriptAttach>> {
     let order = world.load_order();
     match world.with_record(id, |info, body| -> Result<_> {

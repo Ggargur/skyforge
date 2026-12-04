@@ -2,26 +2,72 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_records::RecordView;
-use sky_records::quest::{AliasKind, LogEntry, QuestData, Qust};
+use sky_records::quest::{
+    AliasFillType, AliasKind, LOG_COMPLETE_QUEST, LOG_FAIL_QUEST, QuestData, Qust,
+};
 use sky_world::World;
 
 use crate::error::Result;
 use crate::scripts::{ScriptAttach, attachable, resolve};
 
-/// How an alias is filled when its quest starts.
+/// How an alias is filled when its quest starts (see the crate docs). A
+/// form that does not resolve is None and fails the fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AliasFill {
     /// `ALFR`: a specific reference.
-    Forced(GlobalFormId),
+    Forced(Option<GlobalFormId>),
     /// `ALUA`: the placed reference of a unique actor (an `NPC_`).
-    UniqueActor(GlobalFormId),
+    UniqueActor(Option<GlobalFormId>),
     /// `ALFL`: a specific location.
-    Location(GlobalFormId),
-    /// Fill types not implemented yet (find matching reference, location
-    /// alias reference, external alias, created reference, ...).
-    Other,
+    Location(Option<GlobalFormId>),
+    /// `ALFA`/`ALRT`: the special reference of a ref type in the location
+    /// of a location alias.
+    LocationAliasRef {
+        alias: i32,
+        ref_type: Option<GlobalFormId>,
+    },
+    /// `ALFA`/`KNAM`: the location of a reference alias's reference (the
+    /// nearest one with the keyword).
+    RefAliasLocation {
+        alias: i32,
+        keyword: Option<GlobalFormId>,
+    },
+    /// `ALEQ`/`ALEA`: another quest's alias.
+    External {
+        quest: Option<GlobalFormId>,
+        alias: i32,
+    },
+    /// `ALCO`/`ALCA`: a new reference to an object, at or in an alias.
+    Create {
+        object: Option<GlobalFormId>,
+        at_alias: i16,
+        inside: bool,
+    },
+    /// Find matching reference or location by the match conditions; with
+    /// `near_alias`, only linked-ref children of that alias's reference.
+    FindMatching { near_alias: Option<i32> },
+    /// `ALFE`/`ALFD`: filled from a story manager event.
+    FromEvent,
+}
+
+impl AliasFill {
+    /// A short name for reports.
+    pub fn name(&self) -> &'static str {
+        match self {
+            AliasFill::Forced(_) => "specific reference",
+            AliasFill::UniqueActor(_) => "unique actor",
+            AliasFill::Location(_) => "specific location",
+            AliasFill::LocationAliasRef { .. } => "location alias reference",
+            AliasFill::RefAliasLocation { .. } => "reference alias location",
+            AliasFill::External { .. } => "external alias",
+            AliasFill::Create { .. } => "created reference",
+            AliasFill::FindMatching { .. } => "find matching",
+            AliasFill::FromEvent => "from event",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,13 +77,33 @@ pub struct AliasDef {
     pub name: String,
     pub flags: u32,
     pub fill: AliasFill,
+    /// `ALFI`: the alias the filling reference is also forced into.
+    pub force_into: Option<i32>,
+    /// Match conditions.
+    pub conditions: Vec<Cond>,
+}
+
+/// One log entry of a stage: its flags and conditions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogEntryDef {
+    pub flags: u8,
+    pub conditions: Vec<Cond>,
+}
+
+impl LogEntryDef {
+    pub fn completes_quest(&self) -> bool {
+        self.flags & LOG_COMPLETE_QUEST != 0
+    }
+    pub fn fails_quest(&self) -> bool {
+        self.flags & LOG_FAIL_QUEST != 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StageDef {
     pub index: u16,
     pub flags: u8,
-    pub log_entries: Vec<LogEntry>,
+    pub log_entries: Vec<LogEntryDef>,
 }
 
 /// A stage fragment: `script.fragment()` runs when `stage` is set and
@@ -79,6 +145,9 @@ impl QuestDef {
                     .ok()
                     .filter(|g| *g != GlobalFormId::NULL)
             };
+            let conds = |list: &[sky_records::Condition<'_>]| {
+                list.iter().map(|c| Cond::resolve(c, res)).collect()
+            };
             let aliases = q
                 .aliases
                 .iter()
@@ -86,17 +155,45 @@ impl QuestDef {
                     id: a.id,
                     kind: a.kind,
                     name: a.name.to_string(),
-                    flags: a.flags.unwrap_or(0),
-                    fill: match (
-                        a.forced_ref.and_then(res),
-                        a.unique_actor.and_then(res),
-                        a.forced_location.and_then(res),
-                    ) {
-                        (Some(r), _, _) => AliasFill::Forced(r),
-                        (_, Some(n), _) => AliasFill::UniqueActor(n),
-                        (_, _, Some(l)) => AliasFill::Location(l),
-                        _ => AliasFill::Other,
+                    flags: a.flags(),
+                    fill: match a.fill() {
+                        AliasFillType::Specific(r) => AliasFill::Forced(res(r)),
+                        AliasFillType::UniqueActor(n) => AliasFill::UniqueActor(res(n)),
+                        AliasFillType::SpecificLocation(l) => AliasFill::Location(res(l)),
+                        AliasFillType::LocationAliasRef { alias, ref_type } => {
+                            AliasFill::LocationAliasRef {
+                                alias,
+                                ref_type: ref_type.and_then(res),
+                            }
+                        }
+                        AliasFillType::RefAliasLocation { alias, keyword } => {
+                            AliasFill::RefAliasLocation {
+                                alias,
+                                keyword: keyword.and_then(res),
+                            }
+                        }
+                        AliasFillType::External { quest, alias } => AliasFill::External {
+                            quest: res(quest),
+                            alias,
+                        },
+                        AliasFillType::Create {
+                            object,
+                            at_alias,
+                            inside,
+                            ..
+                        } => AliasFill::Create {
+                            object: res(object),
+                            at_alias,
+                            inside,
+                        },
+                        AliasFillType::NearAlias { alias, .. } => AliasFill::FindMatching {
+                            near_alias: Some(alias),
+                        },
+                        AliasFillType::FromEvent { .. } => AliasFill::FromEvent,
+                        AliasFillType::FindMatching => AliasFill::FindMatching { near_alias: None },
                     },
+                    force_into: a.force_into,
+                    conditions: conds(&a.conditions),
                 })
                 .collect();
             let (scripts, fragments, alias_scripts) = match &q.vmad {
@@ -140,7 +237,14 @@ impl QuestDef {
                     .map(|s| StageDef {
                         index: s.index,
                         flags: s.flags,
-                        log_entries: s.log_entries.clone(),
+                        log_entries: s
+                            .log_entries
+                            .iter()
+                            .map(|e| LogEntryDef {
+                                flags: e.flags,
+                                conditions: conds(&e.conditions),
+                            })
+                            .collect(),
                     })
                     .collect(),
                 objectives: q.objectives.iter().map(|o| o.index).collect(),

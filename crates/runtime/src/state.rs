@@ -11,7 +11,7 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ArrayRef, Handle, ObjRef, Value};
 use sky_records::field::decode_form_array;
-use sky_records::quest::{AliasKind, QUEST_RUN_ONCE, STAGE_SHUT_DOWN};
+use sky_records::quest::{AliasKind, QUEST_RUN_ONCE};
 use sky_records::world::{Achr, Placed, Refr};
 use sky_records::{Glob, RecordView};
 use sky_world::World;
@@ -19,7 +19,7 @@ use sky_world::World;
 use crate::actors::ActorData;
 use crate::forms::FormData;
 use crate::handle::{alias_handle, form_handle, papyrus_type, player_base, player_ref};
-use crate::quest::{AliasFill, QuestDef, QuestState};
+use crate::quest::{QuestDef, QuestState};
 use crate::scripts::PropValue;
 
 /// Record header flag: initially disabled (references).
@@ -86,8 +86,49 @@ pub(crate) struct RefState {
     pub ignores_friendly_hits: bool,
     /// An `ACHR` that starts dead.
     pub starts_dead: bool,
-    /// `XLCN` else `XLRL`.
+    /// `XLCN` else `XLRL`, each only when it is a location.
     pub editor_location: Option<GlobalFormId>,
+    /// `XLRT`: location ref types.
+    pub ref_types: Vec<GlobalFormId>,
+    /// `XLKR`: linked references as (keyword, reference).
+    pub linked: Vec<(Option<GlobalFormId>, GlobalFormId)>,
+    /// `XLCN` and `XLRL` while loading.
+    pub location_candidates: Option<(Option<GlobalFormId>, Option<GlobalFormId>)>,
+}
+
+impl RefState {
+    /// Fields that the record does not give, with the location candidates
+    /// kept for filtering.
+    fn candidates(xlcn: Option<GlobalFormId>, xlrl: Option<GlobalFormId>) -> RefState {
+        RefState {
+            location_candidates: Some((xlcn, xlrl)),
+            ..RefState::created([0; 4], None)
+        }
+    }
+
+    /// A reference with default state: enabled, at the origin, unlocked.
+    pub(crate) fn created(signature: [u8; 4], base: Option<GlobalFormId>) -> RefState {
+        RefState {
+            signature,
+            base,
+            disabled: false,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            enable_parent: None,
+            activation_blocked: false,
+            locked: false,
+            lock_level: 0,
+            open_state: 0,
+            destroyed: false,
+            no_favor_allowed: false,
+            ignores_friendly_hits: false,
+            starts_dead: false,
+            editor_location: None,
+            ref_types: Vec::new(),
+            linked: Vec::new(),
+            location_candidates: None,
+        }
+    }
 }
 
 pub(crate) struct AliasSlot {
@@ -95,6 +136,8 @@ pub(crate) struct AliasSlot {
     pub id: u32,
     pub kind: AliasKind,
     pub name: String,
+    /// `FNAM` flags.
+    pub flags: u32,
     pub filled: Option<GlobalFormId>,
 }
 
@@ -109,13 +152,10 @@ pub(crate) enum Command {
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
     },
-    /// Run a stage fragment; stop the quest when it ends if `stop_after`.
-    RunFragment {
-        quest: GlobalFormId,
-        script: String,
-        fragment: String,
-        stop_after: bool,
-    },
+    /// A stage was set: pick its log entry (conditions may read script
+    /// variables, so the runtime does it), apply the entry's flags and run
+    /// its fragment.
+    StageSet { quest: GlobalFormId, stage: u16 },
 }
 
 pub(crate) struct State {
@@ -126,9 +166,9 @@ pub(crate) struct State {
     started_once: std::collections::HashSet<GlobalFormId>,
     pub aliases: Vec<AliasSlot>,
     alias_index: HashMap<(GlobalFormId, u32), usize>,
-    refs: HashMap<GlobalFormId, Option<RefState>>,
+    pub(crate) refs: HashMap<GlobalFormId, Option<RefState>>,
     globals: HashMap<GlobalFormId, Option<f32>>,
-    types: HashMap<GlobalFormId, &'static str>,
+    pub(crate) types: HashMap<GlobalFormId, &'static str>,
     /// Unique actor base to its placed reference, built on first use.
     unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
     /// The newest [`MAX_MESSAGES`] messages.
@@ -141,8 +181,17 @@ pub(crate) struct State {
     pub commands: VecDeque<Command>,
     /// Records that failed to decode when first used.
     pub data_errors: Vec<String>,
-    /// Non-optional reference aliases left empty on quest start.
+    /// Non-optional aliases that could not be filled on a quest start.
     pub unfilled_aliases: usize,
+    /// The same, by fill type.
+    pub unfilled_by_fill: std::collections::BTreeMap<&'static str, usize>,
+    /// Quests that refused to start because a non-optional alias could
+    /// not be filled, in order (a quest refused twice is listed twice).
+    pub refused_quests: Vec<GlobalFormId>,
+    /// Condition evaluation (counts unknown functions).
+    pub evaluator: sky_conditions::Evaluator,
+    /// Caches for conditions and alias fills (see `conditions.rs`).
+    pub(crate) lookups: crate::conditions::Lookups,
     rng: u64,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
     pub player: GlobalFormId,
@@ -193,6 +242,10 @@ impl State {
             commands: VecDeque::new(),
             data_errors: Vec::new(),
             unfilled_aliases: 0,
+            unfilled_by_fill: Default::default(),
+            refused_quests: Vec::new(),
+            evaluator: Default::default(),
+            lookups: Default::default(),
             rng: 0x9E37_79B9_7F4A_7C15,
             player,
             player_base,
@@ -225,7 +278,10 @@ impl State {
     }
 
     pub fn exists(&self, id: GlobalFormId) -> bool {
-        id == self.player || self.world.winner(id).is_some()
+        id == self.player
+            || self.world.winner(id).is_some()
+            || (id.plugin_index() == crate::conditions::CREATED_PLUGIN
+                && self.refs.contains_key(&id))
     }
 
     /// A form as a script value; None for the null form.
@@ -299,20 +355,8 @@ impl State {
         if def.data.flags & QUEST_RUN_ONCE != 0 && self.started_once.contains(&id) {
             return false;
         }
-        for a in &def.aliases {
-            let Some(slot) = self.alias_slot(id, a.id) else {
-                continue;
-            };
-            let filled = match a.fill {
-                AliasFill::Forced(r) | AliasFill::Location(r) => Some(r),
-                AliasFill::UniqueActor(npc) => self.unique_ref(npc),
-                AliasFill::Other => None,
-            };
-            let optional = a.flags & sky_records::quest::ALIAS_OPTIONAL != 0;
-            if filled.is_none() && !optional && a.kind == AliasKind::Reference {
-                self.unfilled_aliases += 1;
-            }
-            self.aliases[slot].filled = filled;
+        if !self.fill_aliases(id, &def) {
+            return false;
         }
         self.started_once.insert(id);
         self.quest_state(id).running = true;
@@ -381,9 +425,9 @@ impl State {
         let Some(def) = self.quest_def(id) else {
             return false;
         };
-        let Some(stage_def) = def.stage(index).cloned() else {
+        if def.stage(index).is_none() {
             return false;
-        };
+        }
         if !self.quest_state(id).running && !self.start_quest(id, true) {
             return false;
         }
@@ -393,33 +437,10 @@ impl State {
         }
         st.stage = stage;
         st.stages_done.insert(index);
-        // Log entry conditions are not evaluated: the first entry is used.
-        if let Some(entry) = stage_def.log_entries.first() {
-            if entry.completes_quest() {
-                st.completed = true;
-            }
-            if entry.fails_quest() {
-                st.failed = true;
-            }
-        }
-        let stop_after = stage_def.flags & STAGE_SHUT_DOWN != 0;
-        // Log entry conditions are not evaluated, so the fragment of the
-        // lowest log entry that has one runs (usually entry 0).
-        match def
-            .fragments
-            .iter()
-            .filter(|f| f.stage == index)
-            .min_by_key(|f| f.log_entry)
-        {
-            Some(f) => self.commands.push_back(Command::RunFragment {
-                quest: id,
-                script: f.script.clone(),
-                fragment: f.fragment.clone(),
-                stop_after,
-            }),
-            None if stop_after => self.stop_quest(id),
-            None => {}
-        }
+        self.commands.push_back(Command::StageSet {
+            quest: id,
+            stage: index,
+        });
         true
     }
 
@@ -438,6 +459,7 @@ impl State {
             id: alias,
             kind: a.kind,
             name: a.name.clone(),
+            flags: a.flags,
             filled: None,
         });
         self.alias_index.insert((quest, alias), i);
@@ -455,7 +477,7 @@ impl State {
 
     /// The placed reference of unique actor `npc` (first `ACHR` in FormID
     /// order whose base it is).
-    fn unique_ref(&mut self, npc: GlobalFormId) -> Option<GlobalFormId> {
+    pub(crate) fn unique_ref(&mut self, npc: GlobalFormId) -> Option<GlobalFormId> {
         if npc == self.player_base {
             return Some(self.player);
         }
@@ -521,17 +543,33 @@ impl State {
                 no_favor_allowed: false,
                 ignores_friendly_hits: false,
                 starts_dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
-                editor_location: location(p.persistent_location)
-                    .or_else(|| location(p.location_reference)),
+                editor_location: None,
+                ref_types: p
+                    .location_ref_types
+                    .iter()
+                    .filter_map(|&f| location(Some(f)))
+                    .collect(),
+                linked: p
+                    .linked_refs
+                    .iter()
+                    .filter_map(|&(k, r)| location(Some(r)).map(|r| (location(k), r)))
+                    .collect(),
+                // Candidates, filtered to locations below.
+                ..RefState::candidates(
+                    location(p.persistent_location),
+                    location(p.location_reference),
+                )
             })
         });
         let loaded = match loaded {
             Some(Ok(Some(mut r))) => {
                 r.open_state = self.initial_open_state(r.base);
-                // `XLRL` may name a location ref type, not a location.
-                r.editor_location = r
-                    .editor_location
-                    .filter(|&l| self.form_type(l) == "Location");
+                // Each must be a `LCTN` (`XLRL` may name a location ref
+                // type): filter both before choosing.
+                let (xlcn, xlrl) = r.location_candidates.take().unwrap_or_default();
+                let mut is_loc =
+                    |l: &Option<GlobalFormId>| l.filter(|&l| self.form_type(l) == "Location");
+                r.editor_location = is_loc(&xlcn).or_else(|| is_loc(&xlrl));
                 Some(Some(r))
             }
             Some(Ok(None)) => Some(None),
@@ -555,6 +593,9 @@ impl State {
                 ignores_friendly_hits: false,
                 starts_dead: false,
                 editor_location: None,
+                ref_types: Vec::new(),
+                linked: Vec::new(),
+                location_candidates: None,
             }),
             _ => None,
         }

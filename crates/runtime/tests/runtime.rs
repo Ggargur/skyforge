@@ -477,13 +477,16 @@ fn a_reference_can_remove_the_script_its_base_carries() {
 }
 
 #[test]
-fn stage_fragments_fall_back_to_the_lowest_log_entry() {
+fn the_first_log_entry_whose_conditions_pass_gives_flags_and_fragment() {
     let (mut rt, log) = booted();
     traces(&mut rt);
     assert!(rt.set_stage(gid(LATER_QUEST), 5));
     rt.run_ops(100_000);
     let t = traces(&mut rt);
     assert!(t.contains(&"later stage 5".to_owned()), "{t:?}");
+    let q = rt.quest(gid(LATER_QUEST)).expect("quest");
+    // Entry 2 completes; entry 1 (fail) was skipped.
+    assert!(q.completed && !q.failed);
     assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
 }
 

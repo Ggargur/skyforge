@@ -242,6 +242,11 @@ pub struct Placed<'a> {
     pub persistent_location: Option<FormRef>,
     /// `XLRL`: location reference (4 bytes; absent from vanilla data).
     pub location_reference: Option<FormRef>,
+    /// `XLKR`: linked references as (keyword, reference); the keyword is
+    /// absent in the 4-byte form.
+    pub linked_refs: Vec<(Option<FormRef>, FormRef)>,
+    /// `XLRT`: location ref types.
+    pub location_ref_types: Vec<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -287,6 +292,18 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
             }
             b"XLCN" => v.persistent_location = Some(parse(d, |c| c.form())?),
             b"XLRL" => v.location_reference = Some(parse(d, |c| c.form())?),
+            b"XLKR" => {
+                check_size(d, &[4, 8])?;
+                v.linked_refs.push(parse(d, |c| {
+                    let first = c.form()?;
+                    Ok(if c.remaining() == 4 {
+                        (Some(first), c.form()?)
+                    } else {
+                        (None, first)
+                    })
+                })?);
+            }
+            b"XLRT" => v.location_ref_types = decode_form_array(d)?,
             b"XTEL" => {
                 check_size(d, &[32, 36])?;
                 v.teleport = Some(parse(d, |c| {

@@ -141,6 +141,32 @@ fn get_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(loc.map_or(Value::None, |l| st.form_value(l)))
 }
 
+/// `GetCurrentLocation`: the editor location, as nothing moves between
+/// locations yet (None for the player).
+fn get_current_location(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let loc = st.current_location(id);
+    Ok(loc.map_or(Value::None, |l| st.form_value(l)))
+}
+
+/// `GetLinkedRef(keyword = None)` from `XLKR`.
+fn get_linked_ref(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let r = st.linked_ref(id, form_arg(c, 0));
+    Ok(r.map_or(Value::None, |r| st.form_value(r)))
+}
+
+/// `Location.IsChild(other)`: whether this location is below `other` in
+/// the `PNAM` chain (a location is not its own child).
+fn location_is_child(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_typed(st, c, "Location")?;
+    let child = match typed_arg(st, c, 0, "Location") {
+        Some(other) if other != id => st.location_within(id, other),
+        _ => false,
+    };
+    Ok(Value::Bool(child))
+}
+
 fn activate(st: &mut State, c: &NativeCall<'_>) -> Res {
     let target = this_ref(st, c)?;
     let activator = form_arg(c, 0);
@@ -403,6 +429,9 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "IgnoreFriendlyHits") => ignore_friendly_hits,
         ("ObjectReference", "GetEditorLocation") => get_editor_location,
         ("ObjectReference", "Activate") => activate,
+        ("ObjectReference", "GetCurrentLocation") => get_current_location,
+        ("ObjectReference", "GetLinkedRef") => get_linked_ref,
+        ("Location", "IsChild") => location_is_child,
         ("ObjectReference", "Lock") => lock,
         ("ObjectReference", "SetLockLevel") => set_lock_level,
         ("ObjectReference", "IsLocked") => is_locked,

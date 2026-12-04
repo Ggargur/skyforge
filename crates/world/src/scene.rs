@@ -282,6 +282,37 @@ impl World<'_> {
         Ok(scene)
     }
 
+    /// Every placed reference (`REFR`, `ACHR`) of `cell` (interior or
+    /// exterior), deleted ones included, in load order: those whose winning
+    /// record lies in one of the cell's child groups, so a reference a
+    /// later plugin moved to another cell is listed there.
+    pub fn cell_refs(&self, cell: GlobalFormId) -> Result<Vec<GlobalFormId>> {
+        let mut spans: Vec<Span> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut refs = Vec::new();
+        for g in self.cell_children(cell) {
+            let group = self.group_at(g.loc)?;
+            spans.push((
+                g.loc.plugin,
+                g.loc.offset,
+                g.loc.offset + group.header.group_size,
+            ));
+            for r in group.records() {
+                let r = r?;
+                if !matches!(&r.signature().0, b"REFR" | b"ACHR") {
+                    continue;
+                }
+                let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;
+                if seen.insert(id) {
+                    refs.push(id);
+                }
+            }
+        }
+        spans.sort_unstable();
+        refs.retain(|id| self.records.get(id).is_some_and(|&l| in_spans(&spans, l)));
+        Ok(refs)
+    }
+
     /// The child groups of `cell` in every plugin.
     pub(crate) fn cell_children(&self, cell: GlobalFormId) -> &[crate::index::ChildGroup] {
         self.children.get(&cell).map(Vec::as_slice).unwrap_or(&[])

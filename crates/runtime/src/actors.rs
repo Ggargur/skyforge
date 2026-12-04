@@ -10,7 +10,7 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::ActorBase;
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
-use sky_records::{Fact, Npc, RecordView, Rela};
+use sky_records::{Fact, Npc, Race, RecordView, Rela};
 
 use crate::state::State;
 
@@ -19,6 +19,10 @@ use crate::state::State;
 const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
+/// `ACBS` flag: female.
+const ACBS_FEMALE: u32 = 0x1;
+/// `RACE` `DATA` flag: child (xEdit).
+const RACE_CHILD: u32 = 0x4;
 /// The player's level until leveling exists.
 const PLAYER_LEVEL: i64 = 1;
 /// Spells and perks an actor can gain at runtime, and form list entries,
@@ -31,6 +35,8 @@ struct NpcInfo {
     factions: Vec<(GlobalFormId, i8)>,
     spells: Vec<GlobalFormId>,
     acbs: Option<ActorBase>,
+    /// `RNAM`.
+    race: Option<GlobalFormId>,
 }
 
 /// One actor's mutable state, created from its base on first use.
@@ -51,6 +57,8 @@ pub(crate) struct ActorData {
     reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
     /// `RELA` ranks by (parent, child), built on first use.
     relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
+    /// `RACE` `DATA` flags by race.
+    race_flags: HashMap<GlobalFormId, u32>,
 }
 
 impl State {
@@ -97,6 +105,7 @@ impl State {
                     .collect(),
                 spells,
                 acbs: npc.base,
+                race: npc.race.and_then(res),
             })
         });
         let info = match loaded {
@@ -342,6 +351,48 @@ impl State {
                 .acbs
                 .is_some_and(|a| a.flags & ACBS_IS_GHOST != 0),
         )
+    }
+
+    /// The race of an actor (its base's `RNAM`).
+    pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let base = self.actor_base(actor)?;
+        self.npc_info(base).race
+    }
+
+    /// Whether an actor is female (the base's `ACBS` flag).
+    pub fn actor_is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let base = self.actor_base(actor)?;
+        Some(
+            self.npc_info(base)
+                .acbs
+                .is_some_and(|a| a.flags & ACBS_FEMALE != 0),
+        )
+    }
+
+    /// Whether an actor's race has the child flag.
+    pub fn actor_is_child(&mut self, actor: GlobalFormId) -> bool {
+        let Some(race) = self.actor_race(actor) else {
+            return false;
+        };
+        let flags = match self.actors.race_flags.get(&race) {
+            Some(&f) => f,
+            None => {
+                let f = self
+                    .world
+                    .with_record(race, |info, body| {
+                        (info.signature.0 == *b"RACE")
+                            .then(|| Race::decode(body, info.localized).ok())
+                            .flatten()
+                            .and_then(|r| r.data.map(|d| d.flags))
+                    })
+                    .and_then(Result::ok)
+                    .flatten()
+                    .unwrap_or(0);
+                self.actors.race_flags.insert(race, f);
+                f
+            }
+        };
+        flags & RACE_CHILD != 0
     }
 
     /// `IsDead`: only the record's "starts dead" flag, as there is no
