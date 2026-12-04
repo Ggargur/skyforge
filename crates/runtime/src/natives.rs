@@ -93,10 +93,16 @@ fn get_form_id(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 fn set_enabled(st: &mut State, c: &NativeCall<'_>, enable: bool) -> Result<Value, String> {
     let id = this_ref(st, c)?;
-    if let Some(r) = st.reference(id)
-        && r.enable_parent.is_none()
-    {
-        r.disabled = !enable;
+    let flipped = match st.reference(id) {
+        Some(r) if r.enable_parent.is_none() => {
+            let flipped = r.disabled == enable;
+            r.disabled = !enable;
+            flipped
+        }
+        _ => false,
+    };
+    if flipped {
+        st.note_enable_flip(id);
     }
     Ok(Value::None)
 }
@@ -144,8 +150,13 @@ coord_fns! {
 fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     let p = [float(c, 0, 0.0), float(c, 1, 0.0), float(c, 2, 0.0)];
-    if let Some(r) = st.reference(id) {
+    let changed = st.reference(id).is_some_and(|r| {
+        let changed = r.position != p;
         r.position = p;
+        changed
+    });
+    if changed {
+        st.note_changed(id);
     }
     Ok(Value::None)
 }
@@ -153,8 +164,13 @@ fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 fn set_angle(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     let a = [0, 1, 2].map(|i| float(c, i, 0.0).to_radians());
-    if let Some(r) = st.reference(id) {
+    let changed = st.reference(id).is_some_and(|r| {
+        let changed = r.angle != a;
         r.angle = a;
+        changed
+    });
+    if changed {
+        st.note_changed(id);
     }
     Ok(Value::None)
 }
@@ -168,11 +184,16 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     };
     let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
     let match_rotation = boolean(c, 4, true);
-    if let Some(r) = st.reference(id) {
+    let changed = st.reference(id).is_some_and(|r| {
+        let (old_p, old_a) = (r.position, r.angle);
         r.position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
         if match_rotation {
             r.angle = ta;
         }
+        (old_p, old_a) != (r.position, r.angle)
+    });
+    if changed {
+        st.note_changed(id);
     }
     Ok(Value::None)
 }

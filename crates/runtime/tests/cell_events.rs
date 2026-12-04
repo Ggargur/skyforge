@@ -1,0 +1,302 @@
+//! References of non-persistent cells: scripts attach when the cell loads,
+//! events follow the cell, state survives an unload, and what scripts
+//! changed is reported to the caller.
+mod common;
+
+use common::*;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::{Message, Runtime, form_handle, summarize_log};
+use std::time::Duration;
+
+const BASE: u32 = 0x802;
+const WATCHED: u32 = 0xA01;
+const PLAIN: u32 = 0xA02;
+const CHILD: u32 = 0xA03;
+const DELETED: u32 = 0xA04;
+const DISABLED: u32 = 0x800;
+const FLAG_DELETED: u32 = 0x20;
+
+fn plugin() -> Vec<u8> {
+    let mut f = tes4(1, 0, &[], None);
+    let mut glob = sub(b"EDID", &zstr("Counter"));
+    glob.extend(sub(b"FNAM", b"f"));
+    glob.extend(sub(b"FLTV", &1.0f32.to_le_bytes()));
+    f.extend(group(*b"GLOB", 0, &record(b"GLOB", 0, 0x800, &glob)));
+    f.extend(group(
+        *b"STAT",
+        0,
+        &record(b"STAT", 0, BASE, &sub(b"EDID", &zstr("Thing"))),
+    ));
+    let watch = || Some(vmad(&[("CellWatch", vec![])]));
+    // Non-persistent references of an exterior-like cell.
+    let refs = [
+        placed(b"REFR", WATCHED, 0, BASE, [1.0, 2.0, 3.0], None, watch()),
+        placed(b"REFR", PLAIN, DISABLED, BASE, [0.0; 3], None, None),
+        placed(b"REFR", CHILD, 0, BASE, [0.0; 3], Some((PLAIN, 0)), None),
+        placed(
+            b"REFR",
+            DELETED,
+            FLAG_DELETED,
+            BASE,
+            [0.0; 3],
+            None,
+            watch(),
+        ),
+    ]
+    .concat();
+    let label = 0x900u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Cell")));
+    contents.extend(group(label, 6, &group(label, 9, &refs)));
+    let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    f
+}
+
+/// Traces `<prefix> <count>` where the count of loads so far is kept in a
+/// script variable, to show that state survives unloads.
+fn cell_watch() -> Script {
+    let say = |text: &str| event(&trace(text));
+    Script::new("CellWatch")
+        .extends("ObjectReference")
+        .var("::loads", "Int", "0")
+        .func(
+            "",
+            "OnInit",
+            event(&format!(
+                "{}\nCallMethod RegisterForUpdate self ::NoneVar 1.0",
+                trace("init")
+            )),
+        )
+        .func("", "OnCellAttach", say("cell attach"))
+        .func("", "OnCellDetach", say("cell detach"))
+        .func("", "OnUnload", say("unload"))
+        .func("", "OnUpdate", say("update"))
+        .func(
+            "",
+            "OnActivate",
+            event(&trace("activate")).params(&[("a", "ObjectReference")]),
+        )
+        .func(
+            "",
+            "OnLoad",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None"), ("s", "String")])
+                .code(
+                    "IAdd ::loads ::loads 1\nCast s ::loads\nStrCat s \"load \" s\n\
+                     CallStatic Debug Trace ::NoneVar s 0",
+                ),
+        )
+}
+
+fn runtime() -> (Runtime, MemoryLog) {
+    let world = world_of(vec![("Cells.esm", plugin())]);
+    let mut src = MemorySource::default();
+    for s in library().iter().chain([cell_watch()].iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let log = MemoryLog::default();
+    let mut rt = Runtime::new(world, src, log.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    (rt, log)
+}
+
+fn traces(rt: &mut Runtime) -> Vec<String> {
+    rt.take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reference(local: u32) -> ObjRef {
+    ObjRef::new(form_handle(gid(local)), "ObjectReference")
+}
+
+#[test]
+fn loading_a_reference_attaches_its_scripts_and_sends_events_in_order() {
+    let (mut rt, log) = runtime();
+    // Startup only attaches persistent references.
+    assert!(!rt.attached_handles().contains(&form_handle(gid(WATCHED))));
+    let r = rt.reference_loaded(gid(WATCHED));
+    assert_eq!((r.newly_attached, r.handlers), (1, 2));
+    assert!(rt.is_reference_loaded(gid(WATCHED)));
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["init", "cell attach", "load 1"]);
+    // Loading it again changes nothing.
+    assert_eq!(rt.reference_loaded(gid(WATCHED)), Default::default());
+    rt.run_ops(1_000_000);
+    assert!(traces(&mut rt).is_empty());
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
+fn unloading_keeps_the_script_state_and_a_reload_does_not_run_oninit_again() {
+    let (mut rt, _log) = runtime();
+    rt.reference_loaded(gid(WATCHED));
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    assert_eq!(rt.reference_unloaded(gid(WATCHED)), 2);
+    assert!(!rt.is_reference_loaded(gid(WATCHED)));
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["cell detach", "unload"]);
+    // Unloading twice does nothing.
+    assert_eq!(rt.reference_unloaded(gid(WATCHED)), 0);
+    // Back again: no OnInit, the counter kept its value.
+    let r = rt.reference_loaded(gid(WATCHED));
+    assert_eq!((r.newly_attached, r.handlers), (0, 2));
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["cell attach", "load 2"]);
+}
+
+#[test]
+fn update_registrations_pause_while_the_reference_is_unloaded() {
+    let (mut rt, _log) = runtime();
+    rt.reference_loaded(gid(WATCHED));
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    rt.advance_time(Duration::from_millis(1500), false, 0.0);
+    rt.run_ops(1_000_000);
+    assert!(traces(&mut rt).contains(&"update".to_owned()));
+    rt.reference_unloaded(gid(WATCHED));
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    rt.advance_time(Duration::from_secs(10), false, 0.0);
+    rt.run_ops(1_000_000);
+    assert!(traces(&mut rt).is_empty(), "updates fired while unloaded");
+    // Loaded again, the registration is still there and fires.
+    rt.reference_loaded(gid(WATCHED));
+    rt.run_ops(1_000_000);
+    assert!(traces(&mut rt).contains(&"update".to_owned()));
+}
+
+#[test]
+fn references_without_scripts_and_deleted_ones_attach_nothing() {
+    let (mut rt, _log) = runtime();
+    assert_eq!(rt.reference_loaded(gid(PLAIN)), Default::default());
+    assert_eq!(rt.reference_loaded(gid(DELETED)), Default::default());
+    assert!(!rt.is_reference_loaded(gid(DELETED)));
+    assert!(!rt.attached_handles().contains(&form_handle(gid(DELETED))));
+    rt.run_ops(1_000_000);
+    assert!(traces(&mut rt).is_empty());
+}
+
+#[test]
+fn script_changes_are_reported_once_and_only_when_something_changed() {
+    let (mut rt, _log) = runtime();
+    assert!(rt.take_changed_references().is_empty());
+    call(
+        &mut rt,
+        reference(PLAIN),
+        "Enable",
+        vec![Value::Bool(false)],
+    );
+    assert_eq!(rt.take_changed_references(), [gid(PLAIN)]);
+    assert!(!rt.is_disabled(gid(PLAIN)));
+    // Enabling an enabled reference is not a change.
+    call(
+        &mut rt,
+        reference(PLAIN),
+        "Enable",
+        vec![Value::Bool(false)],
+    );
+    assert!(rt.take_changed_references().is_empty());
+    call(
+        &mut rt,
+        reference(PLAIN),
+        "Disable",
+        vec![Value::Bool(false)],
+    );
+    call(
+        &mut rt,
+        reference(WATCHED),
+        "Disable",
+        vec![Value::Bool(false)],
+    );
+    call(
+        &mut rt,
+        reference(WATCHED),
+        "Enable",
+        vec![Value::Bool(false)],
+    );
+    let changes = rt.enable_changes();
+    assert_eq!((changes.flips, changes.references), (4, 2));
+    // A child with an enable parent ignores its own Enable/Disable.
+    rt.take_changed_references();
+    call(
+        &mut rt,
+        reference(CHILD),
+        "Disable",
+        vec![Value::Bool(false)],
+    );
+    assert!(rt.take_changed_references().is_empty());
+    // Moving and turning count, to the same place does not.
+    call(
+        &mut rt,
+        reference(WATCHED),
+        "SetPosition",
+        vec![Value::Float(1.0), Value::Float(2.0), Value::Float(3.0)],
+    );
+    assert!(rt.take_changed_references().is_empty());
+    call(
+        &mut rt,
+        reference(WATCHED),
+        "SetPosition",
+        vec![Value::Float(9.0), Value::Float(2.0), Value::Float(3.0)],
+    );
+    call(
+        &mut rt,
+        reference(PLAIN),
+        "SetAngle",
+        vec![Value::Float(0.0), Value::Float(0.0), Value::Float(45.0)],
+    );
+    assert_eq!(rt.take_changed_references(), [gid(WATCHED), gid(PLAIN)]);
+    let p = rt.placement(gid(WATCHED)).expect("placed");
+    assert_eq!(p.position, [9.0, 2.0, 3.0]);
+    let a = rt.placement(gid(PLAIN)).expect("placed").angle;
+    assert!((a[2] - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+}
+
+#[test]
+fn activation_sends_onactivate_to_the_reference() {
+    let (mut rt, _log) = runtime();
+    rt.reference_loaded(gid(WATCHED));
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    let player = rt.player();
+    assert_eq!(rt.activate(gid(WATCHED), Some(player)), 1);
+    // Also without an activator, and on a reference nobody listens to.
+    assert_eq!(rt.activate(gid(WATCHED), None), 1);
+    assert_eq!(rt.activate(gid(PLAIN), Some(player)), 0);
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["activate", "activate"]);
+}
+
+#[test]
+fn the_host_sets_globals_and_the_player_placement() {
+    let (mut rt, _log) = runtime();
+    let g = gid(0x800);
+    assert_eq!(rt.global(g), Some(1.0));
+    assert!(rt.set_global(g, 7.5));
+    assert_eq!(rt.global(g), Some(7.5));
+    assert!(!rt.set_global(gid(BASE), 1.0), "not a global");
+    rt.set_player_placement([5.0, 6.0, 7.0], [0.0, 0.0, 1.0]);
+    let player = rt.player();
+    let p = rt.placement(player).expect("player");
+    assert_eq!((p.position, p.angle), ([5.0, 6.0, 7.0], [0.0, 0.0, 1.0]));
+    // The player moving is not a script change.
+    assert!(rt.take_changed_references().is_empty());
+}
+
+/// The game builds the runtime on a worker thread and runs it on the main
+/// thread; that needs `Send`, with no locks around the VM.
+#[test]
+fn the_runtime_can_move_between_threads() {
+    fn send<T: Send>() {}
+    send::<Runtime>();
+}

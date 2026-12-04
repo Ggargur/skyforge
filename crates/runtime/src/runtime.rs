@@ -26,6 +26,32 @@ use crate::state::{Command, Message, State};
 const FLAG_DELETED: u32 = 0x20;
 const FLAG_PERSISTENT: u32 = 0x400;
 
+/// What [`Runtime::reference_loaded`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadedRef {
+    /// Scripts attached by this call (0 when they already were).
+    pub newly_attached: usize,
+    /// Event handlers queued (`OnCellAttach` and `OnLoad`, on the
+    /// reference's scripts and those of the aliases holding it).
+    pub handlers: usize,
+}
+
+/// A reference's position and angles (radians, as in the records).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Placement {
+    pub position: [f32; 3],
+    pub angle: [f32; 3],
+}
+
+/// How often scripts changed the enable state of references.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EnableChanges {
+    /// `Enable`/`Disable` calls that flipped a state.
+    pub flips: usize,
+    /// Distinct references flipped.
+    pub references: usize,
+}
+
 /// Script attachment counters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeStats {
@@ -92,6 +118,8 @@ pub struct Runtime {
     stats: RuntimeStats,
     /// During startup: work held back until every script is attached.
     deferred: Option<Deferred>,
+    /// References known to have no scripts, so a reload skips the lookup.
+    scriptless: HashSet<GlobalFormId>,
 }
 
 /// Startup work deferred until every script is attached.
@@ -127,6 +155,7 @@ impl Runtime {
             base_scripts: HashMap::new(),
             stats: RuntimeStats::default(),
             deferred: None,
+            scriptless: HashSet::new(),
         }
     }
 
@@ -218,7 +247,7 @@ impl Runtime {
     /// base object's scripts too, its own property values winning) and send
     /// `OnInit`. Returns how many scripts were attached; 0 when already done.
     pub fn attach_form(&mut self, id: GlobalFormId) -> usize {
-        if self.attached.contains_key(&form_handle(id)) {
+        if self.attached.contains_key(&form_handle(id)) || self.scriptless.contains(&id) {
             return 0;
         }
         let (world, class, base) = {
@@ -247,9 +276,85 @@ impl Runtime {
         };
         let scripts = merge(base_scripts, own);
         if scripts.is_empty() {
+            self.scriptless.insert(id);
             return 0;
         }
         self.attach_scripts(form_handle(id), Some(class), &scripts, false)
+    }
+
+    // ------------------------------------------------------- cell events
+
+    /// A reference's cell was loaded (the reference is now live in the
+    /// world): attach its scripts if that was not done yet (`OnInit`
+    /// follows), then send `OnCellAttach` and `OnLoad` to its scripts and
+    /// to the scripts of the aliases holding it. Update registrations
+    /// that waited while it was unloaded resume. Does nothing for a
+    /// deleted reference or one that is already loaded.
+    pub fn reference_loaded(&mut self, id: GlobalFormId) -> LoadedRef {
+        let world = lock(&self.shared).world.clone();
+        let deleted = world
+            .with_record(id, |info, _| info.flags & FLAG_DELETED != 0)
+            .and_then(|r| r.ok())
+            .unwrap_or(false);
+        if deleted || !lock(&self.shared).loaded_refs.insert(id) {
+            return LoadedRef::default();
+        }
+        lock(&self.shared).paused.remove(&form_handle(id));
+        let newly_attached = self.attach_form(id);
+        let handlers = self.send_events(id, &["OnCellAttach", "OnLoad"]);
+        LoadedRef {
+            newly_attached,
+            handlers,
+        }
+    }
+
+    /// A reference's cell was unloaded: send `OnCellDetach` and `OnUnload`
+    /// and pause its update registrations. Its script instances and their
+    /// variables stay in the VM, so a later [`Runtime::reference_loaded`]
+    /// finds the state as it was. Returns the handlers queued; 0 when the
+    /// reference was not loaded.
+    pub fn reference_unloaded(&mut self, id: GlobalFormId) -> usize {
+        if !lock(&self.shared).loaded_refs.remove(&id) {
+            return 0;
+        }
+        let handlers = self.send_events(id, &["OnCellDetach", "OnUnload"]);
+        lock(&self.shared).paused.insert(form_handle(id));
+        handlers
+    }
+
+    /// Whether the reference is between [`Runtime::reference_loaded`] and
+    /// [`Runtime::reference_unloaded`].
+    pub fn is_reference_loaded(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).loaded_refs.contains(&id)
+    }
+
+    /// Sends argument-less events to `form` and the aliases holding it.
+    fn send_events(&mut self, form: GlobalFormId, names: &[&str]) -> usize {
+        let aliases = lock(&self.shared).aliases_holding(form);
+        let handle = form_handle(form);
+        if aliases.is_empty() && !self.attached.contains_key(&handle) {
+            return 0;
+        }
+        let mut n = 0;
+        for name in names {
+            n += self.vm.send_event(handle, name, vec![]);
+            for &i in &aliases {
+                n += self.vm.send_event(alias_handle(i), name, vec![]);
+            }
+        }
+        n
+    }
+
+    /// The player pressed the activate key on `target`: sends
+    /// `OnActivate(activator)` like the `Activate` native does without
+    /// "default processing only" (there is no default processing yet).
+    /// Returns how many handlers were queued.
+    pub fn activate(&mut self, target: GlobalFormId, activator: Option<GlobalFormId>) -> usize {
+        let arg = {
+            let mut st = lock(&self.shared);
+            activator.map_or(Value::None, |a| st.form_value(a))
+        };
+        self.send_event(target, "OnActivate", vec![arg])
     }
 
     fn attach_quest(&mut self, q: GlobalFormId, def: &QuestDef, reset: bool) {
@@ -541,6 +646,48 @@ impl Runtime {
     /// Whether a reference is disabled (enable parents included).
     pub fn is_disabled(&self, id: GlobalFormId) -> bool {
         lock(&self.shared).is_disabled(id)
+    }
+
+    /// A reference's current position and angles; None when `id` is not a
+    /// reference.
+    pub fn placement(&self, id: GlobalFormId) -> Option<Placement> {
+        lock(&self.shared).reference(id).map(|r| Placement {
+            position: r.position,
+            angle: r.angle,
+        })
+    }
+
+    /// Where the player stands, set by the host every frame. Not a script
+    /// change: it does not show up in [`Runtime::take_changed_references`].
+    pub fn set_player_placement(&mut self, position: [f32; 3], angle: [f32; 3]) {
+        let mut st = lock(&self.shared);
+        let player = st.player;
+        if let Some(r) = st.reference(player) {
+            r.position = position;
+            r.angle = angle;
+        }
+    }
+
+    /// Sets a global variable (the host keeps `GameHour` and friends up to
+    /// date); false when `id` is not a global.
+    pub fn set_global(&mut self, id: GlobalFormId, value: f32) -> bool {
+        lock(&self.shared).set_global(id, value)
+    }
+
+    /// References scripts enabled, disabled, moved or turned since the last
+    /// call, in FormID order. A child of an enable parent is not listed
+    /// when only its parent changed.
+    pub fn take_changed_references(&mut self) -> Vec<GlobalFormId> {
+        lock(&self.shared).take_changed()
+    }
+
+    /// How often scripts flipped the enable state of references.
+    pub fn enable_changes(&self) -> EnableChanges {
+        let st = lock(&self.shared);
+        EnableChanges {
+            flips: st.enable_flips,
+            references: st.enable_flipped_refs(),
+        }
     }
 
     /// A reference's current position.
