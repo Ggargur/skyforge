@@ -20,6 +20,8 @@ sky-world = { path = "../world" }
 sky-render = { path = "../render" }
 sky-vfs = { path = "../vfs" }
 sky-dds = { path = "../dds" }
+sky-papyrus = { path = "../papyrus" }
+sky-runtime = { path = "../runtime" }
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.34.3"
@@ -29,4 +31,6 @@ clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 png = "0.18"
+sky-esp = { path = "../esp", features = ["testutil"] }
+sky-papyrus = { path = "../papyrus", features = ["testutil"] }
 sky-nif = { path = "../nif" }

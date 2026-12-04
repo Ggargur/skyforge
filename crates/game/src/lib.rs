@@ -1,9 +1,13 @@
 //! `sky-game`: glue between the world model and the renderer.
 
 pub mod adapt;
+pub mod boot;
 pub mod exterior;
 pub mod load;
+pub mod pick;
+pub mod scripts;
 pub mod setup;
+pub mod sink;
 pub mod sky;
 pub mod stream;
 pub mod water;
