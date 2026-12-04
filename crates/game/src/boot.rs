@@ -15,6 +15,8 @@ use sky_runtime::{LogSummary, Runtime, StartupReport, summarize_log};
 use sky_vfs::Vfs;
 use sky_world::World;
 
+use crate::scripts::ScriptHost;
+
 /// Distinct error messages the tally keeps; later new ones are counted
 /// under one overflow key, so a script that errors with ever-changing text
 /// cannot grow memory without bound.
@@ -159,6 +161,75 @@ pub fn spawn_boot(
     rx
 }
 
+fn top(m: &BTreeMap<String, usize>, n: usize) -> Vec<(&String, &usize)> {
+    let mut v: Vec<_> = m.iter().collect();
+    v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    v.truncate(n);
+    v
+}
+
+/// The summary printed when the viewer exits: what the host did, script
+/// time per frame, and what the VM logged (errors, unbound natives).
+pub fn report(host: &ScriptHost, log: &GameLog) -> String {
+    let st = host.stats();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "scripts: {}; {} frames, {} cells loaded / {} unloaded, {} refs loaded / {} unloaded\n",
+        if host.is_running() {
+            "running"
+        } else {
+            "never started"
+        },
+        st.frames,
+        st.cells_loaded,
+        st.cells_unloaded,
+        st.refs_loaded,
+        st.refs_unloaded,
+    ));
+    out.push_str(&format!(
+        "  {} refs with scripts, {} scripts attached, {} load/unload handlers, {} shown differently from the record at load, {} script changes shown, {} activations\n",
+        st.scripted_refs,
+        st.scripts_attached,
+        st.handlers,
+        st.load_corrections,
+        st.script_changes,
+        st.activations
+    ));
+    if let Some((p50, p99, max)) = host.frame_percentiles() {
+        out.push_str(&format!(
+            "  script time per frame: p50 {p50:.2?}, p99 {p99:.2?}, max {max:.2?}; {} VM instructions\n",
+            st.vm_ops
+        ));
+    }
+    if let Some(rt) = host.runtime() {
+        let c = rt.enable_changes();
+        let rs = rt.stats();
+        out.push_str(&format!(
+            "  scripts changed enable state {} times on {} references; {} scripts missing ({} distinct)\n",
+            c.flips,
+            c.references,
+            rs.missing_scripts.values().sum::<usize>(),
+            rs.missing_scripts.len()
+        ));
+    }
+    let sum = log.summary();
+    let unbound: usize = sum.unbound_natives.values().sum();
+    out.push_str(&format!(
+        "papyrus log: {} errors ({} unbound-native calls over {} natives), {} warnings\n",
+        sum.errors,
+        unbound,
+        sum.unbound_natives.len(),
+        sum.warnings
+    ));
+    for (name, n) in top(&sum.unbound_natives, 10) {
+        out.push_str(&format!("  unbound {n:>6} {name}\n"));
+    }
+    for (msg, n) in top(&sum.by_message, 5) {
+        out.push_str(&format!("  error   {n:>6} {msg}\n"));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +286,28 @@ mod tests {
         assert!(s.by_message.len() <= MAX_MESSAGE_KINDS + 1);
         assert!(s.by_message.contains_key(OVERFLOW_KEY));
         assert_eq!(s.errors, 2 * (MAX_MESSAGE_KINDS + 50));
+    }
+
+    #[test]
+    fn the_report_names_errors_and_unbound_natives() {
+        let mut log = GameLog::new(None).expect("log");
+        for _ in 0..3 {
+            log.log(entry(
+                Severity::Error,
+                "Unbound native function Foo",
+                &["<obj>.Actor.Fly() - \"<native>\" Line ?"],
+            ));
+        }
+        log.log(entry(Severity::Error, "bad cast 4", &[]));
+        let host = ScriptHost::new(crate::scripts::HostConfig::default());
+        let text = report(&host, &log);
+        assert!(text.contains("never started"), "{text}");
+        assert!(
+            text.contains("4 errors (3 unbound-native calls over 1 natives)"),
+            "{text}"
+        );
+        assert!(text.contains("3 Actor.Fly"), "{text}");
+        assert!(text.contains("bad cast #"), "{text}");
     }
 
     #[test]

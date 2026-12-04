@@ -8,8 +8,13 @@
 //! skyforge-viewer --data <Data> --worldspace Tamriel --at 4 -3
 //! ```
 //!
+//! With `--cell` or `--worldspace`, Papyrus scripts run in the game loop
+//! (`--no-scripts` turns them off, `--papyrus-log <file>` writes the VM
+//! log); a summary of errors and unbound natives is printed on exit.
+//!
 //! Controls: WASD move, Space/C up/down, Shift fast, hold a mouse button
-//! to look, L toggles a torch light at the camera, Esc quits.
+//! to look, E activates the reference under the crosshair (sends
+//! `OnActivate`), L toggles a torch light at the camera, Esc quits.
 //!
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
@@ -17,13 +22,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
 use sky_game::adapt::Spawn;
+use sky_game::boot::{Booted, GameLog, spawn_boot};
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
+use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::CellSetup;
 use sky_game::sky::{DEFAULT_TIME_SCALE, Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
@@ -104,6 +111,51 @@ struct Args {
     /// freezes the clock.
     #[arg(long, default_value_t = DEFAULT_TIME_SCALE)]
     time_scale: f32,
+    /// Do not run Papyrus scripts (they run by default with `--cell` and
+    /// `--worldspace`): references show by their record flags only.
+    #[arg(long)]
+    no_scripts: bool,
+    /// Write the Papyrus VM log (errors, warnings) to this file.
+    #[arg(long)]
+    papyrus_log: Option<PathBuf>,
+    /// Exit after this many presented frames (for timing runs).
+    #[arg(long)]
+    max_frames: Option<u64>,
+}
+
+/// The script runtime's side of the viewer.
+struct ScriptState {
+    host: ScriptHost,
+    log: GameLog,
+    /// The runtime starting on a worker thread.
+    boot: Option<Receiver<Result<Booted, String>>>,
+    started: Instant,
+}
+
+impl ScriptState {
+    fn start(&mut self, world: Arc<sky_world::World<'static>>, vfs: Arc<Vfs>) {
+        self.boot = Some(spawn_boot(world, vfs, self.log.clone()));
+    }
+
+    /// Takes the started runtime from the worker, if it is ready.
+    fn poll_boot(&mut self) {
+        let Some(rx) = &self.boot else { return };
+        match rx.try_recv() {
+            Ok(Ok(b)) => {
+                eprintln!(
+                    "scripts: new game started in {:.2?} ({:.2?} after launch): {:?}",
+                    b.elapsed,
+                    self.started.elapsed(),
+                    b.report
+                );
+                self.host.set_runtime(b.runtime);
+            }
+            Ok(Err(e)) => eprintln!("scripts disabled: {e}"),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => eprintln!("scripts disabled: the startup thread died"),
+        }
+        self.boot = None;
+    }
 }
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
@@ -168,6 +220,13 @@ struct App {
     /// Set when `--cell` supplies a spawn point.
     spawn: Option<Spawn>,
     started: Instant,
+    scripts: Option<ScriptState>,
+    /// The game clock in cells without a sky.
+    clock: SkyClock,
+    /// The activate key was pressed since the last frame.
+    activate: bool,
+    total_frames: u64,
+    max_frames: Option<u64>,
     first_frame: bool,
     all_resident: bool,
     cell: Option<String>,
@@ -285,8 +344,16 @@ impl App {
         self.camera.yaw = setup.spawn.yaw;
         self.camera.speed = 400.0;
         self.spawn = Some(setup.spawn);
+        match self.scripts.as_mut() {
+            Some(sc) => {
+                // The host shows the references and the lights.
+                self.lighting.points.clear();
+                sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
+                sc.host.cell_loaded(CellKey::Interior, setup.refs);
+            }
+            None => self.instances = setup.instances,
+        }
         self.vfs = Some(setup.vfs);
-        self.instances = setup.instances;
         self.water_plane = setup.water;
         self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
     }
@@ -338,11 +405,16 @@ impl App {
         }
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
         self.vfs = Some(Arc::clone(&setup.vfs));
-        self.exterior = Some(ExteriorStream::new(
+        let scripted = self.scripts.is_some();
+        if let Some(sc) = self.scripts.as_mut() {
+            sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
+        }
+        self.exterior = Some(ExteriorStream::with_refs(
             Arc::clone(&setup.world),
             setup.worldspace,
             self.stream_config,
             self.threads,
+            scripted,
         ));
         self.exterior_setup = Some(setup);
     }
@@ -353,7 +425,10 @@ impl App {
         let (Some(ext), Some(scene)) = (self.exterior.as_mut(), self.scene.as_mut()) else {
             return;
         };
-        ext.update(scene, self.camera.position, dt);
+        match self.scripts.as_mut() {
+            Some(sc) => ext.update_scripted(scene, &mut sc.host, self.camera.position, dt),
+            None => ext.update(scene, self.camera.position, dt),
+        };
         for (g, e) in ext.failures().iter().skip(self.failures_logged_cells) {
             eprintln!("failed to load cell {g:?}: {e}");
         }
@@ -381,6 +456,49 @@ impl App {
         }
     }
 
+    /// One frame of scripts, within its budget: game clock, cell work, the
+    /// VM, what scripts changed in the scene, and the activate key.
+    fn update_scripts(&mut self, dt: f32) {
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        sc.poll_boot();
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        let clock = match &self.sky {
+            Some(sky) => sky.clock,
+            None => {
+                self.clock.advance(dt);
+                self.clock
+            }
+        };
+        let input = FrameInput {
+            dt: Duration::from_secs_f32(dt),
+            clock,
+            player: self.camera.position,
+            yaw: self.camera.yaw,
+        };
+        sc.host.frame(scene, &input);
+        if let Some(points) = sc.host.take_lights() {
+            self.lighting.points = points;
+        }
+        if std::mem::take(&mut self.activate) {
+            match sc
+                .host
+                .activate(self.camera.position, self.camera.forward(), scene)
+            {
+                Some(a) => eprintln!(
+                    "activate {:08x}: {:.0} units away, {} OnActivate handlers",
+                    a.target.local_id(),
+                    a.distance,
+                    a.handlers
+                ),
+                None => eprintln!("activate: nothing in reach"),
+            }
+        }
+    }
+
     fn redraw(&mut self) {
         self.poll_setup();
         self.poll_exterior();
@@ -405,6 +523,7 @@ impl App {
         self.last = now;
         self.camera.update(&self.input, dt);
         self.update_exterior(dt);
+        self.update_scripts(dt);
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
@@ -504,6 +623,7 @@ impl App {
         }
 
         self.frames += 1;
+        self.total_frames += 1;
         let since = now - self.title_at;
         if since.as_secs_f32() >= 0.5 {
             let s = scene.stats();
@@ -533,6 +653,7 @@ impl App {
             KeyCode::KeyC | KeyCode::ControlLeft => i.down = pressed,
             KeyCode::ShiftLeft | KeyCode::ShiftRight => i.fast = pressed,
             KeyCode::KeyL if pressed => self.torch = !self.torch,
+            KeyCode::KeyE if pressed => self.activate = true,
             KeyCode::Escape if pressed => el.exit(),
             _ => {}
         }
@@ -572,7 +693,12 @@ impl ApplicationHandler for App {
                     self.looking = state == ElementState::Pressed;
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => {
+                self.redraw();
+                if self.max_frames.is_some_and(|n| self.total_frames >= n) {
+                    el.exit();
+                }
+            }
             _ => {}
         }
     }
@@ -670,6 +796,8 @@ fn main() -> Result<()> {
 
     let event_loop = EventLoop::new()?;
     let now = Instant::now();
+    let scripts_on = !args.no_scripts && (args.cell.is_some() || args.worldspace.is_some());
+    let log = GameLog::new(args.papyrus_log.as_deref()).context("opening --papyrus-log")?;
     let mut app = App {
         vfs,
         threads: args.threads,
@@ -691,6 +819,16 @@ fn main() -> Result<()> {
         selector: LightSelector::new(64.0),
         spawn: None,
         started,
+        scripts: scripts_on.then(|| ScriptState {
+            host: ScriptHost::new(HostConfig::default()),
+            log,
+            boot: None,
+            started,
+        }),
+        clock: SkyClock::new(args.hour, args.time_scale),
+        activate: false,
+        total_frames: 0,
+        max_frames: args.max_frames,
         first_frame: false,
         all_resident: false,
         cell: args.cell,
@@ -719,6 +857,12 @@ fn main() -> Result<()> {
         error: None,
     };
     event_loop.run_app(&mut app)?;
+    if let Some(sc) = &app.scripts {
+        eprintln!("{}", sky_game::boot::report(&sc.host, &sc.log));
+        if let Some(e) = sc.log.flush() {
+            eprintln!("papyrus log: write failed: {e}");
+        }
+    }
     match app.error {
         Some(e) => Err(e),
         None => Ok(()),

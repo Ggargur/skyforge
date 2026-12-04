@@ -19,6 +19,11 @@ pub struct CellSetup {
     pub edid: String,
     pub vfs: Arc<Vfs>,
     pub instances: Vec<Instance>,
+    /// Every reference of the cell, for the script host (which then shows
+    /// them instead of `instances` and the lights in `lighting`).
+    pub refs: Vec<adapt::CellRef>,
+    /// The loaded plugins, for the script runtime.
+    pub world: Arc<World<'static>>,
     /// Sun, ambient, fog and every visible point light of the cell.
     pub lighting: Lighting,
     /// The cell's water plane, when it has water.
@@ -60,7 +65,7 @@ pub fn load_cell_with(
         let world = World::open(data, &names).context("indexing plugins");
         (world, vfs.join())
     });
-    let world = world?;
+    let world = Arc::new(world?);
     let vfs = vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??;
     let scene = world
         .interior(cell)
@@ -68,6 +73,7 @@ pub fn load_cell_with(
     let mut lighting = adapt::cell_lighting(scene.lighting.as_ref());
     lighting.points = adapt::point_lights(&scene);
     let instances = adapt::instances(&scene);
+    let refs = adapt::cell_refs(&scene, &world.cell_refs(scene.id).unwrap_or_default());
     let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
         let style = crate::water::style_of(&world, w.water_type?)?;
         let pts = instances
@@ -84,6 +90,8 @@ pub fn load_cell_with(
         edid: scene.edid.clone(),
         vfs: Arc::new(vfs),
         instances,
+        refs,
+        world,
         lighting,
         spawn: adapt::spawn(&scene),
         problems: scene.problems().count(),
