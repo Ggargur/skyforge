@@ -45,7 +45,9 @@ pub struct Cond {
     pub run_on: RunOn,
     /// The reference for [`RunOn::Reference`].
     pub reference: Option<GlobalFormId>,
-    /// Parameter 3: the alias for [`RunOn::QuestAlias`].
+    /// Parameter 3 as stored: the alias id for [`RunOn::QuestAlias`]. For
+    /// a form (the link keyword) use [`Cond::link_keyword`]; read as a
+    /// signed value, a FormID with a top byte of 0x80 or more is negative.
     pub param3: i32,
     /// Parameter 3 as a form: the link keyword for
     /// [`RunOn::LinkedReference`] (None: the link without a keyword).
@@ -92,8 +94,11 @@ impl Cond {
             run_on: c.run_on(),
             reference: form(c.reference.0),
             param3: c.param3,
+            // Parameter 3 is stored signed but holds a FormID here: one
+            // from a plugin at load-order position 0x80 or later is
+            // negative. Only 0 and 0xFFFFFFFF mean "no keyword".
             link_keyword: match c.run_on() {
-                RunOn::LinkedReference if c.param3 > 0 => form(c.param3 as u32),
+                RunOn::LinkedReference if c.param3 as u32 != u32::MAX => form(c.param3 as u32),
                 _ => None,
             },
         }

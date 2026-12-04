@@ -84,6 +84,8 @@ pub(crate) struct RefState {
     pub destroyed: bool,
     pub no_favor_allowed: bool,
     pub ignores_friendly_hits: bool,
+    /// `SetCrimeFaction` (the base's `CRIF` is not read).
+    pub crime_faction: Option<GlobalFormId>,
     /// An `ACHR` that starts dead.
     pub starts_dead: bool,
     /// `XLCN` else `XLRL`, each only when it is a location.
@@ -122,6 +124,7 @@ impl RefState {
             destroyed: false,
             no_favor_allowed: false,
             ignores_friendly_hits: false,
+            crime_faction: None,
             starts_dead: false,
             editor_location: None,
             ref_types: Vec::new(),
@@ -466,6 +469,16 @@ impl State {
         Some(i)
     }
 
+    /// The alias slots that currently hold `form`, in table order.
+    pub fn aliases_holding(&self, form: GlobalFormId) -> Vec<usize> {
+        self.aliases
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.filled == Some(form))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     pub fn alias_value(&self, slot: usize) -> Value {
         let class = match self.aliases.get(slot).map(|a| a.kind) {
             Some(AliasKind::Location) => "LocationAlias",
@@ -542,6 +555,7 @@ impl State {
                 destroyed: false,
                 no_favor_allowed: false,
                 ignores_friendly_hits: false,
+                crime_faction: None,
                 starts_dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
                 editor_location: None,
                 ref_types: p
@@ -591,6 +605,7 @@ impl State {
                 destroyed: false,
                 no_favor_allowed: false,
                 ignores_friendly_hits: false,
+                crime_faction: None,
                 starts_dead: false,
                 editor_location: None,
                 ref_types: Vec::new(),

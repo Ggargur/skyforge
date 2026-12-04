@@ -99,10 +99,15 @@
 //!   (without "allow disabled"), destroyed (without "allow destroyed"),
 //!   already in an alias of the quest (without "allow reuse"), or
 //!   reserved by another running quest (without "allow reserved").
-//! - A location's special references and parent merge every version of
-//!   its `LCTN` in load order: the `LC..` lists, plus each version's
-//!   `AC..` lists, minus any reference in an `RC..` list; `PNAM` from the
-//!   last version that has one.
+//! - A location's special references, persistent references, unique
+//!   actors and enable points ([`Runtime::location_lists`]) merge every
+//!   version of its `LCTN` in load order. Per version: its `RC..` list
+//!   removes entries of the earlier versions only (references; unique
+//!   actors by NPC; enable points have no removal list), then its `LC..`
+//!   and `AC..` entries are added, so a later version can add back what
+//!   an earlier one removed and an entry a version adds and removes
+//!   itself stays (the reading of "removed by a later plugin" is
+//!   unverified). `PNAM` comes from the last version that has one.
 //! - A non-optional alias that cannot be filled makes the quest refuse to
 //!   start: it stays stopped with its aliases cleared and
 //!   [`Runtime::refused_quests`] lists it. A refused start-game-enabled
@@ -193,11 +198,19 @@
 //!   child are not told apart): rank code 0 lover is 4 down to code 8
 //!   archnemesis at -4; unrelated actors give 0. It is not changed at
 //!   runtime. `GetActorValuePercentage` is 1.0 until actor values exist.
+//! - Stubs, until combat, commands and actor values exist: `IsInCombat`
+//!   and `IsCommandedActor` are always false, `DamageActorValue` does
+//!   nothing. `SetCrimeFaction` is stored per actor
+//!   ([`RefInfo::crime_faction`]; `None` clears it, a non-faction is
+//!   ignored; the base's own crime faction is not read).
 //!
 //! Lists, locations, locks and the rest:
 //!
 //! - `FormList.AddForm` appends (duplicates allowed) to the `FLST`
-//!   contents, and `GetSize` counts both. `AddForm` on leveled lists is
+//!   contents, and `GetSize` counts both. `GetAt` indexes that merged
+//!   list (an index out of range, or negative, gives `None`) and `HasForm`
+//!   tests direct membership only: nested form lists are not searched
+//!   (unverified). `AddForm` on leveled lists is
 //!   stored only ([`Runtime::leveled_additions`]; `LeveledItem` takes a
 //!   level and count, the others level only). Lists, spells, perks,
 //!   inventory filters and keyword data stop growing at
@@ -228,6 +241,19 @@
 //!   only the default processing, and scripts call it that way from their
 //!   own `OnActivate`). There is no default processing yet, so nothing
 //!   else happens.
+//! - Alias event forwarding: an event sent to a form with
+//!   [`Runtime::send_event`] (`OnActivate` is the only one the runtime
+//!   sends today) goes to the form's own scripts and then to the scripts
+//!   of every alias that holds it right now: reference aliases for a
+//!   reference, location aliases for a location (nothing sends location
+//!   events yet). The order, own scripts first and then the aliases in
+//!   alias table order (quest start order, alias id order), is an
+//!   unverified choice; public docs say a script on a reference alias
+//!   receives the events of the reference but not in which order. An
+//!   alias that was cleared or moved no longer gets them. Update events
+//!   are not forwarded: `OnUpdate` goes to the script instance that
+//!   registered, so an alias script's registration fires on that alias
+//!   script only and a reference script's on that reference script only.
 //! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`] and
 //!   returns false: there is no story manager.
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
@@ -261,6 +287,7 @@ mod state;
 mod summary;
 
 pub use actors::MAX_ENTRIES;
+pub use conditions::{LocationEnablePoint, LocationLists, UniqueActor};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
 pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};

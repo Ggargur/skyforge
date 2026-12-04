@@ -429,6 +429,55 @@ fn run_on_targets_aliases_and_swap() {
 }
 
 #[test]
+fn link_keywords_from_plugins_past_the_128th_are_not_negative_ids() {
+    // A FormID whose top byte is 0x80 or more reads as a negative i32 in
+    // the CTDA; only 0 and 0xFFFFFFFF mean "no keyword".
+    let mut m = Mock::default();
+    let target = 0xA01;
+    m.dead.insert(g(target));
+    let high = [0x8000_0840u32, 0x8100_0840, 0xC800_0001, 0xFE00_0800];
+    for kw in high {
+        m.linked.insert((g(ACTOR), Some(g(kw))), g(target));
+    }
+    m.linked.insert((g(ACTOR), None), g(0xA02));
+    let s = Some(ACTOR);
+    for kw in high {
+        let cond = c(46, EQ, 1.0).run_on(4, 0, kw as i32).build();
+        assert_eq!(cond.link_keyword, Some(g(kw)), "{kw:08X}");
+        assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(4, 0, kw as i32)]));
+    }
+    // 0 and 0xFFFFFFFF: the link without a keyword (the live one is alive).
+    for none in [0, -1] {
+        let cond = c(46, EQ, 0.0).run_on(4, 0, none).build();
+        assert_eq!(cond.link_keyword, None, "{none}");
+        assert!(eval(&mut m, s, &[c(46, EQ, 0.0).run_on(4, 0, none)]));
+    }
+    // Other run-on types never read parameter 3 as a keyword.
+    assert_eq!(
+        c(46, EQ, 0.0)
+            .run_on(2, 0, 0x8100_0840u32 as i32)
+            .build()
+            .link_keyword,
+        None
+    );
+}
+
+#[test]
+fn form_parameters_with_a_high_top_byte_resolve() {
+    let mut m = Mock::default();
+    let (item, quest) = (0x8100_0801u32, 0x9000_0D00u32);
+    m.stages.insert(g(quest), 20);
+    m.running.insert(g(quest));
+    // Form parameters and the reference are read as unsigned.
+    assert!(eval(&mut m, None, &[c(58, EQ, 20.0).p1(quest)]));
+    assert!(eval(&mut m, None, &[c(56, EQ, 1.0).p1(quest)]));
+    let cond = c(136, EQ, 1.0).p1(item).build();
+    assert_eq!(cond.params[0], Param::Form(Some(g(item))));
+    let cond = c(46, EQ, 0.0).run_on(2, item, -1).build();
+    assert_eq!(cond.reference, Some(g(item)));
+}
+
+#[test]
 fn unknown_functions_pass_and_are_counted() {
     let mut m = Mock {
         random: 40,

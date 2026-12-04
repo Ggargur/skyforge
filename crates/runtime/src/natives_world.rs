@@ -349,6 +349,38 @@ fn get_relationship_rank(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Int(rank.unwrap_or(0)))
 }
 
+/// No combat exists yet: false.
+fn is_in_combat(st: &mut State, c: &NativeCall<'_>) -> Res {
+    this_actor(st, c)?;
+    Ok(Value::Bool(false))
+}
+
+/// Nothing commands actors yet: false.
+fn is_commanded_actor(st: &mut State, c: &NativeCall<'_>) -> Res {
+    this_actor(st, c)?;
+    Ok(Value::Bool(false))
+}
+
+/// A stub: there are no actor values to damage.
+fn damage_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    this_actor(st, c)?;
+    Ok(Value::None)
+}
+
+/// Stores the faction; `None` clears it and a form that is not a faction
+/// is ignored.
+fn set_crime_faction(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let faction = match c.args.first() {
+        Some(Value::Object(_)) => typed_arg(st, c, 0, "Faction").map(Some),
+        _ => Some(None),
+    };
+    if let (Some(f), Some(r)) = (faction, st.reference(id)) {
+        r.crime_faction = f;
+    }
+    Ok(Value::None)
+}
+
 /// 1.0 until actor values exist.
 fn get_actor_value_percentage(st: &mut State, c: &NativeCall<'_>) -> Res {
     this_actor(st, c)?;
@@ -385,6 +417,20 @@ fn form_list_size(st: &mut State, c: &NativeCall<'_>) -> Res {
     let list = this_typed(st, c, "FormList")?;
     let n = st.form_list(list).map_or(0, |l| l.len());
     Ok(Value::Int(i32::try_from(n).unwrap_or(i32::MAX)))
+}
+
+fn form_list_get_at(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "FormList")?;
+    let form = usize::try_from(int(c, 0, 0))
+        .ok()
+        .and_then(|i| st.form_list(list).and_then(|l| l.get(i).copied()));
+    Ok(form.map_or(Value::None, |f| st.form_value(f)))
+}
+
+fn form_list_has_form(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "FormList")?;
+    let has = form_arg(c, 0).is_some_and(|f| st.form_list(list).is_some_and(|l| l.contains(&f)));
+    Ok(Value::Bool(has))
 }
 
 fn leveled_item_add(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -448,6 +494,10 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "SetFactionRank") => set_faction_rank,
         ("Actor", "AddToFaction") => add_to_faction,
         ("Actor", "RemoveFromFaction") => remove_from_faction,
+        ("Actor", "IsInCombat") => is_in_combat,
+        ("Actor", "IsCommandedActor") => is_commanded_actor,
+        ("Actor", "DamageActorValue") => damage_actor_value,
+        ("Actor", "SetCrimeFaction") => set_crime_faction,
         ("Actor", "IsDead") => is_dead,
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLevel") => get_level,
@@ -460,6 +510,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Location", "GetKeywordData") => get_keyword_data,
         ("FormList", "AddForm") => form_list_add,
         ("FormList", "GetSize") => form_list_size,
+        ("FormList", "GetAt") => form_list_get_at,
+        ("FormList", "HasForm") => form_list_has_form,
         ("LeveledItem", "AddForm") => leveled_item_add,
         ("LeveledActor", "AddForm") => leveled_actor_add,
         ("LeveledSpell", "AddForm") => leveled_spell_add,

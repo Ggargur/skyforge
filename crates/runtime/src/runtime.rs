@@ -13,6 +13,7 @@ use sky_records::quest::{AliasKind, STAGE_SHUT_DOWN};
 use sky_world::World;
 
 use crate::SLICE_OPS;
+use crate::conditions::LocationLists;
 use crate::error::Result;
 use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::{alias_handle, form_handle};
@@ -46,6 +47,8 @@ pub struct RuntimeStats {
 pub struct RefInfo {
     pub no_favor_allowed: bool,
     pub ignores_friendly_hits: bool,
+    /// `SetCrimeFaction`; the base's own crime faction is not read.
+    pub crime_faction: Option<GlobalFormId>,
     pub destroyed: bool,
     pub locked: bool,
     pub lock_level: u8,
@@ -343,8 +346,7 @@ impl Runtime {
                         let mut st = lock(&self.shared);
                         activator.map_or(Value::None, |a| st.form_value(a))
                     };
-                    self.vm
-                        .send_event(form_handle(target), "OnActivate", vec![arg]);
+                    self.send_event(target, "OnActivate", vec![arg]);
                 }
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),
@@ -352,6 +354,20 @@ impl Runtime {
                 },
             }
         }
+    }
+
+    /// Sends event `name` to the scripts of `form`, then to the scripts of
+    /// every alias that holds it (a reference alias holding a reference, a
+    /// location alias holding a location), in alias table order. Returns
+    /// how many handlers were queued. Update events are not sent this way:
+    /// they go to the script that registered.
+    pub fn send_event(&mut self, form: GlobalFormId, name: &str, args: Vec<Value>) -> usize {
+        let aliases = lock(&self.shared).aliases_holding(form);
+        let mut n = self.vm.send_event(form_handle(form), name, args.clone());
+        for i in aliases {
+            n += self.vm.send_event(alias_handle(i), name, args.clone());
+        }
+        n
     }
 
     /// A stage was set: the first log entry whose conditions pass gives
@@ -549,6 +565,12 @@ impl Runtime {
         lock(&self.shared).form_list(id)
     }
 
+    /// A location's lists merged over every version of its `LCTN`; None
+    /// when `id` is not a location.
+    pub fn location_lists(&self, id: GlobalFormId) -> Option<LocationLists> {
+        lock(&self.shared).location_lists(id)
+    }
+
     /// Forms scripts added to a leveled list, in order.
     pub fn leveled_additions(&self, id: GlobalFormId) -> Vec<LeveledAddition> {
         lock(&self.shared).leveled_additions(id)
@@ -564,6 +586,7 @@ impl Runtime {
         lock(&self.shared).reference(id).map(|r| RefInfo {
             no_favor_allowed: r.no_favor_allowed,
             ignores_friendly_hits: r.ignores_friendly_hits,
+            crime_faction: r.crime_faction,
             destroyed: r.destroyed,
             locked: r.locked,
             lock_level: r.lock_level,
