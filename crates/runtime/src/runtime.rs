@@ -6,12 +6,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{Handle, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Vm, VmLog};
+use sky_papyrus::{
+    Handle, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Value, Vm, VmLog,
+};
 use sky_records::quest::AliasKind;
 use sky_world::World;
 
 use crate::SLICE_OPS;
 use crate::error::Result;
+use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::{alias_handle, form_handle};
 use crate::natives::{self, Shared, lock};
 use crate::quest::{QuestDef, QuestStatus};
@@ -33,6 +36,23 @@ pub struct RuntimeStats {
     pub unfilled_properties: BTreeMap<String, usize>,
     /// Stage fragments started.
     pub fragments_run: usize,
+    /// Setters of function-backed properties queued for VMAD values.
+    pub setters_run: usize,
+}
+
+/// What scripts changed on a reference, for callers (see
+/// [`Runtime::reference_info`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefInfo {
+    pub no_favor_allowed: bool,
+    pub ignores_friendly_hits: bool,
+    pub destroyed: bool,
+    pub locked: bool,
+    pub lock_level: u8,
+    /// 0 none, 1 open, 2 opening, 3 closed, 4 closing.
+    pub open_state: i32,
+    /// `GetEditorLocation`.
+    pub editor_location: Option<GlobalFormId>,
 }
 
 /// What [`Runtime::start_new_game`] did.
@@ -273,7 +293,18 @@ impl Runtime {
         for s in scripts {
             for (prop, v) in &s.properties {
                 let value = lock(&self.shared).prop_value(v);
-                if !self.vm.set_property(handle, &s.name, prop, value) {
+                if self.vm.set_property(handle, &s.name, prop, value.clone()) {
+                    continue;
+                }
+                // A function-backed property: run its setter (queued, so it
+                // runs before the `OnInit` event sent after all fills).
+                if self
+                    .vm
+                    .set_property_via_setter(handle, &s.name, prop, value)
+                    .is_some()
+                {
+                    self.stats.setters_run += 1;
+                } else {
                     *self
                         .stats
                         .unfilled_properties
@@ -294,6 +325,14 @@ impl Runtime {
             };
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
+                Command::Activate { target, activator } => {
+                    let arg = {
+                        let mut st = lock(&self.shared);
+                        activator.map_or(Value::None, |a| st.form_value(a))
+                    };
+                    self.vm
+                        .send_event(form_handle(target), "OnActivate", vec![arg]);
+                }
                 Command::RunFragment {
                     quest,
                     script,
@@ -450,6 +489,51 @@ impl Runtime {
     /// A global variable's current value.
     pub fn global(&self, id: GlobalFormId) -> Option<f32> {
         lock(&self.shared).global(id)
+    }
+
+    /// How `faction` regards `other`: 0 neutral, 1 enemy, 2 ally, 3 friend.
+    /// None when `faction` is not a faction.
+    pub fn faction_reaction(&self, faction: GlobalFormId, other: GlobalFormId) -> Option<u32> {
+        lock(&self.shared).faction_reaction(faction, other)
+    }
+
+    /// A form list's contents (record entries, then additions by scripts);
+    /// None when `id` is not a form list.
+    pub fn form_list(&self, id: GlobalFormId) -> Option<Vec<GlobalFormId>> {
+        lock(&self.shared).form_list(id)
+    }
+
+    /// Forms scripts added to a leveled list, in order.
+    pub fn leveled_additions(&self, id: GlobalFormId) -> Vec<LeveledAddition> {
+        lock(&self.shared).leveled_additions(id)
+    }
+
+    /// Perks scripts gave an actor, in order.
+    pub fn actor_perks(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        lock(&self.shared).actor_perks(actor)
+    }
+
+    /// What scripts changed on a reference; None when `id` is not one.
+    pub fn reference_info(&self, id: GlobalFormId) -> Option<RefInfo> {
+        lock(&self.shared).reference(id).map(|r| RefInfo {
+            no_favor_allowed: r.no_favor_allowed,
+            ignores_friendly_hits: r.ignores_friendly_hits,
+            destroyed: r.destroyed,
+            locked: r.locked,
+            lock_level: r.lock_level,
+            open_state: r.open_state,
+            editor_location: r.editor_location,
+        })
+    }
+
+    /// Whether script `script` on `handle` registered for `kind`.
+    pub fn is_registered(&self, handle: Handle, script: &str, kind: EventKind) -> bool {
+        lock(&self.shared).is_registered(handle, script, kind)
+    }
+
+    /// The forms script `script` on `handle` filters inventory events by.
+    pub fn inventory_event_filters(&self, handle: Handle, script: &str) -> Vec<GlobalFormId> {
+        lock(&self.shared).inventory_filters(handle, script)
     }
 
     /// Take the `Debug` messages (traces, notifications, message boxes):

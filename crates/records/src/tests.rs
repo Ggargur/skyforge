@@ -516,7 +516,7 @@ fn race_cell_refr_stat_ligh() {
             sub(b"DATA", &data),
             sub(b"XESP", &xesp),
             sub(b"XTEL", &xtel),
-            sub(b"XLOC", &[9; 4]),
+            sub(b"XLRT", &[9; 4]),
         ],
     );
     let rb = body(&refr);

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sky_papyrus::{MemoryLog, ScriptSource};
-use sky_runtime::{Runtime, summarize_log};
+use sky_runtime::{IMPLEMENTED, Runtime, summarize_log};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -90,12 +90,13 @@ fn new_game_startup_over_vanilla_masters() {
     let summary = summarize_log(&log.entries());
     let unbound_calls: usize = summary.unbound_natives.values().sum();
     eprintln!(
-        "quests running {}, scripts attached {}, missing scripts {} ({} distinct), unfilled properties {}, fragments run {}",
+        "quests running {}, scripts attached {}, missing scripts {} ({} distinct), unfilled properties {}, setters run {}, fragments run {}",
         rt.running_quests().len(),
         stats.scripts_attached,
         stats.missing_scripts.values().sum::<usize>(),
         stats.missing_scripts.len(),
         stats.unfilled_properties.values().sum::<usize>(),
+        stats.setters_run,
         stats.fragments_run,
     );
     eprintln!(
@@ -140,6 +141,15 @@ fn new_game_startup_over_vanilla_masters() {
         })
         .count();
     eprintln!("errors raised by implemented natives: {native_errors}");
+    // Every native this crate binds is bound: none may show up as unbound.
+    for (class, name) in IMPLEMENTED {
+        assert!(
+            !summary
+                .unbound_natives
+                .contains_key(&format!("{class}.{name}")),
+            "{class}.{name} is implemented but was reported unbound"
+        );
+    }
     assert!(report.started > 0);
     assert!(stats.scripts_attached > 0);
 }

@@ -12,8 +12,10 @@ pub mod error;
 pub mod field;
 pub mod items;
 pub mod land;
+pub mod lists;
 pub mod model;
 pub mod quest;
+pub mod social;
 pub mod strings;
 pub mod vmad;
 pub mod water;
@@ -24,6 +26,8 @@ pub mod world;
 mod model_tests;
 #[cfg(test)]
 mod quest_tests;
+#[cfg(test)]
+mod social_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -40,13 +44,15 @@ pub use items::{
     Alch, Armo, Book, Glob, Gmst, Ingr, Kywd, Ligh, Misc, RecordView, Stat, Txst, Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
+pub use lists::{Flst, Lvli};
 pub use model::world_model;
 pub use quest::Qust;
+pub use social::{Fact, Rela};
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
 pub use water::Watr;
 pub use weather::{Clmt, Wthr};
-pub use world::{Achr, Cell, Refr};
+pub use world::{Achr, Cell, LockData, Refr};
 
 use sky_esp::Subrecord;
 
@@ -104,4 +110,8 @@ typed! {
     Wthr(Wthr) = b"WTHR",
     Watr(Watr) = b"WATR",
     Qust(Qust) = b"QUST",
+    Fact(Fact) = b"FACT",
+    Rela(Rela) = b"RELA",
+    Flst(Flst) = b"FLST",
+    Lvli(Lvli) = b"LVLI",
 }

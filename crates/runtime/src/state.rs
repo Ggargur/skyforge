@@ -16,12 +16,16 @@ use sky_records::world::{Achr, Placed, Refr};
 use sky_records::{Glob, RecordView};
 use sky_world::World;
 
+use crate::actors::ActorData;
+use crate::forms::FormData;
 use crate::handle::{alias_handle, form_handle, papyrus_type, player_base, player_ref};
 use crate::quest::{AliasFill, QuestDef, QuestState};
 use crate::scripts::PropValue;
 
 /// Record header flag: initially disabled (references).
 const FLAG_INITIALLY_DISABLED: u32 = 0x800;
+/// Record header flag: an actor reference that starts dead (`ACHR`).
+const FLAG_STARTS_DEAD: u32 = 0x200;
 /// `XESP` flag: the child's state is the opposite of the parent's.
 const XESP_OPPOSITE: u8 = 0x01;
 /// Longest enable-parent chain followed (guards against cycles).
@@ -48,6 +52,15 @@ pub enum Message {
         text: String,
         severity: i32,
     },
+    /// `Keyword.SendStoryEvent`: logged only, there is no story manager.
+    StoryEvent {
+        keyword: GlobalFormId,
+        location: Option<GlobalFormId>,
+        ref1: Option<GlobalFormId>,
+        ref2: Option<GlobalFormId>,
+        value1: i32,
+        value2: i32,
+    },
 }
 
 /// A placed reference's mutable state, loaded from its record on first use.
@@ -63,6 +76,18 @@ pub(crate) struct RefState {
     pub enable_parent: Option<(GlobalFormId, bool)>,
     /// `BlockActivation`.
     pub activation_blocked: bool,
+    /// `XLOC` lock state, changed by `Lock` and `SetLockLevel`.
+    pub locked: bool,
+    pub lock_level: u8,
+    /// `GetOpenState`: 0 none, 1 open, 2 opening, 3 closed, 4 closing.
+    pub open_state: i32,
+    pub destroyed: bool,
+    pub no_favor_allowed: bool,
+    pub ignores_friendly_hits: bool,
+    /// An `ACHR` that starts dead.
+    pub starts_dead: bool,
+    /// `XLCN` else `XLRL`.
+    pub editor_location: Option<GlobalFormId>,
 }
 
 pub(crate) struct AliasSlot {
@@ -79,6 +104,11 @@ pub(crate) enum Command {
     /// The quest started: attach its alias scripts (and reset its own
     /// scripts when `reset`), then send `OnInit`.
     QuestStarted { quest: GlobalFormId, reset: bool },
+    /// `Activate`: send `OnActivate(activator)` to the target's scripts.
+    Activate {
+        target: GlobalFormId,
+        activator: Option<GlobalFormId>,
+    },
     /// Run a stage fragment; stop the quest when it ends if `stop_after`.
     RunFragment {
         quest: GlobalFormId,
@@ -125,6 +155,10 @@ pub(crate) struct State {
     /// Unpaused real seconds and game hours since startup.
     clock_real: f64,
     clock_game: f64,
+    /// Factions, spells, perks and relationships of actors.
+    pub(crate) actors: ActorData,
+    /// Form lists, leveled lists, location data, registrations.
+    pub(crate) forms: FormData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -167,6 +201,8 @@ impl State {
             timers: Vec::new(),
             clock_real: 0.0,
             clock_game: 0.0,
+            actors: ActorData::default(),
+            forms: FormData::default(),
         }
     }
 
@@ -290,10 +326,50 @@ impl State {
 
     /// Stops a quest and clears its aliases. Stages done are kept.
     pub fn stop_quest(&mut self, id: GlobalFormId) {
-        self.quest_state(id).running = false;
+        let q = self.quest_state(id);
+        q.running = false;
+        q.active = false;
         for a in self.aliases.iter_mut().filter(|a| a.quest == id) {
             a.filled = None;
         }
+    }
+
+    /// `Quest.Reset`: stage, stages done, objectives and the completed and
+    /// failed flags are cleared; the quest keeps running (and stays active).
+    pub fn reset_quest(&mut self, id: GlobalFormId) {
+        let q = self.quest_state(id);
+        q.stage = 0;
+        q.stages_done.clear();
+        q.objectives.clear();
+        q.completed = false;
+        q.failed = false;
+    }
+
+    /// `CompleteAllObjectives` (`complete`) and `FailAllObjectives`: every
+    /// objective the quest defines (`QOBJ`) and every one scripts touched.
+    pub fn sweep_objectives(&mut self, id: GlobalFormId, complete: bool) {
+        let defined = self.quest_def(id).map(|d| d.objectives.clone());
+        let q = self.quest_state(id);
+        for index in defined.into_iter().flatten() {
+            q.objectives.entry(index).or_default();
+        }
+        for o in q.objectives.values_mut() {
+            if complete {
+                o.completed = true;
+            } else {
+                o.failed = true;
+            }
+        }
+    }
+
+    /// `SetActive`: only a running quest can become the active one.
+    pub fn set_quest_active(&mut self, id: GlobalFormId, active: bool) -> bool {
+        let q = self.quest_state(id);
+        if active && !q.running {
+            return false;
+        }
+        q.active = active;
+        true
     }
 
     /// `SetStage`: see the crate docs for the rules. Returns whether the
@@ -425,6 +501,9 @@ impl State {
             let p = placed?;
             let res = |f: sky_records::FormRef| f.resolve(order, info.plugin).ok();
             let place = p.placement.unwrap_or_default();
+            let location = |f: Option<sky_records::FormRef>| {
+                f.and_then(res).filter(|g| *g != GlobalFormId::NULL)
+            };
             Some(RefState {
                 signature: info.signature.0,
                 base: p.base.and_then(res),
@@ -435,10 +514,31 @@ impl State {
                     .enable_parent
                     .and_then(|e| res(e.parent).map(|g| (g, e.flags & XESP_OPPOSITE != 0))),
                 activation_blocked: false,
+                locked: p.lock.is_some(),
+                lock_level: p.lock.map_or(0, |l| l.level),
+                open_state: 0,
+                destroyed: false,
+                no_favor_allowed: false,
+                ignores_friendly_hits: false,
+                starts_dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
+                editor_location: location(p.persistent_location)
+                    .or_else(|| location(p.location_reference)),
             })
         });
+        let loaded = match loaded {
+            Some(Ok(Some(mut r))) => {
+                r.open_state = self.initial_open_state(r.base);
+                // `XLRL` may name a location ref type, not a location.
+                r.editor_location = r
+                    .editor_location
+                    .filter(|&l| self.form_type(l) == "Location");
+                Some(Some(r))
+            }
+            Some(Ok(None)) => Some(None),
+            _ => None,
+        };
         match loaded {
-            Some(Ok(r)) => r,
+            Some(r) => r,
             None if id == self.player => Some(RefState {
                 signature: *b"ACHR",
                 base: Some(self.player_base),
@@ -447,8 +547,25 @@ impl State {
                 angle: [0.0; 3],
                 enable_parent: None,
                 activation_blocked: false,
+                locked: false,
+                lock_level: 0,
+                open_state: 0,
+                destroyed: false,
+                no_favor_allowed: false,
+                ignores_friendly_hits: false,
+                starts_dead: false,
+                editor_location: None,
             }),
             _ => None,
+        }
+    }
+
+    /// Doors and containers start closed; other objects have no open state
+    /// (unverified, see the crate docs).
+    fn initial_open_state(&mut self, base: Option<GlobalFormId>) -> i32 {
+        match base.map(|b| self.form_type(b)) {
+            Some("Door" | "Container") => 3,
+            _ => 0,
         }
     }
 

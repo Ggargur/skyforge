@@ -1,0 +1,813 @@
+//! Factions, form lists, locks, actor basics and the remaining startup
+//! natives, over the synthetic plugins in `common`.
+mod common;
+
+use common::social::*;
+use common::*;
+
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::{EventKind, IMPLEMENTED, Message, Runtime, form_handle, summarize_log};
+
+fn obj(local: u32, class: &str) -> ObjRef {
+    ObjRef::new(form_handle(gid(local)), class)
+}
+
+fn val(local: u32, class: &str) -> Value {
+    Value::Object(obj(local, class))
+}
+
+fn booted() -> (Runtime, sky_papyrus::MemoryLog) {
+    let (mut rt, log) = common::social::runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    (rt, log)
+}
+
+fn int(v: Value) -> i32 {
+    match v {
+        Value::Int(i) => i,
+        other => panic!("not an int: {other:?}"),
+    }
+}
+
+fn flag(v: Value) -> bool {
+    match v {
+        Value::Bool(b) => b,
+        other => panic!("not a bool: {other:?}"),
+    }
+}
+
+fn float(v: Value) -> f32 {
+    match v {
+        Value::Float(f) => f,
+        other => panic!("not a float: {other:?}"),
+    }
+}
+
+fn errors(log: &sky_papyrus::MemoryLog) -> usize {
+    summarize_log(&log.entries()).errors
+}
+
+#[test]
+fn factions_start_from_the_base_and_change_per_actor() {
+    let (mut rt, log) = booted();
+    let guard = || obj(GUARD, "Actor");
+    let a = || val(FACT_A, "Faction");
+    let b = || val(FACT_B, "Faction");
+    assert!(flag(call(&mut rt, guard(), "IsInFaction", vec![a()])));
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![a()])), 2);
+    assert!(!flag(call(&mut rt, guard(), "IsInFaction", vec![b()])));
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![b()])), -1);
+
+    // AddToFaction joins at rank 0 and leaves an existing rank alone.
+    call(&mut rt, guard(), "AddToFaction", vec![b()]);
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![b()])), 0);
+    call(&mut rt, guard(), "AddToFaction", vec![a()]);
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![a()])), 2);
+    // SetFactionRank changes the rank, adding the actor if needed.
+    call(&mut rt, guard(), "SetFactionRank", vec![a(), Value::Int(5)]);
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![a()])), 5);
+    call(
+        &mut rt,
+        guard(),
+        "SetFactionRank",
+        vec![val(FACT_C, "Faction"), Value::Int(1)],
+    );
+    assert!(flag(call(
+        &mut rt,
+        guard(),
+        "IsInFaction",
+        vec![val(FACT_C, "Faction")]
+    )));
+    // RemoveFromFaction: no longer a member, the rank reads -1; joining
+    // again starts at rank 0.
+    call(&mut rt, guard(), "RemoveFromFaction", vec![b()]);
+    assert!(!flag(call(&mut rt, guard(), "IsInFaction", vec![b()])));
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![b()])), -1);
+    call(
+        &mut rt,
+        guard(),
+        "RemoveFromFaction",
+        vec![val(SPELL, "Faction")],
+    );
+    call(&mut rt, guard(), "RemoveFromFaction", vec![Value::None]);
+    call(&mut rt, guard(), "AddToFaction", vec![b()]);
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![b()])), 0);
+    // Other actors are not affected; the player starts from its base.
+    let pal = obj(PAL, "Actor");
+    assert!(!flag(call(&mut rt, pal, "IsInFaction", vec![b()])));
+    let player = ObjRef::new(form_handle(rt.player()), "Actor");
+    assert_eq!(
+        int(call(
+            &mut rt,
+            player,
+            "GetFactionRank",
+            vec![val(FACT_C, "Faction")]
+        )),
+        1
+    );
+    // Not a faction, or None: nothing happens, no panic, no error.
+    call(
+        &mut rt,
+        guard(),
+        "AddToFaction",
+        vec![val(SPELL, "Faction")],
+    );
+    call(&mut rt, guard(), "AddToFaction", vec![Value::None]);
+    assert!(!flag(call(
+        &mut rt,
+        guard(),
+        "IsInFaction",
+        vec![Value::None]
+    )));
+    assert!(!flag(call(
+        &mut rt,
+        guard(),
+        "IsInFaction",
+        vec![val(SPELL, "Faction")]
+    )));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn faction_reactions_start_from_xnam_and_are_set_both_ways() {
+    let (mut rt, log) = booted();
+    let a = || obj(FACT_A, "Faction");
+    let b = || obj(FACT_B, "Faction");
+    let react = |rt: &mut Runtime, from: ObjRef, to: u32| {
+        int(call(rt, from, "GetReaction", vec![val(to, "Faction")]))
+    };
+    assert_eq!(react(&mut rt, a(), FACT_B), 1, "FactA lists FactB as enemy");
+    assert_eq!(react(&mut rt, b(), FACT_A), 0);
+
+    call(&mut rt, a(), "SetAlly", vec![val(FACT_B, "Faction")]);
+    assert_eq!(
+        (react(&mut rt, a(), FACT_B), react(&mut rt, b(), FACT_A)),
+        (2, 2)
+    );
+    call(
+        &mut rt,
+        a(),
+        "SetAlly",
+        vec![
+            val(FACT_B, "Faction"),
+            Value::Bool(true),
+            Value::Bool(false),
+        ],
+    );
+    assert_eq!(
+        (react(&mut rt, a(), FACT_B), react(&mut rt, b(), FACT_A)),
+        (3, 2)
+    );
+    call(&mut rt, b(), "SetEnemy", vec![val(FACT_A, "Faction")]);
+    assert_eq!(
+        (react(&mut rt, a(), FACT_B), react(&mut rt, b(), FACT_A)),
+        (1, 1)
+    );
+    call(
+        &mut rt,
+        b(),
+        "SetEnemy",
+        vec![
+            val(FACT_A, "Faction"),
+            Value::Bool(false),
+            Value::Bool(true),
+        ],
+    );
+    assert_eq!(
+        (react(&mut rt, b(), FACT_A), react(&mut rt, a(), FACT_B)),
+        (1, 0)
+    );
+    assert_eq!(
+        rt.faction_reaction(gid(FACT_B), gid(FACT_A)),
+        Some(1),
+        "also readable from the host"
+    );
+    // A non-faction target changes nothing.
+    call(&mut rt, a(), "SetAlly", vec![Value::None]);
+    call(&mut rt, a(), "SetEnemy", vec![val(SPELL, "Faction")]);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn form_lists_start_from_lnam_and_grow() {
+    let (mut rt, log) = booted();
+    let list = || obj(FLST, "FormList");
+    assert_eq!(int(call(&mut rt, list(), "GetSize", vec![])), 2);
+    call(&mut rt, list(), "AddForm", vec![val(OTHER_SPELL, "Form")]);
+    call(&mut rt, list(), "AddForm", vec![Value::None]);
+    call(&mut rt, list(), "AddForm", vec![val(0x7777, "Form")]);
+    assert_eq!(int(call(&mut rt, list(), "GetSize", vec![])), 3);
+    assert_eq!(
+        rt.form_list(gid(FLST)),
+        Some(vec![gid(SPELL), gid(PERK), gid(OTHER_SPELL)])
+    );
+    assert_eq!(rt.form_list(gid(SPELL)), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+    // A form that is not a list is an error, not a panic.
+    call(&mut rt, obj(SPELL, "FormList"), "GetSize", vec![]);
+    assert_eq!(errors(&log), 1, "{}", log.text());
+}
+
+#[test]
+fn leveled_lists_record_added_forms() {
+    let (mut rt, log) = booted();
+    call(
+        &mut rt,
+        obj(LVLI, "LeveledItem"),
+        "AddForm",
+        vec![val(SPELL, "Form"), Value::Int(3), Value::Int(2)],
+    );
+    call(
+        &mut rt,
+        obj(LVLN, "LeveledActor"),
+        "AddForm",
+        vec![val(GUARD, "Actor"), Value::Int(10)],
+    );
+    // Level and count are kept as given.
+    let items = rt.leveled_additions(gid(LVLI));
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        (items[0].form, items[0].level, items[0].count),
+        (gid(SPELL), 3, 2)
+    );
+    let actors = rt.leveled_additions(gid(LVLN));
+    assert_eq!(
+        (actors[0].form, actors[0].level, actors[0].count),
+        (gid(GUARD), 10, 1)
+    );
+    assert!(rt.leveled_additions(gid(FLST)).is_empty());
+    assert_eq!(errors(&log), 0, "{}", log.text());
+    // The wrong kind of list, and a missing form.
+    call(
+        &mut rt,
+        obj(FLST, "LeveledItem"),
+        "AddForm",
+        vec![val(SPELL, "Form"), Value::Int(1), Value::Int(1)],
+    );
+    call(
+        &mut rt,
+        obj(LVLI, "LeveledItem"),
+        "AddForm",
+        vec![Value::None, Value::Int(1), Value::Int(1)],
+    );
+    assert_eq!(errors(&log), 1, "{}", log.text());
+    assert_eq!(rt.leveled_additions(gid(LVLI)).len(), 1);
+}
+
+#[test]
+fn location_keyword_data_is_stored_per_location_and_keyword() {
+    let (mut rt, log) = booted();
+    let loc = || obj(LCTN, "Location");
+    let kw = || val(KW, "Keyword");
+    assert_eq!(
+        float(call(&mut rt, loc(), "GetKeywordData", vec![kw()])),
+        0.0
+    );
+    call(
+        &mut rt,
+        loc(),
+        "SetKeywordData",
+        vec![kw(), Value::Float(2.5)],
+    );
+    assert_eq!(
+        float(call(&mut rt, loc(), "GetKeywordData", vec![kw()])),
+        2.5
+    );
+    call(
+        &mut rt,
+        loc(),
+        "SetKeywordData",
+        vec![kw(), Value::Float(-1.0)],
+    );
+    assert_eq!(
+        float(call(&mut rt, loc(), "GetKeywordData", vec![kw()])),
+        -1.0
+    );
+    // None keyword: nothing stored, reads 0.
+    call(
+        &mut rt,
+        loc(),
+        "SetKeywordData",
+        vec![Value::None, Value::Float(4.0)],
+    );
+    assert_eq!(
+        float(call(&mut rt, loc(), "GetKeywordData", vec![Value::None])),
+        0.0
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn locks_open_state_destruction_and_editor_location() {
+    let (mut rt, log) = booted();
+    let r = |l| obj(l, "ObjectReference");
+    // XLOC: locked at level 50.
+    assert!(flag(call(&mut rt, r(LOCKED_DOOR), "IsLocked", vec![])));
+    assert_eq!(
+        int(call(&mut rt, r(LOCKED_DOOR), "GetLockLevel", vec![])),
+        50
+    );
+    assert!(!flag(call(&mut rt, r(PLAIN_DOOR), "IsLocked", vec![])));
+    call(
+        &mut rt,
+        r(LOCKED_DOOR),
+        "Lock",
+        vec![Value::Bool(false), Value::Bool(false)],
+    );
+    assert!(!flag(call(&mut rt, r(LOCKED_DOOR), "IsLocked", vec![])));
+    call(
+        &mut rt,
+        r(LOCKED_DOOR),
+        "SetLockLevel",
+        vec![Value::Int(75)],
+    );
+    call(
+        &mut rt,
+        r(LOCKED_DOOR),
+        "Lock",
+        vec![Value::Bool(true), Value::Bool(false)],
+    );
+    assert!(flag(call(&mut rt, r(LOCKED_DOOR), "IsLocked", vec![])));
+    assert_eq!(
+        int(call(&mut rt, r(LOCKED_DOOR), "GetLockLevel", vec![])),
+        75
+    );
+    // UESP: level 0 is "Novice", a real lock level, so a level-0 XLOC is
+    // locked.
+    assert!(flag(call(&mut rt, r(LEVEL0_DOOR), "IsLocked", vec![])));
+    assert_eq!(
+        int(call(&mut rt, r(LEVEL0_DOOR), "GetLockLevel", vec![])),
+        0
+    );
+    // Locking an unlocked door works; levels clamp to a byte.
+    call(
+        &mut rt,
+        r(PLAIN_DOOR),
+        "Lock",
+        vec![Value::Bool(true), Value::Bool(false)],
+    );
+    call(
+        &mut rt,
+        r(PLAIN_DOOR),
+        "SetLockLevel",
+        vec![Value::Int(1000)],
+    );
+    assert!(flag(call(&mut rt, r(PLAIN_DOOR), "IsLocked", vec![])));
+    assert_eq!(
+        int(call(&mut rt, r(PLAIN_DOOR), "GetLockLevel", vec![])),
+        255
+    );
+    call(&mut rt, r(PLAIN_DOOR), "SetLockLevel", vec![Value::Int(-3)]);
+    assert_eq!(int(call(&mut rt, r(PLAIN_DOOR), "GetLockLevel", vec![])), 0);
+
+    // Doors and containers start closed; other objects have no open state.
+    assert_eq!(
+        int(call(&mut rt, r(LOCKED_DOOR), "GetOpenState", vec![])),
+        3
+    );
+    assert_eq!(int(call(&mut rt, r(CHEST), "GetOpenState", vec![])), 3);
+    assert_eq!(int(call(&mut rt, r(STATIC_REF), "GetOpenState", vec![])), 0);
+    call(&mut rt, r(LOCKED_DOOR), "SetOpen", vec![Value::Bool(true)]);
+    assert_eq!(
+        int(call(&mut rt, r(LOCKED_DOOR), "GetOpenState", vec![])),
+        1
+    );
+    call(&mut rt, r(LOCKED_DOOR), "SetOpen", vec![Value::Bool(false)]);
+    assert_eq!(
+        int(call(&mut rt, r(LOCKED_DOOR), "GetOpenState", vec![])),
+        3
+    );
+    call(&mut rt, r(STATIC_REF), "SetOpen", vec![Value::Bool(true)]);
+    assert_eq!(int(call(&mut rt, r(STATIC_REF), "GetOpenState", vec![])), 0);
+
+    let info = rt.reference_info(gid(LOCKED_DOOR)).expect("info");
+    assert!(!info.destroyed);
+    call(
+        &mut rt,
+        r(LOCKED_DOOR),
+        "SetDestroyed",
+        vec![Value::Bool(true)],
+    );
+    assert!(rt.reference_info(gid(LOCKED_DOOR)).expect("info").destroyed);
+    call(&mut rt, r(LOCKED_DOOR), "ClearDestruction", vec![]);
+    assert!(!rt.reference_info(gid(LOCKED_DOOR)).expect("info").destroyed);
+
+    // The editor location is the persistent location, else the location
+    // reference; nothing else is consulted.
+    let loc = |rt: &mut Runtime, l| match call(rt, r(l), "GetEditorLocation", vec![]) {
+        Value::Object(o) => Some((o.handle, o.class.to_string())),
+        Value::None => None,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        loc(&mut rt, LOCKED_DOOR),
+        Some((form_handle(gid(LCTN)), "Location".into()))
+    );
+    assert_eq!(
+        loc(&mut rt, LOC_REF),
+        Some((form_handle(gid(LCTN)), "Location".into()))
+    );
+    assert_eq!(loc(&mut rt, STATIC_REF), None);
+    // An XLRL that is not a location (a faction here) is not returned.
+    assert_eq!(loc(&mut rt, BAD_LOC_REF), None);
+    assert_eq!(
+        rt.reference_info(gid(BAD_LOC_REF))
+            .expect("info")
+            .editor_location,
+        None
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn actor_basics_dead_ghost_level_spells_perks_relationships() {
+    let (mut rt, log) = booted();
+    let actor = |l| obj(l, "Actor");
+    assert!(flag(call(&mut rt, actor(GHOST), "IsDead", vec![])));
+    assert!(!flag(call(&mut rt, actor(GUARD), "IsDead", vec![])));
+    assert!(flag(call(&mut rt, actor(GHOST), "IsGhost", vec![])));
+    assert!(!flag(call(&mut rt, actor(GUARD), "IsGhost", vec![])));
+    assert_eq!(int(call(&mut rt, actor(GUARD), "GetLevel", vec![])), 7);
+    // Level multiplier 2.5 at player level 1 is 2, raised to the minimum 3.
+    assert_eq!(int(call(&mut rt, actor(SCALER), "GetLevel", vec![])), 3);
+    let player = ObjRef::new(form_handle(rt.player()), "Actor");
+    assert_eq!(int(call(&mut rt, player.clone(), "GetLevel", vec![])), 1);
+    assert!(!flag(call(&mut rt, player, "IsDead", vec![])));
+    // No ACBS at all: level 1.
+    assert_eq!(int(call(&mut rt, actor(PAL), "GetLevel", vec![])), 1);
+
+    // Spells: the base's SPLO, then runtime additions.
+    let has = |rt: &mut Runtime, l, s| flag(call(rt, actor(l), "HasSpell", vec![val(s, "Form")]));
+    assert!(has(&mut rt, GUARD, SPELL));
+    assert!(!has(&mut rt, GUARD, OTHER_SPELL));
+    assert!(!has(&mut rt, PAL, SPELL));
+    let add = |rt: &mut Runtime, l, s| {
+        flag(call(
+            rt,
+            actor(l),
+            "AddSpell",
+            vec![val(s, "Spell"), Value::Bool(true)],
+        ))
+    };
+    assert!(!add(&mut rt, GUARD, SPELL), "already known");
+    assert!(add(&mut rt, GUARD, OTHER_SPELL));
+    assert!(!add(&mut rt, GUARD, OTHER_SPELL));
+    assert!(has(&mut rt, GUARD, OTHER_SPELL));
+    assert!(!has(&mut rt, PAL, OTHER_SPELL));
+    assert!(!add(&mut rt, GUARD, PERK), "not a spell");
+    assert!(!flag(call(
+        &mut rt,
+        actor(GUARD),
+        "AddSpell",
+        vec![Value::None, Value::Bool(true)]
+    )));
+    call(&mut rt, actor(GUARD), "AddPerk", vec![val(PERK, "Perk")]);
+    call(&mut rt, actor(GUARD), "AddPerk", vec![val(SPELL, "Perk")]);
+    assert_eq!(rt.actor_perks(gid(GUARD)), [gid(PERK)]);
+
+    // RELA: rank 1 (ally) is 3, rank 7 (enemy) is -3, in either direction;
+    // no relationship is 0 (acquaintance).
+    let rel = |rt: &mut Runtime, a, b| {
+        int(call(
+            rt,
+            actor(a),
+            "GetRelationshipRank",
+            vec![val(b, "Actor")],
+        ))
+    };
+    assert_eq!(rel(&mut rt, GUARD, PAL), 3);
+    assert_eq!(rel(&mut rt, PAL, GUARD), 3);
+    assert_eq!(rel(&mut rt, GHOST, GUARD), -3);
+    assert_eq!(rel(&mut rt, GUARD, GHOST), -3);
+    assert_eq!(rel(&mut rt, PAL, GHOST), 0);
+    assert_eq!(
+        int(call(
+            &mut rt,
+            actor(GUARD),
+            "GetRelationshipRank",
+            vec![Value::None]
+        )),
+        0
+    );
+
+    assert_eq!(
+        float(call(
+            &mut rt,
+            actor(GUARD),
+            "GetActorValuePercentage",
+            vec![Value::from("Health")]
+        )),
+        1.0
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+
+    // A static is not an actor: an error, not a panic.
+    call(&mut rt, obj(STATIC_REF, "Actor"), "IsDead", vec![]);
+    call(&mut rt, obj(STATIC_REF, "Actor"), "GetLevel", vec![]);
+    assert_eq!(errors(&log), 2, "{}", log.text());
+}
+
+#[test]
+fn reference_flags_and_event_registrations_are_stored() {
+    let (mut rt, log) = booted();
+    let r = |l| obj(l, "ObjectReference");
+    assert_eq!(
+        rt.reference_info(gid(GUARD)).map(|i| i.no_favor_allowed),
+        Some(false)
+    );
+    call(
+        &mut rt,
+        r(GUARD),
+        "SetNoFavorAllowed",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut rt,
+        obj(GUARD, "Actor"),
+        "IgnoreFriendlyHits",
+        vec![Value::Bool(true)],
+    );
+    let info = rt.reference_info(gid(GUARD)).expect("info");
+    assert!(info.no_favor_allowed && info.ignores_friendly_hits);
+    call(
+        &mut rt,
+        r(GUARD),
+        "SetNoFavorAllowed",
+        vec![Value::Bool(false)],
+    );
+    assert!(
+        !rt.reference_info(gid(GUARD))
+            .expect("info")
+            .no_favor_allowed
+    );
+
+    // Registrations belong to the calling script instance.
+    let watched = obj(WATCHED, "WatchScript");
+    let h = form_handle(gid(WATCHED));
+    assert!(!rt.is_registered(h, "WatchScript", EventKind::Sleep));
+    call(&mut rt, watched.clone(), "RegisterForSleep", vec![]);
+    call(
+        &mut rt,
+        watched.clone(),
+        "RegisterForTrackedStatsEvent",
+        vec![],
+    );
+    assert!(rt.is_registered(h, "watchscript", EventKind::Sleep));
+    assert!(rt.is_registered(h, "WatchScript", EventKind::TrackedStats));
+    assert!(!rt.is_registered(form_handle(gid(GUARD)), "WatchScript", EventKind::Sleep));
+
+    call(
+        &mut rt,
+        watched.clone(),
+        "AddInventoryEventFilter",
+        vec![val(SPELL, "Form")],
+    );
+    call(
+        &mut rt,
+        watched.clone(),
+        "AddInventoryEventFilter",
+        vec![val(SPELL, "Form")],
+    );
+    call(
+        &mut rt,
+        watched,
+        "AddInventoryEventFilter",
+        vec![Value::None],
+    );
+    assert_eq!(rt.inventory_event_filters(h, "WatchScript"), [gid(SPELL)]);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn story_events_are_logged_and_not_handled() {
+    let (mut rt, log) = booted();
+    rt.take_messages();
+    let sent = call(
+        &mut rt,
+        obj(KW, "Keyword"),
+        "SendStoryEvent",
+        vec![
+            val(LCTN, "Location"),
+            val(GUARD, "ObjectReference"),
+            Value::None,
+            Value::Int(4),
+            Value::Int(5),
+        ],
+    );
+    assert!(!flag(sent), "no story manager yet");
+    assert_eq!(
+        rt.take_messages(),
+        [Message::StoryEvent {
+            keyword: gid(KW),
+            location: Some(gid(LCTN)),
+            ref1: Some(gid(GUARD)),
+            ref2: None,
+            value1: 4,
+            value2: 5,
+        }]
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn activate_sends_on_activate_to_the_targets_scripts() {
+    let (mut rt, log) = booted();
+    rt.take_messages();
+    let player = rt.player();
+    let sent = call(
+        &mut rt,
+        obj(WATCHED, "ObjectReference"),
+        "Activate",
+        vec![
+            Value::Object(ObjRef::new(form_handle(player), "ObjectReference")),
+            Value::Bool(false),
+        ],
+    );
+    assert!(flag(sent));
+    rt.run_ops(1_000_000);
+    let t: Vec<_> = rt
+        .take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(t, ["activated by 20"]);
+    // Default processing only: there is none yet, so OnActivate is not sent
+    // (a script calling Activate(x, true) from OnActivate must not loop).
+    let sent = call(
+        &mut rt,
+        obj(WATCHED, "ObjectReference"),
+        "Activate",
+        vec![
+            Value::Object(ObjRef::new(form_handle(player), "ObjectReference")),
+            Value::Bool(true),
+        ],
+    );
+    assert!(flag(sent));
+    rt.run_ops(1_000_000);
+    assert!(rt.take_messages().is_empty());
+    // A reference without scripts, and a None activator, do not fail.
+    call(
+        &mut rt,
+        obj(STATIC_REF, "ObjectReference"),
+        "Activate",
+        vec![Value::None, Value::Bool(false)],
+    );
+    rt.run_ops(1_000_000);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn function_backed_properties_run_their_setter_before_on_init() {
+    let (mut rt, log) = common::social::runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let t: Vec<_> = rt
+        .take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    // One form with two scripts, each with a function-backed property of
+    // the same name: each setter gets its own VMAD value, and each OnInit
+    // sees what its own setter stored (B adds 100).
+    let at = |s: &str| t.iter().position(|x| x == s);
+    for (set, init) in [
+        ("SetterScript set 4", "SetterScript init 4"),
+        ("SetterScriptB set 7", "SetterScriptB init 107"),
+    ] {
+        let (set_at, init_at) = (at(set), at(init));
+        assert!(set_at.is_some() && init_at.is_some(), "{t:?}");
+        assert!(set_at < init_at, "{set} must come before {init}: {t:?}");
+    }
+    assert_eq!(rt.stats().setters_run, 2);
+    assert!(rt.stats().unfilled_properties.is_empty());
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn quest_reset_active_stopped_and_objective_sweeps() {
+    let (mut rt, log) = common::runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let q = || obj(START_QUEST, "Quest");
+    // Running, not active, not stopped.
+    assert!(!flag(call(&mut rt, q(), "IsStopped", vec![])));
+    assert!(!flag(call(&mut rt, q(), "IsActive", vec![])));
+    assert!(flag(call(
+        &mut rt,
+        q(),
+        "SetActive",
+        vec![Value::Bool(true)]
+    )));
+    assert!(flag(call(&mut rt, q(), "IsActive", vec![])));
+    assert!(rt.quest(gid(START_QUEST)).expect("state").active);
+    assert!(flag(call(
+        &mut rt,
+        q(),
+        "SetActive",
+        vec![Value::Bool(false)]
+    )));
+    assert!(!flag(call(&mut rt, q(), "IsActive", vec![])));
+
+    // A quest that is not running cannot become active.
+    let later = || obj(LATER_QUEST, "Quest");
+    assert!(flag(call(&mut rt, later(), "IsStopped", vec![])));
+    assert!(!flag(call(
+        &mut rt,
+        later(),
+        "SetActive",
+        vec![Value::Bool(true)]
+    )));
+    assert!(!flag(call(&mut rt, later(), "IsActive", vec![])));
+
+    // QOBJ 10 is defined; the sweeps reach it whatever its state.
+    call(&mut rt, q(), "CompleteAllObjectives", vec![]);
+    assert!(rt.quest(gid(START_QUEST)).expect("state").objectives[&10].completed);
+    call(&mut rt, q(), "FailAllObjectives", vec![]);
+    assert!(rt.quest(gid(START_QUEST)).expect("state").objectives[&10].failed);
+
+    // Reset clears stage, stages done, objectives and the completed and
+    // failed flags; the quest keeps running and stays active.
+    call(&mut rt, q(), "SetActive", vec![Value::Bool(true)]);
+    assert!(rt.set_stage(gid(START_QUEST), 10));
+    rt.run_ops(1_000_000);
+    let s = rt.quest(gid(START_QUEST)).expect("state");
+    assert!(s.completed && s.stage == 10);
+    call(&mut rt, q(), "Reset", vec![]);
+    let s = rt.quest(gid(START_QUEST)).expect("state");
+    assert_eq!(s.stage, 0);
+    assert!(s.stages_done.is_empty() && s.objectives.is_empty());
+    assert!(!s.completed && !s.failed);
+    assert!(s.running && s.active);
+    assert!(rt.set_stage(gid(START_QUEST), 10), "stage 10 can run again");
+
+    // Stopping the quest makes it inactive.
+    call(&mut rt, q(), "Stop", vec![]);
+    assert!(!flag(call(&mut rt, q(), "IsActive", vec![])));
+    assert!(flag(call(&mut rt, q(), "IsStopped", vec![])));
+    assert!(flag(call(&mut rt, q(), "Start", vec![])));
+
+    // The text display global: true for a global, false for anything else.
+    assert!(flag(call(
+        &mut rt,
+        q(),
+        "UpdateCurrentInstanceGlobal",
+        vec![val(GLOB, "GlobalVariable")]
+    )));
+    assert!(!flag(call(
+        &mut rt,
+        q(),
+        "UpdateCurrentInstanceGlobal",
+        vec![val(START_QUEST, "GlobalVariable")]
+    )));
+    assert!(!flag(call(
+        &mut rt,
+        q(),
+        "UpdateCurrentInstanceGlobal",
+        vec![Value::None]
+    )));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn quest_alias_inventory_filters_are_stored() {
+    let (mut rt, log) = common::runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let alias = call(
+        &mut rt,
+        obj(START_QUEST, "Quest"),
+        "GetAlias",
+        vec![Value::Int(0)],
+    );
+    let Value::Object(alias) = alias else {
+        panic!("{alias:?}");
+    };
+    call(
+        &mut rt,
+        alias.clone(),
+        "AddInventoryEventFilter",
+        vec![val(GLOB, "Form")],
+    );
+    assert_eq!(
+        rt.inventory_event_filters(alias.handle, "MarkerAlias"),
+        [gid(GLOB)]
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn every_implemented_native_is_bound() {
+    let (rt, _log) = common::social::runtime();
+    for (class, name) in IMPLEMENTED {
+        assert!(rt.vm().is_native_bound(class, name), "{class}.{name}");
+    }
+    let mut seen = std::collections::HashSet::new();
+    assert!(IMPLEMENTED.iter().all(|n| seen.insert(*n)), "duplicates");
+}

@@ -624,6 +624,33 @@ impl Vm {
         }
     }
 
+    /// Queue the setter of a function-backed property (own or inherited), as
+    /// the engine does for a VMAD value the script cannot store directly:
+    /// the value is cast to the setter's parameter type and the setter runs
+    /// as a new stack on the next [`Vm::update`] / [`Vm::run_ops`], in queue
+    /// order (so before an event queued afterwards). Returns None when the
+    /// property is an auto property, has no setter or does not exist, or the
+    /// script is not attached to `handle`; the stack ends silently.
+    pub fn set_property_via_setter(
+        &mut self,
+        handle: Handle,
+        script: &str,
+        prop: &str,
+        v: Value,
+    ) -> Option<StackId> {
+        let inst = self.instance_of(handle, script)?;
+        let (_, auto, _, setter) = self.find_prop(inst, prop)?;
+        let setter = setter.filter(|_| auto.is_none())?;
+        let ty = self.functions.get(setter)?.slot_types.first()?.clone();
+        let v = self.cast(v, &ty);
+        let target = Target {
+            func: setter,
+            inst: Some(inst),
+            this: Some(self.this_of(inst)),
+        };
+        Some(self.spawn(target, vec![v], false))
+    }
+
     /// Detach the script `script` from `handle`, freeing its variables.
     /// Stacks already running in it finish against empty storage (reads
     /// give None); no new calls or events reach it. Returns false when it

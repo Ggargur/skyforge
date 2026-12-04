@@ -13,6 +13,8 @@ use sky_papyrus::{MemoryLog, MemorySource, Value};
 use sky_runtime::Runtime;
 use sky_world::World;
 
+pub mod social;
+
 pub const GLOB: u32 = 0x800;
 pub const BOSS_NPC: u32 = 0x801;
 pub const MARKER_BASE: u32 = 0x802;
@@ -430,8 +432,56 @@ pub fn library() -> Vec<Script> {
             .func("", "UnregisterForUpdate", nat("None", &[]))
             .func("", "RegisterForUpdateGameTime", nat("None", &[f]))
             .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
-            .func("", "UnregisterForUpdateGameTime", nat("None", &[])),
-        Script::new("Keyword").extends("Form"),
+            .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
+            .func("", "RegisterForSleep", nat("None", &[]))
+            .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
+        Script::new("Keyword").extends("Form").func(
+            "",
+            "SendStoryEvent",
+            nat(
+                "Bool",
+                &[
+                    ("l", "Location"),
+                    ("a", "ObjectReference"),
+                    ("c", "ObjectReference"),
+                    i,
+                    ("j", "Int"),
+                ],
+            ),
+        ),
+        Script::new("Location")
+            .extends("Form")
+            .func("", "SetKeywordData", nat("None", &[("k", "Keyword"), f]))
+            .func("", "GetKeywordData", nat("Float", &[("k", "Keyword")])),
+        Script::new("Faction")
+            .extends("Form")
+            .func(
+                "",
+                "SetAlly",
+                nat("None", &[("o", "Faction"), b, ("c", "Bool")]),
+            )
+            .func(
+                "",
+                "SetEnemy",
+                nat("None", &[("o", "Faction"), b, ("c", "Bool")]),
+            )
+            .func("", "GetReaction", nat("Int", &[("o", "Faction")])),
+        Script::new("Spell").extends("Form"),
+        Script::new("Perk").extends("Form"),
+        Script::new("FormList")
+            .extends("Form")
+            .func("", "AddForm", nat("None", &[("a", "Form")]))
+            .func("", "GetSize", nat("Int", &[])),
+        Script::new("LeveledItem").extends("Form").func(
+            "",
+            "AddForm",
+            nat("None", &[("a", "Form"), i, ("n", "Int")]),
+        ),
+        Script::new("LeveledActor").extends("Form").func(
+            "",
+            "AddForm",
+            nat("None", &[("a", "Actor"), i]),
+        ),
         Script::new("ObjectReference")
             .extends("Form")
             .func("", "Enable", nat("None", &[b]))
@@ -467,8 +517,39 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "GetBaseObject", nat("Form", &[]))
             .func("", "BlockActivation", nat("None", &[b]))
-            .func("", "IsActivationBlocked", nat("Bool", &[])),
-        Script::new("Actor").extends("ObjectReference"),
+            .func("", "IsActivationBlocked", nat("Bool", &[]))
+            .func("", "SetNoFavorAllowed", nat("None", &[b]))
+            .func("", "IgnoreFriendlyHits", nat("None", &[b]))
+            .func("", "GetEditorLocation", nat("Location", &[]))
+            .func("", "Activate", nat("Bool", &[("a", "ObjectReference"), b]))
+            .func("", "Lock", nat("None", &[b, ("c", "Bool")]))
+            .func("", "IsLocked", nat("Bool", &[]))
+            .func("", "SetLockLevel", nat("None", &[i]))
+            .func("", "GetLockLevel", nat("Int", &[]))
+            .func("", "GetOpenState", nat("Int", &[]))
+            .func("", "SetOpen", nat("None", &[b]))
+            .func("", "SetDestroyed", nat("None", &[b]))
+            .func("", "ClearDestruction", nat("None", &[]))
+            .func("", "AddInventoryEventFilter", nat("None", &[("a", "Form")])),
+        Script::new("Actor")
+            .extends("ObjectReference")
+            .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
+            .func("", "GetFactionRank", nat("Int", &[("a", "Faction")]))
+            .func("", "SetFactionRank", nat("None", &[("a", "Faction"), i]))
+            .func("", "AddToFaction", nat("None", &[("a", "Faction")]))
+            .func("", "RemoveFromFaction", nat("None", &[("a", "Faction")]))
+            .func("", "IsDead", nat("Bool", &[]))
+            .func("", "IsGhost", nat("Bool", &[]))
+            .func("", "GetLevel", nat("Int", &[]))
+            .func("", "AddPerk", nat("None", &[("a", "Perk")]))
+            .func("", "AddSpell", nat("Bool", &[("a", "Spell"), b]))
+            .func("", "HasSpell", nat("Bool", &[("a", "Form")]))
+            .func("", "GetRelationshipRank", nat("Int", &[("a", "Actor")]))
+            .func(
+                "",
+                "GetActorValuePercentage",
+                nat("Float", &[("s", "String")]),
+            ),
         Script::new("Quest")
             .extends("Form")
             .func("", "GetCurrentStageID", nat("Int", &[]))
@@ -489,6 +570,17 @@ pub fn library() -> Vec<Script> {
             .func("", "Start", nat("Bool", &[]))
             .func("", "Stop", nat("None", &[]))
             .func("", "GetAlias", nat("Alias", &[i]))
+            .func("", "Reset", nat("None", &[]))
+            .func("", "IsActive", nat("Bool", &[]))
+            .func("", "SetActive", nat("Bool", &[b]))
+            .func("", "IsStopped", nat("Bool", &[]))
+            .func("", "CompleteAllObjectives", nat("None", &[]))
+            .func("", "FailAllObjectives", nat("None", &[]))
+            .func(
+                "",
+                "UpdateCurrentInstanceGlobal",
+                nat("Bool", &[("g", "GlobalVariable")]),
+            )
             .func(
                 "",
                 "SetStage",
@@ -505,7 +597,8 @@ pub fn library() -> Vec<Script> {
             .extends("Alias")
             .func("", "GetReference", nat("ObjectReference", &[]))
             .func("", "ForceRefTo", nat("None", &[("r", "ObjectReference")]))
-            .func("", "Clear", nat("None", &[])),
+            .func("", "Clear", nat("None", &[]))
+            .func("", "AddInventoryEventFilter", nat("None", &[("a", "Form")])),
         Script::new("GlobalVariable")
             .extends("Form")
             .func("", "GetValue", nat("Float", &[]))
@@ -526,6 +619,39 @@ pub fn library() -> Vec<Script> {
             ),
         Script::new("Utility").func("", "Unbound", nat("None", &[]).global()),
     ]
+}
+
+/// A script with a function-backed `TriggerType` whose setter traces
+/// `<name> set <v>` and stores `v + offset`, and whose `OnInit` traces the
+/// stored value.
+fn setter_script(name: &str, offset: i32) -> Script {
+    Script::new(name)
+        .extends("ObjectReference")
+        .var("::stored", "Int", "0")
+        .prop(
+            "TriggerType",
+            "Int",
+            None,
+            Some(
+                Func::new("None")
+                    .params(&[("v", "Int")])
+                    .locals(&[("::NoneVar", "None"), ("s", "String")])
+                    .code(&format!(
+                        "Cast s v\nStrCat s \"{name} set \" s\n\
+                         CallStatic Debug Trace ::NoneVar s 0\nIAdd ::stored v {offset}"
+                    )),
+            ),
+        )
+        .func(
+            "",
+            "OnInit",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None"), ("s", "String")])
+                .code(&format!(
+                    "Cast s ::stored\nStrCat s \"{name} init \" s\n\
+                     CallStatic Debug Trace ::NoneVar s 0"
+                )),
+        )
 }
 
 /// The game's scripts for the fixture plugin.
@@ -597,6 +723,19 @@ pub fn game_scripts() -> Vec<Script> {
             .extends("ObjectReference")
             .func("", "OnInit", event(&trace("ref extra")))
             .func("", "OnUpdate", event(&trace("extra update"))),
+        Script::new("WatchScript").extends("ObjectReference").func(
+            "",
+            "OnActivate",
+            Func::new("None")
+                .params(&[("a", "ObjectReference")])
+                .locals(&[("::NoneVar", "None"), ("id", "Int"), ("s", "String")])
+                .code(
+                    "CallMethod GetFormID a id\nCast s id\nStrCat s \"activated by \" s\n\
+                     CallStatic Debug Trace ::NoneVar s 0",
+                ),
+        ),
+        setter_script("SetterScript", 0),
+        setter_script("SetterScriptB", 100),
         Script::new("Spammer").func(
             "",
             "Spam",

@@ -682,6 +682,66 @@ fn filling_a_property_whose_type_cannot_load_fails_with_a_warning() {
 }
 
 #[test]
+fn property_setter_is_queued_with_the_value_cast_to_its_parameter() {
+    let s = Script::new("Setter")
+        .var("backing", "Int", "0")
+        .auto_prop("Plain", "Int", "backing")
+        .prop(
+            "Trigger",
+            "Int",
+            None,
+            Some(
+                Func::new("None")
+                    .params(&[("v", "Int")])
+                    .code("IAdd backing v 100"),
+            ),
+        )
+        .prop(
+            "ReadOnly",
+            "Int",
+            Some(Func::new("Int").code("Return 1")),
+            None,
+        );
+    let child = Script::new("SetterChild").extends("Setter");
+    let (mut vm, log) = vm_with(&[s, child]);
+    vm.attach(Handle(6), "SetterChild").expect("attach");
+    // Float 2.9 is cast to the setter's Int parameter (truncated).
+    let id = vm.set_property_via_setter(Handle(6), "SetterChild", "trigger", Value::Float(2.9));
+    assert!(id.is_some());
+    // Nothing runs until the VM does.
+    assert_eq!(
+        vm.get_variable(Handle(6), "SetterChild", "backing")
+            .map(|v| v.to_int()),
+        Some(0)
+    );
+    vm.run_ops(1000);
+    assert_eq!(
+        vm.get_variable(Handle(6), "SetterChild", "backing")
+            .map(|v| v.to_int()),
+        Some(102)
+    );
+    // Auto properties, read-only properties, unknown properties and
+    // unattached scripts have no setter to run.
+    assert!(
+        vm.set_property_via_setter(Handle(6), "Setter", "Plain", Value::Int(1))
+            .is_none()
+    );
+    assert!(
+        vm.set_property_via_setter(Handle(6), "Setter", "ReadOnly", Value::Int(1))
+            .is_none()
+    );
+    assert!(
+        vm.set_property_via_setter(Handle(6), "Setter", "Nope", Value::Int(1))
+            .is_none()
+    );
+    assert!(
+        vm.set_property_via_setter(Handle(7), "Setter", "Trigger", Value::Int(1))
+            .is_none()
+    );
+    assert_eq!(log.entries().len(), 0, "{}", log.text());
+}
+
+#[test]
 fn targeted_events_reach_one_script_and_its_children() {
     let a = Script::new("EA").func(
         "",
