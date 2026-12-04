@@ -47,6 +47,9 @@ pub struct Cond {
     pub reference: Option<GlobalFormId>,
     /// Parameter 3: the alias for [`RunOn::QuestAlias`].
     pub param3: i32,
+    /// Parameter 3 as a form: the link keyword for
+    /// [`RunOn::LinkedReference`] (None: the link without a keyword).
+    pub link_keyword: Option<GlobalFormId>,
 }
 
 impl Cond {
@@ -89,6 +92,10 @@ impl Cond {
             run_on: c.run_on(),
             reference: form(c.reference.0),
             param3: c.param3,
+            link_keyword: match c.run_on() {
+                RunOn::LinkedReference if c.param3 > 0 => form(c.param3 as u32),
+                _ => None,
+            },
         }
     }
 

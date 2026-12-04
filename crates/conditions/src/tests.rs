@@ -127,7 +127,7 @@ struct Mock {
     current: HashMap<GlobalFormId, GlobalFormId>,
     editor: HashMap<GlobalFormId, GlobalFormId>,
     parents: HashMap<GlobalFormId, GlobalFormId>,
-    linked: HashMap<GlobalFormId, GlobalFormId>,
+    linked: HashMap<(GlobalFormId, Option<GlobalFormId>), GlobalFormId>,
     random: i32,
 }
 
@@ -203,8 +203,8 @@ impl Queries for Mock {
     fn parent_location(&mut self, l: GlobalFormId) -> Option<GlobalFormId> {
         self.parents.get(&l).copied()
     }
-    fn linked_ref(&mut self, r: GlobalFormId, _: Option<GlobalFormId>) -> Option<GlobalFormId> {
-        self.linked.get(&r).copied()
+    fn linked_ref(&mut self, r: GlobalFormId, k: Option<GlobalFormId>) -> Option<GlobalFormId> {
+        self.linked.get(&(r, k)).copied()
     }
     fn random_percent(&mut self) -> i32 {
         self.random
@@ -343,7 +343,6 @@ fn actor_functions_on_the_subject() {
     assert!(eval(&mut m, s, &[c(365, EQ, 1.0)]));
     // Not available yet: 0.
     assert!(eval(&mut m, s, &[c(47, EQ, 0.0).p1(0x500)]));
-    assert!(eval(&mut m, s, &[c(14, EQ, 0.0).p1(24)]));
     assert!(eval(&mut m, s, &[c(84, EQ, 0.0).p1(npc)]));
     // No subject: functions of the subject give 0, GetFactionRank -1.
     assert!(eval(&mut m, None, &[c(46, EQ, 0.0), c(80, EQ, 0.0)]));
@@ -389,13 +388,23 @@ fn run_on_targets_aliases_and_swap() {
     let other = 0xA01;
     m.dead.insert(g(other));
     m.aliases.insert(2, g(other));
-    m.linked.insert(g(ACTOR), g(other));
+    m.linked.insert((g(ACTOR), None), g(other));
+    let (kw, alive) = (0x840, 0xA02);
+    m.linked.insert((g(ACTOR), Some(g(kw))), g(alive));
     let s = Some(ACTOR);
     // Subject is alive; reference, alias and linked ref are dead.
     assert!(eval(&mut m, s, &[c(46, EQ, 0.0)]));
     assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(2, other, -1)]));
     assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(5, 0, 2)]));
     assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(4, 0, -1)]));
+    assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(4, 0, 0)]));
+    // Parameter 3 of a linked reference is the link keyword.
+    assert!(eval(&mut m, s, &[c(46, EQ, 0.0).run_on(4, 0, kw as i32)]));
+    // A location alias: LocationHasKeyword runs on its location.
+    let loc = 0x861;
+    m.location_aliases.insert(3, g(loc));
+    m.keywords.insert((g(loc), g(kw)));
+    assert!(eval(&mut m, s, &[c(562, EQ, 1.0).p1(kw).run_on(5, 0, 3)]));
     // Package and event data give nothing to run on.
     assert!(eval(&mut m, s, &[c(80, EQ, 0.0).run_on(6, 0, -1)]));
     // Target, and swapping subject and target.
@@ -434,6 +443,15 @@ fn unknown_functions_pass_and_are_counted() {
     assert!(e.evaluate(&conds, Subjects::default(), &mut m));
     assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&2));
     assert_eq!(e.unknown_functions().get("#2000"), Some(&1));
+    // GetActorValue is stubbed: without actor values it passes and is
+    // counted.
+    let conds = [c(14, EQ, 5.0).p1(24).build()];
+    let who = Subjects {
+        subject: Some(g(ACTOR)),
+        target: None,
+    };
+    assert!(e.evaluate(&conds, who, &mut m));
+    assert_eq!(e.unknown_functions().get("GetActorValue"), Some(&1));
     // Skipped group members are not evaluated.
     let conds = [c(77, LT, 50.0).or().build(), c(1, EQ, 0.0).build()];
     assert!(e.evaluate(&conds, Subjects::default(), &mut m));

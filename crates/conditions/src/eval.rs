@@ -199,8 +199,8 @@ impl Evaluator {
             RunOn::Target => target,
             RunOn::Reference => c.reference,
             RunOn::CombatTarget => subject.and_then(|s| q.combat_target(s)),
-            RunOn::LinkedReference => subject.and_then(|s| q.linked_ref(s, None)),
-            RunOn::QuestAlias => q.alias_ref(c.param3),
+            RunOn::LinkedReference => subject.and_then(|s| q.linked_ref(s, c.link_keyword)),
+            RunOn::QuestAlias => q.alias_ref(c.param3).or_else(|| q.alias_location(c.param3)),
             RunOn::PackageData | RunOn::EventData | RunOn::Unknown(_) => None,
         };
         let Some(value) = function(c, on, q) else {
@@ -267,8 +267,12 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         on.map_or(0.0, |s| f(q, s))
     };
     Some(match c.function {
-        // GetActorValue: no actor values yet.
-        14 => on_ref(q, &|q, s| q.actor_value(s, number(p1)).unwrap_or(0.0)),
+        // GetActorValue: stubbed until actor values exist (the default
+        // query gives None, so it passes and is counted as unknown).
+        14 => match on {
+            Some(s) => q.actor_value(s, number(p1))?,
+            None => 0.0,
+        },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
         46 => on_ref(q, &|q, s| b(q.is_dead(s))),
         47 => match form(p1) {

@@ -152,17 +152,25 @@ pub struct Condition<'a> {
     pub cis1: Option<Cow<'a, [u8]>>,
     /// `CIS2` payload as stored.
     pub cis2: Option<Cow<'a, [u8]>>,
+    /// The payload as stored when it is not [`CTDA_SIZE`] bytes; the
+    /// fields are then read from it zero-padded (or truncated) and this
+    /// is written back instead of them.
+    pub raw: Option<Cow<'a, [u8]>>,
 }
 
 impl<'a> Condition<'a> {
-    /// Decodes a `CTDA` payload (exactly [`CTDA_SIZE`] bytes).
+    /// Decodes a `CTDA` payload. One of another size than [`CTDA_SIZE`]
+    /// is kept as is in [`Condition::raw`] rather than failing the record.
     pub fn decode(d: &[u8]) -> Result<Condition<'a>, ErrorKind> {
-        if d.len() != CTDA_SIZE {
-            return Err(ErrorKind::BadSize {
-                allowed: &[CTDA_SIZE],
-                actual: d.len(),
-            });
-        }
+        let mut padded = [0u8; CTDA_SIZE];
+        let raw = if d.len() == CTDA_SIZE {
+            None
+        } else {
+            let n = d.len().min(CTDA_SIZE);
+            padded[..n].copy_from_slice(&d[..n]);
+            Some(Cow::Owned(d.to_vec()))
+        };
+        let d = if raw.is_some() { &padded[..] } else { d };
         let mut c = Cursor::new(d);
         let kind = c.u8()?;
         let mut unused1 = [0; 3];
@@ -184,6 +192,7 @@ impl<'a> Condition<'a> {
             param3: c.i32()?,
             cis1: None,
             cis2: None,
+            raw,
         };
         c.done()?;
         Ok(out)
@@ -213,7 +222,10 @@ impl<'a> Condition<'a> {
             out.extend_from_slice(&(d.len() as u16).to_le_bytes());
             out.extend_from_slice(d);
         };
-        put(b"CTDA", &self.to_bytes());
+        match &self.raw {
+            Some(raw) => put(b"CTDA", raw),
+            None => put(b"CTDA", &self.to_bytes()),
+        }
         if let Some(s) = &self.cis1 {
             put(b"CIS1", s);
         }
@@ -238,6 +250,7 @@ impl<'a> Condition<'a> {
             param3: self.param3,
             cis1: self.cis1.map(|c| Cow::Owned(c.into_owned())),
             cis2: self.cis2.map(|c| Cow::Owned(c.into_owned())),
+            raw: self.raw.map(|c| Cow::Owned(c.into_owned())),
         }
     }
 

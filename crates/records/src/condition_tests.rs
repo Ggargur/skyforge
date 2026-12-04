@@ -116,9 +116,25 @@ fn run_on_types_and_alias_target() {
 }
 
 #[test]
-fn wrong_size_is_an_error() {
-    assert!(Condition::decode(&[0u8; 28]).is_err());
-    assert!(Condition::decode(&[0u8; 33]).is_err());
+fn odd_sizes_keep_their_bytes() {
+    // Short: the fields read are zero-padded; long: the extra bytes are
+    // kept. Either way the payload is written back as stored.
+    let mut short = ctda(0, 0, 72, 0x14, 0, 0, 0, -1);
+    short.truncate(28);
+    let c = Condition::decode(&short).unwrap();
+    assert_eq!(c.function, 72);
+    assert_eq!(c.param1, 0x14);
+    assert_eq!(c.param3, 0);
+    assert_eq!(c.raw.as_deref(), Some(&short[..]));
+    assert_eq!(c.emit(), sub(b"CTDA", &short));
+    let mut long = ctda(0, 0, 72, 0x14, 0, 0, 0, -1);
+    long.push(9);
+    let c = Condition::decode(&long).unwrap().into_owned();
+    assert_eq!(c.param3, -1);
+    assert_eq!(c.emit(), sub(b"CTDA", &long));
+    // A standard one has no raw copy.
+    let c = Condition::decode(&ctda(0, 0, 72, 0x14, 0, 0, 0, -1)).unwrap();
+    assert!(c.raw.is_none());
 }
 
 #[test]

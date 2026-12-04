@@ -48,11 +48,15 @@
 //!   is. `GetFactionRank` is -1 for a non-member.
 //! - `GetInCurrentLoc`, `GetIsEditorLocation` and their alias forms are
 //!   true for the location and its children (`PNAM` chain).
-//! - `GetItemCount` is 0 until inventories exist, `GetActorValue` is 0
-//!   until actor values exist (the [`Queries`] defaults), and
-//!   `GetDeadCount` counts deaths since startup (0 until actors can die).
+//! - `GetItemCount` is 0 until inventories exist, and `GetDeadCount`
+//!   counts deaths since startup (0 until actors can die).
+//!   `GetActorValue` is a stub: while [`Queries::actor_value`] gives None
+//!   (its default) the condition passes and is counted as unknown.
 //! - `LocationHasKeyword` checks the subject's keywords (the subject is a
 //!   location when location aliases are matched).
+//! - Run on a linked reference: parameter 3 is the link keyword (0 or
+//!   negative: the link without a keyword). Run on a quest alias: the
+//!   alias's reference, else its location when it is a location alias.
 //! - `GetVMQuestVariable` reads the variable named in `CIS2` (as stored,
 //!   e.g. `::Done_var`) on the quest's scripts: Bool and Int as numbers,
 //!   an object as 1 (0 for None), anything else 0.
