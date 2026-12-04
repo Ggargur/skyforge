@@ -346,8 +346,7 @@ impl Runtime {
                         let mut st = lock(&self.shared);
                         activator.map_or(Value::None, |a| st.form_value(a))
                     };
-                    self.vm
-                        .send_event(form_handle(target), "OnActivate", vec![arg]);
+                    self.send_event(target, "OnActivate", vec![arg]);
                 }
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),
@@ -355,6 +354,20 @@ impl Runtime {
                 },
             }
         }
+    }
+
+    /// Sends event `name` to the scripts of `form`, then to the scripts of
+    /// every alias that holds it (a reference alias holding a reference, a
+    /// location alias holding a location), in alias table order. Returns
+    /// how many handlers were queued. Update events are not sent this way:
+    /// they go to the script that registered.
+    pub fn send_event(&mut self, form: GlobalFormId, name: &str, args: Vec<Value>) -> usize {
+        let aliases = lock(&self.shared).aliases_holding(form);
+        let mut n = self.vm.send_event(form_handle(form), name, args.clone());
+        for i in aliases {
+            n += self.vm.send_event(alias_handle(i), name, args.clone());
+        }
+        n
     }
 
     /// A stage was set: the first log entry whose conditions pass gives

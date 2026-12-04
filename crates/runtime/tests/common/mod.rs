@@ -99,7 +99,7 @@ pub fn vmad(list: &[(&str, Vec<(&str, P)>)]) -> Vec<u8> {
 
 /// A quest VMAD: scripts, stage fragments (stage, log entry, fragment) on `file`, and
 /// alias scripts.
-fn quest_vmad(
+pub fn quest_vmad(
     list: &[(&str, Vec<(&str, P)>)],
     file: &str,
     stages: &[(u16, i32, &str)],
@@ -134,7 +134,7 @@ fn f32s(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-fn placed(
+pub fn placed(
     sig: &[u8; 4],
     id: u32,
     flags: u32,
@@ -187,7 +187,7 @@ pub fn ctda_on(
     sub(b"CTDA", &d)
 }
 
-fn u32s(x: u32) -> Vec<u8> {
+pub fn u32s(x: u32) -> Vec<u8> {
     x.to_le_bytes().to_vec()
 }
 
@@ -197,7 +197,7 @@ fn indx(stage: u16, flags: u8) -> Vec<u8> {
     v
 }
 
-fn dnam(flags: u16) -> Vec<u8> {
+pub fn dnam(flags: u16) -> Vec<u8> {
     let mut d = flags.to_le_bytes().to_vec();
     d.extend([50, 0]);
     d.extend(0u32.to_le_bytes());
@@ -205,7 +205,7 @@ fn dnam(flags: u16) -> Vec<u8> {
     d
 }
 
-fn alias(id: u32, name: &str, fill: &[u8; 4], target: u32) -> Vec<u8> {
+pub fn alias(id: u32, name: &str, fill: &[u8; 4], target: u32) -> Vec<u8> {
     [
         sub(b"ALST", &u32s(id)),
         sub(b"ALID", &zstr(name)),
@@ -442,11 +442,11 @@ fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
     Func::new(ret).params(params).native()
 }
 
-fn trace(text: &str) -> String {
+pub fn trace(text: &str) -> String {
     format!("CallStatic Debug Trace ::NoneVar \"{text}\" 0")
 }
 
-fn event(code: &str) -> Func {
+pub fn event(code: &str) -> Func {
     Func::new("None")
         .locals(&[("::NoneVar", "None")])
         .code(code)
@@ -639,7 +639,8 @@ pub fn library() -> Vec<Script> {
         Script::new("Alias")
             .func("", "GetOwningQuest", nat("Quest", &[]))
             .func("", "GetName", nat("String", &[]))
-            .func("", "GetID", nat("Int", &[])),
+            .func("", "GetID", nat("Int", &[]))
+            .func("", "RegisterForSingleUpdate", nat("None", &[f])),
         Script::new("ReferenceAlias")
             .extends("Alias")
             .func("", "GetReference", nat("ObjectReference", &[]))

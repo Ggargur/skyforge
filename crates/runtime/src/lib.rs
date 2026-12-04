@@ -241,6 +241,19 @@
 //!   only the default processing, and scripts call it that way from their
 //!   own `OnActivate`). There is no default processing yet, so nothing
 //!   else happens.
+//! - Alias event forwarding: an event sent to a form with
+//!   [`Runtime::send_event`] (`OnActivate` is the only one the runtime
+//!   sends today) goes to the form's own scripts and then to the scripts
+//!   of every alias that holds it right now: reference aliases for a
+//!   reference, location aliases for a location (nothing sends location
+//!   events yet). The order, own scripts first and then the aliases in
+//!   alias table order (quest start order, alias id order), is an
+//!   unverified choice; public docs say a script on a reference alias
+//!   receives the events of the reference but not in which order. An
+//!   alias that was cleared or moved no longer gets them. Update events
+//!   are not forwarded: `OnUpdate` goes to the script instance that
+//!   registered, so an alias script's registration fires on that alias
+//!   script only and a reference script's on that reference script only.
 //! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`] and
 //!   returns false: there is no story manager.
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and

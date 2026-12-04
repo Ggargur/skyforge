@@ -469,6 +469,16 @@ impl State {
         Some(i)
     }
 
+    /// The alias slots that currently hold `form`, in table order.
+    pub fn aliases_holding(&self, form: GlobalFormId) -> Vec<usize> {
+        self.aliases
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.filled == Some(form))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     pub fn alias_value(&self, slot: usize) -> Value {
         let class = match self.aliases.get(slot).map(|a| a.kind) {
             Some(AliasKind::Location) => "LocationAlias",
