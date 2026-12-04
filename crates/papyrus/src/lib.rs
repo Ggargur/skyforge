@@ -15,6 +15,8 @@
 //!   [`Vm::set_native_type`] gives a script-less object its engine type;
 //!   [`Vm::set_property`] / [`Vm::set_variable`] fill auto properties and
 //!   variables (own or inherited, e.g. VMAD) without running code;
+//!   [`Vm::set_property_via_setter`] queues the setter of a function-backed
+//!   property instead;
 //!   [`Vm::detach`] and [`Vm::remove_object`] free instances.
 //! - [`Vm::register_native`] binds `Class.Function`; natives may return a
 //!   value, an error, or suspend the stack ([`NativeResult::Suspend`] until

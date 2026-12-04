@@ -448,7 +448,7 @@ impl Vm {
 
     /// Property definition by walking the instance's class chain; returns
     /// the chain index of the declaring class too.
-    fn find_prop(&self, inst: usize, name: &str) -> Option<FoundProp> {
+    pub(crate) fn find_prop(&self, inst: usize, name: &str) -> Option<FoundProp> {
         let key = lower(name);
         let i = &self.instances[inst];
         i.chain.iter().enumerate().find_map(|(depth, &c)| {
@@ -541,7 +541,7 @@ impl Vm {
         }
     }
 
-    fn this_of(&self, inst: usize) -> crate::value::ObjRef {
+    pub(crate) fn this_of(&self, inst: usize) -> crate::value::ObjRef {
         let i = &self.instances[inst];
         crate::value::ObjRef {
             handle: i.handle,
