@@ -388,6 +388,19 @@ fn cell_refs_lists_every_placed_reference_of_a_cell() {
 }
 
 #[test]
+fn every_version_of_a_record_in_load_order() {
+    let files = [("Base.esm", base_esm()), ("Mod.esp", mod_esp())];
+    let w = build(&files);
+    let plugins = |id| {
+        w.with_record_versions(id, |info, _| info.plugin)
+            .map(|r| r.expect("versions"))
+    };
+    assert_eq!(plugins(gid(0, 0x800)), Some(vec![0, 1]));
+    assert_eq!(plugins(gid(0, 0x801)), Some(vec![0]));
+    assert_eq!(plugins(gid(0, 0x777)), None);
+}
+
+#[test]
 fn build_rejects_plugin_count_mismatch() {
     let d = base_esm();
     let info = PluginInfo::from_bytes("Base.esm", &d).expect("info");

@@ -99,9 +99,10 @@
 //!   (without "allow disabled"), destroyed (without "allow destroyed"),
 //!   already in an alias of the quest (without "allow reuse"), or
 //!   reserved by another running quest (without "allow reserved").
-//! - Location alias reference fills still fail on vanilla for a few
-//!   aliases (three at startup): the location of a reference's cell
-//!   is not consulted, so a ref without `XLCN`/`XLRL` is never found.
+//! - A location's special references and parent merge every version of
+//!   its `LCTN` in load order: the `LC..` lists, plus each version's
+//!   `AC..` lists, minus any reference in an `RC..` list; `PNAM` from the
+//!   last version that has one.
 //! - A non-optional alias that cannot be filled makes the quest refuse to
 //!   start: it stays stopped with its aliases cleared and
 //!   [`Runtime::refused_quests`] lists it. A refused start-game-enabled

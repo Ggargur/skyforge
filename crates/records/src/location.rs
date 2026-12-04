@@ -5,7 +5,11 @@
 //! ("master", as the Creation Kit computed them for the plugin that
 //! defines the location), `AC..` (added by a later plugin) and `RC..`
 //! (removed by a later plugin). [`Lctn::special_refs`] and friends merge
-//! them.
+//! them within one record only. An overriding record carries just its
+//! own `AC..`/`RC..` lists (vanilla `Update.esm` and DLC overrides have no
+//! `LC..` lists), so the full lists need every version of the record in
+//! load order: the `LC..` lists of the defining plugin plus each version's
+//! `AC..`, minus its `RC..`.
 
 use std::borrow::Cow;
 

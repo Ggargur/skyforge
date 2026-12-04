@@ -35,6 +35,14 @@ struct LocationInfo {
     special: Vec<(GlobalFormId, GlobalFormId)>,
 }
 
+/// The special-reference lists of one version of a `LCTN`.
+struct LctnVersion {
+    parent: Option<GlobalFormId>,
+    master: Vec<(GlobalFormId, GlobalFormId)>,
+    added: Vec<(GlobalFormId, GlobalFormId)>,
+    removed: Vec<GlobalFormId>,
+}
+
 /// Caches built on first use.
 #[derive(Default)]
 pub(crate) struct Lookups {
@@ -174,10 +182,14 @@ impl State {
         if let Some(l) = self.lookups.locations.get(&location) {
             return Some(l.clone());
         }
+        // Overrides carry only their own AC../RC.. lists (the LC.. lists
+        // stay in the defining plugin's record), so every version is read:
+        // LC.. lists, plus each version's added ones, minus every removed
+        // one; PNAM from the last version that has one.
         let order = self.world.load_order();
-        let info = self
+        let versions = self
             .world
-            .with_record(location, |info, body| {
+            .with_record_versions(location, |info, body| {
                 if info.signature.0 != *b"LCTN" {
                     return None;
                 }
@@ -187,17 +199,39 @@ impl State {
                         .ok()
                         .filter(|g| *g != GlobalFormId::NULL)
                 };
-                Some(LocationInfo {
+                let pair = |s: &sky_records::location::SpecialRef| {
+                    Some((res(s.ref_type)?, res(s.reference)?))
+                };
+                Some(LctnVersion {
                     parent: l.parent.and_then(res),
-                    special: l
-                        .special_refs()
-                        .iter()
-                        .filter_map(|s| Some((res(s.ref_type)?, res(s.reference)?)))
-                        .collect(),
+                    master: l.master_special.iter().filter_map(pair).collect(),
+                    added: l.added_special.iter().filter_map(pair).collect(),
+                    removed: l.removed_special.iter().filter_map(|&r| res(r)).collect(),
                 })
             })
-            .and_then(Result::ok)
-            .flatten()?;
+            .and_then(Result::ok)?;
+        let versions: Vec<LctnVersion> = versions.into_iter().flatten().collect();
+        if versions.is_empty() {
+            return None;
+        }
+        let removed: HashSet<GlobalFormId> = versions
+            .iter()
+            .flat_map(|v| v.removed.iter().copied())
+            .collect();
+        let mut special: Vec<(GlobalFormId, GlobalFormId)> = Vec::new();
+        for pair in versions
+            .iter()
+            .flat_map(|v| v.master.iter())
+            .chain(versions.iter().flat_map(|v| v.added.iter()))
+        {
+            if !removed.contains(&pair.1) && !special.contains(pair) {
+                special.push(*pair);
+            }
+        }
+        let info = LocationInfo {
+            parent: versions.iter().rev().find_map(|v| v.parent),
+            special,
+        };
         let info = Arc::new(info);
         self.lookups.locations.insert(location, info.clone());
         Some(info)

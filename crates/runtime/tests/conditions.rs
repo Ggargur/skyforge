@@ -68,6 +68,22 @@ fn every_fill_type_fills_in_alias_order() {
 }
 
 #[test]
+fn location_lists_merge_every_version_of_the_record() {
+    let (mut rt, log) = runtime_with_update();
+    let report = rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    assert_eq!(report.refused, 1, "only RefusedQuest");
+    let update = sky_loadorder::GlobalFormId::new(1, 0xD10);
+    // The override's ACSR is added to the master's LCSR list...
+    assert_eq!(rt.alias_ref(update, 1), Some(gid(LINKER)));
+    // ...which is still there, and PNAM comes from the master.
+    let q = gid(FILL_QUEST);
+    assert_eq!(rt.alias_ref(q, 4), Some(gid(BOSS_MARKER)));
+    assert_eq!(rt.alias_ref(q, 5), Some(gid(HOLD)));
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
+}
+
+#[test]
 fn a_refused_quest_stays_stopped_with_empty_aliases() {
     let (mut rt, _log, _) = booted();
     let q = gid(REFUSED_QUEST);

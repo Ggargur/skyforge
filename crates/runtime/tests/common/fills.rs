@@ -372,3 +372,61 @@ pub fn world() -> Arc<World<'static>> {
 pub fn runtime() -> (sky_runtime::Runtime, sky_papyrus::MemoryLog) {
     super::runtime_over(world())
 }
+
+pub const UPDATE_TYPE: u32 = 0x0100_0852;
+pub const UPDATE_QUEST: u32 = 0x0100_0D10;
+
+/// An override of the city that, like vanilla `Update.esm` overrides,
+/// carries only its own added special reference (`ACSR`) and no `PNAM`,
+/// plus a quest whose alias needs that reference.
+pub fn update_plugin() -> Vec<u8> {
+    let mut f = tes4(1, 0, &["Fills.esm"], None);
+    f.extend(group(
+        *b"LCRT",
+        0,
+        &record(b"LCRT", 0, UPDATE_TYPE, &edid("UpdateType")),
+    ));
+    let mut acsr = u32s(&[UPDATE_TYPE, LINKER, 0x900]);
+    acsr.extend([0u8; 4]);
+    f.extend(group(
+        *b"LCTN",
+        0,
+        &record(
+            b"LCTN",
+            0,
+            CITY,
+            &[
+                edid("City"),
+                sub(b"ACSR", &acsr),
+                sub(b"KSIZ", &u32s(&[1])),
+                sub(b"KWDA", &u32s(&[KW_CITY])),
+            ]
+            .concat(),
+        ),
+    ));
+    let quest = [
+        edid("UpdateQuest"),
+        sub(b"DNAM", &dnam(QUEST_START_GAME_ENABLED)),
+        loc_alias(0, "City", 0, &[sub(b"ALFL", &u32s(&[CITY]))]),
+        ref_alias(
+            1,
+            "Added",
+            0,
+            &[sub(b"ALFA", &i32s(0)), sub(b"ALRT", &u32s(&[UPDATE_TYPE]))],
+        ),
+    ]
+    .concat();
+    f.extend(group(
+        *b"QUST",
+        0,
+        &record(b"QUST", 0, UPDATE_QUEST, &quest),
+    ));
+    f
+}
+
+pub fn runtime_with_update() -> (sky_runtime::Runtime, sky_papyrus::MemoryLog) {
+    super::runtime_over(world_of(vec![
+        ("Fills.esm", plugin()),
+        ("FillsUpdate.esm", update_plugin()),
+    ]))
+}

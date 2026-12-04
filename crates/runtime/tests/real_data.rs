@@ -171,5 +171,8 @@ fn new_game_startup_over_vanilla_masters() {
         );
     }
     assert!(report.started > 0);
+    // Every start-game-enabled quest fills its required aliases.
+    assert_eq!(report.refused, 0, "{:?}", rt.unfilled_aliases_by_fill());
+    assert_eq!(report.unfilled_aliases, 0);
     assert!(stats.scripts_attached > 0);
 }
