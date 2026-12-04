@@ -214,6 +214,16 @@ pub struct DoorTeleport {
     pub extra: Option<FormRef>,
 }
 
+/// `XLOC` lock data (20 bytes in SSE, 12 in older files): level, 3 unused
+/// bytes, key (`KEYM`), flags (UESP, xEdit). Level 255 means "requires
+/// key"; flag `0x04` is "leveled lock". The rest stays in the raw subrecord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockData {
+    pub level: u8,
+    pub key: FormRef,
+    pub flags: u8,
+}
+
 /// A placed reference (REFR or ACHR). The two share this layout; ACHR-only
 /// subrecords simply land in `unknown`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -226,6 +236,12 @@ pub struct Placed<'a> {
     pub scale: Option<f32>,
     pub enable_parent: Option<EnableParent>,
     pub teleport: Option<DoorTeleport>,
+    /// `XLOC`.
+    pub lock: Option<LockData>,
+    /// `XLCN`: the persistent location (`LCTN`).
+    pub persistent_location: Option<FormRef>,
+    /// `XLRL`: location reference (4 bytes; absent from vanilla data).
+    pub location_reference: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -258,6 +274,19 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
                     Ok(e)
                 })?)
             }
+            b"XLOC" => {
+                check_size(d, &[12, 20])?;
+                v.lock = Some(parse(d, |c| {
+                    let level = c.u8()?;
+                    c.skip(3)?;
+                    let key = c.form()?;
+                    let flags = c.u8()?;
+                    c.skip(c.remaining())?;
+                    Ok(LockData { level, key, flags })
+                })?);
+            }
+            b"XLCN" => v.persistent_location = Some(parse(d, |c| c.form())?),
+            b"XLRL" => v.location_reference = Some(parse(d, |c| c.form())?),
             b"XTEL" => {
                 check_size(d, &[32, 36])?;
                 v.teleport = Some(parse(d, |c| {
