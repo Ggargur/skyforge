@@ -506,7 +506,9 @@ pub fn library() -> Vec<Script> {
         Script::new("FormList")
             .extends("Form")
             .func("", "AddForm", nat("None", &[("a", "Form")]))
-            .func("", "GetSize", nat("Int", &[])),
+            .func("", "GetSize", nat("Int", &[]))
+            .func("", "GetAt", nat("Form", &[i]))
+            .func("", "HasForm", nat("Bool", &[("a", "Form")])),
         Script::new("LeveledItem").extends("Form").func(
             "",
             "AddForm",
@@ -581,6 +583,10 @@ pub fn library() -> Vec<Script> {
             .func("", "RemoveFromFaction", nat("None", &[("a", "Faction")]))
             .func("", "IsDead", nat("Bool", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
+            .func("", "IsInCombat", nat("Bool", &[]))
+            .func("", "IsCommandedActor", nat("Bool", &[]))
+            .func("", "DamageActorValue", nat("None", &[("s", "String"), f]))
+            .func("", "SetCrimeFaction", nat("None", &[("a", "Faction")]))
             .func("", "GetLevel", nat("Int", &[]))
             .func("", "AddPerk", nat("None", &[("a", "Perk")]))
             .func("", "AddSpell", nat("Bool", &[("a", "Spell"), b]))

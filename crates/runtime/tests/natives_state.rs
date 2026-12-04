@@ -803,6 +803,101 @@ fn quest_alias_inventory_filters_are_stored() {
 }
 
 #[test]
+fn form_list_get_at_and_has_form_read_the_merged_contents() {
+    let (mut rt, log) = booted();
+    let list = || obj(FLST, "FormList");
+    let at = |rt: &mut Runtime, i: i32| match call(rt, list(), "GetAt", vec![Value::Int(i)]) {
+        Value::Object(o) => Some((o.handle, o.class.to_string())),
+        _ => None,
+    };
+    assert_eq!(
+        at(&mut rt, 0),
+        Some((form_handle(gid(SPELL)), "Spell".to_owned()))
+    );
+    assert_eq!(
+        at(&mut rt, 1),
+        Some((form_handle(gid(PERK)), "Perk".to_owned()))
+    );
+    // Out of range, either way: None.
+    assert_eq!(at(&mut rt, 2), None);
+    assert_eq!(at(&mut rt, -1), None);
+    // Additions by scripts come after the record's entries.
+    call(&mut rt, list(), "AddForm", vec![val(OTHER_SPELL, "Form")]);
+    assert_eq!(
+        at(&mut rt, 2),
+        Some((form_handle(gid(OTHER_SPELL)), "Spell".to_owned()))
+    );
+    let has = |rt: &mut Runtime, f: Value| flag(call(rt, list(), "HasForm", vec![f]));
+    assert!(has(&mut rt, val(SPELL, "Form")));
+    assert!(has(&mut rt, val(OTHER_SPELL, "Form")));
+    assert!(!has(&mut rt, val(GLOB, "Form")));
+    assert!(!has(&mut rt, Value::None));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+    // A form that is not a list is an error, not a panic.
+    call(
+        &mut rt,
+        obj(SPELL, "FormList"),
+        "GetAt",
+        vec![Value::Int(0)],
+    );
+    call(
+        &mut rt,
+        obj(SPELL, "FormList"),
+        "HasForm",
+        vec![Value::None],
+    );
+    assert_eq!(errors(&log), 2, "{}", log.text());
+}
+
+#[test]
+fn combat_command_crime_faction_and_damage_stubs() {
+    let (mut rt, log) = booted();
+    let guard = || obj(GUARD, "Actor");
+    let crime = |rt: &Runtime| rt.reference_info(gid(GUARD)).expect("ref").crime_faction;
+    // Nothing starts combat and nothing commands actors.
+    assert!(!flag(call(&mut rt, guard(), "IsInCombat", vec![])));
+    assert!(!flag(call(&mut rt, guard(), "IsCommandedActor", vec![])));
+    // No actor values yet: damage changes nothing (and the percentage
+    // stays 1.0).
+    call(
+        &mut rt,
+        guard(),
+        "DamageActorValue",
+        vec![Value::from("Health"), Value::Float(50.0)],
+    );
+    let pct = call(
+        &mut rt,
+        guard(),
+        "GetActorValuePercentage",
+        vec![Value::from("Health")],
+    );
+    assert_eq!(float(pct), 1.0);
+    // The crime faction is stored per actor.
+    assert_eq!(crime(&rt), None);
+    call(
+        &mut rt,
+        guard(),
+        "SetCrimeFaction",
+        vec![val(FACT_B, "Faction")],
+    );
+    assert_eq!(crime(&rt), Some(gid(FACT_B)));
+    // A non-faction is ignored; None clears it.
+    call(
+        &mut rt,
+        guard(),
+        "SetCrimeFaction",
+        vec![val(SPELL, "Faction")],
+    );
+    assert_eq!(crime(&rt), Some(gid(FACT_B)));
+    call(&mut rt, guard(), "SetCrimeFaction", vec![Value::None]);
+    assert_eq!(crime(&rt), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+    // A static is not an actor.
+    call(&mut rt, obj(STATIC_REF, "Actor"), "IsInCombat", vec![]);
+    assert_eq!(errors(&log), 1, "{}", log.text());
+}
+
+#[test]
 fn every_implemented_native_is_bound() {
     let (rt, _log) = common::social::runtime();
     for (class, name) in IMPLEMENTED {

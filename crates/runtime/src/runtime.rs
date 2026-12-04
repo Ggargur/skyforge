@@ -47,6 +47,8 @@ pub struct RuntimeStats {
 pub struct RefInfo {
     pub no_favor_allowed: bool,
     pub ignores_friendly_hits: bool,
+    /// `SetCrimeFaction`; the base's own crime faction is not read.
+    pub crime_faction: Option<GlobalFormId>,
     pub destroyed: bool,
     pub locked: bool,
     pub lock_level: u8,
@@ -571,6 +573,7 @@ impl Runtime {
         lock(&self.shared).reference(id).map(|r| RefInfo {
             no_favor_allowed: r.no_favor_allowed,
             ignores_friendly_hits: r.ignores_friendly_hits,
+            crime_faction: r.crime_faction,
             destroyed: r.destroyed,
             locked: r.locked,
             lock_level: r.lock_level,

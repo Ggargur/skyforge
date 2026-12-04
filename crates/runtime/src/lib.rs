@@ -198,11 +198,19 @@
 //!   child are not told apart): rank code 0 lover is 4 down to code 8
 //!   archnemesis at -4; unrelated actors give 0. It is not changed at
 //!   runtime. `GetActorValuePercentage` is 1.0 until actor values exist.
+//! - Stubs, until combat, commands and actor values exist: `IsInCombat`
+//!   and `IsCommandedActor` are always false, `DamageActorValue` does
+//!   nothing. `SetCrimeFaction` is stored per actor
+//!   ([`RefInfo::crime_faction`]; `None` clears it, a non-faction is
+//!   ignored; the base's own crime faction is not read).
 //!
 //! Lists, locations, locks and the rest:
 //!
 //! - `FormList.AddForm` appends (duplicates allowed) to the `FLST`
-//!   contents, and `GetSize` counts both. `AddForm` on leveled lists is
+//!   contents, and `GetSize` counts both. `GetAt` indexes that merged
+//!   list (an index out of range, or negative, gives `None`) and `HasForm`
+//!   tests direct membership only: nested form lists are not searched
+//!   (unverified). `AddForm` on leveled lists is
 //!   stored only ([`Runtime::leveled_additions`]; `LeveledItem` takes a
 //!   level and count, the others level only). Lists, spells, perks,
 //!   inventory filters and keyword data stop growing at
