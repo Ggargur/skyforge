@@ -1,0 +1,422 @@
+//! Natives over forms, references and actors that need only the state in
+//! [`State`]: quest extras, factions, actors, form and leveled lists,
+//! locations, locks, destruction, activation and stored registrations.
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{NativeCall, Value};
+
+use crate::forms::EventKind;
+use crate::natives::{
+    Native, boolean, float, form_arg, int, this_form, this_quest, this_ref, this_script,
+};
+use crate::state::{Command, Message, State};
+
+type Res = Result<Value, String>;
+
+/// The called form when it has Papyrus type `class`.
+fn this_typed(st: &mut State, c: &NativeCall<'_>, class: &str) -> Result<GlobalFormId, String> {
+    let id = this_form(c)?;
+    if st.form_type(id) == class {
+        Ok(id)
+    } else {
+        Err(format!("{id:?} is not a {class}"))
+    }
+}
+
+fn this_actor(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+    let id = this_form(c)?;
+    if st.is_actor(id) {
+        Ok(id)
+    } else {
+        Err(format!("{id:?} is not an actor"))
+    }
+}
+
+/// A form argument that exists and has Papyrus type `class`.
+fn typed_arg(st: &mut State, c: &NativeCall<'_>, i: usize, class: &str) -> Option<GlobalFormId> {
+    form_arg(c, i).filter(|&f| st.form_type(f) == class)
+}
+
+// ---------------------------------------------------------------- Quest
+
+fn quest_reset(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_quest(st, c)?;
+    st.reset_quest(id);
+    Ok(Value::None)
+}
+
+fn quest_is_active(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.quest_state(id).active))
+}
+
+fn quest_set_active(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.set_quest_active(id, boolean(c, 0, true))))
+}
+
+fn quest_is_stopped(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(!st.quest_state(id).running))
+}
+
+fn quest_complete_all(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_quest(st, c)?;
+    st.sweep_objectives(id, true);
+    Ok(Value::None)
+}
+
+fn quest_fail_all(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_quest(st, c)?;
+    st.sweep_objectives(id, false);
+    Ok(Value::None)
+}
+
+fn quest_update_instance_global(st: &mut State, c: &NativeCall<'_>) -> Res {
+    this_quest(st, c)?;
+    let is_global = form_arg(c, 0).is_some_and(|g| st.global(g).is_some());
+    Ok(Value::Bool(is_global))
+}
+
+// ------------------------------------------------- Keyword, registrations
+
+fn send_story_event(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let keyword = this_form(c)?;
+    st.push_message(Message::StoryEvent {
+        keyword,
+        location: form_arg(c, 0),
+        ref1: form_arg(c, 1),
+        ref2: form_arg(c, 2),
+        value1: int(c, 3, 0),
+        value2: int(c, 4, 0),
+    });
+    Ok(Value::Bool(false))
+}
+
+fn register(st: &mut State, c: &NativeCall<'_>, kind: EventKind) -> Res {
+    let (h, script) = this_script(c)?;
+    st.register_event(h, &script, kind);
+    Ok(Value::None)
+}
+
+fn register_sleep(st: &mut State, c: &NativeCall<'_>) -> Res {
+    register(st, c, EventKind::Sleep)
+}
+
+fn register_tracked_stats(st: &mut State, c: &NativeCall<'_>) -> Res {
+    register(st, c, EventKind::TrackedStats)
+}
+
+fn add_inventory_filter(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let (h, script) = this_script(c)?;
+    if let Some(form) = form_arg(c, 0) {
+        st.add_inventory_filter(h, &script, form);
+    }
+    Ok(Value::None)
+}
+
+// ------------------------------------------------------ ObjectReference
+
+fn set_no_favor_allowed(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let on = boolean(c, 0, true);
+    if let Some(r) = st.reference(id) {
+        r.no_favor_allowed = on;
+    }
+    Ok(Value::None)
+}
+
+fn ignore_friendly_hits(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let on = boolean(c, 0, true);
+    if let Some(r) = st.reference(id) {
+        r.ignores_friendly_hits = on;
+    }
+    Ok(Value::None)
+}
+
+fn get_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let loc = st.reference(id).and_then(|r| r.editor_location);
+    Ok(loc.map_or(Value::None, |l| st.form_value(l)))
+}
+
+fn activate(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let target = this_ref(st, c)?;
+    let activator = form_arg(c, 0);
+    st.commands
+        .push_back(Command::Activate { target, activator });
+    Ok(Value::Bool(true))
+}
+
+fn lock(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let on = boolean(c, 0, true);
+    if let Some(r) = st.reference(id) {
+        r.locked = on;
+    }
+    Ok(Value::None)
+}
+
+fn set_lock_level(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let level = int(c, 0, 0).clamp(0, 255) as u8;
+    if let Some(r) = st.reference(id) {
+        r.lock_level = level;
+    }
+    Ok(Value::None)
+}
+
+fn is_locked(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    Ok(Value::Bool(st.reference(id).is_some_and(|r| r.locked)))
+}
+
+fn get_lock_level(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    Ok(Value::Int(
+        st.reference(id).map_or(0, |r| i32::from(r.lock_level)),
+    ))
+}
+
+fn get_open_state(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    Ok(Value::Int(st.reference(id).map_or(0, |r| r.open_state)))
+}
+
+fn set_open(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let open = boolean(c, 0, true);
+    if let Some(r) = st.reference(id)
+        && r.open_state != 0
+    {
+        r.open_state = if open { 1 } else { 3 };
+    }
+    Ok(Value::None)
+}
+
+fn set_destroyed(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let on = boolean(c, 0, true);
+    if let Some(r) = st.reference(id) {
+        r.destroyed = on;
+    }
+    Ok(Value::None)
+}
+
+fn clear_destruction(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    if let Some(r) = st.reference(id) {
+        r.destroyed = false;
+    }
+    Ok(Value::None)
+}
+
+// -------------------------------------------------------------- Faction
+
+fn faction_set(st: &mut State, c: &NativeCall<'_>, ally: bool) -> Res {
+    let id = this_typed(st, c, "Faction")?;
+    if let Some(other) = typed_arg(st, c, 0, "Faction") {
+        st.set_reactions(id, other, ally, boolean(c, 1, false), boolean(c, 2, false));
+    }
+    Ok(Value::None)
+}
+
+fn set_ally(st: &mut State, c: &NativeCall<'_>) -> Res {
+    faction_set(st, c, true)
+}
+
+fn set_enemy(st: &mut State, c: &NativeCall<'_>) -> Res {
+    faction_set(st, c, false)
+}
+
+fn get_reaction(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_typed(st, c, "Faction")?;
+    let reaction = form_arg(c, 0).and_then(|o| st.faction_reaction(id, o));
+    Ok(Value::Int(reaction.unwrap_or(0) as i32))
+}
+
+// ---------------------------------------------------------------- Actor
+
+fn is_in_faction(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let rank = typed_arg(st, c, 0, "Faction").and_then(|f| st.faction_rank(id, f));
+    Ok(Value::Bool(rank.is_some_and(|r| r >= 0)))
+}
+
+fn get_faction_rank(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let rank = typed_arg(st, c, 0, "Faction").and_then(|f| st.faction_rank(id, f));
+    Ok(Value::Int(rank.unwrap_or(-1)))
+}
+
+fn set_faction_rank(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    if let Some(f) = typed_arg(st, c, 0, "Faction") {
+        st.set_faction_rank(id, f, int(c, 1, 0));
+    }
+    Ok(Value::None)
+}
+
+fn add_to_faction(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    if let Some(f) = typed_arg(st, c, 0, "Faction") {
+        st.add_to_faction(id, f);
+    }
+    Ok(Value::None)
+}
+
+fn is_dead(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    Ok(Value::Bool(st.is_dead(id).unwrap_or(false)))
+}
+
+fn is_ghost(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    Ok(Value::Bool(st.is_ghost(id).unwrap_or(false)))
+}
+
+fn get_level(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    Ok(Value::Int(st.actor_level(id).unwrap_or(1)))
+}
+
+fn add_perk(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    if let Some(p) = form_arg(c, 0) {
+        st.add_perk(id, p);
+    }
+    Ok(Value::None)
+}
+
+fn add_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let added = form_arg(c, 0).is_some_and(|s| st.add_spell(id, s));
+    Ok(Value::Bool(added))
+}
+
+fn has_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let has = form_arg(c, 0).and_then(|s| st.has_spell(id, s));
+    Ok(Value::Bool(has.unwrap_or(false)))
+}
+
+fn get_relationship_rank(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let rank = form_arg(c, 0).and_then(|o| st.relationship_rank(id, o));
+    Ok(Value::Int(rank.unwrap_or(0)))
+}
+
+/// 1.0 until actor values exist.
+fn get_actor_value_percentage(st: &mut State, c: &NativeCall<'_>) -> Res {
+    this_actor(st, c)?;
+    Ok(Value::Float(1.0))
+}
+
+// ------------------------------------------------------------- Location
+
+fn set_keyword_data(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let loc = this_typed(st, c, "Location")?;
+    if let Some(k) = form_arg(c, 0) {
+        st.set_keyword_data(loc, k, float(c, 1, 0.0));
+    }
+    Ok(Value::None)
+}
+
+fn get_keyword_data(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let loc = this_typed(st, c, "Location")?;
+    let v = form_arg(c, 0).map_or(0.0, |k| st.keyword_data(loc, k));
+    Ok(Value::Float(v))
+}
+
+// ------------------------------------------------------ lists
+
+fn form_list_add(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "FormList")?;
+    if let Some(f) = form_arg(c, 0) {
+        st.form_list_add(list, f);
+    }
+    Ok(Value::None)
+}
+
+fn form_list_size(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "FormList")?;
+    let n = st.form_list(list).map_or(0, |l| l.len());
+    Ok(Value::Int(i32::try_from(n).unwrap_or(i32::MAX)))
+}
+
+fn leveled_item_add(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "LeveledItem")?;
+    if let Some(f) = form_arg(c, 0) {
+        st.leveled_add("LeveledItem", list, f, int(c, 1, 1), int(c, 2, 1));
+    }
+    Ok(Value::None)
+}
+
+fn leveled_actor_add(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "LeveledActor")?;
+    if let Some(f) = form_arg(c, 0) {
+        st.leveled_add("LeveledActor", list, f, int(c, 1, 1), 1);
+    }
+    Ok(Value::None)
+}
+
+fn leveled_spell_add(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let list = this_typed(st, c, "LeveledSpell")?;
+    if let Some(f) = form_arg(c, 0) {
+        st.leveled_add("LeveledSpell", list, f, int(c, 1, 1), 1);
+    }
+    Ok(Value::None)
+}
+
+/// The natives of this module, by `(class, function)`.
+pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
+    Some(match (class, name) {
+        ("Quest", "Reset") => quest_reset,
+        ("Quest", "IsActive") => quest_is_active,
+        ("Quest", "SetActive") => quest_set_active,
+        ("Quest", "IsStopped") => quest_is_stopped,
+        ("Quest", "CompleteAllObjectives") => quest_complete_all,
+        ("Quest", "FailAllObjectives") => quest_fail_all,
+        ("Quest", "UpdateCurrentInstanceGlobal") => quest_update_instance_global,
+        ("Keyword", "SendStoryEvent") => send_story_event,
+        ("Form" | "Alias", "RegisterForSleep") => register_sleep,
+        ("Form" | "Alias", "RegisterForTrackedStatsEvent") => register_tracked_stats,
+        ("ObjectReference" | "ReferenceAlias", "AddInventoryEventFilter") => add_inventory_filter,
+        ("ObjectReference", "SetNoFavorAllowed") => set_no_favor_allowed,
+        ("ObjectReference", "IgnoreFriendlyHits") => ignore_friendly_hits,
+        ("ObjectReference", "GetEditorLocation") => get_editor_location,
+        ("ObjectReference", "Activate") => activate,
+        ("ObjectReference", "Lock") => lock,
+        ("ObjectReference", "SetLockLevel") => set_lock_level,
+        ("ObjectReference", "IsLocked") => is_locked,
+        ("ObjectReference", "GetLockLevel") => get_lock_level,
+        ("ObjectReference", "GetOpenState") => get_open_state,
+        ("ObjectReference", "SetOpen") => set_open,
+        ("ObjectReference", "SetDestroyed") => set_destroyed,
+        ("ObjectReference", "ClearDestruction") => clear_destruction,
+        ("Faction", "SetAlly") => set_ally,
+        ("Faction", "SetEnemy") => set_enemy,
+        ("Faction", "GetReaction") => get_reaction,
+        ("Actor", "IsInFaction") => is_in_faction,
+        ("Actor", "GetFactionRank") => get_faction_rank,
+        ("Actor", "SetFactionRank") => set_faction_rank,
+        ("Actor", "AddToFaction") => add_to_faction,
+        ("Actor", "IsDead") => is_dead,
+        ("Actor", "IsGhost") => is_ghost,
+        ("Actor", "GetLevel") => get_level,
+        ("Actor", "AddPerk") => add_perk,
+        ("Actor", "AddSpell") => add_spell,
+        ("Actor", "HasSpell") => has_spell,
+        ("Actor", "GetRelationshipRank") => get_relationship_rank,
+        ("Actor", "GetActorValuePercentage") => get_actor_value_percentage,
+        ("Location", "SetKeywordData") => set_keyword_data,
+        ("Location", "GetKeywordData") => get_keyword_data,
+        ("FormList", "AddForm") => form_list_add,
+        ("FormList", "GetSize") => form_list_size,
+        ("LeveledItem", "AddForm") => leveled_item_add,
+        ("LeveledActor", "AddForm") => leveled_actor_add,
+        ("LeveledSpell", "AddForm") => leveled_spell_add,
+        _ => return None,
+    })
+}

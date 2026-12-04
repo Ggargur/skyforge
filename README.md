@@ -27,9 +27,9 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
 | `sky-pex` | Papyrus PEX (compiled script) reader, writer (byte-exact round trip) and disassembler |
 | `sky-papyrus` | Papyrus VM core: lazy script linking, values and casts, all 36 opcodes, states, events, natives, latent waits, green-thread scheduler with a per-frame budget |
-| `sky-runtime` | Game state over the record index (references, quests, aliases, globals), VMAD script attachment, new-game quest startup and the core Papyrus natives |
+| `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, new-game quest startup and the core Papyrus natives |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
-| `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` and `VMAD` scripts and fragments); localized string tables |
+| `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` and `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`); localized string tables |
 | `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 | `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming |
@@ -89,9 +89,11 @@ the sky renders (Whiterun at hours 6, 12, 19, 23) are `cargo test -p sky-game --
 `sky-runtime` binds the Papyrus VM to the load order. A new game starts the
 start-game-enabled quests (aliases filled, scripts attached from `VMAD` with
 their properties, `OnInit`, start-up stage fragments) and attaches the scripts
-of the other quests and of persistent references. 71 core natives are
-bound (quests, stages, objectives, aliases, references, globals, `Debug`,
-update registrations); the rest log as unbound and are counted by name. The
+of the other quests and of persistent references. 119 natives are
+bound (quests, stages, objectives, aliases, references, locks and open
+state, factions, actors, form and leveled lists, locations, globals,
+`Debug`, update registrations); the rest log as unbound and are counted
+by name. A VMAD value for a function-backed property runs its setter. The
 semantics the public docs leave open are listed in the crate docs.
 
 ```sh

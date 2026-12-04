@@ -14,7 +14,7 @@ pub(crate) fn lock(s: &Shared) -> MutexGuard<'_, State> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-type Native = fn(&mut State, &NativeCall<'_>) -> Result<Value, String>;
+pub(crate) type Native = fn(&mut State, &NativeCall<'_>) -> Result<Value, String>;
 
 fn bind(vm: &mut Vm, shared: &Shared, class: &str, name: &str, f: Native) {
     let s = shared.clone();
@@ -26,23 +26,23 @@ fn bind(vm: &mut Vm, shared: &Shared, class: &str, name: &str, f: Native) {
 
 // ------------------------------------------------------------ arguments
 
-fn int(c: &NativeCall<'_>, i: usize, default: i32) -> i32 {
+pub(crate) fn int(c: &NativeCall<'_>, i: usize, default: i32) -> i32 {
     c.args.get(i).map_or(default, Value::to_int)
 }
 
-fn float(c: &NativeCall<'_>, i: usize, default: f32) -> f32 {
+pub(crate) fn float(c: &NativeCall<'_>, i: usize, default: f32) -> f32 {
     c.args.get(i).map_or(default, Value::to_float)
 }
 
-fn boolean(c: &NativeCall<'_>, i: usize, default: bool) -> bool {
+pub(crate) fn boolean(c: &NativeCall<'_>, i: usize, default: bool) -> bool {
     c.args.get(i).map_or(default, Value::truthy)
 }
 
-fn string(c: &NativeCall<'_>, i: usize) -> String {
+pub(crate) fn string(c: &NativeCall<'_>, i: usize) -> String {
     c.args.get(i).map(Value::to_pstring).unwrap_or_default()
 }
 
-fn form_arg(c: &NativeCall<'_>, i: usize) -> Option<GlobalFormId> {
+pub(crate) fn form_arg(c: &NativeCall<'_>, i: usize) -> Option<GlobalFormId> {
     match c.args.get(i) {
         Some(Value::Object(o)) => match target(o.handle) {
             Target::Form(id) => Some(id),
@@ -52,14 +52,14 @@ fn form_arg(c: &NativeCall<'_>, i: usize) -> Option<GlobalFormId> {
     }
 }
 
-fn this_form(c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+pub(crate) fn this_form(c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
     match c.this.as_ref().map(|o| target(o.handle)) {
         Some(Target::Form(id)) => Ok(id),
         _ => Err(format!("{}.{} needs a form", c.class, c.name)),
     }
 }
 
-fn this_ref(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+pub(crate) fn this_ref(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
     let id = this_form(c)?;
     match st.reference(id) {
         Some(_) => Ok(id),
@@ -67,7 +67,7 @@ fn this_ref(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> 
     }
 }
 
-fn this_quest(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+pub(crate) fn this_quest(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
     let id = this_form(c)?;
     match st.quest_def(id) {
         Some(_) => Ok(id),
@@ -375,7 +375,7 @@ fn has_keyword(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 /// The calling object and script: update registrations belong to the
 /// script that made them.
-fn this_script(c: &NativeCall<'_>) -> Result<(sky_papyrus::Handle, String), String> {
+pub(crate) fn this_script(c: &NativeCall<'_>) -> Result<(sky_papyrus::Handle, String), String> {
     c.this
         .as_ref()
         .map(|o| (o.handle, o.class.to_string()))
@@ -579,6 +579,54 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Debug", "TraceUser"),
     ("Utility", "RandomInt"),
     ("Utility", "RandomFloat"),
+    ("Quest", "Reset"),
+    ("Quest", "IsActive"),
+    ("Quest", "SetActive"),
+    ("Quest", "IsStopped"),
+    ("Quest", "CompleteAllObjectives"),
+    ("Quest", "FailAllObjectives"),
+    ("Quest", "UpdateCurrentInstanceGlobal"),
+    ("Keyword", "SendStoryEvent"),
+    ("Form", "RegisterForSleep"),
+    ("Form", "RegisterForTrackedStatsEvent"),
+    ("Alias", "RegisterForSleep"),
+    ("Alias", "RegisterForTrackedStatsEvent"),
+    ("ObjectReference", "AddInventoryEventFilter"),
+    ("ReferenceAlias", "AddInventoryEventFilter"),
+    ("ObjectReference", "SetNoFavorAllowed"),
+    ("ObjectReference", "IgnoreFriendlyHits"),
+    ("ObjectReference", "GetEditorLocation"),
+    ("ObjectReference", "Activate"),
+    ("ObjectReference", "Lock"),
+    ("ObjectReference", "SetLockLevel"),
+    ("ObjectReference", "IsLocked"),
+    ("ObjectReference", "GetLockLevel"),
+    ("ObjectReference", "GetOpenState"),
+    ("ObjectReference", "SetOpen"),
+    ("ObjectReference", "SetDestroyed"),
+    ("ObjectReference", "ClearDestruction"),
+    ("Faction", "SetAlly"),
+    ("Faction", "SetEnemy"),
+    ("Faction", "GetReaction"),
+    ("Actor", "IsInFaction"),
+    ("Actor", "GetFactionRank"),
+    ("Actor", "SetFactionRank"),
+    ("Actor", "AddToFaction"),
+    ("Actor", "IsDead"),
+    ("Actor", "IsGhost"),
+    ("Actor", "GetLevel"),
+    ("Actor", "AddPerk"),
+    ("Actor", "AddSpell"),
+    ("Actor", "HasSpell"),
+    ("Actor", "GetRelationshipRank"),
+    ("Actor", "GetActorValuePercentage"),
+    ("Location", "SetKeywordData"),
+    ("Location", "GetKeywordData"),
+    ("FormList", "AddForm"),
+    ("FormList", "GetSize"),
+    ("LeveledItem", "AddForm"),
+    ("LeveledActor", "AddForm"),
+    ("LeveledSpell", "AddForm"),
 ];
 
 fn function(class: &str, name: &str) -> Option<Native> {
@@ -641,7 +689,7 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Debug", "TraceUser") => trace_user,
         ("Utility", "RandomInt") => random_int,
         ("Utility", "RandomFloat") => random_float,
-        _ => return None,
+        _ => return crate::natives_world::function(class, name),
     })
 }
 

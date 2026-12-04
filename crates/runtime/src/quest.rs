@@ -191,6 +191,8 @@ pub struct QuestState {
     pub objectives: BTreeMap<u16, ObjectiveState>,
     pub completed: bool,
     pub failed: bool,
+    /// The quest the player follows (`SetActive`); only a running quest.
+    pub active: bool,
 }
 
 /// A copy of a quest's state, for callers.
@@ -202,6 +204,7 @@ pub struct QuestStatus {
     pub objectives: BTreeMap<u16, ObjectiveState>,
     pub completed: bool,
     pub failed: bool,
+    pub active: bool,
 }
 
 impl From<&QuestState> for QuestStatus {
@@ -213,6 +216,7 @@ impl From<&QuestState> for QuestStatus {
             objectives: s.objectives.clone(),
             completed: s.completed,
             failed: s.failed,
+            active: s.active,
         }
     }
 }

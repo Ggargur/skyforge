@@ -1,0 +1,365 @@
+//! Actor state: faction membership and reactions, spells, perks, level and
+//! relationships. Starting values come from the `NPC_` base (`SNAM`,
+//! `SPLO`, `ACBS`), `FACT` (`XNAM`) and `RELA`; scripts change them at
+//! runtime.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+use sky_esp::Subrecords;
+use sky_loadorder::GlobalFormId;
+use sky_records::actors::ActorBase;
+use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
+use sky_records::{Fact, Npc, RecordView, Rela};
+
+use crate::state::State;
+
+/// `ACBS` flag: the level field is a multiplier of the player's level,
+/// times 1000.
+const ACBS_PC_LEVEL_MULT: u32 = 0x80;
+/// `ACBS` flag: ghost.
+const ACBS_IS_GHOST: u32 = 0x2000_0000;
+/// The player's level until leveling exists.
+const PLAYER_LEVEL: i64 = 1;
+/// Spells and perks an actor can gain at runtime, and form list entries,
+/// at most; further additions are ignored.
+pub const MAX_ENTRIES: usize = 65_536;
+
+/// What an `NPC_` base gives its actors.
+#[derive(Debug, Default)]
+struct NpcInfo {
+    factions: Vec<(GlobalFormId, i8)>,
+    spells: Vec<GlobalFormId>,
+    acbs: Option<ActorBase>,
+}
+
+/// One actor's mutable state, created from its base on first use.
+#[derive(Debug, Default)]
+struct ActorState {
+    /// Faction to rank. A negative rank means "not in the faction".
+    factions: BTreeMap<GlobalFormId, i8>,
+    spells: BTreeSet<GlobalFormId>,
+    perks: Vec<GlobalFormId>,
+}
+
+#[derive(Default)]
+pub(crate) struct ActorData {
+    npcs: HashMap<GlobalFormId, Option<Arc<NpcInfo>>>,
+    states: HashMap<GlobalFormId, ActorState>,
+    /// Faction to (other faction to reaction): `XNAM` rows, then runtime
+    /// changes.
+    reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
+    /// `RELA` ranks by (parent, child), built on first use.
+    relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
+}
+
+impl State {
+    /// The base `NPC_` of an actor reference; None for anything that is
+    /// not a placed actor (the player included as an actor).
+    pub fn actor_base(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let r = self.reference(id)?;
+        if r.signature != *b"ACHR" {
+            return None;
+        }
+        r.base
+    }
+
+    fn npc_info(&mut self, base: GlobalFormId) -> Arc<NpcInfo> {
+        if let Some(Some(n)) = self.actors.npcs.get(&base) {
+            return n.clone();
+        }
+        let world = self.world.clone();
+        let order = world.load_order();
+        let loaded = world.with_record(base, |info, body| {
+            if info.signature.0 != *b"NPC_" {
+                return Ok(NpcInfo::default());
+            }
+            let npc = Npc::decode(body, info.localized)?;
+            let res = |f: sky_records::FormRef| {
+                f.resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            };
+            let spells = Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .filter(|s| s.signature.0 == *b"SPLO")
+                .filter_map(|s| {
+                    <[u8; 4]>::try_from(s.data)
+                        .ok()
+                        .and_then(|b| res(sky_records::FormRef(u32::from_le_bytes(b))))
+                })
+                .collect();
+            Ok::<_, sky_records::DecodeError>(NpcInfo {
+                factions: npc
+                    .factions
+                    .iter()
+                    .filter_map(|m| res(m.faction).map(|f| (f, m.rank)))
+                    .collect(),
+                spells,
+                acbs: npc.base,
+            })
+        });
+        let info = match loaded {
+            Some(Ok(Ok(n))) => n,
+            Some(Ok(Err(e))) => {
+                self.data_errors.push(format!("{base:?}: {e}"));
+                NpcInfo::default()
+            }
+            Some(Err(e)) => {
+                self.data_errors.push(format!("{base:?}: {e}"));
+                NpcInfo::default()
+            }
+            None => NpcInfo::default(),
+        };
+        let info = Arc::new(info);
+        self.actors.npcs.insert(base, Some(info.clone()));
+        info
+    }
+
+    /// The mutable state of actor `id`; None when it is not an actor.
+    fn actor_state(&mut self, id: GlobalFormId) -> Option<&mut ActorState> {
+        if !self.actors.states.contains_key(&id) {
+            let base = self.actor_base(id)?;
+            let npc = self.npc_info(base);
+            self.actors.states.insert(
+                id,
+                ActorState {
+                    factions: npc.factions.iter().copied().collect(),
+                    spells: npc.spells.iter().copied().collect(),
+                    perks: Vec::new(),
+                },
+            );
+        }
+        self.actors.states.get_mut(&id)
+    }
+
+    /// Whether `id` is a placed actor.
+    pub fn is_actor(&mut self, id: GlobalFormId) -> bool {
+        self.actor_base(id).is_some()
+    }
+
+    fn is_faction(&mut self, id: GlobalFormId) -> bool {
+        self.form_type(id) == "Faction"
+    }
+
+    // --------------------------------------------------------- factions
+
+    /// The actor's rank in `faction`; -1 when it is not a member.
+    pub fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
+        let a = self.actor_state(actor)?;
+        Some(match a.factions.get(&faction) {
+            Some(&r) if r >= 0 => i32::from(r),
+            _ => -1,
+        })
+    }
+
+    /// `AddToFaction`: joins at rank 0; a member keeps its rank. False when
+    /// `faction` is not a faction.
+    pub fn add_to_faction(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> bool {
+        if !self.is_faction(faction) {
+            return false;
+        }
+        let Some(a) = self.actor_state(actor) else {
+            return false;
+        };
+        let r = a.factions.entry(faction).or_insert(0);
+        if *r < 0 {
+            *r = 0;
+        }
+        true
+    }
+
+    /// `SetFactionRank`: sets the rank, joining the faction if needed. The
+    /// rank saturates to a signed byte, as stored in `SNAM`.
+    pub fn set_faction_rank(
+        &mut self,
+        actor: GlobalFormId,
+        faction: GlobalFormId,
+        rank: i32,
+    ) -> bool {
+        if !self.is_faction(faction) {
+            return false;
+        }
+        let Some(a) = self.actor_state(actor) else {
+            return false;
+        };
+        a.factions.insert(
+            faction,
+            rank.clamp(i32::from(i8::MIN), i32::from(i8::MAX)) as i8,
+        );
+        true
+    }
+
+    fn reaction_row(&mut self, faction: GlobalFormId) -> Option<&mut HashMap<GlobalFormId, u32>> {
+        if !self.actors.reactions.contains_key(&faction) {
+            let world = self.world.clone();
+            let order = world.load_order();
+            let row = world
+                .with_record(faction, |info, body| {
+                    (info.signature.0 == *b"FACT")
+                        .then(|| Fact::decode(body, info.localized).ok())
+                        .flatten()
+                        .map(|f| {
+                            f.relations
+                                .iter()
+                                .filter_map(|r| {
+                                    r.faction
+                                        .resolve(order, info.plugin)
+                                        .ok()
+                                        .map(|g| (g, r.reaction))
+                                })
+                                .collect::<HashMap<_, _>>()
+                        })
+                })
+                .and_then(Result::ok)
+                .flatten()?;
+            self.actors.reactions.insert(faction, row);
+        }
+        self.actors.reactions.get_mut(&faction)
+    }
+
+    /// How `faction` regards `other`: 0 neutral, 1 enemy, 2 ally, 3 friend.
+    /// None when `faction` is not a faction.
+    pub fn faction_reaction(&mut self, faction: GlobalFormId, other: GlobalFormId) -> Option<u32> {
+        let row = self.reaction_row(faction)?;
+        Some(row.get(&other).copied().unwrap_or(REACTION_NEUTRAL))
+    }
+
+    /// `SetAlly` (`ally`) and `SetEnemy`: both factions' reactions change.
+    /// `soften_self` and `soften_other` make the reaction of `faction`
+    /// toward `other` (and of `other` toward `faction`) friend instead of
+    /// ally, or neutral instead of enemy. False when either is not a faction.
+    pub fn set_reactions(
+        &mut self,
+        faction: GlobalFormId,
+        other: GlobalFormId,
+        ally: bool,
+        soften_self: bool,
+        soften_other: bool,
+    ) -> bool {
+        if !self.is_faction(faction) || !self.is_faction(other) {
+            return false;
+        }
+        let pick = |soften: bool| match (ally, soften) {
+            (true, false) => REACTION_ALLY,
+            (true, true) => REACTION_FRIEND,
+            (false, false) => REACTION_ENEMY,
+            (false, true) => REACTION_NEUTRAL,
+        };
+        let (mine, theirs) = (pick(soften_self), pick(soften_other));
+        if let Some(row) = self.reaction_row(faction) {
+            row.insert(other, mine);
+        }
+        if let Some(row) = self.reaction_row(other) {
+            row.insert(faction, theirs);
+        }
+        true
+    }
+
+    // ----------------------------------------------------- spells, perks
+
+    /// `HasSpell`: the base's spell list or a runtime addition.
+    pub fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> Option<bool> {
+        Some(self.actor_state(actor)?.spells.contains(&spell))
+    }
+
+    /// `AddSpell`: true when newly added. False for a form that is not a
+    /// spell, a spell already known, or when [`MAX_ENTRIES`] are reached.
+    pub fn add_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        if self.form_type(spell) != "Spell" {
+            return false;
+        }
+        match self.actor_state(actor) {
+            Some(a) if a.spells.len() < MAX_ENTRIES => a.spells.insert(spell),
+            _ => false,
+        }
+    }
+
+    /// `AddPerk`: a perk is kept once. False when `perk` is not a perk.
+    pub fn add_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        if self.form_type(perk) != "Perk" {
+            return false;
+        }
+        match self.actor_state(actor) {
+            Some(a) if a.perks.len() < MAX_ENTRIES && !a.perks.contains(&perk) => {
+                a.perks.push(perk);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Perks added at runtime, in order.
+    pub fn actor_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        self.actor_state(actor)
+            .map(|a| a.perks.clone())
+            .unwrap_or_default()
+    }
+
+    // ------------------------------------------------------ level, flags
+
+    /// `GetLevel`: the base's `ACBS` level; for a base that scales with the
+    /// player, the multiplier times the player's level (truncated), raised
+    /// to the base's minimum and capped at its maximum when it has one; 1
+    /// without `ACBS`.
+    pub fn actor_level(&mut self, actor: GlobalFormId) -> Option<i32> {
+        let base = self.actor_base(actor)?;
+        let Some(a) = self.npc_info(base).acbs else {
+            return Some(1);
+        };
+        if a.flags & ACBS_PC_LEVEL_MULT == 0 {
+            return Some(i32::from(a.level));
+        }
+        let scaled = (PLAYER_LEVEL * i64::from(a.level) / 1000) as i32;
+        let mut level = scaled.max(i32::from(a.calc_min_level));
+        if a.calc_max_level > 0 {
+            level = level.min(i32::from(a.calc_max_level));
+        }
+        Some(level.max(1))
+    }
+
+    /// `IsGhost`: the base's `ACBS` ghost flag.
+    pub fn is_ghost(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let base = self.actor_base(actor)?;
+        Some(
+            self.npc_info(base)
+                .acbs
+                .is_some_and(|a| a.flags & ACBS_IS_GHOST != 0),
+        )
+    }
+
+    /// `IsDead`: only the record's "starts dead" flag, as there is no
+    /// health or combat yet.
+    pub fn is_dead(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.actor_base(actor)?;
+        Some(self.reference(actor).is_some_and(|r| r.starts_dead))
+    }
+
+    // ---------------------------------------------------- relationships
+
+    /// `GetRelationshipRank` from `RELA`, in either direction: 4 lover,
+    /// 3 ally, 2 confidant, 1 friend, 0 acquaintance (also when no record
+    /// relates them), -1 rival, -2 foe, -3 enemy, -4 archnemesis.
+    pub fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<i32> {
+        let (ba, bb) = (self.actor_base(a)?, self.actor_base(b)?);
+        if self.actors.relationships.is_none() {
+            let world = self.world.clone();
+            let order = world.load_order();
+            let mut map = HashMap::new();
+            for id in world.ids_with_signature(*b"RELA") {
+                let row = world.with_record(id, |info, body| {
+                    let r = Rela::decode(body, info.localized).ok()?;
+                    let res = |f: Option<sky_records::FormRef>| f?.resolve(order, info.plugin).ok();
+                    Some((res(r.parent)?, res(r.child)?, r.rank?))
+                });
+                if let Some(Ok(Some((p, c, rank)))) = row {
+                    map.entry((p, c)).or_insert(rank);
+                }
+            }
+            self.actors.relationships = Some(map);
+        }
+        let map = self.actors.relationships.as_ref()?;
+        let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));
+        Some(code.map_or(0, |&c| (4 - i32::from(c)).clamp(-4, 4)))
+    }
+}

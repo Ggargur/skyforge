@@ -8,7 +8,11 @@
 //! starts the start-game-enabled quests and attaches the other scripts;
 //! then call [`Runtime::update`] every frame. Game state is read with
 //! [`Runtime::quest`], [`Runtime::alias_ref`], [`Runtime::is_disabled`],
-//! [`Runtime::position`] and [`Runtime::global`]; `Debug` output with
+//! [`Runtime::position`] and [`Runtime::global`]; what scripts changed on
+//! forms with [`Runtime::reference_info`], [`Runtime::form_list`],
+//! [`Runtime::leveled_additions`], [`Runtime::faction_reaction`],
+//! [`Runtime::actor_perks`], [`Runtime::is_registered`] and
+//! [`Runtime::inventory_event_filters`]; `Debug` output with
 //! [`Runtime::take_messages`]. [`summarize_log`] counts VM errors and the
 //! unbound natives scripts called.
 //!
@@ -19,9 +23,13 @@
 //!   `000014` in `Skyrim.esm` ([`player_ref`], [`Runtime::player`]; plugin
 //!   0 when `Skyrim.esm` is not loaded).
 //! - State lives in one place shared with the natives (references:
-//!   enabled, position, angle; quests: running, stage, stages done,
-//!   objectives, completed; aliases; global values). Records are read
-//!   lazily on first use; nothing is copied up front.
+//!   enabled, position, angle, lock, open and destroyed state; quests:
+//!   running, active, stage, stages done, objectives, completed; aliases;
+//!   global values; actors: factions with ranks, spells, perks; faction
+//!   reactions; form lists and leveled list additions; location keyword
+//!   data). Records are read lazily on first use (`NPC_` `SNAM`, `SPLO`
+//!   and `ACBS`, `FACT` `XNAM`, `RELA`, `FLST` `LNAM`, `REFR` `XLOC`,
+//!   `XLCN` and `XLRL`); nothing is copied up front.
 //! - Natives cannot reach the VM, so a native that needs it (a stage
 //!   fragment, the scripts of a started quest) queues a command; the
 //!   runtime applies commands between VM slices of [`SLICE_OPS`] instructions.
@@ -37,7 +45,9 @@
 //!    (aliases filled, its scripts and its aliases' scripts attached, its
 //!    start-up stage set); another quest with scripts gets them attached.
 //! 2. Every persistent, non-deleted reference with scripts gets them.
-//! 3. All VMAD properties are filled, then every attached object gets
+//! 3. All VMAD properties are filled (an auto property directly; a
+//!    function-backed one by queueing its setter, see
+//!    [`RuntimeStats::setters_run`]), then every attached object gets
 //!    `OnInit` (same order), then the start-up stage fragments are queued.
 //!
 //! # Unverified choices
@@ -104,23 +114,110 @@
 //! - At startup every script is attached before any property is filled,
 //!   so object properties can be cast to the script types of their targets;
 //!   then all `OnInit` events are sent, then start-up stage fragments run.
-//!   Function-backed properties are not filled from VMAD (their setters
-//!   are not run); they are counted in [`RuntimeStats::unfilled_properties`].
+//!   A VMAD value for a function-backed property runs the property's
+//!   setter on its own stack, queued before every `OnInit` and so run
+//!   after all auto properties are filled; a setter that takes long may
+//!   still overlap an `OnInit` of another object, but not of its own
+//!   (a script instance runs one stack at a time). A property with neither an auto variable nor a setter
+//!   (read-only, or not declared by the script) is counted in
+//!   [`RuntimeStats::unfilled_properties`].
+//!
+//! Factions, actors and relationships:
+//!
+//! - Faction membership starts from the base `NPC_` `SNAM` list (template
+//!   actors, races and packages are not consulted). A member is an actor
+//!   with rank 0 or more; `GetFactionRank` is -1 for anyone else.
+//!   `AddToFaction` joins at rank 0 and keeps an existing rank;
+//!   `SetFactionRank` also joins the faction when needed and saturates the
+//!   rank to a signed byte. A non-faction argument or `None` does nothing.
+//! - Faction reactions start from `FACT` `XNAM` (0 neutral, 1 enemy, 2
+//!   ally, 3 friend; none listed is neutral). `SetAlly` and `SetEnemy`
+//!   set both directions; the first bool softens this faction's reaction
+//!   toward the other (friend instead of ally, neutral instead of enemy),
+//!   the second the other's toward this one. `Faction.GetReaction` is
+//!   bound for reading them back.
+//! - `IsDead` is true only for an `ACHR` with the "starts dead" record
+//!   flag (`0x200`): nothing can kill an actor yet. `IsGhost` is the base's
+//!   `ACBS` flag `0x20000000`. `GetLevel` is the `ACBS` level; with the
+//!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
+//!   1000) times a player level fixed at 1, truncated, raised to the
+//!   calculated minimum, capped at the maximum when that is not 0, and at
+//!   least 1; 1 without `ACBS`.
+//! - `HasSpell` is the base's `SPLO` list plus runtime additions;
+//!   `AddSpell` returns whether it added the spell (false for a form that
+//!   is not a `SPEL`, or one already known). Perks added by `AddPerk` are
+//!   only stored ([`Runtime::actor_perks`]); `HasPerk` is not bound
+//!   because the base's `PRKR` perks are not read.
+//! - `GetRelationshipRank` reads `RELA` in either direction (parent and
+//!   child are not told apart): rank code 0 lover is 4 down to code 8
+//!   archnemesis at -4; unrelated actors give 0. It is not changed at
+//!   runtime. `GetActorValuePercentage` is 1.0 until actor values exist.
+//!
+//! Lists, locations, locks and the rest:
+//!
+//! - `FormList.AddForm` appends (duplicates allowed) to the `FLST`
+//!   contents, and `GetSize` counts both. `AddForm` on leveled lists is
+//!   stored only ([`Runtime::leveled_additions`]; `LeveledItem` takes a
+//!   level and count, the others level only). Lists, spells, perks,
+//!   inventory filters and keyword data stop growing at
+//!   [`MAX_ENTRIES`] (this crate's own safety net).
+//! - `Location.SetKeywordData` stores a value per (location, keyword)
+//!   whether or not the location has the keyword; `GetKeywordData` is 0
+//!   until set.
+//! - A reference with `XLOC` is locked; `Lock(false)` unlocks it,
+//!   `Lock(true)` locks any reference (level unchanged, so a lock
+//!   created by script has level 0), `SetLockLevel` clamps to 0..=255. The
+//!   `abAsOwner` flag is ignored. Vanilla has `XLOC` blocks with level 0.
+//! - `GetOpenState` is 3 (closed) for doors and containers, else 0;
+//!   `SetOpen` switches it instantly between 1 and 3 on those only. The
+//!   other values (opening 2, closing 4) are never produced, and
+//!   `Activate` does not change it.
+//! - `SetDestroyed` and `ClearDestruction` only flip a flag
+//!   ([`RefInfo::destroyed`]).
+//! - `GetEditorLocation` is the reference's `XLCN` (persistent location),
+//!   else `XLRL`; the location of its cell is not consulted, so a
+//!   reference without either gives `None`.
+//! - `Activate` returns true and sends `OnActivate(activator)` to the
+//!   target's scripts, also when activation is blocked or the activator
+//!   is `None`; nothing else happens (no default processing).
+//! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`] and
+//!   returns false: there is no story manager.
+//! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
+//!   `AddInventoryEventFilter` are only stored per script instance (the
+//!   script that made the call, like update registrations); the events
+//!   are never sent. Filters are kept once each.
+//! - `SetNoFavorAllowed` and `IgnoreFriendlyHits` are only stored
+//!   ([`RefInfo`]).
+//! - `Quest.IsActive`/`SetActive`: a quest is active when set so; only a
+//!   running quest can become active (`SetActive(true)` returns false
+//!   otherwise) and stopping a quest clears it. `IsStopped` is simply
+//!   "not running", including a quest that never ran. `Reset` clears the
+//!   stage (to 0), stages done, objectives and the completed and failed
+//!   flags, and leaves the quest running, active and its aliases filled.
+//!   `CompleteAllObjectives`/`FailAllObjectives` mark every objective the
+//!   quest defines (`QOBJ`) or scripts touched, without displaying them.
+//!   `UpdateCurrentInstanceGlobal` returns whether its argument is a
+//!   global variable; quest text display globals are not modelled.
 
+mod actors;
 mod error;
+mod forms;
 mod handle;
 mod natives;
+mod natives_world;
 pub mod quest;
 mod runtime;
 pub mod scripts;
 mod state;
 mod summary;
 
+pub use actors::MAX_ENTRIES;
 pub use error::{Error, Result};
+pub use forms::{EventKind, LeveledAddition};
 pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
-pub use runtime::{Runtime, RuntimeStats, StartupReport};
+pub use runtime::{RefInfo, Runtime, RuntimeStats, StartupReport};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
 
