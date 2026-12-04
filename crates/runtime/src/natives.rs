@@ -1,0 +1,654 @@
+//! The core natives, bound over the shared [`State`].
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{NativeCall, NativeResult, Value, Vm};
+
+use crate::handle::{Target, target};
+use crate::state::{Message, State};
+
+pub(crate) type Shared = Arc<Mutex<State>>;
+
+pub(crate) fn lock(s: &Shared) -> MutexGuard<'_, State> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type Native = fn(&mut State, &NativeCall<'_>) -> Result<Value, String>;
+
+fn bind(vm: &mut Vm, shared: &Shared, class: &str, name: &str, f: Native) {
+    let s = shared.clone();
+    vm.register_native(class, name, move |c| match f(&mut lock(&s), c) {
+        Ok(v) => NativeResult::Return(v),
+        Err(e) => NativeResult::Error(e),
+    });
+}
+
+// ------------------------------------------------------------ arguments
+
+fn int(c: &NativeCall<'_>, i: usize, default: i32) -> i32 {
+    c.args.get(i).map_or(default, Value::to_int)
+}
+
+fn float(c: &NativeCall<'_>, i: usize, default: f32) -> f32 {
+    c.args.get(i).map_or(default, Value::to_float)
+}
+
+fn boolean(c: &NativeCall<'_>, i: usize, default: bool) -> bool {
+    c.args.get(i).map_or(default, Value::truthy)
+}
+
+fn string(c: &NativeCall<'_>, i: usize) -> String {
+    c.args.get(i).map(Value::to_pstring).unwrap_or_default()
+}
+
+fn form_arg(c: &NativeCall<'_>, i: usize) -> Option<GlobalFormId> {
+    match c.args.get(i) {
+        Some(Value::Object(o)) => match target(o.handle) {
+            Target::Form(id) => Some(id),
+            Target::Alias(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn this_form(c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+    match c.this.as_ref().map(|o| target(o.handle)) {
+        Some(Target::Form(id)) => Ok(id),
+        _ => Err(format!("{}.{} needs a form", c.class, c.name)),
+    }
+}
+
+fn this_ref(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+    let id = this_form(c)?;
+    match st.reference(id) {
+        Some(_) => Ok(id),
+        None => Err(format!("{id:?} is not a reference")),
+    }
+}
+
+fn this_quest(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+    let id = this_form(c)?;
+    match st.quest_def(id) {
+        Some(_) => Ok(id),
+        None => Err(format!("{id:?} is not a quest")),
+    }
+}
+
+fn this_alias(st: &State, c: &NativeCall<'_>) -> Result<usize, String> {
+    match c.this.as_ref().map(|o| target(o.handle)) {
+        Some(Target::Alias(i)) if i < st.aliases.len() => Ok(i),
+        _ => Err(format!("{}.{} needs a quest alias", c.class, c.name)),
+    }
+}
+
+// ----------------------------------------------------------------- Form
+
+fn get_form_id(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    Ok(Value::Int(st.legacy_id(id)))
+}
+
+// ------------------------------------------------------ ObjectReference
+
+fn set_enabled(st: &mut State, c: &NativeCall<'_>, enable: bool) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    if let Some(r) = st.reference(id)
+        && r.enable_parent.is_none()
+    {
+        r.disabled = !enable;
+    }
+    Ok(Value::None)
+}
+
+fn enable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    set_enabled(st, c, true)
+}
+
+fn disable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    set_enabled(st, c, false)
+}
+
+fn is_disabled(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    Ok(Value::Bool(st.is_disabled(id)))
+}
+
+fn coord(st: &mut State, c: &NativeCall<'_>, angle: bool, axis: usize) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let r = st.reference(id).ok_or("not a reference")?;
+    Ok(Value::Float(if angle {
+        r.angle[axis].to_degrees()
+    } else {
+        r.position[axis]
+    }))
+}
+
+macro_rules! coord_fns {
+    ($($name:ident = $angle:literal, $axis:literal;)*) => {
+        $(fn $name(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+            coord(st, c, $angle, $axis)
+        })*
+    };
+}
+
+coord_fns! {
+    get_position_x = false, 0;
+    get_position_y = false, 1;
+    get_position_z = false, 2;
+    get_angle_x = true, 0;
+    get_angle_y = true, 1;
+    get_angle_z = true, 2;
+}
+
+fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let p = [float(c, 0, 0.0), float(c, 1, 0.0), float(c, 2, 0.0)];
+    if let Some(r) = st.reference(id) {
+        r.position = p;
+    }
+    Ok(Value::None)
+}
+
+fn set_angle(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let a = [0, 1, 2].map(|i| float(c, i, 0.0).to_radians());
+    if let Some(r) = st.reference(id) {
+        r.angle = a;
+    }
+    Ok(Value::None)
+}
+
+fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let t = form_arg(c, 0).ok_or("MoveTo needs a target reference")?;
+    let (tp, ta) = match st.reference(t) {
+        Some(r) => (r.position, r.angle),
+        None => return Err(format!("{t:?} is not a reference")),
+    };
+    let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
+    let match_rotation = boolean(c, 4, true);
+    if let Some(r) = st.reference(id) {
+        r.position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
+        if match_rotation {
+            r.angle = ta;
+        }
+    }
+    Ok(Value::None)
+}
+
+fn block_activation(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let on = boolean(c, 0, true);
+    if let Some(r) = st.reference(id) {
+        r.activation_blocked = on;
+    }
+    Ok(Value::None)
+}
+
+fn is_activation_blocked(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    Ok(Value::Bool(
+        st.reference(id).is_some_and(|r| r.activation_blocked),
+    ))
+}
+
+fn get_base_object(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    let base = st.reference(id).and_then(|r| r.base);
+    Ok(base.map_or(Value::None, |b| st.form_value(b)))
+}
+
+// ---------------------------------------------------------------- Quest
+
+fn get_stage(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    Ok(Value::Int(st.quest_state(id).stage))
+}
+
+fn set_stage(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.set_stage(id, int(c, 0, 0))))
+}
+
+fn is_stage_done(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    let stage = int(c, 0, 0);
+    let done = u16::try_from(stage).is_ok_and(|s| st.quest_state(id).stages_done.contains(&s));
+    Ok(Value::Bool(done))
+}
+
+fn objective(
+    st: &mut State,
+    c: &NativeCall<'_>,
+    f: impl FnOnce(&mut crate::quest::ObjectiveState, bool),
+) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    let index = u16::try_from(int(c, 0, 0)).map_err(|_| "objective index out of range")?;
+    let on = boolean(c, 1, true);
+    f(st.quest_state(id).objectives.entry(index).or_default(), on);
+    Ok(Value::None)
+}
+
+fn set_objective_displayed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    objective(st, c, |o, on| o.displayed = on)
+}
+
+fn set_objective_completed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    objective(st, c, |o, on| o.completed = on)
+}
+
+fn set_objective_failed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    objective(st, c, |o, on| o.failed = on)
+}
+
+fn objective_flag(
+    st: &mut State,
+    c: &NativeCall<'_>,
+    f: fn(&crate::quest::ObjectiveState) -> bool,
+) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    let index = u16::try_from(int(c, 0, 0)).ok();
+    let o = index.and_then(|i| st.quest_state(id).objectives.get(&i).copied());
+    Ok(Value::Bool(o.is_some_and(|o| f(&o))))
+}
+
+fn is_objective_displayed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    objective_flag(st, c, |o| o.displayed)
+}
+
+fn is_objective_completed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    objective_flag(st, c, |o| o.completed)
+}
+
+fn is_objective_failed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    objective_flag(st, c, |o| o.failed)
+}
+
+fn is_running(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.quest_state(id).running))
+}
+
+fn is_completed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.quest_state(id).completed))
+}
+
+fn complete_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    st.quest_state(id).completed = true;
+    Ok(Value::None)
+}
+
+fn start(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.start_quest(id, true)))
+}
+
+fn stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    st.stop_quest(id);
+    Ok(Value::None)
+}
+
+fn not_in_transition(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    this_quest(st, c)?;
+    Ok(Value::Bool(false))
+}
+
+fn get_alias(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    let alias = u32::try_from(int(c, 0, 0)).ok();
+    Ok(match alias.and_then(|a| st.alias_slot(id, a)) {
+        Some(i) => st.alias_value(i),
+        None => Value::None,
+    })
+}
+
+// ---------------------------------------------------------------- Alias
+
+fn get_owning_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let i = this_alias(st, c)?;
+    let q = st.aliases[i].quest;
+    Ok(st.form_value(q))
+}
+
+fn alias_name(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let i = this_alias(st, c)?;
+    Ok(Value::from(st.aliases[i].name.as_str()))
+}
+
+fn alias_id(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let i = this_alias(st, c)?;
+    Ok(Value::Int(st.aliases[i].id as i32))
+}
+
+fn alias_get(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let i = this_alias(st, c)?;
+    Ok(match st.aliases[i].filled {
+        Some(r) => st.form_value(r),
+        None => Value::None,
+    })
+}
+
+fn alias_force(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let i = this_alias(st, c)?;
+    let r = form_arg(c, 0).filter(|&r| st.exists(r));
+    st.aliases[i].filled = r;
+    Ok(Value::None)
+}
+
+fn alias_clear(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let i = this_alias(st, c)?;
+    st.aliases[i].filled = None;
+    Ok(Value::None)
+}
+
+// ------------------------------------------------------- GlobalVariable
+
+fn global_get(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    st.global(id)
+        .map(Value::Float)
+        .ok_or_else(|| format!("{id:?} is not a global variable"))
+}
+
+fn global_set(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    if st.set_global(id, float(c, 0, 0.0)) {
+        Ok(Value::None)
+    } else {
+        Err(format!("{id:?} is not a global variable"))
+    }
+}
+
+// ------------------------------------------------- Form: keywords, updates
+
+fn has_keyword(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let Some(k) = form_arg(c, 0) else {
+        return Ok(Value::Bool(false));
+    };
+    Ok(Value::Bool(st.keywords(id).contains(&k)))
+}
+
+/// The calling object and script: update registrations belong to the
+/// script that made them.
+fn this_script(c: &NativeCall<'_>) -> Result<(sky_papyrus::Handle, String), String> {
+    c.this
+        .as_ref()
+        .map(|o| (o.handle, o.class.to_string()))
+        .ok_or_else(|| format!("{}.{} needs an object", c.class, c.name))
+}
+
+fn update_every(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, false, f64::from(float(c, 0, 0.0)), true);
+    Ok(Value::None)
+}
+
+fn update_once(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, false, f64::from(float(c, 0, 0.0)), false);
+    Ok(Value::None)
+}
+
+fn update_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (h, script) = this_script(c)?;
+    st.unregister_update(h, &script, false);
+    Ok(Value::None)
+}
+
+fn game_update_every(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, true, f64::from(float(c, 0, 0.0)), true);
+    Ok(Value::None)
+}
+
+fn game_update_once(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (h, script) = this_script(c)?;
+    st.register_update(h, &script, true, f64::from(float(c, 0, 0.0)), false);
+    Ok(Value::None)
+}
+
+fn game_update_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (h, script) = this_script(c)?;
+    st.unregister_update(h, &script, true);
+    Ok(Value::None)
+}
+
+// ----------------------------------------------------- Game, Debug, Utility
+
+fn get_form(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let raw = int(c, 0, 0) as u32;
+    Ok(match st.form_by_legacy_id(raw) {
+        Some(id) => st.form_value(id),
+        None => Value::None,
+    })
+}
+
+fn get_player(st: &mut State, _: &NativeCall<'_>) -> Result<Value, String> {
+    let player = st.player;
+    Ok(st.form_value(player))
+}
+
+fn get_form_from_file(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let local = int(c, 0, 0) as u32;
+    let file = string(c, 1);
+    let order = st.world.load_order();
+    let Some(idx) = order.index_of(&file) else {
+        return Ok(Value::None);
+    };
+    let mask = if order.get(idx).is_some_and(|p| p.is_light) {
+        0xFFF
+    } else {
+        0xFF_FFFF
+    };
+    let id = GlobalFormId::new(idx as u32, local & mask);
+    Ok(if st.exists(id) {
+        st.form_value(id)
+    } else {
+        Value::None
+    })
+}
+
+fn trace(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    st.push_message(Message::Trace {
+        text: string(c, 0),
+        severity: int(c, 1, 0),
+    });
+    Ok(Value::None)
+}
+
+fn notification(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    st.push_message(Message::Notification(string(c, 0)));
+    Ok(Value::None)
+}
+
+fn message_box(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    st.push_message(Message::MessageBox(string(c, 0)));
+    Ok(Value::None)
+}
+
+fn open_user_log(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    Ok(Value::Bool(st.open_user_log(&string(c, 0))))
+}
+
+fn close_user_log(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    st.user_logs.remove(&string(c, 0).to_ascii_lowercase());
+    Ok(Value::None)
+}
+
+fn trace_user(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let log = string(c, 0);
+    if !st.user_logs.contains(&log.to_ascii_lowercase()) {
+        return Ok(Value::Bool(false));
+    }
+    st.push_message(Message::UserTrace {
+        log,
+        text: string(c, 1),
+        severity: int(c, 2, 0),
+    });
+    Ok(Value::Bool(true))
+}
+
+fn random_int(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (a, b) = (int(c, 0, 0), int(c, 1, 100));
+    let (lo, hi) = (i64::from(a.min(b)), i64::from(a.max(b)));
+    let span = (hi - lo + 1) as u64;
+    Ok(Value::Int((lo + (st.next_random() % span) as i64) as i32))
+}
+
+fn random_float(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let (a, b) = (float(c, 0, 0.0), float(c, 1, 1.0));
+    let unit = (st.next_random() >> 40) as f32 / (1u64 << 24) as f32;
+    Ok(Value::Float(a + (b - a) * unit))
+}
+
+/// Every native this crate implements, as `(class, function)`.
+pub const IMPLEMENTED: &[(&str, &str)] = &[
+    ("Form", "GetFormID"),
+    ("Form", "HasKeyword"),
+    ("Form", "RegisterForUpdate"),
+    ("Form", "RegisterForSingleUpdate"),
+    ("Form", "UnregisterForUpdate"),
+    ("Form", "RegisterForUpdateGameTime"),
+    ("Form", "RegisterForSingleUpdateGameTime"),
+    ("Form", "UnregisterForUpdateGameTime"),
+    ("Alias", "RegisterForUpdate"),
+    ("Alias", "RegisterForSingleUpdate"),
+    ("Alias", "UnregisterForUpdate"),
+    ("Alias", "RegisterForUpdateGameTime"),
+    ("Alias", "RegisterForSingleUpdateGameTime"),
+    ("Alias", "UnregisterForUpdateGameTime"),
+    ("ObjectReference", "Enable"),
+    ("ObjectReference", "EnableNoWait"),
+    ("ObjectReference", "Disable"),
+    ("ObjectReference", "DisableNoWait"),
+    ("ObjectReference", "IsDisabled"),
+    ("ObjectReference", "GetPositionX"),
+    ("ObjectReference", "GetPositionY"),
+    ("ObjectReference", "GetPositionZ"),
+    ("ObjectReference", "GetAngleX"),
+    ("ObjectReference", "GetAngleY"),
+    ("ObjectReference", "GetAngleZ"),
+    ("ObjectReference", "SetPosition"),
+    ("ObjectReference", "SetAngle"),
+    ("ObjectReference", "MoveTo"),
+    ("ObjectReference", "GetBaseObject"),
+    ("ObjectReference", "BlockActivation"),
+    ("ObjectReference", "IsActivationBlocked"),
+    ("Quest", "GetCurrentStageID"),
+    ("Quest", "SetCurrentStageID"),
+    ("Quest", "IsStageDone"),
+    ("Quest", "SetObjectiveDisplayed"),
+    ("Quest", "SetObjectiveCompleted"),
+    ("Quest", "SetObjectiveFailed"),
+    ("Quest", "IsObjectiveDisplayed"),
+    ("Quest", "IsObjectiveCompleted"),
+    ("Quest", "IsObjectiveFailed"),
+    ("Quest", "IsRunning"),
+    ("Quest", "IsCompleted"),
+    ("Quest", "CompleteQuest"),
+    ("Quest", "Start"),
+    ("Quest", "Stop"),
+    ("Quest", "IsStarting"),
+    ("Quest", "IsStopping"),
+    ("Quest", "GetAlias"),
+    ("Alias", "GetOwningQuest"),
+    ("Alias", "GetName"),
+    ("Alias", "GetID"),
+    ("ReferenceAlias", "GetReference"),
+    ("ReferenceAlias", "ForceRefTo"),
+    ("ReferenceAlias", "Clear"),
+    ("LocationAlias", "GetLocation"),
+    ("LocationAlias", "ForceLocationTo"),
+    ("LocationAlias", "Clear"),
+    ("GlobalVariable", "GetValue"),
+    ("GlobalVariable", "SetValue"),
+    ("Game", "GetPlayer"),
+    ("Game", "GetFormFromFile"),
+    ("Game", "GetForm"),
+    ("Debug", "Trace"),
+    ("Debug", "TraceStack"),
+    ("Debug", "Notification"),
+    ("Debug", "MessageBox"),
+    ("Debug", "OpenUserLog"),
+    ("Debug", "CloseUserLog"),
+    ("Debug", "TraceUser"),
+    ("Utility", "RandomInt"),
+    ("Utility", "RandomFloat"),
+];
+
+fn function(class: &str, name: &str) -> Option<Native> {
+    Some(match (class, name) {
+        ("Form", "GetFormID") => get_form_id,
+        ("Form", "HasKeyword") => has_keyword,
+        ("Form" | "Alias", "RegisterForUpdate") => update_every,
+        ("Form" | "Alias", "RegisterForSingleUpdate") => update_once,
+        ("Form" | "Alias", "UnregisterForUpdate") => update_stop,
+        ("Form" | "Alias", "RegisterForUpdateGameTime") => game_update_every,
+        ("Form" | "Alias", "RegisterForSingleUpdateGameTime") => game_update_once,
+        ("Form" | "Alias", "UnregisterForUpdateGameTime") => game_update_stop,
+        ("ObjectReference", "Enable" | "EnableNoWait") => enable,
+        ("ObjectReference", "Disable" | "DisableNoWait") => disable,
+        ("ObjectReference", "IsDisabled") => is_disabled,
+        ("ObjectReference", "GetPositionX") => get_position_x,
+        ("ObjectReference", "GetPositionY") => get_position_y,
+        ("ObjectReference", "GetPositionZ") => get_position_z,
+        ("ObjectReference", "GetAngleX") => get_angle_x,
+        ("ObjectReference", "GetAngleY") => get_angle_y,
+        ("ObjectReference", "GetAngleZ") => get_angle_z,
+        ("ObjectReference", "SetPosition") => set_position,
+        ("ObjectReference", "SetAngle") => set_angle,
+        ("ObjectReference", "MoveTo") => move_to,
+        ("ObjectReference", "GetBaseObject") => get_base_object,
+        ("ObjectReference", "BlockActivation") => block_activation,
+        ("ObjectReference", "IsActivationBlocked") => is_activation_blocked,
+        ("Quest", "GetCurrentStageID") => get_stage,
+        ("Quest", "SetCurrentStageID") => set_stage,
+        ("Quest", "IsStageDone") => is_stage_done,
+        ("Quest", "SetObjectiveDisplayed") => set_objective_displayed,
+        ("Quest", "SetObjectiveCompleted") => set_objective_completed,
+        ("Quest", "SetObjectiveFailed") => set_objective_failed,
+        ("Quest", "IsObjectiveDisplayed") => is_objective_displayed,
+        ("Quest", "IsObjectiveCompleted") => is_objective_completed,
+        ("Quest", "IsObjectiveFailed") => is_objective_failed,
+        ("Quest", "IsRunning") => is_running,
+        ("Quest", "IsCompleted") => is_completed,
+        ("Quest", "CompleteQuest") => complete_quest,
+        ("Quest", "Start") => start,
+        ("Quest", "Stop") => stop,
+        ("Quest", "IsStarting" | "IsStopping") => not_in_transition,
+        ("Quest", "GetAlias") => get_alias,
+        ("Alias", "GetOwningQuest") => get_owning_quest,
+        ("Alias", "GetName") => alias_name,
+        ("Alias", "GetID") => alias_id,
+        ("ReferenceAlias", "GetReference") | ("LocationAlias", "GetLocation") => alias_get,
+        ("ReferenceAlias", "ForceRefTo") | ("LocationAlias", "ForceLocationTo") => alias_force,
+        ("ReferenceAlias" | "LocationAlias", "Clear") => alias_clear,
+        ("GlobalVariable", "GetValue") => global_get,
+        ("GlobalVariable", "SetValue") => global_set,
+        ("Game", "GetPlayer") => get_player,
+        ("Game", "GetFormFromFile") => get_form_from_file,
+        ("Game", "GetForm") => get_form,
+        ("Debug", "Trace" | "TraceStack") => trace,
+        ("Debug", "Notification") => notification,
+        ("Debug", "MessageBox") => message_box,
+        ("Debug", "OpenUserLog") => open_user_log,
+        ("Debug", "CloseUserLog") => close_user_log,
+        ("Debug", "TraceUser") => trace_user,
+        ("Utility", "RandomInt") => random_int,
+        ("Utility", "RandomFloat") => random_float,
+        _ => return None,
+    })
+}
+
+pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
+    for &(class, name) in IMPLEMENTED {
+        if let Some(f) = function(class, name) {
+            bind(vm, shared, class, name, f);
+        }
+    }
+}

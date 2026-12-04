@@ -11,3 +11,9 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 sky-bsa = { path = "../bsa" }
+# The crate's own integration tests use the script builder.
+sky-papyrus = { path = ".", features = ["testutil"] }
+
+[features]
+# Exposes `testutil`: a script builder (assembly text to PEX) for tests.
+testutil = []

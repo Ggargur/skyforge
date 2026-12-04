@@ -1,0 +1,488 @@
+//! The runtime: owns the VM and the shared state, attaches scripts and
+//! applies the work natives queue.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{Handle, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Vm, VmLog};
+use sky_records::quest::AliasKind;
+use sky_world::World;
+
+use crate::SLICE_OPS;
+use crate::error::Result;
+use crate::handle::{alias_handle, form_handle};
+use crate::natives::{self, Shared, lock};
+use crate::quest::{QuestDef, QuestStatus};
+use crate::scripts::{ScriptAttach, merge, own_scripts};
+use crate::state::{Command, Message, State};
+
+/// Record header flags of references.
+const FLAG_DELETED: u32 = 0x20;
+const FLAG_PERSISTENT: u32 = 0x400;
+
+/// Script attachment counters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuntimeStats {
+    /// Script instances attached (re-attachments on quest restart count).
+    pub scripts_attached: usize,
+    /// Scripts named by VMAD that could not be loaded or linked, by name.
+    pub missing_scripts: BTreeMap<String, usize>,
+    /// VMAD properties with no matching auto property on the script.
+    pub unfilled_properties: BTreeMap<String, usize>,
+    /// Stage fragments started.
+    pub fragments_run: usize,
+}
+
+/// What [`Runtime::start_new_game`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartupReport {
+    /// `QUST` records in the load order.
+    pub quests: usize,
+    /// Start-game-enabled quests started.
+    pub started: usize,
+    /// Start-game-enabled quests that could not start.
+    pub not_started: usize,
+    /// Persistent references with scripts (own or from the base object).
+    pub refs_with_scripts: usize,
+    /// Non-optional reference aliases left empty (fill type not supported).
+    pub unfilled_aliases: usize,
+    /// Records that failed to decode.
+    pub data_errors: usize,
+}
+
+/// Game state plus the Papyrus VM, bound together. See the crate docs.
+pub struct Runtime {
+    vm: Vm,
+    shared: Shared,
+    /// Scripts attached per handle by this runtime.
+    attached: HashMap<Handle, Vec<String>>,
+    /// Running stage fragments; the quest to stop when one ends.
+    fragments: Vec<(StackId, Option<GlobalFormId>)>,
+    /// Base object scripts, by base.
+    base_scripts: HashMap<GlobalFormId, Vec<ScriptAttach>>,
+    stats: RuntimeStats,
+    /// During startup: work held back until every script is attached.
+    deferred: Option<Deferred>,
+}
+
+/// Startup work deferred until every script is attached.
+#[derive(Default)]
+struct Deferred {
+    /// Handles whose properties to fill and that get `OnInit`, in order.
+    inits: Vec<(Handle, Vec<ScriptAttach>)>,
+    /// Stage fragments: quest, script, fragment, stop after.
+    fragments: Vec<(GlobalFormId, String, String, bool)>,
+}
+
+impl Runtime {
+    /// A runtime over `world`, loading scripts from `source` and logging VM
+    /// errors to `log`. The core natives are bound.
+    pub fn new(
+        world: Arc<World<'static>>,
+        source: impl ScriptSource + 'static,
+        log: impl VmLog + 'static,
+    ) -> Runtime {
+        let mut vm = Vm::new(source, log);
+        let shared = Arc::new(Mutex::new(State::new(world)));
+        natives::register(&mut vm, &shared);
+        // The player has no record to read a type from; a missing `Actor`
+        // script only matters to casts, so the error is ignored.
+        let player = lock(&shared).player;
+        let _ = vm.set_native_type(form_handle(player), "Actor");
+        Runtime {
+            vm,
+            shared,
+            attached: HashMap::new(),
+            fragments: Vec::new(),
+            base_scripts: HashMap::new(),
+            stats: RuntimeStats::default(),
+            deferred: None,
+        }
+    }
+
+    pub fn vm(&self) -> &Vm {
+        &self.vm
+    }
+
+    pub fn vm_mut(&mut self) -> &mut Vm {
+        &mut self.vm
+    }
+
+    pub fn stats(&self) -> &RuntimeStats {
+        &self.stats
+    }
+
+    /// Records that failed to decode when first used.
+    pub fn data_errors(&self) -> Vec<String> {
+        lock(&self.shared).data_errors.clone()
+    }
+
+    // ------------------------------------------------------------ startup
+
+    /// New-game startup: start-game-enabled quests start (aliases filled,
+    /// scripts attached with `OnInit`, start-up stage set), the other
+    /// quests' scripts are attached and get `OnInit`, then persistent
+    /// references with scripts do. Scripts run on the next
+    /// [`Runtime::update`] / [`Runtime::run_ops`].
+    pub fn start_new_game(&mut self) -> Result<StartupReport> {
+        let world = lock(&self.shared).world.clone();
+        let mut report = StartupReport::default();
+        // Attach everything first so properties can be cast to the script
+        // types of their targets, then fill, then OnInit, then fragments.
+        self.deferred = Some(Deferred::default());
+        let quests = world.ids_with_signature(*b"QUST");
+        report.quests = quests.len();
+        for &q in &quests {
+            let Some(def) = lock(&self.shared).quest_def(q) else {
+                continue;
+            };
+            if def.data.start_game_enabled() {
+                if lock(&self.shared).start_quest(q, false) {
+                    report.started += 1;
+                } else {
+                    report.not_started += 1;
+                }
+            } else if !def.scripts.is_empty() {
+                self.attach_quest(q, &def, false);
+            }
+            self.apply_commands();
+        }
+        for sig in [*b"REFR", *b"ACHR"] {
+            for id in world.ids_with_signature(sig) {
+                let persistent = world
+                    .with_record(id, |info, _| {
+                        info.flags & FLAG_PERSISTENT != 0 && info.flags & FLAG_DELETED == 0
+                    })
+                    .and_then(|r| r.ok())
+                    .unwrap_or(false);
+                if persistent && self.attach_form(id) > 0 {
+                    report.refs_with_scripts += 1;
+                }
+            }
+        }
+        let d = self.deferred.take().unwrap_or_default();
+        for (handle, scripts) in &d.inits {
+            self.fill_properties(*handle, scripts);
+        }
+        for (handle, _) in &d.inits {
+            self.vm.send_event(*handle, "OnInit", vec![]);
+        }
+        for (quest, script, fragment, stop) in d.fragments {
+            self.run_fragment(quest, &script, &fragment, stop);
+        }
+        let st = lock(&self.shared);
+        report.unfilled_aliases = st.unfilled_aliases;
+        report.data_errors = st.data_errors.len();
+        Ok(report)
+    }
+
+    /// Attach the VMAD scripts of a form or reference (a reference gets its
+    /// base object's scripts too, its own property values winning) and send
+    /// `OnInit`. Returns how many scripts were attached; 0 when already done.
+    pub fn attach_form(&mut self, id: GlobalFormId) -> usize {
+        if self.attached.contains_key(&form_handle(id)) {
+            return 0;
+        }
+        let (world, class, base) = {
+            let mut st = lock(&self.shared);
+            let class = st.form_type(id);
+            let base = st.reference(id).and_then(|r| r.base);
+            (st.world.clone(), class, base)
+        };
+        let own = match own_scripts(&world, id) {
+            Ok(s) => s,
+            Err(e) => {
+                lock(&self.shared).data_errors.push(format!("{id:?}: {e}"));
+                Vec::new()
+            }
+        };
+        let base_scripts = match base {
+            Some(b) => match self.base_scripts.get(&b) {
+                Some(s) => s.clone(),
+                None => {
+                    let s = own_scripts(&world, b).unwrap_or_default();
+                    self.base_scripts.insert(b, s.clone());
+                    s
+                }
+            },
+            None => Vec::new(),
+        };
+        let scripts = merge(base_scripts, own);
+        if scripts.is_empty() {
+            return 0;
+        }
+        self.attach_scripts(form_handle(id), Some(class), &scripts, false)
+    }
+
+    fn attach_quest(&mut self, q: GlobalFormId, def: &QuestDef, reset: bool) {
+        self.attach_scripts(form_handle(q), Some("Quest"), &def.scripts, reset);
+    }
+
+    /// Attach `scripts` to `handle` (detaching what this runtime attached
+    /// before when `reset`), fill their properties and send `OnInit`.
+    fn attach_scripts(
+        &mut self,
+        handle: Handle,
+        class: Option<&str>,
+        scripts: &[ScriptAttach],
+        reset: bool,
+    ) -> usize {
+        if let Some(c) = class {
+            // Missing engine scripts only break casts; not fatal.
+            let _ = self.vm.set_native_type(handle, c);
+        }
+        if reset {
+            for name in self.attached.remove(&handle).unwrap_or_default() {
+                self.vm.detach(handle, &name);
+            }
+        }
+        let mut attached = Vec::new();
+        for s in scripts {
+            if self.vm.attach(handle, &s.name).is_err() {
+                *self
+                    .stats
+                    .missing_scripts
+                    .entry(s.name.clone())
+                    .or_default() += 1;
+                continue;
+            }
+            self.stats.scripts_attached += 1;
+            attached.push(s.clone());
+        }
+        let n = attached.len();
+        if n == 0 {
+            return 0;
+        }
+        self.attached
+            .entry(handle)
+            .or_default()
+            .extend(attached.iter().map(|s| s.name.clone()));
+        match &mut self.deferred {
+            Some(d) => d.inits.push((handle, attached)),
+            None => {
+                self.fill_properties(handle, &attached);
+                self.vm.send_event(handle, "OnInit", vec![]);
+            }
+        }
+        n
+    }
+
+    fn fill_properties(&mut self, handle: Handle, scripts: &[ScriptAttach]) {
+        for s in scripts {
+            for (prop, v) in &s.properties {
+                let value = lock(&self.shared).prop_value(v);
+                if !self.vm.set_property(handle, &s.name, prop, value) {
+                    *self
+                        .stats
+                        .unfilled_properties
+                        .entry(format!("{}.{prop}", s.name))
+                        .or_default() += 1;
+                }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- commands
+
+    fn apply_commands(&mut self) {
+        loop {
+            let cmd = lock(&self.shared).commands.pop_front();
+            let Some(cmd) = cmd else {
+                break;
+            };
+            match cmd {
+                Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
+                Command::RunFragment {
+                    quest,
+                    script,
+                    fragment,
+                    stop_after,
+                } => match &mut self.deferred {
+                    Some(d) => d.fragments.push((quest, script, fragment, stop_after)),
+                    None => self.run_fragment(quest, &script, &fragment, stop_after),
+                },
+            }
+        }
+    }
+
+    fn run_fragment(&mut self, quest: GlobalFormId, script: &str, fragment: &str, stop: bool) {
+        let obj = ObjRef::new(form_handle(quest), script);
+        let id = self.vm.call_method(obj, fragment, vec![]);
+        self.stats.fragments_run += 1;
+        self.fragments.push((id, stop.then_some(quest)));
+    }
+
+    fn quest_started(&mut self, q: GlobalFormId, reset: bool) {
+        let Some(def) = lock(&self.shared).quest_def(q) else {
+            return;
+        };
+        let attached = self.attached.contains_key(&form_handle(q));
+        if !attached || reset {
+            self.attach_quest(q, &def, true);
+        }
+        for (alias, scripts) in &def.alias_scripts {
+            let slot = {
+                let mut st = lock(&self.shared);
+                st.alias_slot(q, *alias).map(|i| (i, st.aliases[i].kind))
+            };
+            let Some((i, kind)) = slot else {
+                continue;
+            };
+            let class = match kind {
+                AliasKind::Reference => "ReferenceAlias",
+                AliasKind::Location => "LocationAlias",
+            };
+            self.attach_scripts(alias_handle(i), Some(class), scripts, true);
+        }
+    }
+
+    /// Take the results of finished fragments and stop quests whose
+    /// shut-down stage fragment ended.
+    fn reap_fragments(&mut self) {
+        let mut done = Vec::new();
+        self.fragments.retain(|&(id, stop)| {
+            let finished = !matches!(
+                self.vm.stack_status(id),
+                Some(StackStatus::Running | StackStatus::Suspended | StackStatus::Waiting)
+            );
+            if finished {
+                done.push((id, stop));
+            }
+            !finished
+        });
+        for (id, stop) in done {
+            self.vm.take_result(id);
+            if let Some(q) = stop {
+                lock(&self.shared).stop_quest(q);
+            }
+        }
+    }
+
+    fn has_commands(&self) -> bool {
+        !lock(&self.shared).commands.is_empty()
+    }
+
+    // ---------------------------------------------------------- scheduling
+
+    /// Run scripts for up to `budget` of wall time (the original's
+    /// `fUpdateBudgetMS` per frame, see [`sky_papyrus::DEFAULT_UPDATE_BUDGET`]).
+    pub fn update(&mut self, budget: Duration) -> UpdateStats {
+        let start = Instant::now();
+        self.run(u64::MAX, Some((start, budget)))
+    }
+
+    /// Run scripts for up to `max_ops` instructions (deterministic).
+    pub fn run_ops(&mut self, max_ops: u64) -> UpdateStats {
+        self.run(max_ops, None)
+    }
+
+    fn run(&mut self, max_ops: u64, deadline: Option<(Instant, Duration)>) -> UpdateStats {
+        let mut total = UpdateStats::default();
+        let due = lock(&self.shared).due_updates();
+        for (handle, script, event) in due {
+            self.vm.send_event_to(handle, &script, event, vec![]);
+        }
+        loop {
+            self.apply_commands();
+            self.reap_fragments();
+            if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
+                break;
+            }
+            let s = self.vm.run_ops(SLICE_OPS.min(max_ops - total.ops));
+            total.ops += s.ops;
+            total.stacks_finished += s.stacks_finished;
+            if s.ops == 0 && !self.has_commands() {
+                self.reap_fragments();
+                if !self.has_commands() {
+                    break;
+                }
+            }
+        }
+        total
+    }
+
+    /// Advance the clocks latent waits count on (see [`Vm::advance_time`]).
+    /// Update registrations (`RegisterForUpdate` and friends) count on the
+    /// same clocks.
+    pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
+        self.vm.advance_time(real, menu_mode, game_hours);
+        lock(&self.shared).advance(real.as_secs_f64(), menu_mode, game_hours);
+    }
+
+    // ------------------------------------------------------------- queries
+
+    /// A quest's state; None when `id` is not a quest.
+    pub fn quest(&self, id: GlobalFormId) -> Option<QuestStatus> {
+        let mut st = lock(&self.shared);
+        st.quest_def(id)?;
+        Some(QuestStatus::from(&*st.quest_state(id)))
+    }
+
+    /// Engine-side `SetStage`; the fragment runs on the next update.
+    pub fn set_stage(&mut self, quest: GlobalFormId, stage: i32) -> bool {
+        lock(&self.shared).set_stage(quest, stage)
+    }
+
+    /// Engine-side `Start`; scripts run on the next update.
+    pub fn start_quest(&mut self, quest: GlobalFormId) -> bool {
+        lock(&self.shared).start_quest(quest, true)
+    }
+
+    /// The reference filling alias `alias` of `quest`.
+    pub fn alias_ref(&self, quest: GlobalFormId, alias: u32) -> Option<GlobalFormId> {
+        let mut st = lock(&self.shared);
+        let i = st.alias_slot(quest, alias)?;
+        st.aliases[i].filled
+    }
+
+    /// Whether a reference is disabled (enable parents included).
+    pub fn is_disabled(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).is_disabled(id)
+    }
+
+    /// A reference's current position.
+    pub fn position(&self, id: GlobalFormId) -> Option<[f32; 3]> {
+        lock(&self.shared).reference(id).map(|r| r.position)
+    }
+
+    /// A global variable's current value.
+    pub fn global(&self, id: GlobalFormId) -> Option<f32> {
+        lock(&self.shared).global(id)
+    }
+
+    /// Take the `Debug` messages (traces, notifications, message boxes):
+    /// the newest [`crate::MAX_MESSAGES`] since the last take.
+    pub fn take_messages(&mut self) -> Vec<Message> {
+        lock(&self.shared).take_messages()
+    }
+
+    /// Messages dropped so far because nobody took them in time.
+    pub fn messages_dropped(&self) -> u64 {
+        lock(&self.shared).messages_dropped
+    }
+
+    /// The player's reference (`Skyrim.esm:000014`).
+    pub fn player(&self) -> GlobalFormId {
+        lock(&self.shared).player
+    }
+
+    /// Quests currently running.
+    pub fn running_quests(&self) -> Vec<GlobalFormId> {
+        let st = lock(&self.shared);
+        let mut v: Vec<_> = st
+            .quests
+            .iter()
+            .filter(|(_, s)| s.running)
+            .map(|(&id, _)| id)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Handles this runtime attached scripts to.
+    pub fn attached_handles(&self) -> HashSet<Handle> {
+        self.attached.keys().copied().collect()
+    }
+}

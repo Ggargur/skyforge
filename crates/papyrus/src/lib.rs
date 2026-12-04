@@ -106,6 +106,10 @@ mod log;
 pub mod value;
 mod vm;
 
+/// Script builder for synthetic tests (feature `testutil`).
+#[cfg(feature = "testutil")]
+pub mod testutil;
+
 pub use link::LinkError;
 pub use log::*;
 pub use value::*;

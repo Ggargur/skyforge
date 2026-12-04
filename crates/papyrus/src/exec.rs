@@ -331,7 +331,7 @@ impl Vm {
         }
     }
 
-    fn cast(&mut self, v: Value, ty: &PType) -> Value {
+    pub(crate) fn cast(&mut self, v: Value, ty: &PType) -> Value {
         match ty {
             PType::Int => Value::Int(v.to_int()),
             PType::Float => Value::Float(v.to_float()),

@@ -1874,6 +1874,7 @@ name = "sky-papyrus"
 version = "0.1.0"
 dependencies = [
  "sky-bsa",
+ "sky-papyrus",
  "sky-pex",
  "thiserror 2.0.21",
 ]
@@ -1911,6 +1912,19 @@ dependencies = [
  "sky-vfs",
  "thiserror 2.0.21",
  "wgpu",
+]
+
+[[package]]
+name = "sky-runtime"
+version = "0.1.0"
+dependencies = [
+ "sky-esp",
+ "sky-loadorder",
+ "sky-papyrus",
+ "sky-records",
+ "sky-vfs",
+ "sky-world",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

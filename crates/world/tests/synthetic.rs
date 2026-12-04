@@ -413,3 +413,25 @@ fn mod_index_beyond_master_count_means_the_plugin_itself() {
     assert_eq!(s.instances[0].base, gid(0, 0x800));
     assert_eq!(&*s.instances[0].model, "meshes/a.nif");
 }
+
+#[test]
+fn records_by_signature_and_raw_record_access() {
+    let files = [("Base.esm", base_esm()), ("Mod.esp", mod_esp())];
+    let w = build(&files);
+    let stats = w.ids_with_signature(*b"STAT");
+    assert_eq!(stats, [gid(0, 0x800), gid(0, 0x803)]);
+    // Overridden refs appear once; deleted ones are still indexed.
+    let refs = w.ids_with_signature(*b"REFR");
+    assert!(refs.contains(&gid(1, 0x900)));
+    assert_eq!(refs.iter().filter(|&&r| r == gid(0, 0xA01)).count(), 1);
+    // The winning record's header facts and body.
+    let (info, len) = w
+        .with_record(gid(0, 0xA02), |info, body| (info, body.data().len()))
+        .expect("present")
+        .expect("decodes");
+    assert_eq!(info.signature.0, *b"REFR");
+    assert_eq!(info.plugin, 1);
+    assert_ne!(info.flags & DELETED, 0);
+    assert!(len > 0);
+    assert!(w.with_record(gid(0, 0x7777), |_, _| ()).is_none());
+}

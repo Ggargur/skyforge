@@ -1,7 +1,6 @@
 //! One test per opcode family, on synthetic scripts.
-mod common;
 
-use common::*;
+use sky_papyrus::testutil::*;
 use sky_papyrus::{Handle, ObjRef, Value};
 
 fn int(v: Value) -> i32 {

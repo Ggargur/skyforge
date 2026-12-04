@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sky_esp::{Entries, Entry, Group, GroupLabel, GroupType, Plugin, Record, Signature};
 use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
+use sky_records::RecordBody;
 
 use crate::error::{Error, Result};
 
@@ -80,6 +81,20 @@ pub struct WorldStats {
     pub worldspaces: usize,
     /// Distinct exterior cells over every worldspace.
     pub exterior_cells: usize,
+}
+
+/// Header facts of a winning record, given by [`World::with_record`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordInfo {
+    pub signature: Signature,
+    /// Record header flags (e.g. 0x20 deleted, 0x400 persistent, 0x800
+    /// initially disabled on references).
+    pub flags: u32,
+    /// Load-order position of the plugin holding the winning record; raw
+    /// FormIDs inside the body resolve against it.
+    pub plugin: usize,
+    /// Whether that plugin stores strings in string tables.
+    pub localized: bool,
 }
 
 /// Index over a whole load order. Build once, query many times.
@@ -468,6 +483,49 @@ impl<'a> World<'a> {
     /// The winning record for `id`, if any plugin defines it.
     pub fn record(&self, id: GlobalFormId) -> Option<Result<Record<'_>>> {
         self.records.get(&id).map(|&l| self.record_at(l))
+    }
+
+    /// Every FormID whose winning record has signature `sig`, sorted.
+    /// Only the 4-byte header tag is read, so this is cheap even for refs.
+    pub fn ids_with_signature(&self, sig: [u8; 4]) -> Vec<GlobalFormId> {
+        let mut ids: Vec<GlobalFormId> = self
+            .records
+            .iter()
+            .filter(|(_, l)| {
+                self.plugins.get(l.plugin as usize).is_some_and(|p| {
+                    let at = l.offset as usize;
+                    p.bytes().get(at..at + 4) == Some(&sig[..])
+                })
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Runs `f` on the winning record of `id` (header facts and the
+    /// decompressed body). `None` when no plugin defines `id`.
+    pub fn with_record<T>(
+        &self,
+        id: GlobalFormId,
+        f: impl FnOnce(RecordInfo, &RecordBody<'_>) -> T,
+    ) -> Option<Result<T>> {
+        let loc = *self.records.get(&id)?;
+        let run = || {
+            let rec = self.record_at(loc)?;
+            let body = RecordBody::new(&rec)?;
+            let info = RecordInfo {
+                signature: rec.signature(),
+                flags: rec.flags(),
+                plugin: loc.plugin as usize,
+                localized: self
+                    .plugins
+                    .get(loc.plugin as usize)
+                    .is_some_and(|p| p.header().is_localized()),
+            };
+            Ok(f(info, &body))
+        };
+        Some(run())
     }
 
     /// Plugin position (load order) of the winning definition of `id`.

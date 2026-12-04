@@ -1,8 +1,7 @@
 //! Tiny script builder for synthetic tests: assembles text code into a
 //! `sky_pex::Pex` and writes it with sky-pex's writer.
-#![allow(dead_code)]
 
-use sky_papyrus::{MemoryLog, MemorySource, Value, Vm};
+use crate::{MemoryLog, MemorySource, Value, Vm};
 use sky_pex::{
     DebugFunction, DebugFunctionKind, DebugInfo, Function, Instruction, NamedFunction, Object,
     Opcode, Pex, Property, PropertyBody, State, TypedName, Variable,
@@ -173,6 +172,9 @@ impl Script {
             props: vec![],
             funcs: vec![],
         }
+    }
+    pub fn name(&self) -> &str {
+        &self.name
     }
     pub fn extends(mut self, parent: &str) -> Self {
         self.parent = parent.into();

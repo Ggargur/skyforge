@@ -1,8 +1,7 @@
 //! Inheritance, states, events, latent natives, scheduling and limits.
-mod common;
 
-use common::*;
-use sky_papyrus::{Handle, LinkError, NativeResult, StackStatus, Value, Vm};
+use sky_papyrus::testutil::*;
+use sky_papyrus::{ArrayRef, Handle, LinkError, NativeResult, ObjRef, StackStatus, Value, Vm};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -603,6 +602,106 @@ fn inherited_variables_properties_and_detach() {
     vm.attach(Handle(5), "Pa").expect("attach");
     assert_eq!(vm.remove_object(Handle(5)), 2);
     assert_eq!(vm.send_event(Handle(5), "OnInit", vec![]), 0);
+}
+
+#[test]
+fn filled_properties_take_their_declared_type() {
+    // A quest form with two scripts; a property typed as the second one
+    // must reach it, not whichever script the engine's type finds first.
+    let base = Script::new("Quest");
+    let a = Script::new("QA").extends("Quest").var("x", "Int", "1");
+    let b = Script::new("QB")
+        .extends("Quest")
+        .var("::y_var", "Int", "5")
+        .auto_prop("Y", "Int", "::y_var");
+    let user = Script::new("User")
+        .var("::q_var", "QB", "none")
+        .auto_prop("Q", "QB", "::q_var")
+        .var("::qs_var", "QB[]", "none")
+        .auto_prop("QS", "QB[]", "::qs_var")
+        .var("::f_var", "Float", "0.0")
+        .auto_prop("F", "Float", "::f_var")
+        .func(
+            "",
+            "Read",
+            Func::new("Int")
+                .locals(&[("r", "Int")])
+                .code("PropGet Y ::q_var r\nReturn r"),
+        );
+    let (mut vm, log) = vm_with(&[base, a, b, user]);
+    vm.attach(Handle(1), "QA").expect("attach");
+    vm.attach(Handle(1), "QB").expect("attach");
+    let u = vm.attach(Handle(2), "User").expect("attach");
+    let quest = Value::Object(ObjRef::new(Handle(1), "Quest"));
+    assert!(vm.set_property(Handle(2), "User", "Q", quest.clone()));
+    assert!(vm.set_property(
+        Handle(2),
+        "User",
+        "QS",
+        Value::Array(ArrayRef::new(vec![quest, Value::Int(3)]))
+    ));
+    assert!(vm.set_property(Handle(2), "User", "F", Value::Int(2)));
+    let id = vm.call_method(u, "Read", vec![]);
+    vm.run_ops(1000);
+    assert!(
+        matches!(vm.take_result(id), Some(Value::Int(5))),
+        "{}",
+        log.text()
+    );
+    match vm.get_variable(Handle(2), "User", "::q_var") {
+        Some(Value::Object(o)) => assert_eq!(&*o.class, "QB"),
+        other => panic!("{other:?}"),
+    }
+    match vm.get_variable(Handle(2), "User", "::qs_var") {
+        Some(Value::Array(a)) => {
+            let e = a.elements();
+            assert!(matches!(&e[0], Value::Object(o) if &*o.class == "QB"));
+            assert!(matches!(e[1], Value::None), "not a QB: None");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        vm.get_variable(Handle(2), "User", "::f_var"),
+        Some(Value::Float(f)) if f == 2.0
+    ));
+}
+
+#[test]
+fn filling_a_property_whose_type_cannot_load_fails_with_a_warning() {
+    let user = Script::new("User2")
+        .var("::m_var", "MissingType", "none")
+        .auto_prop("M", "MissingType", "::m_var");
+    let (mut vm, log) = vm_with(&[user]);
+    vm.attach(Handle(3), "User2").expect("attach");
+    let v = Value::Object(ObjRef::new(Handle(1), "Form"));
+    assert!(!vm.set_property(Handle(3), "User2", "M", v));
+    let e = log.entries();
+    assert_eq!(e.len(), 1, "{}", log.text());
+    assert_eq!(e[0].severity, sky_papyrus::Severity::Warning);
+    assert!(e[0].message.contains("MissingType"), "{}", e[0].message);
+}
+
+#[test]
+fn targeted_events_reach_one_script_and_its_children() {
+    let a = Script::new("EA").func(
+        "",
+        "OnPing",
+        Func::new("None").locals(&nl()).code(&note("a")),
+    );
+    let b = Script::new("EB").func(
+        "",
+        "OnPing",
+        Func::new("None").locals(&nl()).code(&note("b")),
+    );
+    let c = Script::new("EC").extends("EB");
+    let (mut vm, _log) = vm_with(&[a, b, c, recorder()]);
+    let notes = install_recorder(&mut vm);
+    vm.attach(Handle(9), "EA").expect("attach");
+    vm.attach(Handle(9), "EC").expect("attach");
+    assert_eq!(vm.send_event_to(Handle(9), "EB", "OnPing", vec![]), 1);
+    assert_eq!(vm.send_event_to(Handle(9), "Nope", "OnPing", vec![]), 0);
+    vm.run_ops(10_000);
+    assert_eq!(*notes.lock().unwrap(), ["b"]);
 }
 
 #[test]

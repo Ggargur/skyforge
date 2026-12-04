@@ -1,0 +1,145 @@
+//! New-game startup over the vanilla masters. Run with
+//! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test real_data -- --ignored --nocapture`.
+//!
+//! Scripts come from the vanilla archives only (no loose files), so mods
+//! in the Data folder do not change the numbers.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sky_papyrus::{MemoryLog, ScriptSource};
+use sky_runtime::{Runtime, summarize_log};
+use sky_vfs::Vfs;
+use sky_world::World;
+
+const MASTERS: [&str; 5] = [
+    "Skyrim.esm",
+    "Update.esm",
+    "Dawnguard.esm",
+    "HearthFires.esm",
+    "Dragonborn.esm",
+];
+
+struct VfsScripts(Vfs);
+
+impl ScriptSource for VfsScripts {
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        let path = format!("scripts/{}.pex", name.to_ascii_lowercase());
+        self.0.read(&path).ok().map(|d| d.into_owned())
+    }
+}
+
+fn top<K: std::fmt::Display>(m: &BTreeMap<K, usize>, n: usize) -> Vec<String> {
+    let mut v: Vec<_> = m.iter().collect();
+    v.sort_by(|a, b| b.1.cmp(a.1));
+    v.iter()
+        .take(n)
+        .map(|(k, c)| format!("{c:>6} {k}"))
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn new_game_startup_over_vanilla_masters() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let t = Instant::now();
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let vfs = Vfs::builder()
+        .archives(
+            [
+                "Skyrim - Misc.bsa",
+                "Update.bsa",
+                "Dawnguard.bsa",
+                "HearthFires.bsa",
+                "Dragonborn.bsa",
+            ]
+            .iter()
+            .map(|n| dir.join(n))
+            .filter(|p| p.exists()),
+        )
+        .build()
+        .expect("vfs");
+    let log = MemoryLog::default();
+    let mut rt = Runtime::new(world, VfsScripts(vfs), log.clone());
+    eprintln!("world + vfs in {:?}", t.elapsed());
+
+    let t = Instant::now();
+    let report = rt.start_new_game().expect("startup");
+    eprintln!("startup in {:?}: {report:?}", t.elapsed());
+
+    // 600 frames (10 s at 60 fps), a fixed instruction budget per frame so
+    // the counts are reproducible.
+    let t = Instant::now();
+    let mut ops = 0;
+    for _ in 0..600 {
+        rt.advance_time(
+            Duration::from_secs_f64(1.0 / 60.0),
+            false,
+            1.0 / 60.0 / 3600.0 * 20.0,
+        );
+        ops += rt.run_ops(200_000).ops;
+    }
+    eprintln!("600 frames, {ops} instructions in {:?}", t.elapsed());
+
+    let stats = rt.stats().clone();
+    let summary = summarize_log(&log.entries());
+    let unbound_calls: usize = summary.unbound_natives.values().sum();
+    eprintln!(
+        "quests running {}, scripts attached {}, missing scripts {} ({} distinct), unfilled properties {}, fragments run {}",
+        rt.running_quests().len(),
+        stats.scripts_attached,
+        stats.missing_scripts.values().sum::<usize>(),
+        stats.missing_scripts.len(),
+        stats.unfilled_properties.values().sum::<usize>(),
+        stats.fragments_run,
+    );
+    eprintln!(
+        "log: {} errors ({} unbound-native calls over {} natives), {} warnings",
+        summary.errors,
+        unbound_calls,
+        summary.unbound_natives.len(),
+        summary.warnings
+    );
+    eprintln!("top unbound natives:");
+    for l in top(&summary.unbound_natives, 40) {
+        eprintln!("{l}");
+    }
+    eprintln!("other errors:");
+    for l in top(&summary.by_message, 25) {
+        eprintln!("{l}");
+    }
+    if std::env::var_os("SKY_RUNTIME_SAMPLES").is_some() {
+        let mut seen = std::collections::HashSet::new();
+        for e in log.entries() {
+            if !e.message.starts_with("Unbound") && seen.insert(e.message.clone()) {
+                eprintln!("sample: {}", e.render());
+            }
+        }
+    }
+    eprintln!("missing scripts: {:?}", top(&stats.missing_scripts, 10));
+    eprintln!(
+        "unfilled properties: {:?}",
+        top(&stats.unfilled_properties, 15)
+    );
+    for e in rt.data_errors().iter().take(10) {
+        eprintln!("data error: {e}");
+    }
+    // Errors from implemented natives would show up as non-"unbound"
+    // native errors; vanilla scripts must not trigger any.
+    let native_errors: usize = log
+        .entries()
+        .iter()
+        .filter(|e| {
+            !e.message.starts_with("Unbound native")
+                && e.stack.first().is_some_and(|f| f.contains("\"<native>\""))
+        })
+        .count();
+    eprintln!("errors raised by implemented natives: {native_errors}");
+    assert!(report.started > 0);
+    assert!(stats.scripts_attached > 0);
+}

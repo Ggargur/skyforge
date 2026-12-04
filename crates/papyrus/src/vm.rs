@@ -552,7 +552,12 @@ impl Vm {
     /// Fill an auto property (own or inherited) without running code, as
     /// the engine does with VMAD property values on load. Returns false
     /// when there is no such auto property (function-backed properties are
-    /// not filled).
+    /// not filled). The value is cast to the property's declared type, as
+    /// the engine assigns it: an object becomes that script type (so a form
+    /// carrying several scripts is seen through the right one), or None
+    /// when the object is not one; array elements are cast likewise. A
+    /// property whose object type cannot be loaded is not filled (false,
+    /// with a warning).
     pub fn set_property(&mut self, handle: Handle, script: &str, prop: &str, v: Value) -> bool {
         let Some(i) = self.instance_of(handle, script) else {
             return false;
@@ -562,20 +567,60 @@ impl Vm {
             .chain
             .iter()
             .enumerate()
-            .find_map(|(depth, &c)| self.classes[c].props.get(&key).map(|p| (depth, p.auto_var)));
-        match found {
-            Some((depth, Some(slot))) => match self.instances[i]
-                .blocks
-                .get_mut(depth)
-                .and_then(|b| b.get_mut(slot as usize))
-            {
-                Some(x) => {
-                    *x = v;
-                    true
-                }
-                None => false,
+            .find_map(|(depth, &c)| {
+                self.classes[c]
+                    .props
+                    .get(&key)
+                    .map(|p| (depth, c, p.auto_var))
+            });
+        let Some((depth, class, Some(slot))) = found else {
+            return false;
+        };
+        let Some(ty) = self.classes[class]
+            .vars
+            .get(slot as usize)
+            .map(|var| var.1.clone())
+        else {
+            return false;
+        };
+        let object_type = match &ty {
+            crate::value::PType::Object(c) => Some(c.clone()),
+            crate::value::PType::Array(e) => match &**e {
+                crate::value::PType::Object(c) => Some(c.clone()),
+                _ => None,
             },
-            _ => false,
+            _ => None,
+        };
+        if let Some(c) = object_type
+            && self.class_id(&c).is_err()
+        {
+            self.log.log(LogEntry {
+                severity: Severity::Warning,
+                message: format!(
+                    "Property {prop} on {script} has type {c}, which could not be loaded; not filled"
+                ),
+                stack: Vec::new(),
+            });
+            return false;
+        }
+        let v = match (&ty, v) {
+            (crate::value::PType::Array(elem), Value::Array(a)) => {
+                let items: Vec<Value> = a.elements().clone();
+                let cast = items.into_iter().map(|x| self.cast(x, elem)).collect();
+                Value::Array(crate::value::ArrayRef::new(cast))
+            }
+            (ty, v) => self.cast(v, ty),
+        };
+        match self.instances[i]
+            .blocks
+            .get_mut(depth)
+            .and_then(|b| b.get_mut(slot as usize))
+        {
+            Some(x) => {
+                *x = v;
+                true
+            }
+            None => false,
         }
     }
 
@@ -779,6 +824,32 @@ impl Vm {
     /// is in then (current state, empty state, then parents); a script with
     /// no handler in that state does nothing. Returns how many were queued.
     pub fn send_event(&mut self, handle: Handle, name: &str, args: Vec<Value>) -> usize {
+        self.queue_event(handle, None, name, args)
+    }
+
+    /// Like [`Vm::send_event`], but only to the scripts on `handle` that are
+    /// or derive from `script` (e.g. the script that registered for an
+    /// update). An unknown script reaches nothing.
+    pub fn send_event_to(
+        &mut self,
+        handle: Handle,
+        script: &str,
+        name: &str,
+        args: Vec<Value>,
+    ) -> usize {
+        let Ok(c) = self.class_id(script) else {
+            return 0;
+        };
+        self.queue_event(handle, Some(c), name, args)
+    }
+
+    fn queue_event(
+        &mut self,
+        handle: Handle,
+        only: Option<ClassId>,
+        name: &str,
+        args: Vec<Value>,
+    ) -> usize {
         let Some(e) = self.objects.get(&handle) else {
             return 0;
         };
@@ -786,6 +857,9 @@ impl Vm {
         let mut targets = Vec::new();
         for &i in &e.instances {
             let inst = &self.instances[i];
+            if only.is_some_and(|c| !inst.chain.contains(&c)) {
+                continue;
+            }
             let handler = inst.chain.iter().find_map(|&c| {
                 self.classes[c]
                     .states
