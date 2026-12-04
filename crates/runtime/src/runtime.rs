@@ -237,7 +237,10 @@ impl Runtime {
         for (quest, stage) in d.stages {
             self.stage_set(quest, stage);
         }
-        let st = lock(&self.shared);
+        let mut st = lock(&self.shared);
+        // Build the lazy indexes now, on the caller's startup thread, so no
+        // frame of the game loop pays for them.
+        st.ensure_relationships();
         report.unfilled_aliases = st.unfilled_aliases;
         report.data_errors = st.data_errors.len();
         Ok(report)
@@ -590,13 +593,21 @@ impl Runtime {
         for (handle, script, event) in due {
             self.vm.send_event_to(handle, &script, event, vec![]);
         }
+        let mut first = true;
         loop {
             self.apply_commands();
             self.reap_fragments();
             if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
                 break;
             }
-            let s = self.vm.run_ops(SLICE_OPS.min(max_ops - total.ops));
+            // Sleeping stacks wake once per update: a wait of zero seconds
+            // ends at the next update, not at the next slice of this one.
+            let slice = SLICE_OPS.min(max_ops - total.ops);
+            let s = if std::mem::take(&mut first) {
+                self.vm.run_ops(slice)
+            } else {
+                self.vm.run_ops_resume(slice)
+            };
             total.ops += s.ops;
             total.stacks_finished += s.stacks_finished;
             if s.ops == 0 && !self.has_commands() {

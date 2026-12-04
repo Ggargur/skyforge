@@ -61,6 +61,13 @@ fn cell_watch() -> Script {
     Script::new("CellWatch")
         .extends("ObjectReference")
         .var("::loads", "Int", "0")
+        .var("::spins", "Int", "0")
+        // A loop that waits zero seconds each round, as polling scripts do.
+        .func(
+            "",
+            "Spin",
+            event("IAdd ::spins ::spins 1\nCallStatic Utility Wait ::NoneVar 0.0\nJmp -2"),
+        )
         .func(
             "",
             "OnInit",
@@ -93,7 +100,16 @@ fn cell_watch() -> Script {
 fn runtime() -> (Runtime, MemoryLog) {
     let world = world_of(vec![("Cells.esm", plugin())]);
     let mut src = MemorySource::default();
-    for s in library().iter().chain([cell_watch()].iter()) {
+    let utility = Script::new("Utility").func(
+        "",
+        "Wait",
+        Func::new("None").params(&[("f", "Float")]).native().global(),
+    );
+    for s in library()
+        .iter()
+        .filter(|s| s.name() != "Utility")
+        .chain([cell_watch(), utility].iter())
+    {
         src.insert(s.name(), s.build());
     }
     let log = MemoryLog::default();
@@ -299,4 +315,27 @@ fn the_host_sets_globals_and_the_player_placement() {
 fn the_runtime_can_move_between_threads() {
     fn send<T: Send>() {}
     send::<Runtime>();
+}
+
+/// `Utility.Wait(0)` ends at the next update, not at the next slice: a
+/// polling loop must not spin through the whole frame budget.
+#[test]
+fn a_zero_wait_resumes_on_the_next_update_not_within_the_same_one() {
+    let (mut rt, _log) = runtime();
+    rt.reference_loaded(gid(WATCHED));
+    rt.run_ops(1_000_000);
+    let handle = form_handle(gid(WATCHED));
+    let spins = |rt: &Runtime| {
+        rt.vm()
+            .get_variable(handle, "CellWatch", "::spins")
+            .map(|v| v.to_int())
+    };
+    rt.vm_mut()
+        .call_method(ObjRef::new(handle, "CellWatch"), "Spin", vec![]);
+    rt.run_ops(1_000_000);
+    assert_eq!(spins(&rt), Some(1));
+    rt.run_ops(1_000_000);
+    assert_eq!(spins(&rt), Some(2));
+    rt.update(Duration::from_millis(5));
+    assert_eq!(spins(&rt), Some(3));
 }
