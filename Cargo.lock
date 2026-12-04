@@ -1801,6 +1801,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-conditions"
+version = "0.1.0"
+dependencies = [
+ "sky-loadorder",
+ "sky-records",
+ "sky-world",
+]
+
+[[package]]
 name = "sky-dds"
 version = "0.1.0"
 dependencies = [

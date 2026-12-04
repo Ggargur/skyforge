@@ -1,0 +1,364 @@
+//! The evaluator: grouping, run-on targets, comparison and the functions.
+
+use std::collections::BTreeMap;
+
+use sky_loadorder::GlobalFormId;
+use sky_records::condition::RunOn;
+
+use crate::cond::{Against, Cond, Param};
+
+/// Longest parent-location chain followed (guards against cycles).
+const MAX_LOCATION_DEPTH: usize = 64;
+
+/// What conditions ask of the game. Every method has a default (no data:
+/// false, 0, None), so an implementor answers only what it models; the
+/// defaults are the documented results until the engine part exists.
+#[allow(unused_variables)]
+pub trait Queries {
+    /// A global variable's current value.
+    fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
+        None
+    }
+    /// A quest's current stage (0 before any).
+    fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
+        0
+    }
+    fn quest_stage_done(&mut self, quest: GlobalFormId, stage: i32) -> bool {
+        false
+    }
+    fn quest_running(&mut self, quest: GlobalFormId) -> bool {
+        false
+    }
+    fn quest_completed(&mut self, quest: GlobalFormId) -> bool {
+        false
+    }
+    /// A variable of the quest's attached scripts (`GetVMQuestVariable`;
+    /// the name as stored, e.g. `::Done_var`), as a number.
+    fn quest_variable(&mut self, quest: GlobalFormId, name: &str) -> Option<f32> {
+        None
+    }
+    /// The reference in alias `alias` of the quest being evaluated.
+    fn alias_ref(&mut self, alias: i32) -> Option<GlobalFormId> {
+        None
+    }
+    /// The location in location alias `alias` of the quest being evaluated.
+    fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
+        None
+    }
+    /// The base object of a reference; None for anything else.
+    fn base_object(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn is_disabled(&mut self, reference: GlobalFormId) -> bool {
+        false
+    }
+    fn is_dead(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// Rank in `faction`; None (or a negative rank) when not a member.
+    fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
+        None
+    }
+    fn race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// Whether the actor's race is a child race.
+    fn is_child(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    fn level(&mut self, actor: GlobalFormId) -> Option<i32> {
+        None
+    }
+    /// Keywords of a form; a reference has its base object's.
+    fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
+        false
+    }
+    /// Location ref types of a reference (`XLRT`).
+    fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
+        Vec::new()
+    }
+    /// Whether a location has a special reference of `ref_type`.
+    fn location_has_ref_type(&mut self, location: GlobalFormId, ref_type: GlobalFormId) -> bool {
+        false
+    }
+    fn item_count(&mut self, reference: GlobalFormId, item: GlobalFormId) -> i32 {
+        0
+    }
+    fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        None
+    }
+    /// How many actors with this base have died.
+    fn dead_count(&mut self, base: GlobalFormId) -> i32 {
+        0
+    }
+    /// The cell a reference is in.
+    fn cell(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    /// The linked reference (`XLKR`) with `keyword` (None: without one).
+    fn linked_ref(
+        &mut self,
+        reference: GlobalFormId,
+        keyword: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        None
+    }
+    fn combat_target(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    /// `GetRandomPercent`: 0 to 99.
+    fn random_percent(&mut self) -> i32 {
+        0
+    }
+}
+
+/// The subject and target of an evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Subjects {
+    pub subject: Option<GlobalFormId>,
+    pub target: Option<GlobalFormId>,
+}
+
+impl Subjects {
+    pub fn subject(subject: Option<GlobalFormId>) -> Subjects {
+        Subjects {
+            subject,
+            target: None,
+        }
+    }
+}
+
+/// The condition functions this crate evaluates, by index.
+pub const IMPLEMENTED: &[u16] = &[
+    14, 35, 46, 47, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 136, 359, 360, 365, 543,
+    560, 561, 562, 563, 565, 566, 567, 605, 610, 629,
+];
+
+/// Evaluates condition lists and counts the functions it does not know.
+#[derive(Debug, Clone, Default)]
+pub struct Evaluator {
+    unknown: BTreeMap<String, usize>,
+}
+
+impl Evaluator {
+    pub fn new() -> Evaluator {
+        Evaluator::default()
+    }
+
+    /// Unknown functions met, by name, with how often each was evaluated.
+    pub fn unknown_functions(&self) -> &BTreeMap<String, usize> {
+        &self.unknown
+    }
+
+    /// Whether `conditions` pass. Consecutive conditions with the OR flag
+    /// form a group with the condition after them; a group passes when
+    /// one member does, and the list passes when every group does (OR
+    /// binds tighter than AND). An empty list passes. Evaluation stops as
+    /// soon as the result is known.
+    pub fn evaluate(&mut self, conditions: &[Cond], who: Subjects, q: &mut dyn Queries) -> bool {
+        let mut group = false;
+        for (i, c) in conditions.iter().enumerate() {
+            if !group {
+                group = self.evaluate_one(c, who, q);
+            }
+            let last = i + 1 == conditions.len();
+            if !c.or || last {
+                if !group {
+                    return false;
+                }
+                group = false;
+            }
+        }
+        true
+    }
+
+    /// One condition on its own (its OR flag is ignored).
+    pub fn evaluate_one(&mut self, c: &Cond, who: Subjects, q: &mut dyn Queries) -> bool {
+        let Some(op) = c.operator else {
+            return false;
+        };
+        let (subject, target) = if c.swap_subject_target {
+            (who.target, who.subject)
+        } else {
+            (who.subject, who.target)
+        };
+        let on = match c.run_on {
+            RunOn::Subject => subject,
+            RunOn::Target => target,
+            RunOn::Reference => c.reference,
+            RunOn::CombatTarget => subject.and_then(|s| q.combat_target(s)),
+            RunOn::LinkedReference => subject.and_then(|s| q.linked_ref(s, None)),
+            RunOn::QuestAlias => q.alias_ref(c.param3),
+            RunOn::PackageData | RunOn::EventData | RunOn::Unknown(_) => None,
+        };
+        let Some(value) = function(c, on, q) else {
+            *self.unknown.entry(c.function_name()).or_default() += 1;
+            return true;
+        };
+        let against = match c.against {
+            Against::Float(f) => f,
+            Against::Global(g) => g.and_then(|g| q.global_value(g)).unwrap_or(0.0),
+        };
+        op.compare(value, against)
+    }
+}
+
+fn b(v: bool) -> f32 {
+    if v { 1.0 } else { 0.0 }
+}
+
+fn form(p: &Param) -> Option<GlobalFormId> {
+    match p {
+        Param::Form(f) => *f,
+        _ => None,
+    }
+}
+
+fn number(p: &Param) -> i32 {
+    match p {
+        Param::Number(n) | Param::Alias(n) | Param::Packdata(n) => *n,
+        Param::Raw(r) => *r as i32,
+        _ => 0,
+    }
+}
+
+/// A form parameter, or the reference in an alias parameter.
+fn reference(p: &Param, q: &mut dyn Queries) -> Option<GlobalFormId> {
+    match p {
+        Param::Alias(a) => q.alias_ref(*a),
+        _ => form(p),
+    }
+}
+
+/// Whether `loc` is `target` or one of its descendants.
+fn within(q: &mut dyn Queries, loc: Option<GlobalFormId>, target: Option<GlobalFormId>) -> bool {
+    let (Some(mut cur), Some(target)) = (loc, target) else {
+        return false;
+    };
+    for _ in 0..MAX_LOCATION_DEPTH {
+        if cur == target {
+            return true;
+        }
+        match q.parent_location(cur) {
+            Some(p) => cur = p,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// The function's value on `on`; None for a function this crate does not
+/// evaluate. Functions of the subject give 0 when there is none.
+fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f32> {
+    let [p1, p2] = &c.params;
+    let on_ref = |q: &mut dyn Queries, f: &dyn Fn(&mut dyn Queries, GlobalFormId) -> f32| {
+        on.map_or(0.0, |s| f(q, s))
+    };
+    Some(match c.function {
+        // GetActorValue: no actor values yet.
+        14 => on_ref(q, &|q, s| q.actor_value(s, number(p1)).unwrap_or(0.0)),
+        35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
+        46 => on_ref(q, &|q, s| b(q.is_dead(s))),
+        47 => match form(p1) {
+            Some(item) => on_ref(q, &|q, s| q.item_count(s, item) as f32),
+            None => 0.0,
+        },
+        56 => b(form(p1).is_some_and(|quest| q.quest_running(quest))),
+        58 => form(p1).map_or(0.0, |quest| q.quest_stage(quest) as f32),
+        59 => b(form(p1).is_some_and(|quest| q.quest_stage_done(quest, number(p2)))),
+        67 => {
+            let cell = form(p1);
+            b(cell.is_some() && on.and_then(|s| q.cell(s)) == cell)
+        }
+        69 => {
+            let race = form(p1);
+            b(race.is_some() && on.and_then(|s| q.race(s)) == race)
+        }
+        70 => {
+            let female = on.and_then(|s| q.is_female(s));
+            b(female.is_some_and(|f| i32::from(f) == number(p1)))
+        }
+        71 => b(match (on, form(p1)) {
+            (Some(s), Some(f)) => q.faction_rank(s, f).is_some_and(|r| r >= 0),
+            _ => false,
+        }),
+        // GetIsID: the subject's base object (or the subject itself).
+        72 => b(match (on, form(p1)) {
+            (Some(s), Some(id)) => s == id || q.base_object(s) == Some(id),
+            _ => false,
+        }),
+        73 => match (on, form(p1)) {
+            (Some(s), Some(f)) => q.faction_rank(s, f).filter(|r| *r >= 0).unwrap_or(-1) as f32,
+            _ => -1.0,
+        },
+        74 => form(p1).and_then(|g| q.global_value(g)).unwrap_or(0.0),
+        77 => q.random_percent() as f32,
+        80 => on_ref(q, &|q, s| q.level(s).unwrap_or(0) as f32),
+        84 => form(p1).map_or(0.0, |base| q.dead_count(base) as f32),
+        136 => {
+            let r = reference(p1, q);
+            b(r.is_some() && on == r)
+        }
+        359 => {
+            let loc = on.and_then(|s| q.current_location(s));
+            b(within(q, loc, form(p1)))
+        }
+        360 => {
+            let loc = on.and_then(|s| q.current_location(s));
+            let target = q.alias_location(number(p1));
+            b(within(q, loc, target))
+        }
+        365 => on_ref(q, &|q, s| b(q.is_child(s))),
+        543 => b(form(p1).is_some_and(|quest| q.quest_completed(quest))),
+        560 | 562 => match form(p1) {
+            Some(k) => on_ref(q, &|q, s| b(q.has_keyword(s, k))),
+            None => 0.0,
+        },
+        561 => match form(p1) {
+            Some(t) => on_ref(q, &|q, s| b(q.ref_types(s).contains(&t))),
+            None => 0.0,
+        },
+        563 => match form(p1) {
+            Some(t) => on_ref(q, &|q, s| b(q.location_has_ref_type(s, t))),
+            None => 0.0,
+        },
+        565 => {
+            let loc = on.and_then(|s| q.editor_location(s));
+            b(within(q, loc, form(p1)))
+        }
+        566 => {
+            let r = q.alias_ref(number(p1));
+            b(r.is_some() && on == r)
+        }
+        567 => {
+            let loc = on.and_then(|s| q.editor_location(s));
+            let target = q.alias_location(number(p1));
+            b(within(q, loc, target))
+        }
+        605 => {
+            let loc = q.alias_location(number(p1));
+            b(loc.is_some() && loc == form(p2))
+        }
+        610 => match (q.alias_location(number(p1)), form(p2)) {
+            (Some(l), Some(k)) => b(q.has_keyword(l, k)),
+            _ => 0.0,
+        },
+        629 => match (form(p1), p2) {
+            (Some(quest), Param::String(name)) => q.quest_variable(quest, name).unwrap_or(0.0),
+            _ => 0.0,
+        },
+        _ => return None,
+    })
+}

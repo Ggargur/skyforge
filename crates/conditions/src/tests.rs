@@ -1,0 +1,444 @@
+//! Evaluator tests over synthetic `CTDA` bytes and a mock game.
+
+use std::collections::{HashMap, HashSet};
+
+use sky_loadorder::GlobalFormId;
+use sky_records::condition::{
+    Condition, FLAG_OR, FLAG_SWAP_SUBJECT_TARGET, FLAG_USE_ALIASES, FLAG_USE_GLOBAL,
+};
+
+use crate::*;
+
+const EQ: u8 = 0x00;
+const NE: u8 = 0x20;
+const GT: u8 = 0x40;
+const GE: u8 = 0x60;
+const LT: u8 = 0x80;
+
+fn g(local: u32) -> GlobalFormId {
+    GlobalFormId::new(0, local)
+}
+
+struct C {
+    kind: u8,
+    value: f32,
+    global: Option<u32>,
+    function: u16,
+    p1: u32,
+    p2: u32,
+    run_on: u32,
+    reference: u32,
+    p3: i32,
+    cis2: Option<&'static str>,
+}
+
+fn c(function: u16, kind: u8, value: f32) -> C {
+    C {
+        kind,
+        value,
+        global: None,
+        function,
+        p1: 0,
+        p2: 0,
+        run_on: 0,
+        reference: 0,
+        p3: -1,
+        cis2: None,
+    }
+}
+
+impl C {
+    fn p1(mut self, p: u32) -> C {
+        self.p1 = p;
+        self
+    }
+    fn p2(mut self, p: u32) -> C {
+        self.p2 = p;
+        self
+    }
+    fn or(mut self) -> C {
+        self.kind |= FLAG_OR;
+        self
+    }
+    fn flag(mut self, f: u8) -> C {
+        self.kind |= f;
+        self
+    }
+    fn run_on(mut self, r: u32, reference: u32, p3: i32) -> C {
+        self.run_on = r;
+        self.reference = reference;
+        self.p3 = p3;
+        self
+    }
+    fn global(mut self, glob: u32) -> C {
+        self.kind |= FLAG_USE_GLOBAL;
+        self.global = Some(glob);
+        self
+    }
+    fn cis2(mut self, s: &'static str) -> C {
+        self.cis2 = Some(s);
+        self
+    }
+    fn build(&self) -> Cond {
+        let mut d = vec![self.kind, 0, 0, 0];
+        d.extend(match self.global {
+            Some(glob) => glob.to_le_bytes(),
+            None => self.value.to_le_bytes(),
+        });
+        d.extend(self.function.to_le_bytes());
+        d.extend([0, 0]);
+        d.extend(self.p1.to_le_bytes());
+        d.extend(self.p2.to_le_bytes());
+        d.extend(self.run_on.to_le_bytes());
+        d.extend(self.reference.to_le_bytes());
+        d.extend(self.p3.to_le_bytes());
+        let mut cond = Condition::decode(&d).expect("ctda");
+        if let Some(s) = self.cis2 {
+            let mut v = s.as_bytes().to_vec();
+            v.push(0);
+            cond.cis2 = Some(v.into());
+        }
+        Cond::resolve(&cond, |f| Some(g(f.0)))
+    }
+}
+
+#[derive(Default)]
+struct Mock {
+    globals: HashMap<GlobalFormId, f32>,
+    stages: HashMap<GlobalFormId, i32>,
+    done: HashSet<(GlobalFormId, i32)>,
+    running: HashSet<GlobalFormId>,
+    completed: HashSet<GlobalFormId>,
+    vars: HashMap<(GlobalFormId, String), f32>,
+    aliases: HashMap<i32, GlobalFormId>,
+    location_aliases: HashMap<i32, GlobalFormId>,
+    bases: HashMap<GlobalFormId, GlobalFormId>,
+    disabled: HashSet<GlobalFormId>,
+    dead: HashSet<GlobalFormId>,
+    ranks: HashMap<(GlobalFormId, GlobalFormId), i32>,
+    races: HashMap<GlobalFormId, GlobalFormId>,
+    female: HashSet<GlobalFormId>,
+    children: HashSet<GlobalFormId>,
+    levels: HashMap<GlobalFormId, i32>,
+    keywords: HashSet<(GlobalFormId, GlobalFormId)>,
+    ref_types: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    loc_ref_types: HashSet<(GlobalFormId, GlobalFormId)>,
+    cells: HashMap<GlobalFormId, GlobalFormId>,
+    current: HashMap<GlobalFormId, GlobalFormId>,
+    editor: HashMap<GlobalFormId, GlobalFormId>,
+    parents: HashMap<GlobalFormId, GlobalFormId>,
+    linked: HashMap<GlobalFormId, GlobalFormId>,
+    random: i32,
+}
+
+impl Queries for Mock {
+    fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
+        self.globals.get(&global).copied()
+    }
+    fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
+        self.stages.get(&quest).copied().unwrap_or(0)
+    }
+    fn quest_stage_done(&mut self, quest: GlobalFormId, stage: i32) -> bool {
+        self.done.contains(&(quest, stage))
+    }
+    fn quest_running(&mut self, quest: GlobalFormId) -> bool {
+        self.running.contains(&quest)
+    }
+    fn quest_completed(&mut self, quest: GlobalFormId) -> bool {
+        self.completed.contains(&quest)
+    }
+    fn quest_variable(&mut self, quest: GlobalFormId, name: &str) -> Option<f32> {
+        self.vars.get(&(quest, name.to_owned())).copied()
+    }
+    fn alias_ref(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.aliases.get(&alias).copied()
+    }
+    fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.location_aliases.get(&alias).copied()
+    }
+    fn base_object(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+        self.bases.get(&r).copied()
+    }
+    fn is_disabled(&mut self, r: GlobalFormId) -> bool {
+        self.disabled.contains(&r)
+    }
+    fn is_dead(&mut self, r: GlobalFormId) -> bool {
+        self.dead.contains(&r)
+    }
+    fn faction_rank(&mut self, a: GlobalFormId, f: GlobalFormId) -> Option<i32> {
+        self.ranks.get(&(a, f)).copied()
+    }
+    fn race(&mut self, a: GlobalFormId) -> Option<GlobalFormId> {
+        self.races.get(&a).copied()
+    }
+    fn is_female(&mut self, a: GlobalFormId) -> Option<bool> {
+        self.races
+            .contains_key(&a)
+            .then(|| self.female.contains(&a))
+    }
+    fn is_child(&mut self, a: GlobalFormId) -> bool {
+        self.children.contains(&a)
+    }
+    fn level(&mut self, a: GlobalFormId) -> Option<i32> {
+        self.levels.get(&a).copied()
+    }
+    fn has_keyword(&mut self, f: GlobalFormId, k: GlobalFormId) -> bool {
+        self.keywords.contains(&(f, k))
+    }
+    fn ref_types(&mut self, r: GlobalFormId) -> Vec<GlobalFormId> {
+        self.ref_types.get(&r).cloned().unwrap_or_default()
+    }
+    fn location_has_ref_type(&mut self, l: GlobalFormId, t: GlobalFormId) -> bool {
+        self.loc_ref_types.contains(&(l, t))
+    }
+    fn cell(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+        self.cells.get(&r).copied()
+    }
+    fn current_location(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+        self.current.get(&r).copied()
+    }
+    fn editor_location(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+        self.editor.get(&r).copied()
+    }
+    fn parent_location(&mut self, l: GlobalFormId) -> Option<GlobalFormId> {
+        self.parents.get(&l).copied()
+    }
+    fn linked_ref(&mut self, r: GlobalFormId, _: Option<GlobalFormId>) -> Option<GlobalFormId> {
+        self.linked.get(&r).copied()
+    }
+    fn random_percent(&mut self) -> i32 {
+        self.random
+    }
+}
+
+fn eval(m: &mut Mock, subject: Option<u32>, list: &[C]) -> bool {
+    let conds: Vec<Cond> = list.iter().map(C::build).collect();
+    Evaluator::new().evaluate(&conds, Subjects::subject(subject.map(g)), m)
+}
+
+const QUEST: u32 = 0xD00;
+const ACTOR: u32 = 0xA00;
+
+#[test]
+fn or_binds_tighter_than_and() {
+    let mut m = Mock::default();
+    m.stages.insert(g(QUEST), 10);
+    let stage_is = |s: f32| c(58, EQ, s).p1(QUEST);
+    // A AND (B OR C) AND D with A, C, D true and B false.
+    assert!(eval(
+        &mut m,
+        None,
+        &[
+            stage_is(10.0),
+            stage_is(5.0).or(),
+            stage_is(10.0),
+            stage_is(10.0)
+        ]
+    ));
+    // (B OR B) AND A fails.
+    assert!(!eval(
+        &mut m,
+        None,
+        &[stage_is(5.0).or(), stage_is(5.0), stage_is(10.0)]
+    ));
+    // A OR B with only the second true; the last OR flag joins nothing.
+    assert!(eval(
+        &mut m,
+        None,
+        &[stage_is(5.0).or(), stage_is(10.0).or()]
+    ));
+    // B AND (A OR B): the first group fails.
+    assert!(!eval(
+        &mut m,
+        None,
+        &[stage_is(5.0), stage_is(10.0).or(), stage_is(5.0)]
+    ));
+    assert!(eval(&mut m, None, &[]));
+}
+
+#[test]
+fn operators_and_global_comparison() {
+    let mut m = Mock::default();
+    m.stages.insert(g(QUEST), 10);
+    m.globals.insert(g(0x800), 10.0);
+    for (kind, v, want) in [
+        (EQ, 10.0, true),
+        (NE, 10.0, false),
+        (GT, 5.0, true),
+        (GE, 10.0, true),
+        (LT, 10.0, false),
+        (0xA0, 10.0, true),
+        (0xC0, 10.0, false),
+    ] {
+        assert_eq!(
+            eval(&mut m, None, &[c(58, kind, v).p1(QUEST)]),
+            want,
+            "{kind:x}"
+        );
+    }
+    assert!(eval(
+        &mut m,
+        None,
+        &[c(58, EQ, 0.0).p1(QUEST).global(0x800)]
+    ));
+    // GetGlobalValue.
+    assert!(eval(&mut m, None, &[c(74, GE, 10.0).p1(0x800)]));
+    assert!(!eval(&mut m, None, &[c(74, GT, 10.0).p1(0x800)]));
+}
+
+#[test]
+fn quest_functions() {
+    let mut m = Mock::default();
+    m.done.insert((g(QUEST), 20));
+    m.running.insert(g(QUEST));
+    m.completed.insert(g(QUEST));
+    m.vars.insert((g(QUEST), "::Done_var".into()), 1.0);
+    assert!(eval(&mut m, None, &[c(59, EQ, 1.0).p1(QUEST).p2(20)]));
+    assert!(eval(&mut m, None, &[c(59, EQ, 0.0).p1(QUEST).p2(30)]));
+    assert!(eval(&mut m, None, &[c(56, EQ, 1.0).p1(QUEST)]));
+    assert!(eval(&mut m, None, &[c(543, EQ, 1.0).p1(QUEST)]));
+    assert!(eval(&mut m, None, &[c(56, EQ, 0.0).p1(QUEST + 1)]));
+    assert!(eval(
+        &mut m,
+        None,
+        &[c(629, EQ, 1.0).p1(QUEST).cis2("::Done_var")]
+    ));
+    assert!(eval(
+        &mut m,
+        None,
+        &[c(629, EQ, 0.0).p1(QUEST).cis2("::Other_var")]
+    ));
+}
+
+#[test]
+fn actor_functions_on_the_subject() {
+    let mut m = Mock::default();
+    let (npc, faction, race, keyword) = (0x100, 0x200, 0x300, 0x400);
+    m.bases.insert(g(ACTOR), g(npc));
+    m.ranks.insert((g(ACTOR), g(faction)), 2);
+    m.ranks.insert((g(ACTOR), g(faction + 1)), -1);
+    m.races.insert(g(ACTOR), g(race));
+    m.female.insert(g(ACTOR));
+    m.levels.insert(g(ACTOR), 12);
+    m.keywords.insert((g(ACTOR), g(keyword)));
+    m.dead.insert(g(ACTOR));
+    m.disabled.insert(g(ACTOR));
+    m.children.insert(g(ACTOR));
+    let s = Some(ACTOR);
+    assert!(eval(&mut m, s, &[c(72, EQ, 1.0).p1(npc)]));
+    assert!(eval(&mut m, s, &[c(72, EQ, 1.0).p1(ACTOR)]));
+    assert!(eval(&mut m, s, &[c(72, EQ, 0.0).p1(npc + 1)]));
+    assert!(eval(&mut m, s, &[c(71, EQ, 1.0).p1(faction)]));
+    assert!(eval(&mut m, s, &[c(71, EQ, 0.0).p1(faction + 1)]));
+    assert!(eval(&mut m, s, &[c(73, EQ, 2.0).p1(faction)]));
+    assert!(eval(&mut m, s, &[c(73, EQ, -1.0).p1(faction + 1)]));
+    assert!(eval(&mut m, s, &[c(73, EQ, -1.0).p1(faction + 2)]));
+    assert!(eval(&mut m, s, &[c(69, EQ, 1.0).p1(race)]));
+    assert!(eval(&mut m, s, &[c(70, EQ, 1.0).p1(1)]));
+    assert!(eval(&mut m, s, &[c(70, EQ, 0.0).p1(0)]));
+    assert!(eval(&mut m, s, &[c(80, GE, 12.0)]));
+    assert!(eval(&mut m, s, &[c(560, EQ, 1.0).p1(keyword)]));
+    assert!(eval(&mut m, s, &[c(46, EQ, 1.0)]));
+    assert!(eval(&mut m, s, &[c(35, EQ, 1.0)]));
+    assert!(eval(&mut m, s, &[c(365, EQ, 1.0)]));
+    // Not available yet: 0.
+    assert!(eval(&mut m, s, &[c(47, EQ, 0.0).p1(0x500)]));
+    assert!(eval(&mut m, s, &[c(14, EQ, 0.0).p1(24)]));
+    assert!(eval(&mut m, s, &[c(84, EQ, 0.0).p1(npc)]));
+    // No subject: functions of the subject give 0, GetFactionRank -1.
+    assert!(eval(&mut m, None, &[c(46, EQ, 0.0), c(80, EQ, 0.0)]));
+    assert!(eval(&mut m, None, &[c(73, EQ, -1.0).p1(faction)]));
+    assert!(eval(&mut m, None, &[c(72, EQ, 0.0).p1(npc)]));
+}
+
+#[test]
+fn locations_cells_and_ref_types() {
+    let mut m = Mock::default();
+    let (hold, city, house, kw, cell, ref_type) = (0x50, 0x51, 0x52, 0x60, 0x70, 0x80);
+    m.parents.insert(g(house), g(city));
+    m.parents.insert(g(city), g(hold));
+    m.current.insert(g(ACTOR), g(house));
+    m.editor.insert(g(ACTOR), g(city));
+    m.cells.insert(g(ACTOR), g(cell));
+    m.keywords.insert((g(city), g(kw)));
+    m.location_aliases.insert(3, g(city));
+    m.ref_types.insert(g(ACTOR), vec![g(ref_type)]);
+    m.loc_ref_types.insert((g(city), g(ref_type)));
+    let s = Some(ACTOR);
+    assert!(eval(&mut m, s, &[c(359, EQ, 1.0).p1(hold)]));
+    assert!(eval(&mut m, s, &[c(359, EQ, 1.0).p1(house)]));
+    assert!(eval(&mut m, s, &[c(565, EQ, 1.0).p1(hold)]));
+    assert!(eval(&mut m, s, &[c(565, EQ, 0.0).p1(house)]));
+    assert!(eval(&mut m, s, &[c(360, EQ, 1.0).p1(3)]));
+    assert!(eval(&mut m, s, &[c(567, EQ, 1.0).p1(3)]));
+    assert!(eval(&mut m, s, &[c(67, EQ, 1.0).p1(cell)]));
+    assert!(eval(&mut m, s, &[c(67, EQ, 0.0).p1(cell + 1)]));
+    assert!(eval(&mut m, s, &[c(561, EQ, 1.0).p1(ref_type)]));
+    assert!(eval(&mut m, None, &[c(605, EQ, 1.0).p1(3).p2(city)]));
+    assert!(eval(&mut m, None, &[c(605, EQ, 0.0).p1(3).p2(hold)]));
+    assert!(eval(&mut m, None, &[c(610, EQ, 1.0).p1(3).p2(kw)]));
+    // Location aliases match locations as the subject.
+    assert!(eval(&mut m, Some(city), &[c(562, EQ, 1.0).p1(kw)]));
+    assert!(eval(&mut m, Some(city), &[c(563, EQ, 1.0).p1(ref_type)]));
+    assert!(eval(&mut m, Some(hold), &[c(563, EQ, 0.0).p1(ref_type)]));
+}
+
+#[test]
+fn run_on_targets_aliases_and_swap() {
+    let mut m = Mock::default();
+    let other = 0xA01;
+    m.dead.insert(g(other));
+    m.aliases.insert(2, g(other));
+    m.linked.insert(g(ACTOR), g(other));
+    let s = Some(ACTOR);
+    // Subject is alive; reference, alias and linked ref are dead.
+    assert!(eval(&mut m, s, &[c(46, EQ, 0.0)]));
+    assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(2, other, -1)]));
+    assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(5, 0, 2)]));
+    assert!(eval(&mut m, s, &[c(46, EQ, 1.0).run_on(4, 0, -1)]));
+    // Package and event data give nothing to run on.
+    assert!(eval(&mut m, s, &[c(80, EQ, 0.0).run_on(6, 0, -1)]));
+    // Target, and swapping subject and target.
+    let conds = [c(46, EQ, 1.0).run_on(1, 0, -1).build()];
+    let who = Subjects {
+        subject: Some(g(ACTOR)),
+        target: Some(g(other)),
+    };
+    assert!(Evaluator::new().evaluate(&conds, who, &mut m));
+    let conds = [c(46, EQ, 1.0).flag(FLAG_SWAP_SUBJECT_TARGET).build()];
+    assert!(Evaluator::new().evaluate(&conds, who, &mut m));
+    // GetIsAliasRef and GetIsReference; with "use aliases" a reference
+    // parameter is an alias id.
+    assert!(eval(&mut m, Some(other), &[c(566, EQ, 1.0).p1(2)]));
+    assert!(eval(&mut m, Some(other), &[c(136, EQ, 1.0).p1(other)]));
+    assert!(eval(
+        &mut m,
+        Some(other),
+        &[c(136, EQ, 1.0).p1(2).flag(FLAG_USE_ALIASES)]
+    ));
+    assert!(eval(&mut m, s, &[c(566, EQ, 0.0).p1(7)]));
+}
+
+#[test]
+fn unknown_functions_pass_and_are_counted() {
+    let mut m = Mock {
+        random: 40,
+        ..Default::default()
+    };
+    let mut e = Evaluator::new();
+    let conds = [
+        c(0, EQ, 5.0).build(),
+        c(0, EQ, 5.0).build(),
+        c(2000, EQ, 1.0).build(),
+    ];
+    assert!(e.evaluate(&conds, Subjects::default(), &mut m));
+    assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&2));
+    assert_eq!(e.unknown_functions().get("#2000"), Some(&1));
+    // Skipped group members are not evaluated.
+    let conds = [c(77, LT, 50.0).or().build(), c(1, EQ, 0.0).build()];
+    assert!(e.evaluate(&conds, Subjects::default(), &mut m));
+    assert!(!e.unknown_functions().contains_key("GetDistance"));
+    for f in IMPLEMENTED {
+        assert!(sky_records::condition::function_name(*f).is_some(), "{f}");
+    }
+}

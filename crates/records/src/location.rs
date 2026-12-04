@@ -131,7 +131,7 @@ fn array<T>(
     unit: usize,
     mut f: impl FnMut(&mut Cursor<'_>) -> Result<T, ErrorKind>,
 ) -> Result<Vec<T>, ErrorKind> {
-    if d.len() % unit != 0 {
+    if !d.len().is_multiple_of(unit) {
         return Err(ErrorKind::NotMultiple {
             unit,
             actual: d.len(),
