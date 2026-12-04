@@ -222,6 +222,11 @@ pub(crate) struct State {
     pub(crate) loaded_refs: HashSet<GlobalFormId>,
     /// Objects whose cell unloaded: their update registrations wait.
     pub(crate) paused: HashSet<Handle>,
+    /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
+    pub(crate) three_d: HashSet<GlobalFormId>,
+    /// References flipped by Enable/Disable that the runtime has not yet
+    /// looked at for `OnLoad`/`OnUnload`.
+    pub(crate) flipped: Vec<GlobalFormId>,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -275,6 +280,8 @@ impl State {
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
             paused: HashSet::new(),
+            three_d: HashSet::new(),
+            flipped: Vec::new(),
         }
     }
 
@@ -290,6 +297,7 @@ impl State {
         self.enable_flips += 1;
         self.enable_flipped.insert(id);
         self.changed.insert(id);
+        self.flipped.push(id);
     }
 
     pub fn enable_flipped_refs(&self) -> usize {

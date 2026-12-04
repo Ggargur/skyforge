@@ -304,7 +304,8 @@ impl Runtime {
         }
         lock(&self.shared).paused.remove(&form_handle(id));
         let newly_attached = self.attach_form(id);
-        let handlers = self.send_events(id, &["OnCellAttach", "OnLoad"]);
+        let mut handlers = self.send_events(id, &["OnCellAttach"]);
+        handlers += self.sync_3d(id);
         LoadedRef {
             newly_attached,
             handlers,
@@ -320,9 +321,45 @@ impl Runtime {
         if !lock(&self.shared).loaded_refs.remove(&id) {
             return 0;
         }
-        let handlers = self.send_events(id, &["OnCellDetach", "OnUnload"]);
+        let mut handlers = self.send_events(id, &["OnCellDetach"]);
+        if lock(&self.shared).three_d.remove(&id) {
+            handlers += self.send_events(id, &["OnUnload"]);
+        }
         lock(&self.shared).paused.insert(form_handle(id));
         handlers
+    }
+
+    /// `OnLoad`/`OnUnload` follow the 3D, which only an enabled loaded
+    /// reference has: sends `OnLoad` when a loaded reference is enabled
+    /// and had no 3D, `OnUnload` when it is disabled and had one.
+    fn sync_3d(&mut self, id: GlobalFormId) -> usize {
+        let (loaded, enabled, has) = {
+            let mut st = lock(&self.shared);
+            (
+                st.loaded_refs.contains(&id),
+                !st.is_disabled(id),
+                st.three_d.contains(&id),
+            )
+        };
+        match (loaded && enabled, has) {
+            (true, false) => {
+                lock(&self.shared).three_d.insert(id);
+                self.send_events(id, &["OnLoad"])
+            }
+            (false, true) => {
+                lock(&self.shared).three_d.remove(&id);
+                self.send_events(id, &["OnUnload"])
+            }
+            _ => 0,
+        }
+    }
+
+    /// Enable/Disable calls of scripts reach loaded references as
+    /// `OnLoad`/`OnUnload`. A child of an enable parent is not followed
+    /// when only its parent flips (unverified gap).
+    fn sync_flipped(&mut self) -> usize {
+        let flipped = std::mem::take(&mut lock(&self.shared).flipped);
+        flipped.into_iter().map(|id| self.sync_3d(id)).sum()
     }
 
     /// Whether the reference is between [`Runtime::reference_loaded`] and
@@ -596,6 +633,7 @@ impl Runtime {
         let mut first = true;
         loop {
             self.apply_commands();
+            let mut queued = self.sync_flipped();
             self.reap_fragments();
             if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
                 break;
@@ -610,7 +648,10 @@ impl Runtime {
             };
             total.ops += s.ops;
             total.stacks_finished += s.stacks_finished;
-            if s.ops == 0 && !self.has_commands() {
+            // A native called by a stack costs no instructions, so look at
+            // what it flipped before deciding the VM is idle.
+            queued += self.sync_flipped();
+            if s.ops == 0 && queued == 0 && !self.has_commands() {
                 self.reap_fragments();
                 if !self.has_commands() {
                     break;

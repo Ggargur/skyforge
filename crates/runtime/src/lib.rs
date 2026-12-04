@@ -176,6 +176,14 @@
 //!   describes the events but not their order relative to each other or
 //!   to `OnInit`, so this order is an unverified choice. A reference with
 //!   no scripts and no alias gets nothing; a deleted one is never loaded.
+//! - `OnLoad`/`OnUnload` mean "the 3D is there", which only an enabled
+//!   reference has: a disabled reference gets `OnCellAttach` but no
+//!   `OnLoad` until a script enables it, and `OnUnload` when a script
+//!   disables it (and on a cell unload only if it had been sent `OnLoad`).
+//!   Only `Enable`/`Disable` on the reference itself is followed; a child
+//!   whose enable parent flips gets no `OnLoad`/`OnUnload` (gap). Vanilla
+//!   needs this: `CWArrowVolleyParentScript` starts a loop on `OnLoad`
+//!   that would otherwise run in every Whiterun frame.
 //! - "Detached" means not live: the script instances and their variables
 //!   stay in the VM, so a reload finds the state as it was, and there is
 //!   no second `OnInit` (unverified: the original may serialise the

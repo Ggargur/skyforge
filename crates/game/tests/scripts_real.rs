@@ -179,8 +179,8 @@ fn whiterun_exterior_runs_scripts_headless() {
 #[ignore = "needs SKYRIM_DATA"]
 fn bannered_mare_runs_scripts_headless() {
     let Some(data) = data_dir() else { return };
-    let setup = sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare")
-        .expect("load cell");
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load cell");
     let log = GameLog::new(None).expect("log");
     let mut host = ScriptHost::new(HostConfig::default());
     let mut scene = RecordingScene::default();

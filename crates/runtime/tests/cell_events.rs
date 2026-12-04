@@ -15,6 +15,7 @@ const WATCHED: u32 = 0xA01;
 const PLAIN: u32 = 0xA02;
 const CHILD: u32 = 0xA03;
 const DELETED: u32 = 0xA04;
+const OFF: u32 = 0xA09;
 const DISABLED: u32 = 0x800;
 const FLAG_DELETED: u32 = 0x20;
 
@@ -44,6 +45,7 @@ fn plugin() -> Vec<u8> {
             None,
             watch(),
         ),
+        placed(b"REFR", OFF, DISABLED, BASE, [0.0; 3], None, watch()),
     ]
     .concat();
     let label = 0x900u32.to_le_bytes();
@@ -103,7 +105,10 @@ fn runtime() -> (Runtime, MemoryLog) {
     let utility = Script::new("Utility").func(
         "",
         "Wait",
-        Func::new("None").params(&[("f", "Float")]).native().global(),
+        Func::new("None")
+            .params(&[("f", "Float")])
+            .native()
+            .global(),
     );
     for s in library()
         .iter()
@@ -338,4 +343,37 @@ fn a_zero_wait_resumes_on_the_next_update_not_within_the_same_one() {
     assert_eq!(spins(&rt), Some(2));
     rt.update(Duration::from_millis(5));
     assert_eq!(spins(&rt), Some(3));
+}
+
+/// A disabled reference has no 3D, so `OnLoad` waits until a script enables
+/// it, and `OnUnload` follows a script disabling it.
+#[test]
+fn onload_needs_the_reference_enabled() {
+    let (mut rt, log) = runtime();
+    let r = rt.reference_loaded(gid(OFF));
+    assert_eq!((r.newly_attached, r.handlers), (1, 1));
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["init", "cell attach"]);
+    call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
+    assert_eq!(traces(&mut rt), ["load 1"]);
+    call(&mut rt, reference(OFF), "Disable", vec![Value::Bool(false)]);
+    assert_eq!(traces(&mut rt), ["unload"]);
+    call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
+    assert_eq!(traces(&mut rt), ["load 2"]);
+    // Unloading while enabled sends both; while disabled only the detach.
+    assert_eq!(rt.reference_unloaded(gid(OFF)), 2);
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["cell detach", "unload"]);
+    rt.reference_loaded(gid(OFF));
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["cell attach", "load 3"]);
+    call(&mut rt, reference(OFF), "Disable", vec![Value::Bool(false)]);
+    traces(&mut rt);
+    assert_eq!(rt.reference_unloaded(gid(OFF)), 1);
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["cell detach"]);
+    // A flip while the cell is not loaded sends nothing.
+    call(&mut rt, reference(OFF), "Enable", vec![Value::Bool(false)]);
+    assert!(traces(&mut rt).is_empty());
+    assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
 }
