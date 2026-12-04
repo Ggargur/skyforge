@@ -27,20 +27,74 @@ const FLAG_PERSISTENT: u32 = 0x400;
 /// Longest parent-location chain followed (guards against cycles).
 const MAX_LOCATION_DEPTH: usize = 64;
 
-/// What a `LCTN` gives conditions and fills.
-#[derive(Debug, Default)]
-struct LocationInfo {
-    parent: Option<GlobalFormId>,
-    /// Special references as (ref type, reference), master then added.
-    special: Vec<(GlobalFormId, GlobalFormId)>,
+/// A unique actor of a location (`LCUN`/`ACUN`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniqueActor {
+    pub npc: GlobalFormId,
+    pub actor: Option<GlobalFormId>,
+    pub location: Option<GlobalFormId>,
 }
 
-/// The special-reference lists of one version of a `LCTN`.
+/// An enable point of a location (`LCEP`/`ACEP`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocationEnablePoint {
+    pub reference: GlobalFormId,
+    pub parent: Option<GlobalFormId>,
+    pub flags: u8,
+}
+
+/// What a `LCTN` gives conditions and fills, merged over every version of
+/// the record.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct LocationLists {
+    /// `PNAM` of the last version that has one.
+    pub parent: Option<GlobalFormId>,
+    /// Special references as (ref type, reference).
+    pub special: Vec<(GlobalFormId, GlobalFormId)>,
+    /// Persistent references.
+    pub persistent: Vec<GlobalFormId>,
+    pub unique: Vec<UniqueActor>,
+    pub enable_points: Vec<LocationEnablePoint>,
+}
+
+/// One list of one version of a `LCTN`: the `LC..` and `AC..` entries and
+/// the keys the `RC..` list removes.
+struct ListDelta<T> {
+    master: Vec<T>,
+    added: Vec<T>,
+    removed: Vec<GlobalFormId>,
+}
+
+/// One version of a `LCTN`.
 struct LctnVersion {
     parent: Option<GlobalFormId>,
-    master: Vec<(GlobalFormId, GlobalFormId)>,
-    added: Vec<(GlobalFormId, GlobalFormId)>,
-    removed: Vec<GlobalFormId>,
+    special: ListDelta<(GlobalFormId, GlobalFormId)>,
+    persistent: ListDelta<GlobalFormId>,
+    unique: ListDelta<UniqueActor>,
+    enable_points: ListDelta<LocationEnablePoint>,
+}
+
+/// Merges one list over the versions in load order. A version's `RC..`
+/// removes entries (by `key`) from the earlier versions only, before the
+/// version's own `LC..` and `AC..` entries are added, so a later version
+/// can add back what an earlier one removed and an entry a version both
+/// adds and removes stays. An entry already present is not repeated.
+fn merge_versions<T: Copy + PartialEq>(
+    versions: &[LctnVersion],
+    list: impl Fn(&LctnVersion) -> &ListDelta<T>,
+    key: impl Fn(&T) -> GlobalFormId,
+) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    for v in versions {
+        let d = list(v);
+        out.retain(|e| !d.removed.contains(&key(e)));
+        for e in d.master.iter().chain(&d.added) {
+            if !out.contains(e) {
+                out.push(*e);
+            }
+        }
+    }
+    out
 }
 
 /// Caches built on first use.
@@ -50,7 +104,7 @@ pub(crate) struct Lookups {
     persistent: Option<Arc<Vec<GlobalFormId>>>,
     /// Every `LCTN`, in FormID order.
     all_locations: Option<Arc<Vec<GlobalFormId>>>,
-    locations: HashMap<GlobalFormId, Arc<LocationInfo>>,
+    locations: HashMap<GlobalFormId, Arc<LocationLists>>,
     cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
     /// References created so far.
     created: u32,
@@ -178,14 +232,13 @@ impl Queries for StateQueries<'_> {
 }
 
 impl State {
-    fn location_info(&mut self, location: GlobalFormId) -> Option<Arc<LocationInfo>> {
+    fn location_info(&mut self, location: GlobalFormId) -> Option<Arc<LocationLists>> {
         if let Some(l) = self.lookups.locations.get(&location) {
             return Some(l.clone());
         }
         // Overrides carry only their own AC../RC.. lists (the LC.. lists
-        // stay in the defining plugin's record), so every version is read:
-        // LC.. lists, plus each version's added ones, minus every removed
-        // one; PNAM from the last version that has one.
+        // stay in the defining plugin's record), so every version is read
+        // and merged in load order; PNAM from the last version that has one.
         let order = self.world.load_order();
         let versions = self
             .world
@@ -199,14 +252,49 @@ impl State {
                         .ok()
                         .filter(|g| *g != GlobalFormId::NULL)
                 };
+                let removed = |v: &[sky_records::FormRef]| -> Vec<GlobalFormId> {
+                    v.iter().filter_map(|&r| res(r)).collect()
+                };
                 let pair = |s: &sky_records::location::SpecialRef| {
                     Some((res(s.ref_type)?, res(s.reference)?))
                 };
+                let persistent = |p: &sky_records::location::LocationRef| res(p.reference);
+                let unique = |u: &sky_records::location::LocationUnique| {
+                    Some(UniqueActor {
+                        npc: res(u.npc)?,
+                        actor: res(u.actor),
+                        location: res(u.location),
+                    })
+                };
+                let point = |e: &sky_records::location::EnablePoint| {
+                    Some(LocationEnablePoint {
+                        reference: res(e.reference)?,
+                        parent: res(e.parent),
+                        flags: e.flags,
+                    })
+                };
                 Some(LctnVersion {
                     parent: l.parent.and_then(res),
-                    master: l.master_special.iter().filter_map(pair).collect(),
-                    added: l.added_special.iter().filter_map(pair).collect(),
-                    removed: l.removed_special.iter().filter_map(|&r| res(r)).collect(),
+                    special: ListDelta {
+                        master: l.master_special.iter().filter_map(pair).collect(),
+                        added: l.added_special.iter().filter_map(pair).collect(),
+                        removed: removed(&l.removed_special),
+                    },
+                    persistent: ListDelta {
+                        master: l.master_persistent.iter().filter_map(persistent).collect(),
+                        added: l.added_persistent.iter().filter_map(persistent).collect(),
+                        removed: removed(&l.removed_persistent),
+                    },
+                    unique: ListDelta {
+                        master: l.master_unique.iter().filter_map(unique).collect(),
+                        added: l.added_unique.iter().filter_map(unique).collect(),
+                        removed: removed(&l.removed_unique),
+                    },
+                    enable_points: ListDelta {
+                        master: l.master_enable_points.iter().filter_map(point).collect(),
+                        added: l.added_enable_points.iter().filter_map(point).collect(),
+                        removed: Vec::new(),
+                    },
                 })
             })
             .and_then(Result::ok)?;
@@ -214,27 +302,21 @@ impl State {
         if versions.is_empty() {
             return None;
         }
-        let removed: HashSet<GlobalFormId> = versions
-            .iter()
-            .flat_map(|v| v.removed.iter().copied())
-            .collect();
-        let mut special: Vec<(GlobalFormId, GlobalFormId)> = Vec::new();
-        for pair in versions
-            .iter()
-            .flat_map(|v| v.master.iter())
-            .chain(versions.iter().flat_map(|v| v.added.iter()))
-        {
-            if !removed.contains(&pair.1) && !special.contains(pair) {
-                special.push(*pair);
-            }
-        }
-        let info = LocationInfo {
+        let info = Arc::new(LocationLists {
             parent: versions.iter().rev().find_map(|v| v.parent),
-            special,
-        };
-        let info = Arc::new(info);
+            special: merge_versions(&versions, |v| &v.special, |s| s.1),
+            persistent: merge_versions(&versions, |v| &v.persistent, |p| *p),
+            unique: merge_versions(&versions, |v| &v.unique, |u| u.npc),
+            enable_points: merge_versions(&versions, |v| &v.enable_points, |e| e.reference),
+        });
         self.lookups.locations.insert(location, info.clone());
         Some(info)
+    }
+
+    /// The merged lists of a location; None when `location` is not a
+    /// `LCTN`.
+    pub fn location_lists(&mut self, location: GlobalFormId) -> Option<LocationLists> {
+        self.location_info(location).map(|l| (*l).clone())
     }
 
     /// A location's parent (`PNAM`).

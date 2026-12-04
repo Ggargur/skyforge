@@ -99,10 +99,15 @@
 //!   (without "allow disabled"), destroyed (without "allow destroyed"),
 //!   already in an alias of the quest (without "allow reuse"), or
 //!   reserved by another running quest (without "allow reserved").
-//! - A location's special references and parent merge every version of
-//!   its `LCTN` in load order: the `LC..` lists, plus each version's
-//!   `AC..` lists, minus any reference in an `RC..` list; `PNAM` from the
-//!   last version that has one.
+//! - A location's special references, persistent references, unique
+//!   actors and enable points ([`Runtime::location_lists`]) merge every
+//!   version of its `LCTN` in load order. Per version: its `RC..` list
+//!   removes entries of the earlier versions only (references; unique
+//!   actors by NPC; enable points have no removal list), then its `LC..`
+//!   and `AC..` entries are added, so a later version can add back what
+//!   an earlier one removed and an entry a version adds and removes
+//!   itself stays (the reading of "removed by a later plugin" is
+//!   unverified). `PNAM` comes from the last version that has one.
 //! - A non-optional alias that cannot be filled makes the quest refuse to
 //!   start: it stays stopped with its aliases cleared and
 //!   [`Runtime::refused_quests`] lists it. A refused start-game-enabled
@@ -261,6 +266,7 @@ mod state;
 mod summary;
 
 pub use actors::MAX_ENTRIES;
+pub use conditions::{LocationEnablePoint, LocationLists, UniqueActor};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
 pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};

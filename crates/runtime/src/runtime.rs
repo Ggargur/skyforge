@@ -13,6 +13,7 @@ use sky_records::quest::{AliasKind, STAGE_SHUT_DOWN};
 use sky_world::World;
 
 use crate::SLICE_OPS;
+use crate::conditions::LocationLists;
 use crate::error::Result;
 use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::{alias_handle, form_handle};
@@ -547,6 +548,12 @@ impl Runtime {
     /// None when `id` is not a form list.
     pub fn form_list(&self, id: GlobalFormId) -> Option<Vec<GlobalFormId>> {
         lock(&self.shared).form_list(id)
+    }
+
+    /// A location's lists merged over every version of its `LCTN`; None
+    /// when `id` is not a location.
+    pub fn location_lists(&self, id: GlobalFormId) -> Option<LocationLists> {
+        lock(&self.shared).location_lists(id)
     }
 
     /// Forms scripts added to a leveled list, in order.
