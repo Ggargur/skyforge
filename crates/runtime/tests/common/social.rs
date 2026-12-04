@@ -43,6 +43,8 @@ pub const WATCHED: u32 = 0xA23;
 pub const SETTER_REF: u32 = 0xA24;
 pub const CHEST: u32 = 0xA25;
 pub const LOC_REF: u32 = 0xA26;
+pub const BAD_LOC_REF: u32 = 0xA27;
+pub const LEVEL0_DOOR: u32 = 0xA28;
 
 const PERSISTENT: u32 = 0x400;
 const STARTS_DEAD: u32 = 0x200;
@@ -244,7 +246,10 @@ pub fn plugin() -> Vec<u8> {
             STAT_BASE,
             &[sub(
                 b"VMAD",
-                &vmad(&[("SetterScript", vec![("TriggerType", P::Int(4))])]),
+                &vmad(&[
+                    ("SetterScript", vec![("TriggerType", P::Int(4))]),
+                    ("SetterScriptB", vec![("TriggerType", P::Int(7))]),
+                ]),
             )],
         ),
         placed(b"REFR", CHEST, p, CONT_BASE, &[]),
@@ -255,6 +260,15 @@ pub fn plugin() -> Vec<u8> {
             STAT_BASE,
             &[sub(b"XLRL", &u32s(&[LCTN]))],
         ),
+        // XLRL may name a location ref type; anything but a LCTN is no location.
+        placed(
+            b"REFR",
+            BAD_LOC_REF,
+            p,
+            STAT_BASE,
+            &[sub(b"XLRL", &u32s(&[FACT_A]))],
+        ),
+        placed(b"REFR", LEVEL0_DOOR, p, DOOR_BASE, &[xloc(0)]),
     ]
     .concat();
     let label = 0x900u32.to_le_bytes();

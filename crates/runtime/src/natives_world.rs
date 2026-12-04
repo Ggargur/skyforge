@@ -144,8 +144,14 @@ fn get_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn activate(st: &mut State, c: &NativeCall<'_>) -> Res {
     let target = this_ref(st, c)?;
     let activator = form_arg(c, 0);
-    st.commands
-        .push_back(Command::Activate { target, activator });
+    // `abDefaultProcessingOnly`: only the default processing runs and the
+    // object's scripts get no `OnActivate`. There is no default processing
+    // yet, so nothing happens (and `Activate(x, true)` from inside
+    // `OnActivate` cannot loop).
+    if !boolean(c, 1, false) {
+        st.commands
+            .push_back(Command::Activate { target, activator });
+    }
     Ok(Value::Bool(true))
 }
 
@@ -233,7 +239,9 @@ fn set_enemy(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn get_reaction(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_typed(st, c, "Faction")?;
     let reaction = form_arg(c, 0).and_then(|o| st.faction_reaction(id, o));
-    Ok(Value::Int(reaction.unwrap_or(0) as i32))
+    Ok(Value::Int(
+        reaction.and_then(|r| i32::try_from(r).ok()).unwrap_or(0),
+    ))
 }
 
 // ---------------------------------------------------------------- Actor
@@ -262,6 +270,14 @@ fn add_to_faction(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     if let Some(f) = typed_arg(st, c, 0, "Faction") {
         st.add_to_faction(id, f);
+    }
+    Ok(Value::None)
+}
+
+fn remove_from_faction(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    if let Some(f) = typed_arg(st, c, 0, "Faction") {
+        st.remove_from_faction(id, f);
     }
     Ok(Value::None)
 }
@@ -402,6 +418,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetFactionRank") => get_faction_rank,
         ("Actor", "SetFactionRank") => set_faction_rank,
         ("Actor", "AddToFaction") => add_to_faction,
+        ("Actor", "RemoveFromFaction") => remove_from_faction,
         ("Actor", "IsDead") => is_dead,
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLevel") => get_level,

@@ -528,6 +528,10 @@ impl State {
         let loaded = match loaded {
             Some(Ok(Some(mut r))) => {
                 r.open_state = self.initial_open_state(r.base);
+                // `XLRL` may name a location ref type, not a location.
+                r.editor_location = r
+                    .editor_location
+                    .filter(|&l| self.form_type(l) == "Location");
                 Some(Some(r))
             }
             Some(Ok(None)) => Some(None),

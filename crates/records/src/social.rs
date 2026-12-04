@@ -70,7 +70,9 @@ pub struct Rela<'a> {
     pub parent: Option<FormRef>,
     pub child: Option<FormRef>,
     pub rank: Option<u8>,
-    /// Bytes 10 and 11 as one little-endian value.
+    /// Bytes 10 and 11 as one little-endian value. In vanilla the only
+    /// non-zero value is `0x8000`: byte 11 is `0x80`, so the "secret" flag
+    /// (xEdit) is the high bit of this `u16`.
     pub flags: Option<u16>,
     pub association: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,

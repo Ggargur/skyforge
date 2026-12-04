@@ -89,7 +89,7 @@ the sky renders (Whiterun at hours 6, 12, 19, 23) are `cargo test -p sky-game --
 `sky-runtime` binds the Papyrus VM to the load order. A new game starts the
 start-game-enabled quests (aliases filled, scripts attached from `VMAD` with
 their properties, `OnInit`, start-up stage fragments) and attaches the scripts
-of the other quests and of persistent references. 119 natives are
+of the other quests and of persistent references. 120 natives are
 bound (quests, stages, objectives, aliases, references, locks and open
 state, factions, actors, form and leveled lists, locations, globals,
 `Debug`, update registrations); the rest log as unbound and are counted

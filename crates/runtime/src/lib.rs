@@ -129,7 +129,8 @@
 //!   with rank 0 or more; `GetFactionRank` is -1 for anyone else.
 //!   `AddToFaction` joins at rank 0 and keeps an existing rank;
 //!   `SetFactionRank` also joins the faction when needed and saturates the
-//!   rank to a signed byte. A non-faction argument or `None` does nothing.
+//!   rank to a signed byte. `RemoveFromFaction` sets a member's rank to -1,
+//!   so it is no longer a member and joining again starts at rank 0. A non-faction argument or `None` does nothing.
 //! - Faction reactions start from `FACT` `XNAM` (0 neutral, 1 enemy, 2
 //!   ally, 3 friend; none listed is neutral). `SetAlly` and `SetEnemy`
 //!   set both directions; the first bool softens this faction's reaction
@@ -164,7 +165,9 @@
 //! - `Location.SetKeywordData` stores a value per (location, keyword)
 //!   whether or not the location has the keyword; `GetKeywordData` is 0
 //!   until set.
-//! - A reference with `XLOC` is locked; `Lock(false)` unlocks it,
+//! - A reference with `XLOC` is locked (UESP lists level 0 as "Novice", a
+//!   real lock level, so a level-0 `XLOC` is locked too);
+//!   `Lock(false)` unlocks it,
 //!   `Lock(true)` locks any reference (level unchanged, so a lock
 //!   created by script has level 0), `SetLockLevel` clamps to 0..=255. The
 //!   `abAsOwner` flag is ignored. Vanilla has `XLOC` blocks with level 0.
@@ -175,11 +178,16 @@
 //! - `SetDestroyed` and `ClearDestruction` only flip a flag
 //!   ([`RefInfo::destroyed`]).
 //! - `GetEditorLocation` is the reference's `XLCN` (persistent location),
-//!   else `XLRL`; the location of its cell is not consulted, so a
+//!   else `XLRL`, each only when it is a `LCTN` (`XLRL` may name a
+//!   location ref type); the location of its cell is not consulted, so a
 //!   reference without either gives `None`.
-//! - `Activate` returns true and sends `OnActivate(activator)` to the
-//!   target's scripts, also when activation is blocked or the activator
-//!   is `None`; nothing else happens (no default processing).
+//! - `Activate(activator, defaultProcessingOnly)` returns true. Unless
+//!   `defaultProcessingOnly` is set it sends `OnActivate(activator)` to
+//!   the target's scripts, also when activation is blocked or the
+//!   activator is `None`; with it set nothing is sent (the original runs
+//!   only the default processing, and scripts call it that way from their
+//!   own `OnActivate`). There is no default processing yet, so nothing
+//!   else happens.
 //! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`] and
 //!   returns false: there is no story manager.
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and

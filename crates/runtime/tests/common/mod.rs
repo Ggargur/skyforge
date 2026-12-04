@@ -537,6 +537,7 @@ pub fn library() -> Vec<Script> {
             .func("", "GetFactionRank", nat("Int", &[("a", "Faction")]))
             .func("", "SetFactionRank", nat("None", &[("a", "Faction"), i]))
             .func("", "AddToFaction", nat("None", &[("a", "Faction")]))
+            .func("", "RemoveFromFaction", nat("None", &[("a", "Faction")]))
             .func("", "IsDead", nat("Bool", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
             .func("", "GetLevel", nat("Int", &[]))
@@ -620,6 +621,39 @@ pub fn library() -> Vec<Script> {
     ]
 }
 
+/// A script with a function-backed `TriggerType` whose setter traces
+/// `<name> set <v>` and stores `v + offset`, and whose `OnInit` traces the
+/// stored value.
+fn setter_script(name: &str, offset: i32) -> Script {
+    Script::new(name)
+        .extends("ObjectReference")
+        .var("::stored", "Int", "0")
+        .prop(
+            "TriggerType",
+            "Int",
+            None,
+            Some(
+                Func::new("None")
+                    .params(&[("v", "Int")])
+                    .locals(&[("::NoneVar", "None"), ("s", "String")])
+                    .code(&format!(
+                        "Cast s v\nStrCat s \"{name} set \" s\n\
+                         CallStatic Debug Trace ::NoneVar s 0\nIAdd ::stored v {offset}"
+                    )),
+            ),
+        )
+        .func(
+            "",
+            "OnInit",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None"), ("s", "String")])
+                .code(&format!(
+                    "Cast s ::stored\nStrCat s \"{name} init \" s\n\
+                     CallStatic Debug Trace ::NoneVar s 0"
+                )),
+        )
+}
+
 /// The game's scripts for the fixture plugin.
 pub fn game_scripts() -> Vec<Script> {
     vec![
@@ -700,29 +734,8 @@ pub fn game_scripts() -> Vec<Script> {
                      CallStatic Debug Trace ::NoneVar s 0",
                 ),
         ),
-        Script::new("SetterScript")
-            .extends("ObjectReference")
-            .var("::stored", "Int", "0")
-            .prop(
-                "TriggerType",
-                "Int",
-                None,
-                Some(
-                    Func::new("None")
-                        .params(&[("v", "Int")])
-                        .code("Assign ::stored v"),
-                ),
-            )
-            .func(
-                "",
-                "OnInit",
-                Func::new("None")
-                    .locals(&[("::NoneVar", "None"), ("s", "String")])
-                    .code(
-                        "Cast s ::stored\nStrCat s \"trigger \" s\n\
-                         CallStatic Debug Trace ::NoneVar s 0",
-                    ),
-            ),
+        setter_script("SetterScript", 0),
+        setter_script("SetterScriptB", 100),
         Script::new("Spammer").func(
             "",
             "Spam",

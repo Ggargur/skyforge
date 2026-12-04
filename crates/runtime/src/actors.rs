@@ -190,6 +190,22 @@ impl State {
         true
     }
 
+    /// `RemoveFromFaction`: a member's rank becomes -1 ("not in the
+    /// faction"); an actor that was never a member is unchanged. False
+    /// when `faction` is not a faction.
+    pub fn remove_from_faction(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> bool {
+        if !self.is_faction(faction) {
+            return false;
+        }
+        let Some(a) = self.actor_state(actor) else {
+            return false;
+        };
+        if let Some(r) = a.factions.get_mut(&faction) {
+            *r = -1;
+        }
+        true
+    }
+
     fn reaction_row(&mut self, faction: GlobalFormId) -> Option<&mut HashMap<GlobalFormId, u32>> {
         if !self.actors.reactions.contains_key(&faction) {
             let world = self.world.clone();

@@ -612,6 +612,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "GetFactionRank"),
     ("Actor", "SetFactionRank"),
     ("Actor", "AddToFaction"),
+    ("Actor", "RemoveFromFaction"),
     ("Actor", "IsDead"),
     ("Actor", "IsGhost"),
     ("Actor", "GetLevel"),

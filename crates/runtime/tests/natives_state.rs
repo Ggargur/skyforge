@@ -79,6 +79,20 @@ fn factions_start_from_the_base_and_change_per_actor() {
         "IsInFaction",
         vec![val(FACT_C, "Faction")]
     )));
+    // RemoveFromFaction: no longer a member, the rank reads -1; joining
+    // again starts at rank 0.
+    call(&mut rt, guard(), "RemoveFromFaction", vec![b()]);
+    assert!(!flag(call(&mut rt, guard(), "IsInFaction", vec![b()])));
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![b()])), -1);
+    call(
+        &mut rt,
+        guard(),
+        "RemoveFromFaction",
+        vec![val(SPELL, "Faction")],
+    );
+    call(&mut rt, guard(), "RemoveFromFaction", vec![Value::None]);
+    call(&mut rt, guard(), "AddToFaction", vec![b()]);
+    assert_eq!(int(call(&mut rt, guard(), "GetFactionRank", vec![b()])), 0);
     // Other actors are not affected; the player starts from its base.
     let pal = obj(PAL, "Actor");
     assert!(!flag(call(&mut rt, pal, "IsInFaction", vec![b()])));
@@ -319,6 +333,13 @@ fn locks_open_state_destruction_and_editor_location() {
         int(call(&mut rt, r(LOCKED_DOOR), "GetLockLevel", vec![])),
         75
     );
+    // UESP: level 0 is "Novice", a real lock level, so a level-0 XLOC is
+    // locked.
+    assert!(flag(call(&mut rt, r(LEVEL0_DOOR), "IsLocked", vec![])));
+    assert_eq!(
+        int(call(&mut rt, r(LEVEL0_DOOR), "GetLockLevel", vec![])),
+        0
+    );
     // Locking an unlocked door works; levels clamp to a byte.
     call(
         &mut rt,
@@ -388,6 +409,14 @@ fn locks_open_state_destruction_and_editor_location() {
         Some((form_handle(gid(LCTN)), "Location".into()))
     );
     assert_eq!(loc(&mut rt, STATIC_REF), None);
+    // An XLRL that is not a location (a faction here) is not returned.
+    assert_eq!(loc(&mut rt, BAD_LOC_REF), None);
+    assert_eq!(
+        rt.reference_info(gid(BAD_LOC_REF))
+            .expect("info")
+            .editor_location,
+        None
+    );
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
@@ -606,6 +635,20 @@ fn activate_sends_on_activate_to_the_targets_scripts() {
         })
         .collect();
     assert_eq!(t, ["activated by 20"]);
+    // Default processing only: there is none yet, so OnActivate is not sent
+    // (a script calling Activate(x, true) from OnActivate must not loop).
+    let sent = call(
+        &mut rt,
+        obj(WATCHED, "ObjectReference"),
+        "Activate",
+        vec![
+            Value::Object(ObjRef::new(form_handle(player), "ObjectReference")),
+            Value::Bool(true),
+        ],
+    );
+    assert!(flag(sent));
+    rt.run_ops(1_000_000);
+    assert!(rt.take_messages().is_empty());
     // A reference without scripts, and a None activator, do not fail.
     call(
         &mut rt,
@@ -630,14 +673,20 @@ fn function_backed_properties_run_their_setter_before_on_init() {
             _ => None,
         })
         .collect();
-    assert!(t.contains(&"trigger 4".to_owned()), "{t:?}");
-    let stats = rt.stats();
-    assert_eq!(stats.setters_run, 1);
-    assert!(
-        stats.unfilled_properties.is_empty(),
-        "{:?}",
-        stats.unfilled_properties
-    );
+    // One form with two scripts, each with a function-backed property of
+    // the same name: each setter gets its own VMAD value, and each OnInit
+    // sees what its own setter stored (B adds 100).
+    let at = |s: &str| t.iter().position(|x| x == s);
+    for (set, init) in [
+        ("SetterScript set 4", "SetterScript init 4"),
+        ("SetterScriptB set 7", "SetterScriptB init 107"),
+    ] {
+        let (set_at, init_at) = (at(set), at(init));
+        assert!(set_at.is_some() && init_at.is_some(), "{t:?}");
+        assert!(set_at < init_at, "{set} must come before {init}: {t:?}");
+    }
+    assert_eq!(rt.stats().setters_run, 2);
+    assert!(rt.stats().unfilled_properties.is_empty());
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
