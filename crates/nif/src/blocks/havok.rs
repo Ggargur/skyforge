@@ -289,7 +289,7 @@ impl CompressedMeshData {
         for chunk in &self.chunks {
             let base = verts.len();
             let xf = self.transforms.get(usize::from(chunk.transform_index));
-            for q in chunk.vertices.chunks_exact(3) {
+            for q in chunk.vertices.as_chunks::<3>().0 {
                 let local = [
                     chunk.translation[0] + f32::from(q[0]) * self.error,
                     chunk.translation[1] + f32::from(q[1]) * self.error,
@@ -326,7 +326,7 @@ impl CompressedMeshData {
                 at += len;
             }
             if let Some(rest) = chunk.indices.get(at..) {
-                for t in rest.chunks_exact(3) {
+                for t in rest.as_chunks::<3>().0 {
                     push(base, n, [t[0], t[1], t[2]], &mut tris);
                 }
             }
