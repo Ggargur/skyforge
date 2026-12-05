@@ -59,7 +59,7 @@ use sky_runtime::{DefaultAction, Teleport};
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
@@ -226,6 +226,10 @@ struct TripLog {
 /// view stands still.
 const PROMPT_REFRESH: Duration = Duration::from_millis(250);
 
+/// How often the game ticks while the window gets no redraws (hidden or
+/// occluded); four of these without a redraw count as hidden.
+const HIDDEN_TICK: Duration = Duration::from_millis(16);
+
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
 /// Black, as behind the original's interior shells; cells with fog clear to
@@ -367,10 +371,14 @@ struct App {
     looking: bool,
     torch: bool,
     last: Instant,
+    /// When the window last got a `RedrawRequested`.
+    last_redraw: Instant,
     title_at: Instant,
     frames: u32,
     failures_logged: usize,
     failures_logged_cells: usize,
+    /// [`Travel::failure_count`] already logged.
+    travel_failures_logged: usize,
     error: Option<anyhow::Error>,
 }
 
@@ -737,6 +745,16 @@ impl App {
         let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
             return;
         };
+        // Spaces that failed to assemble and trips given up.
+        let count = travel.failure_count();
+        if count > self.travel_failures_logged {
+            let failures = travel.failures();
+            let new = (count - self.travel_failures_logged).min(failures.len());
+            for f in &failures[failures.len() - new..] {
+                eprintln!("door: {f}");
+            }
+            self.travel_failures_logged = count;
+        }
         let Some(ext) = travel.exterior_mut() else {
             return;
         };
@@ -793,7 +811,10 @@ impl App {
         if let Some(points) = sc.host.take_lights() {
             self.lighting.points = points;
         }
-        if let Some(pressed) = self.activate.take() {
+        let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
+        if let Some(pressed) = self.activate.take()
+            && !waiting
+        {
             match sc
                 .host
                 .activate(self.camera.position, self.camera.forward(), scene)
@@ -848,6 +869,15 @@ impl App {
     }
 
     fn redraw(&mut self) {
+        self.last_redraw = Instant::now();
+        if let Some((dt, fade)) = self.tick() {
+            self.draw(dt, fade);
+        }
+    }
+
+    /// The game side of a frame (loading, streaming, travel, scripts):
+    /// the time step and fade level, or `None` before the window exists.
+    fn tick(&mut self) -> Option<(f32, f32)> {
         self.poll_setup();
         self.poll_exterior();
         self.poll_names();
@@ -865,9 +895,7 @@ impl App {
             }
             self.scene = Some(scene);
         }
-        if self.gfx.is_none() {
-            return;
-        }
+        self.gfx.as_ref()?;
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
@@ -879,6 +907,29 @@ impl App {
             .travel
             .as_ref()
             .map_or(0.0, |t| t.fade_level(Instant::now()));
+        Some((dt, fade))
+    }
+
+    /// A frame without presenting, for a window the compositor does not
+    /// ask to redraw (hidden or occluded; Wayland sends no frame
+    /// callbacks then): the game goes on, assets still upload, and it
+    /// counts toward `--max-frames`.
+    fn tick_hidden(&mut self) {
+        let Some((dt, _)) = self.tick() else {
+            return;
+        };
+        if let Some(sky) = self.sky.as_mut() {
+            sky.clock.advance(dt);
+            self.clock = sky.clock;
+        }
+        if let (Some(gfx), Some(scene)) = (self.gfx.as_mut(), self.scene.as_mut()) {
+            scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
+        }
+        self.total_frames += 1;
+    }
+
+    /// Renders and presents the frame `tick` prepared.
+    fn draw(&mut self, dt: f32, fade: f32) {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
@@ -1018,6 +1069,7 @@ impl App {
 
         self.frames += 1;
         self.total_frames += 1;
+        let now = Instant::now();
         let since = now - self.title_at;
         if since.as_secs_f32() >= 0.5 {
             let s = scene.stats();
@@ -1108,10 +1160,20 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(g) = &self.gfx {
             g.window.request_redraw();
         }
+        // The compositor paces redraws and sends none while the window is
+        // hidden or occluded: keep the game ticking without presenting
+        // then, and wake up at least that often to check.
+        if self.gfx.is_some() && self.last_redraw.elapsed() >= HIDDEN_TICK * 4 {
+            self.tick_hidden();
+            if self.max_frames.is_some_and(|n| self.total_frames >= n) {
+                el.exit();
+            }
+        }
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + HIDDEN_TICK));
     }
 }
 
@@ -1257,10 +1319,12 @@ fn main() -> Result<()> {
         looking: false,
         torch: false,
         last: now,
+        last_redraw: now,
         title_at: now,
         frames: 0,
         failures_logged: 0,
         failures_logged_cells: 0,
+        travel_failures_logged: 0,
         error: None,
     };
     event_loop.run_app(&mut app)?;
