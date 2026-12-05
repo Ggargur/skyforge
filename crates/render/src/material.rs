@@ -493,7 +493,7 @@ impl Material {
     ///
     /// [`mask_texture`]: Self::mask_texture
     fn spec_map(&self) -> bool {
-        !self.glow_map && self.model_space_normals && self.textures.backlight.is_some()
+        !self.glow_map && self.model_space_normals
     }
 
     /// The texture bound next to diffuse and normal: the glow map when the
@@ -501,6 +501,12 @@ impl Material {
     /// holds no specular), the specular map in slot 7 (`_s.dds` on skin).
     /// Unverified: slot 7 as the model-space specular map follows NifSkope's
     /// slot naming; the mask is read from the red channel.
+    ///
+    /// A model-space material without a slot 7 texture has no specular
+    /// source at all: its mask is 0 (the binding falls back to black). The
+    /// vanilla female hands (`femalehands_*.nif`, gloss 80, strength 1) are
+    /// such shapes; a full mask there drew the bright golden specks on
+    /// fingertips and hands (#66, #70).
     pub fn mask_texture(&self) -> Option<&str> {
         if self.glow_map {
             self.textures.glow.as_deref()
@@ -952,6 +958,20 @@ mod tests {
         );
         assert_eq!(glow.mask_texture(), Some("textures/g.dds"));
         assert_eq!(glow.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
+    }
+
+    #[test]
+    fn model_space_normals_without_a_specular_map_have_no_specular() {
+        // Vanilla female hands: MSN, specular on, gloss 80, no slot 7.
+        let hands = Material::from_lighting(
+            &lighting(slsf1::SPECULAR | slsf1::MODEL_SPACE_NORMALS, 0),
+            Some(&set(&["d.dds", "n_msn.dds", "sk.dds", "", "", "", "", ""])),
+            None,
+        );
+        // The shader reads the specular mask from binding 3 (black without
+        // a texture): a full mask would make the skin a mirror.
+        assert_ne!(hands.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
+        assert_eq!(hands.mask_texture(), None);
     }
 
     #[test]
