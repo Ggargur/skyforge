@@ -15,10 +15,12 @@ use sky_game::boot::GameLog;
 use sky_game::doors::{
     self, Destination, FADE, Fade, PREFETCH_AIM_REACH, PREFETCH_RADIUS, prefetch_choice,
 };
+use sky_game::exterior::ExteriorStream;
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::{InteriorData, assemble_interior};
 use sky_game::sink::RecordingScene;
 use sky_game::sky::SkyClock;
+use sky_game::stream::StreamConfig;
 use sky_game::travel::{SpaceKey, Travel, TravelConfig, Trip};
 use sky_game::water::WaterOptions;
 use sky_papyrus::MemorySource;
@@ -321,11 +323,15 @@ fn frames(
 }
 
 fn inn_travel(prefetch: bool) -> (Travel, ScriptHost, RecordingScene) {
+    inn_travel_with(cfg(prefetch))
+}
+
+fn inn_travel_with(c: TravelConfig) -> (Travel, ScriptHost, RecordingScene) {
     let w = world();
     let data = inn(&w);
     let mut h = host(&w);
     let mut s = scene();
-    let mut t = Travel::in_interior(Arc::clone(&w), cfg(prefetch), data);
+    let mut t = Travel::in_interior(Arc::clone(&w), c, data);
     t.show_current(&mut s, Some(&mut h));
     settle(&mut h, &mut s, Vec3::ZERO);
     (t, h, s)
@@ -504,4 +510,223 @@ fn the_crosshair_prompt_names_the_destination_and_the_lock() {
     assert_eq!(front.map(|p| p.1).as_deref(), Some("Open Town"));
     let chest = h.prompt(Vec3::new(0.0, -100.0, 0.0), -Vec3::Y, &s, &w, &names);
     assert_eq!(chest.map(|p| p.1).as_deref(), Some("Search Chest"));
+}
+
+// ------------------------------------------------- failure and limits
+
+#[test]
+fn a_cell_that_fails_to_load_counts_as_settled() {
+    let w = world();
+    let mut stream = ExteriorStream::detached(w, gid(fx::TOWN), StreamConfig::default(), 1, true);
+    let at = Vec3::from(fx::TOWN_ARRIVAL.0);
+    let radius = StreamConfig::default().radius;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !stream.ready_around(at, radius) {
+        assert!(Instant::now() < deadline, "never settled");
+        stream.prefetch(at, 0.016);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(stream.failed_grids().collect::<Vec<_>>(), [fx::BROKEN_GRID]);
+    assert!(stream.failures().iter().any(|f| f.0 == fx::BROKEN_GRID));
+}
+
+#[test]
+fn a_cold_trip_gives_up_at_its_deadline() {
+    // Assets never become resident (nothing uploads them) and the cold cap
+    // is far away: only the deadline ends the wait.
+    let (mut t, mut h, mut s) = inn_travel_with(TravelConfig {
+        give_up: Duration::from_millis(50),
+        cold_cap: Duration::from_secs(3600),
+        ..cfg(false)
+    });
+    let pressed = Instant::now();
+    assert_eq!(
+        t.teleport(cellar_teleport(), &mut s, Some(&mut h), pressed),
+        Trip::Waiting
+    );
+    let deadline = pressed + Duration::from_secs(10);
+    while t.is_waiting() {
+        assert!(Instant::now() < deadline, "never gave up");
+        let a = t.update(
+            &mut s,
+            Some(&mut h),
+            Vec3::ZERO,
+            Vec3::Y,
+            0.016,
+            Instant::now(),
+        );
+        assert!(a.is_none());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(t.current(), SpaceKey::Interior(gid(fx::INN)));
+    assert!(
+        t.failures().iter().any(|f| f.contains("gave up")),
+        "{:?}",
+        t.failures()
+    );
+    let later = Instant::now() + FADE * 2;
+    t.update(&mut s, Some(&mut h), Vec3::ZERO, Vec3::Y, 0.016, later);
+    assert_eq!(t.fade_level(later), 0.0);
+}
+
+#[test]
+fn a_staged_space_nobody_wants_expires_after_keep() {
+    let (mut t, mut h, mut s) = inn_travel(true);
+    stage_town(&mut t, &mut h, &mut s);
+    let far = Vec3::new(0.0, -5000.0, 120.0);
+    let now = Instant::now();
+    t.update(
+        &mut s,
+        Some(&mut h),
+        far,
+        -Vec3::Y,
+        0.016,
+        now + Duration::from_secs(29),
+    );
+    assert_eq!(t.staged().len(), 1, "kept within 30 s");
+    t.update(
+        &mut s,
+        Some(&mut h),
+        far,
+        -Vec3::Y,
+        0.016,
+        now + Duration::from_secs(31),
+    );
+    assert!(t.staged().is_empty());
+    assert!(s.prefetch.0.is_empty(), "its assets leave the prefetch set");
+}
+
+#[test]
+fn the_swap_unloads_the_old_cell_and_loads_the_new_in_the_runtime() {
+    let (mut t, mut h, mut s) = inn_travel(true);
+    let loaded =
+        |h: &ScriptHost, id: u32| h.runtime().expect("runtime").is_reference_loaded(gid(id));
+    assert!(loaded(&h, fx::INN_FRONT_DOOR));
+    stage_town(&mut t, &mut h, &mut s);
+    assert!(!loaded(&h, fx::TOWN_INN_DOOR), "prefetching loads no cell");
+    assert!(matches!(
+        t.teleport(front_door_teleport(), &mut s, Some(&mut h), Instant::now()),
+        Trip::Arrived(_)
+    ));
+    settle(&mut h, &mut s, Vec3::from(fx::TOWN_ARRIVAL.0));
+    assert!(!loaded(&h, fx::INN_FRONT_DOOR));
+    assert!(loaded(&h, fx::TOWN_INN_DOOR));
+}
+
+#[test]
+fn a_teleport_within_the_space_keeps_the_environment() {
+    let (mut t, mut h, mut s) = inn_travel(false);
+    let within = Teleport {
+        destination: gid(fx::INN_CHEST),
+        ..cellar_teleport()
+    };
+    let added = s.added;
+    let Trip::Arrived(a) = t.teleport(within, &mut s, Some(&mut h), Instant::now()) else {
+        panic!("a teleport within the space arrives at once");
+    };
+    assert!(!a.switched);
+    assert_eq!(a.space, SpaceKey::Interior(gid(fx::INN)));
+    assert_eq!(t.current(), SpaceKey::Interior(gid(fx::INN)));
+    assert!(h.is_shown(gid(fx::INN_FRONT_DOOR)));
+    assert_eq!(s.added, added, "nothing reloads");
+    assert!(t.staged().is_empty());
+}
+
+#[test]
+fn a_space_that_fails_to_assemble_is_dropped() {
+    let (mut t, mut h, mut s) = inn_travel(false);
+    // A wall is no cell: assembling it fails on the worker.
+    t.want(
+        Destination::Interior {
+            cell: gid(fx::INN_WALL),
+        },
+        Instant::now(),
+    );
+    assert_eq!(t.staged().len(), 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while t.failures().is_empty() {
+        assert!(Instant::now() < deadline, "never failed");
+        t.update(
+            &mut s,
+            Some(&mut h),
+            Vec3::ZERO,
+            Vec3::Y,
+            0.016,
+            Instant::now(),
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(t.staged().is_empty());
+}
+
+#[test]
+fn activating_while_a_trip_waits_is_ignored() {
+    let (mut t, mut h, mut s) = inn_travel(false);
+    let now = Instant::now();
+    assert_eq!(
+        t.teleport(cellar_teleport(), &mut s, Some(&mut h), now),
+        Trip::Waiting
+    );
+    assert_eq!(
+        t.teleport(front_door_teleport(), &mut s, Some(&mut h), now),
+        Trip::Busy
+    );
+    let a = frames(&mut t, &mut h, &mut s, Vec3::ZERO, Vec3::Y, |_, a| {
+        a.is_some()
+    })
+    .expect("arrival");
+    assert_eq!(a.space, SpaceKey::Interior(gid(fx::CELLAR)));
+}
+
+#[test]
+fn staged_spaces_are_bounded() {
+    let (mut t, mut h, mut s) = inn_travel_with(TravelConfig {
+        max_staged: 1,
+        ..cfg(false)
+    });
+    let now = Instant::now();
+    t.want(
+        Destination::Interior {
+            cell: gid(fx::CELLAR),
+        },
+        now,
+    );
+    t.want(
+        Destination::Exterior {
+            world: gid(fx::TOWN),
+            at: Vec3::from(fx::TOWN_ARRIVAL.0),
+        },
+        now + Duration::from_millis(1),
+    );
+    t.update(&mut s, Some(&mut h), Vec3::ZERO, Vec3::Y, 0.016, now);
+    let keys: Vec<_> = t.staged().into_iter().map(|k| k.0).collect();
+    assert_eq!(keys, [SpaceKey::Exterior(gid(fx::TOWN))]);
+}
+
+#[test]
+fn destinations_are_cached_per_source_door() {
+    let (mut t, _, _) = inn_travel(false);
+    let a = t.destination(
+        gid(fx::INN_FRONT_DOOR),
+        gid(fx::TOWN_INN_DOOR),
+        [1.0, 2.0, 3.0],
+    );
+    let b = t.destination(gid(fx::TOWN_GATE), gid(fx::TOWN_INN_DOOR), [7.0, 8.0, 9.0]);
+    assert!(matches!(a, Some(Destination::Exterior { at, .. }) if at == Vec3::new(1.0, 2.0, 3.0)));
+    assert!(matches!(b, Some(Destination::Exterior { at, .. }) if at == Vec3::new(7.0, 8.0, 9.0)));
+}
+
+#[test]
+fn doors_to_deleted_references_or_cells_go_nowhere() {
+    let (mut t, mut h, mut s) = inn_travel(false);
+    for target in [fx::GHOST_DOOR, fx::GONE_DOOR] {
+        let to = Teleport {
+            destination: gid(target),
+            ..cellar_teleport()
+        };
+        assert_eq!(
+            t.teleport(to, &mut s, Some(&mut h), Instant::now()),
+            Trip::Nowhere
+        );
+    }
 }

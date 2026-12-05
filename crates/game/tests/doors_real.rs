@@ -153,7 +153,22 @@ fn cfg(prefetch: bool) -> TravelConfig {
 }
 
 fn start_interior(data: &Path, edid: &str, prefetch: bool) -> Run {
+    start_interior_timed(data, edid, prefetch).0
+}
+
+/// [`start_interior`] with the camera at the cell's spawn point, as in the
+/// viewer; also returns the times from showing the cell to everything
+/// drawn resident and to everything (prefetched destinations too)
+/// resident.
+fn start_interior_timed(data: &Path, edid: &str, prefetch: bool) -> (Run, Duration, Duration) {
     let setup = load_cell_with(data, None, None, edid, WaterOptions::default()).expect("cell");
+    let frames = Frames::new();
+    let camera = FlyCamera {
+        position: setup.spawn.position,
+        yaw: setup.spawn.yaw,
+        ..FlyCamera::default()
+    };
+    let t0 = Instant::now();
     let mut scene = Scene::new(Arc::clone(&setup.vfs), THREADS);
     let mut host = ScriptHost::new(HostConfig::default());
     let mut travel = Travel::in_interior(Arc::clone(&setup.world), cfg(prefetch), setup.interior);
@@ -163,11 +178,40 @@ fn start_interior(data: &Path, edid: &str, prefetch: bool) -> Run {
         travel,
         host,
         scene,
-        frames: Frames::new(),
+        frames,
     };
-    let camera = FlyCamera::default();
-    run.until(&camera, 120, |r| r.settled());
-    run
+    run.until(&camera, 300, |r| {
+        let s = r.scene.stats();
+        s.drawn_pending == 0 && s.models_resident > 0
+    });
+    let drawn = t0.elapsed();
+    run.until(&camera, 300, |r| r.settled());
+    (run, drawn, t0.elapsed())
+}
+
+/// Time to all resident at the start. Run each test alone after dropping
+/// the page cache to compare cold starts.
+fn start_times(data: &Path, edid: &str, prefetch: bool) {
+    let (run, drawn, all) = start_interior_timed(data, edid, prefetch);
+    println!(
+        "{edid} start (prefetch {prefetch}): drawn resident {drawn:.2?}, \
+         everything resident {all:.2?}; {:?}",
+        run.scene.stats()
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn bannered_mare_start_without_prefetch() {
+    let Some(d) = data_dir() else { return };
+    start_times(&d, "WhiterunBanneredMare", false);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn bannered_mare_start_with_prefetch() {
+    let Some(d) = data_dir() else { return };
+    start_times(&d, "WhiterunBanneredMare", true);
 }
 
 fn start_exterior(data: &Path, ws: &str, at: Vec3, prefetch: bool) -> Run {
@@ -265,7 +309,7 @@ fn go_through(
                 }
             }
         }
-        Trip::Nowhere => panic!("{label}: door leads nowhere"),
+        Trip::Nowhere | Trip::Busy => panic!("{label}: {trip:?}"),
     };
     let swap = pressed.elapsed();
     let spawn = arrival.spawn;

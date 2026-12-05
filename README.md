@@ -152,12 +152,17 @@ Load doors (`XTEL`) need no loading screen. The destination of the load door the
 aims at (within 4096 units) or stands by (within 1024) is staged while the player walks
 up: an interior is assembled on a worker, an exterior gets a detached cell stream around
 the arrival point, and their models and textures are made resident without being drawn
-(the worldspace's sky is read on a worker too). Going through then swaps the spaces in
+(the worldspace's sky is read on a worker too). Prefetching never delays the current
+view: its loads are queued only once everything drawn is resident, and its assets are
+the first to go when the GPU budget is full. At most two spaces are staged. Going
+through then swaps the spaces in
 one frame: the old space's references unload in the script host and the new ones load,
 lighting, fog, sky and water switch with the worldspace, and the old space stays staged
 for 30 s for the way back. A destination that is not resident yet (`--no-prefetch`, or E
 pressed straight away) fades the frame to black (120 ms) until it is, then fades back
-in. The viewer logs the time from E to the swap and to the first destination frame.
+in; a cell that fails to load counts as settled, and a trip still waiting after 10 s is
+abandoned, so the frame never stays black. A door within the same space only moves the
+camera. The viewer logs the time from E to the swap and to the first destination frame.
 Door swing animations are not played: a door's open state changes at once.
 
 Timings (`SKYRIM_DATA=... cargo test -p sky-game --release --test doors_real -- --ignored
@@ -165,9 +170,14 @@ Timings (`SKYRIM_DATA=... cargo test -p sky-game --release --test doors_real -- 
 
 | Trip | Prefetched | Cold |
 |---|---|---|
-| Whiterun → Bannered Mare | 2.9 ms | 29 ms |
-| Bannered Mare → Whiterun | 7.2 ms | 252 ms |
-| Dragonsreach → Dragonsreach basement | 2.1 ms | 61 ms |
+| Whiterun → Bannered Mare | 3.1 ms | 58 ms |
+| Bannered Mare → Whiterun | 7.5 ms | 161 ms |
+| Dragonsreach → Dragonsreach basement | 2.2 ms | 42 ms |
+
+Starting in the Bannered Mare (its exit door is prefetched from the spawn point), time
+until everything drawn is resident: 78 ms without prefetch and 82 ms with it (warm file
+cache), 211 ms and 225 ms with a cold one; the prefetch completes afterwards (227 ms
+warm, 643 ms cold).
 
 ## Roadmap
 

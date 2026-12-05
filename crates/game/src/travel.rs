@@ -24,12 +24,20 @@
 //!   then it fades back in.
 //! - Nothing here blocks: assembly and cell loads run on workers, swaps
 //!   only move prepared data.
+//! - Failure never leaves the frame black: an exterior cell that fails to
+//!   load counts as settled, a space that fails to assemble is dropped,
+//!   and a trip still waiting after [`TravelConfig::give_up`] is
+//!   abandoned (the frame fades back in where the player stood). While a
+//!   trip waits, another activation is refused ([`Trip::Busy`]).
+//! - At most [`TravelConfig::max_staged`] spaces are staged; the scene
+//!   loads their assets only once everything drawn is resident.
 //!
 //! # Unverified choices
 //!
 //! - The original shows a loading screen; prefetching is this engine's
 //!   own optimisation (same arrival point and facing, same events). The
-//!   prefetch radius, aim cone and fade length are viewer choices.
+//!   prefetch radius, aim cone, fade length, keep time, staged limit and
+//!   the give-up deadline are viewer choices.
 //! - While a destination is prefetched its references' scripts get
 //!   nothing: `OnCellAttach`/`OnLoad` are sent only when the swap loads
 //!   the cell, as with a loading screen.
@@ -94,6 +102,12 @@ pub struct TravelConfig {
     /// How long a swap to a destination that is assembled but whose
     /// assets are still loading waits for them.
     pub cold_cap: Duration,
+    /// A trip whose destination is still not assembled this long after
+    /// the door was activated is abandoned (the frame fades back in where
+    /// the player stood).
+    pub give_up: Duration,
+    /// Staged spaces kept at most; the least recently wanted go first.
+    pub max_staged: usize,
 }
 
 impl Default for TravelConfig {
@@ -106,6 +120,8 @@ impl Default for TravelConfig {
             prefetch: true,
             keep: Duration::from_secs(30),
             cold_cap: Duration::from_millis(1500),
+            give_up: Duration::from_secs(10),
+            max_staged: 2,
         }
     }
 }
@@ -126,6 +142,9 @@ pub struct Arrival {
     pub elapsed: Duration,
     /// The destination was resident when the door was activated.
     pub prefetched: bool,
+    /// The space changed. `false` for a door within the space: only the
+    /// camera moves, and lighting, sky and the rest stay as they are.
+    pub switched: bool,
 }
 
 /// What [`Travel::teleport`] did.
@@ -135,8 +154,11 @@ pub enum Trip {
     Arrived(Box<Arrival>),
     /// Fading out until the destination is resident.
     Waiting,
-    /// The linked door is in no cell.
+    /// The linked door is in no cell (or it or its cell is deleted).
     Nowhere,
+    /// Another trip is still waiting for its destination; this one is
+    /// ignored.
+    Busy,
 }
 
 // Few staged spaces exist at once; boxing the ready one buys nothing.
@@ -170,8 +192,8 @@ pub struct Travel {
     staged: Vec<Staged>,
     pending: Option<Pending>,
     fade: Fade,
-    /// Destination of each load door seen, resolved once.
-    destinations: HashMap<GlobalFormId, Option<Destination>>,
+    /// Destination of each (source door, linked door) seen, resolved once.
+    destinations: HashMap<(GlobalFormId, GlobalFormId), Option<Destination>>,
     /// What the scene's prefetch set was built from.
     prefetch_sig: Vec<(SpaceKey, usize)>,
     camera: Vec3,
@@ -371,12 +393,18 @@ impl Travel {
         &self.failures
     }
 
-    /// Where the load door linked to `door` leads (resolved once).
-    pub fn destination(&mut self, door: GlobalFormId, position: [f32; 3]) -> Option<Destination> {
+    /// Where load door `from`, linked to `door` with arrival `position`,
+    /// leads (resolved once per pair).
+    pub fn destination(
+        &mut self,
+        from: GlobalFormId,
+        door: GlobalFormId,
+        position: [f32; 3],
+    ) -> Option<Destination> {
         let world = &self.world;
         *self
             .destinations
-            .entry(door)
+            .entry((from, door))
             .or_insert_with(|| doors::destination(world, door, position))
     }
 
@@ -456,7 +484,7 @@ impl Travel {
             let spots: Vec<(GlobalFormId, Vec3)> = doors.iter().map(|d| (d.0, d.1)).collect();
             if let Some(id) = doors::prefetch_choice(camera, forward, &spots)
                 && let Some(&(_, _, link)) = doors.iter().find(|d| d.0 == id)
-                && let Some(dest) = self.destination(link.door, link.position)
+                && let Some(dest) = self.destination(id, link.door, link.position)
             {
                 self.want(dest, now);
             }
@@ -494,8 +522,25 @@ impl Travel {
         }
         let keep = self.cfg.keep;
         let pending = self.pending.as_ref().map(|p| p.key);
-        self.staged
-            .retain(|s| Some(s.key) == pending || now.saturating_duration_since(s.wanted) < keep);
+        self.staged.retain(|s| {
+            !matches!(s.slot, Slot::Failed)
+                && (Some(s.key) == pending || now.saturating_duration_since(s.wanted) < keep)
+        });
+        // Over the limit: the least recently wanted go (never the one a
+        // trip waits for).
+        while self.staged.len() > self.cfg.max_staged {
+            let Some(i) = self
+                .staged
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| Some(s.key) != pending)
+                .min_by_key(|(_, s)| s.wanted)
+                .map(|(i, _)| i)
+            else {
+                break;
+            };
+            self.staged.remove(i);
+        }
     }
 
     /// Hands the scene the assets of every staged space when they changed,
@@ -545,7 +590,10 @@ impl Travel {
         host: Option<&mut ScriptHost>,
         now: Instant,
     ) -> Trip {
-        let Some(dest) = self.destination(t.destination, t.position) else {
+        if self.pending.is_some() {
+            return Trip::Busy;
+        }
+        let Some(dest) = self.destination(t.door, t.destination, t.position) else {
             return Trip::Nowhere;
         };
         let key = key_of(&dest);
@@ -558,6 +606,7 @@ impl Travel {
                 lights: Vec::new(),
                 elapsed: Duration::ZERO,
                 prefetched: true,
+                switched: false,
             }));
         }
         self.want(dest, now);
@@ -589,31 +638,39 @@ impl Travel {
         let p = self.pending.as_ref()?;
         let key = p.key;
         let waited = now.saturating_duration_since(p.pressed);
+        // Gone (failed): None; else Some(whether ready to swap to).
         let state = self
             .staged
             .iter()
             .find(|s| s.key == key)
-            .map(|s| match &s.slot {
-                Slot::Ready(sp) => Some(sp.ready(1)),
-                Slot::Loading(_) => Some(false),
+            .and_then(|s| match &s.slot {
+                Slot::Ready(sp) => Some(Some(sp.ready(1))),
+                Slot::Loading(_) => Some(Some(false)),
                 Slot::Failed => None,
             });
         match state {
-            // Gone (expired or failed): give up and fade back in.
-            None | Some(None) => {
+            // Gone (failed): give up and fade back in.
+            None => {
                 self.pending = None;
                 self.fade.back_in(now);
                 None
             }
-            Some(Some(false)) => None,
-            Some(Some(true)) => {
-                if scene.prefetch_pending() > 0 && waited < self.cfg.cold_cap {
-                    return None;
+            Some(ready) => {
+                let resident = scene.prefetch_pending() == 0 || waited >= self.cfg.cold_cap;
+                if ready == Some(true) && resident {
+                    let p = self.pending.take()?;
+                    let a = self.swap(key, &p.teleport, scene, host, p.pressed, now, false);
+                    self.fade.back_in(now);
+                    return a;
                 }
-                let p = self.pending.take()?;
-                let a = self.swap(key, &p.teleport, scene, host, p.pressed, now, false);
-                self.fade.back_in(now);
-                a
+                if waited >= self.cfg.give_up {
+                    // Never leave the player in the dark.
+                    self.failures
+                        .push(format!("gave up on {key:?} after {waited:.2?}"));
+                    self.pending = None;
+                    self.fade.back_in(now);
+                }
+                None
             }
         }
     }
@@ -669,6 +726,7 @@ impl Travel {
             lights,
             elapsed: now.saturating_duration_since(pressed),
             prefetched,
+            switched: true,
         })
     }
 

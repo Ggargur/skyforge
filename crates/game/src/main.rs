@@ -222,6 +222,10 @@ struct TripLog {
     first_frame: bool,
 }
 
+/// The crosshair prompt is picked again at least this often while the
+/// view stands still.
+const PROMPT_REFRESH: Duration = Duration::from_millis(250);
+
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
 /// Black, as behind the original's interior shells; cells with fog clear to
@@ -347,6 +351,8 @@ struct App {
     pending_names: Option<Receiver<(Names, Vec<String>)>>,
     /// The crosshair's activate prompt.
     prompt: Option<String>,
+    /// The view the prompt was picked for, and when.
+    prompt_view: Option<(Vec3, f32, f32, Instant)>,
     /// A load door to go through this frame.
     teleport: Option<(Teleport, Instant)>,
     trip: Option<TripLog>,
@@ -576,10 +582,16 @@ impl App {
     }
 
     /// The camera arrived through a load door: lighting, sky and clear
-    /// colour switch to the destination's.
+    /// colour switch to the destination's (a door within the space only
+    /// moves the camera).
     fn arrive(&mut self, a: Arrival) {
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
+        if !a.switched {
+            eprintln!("door: moved within {:?}", a.space);
+            self.trip = None;
+            return;
+        }
         self.leave_sky();
         match a.space {
             SpaceKey::Interior(_) => {
@@ -616,6 +628,10 @@ impl App {
         let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
             return;
         };
+        if travel.is_waiting() {
+            eprintln!("door: still going through another door");
+            return;
+        }
         let now = Instant::now();
         self.trip = Some(TripLog {
             pressed,
@@ -627,6 +643,7 @@ impl App {
             Trip::Arrived(a) => self.arrive(*a),
             Trip::Waiting => eprintln!("door: destination not resident, fading out"),
             Trip::Nowhere => eprintln!("door: the linked door is in no cell"),
+            Trip::Busy => eprintln!("door: still going through another door"),
         }
     }
 
@@ -734,8 +751,7 @@ impl App {
         if !self.grid_logged
             && ext.grid_resident(self.camera.position)
             && scene.terrain_pending() == 0
-            && s.models_pending == 0
-            && s.textures_pending == 0
+            && s.drawn_pending == 0
         {
             self.grid_logged = true;
             let k = self.stream_config.radius * 2 + 1;
@@ -801,8 +817,17 @@ impl App {
         if let Some(t) = sc.host.take_player_teleport() {
             self.teleport = Some((t, Instant::now()));
         }
-        // The crosshair's prompt.
-        if let (Some(world), Some(names)) = (&self.world, &self.names) {
+        // The crosshair's prompt: picked again only when the view changed
+        // (or every PROMPT_REFRESH, for state such as a lock changing).
+        let view = (self.camera.position, self.camera.yaw, self.camera.pitch);
+        let stale = self.prompt_view.is_none_or(|(p, y, pi, at)| {
+            p.distance_squared(view.0) > 1.0
+                || (y - view.1).abs() > 1e-3
+                || (pi - view.2).abs() > 1e-3
+                || at.elapsed() >= PROMPT_REFRESH
+        });
+        if stale && let (Some(world), Some(names)) = (&self.world, &self.names) {
+            self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
             let prompt = sc
                 .host
                 .prompt(
@@ -966,7 +991,8 @@ impl App {
                     t.pressed.elapsed()
                 );
             }
-            if s.models_pending == 0 && s.textures_pending == 0 && s.prefetch_pending == 0 {
+            // What is drawn; the prefetch of the next doors loads after.
+            if s.drawn_pending == 0 {
                 eprintln!(
                     "door timing ({kind}): E to destination fully resident {:.2?}",
                     t.pressed.elapsed()
@@ -977,8 +1003,7 @@ impl App {
         if self.cell.is_some()
             && !self.all_resident
             && self.pending.is_none()
-            && s.models_pending == 0
-            && s.textures_pending == 0
+            && s.drawn_pending == 0
             && s.models_resident > 0
         {
             self.all_resident = true;
@@ -1218,6 +1243,7 @@ fn main() -> Result<()> {
         names: None,
         pending_names: None,
         prompt: None,
+        prompt_view: None,
         teleport: None,
         trip: None,
         grid_logged: false,

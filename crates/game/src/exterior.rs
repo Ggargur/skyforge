@@ -9,7 +9,7 @@
 //! [`ExteriorStream::attach`] hands every loaded cell over in one call;
 //! [`ExteriorStream::detach`] takes them all back out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -182,6 +182,8 @@ pub fn open_worldspace(
         (world, vfs.join())
     });
     let world = world?;
+    // Load doors look cells up from the frame loop: build the tables here.
+    world.prepare_lookups();
     let vfs = vfs.map_err(|_| anyhow!("vfs thread panicked"))??;
     let ws = world
         .worldspace_id(worldspace)
@@ -253,6 +255,9 @@ pub struct ExteriorStream {
     cells: HashMap<Grid, LoadedCell>,
     lights_dirty: bool,
     failures: Vec<(Grid, String)>,
+    /// Grids whose load failed while in range: settled (nothing will
+    /// arrive for them) until they leave the range.
+    failed: HashSet<Grid>,
     attached: bool,
 }
 
@@ -290,6 +295,7 @@ impl ExteriorStream {
             cells: HashMap::new(),
             lights_dirty: false,
             failures: Vec::new(),
+            failed: HashSet::new(),
             attached: true,
         }
     }
@@ -322,6 +328,7 @@ impl ExteriorStream {
         let StreamEvents { loaded, unloaded } = self.streamer.update(at.truncate(), dt);
         for g in unloaded {
             self.cells.remove(&g);
+            self.failed.remove(&g);
         }
         for (_, (g, cell)) in loaded {
             match cell {
@@ -329,7 +336,12 @@ impl ExteriorStream {
                     self.cells.insert(g, c);
                 }
                 Ok(_) => {}
-                Err(e) => self.failures.push((g, e)),
+                Err(e) => {
+                    if self.streamer.loaded().contains(&g) {
+                        self.failed.insert(g);
+                    }
+                    self.failures.push((g, e));
+                }
             }
         }
     }
@@ -367,11 +379,20 @@ impl ExteriorStream {
     }
 
     /// Whether every cell within `radius` (Chebyshev) of the cell holding
-    /// `at` is loaded.
+    /// `at` is settled: loaded, or failed to load.
     pub fn ready_around(&self, at: Vec3, radius: i32) -> bool {
         let c = crate::stream::grid_of(at.truncate());
-        (-radius..=radius)
-            .all(|dy| (-radius..=radius).all(|dx| self.cells.contains_key(&(c.0 + dx, c.1 + dy))))
+        (-radius..=radius).all(|dy| {
+            (-radius..=radius).all(|dx| {
+                let g = (c.0 + dx, c.1 + dy);
+                self.cells.contains_key(&g) || self.failed.contains(&g)
+            })
+        })
+    }
+
+    /// Grids in range whose load failed.
+    pub fn failed_grids(&self) -> impl Iterator<Item = Grid> + '_ {
+        self.failed.iter().copied()
     }
 
     /// Model and texture paths of every loaded cell (what a prefetch should
@@ -452,6 +473,7 @@ impl ExteriorStream {
         let changed = !loaded.is_empty() || !unloaded.is_empty();
         for g in unloaded {
             self.hide(scene, host.as_deref_mut(), g, true);
+            self.failed.remove(&g);
         }
         for (_, (g, cell)) in loaded {
             match cell {
@@ -463,7 +485,12 @@ impl ExteriorStream {
                     self.lights_dirty |= !c.lights.is_empty();
                     self.cells.insert(g, c);
                 }
-                Err(e) => self.failures.push((g, e)),
+                Err(e) => {
+                    if self.streamer.loaded().contains(&g) {
+                        self.failed.insert(g);
+                    }
+                    self.failures.push((g, e));
+                }
             }
         }
         changed
