@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 description = "Collision world from NIF Havok shapes and LAND terrain, and the player character controller (rapier3d)"
 
+[features]
+# Exposes `testutil`: a writer of synthetic NIFs with Havok collision, for
+# downstream tests.
+testutil = []
+
 [dependencies]
 sky-nif = { path = "../nif" }
 rapier3d = "0.36.1"

@@ -17,28 +17,72 @@
 //!
 //! # What goes in the world
 //!
-//! - Placed models: each `bhkRigidBody`/`bhkRigidBodyT` of the model's NIF
-//!   ([`collision`]), placed by the reference's transform (scale included).
-//!   Parts whose layer the character controller collides with and that are
-//!   solid ([`layers`]) become fixed colliders: statics, architecture,
-//!   furniture, trees, keyframed bodies (doors, traps) at their rest pose.
+//! - Placed models: each `bhkRigidBody`/`bhkRigidBodyT`/phantom of the
+//!   model's NIF ([`collision`]), placed by the reference's transform
+//!   (scale included). What a part becomes depends on its layer
+//!   ([`layers::Layers::role`]):
+//!   - solid parts on layers the character controller collides with become
+//!     fixed colliders (statics, architecture, furniture, trees, keyframed
+//!     bodies such as doors and traps at their rest pose);
+//!   - dynamic parts (mass, dynamic motion type) become one simulated body
+//!     per model: clutter the player can push, with the mass, friction,
+//!     restitution, damping, gravity factor and centre of mass of its
+//!     construction info. A dynamic body with constraints (hanging signs,
+//!     hanging game, impaled corpses, cart wheels: in vanilla about 1600
+//!     bodies) is a fixed collider at its rest pose instead, because
+//!     constraints are parsed but not simulated yet and a free body would
+//!     drop off its hook;
+//!   - parts on trigger layers (`COLL` `GNAM` bit 0) and phantoms become a
+//!     sensor volume that reports the player entering and leaving;
+//!   - parts flagged "no collision" (`0x40` of the filter flags; `0x80` is
+//!     a linked group and collides) and parts on layers the character
+//!     ignores are left out.
 //! - Landscape: one triangle mesh per loaded exterior cell from `LAND`
 //!   heights, split like the drawn terrain.
 //!
 //! Every shape is built on worker threads ([`loader`]); the main thread
-//! only inserts finished shapes, within a time budget
-//! ([`world::CollisionWorld::update`]).
+//! only inserts finished shapes (instances and landscape alike), within a
+//! time budget ([`world::CollisionWorld::update`]).
+//!
+//! # Clutter
+//!
+//! Simulated bodies are bounded softly: above [`world::MAX_ACTIVE_BODIES`]
+//! awake, the slow ones farthest from the player are put to sleep, but a
+//! body that moves is never frozen (it would hang in mid-air), so the count
+//! passes the bound while many bodies fall at load and comes back as they
+//! settle. Bodies farther than [`world::WAKE_RADIUS`] from the player start
+//! asleep. Bodies fall asleep when at rest (rapier's rule, and
+//! [`world::SETTLE_STEPS`] for the ones that never quite stop). Fixed
+//! surfaces and bodies combine friction and restitution by product, as
+//! Havok does. Their poses go out with interpolation
+//! ([`world::CollisionWorld::take_pose_updates`]) so the game can draw them
+//! and tell the script runtime where they are. Bodies are inserted in the
+//! order they were added when the world is settled ([`world::CollisionWorld::settle`]),
+//! so headless runs repeat exactly.
+//!
+//! # Doors
+//!
+//! A door's collision follows its open state
+//! ([`world::CollisionWorld::set_collision_enabled`]): while it is open the
+//! closed collision is removed (the animated pose is not simulated).
+//!
+//! # Triggers
+//!
+//! The player is sensed while walking. A trigger that goes away with the
+//! player inside, or a switch to the free camera, sends the leave
+//! ([`world::CollisionWorld::leave_all`]): TODO(unverified) whether the
+//! original does, but a script counting occupants would never see them go
+//! otherwise.
 //!
 //! # Not done yet
 //!
-//! - Dynamic clutter (`bhkRigidBody` with mass on the clutter layers) is
-//!   left out of the world: the player walks through it instead of
-//!   pushing it.
-//! - Triggers and phantoms (`L_TRIGGER`, `bhkSimpleShapePhantom`, primitive
-//!   trigger references) do not report `OnTriggerEnter`/`OnTriggerLeave`.
-//! - Doors keep their closed collision when opened (door animations are
-//!   not played).
-//! - Activation picks against render triangles, not collision.
+//! - Constraints (hinges, ropes): bodies with them are fixed.
+//! - Primitive trigger references (`XPRM` boxes of a reference) are not
+//!   sensor volumes; only models' own trigger shapes are.
+//! - Triggers sense the player only; dynamic bodies and actors do not
+//!   enter them.
+//! - Pushes do not spin bodies (the impulse acts at the centre of mass).
+//! - A dynamic body's triangle meshes are simulated as their convex hull.
 //!
 //! # Unverified
 //!
@@ -54,7 +98,15 @@
 //!   `error` quantization step of `bhkCompressedMeshShapeData`
 //!   (`sky_nif::CompressedMeshData::triangles`);
 //! - Havok's convex radius is added around boxes and hulls (as Havok
-//!   does), but not around triangle meshes.
+//!   does), but not around triangle meshes;
+//! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the wake radius
+//!   ([`world::WAKE_RADIUS`]) and the character's mass for pushes
+//!   ([`player::PlayerConfig::mass`]);
+//! - the settling rule ([`world::SETTLE_STEPS`], [`world::SETTLE_DISTANCE`]);
+//! - the friction and restitution of terrain (the vanilla defaults) and the
+//!   mean of a model's fixed parts for its fixed colliders;
+//! - the inertia of a body comes from its shape at uniform density, around
+//!   the authored centre of mass (the NIF's inertia tensor is not used).
 
 pub mod build;
 pub mod collision;
@@ -64,12 +116,16 @@ pub mod player;
 pub mod units;
 pub mod world;
 
-#[cfg(test)]
-mod testutil;
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;
 
-pub use collision::{ModelCollision, Motion, Part, Piece, model_collision};
-pub use layers::LayerMask;
+pub use build::Role;
+pub use collision::{BodyParams, ModelCollision, Motion, Part, Piece, model_collision};
+pub use layers::{LayerMask, Layers};
 pub use loader::{ModelKey, ModelSource};
-pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig};
+pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};
 pub use units::HAVOK_SCALE;
-pub use world::{CollisionWorld, FixedStep, STEP, WorldStats};
+pub use world::{
+    ANONYMOUS, CollisionWorld, FixedStep, PLAYER, PoseUpdate, Promoted, STEP, TriggerEvent,
+    WorldStats,
+};

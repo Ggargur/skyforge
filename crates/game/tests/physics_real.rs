@@ -9,6 +9,7 @@
 //!     --test physics_real -- --ignored --nocapture --test-threads 1
 //! ```
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,10 +18,12 @@ use glam::{Vec2, Vec3};
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::doors::{self, Destination};
 use sky_game::exterior::ExteriorStream;
-use sky_game::physics::{PhysicsSink, Rig, character_layers, movement, vfs_source};
+use sky_game::physics::{PhysicsSink, Rig, collision_layers, movement, vfs_source};
+use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::sink::{RecordingScene, SceneSink};
+use sky_game::sky::SkyClock;
 use sky_game::stream::StreamConfig;
-use sky_physics::{CollisionWorld, Gait, LayerMask, MoveInput, PlayerConfig, STEP};
+use sky_physics::{CollisionWorld, Gait, MoveInput, PLAYER, Player, PlayerConfig, STEP};
 use sky_world::World;
 
 const THREADS: usize = 4;
@@ -34,18 +37,14 @@ fn data_dir() -> Option<PathBuf> {
 }
 
 fn rig(world: &World<'_>, vfs: Arc<sky_vfs::Vfs>, feet: Vec3) -> Rig {
-    let layers = character_layers(world);
-    eprintln!("character layers from COLL: {layers:?}");
+    let layers = collision_layers(world);
+    eprintln!("collision layers from COLL: {layers:?}");
     let cfg = PlayerConfig {
         movement: movement(world),
         ..PlayerConfig::default()
     };
     eprintln!("movement: {:?}", cfg.movement);
-    let cw = CollisionWorld::new(
-        vfs_source(vfs),
-        THREADS,
-        layers.unwrap_or(LayerMask::CHARACTER_DEFAULT),
-    );
+    let cw = CollisionWorld::with_layers(vfs_source(vfs), THREADS, layers.unwrap_or_default());
     Rig::new(cw, cfg, feet)
 }
 
@@ -88,6 +87,7 @@ fn walk(rig: &mut Rig, legs: &[Leg], mut before: impl FnMut(&mut Rig, Vec3) -> b
                 wish: Vec2::new(heading.cos(), heading.sin()),
                 gait,
                 jump: jump && i == 0,
+                ..MoveInput::default()
             };
             rig.frame(&input, STEP, ready);
             let feet = rig.player().feet();
@@ -280,4 +280,307 @@ fn walks_the_tundra_outside_whiterun_without_falling_through() {
     report("Tamriel (4, -3)", &rig, &w, start);
     assert!(rig.lowest_below_ground() > -2.0, "sank into the ground");
     assert!(w.travelled > 5000.0, "the player never moved");
+}
+
+// ---------------------------------------------------------- clutter
+
+fn frame_input(player: Vec3) -> FrameInput {
+    FrameInput {
+        dt: Duration::from_millis(16),
+        clock: SkyClock::new(8.0, 20.0),
+        player,
+        yaw: 0.0,
+    }
+}
+
+/// The Bannered Mare through the script host (without a runtime: shown by
+/// the static flag), its collision in a rig, settled.
+fn mare_with_clutter(data: &std::path::Path) -> (Rig, RecordingScene, ScriptHost, Vec3) {
+    let (setup, _, _) = mare_and_door(data);
+    let feet = setup.spawn.position - Vec3::Z * EYE_HEIGHT;
+    let mut rig = rig(&setup.world, Arc::clone(&setup.vfs), feet);
+    let mut scene = RecordingScene::default();
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    host.frame(
+        &mut PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        },
+        &frame_input(feet),
+    );
+    rig.world.set_focus(feet);
+    assert!(
+        rig.world.settle(Duration::from_secs(60)),
+        "collision of the Mare never settled"
+    );
+    // A world with bodies shows its colliders to queries after a step.
+    rig.frame(&MoveInput::default(), STEP, true);
+    (rig, scene, host, feet)
+}
+
+fn fmt_times(t: (Duration, Duration, Duration)) -> String {
+    format!("p50 {:.2?} p99 {:.2?} max {:.2?}", t.0, t.1, t.2)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_mares_clutter_settles_and_stays_at_rest() {
+    let Some(data) = data_dir() else { return };
+    let (mut rig, mut scene, mut host, feet) = mare_with_clutter(&data);
+    let idle = MoveInput::default();
+    let mut latest: HashMap<u64, Vec3> = HashMap::new();
+    let mut peak = 0;
+    let mut snapshots: Vec<HashMap<u64, Vec3>> = Vec::new();
+    // 60 simulated seconds at 60 frames per second.
+    for frame in 0..(60 * 60) {
+        rig.frame(&idle, STEP, true);
+        let poses = rig.sync(&mut scene);
+        for u in &poses {
+            latest.insert(u.key, u.position);
+        }
+        host.bodies_moved(&poses);
+        peak = peak.max(rig.stats().active_bodies);
+        if frame == 5 * 60 {
+            eprintln!(
+                "first 5 s: step (player + world) {}, {} awake, {} bodies",
+                fmt_times(rig.step_times()),
+                rig.stats().active_bodies,
+                rig.stats().bodies
+            );
+        }
+        if frame == 50 * 60 || frame == 60 * 60 - 1 {
+            snapshots.push(latest.clone());
+        }
+    }
+    let s = rig.stats();
+    eprintln!(
+        "{} simulated bodies, peak awake {}, awake at the end {}, {} sensors",
+        s.bodies, peak, s.active_bodies, s.sensors
+    );
+    eprintln!("world step alone p50 {:?} p99 {:?}", s.step_p50, s.step_p99);
+    eprintln!("step (player + world) {}", fmt_times(rig.step_times()));
+    eprintln!("frame {}", fmt_times(rig.frame_times()));
+    assert!(s.bodies >= 10, "the Mare has clutter: {}", s.bodies);
+    // Soft bound: it holds once the bodies have slowed, and none freezes in
+    // mid-air meanwhile.
+    assert!(peak <= s.bodies);
+    // The scene draws them by pose instead of by their placed instance.
+    assert_eq!(scene.moving.len(), s.bodies);
+    // At rest: after 50 s, nothing moves in the next 10 s, and nothing is
+    // awake.
+    assert_eq!(s.active_bodies, 0, "bodies still awake after 60 s");
+    let (early, late) = (&snapshots[0], &snapshots[1]);
+    let mut worst = 0.0f32;
+    for (k, p) in late {
+        let q = early.get(k).copied().unwrap_or(*p);
+        worst = worst.max(p.distance(q));
+        assert!(p.z > feet.z - 600.0, "{k:x} fell through the floor: {p}");
+    }
+    eprintln!("largest drift between 50 s and 60 s: {worst:.4} units");
+    assert!(worst < 0.5, "drift {worst}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_mares_clutter_comes_out_the_same_every_time() {
+    let Some(data) = data_dir() else { return };
+    let run = || {
+        let (mut rig, mut scene, _host, _) = mare_with_clutter(&data);
+        let idle = MoveInput::default();
+        let mut latest: std::collections::BTreeMap<u64, Vec3> = Default::default();
+        for _ in 0..(12 * 60) {
+            rig.frame(&idle, STEP, true);
+            for u in rig.sync(&mut scene) {
+                latest.insert(u.key, u.position);
+            }
+        }
+        latest
+    };
+    let (a, b) = (run(), run());
+    assert!(a.len() >= 10);
+    // Bodies are inserted in the order they were added, not the order the
+    // workers finish: the same bodies in the same places.
+    let differing: Vec<_> = a.iter().filter(|(k, p)| b.get(k) != Some(p)).collect();
+    assert!(
+        differing.is_empty(),
+        "{} of {} differ",
+        differing.len(),
+        a.len()
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_pushes_a_bucket() {
+    let Some(data) = data_dir() else { return };
+    let (mut rig, _scene, _host, feet) = mare_with_clutter(&data);
+    let key = 0xB0C0_0001u64;
+    let idle = MoveInput::default();
+    let mut tried = Vec::new();
+    for i in 0..8 {
+        let heading = i as f32 * std::f32::consts::FRAC_PI_4;
+        let dir = Vec3::new(heading.cos(), heading.sin(), 0.0);
+        // Put the player back, and a bucket 120 units ahead on the floor.
+        rig.world.remove_references(&[key]);
+        rig.teleport(feet);
+        let at = feet + dir * 120.0;
+        let Some(floor) = rig.world.ground_below(at + Vec3::Z * 60.0, 200.0) else {
+            continue;
+        };
+        let start = Vec3::new(at.x, at.y, floor + 2.0);
+        rig.world.add_reference(
+            key,
+            "meshes/clutter/bucket01.nif",
+            glam::Mat4::from_translation(start),
+        );
+        assert!(rig.world.settle(Duration::from_secs(10)));
+        for _ in 0..120 {
+            rig.frame(&idle, STEP, true);
+        }
+        let _ = rig.world.take_pose_updates(1.0);
+        let walk = MoveInput {
+            wish: Vec2::new(dir.x, dir.y),
+            gait: Gait::Walk,
+            ..MoveInput::default()
+        };
+        let mut last = start;
+        for _ in 0..180 {
+            rig.frame(&walk, STEP, true);
+            for u in rig.world.take_pose_updates(1.0) {
+                if u.key == key {
+                    last = u.position;
+                }
+            }
+        }
+        let pushed = (last - start).truncate().dot(dir.truncate());
+        eprintln!(
+            "heading {heading:.2}: bucket moved {pushed:.0} units along it, player at {:?}",
+            rig.player().feet()
+        );
+        tried.push(pushed);
+        if pushed > 50.0 {
+            // The player stayed behind the bucket.
+            let along = (rig.player().feet() - start).truncate().dot(dir.truncate());
+            assert!(along < pushed + 5.0, "player {along}, bucket {pushed}");
+            eprintln!("step {}", fmt_times(rig.step_times()));
+            return;
+        }
+    }
+    panic!("no heading pushed the bucket: {tried:?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_trigger_volume_in_whiterun_reports_the_player() {
+    let Some(data) = data_dir() else { return };
+    let (setup, at, _) = mare_and_door(&data);
+    let world = Arc::clone(&setup.world);
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let (gx, gy) = (
+        (at.x / 4096.0).floor() as i32,
+        (at.y / 4096.0).floor() as i32,
+    );
+    // Every reference of the cells around the Mare's door whose model has
+    // a trigger volume we know of: the forges and the traps.
+    let mut refs = Vec::new();
+    for x in gx - 2..=gx + 2 {
+        for y in gy - 2..=gy + 2 {
+            if let Ok(c) = sky_game::exterior::load_cell_with_refs(&world, ws, x, y, true) {
+                refs.push(c.refs);
+            }
+        }
+    }
+    let layers = sky_physics::Layers::default();
+    let mut has_trigger: HashMap<String, bool> = HashMap::new();
+    let triggers: Vec<(u64, Vec3, String)> = refs
+        .iter()
+        .flatten()
+        .filter_map(|r| {
+            let d = r.draw.as_ref()?;
+            let yes = *has_trigger.entry(d.model.clone()).or_insert_with(|| {
+                let Ok(bytes) = setup.vfs.read(&d.model) else {
+                    return false;
+                };
+                let Ok(nif) = sky_nif::Nif::parse(&bytes) else {
+                    return false;
+                };
+                sky_physics::model_collision(&nif)
+                    .parts
+                    .iter()
+                    .any(|p| layers.role(p) == sky_physics::Role::Trigger)
+            });
+            yes.then(|| (r.id.0, Vec3::from(d.transform.position), d.model.clone()))
+        })
+        .collect();
+    eprintln!(
+        "{} candidate trigger references near the door",
+        triggers.len()
+    );
+    let mut rig = rig(&world, Arc::clone(&setup.vfs), at);
+    let mut scene = RecordingScene::default();
+    let mut host = ScriptHost::new(HostConfig::default());
+    let mut n = 0;
+    for (i, cell_refs) in refs.into_iter().enumerate() {
+        let (x, y) = (gx - 2 + (i / 5) as i32, gy - 2 + (i % 5) as i32);
+        host.cell_loaded(CellKey::Grid((x, y)), cell_refs);
+        n += 1;
+    }
+    eprintln!("{n} cells handed to the host");
+    host.frame(
+        &mut PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        },
+        &frame_input(at),
+    );
+    assert!(rig.world.settle(Duration::from_secs(180)));
+    // Queries see colliders after the next step.
+    rig.world.step();
+    for (k, p, m) in &triggers {
+        eprintln!("candidate {k:x} {m} at {p:?}");
+    }
+    eprintln!("{} trigger volumes in the world", rig.stats().sensors);
+    assert!(
+        rig.stats().sensors > 0,
+        "no trigger volume near Whiterun's door"
+    );
+    let mut found = None;
+    'search: for (key, pos, model) in &triggers {
+        for dz in (0..=300).step_by(30) {
+            for dx in (-150..=150).step_by(30) {
+                for dy in (-150..=150).step_by(30) {
+                    let feet = *pos + Vec3::new(dx as f32, dy as f32, dz as f32);
+                    let mut p = Player::new(PlayerConfig::default(), feet);
+                    p.teleport(feet);
+                    p.sense(&mut rig.world);
+                    let events = rig.take_trigger_events();
+                    if events.iter().any(|e| e.trigger == *key && e.entered) {
+                        found = Some((*key, feet, model.clone()));
+                        break 'search;
+                    }
+                    // Leave, so the next probe starts outside.
+                    let mut away = Player::new(PlayerConfig::default(), feet + Vec3::Z * 9000.0);
+                    away.teleport(feet + Vec3::Z * 9000.0);
+                    away.sense(&mut rig.world);
+                    rig.take_trigger_events();
+                }
+            }
+        }
+    }
+    let (key, inside, model) = found.expect("the player enters some trigger volume");
+    eprintln!("entered the trigger of {model} ({key:x}) at {inside:?}");
+    // Moving far away leaves it, and the host accepts the events (no
+    // runtime here, so no script runs).
+    let mut away = Player::new(PlayerConfig::default(), inside + Vec3::Z * 9000.0);
+    away.teleport(inside + Vec3::Z * 9000.0);
+    away.sense(&mut rig.world);
+    let events = rig.take_trigger_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.trigger == key && !e.entered && e.occupant == PLAYER),
+        "{events:?}"
+    );
+    assert_eq!(host.trigger_events(&events), 0);
 }

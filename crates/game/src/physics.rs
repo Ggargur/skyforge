@@ -10,23 +10,35 @@
 //! [`RESIDENT_RADIUS`] has its collision in the world, and until the
 //! caller says the cell under the player is loaded. Holding lasts at most
 //! [`MAX_HOLD`]; a space that never settles (a missing mesh still counts
-//! as settled) would otherwise freeze the player.
+//! as settled) would otherwise freeze the player. Waiting for collision
+//! that fell behind while walking is bounded by the same limit.
+//!
+//! # Clutter, triggers and doors
+//!
+//! Each fixed step the world steps, then the player moves (pushing the
+//! bodies it walks into) and is sensed against trigger volumes. After a
+//! frame's steps, [`Rig::sync`] hands the scene the poses of the bodies
+//! that moved (interpolated) and returns them for the script runtime;
+//! [`Rig::take_trigger_events`] returns who entered or left a trigger. A
+//! door's collision follows its open state through
+//! [`SceneSink::set_collision_enabled`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{
-    CollisionWorld, FixedStep, Gait, LayerMask, ModelSource, MoveInput, Movement, Player,
-    PlayerConfig, STEP, WorldStats,
+    CollisionWorld, FixedStep, Gait, LayerMask, Layers, ModelSource, MoveInput, Movement, PLAYER,
+    Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
 use sky_render::{Aabb, Instance, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
-use crate::sink::SceneSink;
+use crate::sink::{SceneSink, matrix_bits};
 
 /// Collision within this many units of the player must be resident before
 /// it moves (half an exterior cell).
@@ -44,6 +56,8 @@ const DEFAULT_MT: u32 = 0x0003_580D;
 const SPRINTING_MT: u32 = 0x0003_4D9C;
 /// `L_CHARCONTROLLER`'s layer index (`COLL` `BNAM`).
 const CHAR_CONTROLLER: u32 = 30;
+/// `COLL` `GNAM` flag: the layer is a trigger volume.
+const COLL_TRIGGER_VOLUME: u32 = 1;
 
 /// Reads models through the VFS, for the collision loader.
 pub fn vfs_source(vfs: Arc<Vfs>) -> ModelSource {
@@ -76,13 +90,20 @@ fn f32_at(d: &[u8], i: usize) -> Option<f32> {
     u32_at(d, i).map(f32::from_bits)
 }
 
-/// The layers the character controller collides with: the `CNAM` list of
-/// the `COLL` record whose `BNAM` is `L_CHARCONTROLLER` (30), as layer
-/// indices. `None` when the load order has no such record.
-pub fn character_layers(world: &World<'_>) -> Option<LayerMask> {
+/// The layers the character controller collides with, and the ones that
+/// are trigger volumes.
+struct CollRows {
+    character: Option<LayerMask>,
+    /// Layers whose `COLL` record has the "trigger volume" flag (`GNAM`
+    /// bit 0); `None` when no record has a `GNAM` at all.
+    triggers: Option<LayerMask>,
+}
+
+fn coll_rows(world: &World<'_>) -> CollRows {
     let colls = world.ids_with_signature(*b"COLL");
     let mut index_of = std::collections::HashMap::new();
     let mut row = None;
+    let mut triggers: Option<u64> = None;
     for id in &colls {
         let subs = subrecords(world, *id);
         let bnam = subs
@@ -91,6 +112,18 @@ pub fn character_layers(world: &World<'_>) -> Option<LayerMask> {
             .and_then(|(_, d)| u32_at(d, 0));
         let Some(bnam) = bnam else { continue };
         index_of.insert(*id, bnam);
+        if let Some(flags) = subs
+            .iter()
+            .find(|(s, _)| s == b"GNAM")
+            .and_then(|(_, d)| u32_at(d, 0))
+        {
+            let bits = triggers.get_or_insert(0);
+            if flags & COLL_TRIGGER_VOLUME != 0
+                && let Ok(layer) = u8::try_from(bnam)
+            {
+                *bits |= LayerMask::of(&[layer]).0;
+            }
+        }
         if bnam == CHAR_CONTROLLER {
             let plugin = world.winner(*id).unwrap_or(0);
             let raw: Vec<u32> = subs
@@ -105,20 +138,71 @@ pub fn character_layers(world: &World<'_>) -> Option<LayerMask> {
             row = Some(ids);
         }
     }
-    let row = row?;
-    let layers: Vec<u8> = row
-        .iter()
-        .filter_map(|id| index_of.get(id))
-        .filter_map(|&i| u8::try_from(i).ok())
-        .collect();
-    Some(LayerMask::of(&layers))
+    let character = row.map(|row| {
+        let layers: Vec<u8> = row
+            .iter()
+            .filter_map(|id| index_of.get(id))
+            .filter_map(|&i| u8::try_from(i).ok())
+            .collect();
+        LayerMask::of(&layers)
+    });
+    CollRows {
+        character,
+        triggers: triggers.map(LayerMask),
+    }
 }
 
-/// Forward walk and run of a movement type's `SPED` (floats 4 and 5).
-fn forward_speeds(world: &World<'_>, local: u32) -> Option<(f32, f32)> {
+/// The layers the character controller collides with: the `CNAM` list of
+/// the `COLL` record whose `BNAM` is `L_CHARCONTROLLER` (30), as layer
+/// indices. `None` when the load order has no such record.
+pub fn character_layers(world: &World<'_>) -> Option<LayerMask> {
+    coll_rows(world).character
+}
+
+/// [`character_layers`] with the trigger volumes: the layers whose `COLL`
+/// record has the trigger flag, of those the character collides with.
+/// Without any flag in the load order the vanilla trigger layers apply.
+pub fn collision_layers(world: &World<'_>) -> Option<Layers> {
+    let rows = coll_rows(world);
+    let character = rows.character?;
+    Some(match rows.triggers {
+        Some(t) => Layers::with_triggers(character, t),
+        None => Layers::new(character),
+    })
+}
+
+/// Left, right, forward and back walk and run speeds of a movement
+/// type's `SPED`: floats 0..8 are left walk and run, right walk and run,
+/// forward walk and run, back walk and run. A direction without a speed
+/// (the sprinting type has no sideways ones) takes `fallback`'s.
+fn speeds_from_sped(sped: &[u8], fallback: Option<(Speeds, Speeds)>) -> Option<(Speeds, Speeds)> {
+    let f = |i| f32_at(sped, i);
+    let (fb_walk, fb_run) = fallback.unzip();
+    let pick = |v: f32, fb: Option<f32>| if v > 0.0 { v } else { fb.unwrap_or(v) };
+    let walk = Speeds {
+        left: pick(f(0)?, fb_walk.map(|s| s.left)),
+        right: pick(f(2)?, fb_walk.map(|s| s.right)),
+        forward: f(4)?,
+        back: f(6)?,
+    };
+    let run = Speeds {
+        left: pick(f(1)?, fb_run.map(|s| s.left)),
+        right: pick(f(3)?, fb_run.map(|s| s.right)),
+        forward: f(5)?,
+        back: f(7)?,
+    };
+    Some((walk, run))
+}
+
+/// Walk and run speeds of a movement type.
+fn movement_type(
+    world: &World<'_>,
+    local: u32,
+    fallback: Option<(Speeds, Speeds)>,
+) -> Option<(Speeds, Speeds)> {
     let subs = subrecords(world, GlobalFormId::new(0, local));
     let sped = subs.iter().find(|(s, _)| s == b"SPED")?;
-    Some((f32_at(&sped.1, 4)?, f32_at(&sped.1, 5)?))
+    speeds_from_sped(&sped.1, fallback)
 }
 
 /// A float game setting by editor ID.
@@ -139,15 +223,17 @@ pub fn game_setting_f32(world: &World<'_>, edid: &str) -> Option<f32> {
 }
 
 /// The player's speeds and jump from the load order: `NPC_Default_MT`
-/// walk and run, `NPC_Sprinting_MT` run, `fJumpHeightMin`; the vanilla
-/// values ([`Movement::default`]) for whatever is missing.
+/// walk and run in the four directions, `NPC_Sprinting_MT` as the sprint
+/// (sideways speeds from the run when the type has none), `fJumpHeightMin`;
+/// the vanilla values ([`Movement::default`]) for whatever is missing.
 pub fn movement(world: &World<'_>) -> Movement {
     let mut m = Movement::default();
-    if let Some((walk, run)) = forward_speeds(world, DEFAULT_MT) {
+    let default = movement_type(world, DEFAULT_MT, None);
+    if let Some((walk, run)) = default {
         m.walk = walk;
         m.run = run;
     }
-    if let Some((_, sprint)) = forward_speeds(world, SPRINTING_MT) {
+    if let Some((_, sprint)) = movement_type(world, SPRINTING_MT, Some((m.walk, m.run))) {
         m.sprint = sprint;
     }
     if let Some(j) = game_setting_f32(world, "fJumpHeightMin") {
@@ -159,17 +245,18 @@ pub fn movement(world: &World<'_>) -> Movement {
 /// What the physics reads from the load order (on the setup worker).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhysicsData {
-    /// Layers the character controller collides with.
-    pub layers: LayerMask,
+    /// Layers the character controller collides with, and the trigger
+    /// volumes among them.
+    pub layers: Layers,
     pub movement: Movement,
 }
 
 impl PhysicsData {
-    /// Reads [`character_layers`] and [`movement`], with the vanilla
+    /// Reads [`collision_layers`] and [`movement`], with the vanilla
     /// values for whatever the load order lacks.
     pub fn read(world: &World<'_>) -> PhysicsData {
         PhysicsData {
-            layers: character_layers(world).unwrap_or(LayerMask::CHARACTER_DEFAULT),
+            layers: collision_layers(world).unwrap_or_default(),
             movement: movement(world),
         }
     }
@@ -210,10 +297,6 @@ pub fn terrain_heights(mesh: &TerrainMesh) -> Option<(Vec2, Vec<f32>)> {
     Some((origin, h))
 }
 
-fn matrix_bits(m: &Mat4) -> [u32; 16] {
-    m.to_cols_array().map(f32::to_bits)
-}
-
 /// A [`SceneSink`] that also keeps a [`CollisionWorld`] in step with what
 /// the scene shows: instances, landscape and prefetched models.
 pub struct PhysicsSink<'a> {
@@ -233,32 +316,94 @@ impl SceneSink for PhysicsSink<'_> {
     }
 
     fn retain_instances(&mut self, keep: &mut dyn FnMut(&str, &Mat4) -> bool) {
-        // `keep` may count (remove n copies), so it runs once, over the
-        // scene; the world drops the same multiset.
-        let mut removed: std::collections::HashMap<(String, [u32; 16]), usize> =
-            std::collections::HashMap::new();
+        // `keep` may count (remove n copies), so it runs once per instance:
+        // over the scene's, then over the simulated bodies' (which the
+        // scene no longer lists); the world drops the same multiset of the
+        // rest. Keyed by the transform's bits, compared by model name, so
+        // no entry allocates.
+        let mut removed: HashMap<[u32; 16], Vec<(String, usize)>> = HashMap::new();
         self.scene.retain_instances(&mut |m, xf| {
             let k = keep(m, xf);
             if !k {
-                *removed.entry((m.to_owned(), matrix_bits(xf))).or_default() += 1;
+                let list = removed.entry(matrix_bits(xf)).or_default();
+                match list.iter_mut().find(|(name, _)| name == m) {
+                    Some((_, n)) => *n += 1,
+                    None => list.push((m.to_owned(), 1)),
+                }
             }
             k
         });
         let Some(world) = self.world.as_deref_mut() else {
             return;
         };
-        if removed.is_empty() {
-            return;
-        }
-        world.retain_instances(
-            |m, xf| match removed.get_mut(&(m.to_owned(), matrix_bits(xf))) {
-                Some(n) if *n > 0 => {
+        let bodies = world.retain_instances(|m, xf, simulated| {
+            if simulated {
+                return keep(m, xf);
+            }
+            let Some(list) = removed.get_mut(&matrix_bits(xf)) else {
+                return true;
+            };
+            match list.iter_mut().find(|(name, n)| name == m && *n > 0) {
+                Some((_, n)) => {
                     *n -= 1;
                     false
                 }
-                _ => true,
-            },
-        );
+                None => true,
+            }
+        });
+        for key in bodies {
+            self.scene.remove_moving(key);
+        }
+    }
+
+    fn add_references(&mut self, refs: Vec<(u64, Instance)>) {
+        if let Some(w) = self.world.as_deref_mut() {
+            for (key, i) in &refs {
+                if w.add_reference(*key, &i.model, i.transform) {
+                    self.scene.remove_moving(*key);
+                }
+            }
+        }
+        self.scene.add_references(refs);
+    }
+
+    fn remove_references(&mut self, refs: &[(u64, String, Mat4)]) {
+        let Some(w) = self.world.as_deref_mut() else {
+            self.scene.remove_references(refs);
+            return;
+        };
+        let keys: Vec<u64> = refs.iter().map(|r| r.0).collect();
+        let bodies = w.remove_references(&keys);
+        if bodies.is_empty() {
+            self.scene.remove_references(refs);
+            return;
+        }
+        // A simulated body's static instance left the scene when it was
+        // promoted; its overlay goes instead.
+        let rest: Vec<(u64, String, Mat4)> = refs
+            .iter()
+            .filter(|r| !bodies.contains(&r.0))
+            .cloned()
+            .collect();
+        self.scene.remove_references(&rest);
+        for key in bodies {
+            self.scene.remove_moving(key);
+        }
+    }
+
+    fn set_moving(&mut self, key: u64, model: &str, transform: Mat4) {
+        self.scene.set_moving(key, model, transform);
+    }
+
+    fn remove_moving(&mut self, key: u64) {
+        self.scene.remove_moving(key);
+    }
+
+    fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
+        if let Some(w) = self.world.as_deref_mut() {
+            w.set_collision_enabled(key, enabled);
+        }
+        self.scene.set_collision_enabled(key, enabled);
     }
 
     fn add_terrain(&mut self, key: u64, mesh: TerrainMesh) {
@@ -309,6 +454,12 @@ impl SceneSink for PhysicsSink<'_> {
     }
 }
 
+impl crate::pick::CollisionRays for CollisionWorld {
+    fn ray(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>> {
+        self.ray_hit(key, origin, dir, max)
+    }
+}
+
 /// Walking (collision, gravity) or flying (the free camera).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -352,6 +503,10 @@ pub struct Rig {
     /// Steps held after arrival because collision near the player was
     /// still building (streaming fell behind).
     stalls: u64,
+    /// Since when the player has been held by such a stall.
+    stalled_since: Option<Instant>,
+    /// How long a hold or a stall lasts at most.
+    max_hold: Duration,
     /// Lowest the feet went below the ground under them (game units).
     lowest_below_ground: f32,
     /// Player move plus world step, per fixed step.
@@ -372,10 +527,17 @@ impl Rig {
             held_since: Some(Instant::now()),
             waits: Vec::new(),
             stalls: 0,
+            stalled_since: None,
+            max_hold: MAX_HOLD,
             lowest_below_ground: 0.0,
             step_times: std::collections::VecDeque::new(),
             frame_times: std::collections::VecDeque::new(),
         }
+    }
+
+    /// Changes how long a hold or a stall lasts at most (tests).
+    pub fn set_max_hold(&mut self, d: Duration) {
+        self.max_hold = d;
     }
 
     pub fn mode(&self) -> Mode {
@@ -397,12 +559,19 @@ impl Rig {
     pub fn teleport(&mut self, feet: Vec3) {
         self.player.teleport(feet);
         self.held_since = Some(Instant::now());
+        // A stall of the place left behind says nothing about this one.
+        self.stalled_since = None;
     }
 
     /// Switches between walking and flying; walking starts at `feet`.
     pub fn set_mode(&mut self, mode: Mode, feet: Vec3) {
         if mode == Mode::Walk && self.mode != Mode::Walk {
             self.teleport(feet);
+        }
+        if mode == Mode::Fly && self.mode == Mode::Walk {
+            // The free camera is not in the world: it triggers nothing and
+            // leaves what the player was in.
+            self.world.leave_all(PLAYER);
         }
         self.mode = mode;
     }
@@ -413,13 +582,16 @@ impl Rig {
     pub fn frame(&mut self, input: &MoveInput, dt: f32, space_ready: bool) -> Vec3 {
         let t = Instant::now();
         self.world.update(INSERT_BUDGET);
+        self.world.set_focus(self.player.feet());
         let steps = self.clock.advance(dt);
         for _ in 0..steps {
             let s = Instant::now();
+            // The world first: what it just got (insertions of this frame)
+            // is in its queries before the player moves.
+            self.world.step();
             if self.mode == Mode::Walk {
                 self.walk_step(input, space_ready);
             }
-            self.world.step();
             push_sample(&mut self.step_times, s.elapsed());
         }
         push_sample(&mut self.frame_times, t.elapsed());
@@ -430,25 +602,58 @@ impl Rig {
         let feet = self.player.feet();
         if let Some(since) = self.held_since {
             let resident = space_ready && self.world.resident_around(feet, RESIDENT_RADIUS);
-            if !resident && since.elapsed() < MAX_HOLD {
+            if !resident && since.elapsed() < self.max_hold {
                 self.player.hold();
                 return;
             }
             self.waits.push(since.elapsed());
             self.held_since = None;
         } else if !space_ready || !self.world.resident_around(feet, NEAR_RADIUS) {
-            // Streaming fell behind the player: wait rather than fall.
-            self.stalls += 1;
-            self.player.hold();
-            return;
+            // Streaming fell behind the player: wait rather than fall, but
+            // not forever (a space that never settles would freeze it).
+            let since = *self.stalled_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < self.max_hold {
+                self.stalls += 1;
+                self.player.hold();
+                return;
+            }
+        } else {
+            self.stalled_since = None;
         }
-        self.player.step(&self.world, input, STEP);
+        self.player.step(&mut self.world, input, STEP);
+        self.player.sense(&mut self.world);
         let feet = self.player.feet();
         if self.player.grounded()
             && let Some(g) = self.world.ground_below(feet + Vec3::Z * 64.0, 256.0)
         {
             self.lowest_below_ground = self.lowest_below_ground.min(feet.z - g);
         }
+    }
+
+    /// Hands the scene the bodies that became simulated (their static
+    /// instance goes) and the poses of those that moved, interpolated to
+    /// the frame. Returns the poses, for the script runtime.
+    pub fn sync(&mut self, scene: &mut dyn SceneSink) -> Vec<PoseUpdate> {
+        // One call: each walks the whole scene.
+        let promoted: Vec<(u64, String, Mat4)> = self
+            .world
+            .take_promoted()
+            .into_iter()
+            .map(|p| (p.key, p.model.to_string(), p.original))
+            .collect();
+        if !promoted.is_empty() {
+            scene.remove_references(&promoted);
+        }
+        let updates = self.world.take_pose_updates(self.clock.alpha());
+        for u in &updates {
+            scene.set_moving(u.key, &u.model, u.transform);
+        }
+        updates
+    }
+
+    /// Who entered or left a trigger volume since the last call.
+    pub fn take_trigger_events(&mut self) -> Vec<TriggerEvent> {
+        self.world.take_trigger_events()
     }
 
     /// Waits for resident collision that ended so far.
@@ -492,6 +697,7 @@ impl Rig {
         format!(
             "physics: {} steps, step (player + world) p50 {p50:.2?} p99 {p99:.2?} max {max:.2?}, world step alone p50 {:.2?} p99 {:.2?}; per frame p50 {f50:.2?} p99 {f99:.2?} max {fmax:.2?}\n\
              bodies: {} instances, {} colliders, {} landscape cells; {} models ({} triangles, {} failed), build time {:.2?} on workers\n\
+             clutter: {} simulated bodies, {} awake now, {} at most, {} trigger volumes\n\
              collision resident after spawn/teleport: {w:.2?}; stalled steps {}",
             s.steps,
             s.step_p50,
@@ -503,6 +709,10 @@ impl Rig {
             s.triangles,
             s.model_failures,
             s.build_time,
+            s.bodies,
+            s.active_bodies,
+            s.peak_active_bodies,
+            s.sensors,
             self.stalls,
         )
     }
@@ -518,6 +728,7 @@ pub fn move_input(keys: &sky_render::MoveInput, yaw: f32, jump: bool) -> MoveInp
     let wish = forward * axis(keys.forward, keys.back) + right * axis(keys.right, keys.left);
     MoveInput {
         wish: wish.normalize_or_zero(),
+        facing: forward,
         gait: if keys.fast { Gait::Sprint } else { Gait::Run },
         jump,
     }
@@ -536,6 +747,7 @@ mod tests {
         };
         let m = move_input(&keys, std::f32::consts::FRAC_PI_2, false);
         assert!((m.wish - Vec2::Y).length() < 1e-5);
+        assert!((m.facing - Vec2::Y).length() < 1e-5);
         let keys = sky_render::MoveInput {
             right: true,
             fast: true,
@@ -627,6 +839,293 @@ mod tests {
         let z = rig.player().feet().z;
         assert!(z.abs() < 2.0, "landed on the landscape: {z}");
         assert!(rig.lowest_below_ground() > -1.0);
+    }
+
+    /// A source with a 0.5 m cube of 5 kg on the clutter layer, a 2 m
+    /// static box and a wide floor.
+    fn clutter_source() -> ModelSource {
+        use sky_physics::testutil::{Body, NifWriter};
+        Arc::new(|p: &str| {
+            let mut w = NifWriter::new();
+            w.node(&[], 1, [0.0; 3], 1.0);
+            w.collision_object(0, 2);
+            match p {
+                "meshes/clutter.nif" => {
+                    w.block("bhkRigidBody", Body::new(3, 4, 5.0, 1).bytes());
+                    w.box_shape([0.25, 0.25, 0.25], 0.0);
+                }
+                "meshes/box.nif" => {
+                    w.block("bhkRigidBody", Body::new(3, 1, 0.0, 7).bytes());
+                    w.box_shape([1.0, 1.0, 1.0], 0.0);
+                }
+                "meshes/floor.nif" => {
+                    w.block("bhkRigidBody", Body::new(3, 1, 0.0, 7).bytes());
+                    w.box_shape([50.0, 50.0, 1.0], 0.0);
+                }
+                _ => return Err(format!("{p}: none")),
+            }
+            Ok(w.bytes())
+        })
+    }
+
+    fn clutter_rig() -> Rig {
+        let mut world = CollisionWorld::new(clutter_source(), 1, LayerMask::CHARACTER_DEFAULT);
+        // Top at z = 0.
+        world.add_instance(
+            "meshes/floor.nif",
+            Mat4::from_translation(Vec3::new(0.0, 0.0, -sky_physics::HAVOK_SCALE)),
+        );
+        Rig::new(world, PlayerConfig::default(), Vec3::new(5000.0, 0.0, 0.0))
+    }
+
+    fn crate_at(z: f32) -> (u64, Instance) {
+        (
+            7,
+            Instance {
+                model: "meshes/clutter.nif".into(),
+                transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+            },
+        )
+    }
+
+    #[test]
+    fn a_referenced_body_is_drawn_by_its_pose_and_removed_by_its_key() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let (key, inst) = crate_at(200.0);
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_references(vec![(key, inst.clone())]);
+        assert!(scene.keyed.contains(&key));
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        // Promoted: the static instance leaves the scene, the pose
+        // overlay takes over.
+        let poses = rig.sync(&mut scene);
+        assert!(scene.instances.is_empty());
+        assert!(poses.is_empty(), "nothing moved yet");
+        for _ in 0..30 {
+            rig.frame(&MoveInput::default(), STEP, true);
+        }
+        let poses = rig.sync(&mut scene);
+        assert_eq!(poses.len(), 1);
+        let (model, xf) = &scene.moving[&key];
+        assert_eq!(model, "meshes/clutter.nif");
+        assert!(xf.w_axis.z < 200.0, "falling: {}", xf.w_axis.z);
+        assert_eq!(xf.w_axis.z, poses[0].transform.w_axis.z);
+        // Removed by key: the overlay goes, and the scene's static
+        // instance (already gone) is not looked for.
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .remove_references(&[(key, inst.model, inst.transform)]);
+        assert!(scene.moving.is_empty() && scene.keyed.is_empty());
+        assert_eq!(rig.stats().bodies, 0);
+        assert!(rig.sync(&mut scene).is_empty());
+    }
+
+    #[test]
+    fn the_bodies_promoted_in_a_frame_leave_the_scene_in_one_scan() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let mut refs = Vec::new();
+        for k in 0..5u64 {
+            let (_, mut inst) = crate_at(200.0);
+            inst.transform = Mat4::from_translation(Vec3::new(k as f32 * 100.0, 0.0, 200.0));
+            refs.push((k, inst));
+        }
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_references(refs);
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        rig.sync(&mut scene);
+        assert!(scene.instances.is_empty());
+        // Each call of the real scene walks every instance it has.
+        assert_eq!(scene.removal_calls, 1);
+    }
+
+    #[test]
+    fn a_removal_before_the_body_was_announced_takes_the_static_instance() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let (key, inst) = crate_at(200.0);
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_references(vec![(key, inst.clone())]);
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        // Never synced: the scene still lists the static copy.
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .remove_references(&[(key, inst.model, inst.transform)]);
+        assert!(scene.instances.is_empty());
+        assert!(scene.moving.is_empty());
+    }
+
+    #[test]
+    fn anonymous_bodies_leave_with_retain_instances() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let (_, inst) = crate_at(200.0);
+        let other = Instance {
+            model: "meshes/box.nif".into(),
+            transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
+        };
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_instances(vec![inst, other]);
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        rig.sync(&mut scene);
+        for _ in 0..10 {
+            rig.frame(&MoveInput::default(), STEP, true);
+        }
+        rig.sync(&mut scene);
+        assert_eq!(scene.moving.len(), 1);
+        assert_eq!(scene.instances.len(), 1, "the static box stays");
+        // Keep the box only.
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .retain_instances(&mut |m, _| m == "meshes/box.nif");
+        assert!(scene.moving.is_empty());
+        assert_eq!(rig.stats().bodies, 0);
+        // The floor and the box.
+        assert_eq!(rig.stats().instances, 2);
+    }
+
+    #[test]
+    fn the_sink_switches_collision_on_the_world_and_the_scene() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let inst = Instance {
+            model: "meshes/box.nif".into(),
+            transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
+        };
+        let mut sink = PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        };
+        sink.add_references(vec![(4, inst)]);
+        sink.set_collision_enabled(4, false);
+        assert_eq!(scene.collision.get(&4), Some(&false));
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        let probe = Vec3::new(900.0, 0.0, 500.0);
+        // Only the floor is there to stand on.
+        let ground = rig.world.ground_below(probe, 1000.0).expect("floor");
+        assert!(ground.abs() < 0.5, "{ground}");
+    }
+
+    #[test]
+    fn walking_waits_for_collision_that_fell_behind_but_not_forever() {
+        let mut rig = Rig::new(
+            empty_world(),
+            PlayerConfig::default(),
+            Vec3::new(0.0, 0.0, 100.0),
+        );
+        rig.set_max_hold(Duration::from_millis(40));
+        let idle = MoveInput::default();
+        // Arrive: nothing to wait for.
+        for _ in 0..5 {
+            rig.frame(&idle, STEP, true);
+        }
+        assert!(!rig.is_held());
+        let z = rig.player().feet().z;
+        // The cell under the player is not loaded: it waits...
+        for _ in 0..10 {
+            rig.frame(&idle, STEP, false);
+        }
+        assert_eq!(rig.player().feet().z, z);
+        assert!(rig.stalls() > 0);
+        // ... until the limit, then walks (falls) on.
+        std::thread::sleep(Duration::from_millis(60));
+        for _ in 0..10 {
+            rig.frame(&idle, STEP, false);
+        }
+        assert!(rig.player().feet().z < z, "gave up waiting");
+        // Resident again: the next stall waits afresh.
+        for _ in 0..3 {
+            rig.frame(&idle, STEP, true);
+        }
+        let z = rig.player().feet().z;
+        for _ in 0..5 {
+            rig.frame(&idle, STEP, false);
+        }
+        assert_eq!(rig.player().feet().z, z);
+    }
+
+    #[test]
+    fn a_teleport_forgets_a_stall_that_had_timed_out() {
+        let mut rig = Rig::new(
+            empty_world(),
+            PlayerConfig::default(),
+            Vec3::new(0.0, 0.0, 100.0),
+        );
+        rig.set_max_hold(Duration::from_millis(40));
+        let idle = MoveInput::default();
+        for _ in 0..5 {
+            rig.frame(&idle, STEP, true);
+        }
+        // A stall that ran out of patience.
+        for _ in 0..3 {
+            rig.frame(&idle, STEP, false);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        rig.frame(&idle, STEP, false);
+        // A load door: the held player waits out its own hold first, and
+        // then the stall of the new place waits afresh.
+        rig.teleport(Vec3::new(0.0, 0.0, 100.0));
+        std::thread::sleep(Duration::from_millis(60));
+        rig.frame(&idle, STEP, false);
+        let z = rig.player().feet().z;
+        rig.frame(&idle, STEP, false);
+        assert_eq!(rig.player().feet().z, z, "waits for the new place too");
+    }
+
+    #[test]
+    fn switching_to_the_free_camera_leaves_the_triggers_the_player_was_in() {
+        use sky_physics::testutil::{Body, NifWriter};
+        let source: ModelSource = Arc::new(|p: &str| {
+            if p != "meshes/zone.nif" {
+                return Err(format!("{p}: none"));
+            }
+            let mut w = NifWriter::new();
+            w.node(&[], 1, [0.0; 3], 1.0);
+            w.collision_object(0, 2);
+            w.block("bhkRigidBody", Body::new(3, 12, 0.0, 7).bytes());
+            w.box_shape([3.0, 3.0, 3.0], 0.0);
+            Ok(w.bytes())
+        });
+        let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+        world.add_reference(9, "meshes/zone.nif", Mat4::from_translation(Vec3::ZERO));
+        assert!(world.settle(Duration::from_secs(5)));
+        let mut rig = Rig::new(world, PlayerConfig::default(), Vec3::new(0.0, 0.0, 10.0));
+        rig.frame(&MoveInput::default(), STEP, true);
+        rig.frame(&MoveInput::default(), STEP, true);
+        let events = rig.take_trigger_events();
+        assert!(
+            events.iter().any(|e| e.trigger == 9 && e.entered),
+            "{events:?}"
+        );
+        rig.set_mode(Mode::Fly, Vec3::ZERO);
+        let events = rig.take_trigger_events();
+        assert_eq!(
+            events,
+            vec![TriggerEvent {
+                trigger: 9,
+                occupant: PLAYER,
+                entered: false
+            }]
+        );
     }
 
     #[test]

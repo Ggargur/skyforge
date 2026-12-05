@@ -2,8 +2,8 @@
 
 use crate::testutil::{NifBuilder, W};
 use crate::{
-    Block, CollisionObject, CompressedMeshData, HavokFilter, HavokShape, Nif, RigidBody,
-    ShapePhantom,
+    Block, CmsMaterial, CollisionObject, CompressedMeshData, HavokFilter, HavokShape, Nif,
+    RigidBody, ShapePhantom,
 };
 
 fn single(type_name: &str, body: Vec<u8>) -> Nif {
@@ -237,6 +237,42 @@ fn compressed_mesh_shape_and_data() {
     assert_eq!(verts[4], [10.0, 0.0, 0.0]);
 }
 
+#[test]
+fn compressed_mesh_triangles_group_by_material() {
+    let nif = single("bhkCompressedMeshShapeData", cms_data());
+    let mut d = nif.get::<CompressedMeshData>(0).unwrap().clone();
+    // One material shared by the chunk and the big triangle: one group
+    // with the same geometry as `triangles`.
+    let groups = d.triangles_by_material();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].material, Some(0));
+    assert_eq!(groups[0].triangles.len(), 4);
+    assert_eq!(groups[0].vertices.len(), 7);
+
+    // A second material (another layer) for the big triangle.
+    d.chunk_materials.push(CmsMaterial {
+        material: 0,
+        filter: HavokFilter {
+            layer: 12,
+            flags: 0,
+            group: 0,
+        },
+    });
+    d.big_tris[0].material = 1;
+    let groups = d.triangles_by_material();
+    assert_eq!(groups.len(), 2);
+    let by = |m| groups.iter().find(|g| g.material == m).unwrap();
+    assert_eq!(by(Some(0)).triangles.len(), 3);
+    assert_eq!(by(Some(1)).triangles.len(), 1);
+    assert_eq!(by(Some(1)).vertices.len(), 3);
+    assert_eq!(by(Some(1)).triangles[0], [0, 1, 2]);
+
+    // An index past the table has no material.
+    d.big_tris[0].material = 9;
+    let groups = d.triangles_by_material();
+    assert!(groups.iter().any(|g| g.material.is_none()));
+}
+
 /// Synthetic `bhkCompressedMeshShapeData`: one chunk, one big triangle.
 fn cms_data() -> Vec<u8> {
     let mut w = W::new();
@@ -308,4 +344,36 @@ fn older_streams_keep_havok_blocks_raw() {
     b.block("bhkSphereShape", vec![0; 8]);
     let nif = Nif::parse(&b.build()).unwrap();
     assert!(matches!(nif.block(0), Some(Block::Havok { .. })));
+}
+
+#[test]
+fn only_stream_100_havok_layouts_are_decoded() {
+    // Only stream 100 (Skyrim SE) is known to use this layout; others stay
+    // raw instead of being misread.
+    for stream in [101, 102] {
+        let mut b = NifBuilder::new();
+        b.bs_version = stream;
+        b.block("bhkSphereShape", vec![0; 8]);
+        let nif = Nif::parse(&b.build()).unwrap();
+        assert!(
+            matches!(nif.block(0), Some(Block::Havok { .. })),
+            "stream {stream}"
+        );
+    }
+}
+
+#[test]
+fn only_bit_six_of_the_filter_flags_means_no_collision() {
+    // nif.xml's CollisionFilterFlags: 0x40 no collision, 0x80 linked group,
+    // 0x20 MOPP scaled, the low five bits a part number.
+    let f = |flags| HavokFilter {
+        layer: 4,
+        flags,
+        group: 0,
+    };
+    assert!(f(0x40).no_collision());
+    assert!(f(0x45).no_collision());
+    assert!(!f(0x80).no_collision());
+    assert!(!f(0x86).no_collision());
+    assert!(!f(0x20).no_collision());
 }

@@ -1,0 +1,137 @@
+//! What the viewer's keys do.
+//!
+//! Held keys set the movement flags; the others are one-shot actions. A
+//! key the system repeats while held ([`KeyEvent::repeat`] in winit) must
+//! not repeat a one-shot action: a held F would flip between flying and
+//! walking every repeat, and a held E would activate again and again.
+//!
+//! [`KeyEvent::repeat`]: winit::event::KeyEvent::repeat
+
+use sky_render::MoveInput;
+use winit::keyboard::KeyCode;
+
+/// What a key press asks the viewer to do besides the movement flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    None,
+    /// Jump (walking).
+    Jump,
+    /// Switch between walking and flying.
+    ToggleFly,
+    ToggleTorch,
+    Activate,
+    Exit,
+}
+
+/// Applies a key event to the held-key flags and returns the one-shot
+/// action it asks for. `walking` says whether the player walks (Space
+/// jumps) or flies (Space rises); `repeat` is the system's key repeat.
+///
+/// Releasing Space always clears the rise flag: it may have been pressed
+/// while flying and released after switching to walking.
+pub fn apply_key(
+    input: &mut MoveInput,
+    code: KeyCode,
+    pressed: bool,
+    repeat: bool,
+    walking: bool,
+) -> KeyAction {
+    let once = pressed && !repeat;
+    match code {
+        KeyCode::Space => {
+            if walking {
+                if !pressed {
+                    input.up = false;
+                }
+                return if once {
+                    KeyAction::Jump
+                } else {
+                    KeyAction::None
+                };
+            }
+            input.up = pressed;
+        }
+        KeyCode::KeyF => {
+            return if once {
+                KeyAction::ToggleFly
+            } else {
+                KeyAction::None
+            };
+        }
+        KeyCode::KeyW => input.forward = pressed,
+        KeyCode::KeyS => input.back = pressed,
+        KeyCode::KeyA => input.left = pressed,
+        KeyCode::KeyD => input.right = pressed,
+        KeyCode::KeyC | KeyCode::ControlLeft => input.down = pressed,
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => input.fast = pressed,
+        KeyCode::KeyL if once => return KeyAction::ToggleTorch,
+        KeyCode::KeyE if once => return KeyAction::Activate,
+        KeyCode::Escape if pressed => return KeyAction::Exit,
+        _ => {}
+    }
+    KeyAction::None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(i: &mut MoveInput, code: KeyCode, walking: bool) -> KeyAction {
+        apply_key(i, code, true, false, walking)
+    }
+
+    #[test]
+    fn a_repeating_key_does_not_repeat_its_action() {
+        let mut i = MoveInput::default();
+        assert_eq!(press(&mut i, KeyCode::KeyF, true), KeyAction::ToggleFly);
+        for code in [KeyCode::KeyF, KeyCode::KeyE, KeyCode::KeyL, KeyCode::Space] {
+            assert_eq!(
+                apply_key(&mut i, code, true, true, true),
+                KeyAction::None,
+                "{code:?}"
+            );
+        }
+        assert_eq!(press(&mut i, KeyCode::KeyE, true), KeyAction::Activate);
+        assert_eq!(press(&mut i, KeyCode::KeyL, true), KeyAction::ToggleTorch);
+        assert_eq!(press(&mut i, KeyCode::Space, true), KeyAction::Jump);
+        // Releasing never acts.
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyF, false, false, true),
+            KeyAction::None
+        );
+    }
+
+    #[test]
+    fn space_released_after_switching_to_walking_stops_the_rise() {
+        let mut i = MoveInput::default();
+        // Pressed while flying: rises.
+        assert_eq!(press(&mut i, KeyCode::Space, false), KeyAction::None);
+        assert!(i.up);
+        // F switches to walking with Space still held; releasing Space in
+        // walk mode must clear the flag, or flying again would start with
+        // the camera rising on its own.
+        assert_eq!(
+            apply_key(&mut i, KeyCode::Space, false, false, true),
+            KeyAction::None
+        );
+        assert!(!i.up);
+    }
+
+    #[test]
+    fn walking_space_does_not_rise() {
+        let mut i = MoveInput::default();
+        press(&mut i, KeyCode::Space, true);
+        assert!(!i.up);
+    }
+
+    #[test]
+    fn movement_keys_follow_press_and_release() {
+        let mut i = MoveInput::default();
+        press(&mut i, KeyCode::KeyW, true);
+        press(&mut i, KeyCode::ShiftLeft, true);
+        assert!(i.forward && i.fast);
+        apply_key(&mut i, KeyCode::KeyW, false, false, true);
+        assert!(!i.forward && i.fast);
+        assert_eq!(press(&mut i, KeyCode::Escape, true), KeyAction::Exit);
+    }
+}

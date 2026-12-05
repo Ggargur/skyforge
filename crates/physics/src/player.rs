@@ -9,32 +9,83 @@
 use glam::{Vec2, Vec3};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::math::{Pose, Vector};
-use rapier3d::prelude::SharedShape;
+use rapier3d::prelude::{ColliderHandle, SharedShape};
 
 use crate::units::{game_point, havok_point, to_havok};
-use crate::world::{CollisionWorld, GRAVITY};
+use crate::world::{CollisionWorld, GRAVITY, PLAYER};
+
+/// Speeds in the four directions relative to where the player faces
+/// (game units per second), one gait of a movement type: the `SPED` floats
+/// of a `MOVT` record are left, right, forward and back walk and run
+/// speeds in that order of pairs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Speeds {
+    pub forward: f32,
+    pub back: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Speeds {
+    /// The same speed every way.
+    pub const fn all(v: f32) -> Speeds {
+        Speeds {
+            forward: v,
+            back: v,
+            left: v,
+            right: v,
+        }
+    }
+
+    /// The speed along the facing direction for `along` (forward when
+    /// positive) and across it for `across` (right when positive).
+    fn along(&self, v: f32) -> f32 {
+        if v >= 0.0 { self.forward } else { self.back }
+    }
+
+    fn across(&self, v: f32) -> f32 {
+        if v >= 0.0 { self.right } else { self.left }
+    }
+}
 
 /// Movement speeds and jump height of the player.
 ///
 /// The defaults are the vanilla values: speeds from the movement types
-/// (`MOVT` `SPED`, forward walk/run of `NPC_Default_MT` 0x0003580D and of
-/// `NPC_Sprinting_MT` 0x00034D9C), the jump from the `fJumpHeightMin` game
-/// setting. `sky-game` reads them from the load order, so mods apply.
+/// (`MOVT` `SPED`, `NPC_Default_MT` 0x0003580D for walking and running,
+/// `NPC_Sprinting_MT` 0x00034D9C for sprinting; the sprint type has no
+/// sideways speeds, so sprinting sideways uses the run's), the jump from
+/// the `fJumpHeightMin` game setting. `sky-game` reads them from the load
+/// order, so mods apply.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Movement {
-    pub walk: f32,
-    pub run: f32,
-    pub sprint: f32,
+    pub walk: Speeds,
+    pub run: Speeds,
+    pub sprint: Speeds,
     /// Units the feet rise at the top of a standing jump.
     pub jump_height: f32,
 }
 
 impl Default for Movement {
     fn default() -> Self {
+        let run = Speeds {
+            forward: 370.0,
+            back: 205.25,
+            left: 370.0,
+            right: 370.0,
+        };
         Movement {
-            walk: 80.1,
-            run: 370.0,
-            sprint: 500.0,
+            walk: Speeds {
+                forward: 80.1,
+                back: 71.93,
+                left: 80.09,
+                right: 79.75,
+            },
+            run,
+            sprint: Speeds {
+                forward: 500.0,
+                back: 270.84,
+                ..run
+            },
             jump_height: 76.0,
         }
     }
@@ -54,6 +105,9 @@ pub struct PlayerConfig {
     pub step_height: f32,
     /// TODO(unverified): steepest walkable slope (radians), 50 degrees.
     pub max_slope: f32,
+    /// TODO(unverified): the controller's mass, in kilograms, for the
+    /// pushes it gives dynamic bodies (see [`CollisionWorld::push`]).
+    pub mass: f32,
     pub movement: Movement,
 }
 
@@ -64,6 +118,7 @@ impl Default for PlayerConfig {
             radius: 22.0,
             step_height: 32.0,
             max_slope: 50f32.to_radians(),
+            mass: 90.0,
             movement: Movement::default(),
         }
     }
@@ -84,6 +139,10 @@ pub struct MoveInput {
     /// Desired horizontal direction in world space; its length (clamped
     /// to 1) scales the speed.
     pub wish: Vec2,
+    /// Horizontal direction the player faces; the directional speeds
+    /// (forward, back, left, right) are relative to it. When zero, `wish`
+    /// counts as forward.
+    pub facing: Vec2,
     pub gait: Gait,
     /// Jump if standing on the ground.
     pub jump: bool,
@@ -175,16 +234,38 @@ impl Player {
         Pose::from_translation(c)
     }
 
-    /// One fixed step of `dt` seconds through `world`.
-    pub fn step(&mut self, world: &CollisionWorld, input: &MoveInput, dt: f32) {
+    /// The velocity (game units per second) that `input` asks for on the
+    /// ground plane.
+    fn wish_velocity(&self, input: &MoveInput) -> Vec2 {
+        let m = &self.cfg.movement;
+        let speeds = match input.gait {
+            Gait::Walk => &m.walk,
+            Gait::Run => &m.run,
+            Gait::Sprint => &m.sprint,
+        };
+        let wish = input.wish.clamp_length_max(1.0);
+        let facing = input
+            .facing
+            .try_normalize()
+            .unwrap_or_else(|| wish.try_normalize().unwrap_or(Vec2::X));
+        let right = Vec2::new(facing.y, -facing.x);
+        let (f, r) = (wish.dot(facing), wish.dot(right));
+        facing * f * speeds.along(f) + right * r * speeds.across(r)
+    }
+
+    /// Where the player's capsule is, for trigger volumes (game units).
+    pub fn sense(&self, world: &mut CollisionWorld) {
+        let c = self.feet + Vec3::new(0.0, 0.0, self.cfg.height * 0.5);
+        world.sense(PLAYER, &self.shape, c);
+    }
+
+    /// One fixed step of `dt` seconds through `world`: the player pushes
+    /// the dynamic bodies it walks into.
+    pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
         self.prev_feet = self.feet;
         let m = &self.cfg.movement;
-        let speed = match input.gait {
-            Gait::Walk => m.walk,
-            Gait::Run => m.run,
-            Gait::Sprint => m.sprint,
-        };
-        let wish = input.wish.clamp_length_max(1.0) * to_havok(speed);
+        let w = self.wish_velocity(input);
+        let wish = Vec2::new(to_havok(w.x), to_havok(w.y));
         if self.grounded && input.jump {
             self.vz = (2.0 * GRAVITY * to_havok(m.jump_height)).sqrt();
             self.grounded = false;
@@ -194,11 +275,16 @@ impl Player {
         // Average of the speeds at both ends: exact for constant gravity.
         let dz = 0.5 * (vz0 + self.vz) * dt;
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
-        let queries = world.queries();
-        let pos = self.centre();
-        let mv = self
-            .kcc
-            .move_shape(dt, &queries, &*self.shape, &pos, desired, |_| {});
+        let mut touched: Vec<(ColliderHandle, Vector)> = Vec::new();
+        let mv = {
+            let queries = world.queries();
+            let pos = self.centre();
+            self.kcc
+                .move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
+                    // Pointing from the obstacle toward the character.
+                    touched.push((c.handle, c.hit.normal1));
+                })
+        };
         self.feet = game_point(havok_point(self.feet) + mv.translation);
         self.grounded = mv.grounded;
         if self.grounded && self.vz < 0.0 {
@@ -207,6 +293,18 @@ impl Player {
         // Hit a ceiling on the way up.
         if dz > 0.0 && mv.translation.z < dz * 0.5 {
             self.vz = self.vz.min(0.0);
+        }
+        // Walking into a dynamic body pushes it, along the horizontal
+        // part of the contact normal at the speed the player closes in.
+        for (handle, normal) in touched {
+            let dir = -Vector::new(normal.x, normal.y, 0.0);
+            let Some(dir) = dir.try_normalize() else {
+                continue;
+            };
+            let into = wish.dot(Vec2::new(dir.x, dir.y));
+            if into > 0.0 {
+                world.push(handle, dir, into, self.cfg.mass);
+            }
         }
     }
 }
@@ -233,7 +331,7 @@ mod tests {
         );
     }
 
-    fn run(p: &mut Player, w: &CollisionWorld, input: MoveInput, seconds: f32) {
+    fn run(p: &mut Player, w: &mut CollisionWorld, input: MoveInput, seconds: f32) {
         for _ in 0..(seconds / STEP).round() as usize {
             p.step(w, &input, STEP);
         }
@@ -248,11 +346,11 @@ mod tests {
     fn falls_and_lands_on_the_floor_without_sinking() {
         let mut w = empty_world();
         floor(&mut w, 0.0);
-        let w = settled(w);
+        let mut w = settled(w);
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 300.0));
         let mut lowest = f32::MAX;
         for _ in 0..240 {
-            p.step(&w, &MoveInput::default(), STEP);
+            p.step(&mut w, &MoveInput::default(), STEP);
             lowest = lowest.min(p.feet().z);
         }
         assert!(p.grounded());
@@ -262,28 +360,37 @@ mod tests {
 
     #[test]
     fn free_fall_follows_gravity() {
-        let w = settled(empty_world());
+        let mut w = settled(empty_world());
         let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
-        run(&mut p, &w, MoveInput::default(), 1.0);
+        run(&mut p, &mut w, MoveInput::default(), 1.0);
         // ½ g t² after 1 s: 4.9 m.
         let fallen = -p.feet().z / crate::HAVOK_SCALE;
         assert!((fallen - 4.9).abs() < 0.05, "{fallen}");
     }
 
     #[test]
+    fn the_default_speeds_are_the_default_movement_type_in_sped_order() {
+        // `NPC_Default_MT`: the SPED floats are left, right, forward, back.
+        let w = Movement::default().walk;
+        assert_eq!((w.left, w.right), (80.09, 79.75));
+        assert_eq!((w.forward, w.back), (80.1, 71.93));
+    }
+
+    #[test]
     fn runs_at_the_movement_speed() {
         let mut w = empty_world();
         floor(&mut w, 0.0);
-        let w = settled(w);
+        let mut w = settled(w);
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
-        run(&mut p, &w, MoveInput::default(), 0.5);
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
         let start = p.feet();
         let input = MoveInput {
             wish: Vec2::X,
             gait: Gait::Run,
             jump: false,
+            ..Default::default()
         };
-        run(&mut p, &w, input, 1.0);
+        run(&mut p, &mut w, input, 1.0);
         let d = p.feet().x - start.x;
         assert!((d - 370.0).abs() < 10.0, "ran {d}");
         assert!(p.feet().z.abs() < 2.0);
@@ -293,18 +400,18 @@ mod tests {
     fn jumps_to_the_jump_height() {
         let mut w = empty_world();
         floor(&mut w, 0.0);
-        let w = settled(w);
+        let mut w = settled(w);
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
-        run(&mut p, &w, MoveInput::default(), 0.5);
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
         let base = p.feet().z;
         let jump = MoveInput {
             jump: true,
             ..Default::default()
         };
-        p.step(&w, &jump, STEP);
+        p.step(&mut w, &jump, STEP);
         let mut top = base;
         for _ in 0..120 {
-            p.step(&w, &MoveInput::default(), STEP);
+            p.step(&mut w, &MoveInput::default(), STEP);
             top = top.max(p.feet().z);
         }
         let h = top - base;
@@ -331,15 +438,16 @@ mod tests {
         let mut w = empty_world();
         floor(&mut w, 0.0);
         ramp(&mut w, deg);
-        let w = settled(w);
+        let mut w = settled(w);
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(-200.0, 0.0, 1.0));
         let input = MoveInput {
             wish: Vec2::X,
             gait: Gait::Walk,
             jump: false,
+            ..Default::default()
         };
-        run(&mut p, &w, MoveInput::default(), 0.3);
-        run(&mut p, &w, input, 8.0);
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        run(&mut p, &mut w, input, 8.0);
         p.feet().z
     }
 
@@ -360,15 +468,16 @@ mod tests {
             SharedShape::cuboid(1.0, 5.0, h),
             Vec3::new(100.0 + crate::units::to_game(1.0), 0.0, rise * 0.5),
         );
-        let w = settled(w);
+        let mut w = settled(w);
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
         let input = MoveInput {
             wish: Vec2::X,
             gait: Gait::Walk,
             jump: false,
+            ..Default::default()
         };
-        run(&mut p, &w, MoveInput::default(), 0.3);
-        run(&mut p, &w, input, 2.5);
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        run(&mut p, &mut w, input, 2.5);
         p.feet().z
     }
 
@@ -389,27 +498,150 @@ mod tests {
             SharedShape::cuboid(0.5, 50.0, 5.0),
             Vec3::new(100.0 + crate::units::to_game(0.5), 0.0, 300.0),
         );
-        let w = settled(w);
+        let mut w = settled(w);
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
         let input = MoveInput {
             wish: Vec2::new(1.0, 1.0).normalize(),
             gait: Gait::Run,
             jump: false,
+            ..Default::default()
         };
-        run(&mut p, &w, input, 1.0);
+        run(&mut p, &mut w, input, 1.0);
         assert!(p.feet().x < 100.0 - 20.0, "{}", p.feet());
         assert!(p.feet().y > 100.0, "slides along: {}", p.feet());
     }
 
     #[test]
     fn hold_keeps_the_player_still() {
-        let w = settled(empty_world());
         let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 50.0));
         for _ in 0..30 {
             p.hold();
         }
         assert_eq!(p.feet(), Vec3::new(0.0, 0.0, 50.0));
         assert_eq!(p.feet_at(0.5), p.feet());
-        drop(w);
+    }
+
+    /// Runs on a floor facing `facing`, wishing `wish`, for a second and
+    /// returns how far the feet went (game units, x then y).
+    fn run_a_second(movement: Movement, gait: Gait, facing: Vec2, wish: Vec2) -> Vec2 {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        let cfg = PlayerConfig {
+            movement,
+            ..PlayerConfig::default()
+        };
+        let mut p = Player::new(cfg, Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        let start = p.feet();
+        let input = MoveInput {
+            wish,
+            facing,
+            gait,
+            jump: false,
+        };
+        run(&mut p, &mut w, input, 1.0);
+        (p.feet() - start).truncate()
+    }
+
+    #[test]
+    fn backing_up_and_strafing_use_their_own_speeds() {
+        let m = Movement {
+            run: Speeds {
+                forward: 370.0,
+                back: 205.0,
+                left: 150.0,
+                right: 100.0,
+            },
+            ..Movement::default()
+        };
+        let go = |facing, wish| run_a_second(m, Gait::Run, facing, wish);
+        let near = |v: Vec2, want: Vec2| (v - want).length() < 8.0;
+        // Facing +x: back is -x, right is -y, left is +y.
+        assert!(near(go(Vec2::X, Vec2::X), Vec2::new(370.0, 0.0)));
+        assert!(near(go(Vec2::X, -Vec2::X), Vec2::new(-205.0, 0.0)));
+        assert!(near(go(Vec2::X, -Vec2::Y), Vec2::new(0.0, -100.0)));
+        assert!(near(go(Vec2::X, Vec2::Y), Vec2::new(0.0, 150.0)));
+        // Facing +y: forward is +y, right is +x.
+        assert!(near(go(Vec2::Y, Vec2::X), Vec2::new(100.0, 0.0)));
+        assert!(near(go(Vec2::Y, -Vec2::Y), Vec2::new(0.0, -205.0)));
+        // A diagonal moves along each axis at that axis' speed.
+        let d = go(Vec2::X, Vec2::new(-1.0, 1.0).normalize());
+        assert!(d.x < 0.0 && d.y > 0.0, "{d}");
+        assert!(d.x.abs() < 205.0 && d.y < 150.0, "{d}");
+    }
+
+    #[test]
+    fn without_a_facing_the_wish_is_forward() {
+        let d = run_a_second(Movement::default(), Gait::Run, Vec2::ZERO, -Vec2::X);
+        assert!((d.x + 370.0).abs() < 8.0, "{d}");
+    }
+
+    #[test]
+    fn sprinting_backwards_uses_the_sprint_speed() {
+        let d = run_a_second(Movement::default(), Gait::Sprint, Vec2::X, -Vec2::X);
+        assert!((d.x + 270.84).abs() < 12.0, "{d}");
+        let d = run_a_second(Movement::default(), Gait::Walk, Vec2::X, -Vec2::X);
+        assert!((d.x + 71.93).abs() < 3.0, "{d}");
+    }
+
+    /// A 0.5 m cube of 5 kg on the clutter layer.
+    fn clutter_source() -> crate::loader::ModelSource {
+        use crate::testutil::{Body, NifWriter};
+        std::sync::Arc::new(|p: &str| {
+            if p != "meshes/clutter.nif" {
+                return Err(format!("{p}: not found"));
+            }
+            let mut w = NifWriter::new();
+            w.node(&[], 1, [0.0; 3], 1.0);
+            w.collision_object(0, 2);
+            w.block("bhkRigidBody", Body::new(3, 4, 5.0, 1).bytes());
+            w.box_shape([0.25, 0.25, 0.25], 0.0);
+            Ok(w.bytes())
+        })
+    }
+
+    #[test]
+    fn walking_into_clutter_pushes_it() {
+        let mut w = CollisionWorld::new(clutter_source(), 1, crate::LayerMask::CHARACTER_DEFAULT);
+        floor(&mut w, 0.0);
+        w.add_reference(
+            4,
+            "meshes/clutter.nif",
+            glam::Mat4::from_translation(Vec3::new(100.0, 0.0, 20.0)),
+        );
+        let mut w = settled(w);
+        // A world with bodies shows its new colliders to queries after
+        // its next step.
+        w.step();
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 1.0);
+        let input = MoveInput {
+            wish: Vec2::X,
+            gait: Gait::Run,
+            ..Default::default()
+        };
+        for _ in 0..90 {
+            p.step(&mut w, &input, STEP);
+            w.step();
+        }
+        let moved = w
+            .take_pose_updates(1.0)
+            .into_iter()
+            .find(|u| u.key == 4)
+            .unwrap();
+        assert!(
+            moved.position.x > 100.0 + 60.0,
+            "pushed to {}",
+            moved.position
+        );
+        assert!(moved.position.y.abs() < 30.0, "{}", moved.position);
+        // The player is behind it, not through it.
+        assert!(
+            p.feet().x < moved.position.x,
+            "{} {}",
+            p.feet(),
+            moved.position
+        );
     }
 }

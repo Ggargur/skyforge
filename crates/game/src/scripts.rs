@@ -54,11 +54,26 @@
 //!   scripts are attached (the original loads a cell's objects together).
 //! - The activate key reaches [`pick::ACTIVATE_REACH`] units and picks the
 //!   first non-static reference the ray reaches (see [`pick`]): its
-//!   triangles when the model is resident, else its box (not one the ray
-//!   starts inside). Statics do not activate but stop the ray at their
-//!   triangles, so nothing activates through a wall. The default processing
-//!   (doors, locks, teleports) is the runtime's ([`sky_runtime::DefaultAction`]).
+//!   collision when it has some in the physics world, else its triangles
+//!   when the model is resident, else its box (not one the ray starts
+//!   inside). Statics do not activate but stop the ray at their collision
+//!   (or triangles), so nothing activates through a wall. The default
+//!   processing (doors, locks, teleports) is the runtime's
+//!   ([`sky_runtime::DefaultAction`]).
 //! - `GameDaysPassed` starts at the start hour over 24.
+//!
+//! # Physics feedback
+//!
+//! Every reference goes to the scene under its id, so the collision world
+//! can follow it. A door's collision follows its open state: scripts and
+//! activations change it ([`Runtime::take_open_changes`]), and the host
+//! turns the door's collision off while it is open
+//! ([`SceneSink::set_collision_enabled`]; the closed collision is removed,
+//! the swing is not simulated). Simulated clutter moves on its own:
+//! [`ScriptHost::bodies_moved`] takes the poses the physics found, tells
+//! the runtime (`GetPosition` follows) and keeps the crosshair on the body.
+//! [`ScriptHost::trigger_events`] sends `OnTriggerEnter` and
+//! `OnTriggerLeave` to the trigger's scripts.
 //!
 //! # Not done
 //!
@@ -82,13 +97,14 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::DEFAULT_UPDATE_BUDGET;
+use sky_physics::{PLAYER, PoseUpdate, TriggerEvent};
 use sky_render::{Instance, PointLight};
 use sky_runtime::{DefaultAction, Placement, Runtime, Teleport};
 use sky_world::{DoorLink, Transform, World};
 
-use crate::adapt::{CellRef, Draw, model_matrix};
+use crate::adapt::{CellRef, Draw, angle_of, model_matrix};
 use crate::names::Names;
-use crate::pick;
+use crate::pick::{self, CollisionRays, NoCollision};
 use crate::sink::SceneSink;
 use crate::sky::SkyClock;
 use crate::stream::Grid;
@@ -199,10 +215,6 @@ pub fn percentile(sorted: &[Duration], p: f64) -> Duration {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-fn bits(m: &Mat4) -> [u32; 16] {
-    m.to_cols_array().map(f32::to_bits)
-}
-
 /// One reference of a loaded cell.
 struct Entry {
     cell: CellKey,
@@ -215,10 +227,15 @@ struct Entry {
     activatable: bool,
     base: Option<GlobalFormId>,
     teleport: Option<DoorLink>,
+    /// The base object is a door: its collision follows its open state.
+    door: bool,
     /// The runtime has seen the reference load (and decided its state).
     processed: bool,
-    /// The instance in the scene.
+    /// The instance in the scene, as it was added (a simulated body
+    /// moves from there).
     shown: Option<Mat4>,
+    /// Where the physics has the body of this reference, once it moved.
+    moved: Option<Mat4>,
     /// The light in the light list.
     lit: Option<PointLight>,
 }
@@ -241,8 +258,10 @@ impl Entry {
             activatable: r.activatable,
             base: r.base,
             teleport: r.teleport,
+            door: r.door,
             processed: false,
             shown: None,
+            moved: None,
             lit: None,
         }
     }
@@ -259,10 +278,16 @@ struct Table {
     cells: HashMap<CellKey, Vec<GlobalFormId>>,
     /// Enable parent to the children that follow it.
     children: HashMap<GlobalFormId, Vec<GlobalFormId>>,
-    add: Vec<Instance>,
-    /// Instances to take out: matrix bits to model paths.
-    remove: HashMap<[u32; 16], Vec<String>>,
+    /// Instances to add, under their reference's key.
+    add: Vec<(u64, Instance)>,
+    /// Instances to take out: key, model and the transform they were
+    /// added with.
+    remove: Vec<(u64, String, Mat4)>,
     lights_dirty: bool,
+    /// Doors that are open (their collision is off).
+    open_doors: HashSet<GlobalFormId>,
+    /// Collision switches waiting for the scene to have the instance.
+    door_calls: Vec<(u64, bool)>,
     /// References with a door link (`XTEL`).
     doors: HashSet<GlobalFormId>,
 }
@@ -287,18 +312,19 @@ impl Table {
             let want = visible.then(|| model_matrix(&moved(d)));
             if want != e.shown {
                 if let Some(old) = e.shown {
-                    self.remove
-                        .entry(bits(&old))
-                        .or_default()
-                        .push(d.model.clone());
+                    self.remove.push((id.0, d.model.clone(), old));
                 }
                 if let Some(m) = want {
-                    self.add.push(Instance {
-                        model: d.model.clone(),
-                        transform: m,
-                    });
+                    self.add.push((
+                        id.0,
+                        Instance {
+                            model: d.model.clone(),
+                            transform: m,
+                        },
+                    ));
                 }
                 e.shown = want;
+                e.moved = None;
                 changed = true;
             }
         }
@@ -332,13 +358,11 @@ impl Table {
                 continue;
             };
             if let (Some(m), Some(d)) = (e.shown, &e.draw) {
-                self.remove
-                    .entry(bits(&m))
-                    .or_default()
-                    .push(d.model.clone());
+                self.remove.push((id.0, d.model.clone(), m));
             }
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
+            self.open_doors.remove(&id);
             if let Some(p) = e.enable_parent
                 && let Some(kids) = self.children.get_mut(&p)
             {
@@ -356,31 +380,47 @@ impl Table {
     /// was added and removed before the scene ever saw it never reaches it.
     fn flush(&mut self, scene: &mut dyn SceneSink) {
         let mut remove = std::mem::take(&mut self.remove);
-        if remove.is_empty() && self.add.is_empty() {
-            return;
-        }
-        let take = |remove: &mut HashMap<[u32; 16], Vec<String>>, m: &Mat4, model: &str| {
-            let Some(models) = remove.get_mut(&bits(m)) else {
-                return false;
-            };
-            match models.iter().position(|x| x == model) {
-                Some(p) => {
-                    models.swap_remove(p);
-                    true
-                }
-                None => false,
+        let mut add = std::mem::take(&mut self.add);
+        if !remove.is_empty() && !add.is_empty() {
+            let mut by_key: HashMap<u64, Vec<usize>> = HashMap::new();
+            for (i, (k, _)) in add.iter().enumerate() {
+                by_key.entry(*k).or_default().push(i);
             }
-        };
-        if !remove.is_empty() {
-            self.add
-                .retain(|i| !take(&mut remove, &i.transform, &i.model));
-            remove.retain(|_, v| !v.is_empty());
+            let mut cancelled = vec![false; add.len()];
+            remove.retain(|(k, model, xf)| {
+                let hit = by_key.get(k).and_then(|v| {
+                    v.iter().copied().find(|&i| {
+                        !cancelled[i] && add[i].1.model == *model && add[i].1.transform == *xf
+                    })
+                });
+                match hit {
+                    Some(i) => {
+                        cancelled[i] = true;
+                        false
+                    }
+                    None => true,
+                }
+            });
+            let mut i = 0;
+            add.retain(|_| {
+                i += 1;
+                !cancelled[i - 1]
+            });
         }
         if !remove.is_empty() {
-            scene.retain_instances(&mut |model, m| !take(&mut remove, m, model));
+            scene.remove_references(&remove);
         }
-        if !self.add.is_empty() {
-            scene.add_instances(std::mem::take(&mut self.add));
+        // Doors added open have no collision.
+        for (k, _) in &add {
+            if self.open_doors.contains(&GlobalFormId(*k)) {
+                self.door_calls.push((*k, false));
+            }
+        }
+        if !add.is_empty() {
+            scene.add_references(add);
+        }
+        for (key, enabled) in std::mem::take(&mut self.door_calls) {
+            scene.set_collision_enabled(key, enabled);
         }
     }
 }
@@ -553,14 +593,11 @@ impl ScriptHost {
             return;
         };
         if let (Some(m), Some(d)) = (e.shown, &e.draw) {
-            self.table
-                .remove
-                .entry(bits(&m))
-                .or_default()
-                .push(d.model.clone());
+            self.table.remove.push((id.0, d.model.clone(), m));
         }
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
+        self.table.open_doors.remove(&id);
         if let Some(p) = e.enable_parent
             && let Some(kids) = self.table.children.get_mut(&p)
         {
@@ -720,6 +757,14 @@ impl ScriptHost {
             return;
         };
         e.processed = true;
+        if e.door
+            && rt
+                .reference_info(id)
+                .is_some_and(|i| matches!(i.open_state, 1 | 2))
+            && self.table.open_doors.insert(id)
+        {
+            self.table.door_calls.push((id.0, false));
+        }
         if !e.visual() {
             return;
         }
@@ -757,6 +802,21 @@ impl ScriptHost {
         let Some(rt) = self.runtime.as_mut() else {
             return;
         };
+        for (id, state) in rt.take_open_changes() {
+            if !self.table.entries.get(&id).is_some_and(|e| e.door) {
+                continue;
+            }
+            let open = matches!(state, 1 | 2);
+            if open == self.table.open_doors.contains(&id) {
+                continue;
+            }
+            if open {
+                self.table.open_doors.insert(id);
+            } else {
+                self.table.open_doors.remove(&id);
+            }
+            self.table.door_calls.push((id.0, !open));
+        }
         let mut queue: VecDeque<GlobalFormId> = rt.take_changed_references().into();
         let mut seen = HashSet::new();
         while let Some(id) = queue.pop_front() {
@@ -783,37 +843,50 @@ impl ScriptHost {
 
     /// The reference the crosshair ray reaches first within
     /// [`pick::ACTIVATE_REACH`], with the distance: shown, activatable
-    /// references whose model is known, unless a static's triangles come
-    /// first. See [`pick`].
-    pub fn pick(
+    /// references, unless a static comes first. Collision decides where a
+    /// reference has some in `collision`; the render side (triangles, then
+    /// boxes) elsewhere. See [`pick`].
+    pub fn pick_with(
         &self,
         origin: Vec3,
         dir: Vec3,
         scene: &dyn SceneSink,
+        collision: &dyn CollisionRays,
     ) -> Option<(GlobalFormId, f32)> {
         let shown = self.table.entries.iter().filter_map(|(&id, e)| {
             let (m, d) = (e.shown?, e.draw.as_ref()?);
             Some(pick::Candidate {
                 id,
                 model: &d.model,
-                transform: m,
+                transform: e.moved.unwrap_or(m),
                 activatable: e.activatable,
             })
         });
-        pick::first(origin, dir, pick::ACTIVATE_REACH, shown, scene)
+        pick::first(origin, dir, pick::ACTIVATE_REACH, shown, scene, collision)
+    }
+
+    /// [`ScriptHost::pick_with`] against render triangles and boxes only.
+    pub fn pick(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+    ) -> Option<(GlobalFormId, f32)> {
+        self.pick_with(origin, dir, scene, &NoCollision)
     }
 
     /// The activate key: the default processing of the reference under
     /// the crosshair, and `OnActivate` to its scripts. `None` when nothing
     /// is in reach or scripts are not running yet.
-    pub fn activate(
+    pub fn activate_with(
         &mut self,
         origin: Vec3,
         dir: Vec3,
         scene: &dyn SceneSink,
+        collision: &dyn CollisionRays,
     ) -> Option<Activation> {
         self.runtime.as_ref()?;
-        let (target, distance) = self.pick(origin, dir, scene)?;
+        let (target, distance) = self.pick_with(origin, dir, scene, collision)?;
         let rt = self.runtime.as_mut()?;
         let player = rt.player();
         let a = rt.activate(target, Some(player));
@@ -826,8 +899,39 @@ impl ScriptHost {
         })
     }
 
+    /// [`ScriptHost::activate_with`] against render triangles and boxes
+    /// only.
+    pub fn activate(
+        &mut self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+    ) -> Option<Activation> {
+        self.activate_with(origin, dir, scene, &NoCollision)
+    }
+
     /// The activate prompt of the reference the crosshair is on ("Open
     /// The Inn", "Search Chest (Locked: Adept)"), with its id.
+    pub fn prompt_with(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+        collision: &dyn CollisionRays,
+        world: &World<'_>,
+        names: &Names,
+    ) -> Option<(GlobalFormId, String)> {
+        let (id, _) = self.pick_with(origin, dir, scene, collision)?;
+        let e = self.table.entries.get(&id)?;
+        let info = self.runtime.as_ref()?.reference_info(id);
+        let lock = info.as_ref().filter(|i| i.locked).map(|i| i.lock_level);
+        let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
+        let text = names.activate_text(world, e.base?, lock, open, e.teleport.as_ref())?;
+        Some((id, text))
+    }
+
+    /// [`ScriptHost::prompt_with`] against render triangles and boxes
+    /// only.
     pub fn prompt(
         &self,
         origin: Vec3,
@@ -836,13 +940,46 @@ impl ScriptHost {
         world: &World<'_>,
         names: &Names,
     ) -> Option<(GlobalFormId, String)> {
-        let (id, _) = self.pick(origin, dir, scene)?;
-        let e = self.table.entries.get(&id)?;
-        let info = self.runtime.as_ref()?.reference_info(id);
-        let lock = info.as_ref().filter(|i| i.locked).map(|i| i.lock_level);
-        let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
-        let text = names.activate_text(world, e.base?, lock, open, e.teleport.as_ref())?;
-        Some((id, text))
+        self.prompt_with(origin, dir, scene, &NoCollision, world, names)
+    }
+
+    /// The physics moved simulated references: the runtime learns where
+    /// they are (`GetPosition`; not a script change) and the crosshair
+    /// follows them. References not in the table are ignored.
+    pub fn bodies_moved(&mut self, updates: &[PoseUpdate]) {
+        for u in updates {
+            let id = GlobalFormId(u.key);
+            let Some(e) = self.table.entries.get_mut(&id) else {
+                continue;
+            };
+            e.moved = Some(u.transform);
+            if let Some(rt) = self.runtime.as_mut() {
+                rt.set_reference_placement(id, u.position.to_array(), angle_of(u.rotation));
+            }
+        }
+    }
+
+    /// Occupants entered or left trigger volumes: sends `OnTriggerEnter`
+    /// and `OnTriggerLeave` to the trigger reference's scripts (and its
+    /// aliases') with the occupant as the argument (the player for now;
+    /// other occupants are not reported). Returns how many handlers were
+    /// queued.
+    pub fn trigger_events(&mut self, events: &[TriggerEvent]) -> usize {
+        let Some(rt) = self.runtime.as_mut() else {
+            return 0;
+        };
+        let mut n = 0;
+        for e in events {
+            let id = GlobalFormId(e.trigger);
+            // A trigger unloaded with someone inside still gets the leave
+            // (a script counting occupants would never see them go).
+            if e.entered && !self.table.entries.contains_key(&id) {
+                continue;
+            }
+            let who = (e.occupant == PLAYER).then(|| rt.player());
+            n += rt.send_trigger(id, e.entered, who);
+        }
+        n
     }
 
     /// A load door a script activated for the player.
@@ -905,6 +1042,7 @@ mod tests {
             activatable: true,
             base: None,
             teleport: None,
+            door: false,
         }
     }
 

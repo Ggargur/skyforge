@@ -65,7 +65,9 @@ fn runtime() -> (Runtime, MemoryLog) {
         .extends("ObjectReference")
         .func("", "OnActivate", traced("activate"))
         .func("", "OnOpen", traced("open"))
-        .func("", "OnClose", traced("close"));
+        .func("", "OnClose", traced("close"))
+        .func("", "OnTriggerEnter", traced("enter"))
+        .func("", "OnTriggerLeave", traced("leave"));
     for s in common::library()
         .iter()
         .chain(common::game_scripts().iter())
@@ -286,4 +288,51 @@ fn the_player_teleport_queue_is_bounded() {
         n += 1;
     }
     assert_eq!(n, sky_runtime::MAX_QUEUED_TELEPORTS);
+}
+
+#[test]
+fn open_state_changes_are_journaled_for_the_host() {
+    let (mut rt, _) = runtime();
+    rt.reference_loaded(watched());
+    assert!(rt.take_open_changes().is_empty());
+    let player = rt.player();
+    rt.activate(watched(), Some(player));
+    assert_eq!(rt.take_open_changes(), [(watched(), 1)]);
+    assert!(rt.take_open_changes().is_empty(), "taken once");
+    rt.activate(watched(), Some(player));
+    assert_eq!(rt.take_open_changes(), [(watched(), 3)]);
+    call(&mut rt, watched(), "SetOpen", vec![Value::Bool(true)]);
+    assert_eq!(rt.take_open_changes(), [(watched(), 1)]);
+    // A load door that stays shut changes nothing.
+    rt.activate(d(doors::INN_FRONT_DOOR), Some(player));
+    assert!(rt.take_open_changes().is_empty());
+}
+
+#[test]
+fn triggers_tell_the_references_scripts_who_entered_and_left() {
+    let (mut rt, _) = runtime();
+    rt.reference_loaded(watched());
+    traces(&mut rt);
+    let player = rt.player();
+    assert_eq!(rt.send_trigger(watched(), true, Some(player)), 1);
+    assert_eq!(traces(&mut rt), ["enter"]);
+    assert_eq!(rt.send_trigger(watched(), false, Some(player)), 1);
+    assert_eq!(traces(&mut rt), ["leave"]);
+    // A reference without scripts has no handlers.
+    assert_eq!(
+        rt.send_trigger(d(doors::INN_FRONT_DOOR), true, Some(player)),
+        0
+    );
+}
+
+#[test]
+fn the_host_moves_simulated_references_silently() {
+    let (mut rt, _) = runtime();
+    rt.reference_loaded(watched());
+    assert!(rt.set_reference_placement(watched(), [1.0, 2.0, 3.0], [0.1, 0.2, 0.3]));
+    let p = rt.placement(watched()).expect("reference");
+    assert_eq!((p.position, p.angle), ([1.0, 2.0, 3.0], [0.1, 0.2, 0.3]));
+    assert_eq!(rt.position(watched()), Some([1.0, 2.0, 3.0]));
+    assert!(rt.take_changed_references().is_empty());
+    assert!(!rt.set_reference_placement(GlobalFormId::new(9, 9), [0.0; 3], [0.0; 3]));
 }

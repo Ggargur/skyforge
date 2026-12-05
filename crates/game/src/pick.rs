@@ -1,15 +1,19 @@
 //! The crosshair: which reference the camera looks at.
 //!
-//! A ray from the camera is first tested against the world-space bounds of
-//! each shown instance (its model's box under its transform, enlarged to
-//! an axis-aligned box). Where the box is reached, the model's triangles
-//! decide when the scene knows them ([`SceneSink::ray_hit`]); otherwise
-//! the box does, which can hit the corner of a box beside a thin object.
+//! The original picks against collision geometry, so a reference's
+//! collision decides where it is reached when it has some in the world
+//! ([`CollisionRays`]: a door, a simulated barrel, a table). A reference
+//! without collision (a banner, a rug, a mesh whose collision is not built
+//! yet) falls back to the render side: a ray from the camera is tested
+//! against the world-space bounds of the instance (its model's box under
+//! its transform, enlarged to an axis-aligned box); where the box is
+//! reached, the model's triangles decide when the scene knows them
+//! ([`SceneSink::ray_hit`]); otherwise the box does, which can hit the
+//! corner of a box beside a thin object.
 //!
-//! Statics never activate, but their triangles stop the ray: a reference
-//! behind a wall is not picked (#55). A static whose triangles are not
-//! known yet does not occlude. The original picks against collision
-//! geometry; render triangles stand in for it until physics exists.
+//! Statics never activate, but their collision (or triangles) stops the
+//! ray: a reference behind a wall is not picked (#55). A static with
+//! neither known yet does not occlude.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
@@ -48,6 +52,23 @@ pub fn ray_enters(origin: Vec3, dir: Vec3, b: &Aabb) -> Option<f32> {
     (near <= far && near > 0.0).then_some(near)
 }
 
+/// Where rays meet the collision of references, by reference.
+pub trait CollisionRays {
+    /// Where the ray first crosses the solid collision of reference `key`
+    /// within `max` units: `None` when it has no collision to pick against
+    /// (fall back to the render side), `Some(None)` for a miss.
+    fn ray(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>>;
+}
+
+/// No collision anywhere: everything picks against the render side.
+pub struct NoCollision;
+
+impl CollisionRays for NoCollision {
+    fn ray(&self, _: u64, _: Vec3, _: Vec3, _: f32) -> Option<Option<f32>> {
+        None
+    }
+}
+
 /// A shown instance the crosshair may reach.
 #[derive(Debug, Clone, Copy)]
 pub struct Candidate<'a> {
@@ -67,11 +88,26 @@ pub fn first<'a>(
     reach: f32,
     candidates: impl IntoIterator<Item = Candidate<'a>>,
     scene: &dyn SceneSink,
+    collision: &dyn CollisionRays,
 ) -> Option<(GlobalFormId, f32)> {
     let dir = dir.try_normalize()?;
     let mut best: Option<(GlobalFormId, f32)> = None;
     let mut wall = f32::INFINITY;
     for c in candidates {
+        // Collision first, where the reference has some.
+        if let Some(hit) = collision.ray(c.id.0, origin, dir, reach) {
+            let Some(t) = hit else {
+                continue;
+            };
+            if c.activatable {
+                if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
+                    best = Some((c.id, t));
+                }
+            } else {
+                wall = wall.min(t);
+            }
+            continue;
+        }
         let Some(local) = scene.model_bounds(c.model) else {
             continue;
         };
@@ -128,6 +164,77 @@ pub fn nearest<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sink::RecordingScene;
+    use std::collections::HashMap;
+
+    /// Collision by key: a hit distance, a miss (None) or no entry at all.
+    struct Rays(HashMap<u64, Option<f32>>);
+
+    impl CollisionRays for Rays {
+        fn ray(&self, key: u64, _: Vec3, _: Vec3, _: f32) -> Option<Option<f32>> {
+            self.0.get(&key).copied()
+        }
+    }
+
+    fn cand(n: u32, activatable: bool) -> Candidate<'static> {
+        Candidate {
+            id: GlobalFormId::new(0, n),
+            model: "meshes/a.nif",
+            transform: Mat4::from_translation(Vec3::new(100.0, 0.0, 0.0)),
+            activatable,
+        }
+    }
+
+    fn scene_with_bounds() -> RecordingScene {
+        RecordingScene {
+            bounds: Some(cube(Vec3::ZERO, 10.0)),
+            ..RecordingScene::default()
+        }
+    }
+
+    fn pick(cands: Vec<Candidate<'static>>, rays: &Rays) -> Option<(u32, f32)> {
+        let scene = scene_with_bounds();
+        first(Vec3::ZERO, Vec3::X, 512.0, cands, &scene, rays).map(|(id, t)| (id.local_id(), t))
+    }
+
+    #[test]
+    fn collision_decides_where_a_reference_is_reached() {
+        // The render box would say 90; the collision says 130.
+        let rays = Rays(HashMap::from([(1, Some(130.0))]));
+        assert_eq!(pick(vec![cand(1, true)], &rays), Some((1, 130.0)));
+        // A collision miss is a miss, even where the box is in the way.
+        let rays = Rays(HashMap::from([(1, None)]));
+        assert_eq!(pick(vec![cand(1, true)], &rays), None);
+        // Out of reach by collision.
+        let rays = Rays(HashMap::from([(1, Some(600.0))]));
+        assert_eq!(pick(vec![cand(1, true)], &rays), None);
+    }
+
+    #[test]
+    fn references_without_collision_fall_back_to_the_render_box() {
+        let rays = Rays(HashMap::new());
+        let (id, t) = pick(vec![cand(2, true)], &rays).unwrap();
+        assert_eq!(id, 2);
+        assert!((t - 90.0).abs() < 1e-3, "{t}");
+        // Mixed: the nearer of collision and render hits wins.
+        let rays = Rays(HashMap::from([(1, Some(40.0))]));
+        assert_eq!(
+            pick(vec![cand(2, true), cand(1, true)], &rays).map(|r| r.0),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn static_collision_occludes_what_is_behind_it() {
+        // A wall at 50 hides the activator at 130 (the render box would not).
+        let rays = Rays(HashMap::from([(1, Some(130.0)), (9, Some(50.0))]));
+        let mut wall = cand(9, false);
+        wall.transform = Mat4::from_translation(Vec3::new(50.0, 0.0, 0.0));
+        assert_eq!(pick(vec![cand(1, true), wall], &rays), None);
+        // A wall behind it does not.
+        let rays = Rays(HashMap::from([(1, Some(130.0)), (9, Some(300.0))]));
+        assert_eq!(pick(vec![cand(1, true), wall], &rays).map(|r| r.0), Some(1));
+    }
 
     fn cube(centre: Vec3, half: f32) -> Aabb {
         Aabb {

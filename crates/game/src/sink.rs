@@ -33,6 +33,58 @@ pub trait SceneSink {
     fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>);
     /// Prefetched assets still loading.
     fn prefetch_pending(&self) -> usize;
+
+    /// Adds instances of references, each under its reference's key (the
+    /// id the physics and later calls know it by).
+    fn add_references(&mut self, refs: Vec<(u64, Instance)>) {
+        self.add_instances(refs.into_iter().map(|(_, i)| i).collect());
+    }
+
+    /// Takes out the instances of references: key, model and the
+    /// transform they were added with.
+    fn remove_references(&mut self, refs: &[(u64, String, Mat4)]) {
+        remove_by_transform(self, refs);
+    }
+
+    /// Draws `model` at `transform` for the reference `key` (a simulated
+    /// body), whatever else is drawn for it. Nothing by default.
+    fn set_moving(&mut self, _key: u64, _model: &str, _transform: Mat4) {}
+
+    /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
+    fn remove_moving(&mut self, _key: u64) {}
+
+    /// Turns the collision of the reference `key` on or off (a door's
+    /// follows its open state). Nothing by default.
+    fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
+}
+
+/// Removes from `scene` one instance per entry of `refs` with that model
+/// and exactly that transform.
+pub fn remove_by_transform(scene: &mut (impl SceneSink + ?Sized), refs: &[(u64, String, Mat4)]) {
+    let mut left: HashMap<[u32; 16], Vec<&str>> = HashMap::new();
+    for (_, model, xf) in refs {
+        left.entry(matrix_bits(xf)).or_default().push(model);
+    }
+    if left.is_empty() {
+        return;
+    }
+    scene.retain_instances(&mut |model, xf| {
+        let Some(models) = left.get_mut(&matrix_bits(xf)) else {
+            return true;
+        };
+        match models.iter().position(|m| *m == model) {
+            Some(p) => {
+                models.swap_remove(p);
+                false
+            }
+            None => true,
+        }
+    });
+}
+
+/// The bits of a matrix, to compare transforms exactly.
+pub fn matrix_bits(m: &Mat4) -> [u32; 16] {
+    m.to_cols_array().map(f32::to_bits)
 }
 
 impl SceneSink for Scene {
@@ -79,6 +131,14 @@ impl SceneSink for Scene {
     fn prefetch_pending(&self) -> usize {
         self.stats().prefetch_pending
     }
+
+    fn set_moving(&mut self, key: u64, model: &str, transform: Mat4) {
+        Scene::set_moving(self, key, model, transform);
+    }
+
+    fn remove_moving(&mut self, key: u64) {
+        Scene::remove_moving(self, key);
+    }
 }
 
 /// A scene that only remembers what it was given.
@@ -100,6 +160,16 @@ pub struct RecordingScene {
     /// Instances added and removed over the run.
     pub added: usize,
     pub removed: usize,
+    /// Instances drawn by the id of the reference that moves them.
+    pub moving: HashMap<u64, (String, Mat4)>,
+    /// Collision switches, last value per reference.
+    pub collision: HashMap<u64, bool>,
+    /// The keys of references added through [`SceneSink::add_references`]
+    /// and not removed.
+    pub keyed: HashSet<u64>,
+    /// Calls of [`SceneSink::remove_references`] (each may scan the whole
+    /// scene in the real one).
+    pub removal_calls: usize,
 }
 
 impl RecordingScene {
@@ -159,5 +229,30 @@ impl SceneSink for RecordingScene {
             .iter()
             .filter(|m| !self.resident.contains(*m))
             .count()
+    }
+
+    fn add_references(&mut self, refs: Vec<(u64, Instance)>) {
+        self.keyed.extend(refs.iter().map(|(k, _)| *k));
+        self.add_instances(refs.into_iter().map(|(_, i)| i).collect());
+    }
+
+    fn remove_references(&mut self, refs: &[(u64, String, Mat4)]) {
+        self.removal_calls += 1;
+        for (k, _, _) in refs {
+            self.keyed.remove(k);
+        }
+        remove_by_transform(self, refs);
+    }
+
+    fn set_moving(&mut self, key: u64, model: &str, transform: Mat4) {
+        self.moving.insert(key, (model.to_owned(), transform));
+    }
+
+    fn remove_moving(&mut self, key: u64) {
+        self.moving.remove(&key);
+    }
+
+    fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
+        self.collision.insert(key, enabled);
     }
 }

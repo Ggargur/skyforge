@@ -36,3 +36,4 @@ sky-esp = { path = "../esp", features = ["testutil"] }
 sky-world = { path = "../world", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }
 sky-nif = { path = "../nif" }
+sky-physics = { path = "../physics", features = ["testutil"] }
