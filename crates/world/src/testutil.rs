@@ -43,6 +43,15 @@ pub const TOWN_INN_DOOR: u32 = 0xA10;
 pub const TOWN_GATE: u32 = 0xA11;
 /// Cellar: the door back up to the inn.
 pub const CELLAR_DOOR: u32 = 0xA20;
+/// Cellar: a deleted load door (a door linked to it leads nowhere).
+pub const GHOST_DOOR: u32 = 0xA21;
+/// A deleted interior cell holding [`GONE_DOOR`].
+pub const GONE_CELL: u32 = 0x902;
+pub const GONE_DOOR: u32 = 0xA30;
+/// Town: the exterior cell east of [`TOWN_CELL`], whose `XCLL` is
+/// malformed so loading it fails.
+pub const BROKEN_CELL: u32 = 0x911;
+pub const BROKEN_GRID: (i32, i32) = (TOWN_GRID.0 + 1, TOWN_GRID.1);
 
 /// Where the inn's front door puts the player (feet) and its angles.
 pub const TOWN_ARRIVAL: ([f32; 3], [f32; 3]) = ([5000.0, 9000.0, 10.0], [0.0, 0.0, 1.0]);
@@ -56,6 +65,7 @@ pub const FRONT_DOOR_XTEL_FLAGS: u32 = 1;
 pub const CELLAR_LOCK_LEVEL: u8 = 50;
 
 const PERSISTENT: u32 = 0x400;
+const DELETED: u32 = 0x20;
 
 /// The global id of a `Doors.esm` local id.
 pub fn gid(local: u32) -> GlobalFormId {
@@ -244,9 +254,19 @@ pub fn doors_plugin() -> Vec<u8> {
             ),
         )],
     );
+    let cellar_refs = [
+        cellar_refs,
+        placed(b"REFR", GHOST_DOOR, DELETED, LOAD_DOOR_BASE, [0.0; 3], &[]),
+    ]
+    .concat();
+    let gone_refs = placed(b"REFR", GONE_DOOR, 0, LOAD_DOOR_BASE, [0.0; 3], &[]);
+    let mut gone = interior(GONE_CELL, "Gone", "Gone", &gone_refs);
+    // The record header's flags sit after the signature and size.
+    gone[8..12].copy_from_slice(&DELETED.to_le_bytes());
     let cells = [
         interior(INN, "Inn", "The Inn", &inn_refs),
         interior(CELLAR, "InnCellar", "Cellar", &cellar_refs),
+        gone,
     ]
     .concat();
     let subblock = group(0i32.to_le_bytes(), 3, &cells);
@@ -298,7 +318,20 @@ pub fn doors_plugin() -> Vec<u8> {
             ),
         ),
     ));
-    children.extend(group([0; 4], 4, &group([0; 4], 5, &cell)));
+    let mut xclc = BROKEN_GRID.0.to_le_bytes().to_vec();
+    xclc.extend(BROKEN_GRID.1.to_le_bytes());
+    xclc.extend(0u32.to_le_bytes());
+    let broken = record(
+        b"CELL",
+        0,
+        BROKEN_CELL,
+        &[sub(b"XCLC", &xclc), sub(b"XCLL", &[0; 3])].concat(),
+    );
+    children.extend(group(
+        [0; 4],
+        4,
+        &group([0; 4], 5, &[cell, broken].concat()),
+    ));
     let mut w = wrld;
     w.extend(group(TOWN.to_le_bytes(), 1, &children));
     f.extend(group(*b"WRLD", 0, &w));

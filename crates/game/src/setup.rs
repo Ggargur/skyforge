@@ -140,6 +140,8 @@ pub fn load_cell_with(
         (world, vfs.join())
     });
     let world = Arc::new(world?);
+    // Load doors look cells up from the frame loop: build the tables here.
+    world.prepare_lookups();
     let vfs = vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??;
     let id = world
         .interior_id(cell)

@@ -30,7 +30,24 @@ pub(crate) struct Lookups {
     spaces: OnceLock<IdMap<CellSpace>>,
 }
 
+/// Record header flag of a deleted record.
+const DELETED: u32 = 0x20;
+
 impl World<'_> {
+    /// Builds the tables behind [`World::reference_cell`] and
+    /// [`World::cell_space`] now (they are otherwise built on first use;
+    /// call this on a worker so the frame never pays for it).
+    pub fn prepare_lookups(&self) {
+        self.child_spans();
+        self.spaces();
+    }
+
+    fn deleted(&self, id: GlobalFormId) -> bool {
+        self.record(id)
+            .and_then(Result::ok)
+            .is_none_or(|r| r.flags() & DELETED != 0)
+    }
+
     fn child_spans(&self) -> &[PluginSpans] {
         self.lookups.spans.get_or_init(|| {
             let mut out: Vec<PluginSpans> = vec![Vec::new(); self.plugins.len()];
@@ -54,11 +71,15 @@ impl World<'_> {
 
     /// The cell whose child group holds the winning record of reference
     /// `id` (so a reference a later plugin moved is in its new cell).
-    /// `None` for a form that is not a placed reference in a cell. The
+    /// `None` for a form that is not a placed reference in a cell, or a
+    /// deleted one. The
     /// table behind it is built on the first call (one header read per
     /// cell child group).
     pub fn reference_cell(&self, id: GlobalFormId) -> Option<GlobalFormId> {
         let loc = *self.records.get(&id)?;
+        if self.deleted(id) {
+            return None;
+        }
         let spans = self.child_spans().get(loc.plugin as usize)?;
         let i = spans.partition_point(|&(s, _, _)| s <= loc.offset);
         let &(start, end, cell) = spans.get(i.checked_sub(1)?)?;
@@ -66,9 +87,20 @@ impl World<'_> {
     }
 
     /// Whether `cell` is an interior or a cell of a worldspace. `None`
-    /// when no plugin defines a `CELL` with that id.
+    /// when no plugin defines a `CELL` with that id, or it is deleted.
     pub fn cell_space(&self, cell: GlobalFormId) -> Option<CellSpace> {
-        let spaces = self.lookups.spaces.get_or_init(|| {
+        if self.deleted(cell) {
+            return None;
+        }
+        if let Some(s) = self.spaces().get(&cell) {
+            return Some(*s);
+        }
+        let rec = self.record(cell)?.ok()?;
+        (rec.signature().0 == *b"CELL").then_some(CellSpace::Interior)
+    }
+
+    fn spaces(&self) -> &IdMap<CellSpace> {
+        self.lookups.spaces.get_or_init(|| {
             let mut m: IdMap<CellSpace> = IdMap::default();
             for (&(world, x, y), &c) in &self.exteriors {
                 m.insert(
@@ -85,12 +117,7 @@ impl World<'_> {
                 }
             }
             m
-        });
-        if let Some(s) = spaces.get(&cell) {
-            return Some(*s);
-        }
-        let rec = self.record(cell)?.ok()?;
-        (rec.signature().0 == *b"CELL").then_some(CellSpace::Interior)
+        })
     }
 }
 
@@ -186,5 +213,28 @@ mod tests {
             .find(|i| i.reference == gid(TOWN_INN_DOOR))
             .expect("door");
         assert_eq!(d.teleport, Some(link(INN_FRONT_DOOR, INN_ARRIVAL)));
+    }
+
+    #[test]
+    fn deleted_references_and_cells_are_nowhere() {
+        let w = doors_world().expect("world");
+        assert_eq!(w.reference_cell(gid(GHOST_DOOR)), None);
+        assert_eq!(w.cell_space(gid(GONE_CELL)), None);
+        // A live reference in a deleted cell still names its cell, which
+        // is nowhere.
+        assert_eq!(w.reference_cell(gid(GONE_DOOR)), Some(gid(GONE_CELL)));
+    }
+
+    #[test]
+    fn a_malformed_exterior_cell_fails_to_assemble() {
+        let w = doors_world().expect("world");
+        assert!(w.exterior(gid(TOWN), BROKEN_GRID.0, BROKEN_GRID.1).is_err());
+    }
+
+    #[test]
+    fn lookups_can_be_prepared_ahead() {
+        let w = doors_world().expect("world");
+        w.prepare_lookups();
+        assert_eq!(w.reference_cell(gid(INN_FRONT_DOOR)), Some(gid(INN)));
     }
 }
