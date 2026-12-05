@@ -1,0 +1,21 @@
+[package]
+name = "sky-hkx"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Clean-room reader for Skyrim SE HKX packfiles (hk_2010.2.0-r1, 64-bit): skeletons and spline-compressed animations"
+
+[lib]
+name = "sky_hkx"
+
+[features]
+default = []
+# Packfile writer and spline encoder (synthetic fixtures for tests).
+writer = []
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sky-vfs = { path = "../vfs" }
+sky-nif = { path = "../nif" }
