@@ -49,6 +49,7 @@ const NORMAL_MAP: u32 = 128u;
 const TWO_SIDED: u32 = 256u;
 const FOG_TO_BLACK: u32 = 512u;
 const TINT: u32 = 1024u;
+const SPEC_MAP: u32 = 2048u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -248,6 +249,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             // Model-space maps store (x, z, y) in (r, g, b); see
             // tests/real_data.rs `model_space_normal_maps_store_xzy`.
             n = normalize(mat3x3<f32>(in.r0, in.r1, in.r2) * t_n.xzy);
+            // Specular comes from the slot-7 map (red) when present.
+            if has(SPEC_MAP) {
+                spec_mask = glow.r;
+            }
             if !front && has(TWO_SIDED) {
                 n = -n;
             }

@@ -654,10 +654,9 @@ impl Renderer {
         };
         let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white, true);
         let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal, false);
-        let glow = if m.glow_map {
-            pick(&m.textures.glow, &self.fallbacks.black, true)
-        } else {
-            self.fallbacks.black.clone()
+        let glow = match m.mask_texture() {
+            Some(p) => pick(&Some(p.to_owned()), &self.fallbacks.black, m.glow_map),
+            None => self.fallbacks.black.clone(),
         };
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
@@ -1183,6 +1182,7 @@ mod tests {
             ("TWO_SIDED", f::TWO_SIDED),
             ("FOG_TO_BLACK", f::FOG_TO_BLACK),
             ("TINT", f::TINT),
+            ("SPEC_MAP", f::SPEC_MAP),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");

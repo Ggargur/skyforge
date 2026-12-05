@@ -489,7 +489,28 @@ impl Material {
         }
     }
 
-    /// Shader-visible parameters.
+    /// Whether binding 3 carries a specular mask (see [`mask_texture`]).
+    ///
+    /// [`mask_texture`]: Self::mask_texture
+    fn spec_map(&self) -> bool {
+        !self.glow_map && self.model_space_normals && self.textures.backlight.is_some()
+    }
+
+    /// The texture bound next to diffuse and normal: the glow map when the
+    /// shader uses one, else, for model-space normal maps (whose alpha
+    /// holds no specular), the specular map in slot 7 (`_s.dds` on skin).
+    /// Unverified: slot 7 as the model-space specular map follows NifSkope's
+    /// slot naming; the mask is read from the red channel.
+    pub fn mask_texture(&self) -> Option<&str> {
+        if self.glow_map {
+            self.textures.glow.as_deref()
+        } else if self.spec_map() {
+            self.textures.backlight.as_deref()
+        } else {
+            None
+        }
+    }
+
     /// Shader parameters; colours are converted for `space`.
     pub fn uniform(&self, space: crate::lights::ShadingSpace) -> MaterialUniform {
         let mut flags = 0u32;
@@ -518,6 +539,7 @@ impl Material {
             material_flags::FOG_TO_BLACK,
         );
         set(self.tint.is_some(), material_flags::TINT);
+        set(self.spec_map(), material_flags::SPEC_MAP);
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -560,6 +582,8 @@ pub mod material_flags {
     pub const FOG_TO_BLACK: u32 = 512;
     /// `flags[2]` holds an RGBA8 tint multiplying the diffuse colour.
     pub const TINT: u32 = 1024;
+    /// The third texture is a specular mask (red), not a glow map.
+    pub const SPEC_MAP: u32 = 2048;
 }
 
 /// Per-material uniform block (80 bytes, `vec4` aligned).
@@ -901,6 +925,33 @@ mod tests {
         assert_eq!(u.flags[2].to_le_bytes(), [255, 128, 0, 255]);
         let plain = Material::from_lighting(&lighting(0, 0), None, None).uniform(G);
         assert_eq!(plain.flags[0] & material_flags::TINT, 0);
+    }
+
+    #[test]
+    fn model_space_normals_take_specular_from_slot_seven() {
+        let msn = Material::from_lighting(
+            &lighting(slsf1::SPECULAR | slsf1::MODEL_SPACE_NORMALS, 0),
+            Some(&set(&["d.dds", "n_msn.dds", "", "", "", "", "", "s.dds"])),
+            None,
+        );
+        assert_eq!(msn.mask_texture(), Some("textures/s.dds"));
+        assert_ne!(msn.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
+        // Tangent-space maps keep specular in the normal map's alpha.
+        let ts = Material::from_lighting(
+            &lighting(slsf1::SPECULAR, 0),
+            Some(&set(&["d.dds", "n.dds", "", "", "", "", "", "s.dds"])),
+            None,
+        );
+        assert_eq!(ts.mask_texture(), None);
+        assert_eq!(ts.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
+        // A glow map wins binding 3.
+        let glow = Material::from_lighting(
+            &lighting(slsf1::MODEL_SPACE_NORMALS, slsf2::GLOW_MAP),
+            Some(&set(&["d.dds", "n.dds", "g.dds", "", "", "", "", "s.dds"])),
+            None,
+        );
+        assert_eq!(glow.mask_texture(), Some("textures/g.dds"));
+        assert_eq!(glow.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
     }
 
     #[test]
