@@ -14,8 +14,11 @@
 //!
 //! Prefetch: [`Scene::set_prefetch`] names models and textures that are
 //! not drawn yet but soon will be (the destination of a load door). They
-//! load like the drawn ones and are kept from eviction while named, so a
-//! swap to them draws complete in its first frame;
+//! load at a lower priority than the drawn ones: their loads are queued
+//! only while everything drawn is resident, so a prefetch never delays the
+//! current view. Once resident they are kept from eviction while named and
+//! the GPU budget allows (over it they go before anything drawn), so a swap
+//! to them draws complete in its first frame;
 //! [`StreamStats::prefetch_pending`] says how many are still loading.
 //!
 //! Picking: every resident model keeps its triangles ([`PickMesh`]) for
@@ -81,6 +84,10 @@ pub struct StreamStats {
     /// Prefetched models and textures not on the GPU yet (failed ones do
     /// not count), including the textures of prefetched models.
     pub prefetch_pending: usize,
+    /// Drawn models and their textures not on the GPU yet (failed ones do
+    /// not count): 0 once everything the current instances use is
+    /// resident. Prefetch loads are queued only then.
+    pub drawn_pending: usize,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -174,6 +181,9 @@ pub struct Scene {
     picks: HashMap<String, Arc<PickMesh>>,
     prefetch_models: HashSet<String>,
     prefetch_textures: HashSet<String>,
+    /// Everything drawn was resident at the last update: prefetch loads
+    /// may be queued.
+    prefetch_open: bool,
 }
 
 impl Scene {
@@ -217,6 +227,7 @@ impl Scene {
             picks: HashMap::new(),
             prefetch_models: HashSet::new(),
             prefetch_textures: HashSet::new(),
+            prefetch_open: false,
         }
     }
 
@@ -230,14 +241,16 @@ impl Scene {
     ) {
         self.prefetch_models = models.into_iter().map(|m| normalize_path(&m)).collect();
         self.prefetch_textures = textures.into_iter().map(|t| normalize_path(&t)).collect();
-        for m in &self.prefetch_models {
-            if !self.resident.contains_key(m) {
-                self.models.request(m);
-            }
-        }
-        for t in &self.prefetch_textures {
-            self.textures.request(t);
-        }
+        // Loads are queued by `update` once the drawn set is resident.
+        // Until it recounts, assume every texture and every model not
+        // resident is still coming: a stale 0 would let a swap draw an
+        // incomplete destination.
+        self.stats.prefetch_pending = self
+            .prefetch_models
+            .iter()
+            .filter(|m| !self.resident.contains_key(*m))
+            .count()
+            + self.prefetch_textures.len();
     }
 
     /// Whether `model`'s triangles are known (it is resident).
@@ -364,27 +377,62 @@ impl Scene {
     }
 
     /// Marks what the current instances use; re-requests evicted models
-    /// and the missing textures of incomplete materials.
+    /// and the missing textures of incomplete materials. The prefetch set
+    /// is requested only when everything drawn is resident, and only kept
+    /// (and loaded) while the GPU is within budget: over it, prefetched
+    /// assets are evicted before anything drawn.
     fn touch_and_restream(&mut self, r: &Renderer) {
         let mut seen: HashSet<&str> = HashSet::new();
+        let mut drawn_pending = 0usize;
+        let room = self.lru.total() < self.budget;
+        let open = self.prefetch_open && room;
         for t in &self.prefetch_textures {
+            if !room {
+                break;
+            }
             if r.has_texture(t) {
                 self.lru.touch(&Res::Texture(t.clone()), self.frame);
-            } else if matches!(self.textures.get(t), AssetState::Unknown) {
+            } else if open && matches!(self.textures.get(t), AssetState::Unknown) {
                 self.textures.request(t);
             }
         }
-        let drawn = self.instances.iter().map(|(k, _)| k);
-        for key in drawn.chain(self.prefetch_models.iter()) {
+        let drawn = self.instances.iter().map(|(k, _)| (k, true));
+        let prefetch = self.prefetch_models.iter().map(|k| (k, false));
+        for (key, is_drawn) in drawn.chain(prefetch) {
+            if !is_drawn && !room {
+                break;
+            }
             if !seen.insert(key) {
                 continue;
             }
             let Some(shapes) = self.resident.get(key) else {
-                if matches!(self.models.get(key), AssetState::Unknown) {
+                let state = self.models.get(key);
+                if is_drawn {
+                    drawn_pending += usize::from(!matches!(state, AssetState::Failed(_)));
+                }
+                if (is_drawn || open) && matches!(state, AssetState::Unknown) {
                     self.models.request(key);
                 }
                 continue;
             };
+            if is_drawn {
+                drawn_pending += shapes
+                    .iter()
+                    .flat_map(|s| &s.textures)
+                    .filter(|t| self.texture_coming(r, t))
+                    .count();
+            }
+            if !is_drawn && !open {
+                // Resident already: keep it, but queue none of its
+                // missing textures yet.
+                self.lru.touch(&Res::Model(key.clone()), self.frame);
+                for s in shapes {
+                    for t in &s.textures {
+                        self.lru.touch(&Res::Texture(t.clone()), self.frame);
+                    }
+                }
+                continue;
+            }
             self.lru.touch(&Res::Model(key.clone()), self.frame);
             for s in shapes {
                 for t in &s.textures {
@@ -398,6 +446,8 @@ impl Scene {
                 }
             }
         }
+        self.prefetch_open = drawn_pending == 0;
+        self.stats.drawn_pending = drawn_pending;
     }
 
     fn evict(&mut self, r: &mut Renderer) {
