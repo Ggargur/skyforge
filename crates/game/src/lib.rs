@@ -2,6 +2,7 @@
 
 pub mod adapt;
 pub mod boot;
+pub mod doors;
 pub mod exterior;
 pub mod load;
 pub mod pick;
@@ -10,4 +11,5 @@ pub mod setup;
 pub mod sink;
 pub mod sky;
 pub mod stream;
+pub mod travel;
 pub mod water;

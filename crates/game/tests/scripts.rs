@@ -286,6 +286,8 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
         initially_disabled: disabled,
         // Statics cannot be picked; the others can.
         activatable: model.contains("lever"),
+        base: None,
+        teleport: None,
     }
 }
 
@@ -486,7 +488,7 @@ fn a_cell_shown_before_the_runtime_is_reconciled_when_it_arrives() {
 }
 
 #[test]
-fn cell_work_is_spread_over_frames_by_the_budget() {
+fn cell_events_are_spread_over_frames_but_the_cell_shows_at_once() {
     // A zero budget still moves one reference per frame.
     let cfg = HostConfig {
         attach_budget: Duration::ZERO,
@@ -497,16 +499,21 @@ fn cell_work_is_spread_over_frames_by_the_budget() {
     let mut scene = scene();
     host.cell_loaded(CellKey::Interior, cell());
     let mut seen = Vec::new();
+    let mut pending = Vec::new();
     for _ in 0..8 {
         let r = host.frame(&mut scene, &input());
         assert!(r.refs_processed <= 1, "{r:?}");
         seen.push(scene.instances.len());
+        pending.push(r.jobs_pending);
     }
-    // The cell fills in gradually, in order, and ends complete.
-    assert!(seen.windows(2).all(|p| p[0] <= p[1]), "{seen:?}");
-    assert!(seen[0] < 6, "everything appeared in the first frame");
+    // The cell shows complete in its first frame, as the runtime's state
+    // says (the disabled reference stays hidden) ...
+    assert!(seen.iter().all(|&n| n == 6), "{seen:?}");
+    // ... while the events go out one reference per frame.
+    assert_eq!(pending[0], 1, "the load is still queued");
     settle(&mut host, &mut scene);
     assert_eq!(scene.instances.len(), 6);
+    assert_eq!(host.jobs_pending(), 0);
 }
 
 #[test]

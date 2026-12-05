@@ -240,6 +240,11 @@ impl Scene {
         }
     }
 
+    /// Whether `model`'s triangles are known (it is resident).
+    pub fn has_pick_mesh(&self, model: &str) -> bool {
+        self.picks.contains_key(&normalize_path(model))
+    }
+
     /// Where the ray `origin + t * dir` first crosses a triangle of
     /// `model` placed at `xf` (`t` in units of `dir`); `None` when it
     /// misses or the model is not resident.

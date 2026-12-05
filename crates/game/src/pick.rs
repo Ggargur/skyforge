@@ -1,14 +1,25 @@
 //! The crosshair: which reference the camera looks at.
 //!
-//! A ray from the camera is tested against the world-space bounds of each
-//! candidate instance (its model's box under its transform). That is a
-//! coarse test: a rotated box is replaced by its enclosing axis-aligned
-//! box, so a ray can hit the corner of the box beside a thin object. The
-//! original's pick uses the collision of the 3D; this is enough for the
-//! activate key until physics exists.
+//! A ray from the camera is first tested against the world-space bounds of
+//! each shown instance (its model's box under its transform, enlarged to
+//! an axis-aligned box). Where the box is reached, the model's triangles
+//! decide when the scene knows them ([`SceneSink::ray_hit`]); otherwise
+//! the box does, which can hit the corner of a box beside a thin object.
+//!
+//! Statics never activate, but their triangles stop the ray: a reference
+//! behind a wall is not picked (#55). A static whose triangles are not
+//! known yet does not occlude. The original picks against collision
+//! geometry; render triangles stand in for it until physics exists.
 
-use glam::Vec3;
-use sky_render::Aabb;
+use glam::{Mat4, Vec3};
+use sky_loadorder::GlobalFormId;
+use sky_render::{Aabb, ray_box};
+
+use crate::sink::SceneSink;
+
+/// How far behind a static surface a target still counts as reached, in
+/// units: a door set flush into its frame is not hidden by the frame.
+pub const OCCLUSION_TOLERANCE: f32 = 1.0;
 
 /// How far the activate key reaches, in units (the original's default
 /// activation range is much shorter; the viewer's camera flies, so this is
@@ -35,6 +46,67 @@ pub fn ray_enters(origin: Vec3, dir: Vec3, b: &Aabb) -> Option<f32> {
         far = far.min(t0.max(t1));
     }
     (near <= far && near > 0.0).then_some(near)
+}
+
+/// A shown instance the crosshair may reach.
+#[derive(Debug, Clone, Copy)]
+pub struct Candidate<'a> {
+    pub id: GlobalFormId,
+    pub model: &'a str,
+    pub transform: Mat4,
+    /// False for statics: they only occlude.
+    pub activatable: bool,
+}
+
+/// The activatable candidate the ray reaches first within `reach`, with
+/// its distance, unless a static's triangles are nearer (see the module
+/// docs). `dir` need not be normalised.
+pub fn first<'a>(
+    origin: Vec3,
+    dir: Vec3,
+    reach: f32,
+    candidates: impl IntoIterator<Item = Candidate<'a>>,
+    scene: &dyn SceneSink,
+) -> Option<(GlobalFormId, f32)> {
+    let dir = dir.try_normalize()?;
+    let mut best: Option<(GlobalFormId, f32)> = None;
+    let mut wall = f32::INFINITY;
+    for c in candidates {
+        let Some(local) = scene.model_bounds(c.model) else {
+            continue;
+        };
+        let b = local.transformed(&c.transform);
+        if c.activatable {
+            let Some(at_box) = ray_enters(origin, dir, &b) else {
+                continue;
+            };
+            if at_box > reach {
+                continue;
+            }
+            let t = if scene.has_triangles(c.model) {
+                match scene.ray_hit(c.model, &c.transform, origin, dir) {
+                    Some(t) => t,
+                    None => continue,
+                }
+            } else {
+                at_box
+            };
+            if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
+                best = Some((c.id, t));
+            }
+        } else {
+            let Some((near, _)) = ray_box(origin, dir, &b) else {
+                continue;
+            };
+            if near > reach || near > wall {
+                continue;
+            }
+            if let Some(t) = scene.ray_hit(c.model, &c.transform, origin, dir) {
+                wall = wall.min(t);
+            }
+        }
+    }
+    best.filter(|&(_, t)| t <= wall + OCCLUSION_TOLERANCE)
 }
 
 /// The candidate hit first within `reach`, with its distance; ties go to

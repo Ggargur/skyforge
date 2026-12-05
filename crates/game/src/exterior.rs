@@ -1,6 +1,13 @@
 //! Exterior worldspaces: per-cell loading on worker threads (instances,
 //! lights, landscape mesh) and the glue that streams them into a
 //! [`Scene`] around the camera.
+//!
+//! A stream can be *detached*: it keeps streaming cells around a point on
+//! its workers but hands nothing to the scene or the script host. That is
+//! how the exterior behind a load door is prefetched, and how the exterior
+//! the player just left stays resident for a while.
+//! [`ExteriorStream::attach`] hands every loaded cell over in one call;
+//! [`ExteriorStream::detach`] takes them all back out.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -214,12 +221,39 @@ fn instance_key(i: &Instance) -> (String, [u32; 16]) {
     )
 }
 
+/// Takes exactly `instances` out of `scene` (one placed instance each,
+/// matched by model and matrix bits, so identical stacked duplicates
+/// elsewhere stay).
+pub fn remove_instances(scene: &mut dyn SceneSink, instances: &[Instance]) {
+    if instances.is_empty() {
+        return;
+    }
+    let mut drop: HashMap<(String, [u32; 16]), usize> = HashMap::new();
+    for i in instances {
+        *drop.entry(instance_key(i)).or_default() += 1;
+    }
+    scene.retain_instances(&mut |model, m: &Mat4| {
+        let key = (model.to_owned(), m.to_cols_array().map(f32::to_bits));
+        match drop.get_mut(&key) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        }
+    });
+}
+
 /// Streams exterior cells into a scene around the camera.
 pub struct ExteriorStream {
+    worldspace: GlobalFormId,
     streamer: CellStreamer<(Grid, Loaded)>,
+    /// Loaded cells; their terrain, water and references are kept so the
+    /// stream can be detached and attached again.
     cells: HashMap<Grid, LoadedCell>,
     lights_dirty: bool,
     failures: Vec<(Grid, String)>,
+    attached: bool,
 }
 
 impl ExteriorStream {
@@ -251,16 +285,142 @@ impl ExteriorStream {
             ((x, y), r)
         });
         ExteriorStream {
+            worldspace: ws,
             streamer,
             cells: HashMap::new(),
             lights_dirty: false,
             failures: Vec::new(),
+            attached: true,
+        }
+    }
+
+    /// [`with_refs`](Self::with_refs), detached: cells stream on the
+    /// workers but reach the scene only on [`attach`](Self::attach).
+    pub fn detached(
+        world: Arc<World<'static>>,
+        ws: GlobalFormId,
+        cfg: StreamConfig,
+        threads: usize,
+        scripted: bool,
+    ) -> ExteriorStream {
+        let mut s = ExteriorStream::with_refs(world, ws, cfg, threads, scripted);
+        s.attached = false;
+        s
+    }
+
+    pub fn worldspace(&self) -> GlobalFormId {
+        self.worldspace
+    }
+
+    pub fn is_attached(&self) -> bool {
+        self.attached
+    }
+
+    /// Streams around `at` without touching any scene (a detached
+    /// stream's update). Never blocks.
+    pub fn prefetch(&mut self, at: Vec3, dt: f32) {
+        let StreamEvents { loaded, unloaded } = self.streamer.update(at.truncate(), dt);
+        for g in unloaded {
+            self.cells.remove(&g);
+        }
+        for (_, (g, cell)) in loaded {
+            match cell {
+                Ok(c) if self.streamer.loaded().contains(&g) => {
+                    self.cells.insert(g, c);
+                }
+                Ok(_) => {}
+                Err(e) => self.failures.push((g, e)),
+            }
+        }
+    }
+
+    /// Hands every loaded cell to `scene` (and its references to `host`),
+    /// then streams normally.
+    pub fn attach(&mut self, scene: &mut dyn SceneSink, mut host: Option<&mut ScriptHost>) {
+        if self.attached {
+            return;
+        }
+        self.attached = true;
+        let mut grids: Vec<Grid> = self.cells.keys().copied().collect();
+        grids.sort_unstable();
+        for g in grids {
+            if let Some(c) = self.cells.get(&g) {
+                Self::show(scene, host.as_deref_mut(), g, c);
+                self.lights_dirty |= !c.lights.is_empty();
+            }
+        }
+    }
+
+    /// Takes every loaded cell out of `scene` (and `host`); they stay
+    /// loaded here.
+    pub fn detach(&mut self, scene: &mut dyn SceneSink, mut host: Option<&mut ScriptHost>) {
+        if !self.attached {
+            return;
+        }
+        self.attached = false;
+        let mut grids: Vec<Grid> = self.cells.keys().copied().collect();
+        grids.sort_unstable();
+        for g in grids {
+            self.hide(scene, host.as_deref_mut(), g, false);
+        }
+        self.lights_dirty = true;
+    }
+
+    /// Whether every cell within `radius` (Chebyshev) of the cell holding
+    /// `at` is loaded.
+    pub fn ready_around(&self, at: Vec3, radius: i32) -> bool {
+        let c = crate::stream::grid_of(at.truncate());
+        (-radius..=radius)
+            .all(|dy| (-radius..=radius).all(|dx| self.cells.contains_key(&(c.0 + dx, c.1 + dy))))
+    }
+
+    /// Model and texture paths of every loaded cell (what a prefetch should
+    /// make resident).
+    pub fn assets(&self) -> (Vec<String>, Vec<String>) {
+        let mut models: Vec<String> = Vec::new();
+        let mut textures: Vec<String> = Vec::new();
+        for c in self.cells.values() {
+            models.extend(c.instances.iter().map(|i| i.model.clone()));
+            models.extend(
+                c.refs
+                    .iter()
+                    .filter_map(|r| r.draw.as_ref().map(|d| d.model.clone())),
+            );
+            if let Some(t) = &c.terrain {
+                textures.extend(t.texture_paths());
+            }
+        }
+        models.sort_unstable();
+        models.dedup();
+        textures.sort_unstable();
+        textures.dedup();
+        (models, textures)
+    }
+
+    /// References of every loaded cell, for [`ScriptHost::warm`].
+    pub fn reference_ids(&self) -> Vec<GlobalFormId> {
+        self.cells
+            .values()
+            .flat_map(|c| c.refs.iter().map(|r| r.id))
+            .collect()
+    }
+
+    fn show(scene: &mut dyn SceneSink, host: Option<&mut ScriptHost>, g: Grid, c: &LoadedCell) {
+        if let Some(t) = &c.terrain {
+            scene.add_terrain(terrain_key(g), t.clone());
+        }
+        if let Some(w) = &c.water {
+            scene.add_water(terrain_key(g), w.clone());
+        }
+        match host {
+            Some(h) => h.cell_loaded(CellKey::Grid(g), c.refs.clone()),
+            None => scene.add_instances(c.instances.clone()),
         }
     }
 
     /// Applies finished loads and unloads to `scene` for a camera at
     /// `camera`; never blocks. Returns whether the set of cells changed.
-    pub fn update(&mut self, scene: &mut impl SceneSink, camera: Vec3, dt: f32) -> bool {
+    pub fn update(&mut self, scene: &mut dyn SceneSink, camera: Vec3, dt: f32) -> bool {
         self.step(scene, None, camera, dt)
     }
 
@@ -269,7 +429,7 @@ impl ExteriorStream {
     /// are dropped from it. Needs a stream made with `scripted = true`.
     pub fn update_scripted(
         &mut self,
-        scene: &mut impl SceneSink,
+        scene: &mut dyn SceneSink,
         host: &mut ScriptHost,
         camera: Vec3,
         dt: f32,
@@ -279,43 +439,28 @@ impl ExteriorStream {
 
     fn step(
         &mut self,
-        scene: &mut impl SceneSink,
+        scene: &mut dyn SceneSink,
         mut host: Option<&mut ScriptHost>,
         camera: Vec3,
         dt: f32,
     ) -> bool {
+        if !self.attached {
+            self.prefetch(camera, dt);
+            return false;
+        }
         let StreamEvents { loaded, unloaded } = self.streamer.update(camera.truncate(), dt);
         let changed = !loaded.is_empty() || !unloaded.is_empty();
         for g in unloaded {
-            match host.as_deref_mut() {
-                Some(h) => {
-                    scene.remove_terrain(terrain_key(g));
-                    scene.remove_water(terrain_key(g));
-                    self.cells.remove(&g);
-                    h.cell_unloaded(CellKey::Grid(g));
-                }
-                None => self.unload(scene, g),
-            }
+            self.hide(scene, host.as_deref_mut(), g, true);
         }
         for (_, (g, cell)) in loaded {
             match cell {
-                Ok(mut c) => {
+                Ok(c) => {
                     if !self.streamer.loaded().contains(&g) {
                         continue;
                     }
-                    if let Some(t) = c.terrain.take() {
-                        scene.add_terrain(terrain_key(g), t);
-                    }
-                    if let Some(w) = c.water.take() {
-                        scene.add_water(terrain_key(g), w);
-                    }
-                    match host.as_deref_mut() {
-                        Some(h) => h.cell_loaded(CellKey::Grid(g), std::mem::take(&mut c.refs)),
-                        None => {
-                            scene.add_instances(c.instances.clone());
-                            self.lights_dirty |= !c.lights.is_empty();
-                        }
-                    }
+                    Self::show(scene, host.as_deref_mut(), g, &c);
+                    self.lights_dirty |= !c.lights.is_empty();
                     self.cells.insert(g, c);
                 }
                 Err(e) => self.failures.push((g, e)),
@@ -324,34 +469,49 @@ impl ExteriorStream {
         changed
     }
 
-    fn unload(&mut self, scene: &mut impl SceneSink, g: Grid) {
+    /// Takes cell `g` out of the scene (and the host); with `forget` it is
+    /// dropped here too.
+    fn hide(
+        &mut self,
+        scene: &mut dyn SceneSink,
+        host: Option<&mut ScriptHost>,
+        g: Grid,
+        forget: bool,
+    ) {
         scene.remove_terrain(terrain_key(g));
         scene.remove_water(terrain_key(g));
-        let Some(c) = self.cells.remove(&g) else {
-            return;
-        };
-        self.lights_dirty |= !c.lights.is_empty();
-        let mut drop: HashMap<(String, [u32; 16]), usize> = HashMap::new();
-        for i in &c.instances {
-            *drop.entry(instance_key(i)).or_default() += 1;
-        }
-        scene.retain_instances(&mut |model, m: &Mat4| {
-            let key = (model.to_owned(), m.to_cols_array().map(f32::to_bits));
-            match drop.get_mut(&key) {
-                Some(n) if *n > 0 => {
-                    *n -= 1;
-                    false
-                }
-                _ => true,
+        if let Some(h) = host {
+            h.cell_unloaded(CellKey::Grid(g));
+            if forget {
+                self.cells.remove(&g);
             }
-        });
+            return;
+        }
+        let instances = if forget {
+            match self.cells.remove(&g) {
+                Some(c) => {
+                    self.lights_dirty |= !c.lights.is_empty();
+                    c.instances
+                }
+                None => return,
+            }
+        } else {
+            match self.cells.get(&g) {
+                Some(c) => c.instances.clone(),
+                None => return,
+            }
+        };
+        remove_instances(scene, &instances);
     }
 
-    /// Point lights of every loaded cell, when they changed since the last
-    /// call.
+    /// Point lights of every loaded cell (none while detached), when they
+    /// changed since the last call.
     pub fn take_lights(&mut self) -> Option<Vec<PointLight>> {
         if !std::mem::take(&mut self.lights_dirty) {
             return None;
+        }
+        if !self.attached {
+            return Some(Vec::new());
         }
         Some(
             self.cells
