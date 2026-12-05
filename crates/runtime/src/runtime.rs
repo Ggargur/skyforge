@@ -115,6 +115,10 @@ pub struct StartupReport {
     pub data_errors: usize,
 }
 
+/// Player teleports a script queued that the host has not taken yet, at
+/// most; the oldest is dropped past this.
+pub const MAX_QUEUED_TELEPORTS: usize = 8;
+
 /// Game state plus the Papyrus VM, bound together. See the crate docs.
 pub struct Runtime {
     vm: Vm,
@@ -561,10 +565,23 @@ impl Runtime {
                         self.send_event(target, "OnActivate", vec![arg.clone()]);
                     }
                     self.open_close_events(target, action, arg);
-                    if let DefaultAction::Teleport(t) = action
-                        && activator.is_some_and(|a| a == self.player())
-                    {
-                        self.teleports.push_back(t);
+                    if let DefaultAction::Teleport(t) = action {
+                        if activator.is_some_and(|a| a == self.player()) {
+                            if self.teleports.len() >= MAX_QUEUED_TELEPORTS {
+                                self.teleports.pop_front();
+                            }
+                            self.teleports.push_back(t);
+                        } else {
+                            self.vm.host_warning(format!(
+                                "Activate of load door {:08X} by {}: moving actors other \
+                                 than the player through load doors is not supported",
+                                t.door.local_id(),
+                                activator.map_or("nobody".to_owned(), |a| format!(
+                                    "{:08X}",
+                                    a.local_id()
+                                )),
+                            ));
+                        }
                     }
                 }
                 Command::StageSet { quest, stage } => match &mut self.deferred {

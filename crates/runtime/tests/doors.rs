@@ -248,3 +248,42 @@ fn a_script_activating_a_load_door_for_the_player_queues_the_teleport() {
     rt.run_ops(1_000_000);
     assert!(rt.take_player_teleport().is_none());
 }
+
+#[test]
+fn a_non_player_through_a_load_door_is_logged_as_unsupported() {
+    let (mut rt, log) = runtime();
+    let npc = Value::Object(obj(d(doors::INNKEEPER)));
+    call(
+        &mut rt,
+        d(doors::TOWN_INN_DOOR),
+        "Activate",
+        vec![npc, Value::Bool(false)],
+    );
+    rt.run_ops(1_000_000);
+    assert!(rt.take_player_teleport().is_none());
+    assert!(
+        log.text().contains("not supported"),
+        "expected a warning: {}",
+        log.text()
+    );
+}
+
+#[test]
+fn the_player_teleport_queue_is_bounded() {
+    let (mut rt, _) = runtime();
+    for _ in 0..(sky_runtime::MAX_QUEUED_TELEPORTS + 5) {
+        let pv = player_value(&rt);
+        call(
+            &mut rt,
+            d(doors::TOWN_INN_DOOR),
+            "Activate",
+            vec![pv, Value::Bool(false)],
+        );
+    }
+    rt.run_ops(1_000_000);
+    let mut n = 0;
+    while rt.take_player_teleport().is_some() {
+        n += 1;
+    }
+    assert_eq!(n, sky_runtime::MAX_QUEUED_TELEPORTS);
+}

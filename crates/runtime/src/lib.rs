@@ -338,7 +338,8 @@ pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use runtime::{
-    Activated, EnableChanges, LoadedRef, Placement, RefInfo, Runtime, RuntimeStats, StartupReport,
+    Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, Placement, RefInfo, Runtime,
+    RuntimeStats, StartupReport,
 };
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
