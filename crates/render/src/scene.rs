@@ -33,6 +33,7 @@ use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
+use crate::anim::{PoseScratch, Rig};
 use crate::batch::{DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame};
 use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
@@ -41,8 +42,12 @@ use crate::mesh::Aabb;
 use crate::model::{Model, ModelOptions};
 use crate::pick::PickMesh;
 use crate::residency::Lru;
-use crate::skin::{ShapeSkin, Skeleton, morph_factor, palette, visible_ranges, weight_sibling};
+use crate::skin::{
+    PaletteBone, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones, visible_ranges,
+    weight_sibling,
+};
 use crate::texture::TextureUpload;
+use sky_hkx::AnimationContainer;
 
 #[path = "scene_terrain.rs"]
 mod terrain;
@@ -102,6 +107,19 @@ pub struct StreamStats {
     pub palette_bones: usize,
     /// Time the last palette rebuild took, in microseconds.
     pub palette_build_us: u64,
+    /// Drawn actors playing an animation.
+    pub actors_animated: usize,
+    /// Time the last posing of every actor took (sampling, node
+    /// transforms, palette), in microseconds.
+    pub pose_us: u64,
+}
+
+/// The palette of one drawn actor: its skeleton, its rig when animated,
+/// and the palette entries of its skinned shapes, in palette order.
+struct PosedActor {
+    skeleton: Arc<Skeleton>,
+    rig: Option<Rig>,
+    bones: Vec<PaletteBone>,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -216,11 +234,21 @@ pub struct Scene {
     /// Placed actors: key, transform, recipe (paths normalised).
     actors: Vec<(String, Mat4, Arc<ActorRecipe>)>,
     skeletons: AssetCache<Skeleton>,
+    /// Havok skeletons and animations of the actors.
+    hkx: AssetCache<AnimationContainer>,
     /// Draws of the actors, rebuilt when an actor or one of its assets
     /// changes (see [`crate::actor`]).
     actor_skinned: Vec<SkinnedItem>,
     actor_static: Vec<DrawItem>,
     actors_dirty: bool,
+    /// Palettes of the drawn actors, in palette order.
+    posed: Vec<PosedActor>,
+    palette: Vec<Mat4>,
+    /// Animation clock (seconds) and the time the palette was posed at.
+    anim_time: f64,
+    posed_at: Option<f64>,
+    scratch: PoseScratch,
+    world: Vec<Mat4>,
 }
 
 impl Scene {
@@ -244,6 +272,11 @@ impl Scene {
         let skeletons = AssetCache::new(1, move |path: &str| {
             let bytes = s.read(path).map_err(|e| e.to_string())?;
             Skeleton::from_nif_bytes(&bytes).map_err(|e| e.to_string())
+        });
+        let h = Arc::clone(&vfs);
+        let hkx = AssetCache::new(1, move |path: &str| {
+            let bytes = h.read(path).map_err(|e| e.to_string())?;
+            AnimationContainer::parse(&bytes).map_err(|e| e.to_string())
         });
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
@@ -274,9 +307,16 @@ impl Scene {
             prefetch_open: false,
             actors: Vec::new(),
             skeletons,
+            hkx,
             actor_skinned: Vec::new(),
             actor_static: Vec::new(),
             actors_dirty: false,
+            posed: Vec::new(),
+            palette: Vec::new(),
+            anim_time: 0.0,
+            posed_at: None,
+            scratch: PoseScratch::default(),
+            world: Vec::new(),
         }
     }
 
@@ -329,6 +369,10 @@ impl Scene {
             if let Some(recipe) = inst.actor {
                 let recipe = Arc::new(recipe.normalized());
                 self.skeletons.request(&recipe.skeleton);
+                if let Some(a) = &recipe.animation {
+                    self.hkx.request(&a.skeleton);
+                    self.hkx.request(&a.idle);
+                }
                 for p in &recipe.parts {
                     self.models.request(&p.model);
                 }
@@ -364,17 +408,35 @@ impl Scene {
         plan
     }
 
-    /// Rebuilds the actors' draws and bone palette from what is resident.
-    fn rebuild_actors(&mut self, r: &mut Renderer) {
+    /// Sets the animation clock (seconds; the caller advances it with the
+    /// frame time). Animated actors are posed for it by the next
+    /// [`Scene::update`].
+    pub fn set_animation_time(&mut self, seconds: f64) {
+        self.anim_time = seconds;
+    }
+
+    /// The rig of an actor whose animation files are resident.
+    fn rig(&self, key: &str, recipe: &ActorRecipe, skel: &Skeleton) -> Option<Rig> {
+        let a = recipe.animation.as_ref()?;
+        let skeleton = self.hkx.get(&a.skeleton).ready().cloned()?;
+        let idle = self.hkx.get(&a.idle).ready().cloned()?;
+        Rig::new(skel, skeleton, idle, key)
+    }
+
+    /// Rebuilds the actors' draws and palette layout from what is
+    /// resident (the palette itself is written by [`Scene::pose_actors`]).
+    fn rebuild_actors(&mut self) {
         let t0 = Instant::now();
-        let mut bones: Vec<Mat4> = Vec::new();
+        let mut base = 0u32;
         let mut skinned = Vec::new();
         let mut statics = Vec::new();
+        let mut posed = Vec::new();
         let mut drawn = 0;
-        for (_, xf, recipe) in &self.actors {
+        for (key, xf, recipe) in &self.actors {
             let Some(skel) = self.skeletons.get(&recipe.skeleton).ready().cloned() else {
                 continue;
             };
+            let mut bones = Vec::new();
             let mut any = false;
             for part in &recipe.parts {
                 let Some(shapes) = self.resident.get(&part.model) else {
@@ -394,8 +456,8 @@ impl Scene {
                         });
                         continue;
                     };
-                    let base = bones.len() as u32;
-                    bones.extend(palette(skin, &skel));
+                    let start = base + bones.len() as u32;
+                    bones.extend(palette_bones(skin, &skel));
                     let morph = match (s.heavy, part.weighted) {
                         (Some(heavy), true) => morph_factor(heavy, recipe.weight),
                         _ => 0.0,
@@ -404,7 +466,7 @@ impl Scene {
                         mesh: s.mesh,
                         material: s.material,
                         transform: *xf,
-                        palette: base,
+                        palette: start,
                         morph,
                         ranges: visible_ranges(skin, s.index_count, part.hidden_slots),
                         blended: s.blended,
@@ -413,15 +475,47 @@ impl Scene {
                 }
             }
             drawn += usize::from(any);
+            if !bones.is_empty() {
+                base += bones.len() as u32;
+                posed.push(PosedActor {
+                    rig: self.rig(key, recipe, &skel),
+                    skeleton: skel,
+                    bones,
+                });
+            }
         }
-        r.set_palette(&bones);
         self.stats.actors = self.actors.len();
         self.stats.actors_drawn = drawn;
-        self.stats.palette_bones = bones.len();
+        self.stats.actors_animated = posed.iter().filter(|p| p.rig.is_some()).count();
+        self.stats.palette_bones = base as usize;
         self.stats.palette_build_us = t0.elapsed().as_micros() as u64;
         self.actor_skinned = skinned;
         self.actor_static = statics;
+        self.posed = posed;
+        self.posed_at = None;
         self.actors_dirty = false;
+    }
+
+    /// Poses every drawn actor at the animation clock (the rest pose
+    /// without a rig) and uploads the palette.
+    fn pose_actors(&mut self, r: &mut Renderer) {
+        let t0 = Instant::now();
+        self.palette.clear();
+        for a in &self.posed {
+            match &a.rig {
+                Some(rig) => rig.pose(
+                    &a.skeleton,
+                    self.anim_time,
+                    &mut self.scratch,
+                    &mut self.world,
+                ),
+                None => a.skeleton.world(&[], &mut self.world),
+            }
+            extend_palette(&a.bones, &self.world, &mut self.palette);
+        }
+        r.set_palette(&self.palette);
+        self.posed_at = Some(self.anim_time);
+        self.stats.pose_us = t0.elapsed().as_micros() as u64;
     }
 
     /// Places or moves the instance `id` (one a simulation drives, such
@@ -455,7 +549,7 @@ impl Scene {
         self.frame += 1;
         self.ready_models.extend(self.models.poll());
         self.ready_textures.extend(self.textures.poll());
-        if !self.skeletons.poll().is_empty() {
+        if !self.skeletons.poll().is_empty() | !self.hkx.poll().is_empty() {
             self.actors_dirty = true;
         }
         let mut uploaded = 0;
@@ -503,7 +597,14 @@ impl Scene {
         self.touch_and_restream(r);
         self.evict(r);
         if self.actors_dirty {
-            self.rebuild_actors(r);
+            self.rebuild_actors();
+        }
+        let stale = match self.posed_at {
+            None => true,
+            Some(t) => t != self.anim_time && self.stats.actors_animated > 0,
+        };
+        if stale {
+            self.pose_actors(r);
         }
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
@@ -760,7 +861,11 @@ impl Scene {
         loop {
             self.update(r, usize::MAX);
             let s = self.stats;
-            if s.models_pending == 0 && s.textures_pending == 0 && self.skeletons.pending() == 0 {
+            if s.models_pending == 0
+                && s.textures_pending == 0
+                && self.skeletons.pending() == 0
+                && self.hkx.pending() == 0
+            {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -773,6 +878,9 @@ impl Scene {
             let (t, _) = self.textures.wait_idle(slice);
             self.ready_textures.extend(t);
             if !self.skeletons.wait_idle(slice).0.is_empty() {
+                self.actors_dirty = true;
+            }
+            if !self.hkx.wait_idle(slice).0.is_empty() {
                 self.actors_dirty = true;
             }
         }

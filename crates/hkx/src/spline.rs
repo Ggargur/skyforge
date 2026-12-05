@@ -44,8 +44,9 @@
 //!
 //! Sources: the layout descriptions in the open HKX tooling write-ups
 //! listed in the crate docs; checked against the vanilla files (every
-//! `blockOffsets` entry is reached exactly by the previous block's data,
-//! see the real-data test).
+//! `blockOffsets` entry of an animation without float tracks starts where
+//! the previous block's data ends, up to the 16-byte alignment; see the
+//! real-data test).
 
 use crate::error::{HkxError, Result};
 use crate::quant::{self, RotationFormat};

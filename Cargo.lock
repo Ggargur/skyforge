@@ -2227,6 +2227,7 @@ dependencies = [
  "png",
  "pollster",
  "sky-dds",
+ "sky-hkx",
  "sky-nif",
  "sky-vfs",
  "thiserror 2.0.21",
