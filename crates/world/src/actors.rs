@@ -38,6 +38,17 @@
 //!   sex; weight (`NAM7`, 0..=100) becomes the 0..=1 morph between the
 //!   `_0` and `_1` meshes of addons with the weight slider enabled.
 //!
+//! * **Idle.** Actors on the human skeletons (`meshes/actors/character/`)
+//!   loop their behavior project's default idle ([`idle_animation`]); the
+//!   project is read from what the vanilla files name, not parsed: the
+//!   character files `characters/defaultmale.hkx` and `characters
+//!   female/defaultfemale.hkx` give the rigs `Character
+//!   Assets\skeleton.HKX` and `Character Assets Female\skeleton_female.hkx`,
+//!   `behaviors/mt_behavior.hkx` the idle clip `Animations\male\MT_Idle.HKX`,
+//!   and the female character file lists `Animations\female\MT_Idle.hkx`
+//!   in its place. Other skeletons (creatures) keep the rest pose until
+//!   behavior graphs are read.
+//!
 //! Unverified choices (not checked against the original): the leveled pick
 //! (the original rolls at random), [`PICK_LEVEL`], the first-wins rule for
 //! conflicting outfit items, the armor-race fallback order, applying the
@@ -187,6 +198,32 @@ pub struct Appearance {
     /// Scale from height: `NAM6` times the race's height.
     pub height: f32,
     pub parts: Vec<AppearancePart>,
+}
+
+/// The Havok rig and idle of an actor (see the module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdleAnimation {
+    /// `skeleton.hkx` path.
+    pub skeleton: String,
+    pub idle: String,
+}
+
+/// The rig and default idle for an actor on the skeleton NIF
+/// `skeleton` (normalised path); `None` for skeletons whose behavior
+/// project is not known yet.
+pub fn idle_animation(skeleton: &str, female: bool) -> Option<IdleAnimation> {
+    if !skeleton.starts_with("meshes/actors/character/") || skeleton.contains("/_1stperson/") {
+        return None;
+    }
+    let (rig, sex) = if female {
+        ("character assets female/skeleton_female.hkx", "female")
+    } else {
+        ("character assets/skeleton.hkx", "male")
+    };
+    Some(IdleAnimation {
+        skeleton: format!("meshes/actors/character/{rig}"),
+        idle: format!("meshes/actors/character/animations/{sex}/mt_idle.hkx"),
+    })
 }
 
 /// Why an actor has no appearance.

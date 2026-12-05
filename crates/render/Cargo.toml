@@ -12,12 +12,14 @@ name = "sky_render"
 sky-nif = { path = "../nif" }
 sky-dds = { path = "../dds" }
 sky-vfs = { path = "../vfs" }
+sky-hkx = { path = "../hkx" }
 thiserror = { workspace = true }
 wgpu = "30.0.2"
 glam = { version = "0.34.3", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+sky-hkx = { path = "../hkx", features = ["writer"] }
 sky-dds = { path = "../dds", features = ["decode"] }
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 png = "0.18"

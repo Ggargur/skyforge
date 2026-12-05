@@ -338,6 +338,8 @@ struct App {
     scripts: Option<ScriptState>,
     /// The game clock (the sky's while in a worldspace with one).
     clock: SkyClock,
+    /// Seconds of frame time so far: drives actor animation.
+    anim_clock: f64,
     /// When the activate key was pressed, until handled.
     activate: Option<Instant>,
     total_frames: u64,
@@ -976,6 +978,7 @@ impl App {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
+        self.anim_clock += f64::from(dt);
         self.move_player(dt);
         self.update_travel(dt);
         self.update_scripts(dt);
@@ -1039,6 +1042,8 @@ impl App {
             self.clock = sky.clock;
         }
         if let (Some(gfx), Some(scene)) = (self.gfx.as_mut(), self.scene.as_mut()) {
+            scene.set_animation_view(Some(self.camera.position));
+            scene.set_animation_time(self.anim_clock);
             scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         }
         self.total_frames += 1;
@@ -1076,6 +1081,8 @@ impl App {
         gfx.renderer
             .set_water_time(self.started.elapsed().as_secs_f32());
         // Never blocks: uploads whatever finished loading since last frame.
+        scene.set_animation_view(Some(self.camera.position));
+        scene.set_animation_time(self.anim_clock);
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         for (path, err) in scene.failures().iter().skip(self.failures_logged) {
             eprintln!("failed to load {path}: {err}");
@@ -1397,6 +1404,7 @@ fn main() -> Result<()> {
             started,
         }),
         clock: SkyClock::new(args.hour, args.time_scale),
+        anim_clock: 0.0,
         activate: None,
         total_frames: 0,
         max_frames: args.max_frames,

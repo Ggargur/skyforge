@@ -2140,6 +2140,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-hkx"
+version = "0.1.0"
+dependencies = [
+ "sky-nif",
+ "sky-vfs",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sky-loadorder"
 version = "0.1.0"
 dependencies = [
@@ -2218,6 +2227,7 @@ dependencies = [
  "png",
  "pollster",
  "sky-dds",
+ "sky-hkx",
  "sky-nif",
  "sky-vfs",
  "thiserror 2.0.21",

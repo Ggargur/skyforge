@@ -369,6 +369,17 @@ impl SkinnedPass {
         }
     }
 
+    /// Overwrites `bones.len()` entries from `start`; ignored past the
+    /// buffer (a full [`Self::set_palette`] sizes it first).
+    fn update_palette(&self, queue: &wgpu::Queue, start: usize, bones: &[glam::Mat4]) {
+        let end = start as u64 + bones.len() as u64;
+        if bones.is_empty() || end > self.palette_capacity {
+            return;
+        }
+        let offset = start as u64 * size_of::<glam::Mat4>() as u64;
+        queue.write_buffer(&self.palette, offset, bytemuck::cast_slice(bones));
+    }
+
     fn write_instances(
         &mut self,
         device: &wgpu::Device,
@@ -812,6 +823,12 @@ impl Renderer {
     /// ([`crate::batch::SkinnedItem::palette`]).
     pub fn set_palette(&mut self, bones: &[glam::Mat4]) {
         self.skinned.set_palette(&self.device, &self.queue, bones);
+    }
+
+    /// Rewrites palette entries `start..start + bones.len()` of the
+    /// palette last set with [`Self::set_palette`].
+    pub fn update_palette(&mut self, start: usize, bones: &[glam::Mat4]) {
+        self.skinned.update_palette(&self.queue, start, bones);
     }
 
     /// Draws instanced batches of the main pipeline (water shapes are the

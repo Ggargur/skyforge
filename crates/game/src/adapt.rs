@@ -25,7 +25,7 @@ use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use std::sync::Arc;
 
-use sky_render::{ActorPart, ActorRecipe, Fog, Instance, Lighting, PointLight};
+use sky_render::{ActorAnimation, ActorPart, ActorRecipe, Fog, Instance, Lighting, PointLight};
 use sky_world::{
     ActorInstance, Appearance, CellLighting, CellScene, DoorLink, LightInstance, RefFlags,
     Transform,
@@ -117,6 +117,10 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
             })
             .collect(),
         weight: a.weight,
+        animation: sky_world::idle_animation(&a.skeleton, a.female).map(|i| ActorAnimation {
+            skeleton: i.skeleton,
+            idle: i.idle,
+        }),
     }
 }
 
@@ -430,6 +434,7 @@ mod tests {
                 weighted: true,
             }],
             weight: 0.5,
+            animation: None,
         };
         let key = actor_key(GlobalFormId(7));
         assert_eq!(

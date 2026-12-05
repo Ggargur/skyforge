@@ -25,6 +25,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
 | `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
 | `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties, Havok collision blocks (`bhk*`) |
+| `sky-hkx` | Havok packfile reader (SSE 64-bit `hk_2010.2.0-r1`): sections and fixups, `hkaSkeleton`, `hkaAnimationBinding`, spline-compressed and interleaved animations |
 | `sky-pex` | Papyrus PEX (compiled script) reader, writer (byte-exact round trip) and disassembler |
 | `sky-papyrus` | Papyrus VM core: lazy script linking, values and casts, all 36 opcodes, states, events, natives, latent waits, green-thread scheduler with a per-frame budget |
 | `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, alias fills, new-game quest startup, cell load/unload events and the core Papyrus natives |
@@ -33,7 +34,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` with log entries and alias fill types, `CTDA` conditions with the xEdit function table, `LCTN`, `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`, `LVLN`, `ARMA` armor addons, `OTFT` outfits, NPC appearance and `RACE` skin/skeleton fields); localized string tables |
 | `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly; placed NPC appearance (templates, leveled picks, outfit, race-matched addons, slot masking, FaceGen head) |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
-| `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming, GPU skinning (rest pose) |
+| `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming, GPU skinning, actor idle animation |
 | `sky-physics` | Collision world on rapier3d: NIF Havok shapes and `LAND` terrain built on workers, the player's character controller at a fixed 60 Hz |
 | `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the script host that runs `sky-runtime` in the frame loop; the `skyforge-viewer` CLI |
 
@@ -98,17 +99,39 @@ the `TPLT` template chain (per template flag), race skeleton and skin
 (`WNAM`), the default outfit with leveled items picked deterministically per
 reference, `ARMA` addons matched to the race, sex and weight (`_0`/`_1` meshes
 are morphed on the worker), biped slot masking, and the FaceGen head. They draw
-GPU-skinned in the rest pose (a bone palette storage buffer, one draw per
-visible skin partition). Disabled actors are hidden through the runtime ref
-state. Unverified choices are listed in the `sky_world::actors` and
-`sky_render::skin` docs.
+GPU-skinned (a bone palette storage buffer, one draw per visible skin
+partition). Disabled actors are hidden through the runtime ref state.
+
+Human actors (skeletons under `meshes/actors/character/`) loop their default
+idle: the rig and clip the vanilla character files name
+(`character assets/skeleton.hkx` + `animations/male/mt_idle.hkx`, the female
+ones for women), read by `sky-hkx` on a worker. Every frame each actor samples
+the idle at the animation clock plus a per-actor phase (a hash of its
+reference), Havok bones drive the NIF nodes of the same name (bones with
+`lockTranslation` keep their reference translation) and the palette is
+rewritten. Creatures keep the rest pose until behavior graphs are read.
+Unverified choices are listed in the `sky_world::actors`, `sky_render::skin`
+and `sky_render::anim` docs; `sky-hkx` cites its format sources.
+
+On the vanilla `Skyrim - Animations.bsa`: 7699 `.hkx` files, all parse
+(6126 spline-compressed animations, 376 skeletons, 1238 behavior and project
+files), no unknown animation class; every animation stores its rotations as
+`THREECOMP40` (the 48-bit and polar formats are verified only by round
+trip). An animation file decodes in 17 µs on average (max 0.6 ms).
+`mt_idle` (99 tracks, 275 frames) decodes in 75 µs; posing 99 bones takes
+2 µs. Posing and palette upload per frame, on the main thread: 24 µs for the
+Bannered Mare's 6 actors, 0.54 ms for 150 actors (22125 palette bones).
+Animated actors farther than 4096 units from the camera keep their last
+pose, and only re-posed palette ranges are uploaded.
 
 On the vanilla interiors: 5839 actors in 759 cells assemble in 334 ms (no
 errors; 3236 generic NPCs have no FaceGen head and draw without one). The
 Bannered Mare: 6 visible actors, 885 palette bones built in about 0.2 ms, 72
 skinned draws, about 0.1 ms of GPU time per frame (1.05 ms vs 0.94 ms without
-actors, AMD on radv, 1280x720). Renders: `SKYRIM_DATA=... cargo test -p
-sky-game --release --test actors_real -- --ignored --nocapture`.
+actors, AMD on radv, 1280x720). Renders (two animation times per
+actor): `SKYRIM_DATA=... cargo test -p sky-game --release --test actors_real --
+--ignored --nocapture`; HKX checks: `SKYRIM_DATA=... cargo test -p sky-hkx
+--release --test real_data -- --ignored --nocapture`.
 
 ## Physics
 

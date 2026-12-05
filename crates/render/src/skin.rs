@@ -262,29 +262,133 @@ pub fn visible_ranges(skin: &ShapeSkin, index_count: u32, hidden_slots: u32) -> 
     out
 }
 
-/// Bone name → bone-to-root transform of a skeleton NIF (rest pose).
+/// One node of a skeleton NIF.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkeletonNode {
+    /// Lowercase name (empty for unnamed nodes).
+    pub name: String,
+    /// Index of the parent node (parents come first); `None` for roots.
+    pub parent: Option<usize>,
+    /// Node → parent transform.
+    pub local: Mat4,
+}
+
+/// A skeleton NIF: its node tree, and bone name → bone-to-root transform
+/// in the rest pose.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Skeleton {
     pub bones: HashMap<String, Mat4>,
+    /// Every node at its first path from the root, parents first.
+    pub nodes: Vec<SkeletonNode>,
+    /// Lowercase name → index in `nodes` (the first node of that name).
+    pub index: HashMap<String, usize>,
 }
 
 impl Skeleton {
     /// Every named node of `nif`, at its first path from the root.
     pub fn from_nif(nif: &Nif) -> Skeleton {
         let mut bones = HashMap::new();
+        let mut nodes = Vec::new();
+        let mut index = HashMap::new();
+        let mut by_block: HashMap<u32, usize> = HashMap::new();
         for v in nif.walk() {
-            if let Some(name) = nif.get::<NiNode>(v.index).and_then(|n| n.av.name()) {
+            let Some(node) = nif.get::<NiNode>(v.index) else {
+                continue;
+            };
+            if by_block.contains_key(&v.index) {
+                continue;
+            }
+            let name = node.av.name().unwrap_or_default().to_ascii_lowercase();
+            let parent = v.parent.and_then(|p| by_block.get(&p).copied());
+            by_block.insert(v.index, nodes.len());
+            if !name.is_empty() {
+                index.entry(name.clone()).or_insert(nodes.len());
                 bones
-                    .entry(name.to_ascii_lowercase())
+                    .entry(name.clone())
                     .or_insert_with(|| transform_to_mat4(&v.transform));
             }
+            nodes.push(SkeletonNode {
+                name,
+                parent,
+                local: transform_to_mat4(&node.av.transform),
+            });
         }
-        Skeleton { bones }
+        Skeleton {
+            bones,
+            nodes,
+            index,
+        }
     }
 
     pub fn from_nif_bytes(bytes: &[u8]) -> crate::Result<Skeleton> {
         Ok(Skeleton::from_nif(&Nif::parse(bytes)?))
     }
+
+    /// A skeleton of `nodes` (parents first), its rest pose computed.
+    pub fn from_nodes(nodes: Vec<SkeletonNode>) -> Skeleton {
+        let mut s = Skeleton {
+            nodes,
+            ..Skeleton::default()
+        };
+        let mut world = Vec::new();
+        s.world(&[], &mut world);
+        for (i, (n, w)) in s.nodes.iter().zip(world).enumerate() {
+            if !n.name.is_empty() {
+                s.index.entry(n.name.clone()).or_insert(i);
+                s.bones.entry(n.name.clone()).or_insert(w);
+            }
+        }
+        s
+    }
+
+    /// Node → root transforms of every node from node → parent ones
+    /// (`local[i]` for node `i`).
+    pub fn world(&self, local: &[Mat4], out: &mut Vec<Mat4>) {
+        out.clear();
+        for (i, n) in self.nodes.iter().enumerate() {
+            let l = local.get(i).copied().unwrap_or(n.local);
+            let w = match n.parent.and_then(|p| out.get(p)) {
+                Some(parent) => *parent * l,
+                None => l,
+            };
+            out.push(w);
+        }
+    }
+}
+
+/// One palette entry of a skinned shape: its skeleton node (or, when the
+/// skeleton lacks the bone, the shape's own bone) times the bind matrix.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaletteBone {
+    pub node: Option<usize>,
+    pub fallback: Mat4,
+    pub bind: Mat4,
+}
+
+/// The palette entries of `skin` against `skeleton`'s nodes.
+pub fn palette_bones(skin: &ShapeSkin, skeleton: &Skeleton) -> Vec<PaletteBone> {
+    skin.bones
+        .iter()
+        .enumerate()
+        .map(|(i, name)| PaletteBone {
+            node: skeleton.index.get(name).copied(),
+            fallback: skin.rest.get(i).copied().unwrap_or(Mat4::IDENTITY),
+            bind: skin.bind.get(i).copied().unwrap_or(Mat4::IDENTITY),
+        })
+        .collect()
+}
+
+/// Appends the bone matrices of `bones` posed by node → root transforms
+/// `world` to `out`.
+pub fn extend_palette(bones: &[PaletteBone], world: &[Mat4], out: &mut Vec<Mat4>) {
+    out.extend(bones.iter().map(|b| {
+        let bone = b
+            .node
+            .and_then(|n| world.get(n))
+            .copied()
+            .unwrap_or(b.fallback);
+        bone * b.bind
+    }));
 }
 
 /// Bone matrices of `skin` posed by `skeleton`: `B_i * S_i` (see the
@@ -386,6 +490,7 @@ mod tests {
         };
         let skel = Skeleton {
             bones: HashMap::from([("a".into(), bone_a), ("b".into(), bone_b)]),
+            ..Skeleton::default()
         };
         let pal = palette(&skin, &skel);
         let p = Vec3::new(3.0, -2.0, 110.0);
@@ -408,6 +513,7 @@ mod tests {
                 "npc head".into(),
                 Mat4::from_translation(Vec3::new(0.0, 0.0, 120.0)),
             )]),
+            ..Skeleton::default()
         };
         let pal = palette(&skin, &skel);
         let p = Vec3::new(1.0, 2.0, 105.0);
@@ -421,6 +527,54 @@ mod tests {
         // Blending two bones half and half lands in between.
         let mid = skin_point(&pal, &v([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]), p, 0.0);
         assert!((mid - (head + extra) * 0.5).length() < 1e-4);
+    }
+
+    #[test]
+    fn node_palette_matches_the_rest_palette_and_follows_posed_nodes() {
+        let node = |name: &str, parent, local| SkeletonNode {
+            name: name.into(),
+            parent,
+            local,
+        };
+        let skel = Skeleton::from_nodes(vec![
+            node("root", None, Mat4::from_translation(Vec3::Z * 10.0)),
+            node("spine", Some(0), Mat4::from_rotation_z(0.5)),
+            node("head", Some(1), Mat4::from_translation(Vec3::Z * 50.0)),
+        ]);
+        let head = skel.bones["head"];
+        assert!((head.transform_point3(Vec3::ZERO) - Vec3::Z * 60.0).length() < 1e-5);
+        let skin = ShapeSkin {
+            bones: vec!["head".into(), "spine".into(), "gone".into()],
+            bind: vec![head.inverse(), Mat4::IDENTITY, Mat4::IDENTITY],
+            rest: vec![head, Mat4::IDENTITY, Mat4::from_translation(Vec3::X)],
+            ..ShapeSkin::default()
+        };
+        let refs = palette_bones(&skin, &skel);
+        assert_eq!(refs[2].node, None);
+        let mut world = Vec::new();
+        skel.world(&[], &mut world);
+        let mut pal = Vec::new();
+        extend_palette(&refs, &world, &mut pal);
+        assert_eq!(pal, palette(&skin, &skel));
+        // Bend the spine a quarter turn about x: the head's vertices
+        // follow, about the spine.
+        let local: Vec<Mat4> = skel
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                if i == 1 {
+                    Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+                } else {
+                    n.local
+                }
+            })
+            .collect();
+        skel.world(&local, &mut world);
+        pal.clear();
+        extend_palette(&refs, &world, &mut pal);
+        let p = skin_point(&pal, &v([0; 4], [1.0, 0.0, 0.0, 0.0]), Vec3::Z * 60.0, 0.0);
+        assert!((p - Vec3::new(0.0, -50.0, 10.0)).length() < 1e-4, "{p}");
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! Actors: a skeleton plus skinned parts, drawn in the skeleton's rest
-//! pose (see [`crate::skin`] for the binding rules).
+//! Actors: a skeleton plus skinned parts, posed by an idle animation (see
+//! [`crate::anim`]) or drawn in the skeleton's rest pose (see
+//! [`crate::skin`] for the binding rules).
 //!
 //! An [`Instance`](crate::Instance) with an [`ActorRecipe`] is an actor;
 //! its `model` string is then only the key the caller adds and removes it
@@ -7,7 +8,8 @@
 //! its workers (parts are shared between actors through the model cache,
 //! the weight sibling of each skinned part is read with it), and once a
 //! skeleton and a part are resident builds that part's bone palettes; the
-//! frame only copies the finished draws.
+//! frame only copies the finished draws and, for animated actors, poses
+//! the skeleton and rewrites the palette ([`crate::Scene::set_animation_time`]).
 
 use sky_vfs::normalize_path;
 
@@ -22,6 +24,15 @@ pub struct ActorPart {
     pub weighted: bool,
 }
 
+/// The Havok files that animate an actor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActorAnimation {
+    /// The rig: `skeleton.hkx` of the actor's behavior project.
+    pub skeleton: String,
+    /// The idle played in a loop.
+    pub idle: String,
+}
+
 /// What an actor is made of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActorRecipe {
@@ -30,6 +41,8 @@ pub struct ActorRecipe {
     pub parts: Vec<ActorPart>,
     /// Body weight, 0..=1.
     pub weight: f32,
+    /// `None`: the rest pose.
+    pub animation: Option<ActorAnimation>,
 }
 
 impl ActorRecipe {
@@ -47,6 +60,10 @@ impl ActorRecipe {
                 })
                 .collect(),
             weight: self.weight,
+            animation: self.animation.as_ref().map(|a| ActorAnimation {
+                skeleton: normalize_path(&a.skeleton),
+                idle: normalize_path(&a.idle),
+            }),
         }
     }
 }
@@ -65,8 +82,15 @@ mod tests {
                 weighted: true,
             }],
             weight: 0.5,
+            animation: Some(ActorAnimation {
+                skeleton: "Meshes\\Actors\\Skeleton.HKX".into(),
+                idle: "meshes\\MT_Idle.hkx".into(),
+            }),
         };
         let n = r.normalized();
+        let a = n.animation.as_ref().unwrap();
+        assert_eq!(a.skeleton, "meshes/actors/skeleton.hkx");
+        assert_eq!(a.idle, "meshes/mt_idle.hkx");
         assert_eq!(n.skeleton, "meshes/actors/skeleton.nif");
         assert_eq!(n.parts[0].model, "meshes/a_1.nif");
         assert_eq!(n.parts[0].hidden_slots, 4);
