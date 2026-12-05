@@ -3,6 +3,7 @@
 mod anim;
 mod blocks;
 mod corrupt;
+mod havok;
 mod header;
 mod scene;
 mod shapes;

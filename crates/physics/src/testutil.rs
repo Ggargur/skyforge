@@ -1,0 +1,239 @@
+//! Test-only writer for synthetic SSE NIFs with Havok collision.
+//! Blocks get indices in the order they are added.
+
+use sky_nif::Nif;
+
+#[derive(Default)]
+pub(crate) struct Bytes(pub Vec<u8>);
+
+impl Bytes {
+    pub fn u8(&mut self, v: u8) -> &mut Self {
+        self.0.push(v);
+        self
+    }
+    pub fn u16(&mut self, v: u16) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn u32(&mut self, v: u32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn i32(&mut self, v: i32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn f32s(&mut self, v: &[f32]) -> &mut Self {
+        for f in v {
+            self.0.extend_from_slice(&f.to_le_bytes());
+        }
+        self
+    }
+    pub fn zeros(&mut self, n: usize) -> &mut Self {
+        self.0.extend(std::iter::repeat_n(0u8, n));
+        self
+    }
+    pub fn refs(&mut self, r: &[i32]) -> &mut Self {
+        self.u32(r.len() as u32);
+        for &x in r {
+            self.i32(x);
+        }
+        self
+    }
+}
+
+/// A `bhkRigidBody(T)` body: shape, layer, translation (Havok units),
+/// mass and motion system; identity rotation.
+pub(crate) fn rigid_body(shape: i32, layer: u8, t: [f32; 3], mass: f32, motion: u8) -> Vec<u8> {
+    let mut w = Bytes::default();
+    w.i32(shape).u8(layer).u8(0).u16(0).zeros(20);
+    w.u8(1).u8(0).u16(0xffff);
+    w.u32(0).u8(layer).u8(0).u16(0).zeros(8);
+    w.u8(1).u8(0).u16(0xffff);
+    w.f32s(&t).f32s(&[0.0]);
+    w.f32s(&[0.0, 0.0, 0.0, 1.0]);
+    w.f32s(&[0.0; 8]).f32s(&[0.0; 12]).f32s(&[0.0; 4]);
+    w.f32s(&[mass, 0.1, 0.05, 1.0, 1.0, 0.5, 0.0, 0.4, 104.4, 31.57, 0.15]);
+    w.u8(motion).u8(1).u8(1).u8(4).zeros(4).zeros(12);
+    w.refs(&[]).u16(0);
+    w.0
+}
+
+pub(crate) struct NifWriter {
+    blocks: Vec<(String, Vec<u8>)>,
+}
+
+impl NifWriter {
+    pub fn new() -> Self {
+        NifWriter { blocks: Vec::new() }
+    }
+
+    pub fn block(&mut self, t: &str, data: Vec<u8>) -> i32 {
+        self.blocks.push((t.to_owned(), data));
+        self.blocks.len() as i32 - 1
+    }
+
+    /// An `NiNode` with identity rotation.
+    pub fn node(&mut self, children: &[i32], collision: i32, t: [f32; 3], scale: f32) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(-1).refs(&[]).i32(-1).u32(14);
+        w.f32s(&t)
+            .f32s(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        w.f32s(&[scale]).i32(collision);
+        w.refs(children).refs(&[]);
+        self.block("NiNode", w.0)
+    }
+
+    pub fn collision_object(&mut self, target: i32, body: i32) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(target).u16(0x81).i32(body);
+        self.block("bhkCollisionObject", w.0)
+    }
+
+    pub fn sp_collision_object(&mut self, target: i32, body: i32) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(target).u16(0x81).i32(body);
+        self.block("bhkSPCollisionObject", w.0)
+    }
+
+    pub fn phantom(&mut self, shape: i32, layer: u8) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(shape).u8(layer).u8(0).u16(0).zeros(20).zeros(8);
+        w.f32s(&[
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]);
+        self.block("bhkSimpleShapePhantom", w.0)
+    }
+
+    pub fn box_shape(&mut self, half: [f32; 3], radius: f32) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).f32s(&[radius]).zeros(8).f32s(&half).f32s(&[0.0]);
+        self.block("bhkBoxShape", w.0)
+    }
+
+    pub fn sphere(&mut self, radius: f32) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).f32s(&[radius]);
+        self.block("bhkSphereShape", w.0)
+    }
+
+    pub fn capsule(&mut self, a: [f32; 3], b: [f32; 3], radius: f32) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).f32s(&[radius]).zeros(8);
+        w.f32s(&a).f32s(&[radius]).f32s(&b).f32s(&[radius]);
+        self.block("bhkCapsuleShape", w.0)
+    }
+
+    pub fn transform_shape(&mut self, shape: i32, m: [f32; 16]) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(shape).u32(0).f32s(&[0.0]).zeros(8).f32s(&m);
+        self.block("bhkConvexTransformShape", w.0)
+    }
+
+    pub fn list(&mut self, shapes: &[i32]) -> i32 {
+        let mut w = Bytes::default();
+        w.refs(shapes).u32(0).zeros(24).u32(0);
+        self.block("bhkListShape", w.0)
+    }
+
+    pub fn mopp(&mut self, shape: i32) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(shape).zeros(12).f32s(&[1.0]).u32(0);
+        w.f32s(&[0.0, 0.0, 0.0, 1.0]).u8(1);
+        self.block("bhkMoppBvTreeShape", w.0)
+    }
+
+    pub fn cms(&mut self, data: i32) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(0).u32(0).f32s(&[0.005, 0.0, 1.0, 1.0, 1.0, 0.0]);
+        w.f32s(&[0.005, 1.0, 1.0, 1.0, 0.0]).i32(data);
+        self.block("bhkCompressedMeshShape", w.0)
+    }
+
+    /// Compressed mesh data: one chunk holding a 1 m quad (two triangles
+    /// in a strip) at the origin.
+    pub fn cms_data_quad(&mut self) -> i32 {
+        self.cms_data_grid(
+            &[[0, 0, 0], [1000, 0, 0], [0, 1000, 0], [1000, 1000, 0]],
+            &[4],
+            &[0, 1, 2, 3],
+        )
+    }
+
+    pub fn cms_data_grid(&mut self, verts: &[[u16; 3]], strips: &[u16], indices: &[u16]) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(17).u32(18).u32(0x3ffff).u32(0x1ffff).f32s(&[0.001]);
+        w.f32s(&[0.0; 4]).f32s(&[1.0; 4]).u8(0).u8(1);
+        w.u32(0).u32(0).u32(0);
+        w.u32(1).u32(0).u8(1).u8(0).u16(0);
+        w.u32(0);
+        w.u32(1).f32s(&[0.0; 4]).f32s(&[0.0, 0.0, 0.0, 1.0]);
+        w.u32(0).u32(0);
+        w.u32(1).f32s(&[0.0; 4]).u32(0).u16(0xffff).u16(0);
+        w.u32(verts.len() as u32 * 3);
+        for v in verts {
+            w.u16(v[0]).u16(v[1]).u16(v[2]);
+        }
+        w.u32(indices.len() as u32);
+        for &i in indices {
+            w.u16(i);
+        }
+        w.u32(strips.len() as u32);
+        for &s in strips {
+            w.u16(s);
+        }
+        w.u32(0).u32(0);
+        self.block("bhkCompressedMeshShapeData", w.0)
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut types: Vec<&str> = Vec::new();
+        let mut index = Vec::new();
+        for (t, _) in &self.blocks {
+            let i = match types.iter().position(|x| x == t) {
+                Some(i) => i,
+                None => {
+                    types.push(t);
+                    types.len() - 1
+                }
+            };
+            index.push(i as u16);
+        }
+        let mut w = Bytes::default();
+        w.0.extend_from_slice(b"Gamebryo File Format, Version 20.2.0.7\n");
+        w.u32(0x1402_0007)
+            .u8(1)
+            .u32(12)
+            .u32(self.blocks.len() as u32);
+        w.u32(100);
+        for s in ["t", "p", "e"] {
+            w.u8(2);
+            w.0.extend_from_slice(s.as_bytes());
+            w.u8(0);
+        }
+        w.u16(types.len() as u16);
+        for t in &types {
+            w.u32(t.len() as u32);
+            w.0.extend_from_slice(t.as_bytes());
+        }
+        for i in &index {
+            w.u16(*i);
+        }
+        for (_, b) in &self.blocks {
+            w.u32(b.len() as u32);
+        }
+        w.u32(0).u32(0); // strings
+        w.u32(0); // groups
+        for (_, b) in &self.blocks {
+            w.0.extend_from_slice(b);
+        }
+        w.u32(1).i32(0); // root: block 0
+        w.0
+    }
+
+    pub fn parse(&self) -> Nif {
+        let nif = Nif::parse(&self.bytes()).expect("synthetic nif parses");
+        assert!(nif.warnings().is_empty(), "{:?}", nif.warnings());
+        nif
+    }
+}

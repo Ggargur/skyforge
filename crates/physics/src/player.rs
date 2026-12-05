@@ -1,0 +1,415 @@
+//! The player's character controller: a capsule moved kinematically
+//! through the collision world (rapier's kinematic character controller:
+//! slide along walls, climb steps, refuse steep slopes, snap to the
+//! ground going down), with gravity and jumping.
+//!
+//! Positions are the player's feet in game units; speeds are game units
+//! per second.
+
+use glam::{Vec2, Vec3};
+use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier3d::math::{Pose, Vector};
+use rapier3d::prelude::SharedShape;
+
+use crate::units::{game_point, havok_point, to_havok};
+use crate::world::{CollisionWorld, GRAVITY};
+
+/// Movement speeds and jump height of the player.
+///
+/// The defaults are the vanilla values: speeds from the movement types
+/// (`MOVT` `SPED`, forward walk/run of `NPC_Default_MT` 0x0003580D and of
+/// `NPC_Sprinting_MT` 0x00034D9C), the jump from the `fJumpHeightMin` game
+/// setting. `sky-game` reads them from the load order, so mods apply.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Movement {
+    pub walk: f32,
+    pub run: f32,
+    pub sprint: f32,
+    /// Units the feet rise at the top of a standing jump.
+    pub jump_height: f32,
+}
+
+impl Default for Movement {
+    fn default() -> Self {
+        Movement {
+            walk: 80.1,
+            run: 370.0,
+            sprint: 500.0,
+            jump_height: 76.0,
+        }
+    }
+}
+
+/// The player's capsule and its limits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerConfig {
+    /// Feet to top of the head. 128 units (6 ft, scale 1.0 of the
+    /// playable races) per Bethesda's level design notes.
+    pub height: f32,
+    /// TODO(unverified): the original controller's radius is not
+    /// documented publicly; 22 units (31 cm) fits the 128-unit doorways.
+    pub radius: f32,
+    /// TODO(unverified): highest ledge walked up without jumping. Vanilla
+    /// stairs rise 16 units per step; 32 units clears them and kerbs.
+    pub step_height: f32,
+    /// TODO(unverified): steepest walkable slope (radians), 50 degrees.
+    pub max_slope: f32,
+    pub movement: Movement,
+}
+
+impl Default for PlayerConfig {
+    fn default() -> Self {
+        PlayerConfig {
+            height: 128.0,
+            radius: 22.0,
+            step_height: 32.0,
+            max_slope: 50f32.to_radians(),
+            movement: Movement::default(),
+        }
+    }
+}
+
+/// Which speed to move at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Gait {
+    Walk,
+    #[default]
+    Run,
+    Sprint,
+}
+
+/// What the player asks for during one step.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MoveInput {
+    /// Desired horizontal direction in world space; its length (clamped
+    /// to 1) scales the speed.
+    pub wish: Vec2,
+    pub gait: Gait,
+    /// Jump if standing on the ground.
+    pub jump: bool,
+}
+
+/// The player character. See the module docs.
+pub struct Player {
+    cfg: PlayerConfig,
+    kcc: KinematicCharacterController,
+    shape: SharedShape,
+    feet: Vec3,
+    prev_feet: Vec3,
+    /// Vertical speed, Havok units per second (up is positive).
+    vz: f32,
+    grounded: bool,
+}
+
+impl Player {
+    /// A player standing (or falling) with its feet at `feet`.
+    pub fn new(cfg: PlayerConfig, feet: Vec3) -> Player {
+        let r = to_havok(cfg.radius);
+        let half = (to_havok(cfg.height) * 0.5 - r).max(0.0);
+        let kcc = KinematicCharacterController {
+            up: Vector::Z,
+            offset: CharacterLength::Absolute(0.01),
+            slide: true,
+            autostep: Some(CharacterAutostep {
+                max_height: CharacterLength::Absolute(to_havok(cfg.step_height)),
+                min_width: CharacterLength::Absolute(r * 0.5),
+                include_dynamic_bodies: false,
+            }),
+            max_slope_climb_angle: cfg.max_slope,
+            min_slope_slide_angle: cfg.max_slope,
+            snap_to_ground: Some(CharacterLength::Absolute(to_havok(cfg.step_height))),
+            normal_nudge_factor: 1.0e-4,
+        };
+        Player {
+            cfg,
+            kcc,
+            shape: SharedShape::capsule_z(half, r),
+            feet,
+            prev_feet: feet,
+            vz: 0.0,
+            grounded: false,
+        }
+    }
+
+    pub fn config(&self) -> &PlayerConfig {
+        &self.cfg
+    }
+
+    /// Feet position after the last step (game units).
+    pub fn feet(&self) -> Vec3 {
+        self.feet
+    }
+
+    /// Feet position to draw `alpha` of the way from the previous step to
+    /// the last one.
+    pub fn feet_at(&self, alpha: f32) -> Vec3 {
+        self.prev_feet.lerp(self.feet, alpha.clamp(0.0, 1.0))
+    }
+
+    pub fn grounded(&self) -> bool {
+        self.grounded
+    }
+
+    /// Vertical speed in game units per second.
+    pub fn vertical_speed(&self) -> f32 {
+        crate::units::to_game(self.vz)
+    }
+
+    /// Puts the feet at `feet` at rest (a load door, a script move).
+    pub fn teleport(&mut self, feet: Vec3) {
+        self.feet = feet;
+        self.prev_feet = feet;
+        self.vz = 0.0;
+        self.grounded = false;
+    }
+
+    /// Holds the player where it is for a step (collision not resident):
+    /// no gravity, no movement.
+    pub fn hold(&mut self) {
+        self.prev_feet = self.feet;
+        self.vz = 0.0;
+    }
+
+    fn centre(&self) -> Pose {
+        let c = havok_point(self.feet) + Vector::new(0.0, 0.0, to_havok(self.cfg.height) * 0.5);
+        Pose::from_translation(c)
+    }
+
+    /// One fixed step of `dt` seconds through `world`.
+    pub fn step(&mut self, world: &CollisionWorld, input: &MoveInput, dt: f32) {
+        self.prev_feet = self.feet;
+        let m = &self.cfg.movement;
+        let speed = match input.gait {
+            Gait::Walk => m.walk,
+            Gait::Run => m.run,
+            Gait::Sprint => m.sprint,
+        };
+        let wish = input.wish.clamp_length_max(1.0) * to_havok(speed);
+        if self.grounded && input.jump {
+            self.vz = (2.0 * GRAVITY * to_havok(m.jump_height)).sqrt();
+            self.grounded = false;
+        }
+        let vz0 = self.vz;
+        self.vz -= GRAVITY * dt;
+        // Average of the speeds at both ends: exact for constant gravity.
+        let dz = 0.5 * (vz0 + self.vz) * dt;
+        let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
+        let queries = world.queries();
+        let pos = self.centre();
+        let mv = self
+            .kcc
+            .move_shape(dt, &queries, &*self.shape, &pos, desired, |_| {});
+        self.feet = game_point(havok_point(self.feet) + mv.translation);
+        self.grounded = mv.grounded;
+        if self.grounded && self.vz < 0.0 {
+            self.vz = 0.0;
+        }
+        // Hit a ceiling on the way up.
+        if dz > 0.0 && mv.translation.z < dz * 0.5 {
+            self.vz = self.vz.min(0.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::STEP;
+    use rapier3d::math::Vector;
+    use rapier3d::prelude::SharedShape;
+    use std::time::Duration;
+
+    fn empty_world() -> CollisionWorld {
+        let source: crate::loader::ModelSource =
+            std::sync::Arc::new(|p: &str| Err(format!("{p}: no files")));
+        CollisionWorld::new(source, 1, crate::LayerMask::CHARACTER_DEFAULT)
+    }
+
+    /// A flat floor: a 100 m slab whose top is at z = `top` (game units).
+    fn floor(w: &mut CollisionWorld, top: f32) {
+        w.insert_shape(
+            SharedShape::cuboid(50.0, 50.0, 0.5),
+            Vec3::new(0.0, 0.0, top - crate::units::to_game(0.5)),
+        );
+    }
+
+    fn run(p: &mut Player, w: &CollisionWorld, input: MoveInput, seconds: f32) {
+        for _ in 0..(seconds / STEP).round() as usize {
+            p.step(w, &input, STEP);
+        }
+    }
+
+    fn settled(mut w: CollisionWorld) -> CollisionWorld {
+        assert!(w.settle(Duration::from_secs(5)));
+        w
+    }
+
+    #[test]
+    fn falls_and_lands_on_the_floor_without_sinking() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 300.0));
+        let mut lowest = f32::MAX;
+        for _ in 0..240 {
+            p.step(&w, &MoveInput::default(), STEP);
+            lowest = lowest.min(p.feet().z);
+        }
+        assert!(p.grounded());
+        assert!(lowest > -1.0, "sank to {lowest}");
+        assert!(p.feet().z < 2.0, "rests on the floor: {}", p.feet().z);
+    }
+
+    #[test]
+    fn free_fall_follows_gravity() {
+        let w = settled(empty_world());
+        let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
+        run(&mut p, &w, MoveInput::default(), 1.0);
+        // ½ g t² after 1 s: 4.9 m.
+        let fallen = -p.feet().z / crate::HAVOK_SCALE;
+        assert!((fallen - 4.9).abs() < 0.05, "{fallen}");
+    }
+
+    #[test]
+    fn runs_at_the_movement_speed() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &w, MoveInput::default(), 0.5);
+        let start = p.feet();
+        let input = MoveInput {
+            wish: Vec2::X,
+            gait: Gait::Run,
+            jump: false,
+        };
+        run(&mut p, &w, input, 1.0);
+        let d = p.feet().x - start.x;
+        assert!((d - 370.0).abs() < 10.0, "ran {d}");
+        assert!(p.feet().z.abs() < 2.0);
+    }
+
+    #[test]
+    fn jumps_to_the_jump_height() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &w, MoveInput::default(), 0.5);
+        let base = p.feet().z;
+        let jump = MoveInput {
+            jump: true,
+            ..Default::default()
+        };
+        p.step(&w, &jump, STEP);
+        let mut top = base;
+        for _ in 0..120 {
+            p.step(&w, &MoveInput::default(), STEP);
+            top = top.max(p.feet().z);
+        }
+        let h = top - base;
+        assert!((h - 76.0).abs() < 4.0, "jumped {h}");
+        assert!(p.grounded());
+    }
+
+    /// A ramp rising along +x at `deg` degrees, starting at x = 0.
+    fn ramp(w: &mut CollisionWorld, deg: f32) {
+        let a = deg.to_radians();
+        let len = 20.0f32; // metres along the slope
+        let shape = SharedShape::cuboid(len * 0.5, 5.0, 0.25);
+        let centre_along = Vector::new(a.cos(), 0.0, a.sin()) * len * 0.5;
+        let down = Vector::new(-a.sin(), 0.0, a.cos()) * -0.25;
+        let c = centre_along + down;
+        let pose = Pose::from_parts(c, rapier3d::math::Rotation::from_rotation_y(-a));
+        let col = rapier3d::prelude::ColliderBuilder::new(shape)
+            .position(pose)
+            .build();
+        w.insert_collider_for_tests(col);
+    }
+
+    fn climb(deg: f32) -> f32 {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        ramp(&mut w, deg);
+        let w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(-200.0, 0.0, 1.0));
+        let input = MoveInput {
+            wish: Vec2::X,
+            gait: Gait::Walk,
+            jump: false,
+        };
+        run(&mut p, &w, MoveInput::default(), 0.3);
+        run(&mut p, &w, input, 8.0);
+        p.feet().z
+    }
+
+    #[test]
+    fn walks_up_gentle_slopes_but_not_steep_ones() {
+        let gentle = climb(30.0);
+        assert!(gentle > 150.0, "30 degrees: reached z = {gentle}");
+        let steep = climb(70.0);
+        assert!(steep < 40.0, "70 degrees: reached z = {steep}");
+    }
+
+    fn step_up(rise: f32) -> f32 {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        // A 2 m deep block of height `rise` starting at x = 100.
+        let h = to_havok(rise) * 0.5;
+        w.insert_shape(
+            SharedShape::cuboid(1.0, 5.0, h),
+            Vec3::new(100.0 + crate::units::to_game(1.0), 0.0, rise * 0.5),
+        );
+        let w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        let input = MoveInput {
+            wish: Vec2::X,
+            gait: Gait::Walk,
+            jump: false,
+        };
+        run(&mut p, &w, MoveInput::default(), 0.3);
+        run(&mut p, &w, input, 2.5);
+        p.feet().z
+    }
+
+    #[test]
+    fn climbs_steps_up_to_the_step_height() {
+        let z = step_up(16.0);
+        assert!((z - 16.0).abs() < 3.0, "16-unit stair: z = {z}");
+        let z = step_up(60.0);
+        assert!(z < 5.0, "60-unit ledge blocks: z = {z}");
+    }
+
+    #[test]
+    fn walls_stop_and_slide() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        // Wall across x = 100.
+        w.insert_shape(
+            SharedShape::cuboid(0.5, 50.0, 5.0),
+            Vec3::new(100.0 + crate::units::to_game(0.5), 0.0, 300.0),
+        );
+        let w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        let input = MoveInput {
+            wish: Vec2::new(1.0, 1.0).normalize(),
+            gait: Gait::Run,
+            jump: false,
+        };
+        run(&mut p, &w, input, 1.0);
+        assert!(p.feet().x < 100.0 - 20.0, "{}", p.feet());
+        assert!(p.feet().y > 100.0, "slides along: {}", p.feet());
+    }
+
+    #[test]
+    fn hold_keeps_the_player_still() {
+        let w = settled(empty_world());
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 50.0));
+        for _ in 0..30 {
+            p.hold();
+        }
+        assert_eq!(p.feet(), Vec3::new(0.0, 0.0, 50.0));
+        assert_eq!(p.feet_at(0.5), p.feet());
+        drop(w);
+    }
+}

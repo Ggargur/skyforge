@@ -158,6 +158,8 @@ pub struct ExteriorSetup {
     pub vfs: Arc<Vfs>,
     /// Style for NIF water meshes (`DefaultWater`).
     pub mesh_water: Option<Arc<sky_render::WaterStyle>>,
+    /// Collision layers and movement values for the walking player.
+    pub physics: crate::physics::PhysicsData,
     /// Camera start: above the centre of the start cell, facing north.
     pub spawn: adapt::Spawn,
     /// Indexing and mounting time.
@@ -193,7 +195,9 @@ pub fn open_worldspace(
     let ground = start.max_height.or(info.default_land_height).unwrap_or(0.0);
     let centre = (Vec2::new(at.0 as f32, at.1 as f32) + 0.5) * sky_world::CELL_SIZE;
     let mesh_water = crate::water::default_style(&world);
+    let physics = crate::physics::PhysicsData::read(&world);
     Ok(ExteriorSetup {
+        physics,
         mesh_water,
         world: Arc::new(world),
         worldspace: ws,
