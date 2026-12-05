@@ -84,9 +84,10 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::DEFAULT_UPDATE_BUDGET;
 use sky_render::{Instance, PointLight};
 use sky_runtime::{DefaultAction, Placement, Runtime, Teleport};
-use sky_world::{DoorLink, Transform};
+use sky_world::{DoorLink, Transform, World};
 
 use crate::adapt::{CellRef, Draw, model_matrix};
+use crate::names::Names;
 use crate::pick;
 use crate::sink::SceneSink;
 use crate::sky::SkyClock;
@@ -823,6 +824,25 @@ impl ScriptHost {
             handlers: a.handlers,
             action: a.action,
         })
+    }
+
+    /// The activate prompt of the reference the crosshair is on ("Open
+    /// The Inn", "Search Chest (Locked: Adept)"), with its id.
+    pub fn prompt(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+        world: &World<'_>,
+        names: &Names,
+    ) -> Option<(GlobalFormId, String)> {
+        let (id, _) = self.pick(origin, dir, scene)?;
+        let e = self.table.entries.get(&id)?;
+        let info = self.runtime.as_ref()?.reference_info(id);
+        let lock = info.as_ref().filter(|i| i.locked).map(|i| i.lock_level);
+        let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
+        let text = names.activate_text(world, e.base?, lock, open, e.teleport.as_ref())?;
+        Some((id, text))
     }
 
     /// A load door a script activated for the player.

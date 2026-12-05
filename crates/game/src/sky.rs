@@ -176,24 +176,76 @@ pub fn sky_frame(s: &SkyState, climate: &Climate, game_seconds: f64) -> SkyFrame
     }
 }
 
-/// Uploads `path` from the VFS unless it is already resident. Failures are
-/// reported, not fatal: a missing cloud texture only hides that layer.
-fn upload_texture(renderer: &mut Renderer, vfs: &Vfs, path: &str) {
-    if renderer.has_texture(path) {
-        return;
-    }
-    let result = (|| -> Result<(), String> {
-        let bytes = vfs.read(path).map_err(|e| e.to_string())?;
-        let dds = Dds::parse(&bytes).map_err(|e| e.to_string())?;
-        let up = TextureUpload::from_dds(&dds).map_err(|e| e.to_string())?;
-        renderer
-            .upload_texture(path, &up)
-            .map(|_| ())
+/// A sky's dome models and textures, read and decoded (on any thread) and
+/// ready for [`Sky::install`].
+#[derive(Default)]
+pub struct SkyAssets {
+    pub models: Vec<Model>,
+    pub textures: Vec<(String, TextureUpload)>,
+    /// Models and textures that failed to load: a missing cloud texture
+    /// only hides that layer.
+    pub problems: Vec<String>,
+}
+
+/// Texture paths a sky with `data` and dome `models` binds: the dome
+/// parts' own (stars, galaxy), the weather's clouds, the sun and glare.
+pub fn sky_textures(data: &SkyData, models: &[Model]) -> Vec<String> {
+    let mut textures: Vec<String> = models
+        .iter()
+        .flat_map(|m| &m.shapes)
+        .filter_map(|s| s.sky.as_ref()?.texture.clone())
+        .collect();
+    textures.extend(data.weather.clouds.iter().map(|c| c.texture.clone()));
+    textures.push(
+        data.climate
+            .sun_texture
+            .clone()
+            .unwrap_or_else(|| DEFAULT_SUN_TEXTURE.to_owned()),
+    );
+    textures.push(
+        data.climate
+            .glare_texture
+            .clone()
+            .unwrap_or_else(|| DEFAULT_GLARE_TEXTURE.to_owned()),
+    );
+    textures.sort_unstable();
+    textures.dedup();
+    textures
+}
+
+/// Reads and decodes the sky NIFs and every texture the weather and
+/// climate use. No GPU work: run it on a worker.
+pub fn read_sky_assets(data: &SkyData, vfs: &Vfs) -> SkyAssets {
+    let opts = ModelOptions {
+        sky_dome: true,
+        ..ModelOptions::default()
+    };
+    let mut out = SkyAssets::default();
+    let stars = data.climate.model.as_deref();
+    for path in [Some(ATMOSPHERE_MODEL), Some(CLOUDS_MODEL), stars]
+        .into_iter()
+        .flatten()
+    {
+        match vfs
+            .read(path)
             .map_err(|e| e.to_string())
-    })();
-    if let Err(e) = result {
-        eprintln!("sky texture {path}: {e}");
+            .and_then(|b| Model::from_nif_bytes_with(&b, opts).map_err(|e| e.to_string()))
+        {
+            Ok(model) => out.models.push(model),
+            Err(e) => out.problems.push(format!("sky model {path}: {e}")),
+        }
     }
+    for path in sky_textures(data, &out.models) {
+        let up = vfs.read(&path).map_err(|e| e.to_string()).and_then(|b| {
+            let dds = Dds::parse(&b).map_err(|e| e.to_string())?;
+            TextureUpload::from_dds(&dds).map_err(|e| e.to_string())
+        });
+        match up {
+            Ok(up) => out.textures.push((path, up)),
+            Err(e) => out.problems.push(format!("sky texture {path}: {e}")),
+        }
+    }
+    out
 }
 
 /// The sky of one worldspace, ready to drive a renderer every frame.
@@ -211,47 +263,32 @@ impl Sky {
         &self.data
     }
 
-    /// Loads the sky NIFs and every texture the weather and climate use.
+    /// Loads the sky NIFs and every texture the weather and climate use
+    /// (reads on the calling thread; see [`read_sky_assets`] to read on a
+    /// worker and [`Sky::install`] to upload).
     pub fn load(&self, renderer: &mut Renderer, vfs: &Arc<Vfs>) {
-        let opts = ModelOptions {
-            sky_dome: true,
-            ..ModelOptions::default()
-        };
-        renderer.clear_sky_models();
-        let stars = self.data.climate.model.as_deref();
-        for path in [Some(ATMOSPHERE_MODEL), Some(CLOUDS_MODEL), stars]
-            .into_iter()
-            .flatten()
-        {
-            match vfs
-                .read(path)
-                .map_err(|e| e.to_string())
-                .and_then(|b| Model::from_nif_bytes_with(&b, opts).map_err(|e| e.to_string()))
-            {
-                Ok(model) => renderer.add_sky_model(&model),
-                Err(e) => eprintln!("sky model {path}: {e}"),
-            }
+        let assets = read_sky_assets(&self.data, vfs);
+        for p in &assets.problems {
+            eprintln!("{p}");
         }
-        let mut textures = renderer.sky_part_textures();
-        textures.extend(self.data.weather.clouds.iter().map(|c| c.texture.clone()));
-        textures.push(
-            self.data
-                .climate
-                .sun_texture
-                .clone()
-                .unwrap_or_else(|| DEFAULT_SUN_TEXTURE.to_owned()),
-        );
-        textures.push(
-            self.data
-                .climate
-                .glare_texture
-                .clone()
-                .unwrap_or_else(|| DEFAULT_GLARE_TEXTURE.to_owned()),
-        );
-        textures.sort_unstable();
-        textures.dedup();
-        for t in &textures {
-            upload_texture(renderer, vfs, t);
+        self.install(renderer, &assets);
+    }
+
+    /// Replaces the renderer's sky models with `assets`' and uploads the
+    /// textures not resident yet. Only GPU uploads: cheap enough for the
+    /// frame that enters a worldspace.
+    pub fn install(&self, renderer: &mut Renderer, assets: &SkyAssets) {
+        renderer.clear_sky_models();
+        for m in &assets.models {
+            renderer.add_sky_model(m);
+        }
+        for (path, up) in &assets.textures {
+            if renderer.has_texture(path) {
+                continue;
+            }
+            if let Err(e) = renderer.upload_texture(path, up) {
+                eprintln!("sky texture {path}: {e}");
+            }
         }
     }
 

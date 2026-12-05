@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
+use sky_render::Lighting;
 use sky_world::{CellSpace, World};
 
 use crate::adapt::{EYE_HEIGHT, Spawn};
@@ -140,4 +141,26 @@ impl Fade {
             *self = Fade::Clear;
         }
     }
+}
+
+/// `l` darkened by fade level `level` (0 unchanged, 1 black): sun,
+/// ambient, point lights and fog colours scale toward black.
+pub fn faded(l: &Lighting, level: f32) -> Lighting {
+    let k = (1.0 - level).clamp(0.0, 1.0);
+    let mut out = l.clone();
+    out.sun_color *= k;
+    out.ambient *= k;
+    if let Some(cube) = &mut out.ambient_cube {
+        for c in cube.iter_mut() {
+            *c *= k;
+        }
+    }
+    for p in &mut out.points {
+        p.color *= k;
+    }
+    if let Some(f) = &mut out.fog {
+        f.near_color *= k;
+        f.far_color *= k;
+    }
+    out
 }

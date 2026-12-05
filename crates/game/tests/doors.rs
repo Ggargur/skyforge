@@ -176,6 +176,25 @@ fn fade_darkens_and_comes_back() {
     assert_eq!(f, Fade::Clear);
 }
 
+#[test]
+fn a_faded_frame_scales_every_light_toward_black() {
+    let mut l = sky_render::Lighting::default();
+    l.points.push(sky_render::PointLight {
+        position: Vec3::ZERO,
+        color: Vec3::ONE,
+        radius: 100.0,
+        falloff: 1.0,
+    });
+    assert_eq!(doors::faded(&l, 0.0), l);
+    let half = doors::faded(&l, 0.5);
+    assert_eq!(half.sun_color, l.sun_color * 0.5);
+    assert_eq!(half.ambient, l.ambient * 0.5);
+    assert_eq!(half.points[0].color, Vec3::splat(0.5));
+    let black = doors::faded(&l, 1.0);
+    assert_eq!(black.sun_color, Vec3::ZERO);
+    assert_eq!(black.points[0].color, Vec3::ZERO);
+}
+
 // ----------------------------------------------- activation and pick
 
 /// The inn loaded in a host with the runtime, settled.
@@ -467,4 +486,22 @@ fn a_door_linked_to_nothing_goes_nowhere() {
         Trip::Nowhere
     );
     assert!(!t.is_waiting());
+}
+
+#[test]
+fn the_crosshair_prompt_names_the_destination_and_the_lock() {
+    let (w, h, s, _) = inn_host();
+    let names = sky_game::names::Names::default();
+    let cellar = h.prompt(Vec3::new(0.0, 200.0, 0.0), Vec3::Y, &s, &w, &names);
+    assert_eq!(
+        cellar,
+        Some((
+            gid(fx::INN_CELLAR_DOOR),
+            "Open Cellar (Locked: Adept)".to_owned()
+        ))
+    );
+    let front = h.prompt(Vec3::new(-100.0, 0.0, 0.0), Vec3::X, &s, &w, &names);
+    assert_eq!(front.map(|p| p.1).as_deref(), Some("Open Town"));
+    let chest = h.prompt(Vec3::new(0.0, -100.0, 0.0), -Vec3::Y, &s, &w, &names);
+    assert_eq!(chest.map(|p| p.1).as_deref(), Some("Search Chest"));
 }

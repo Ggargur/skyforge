@@ -1,0 +1,182 @@
+//! Display names and activate prompts over the door fixture, with a
+//! localized plugin whose names come from its string table.
+
+use std::collections::HashMap;
+
+use sky_esp::FLAG_LOCALIZED;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_game::names::{DEFAULT_LANGUAGE, Names, lock_level_name};
+use sky_loadorder::GlobalFormId;
+use sky_records::StringTables;
+use sky_vfs::Vfs;
+use sky_world::testutil::{self as fx, doors_plugin, doors_world, gid, world_of};
+use sky_world::{DoorLink, World};
+
+const OAK_DOOR_ID: u32 = 7;
+
+/// `Loc.esp`: localized, renames the swing door through string 7.
+fn loc_plugin() -> Vec<u8> {
+    let mut f = tes4(FLAG_LOCALIZED, 0, &["Doors.esm"], None);
+    let body = [
+        sub(b"EDID", &zstr("SwingDoor")),
+        sub(b"FULL", &OAK_DOOR_ID.to_le_bytes()),
+        sub(b"MODL", &zstr("Doors\\SwingDoor.nif")),
+    ]
+    .concat();
+    f.extend(group(
+        *b"DOOR",
+        0,
+        &record(b"DOOR", 0, fx::SWING_DOOR_BASE, &body),
+    ));
+    f
+}
+
+/// A `.strings` file (NUL-terminated entries).
+fn strings_file(entries: &[(u32, &str)]) -> Vec<u8> {
+    let mut dir = Vec::new();
+    let mut data = Vec::new();
+    for (id, text) in entries {
+        dir.extend(id.to_le_bytes());
+        dir.extend((data.len() as u32).to_le_bytes());
+        data.extend(text.as_bytes());
+        data.push(0);
+    }
+    let mut v = (entries.len() as u32).to_le_bytes().to_vec();
+    v.extend((data.len() as u32).to_le_bytes());
+    v.extend(dir);
+    v.extend(data);
+    v
+}
+
+fn link(door: u32) -> DoorLink {
+    DoorLink {
+        door: gid(door),
+        position: [0.0; 3],
+        rotation: [0.0; 3],
+    }
+}
+
+fn plain(world: &World<'_>, base: u32) -> Option<String> {
+    Names::default().activate_text(world, gid(base), None, false, None)
+}
+
+#[test]
+fn inline_names_and_verbs_by_record_type() {
+    let w = doors_world().expect("world");
+    let n = Names::default();
+    assert_eq!(n.full(&w, gid(fx::CHEST_BASE)).as_deref(), Some("Chest"));
+    assert_eq!(n.full(&w, gid(fx::INN)).as_deref(), Some("The Inn"));
+    assert_eq!(n.full(&w, gid(fx::WALL_BASE)), None);
+    assert_eq!(
+        plain(&w, fx::SWING_DOOR_BASE).as_deref(),
+        Some("Open Swing Door")
+    );
+    assert_eq!(plain(&w, fx::CHEST_BASE).as_deref(), Some("Search Chest"));
+    assert_eq!(plain(&w, fx::INNKEEPER_BASE).as_deref(), Some("Talk Hulda"));
+    assert_eq!(plain(&w, fx::BOTTLE_BASE).as_deref(), Some("Take Bottle"));
+    // Statics cannot be activated.
+    assert_eq!(plain(&w, fx::WALL_BASE), None);
+    // An open swing door closes.
+    assert_eq!(
+        n.activate_text(&w, gid(fx::SWING_DOOR_BASE), None, true, None)
+            .as_deref(),
+        Some("Close Swing Door")
+    );
+}
+
+#[test]
+fn load_doors_show_where_they_lead_and_locks_their_level() {
+    let w = doors_world().expect("world");
+    let n = Names::default();
+    let door = gid(fx::LOAD_DOOR_BASE);
+    // To an interior: the cell's name.
+    assert_eq!(
+        n.activate_text(&w, door, None, false, Some(&link(fx::INN_FRONT_DOOR)))
+            .as_deref(),
+        Some("Open The Inn")
+    );
+    // To an unnamed exterior cell: the worldspace's name.
+    assert_eq!(
+        n.activate_text(&w, door, None, false, Some(&link(fx::TOWN_INN_DOOR)))
+            .as_deref(),
+        Some("Open Town")
+    );
+    assert_eq!(
+        n.activate_text(
+            &w,
+            door,
+            Some(fx::CELLAR_LOCK_LEVEL),
+            false,
+            Some(&link(fx::CELLAR_DOOR))
+        )
+        .as_deref(),
+        Some("Open Cellar (Locked: Adept)")
+    );
+}
+
+#[test]
+fn lock_levels_are_named_as_in_the_original() {
+    let names: Vec<_> = [1, 25, 50, 75, 100, 255]
+        .into_iter()
+        .map(lock_level_name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Novice",
+            "Apprentice",
+            "Adept",
+            "Expert",
+            "Master",
+            "Requires Key"
+        ]
+    );
+}
+
+#[test]
+fn localized_names_come_from_the_plugins_string_table() {
+    let w = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Loc.esp", loc_plugin()),
+    ])
+    .expect("world");
+    let swing: GlobalFormId = gid(fx::SWING_DOOR_BASE);
+    // Without tables a localized name is unknown.
+    assert_eq!(Names::default().full(&w, swing), None);
+    let tables = StringTables::from_bytes(
+        Some(&strings_file(&[(OAK_DOOR_ID, "Oak Door")])),
+        None,
+        None,
+    )
+    .expect("tables");
+    let n = Names::from_tables(HashMap::from([(1, tables)]));
+    assert_eq!(n.full(&w, swing).as_deref(), Some("Oak Door"));
+    // The master's inline names are unaffected.
+    assert_eq!(n.full(&w, gid(fx::CHEST_BASE)).as_deref(), Some("Chest"));
+}
+
+#[test]
+fn string_tables_load_from_the_vfs() {
+    let dir = std::env::temp_dir().join(format!("sky-names-{}", std::process::id()));
+    let strings = dir.join("strings");
+    std::fs::create_dir_all(&strings).expect("mkdir");
+    std::fs::write(
+        strings.join(format!("loc_{DEFAULT_LANGUAGE}.strings")),
+        strings_file(&[(OAK_DOOR_ID, "Oak Door")]),
+    )
+    .expect("write");
+    let vfs = Vfs::builder().loose_dir(&dir).build().expect("vfs");
+    let w = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Loc.esp", loc_plugin()),
+    ])
+    .expect("world");
+    let (n, problems) = Names::load(&w, &vfs, DEFAULT_LANGUAGE);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(n.plugins(), 1);
+    assert_eq!(
+        n.full(&w, gid(fx::SWING_DOOR_BASE)).as_deref(),
+        Some("Oak Door")
+    );
+}
