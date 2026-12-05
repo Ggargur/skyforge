@@ -116,6 +116,9 @@ pub struct World<'a> {
     /// Worldspace to its persistent cell(s), plus the lazily built map of
     /// persistent references by the grid cell their position falls in.
     pub(crate) persistent: IdMap<PersistentCells>,
+    /// Built on first use by [`World::reference_cell`] and
+    /// [`World::cell_space`].
+    pub(crate) lookups: crate::cells::Lookups,
 }
 
 /// The persistent cells of a worldspace (normally one, overridden by later
@@ -435,6 +438,7 @@ impl<'a> World<'a> {
             weathers,
             exteriors,
             persistent,
+            lookups: crate::cells::Lookups::default(),
         })
     }
 

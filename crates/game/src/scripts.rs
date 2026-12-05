@@ -52,17 +52,29 @@
 //! - The cell's references load in the order the cell lists them, a few
 //!   per frame, so a script on one reference can run before a neighbour's
 //!   scripts are attached (the original loads a cell's objects together).
-//! - The activate key reaches [`pick::ACTIVATE_REACH`] units, picks the first
-//!   box the ray enters (not one it starts inside) and skips statics; there
-//!   is no other activation filter (no activate text, no blocked or locked
-//!   state, no default processing: a door does not open).
+//! - The activate key reaches [`pick::ACTIVATE_REACH`] units and picks the
+//!   first non-static reference the ray reaches (see [`pick`]): its
+//!   triangles when the model is resident, else its box (not one the ray
+//!   starts inside). Statics do not activate but stop the ray at their
+//!   triangles, so nothing activates through a wall. The default processing
+//!   (doors, locks, teleports) is the runtime's ([`sky_runtime::DefaultAction`]).
 //! - `GameDaysPassed` starts at the start hour over 24.
 //!
 //! # Not done
 //!
 //! The player is the camera: its position and heading are copied to the
-//! player reference every frame. There is no cell transition logic, so
-//! `OnLoad` of the cell the player is in is not special.
+//! player reference every frame. Cell transitions through load doors are
+//! [`crate::travel`]'s: it unloads the old cell and loads the new one here
+//! in the same frame.
+//!
+//! # Showing a loaded cell at once
+//!
+//! With the runtime running, a cell's references are shown in the frame it
+//! loads, as the runtime's state says (enabled, placement); their events
+//! (`OnInit`, `OnCellAttach`, `OnLoad`) still go out a few per frame. The
+//! state of a reference is read from its record on first use, so a cell
+//! whose references were warmed ([`ScriptHost::warm`], done while a load
+//! door's destination is prefetched) shows without reading records.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -71,10 +83,11 @@ use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::DEFAULT_UPDATE_BUDGET;
 use sky_render::{Instance, PointLight};
-use sky_runtime::{Placement, Runtime};
-use sky_world::Transform;
+use sky_runtime::{DefaultAction, Placement, Runtime, Teleport};
+use sky_world::{DoorLink, Transform, World};
 
 use crate::adapt::{CellRef, Draw, model_matrix};
+use crate::names::Names;
 use crate::pick;
 use crate::sink::SceneSink;
 use crate::sky::SkyClock;
@@ -169,10 +182,12 @@ pub struct HostStats {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Activation {
     pub target: GlobalFormId,
-    /// Distance from the camera to where the ray enters the target's box.
+    /// Distance from the camera to where the ray reaches the target.
     pub distance: f32,
     /// `OnActivate` handlers queued.
     pub handlers: usize,
+    /// The default processing (a door opening, a teleport, a lock...).
+    pub action: DefaultAction,
 }
 
 /// The `p`th percentile (0..=100) of sorted samples, nearest rank.
@@ -198,6 +213,8 @@ struct Entry {
     enable_parent: Option<GlobalFormId>,
     static_visible: bool,
     activatable: bool,
+    base: Option<GlobalFormId>,
+    teleport: Option<DoorLink>,
     /// The runtime has seen the reference load (and decided its state).
     processed: bool,
     /// The instance in the scene.
@@ -222,6 +239,8 @@ impl Entry {
             enable_parent: r.enable_parent,
             static_visible,
             activatable: r.activatable,
+            base: r.base,
+            teleport: r.teleport,
             processed: false,
             shown: None,
             lit: None,
@@ -244,6 +263,8 @@ struct Table {
     /// Instances to take out: matrix bits to model paths.
     remove: HashMap<[u32; 16], Vec<String>>,
     lights_dirty: bool,
+    /// References with a door link (`XTEL`).
+    doors: HashSet<GlobalFormId>,
 }
 
 impl Table {
@@ -317,6 +338,7 @@ impl Table {
                     .push(d.model.clone());
             }
             self.lights_dirty |= e.lit.is_some();
+            self.doors.remove(&id);
             if let Some(p) = e.enable_parent
                 && let Some(kids) = self.children.get_mut(&p)
             {
@@ -365,8 +387,19 @@ impl Table {
 
 /// Per-reference cell work waiting for a frame.
 enum Job {
-    Load { cell: CellKey, next: usize },
-    Unload { ids: Vec<GlobalFormId>, next: usize },
+    Load {
+        cell: CellKey,
+        next: usize,
+    },
+    Unload {
+        ids: Vec<GlobalFormId>,
+        next: usize,
+    },
+    /// Read references' state ahead of their cell loading.
+    Warm {
+        ids: Vec<GlobalFormId>,
+        next: usize,
+    },
 }
 
 /// Game time already given to the runtime.
@@ -484,10 +517,20 @@ impl ScriptHost {
             if let Some(p) = r.enable_parent {
                 self.table.children.entry(p).or_default().push(id);
             }
+            if r.teleport.is_some() {
+                self.table.doors.insert(id);
+            }
             self.table.entries.insert(id, Entry::new(cell, r));
             ids.push(id);
         }
-        if self.runtime.is_some() {
+        if let Some(rt) = self.runtime.as_ref() {
+            // Shown at once as the runtime says; the events follow.
+            for &id in &ids {
+                if self.table.entries.get(&id).is_some_and(Entry::visual) {
+                    let visible = !rt.is_disabled(id);
+                    self.table.apply(id, visible, rt.placement(id));
+                }
+            }
             self.table.cells.insert(cell, ids);
             self.jobs.push_back(Job::Load { cell, next: 0 });
         } else {
@@ -517,10 +560,20 @@ impl ScriptHost {
                 .push(d.model.clone());
         }
         self.table.lights_dirty |= e.lit.is_some();
+        self.table.doors.remove(&id);
         if let Some(p) = e.enable_parent
             && let Some(kids) = self.table.children.get_mut(&p)
         {
             kids.retain(|k| *k != id);
+        }
+    }
+
+    /// Reads the state of `ids` in the runtime a few per frame (after other
+    /// cell work), so that a cell holding them shows without reading
+    /// records when it loads. Nothing is sent to scripts.
+    pub fn warm(&mut self, ids: Vec<GlobalFormId>) {
+        if self.runtime.is_some() && !ids.is_empty() {
+            self.jobs.push_back(Job::Warm { ids, next: 0 });
         }
     }
 
@@ -633,6 +686,18 @@ impl ScriptHost {
                         continue;
                     }
                 },
+                Job::Warm { ids, next } => match ids.get(*next).copied() {
+                    Some(id) => {
+                        *next += 1;
+                        if let Some(rt) = self.runtime.as_ref() {
+                            rt.is_disabled(id);
+                        }
+                    }
+                    None => {
+                        self.jobs.pop_front();
+                        continue;
+                    }
+                },
             }
             done += 1;
             if start.elapsed() >= self.cfg.attach_budget {
@@ -716,30 +781,31 @@ impl ScriptHost {
         }
     }
 
-    /// The reference the ray hits first within [`pick::ACTIVATE_REACH`]:
-    /// only shown, activatable ones whose model bounds are known.
+    /// The reference the crosshair ray reaches first within
+    /// [`pick::ACTIVATE_REACH`], with the distance: shown, activatable
+    /// references whose model is known, unless a static's triangles come
+    /// first. See [`pick`].
     pub fn pick(
         &self,
         origin: Vec3,
         dir: Vec3,
         scene: &dyn SceneSink,
     ) -> Option<(GlobalFormId, f32)> {
-        let boxes = self.table.entries.iter().filter_map(|(&id, e)| {
+        let shown = self.table.entries.iter().filter_map(|(&id, e)| {
             let (m, d) = (e.shown?, e.draw.as_ref()?);
-            e.activatable
-                .then(|| {
-                    scene
-                        .model_bounds(&d.model)
-                        .map(|b| (id, b.transformed(&m)))
-                })
-                .flatten()
+            Some(pick::Candidate {
+                id,
+                model: &d.model,
+                transform: m,
+                activatable: e.activatable,
+            })
         });
-        pick::nearest(origin, dir, pick::ACTIVATE_REACH, boxes)
+        pick::first(origin, dir, pick::ACTIVATE_REACH, shown, scene)
     }
 
-    /// The activate key: `OnActivate` goes to the reference under the
-    /// crosshair. `None` when nothing is in reach or scripts are not
-    /// running yet.
+    /// The activate key: the default processing of the reference under
+    /// the crosshair, and `OnActivate` to its scripts. `None` when nothing
+    /// is in reach or scripts are not running yet.
     pub fn activate(
         &mut self,
         origin: Vec3,
@@ -750,13 +816,63 @@ impl ScriptHost {
         let (target, distance) = self.pick(origin, dir, scene)?;
         let rt = self.runtime.as_mut()?;
         let player = rt.player();
-        let handlers = rt.activate(target, Some(player));
+        let a = rt.activate(target, Some(player));
         self.stats.activations += 1;
         Some(Activation {
             target,
             distance,
-            handlers,
+            handlers: a.handlers,
+            action: a.action,
         })
+    }
+
+    /// The activate prompt of the reference the crosshair is on ("Open
+    /// The Inn", "Search Chest (Locked: Adept)"), with its id.
+    pub fn prompt(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        scene: &dyn SceneSink,
+        world: &World<'_>,
+        names: &Names,
+    ) -> Option<(GlobalFormId, String)> {
+        let (id, _) = self.pick(origin, dir, scene)?;
+        let e = self.table.entries.get(&id)?;
+        let info = self.runtime.as_ref()?.reference_info(id);
+        let lock = info.as_ref().filter(|i| i.locked).map(|i| i.lock_level);
+        let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
+        let text = names.activate_text(world, e.base?, lock, open, e.teleport.as_ref())?;
+        Some((id, text))
+    }
+
+    /// A load door a script activated for the player.
+    pub fn take_player_teleport(&mut self) -> Option<Teleport> {
+        self.runtime.as_mut()?.take_player_teleport()
+    }
+
+    /// Shown references with a door link: id, where the door stands, link.
+    pub fn load_doors(&self) -> Vec<(GlobalFormId, Vec3, DoorLink)> {
+        let mut v: Vec<_> = self
+            .table
+            .doors
+            .iter()
+            .filter_map(|&id| {
+                let e = self.table.entries.get(&id)?;
+                Some((id, e.shown?.w_axis.truncate(), e.teleport?))
+            })
+            .collect();
+        v.sort_unstable_by_key(|d| d.0);
+        v
+    }
+
+    /// The base object of a loaded reference with a model.
+    pub fn base_of(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        self.table.entries.get(&id)?.base
+    }
+
+    /// The door link of a loaded reference.
+    pub fn door_link(&self, id: GlobalFormId) -> Option<DoorLink> {
+        self.table.entries.get(&id)?.teleport
     }
 }
 
@@ -787,6 +903,8 @@ mod tests {
             enable_parent: None,
             initially_disabled: false,
             activatable: true,
+            base: None,
+            teleport: None,
         }
     }
 

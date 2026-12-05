@@ -13,12 +13,22 @@
 //! log); a summary of errors and unbound natives is printed on exit.
 //!
 //! Controls: WASD move, Space/C up/down, Shift fast, hold a mouse button
-//! to look, E activates the reference under the crosshair (sends
-//! `OnActivate`), L toggles a torch light at the camera, Esc quits.
+//! to look, E activates the reference under the crosshair (doors open and
+//! close, load doors take the camera to their destination, `OnActivate`
+//! goes to its scripts), L toggles a torch light at the camera, Esc quits.
+//! The crosshair's activate prompt ("Open Whiterun") is logged and shown
+//! in the window title.
+//!
+//! Load doors need no loading screen: the destination of the load door
+//! near or aimed at is prefetched (`--no-prefetch` turns that off), so
+//! going through swaps in one frame; a destination still loading fades
+//! the frame to black until it is resident. The time from E to the swap
+//! and to the first destination frame is logged.
 //!
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -29,19 +39,27 @@ use clap::Parser;
 use glam::{Mat4, Vec3};
 use sky_game::adapt::Spawn;
 use sky_game::boot::{Booted, GameLog, spawn_boot};
+use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
+use sky_game::names::{DEFAULT_LANGUAGE, Names};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::CellSetup;
-use sky_game::sky::{DEFAULT_TIME_SCALE, Sky, SkyClock, open_sky};
+use sky_game::sky::{
+    DEFAULT_TIME_SCALE, Sky, SkyAssets, SkyClock, SkyData, open_sky, read_sky_assets,
+};
 use sky_game::stream::StreamConfig;
+use sky_game::travel::{Arrival, SpaceKey, Travel, TravelConfig, Trip};
+use sky_game::water::WaterOptions;
+use sky_loadorder::GlobalFormId;
 use sky_render::{
     FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
     Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
+use sky_runtime::{DefaultAction, Teleport};
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
@@ -121,6 +139,10 @@ struct Args {
     /// Exit after this many presented frames (for timing runs).
     #[arg(long)]
     max_frames: Option<u64>,
+    /// Do not prefetch the destinations of nearby load doors: going
+    /// through one fades out while the destination loads.
+    #[arg(long)]
+    no_prefetch: bool,
 }
 
 /// The script runtime's side of the viewer.
@@ -158,6 +180,56 @@ impl ScriptState {
     }
 }
 
+/// A worldspace's climate and weather with its dome models and textures.
+type ReadSky = Arc<(SkyData, SkyAssets)>;
+
+/// A worldspace's sky: its records and assets read on a worker, kept for
+/// every later visit.
+enum SkySlot {
+    Loading(Receiver<Result<Option<ReadSky>, String>>),
+    /// `None`: the worldspace has no climate.
+    Ready(Option<ReadSky>),
+    Failed,
+}
+
+/// Starts reading the sky of `ws` on a worker.
+fn spawn_sky(
+    world: Arc<sky_world::World<'static>>,
+    vfs: Arc<Vfs>,
+    ws: GlobalFormId,
+    weather: Option<String>,
+) -> SkySlot {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = open_sky(&world, ws, weather.as_deref())
+            .map(|d| {
+                d.map(|d| {
+                    let assets = read_sky_assets(&d, &vfs);
+                    Arc::new((d, assets))
+                })
+            })
+            .map_err(|e| format!("{e:#}"));
+        let _ = tx.send(r);
+    });
+    SkySlot::Loading(rx)
+}
+
+/// A trip through a load door, for the timing log.
+struct TripLog {
+    pressed: Instant,
+    /// When the destination swapped in, and whether it was prefetched.
+    swapped: Option<(Instant, bool)>,
+    first_frame: bool,
+}
+
+/// The crosshair prompt is picked again at least this often while the
+/// view stands still.
+const PROMPT_REFRESH: Duration = Duration::from_millis(250);
+
+/// How often the game ticks while the window gets no redraws (hidden or
+/// occluded); four of these without a redraw count as hidden.
+const HIDDEN_TICK: Duration = Duration::from_millis(16);
+
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
 /// Black, as behind the original's interior shells; cells with fog clear to
@@ -175,6 +247,37 @@ const EXTERIOR_CLEAR: wgpu::Color = wgpu::Color {
     b: 0.8,
     a: 1.0,
 };
+
+/// What the default processing of an activation did, for the log.
+fn describe(action: &DefaultAction) -> String {
+    match action {
+        DefaultAction::None => "nothing".into(),
+        DefaultAction::Blocked => "blocked by script".into(),
+        DefaultAction::Locked { level } => {
+            format!("locked ({})", sky_game::names::lock_level_name(*level))
+        }
+        DefaultAction::Opened => "opened".into(),
+        DefaultAction::Closed => "closed".into(),
+        DefaultAction::Teleport(t) => format!("load door to {:?}", t.destination),
+        DefaultAction::Container => "container (no inventory menu yet)".into(),
+        DefaultAction::Talk => "talk (no dialogue yet)".into(),
+        DefaultAction::PickUp => "pick up (no inventory yet)".into(),
+        DefaultAction::Read => "read (no book menu yet)".into(),
+        DefaultAction::UseFurniture => "furniture (not used yet)".into(),
+        DefaultAction::Harvest => "harvest (not yet)".into(),
+    }
+}
+
+/// `c` darkened by fade level `level`.
+fn faded_color(c: wgpu::Color, level: f32) -> wgpu::Color {
+    let k = f64::from((1.0 - level).clamp(0.0, 1.0));
+    wgpu::Color {
+        r: c.r * k,
+        g: c.g * k,
+        b: c.b * k,
+        a: c.a,
+    }
+}
 
 /// The original clears to the far fog colour; black without fog.
 fn clear_color(l: &Lighting, space: ShadingSpace) -> wgpu::Color {
@@ -221,10 +324,10 @@ struct App {
     spawn: Option<Spawn>,
     started: Instant,
     scripts: Option<ScriptState>,
-    /// The game clock in cells without a sky.
+    /// The game clock (the sky's while in a worldspace with one).
     clock: SkyClock,
-    /// The activate key was pressed since the last frame.
-    activate: bool,
+    /// When the activate key was pressed, until handled.
+    activate: Option<Instant>,
     total_frames: u64,
     max_frames: Option<u64>,
     first_frame: bool,
@@ -232,14 +335,31 @@ struct App {
     cell: Option<String>,
     /// Worldspace being opened on a worker thread.
     pending_exterior: Option<Receiver<Result<ExteriorSetup>>>,
-    exterior: Option<ExteriorStream>,
-    exterior_setup: Option<ExteriorSetup>,
+    /// The space the camera is in and the load doors out of it.
+    travel: Option<Travel>,
+    world: Option<Arc<sky_world::World<'static>>>,
     stream_config: StreamConfig,
-    /// `--hour`, `--weather`, `--time-scale` for the exterior's sky.
-    sky_args: (f32, Option<String>, f32),
-    /// The exterior's climate and weather; its textures load on first draw.
+    water_options: WaterOptions,
+    prefetch: bool,
+    /// `--weather` for the starting worldspace's sky.
+    weather: Option<String>,
+    /// The current worldspace's climate and weather.
     sky: Option<Sky>,
+    /// Its assets, uploaded on the first frame after it is set.
+    sky_assets: Option<ReadSky>,
     sky_loaded: bool,
+    /// Skies by worldspace.
+    skies: HashMap<GlobalFormId, SkySlot>,
+    /// Display names, read on a worker.
+    names: Option<Names>,
+    pending_names: Option<Receiver<(Names, Vec<String>)>>,
+    /// The crosshair's activate prompt.
+    prompt: Option<String>,
+    /// The view the prompt was picked for, and when.
+    prompt_view: Option<(Vec3, f32, f32, Instant)>,
+    /// A load door to go through this frame.
+    teleport: Option<(Teleport, Instant)>,
+    trip: Option<TripLog>,
     grid_logged: bool,
     clear: wgpu::Color,
     gfx: Option<Gfx>,
@@ -251,10 +371,14 @@ struct App {
     looking: bool,
     torch: bool,
     last: Instant,
+    /// When the window last got a `RedrawRequested`.
+    last_redraw: Instant,
     title_at: Instant,
     frames: u32,
     failures_logged: usize,
     failures_logged_cells: usize,
+    /// [`Travel::failure_count`] already logged.
+    travel_failures_logged: usize,
     error: Option<anyhow::Error>,
 }
 
@@ -353,9 +477,182 @@ impl App {
             }
             None => self.instances = setup.instances,
         }
+        // The cell is shown above (by the host, or as instances when the
+        // scene is created); travel takes it from here.
+        self.travel = Some(Travel::in_interior(
+            Arc::clone(&setup.world),
+            self.travel_config(),
+            setup.interior,
+        ));
+        self.start_names(&setup.world, &setup.vfs);
+        self.world = Some(setup.world);
         self.vfs = Some(setup.vfs);
         self.water_plane = setup.water;
         self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
+    }
+
+    fn travel_config(&self) -> TravelConfig {
+        TravelConfig {
+            threads: self.threads,
+            stream: self.stream_config,
+            water: self.water_options,
+            scripted: self.scripts.is_some(),
+            prefetch: self.prefetch,
+            ..TravelConfig::default()
+        }
+    }
+
+    /// Reads the plugins' string tables on a worker.
+    fn start_names(&mut self, world: &Arc<sky_world::World<'static>>, vfs: &Arc<Vfs>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (world, vfs) = (Arc::clone(world), Arc::clone(vfs));
+        std::thread::spawn(move || {
+            let _ = tx.send(Names::load(&world, &vfs, DEFAULT_LANGUAGE));
+        });
+        self.pending_names = Some(rx);
+    }
+
+    fn poll_names(&mut self) {
+        let Some(rx) = &self.pending_names else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((names, problems)) => {
+                eprintln!("names: string tables of {} plugins", names.plugins());
+                for p in problems {
+                    eprintln!("names: {p}");
+                }
+                self.names = Some(names);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => eprintln!("names: the string table thread died"),
+        }
+        self.pending_names = None;
+    }
+
+    /// Takes finished skies from their workers; the current worldspace's
+    /// becomes the sky once ready.
+    fn poll_skies(&mut self) {
+        for (ws, slot) in &mut self.skies {
+            let SkySlot::Loading(rx) = slot else { continue };
+            *slot = match rx.try_recv() {
+                Ok(Ok(r)) => SkySlot::Ready(r),
+                Ok(Err(e)) => {
+                    eprintln!("sky of {ws:?}: {e}");
+                    SkySlot::Failed
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                Err(_) => SkySlot::Failed,
+            };
+        }
+        if self.sky.is_none()
+            && let Some(SpaceKey::Exterior(ws)) = self.travel.as_ref().map(Travel::current)
+        {
+            self.enter_sky(ws);
+        }
+    }
+
+    /// Starts reading the sky of `ws` unless known.
+    fn want_sky(&mut self, ws: GlobalFormId, weather: Option<String>) {
+        if self.skies.contains_key(&ws) {
+            return;
+        }
+        let (Some(world), Some(vfs)) = (&self.world, &self.vfs) else {
+            return;
+        };
+        let slot = spawn_sky(Arc::clone(world), Arc::clone(vfs), ws, weather);
+        self.skies.insert(ws, slot);
+    }
+
+    /// Makes the sky of worldspace `ws` current when it is read; the clock
+    /// carries over.
+    fn enter_sky(&mut self, ws: GlobalFormId) {
+        self.want_sky(ws, None);
+        let Some(SkySlot::Ready(Some(read))) = self.skies.get(&ws) else {
+            return;
+        };
+        let data = &read.0;
+        eprintln!(
+            "sky: climate {}, weather {}, hour {:.2}",
+            data.climate.edid, data.weather.edid, self.clock.hour
+        );
+        self.sky = Some(Sky::new(data.clone(), self.clock));
+        self.sky_assets = Some(Arc::clone(read));
+        self.sky_loaded = false;
+    }
+
+    /// Leaves the current sky; the clock goes on without it.
+    fn leave_sky(&mut self) {
+        if let Some(sky) = self.sky.take() {
+            self.clock = sky.clock;
+        }
+        self.sky_assets = None;
+    }
+
+    /// The camera arrived through a load door: lighting, sky and clear
+    /// colour switch to the destination's (a door within the space only
+    /// moves the camera).
+    fn arrive(&mut self, a: Arrival) {
+        self.camera.position = a.spawn.position;
+        self.camera.yaw = a.spawn.yaw;
+        if !a.switched {
+            eprintln!("door: moved within {:?}", a.space);
+            self.trip = None;
+            return;
+        }
+        self.leave_sky();
+        match a.space {
+            SpaceKey::Interior(_) => {
+                self.lighting = a.lighting.unwrap_or_default();
+                self.lighting.points = a.lights;
+                self.clear = CLEAR;
+                self.camera.speed = 400.0;
+            }
+            SpaceKey::Exterior(ws) => {
+                self.lighting = ExteriorStream::default_lighting();
+                self.clear = EXTERIOR_CLEAR;
+                self.camera.speed = 800.0;
+                self.enter_sky(ws);
+            }
+        }
+        self.grid_logged = false;
+        self.failures_logged_cells = 0;
+        eprintln!(
+            "door: arrived in {:?} {:.2?} after E ({})",
+            a.space,
+            a.elapsed,
+            if a.prefetched { "prefetched" } else { "cold" }
+        );
+        if let Some(t) = &mut self.trip {
+            t.swapped = Some((Instant::now(), a.prefetched));
+        }
+    }
+
+    /// Goes through the load door in `self.teleport`, if any.
+    fn go(&mut self) {
+        let Some((t, pressed)) = self.teleport.take() else {
+            return;
+        };
+        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
+            return;
+        };
+        if travel.is_waiting() {
+            eprintln!("door: still going through another door");
+            return;
+        }
+        let now = Instant::now();
+        self.trip = Some(TripLog {
+            pressed,
+            swapped: None,
+            first_frame: false,
+        });
+        let host = self.scripts.as_mut().map(|s| &mut s.host);
+        match travel.teleport(t, scene, host, now) {
+            Trip::Arrived(a) => self.arrive(*a),
+            Trip::Waiting => eprintln!("door: destination not resident, fading out"),
+            Trip::Nowhere => eprintln!("door: the linked door is in no cell"),
+            Trip::Busy => eprintln!("door: still going through another door"),
+        }
     }
 
     /// Takes the opened worldspace from the worker, if any.
@@ -388,46 +685,78 @@ impl App {
         self.spawn = Some(setup.spawn);
         self.lighting = ExteriorStream::default_lighting();
         self.clear = EXTERIOR_CLEAR;
-        let (hour, weather, time_scale) = self.sky_args.clone();
-        match open_sky(&setup.world, setup.worldspace, weather.as_deref()) {
-            Ok(Some(data)) => {
-                eprintln!(
-                    "sky: climate {}, weather {}, hour {hour:.2}, time scale {time_scale}",
-                    data.climate.edid, data.weather.edid
-                );
-                self.sky = Some(Sky::new(data, SkyClock::new(hour, time_scale)));
-            }
-            Ok(None) => eprintln!("sky: worldspace has no climate; using the default lighting"),
-            Err(e) => {
-                self.error = Some(e);
-                return;
-            }
-        }
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
         self.vfs = Some(Arc::clone(&setup.vfs));
+        self.world = Some(Arc::clone(&setup.world));
         let scripted = self.scripts.is_some();
         if let Some(sc) = self.scripts.as_mut() {
             sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
         }
-        self.exterior = Some(ExteriorStream::with_refs(
+        // The sky is read on a worker and shows once ready.
+        let weather = self.weather.clone();
+        self.want_sky(setup.worldspace, weather);
+        let stream = ExteriorStream::with_refs(
             Arc::clone(&setup.world),
             setup.worldspace,
             self.stream_config,
             self.threads,
             scripted,
+        );
+        self.travel = Some(Travel::in_exterior(
+            Arc::clone(&setup.world),
+            self.travel_config(),
+            setup.worldspace,
+            stream,
+            setup.spawn.position,
         ));
-        self.exterior_setup = Some(setup);
+        self.start_names(&setup.world, &setup.vfs);
     }
 
     /// Streams exterior cells around the camera and logs when the grid
     /// around the start point is fully resident.
-    fn update_exterior(&mut self, dt: f32) {
-        let (Some(ext), Some(scene)) = (self.exterior.as_mut(), self.scene.as_mut()) else {
+    fn update_travel(&mut self, dt: f32) {
+        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
             return;
         };
-        match self.scripts.as_mut() {
-            Some(sc) => ext.update_scripted(scene, &mut sc.host, self.camera.position, dt),
-            None => ext.update(scene, self.camera.position, dt),
+        let host = self.scripts.as_mut().map(|s| &mut s.host);
+        let arrival = travel.update(
+            scene,
+            host,
+            self.camera.position,
+            self.camera.forward(),
+            dt,
+            Instant::now(),
+        );
+        let staged: Vec<GlobalFormId> = travel
+            .staged()
+            .into_iter()
+            .filter_map(|(k, _)| match k {
+                SpaceKey::Exterior(ws) => Some(ws),
+                SpaceKey::Interior(_) => None,
+            })
+            .collect();
+        if let Some(a) = arrival {
+            self.arrive(a);
+        }
+        // A worldspace behind a nearby door gets its sky read too.
+        for ws in staged {
+            self.want_sky(ws, None);
+        }
+        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
+            return;
+        };
+        // Spaces that failed to assemble and trips given up.
+        let count = travel.failure_count();
+        if count > self.travel_failures_logged {
+            let failures = travel.failures();
+            let new = (count - self.travel_failures_logged).min(failures.len());
+            for f in &failures[failures.len() - new..] {
+                eprintln!("door: {f}");
+            }
+            self.travel_failures_logged = count;
+        }
+        let Some(ext) = travel.exterior_mut() else {
+            return;
         };
         for (g, e) in ext.failures().iter().skip(self.failures_logged_cells) {
             eprintln!("failed to load cell {g:?}: {e}");
@@ -440,8 +769,7 @@ impl App {
         if !self.grid_logged
             && ext.grid_resident(self.camera.position)
             && scene.terrain_pending() == 0
-            && s.models_pending == 0
-            && s.textures_pending == 0
+            && s.drawn_pending == 0
         {
             self.grid_logged = true;
             let k = self.stream_config.radius * 2 + 1;
@@ -483,25 +811,77 @@ impl App {
         if let Some(points) = sc.host.take_lights() {
             self.lighting.points = points;
         }
-        if std::mem::take(&mut self.activate) {
+        let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
+        if let Some(pressed) = self.activate.take()
+            && !waiting
+        {
             match sc
                 .host
                 .activate(self.camera.position, self.camera.forward(), scene)
             {
-                Some(a) => eprintln!(
-                    "activate {:08x}: {:.0} units away, {} OnActivate handlers",
-                    a.target.local_id(),
-                    a.distance,
-                    a.handlers
-                ),
+                Some(a) => {
+                    eprintln!(
+                        "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
+                        a.target.local_id(),
+                        a.distance,
+                        a.handlers,
+                        describe(&a.action)
+                    );
+                    if let DefaultAction::Teleport(t) = a.action {
+                        self.teleport = Some((t, pressed));
+                    }
+                }
                 None => eprintln!("activate: nothing in reach"),
+            }
+        }
+        // A script activated a load door for the player.
+        if let Some(t) = sc.host.take_player_teleport() {
+            self.teleport = Some((t, Instant::now()));
+        }
+        // The crosshair's prompt: picked again only when the view changed
+        // (or every PROMPT_REFRESH, for state such as a lock changing).
+        let view = (self.camera.position, self.camera.yaw, self.camera.pitch);
+        let stale = self.prompt_view.is_none_or(|(p, y, pi, at)| {
+            p.distance_squared(view.0) > 1.0
+                || (y - view.1).abs() > 1e-3
+                || (pi - view.2).abs() > 1e-3
+                || at.elapsed() >= PROMPT_REFRESH
+        });
+        if stale && let (Some(world), Some(names)) = (&self.world, &self.names) {
+            self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
+            let prompt = sc
+                .host
+                .prompt(
+                    self.camera.position,
+                    self.camera.forward(),
+                    scene,
+                    world,
+                    names,
+                )
+                .map(|p| p.1);
+            if prompt != self.prompt {
+                if let Some(p) = &prompt {
+                    eprintln!("crosshair: {p}");
+                }
+                self.prompt = prompt;
             }
         }
     }
 
     fn redraw(&mut self) {
+        self.last_redraw = Instant::now();
+        if let Some((dt, fade)) = self.tick() {
+            self.draw(dt, fade);
+        }
+    }
+
+    /// The game side of a frame (loading, streaming, travel, scripts):
+    /// the time step and fade level, or `None` before the window exists.
+    fn tick(&mut self) -> Option<(f32, f32)> {
         self.poll_setup();
         self.poll_exterior();
+        self.poll_names();
+        self.poll_skies();
         if self.scene.is_none()
             && let Some(vfs) = &self.vfs
         {
@@ -515,27 +895,61 @@ impl App {
             }
             self.scene = Some(scene);
         }
-        if self.gfx.is_none() {
-            return;
-        }
+        self.gfx.as_ref()?;
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
         self.camera.update(&self.input, dt);
-        self.update_exterior(dt);
+        self.update_travel(dt);
         self.update_scripts(dt);
+        self.go();
+        let fade = self
+            .travel
+            .as_ref()
+            .map_or(0.0, |t| t.fade_level(Instant::now()));
+        Some((dt, fade))
+    }
+
+    /// A frame without presenting, for a window the compositor does not
+    /// ask to redraw (hidden or occluded; Wayland sends no frame
+    /// callbacks then): the game goes on, assets still upload, and it
+    /// counts toward `--max-frames`.
+    fn tick_hidden(&mut self) {
+        let Some((dt, _)) = self.tick() else {
+            return;
+        };
+        if let Some(sky) = self.sky.as_mut() {
+            sky.clock.advance(dt);
+            self.clock = sky.clock;
+        }
+        if let (Some(gfx), Some(scene)) = (self.gfx.as_mut(), self.scene.as_mut()) {
+            scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
+        }
+        self.total_frames += 1;
+    }
+
+    /// Renders and presents the frame `tick` prepared.
+    fn draw(&mut self, dt: f32, fade: f32) {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
-        if let Some(sky) = self.sky.as_mut()
-            && let Some(vfs) = &self.vfs
-        {
-            if !self.sky_loaded {
-                self.sky_loaded = true;
-                sky.load(&mut gfx.renderer, vfs);
+        match self.sky.as_mut() {
+            Some(sky) => {
+                if !self.sky_loaded {
+                    self.sky_loaded = true;
+                    if let Some(assets) = &self.sky_assets {
+                        sky.install(&mut gfx.renderer, &assets.1);
+                    }
+                }
+                let points = std::mem::take(&mut self.lighting.points);
+                self.lighting = sky.update(&mut gfx.renderer, dt, points);
+                // One game clock: indoors it runs on without the sky.
+                self.clock = sky.clock;
             }
-            let points = std::mem::take(&mut self.lighting.points);
-            self.lighting = sky.update(&mut gfx.renderer, dt, points);
+            None => gfx.renderer.set_sky(None),
+        }
+        if fade >= 1.0 {
+            gfx.renderer.set_sky(None);
         }
         // Until the cell arrives, an empty scene keeps the frame loop going.
         let scene = match self.scene.as_mut() {
@@ -571,7 +985,18 @@ impl App {
                 falloff: 1.0,
             });
         }
-        let plan = plan_frame(&scene.draw_items(), self.camera.position);
+        // A destination still loading: the frame fades to black, and at
+        // full black nothing is drawn.
+        let lighting = if fade > 0.0 {
+            faded(&lighting, fade)
+        } else {
+            lighting
+        };
+        let plan = if fade >= 1.0 {
+            plan_frame(&[], self.camera.position)
+        } else {
+            plan_frame(&scene.draw_items(), self.camera.position)
+        };
 
         let frame = match gfx.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
@@ -595,7 +1020,7 @@ impl App {
             if lighting.fog.is_some() {
                 clear_color(&lighting, self.space)
             } else {
-                self.clear
+                faded_color(self.clear, fade)
             },
         );
         gfx.window.pre_present_notify();
@@ -605,11 +1030,31 @@ impl App {
             eprintln!("time to first frame: {:.2?}", self.started.elapsed());
         }
         let s = scene.stats();
+        if let Some(t) = &mut self.trip
+            && let Some((swapped, prefetched)) = t.swapped
+        {
+            let kind = if prefetched { "prefetched" } else { "cold" };
+            if !t.first_frame {
+                t.first_frame = true;
+                eprintln!(
+                    "door timing ({kind}): E to swap {:.2?}, E to first destination frame {:.2?}",
+                    swapped - t.pressed,
+                    t.pressed.elapsed()
+                );
+            }
+            // What is drawn; the prefetch of the next doors loads after.
+            if s.drawn_pending == 0 {
+                eprintln!(
+                    "door timing ({kind}): E to destination fully resident {:.2?}",
+                    t.pressed.elapsed()
+                );
+                self.trip = None;
+            }
+        }
         if self.cell.is_some()
             && !self.all_resident
             && self.pending.is_none()
-            && s.models_pending == 0
-            && s.textures_pending == 0
+            && s.drawn_pending == 0
             && s.models_resident > 0
         {
             self.all_resident = true;
@@ -624,11 +1069,15 @@ impl App {
 
         self.frames += 1;
         self.total_frames += 1;
+        let now = Instant::now();
         let since = now - self.title_at;
         if since.as_secs_f32() >= 0.5 {
             let s = scene.stats();
             gfx.window.set_title(&format!(
-                "skyforge-viewer | {:.0} fps | {} draws | models {}/{} (+{} failed) | textures {} (+{} pending)",
+                "skyforge-viewer | {}{:.0} fps | {} draws | models {}/{} (+{} failed) | textures {} (+{} pending)",
+                self.prompt
+                    .as_ref()
+                    .map_or(String::new(), |p| format!("[E] {p} | ")),
                 self.frames as f32 / since.as_secs_f32(),
                 plan.draw_count(),
                 s.models_resident,
@@ -653,7 +1102,7 @@ impl App {
             KeyCode::KeyC | KeyCode::ControlLeft => i.down = pressed,
             KeyCode::ShiftLeft | KeyCode::ShiftRight => i.fast = pressed,
             KeyCode::KeyL if pressed => self.torch = !self.torch,
-            KeyCode::KeyE if pressed => self.activate = true,
+            KeyCode::KeyE if pressed => self.activate = Some(Instant::now()),
             KeyCode::Escape if pressed => el.exit(),
             _ => {}
         }
@@ -711,10 +1160,20 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if let Some(g) = &self.gfx {
             g.window.request_redraw();
         }
+        // The compositor paces redraws and sends none while the window is
+        // hidden or occluded: keep the game ticking without presenting
+        // then, and wake up at least that often to check.
+        if self.gfx.is_some() && self.last_redraw.elapsed() >= HIDDEN_TICK * 4 {
+            self.tick_hidden();
+            if self.max_frames.is_some_and(|n| self.total_frames >= n) {
+                el.exit();
+            }
+        }
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + HIDDEN_TICK));
     }
 }
 
@@ -736,6 +1195,10 @@ fn main() -> Result<()> {
         instances.extend(parse_instances(&text)?);
     }
     let stream_config = StreamConfig::from_grids_to_load(args.grids_to_load);
+    let water_options = WaterOptions {
+        interior_planes: args.interior_water_planes,
+        nif_meshes: args.draw_nif_water,
+    };
     let mut pending_exterior = None;
     let (vfs, pending) = if let Some(ws) = args.worldspace.clone() {
         let at = match args.at.as_deref() {
@@ -760,16 +1223,12 @@ fn main() -> Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
         std::thread::spawn(move || {
-            let opts = sky_game::water::WaterOptions {
-                interior_planes: args.interior_water_planes,
-                nif_meshes: args.draw_nif_water,
-            };
             let _ = tx.send(sky_game::setup::load_cell_with(
                 &data,
                 plugins.as_deref(),
                 ini.as_deref(),
                 &cell,
-                opts,
+                water_options,
             ));
         });
         (None, Some(rx))
@@ -826,19 +1285,29 @@ fn main() -> Result<()> {
             started,
         }),
         clock: SkyClock::new(args.hour, args.time_scale),
-        activate: false,
+        activate: None,
         total_frames: 0,
         max_frames: args.max_frames,
         first_frame: false,
         all_resident: false,
         cell: args.cell,
         pending_exterior,
-        exterior: None,
-        exterior_setup: None,
+        travel: None,
+        world: None,
         stream_config,
-        sky_args: (args.hour, args.weather, args.time_scale),
+        water_options,
+        prefetch: !args.no_prefetch,
+        weather: args.weather,
         sky: None,
+        sky_assets: None,
         sky_loaded: false,
+        skies: HashMap::new(),
+        names: None,
+        pending_names: None,
+        prompt: None,
+        prompt_view: None,
+        teleport: None,
+        trip: None,
         grid_logged: false,
         clear: CLEAR,
         gfx: None,
@@ -850,10 +1319,12 @@ fn main() -> Result<()> {
         looking: false,
         torch: false,
         last: now,
+        last_redraw: now,
         title_at: now,
         frames: 0,
         failures_logged: 0,
         failures_logged_cells: 0,
+        travel_failures_logged: 0,
         error: None,
     };
     event_loop.run_app(&mut app)?;

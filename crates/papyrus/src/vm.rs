@@ -1306,6 +1306,15 @@ impl Vm {
         });
     }
 
+    /// Writes a warning from the host (no script stack) to the VM log.
+    pub fn host_warning(&mut self, message: String) {
+        self.log.log(LogEntry {
+            severity: Severity::Warning,
+            message,
+            stack: Vec::new(),
+        });
+    }
+
     pub(crate) fn warn(&mut self, st: &Stack, message: String) {
         let stack = self.trace(st);
         self.log.log(LogEntry {

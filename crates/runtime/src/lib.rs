@@ -256,8 +256,8 @@
 //!   `abAsOwner` flag is ignored. Vanilla has `XLOC` blocks with level 0.
 //! - `GetOpenState` is 3 (closed) for doors and containers, else 0;
 //!   `SetOpen` switches it instantly between 1 and 3 on those only. The
-//!   other values (opening 2, closing 4) are never produced, and
-//!   `Activate` does not change it.
+//!   other values (opening 2, closing 4) are never produced: there is no
+//!   open/close animation yet, so a door is open or shut at once.
 //! - `SetDestroyed` and `ClearDestruction` only flip a flag
 //!   ([`RefInfo::destroyed`]).
 //! - `GetEditorLocation` is the reference's `XLCN` (persistent location),
@@ -267,10 +267,22 @@
 //! - `Activate(activator, defaultProcessingOnly)` returns true. Unless
 //!   `defaultProcessingOnly` is set it sends `OnActivate(activator)` to
 //!   the target's scripts, also when activation is blocked or the
-//!   activator is `None`; with it set nothing is sent (the original runs
-//!   only the default processing, and scripts call it that way from their
-//!   own `OnActivate`). There is no default processing yet, so nothing
-//!   else happens.
+//!   activator is `None`; with it set no event is sent and only the
+//!   default processing runs, ignoring `BlockActivation` (CK wiki; scripts
+//!   call it that way from their own `OnActivate`).
+//! - Default processing ([`DefaultAction`], run by the activate key
+//!   ([`Runtime::activate`]) and by `Activate`), in this order: blocked
+//!   activation does nothing; a locked door or container refuses (there
+//!   is no lockpicking menu and the player has no keys, so a key never
+//!   opens it); a door with `XTEL` gives a [`Teleport`] (only one for the
+//!   player is acted on: [`Runtime::activate`] returns it, a script's
+//!   `Activate` queues it for [`Runtime::take_player_teleport`]; an NPC
+//!   going through a load door is not modelled); another door swings open
+//!   or shut (open state 1 or 3) and gets `OnOpen` or `OnClose` after
+//!   `OnActivate` (the order is unverified); containers, actors (dead
+//!   ones are searched), items, books, furniture and flora report the
+//!   menu or action the original would start. Activators have no default
+//!   processing.
 //! - Alias event forwarding: an event sent to a form with
 //!   [`Runtime::send_event`] (`OnActivate` is the only one the runtime
 //!   sends today) goes to the form's own scripts and then to the scripts
@@ -303,6 +315,7 @@
 //!   `UpdateCurrentInstanceGlobal` returns whether its argument is a
 //!   global variable; quest text display globals are not modelled.
 
+mod activation;
 mod actors;
 mod conditions;
 mod error;
@@ -316,6 +329,7 @@ pub mod scripts;
 mod state;
 mod summary;
 
+pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
 pub use conditions::{LocationEnablePoint, LocationLists, UniqueActor};
 pub use error::{Error, Result};
@@ -324,7 +338,8 @@ pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use runtime::{
-    EnableChanges, LoadedRef, Placement, RefInfo, Runtime, RuntimeStats, StartupReport,
+    Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, Placement, RefInfo, Runtime,
+    RuntimeStats, StartupReport,
 };
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};

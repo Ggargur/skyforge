@@ -4,11 +4,11 @@
 //! [`RecordingScene`] implements it without a GPU, for tests and for
 //! headless runs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{Aabb, Instance, Scene, WaterPlane};
+use sky_render::{Aabb, Instance, PickMesh, Scene, WaterPlane};
 
 /// Instances, landscape and water of the world being shown.
 pub trait SceneSink {
@@ -21,6 +21,18 @@ pub trait SceneSink {
     fn remove_water(&mut self, key: u64);
     /// Local bounds of a model, once known.
     fn model_bounds(&self, model: &str) -> Option<Aabb>;
+    /// Where the ray `origin + t * dir` first crosses a triangle of `model`
+    /// placed at `xf`; `None` when it misses or the model's triangles are
+    /// not known (yet).
+    fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32>;
+    /// Whether [`SceneSink::ray_hit`] knows `model`'s triangles (so a
+    /// `None` from it is a miss).
+    fn has_triangles(&self, model: &str) -> bool;
+    /// Models and textures to load ahead of being drawn (replaces the
+    /// previous set).
+    fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>);
+    /// Prefetched assets still loading.
+    fn prefetch_pending(&self) -> usize;
 }
 
 impl SceneSink for Scene {
@@ -51,6 +63,22 @@ impl SceneSink for Scene {
     fn model_bounds(&self, model: &str) -> Option<Aabb> {
         self.model_aabb(model)
     }
+
+    fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {
+        Scene::ray_hit(self, model, xf, origin, dir)
+    }
+
+    fn has_triangles(&self, model: &str) -> bool {
+        Scene::has_pick_mesh(self, model)
+    }
+
+    fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>) {
+        Scene::set_prefetch(self, models, textures);
+    }
+
+    fn prefetch_pending(&self) -> usize {
+        self.stats().prefetch_pending
+    }
 }
 
 /// A scene that only remembers what it was given.
@@ -61,6 +89,14 @@ pub struct RecordingScene {
     pub water: HashSet<u64>,
     /// Bounds reported for every model (none by default).
     pub bounds: Option<Aabb>,
+    /// Triangles of models, for [`SceneSink::ray_hit`] (none by default:
+    /// no model has known triangles).
+    pub picks: HashMap<String, PickMesh>,
+    /// The last [`SceneSink::set_prefetch`] call.
+    pub prefetch: (Vec<String>, Vec<String>),
+    /// Prefetched models not resident yet: the prefetched models not in
+    /// this set count as pending.
+    pub resident: HashSet<String>,
     /// Instances added and removed over the run.
     pub added: usize,
     pub removed: usize,
@@ -103,5 +139,25 @@ impl SceneSink for RecordingScene {
 
     fn model_bounds(&self, _: &str) -> Option<Aabb> {
         self.bounds
+    }
+
+    fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {
+        self.picks.get(model)?.ray_placed(xf, origin, dir)
+    }
+
+    fn has_triangles(&self, model: &str) -> bool {
+        self.picks.contains_key(model)
+    }
+
+    fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>) {
+        self.prefetch = (models, textures);
+    }
+
+    fn prefetch_pending(&self) -> usize {
+        self.prefetch
+            .0
+            .iter()
+            .filter(|m| !self.resident.contains(*m))
+            .count()
     }
 }

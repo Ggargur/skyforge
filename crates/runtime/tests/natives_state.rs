@@ -635,7 +635,7 @@ fn activate_sends_on_activate_to_the_targets_scripts() {
         })
         .collect();
     assert_eq!(t, ["activated by 20"]);
-    // Default processing only: there is none yet, so OnActivate is not sent
+    // Default processing only: OnActivate is not sent
     // (a script calling Activate(x, true) from OnActivate must not loop).
     let sent = call(
         &mut rt,

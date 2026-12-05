@@ -24,7 +24,7 @@
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_render::{Fog, Instance, Lighting, PointLight};
-use sky_world::{CellLighting, CellScene, LightInstance, RefFlags, Transform};
+use sky_world::{CellLighting, CellScene, DoorLink, LightInstance, RefFlags, Transform};
 
 /// Eye height of the player above a spawn marker, in units.
 pub const EYE_HEIGHT: f32 = 120.0;
@@ -207,8 +207,13 @@ pub struct CellRef {
     /// The record's "initially disabled" flag: how it shows until the
     /// runtime says otherwise.
     pub initially_disabled: bool,
-    /// Whether the crosshair can pick it (everything but statics).
+    /// Whether the crosshair can pick it (everything but statics, which
+    /// only stop the crosshair ray).
     pub activatable: bool,
+    /// The base object, when the reference has a model.
+    pub base: Option<GlobalFormId>,
+    /// `XTEL`: set on load doors.
+    pub teleport: Option<DoorLink>,
 }
 
 impl CellRef {
@@ -220,6 +225,8 @@ impl CellRef {
             enable_parent: None,
             initially_disabled: false,
             activatable: true,
+            base: None,
+            teleport: None,
         }
     }
 
@@ -254,6 +261,8 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
         r.activatable = !matches!(&i.base_type.0, b"STAT" | b"SCOL");
+        r.base = Some(i.base);
+        r.teleport = i.teleport;
     }
     for l in &scene.lights {
         let r = entry(l.reference, &mut out);
@@ -502,6 +511,7 @@ mod tests {
             base_type: sky_esp::Signature(*b"STAT"),
             model: model.into(),
             base_flags: 0,
+            teleport: None,
             transform: xf(pos, [0.0, 0.0, rot_z], 1.0),
             flags: RefFlags {
                 initially_disabled: disabled,

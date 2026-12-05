@@ -290,10 +290,10 @@ fn activation_sends_onactivate_to_the_reference() {
     rt.run_ops(1_000_000);
     rt.take_messages();
     let player = rt.player();
-    assert_eq!(rt.activate(gid(WATCHED), Some(player)), 1);
+    assert_eq!(rt.activate(gid(WATCHED), Some(player)).handlers, 1);
     // Also without an activator, and on a reference nobody listens to.
-    assert_eq!(rt.activate(gid(WATCHED), None), 1);
-    assert_eq!(rt.activate(gid(PLAIN), Some(player)), 0);
+    assert_eq!(rt.activate(gid(WATCHED), None).handlers, 1);
+    assert_eq!(rt.activate(gid(PLAIN), Some(player)).handlers, 0);
     rt.run_ops(1_000_000);
     assert_eq!(traces(&mut rt), ["activate", "activate"]);
 }

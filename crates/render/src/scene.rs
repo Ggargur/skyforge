@@ -11,6 +11,18 @@
 //! ([`Scene::set_gpu_budget`]); models and textures not used by the current
 //! instances are evicted least-recently-used first and re-read from the VFS
 //! if they are needed again.
+//!
+//! Prefetch: [`Scene::set_prefetch`] names models and textures that are
+//! not drawn yet but soon will be (the destination of a load door). They
+//! load at a lower priority than the drawn ones: their loads are queued
+//! only while everything drawn is resident, so a prefetch never delays the
+//! current view. Once resident they are kept from eviction while named and
+//! the GPU budget allows (over it they go before anything drawn), so a swap
+//! to them draws complete in its first frame;
+//! [`StreamStats::prefetch_pending`] says how many are still loading.
+//!
+//! Picking: every resident model keeps its triangles ([`PickMesh`]) for
+//! [`Scene::ray_hit`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -26,6 +38,7 @@ use crate::gpu::Renderer;
 use crate::material::Material;
 use crate::mesh::Aabb;
 use crate::model::{Model, ModelOptions};
+use crate::pick::PickMesh;
 use crate::residency::Lru;
 use crate::texture::TextureUpload;
 
@@ -68,6 +81,19 @@ pub struct StreamStats {
     pub textures_evicted: usize,
     /// Bytes of meshes and textures currently on the GPU.
     pub gpu_bytes: u64,
+    /// Prefetched models and textures not on the GPU yet (failed ones do
+    /// not count), including the textures of prefetched models.
+    pub prefetch_pending: usize,
+    /// Drawn models and their textures not on the GPU yet (failed ones do
+    /// not count): 0 once everything the current instances use is
+    /// resident. Prefetch loads are queued only then.
+    pub drawn_pending: usize,
+}
+
+/// A model read and translated on a worker, with its pick triangles.
+struct LoadedModel {
+    model: Model,
+    pick: Arc<PickMesh>,
 }
 
 /// Materials to rebind when a texture lands.
@@ -135,7 +161,7 @@ fn bound_textures(m: &Material) -> Vec<String> {
 
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
-    models: AssetCache<Model>,
+    models: AssetCache<LoadedModel>,
     textures: AssetCache<TextureUpload>,
     instances: Vec<(String, Mat4)>,
     resident: HashMap<String, Vec<ResidentShape>>,
@@ -152,6 +178,12 @@ pub struct Scene {
     failures: Vec<(String, String)>,
     terrain: terrain::TerrainState,
     water: water::WaterState,
+    picks: HashMap<String, Arc<PickMesh>>,
+    prefetch_models: HashSet<String>,
+    prefetch_textures: HashSet<String>,
+    /// Everything drawn was resident at the last update: prefetch loads
+    /// may be queued.
+    prefetch_open: bool,
 }
 
 impl Scene {
@@ -166,7 +198,9 @@ impl Scene {
         let v = Arc::clone(&vfs);
         let models = AssetCache::new(threads, move |path: &str| {
             let bytes = v.read(path).map_err(|e| e.to_string())?;
-            Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
+            let model = Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())?;
+            let pick = Arc::new(PickMesh::from_model(&model));
+            Ok(LoadedModel { model, pick })
         });
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
@@ -190,7 +224,47 @@ impl Scene {
             failures: Vec::new(),
             terrain: terrain::TerrainState::default(),
             water: water::WaterState::default(),
+            picks: HashMap::new(),
+            prefetch_models: HashSet::new(),
+            prefetch_textures: HashSet::new(),
+            prefetch_open: false,
         }
+    }
+
+    /// Models and textures to load and keep resident although nothing
+    /// draws them yet; replaces the previous set (what leaves it becomes
+    /// evictable again). See the module docs.
+    pub fn set_prefetch(
+        &mut self,
+        models: impl IntoIterator<Item = String>,
+        textures: impl IntoIterator<Item = String>,
+    ) {
+        self.prefetch_models = models.into_iter().map(|m| normalize_path(&m)).collect();
+        self.prefetch_textures = textures.into_iter().map(|t| normalize_path(&t)).collect();
+        // Loads are queued by `update` once the drawn set is resident.
+        // Until it recounts, assume every texture and every model not
+        // resident is still coming: a stale 0 would let a swap draw an
+        // incomplete destination.
+        self.stats.prefetch_pending = self
+            .prefetch_models
+            .iter()
+            .filter(|m| !self.resident.contains_key(*m))
+            .count()
+            + self.prefetch_textures.len();
+    }
+
+    /// Whether `model`'s triangles are known (it is resident).
+    pub fn has_pick_mesh(&self, model: &str) -> bool {
+        self.picks.contains_key(&normalize_path(model))
+    }
+
+    /// Where the ray `origin + t * dir` first crosses a triangle of
+    /// `model` placed at `xf` (`t` in units of `dir`); `None` when it
+    /// misses or the model is not resident.
+    pub fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {
+        self.picks
+            .get(&normalize_path(model))?
+            .ray_placed(xf, origin, dir)
     }
 
     /// GPU bytes (meshes + textures) to keep resident before evicting
@@ -224,8 +298,9 @@ impl Scene {
         let mut uploaded = 0;
         // Meshes are small: upload all that are ready.
         while let Some(key) = self.ready_models.pop_front() {
-            if let Some(model) = self.models.take(&key) {
-                self.make_resident(r, &key, &model);
+            if let Some(loaded) = self.models.take(&key) {
+                self.picks.insert(key.clone(), Arc::clone(&loaded.pick));
+                self.make_resident(r, &key, &loaded.model);
                 uploaded += 1;
             } else if let AssetState::Failed(e) = self.models.get(&key) {
                 self.stats.models_failed += 1;
@@ -266,23 +341,98 @@ impl Scene {
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
         self.stats.gpu_bytes = self.lru.total();
+        self.stats.prefetch_pending = self.prefetch_pending(r);
         uploaded
     }
 
+    fn prefetch_pending(&self, r: &Renderer) -> usize {
+        let mut n = 0;
+        for m in &self.prefetch_models {
+            match self.resident.get(m) {
+                Some(shapes) => {
+                    n += shapes
+                        .iter()
+                        .flat_map(|s| &s.textures)
+                        .filter(|t| self.texture_coming(r, t))
+                        .count();
+                }
+                None => n += usize::from(!matches!(self.models.get(m), AssetState::Failed(_))),
+            }
+        }
+        n + self
+            .prefetch_textures
+            .iter()
+            .filter(|t| self.texture_coming(r, t))
+            .count()
+    }
+
+    /// A texture not on the GPU yet that is still on its way (not failed,
+    /// not lost to a failed upload).
+    fn texture_coming(&self, r: &Renderer, t: &str) -> bool {
+        !r.has_texture(t)
+            && matches!(
+                self.textures.get(t),
+                AssetState::Unknown | AssetState::Pending | AssetState::Ready(_)
+            )
+    }
+
     /// Marks what the current instances use; re-requests evicted models
-    /// and the missing textures of incomplete materials.
+    /// and the missing textures of incomplete materials. The prefetch set
+    /// is requested only when everything drawn is resident, and only kept
+    /// (and loaded) while the GPU is within budget: over it, prefetched
+    /// assets are evicted before anything drawn.
     fn touch_and_restream(&mut self, r: &Renderer) {
         let mut seen: HashSet<&str> = HashSet::new();
-        for (key, _) in &self.instances {
+        let mut drawn_pending = 0usize;
+        let room = self.lru.total() < self.budget;
+        let open = self.prefetch_open && room;
+        for t in &self.prefetch_textures {
+            if !room {
+                break;
+            }
+            if r.has_texture(t) {
+                self.lru.touch(&Res::Texture(t.clone()), self.frame);
+            } else if open && matches!(self.textures.get(t), AssetState::Unknown) {
+                self.textures.request(t);
+            }
+        }
+        let drawn = self.instances.iter().map(|(k, _)| (k, true));
+        let prefetch = self.prefetch_models.iter().map(|k| (k, false));
+        for (key, is_drawn) in drawn.chain(prefetch) {
+            if !is_drawn && !room {
+                break;
+            }
             if !seen.insert(key) {
                 continue;
             }
             let Some(shapes) = self.resident.get(key) else {
-                if matches!(self.models.get(key), AssetState::Unknown) {
+                let state = self.models.get(key);
+                if is_drawn {
+                    drawn_pending += usize::from(!matches!(state, AssetState::Failed(_)));
+                }
+                if (is_drawn || open) && matches!(state, AssetState::Unknown) {
                     self.models.request(key);
                 }
                 continue;
             };
+            if is_drawn {
+                drawn_pending += shapes
+                    .iter()
+                    .flat_map(|s| &s.textures)
+                    .filter(|t| self.texture_coming(r, t))
+                    .count();
+            }
+            if !is_drawn && !open {
+                // Resident already: keep it, but queue none of its
+                // missing textures yet.
+                self.lru.touch(&Res::Model(key.clone()), self.frame);
+                for s in shapes {
+                    for t in &s.textures {
+                        self.lru.touch(&Res::Texture(t.clone()), self.frame);
+                    }
+                }
+                continue;
+            }
             self.lru.touch(&Res::Model(key.clone()), self.frame);
             for s in shapes {
                 for t in &s.textures {
@@ -296,6 +446,8 @@ impl Scene {
                 }
             }
         }
+        self.prefetch_open = drawn_pending == 0;
+        self.stats.drawn_pending = drawn_pending;
     }
 
     fn evict(&mut self, r: &mut Renderer) {
@@ -313,6 +465,7 @@ impl Scene {
                         }
                     }
                     self.model_bounds.remove(&key);
+                    self.picks.remove(&key);
                     self.models.forget(&key);
                     self.stats.models_resident = self.stats.models_resident.saturating_sub(1);
                     self.stats.models_evicted += 1;

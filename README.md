@@ -80,8 +80,8 @@ initially-disabled and enable-parent references, and whatever scripts enable, di
 or move. With `--no-scripts` only the initially-disabled flag hides a reference. Cell fog (XCLL near/far, colours, power, max) is drawn in every pass and the clear colour is the far fog colour; the formula is documented on `sky_render::Fog`.
 
 WASD to move, Space/C up and down, Shift to go faster, hold a mouse button to look
-around, E activates the reference under the crosshair (sends `OnActivate`), L toggles a
-torch light, Esc quits. Meshes and textures load on worker
+around, E activates the reference under the crosshair (see [Load doors](#load-doors)),
+L toggles a torch light, Esc quits. Meshes and textures load on worker
 threads and appear when they are ready, so the frame loop never waits on IO.
 The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
 `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`;
@@ -129,8 +129,14 @@ work at most 1 ms:
   and lights included;
 - the game clock is the sky's (`--hour`, `--time-scale`) and feeds `GameHour`,
   `GameDaysPassed` and `TimeScale`; the camera is the player;
-- `E` sends `OnActivate` to the reference the crosshair ray enters first (a ray against the
-  bounds of the shown instances, up to 512 units, statics excluded);
+- `E` activates the reference the crosshair ray hits first (up to 512 units, against the
+  triangles of resident models, else their bounds; statics stop the ray but are never picked):
+  the default processing runs (doors open and close and keep their state, locked doors
+  refuse, load doors move the camera, containers, actors and items are logged), then
+  `OnActivate`, then `OnOpen`/`OnClose`; `BlockActivation` skips the default processing.
+  The crosshair's activate prompt ("Open The Bannered Mare", "Search Chest (Locked:
+  Adept)") is logged and shown in the window title, with names from the plugins' string
+  tables;
 - on exit a summary lists script time per frame (p50/p99/max), cells and references handled,
   Papyrus errors and the unbound natives scripts called; `--papyrus-log <file>` writes every
   log entry to a file; `--max-frames N` exits after N frames for timing runs.
@@ -139,6 +145,39 @@ work at most 1 ms:
 # Headless run over the real data (Whiterun's exterior, then the Bannered Mare), no GPU:
 SKYRIM_DATA=... cargo test -p sky-game --release --test scripts_real -- --ignored --nocapture
 ```
+
+### Load doors
+
+Load doors (`XTEL`) need no loading screen. The destination of the load door the camera
+aims at (within 4096 units) or stands by (within 1024) is staged while the player walks
+up: an interior is assembled on a worker, an exterior gets a detached cell stream around
+the arrival point, and their models and textures are made resident without being drawn
+(the worldspace's sky is read on a worker too). Prefetching never delays the current
+view: its loads are queued only once everything drawn is resident, and its assets are
+the first to go when the GPU budget is full. At most two spaces are staged. Going
+through then swaps the spaces in
+one frame: the old space's references unload in the script host and the new ones load,
+lighting, fog, sky and water switch with the worldspace, and the old space stays staged
+for 30 s for the way back. A destination that is not resident yet (`--no-prefetch`, or E
+pressed straight away) fades the frame to black (120 ms) until it is, then fades back
+in; a cell that fails to load counts as settled, and a trip still waiting after 10 s is
+abandoned, so the frame never stays black. A door within the same space only moves the
+camera. The viewer logs the time from E to the swap and to the first destination frame.
+Door swing animations are not played: a door's open state changes at once.
+
+Timings (`SKYRIM_DATA=... cargo test -p sky-game --release --test doors_real -- --ignored
+--nocapture --test-threads 1`, RX 9060 XT, warm file cache), E to first destination frame:
+
+| Trip | Prefetched | Cold |
+|---|---|---|
+| Whiterun → Bannered Mare | 3.1 ms | 58 ms |
+| Bannered Mare → Whiterun | 7.5 ms | 161 ms |
+| Dragonsreach → Dragonsreach basement | 2.2 ms | 42 ms |
+
+Starting in the Bannered Mare (its exit door is prefetched from the spawn point), time
+until everything drawn is resident: 78 ms without prefetch and 82 ms with it (warm file
+cache), 211 ms and 225 ms with a cold one; the prefetch completes afterwards (227 ms
+warm, 643 ms cold).
 
 ## Roadmap
 

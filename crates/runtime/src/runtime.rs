@@ -1,7 +1,7 @@
 //! The runtime: owns the VM and the shared state, attaches scripts and
 //! applies the work natives queue.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use sky_records::quest::{AliasKind, STAGE_SHUT_DOWN};
 use sky_world::World;
 
 use crate::SLICE_OPS;
+use crate::activation::{self, DefaultAction, Facts, Teleport};
 use crate::conditions::LocationLists;
 use crate::error::Result;
 use crate::forms::{EventKind, LeveledAddition};
@@ -34,6 +35,15 @@ pub struct LoadedRef {
     /// Event handlers queued (`OnCellAttach` and `OnLoad`, on the
     /// reference's scripts and those of the aliases holding it).
     pub handlers: usize,
+}
+
+/// What [`Runtime::activate`] did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Activated {
+    /// `OnActivate` handlers queued.
+    pub handlers: usize,
+    /// The default processing.
+    pub action: DefaultAction,
 }
 
 /// A reference's position and angles (radians, as in the records).
@@ -105,6 +115,10 @@ pub struct StartupReport {
     pub data_errors: usize,
 }
 
+/// Player teleports a script queued that the host has not taken yet, at
+/// most; the oldest is dropped past this.
+pub const MAX_QUEUED_TELEPORTS: usize = 8;
+
 /// Game state plus the Papyrus VM, bound together. See the crate docs.
 pub struct Runtime {
     vm: Vm,
@@ -120,6 +134,8 @@ pub struct Runtime {
     deferred: Option<Deferred>,
     /// References known to have no scripts, so a reload skips the lookup.
     scriptless: HashSet<GlobalFormId>,
+    /// Load doors scripts activated for the player, oldest first.
+    teleports: VecDeque<Teleport>,
 }
 
 /// Startup work deferred until every script is attached.
@@ -156,6 +172,7 @@ impl Runtime {
             stats: RuntimeStats::default(),
             deferred: None,
             scriptless: HashSet::new(),
+            teleports: VecDeque::new(),
         }
     }
 
@@ -385,16 +402,67 @@ impl Runtime {
         n
     }
 
-    /// The player pressed the activate key on `target`: sends
-    /// `OnActivate(activator)` like the `Activate` native does without
-    /// "default processing only" (there is no default processing yet).
-    /// Returns how many handlers were queued.
-    pub fn activate(&mut self, target: GlobalFormId, activator: Option<GlobalFormId>) -> usize {
-        let arg = {
-            let mut st = lock(&self.shared);
-            activator.map_or(Value::None, |a| st.form_value(a))
+    /// `activator` (the player for the activate key) activates `target`:
+    /// the default processing runs (unless `BlockActivation` is on; see
+    /// [`DefaultAction`]), then `OnActivate(activator)` goes to the
+    /// target's scripts and aliases, then `OnOpen`/`OnClose` when a door
+    /// swung. A teleport is returned, not applied: moving the player is
+    /// the host's job.
+    pub fn activate(&mut self, target: GlobalFormId, activator: Option<GlobalFormId>) -> Activated {
+        let action = self.default_processing(target, false);
+        let arg = self.activator_value(activator);
+        let handlers = self.send_event(target, "OnActivate", vec![arg.clone()]);
+        self.open_close_events(target, action, arg);
+        Activated { handlers, action }
+    }
+
+    /// The next teleport a script's `Activate` on a load door gave the
+    /// player (the activate key returns its own from [`Runtime::activate`]).
+    pub fn take_player_teleport(&mut self) -> Option<Teleport> {
+        self.teleports.pop_front()
+    }
+
+    fn activator_value(&self, activator: Option<GlobalFormId>) -> Value {
+        let mut st = lock(&self.shared);
+        activator.map_or(Value::None, |a| st.form_value(a))
+    }
+
+    /// Decides and applies the default processing of activating `target`.
+    fn default_processing(&mut self, target: GlobalFormId, ignore_block: bool) -> DefaultAction {
+        let mut st = lock(&self.shared);
+        let Some(r) = st.reference(target) else {
+            return DefaultAction::None;
         };
-        self.send_event(target, "OnActivate", vec![arg])
+        let (sig, base) = (r.signature, r.base);
+        let mut facts = Facts {
+            kind: "Form",
+            blocked: r.activation_blocked,
+            locked: r.locked,
+            lock_level: r.lock_level,
+            open_state: r.open_state,
+            dead: r.starts_dead,
+            teleport: r.teleport,
+        };
+        facts.kind = match &sig {
+            b"ACHR" => "Actor",
+            _ => base.map_or("Form", |b| st.form_type(b)),
+        };
+        let (action, open) = activation::decide(target, &facts, ignore_block);
+        if let Some(state) = open
+            && let Some(r) = st.reference(target)
+        {
+            r.open_state = state;
+        }
+        action
+    }
+
+    fn open_close_events(&mut self, target: GlobalFormId, action: DefaultAction, arg: Value) {
+        let name = match action {
+            DefaultAction::Opened => "OnOpen",
+            DefaultAction::Closed => "OnClose",
+            _ => return,
+        };
+        self.send_event(target, name, vec![arg]);
     }
 
     fn attach_quest(&mut self, q: GlobalFormId, def: &QuestDef, reset: bool) {
@@ -486,12 +554,35 @@ impl Runtime {
             };
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
-                Command::Activate { target, activator } => {
-                    let arg = {
-                        let mut st = lock(&self.shared);
-                        activator.map_or(Value::None, |a| st.form_value(a))
-                    };
-                    self.send_event(target, "OnActivate", vec![arg]);
+                Command::Activate {
+                    target,
+                    activator,
+                    default_only,
+                } => {
+                    let action = self.default_processing(target, default_only);
+                    let arg = self.activator_value(activator);
+                    if !default_only {
+                        self.send_event(target, "OnActivate", vec![arg.clone()]);
+                    }
+                    self.open_close_events(target, action, arg);
+                    if let DefaultAction::Teleport(t) = action {
+                        if activator.is_some_and(|a| a == self.player()) {
+                            if self.teleports.len() >= MAX_QUEUED_TELEPORTS {
+                                self.teleports.pop_front();
+                            }
+                            self.teleports.push_back(t);
+                        } else {
+                            self.vm.host_warning(format!(
+                                "Activate of load door {:08X} by {}: moving actors other \
+                                 than the player through load doors is not supported",
+                                t.door.local_id(),
+                                activator.map_or("nobody".to_owned(), |a| format!(
+                                    "{:08X}",
+                                    a.local_id()
+                                )),
+                            ));
+                        }
+                    }
                 }
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),

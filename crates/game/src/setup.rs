@@ -5,8 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
-use sky_render::{Instance, Lighting, WaterPlane, WaterStyle};
+use anyhow::{Context, Result, anyhow};
+use sky_loadorder::GlobalFormId;
+use sky_render::{Instance, Lighting, PointLight, WaterPlane, WaterStyle};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -33,8 +34,81 @@ pub struct CellSetup {
     pub spawn: Spawn,
     /// References with a missing or undecodable base record.
     pub problems: usize,
+    /// The cell as [`crate::travel`] keeps it.
+    pub interior: InteriorData,
     /// How long assembling took.
     pub elapsed: Duration,
+}
+
+/// One interior cell assembled for the viewer: what [`CellSetup`] carries
+/// besides the plugins and archives, so a load door can bring another
+/// interior in later.
+#[derive(Debug, Clone)]
+pub struct InteriorData {
+    pub cell: GlobalFormId,
+    pub edid: String,
+    /// Every reference, for the script host.
+    pub refs: Vec<adapt::CellRef>,
+    /// Instances and lights by the record flags, without scripts.
+    pub instances: Vec<Instance>,
+    pub lights: Vec<PointLight>,
+    /// Sun, ambient and fog (`XCLL`); no point lights.
+    pub lighting: Lighting,
+    pub water: Option<WaterPlane>,
+    pub spawn: adapt::Spawn,
+    pub problems: usize,
+}
+
+impl InteriorData {
+    /// Model paths of the cell (deduplicated), for prefetching.
+    pub fn models(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .refs
+            .iter()
+            .filter_map(|r| r.draw.as_ref().map(|d| d.model.clone()))
+            .chain(self.instances.iter().map(|i| i.model.clone()))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// Assembles interior `cell` of `world` (on a worker thread: it reads
+/// every reference record of the cell).
+pub fn assemble_interior(
+    world: &World<'_>,
+    cell: GlobalFormId,
+    water: WaterOptions,
+) -> Result<InteriorData> {
+    let scene = world
+        .interior_cell(cell)
+        .with_context(|| format!("assembling cell {cell:?}"))?;
+    let lighting = adapt::cell_lighting(scene.lighting.as_ref());
+    let lights = adapt::point_lights(&scene);
+    let instances = adapt::instances(&scene);
+    let refs = adapt::cell_refs(&scene, &world.cell_refs(scene.id).unwrap_or_default());
+    let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
+        let style = crate::water::style_of(world, w.water_type?)?;
+        let pts = instances
+            .iter()
+            .map(|i| i.transform.w_axis.truncate().truncate());
+        let bounds = pts.fold(None, |b: Option<(glam::Vec2, glam::Vec2)>, p| {
+            Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))
+        });
+        Some(crate::water::interior_plane(w.height, style, bounds))
+    });
+    Ok(InteriorData {
+        cell: scene.id,
+        edid: scene.edid.clone(),
+        refs,
+        instances,
+        lights,
+        lighting,
+        water: water_plane,
+        spawn: adapt::spawn(&scene),
+        problems: scene.problems().count(),
+    })
 }
 
 /// Loads the five masters plus `plugins_txt`, mounts archives and loose files
@@ -66,35 +140,28 @@ pub fn load_cell_with(
         (world, vfs.join())
     });
     let world = Arc::new(world?);
+    // Load doors look cells up from the frame loop: build the tables here.
+    world.prepare_lookups();
     let vfs = vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??;
-    let scene = world
-        .interior(cell)
+    let id = world
+        .interior_id(cell)
+        .ok_or_else(|| anyhow!("no interior cell {cell}"))
         .with_context(|| format!("assembling cell {cell}"))?;
-    let mut lighting = adapt::cell_lighting(scene.lighting.as_ref());
-    lighting.points = adapt::point_lights(&scene);
-    let instances = adapt::instances(&scene);
-    let refs = adapt::cell_refs(&scene, &world.cell_refs(scene.id).unwrap_or_default());
-    let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
-        let style = crate::water::style_of(&world, w.water_type?)?;
-        let pts = instances
-            .iter()
-            .map(|i| i.transform.w_axis.truncate().truncate());
-        let bounds = pts.fold(None, |b: Option<(glam::Vec2, glam::Vec2)>, p| {
-            Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))
-        });
-        Some(crate::water::interior_plane(w.height, style, bounds))
-    });
+    let data = assemble_interior(&world, id, water)?;
+    let mut lighting = data.lighting.clone();
+    lighting.points = data.lights.clone();
     Ok(CellSetup {
-        water: water_plane,
+        water: data.water.clone(),
         mesh_water: crate::water::default_style(&world),
-        edid: scene.edid.clone(),
+        edid: data.edid.clone(),
         vfs: Arc::new(vfs),
-        instances,
-        refs,
+        instances: data.instances.clone(),
+        refs: data.refs.clone(),
         world,
         lighting,
-        spawn: adapt::spawn(&scene),
-        problems: scene.problems().count(),
+        spawn: data.spawn,
+        problems: data.problems,
+        interior: data,
         elapsed: t0.elapsed(),
     })
 }

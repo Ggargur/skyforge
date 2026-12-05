@@ -150,6 +150,29 @@ impl Aabb {
     }
 }
 
+/// The parameter range `(near, far)` (in units of `dir`'s length, `near`
+/// clamped to 0) over which the ray `origin + t * dir` is inside `b`;
+/// `None` when it misses the box or the box is behind the origin. A ray
+/// starting inside the box gives `near = 0`.
+pub fn ray_box(origin: Vec3, dir: Vec3, b: &Aabb) -> Option<(f32, f32)> {
+    let mut near = 0.0f32;
+    let mut far = f32::INFINITY;
+    for axis in 0..3 {
+        let (o, d) = (origin[axis], dir[axis]);
+        let (lo, hi) = (b.min[axis], b.max[axis]);
+        if d.abs() < 1e-12 {
+            if o < lo || o > hi {
+                return None;
+            }
+            continue;
+        }
+        let (t0, t1) = ((lo - o) / d, (hi - o) / d);
+        near = near.max(t0.min(t1));
+        far = far.min(t0.max(t1));
+    }
+    (near <= far).then_some((near, far))
+}
+
 /// GPU-ready geometry of one shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackedMesh {

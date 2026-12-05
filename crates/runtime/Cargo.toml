@@ -18,3 +18,4 @@ thiserror = { workspace = true }
 sky-esp = { path = "../esp", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }
 sky-vfs = { path = "../vfs" }
+sky-world = { path = "../world", features = ["testutil"] }
