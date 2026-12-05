@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use rapier3d::prelude::SharedShape;
 
 use crate::build::{ModelShapes, model_shapes, terrain_shape};
-use crate::collision::{ModelCollision, Motion, Part, model_collision};
-use crate::layers::{LayerMask, blocks_character};
+use crate::collision::{ModelCollision, model_collision};
+use crate::layers::Layers;
 
 /// Reads a model file (a `meshes/...` path) into memory.
 pub type ModelSource = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -61,13 +61,6 @@ pub(crate) enum Done {
     },
 }
 
-/// Whether a part goes into the fixed world the character walks in:
-/// solid for the character, and not simulated (dynamic clutter is not
-/// in the world yet, see the crate docs).
-pub fn is_static_obstacle(mask: LayerMask, part: &Part) -> bool {
-    !part.phantom && part.motion != Motion::Dynamic && blocks_character(mask, part.layer)
-}
-
 pub(crate) struct Loader {
     jobs: Option<Sender<Job>>,
     done: Receiver<Done>,
@@ -99,16 +92,13 @@ fn load_model(
     Ok(m)
 }
 
-fn run(job: Job, source: &ModelSource, cache: &Cache, mask: LayerMask) -> Done {
+fn run(job: Job, source: &ModelSource, cache: &Cache, layers: Layers) -> Done {
     let t = Instant::now();
     match job {
         Job::Model(key) => {
             let shapes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                load_model(source, cache, &key.path).map(|m| {
-                    Arc::new(model_shapes(&m, key.scale(), |p| {
-                        is_static_obstacle(mask, p)
-                    }))
-                })
+                load_model(source, cache, &key.path)
+                    .map(|m| Arc::new(model_shapes(&m, key.scale(), |p| layers.role(p))))
             }))
             .unwrap_or_else(|_| Err(format!("{}: collision builder panicked", key.path)));
             Done::Model {
@@ -135,7 +125,7 @@ fn run(job: Job, source: &ModelSource, cache: &Cache, mask: LayerMask) -> Done {
 }
 
 impl Loader {
-    pub(crate) fn new(source: ModelSource, threads: usize, mask: LayerMask) -> Loader {
+    pub(crate) fn new(source: ModelSource, threads: usize, layers: Layers) -> Loader {
         let (job_tx, job_rx) = channel::<Job>();
         let (done_tx, done_rx) = channel();
         let job_rx = Arc::new(Mutex::new(job_rx));
@@ -153,7 +143,7 @@ impl Loader {
                             Err(_) => return,
                         };
                         let Ok(job) = job else { return };
-                        if tx.send(run(job, &source, &cache, mask)).is_err() {
+                        if tx.send(run(job, &source, &cache, layers)).is_err() {
                             return;
                         }
                     }

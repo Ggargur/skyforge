@@ -45,6 +45,14 @@ pub fn model_matrix(t: &Transform) -> Mat4 {
     )
 }
 
+/// The stored Euler angles (see [`model_matrix`]; clockwise-positive,
+/// `R = Rz(-z) * Ry(-y) * Rx(-x)`) of an orientation: the inverse of the
+/// rotation part of [`model_matrix`].
+pub fn angle_of(q: glam::Quat) -> [f32; 3] {
+    let (a, b, c) = q.to_euler(glam::EulerRot::ZYX);
+    [-c, -b, -a]
+}
+
 /// Whether a reference is drawn: only the initially-disabled flag is
 /// honoured (see the module docs).
 pub fn is_visible(flags: &RefFlags) -> bool {
@@ -214,6 +222,8 @@ pub struct CellRef {
     pub base: Option<GlobalFormId>,
     /// `XTEL`: set on load doors.
     pub teleport: Option<DoorLink>,
+    /// The base object is a door: its collision follows its open state.
+    pub door: bool,
 }
 
 impl CellRef {
@@ -227,6 +237,7 @@ impl CellRef {
             activatable: true,
             base: None,
             teleport: None,
+            door: false,
         }
     }
 
@@ -263,6 +274,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         r.activatable = !matches!(&i.base_type.0, b"STAT" | b"SCOL");
         r.base = Some(i.base);
         r.teleport = i.teleport;
+        r.door = &i.base_type.0 == b"DOOR";
     }
     for l in &scene.lights {
         let r = entry(l.reference, &mut out);
@@ -496,6 +508,30 @@ mod tests {
         assert!(point_light(&light(512, None, c, true)).is_none());
         assert!(point_light(&light(0, None, c, false)).is_none());
         assert!(point_light(&light(512, None, 0, false)).is_none());
+    }
+
+    #[test]
+    fn angles_round_trip_through_the_model_matrix() {
+        for rot in [
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.2],
+            [0.3, -0.4, 2.5],
+            [-1.0, 0.7, -3.0],
+            [0.1, 1.2, 0.5],
+        ] {
+            let t = Transform {
+                position: [1.0, 2.0, 3.0],
+                rotation: rot,
+                scale: 1.0,
+            };
+            let m = model_matrix(&t);
+            let q = glam::Quat::from_mat4(&m);
+            let back = model_matrix(&Transform {
+                rotation: angle_of(q),
+                ..t
+            });
+            assert!(back.abs_diff_eq(m, 1e-4), "{rot:?} -> {:?}", angle_of(q));
+        }
     }
 
     fn inst(

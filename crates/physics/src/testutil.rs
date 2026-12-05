@@ -4,7 +4,7 @@
 use sky_nif::Nif;
 
 #[derive(Default)]
-pub(crate) struct Bytes(pub Vec<u8>);
+pub struct Bytes(pub Vec<u8>);
 
 impl Bytes {
     pub fn u8(&mut self, v: u8) -> &mut Self {
@@ -42,24 +42,84 @@ impl Bytes {
     }
 }
 
-/// A `bhkRigidBody(T)` body: shape, layer, translation (Havok units),
-/// mass and motion system; identity rotation.
-pub(crate) fn rigid_body(shape: i32, layer: u8, t: [f32; 3], mass: f32, motion: u8) -> Vec<u8> {
-    let mut w = Bytes::default();
-    w.i32(shape).u8(layer).u8(0).u16(0).zeros(20);
-    w.u8(1).u8(0).u16(0xffff);
-    w.u32(0).u8(layer).u8(0).u16(0).zeros(8);
-    w.u8(1).u8(0).u16(0xffff);
-    w.f32s(&t).f32s(&[0.0]);
-    w.f32s(&[0.0, 0.0, 0.0, 1.0]);
-    w.f32s(&[0.0; 8]).f32s(&[0.0; 12]).f32s(&[0.0; 4]);
-    w.f32s(&[mass, 0.1, 0.05, 1.0, 1.0, 0.5, 0.0, 0.4, 104.4, 31.57, 0.15]);
-    w.u8(motion).u8(1).u8(1).u8(4).zeros(4).zeros(12);
-    w.refs(&[]).u16(0);
-    w.0
+/// What a synthetic `bhkRigidBody(T)` carries.
+#[derive(Clone, Copy)]
+pub struct Body {
+    pub shape: i32,
+    pub layer: u8,
+    /// The filter's flags byte (bit 7: no collision).
+    pub flags: u8,
+    pub translation: [f32; 3],
+    pub mass: f32,
+    pub motion: u8,
+    pub friction: f32,
+    pub restitution: f32,
+    pub linear_damping: f32,
+    pub angular_damping: f32,
+    pub gravity_factor: f32,
 }
 
-pub(crate) struct NifWriter {
+impl Body {
+    pub fn new(shape: i32, layer: u8, mass: f32, motion: u8) -> Body {
+        Body {
+            shape,
+            layer,
+            flags: 0,
+            translation: [0.0; 3],
+            mass,
+            motion,
+            friction: 0.5,
+            restitution: 0.4,
+            linear_damping: 0.1,
+            angular_damping: 0.05,
+            gravity_factor: 1.0,
+        }
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut w = Bytes::default();
+        w.i32(self.shape)
+            .u8(self.layer)
+            .u8(self.flags)
+            .u16(0)
+            .zeros(20);
+        w.u8(1).u8(0).u16(0xffff);
+        w.u32(0).u8(self.layer).u8(self.flags).u16(0).zeros(8);
+        w.u8(1).u8(0).u16(0xffff);
+        w.f32s(&self.translation).f32s(&[0.0]);
+        w.f32s(&[0.0, 0.0, 0.0, 1.0]);
+        w.f32s(&[0.0; 8]).f32s(&[0.0; 12]).f32s(&[0.0; 4]);
+        w.f32s(&[
+            self.mass,
+            self.linear_damping,
+            self.angular_damping,
+            1.0,
+            self.gravity_factor,
+            self.friction,
+            0.0,
+            self.restitution,
+            104.4,
+            31.57,
+            0.15,
+        ]);
+        w.u8(self.motion).u8(1).u8(1).u8(4).zeros(4).zeros(12);
+        w.refs(&[]).u16(0);
+        w.0
+    }
+}
+
+/// A `bhkRigidBody(T)` body: shape, layer, translation (Havok units),
+/// mass and motion system; identity rotation.
+pub fn rigid_body(shape: i32, layer: u8, t: [f32; 3], mass: f32, motion: u8) -> Vec<u8> {
+    Body {
+        translation: t,
+        ..Body::new(shape, layer, mass, motion)
+    }
+    .bytes()
+}
+
+#[derive(Default)]
+pub struct NifWriter {
     blocks: Vec<(String, Vec<u8>)>,
 }
 
@@ -144,8 +204,14 @@ impl NifWriter {
     }
 
     pub fn cms(&mut self, data: i32) -> i32 {
+        self.cms_scaled(data, [1.0, 1.0, 1.0])
+    }
+
+    pub fn cms_scaled(&mut self, data: i32, scale: [f32; 3]) -> i32 {
         let mut w = Bytes::default();
-        w.i32(0).u32(0).f32s(&[0.005, 0.0, 1.0, 1.0, 1.0, 0.0]);
+        w.i32(0)
+            .u32(0)
+            .f32s(&[0.005, 0.0, scale[0], scale[1], scale[2], 0.0]);
         w.f32s(&[0.005, 1.0, 1.0, 1.0, 0.0]).i32(data);
         self.block("bhkCompressedMeshShape", w.0)
     }
@@ -161,11 +227,24 @@ impl NifWriter {
     }
 
     pub fn cms_data_grid(&mut self, verts: &[[u16; 3]], strips: &[u16], indices: &[u16]) -> i32 {
+        self.cms_data_grid_layer(verts, strips, indices, 1, 0)
+    }
+
+    /// Like [`NifWriter::cms_data_grid`] with the chunk's material filter
+    /// on `layer` with `flags`.
+    pub fn cms_data_grid_layer(
+        &mut self,
+        verts: &[[u16; 3]],
+        strips: &[u16],
+        indices: &[u16],
+        layer: u8,
+        flags: u8,
+    ) -> i32 {
         let mut w = Bytes::default();
         w.u32(17).u32(18).u32(0x3ffff).u32(0x1ffff).f32s(&[0.001]);
         w.f32s(&[0.0; 4]).f32s(&[1.0; 4]).u8(0).u8(1);
         w.u32(0).u32(0).u32(0);
-        w.u32(1).u32(0).u8(1).u8(0).u16(0);
+        w.u32(1).u32(0).u8(layer).u8(flags).u16(0);
         w.u32(0);
         w.u32(1).f32s(&[0.0; 4]).f32s(&[0.0, 0.0, 0.0, 1.0]);
         w.u32(0).u32(0);

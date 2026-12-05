@@ -45,8 +45,10 @@ use sky_game::adapt::{EYE_HEIGHT, Spawn};
 use sky_game::boot::{Booted, GameLog, spawn_boot};
 use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
+use sky_game::keys::{KeyAction, apply_key};
 use sky_game::names::{DEFAULT_LANGUAGE, Names};
 use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
+use sky_game::pick::{CollisionRays, NoCollision};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::CellSetup;
 use sky_game::sink::SceneSink;
@@ -847,17 +849,31 @@ impl App {
             },
             &input,
         );
+        // Simulated clutter and triggers report to the scene and scripts.
+        if let Some(rig) = self.rig.as_mut() {
+            let poses = rig.sync(scene);
+            sc.host.bodies_moved(&poses);
+            let events = rig.take_trigger_events();
+            sc.host.trigger_events(&events);
+        }
         if let Some(points) = sc.host.take_lights() {
             self.lighting.points = points;
         }
+        let no_collision = NoCollision;
+        let collision: &dyn CollisionRays = match &self.rig {
+            Some(r) => &r.world,
+            None => &no_collision,
+        };
         let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
         if let Some(pressed) = self.activate.take()
             && !waiting
         {
-            match sc
-                .host
-                .activate(self.camera.position, self.camera.forward(), scene)
-            {
+            match sc.host.activate_with(
+                self.camera.position,
+                self.camera.forward(),
+                scene,
+                collision,
+            ) {
                 Some(a) => {
                     eprintln!(
                         "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
@@ -890,10 +906,11 @@ impl App {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
             let prompt = sc
                 .host
-                .prompt(
+                .prompt_with(
                     self.camera.position,
                     self.camera.forward(),
                     scene,
+                    collision,
                     world,
                     names,
                 )
@@ -926,8 +943,11 @@ impl App {
         {
             let mut scene = Scene::with_options(Arc::clone(vfs), self.threads, self.model_options);
             if let (Some(p), Some(_)) = (self.physics, self.spawn) {
-                let world =
-                    CollisionWorld::new(vfs_source(Arc::clone(vfs)), self.threads.min(4), p.layers);
+                let world = CollisionWorld::with_layers(
+                    vfs_source(Arc::clone(vfs)),
+                    self.threads.min(4),
+                    p.layers,
+                );
                 let mut rig = Rig::new(
                     world,
                     p.player(),
@@ -1187,29 +1207,15 @@ impl App {
         }
     }
 
-    fn key(&mut self, code: KeyCode, pressed: bool, el: &ActiveEventLoop) {
+    fn key(&mut self, code: KeyCode, pressed: bool, repeat: bool, el: &ActiveEventLoop) {
         let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
-        if walking && code == KeyCode::Space {
-            self.jump |= pressed;
-            return;
-        }
-        if code == KeyCode::KeyF && pressed {
-            self.toggle_fly();
-            return;
-        }
-        let i = &mut self.input;
-        match code {
-            KeyCode::KeyW => i.forward = pressed,
-            KeyCode::KeyS => i.back = pressed,
-            KeyCode::KeyA => i.left = pressed,
-            KeyCode::KeyD => i.right = pressed,
-            KeyCode::Space => i.up = pressed,
-            KeyCode::KeyC | KeyCode::ControlLeft => i.down = pressed,
-            KeyCode::ShiftLeft | KeyCode::ShiftRight => i.fast = pressed,
-            KeyCode::KeyL if pressed => self.torch = !self.torch,
-            KeyCode::KeyE if pressed => self.activate = Some(Instant::now()),
-            KeyCode::Escape if pressed => el.exit(),
-            _ => {}
+        match apply_key(&mut self.input, code, pressed, repeat, walking) {
+            KeyAction::None => {}
+            KeyAction::Jump => self.jump = true,
+            KeyAction::ToggleFly => self.toggle_fly(),
+            KeyAction::ToggleTorch => self.torch = !self.torch,
+            KeyAction::Activate => self.activate = Some(Instant::now()),
+            KeyAction::Exit => el.exit(),
         }
     }
 }
@@ -1239,7 +1245,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.key(code, event.state == ElementState::Pressed, el);
+                    self.key(code, event.state == ElementState::Pressed, event.repeat, el);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {

@@ -284,6 +284,75 @@ fn statics_hide_what_is_behind_them_from_the_crosshair() {
     );
 }
 
+// ------------------------------------------------- collision and doors
+
+#[test]
+fn a_door_has_no_collision_while_it_is_open() {
+    let (_, mut h, mut s, _) = inn_host();
+    let swing = gid(fx::INN_SWING_DOOR);
+    // The swing door stands at x 200; start closed (nothing was switched).
+    assert_eq!(s.collision.get(&swing.0), None);
+    let from = Vec3::new(50.0, 0.0, 0.0);
+    let a = h.activate(from, Vec3::X, &s).expect("activation");
+    assert_eq!(a.target, swing);
+    assert_eq!(a.action, DefaultAction::Opened);
+    h.frame(&mut s, &input(Vec3::ZERO));
+    assert_eq!(
+        s.collision.get(&swing.0),
+        Some(&false),
+        "open: no collision"
+    );
+    let a = h.activate(from, Vec3::X, &s).expect("activation");
+    assert_eq!(a.action, DefaultAction::Closed);
+    h.frame(&mut s, &input(Vec3::ZERO));
+    assert_eq!(s.collision.get(&swing.0), Some(&true), "closed again");
+}
+
+#[test]
+fn a_door_that_loads_open_loads_without_collision() {
+    let w = world();
+    let data = inn(&w);
+    let mut h = host(&w);
+    let mut s = scene();
+    let swing = gid(fx::INN_SWING_DOOR);
+    // A script (or the save) opened it before its cell loaded.
+    h.runtime_mut().expect("runtime").reference_loaded(swing);
+    h.runtime_mut().expect("runtime").activate(swing, None);
+    h.runtime_mut().expect("runtime").take_open_changes();
+    h.cell_loaded(CellKey::Interior, data.refs.clone());
+    settle(&mut h, &mut s, Vec3::ZERO);
+    assert_eq!(s.collision.get(&swing.0), Some(&false));
+    // The other doors are closed: untouched.
+    assert_eq!(s.collision.get(&gid(fx::INN_FRONT_DOOR).0), None);
+}
+
+/// Collision by reference: a fixed answer each.
+struct Rays(std::collections::HashMap<u64, Option<f32>>);
+
+impl sky_game::pick::CollisionRays for Rays {
+    fn ray(&self, key: u64, _: Vec3, _: Vec3, _: f32) -> Option<Option<f32>> {
+        self.0.get(&key).copied()
+    }
+}
+
+#[test]
+fn collision_stops_the_crosshair_where_triangles_are_unknown() {
+    let (_, h, s, _) = inn_host();
+    let from = Vec3::new(50.0, 0.0, 0.0);
+    // No wall triangles: the swing door is picked through the wall.
+    assert_eq!(
+        h.pick(from, Vec3::X, &s).map(|p| p.0),
+        Some(gid(fx::INN_SWING_DOOR))
+    );
+    // With the wall's collision in the way, it is not.
+    let rays = Rays([(gid(fx::INN_WALL).0, Some(50.0))].into());
+    assert_eq!(h.pick_with(from, Vec3::X, &s, &rays), None);
+    // The door's own collision decides where it is reached.
+    let rays = Rays([(gid(fx::INN_SWING_DOOR).0, Some(150.0))].into());
+    let (id, t) = h.pick_with(from, Vec3::X, &s, &rays).expect("hit");
+    assert_eq!((id, t), (gid(fx::INN_SWING_DOOR), 150.0));
+}
+
 // --------------------------------------------------------- travel
 
 fn cfg(prefetch: bool) -> TravelConfig {

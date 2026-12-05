@@ -9,14 +9,15 @@
 //! ignored, as nif.xml documents and NifSkope does.
 
 use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
-use sky_nif::{Block, CompressedMeshData, HavokShape, Nif, Ref, RigidBody, motion};
+use sky_nif::{Block, CompressedMeshData, HavokFilter, HavokShape, Nif, Ref, RigidBody, motion};
 
 use crate::units::HAVOK_SCALE;
 
 /// How a body moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Motion {
     /// Never moves (statics, architecture, furniture).
+    #[default]
     Fixed,
     /// Moved by animation, not by forces (doors, traps).
     Keyframed,
@@ -64,8 +65,32 @@ impl Piece {
     }
 }
 
+/// How a simulated body behaves, from the body's construction info.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyParams {
+    pub friction: f32,
+    pub restitution: f32,
+    pub linear_damping: f32,
+    pub angular_damping: f32,
+    /// Multiplier of gravity on this body.
+    pub gravity_factor: f32,
+}
+
+impl Default for BodyParams {
+    /// The values vanilla bodies are authored with.
+    fn default() -> Self {
+        BodyParams {
+            friction: 0.5,
+            restitution: 0.4,
+            linear_damping: 0.1,
+            angular_damping: 0.05,
+            gravity_factor: 1.0,
+        }
+    }
+}
+
 /// One rigid body or phantom of a model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Part {
     /// Collision layer of the body's filter.
     pub layer: u8,
@@ -74,6 +99,10 @@ pub struct Part {
     pub mass: f32,
     /// A phantom (`bhkSimpleShapePhantom`): reports overlaps, never blocks.
     pub phantom: bool,
+    /// The filter's "no collision" flag (markers, animation objects and
+    /// effects carry it): the part collides with nothing.
+    pub no_collision: bool,
+    pub body: BodyParams,
     pub pieces: Vec<Piece>,
 }
 
@@ -155,34 +184,72 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                 };
                 let mut pieces = Vec::new();
                 shape_pieces(nif, rb.shape, xf, 0, &mut pieces);
-                if !pieces.is_empty() {
-                    parts.push(Part {
-                        layer: rb.filter.layer,
-                        motion: motion_of(rb),
-                        mass: rb.mass,
-                        phantom: false,
-                        pieces,
-                    });
-                }
+                let base = Part {
+                    layer: rb.filter.layer,
+                    motion: motion_of(rb),
+                    mass: rb.mass,
+                    phantom: false,
+                    no_collision: rb.filter.no_collision(),
+                    body: BodyParams {
+                        friction: rb.friction,
+                        restitution: rb.restitution,
+                        linear_damping: rb.linear_damping,
+                        angular_damping: rb.angular_damping,
+                        gravity_factor: rb.gravity_factor,
+                    },
+                    pieces: Vec::new(),
+                };
+                parts.extend(split_by_filter(base, pieces));
             }
             Some(Block::Phantom(p)) => {
                 let xf = node * Affine3A::from_mat4(Mat4::from_cols_array(&p.transform));
                 let mut pieces = Vec::new();
                 shape_pieces(nif, p.shape, xf, 0, &mut pieces);
-                if !pieces.is_empty() {
-                    parts.push(Part {
-                        layer: p.filter.layer,
-                        motion: Motion::Fixed,
-                        mass: 0.0,
-                        phantom: true,
-                        pieces,
-                    });
-                }
+                let base = Part {
+                    layer: p.filter.layer,
+                    phantom: true,
+                    no_collision: p.filter.no_collision(),
+                    ..Part::default()
+                };
+                parts.extend(split_by_filter(base, pieces));
             }
             _ => {}
         }
     }
     ModelCollision { parts }
+}
+
+/// A piece with the filter that overrides its body's, when the shape
+/// carries its own (the materials of a compressed mesh).
+type Tagged = (Piece, Option<HavokFilter>);
+
+/// The parts of one body: its pieces, except those whose own filter puts
+/// them on another layer (or switches collision off), which become
+/// fixed parts of their own. Nothing when there are no pieces.
+fn split_by_filter(base: Part, pieces: Vec<Tagged>) -> Vec<Part> {
+    let key = |f: &HavokFilter| (f.layer, f.no_collision());
+    let own = (base.layer, base.no_collision);
+    let mut parts: Vec<Part> = Vec::new();
+    for (piece, filter) in pieces {
+        let k = filter.as_ref().map_or(own, key);
+        if let Some(p) = parts.iter_mut().find(|p| (p.layer, p.no_collision) == k) {
+            p.pieces.push(piece);
+            continue;
+        }
+        let mut p = if k == own {
+            base.clone()
+        } else {
+            Part {
+                layer: k.0,
+                no_collision: k.1,
+                phantom: base.phantom,
+                ..Part::default()
+            }
+        };
+        p.pieces.push(piece);
+        parts.push(p);
+    }
+    parts
 }
 
 fn mesh_piece(verts: &[[f32; 3]], tris: Vec<[u32; 3]>, xf: Affine3A) -> Option<Piece> {
@@ -199,9 +266,25 @@ fn mesh_piece(verts: &[[f32; 3]], tris: Vec<[u32; 3]>, xf: Affine3A) -> Option<P
     })
 }
 
-fn cms_piece(data: &CompressedMeshData, xf: Affine3A) -> Option<Piece> {
-    let (verts, tris) = data.triangles();
-    mesh_piece(&verts, tris, xf)
+/// The pieces of a compressed mesh, one per material, each tagged with
+/// the material's filter. `scale` is the shape's own scale (1 in vanilla).
+fn cms_pieces(data: &CompressedMeshData, xf: Affine3A, scale: [f32; 4], out: &mut Vec<Tagged>) {
+    let k = Vec3::new(scale[0], scale[1], scale[2]);
+    let k = if k.is_finite() && k.min_element() > 0.0 {
+        k
+    } else {
+        Vec3::ONE
+    };
+    let xf = xf * Affine3A::from_scale(k);
+    for g in data.triangles_by_material() {
+        let filter = g
+            .material
+            .and_then(|m| data.chunk_materials.get(m))
+            .map(|m| m.filter);
+        if let Some(p) = mesh_piece(&g.vertices, g.triangles, xf) {
+            out.push((p, filter));
+        }
+    }
 }
 
 /// Twelve points around each end of a cylinder: a hull close to it.
@@ -222,7 +305,7 @@ fn cylinder_points(a: Vec3, b: Vec3, radius: f32) -> Vec<Vec3> {
     out
 }
 
-fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec<Piece>) {
+fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec<Tagged>) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -231,25 +314,34 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
     };
     let s = scale_of(&xf);
     match shape {
-        HavokShape::Sphere { radius, .. } => out.push(Piece::Ball {
-            center: xf.transform_point3(Vec3::ZERO),
-            radius: radius * s,
-        }),
+        HavokShape::Sphere { radius, .. } => out.push((
+            Piece::Ball {
+                center: xf.transform_point3(Vec3::ZERO),
+                radius: radius * s,
+            },
+            None,
+        )),
         HavokShape::Box {
             radius,
             half_extents,
             ..
-        } => out.push(Piece::Cuboid {
-            rotation: rotation_of(&xf),
-            center: xf.transform_point3(Vec3::ZERO),
-            half_extents: Vec3::from(*half_extents) * s,
-            border: radius * s,
-        }),
-        HavokShape::Capsule { radius, a, b, .. } => out.push(Piece::Capsule {
-            a: xf.transform_point3(Vec3::from(*a)),
-            b: xf.transform_point3(Vec3::from(*b)),
-            radius: radius * s,
-        }),
+        } => out.push((
+            Piece::Cuboid {
+                rotation: rotation_of(&xf),
+                center: xf.transform_point3(Vec3::ZERO),
+                half_extents: Vec3::from(*half_extents) * s,
+                border: radius * s,
+            },
+            None,
+        )),
+        HavokShape::Capsule { radius, a, b, .. } => out.push((
+            Piece::Capsule {
+                a: xf.transform_point3(Vec3::from(*a)),
+                b: xf.transform_point3(Vec3::from(*b)),
+                radius: radius * s,
+            },
+            None,
+        )),
         HavokShape::Cylinder {
             radius,
             a,
@@ -263,23 +355,29 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                 *cylinder_radius,
             );
             if !pts.is_empty() {
-                out.push(Piece::Convex {
-                    points: pts.iter().map(|p| xf.transform_point3(*p)).collect(),
-                    border: radius * s,
-                });
+                out.push((
+                    Piece::Convex {
+                        points: pts.iter().map(|p| xf.transform_point3(*p)).collect(),
+                        border: radius * s,
+                    },
+                    None,
+                ));
             }
         }
         HavokShape::ConvexVertices {
             radius, vertices, ..
         } => {
             if vertices.len() >= 4 {
-                out.push(Piece::Convex {
-                    points: vertices
-                        .iter()
-                        .map(|v| xf.transform_point3(Vec3::new(v[0], v[1], v[2])))
-                        .collect(),
-                    border: radius * s,
-                });
+                out.push((
+                    Piece::Convex {
+                        points: vertices
+                            .iter()
+                            .map(|v| xf.transform_point3(Vec3::new(v[0], v[1], v[2])))
+                            .collect(),
+                        border: radius * s,
+                    },
+                    None,
+                ));
             }
         }
         HavokShape::Transform {
@@ -294,9 +392,9 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
             }
         }
         HavokShape::MoppBvTree { shape, .. } => shape_pieces(nif, *shape, xf, depth + 1, out),
-        HavokShape::CompressedMesh { data, .. } => {
+        HavokShape::CompressedMesh { data, scale, .. } => {
             if let Some(d) = nif.get_ref::<CompressedMeshData>(*data) {
-                out.extend(cms_piece(d, xf));
+                cms_pieces(d, xf, *scale, out);
             }
         }
         HavokShape::NiTriStrips { strips, scale, .. } => {
@@ -312,7 +410,7 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                         .filter(|t| t.iter().all(|&i| usize::from(i) < d.vertices.len()))
                         .map(|t| t.map(u32::from))
                         .collect();
-                    out.extend(mesh_piece(&d.vertices, tris, xf * k));
+                    out.extend(mesh_piece(&d.vertices, tris, xf * k).map(|p| (p, None)));
                 }
             }
         }
@@ -322,7 +420,7 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{NifWriter, rigid_body};
+    use crate::testutil::{Body, NifWriter, rigid_body};
 
     fn approx(a: Vec3, b: Vec3) -> bool {
         (a - b).abs().max_element() < 1e-4
@@ -430,5 +528,138 @@ mod tests {
             model_collision(&w.parse()).parts[0].motion,
             Motion::Keyframed
         );
+    }
+
+    #[test]
+    fn the_no_collision_flag_is_kept() {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        let body = Body {
+            flags: 0x81,
+            ..Body::new(3, 4, 5.0, 3)
+        };
+        w.block("bhkRigidBody", body.bytes());
+        w.sphere(0.5);
+        let p = &model_collision(&w.parse()).parts[0];
+        assert!(p.no_collision);
+        assert_eq!(p.layer, 4);
+    }
+
+    #[test]
+    fn body_parameters_come_from_the_construction_info() {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        let body = Body {
+            friction: 0.8,
+            restitution: 0.15,
+            linear_damping: 0.3,
+            angular_damping: 0.2,
+            gravity_factor: 0.5,
+            ..Body::new(3, 4, 5.0, 3)
+        };
+        w.block("bhkRigidBody", body.bytes());
+        w.sphere(0.5);
+        let p = &model_collision(&w.parse()).parts[0];
+        assert!(!p.no_collision);
+        assert_eq!(
+            p.body,
+            BodyParams {
+                friction: 0.8,
+                restitution: 0.15,
+                linear_damping: 0.3,
+                angular_damping: 0.2,
+                gravity_factor: 0.5,
+            }
+        );
+    }
+
+    /// A body (layer 1) over a 1 m quad whose compressed mesh has the
+    /// given scale and material filter.
+    fn cms_body(scale: [f32; 3], layer: u8, flags: u8) -> ModelCollision {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+        w.cms_scaled(4, scale);
+        w.cms_data_grid_layer(
+            &[[0, 0, 0], [1000, 0, 0], [0, 1000, 0], [1000, 1000, 0]],
+            &[4],
+            &[0, 1, 2, 3],
+            layer,
+            flags,
+        );
+        model_collision(&w.parse())
+    }
+
+    #[test]
+    fn compressed_mesh_scale_applies() {
+        let m = cms_body([2.0, 3.0, 1.0], 1, 0);
+        let Piece::Mesh { vertices, .. } = &m.parts[0].pieces[0] else {
+            panic!("not a mesh");
+        };
+        let max = vertices.iter().fold(Vec3::ZERO, |a, v| a.max(*v));
+        assert!(approx(max, Vec3::new(2.0, 3.0, 0.0)), "{max}");
+        // A degenerate scale is ignored.
+        let m = cms_body([0.0, 0.0, 0.0], 1, 0);
+        let Piece::Mesh { vertices, .. } = &m.parts[0].pieces[0] else {
+            panic!("not a mesh");
+        };
+        let max = vertices.iter().fold(Vec3::ZERO, |a, v| a.max(*v));
+        assert!(approx(max, Vec3::new(1.0, 1.0, 0.0)), "{max}");
+    }
+
+    #[test]
+    fn compressed_mesh_material_filters_override_the_body_layer() {
+        // Same layer as the body: one part.
+        let m = cms_body([1.0; 3], 1, 0);
+        assert_eq!(m.parts.len(), 1);
+        assert_eq!((m.parts[0].layer, m.parts[0].no_collision), (1, false));
+        // The material puts the mesh on the trigger layer.
+        let m = cms_body([1.0; 3], 12, 0);
+        assert_eq!(m.parts.len(), 1);
+        assert_eq!(m.parts[0].layer, 12);
+        // Or switches collision off.
+        let m = cms_body([1.0; 3], 1, 0x80);
+        assert!(m.parts[0].no_collision);
+    }
+
+    #[test]
+    fn pieces_with_other_filters_split_into_parts() {
+        let own = Part {
+            layer: 1,
+            mass: 3.0,
+            motion: Motion::Dynamic,
+            ..Part::default()
+        };
+        let ball = Piece::Ball {
+            center: Vec3::ZERO,
+            radius: 1.0,
+        };
+        let other = HavokFilter {
+            layer: 12,
+            flags: 0,
+            group: 0,
+        };
+        let same = HavokFilter {
+            layer: 1,
+            flags: 0,
+            group: 0,
+        };
+        let parts = split_by_filter(
+            own,
+            vec![
+                (ball.clone(), None),
+                (ball.clone(), Some(other)),
+                (ball.clone(), Some(same)),
+                (ball, Some(other)),
+            ],
+        );
+        assert_eq!(parts.len(), 2);
+        assert_eq!((parts[0].layer, parts[0].pieces.len()), (1, 2));
+        assert_eq!(parts[0].motion, Motion::Dynamic);
+        assert_eq!((parts[1].layer, parts[1].pieces.len()), (12, 2));
+        assert_eq!((parts[1].motion, parts[1].mass), (Motion::Fixed, 0.0));
     }
 }

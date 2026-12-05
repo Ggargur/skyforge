@@ -19,6 +19,7 @@ use sky_game::sky::SkyClock;
 use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 use sky_papyrus::MemorySource;
 use sky_papyrus::testutil::{Func, Script};
+use sky_physics::{PLAYER, PoseUpdate, TriggerEvent};
 use sky_render::Aabb;
 use sky_runtime::{Message, Runtime};
 use sky_world::{Transform, World};
@@ -238,6 +239,16 @@ fn scripts() -> Vec<Script> {
             .func("", "OnUnload", event(&trace("unload")))
             .func(
                 "",
+                "OnTriggerEnter",
+                event(&trace("enter")).params(&[("a", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "OnTriggerLeave",
+                event(&trace("leave")).params(&[("a", "ObjectReference")]),
+            )
+            .func(
+                "",
                 "OnLoad",
                 Func::new("None")
                     .locals(&[("::NoneVar", "None"), ("s", "String")])
@@ -288,6 +299,7 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
         activatable: model.contains("lever"),
         base: None,
         teleport: None,
+        door: false,
     }
 }
 
@@ -573,4 +585,76 @@ fn the_player_follows_the_camera() {
     assert_eq!(p.position, [10.0, 20.0, 30.0]);
     // Yaw 0 looks along +X, which is a compass heading of 90 degrees.
     assert!((p.angle[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+}
+
+// ----------------------------------------------------- physics feedback
+
+#[test]
+fn every_reference_reaches_the_scene_under_its_id() {
+    let (_, scene, _) = started();
+    assert!(scene.keyed.contains(&gid(LEVER).0));
+    assert!(scene.keyed.contains(&gid(WATCHED).0));
+    assert!(!scene.keyed.contains(&gid(HIDDEN).0), "disabled: not shown");
+}
+
+#[test]
+fn trigger_events_reach_the_scripts_of_the_trigger() {
+    let (mut host, mut scene, _) = started();
+    traces(&mut host);
+    let event = |entered, occupant| TriggerEvent {
+        trigger: gid(WATCHED).0,
+        occupant,
+        entered,
+    };
+    assert_eq!(host.trigger_events(&[event(true, PLAYER)]), 1);
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["enter"]);
+    assert_eq!(host.trigger_events(&[event(false, PLAYER)]), 1);
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["leave"]);
+    // A trigger that is not loaded, or a reference with no handler.
+    let gone = TriggerEvent {
+        trigger: gid(0xFFF).0,
+        occupant: PLAYER,
+        entered: true,
+    };
+    assert_eq!(host.trigger_events(&[gone]), 0);
+    let lever = TriggerEvent {
+        trigger: gid(LEVER).0,
+        ..event(true, PLAYER)
+    };
+    assert_eq!(host.trigger_events(&[lever]), 0);
+}
+
+#[test]
+fn a_simulated_reference_tells_the_runtime_where_it_is() {
+    let (mut host, mut scene, _) = started();
+    let at = Vec3::new(10.0, 20.0, 30.0);
+    let update = PoseUpdate {
+        key: gid(TARGET).0,
+        model: "meshes/target.nif".into(),
+        transform: glam::Mat4::from_translation(at),
+        position: at,
+        rotation: glam::Quat::IDENTITY,
+        asleep: true,
+    };
+    host.bodies_moved(&[update]);
+    let rt = host.runtime().expect("runtime");
+    assert_eq!(rt.position(gid(TARGET)), Some([10.0, 20.0, 30.0]));
+    // Not a script change: nothing is re-shown or moved in the scene.
+    let before = shown(&scene);
+    settle(&mut host, &mut scene);
+    assert_eq!(shown(&scene), before);
+    // A reference the host does not know is ignored.
+    host.bodies_moved(&[PoseUpdate {
+        key: gid(0xFFF).0,
+        ..PoseUpdate {
+            key: 0,
+            model: "meshes/x.nif".into(),
+            transform: glam::Mat4::IDENTITY,
+            position: Vec3::ZERO,
+            rotation: glam::Quat::IDENTITY,
+            asleep: true,
+        }
+    }]);
 }

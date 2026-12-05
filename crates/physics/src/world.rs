@@ -1,4 +1,4 @@
-//! The collision world: fixed bodies of placed models and landscape,
+//! The collision world: the bodies of placed models and landscape,
 //! mirrored from what the scene shows, plus the fixed-step clock.
 //!
 //! The world follows the scene: [`CollisionWorld::add_instance`] and
@@ -6,23 +6,66 @@
 //! renderer's scene, so references that scripts enable, disable or move
 //! gain, lose or move their collision too. Shapes are built on the
 //! loader's workers; [`CollisionWorld::update`] inserts the ready ones
-//! within a time budget, so neither a load nor a large cell blocks the
-//! frame.
+//! (instances and landscape alike) within a time budget, so neither a load
+//! nor a large cell blocks the frame.
+//!
+//! # Keys
+//!
+//! An instance a caller can name (a reference) is added with
+//! [`CollisionWorld::add_reference`] under a key of its choosing; every
+//! later call about it (a door opening, a body's pose, a trigger event)
+//! uses that key. Instances added with [`CollisionWorld::add_instance`]
+//! get keys with [`ANONYMOUS`] set.
+//!
+//! # What a model becomes
+//!
+//! By the parts of its collision ([`crate::layers::Layers::role`]): fixed
+//! colliders; one simulated body (all its dynamic parts merged); one
+//! sensor volume (its trigger parts).
+//!
+//! # Clutter
+//!
+//! A simulated body is a rapier dynamic body with the mass, friction,
+//! restitution, damping and gravity factor of its construction info; its
+//! centre of mass and inertia come from the shape at uniform density.
+//! Bodies are built from the instance's placed pose, so a placed item
+//! starts where the plugin put it and settles from there.
+//!
+//! The cost is bounded two ways:
+//!
+//! - A body whose instance is more than [`WAKE_RADIUS`] units from the
+//!   [focus](CollisionWorld::set_focus) is inserted asleep: it stays at its
+//!   placed pose until something touches it.
+//! - At most [`MAX_ACTIVE_BODIES`] bodies are awake after a step; the ones
+//!   farthest from the focus are put to sleep (frozen where they are) first.
+//!
+//! Bodies fall asleep by rapier's default rule once at rest (below its
+//! velocity thresholds for half a second), after which they cost nothing
+//! but memory. Their
+//! poses go out through [`CollisionWorld::take_pose_updates`], with
+//! interpolation between the last two steps.
+//!
+//! # Triggers
+//!
+//! The sensor volume of an instance reports occupants the caller senses
+//! ([`CollisionWorld::sense`]): [`TriggerEvent`]s when one enters or
+//! leaves. Sensors never block anything.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{
-    ColliderBuilder, ColliderHandle, PhysicsWorld, QueryFilter, QueryPipeline, Ray, SharedShape,
+    Collider, ColliderBuilder, ColliderHandle, InteractionGroups, PhysicsWorld, QueryFilter,
+    QueryFilterFlags, QueryPipeline, Ray, RigidBodyBuilder, RigidBodyHandle, SharedShape,
 };
 
-use crate::build::ModelShapes;
-use crate::layers::LayerMask;
+use crate::build::{BodyShape, ModelShapes};
+use crate::layers::{LayerMask, Layers};
 use crate::loader::{Done, Job, Loader, ModelKey, ModelSource};
-use crate::units::{havok_point, to_game, to_havok};
+use crate::units::{game_point, havok_point, to_game, to_havok};
 
 /// The original's physics rate: Havok steps at 60 Hz (`fMaxTime` =
 /// 0.0166 in `Skyrim.ini` `[HAVOK]`).
@@ -33,10 +76,28 @@ pub const GRAVITY: f32 = 9.8;
 /// Steps run at most per frame; a slower frame drops the rest of its time
 /// (the world slows down instead of spiralling).
 pub const MAX_STEPS_PER_FRAME: u32 = 4;
+/// Simulated bodies awake after a step at most; the farthest from the
+/// focus sleep first. TODO(unverified): a bound of this port, not the
+/// original's (which also deactivates distant bodies, by rules not
+/// documented).
+pub const MAX_ACTIVE_BODIES: usize = 128;
+/// Bodies farther than this from the focus (game units; half an exterior
+/// cell) start asleep.
+pub const WAKE_RADIUS: f32 = 2048.0;
+/// Instances and landscape cells inserted per [`CollisionWorld::update`]
+/// even when the budget is spent, so that work always advances.
+pub const MIN_INSERTS: usize = 4;
+/// Keys of instances added without one have this bit set.
+pub const ANONYMOUS: u64 = 1 << 63;
 /// Recent step times kept for [`WorldStats`].
 const STEP_SAMPLES: usize = 600;
 /// Models whose shapes are kept with no instance using them.
 const SPARE_MODELS: usize = 4096;
+
+/// Whether `key` belongs to an instance added without one.
+pub fn is_anonymous(key: u64) -> bool {
+    key & ANONYMOUS != 0
+}
 
 #[derive(Clone)]
 enum ModelState {
@@ -54,20 +115,40 @@ enum EntryState {
 }
 
 struct Entry {
-    model: String,
+    key: u64,
+    model: Arc<str>,
     xf: Mat4,
-    key: ModelKey,
+    mk: ModelKey,
     pose: Pose,
+    scale: f32,
     /// Game units.
     position: Vec3,
     state: EntryState,
+    /// Fixed colliders.
     handles: Vec<ColliderHandle>,
+    sensor: Option<ColliderHandle>,
+    body: Option<RigidBodyHandle>,
+    /// The collider of `body`.
+    body_collider: Option<ColliderHandle>,
+    /// Whether the fixed colliders and the sensor take part (a door's
+    /// collision goes while it is open).
+    enabled: bool,
 }
 
 struct Terrain {
     origin: Vec2,
     pending: bool,
+    shape: Option<SharedShape>,
     handle: Option<ColliderHandle>,
+}
+
+/// A simulated body's last two step poses, for interpolation.
+struct DynBody {
+    handle: RigidBodyHandle,
+    prev: Pose,
+    curr: Pose,
+    scale: f32,
+    model: Arc<str>,
 }
 
 /// Counts and timings of a [`CollisionWorld`].
@@ -83,6 +164,14 @@ pub struct WorldStats {
     pub models_pending: usize,
     pub model_failures: usize,
     pub triangles: usize,
+    /// Simulated bodies in the world.
+    pub bodies: usize,
+    /// Of those, awake after the last step.
+    pub active_bodies: usize,
+    /// Most awake after any step.
+    pub peak_active_bodies: usize,
+    /// Trigger volumes.
+    pub sensors: usize,
     pub steps: u64,
     /// Step time percentiles over the recent steps.
     pub step_p50: Duration,
@@ -120,15 +209,56 @@ impl FixedStep {
     }
 }
 
+/// Where a simulated body is, to draw and to tell the game.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PoseUpdate {
+    /// The instance's key.
+    pub key: u64,
+    pub model: Arc<str>,
+    /// Model to world (scale included) between the last two steps, to
+    /// draw.
+    pub transform: Mat4,
+    /// The body's position after the last step (game units).
+    pub position: Vec3,
+    /// The body's orientation after the last step.
+    pub rotation: Quat,
+    /// The body is at rest: this is its last update until it moves again.
+    pub asleep: bool,
+}
+
+/// A model instance that has become a simulated body: whatever draws it
+/// from the instance list should stop, and draw the body's poses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Promoted {
+    pub key: u64,
+    pub model: Arc<str>,
+    /// The transform the instance was added with.
+    pub original: Mat4,
+}
+
+/// An occupant entering or leaving a trigger volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TriggerEvent {
+    /// The key of the instance with the trigger volume.
+    pub trigger: u64,
+    /// The occupant, as the caller named it in [`CollisionWorld::sense`].
+    pub occupant: u64,
+    pub entered: bool,
+}
+
 /// See the module docs.
 pub struct CollisionWorld {
     physics: PhysicsWorld,
     loader: Loader,
     models: HashMap<ModelKey, ModelState>,
     entries: Vec<Entry>,
+    by_key: HashMap<u64, usize>,
+    next_anonymous: u64,
     /// Models a staged space will need; their shapes are kept.
     prefetched: HashSet<ModelKey>,
     terrain: HashMap<u64, Terrain>,
+    /// Landscape cells built and waiting to be inserted, oldest first.
+    terrain_ready: VecDeque<u64>,
     /// Instances to insert, oldest first (indices go stale on removal and
     /// are re-checked).
     ready_queue: VecDeque<usize>,
@@ -137,6 +267,19 @@ pub struct CollisionWorld {
     build_time: Duration,
     failures: Vec<(String, String)>,
     triangles: usize,
+    /// Where the player is (game units): bodies wake near it.
+    focus: Vec3,
+    max_active: usize,
+    bodies: HashMap<u64, DynBody>,
+    /// Bodies whose pose to hand out (awake, or asleep since the last
+    /// hand-out).
+    dirty: HashSet<u64>,
+    promoted: Vec<Promoted>,
+    active_now: usize,
+    peak_active: usize,
+    events: Vec<TriggerEvent>,
+    /// Occupant to the triggers it is inside.
+    inside: HashMap<u64, HashSet<u64>>,
 }
 
 fn pose_of(xf: &Mat4) -> (Pose, f32, Vec3) {
@@ -146,26 +289,60 @@ fn pose_of(xf: &Mat4) -> (Pose, f32, Vec3) {
     (Pose::from_parts(havok_point(t), r), scale.x.abs(), t)
 }
 
+fn quat_of(r: &Rotation) -> Quat {
+    Quat::from_xyzw(r.x, r.y, r.z, r.w)
+}
+
+/// A pose between `a` and `b`, as a model-to-world matrix at `scale`.
+fn drawn(a: &Pose, b: &Pose, alpha: f32, scale: f32) -> Mat4 {
+    let t = a.translation.lerp(b.translation, alpha);
+    let r = quat_of(&a.rotation).slerp(quat_of(&b.rotation), alpha);
+    Mat4::from_scale_rotation_translation(Vec3::splat(scale), r, game_point(t))
+}
+
+fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
+    c.is_enabled()
+}
+
 impl CollisionWorld {
     /// A world loading models through `source` on `threads` workers; the
-    /// character collides with the layers in `character`.
+    /// character collides with the layers in `character`, and the vanilla
+    /// trigger layers among them report it.
     pub fn new(source: ModelSource, threads: usize, character: LayerMask) -> CollisionWorld {
+        CollisionWorld::with_layers(source, threads, Layers::new(character))
+    }
+
+    /// [`CollisionWorld::new`] with the trigger layers given (read from
+    /// the `COLL` records by the game).
+    pub fn with_layers(source: ModelSource, threads: usize, layers: Layers) -> CollisionWorld {
         let mut physics = PhysicsWorld::new();
         physics.gravity = Vector::new(0.0, 0.0, -GRAVITY);
         physics.integration_parameters.dt = STEP;
         CollisionWorld {
             physics,
-            loader: Loader::new(source, threads, character),
+            loader: Loader::new(source, threads, layers),
             models: HashMap::new(),
             entries: Vec::new(),
+            by_key: HashMap::new(),
+            next_anonymous: 0,
             prefetched: HashSet::new(),
             terrain: HashMap::new(),
+            terrain_ready: VecDeque::new(),
             ready_queue: VecDeque::new(),
             step_times: VecDeque::new(),
             steps: 0,
             build_time: Duration::ZERO,
             failures: Vec::new(),
             triangles: 0,
+            focus: Vec3::ZERO,
+            max_active: MAX_ACTIVE_BODIES,
+            bodies: HashMap::new(),
+            dirty: HashSet::new(),
+            promoted: Vec::new(),
+            active_now: 0,
+            peak_active: 0,
+            events: Vec::new(),
+            inside: HashMap::new(),
         }
     }
 
@@ -177,39 +354,87 @@ impl CollisionWorld {
     }
 
     /// Mirrors one placed instance of `model` (its world transform, game
-    /// units, uniform scale).
+    /// units, uniform scale) that nothing will refer to again.
     pub fn add_instance(&mut self, model: &str, xf: Mat4) {
-        let (pose, scale, position) = pose_of(&xf);
-        let key = ModelKey::new(model, scale);
-        self.request(&key);
-        let i = self.entries.len();
-        self.entries.push(Entry {
-            model: model.to_owned(),
-            xf,
-            key,
-            pose,
-            position,
-            state: EntryState::Waiting,
-            handles: Vec::new(),
-        });
-        self.ready_queue.push_back(i);
+        let key = ANONYMOUS | self.next_anonymous;
+        self.next_anonymous = (self.next_anonymous + 1) & !ANONYMOUS;
+        self.insert_instance(key, model, xf);
     }
 
-    /// Keeps the instances `keep` accepts (model, transform); the others
-    /// lose their collision.
-    pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
-        let mut removed: Vec<ColliderHandle> = Vec::new();
-        self.entries.retain_mut(|e| {
-            let k = keep(&e.model, &e.xf);
-            if !k {
-                removed.append(&mut e.handles);
-            }
-            k
+    /// Mirrors the instance `key` (below [`ANONYMOUS`]) of `model`, which
+    /// replaces any instance with that key. Returns whether the instance
+    /// it replaced was a simulated body (whose drawing the caller has to
+    /// drop).
+    pub fn add_reference(&mut self, key: u64, model: &str, xf: Mat4) -> bool {
+        let key = key & !ANONYMOUS;
+        let replaced = !self.remove_references(&[key]).is_empty();
+        self.insert_instance(key, model, xf);
+        replaced
+    }
+
+    fn insert_instance(&mut self, key: u64, model: &str, xf: Mat4) {
+        let (pose, scale, position) = pose_of(&xf);
+        let finite = xf.is_finite() && scale.is_finite() && scale > 1e-6 && position.is_finite();
+        let (pose, scale, position) = if finite {
+            (pose, scale, position)
+        } else {
+            (Pose::IDENTITY, 1.0, Vec3::ZERO)
+        };
+        let mk = ModelKey::new(model, scale);
+        let i = self.entries.len();
+        self.entries.push(Entry {
+            key,
+            model: Arc::from(model),
+            xf,
+            mk: mk.clone(),
+            pose,
+            scale,
+            position,
+            // A transform that is not a number has no place to collide at.
+            state: if finite {
+                EntryState::Waiting
+            } else {
+                EntryState::Empty
+            },
+            handles: Vec::new(),
+            sensor: None,
+            body: None,
+            body_collider: None,
+            enabled: true,
         });
-        for h in removed {
+        self.by_key.insert(key, i);
+        if finite {
+            self.request(&mk);
+            self.ready_queue.push_back(i);
+        }
+    }
+
+    /// Removes the colliders and body of `e` (not its entry).
+    fn remove_physics(&mut self, e: &mut Entry) {
+        for h in e.handles.drain(..) {
             self.physics.remove_collider(h);
         }
-        // Indices shifted: rebuild the queue from the waiting entries.
+        if let Some(h) = e.sensor.take() {
+            self.physics.remove_collider(h);
+        }
+        if let Some(h) = e.body.take() {
+            self.physics.remove_body(h);
+            self.bodies.remove(&e.key);
+            self.dirty.remove(&e.key);
+        }
+        for inside in self.inside.values_mut() {
+            inside.remove(&e.key);
+        }
+    }
+
+    /// After entries were removed: their indices shifted.
+    fn reindex(&mut self) {
+        self.by_key = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.key, i))
+            .collect();
         self.ready_queue = self
             .entries
             .iter()
@@ -217,6 +442,88 @@ impl CollisionWorld {
             .filter(|(_, e)| e.state == EntryState::Waiting)
             .map(|(i, _)| i)
             .collect();
+    }
+
+    /// Keeps the anonymous instances `keep` accepts (model, transform,
+    /// whether it is a simulated body); the others lose their collision.
+    /// Returns the keys of the removed instances that were simulated
+    /// bodies, whose drawing the caller has to drop too.
+    pub fn retain_instances(
+        &mut self,
+        mut keep: impl FnMut(&str, &Mat4, bool) -> bool,
+    ) -> Vec<u64> {
+        let mut entries = std::mem::take(&mut self.entries);
+        let mut bodies = Vec::new();
+        entries.retain_mut(|e| {
+            if !is_anonymous(e.key) || keep(&e.model, &e.xf, e.body.is_some()) {
+                return true;
+            }
+            if e.body.is_some() {
+                // A body nobody was told about has nothing drawn for it.
+                match self.promoted.iter().position(|p| p.key == e.key) {
+                    Some(i) => {
+                        self.promoted.swap_remove(i);
+                    }
+                    None => bodies.push(e.key),
+                }
+            }
+            self.remove_physics(e);
+            false
+        });
+        self.entries = entries;
+        self.reindex();
+        bodies
+    }
+
+    /// Removes the instances `keys` (references added with
+    /// [`CollisionWorld::add_reference`]); returns the keys of those that
+    /// were simulated bodies.
+    pub fn remove_references(&mut self, keys: &[u64]) -> Vec<u64> {
+        if !keys.iter().any(|k| self.by_key.contains_key(k)) {
+            return Vec::new();
+        }
+        let keys: HashSet<u64> = keys.iter().copied().collect();
+        let mut entries = std::mem::take(&mut self.entries);
+        let mut bodies = Vec::new();
+        entries.retain_mut(|e| {
+            if !keys.contains(&e.key) {
+                return true;
+            }
+            if e.body.is_some() {
+                // A body nobody was told about has nothing drawn for it.
+                match self.promoted.iter().position(|p| p.key == e.key) {
+                    Some(i) => {
+                        self.promoted.swap_remove(i);
+                    }
+                    None => bodies.push(e.key),
+                }
+            }
+            self.remove_physics(e);
+            false
+        });
+        self.entries = entries;
+        self.reindex();
+        bodies
+    }
+
+    /// Turns the collision of the instance `key` (fixed colliders and
+    /// trigger volume) on or off: a door's collision goes while it is
+    /// open. A simulated body is not affected. Applies to colliders still
+    /// being built, too. Unknown keys do nothing.
+    pub fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
+        let Some(&i) = self.by_key.get(&key) else {
+            return;
+        };
+        let Some(e) = self.entries.get_mut(i) else {
+            return;
+        };
+        e.enabled = enabled;
+        let handles: Vec<ColliderHandle> = e.handles.iter().copied().chain(e.sensor).collect();
+        for h in handles {
+            if let Some(c) = self.physics.colliders.get_mut(h) {
+                c.set_enabled(enabled);
+            }
+        }
     }
 
     /// Loads the collision of `models` (at scale 1) ahead of their
@@ -238,6 +545,7 @@ impl CollisionWorld {
             Terrain {
                 origin,
                 pending: true,
+                shape: None,
                 handle: None,
             },
         );
@@ -273,6 +581,67 @@ impl CollisionWorld {
         self.physics.insert_collider(c, None)
     }
 
+    /// Where the player is (game units): simulated bodies near it wake,
+    /// the ones far from it sleep first.
+    pub fn set_focus(&mut self, at: Vec3) {
+        self.focus = at;
+    }
+
+    /// Changes the bound on awake bodies (tests).
+    pub fn set_max_active(&mut self, n: usize) {
+        self.max_active = n;
+    }
+
+    fn insert_body(&mut self, i: usize, b: &BodyShape) {
+        let Some(e) = self.entries.get(i) else {
+            return;
+        };
+        let volume = b.shape.mass_properties(1.0).mass();
+        if !(volume.is_finite() && volume > 1e-9) {
+            return;
+        }
+        let near = e.position.distance(self.focus) <= WAKE_RADIUS;
+        let key = e.key;
+        let rb = RigidBodyBuilder::dynamic()
+            .pose(e.pose)
+            .linear_damping(b.params.linear_damping)
+            .angular_damping(b.params.angular_damping)
+            .gravity_scale(b.params.gravity_factor)
+            .ccd_enabled(true)
+            .sleeping(!near)
+            .user_data(u128::from(key));
+        let (pose, scale, model) = (e.pose, e.scale, Arc::clone(&e.model));
+        let original = e.xf;
+        let body = self.physics.insert_body(rb);
+        // The density that gives the body its authored mass.
+        let c = ColliderBuilder::new(b.shape.clone())
+            .density(b.mass / volume)
+            .friction(b.params.friction)
+            .restitution(b.params.restitution)
+            .user_data(u128::from(key))
+            .build();
+        let collider = self.physics.insert_collider(c, Some(body));
+        self.bodies.insert(
+            key,
+            DynBody {
+                handle: body,
+                prev: pose,
+                curr: pose,
+                scale,
+                model: Arc::clone(&model),
+            },
+        );
+        self.promoted.push(Promoted {
+            key,
+            model,
+            original,
+        });
+        if let Some(e) = self.entries.get_mut(i) {
+            e.body = Some(body);
+            e.body_collider = Some(collider);
+        }
+    }
+
     fn insert_entry(&mut self, i: usize, shapes: &ModelShapes) {
         let Some(e) = self.entries.get_mut(i) else {
             return;
@@ -284,15 +653,33 @@ impl CollisionWorld {
             e.state = EntryState::Empty;
             return;
         }
-        let pose = e.pose;
+        let (pose, enabled, key) = (e.pose, e.enabled, e.key);
         let mut handles = Vec::new();
         for s in shapes.shapes() {
-            let c = ColliderBuilder::new(s.clone()).position(pose).build();
+            let c = ColliderBuilder::new(s.clone())
+                .position(pose)
+                .enabled(enabled)
+                .build();
             handles.push(self.physics.insert_collider(c, None));
         }
+        let sensor = shapes.sensor.as_ref().map(|s| {
+            let c = ColliderBuilder::new(s.clone())
+                .position(pose)
+                .sensor(true)
+                .enabled(enabled)
+                // Nothing collides with it: only queries find it.
+                .collision_groups(InteractionGroups::none())
+                .user_data(u128::from(key))
+                .build();
+            self.physics.insert_collider(c, None)
+        });
         if let Some(e) = self.entries.get_mut(i) {
             e.handles = handles;
+            e.sensor = sensor;
             e.state = EntryState::Inserted;
+        }
+        if let Some(b) = &shapes.body {
+            self.insert_body(i, b);
         }
     }
 
@@ -319,20 +706,23 @@ impl CollisionWorld {
                 let Some(t) = self.terrain.get_mut(&key) else {
                     return;
                 };
-                if !t.pending {
+                if !t.pending || t.shape.is_some() {
                     return;
                 }
-                t.pending = false;
-                if let Some(s) = shape {
-                    let c = ColliderBuilder::new(s).build();
-                    t.handle = Some(self.physics.insert_collider(c, None));
+                match shape {
+                    Some(s) => {
+                        t.shape = Some(s);
+                        self.terrain_ready.push_back(key);
+                    }
+                    None => t.pending = false,
                 }
             }
         }
     }
 
-    /// Applies finished builds and inserts ready instances for at most
-    /// `budget` (always at least a few). Never blocks.
+    /// Applies finished builds and inserts ready instances and landscape
+    /// for at most `budget` (always at least [`MIN_INSERTS`] when there is
+    /// work). Never blocks.
     pub fn update(&mut self, budget: Duration) {
         let done: Vec<Done> = self.loader.poll().collect();
         for d in done {
@@ -342,12 +732,33 @@ impl CollisionWorld {
         self.evict();
     }
 
+    fn insert_terrain(&mut self, key: u64) {
+        let Some(t) = self.terrain.get_mut(&key) else {
+            return;
+        };
+        t.pending = false;
+        if let Some(s) = t.shape.take() {
+            let c = ColliderBuilder::new(s).build();
+            t.handle = Some(self.physics.insert_collider(c, None));
+        }
+    }
+
     fn insert_ready(&mut self, budget: Duration) {
         let t = Instant::now();
         let mut n = 0usize;
+        let spent = |n: usize| n >= MIN_INSERTS && t.elapsed() >= budget;
+        // Ground first: what stands on it needs it.
+        while let Some(key) = self.terrain_ready.pop_front() {
+            if spent(n) {
+                self.terrain_ready.push_front(key);
+                break;
+            }
+            self.insert_terrain(key);
+            n += 1;
+        }
         let mut still_waiting = VecDeque::new();
         while let Some(i) = self.ready_queue.pop_front() {
-            if n >= 16 && t.elapsed() >= budget {
+            if spent(n) {
                 self.ready_queue.push_front(i);
                 break;
             }
@@ -357,7 +768,7 @@ impl CollisionWorld {
             if e.state != EntryState::Waiting {
                 continue;
             }
-            match self.models.get(&e.key) {
+            match self.models.get(&e.mk) {
                 Some(ModelState::Ready(s)) => {
                     let s = Arc::clone(s);
                     self.insert_entry(i, &s);
@@ -382,7 +793,7 @@ impl CollisionWorld {
         let used: HashSet<&ModelKey> = self
             .entries
             .iter()
-            .map(|e| &e.key)
+            .map(|e| &e.mk)
             .chain(self.prefetched.iter())
             .collect();
         let drop: Vec<ModelKey> = self
@@ -408,9 +819,13 @@ impl CollisionWorld {
                 .values()
                 .any(|s| matches!(s, ModelState::Pending))
                 || self.terrain.values().any(|t| t.pending);
-            if !pending && self.ready_queue.is_empty() {
-                // Let the broad phase see the new colliders.
-                self.physics.detect_collisions(&(), &());
+            if !pending && self.ready_queue.is_empty() && self.terrain_ready.is_empty() {
+                // Let the broad phase see the new colliders (a world with
+                // bodies gets there with its next step: rapier needs a
+                // step to put new bodies in an island).
+                if self.bodies.is_empty() {
+                    self.physics.detect_collisions(&(), &());
+                }
                 return true;
             }
             let left = timeout.saturating_sub(t.elapsed());
@@ -458,6 +873,7 @@ impl CollisionWorld {
     pub fn step(&mut self) {
         let t = Instant::now();
         self.physics.step();
+        self.after_step();
         let took = t.elapsed();
         self.steps += 1;
         if self.step_times.len() == STEP_SAMPLES {
@@ -466,10 +882,183 @@ impl CollisionWorld {
         self.step_times.push_back(took);
     }
 
-    /// The scene queries for a character (sensors excluded).
+    /// Records the poses of the bodies that moved, and keeps the awake
+    /// ones within [`MAX_ACTIVE_BODIES`].
+    fn after_step(&mut self) {
+        let mut active: Vec<(f32, RigidBodyHandle)> = Vec::new();
+        let focus = havok_point(self.focus);
+        for (h, b) in self.physics.active_bodies() {
+            if !b.is_dynamic() {
+                continue;
+            }
+            let Ok(key) = u64::try_from(b.user_data) else {
+                continue;
+            };
+            if let Some(d) = self.bodies.get_mut(&key) {
+                d.prev = d.curr;
+                d.curr = *b.position();
+                self.dirty.insert(key);
+            }
+            active.push(((b.translation() - focus).length_squared(), h));
+        }
+        if active.len() > self.max_active {
+            // The farthest from the focus sleep, frozen where they are.
+            active.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let excess = active.len() - self.max_active;
+            for (_, h) in active.iter().take(excess) {
+                if let Some(b) = self.physics.bodies.get_mut(*h) {
+                    b.sleep();
+                }
+            }
+        }
+        self.active_now = active.len().min(self.max_active);
+        self.peak_active = self.peak_active.max(self.active_now);
+    }
+
+    /// Instances that became simulated bodies since the last call.
+    pub fn take_promoted(&mut self) -> Vec<Promoted> {
+        std::mem::take(&mut self.promoted)
+    }
+
+    /// The poses of the simulated bodies that are awake, or fell asleep
+    /// since the last call, drawn `alpha` (0..1) of the way from the
+    /// previous step to the last one.
+    pub fn take_pose_updates(&mut self, alpha: f32) -> Vec<PoseUpdate> {
+        let alpha = alpha.clamp(0.0, 1.0);
+        let mut out = Vec::with_capacity(self.dirty.len());
+        let mut settled = Vec::new();
+        for &key in &self.dirty {
+            let Some(d) = self.bodies.get(&key) else {
+                settled.push(key);
+                continue;
+            };
+            let asleep = self
+                .physics
+                .bodies
+                .get(d.handle)
+                .is_none_or(|b| b.is_sleeping());
+            // A body that fell asleep is drawn exactly where it rests.
+            let a = if asleep { 1.0 } else { alpha };
+            out.push(PoseUpdate {
+                key,
+                model: Arc::clone(&d.model),
+                transform: drawn(&d.prev, &d.curr, a, d.scale),
+                position: game_point(d.curr.translation),
+                rotation: quat_of(&d.curr.rotation),
+                asleep,
+            });
+            if asleep {
+                settled.push(key);
+            }
+        }
+        for k in settled {
+            self.dirty.remove(&k);
+        }
+        out.sort_by_key(|u| u.key);
+        out
+    }
+
+    /// Pushes the simulated body that owns `collider` the way a character
+    /// walking into it would: `direction` (unit, Havok axes) is where the
+    /// character moves into it at `speed` (Havok units per second); the
+    /// body gains speed along it up to `speed`, by the reduced mass of the
+    /// two. Does nothing for fixed colliders.
+    pub fn push(
+        &mut self,
+        collider: ColliderHandle,
+        direction: Vector,
+        speed: f32,
+        pusher_mass: f32,
+    ) {
+        let Some(parent) = self
+            .physics
+            .colliders
+            .get(collider)
+            .and_then(|c| c.parent())
+        else {
+            return;
+        };
+        let Some(b) = self.physics.bodies.get_mut(parent) else {
+            return;
+        };
+        if !b.is_dynamic() || !(speed.is_finite() && speed > 0.0) {
+            return;
+        }
+        let dir = direction.normalize_or_zero();
+        let gain = (speed - b.linvel().dot(dir)).max(0.0);
+        let m = b.mass();
+        let reduced = m * pusher_mass / (m + pusher_mass).max(f32::EPSILON);
+        b.apply_impulse(dir * gain * reduced, true);
+    }
+
+    /// Reports which trigger volumes the shape `shape` (Havok units,
+    /// centred at `centre`, game units) overlaps for `occupant`; entering
+    /// or leaving one queues a [`TriggerEvent`].
+    pub fn sense(&mut self, occupant: u64, shape: &SharedShape, centre: Vec3) {
+        let pose = Pose::from_translation(havok_point(centre));
+        let filter = QueryFilter::from(QueryFilterFlags::EXCLUDE_SOLIDS).predicate(&is_enabled);
+        let now: HashSet<u64> = self
+            .physics
+            .intersect_shape(pose, &**shape, filter)
+            .filter_map(|(_, c)| u64::try_from(c.user_data).ok())
+            .collect();
+        let before = self.inside.entry(occupant).or_default();
+        let mut entered: Vec<u64> = now.difference(before).copied().collect();
+        let mut left: Vec<u64> = before.difference(&now).copied().collect();
+        *before = now;
+        entered.sort_unstable();
+        left.sort_unstable();
+        self.events
+            .extend(entered.into_iter().map(|trigger| TriggerEvent {
+                trigger,
+                occupant,
+                entered: true,
+            }));
+        self.events
+            .extend(left.into_iter().map(|trigger| TriggerEvent {
+                trigger,
+                occupant,
+                entered: false,
+            }));
+    }
+
+    /// The trigger events since the last call, in the order they happened.
+    pub fn take_trigger_events(&mut self) -> Vec<TriggerEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Where the ray `origin + t * dir` first crosses the solid collision
+    /// of the instance `key` within `max` units, for picking what the
+    /// crosshair is on (a door's collision counts while it is open: the
+    /// door can still be closed). `None` when the instance has no solid
+    /// collision in the world (a marker, a trigger, shapes still being
+    /// built, unknown key): the caller falls back to something else.
+    /// `Some(None)` is a miss.
+    pub fn ray_hit(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>> {
+        let e = self.entries.get(*self.by_key.get(&key)?)?;
+        if e.state != EntryState::Inserted {
+            return None;
+        }
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let max = to_havok(max);
+        let mut handles = e.handles.iter().copied().chain(e.body_collider).peekable();
+        handles.peek()?;
+        let nearest = handles
+            .filter_map(|h| self.physics.colliders.get(h))
+            .filter_map(|c| c.shape().cast_ray(c.position(), &ray, max, true))
+            .min_by(f32::total_cmp);
+        Some(nearest.map(to_game))
+    }
+
+    /// The scene queries for a character (sensors and disabled colliders
+    /// excluded).
     pub fn queries(&self) -> QueryPipeline<'_> {
-        self.physics
-            .query_pipeline_with_filter(QueryFilter::default().exclude_sensors())
+        self.physics.query_pipeline_with_filter(
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&is_enabled),
+        )
     }
 
     /// Height (game units) of the first surface straight below `from`
@@ -510,6 +1099,10 @@ impl CollisionWorld {
             models_pending: pending,
             model_failures: failed,
             triangles: self.triangles,
+            bodies: self.bodies.len(),
+            active_bodies: self.active_now,
+            peak_active_bodies: self.peak_active,
+            sensors: self.entries.iter().filter(|e| e.sensor.is_some()).count(),
             steps: self.steps,
             step_p50: pct(0.5),
             step_p99: pct(0.99),
@@ -524,11 +1117,14 @@ impl CollisionWorld {
     }
 }
 
+/// The occupant id of the player in [`CollisionWorld::sense`].
+pub const PLAYER: u64 = 0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::layers::LayerMask;
-    use crate::testutil::{NifWriter, rigid_body};
+    use crate::testutil::{Body, NifWriter, rigid_body};
 
     /// A model with a 2 m box (top at 1 m), a static-layer body.
     fn box_model() -> Vec<u8> {
@@ -550,10 +1146,21 @@ mod tests {
         w.bytes()
     }
 
+    /// A 0.5 m cube of `mass` kilograms on the clutter layer.
+    fn clutter_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", Body::new(3, 4, 5.0, 1).bytes());
+        w.box_shape([0.25, 0.25, 0.25], 0.0);
+        w.bytes()
+    }
+
     pub(crate) fn world() -> CollisionWorld {
         let source: ModelSource = Arc::new(|p: &str| match p {
             "meshes/box.nif" => Ok(box_model()),
             "meshes/trigger.nif" => Ok(trigger_model()),
+            "meshes/clutter.nif" => Ok(clutter_model()),
             _ => Err(format!("{p}: not found")),
         });
         CollisionWorld::new(source, 2, LayerMask::CHARACTER_DEFAULT)
@@ -561,6 +1168,20 @@ mod tests {
 
     fn at(x: f32, y: f32, z: f32) -> Mat4 {
         Mat4::from_translation(Vec3::new(x, y, z))
+    }
+
+    /// A wide floor whose top is at game z = 0.
+    fn floor(w: &mut CollisionWorld) {
+        w.insert_shape(
+            SharedShape::cuboid(50.0, 50.0, 1.0),
+            Vec3::new(0.0, 0.0, -crate::HAVOK_SCALE),
+        );
+    }
+
+    fn steps(w: &mut CollisionWorld, n: usize) {
+        for _ in 0..n {
+            w.step();
+        }
     }
 
     #[test]
@@ -592,7 +1213,7 @@ mod tests {
         assert_eq!(w.failures().len(), 1);
         assert_eq!(w.stats().colliders, 1);
 
-        w.retain_instances(|m, _| m != "meshes/box.nif");
+        w.retain_instances(|m, _, _| m != "meshes/box.nif");
         w.update(Duration::from_millis(1));
         w.physics.detect_collisions(&(), &());
         assert!(
@@ -625,7 +1246,7 @@ mod tests {
         w.add_instance("meshes/trigger.nif", at(0.0, 0.0, 0.0));
         assert!(w.settle(Duration::from_secs(5)));
         assert!(w.ground_below(Vec3::new(0.0, 0.0, 500.0), 1000.0).is_none());
-        assert_eq!(w.stats().colliders, 0);
+        assert_eq!(w.stats().sensors, 1);
     }
 
     #[test]
@@ -648,5 +1269,355 @@ mod tests {
         assert_eq!(w.stats().terrain_cells, 1);
         w.remove_terrain(7);
         assert_eq!(w.stats().colliders, 0);
+    }
+
+    #[test]
+    fn built_terrain_is_inserted_within_the_budget() {
+        let mut w = world();
+        for k in 0..12 {
+            w.add_terrain(k, Vec2::new(k as f32 * 4096.0, 0.0), vec![0.0; 33 * 33]);
+        }
+        let t = Instant::now();
+        while w.terrain_ready.len() < 12 && t.elapsed() < Duration::from_secs(10) {
+            if let Some(d) = w.loader.wait(Duration::from_millis(20)) {
+                w.apply(d);
+            }
+        }
+        assert_eq!(w.terrain_ready.len(), 12, "built");
+        assert_eq!(w.stats().colliders, 0);
+        w.update(Duration::ZERO);
+        assert_eq!(w.stats().colliders, MIN_INSERTS, "one slice of the work");
+        assert!(w.settle(Duration::from_secs(5)));
+        assert_eq!(w.stats().colliders, 12);
+    }
+
+    #[test]
+    fn a_transform_that_is_not_a_number_has_no_collision() {
+        let mut w = world();
+        w.add_instance("meshes/box.nif", at(f32::NAN, 0.0, 0.0));
+        w.add_instance(
+            "meshes/box.nif",
+            Mat4::from_scale(Vec3::new(f32::INFINITY, 1.0, 1.0)),
+        );
+        w.add_instance("meshes/box.nif", Mat4::ZERO);
+        assert!(w.settle(Duration::from_secs(5)));
+        assert_eq!(w.stats().colliders, 0);
+        assert_eq!(w.stats().models_pending, 0);
+        assert_eq!(w.stats().waiting, 0);
+    }
+
+    #[test]
+    fn references_are_replaced_and_removed_by_key() {
+        let mut w = world();
+        w.add_reference(5, "meshes/box.nif", at(0.0, 0.0, 0.0));
+        w.add_instance("meshes/box.nif", at(500.0, 0.0, 0.0));
+        w.add_reference(5, "meshes/box.nif", at(1000.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert_eq!(w.stats().instances, 2);
+        assert_eq!(w.stats().colliders, 2);
+        // Retaining only touches the anonymous ones.
+        w.retain_instances(|_, _, _| false);
+        assert_eq!(w.stats().instances, 1);
+        assert!(w.remove_references(&[5]).is_empty());
+        assert_eq!(w.stats().instances, 0);
+        assert_eq!(w.stats().colliders, 0);
+    }
+
+    #[test]
+    fn a_doors_collision_follows_its_open_state() {
+        let mut w = world();
+        let probe = Vec3::new(0.0, 0.0, 500.0);
+        w.add_reference(9, "meshes/box.nif", at(0.0, 0.0, 0.0));
+        // Opened while its shapes are still being built.
+        w.set_collision_enabled(9, false);
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.ground_below(probe, 1000.0).is_none(), "open");
+        w.set_collision_enabled(9, true);
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_some(), "closed");
+        w.set_collision_enabled(9, false);
+        assert!(w.ground_below(probe, 1000.0).is_none(), "open again");
+        // Unknown references are ignored.
+        w.set_collision_enabled(404, false);
+    }
+
+    #[test]
+    fn clutter_falls_settles_and_sleeps() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let promoted = w.take_promoted();
+        assert_eq!(promoted.len(), 1);
+        assert_eq!(promoted[0].key, 3);
+        assert_eq!(promoted[0].original, at(0.0, 0.0, 200.0));
+        assert!(w.take_promoted().is_empty());
+        assert_eq!(w.stats().bodies, 1);
+
+        steps(&mut w, 60 * 8);
+        let u = w.take_pose_updates(1.0);
+        assert_eq!(u.len(), 1);
+        let u = &u[0];
+        assert_eq!(u.key, 3);
+        assert!(u.asleep, "at rest after 8 s");
+        let rest = 0.25 * crate::HAVOK_SCALE;
+        assert!((u.position.z - rest).abs() < 2.0, "{}", u.position.z);
+        assert!(
+            u.position.truncate().length() < 10.0,
+            "landed in place {:?}",
+            u.position
+        );
+        assert_eq!(w.stats().active_bodies, 0);
+        // Nothing more to report while it rests.
+        assert!(w.take_pose_updates(1.0).is_empty());
+        let before = u.position;
+        steps(&mut w, 120);
+        assert_eq!(w.take_pose_updates(1.0).len(), 0);
+        assert!(before.distance(u.position) < 1e-3);
+    }
+
+    #[test]
+    fn a_falling_body_is_drawn_between_its_last_two_steps() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 10);
+        let a = w.take_pose_updates(0.0);
+        let b = w.take_pose_updates(1.0);
+        let mid = w.take_pose_updates(0.5);
+        let z = |u: &[PoseUpdate]| u[0].transform.w_axis.z;
+        assert!(
+            z(&a) > z(&mid) && z(&mid) > z(&b),
+            "{} {} {}",
+            z(&a),
+            z(&mid),
+            z(&b)
+        );
+        assert!(!a[0].asleep);
+    }
+
+    #[test]
+    fn bodies_keep_their_authored_mass() {
+        let mut w = world();
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let m: f32 = w.physics.bodies.iter().map(|(_, b)| b.mass()).sum();
+        assert!((m - 5.0).abs() < 0.05, "{m}");
+    }
+
+    #[test]
+    fn at_most_the_cap_stay_awake_and_the_farthest_sleep_first() {
+        let mut w = world();
+        w.set_max_active(2);
+        w.set_focus(Vec3::ZERO);
+        for k in 0..6u64 {
+            w.add_reference(k, "meshes/clutter.nif", at(k as f32 * 100.0, 0.0, 500.0));
+        }
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 3);
+        assert_eq!(w.stats().active_bodies, 2);
+        let awake: Vec<u64> = w
+            .take_pose_updates(1.0)
+            .iter()
+            .filter(|u| !u.asleep)
+            .map(|u| u.key)
+            .collect();
+        assert_eq!(awake, vec![0, 1]);
+        assert!(w.stats().peak_active_bodies <= 2);
+    }
+
+    #[test]
+    fn bodies_far_from_the_focus_start_asleep() {
+        let mut w = world();
+        w.set_focus(Vec3::ZERO);
+        let far = WAKE_RADIUS + 1000.0;
+        w.add_reference(1, "meshes/clutter.nif", at(far, 0.0, 500.0));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 30);
+        assert_eq!(w.stats().bodies, 2);
+        assert_eq!(w.stats().active_bodies, 1);
+        let ups = w.take_pose_updates(1.0);
+        let z = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.position.z);
+        assert!(z(2).unwrap() < 500.0, "near body falls");
+        assert!(z(1).is_none(), "far body stays at its placed pose");
+    }
+
+    #[test]
+    fn a_body_removed_before_it_was_announced_is_not_reported() {
+        let mut w = world();
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        w.add_instance("meshes/clutter.nif", at(500.0, 0.0, 200.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.remove_references(&[3]).is_empty());
+        assert!(w.retain_instances(|_, _, _| false).is_empty());
+        assert!(w.take_promoted().is_empty());
+        assert_eq!(w.stats().bodies, 0);
+    }
+
+    #[test]
+    fn removing_a_body_reports_it() {
+        let mut w = world();
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert_eq!(w.take_promoted().len(), 1);
+        assert_eq!(w.remove_references(&[3]), vec![3]);
+        assert_eq!(w.stats().bodies, 0);
+        assert_eq!(w.stats().colliders, 0);
+        steps(&mut w, 2);
+        assert!(w.take_pose_updates(1.0).is_empty());
+    }
+
+    #[test]
+    fn a_pushed_body_gains_speed_along_the_push() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 18.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 30);
+        let collider = w
+            .physics
+            .colliders
+            .iter()
+            .find(|(_, c)| c.parent().is_some())
+            .map(|(h, _)| h)
+            .unwrap();
+        // Walking speed of the player, 80 units/s, in Havok units.
+        let speed = to_havok(80.0);
+        w.push(collider, Vector::new(1.0, 0.0, 0.0), speed, 80.0);
+        steps(&mut w, 2);
+        let v = w
+            .physics
+            .bodies
+            .iter()
+            .map(|(_, b)| b.linvel().x)
+            .next()
+            .unwrap();
+        assert!(v > 0.0 && v <= speed + 1e-3, "{v}");
+        // Pushing a body already moving that fast adds nothing.
+        w.push(collider, Vector::new(1.0, 0.0, 0.0), 0.0, 80.0);
+        // A fixed collider cannot be pushed.
+        let fixed = w.insert_shape(SharedShape::ball(0.5), Vec3::new(500.0, 0.0, 0.0));
+        w.push(fixed, Vector::new(1.0, 0.0, 0.0), speed, 80.0);
+    }
+
+    #[test]
+    fn occupants_entering_and_leaving_a_trigger_raise_events() {
+        let mut w = world();
+        w.add_reference(21, "meshes/trigger.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let capsule = SharedShape::capsule_z(0.4, 0.3);
+        let inside = Vec3::new(0.0, 0.0, 30.0);
+        let outside = Vec3::new(1000.0, 0.0, 30.0);
+
+        w.sense(PLAYER, &capsule, outside);
+        assert!(w.take_trigger_events().is_empty());
+        w.sense(PLAYER, &capsule, inside);
+        assert_eq!(
+            w.take_trigger_events(),
+            vec![TriggerEvent {
+                trigger: 21,
+                occupant: PLAYER,
+                entered: true
+            }]
+        );
+        // Staying inside reports nothing more.
+        w.sense(PLAYER, &capsule, inside);
+        assert!(w.take_trigger_events().is_empty());
+        w.sense(PLAYER, &capsule, outside);
+        assert_eq!(
+            w.take_trigger_events(),
+            vec![TriggerEvent {
+                trigger: 21,
+                occupant: PLAYER,
+                entered: false
+            }]
+        );
+    }
+
+    #[test]
+    fn a_disabled_or_removed_trigger_stops_reporting() {
+        let mut w = world();
+        w.add_reference(21, "meshes/trigger.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let capsule = SharedShape::capsule_z(0.4, 0.3);
+        let inside = Vec3::new(0.0, 0.0, 30.0);
+        w.set_collision_enabled(21, false);
+        w.sense(PLAYER, &capsule, inside);
+        assert!(w.take_trigger_events().is_empty());
+        w.set_collision_enabled(21, true);
+        w.sense(PLAYER, &capsule, inside);
+        assert_eq!(w.take_trigger_events().len(), 1);
+        // Removed with the occupant inside: no leave event for a thing
+        // that is gone, and no stale membership either.
+        w.remove_references(&[21]);
+        w.sense(PLAYER, &capsule, inside);
+        assert!(w.take_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn rays_hit_the_collision_of_an_instance_by_key() {
+        let mut w = world();
+        w.add_reference(1, "meshes/box.nif", at(0.0, 0.0, 0.0));
+        w.add_reference(2, "meshes/trigger.nif", at(500.0, 0.0, 0.0));
+        w.add_reference(3, "meshes/missing.nif", at(900.0, 0.0, 0.0));
+        // Not built yet: nothing to pick against.
+        assert_eq!(
+            w.ray_hit(1, Vec3::new(0.0, 0.0, 500.0), -Vec3::Z, 1000.0),
+            None
+        );
+        assert!(w.settle(Duration::from_secs(5)));
+        let down = -Vec3::Z * 3.0; // need not be normalised
+        let t = w.ray_hit(1, Vec3::new(0.0, 0.0, 500.0), down, 1000.0);
+        let t = t.unwrap().unwrap();
+        assert!((t - (500.0 - crate::HAVOK_SCALE)).abs() < 0.2, "{t}");
+        // A miss, and out of reach.
+        assert_eq!(
+            w.ray_hit(1, Vec3::new(300.0, 0.0, 500.0), down, 1000.0),
+            Some(None)
+        );
+        assert_eq!(
+            w.ray_hit(1, Vec3::new(0.0, 0.0, 500.0), down, 100.0),
+            Some(None)
+        );
+        // Triggers, failed models and unknown keys have no collision to
+        // pick against.
+        assert_eq!(
+            w.ray_hit(2, Vec3::new(500.0, 0.0, 500.0), down, 1000.0),
+            None
+        );
+        assert_eq!(
+            w.ray_hit(3, Vec3::new(900.0, 0.0, 500.0), down, 1000.0),
+            None
+        );
+        assert_eq!(w.ray_hit(99, Vec3::ZERO, down, 1000.0), None);
+        // An open door is still there to be picked.
+        w.set_collision_enabled(1, false);
+        let open = w.ray_hit(1, Vec3::new(0.0, 0.0, 500.0), down, 1000.0);
+        assert!(open.unwrap().is_some());
+    }
+
+    #[test]
+    fn rays_follow_a_simulated_body() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 300.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let from = Vec3::new(0.0, 0.0, 600.0);
+        let before = w.ray_hit(3, from, -Vec3::Z, 1000.0).unwrap().unwrap();
+        steps(&mut w, 60 * 4);
+        let after = w.ray_hit(3, from, -Vec3::Z, 1000.0).unwrap().unwrap();
+        // The cube fell by about 2.8 m: its top is farther away.
+        assert!(after > before + 150.0, "{before} {after}");
+    }
+
+    #[test]
+    fn solid_things_are_not_triggers() {
+        let mut w = world();
+        w.add_reference(1, "meshes/box.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.sense(PLAYER, &SharedShape::ball(0.3), Vec3::new(0.0, 0.0, 30.0));
+        assert!(w.take_trigger_events().is_empty());
     }
 }

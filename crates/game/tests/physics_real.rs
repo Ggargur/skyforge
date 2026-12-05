@@ -17,10 +17,10 @@ use glam::{Vec2, Vec3};
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::doors::{self, Destination};
 use sky_game::exterior::ExteriorStream;
-use sky_game::physics::{PhysicsSink, Rig, character_layers, movement, vfs_source};
+use sky_game::physics::{PhysicsSink, Rig, collision_layers, movement, vfs_source};
 use sky_game::sink::{RecordingScene, SceneSink};
 use sky_game::stream::StreamConfig;
-use sky_physics::{CollisionWorld, Gait, LayerMask, MoveInput, PlayerConfig, STEP};
+use sky_physics::{CollisionWorld, Gait, MoveInput, PlayerConfig, STEP};
 use sky_world::World;
 
 const THREADS: usize = 4;
@@ -34,18 +34,14 @@ fn data_dir() -> Option<PathBuf> {
 }
 
 fn rig(world: &World<'_>, vfs: Arc<sky_vfs::Vfs>, feet: Vec3) -> Rig {
-    let layers = character_layers(world);
-    eprintln!("character layers from COLL: {layers:?}");
+    let layers = collision_layers(world);
+    eprintln!("collision layers from COLL: {layers:?}");
     let cfg = PlayerConfig {
         movement: movement(world),
         ..PlayerConfig::default()
     };
     eprintln!("movement: {:?}", cfg.movement);
-    let cw = CollisionWorld::new(
-        vfs_source(vfs),
-        THREADS,
-        layers.unwrap_or(LayerMask::CHARACTER_DEFAULT),
-    );
+    let cw = CollisionWorld::with_layers(vfs_source(vfs), THREADS, layers.unwrap_or_default());
     Rig::new(cw, cfg, feet)
 }
 
@@ -88,6 +84,7 @@ fn walk(rig: &mut Rig, legs: &[Leg], mut before: impl FnMut(&mut Rig, Vec3) -> b
                 wish: Vec2::new(heading.cos(), heading.sin()),
                 gait,
                 jump: jump && i == 0,
+                ..MoveInput::default()
             };
             rig.frame(&input, STEP, ready);
             let feet = rig.player().feet();

@@ -4,6 +4,7 @@ pub mod adapt;
 pub mod boot;
 pub mod doors;
 pub mod exterior;
+pub mod keys;
 pub mod load;
 pub mod names;
 pub mod physics;

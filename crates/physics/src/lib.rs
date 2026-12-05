@@ -17,28 +17,52 @@
 //!
 //! # What goes in the world
 //!
-//! - Placed models: each `bhkRigidBody`/`bhkRigidBodyT` of the model's NIF
-//!   ([`collision`]), placed by the reference's transform (scale included).
-//!   Parts whose layer the character controller collides with and that are
-//!   solid ([`layers`]) become fixed colliders: statics, architecture,
-//!   furniture, trees, keyframed bodies (doors, traps) at their rest pose.
+//! - Placed models: each `bhkRigidBody`/`bhkRigidBodyT`/phantom of the
+//!   model's NIF ([`collision`]), placed by the reference's transform
+//!   (scale included). What a part becomes depends on its layer
+//!   ([`layers::Layers::role`]):
+//!   - solid parts on layers the character controller collides with become
+//!     fixed colliders (statics, architecture, furniture, trees, keyframed
+//!     bodies such as doors and traps at their rest pose);
+//!   - dynamic parts (mass, dynamic motion type) become one simulated body
+//!     per model: clutter the player can push, with the mass, friction,
+//!     restitution, damping and gravity factor of its construction info;
+//!   - parts on trigger layers (`COLL` `GNAM` bit 0) and phantoms become a
+//!     sensor volume that reports the player entering and leaving;
+//!   - parts flagged "no collision" and parts on layers the character
+//!     ignores are left out.
 //! - Landscape: one triangle mesh per loaded exterior cell from `LAND`
 //!   heights, split like the drawn terrain.
 //!
 //! Every shape is built on worker threads ([`loader`]); the main thread
-//! only inserts finished shapes, within a time budget
-//! ([`world::CollisionWorld::update`]).
+//! only inserts finished shapes (instances and landscape alike), within a
+//! time budget ([`world::CollisionWorld::update`]).
+//!
+//! # Clutter
+//!
+//! Simulated bodies are bounded: at most [`world::MAX_ACTIVE_BODIES`] are
+//! awake after a step (the farthest from the player sleep first), and
+//! bodies farther than [`world::WAKE_RADIUS`] from the player start asleep.
+//! Bodies fall asleep when at rest. Their poses go out with interpolation
+//! ([`world::CollisionWorld::take_pose_updates`]) so the game can draw them
+//! and tell the script runtime where they are.
+//!
+//! # Doors
+//!
+//! A door's collision follows its open state
+//! ([`world::CollisionWorld::set_collision_enabled`]): while it is open the
+//! closed collision is removed (the animated pose is not simulated).
 //!
 //! # Not done yet
 //!
-//! - Dynamic clutter (`bhkRigidBody` with mass on the clutter layers) is
-//!   left out of the world: the player walks through it instead of
-//!   pushing it.
-//! - Triggers and phantoms (`L_TRIGGER`, `bhkSimpleShapePhantom`, primitive
-//!   trigger references) do not report `OnTriggerEnter`/`OnTriggerLeave`.
-//! - Doors keep their closed collision when opened (door animations are
-//!   not played).
-//! - Activation picks against render triangles, not collision.
+//! - Primitive trigger references (`XPRM` boxes of a reference) are not
+//!   sensor volumes; only models' own trigger shapes are.
+//! - Triggers sense the player only; dynamic bodies and actors do not
+//!   enter them.
+//! - Pushes do not spin bodies (the impulse acts at the centre of mass).
+//! - A dynamic body's triangle meshes are simulated as their convex hull.
+//! - Dynamic bodies' inertia comes from their shape at uniform density,
+//!   not from the NIF's inertia tensor.
 //!
 //! # Unverified
 //!
@@ -54,7 +78,10 @@
 //!   `error` quantization step of `bhkCompressedMeshShapeData`
 //!   (`sky_nif::CompressedMeshData::triangles`);
 //! - Havok's convex radius is added around boxes and hulls (as Havok
-//!   does), but not around triangle meshes.
+//!   does), but not around triangle meshes;
+//! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the wake radius
+//!   ([`world::WAKE_RADIUS`]) and the character's mass for pushes
+//!   ([`player::PlayerConfig::mass`]).
 
 pub mod build;
 pub mod collision;
@@ -64,12 +91,16 @@ pub mod player;
 pub mod units;
 pub mod world;
 
-#[cfg(test)]
-mod testutil;
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;
 
-pub use collision::{ModelCollision, Motion, Part, Piece, model_collision};
-pub use layers::LayerMask;
+pub use build::Role;
+pub use collision::{BodyParams, ModelCollision, Motion, Part, Piece, model_collision};
+pub use layers::{LayerMask, Layers};
 pub use loader::{ModelKey, ModelSource};
-pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig};
+pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};
 pub use units::HAVOK_SCALE;
-pub use world::{CollisionWorld, FixedStep, STEP, WorldStats};
+pub use world::{
+    ANONYMOUS, CollisionWorld, FixedStep, PLAYER, PoseUpdate, Promoted, STEP, TriggerEvent,
+    WorldStats,
+};
