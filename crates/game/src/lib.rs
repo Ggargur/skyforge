@@ -6,6 +6,7 @@ pub mod doors;
 pub mod exterior;
 pub mod load;
 pub mod names;
+pub mod physics;
 pub mod pick;
 pub mod scripts;
 pub mod setup;

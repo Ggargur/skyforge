@@ -24,7 +24,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-bsa` | BSA v104/v105 archive reader (zlib + LZ4) |
 | `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
 | `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
-| `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
+| `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties, Havok collision blocks (`bhk*`) |
 | `sky-pex` | Papyrus PEX (compiled script) reader, writer (byte-exact round trip) and disassembler |
 | `sky-papyrus` | Papyrus VM core: lazy script linking, values and casts, all 36 opcodes, states, events, natives, latent waits, green-thread scheduler with a per-frame budget |
 | `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, alias fills, new-game quest startup, cell load/unload events and the core Papyrus natives |
@@ -34,6 +34,7 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 | `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming |
+| `sky-physics` | Collision world on rapier3d: NIF Havok shapes and `LAND` terrain built on workers, the player's character controller at a fixed 60 Hz |
 | `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the script host that runs `sky-runtime` in the frame loop; the `skyforge-viewer` CLI |
 
 ## Renderer
@@ -79,7 +80,9 @@ centre of the placed references. With scripts running (the default for `--cell` 
 initially-disabled and enable-parent references, and whatever scripts enable, disable
 or move. With `--no-scripts` only the initially-disabled flag hides a reference. Cell fog (XCLL near/far, colours, power, max) is drawn in every pass and the clear colour is the far fog colour; the formula is documented on `sky_render::Fog`.
 
-WASD to move, Space/C up and down, Shift to go faster, hold a mouse button to look
+With `--cell` or `--worldspace` the camera is a walking player (see [Physics](#physics)); F toggles
+flying (`--fly` starts flying). WASD to move, Space jumps (flying: Space/C up and down), Shift
+sprints (flying: faster), hold a mouse button to look
 around, E activates the reference under the crosshair (see [Load doors](#load-doors)),
 L toggles a torch light, Esc quits. Meshes and textures load on worker
 threads and appear when they are ready, so the frame loop never waits on IO.
@@ -87,6 +90,42 @@ The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
 `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`;
 the cell renders are `cargo test -p sky-game --release --test cells -- --ignored --nocapture`;
 the sky renders (Whiterun at hours 6, 12, 19, 23) are `cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture`.
+
+## Physics
+
+`sky-physics` uses **rapier3d 0.36.1** (pure Rust, maintained; triangle meshes, convex hulls,
+compounds and a kinematic character controller with autostep, slope limit and ground snapping).
+The world runs in Havok units (metres): the CK wiki's "Unit" page gives `hk × 69.99125 = game
+units`; NIF collision is stored in Havok units, node transforms in game units.
+
+- Every `bhkRigidBody`/`bhkRigidBodyT` of a placed model (box, sphere, capsule, cylinder, convex
+  vertices, (convex) transform, list, MOPP over compressed mesh, NiTriStrips shapes) becomes a
+  fixed collider at the reference's transform and scale, when its layer is one the character
+  controller collides with (`L_CHARCONTROLLER`'s row of the `COLL` records) and solid (not
+  trigger, water, acoustic space, ...). Each loaded exterior cell adds its `LAND` heights as a
+  mesh split like the drawn landscape.
+- Shapes are built on worker threads; the frame inserts finished ones within 1 ms. The collision
+  world follows the scene, so what scripts enable, disable or move gains or loses collision.
+- The player: a 128-unit capsule (6 ft, the playable races' scale 1.0), gravity, walk/run/sprint
+  from the `MOVT` records (`NPC_Default_MT` 80.1/370, `NPC_Sprinting_MT` 500), jump height from
+  `fJumpHeightMin` (76), stepped at 60 Hz (the original's `fMaxTime` 0.0166) and interpolated for
+  drawing. After a spawn or a load door the player is held until the collision within 2048 units
+  is resident, so it never falls through a floor that is still loading.
+- Unverified (crate docs): gravity 9.8 m/s², capsule radius 22, step height 32, max slope 50°.
+- Not yet (#59): dynamic clutter, triggers (`OnTriggerEnter`/`OnTriggerLeave`), open doors'
+  collision, activation picks against collision.
+
+Headless walk over the real data (Bannered Mare, Whiterun's streets, the tundra at Tamriel 4,-3):
+`SKYRIM_DATA=... cargo test -p sky-game --release --test physics_real -- --ignored --nocapture --test-threads 1`.
+Step (player move + world step), Ryzen 5 9600X:
+
+| Walk | Step p50 | Step p99 | Colliders | Landscape cells | Collision resident after load |
+|---|---|---|---|---|---|
+| Bannered Mare | 25 µs | 0.85 ms | 367 | 0 | 4.5 ms |
+| Whiterun streets | 64 µs | 0.21 ms | 666 | 7 | 9.2 ms (streamed cells: ≤ 13 ms) |
+| Tamriel 4,-3 | 72 µs | 0.58 ms | 1538 | 48 | 11.5 ms |
+
+The player never went below the ground it stood on in any walk.
 
 ## Scripts
 
@@ -184,7 +223,7 @@ warm, 643 ms cold).
 1. ~~Data layer~~: esp, bsa, loadorder, vfs
 2. ~~Asset formats~~: NIF meshes, DDS textures, typed records, texture optimiser
 3. **Renderer** (current) (wgpu), cell/worldspace streaming, terrain
-4. Scripting: ~~Papyrus VM~~ (PEX bytecode), game state and core natives (in progress: `sky-runtime`); then AI packages, combat, physics (Havok replacement)
+4. Scripting: ~~Papyrus VM~~ (PEX bytecode), game state and core natives (in progress: `sky-runtime`); then AI packages, combat; physics (Havok replacement: static collision and the player done, `sky-physics`)
 5. Audio, UI (Scaleform replacement), save games
 6. Asset optimiser, SKSE compatibility layer
 

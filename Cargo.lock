@@ -2129,6 +2129,7 @@ dependencies = [
  "sky-loadorder",
  "sky-nif",
  "sky-papyrus",
+ "sky-physics",
  "sky-records",
  "sky-render",
  "sky-runtime",

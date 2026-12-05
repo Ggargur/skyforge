@@ -36,6 +36,8 @@ pub struct CellSetup {
     pub problems: usize,
     /// The cell as [`crate::travel`] keeps it.
     pub interior: InteriorData,
+    /// Collision layers and movement values for the walking player.
+    pub physics: crate::physics::PhysicsData,
     /// How long assembling took.
     pub elapsed: Duration,
 }
@@ -151,6 +153,7 @@ pub fn load_cell_with(
     let mut lighting = data.lighting.clone();
     lighting.points = data.lights.clone();
     Ok(CellSetup {
+        physics: crate::physics::PhysicsData::read(&world),
         water: data.water.clone(),
         mesh_water: crate::water::default_style(&world),
         edid: data.edid.clone(),

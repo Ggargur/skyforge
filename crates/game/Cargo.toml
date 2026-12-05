@@ -22,6 +22,7 @@ sky-vfs = { path = "../vfs" }
 sky-dds = { path = "../dds" }
 sky-papyrus = { path = "../papyrus" }
 sky-runtime = { path = "../runtime" }
+sky-physics = { path = "../physics" }
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.34.3"

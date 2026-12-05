@@ -12,8 +12,12 @@
 //! (`--no-scripts` turns them off, `--papyrus-log <file>` writes the VM
 //! log); a summary of errors and unbound natives is printed on exit.
 //!
-//! Controls: WASD move, Space/C up/down, Shift fast, hold a mouse button
-//! to look, E activates the reference under the crosshair (doors open and
+//! With `--cell` or `--worldspace` the camera is a walking player: it
+//! collides with the world (Havok shapes of the NIFs, the landscape), falls
+//! and jumps (`sky_game::physics`); F toggles flying, `--fly` starts flying.
+//!
+//! Controls: WASD move, Space jumps (flying: Space/C up/down), Shift
+//! sprints (flying: fast), hold a mouse button to look, E activates the reference under the crosshair (doors open and
 //! close, load doors take the camera to their destination, `OnActivate`
 //! goes to its scripts), L toggles a torch light at the camera, Esc quits.
 //! The crosshair's activate prompt ("Open Whiterun") is logged and shown
@@ -37,13 +41,15 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
-use sky_game::adapt::Spawn;
+use sky_game::adapt::{EYE_HEIGHT, Spawn};
 use sky_game::boot::{Booted, GameLog, spawn_boot};
 use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::names::{DEFAULT_LANGUAGE, Names};
+use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::CellSetup;
+use sky_game::sink::SceneSink;
 use sky_game::sky::{
     DEFAULT_TIME_SCALE, Sky, SkyAssets, SkyClock, SkyData, open_sky, read_sky_assets,
 };
@@ -51,6 +57,7 @@ use sky_game::stream::StreamConfig;
 use sky_game::travel::{Arrival, SpaceKey, Travel, TravelConfig, Trip};
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
 use sky_render::{
     FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
     Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
@@ -143,6 +150,9 @@ struct Args {
     /// through one fades out while the destination loads.
     #[arg(long)]
     no_prefetch: bool,
+    /// Start flying instead of walking (F toggles).
+    #[arg(long)]
+    fly: bool,
 }
 
 /// The script runtime's side of the viewer.
@@ -366,6 +376,14 @@ struct App {
     scene: Option<Scene>,
     placeholder: Scene,
     camera: FlyCamera,
+    /// Collision layers and movement values, from the setup.
+    physics: Option<PhysicsData>,
+    /// The collision world and the walking player (cells and worldspaces).
+    rig: Option<Rig>,
+    /// Start flying (`--fly`).
+    start_flying: bool,
+    /// Space pressed while walking, until the next physics frame.
+    jump: bool,
     framed: bool,
     input: MoveInput,
     looking: bool,
@@ -464,6 +482,7 @@ impl App {
             setup.elapsed
         );
         self.lighting = setup.lighting;
+        self.physics = Some(setup.physics);
         self.camera.position = setup.spawn.position;
         self.camera.yaw = setup.spawn.yaw;
         self.camera.speed = 400.0;
@@ -595,6 +614,11 @@ impl App {
     fn arrive(&mut self, a: Arrival) {
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
+        if let Some(rig) = self.rig.as_mut()
+            && rig.mode() == Mode::Walk
+        {
+            rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
+        }
         if !a.switched {
             eprintln!("door: moved within {:?}", a.space);
             self.trip = None;
@@ -647,7 +671,11 @@ impl App {
             first_frame: false,
         });
         let host = self.scripts.as_mut().map(|s| &mut s.host);
-        match travel.teleport(t, scene, host, now) {
+        let mut sink = PhysicsSink {
+            scene,
+            world: self.rig.as_mut().map(|r| &mut r.world),
+        };
+        match travel.teleport(t, &mut sink, host, now) {
             Trip::Arrived(a) => self.arrive(*a),
             Trip::Waiting => eprintln!("door: destination not resident, fading out"),
             Trip::Nowhere => eprintln!("door: the linked door is in no cell"),
@@ -683,6 +711,7 @@ impl App {
         self.camera.yaw = setup.spawn.yaw;
         self.camera.speed = 800.0;
         self.spawn = Some(setup.spawn);
+        self.physics = Some(setup.physics);
         self.lighting = ExteriorStream::default_lighting();
         self.clear = EXTERIOR_CLEAR;
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
@@ -719,8 +748,12 @@ impl App {
             return;
         };
         let host = self.scripts.as_mut().map(|s| &mut s.host);
-        let arrival = travel.update(
+        let mut sink = PhysicsSink {
             scene,
+            world: self.rig.as_mut().map(|r| &mut r.world),
+        };
+        let arrival = travel.update(
+            &mut sink,
             host,
             self.camera.position,
             self.camera.forward(),
@@ -807,7 +840,13 @@ impl App {
             player: self.camera.position,
             yaw: self.camera.yaw,
         };
-        sc.host.frame(scene, &input);
+        sc.host.frame(
+            &mut PhysicsSink {
+                scene,
+                world: self.rig.as_mut().map(|r| &mut r.world),
+            },
+            &input,
+        );
         if let Some(points) = sc.host.take_lights() {
             self.lighting.points = points;
         }
@@ -886,7 +925,25 @@ impl App {
             && let Some(vfs) = &self.vfs
         {
             let mut scene = Scene::with_options(Arc::clone(vfs), self.threads, self.model_options);
-            scene.add_instances(std::mem::take(&mut self.instances));
+            if let (Some(p), Some(_)) = (self.physics, self.spawn) {
+                let world =
+                    CollisionWorld::new(vfs_source(Arc::clone(vfs)), self.threads.min(4), p.layers);
+                let mut rig = Rig::new(
+                    world,
+                    p.player(),
+                    self.camera.position - Vec3::Z * EYE_HEIGHT,
+                );
+                if self.start_flying {
+                    rig.set_mode(Mode::Fly, rig.player().feet());
+                }
+                eprintln!("player: {:?}; F toggles flying", p.movement);
+                self.rig = Some(rig);
+            }
+            PhysicsSink {
+                scene: &mut scene,
+                world: self.rig.as_mut().map(|r| &mut r.world),
+            }
+            .add_instances(std::mem::take(&mut self.instances));
             if let Some(p) = self.water_plane.take() {
                 scene.add_water(u64::MAX, p);
             }
@@ -899,7 +956,7 @@ impl App {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
-        self.camera.update(&self.input, dt);
+        self.move_player(dt);
         self.update_travel(dt);
         self.update_scripts(dt);
         self.go();
@@ -908,6 +965,45 @@ impl App {
             .as_ref()
             .map_or(0.0, |t| t.fade_level(Instant::now()));
         Some((dt, fade))
+    }
+
+    /// Moves the camera: the walking player through the collision world,
+    /// or the free camera while flying (the world still steps).
+    fn move_player(&mut self, dt: f32) {
+        let Some(rig) = self.rig.as_mut() else {
+            self.camera.update(&self.input, dt);
+            return;
+        };
+        if rig.mode() == Mode::Fly {
+            self.camera.update(&self.input, dt);
+            rig.frame(&sky_physics::MoveInput::default(), dt, true);
+            return;
+        }
+        let feet = rig.player().feet();
+        let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
+        let ready = !waiting
+            && self
+                .travel
+                .as_ref()
+                .and_then(Travel::exterior)
+                .is_none_or(|e| e.ready_around(feet, 0));
+        let input = move_input(&self.input, self.camera.yaw, std::mem::take(&mut self.jump));
+        let at = rig.frame(&input, dt, ready);
+        self.camera.position = at + Vec3::Z * EYE_HEIGHT;
+    }
+
+    /// Switches between walking and flying.
+    fn toggle_fly(&mut self) {
+        let Some(rig) = self.rig.as_mut() else {
+            return;
+        };
+        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let mode = match rig.mode() {
+            Mode::Walk => Mode::Fly,
+            Mode::Fly => Mode::Walk,
+        };
+        rig.set_mode(mode, feet);
+        eprintln!("player: {mode:?}");
     }
 
     /// A frame without presenting, for a window the compositor does not
@@ -1092,6 +1188,15 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode, pressed: bool, el: &ActiveEventLoop) {
+        let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
+        if walking && code == KeyCode::Space {
+            self.jump |= pressed;
+            return;
+        }
+        if code == KeyCode::KeyF && pressed {
+            self.toggle_fly();
+            return;
+        }
         let i = &mut self.input;
         match code {
             KeyCode::KeyW => i.forward = pressed,
@@ -1314,6 +1419,10 @@ fn main() -> Result<()> {
         scene: None,
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
         camera: FlyCamera::default(),
+        physics: None,
+        rig: None,
+        start_flying: args.fly,
+        jump: false,
         framed: false,
         input: MoveInput::default(),
         looking: false,
@@ -1328,6 +1437,9 @@ fn main() -> Result<()> {
         error: None,
     };
     event_loop.run_app(&mut app)?;
+    if let Some(rig) = &app.rig {
+        eprintln!("{}", rig.report());
+    }
     if let Some(sc) = &app.scripts {
         eprintln!("{}", sky_game::boot::report(&sc.host, &sc.log));
         if let Some(e) = sc.log.flush() {
