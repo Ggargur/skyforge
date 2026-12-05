@@ -35,6 +35,16 @@
 //! renderer morphs between them per actor ([`morph_factor`]). Only
 //! positions are morphed; normals and tangents are the loaded file's
 //! (unverified that the original blends them too).
+//!
+//! # Drawing (viewer choices, unverified against the original)
+//!
+//! Skinned draws run after static opaque geometry and before blended
+//! geometry. Hair colour multiplies the diffuse texture by the FaceGen
+//! head's `HairTint` shader colour; the face tint map (slot 6) and the
+//! NPC's skin tone (`QNAM`) are not applied yet. Skin with model-space
+//! normals takes its specular mask from texture slot 7 (red channel). An
+//! actor's scale is the reference scale times `NAM6` height times the
+//! race's height for its sex.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -237,7 +247,7 @@ pub fn slot_bit(body_part: u16) -> Option<u32> {
 /// has no partition data.
 pub fn visible_ranges(skin: &ShapeSkin, index_count: u32, hidden_slots: u32) -> Vec<Range<u32>> {
     if skin.partitions.is_empty() {
-        return vec![0..index_count];
+        return std::iter::once(0..index_count).collect();
     }
     let mut out: Vec<Range<u32>> = Vec::new();
     for p in &skin.partitions {
@@ -342,6 +352,7 @@ pub fn morph_factor(heavy: bool, weight: f32) -> f32 {
 }
 
 #[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
     use glam::Quat;

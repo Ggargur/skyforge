@@ -16,8 +16,22 @@ use glam::{Mat4, Vec3};
 /// `model` is a VFS path (`meshes/...nif`), `transform` model → world.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instance {
+    /// For an actor, only the key it is added and removed by.
     pub model: String,
     pub transform: Mat4,
+    /// Set for actors: drawn from these parts, skinned to the skeleton.
+    pub actor: Option<std::sync::Arc<crate::actor::ActorRecipe>>,
+}
+
+impl Instance {
+    /// A placed model.
+    pub fn new(model: impl Into<String>, transform: Mat4) -> Instance {
+        Instance {
+            model: model.into(),
+            transform,
+            actor: None,
+        }
+    }
 }
 
 /// Identifies uploaded geometry.
@@ -265,7 +279,7 @@ mod tests {
             transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
             palette: mesh * 10,
             morph: 0.5,
-            ranges: vec![0..3],
+            ranges: std::iter::once(0..3).collect(),
             blended,
             center: Vec3::new(x, 0.0, 0.0),
         }
@@ -274,7 +288,7 @@ mod tests {
     #[test]
     fn skinned_draws_opaque_by_material_then_blended_far_to_near() {
         let mut hidden = skinned(9, 0, 0.0, false);
-        hidden.ranges = vec![3..3];
+        hidden.ranges = std::iter::once(3..3).collect();
         let items = [
             skinned(1, 2, 0.0, false),
             skinned(2, 0, 5.0, true),

@@ -67,8 +67,13 @@ impl InteriorData {
         let mut v: Vec<String> = self
             .refs
             .iter()
-            .filter_map(|r| r.draw.as_ref().map(|d| d.model.clone()))
-            .chain(self.instances.iter().map(|i| i.model.clone()))
+            .filter_map(|r| r.draw.as_ref())
+            .flat_map(|d| adapt::model_files(&d.model, d.actor.as_deref()))
+            .chain(
+                self.instances
+                    .iter()
+                    .flat_map(|i| adapt::model_files(&i.model, i.actor.as_deref())),
+            )
             .collect();
         v.sort_unstable();
         v.dedup();

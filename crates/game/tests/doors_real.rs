@@ -23,7 +23,7 @@ use sky_game::stream::StreamConfig;
 use sky_game::travel::{SpaceKey, Travel, TravelConfig, Trip};
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
-use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace, plan_frame};
+use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_runtime::Teleport;
 use sky_world::{DoorLink, World};
 
@@ -61,7 +61,7 @@ impl Frames {
 
     fn draw(&mut self, scene: &mut Scene, camera: &FlyCamera) {
         scene.update(&mut self.renderer, BUDGET);
-        let plan = plan_frame(&scene.draw_items(), camera.position);
+        let plan = scene.frame_plan(camera.position);
         let clear = wgpu::Color::BLACK;
         self.renderer.render(
             &self.target.view,

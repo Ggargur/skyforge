@@ -1111,7 +1111,7 @@ impl App {
         let plan = if fade >= 1.0 {
             plan_frame(&[], self.camera.position)
         } else {
-            plan_frame(&scene.draw_items(), self.camera.position)
+            scene.frame_plan(self.camera.position)
         };
 
         let frame = match gfx.surface.get_current_texture() {
@@ -1296,6 +1296,7 @@ fn main() -> Result<()> {
         .mesh
         .iter()
         .map(|m| Instance {
+            actor: None,
             model: m.clone(),
             transform: Mat4::IDENTITY,
         })

@@ -308,7 +308,7 @@ pub struct PhysicsSink<'a> {
 impl SceneSink for PhysicsSink<'_> {
     fn add_instances(&mut self, instances: Vec<Instance>) {
         if let Some(w) = self.world.as_deref_mut() {
-            for i in &instances {
+            for i in instances.iter().filter(|i| i.actor.is_none()) {
                 w.add_instance(&i.model, i.transform);
             }
         }
@@ -358,7 +358,8 @@ impl SceneSink for PhysicsSink<'_> {
 
     fn add_references(&mut self, refs: Vec<(u64, Instance)>) {
         if let Some(w) = self.world.as_deref_mut() {
-            for (key, i) in &refs {
+            // Actors get no static collision (no actor physics yet).
+            for (key, i) in refs.iter().filter(|(_, i)| i.actor.is_none()) {
                 if w.add_reference(*key, &i.model, i.transform) {
                     self.scene.remove_moving(*key);
                 }
@@ -796,6 +797,7 @@ mod tests {
         let mut world = empty_world();
         let xf = Mat4::from_translation(Vec3::X);
         let inst = Instance {
+            actor: None,
             model: "meshes/a.nif".into(),
             transform: xf,
         };
@@ -882,6 +884,7 @@ mod tests {
         (
             7,
             Instance {
+                actor: None,
                 model: "meshes/clutter.nif".into(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
             },
@@ -975,6 +978,7 @@ mod tests {
         let mut scene = RecordingScene::default();
         let (_, inst) = crate_at(200.0);
         let other = Instance {
+            actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
         };
@@ -1008,6 +1012,7 @@ mod tests {
         let mut rig = clutter_rig();
         let mut scene = RecordingScene::default();
         let inst = Instance {
+            actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
         };

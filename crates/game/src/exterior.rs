@@ -405,11 +405,16 @@ impl ExteriorStream {
         let mut models: Vec<String> = Vec::new();
         let mut textures: Vec<String> = Vec::new();
         for c in self.cells.values() {
-            models.extend(c.instances.iter().map(|i| i.model.clone()));
+            models.extend(
+                c.instances
+                    .iter()
+                    .flat_map(|i| adapt::model_files(&i.model, i.actor.as_deref())),
+            );
             models.extend(
                 c.refs
                     .iter()
-                    .filter_map(|r| r.draw.as_ref().map(|d| d.model.clone())),
+                    .filter_map(|r| r.draw.as_ref())
+                    .flat_map(|d| adapt::model_files(&d.model, d.actor.as_deref())),
             );
             if let Some(t) = &c.terrain {
                 textures.extend(t.texture_paths());

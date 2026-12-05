@@ -11,7 +11,7 @@ use glam::Vec3;
 use sky_game::exterior::{ExteriorStream, open_worldspace};
 use sky_game::sky::{DEFAULT_TIME_SCALE, Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
-use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace, plan_frame};
+use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
 
 const SIZE: (u32, u32) = (1280, 720);
 /// Sky-ish clear colour; no sky is drawn yet.
@@ -139,7 +139,7 @@ fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
             println!("  failed {p}: {e}");
         }
         assert!(stream.failures().is_empty());
-        let plan = plan_frame(&scene.draw_items(), camera.position);
+        let plan = scene.frame_plan(camera.position);
         let runs: Vec<Option<f32>> = if hours.is_empty() {
             vec![None]
         } else {
