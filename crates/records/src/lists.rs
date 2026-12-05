@@ -1,4 +1,5 @@
-//! Typed views for form lists (`FLST`) and leveled item lists (`LVLI`).
+//! Typed views for form lists (`FLST`) and leveled item and actor lists
+//! (`LVLI`, `LVLN`).
 
 use std::borrow::Cow;
 
@@ -65,20 +66,60 @@ impl<'a> RecordView<'a> for Lvli<'a> {
                 b"EDID" => v.edid = text(d),
                 b"LVLD" => v.chance_none = Some(parse(d, |c| c.u8())?),
                 b"LVLF" => v.flags = Some(parse(d, |c| c.u8())?),
-                b"LVLO" => {
-                    check_size(d, &[12])?;
-                    v.entries.push(parse(d, |c| {
-                        let level = c.u16()?;
-                        c.skip(2)?;
-                        let form = c.form()?;
-                        let count = c.u16()?;
-                        c.skip(2)?;
-                        Ok(LeveledEntry { level, form, count })
-                    })?);
-                }
+                b"LVLO" => v.entries.push(leveled_entry(d)?),
                 _ => return Ok(false),
             }
             Ok(true)
         })
     }
+}
+
+/// `LVLF` flag: pick from all levels up to the player's, not only the
+/// highest one at or below it (UESP "Calculate from all levels <= PC's
+/// level").
+pub const LVL_FROM_ALL_LEVELS: u8 = 0x01;
+
+/// `LVLN`: a leveled actor list (same entry layout as [`Lvli`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Lvln<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    /// `LVLD`: chance of no actor, percent.
+    pub chance_none: Option<u8>,
+    /// `LVLF` flags.
+    pub flags: Option<u8>,
+    /// `LVLO`: `NPC_` or nested `LVLN` entries, in file order.
+    pub entries: Vec<LeveledEntry>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Lvln<'a> {
+    const SIGNATURE: [u8; 4] = *b"LVLN";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Lvln, b"LVLN", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"LVLD" => v.chance_none = Some(parse(d, |c| c.u8())?),
+                b"LVLF" => v.flags = Some(parse(d, |c| c.u8())?),
+                b"LVLO" => v.entries.push(leveled_entry(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// One 12-byte `LVLO`.
+fn leveled_entry(d: &[u8]) -> std::result::Result<LeveledEntry, crate::error::ErrorKind> {
+    check_size(d, &[12])?;
+    parse(d, |c| {
+        let level = c.u16()?;
+        c.skip(2)?;
+        let form = c.form()?;
+        let count = c.u16()?;
+        c.skip(2)?;
+        Ok(LeveledEntry { level, form, count })
+    })
 }

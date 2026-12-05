@@ -1,0 +1,245 @@
+//! Synthetic tests for the actor appearance records: `NPC_`, `RACE`,
+//! `ARMO`, `ARMA`, `OTFT` and `LVLN`.
+
+use sky_esp::Record;
+
+use super::*;
+
+fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut v = sig.to_vec();
+    v.extend((data.len() as u16).to_le_bytes());
+    v.extend(data);
+    v
+}
+
+fn rec(sig: &[u8; 4], form_id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
+    let body = subs.concat();
+    let mut v = sig.to_vec();
+    v.extend((body.len() as u32).to_le_bytes());
+    v.extend(0u32.to_le_bytes());
+    v.extend(form_id.to_le_bytes());
+    v.extend([0u8; 8]);
+    v.extend(body);
+    v
+}
+
+fn zs(s: &str) -> Vec<u8> {
+    let mut v = s.as_bytes().to_vec();
+    v.push(0);
+    v
+}
+
+fn f(x: f32) -> [u8; 4] {
+    x.to_le_bytes()
+}
+
+fn id(x: u32) -> [u8; 4] {
+    x.to_le_bytes()
+}
+
+/// Test-only: leaks the buffers so views can outlive the call.
+fn body(bytes: &[u8]) -> &'static RecordBody<'static> {
+    let bytes: &'static [u8] = Vec::leak(bytes.to_vec());
+    let rec = Record::parse(bytes).expect("record");
+    Box::leak(Box::new(RecordBody::new(&rec).expect("body")))
+}
+
+#[test]
+fn npc_appearance_fields() {
+    let mut acbs = 1u32.to_le_bytes().to_vec();
+    for v in [0u16, 0, 1, 1, 1, 100, 0, 0x0101, 0, 0] {
+        acbs.extend(v.to_le_bytes());
+    }
+    let qnam = [f(0.5), f(0.25), f(1.0)].concat();
+    let n = rec(
+        b"NPC_",
+        0x1000,
+        &[
+            sub(b"ACBS", &acbs),
+            sub(b"TPLT", &id(0x2000)),
+            sub(b"RNAM", &id(0x13746)),
+            sub(b"WNAM", &id(0x3000)),
+            sub(b"PNAM", &id(0x10)),
+            sub(b"PNAM", &id(0x11)),
+            sub(b"HCLF", &id(0x12)),
+            sub(b"NAM6", &f(1.05)),
+            sub(b"NAM7", &f(60.0)),
+            sub(b"DOFT", &id(0x4000)),
+            sub(b"SOFT", &id(0x4001)),
+            sub(b"QNAM", &qnam),
+        ],
+    );
+    let b = body(&n);
+    let n = Npc::decode(b, false).unwrap();
+    assert!(n.is_female());
+    assert_eq!(n.template_flags(), 0x0101);
+    assert_eq!(n.template, Some(FormRef(0x2000)));
+    assert_eq!(n.skin, Some(FormRef(0x3000)));
+    assert_eq!(n.head_parts, [FormRef(0x10), FormRef(0x11)]);
+    assert_eq!(n.hair_color, Some(FormRef(0x12)));
+    assert_eq!((n.height, n.weight), (Some(1.05), Some(60.0)));
+    assert_eq!(n.default_outfit, Some(FormRef(0x4000)));
+    assert_eq!(n.sleep_outfit, Some(FormRef(0x4001)));
+    assert_eq!(n.texture_lighting, Some([0.5, 0.25, 1.0]));
+    assert!(n.unknown.is_empty());
+    assert_eq!(n.subrecords_raw(), b.data());
+    let bad = rec(b"NPC_", 1, &[sub(b"NAM7", &[0; 3])]);
+    assert!(Npc::decode(body(&bad), false).is_err());
+}
+
+#[test]
+fn race_skeletons_follow_the_sex_markers() {
+    let r = rec(
+        b"RACE",
+        1,
+        &[
+            sub(b"WNAM", &id(0x0D64)),
+            sub(b"RNAM", &id(0x19)),
+            sub(b"MNAM", &[]),
+            sub(b"ANAM", &zs("Actors/Character/skeleton.nif")),
+            sub(b"MODT", &[1, 2, 3]),
+            sub(b"FNAM", &[]),
+            sub(b"ANAM", &zs("Actors/Character/skeleton_female.nif")),
+            // Head data: the markers come back, no skeleton after them.
+            sub(b"NAM0", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"ANAM", &zs("not a skeleton")),
+        ],
+    );
+    let b = body(&r);
+    let r = Race::decode(b, false).unwrap();
+    assert_eq!(r.skin, Some(FormRef(0x0D64)));
+    assert_eq!(r.armor_race, Some(FormRef(0x19)));
+    assert_eq!(r.skeleton(false), Some("Actors/Character/skeleton.nif"));
+    assert_eq!(
+        r.skeleton(true),
+        Some("Actors/Character/skeleton_female.nif")
+    );
+    assert_eq!(r.height(true), 1.0);
+    assert_eq!(r.subrecords_raw(), b.data());
+
+    let male_only = rec(
+        b"RACE",
+        2,
+        &[sub(b"MNAM", &[]), sub(b"ANAM", &zs("skel.nif"))],
+    );
+    let r = Race::decode(body(&male_only), false).unwrap();
+    assert_eq!(r.skeleton(true), Some("skel.nif"), "female falls back");
+}
+
+#[test]
+fn arma_fields_and_race_matching() {
+    let bod2 = [id(0x4), id(2)].concat();
+    let dnam = [vec![3u8, 5, 0x02, 0x00, 0xAB, 0xCD, 7, 0], f(0.5).to_vec()].concat();
+    let a = rec(
+        b"ARMA",
+        1,
+        &[
+            sub(b"EDID", &zs("IronCuirassAA")),
+            sub(b"BOD2", &bod2),
+            sub(b"RNAM", &id(0x19)),
+            sub(b"DNAM", &dnam),
+            sub(b"MOD2", &zs("Armor/Iron/M/Cuirass_1.nif")),
+            sub(b"MO2T", &[0; 12]),
+            sub(b"MOD4", &zs("Armor/Iron/M/1stPerson_1.nif")),
+            sub(b"NAM0", &id(0x77)),
+            sub(b"MODL", &id(0x13746)),
+            sub(b"MODL", &id(0x13740)),
+        ],
+    );
+    let b = body(&a);
+    let a = Arma::decode(b, false).unwrap();
+    assert_eq!(a.body.unwrap().slots, 4);
+    assert_eq!((a.priority(false), a.priority(true)), (3, 5));
+    assert!(a.weight_slider(false));
+    assert!(!a.weight_slider(true));
+    assert!(a.fits(FormRef(0x19)));
+    assert!(a.fits(FormRef(0x13740)));
+    assert!(!a.fits(FormRef(0x13741)));
+    assert_eq!(a.model(false), Some("Armor/Iron/M/Cuirass_1.nif"));
+    assert_eq!(
+        a.model(true),
+        Some("Armor/Iron/M/Cuirass_1.nif"),
+        "female falls back"
+    );
+    assert_eq!(
+        a.first_person[0].as_deref(),
+        Some("Armor/Iron/M/1stPerson_1.nif")
+    );
+    assert_eq!(a.skin_textures[0], Some(FormRef(0x77)));
+    assert_eq!(a.unknown.len(), 1, "MO2T kept raw");
+    assert_eq!(a.subrecords_raw(), b.data(), "DNAM tail preserved");
+    let bad = rec(b"ARMA", 2, &[sub(b"DNAM", &[0; 8])]);
+    assert!(Arma::decode(body(&bad), false).is_err());
+}
+
+#[test]
+fn armo_addons_and_template() {
+    let a = rec(
+        b"ARMO",
+        1,
+        &[
+            sub(b"INDX", &0u16.to_le_bytes()),
+            sub(b"MODL", &id(0x100)),
+            sub(b"INDX", &1u16.to_le_bytes()),
+            sub(b"MODL", &id(0x101)),
+            sub(b"TNAM", &id(0x55)),
+        ],
+    );
+    let b = body(&a);
+    let a = Armo::decode(b, false).unwrap();
+    assert_eq!(a.addons, [FormRef(0x100), FormRef(0x101)]);
+    assert_eq!(a.template, Some(FormRef(0x55)));
+    assert_eq!(a.subrecords_raw(), b.data());
+}
+
+#[test]
+fn otft_items() {
+    let inam = [id(0x10), id(0x20), id(0x30)].concat();
+    let o = rec(
+        b"OTFT",
+        1,
+        &[sub(b"EDID", &zs("Outfit")), sub(b"INAM", &inam)],
+    );
+    let b = body(&o);
+    let o = Otft::decode(b, false).unwrap();
+    assert_eq!(o.items, [FormRef(0x10), FormRef(0x20), FormRef(0x30)]);
+    assert_eq!(o.subrecords_raw(), b.data());
+    let bad = rec(b"OTFT", 1, &[sub(b"INAM", &[0; 6])]);
+    assert!(Otft::decode(body(&bad), false).is_err());
+}
+
+#[test]
+fn lvln_entries_keep_their_padding() {
+    let lvlo = |level: u16, form: u32| {
+        [
+            level.to_le_bytes().to_vec(),
+            vec![0xAA, 0xBB],
+            id(form).to_vec(),
+            1u16.to_le_bytes().to_vec(),
+            vec![0xCC, 0xDD],
+        ]
+        .concat()
+    };
+    let l = rec(
+        b"LVLN",
+        2,
+        &[
+            sub(b"LVLD", &[25]),
+            sub(b"LVLF", &[1]),
+            sub(b"LLCT", &[2]),
+            sub(b"LVLO", &lvlo(1, 0x100)),
+            sub(b"LVLO", &lvlo(10, 0x200)),
+            sub(b"MODL", &zs("x.nif")),
+        ],
+    );
+    let b = body(&l);
+    let l = Lvln::decode(b, false).unwrap();
+    assert_eq!((l.chance_none, l.flags), (Some(25), Some(1)));
+    assert_eq!(l.entries.len(), 2);
+    assert_eq!(l.entries[1].level, 10);
+    assert_eq!(l.entries[1].form, FormRef(0x200));
+    assert_eq!(l.subrecords_raw(), b.data(), "LVLO padding preserved");
+    let bad = rec(b"LVLN", 3, &[sub(b"LVLO", &[0; 8])]);
+    assert!(Lvln::decode(body(&bad), false).is_err());
+}

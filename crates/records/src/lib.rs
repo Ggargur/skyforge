@@ -8,6 +8,7 @@
 //! through a `LoadOrder`.
 
 pub mod actors;
+pub mod armature;
 pub mod condition;
 pub mod error;
 pub mod field;
@@ -24,6 +25,8 @@ pub mod water;
 pub mod weather;
 pub mod world;
 
+#[cfg(test)]
+mod actor_tests;
 #[cfg(test)]
 mod condition_tests;
 #[cfg(test)]
@@ -44,6 +47,7 @@ mod water_tests;
 mod weather_tests;
 
 pub use actors::{Npc, Race};
+pub use armature::{Arma, Otft};
 pub use condition::Condition;
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
@@ -51,7 +55,7 @@ pub use items::{
     Alch, Armo, Book, Glob, Gmst, Ingr, Kywd, Ligh, Misc, RecordView, Stat, Txst, Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
-pub use lists::{Flst, Lvli};
+pub use lists::{Flst, Lvli, Lvln};
 pub use location::Lctn;
 pub use model::world_model;
 pub use quest::Qust;
@@ -122,5 +126,8 @@ typed! {
     Rela(Rela) = b"RELA",
     Flst(Flst) = b"FLST",
     Lvli(Lvli) = b"LVLI",
+    Lvln(Lvln) = b"LVLN",
+    Arma(Arma) = b"ARMA",
+    Otft(Otft) = b"OTFT",
     Lctn(Lctn) = b"LCTN",
 }
