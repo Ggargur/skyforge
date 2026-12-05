@@ -19,7 +19,8 @@ use crate::reader::{Reader, Ref};
 pub struct HavokFilter {
     /// `SkyrimLayer` (static, anim static, clutter, trigger, ...).
     pub layer: u8,
-    /// Bit 7: no collision; bit 6: linked group; bits 0-4: body part.
+    /// nif.xml's `CollisionFilterFlags`: bits 0-4 biped part, bit 5 (0x20)
+    /// MOPP scaled, bit 6 (0x40) no collision, bit 7 (0x80) linked group.
     pub flags: u8,
     pub group: u16,
 }
@@ -33,9 +34,10 @@ impl HavokFilter {
         })
     }
 
-    /// The "no collision" flag (bit 7).
+    /// The "no collision" flag (bit 6, `0x40`). Bit 7 is a linked group
+    /// (vanilla buckets, food and doors carry it and collide).
     pub fn no_collision(&self) -> bool {
-        self.flags & 0x80 != 0
+        self.flags & 0x40 != 0
     }
 }
 

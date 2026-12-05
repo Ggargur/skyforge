@@ -113,17 +113,23 @@ units`; NIF collision is stored in Havok units, node transforms in game units.
   is resident, so it never falls through a floor that is still loading.
 - Unverified (crate docs): gravity 9.8 m/s², capsule radius 22, step height 32, max slope 50°.
 - Clutter: a `bhkRigidBody` with dynamic motion becomes a simulated body (mass, friction,
-  restitution and damping from its `cinfo`; all dynamic parts of a model are one body; inertia
-  from the shape; CCD on). The player pushes it (a 90 kg character, no spin), it sleeps at rest,
-  and its pose feeds the render instance (interpolated between steps) and the runtime's
-  `GetPosition`/`GetAngle`. Bounds: at most 128 awake bodies (the farthest from the player are put
-  to sleep), bodies farther than 2048 units are created asleep, and a body slower than 0.3 m/s and
-  2 rad/s for 4 s is put to sleep (piles keep each other awake otherwise). Dynamic meshes are
-  simulated as convex hulls.
+  restitution, damping and centre of mass from its `cinfo`; friction and restitution of two
+  surfaces multiply, as in Havok; all dynamic parts of a model are one body; inertia from the
+  shape; CCD on). The player pushes it (a 90 kg character, no spin), it sleeps at rest, and its
+  pose feeds the render instance (interpolated between steps) and the runtime's
+  `GetPosition`/`GetAngle`. Bounds: bodies farther than 2048 units are created asleep; over 128
+  awake, the slow ones farthest from the player are put to sleep, but a moving body is never
+  frozen, so the count passes 128 while a cell's items fall at load and settles back; a body that
+  stays slow (0.3 m/s, 2 rad/s) or within 5 cm of where it was for 4 s is put to sleep (piles keep
+  each other awake otherwise). Dynamic meshes are simulated as convex hulls. A dynamic body with
+  constraints (hanging signs, hanging game, impaled corpses, cart wheels; constraints are parsed but
+  not simulated yet) stays a fixed collider at its rest pose. The `0x40` bit of a filter's flags
+  means "no collision"; `0x80` is a linked group and collides (buckets, food, doors carry it).
 - Triggers: volumes on the `COLL` trigger layers (`L_TRIGGER`, `L_ACTORZONE`, `L_GASTRAP`,
   `L_TRAP_TRIGGER`) are sensors; while the player walks, entering or leaving one sends
   `OnTriggerEnter`/`OnTriggerLeave` (player as the argument) through the runtime, to the reference
-  and its aliases. `XPRM` primitive triggers are not done.
+  and its aliases. The player also leaves when the trigger unloads or the free camera takes over
+  (unverified that the original does). `XPRM` primitive triggers are not done.
 - Doors: collision is removed while a door is open (state 1 or 2) and restored when closed (3);
   the runtime journals the open state, so scripts and activation both move the collision.
 - Activation picks use collision where the reference has it (clutter, doors), and the render
@@ -131,9 +137,9 @@ units`; NIF collision is stored in Havok units, node transforms in game units.
 - Walking speeds by direction come from `MOVT` (forward, back, left, right; the sprint set falls
   back to run's sideways speeds because its own are 0).
 - Unverified (crate docs): gravity 9.8 m/s², capsule radius 22, step height 32, max slope 50°,
-  character mass 90 kg, the settle rule, the filter-flag bit 7 (`0x80`) meaning "no collision"
-  (it also appears on ordinary clutter such as `bucket01.nif`, which is therefore left without
-  collision).
+  character mass 90 kg, the settle rule and the 128 bound, the friction of terrain, inertia from
+  the shape around the authored centre of mass, and whether the original sends a trigger leave
+  when the trigger unloads.
 
 Headless walk over the real data (Bannered Mare, Whiterun's streets, the tundra at Tamriel 4,-3):
 `SKYRIM_DATA=... cargo test -p sky-game --release --test physics_real -- --ignored --nocapture --test-threads 1`.
@@ -141,13 +147,14 @@ Step (player move + world step), Ryzen 5 9600X:
 
 | Walk | Step p50 | Step p99 | Colliders | Simulated bodies (awake at most) | Landscape cells | Collision resident after load |
 |---|---|---|---|---|---|---|
-| Bannered Mare | 139 µs | 0.84 ms | 587 | 228 (128) | 0 | 7.8 ms |
-| Whiterun streets | 122 µs | 0.55 ms | 772 | 109 (108) | 7 | 11.4 ms (streamed cells: ≤ 15 ms) |
-| Tamriel 4,-3 | 99 µs | 0.56 ms | 1581 | 47 (31) | 48 | 12.4 ms |
+| Bannered Mare | 256 µs | 0.90 ms | 614 | 245 (245) | 0 | 8.8 ms |
+| Whiterun streets | 261 µs | 0.71 ms | 785 | 116 (115) | 7 | 11.2 ms (streamed cells: ≤ 15 ms) |
+| Tamriel 4,-3 | 117 µs | 0.56 ms | 1607 | 63 (37) | 48 | 10.2 ms |
 
 The Mare's clutter, left alone, settles (nothing awake, no drift over 10 s after the first 50 s;
-rolling cheese wheels take about 40 s); at rest the step is 7 µs (p50). The step cost in the
-table above is the awake bodies falling and settling at load.
+rolling cheese wheels take about 40 s), the same way on every run; at rest the step is 15 µs
+(p50). The step cost in the table above is the awake bodies falling and settling at load; the
+first 5 s of the Mare alone are p50 295 µs, p99 0.93 ms, max 2.8 ms.
 
 The player never went below the ground it stood on in any walk.
 

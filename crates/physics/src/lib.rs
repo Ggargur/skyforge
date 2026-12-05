@@ -26,10 +26,16 @@
 //!     bodies such as doors and traps at their rest pose);
 //!   - dynamic parts (mass, dynamic motion type) become one simulated body
 //!     per model: clutter the player can push, with the mass, friction,
-//!     restitution, damping and gravity factor of its construction info;
+//!     restitution, damping, gravity factor and centre of mass of its
+//!     construction info. A dynamic body with constraints (hanging signs,
+//!     hanging game, impaled corpses, cart wheels: in vanilla about 1600
+//!     bodies) is a fixed collider at its rest pose instead, because
+//!     constraints are parsed but not simulated yet and a free body would
+//!     drop off its hook;
 //!   - parts on trigger layers (`COLL` `GNAM` bit 0) and phantoms become a
 //!     sensor volume that reports the player entering and leaving;
-//!   - parts flagged "no collision" and parts on layers the character
+//!   - parts flagged "no collision" (`0x40` of the filter flags; `0x80` is
+//!     a linked group and collides) and parts on layers the character
 //!     ignores are left out.
 //! - Landscape: one triangle mesh per loaded exterior cell from `LAND`
 //!   heights, split like the drawn terrain.
@@ -40,12 +46,19 @@
 //!
 //! # Clutter
 //!
-//! Simulated bodies are bounded: at most [`world::MAX_ACTIVE_BODIES`] are
-//! awake after a step (the farthest from the player sleep first), and
-//! bodies farther than [`world::WAKE_RADIUS`] from the player start asleep.
-//! Bodies fall asleep when at rest. Their poses go out with interpolation
+//! Simulated bodies are bounded softly: above [`world::MAX_ACTIVE_BODIES`]
+//! awake, the slow ones farthest from the player are put to sleep, but a
+//! body that moves is never frozen (it would hang in mid-air), so the count
+//! passes the bound while many bodies fall at load and comes back as they
+//! settle. Bodies farther than [`world::WAKE_RADIUS`] from the player start
+//! asleep. Bodies fall asleep when at rest (rapier's rule, and
+//! [`world::SETTLE_STEPS`] for the ones that never quite stop). Fixed
+//! surfaces and bodies combine friction and restitution by product, as
+//! Havok does. Their poses go out with interpolation
 //! ([`world::CollisionWorld::take_pose_updates`]) so the game can draw them
-//! and tell the script runtime where they are.
+//! and tell the script runtime where they are. Bodies are inserted in the
+//! order they were added when the world is settled ([`world::CollisionWorld::settle`]),
+//! so headless runs repeat exactly.
 //!
 //! # Doors
 //!
@@ -53,16 +66,23 @@
 //! ([`world::CollisionWorld::set_collision_enabled`]): while it is open the
 //! closed collision is removed (the animated pose is not simulated).
 //!
+//! # Triggers
+//!
+//! The player is sensed while walking. A trigger that goes away with the
+//! player inside, or a switch to the free camera, sends the leave
+//! ([`world::CollisionWorld::leave_all`]): TODO(unverified) whether the
+//! original does, but a script counting occupants would never see them go
+//! otherwise.
+//!
 //! # Not done yet
 //!
+//! - Constraints (hinges, ropes): bodies with them are fixed.
 //! - Primitive trigger references (`XPRM` boxes of a reference) are not
 //!   sensor volumes; only models' own trigger shapes are.
 //! - Triggers sense the player only; dynamic bodies and actors do not
 //!   enter them.
 //! - Pushes do not spin bodies (the impulse acts at the centre of mass).
 //! - A dynamic body's triangle meshes are simulated as their convex hull.
-//! - Dynamic bodies' inertia comes from their shape at uniform density,
-//!   not from the NIF's inertia tensor.
 //!
 //! # Unverified
 //!
@@ -82,11 +102,11 @@
 //! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the wake radius
 //!   ([`world::WAKE_RADIUS`]) and the character's mass for pushes
 //!   ([`player::PlayerConfig::mass`]);
-//! - the settling rule ([`world::SETTLE_STEPS`]);
-//! - bit 7 (`0x80`) of the collision filter flags as "no collision"
-//!   (nif.xml's documentation): it also appears on ordinary clutter such
-//!   as `meshes/clutter/bucket01.nif`, which therefore has no collision
-//!   here.
+//! - the settling rule ([`world::SETTLE_STEPS`], [`world::SETTLE_DISTANCE`]);
+//! - the friction and restitution of terrain (the vanilla defaults) and the
+//!   mean of a model's fixed parts for its fixed colliders;
+//! - the inertia of a body comes from its shape at uniform density, around
+//!   the authored centre of mass (the NIF's inertia tensor is not used).
 
 pub mod build;
 pub mod collision;

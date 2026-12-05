@@ -971,7 +971,9 @@ impl ScriptHost {
         let mut n = 0;
         for e in events {
             let id = GlobalFormId(e.trigger);
-            if !self.table.entries.contains_key(&id) {
+            // A trigger unloaded with someone inside still gets the leave
+            // (a script counting occupants would never see them go).
+            if e.entered && !self.table.entries.contains_key(&id) {
                 continue;
             }
             let who = (e.occupant == PLAYER).then(|| rt.player());

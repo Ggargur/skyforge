@@ -361,3 +361,19 @@ fn only_stream_100_havok_layouts_are_decoded() {
         );
     }
 }
+
+#[test]
+fn only_bit_six_of_the_filter_flags_means_no_collision() {
+    // nif.xml's CollisionFilterFlags: 0x40 no collision, 0x80 linked group,
+    // 0x20 MOPP scaled, the low five bits a part number.
+    let f = |flags| HavokFilter {
+        layer: 4,
+        flags,
+        group: 0,
+    };
+    assert!(f(0x40).no_collision());
+    assert!(f(0x45).no_collision());
+    assert!(!f(0x80).no_collision());
+    assert!(!f(0x86).no_collision());
+    assert!(!f(0x20).no_collision());
+}

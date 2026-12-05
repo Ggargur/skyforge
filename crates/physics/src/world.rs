@@ -36,8 +36,11 @@
 //! - A body whose instance is more than [`WAKE_RADIUS`] units from the
 //!   [focus](CollisionWorld::set_focus) is inserted asleep: it stays at its
 //!   placed pose until something touches it.
-//! - At most [`MAX_ACTIVE_BODIES`] bodies are awake after a step; the ones
-//!   farthest from the focus are put to sleep (frozen where they are) first.
+//! - Over [`MAX_ACTIVE_BODIES`] awake bodies, the slow ones farthest from
+//!   the focus are put to sleep until the count is back under it. A body
+//!   that moves is never frozen (it would hang in mid-air): the cap is
+//!   soft, and the count falls as the bodies settle (the Mare's 228
+//!   items all fall at load and are asleep after about 40 s).
 //!
 //! Bodies fall asleep by rapier's default rule once at rest (below its
 //! velocity thresholds for half a second), after which they cost nothing
@@ -58,11 +61,12 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{
-    Collider, ColliderBuilder, ColliderHandle, InteractionGroups, PhysicsWorld, QueryFilter,
-    QueryFilterFlags, QueryPipeline, Ray, RigidBodyBuilder, RigidBodyHandle, SharedShape,
+    CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, InteractionGroups,
+    PhysicsWorld, QueryFilter, QueryFilterFlags, QueryPipeline, Ray, RigidBodyBuilder,
+    RigidBodyHandle, SharedShape,
 };
 
-use crate::build::{BodyShape, ModelShapes};
+use crate::build::{BodyShape, ModelShapes, Surface};
 use crate::layers::{LayerMask, Layers};
 use crate::loader::{Done, Job, Loader, ModelKey, ModelSource};
 use crate::units::{game_point, havok_point, to_game, to_havok};
@@ -76,11 +80,17 @@ pub const GRAVITY: f32 = 9.8;
 /// Steps run at most per frame; a slower frame drops the rest of its time
 /// (the world slows down instead of spiralling).
 pub const MAX_STEPS_PER_FRAME: u32 = 4;
-/// Simulated bodies awake after a step at most; the farthest from the
-/// focus sleep first. TODO(unverified): a bound of this port, not the
-/// original's (which also deactivates distant bodies, by rules not
-/// documented).
+/// Simulated bodies awake after a step at most, as far as slow bodies can
+/// be put to sleep: the farthest from the focus sleep first, a body that
+/// moves never does (so the count can pass it for a while). TODO(unverified):
+/// a bound of this port, not the original's (which also deactivates
+/// distant bodies, by rules not documented).
 pub const MAX_ACTIVE_BODIES: usize = 128;
+/// A body must have been slower than [`SETTLE_LINEAR`] and
+/// [`SETTLE_ANGULAR`] this many steps in a row (a quarter second) before
+/// the cap may put it to sleep: a body at the top of a throw is slow for an
+/// instant only.
+pub const CAP_SLOW_STEPS: u32 = 15;
 /// Bodies farther than this from the focus (game units; half an exterior
 /// cell) start asleep.
 pub const WAKE_RADIUS: f32 = 2048.0;
@@ -90,6 +100,12 @@ pub const WAKE_RADIUS: f32 = 2048.0;
 /// restless body keeps its whole pile awake). TODO(unverified): a bound of
 /// this port; Havok's deactivation rules are not documented.
 pub const SETTLE_STEPS: u32 = 4 * 60;
+/// A body that stays within this distance (Havok metres) and
+/// [`SETTLE_TURN`] of where it was for [`SETTLE_STEPS`] counts as settled
+/// whatever its speed (resting contacts jitter).
+pub const SETTLE_DISTANCE: f32 = 0.05;
+/// See [`SETTLE_DISTANCE`] (radians).
+pub const SETTLE_TURN: f32 = 0.2;
 /// Speed (Havok units per second) under which a body counts as settling.
 pub const SETTLE_LINEAR: f32 = 0.3;
 /// Angular speed (radians per second) under which a body counts as
@@ -162,6 +178,19 @@ struct DynBody {
     model: Arc<str>,
     /// Steps in a row the body has been awake and slow.
     slow_steps: u32,
+    /// Where the body was when it last moved more than
+    /// [`SETTLE_DISTANCE`] or turned more than [`SETTLE_TURN`].
+    anchor: Pose,
+    /// Steps in a row the body has stayed near `anchor` (a body that
+    /// jitters in place is fast every other step but goes nowhere).
+    still_steps: u32,
+}
+
+impl DynBody {
+    /// Steps in a row the body has been at rest, by speed or by place.
+    fn resting(&self) -> u32 {
+        self.slow_steps.max(self.still_steps)
+    }
 }
 
 /// Counts and timings of a [`CollisionWorld`].
@@ -283,6 +312,9 @@ pub struct CollisionWorld {
     /// Where the player is (game units): bodies wake near it.
     focus: Vec3,
     max_active: usize,
+    /// Insert in the order things were added, waiting for slow builds
+    /// ([`CollisionWorld::settle`]: headless runs must be repeatable).
+    strict_order: bool,
     bodies: HashMap<u64, DynBody>,
     /// Bodies whose pose to hand out (awake, or asleep since the last
     /// hand-out).
@@ -311,6 +343,18 @@ fn drawn(a: &Pose, b: &Pose, alpha: f32, scale: f32) -> Mat4 {
     let t = a.translation.lerp(b.translation, alpha);
     let r = quat_of(&a.rotation).slerp(quat_of(&b.rotation), alpha);
     Mat4::from_scale_rotation_translation(Vec3::splat(scale), r, game_point(t))
+}
+
+/// A solid collider with Havok's way of combining two surfaces: the
+/// product of their friction and of their restitution (rapier averages by
+/// default, which would halve the authored bounce of an item landing on a
+/// floor).
+fn solid(shape: SharedShape, friction: f32, restitution: f32) -> ColliderBuilder {
+    ColliderBuilder::new(shape)
+        .friction(friction)
+        .restitution(restitution)
+        .friction_combine_rule(CoefficientCombineRule::Multiply)
+        .restitution_combine_rule(CoefficientCombineRule::Multiply)
 }
 
 fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
@@ -349,6 +393,7 @@ impl CollisionWorld {
             triangles: 0,
             focus: Vec3::ZERO,
             max_active: MAX_ACTIVE_BODIES,
+            strict_order: false,
             bodies: HashMap::new(),
             dirty: HashSet::new(),
             promoted: Vec::new(),
@@ -435,8 +480,21 @@ impl CollisionWorld {
             self.bodies.remove(&e.key);
             self.dirty.remove(&e.key);
         }
-        for inside in self.inside.values_mut() {
-            inside.remove(&e.key);
+        // Whoever was inside a trigger that goes away leaves it.
+        let mut occupants: Vec<u64> = self.inside.keys().copied().collect();
+        occupants.sort_unstable();
+        for occupant in occupants {
+            if self
+                .inside
+                .get_mut(&occupant)
+                .is_some_and(|inside| inside.remove(&e.key))
+            {
+                self.events.push(TriggerEvent {
+                    trigger: e.key,
+                    occupant,
+                    entered: false,
+                });
+            }
         }
     }
 
@@ -580,7 +638,8 @@ impl CollisionWorld {
     /// Inserts a fixed shape (Havok units, placed at `at` in game units);
     /// for tests and for bodies built by the caller.
     pub fn insert_shape(&mut self, shape: SharedShape, at: Vec3) -> ColliderHandle {
-        let c = ColliderBuilder::new(shape)
+        let d = Surface::default();
+        let c = solid(shape, d.friction, d.restitution)
             .position(Pose::from_translation(havok_point(at)))
             .build();
         self.physics.insert_collider(c, None)
@@ -626,11 +685,14 @@ impl CollisionWorld {
         let (pose, scale, model) = (e.pose, e.scale, Arc::clone(&e.model));
         let original = e.xf;
         let body = self.physics.insert_body(rb);
-        // The density that gives the body its authored mass.
-        let c = ColliderBuilder::new(b.shape.clone())
-            .density(b.mass / volume)
-            .friction(b.params.friction)
-            .restitution(b.params.restitution)
+        // The density that gives the body its authored mass, and the
+        // authored centre of mass (the inertia stays that of the shape).
+        let mut mass = b.shape.mass_properties(b.mass / volume);
+        if b.centre_of_mass.is_finite() {
+            mass.local_com = b.centre_of_mass;
+        }
+        let c = solid(b.shape.clone(), b.params.friction, b.params.restitution)
+            .mass_properties(mass)
             .user_data(u128::from(key))
             .build();
         let collider = self.physics.insert_collider(c, Some(body));
@@ -643,6 +705,8 @@ impl CollisionWorld {
                 scale,
                 model: Arc::clone(&model),
                 slow_steps: 0,
+                anchor: pose,
+                still_steps: 0,
             },
         );
         self.promoted.push(Promoted {
@@ -670,10 +734,14 @@ impl CollisionWorld {
         let (pose, enabled, key) = (e.pose, e.enabled, e.key);
         let mut handles = Vec::new();
         for s in shapes.shapes() {
-            let c = ColliderBuilder::new(s.clone())
-                .position(pose)
-                .enabled(enabled)
-                .build();
+            let c = solid(
+                s.clone(),
+                shapes.surface.friction,
+                shapes.surface.restitution,
+            )
+            .position(pose)
+            .enabled(enabled)
+            .build();
             handles.push(self.physics.insert_collider(c, None));
         }
         let sensor = shapes.sensor.as_ref().map(|s| {
@@ -752,7 +820,8 @@ impl CollisionWorld {
         };
         t.pending = false;
         if let Some(s) = t.shape.take() {
-            let c = ColliderBuilder::new(s).build();
+            let d = Surface::default();
+            let c = solid(s, d.friction, d.restitution).build();
             t.handle = Some(self.physics.insert_collider(c, None));
         }
     }
@@ -761,6 +830,9 @@ impl CollisionWorld {
         let t = Instant::now();
         let mut n = 0usize;
         let spent = |n: usize| n >= MIN_INSERTS && t.elapsed() >= budget;
+        if self.strict_order {
+            self.terrain_ready.make_contiguous().sort_unstable();
+        }
         // Ground first: what stands on it needs it.
         while let Some(key) = self.terrain_ready.pop_front() {
             if spent(n) {
@@ -792,6 +864,11 @@ impl CollisionWorld {
                     if let Some(e) = self.entries.get_mut(i) {
                         e.state = EntryState::Empty;
                     }
+                }
+                Some(ModelState::Pending) if self.strict_order => {
+                    // Nothing after it goes in first.
+                    self.ready_queue.push_front(i);
+                    break;
                 }
                 Some(ModelState::Pending) => still_waiting.push_back(i),
             }
@@ -826,6 +903,13 @@ impl CollisionWorld {
     /// everything settled.
     pub fn settle(&mut self, timeout: Duration) -> bool {
         let t = Instant::now();
+        self.strict_order = true;
+        let done = self.settle_loop(t, timeout);
+        self.strict_order = false;
+        done
+    }
+
+    fn settle_loop(&mut self, t: Instant, timeout: Duration) -> bool {
         loop {
             self.update(Duration::from_secs(1));
             let pending = self
@@ -899,7 +983,8 @@ impl CollisionWorld {
     /// Records the poses of the bodies that moved, and keeps the awake
     /// ones within [`MAX_ACTIVE_BODIES`].
     fn after_step(&mut self) {
-        let mut active: Vec<(f32, RigidBodyHandle)> = Vec::new();
+        // (distance to the focus squared, handle, may sleep under the cap)
+        let mut active: Vec<(f32, RigidBodyHandle, bool)> = Vec::new();
         let mut settled: Vec<RigidBodyHandle> = Vec::new();
         let focus = havok_point(self.focus);
         for (h, b) in self.physics.active_bodies() {
@@ -916,30 +1001,46 @@ impl CollisionWorld {
                 let slow =
                     b.linvel().length() < SETTLE_LINEAR && b.angvel().length() < SETTLE_ANGULAR;
                 d.slow_steps = if slow { d.slow_steps + 1 } else { 0 };
-                if d.slow_steps >= SETTLE_STEPS {
+                let moved = (d.curr.translation - d.anchor.translation).length();
+                let turned = quat_of(&d.curr.rotation).angle_between(quat_of(&d.anchor.rotation));
+                if moved < SETTLE_DISTANCE && turned < SETTLE_TURN {
+                    d.still_steps += 1;
+                } else {
+                    d.anchor = d.curr;
+                    d.still_steps = 0;
+                }
+                if d.resting() >= SETTLE_STEPS {
                     settled.push(h);
                     continue;
                 }
             }
-            active.push(((b.translation() - focus).length_squared(), h));
+            let idle = self
+                .bodies
+                .get(&key)
+                .is_some_and(|d| d.resting() >= CAP_SLOW_STEPS);
+            active.push(((b.translation() - focus).length_squared(), h, idle));
         }
         for h in settled {
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.sleep();
             }
         }
-        if active.len() > self.max_active {
-            // The farthest from the focus sleep, frozen where they are.
-            active.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let excess = active.len() - self.max_active;
-            for (_, h) in active.iter().take(excess) {
+        let mut awake = active.len();
+        self.peak_active = self.peak_active.max(awake);
+        if awake > self.max_active {
+            // The slow ones farthest from the focus sleep; a moving body
+            // is never frozen.
+            let mut idle: Vec<&(f32, RigidBodyHandle, bool)> =
+                active.iter().filter(|a| a.2).collect();
+            idle.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, h, _) in idle.into_iter().take(awake - self.max_active) {
                 if let Some(b) = self.physics.bodies.get_mut(*h) {
                     b.sleep();
+                    awake -= 1;
                 }
             }
         }
-        self.active_now = active.len().min(self.max_active);
-        self.peak_active = self.peak_active.max(self.active_now);
+        self.active_now = awake;
     }
 
     /// Instances that became simulated bodies since the last call.
@@ -1041,6 +1142,22 @@ impl CollisionWorld {
                 occupant,
                 entered: true,
             }));
+        self.events
+            .extend(left.into_iter().map(|trigger| TriggerEvent {
+                trigger,
+                occupant,
+                entered: false,
+            }));
+    }
+
+    /// `occupant` leaves every trigger it is inside (it stopped being
+    /// sensed: the free camera, say), as [`TriggerEvent`]s.
+    pub fn leave_all(&mut self, occupant: u64) {
+        let Some(inside) = self.inside.get_mut(&occupant) else {
+            return;
+        };
+        let mut left: Vec<u64> = inside.drain().collect();
+        left.sort_unstable();
         self.events
             .extend(left.into_iter().map(|trigger| TriggerEvent {
                 trigger,
@@ -1451,24 +1568,63 @@ mod tests {
     }
 
     #[test]
-    fn at_most_the_cap_stay_awake_and_the_farthest_sleep_first() {
+    fn the_cap_puts_slow_bodies_to_sleep_farthest_first_but_never_a_moving_one() {
         let mut w = world();
+        w.set_max_active(2);
+        w.set_focus(Vec3::ZERO);
+        // No gravity, no damping: only a push moves them.
+        for k in 0..5u64 {
+            w.add_reference(k, "meshes/drifter.nif", at(k as f32 * 300.0, 0.0, 500.0));
+        }
+        assert!(w.settle(Duration::from_secs(5)));
+        let handles: Vec<(u64, ColliderHandle)> = w
+            .physics
+            .colliders
+            .iter()
+            .filter_map(|(h, c)| Some((u64::try_from(c.user_data).ok()?, h)))
+            .collect();
+        let push = |w: &mut CollisionWorld, key: u64, v: f32| {
+            let h = handles.iter().find(|(k, _)| *k == key).unwrap().1;
+            w.push(h, Vector::new(1.0, 0.0, 0.0), v / 0.94, 80.0);
+        };
+        // Four creep, the farthest one flies.
+        for k in 0..4 {
+            push(&mut w, k, 0.2);
+        }
+        push(&mut w, 4, 2.0);
+        // Over the cap, but nothing may freeze before it has slowed.
+        steps(&mut w, 5);
+        assert_eq!(w.stats().active_bodies, 5);
+        steps(&mut w, 60);
+        let ups = w.take_pose_updates(1.0);
+        let awake: Vec<u64> = ups.iter().filter(|u| !u.asleep).map(|u| u.key).collect();
+        // The cap spared the mover although it is the farthest; of the
+        // creepers the nearest stays.
+        assert_eq!(awake, vec![0, 4]);
+        assert_eq!(w.stats().active_bodies, 2);
+        assert_eq!(w.stats().peak_active_bodies, 5);
+    }
+
+    #[test]
+    fn falling_bodies_over_the_cap_keep_falling() {
+        let mut w = world();
+        floor(&mut w);
         w.set_max_active(2);
         w.set_focus(Vec3::ZERO);
         for k in 0..6u64 {
             w.add_reference(k, "meshes/clutter.nif", at(k as f32 * 100.0, 0.0, 500.0));
         }
         assert!(w.settle(Duration::from_secs(5)));
-        steps(&mut w, 3);
-        assert_eq!(w.stats().active_bodies, 2);
-        let awake: Vec<u64> = w
-            .take_pose_updates(1.0)
-            .iter()
-            .filter(|u| !u.asleep)
-            .map(|u| u.key)
-            .collect();
-        assert_eq!(awake, vec![0, 1]);
-        assert!(w.stats().peak_active_bodies <= 2);
+        // 0.5 s into the fall: all six move.
+        steps(&mut w, 30);
+        let ups = w.take_pose_updates(1.0);
+        assert_eq!(ups.len(), 6);
+        assert!(ups.iter().all(|u| !u.asleep && u.position.z < 500.0));
+        // They land, and sleep.
+        steps(&mut w, 10 * 60);
+        assert_eq!(w.stats().active_bodies, 0);
+        let ups = w.take_pose_updates(1.0);
+        assert!(ups.iter().all(|u| u.position.z < 100.0), "{ups:?}");
     }
 
     #[test]
@@ -1486,6 +1642,114 @@ mod tests {
         let z = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.position.z);
         assert!(z(2).unwrap() < 500.0, "near body falls");
         assert!(z(1).is_none(), "far body stays at its placed pose");
+    }
+
+    #[test]
+    fn a_body_that_jitters_in_place_is_put_to_sleep_too() {
+        let mut w = world();
+        // No gravity, no damping: only the pushes move it.
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let h = w.physics.colliders.iter().next().map(|(h, _)| h).unwrap();
+        // A speed above the settling bounds that reverses every step: it
+        // never holds still by speed, yet it goes nowhere.
+        for i in 0..(6 * 60) {
+            let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+            w.push(h, Vector::new(dir, 0.0, 0.0), 0.4 / 0.94, 80.0);
+            steps(&mut w, 1);
+        }
+        assert_eq!(w.stats().active_bodies, 0);
+        let u = w.take_pose_updates(1.0);
+        assert!(
+            u.iter().all(|u| u.asleep && u.position.x.abs() < 3.0),
+            "{u:?}"
+        );
+    }
+
+    #[test]
+    fn settling_inserts_in_the_order_things_were_added_whatever_builds_first() {
+        // The first model builds slowly, the others at once, on four
+        // workers: the bodies still come into being in the order added.
+        let model = clutter_model();
+        let src: ModelSource = Arc::new(move |p: &str| {
+            if p == "meshes/slow.nif" {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            match p {
+                "meshes/slow.nif" | "meshes/clutter.nif" => Ok(model.clone()),
+                _ => Err(format!("{p}: none")),
+            }
+        });
+        let mut w = CollisionWorld::new(src, 4, LayerMask::CHARACTER_DEFAULT);
+        w.add_reference(1, "meshes/slow.nif", at(0.0, 0.0, 300.0));
+        w.add_reference(2, "meshes/clutter.nif", at(300.0, 0.0, 300.0));
+        w.add_reference(3, "meshes/slow.nif", at(600.0, 0.0, 300.0));
+        w.add_reference(4, "meshes/clutter.nif", at(900.0, 0.0, 300.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let keys: Vec<u64> = w.take_promoted().iter().map(|p| p.key).collect();
+        assert_eq!(keys, vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn surfaces_combine_by_product_and_the_centre_of_mass_is_authored() {
+        use crate::testutil::Body;
+        // A box with an authored centre of mass off the middle, on a floor
+        // with its own friction and restitution.
+        let mut source = NifWriter::new();
+        source.node(&[], 1, [0.0; 3], 1.0);
+        source.collision_object(0, 2);
+        let body = Body {
+            friction: 0.8,
+            restitution: 0.5,
+            center: [0.1, 0.0, 0.05],
+            ..Body::new(3, 4, 5.0, 3)
+        };
+        source.block("bhkRigidBody", body.bytes());
+        source.box_shape([0.25, 0.25, 0.25], 0.0);
+        let item = source.bytes();
+        let mut source = NifWriter::new();
+        source.node(&[], 1, [0.0; 3], 1.0);
+        source.collision_object(0, 2);
+        let slab = Body {
+            friction: 0.6,
+            restitution: 0.3,
+            ..Body::new(3, 1, 0.0, 7)
+        };
+        source.block("bhkRigidBody", slab.bytes());
+        source.box_shape([5.0, 5.0, 0.5], 0.0);
+        let floor = source.bytes();
+        let src: ModelSource = Arc::new(move |p: &str| match p {
+            "meshes/item.nif" => Ok(item.clone()),
+            "meshes/slab.nif" => Ok(floor.clone()),
+            _ => Err(format!("{p}: none")),
+        });
+        let mut w = CollisionWorld::new(src, 1, LayerMask::CHARACTER_DEFAULT);
+        w.add_instance("meshes/slab.nif", at(0.0, 0.0, -35.0));
+        w.add_reference(1, "meshes/item.nif", at(0.0, 0.0, 300.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let mut seen = 0;
+        for (_, c) in w.physics.colliders.iter() {
+            assert_eq!(c.friction_combine_rule(), CoefficientCombineRule::Multiply);
+            assert_eq!(
+                c.restitution_combine_rule(),
+                CoefficientCombineRule::Multiply
+            );
+            let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+            if near(c.friction(), 0.8) {
+                assert!(near(c.restitution(), 0.5));
+                let com = c.mass_properties().local_com;
+                assert!(
+                    (com.x - 0.1).abs() < 1e-5 && (com.z - 0.05).abs() < 1e-5,
+                    "{com:?}"
+                );
+                assert!((c.mass() - 5.0).abs() < 1e-3, "{}", c.mass());
+                seen += 1;
+            } else {
+                assert!(near(c.friction(), 0.6) && near(c.restitution(), 0.3));
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 2);
     }
 
     #[test]
@@ -1624,10 +1888,40 @@ mod tests {
         w.set_collision_enabled(21, true);
         w.sense(PLAYER, &capsule, inside);
         assert_eq!(w.take_trigger_events().len(), 1);
-        // Removed with the occupant inside: no leave event for a thing
-        // that is gone, and no stale membership either.
+        // Unloaded with the occupant inside: it leaves (a script counting
+        // occupants would never see them go otherwise), once.
         w.remove_references(&[21]);
+        assert_eq!(
+            w.take_trigger_events(),
+            vec![TriggerEvent {
+                trigger: 21,
+                occupant: PLAYER,
+                entered: false
+            }]
+        );
         w.sense(PLAYER, &capsule, inside);
+        assert!(w.take_trigger_events().is_empty());
+    }
+
+    #[test]
+    fn an_occupant_that_stops_being_sensed_leaves_everything() {
+        let mut w = world();
+        w.add_reference(21, "meshes/trigger.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let capsule = SharedShape::capsule_z(0.4, 0.3);
+        w.sense(PLAYER, &capsule, Vec3::new(0.0, 0.0, 30.0));
+        assert_eq!(w.take_trigger_events().len(), 1);
+        w.leave_all(PLAYER);
+        assert_eq!(
+            w.take_trigger_events(),
+            vec![TriggerEvent {
+                trigger: 21,
+                occupant: PLAYER,
+                entered: false
+            }]
+        );
+        // Nothing left to leave.
+        w.leave_all(PLAYER);
         assert!(w.take_trigger_events().is_empty());
     }
 

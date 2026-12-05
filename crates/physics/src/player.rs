@@ -77,8 +77,8 @@ impl Default for Movement {
             walk: Speeds {
                 forward: 80.1,
                 back: 71.93,
-                left: 79.75,
-                right: 80.09,
+                left: 80.09,
+                right: 79.75,
             },
             run,
             sprint: Speeds {
@@ -366,6 +366,14 @@ mod tests {
         // ½ g t² after 1 s: 4.9 m.
         let fallen = -p.feet().z / crate::HAVOK_SCALE;
         assert!((fallen - 4.9).abs() < 0.05, "{fallen}");
+    }
+
+    #[test]
+    fn the_default_speeds_are_the_default_movement_type_in_sped_order() {
+        // `NPC_Default_MT`: the SPED floats are left, right, forward, back.
+        let w = Movement::default().walk;
+        assert_eq!((w.left, w.right), (80.09, 79.75));
+        assert_eq!((w.forward, w.back), (80.1, 71.93));
     }
 
     #[test]

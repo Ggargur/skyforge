@@ -36,6 +36,9 @@ pub struct BodyShape {
     pub mass: f32,
     /// Parameters of the merged parts, weighted by mass.
     pub params: BodyParams,
+    /// The authored centre of mass (mass-weighted over the merged parts),
+    /// in model space at the model's scale.
+    pub centre_of_mass: Vector,
 }
 
 impl std::fmt::Debug for BodyShape {
@@ -44,6 +47,24 @@ impl std::fmt::Debug for BodyShape {
             .field("mass", &self.mass)
             .field("params", &self.params)
             .finish()
+    }
+}
+
+/// Friction and restitution of a fixed surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Surface {
+    pub friction: f32,
+    pub restitution: f32,
+}
+
+impl Default for Surface {
+    /// The values vanilla bodies are authored with.
+    fn default() -> Self {
+        let p = BodyParams::default();
+        Surface {
+            friction: p.friction,
+            restitution: p.restitution,
+        }
     }
 }
 
@@ -58,6 +79,9 @@ pub struct ModelShapes {
     pub body: Option<BodyShape>,
     /// The trigger volume, when the model has trigger parts.
     pub sensor: Option<SharedShape>,
+    /// Friction and restitution of the fixed parts (their mean), for
+    /// Havok's way of combining two surfaces: the product.
+    pub surface: Surface,
     pub triangles: usize,
     pub primitives: usize,
 }
@@ -186,6 +210,12 @@ fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
     if !(mass.is_finite() && mass > 0.0) {
         return None;
     }
+    let centre = parts
+        .iter()
+        .map(|p| p.centre_of_mass * p.mass.max(0.0))
+        .sum::<glam::Vec3>()
+        / mass
+        * s;
     let weighted = |f: fn(&BodyParams) -> f32| {
         parts
             .iter()
@@ -202,6 +232,11 @@ fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
             linear_damping: weighted(|b| b.linear_damping),
             angular_damping: weighted(|b| b.angular_damping),
             gravity_factor: weighted(|b| b.gravity_factor),
+        },
+        centre_of_mass: if centre.is_finite() {
+            v(centre)
+        } else {
+            Vector::ZERO
         },
     })
 }
@@ -235,6 +270,7 @@ pub fn model_shapes(
     let mut prims: Vec<(Pose, SharedShape)> = Vec::new();
     let mut dynamic: Vec<&Part> = Vec::new();
     let mut triggers: Vec<&Part> = Vec::new();
+    let mut fixed = (0.0f32, 0.0f32, 0u32);
     for part in &model.parts {
         match role(part) {
             Role::Skip => continue,
@@ -246,7 +282,13 @@ pub fn model_shapes(
                 triggers.push(part);
                 continue;
             }
-            Role::Static => {}
+            Role::Static => {
+                fixed = (
+                    fixed.0 + part.body.friction,
+                    fixed.1 + part.body.restitution,
+                    fixed.2 + 1,
+                );
+            }
         }
         for piece in &part.pieces {
             match piece {
@@ -283,6 +325,14 @@ pub fn model_shapes(
         convex,
         body: body_shape(&dynamic, scale),
         sensor: sensor_shape(&triggers, scale),
+        surface: if fixed.2 > 0 && fixed.0.is_finite() && fixed.1.is_finite() {
+            Surface {
+                friction: fixed.0 / fixed.2 as f32,
+                restitution: fixed.1 / fixed.2 as f32,
+            }
+        } else {
+            Surface::default()
+        },
         triangles: tri_count,
         primitives,
     }
@@ -485,6 +535,48 @@ mod tests {
         // Two balls 2 m apart: a compound spanning 3 m.
         let aabb = b.shape.compute_local_aabb();
         assert!((aabb.maxs.x - aabb.mins.x - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_merged_body_keeps_the_authored_centre_of_mass_scaled() {
+        let at = |m: f32, x: f32| Part {
+            centre_of_mass: Vec3::new(x, 0.0, 0.0),
+            ..dynamic(m, 0.5, vec![ball(x)])
+        };
+        let model = ModelCollision {
+            parts: vec![at(1.0, 0.0), at(3.0, 2.0)],
+        };
+        let b = model_shapes(&model, 2.0, |_| Role::Dynamic).body.unwrap();
+        // (1 * 0 + 3 * 2) / 4 = 1.5, at scale 2.
+        assert!(
+            (b.centre_of_mass.x - 3.0).abs() < 1e-5,
+            "{:?}",
+            b.centre_of_mass
+        );
+        assert_eq!((b.centre_of_mass.y, b.centre_of_mass.z), (0.0, 0.0));
+    }
+
+    #[test]
+    fn fixed_parts_give_the_surface_their_mean_friction_and_restitution() {
+        let solid = |f: f32, r: f32| Part {
+            layer: 1,
+            motion: Motion::Fixed,
+            body: BodyParams {
+                friction: f,
+                restitution: r,
+                ..BodyParams::default()
+            },
+            pieces: vec![ball(0.0)],
+            ..Part::default()
+        };
+        let model = ModelCollision {
+            parts: vec![solid(0.2, 0.0), solid(0.6, 0.5)],
+        };
+        let s = model_shapes(&model, 1.0, |_| Role::Static).surface;
+        assert!((s.friction - 0.4).abs() < 1e-6 && (s.restitution - 0.25).abs() < 1e-6);
+        // Nothing fixed: the vanilla defaults.
+        let s = model_shapes(&ModelCollision::default(), 1.0, |_| Role::Static).surface;
+        assert_eq!(s, Surface::default());
     }
 
     #[test]

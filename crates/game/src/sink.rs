@@ -167,6 +167,9 @@ pub struct RecordingScene {
     /// The keys of references added through [`SceneSink::add_references`]
     /// and not removed.
     pub keyed: HashSet<u64>,
+    /// Calls of [`SceneSink::remove_references`] (each may scan the whole
+    /// scene in the real one).
+    pub removal_calls: usize,
 }
 
 impl RecordingScene {
@@ -234,6 +237,7 @@ impl SceneSink for RecordingScene {
     }
 
     fn remove_references(&mut self, refs: &[(u64, String, Mat4)]) {
+        self.removal_calls += 1;
         for (k, _, _) in refs {
             self.keyed.remove(k);
         }

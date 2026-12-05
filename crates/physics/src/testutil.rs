@@ -47,8 +47,12 @@ impl Bytes {
 pub struct Body {
     pub shape: i32,
     pub layer: u8,
-    /// The filter's flags byte (bit 7: no collision).
+    /// The filter's flags byte (0x40: no collision; 0x80: linked group).
     pub flags: u8,
+    /// Whether the body has a constraint (a hinge, a rope, ...).
+    pub constrained: bool,
+    /// The authored centre of mass (body space, Havok units).
+    pub center: [f32; 3],
     pub translation: [f32; 3],
     pub mass: f32,
     pub motion: u8,
@@ -65,6 +69,8 @@ impl Body {
             shape,
             layer,
             flags: 0,
+            constrained: false,
+            center: [0.0; 3],
             translation: [0.0; 3],
             mass,
             motion,
@@ -88,7 +94,8 @@ impl Body {
         w.u8(1).u8(0).u16(0xffff);
         w.f32s(&self.translation).f32s(&[0.0]);
         w.f32s(&[0.0, 0.0, 0.0, 1.0]);
-        w.f32s(&[0.0; 8]).f32s(&[0.0; 12]).f32s(&[0.0; 4]);
+        w.f32s(&[0.0; 8]).f32s(&[0.0; 12]);
+        w.f32s(&self.center).f32s(&[0.0]);
         w.f32s(&[
             self.mass,
             self.linear_damping,
@@ -103,7 +110,7 @@ impl Body {
             0.15,
         ]);
         w.u8(self.motion).u8(1).u8(1).u8(4).zeros(4).zeros(12);
-        w.refs(&[]).u16(0);
+        w.refs(if self.constrained { &[0] } else { &[] }).u16(0);
         w.0
     }
 }

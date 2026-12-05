@@ -140,12 +140,13 @@ impl Layers {
         if part.no_collision {
             return Role::Skip;
         }
+        // The COLL-derived mask decides first: it knows layers (52) the
+        // built-in lists do not.
+        if self.trigger.contains(part.layer) {
+            return Role::Trigger;
+        }
         if part.phantom || SENSOR_LAYERS.contains(part.layer) {
-            return if self.trigger.contains(part.layer) {
-                Role::Trigger
-            } else {
-                Role::Skip
-            };
+            return Role::Skip;
         }
         if !self.character.contains(part.layer) {
             return Role::Skip;
@@ -175,6 +176,20 @@ mod tests {
             phantom,
             ..Part::default()
         }
+    }
+
+    #[test]
+    fn a_trigger_layer_of_the_coll_records_is_a_trigger_whatever_the_list() {
+        // The real masks name layer 52, which no built-in list knows.
+        let l = Layers::with_triggers(
+            LayerMask::of(&[layer::STATIC, 52]),
+            LayerMask::of(&[layer::TRIGGER, 52]),
+        );
+        assert_eq!(l.role(&part(52, Motion::Fixed, false)), Role::Trigger);
+        assert_eq!(l.role(&part(52, Motion::Fixed, true)), Role::Trigger);
+        // Not in the masks: a plain solid for the character that has it.
+        let l = Layers::new(LayerMask::of(&[layer::STATIC, 52]));
+        assert_eq!(l.role(&part(52, Motion::Fixed, false)), Role::Static);
     }
 
     #[test]

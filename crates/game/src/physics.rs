@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{
-    CollisionWorld, FixedStep, Gait, LayerMask, Layers, ModelSource, MoveInput, Movement, Player,
-    PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
+    CollisionWorld, FixedStep, Gait, LayerMask, Layers, ModelSource, MoveInput, Movement, PLAYER,
+    Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
 use sky_render::{Aabb, Instance, WaterPlane};
@@ -559,12 +559,19 @@ impl Rig {
     pub fn teleport(&mut self, feet: Vec3) {
         self.player.teleport(feet);
         self.held_since = Some(Instant::now());
+        // A stall of the place left behind says nothing about this one.
+        self.stalled_since = None;
     }
 
     /// Switches between walking and flying; walking starts at `feet`.
     pub fn set_mode(&mut self, mode: Mode, feet: Vec3) {
         if mode == Mode::Walk && self.mode != Mode::Walk {
             self.teleport(feet);
+        }
+        if mode == Mode::Fly && self.mode == Mode::Walk {
+            // The free camera is not in the world: it triggers nothing and
+            // leaves what the player was in.
+            self.world.leave_all(PLAYER);
         }
         self.mode = mode;
     }
@@ -627,8 +634,15 @@ impl Rig {
     /// instance goes) and the poses of those that moved, interpolated to
     /// the frame. Returns the poses, for the script runtime.
     pub fn sync(&mut self, scene: &mut dyn SceneSink) -> Vec<PoseUpdate> {
-        for p in self.world.take_promoted() {
-            scene.remove_references(&[(p.key, p.model.to_string(), p.original)]);
+        // One call: each walks the whole scene.
+        let promoted: Vec<(u64, String, Mat4)> = self
+            .world
+            .take_promoted()
+            .into_iter()
+            .map(|p| (p.key, p.model.to_string(), p.original))
+            .collect();
+        if !promoted.is_empty() {
+            scene.remove_references(&promoted);
         }
         let updates = self.world.take_pose_updates(self.clock.alpha());
         for u in &updates {
@@ -913,6 +927,28 @@ mod tests {
     }
 
     #[test]
+    fn the_bodies_promoted_in_a_frame_leave_the_scene_in_one_scan() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let mut refs = Vec::new();
+        for k in 0..5u64 {
+            let (_, mut inst) = crate_at(200.0);
+            inst.transform = Mat4::from_translation(Vec3::new(k as f32 * 100.0, 0.0, 200.0));
+            refs.push((k, inst));
+        }
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_references(refs);
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        rig.sync(&mut scene);
+        assert!(scene.instances.is_empty());
+        // Each call of the real scene walks every instance it has.
+        assert_eq!(scene.removal_calls, 1);
+    }
+
+    #[test]
     fn a_removal_before_the_body_was_announced_takes_the_static_instance() {
         let mut rig = clutter_rig();
         let mut scene = RecordingScene::default();
@@ -1025,6 +1061,71 @@ mod tests {
             rig.frame(&idle, STEP, false);
         }
         assert_eq!(rig.player().feet().z, z);
+    }
+
+    #[test]
+    fn a_teleport_forgets_a_stall_that_had_timed_out() {
+        let mut rig = Rig::new(
+            empty_world(),
+            PlayerConfig::default(),
+            Vec3::new(0.0, 0.0, 100.0),
+        );
+        rig.set_max_hold(Duration::from_millis(40));
+        let idle = MoveInput::default();
+        for _ in 0..5 {
+            rig.frame(&idle, STEP, true);
+        }
+        // A stall that ran out of patience.
+        for _ in 0..3 {
+            rig.frame(&idle, STEP, false);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        rig.frame(&idle, STEP, false);
+        // A load door: the held player waits out its own hold first, and
+        // then the stall of the new place waits afresh.
+        rig.teleport(Vec3::new(0.0, 0.0, 100.0));
+        std::thread::sleep(Duration::from_millis(60));
+        rig.frame(&idle, STEP, false);
+        let z = rig.player().feet().z;
+        rig.frame(&idle, STEP, false);
+        assert_eq!(rig.player().feet().z, z, "waits for the new place too");
+    }
+
+    #[test]
+    fn switching_to_the_free_camera_leaves_the_triggers_the_player_was_in() {
+        use sky_physics::testutil::{Body, NifWriter};
+        let source: ModelSource = Arc::new(|p: &str| {
+            if p != "meshes/zone.nif" {
+                return Err(format!("{p}: none"));
+            }
+            let mut w = NifWriter::new();
+            w.node(&[], 1, [0.0; 3], 1.0);
+            w.collision_object(0, 2);
+            w.block("bhkRigidBody", Body::new(3, 12, 0.0, 7).bytes());
+            w.box_shape([3.0, 3.0, 3.0], 0.0);
+            Ok(w.bytes())
+        });
+        let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+        world.add_reference(9, "meshes/zone.nif", Mat4::from_translation(Vec3::ZERO));
+        assert!(world.settle(Duration::from_secs(5)));
+        let mut rig = Rig::new(world, PlayerConfig::default(), Vec3::new(0.0, 0.0, 10.0));
+        rig.frame(&MoveInput::default(), STEP, true);
+        rig.frame(&MoveInput::default(), STEP, true);
+        let events = rig.take_trigger_events();
+        assert!(
+            events.iter().any(|e| e.trigger == 9 && e.entered),
+            "{events:?}"
+        );
+        rig.set_mode(Mode::Fly, Vec3::ZERO);
+        let events = rig.take_trigger_events();
+        assert_eq!(
+            events,
+            vec![TriggerEvent {
+                trigger: 9,
+                occupant: PLAYER,
+                entered: false
+            }]
+        );
     }
 
     #[test]

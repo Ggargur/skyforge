@@ -103,6 +103,8 @@ pub struct Part {
     /// effects carry it): the part collides with nothing.
     pub no_collision: bool,
     pub body: BodyParams,
+    /// The body's authored centre of mass in model space (Havok units).
+    pub centre_of_mass: Vec3,
     pub pieces: Vec<Piece>,
 }
 
@@ -115,11 +117,14 @@ pub struct ModelCollision {
 /// Deepest shape nesting followed (vanilla stays under 5).
 const MAX_DEPTH: usize = 16;
 
+/// How a body moves. A dynamic body with constraints (hanging signs,
+/// hanging game, impaled corpses, cart wheels) is `Fixed`: constraints are parsed
+/// but not simulated yet, and a free body would drop off its hook.
 fn motion_of(rb: &RigidBody) -> Motion {
     match rb.motion_system {
         motion::KEYFRAMED => Motion::Keyframed,
         motion::FIXED | motion::CHARACTER => Motion::Fixed,
-        _ if rb.mass > 0.0 => Motion::Dynamic,
+        _ if rb.mass > 0.0 && rb.constraints.iter().all(Option::is_none) => Motion::Dynamic,
         _ => Motion::Fixed,
     }
 }
@@ -196,6 +201,14 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                         linear_damping: rb.linear_damping,
                         angular_damping: rb.angular_damping,
                         gravity_factor: rb.gravity_factor,
+                    },
+                    centre_of_mass: {
+                        let c = xf.transform_point3(Vec3::new(
+                            rb.center[0],
+                            rb.center[1],
+                            rb.center[2],
+                        ));
+                        if c.is_finite() { c } else { Vec3::ZERO }
                     },
                     pieces: Vec::new(),
                 };
@@ -536,13 +549,68 @@ mod tests {
         w.node(&[], 1, [0.0; 3], 1.0);
         w.collision_object(0, 2);
         let body = Body {
-            flags: 0x81,
+            flags: 0x41,
             ..Body::new(3, 4, 5.0, 3)
         };
         w.block("bhkRigidBody", body.bytes());
         w.sphere(0.5);
         let p = &model_collision(&w.parse()).parts[0];
         assert!(p.no_collision);
+        assert_eq!(p.layer, 4);
+    }
+
+    #[test]
+    fn the_authored_centre_of_mass_is_kept_in_model_space() {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        let body = Body {
+            center: [0.1, 0.2, 0.3],
+            ..Body::new(3, 4, 5.0, 3)
+        };
+        w.block("bhkRigidBody", body.bytes());
+        w.sphere(0.5);
+        let p = &model_collision(&w.parse()).parts[0];
+        assert!(
+            approx(p.centre_of_mass, Vec3::new(0.1, 0.2, 0.3)),
+            "{}",
+            p.centre_of_mass
+        );
+    }
+
+    #[test]
+    fn a_linked_group_is_not_a_collision_switch() {
+        // 0x80 is "linked group" (nif.xml's CollisionFilterFlags): vanilla
+        // buckets, food and doors carry it and collide.
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        let body = Body {
+            flags: 0x83,
+            ..Body::new(3, 4, 5.0, 3)
+        };
+        w.block("bhkRigidBody", body.bytes());
+        w.sphere(0.5);
+        let p = &model_collision(&w.parse()).parts[0];
+        assert!(!p.no_collision);
+        assert_eq!(p.motion, Motion::Dynamic);
+    }
+
+    #[test]
+    fn a_dynamic_body_with_constraints_stays_where_it_hangs() {
+        // Constraints are not simulated yet: a free body would drop off its
+        // hook, so it is a fixed collider at its rest pose.
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        let body = Body {
+            constrained: true,
+            ..Body::new(3, 4, 5.0, 3)
+        };
+        w.block("bhkRigidBody", body.bytes());
+        w.sphere(0.5);
+        let p = &model_collision(&w.parse()).parts[0];
+        assert_eq!(p.motion, Motion::Fixed);
         assert_eq!(p.layer, 4);
     }
 
@@ -621,7 +689,7 @@ mod tests {
         assert_eq!(m.parts.len(), 1);
         assert_eq!(m.parts[0].layer, 12);
         // Or switches collision off.
-        let m = cms_body([1.0; 3], 1, 0x80);
+        let m = cms_body([1.0; 3], 1, 0x40);
         assert!(m.parts[0].no_collision);
     }
 

@@ -627,6 +627,29 @@ fn trigger_events_reach_the_scripts_of_the_trigger() {
 }
 
 #[test]
+fn a_trigger_unloaded_with_the_player_inside_still_hears_them_leave() {
+    let (mut host, mut scene, _) = started();
+    traces(&mut host);
+    let event = |entered| TriggerEvent {
+        trigger: gid(WATCHED).0,
+        occupant: PLAYER,
+        entered,
+    };
+    assert_eq!(host.trigger_events(&[event(true)]), 1);
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["enter"]);
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    traces(&mut host);
+    // The physics reports the leave after the cell is gone; a late enter
+    // is dropped.
+    assert_eq!(host.trigger_events(&[event(false)]), 1);
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["leave"]);
+    assert_eq!(host.trigger_events(&[event(true)]), 0);
+}
+
+#[test]
 fn a_simulated_reference_tells_the_runtime_where_it_is() {
     let (mut host, mut scene, _) = started();
     let at = Vec3::new(10.0, 20.0, 30.0);
