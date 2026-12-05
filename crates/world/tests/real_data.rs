@@ -328,3 +328,81 @@ fn assemble_tamriel_around_whiterun_and_riverwood() {
         assert!(found > 0, "no {fragment} meshes around {name}");
     }
 }
+
+/// Every `ACHR` of every vanilla interior gets an appearance whose
+/// skeleton and models exist; prints the Bannered Mare's actors.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actor_appearances_of_vanilla_interiors() {
+    let dir = data_dir();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let vfs = vanilla_vfs(&dir);
+    let mare = world.interior("WhiterunBanneredMare").expect("mare");
+    for a in &mare.actors {
+        let ap = &a.appearance;
+        println!(
+            "{:?} base {:?} traits {:?} female {} weight {:.2} height {:.3} {}",
+            a.reference, a.base, ap.traits, ap.female, ap.weight, ap.height, ap.skeleton
+        );
+        for p in &ap.parts {
+            println!(
+                "    {:?} {} hide {:#x} w {}",
+                p.kind, p.model, p.hidden_slots, p.weighted
+            );
+        }
+    }
+    assert!(mare.actors.len() >= 5, "{} actors", mare.actors.len());
+
+    let mut edids: Vec<&str> = world.interior_edids().collect();
+    edids.sort_unstable();
+    let t = Instant::now();
+    let (mut actors, mut parts) = (0usize, 0usize);
+    let mut errors: BTreeMap<String, usize> = BTreeMap::new();
+    let mut missing: BTreeMap<String, usize> = BTreeMap::new();
+    for edid in &edids {
+        let Ok(scene) = world.interior(edid) else {
+            continue;
+        };
+        for s in &scene.skipped {
+            if let SkipReason::Actor(e) = &s.reason {
+                let kind = format!("{e:?}");
+                let kind = kind.split('(').next().unwrap_or_default().to_owned();
+                *errors.entry(kind).or_default() += 1;
+            }
+        }
+        for a in &scene.actors {
+            actors += 1;
+            let ap = &a.appearance;
+            let paths = std::iter::once(ap.skeleton.as_str())
+                .chain(ap.parts.iter().map(|p| p.model.as_str()));
+            for m in paths {
+                parts += 1;
+                if !vfs.exists(m) {
+                    *missing.entry(m.to_owned()).or_default() += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "{} cells: {actors} actors, {parts} models in {:?}; errors {errors:?}",
+        edids.len(),
+        t.elapsed()
+    );
+    println!("missing models: {}", missing.len());
+    for (m, n) in missing.iter().take(20) {
+        println!("  {m} x{n}");
+    }
+    assert!(actors > 1000);
+    let (heads, other): (Vec<_>, Vec<_>) =
+        missing.iter().partition(|(m, _)| m.contains("/facegeom/"));
+    let count = |v: &[(&String, &usize)]| v.iter().map(|(_, n)| **n).sum::<usize>();
+    println!(
+        "missing FaceGen heads: {} refs, other models: {} refs {other:?}",
+        count(&heads),
+        count(&other)
+    );
+    assert!(
+        count(&other) * 1000 < parts,
+        "actor models missing: {other:?}"
+    );
+}

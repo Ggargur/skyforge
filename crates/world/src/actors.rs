@@ -1,0 +1,563 @@
+//! What a placed NPC looks like: its appearance assembled from records.
+//!
+//! [`resolve_appearance`] works over [`ActorRecords`], a lookup of the few
+//! records involved already reduced to owned summaries ([`Form`]), so the
+//! rules are unit-tested without plugins; [`World`] implements the lookup
+//! by decoding records ([`World::actor_appearance`]).
+//!
+//! # Rules
+//!
+//! * **Templates.** An `NPC_` whose `ACBS` template flag "Use Traits" is
+//!   set takes race, sex, height, weight, skin and face from its `TPLT`
+//!   (followed until an NPC without the flag); "Use Inventory" likewise
+//!   gives the default outfit. A template may be a leveled list (`LVLN`).
+//! * **Leveled picks** (`LVLN`, and `LVLI` in outfits) are deterministic:
+//!   the eligible entries are those at or below [`PICK_LEVEL`] (all of
+//!   them when "calculate from all levels" is set, else only the highest
+//!   such level; the lowest level when none qualifies), and the entry is
+//!   chosen by a hash of the placed reference's FormID, so a reference
+//!   always looks the same and two bandits of one list may differ. Chance
+//!   none is ignored for actors; for outfit items the same hash decides
+//!   (`hash % 100 < chance`).
+//! * **Outfit.** The default outfit's items are worn in list order; an
+//!   item whose biped slots overlap an earlier item's is not worn.
+//! * **Addons.** Per worn `ARMO`, every `ARMA` that fits the actor's race
+//!   (`RNAM` or an additional race); when none does, those that fit the
+//!   race's armor race (`RACE` `RNAM`). The skin `ARMO` (`NPC_` `WNAM`,
+//!   else the race's `WNAM`) adds its addons for the slots nothing worn
+//!   covers: an addon whose slots are all covered is dropped.
+//! * **Slot masking.** Each part carries the slots worn by *other* items
+//!   ([`AppearancePart::hidden_slots`]); the renderer hides the
+//!   dismemberment partitions of the part that fall in those slots (the
+//!   hair partition under a hood, for instance).
+//! * **Head.** The FaceGen head NIF of the NPC that provides the traits:
+//!   `meshes/actors/character/facegendata/facegeom/<plugin>/<id>.nif`, the
+//!   plugin that defines the NPC and its FormID without the load-order
+//!   byte, as eight hex digits.
+//! * **Size.** Height is the NPC's `NAM6` times the race's height for the
+//!   sex; weight (`NAM7`, 0..=100) becomes the 0..=1 morph between the
+//!   `_0` and `_1` meshes of addons with the weight slider enabled.
+//!
+//! Unverified choices (not checked against the original): the leveled pick
+//! (the original rolls at random), [`PICK_LEVEL`], the first-wins rule for
+//! conflicting outfit items, the armor-race fallback order, applying the
+//! race height on top of `NAM6`, and the partition-to-slot mapping (see the
+//! renderer's `actor` module). Head parts other than the FaceGen NIF (NPCs
+//! without FaceGen data) and inventory armor beyond the outfit are not
+//! assembled yet.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use sky_loadorder::GlobalFormId;
+use sky_records::actors::template_flags;
+use sky_records::armature::WEIGHT_SLIDER_ENABLED;
+use sky_records::lists::LVL_FROM_ALL_LEVELS;
+use sky_records::{Arma, Armo, FormRef, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView};
+
+use crate::index::World;
+use crate::scene::normalize_model_path;
+
+/// The level leveled lists are evaluated at: a new game's player level.
+pub const PICK_LEVEL: u16 = 1;
+
+/// Template chains longer than this are treated as broken (cycles).
+const MAX_CHAIN: usize = 16;
+
+/// An `NPC_`, reduced to what its appearance needs.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NpcInfo {
+    pub template: Option<GlobalFormId>,
+    pub template_flags: u16,
+    pub female: bool,
+    pub race: Option<GlobalFormId>,
+    pub skin: Option<GlobalFormId>,
+    pub outfit: Option<GlobalFormId>,
+    /// `NAM6`, 1.0 when absent.
+    pub height: f32,
+    /// `NAM7`, 0..=100.
+    pub weight: f32,
+    /// FaceGen head NIF (normalised path).
+    pub facegen: Option<String>,
+}
+
+/// A `RACE`, reduced.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RaceInfo {
+    pub skin: Option<GlobalFormId>,
+    pub armor_race: Option<GlobalFormId>,
+    /// Normalised skeleton paths, male then female (female falls back to
+    /// male).
+    pub skeletons: [Option<String>; 2],
+    /// Height multipliers, male then female.
+    pub height: [f32; 2],
+}
+
+/// An `ARMO`, reduced.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArmorInfo {
+    pub slots: u32,
+    pub addons: Vec<GlobalFormId>,
+}
+
+/// An `ARMA`, reduced.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AddonInfo {
+    pub slots: u32,
+    pub race: Option<GlobalFormId>,
+    pub additional_races: Vec<GlobalFormId>,
+    /// Normalised third-person models, male then female (female falls back
+    /// to male).
+    pub models: [Option<String>; 2],
+    pub weight_slider: [bool; 2],
+}
+
+impl AddonInfo {
+    fn fits(&self, race: GlobalFormId) -> bool {
+        self.race == Some(race) || self.additional_races.contains(&race)
+    }
+}
+
+/// A leveled list (`LVLN` or `LVLI`), reduced.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LeveledInfo {
+    pub flags: u8,
+    pub chance_none: u8,
+    /// `(level, form)` in file order.
+    pub entries: Vec<(u16, GlobalFormId)>,
+}
+
+/// One record an appearance is built from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Form {
+    Npc(NpcInfo),
+    LeveledNpc(LeveledInfo),
+    Race(RaceInfo),
+    Armor(ArmorInfo),
+    Addon(AddonInfo),
+    Outfit(Vec<GlobalFormId>),
+    LeveledItem(LeveledInfo),
+}
+
+/// Record lookup for [`resolve_appearance`].
+pub trait ActorRecords {
+    /// The winning record `id`, reduced; `None` when missing, of another
+    /// type, or undecodable.
+    fn form(&self, id: GlobalFormId) -> Option<Form>;
+}
+
+/// Where a part comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartKind {
+    /// An addon of the skin (the naked body, hands, feet).
+    Skin,
+    /// An addon of a worn armor or clothing item.
+    Worn,
+    /// The FaceGen head.
+    Head,
+}
+
+/// One skinned NIF of an actor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppearancePart {
+    /// Normalised `meshes/...` path as stored (with its `_1`/`_0` suffix
+    /// when weighted).
+    pub model: String,
+    /// The model has `_0`/`_1` weight variants to morph between.
+    pub weighted: bool,
+    /// Biped slots (bit `n` is slot `30 + n`) worn by other items: the
+    /// part's partitions in these slots are hidden.
+    pub hidden_slots: u32,
+    pub kind: PartKind,
+    /// The `ARMA` it comes from (`None` for the head).
+    pub addon: Option<GlobalFormId>,
+}
+
+/// Everything needed to draw an actor in its rest pose.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Appearance {
+    /// The NPC that provides the traits (race, face, size).
+    pub traits: GlobalFormId,
+    pub race: GlobalFormId,
+    pub female: bool,
+    /// Normalised skeleton NIF path.
+    pub skeleton: String,
+    /// Body morph, 0..=1 (`NAM7` / 100).
+    pub weight: f32,
+    /// Scale from height: `NAM6` times the race's height.
+    pub height: f32,
+    pub parts: Vec<AppearancePart>,
+}
+
+/// Why an actor has no appearance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppearanceError {
+    /// The base is not an `NPC_` (or a leveled list of them).
+    NotAnNpc(GlobalFormId),
+    /// A template chain loops or is longer than allowed.
+    TemplateChain(GlobalFormId),
+    /// A leveled list without entries.
+    EmptyLeveled(GlobalFormId),
+    NoRace(GlobalFormId),
+    NoSkeleton(GlobalFormId),
+}
+
+impl std::fmt::Display for AppearanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AppearanceError::NotAnNpc(id) => write!(f, "{id:?} is not an NPC"),
+            AppearanceError::TemplateChain(id) => write!(f, "template chain of {id:?} loops"),
+            AppearanceError::EmptyLeveled(id) => write!(f, "leveled list {id:?} is empty"),
+            AppearanceError::NoRace(id) => write!(f, "NPC {id:?} has no race"),
+            AppearanceError::NoSkeleton(id) => write!(f, "race {id:?} has no skeleton"),
+        }
+    }
+}
+
+impl std::error::Error for AppearanceError {}
+
+/// SplitMix64 finaliser: a well-mixed hash of the seed.
+fn mix(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The entry a leveled list gives for `seed` (see the module docs);
+/// `None` when the list is empty.
+pub fn pick_leveled(list: &LeveledInfo, seed: u64) -> Option<GlobalFormId> {
+    let lowest = list.entries.iter().map(|e| e.0).min()?;
+    let top = list
+        .entries
+        .iter()
+        .map(|e| e.0)
+        .filter(|&l| l <= PICK_LEVEL)
+        .max();
+    let eligible: Vec<GlobalFormId> = list
+        .entries
+        .iter()
+        .filter(|&&(l, _)| match top {
+            None => l == lowest,
+            Some(_) if list.flags & LVL_FROM_ALL_LEVELS != 0 => l <= PICK_LEVEL,
+            Some(t) => l == t,
+        })
+        .map(|e| e.1)
+        .collect();
+    let n = eligible.len() as u64;
+    eligible.get((mix(seed) % n.max(1)) as usize).copied()
+}
+
+/// The `NPC_` a base (or a leveled list) stands for, with its id.
+fn npc_of(
+    db: &impl ActorRecords,
+    id: GlobalFormId,
+    seed: u64,
+) -> Result<(GlobalFormId, NpcInfo), AppearanceError> {
+    let mut id = id;
+    for _ in 0..MAX_CHAIN {
+        match db.form(id) {
+            Some(Form::Npc(n)) => return Ok((id, n)),
+            Some(Form::LeveledNpc(l)) => {
+                id = pick_leveled(&l, seed ^ id.0).ok_or(AppearanceError::EmptyLeveled(id))?;
+            }
+            _ => return Err(AppearanceError::NotAnNpc(id)),
+        }
+    }
+    Err(AppearanceError::TemplateChain(id))
+}
+
+/// Follows the template chain of `start` while `flag` is set: the NPC that
+/// provides the data `flag` names.
+pub fn template_source(
+    db: &impl ActorRecords,
+    start: GlobalFormId,
+    flag: u16,
+    seed: u64,
+) -> Result<(GlobalFormId, NpcInfo), AppearanceError> {
+    let (mut id, mut npc) = npc_of(db, start, seed)?;
+    let mut seen = HashSet::from([id]);
+    while npc.template_flags & flag != 0 {
+        let Some(t) = npc.template else {
+            break;
+        };
+        let (next_id, next) = npc_of(db, t, seed)?;
+        if !seen.insert(next_id) || seen.len() > MAX_CHAIN {
+            return Err(AppearanceError::TemplateChain(start));
+        }
+        (id, npc) = (next_id, next);
+    }
+    Ok((id, npc))
+}
+
+/// The armor an outfit item stands for (leveled items picked by `seed`).
+fn armor_of(db: &impl ActorRecords, id: GlobalFormId, seed: u64) -> Option<ArmorInfo> {
+    let mut id = id;
+    for _ in 0..MAX_CHAIN {
+        match db.form(id)? {
+            Form::Armor(a) => return Some(a),
+            Form::LeveledItem(l) => {
+                let roll = mix(seed ^ id.0.rotate_left(17));
+                if (roll % 100) < u64::from(l.chance_none) {
+                    return None;
+                }
+                id = pick_leveled(&l, seed ^ id.0)?;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The addons of `armor` that fit `race`, else those that fit its armor
+/// race.
+fn fitting_addons(
+    db: &impl ActorRecords,
+    armor: &ArmorInfo,
+    race: GlobalFormId,
+    armor_race: Option<GlobalFormId>,
+) -> Vec<(GlobalFormId, AddonInfo)> {
+    let addons: Vec<(GlobalFormId, AddonInfo)> = armor
+        .addons
+        .iter()
+        .filter_map(|&id| match db.form(id) {
+            Some(Form::Addon(a)) => Some((id, a)),
+            _ => None,
+        })
+        .collect();
+    let direct: Vec<_> = addons
+        .iter()
+        .filter(|(_, a)| a.fits(race))
+        .cloned()
+        .collect();
+    if !direct.is_empty() {
+        return direct;
+    }
+    match armor_race {
+        Some(r) => addons.into_iter().filter(|(_, a)| a.fits(r)).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Assembles the appearance of the actor with base `base`; `seed` (the
+/// placed reference's FormID) drives the leveled picks.
+pub fn resolve_appearance(
+    db: &impl ActorRecords,
+    base: GlobalFormId,
+    seed: u64,
+) -> Result<Appearance, AppearanceError> {
+    let (traits_id, traits) = template_source(db, base, template_flags::TRAITS, seed)?;
+    let (_, stock) = template_source(db, base, template_flags::INVENTORY, seed)?;
+    let race_id = traits.race.ok_or(AppearanceError::NoRace(traits_id))?;
+    let race = match db.form(race_id) {
+        Some(Form::Race(r)) => r,
+        _ => return Err(AppearanceError::NoRace(traits_id)),
+    };
+    let sex = usize::from(traits.female);
+    let skeleton = race.skeletons[sex]
+        .clone()
+        .or_else(|| race.skeletons[0].clone())
+        .ok_or(AppearanceError::NoSkeleton(race_id))?;
+
+    // Worn items, first come first served per slot.
+    let items: Vec<GlobalFormId> = match stock.outfit.and_then(|o| db.form(o)) {
+        Some(Form::Outfit(items)) => items,
+        _ => Vec::new(),
+    };
+    let mut worn: Vec<ArmorInfo> = Vec::new();
+    let mut worn_slots = 0u32;
+    for item in items {
+        let Some(a) = armor_of(db, item, seed) else {
+            continue;
+        };
+        if a.slots & worn_slots != 0 {
+            continue;
+        }
+        worn_slots |= a.slots;
+        worn.push(a);
+    }
+
+    let mut parts = Vec::new();
+    let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
+        let model = a.models[sex].clone().or_else(|| a.models[0].clone())?;
+        Some(AppearancePart {
+            model,
+            weighted: a.weight_slider[sex],
+            hidden_slots: hidden,
+            kind,
+            addon: Some(id),
+        })
+    };
+    for a in &worn {
+        let others = worn_slots & !a.slots;
+        for (id, addon) in fitting_addons(db, a, race_id, race.armor_race) {
+            parts.extend(part(id, &addon, others, PartKind::Worn));
+        }
+    }
+    let skin = traits.skin.or(race.skin);
+    if let Some(Form::Armor(skin)) = skin.and_then(|s| db.form(s)) {
+        for (id, addon) in fitting_addons(db, &skin, race_id, race.armor_race) {
+            if addon.slots != 0 && addon.slots & !worn_slots == 0 {
+                continue;
+            }
+            parts.extend(part(id, &addon, worn_slots, PartKind::Skin));
+        }
+    }
+    if let Some(head) = traits.facegen.clone() {
+        parts.push(AppearancePart {
+            model: head,
+            weighted: false,
+            hidden_slots: worn_slots,
+            kind: PartKind::Head,
+            addon: None,
+        });
+    }
+    Ok(Appearance {
+        traits: traits_id,
+        race: race_id,
+        female: traits.female,
+        skeleton,
+        weight: (traits.weight / 100.0).clamp(0.0, 1.0),
+        height: traits.height * race.height[sex],
+        parts,
+    })
+}
+
+/// A placed actor (`ACHR`) with its appearance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActorInstance {
+    pub reference: GlobalFormId,
+    pub base: GlobalFormId,
+    pub appearance: Arc<Appearance>,
+    pub transform: crate::scene::Transform,
+    pub flags: crate::scene::RefFlags,
+}
+
+impl World<'_> {
+    /// The appearance of an actor with base `base` placed as `reference`
+    /// (see the module docs).
+    pub fn actor_appearance(
+        &self,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Result<Appearance, AppearanceError> {
+        resolve_appearance(self, base, reference.0)
+    }
+
+    /// The FaceGen head path of `npc`: the plugin that defines it and its
+    /// FormID without the load-order byte.
+    pub fn facegen_path(&self, npc: GlobalFormId) -> Option<String> {
+        let plugin = self
+            .load_order()
+            .plugins()
+            .get(npc.plugin_index() as usize)?;
+        Some(format!(
+            "meshes/actors/character/facegendata/facegeom/{}/{:08x}.nif",
+            plugin.name.to_ascii_lowercase(),
+            npc.local_id() & 0x00FF_FFFF
+        ))
+    }
+
+    fn reduce(&self, id: GlobalFormId) -> Option<Form> {
+        self.with_record(id, |info, body| {
+            let resolve = |r: FormRef| -> Option<GlobalFormId> {
+                if r.is_null() {
+                    return None;
+                }
+                self.load_order().resolve(info.plugin, r.raw()).ok()
+            };
+            let resolve_all = |v: &[FormRef]| -> Vec<GlobalFormId> {
+                v.iter().filter_map(|&r| resolve(r)).collect()
+            };
+            let leveled = |flags: Option<u8>,
+                           chance: Option<u8>,
+                           entries: &[sky_records::lists::LeveledEntry]| {
+                LeveledInfo {
+                    flags: flags.unwrap_or(0),
+                    chance_none: chance.unwrap_or(0),
+                    entries: entries
+                        .iter()
+                        .filter_map(|e| Some((e.level, resolve(e.form)?)))
+                        .collect(),
+                }
+            };
+            let model = |m: &Option<std::borrow::Cow<'_, str>>| {
+                m.as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                    .map(normalize_model_path)
+            };
+            Some(match &info.signature.0 {
+                b"NPC_" => {
+                    let n = decode::<Npc>(body)?;
+                    Form::Npc(NpcInfo {
+                        template: n.template.and_then(resolve),
+                        template_flags: n.template_flags(),
+                        female: n.is_female(),
+                        race: n.race.and_then(resolve),
+                        skin: n.skin.and_then(resolve),
+                        outfit: n.default_outfit.and_then(resolve),
+                        height: n.height.unwrap_or(1.0),
+                        weight: n.weight.unwrap_or(0.0),
+                        facegen: self.facegen_path(id),
+                    })
+                }
+                b"LVLN" => {
+                    let l = decode::<Lvln>(body)?;
+                    Form::LeveledNpc(leveled(l.flags, l.chance_none, &l.entries))
+                }
+                b"LVLI" => {
+                    let l = decode::<Lvli>(body)?;
+                    Form::LeveledItem(leveled(l.flags, l.chance_none, &l.entries))
+                }
+                b"RACE" => {
+                    let r = decode::<Race>(body)?;
+                    Form::Race(RaceInfo {
+                        skin: r.skin.and_then(resolve),
+                        armor_race: r.armor_race.and_then(resolve),
+                        skeletons: [model(&r.skeletons[0]), model(&r.skeletons[1])],
+                        height: [r.height(false), r.height(true)],
+                    })
+                }
+                b"ARMO" => {
+                    let a = decode::<Armo>(body)?;
+                    Form::Armor(ArmorInfo {
+                        slots: a.body.map_or(0, |b| b.slots),
+                        addons: resolve_all(&a.addons),
+                    })
+                }
+                b"ARMA" => {
+                    let a = decode::<Arma>(body)?;
+                    let slider = |i: usize| {
+                        a.data
+                            .is_some_and(|d| d.weight_slider[i] & WEIGHT_SLIDER_ENABLED != 0)
+                    };
+                    Form::Addon(AddonInfo {
+                        slots: a.body.map_or(0, |b| b.slots),
+                        race: a.race.and_then(resolve),
+                        additional_races: resolve_all(&a.additional_races),
+                        models: [model(&a.models[0]), model(&a.models[1])],
+                        weight_slider: [slider(0), slider(1)],
+                    })
+                }
+                b"OTFT" => Form::Outfit(resolve_all(&decode::<Otft>(body)?.items)),
+                _ => return None,
+            })
+        })?
+        .ok()
+        .flatten()
+    }
+}
+
+fn decode<'a, V: RecordView<'a>>(body: &'a RecordBody<'_>) -> Option<V> {
+    V::decode(body, false).ok()
+}
+
+impl ActorRecords for World<'_> {
+    fn form(&self, id: GlobalFormId) -> Option<Form> {
+        self.reduce(id)
+    }
+}
+
+#[cfg(test)]
+#[path = "actors_tests.rs"]
+mod tests;

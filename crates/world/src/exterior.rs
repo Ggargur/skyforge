@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;
 use sky_records::land::{LAND_POINTS, QUAD_GRID};
-use sky_records::{Cell, Land, LandLayer, Ltex, RecordBody, RecordView, Refr, Txst, Wrld};
+use sky_records::{Cell, Land, LandLayer, Ltex, RecordBody, RecordView, Txst, Wrld};
 
 use crate::error::{Error, Result};
 use crate::index::{ChildKind, World};
@@ -180,7 +180,9 @@ impl World<'_> {
                     let Ok(body) = RecordBody::new(&rec) else {
                         continue;
                     };
-                    let Some(pos) = Refr::decode(&body, false).ok().and_then(|r| r.0.placement)
+                    let Some(pos) = crate::scene::decode_placed(&body)
+                        .ok()
+                        .and_then(|r| r.placement)
                     else {
                         continue;
                     };
@@ -272,6 +274,7 @@ impl World<'_> {
             ),
             instances: Vec::new(),
             lights: Vec::new(),
+            actors: Vec::new(),
             skipped: Vec::new(),
         };
 

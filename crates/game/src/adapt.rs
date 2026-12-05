@@ -564,6 +564,7 @@ mod tests {
             water: None,
             instances,
             lights: Vec::new(),
+            actors: Vec::new(),
             skipped: Vec::new(),
         }
     }
