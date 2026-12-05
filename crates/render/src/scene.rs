@@ -164,6 +164,8 @@ pub struct Scene {
     models: AssetCache<LoadedModel>,
     textures: AssetCache<TextureUpload>,
     instances: Vec<(String, Mat4)>,
+    /// Instances a simulation moves every frame, by caller-chosen id.
+    moving: HashMap<u64, (String, Mat4)>,
     resident: HashMap<String, Vec<ResidentShape>>,
     model_bounds: HashMap<String, Aabb>,
     waiters: TextureWaiters,
@@ -211,6 +213,7 @@ impl Scene {
             models,
             textures,
             instances: Vec::new(),
+            moving: HashMap::new(),
             resident: HashMap::new(),
             model_bounds: HashMap::new(),
             waiters: TextureWaiters::default(),
@@ -286,6 +289,30 @@ impl Scene {
     /// Their assets stay resident until the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
         self.instances.retain(|(k, m)| keep(k, m));
+    }
+
+    /// Places or moves the instance `id` (one a simulation drives, such
+    /// as clutter that physics pushes around): there is at most one per
+    /// id, and moving it costs a map write, not a scan of the scene.
+    pub fn set_moving(&mut self, id: u64, model: &str, transform: Mat4) {
+        let key = normalize_path(model);
+        match self.moving.get_mut(&id) {
+            Some((k, m)) if *k == key => *m = transform,
+            _ => {
+                self.models.request(&key);
+                self.moving.insert(id, (key, transform));
+            }
+        }
+    }
+
+    /// Removes the instance `id` (does nothing for an unknown id).
+    pub fn remove_moving(&mut self, id: u64) {
+        self.moving.remove(&id);
+    }
+
+    /// Instances placed through [`Scene::set_moving`].
+    pub fn moving_count(&self) -> usize {
+        self.moving.len()
     }
 
     /// Uploads finished assets (spending at most about `upload_budget`
@@ -396,7 +423,11 @@ impl Scene {
                 self.textures.request(t);
             }
         }
-        let drawn = self.instances.iter().map(|(k, _)| (k, true));
+        let drawn = self
+            .instances
+            .iter()
+            .chain(self.moving.values())
+            .map(|(k, _)| (k, true));
         let prefetch = self.prefetch_models.iter().map(|k| (k, false));
         for (key, is_drawn) in drawn.chain(prefetch) {
             if !is_drawn && !room {
@@ -522,7 +553,7 @@ impl Scene {
     /// model is still loading are skipped.
     pub fn draw_items(&self) -> Vec<DrawItem> {
         let mut out = Vec::new();
-        for (key, xf) in &self.instances {
+        for (key, xf) in self.instances.iter().chain(self.moving.values()) {
             let Some(shapes) = self.resident.get(key) else {
                 continue;
             };
@@ -544,6 +575,7 @@ impl Scene {
     pub fn bounds(&self) -> Option<Aabb> {
         self.instances
             .iter()
+            .chain(self.moving.values())
             .filter_map(|(k, xf)| Some(self.model_bounds.get(k)?.transformed(xf)))
             .reduce(|a, b| a.union(&b))
     }
@@ -647,6 +679,32 @@ mod tests {
         w.wait_for(&mut c, "textures/c.dds", false, MaterialId(2));
         w.forget_material(MaterialId(1));
         assert_eq!(w.take("textures/c.dds"), [MaterialId(2)]);
+    }
+
+    #[test]
+    fn moving_instances_are_replaced_by_id_and_count_in_the_bounds() {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        scene.model_bounds.insert(
+            "meshes/a.nif".into(),
+            Aabb {
+                min: Vec3::splat(-1.0),
+                max: Vec3::splat(1.0),
+            },
+        );
+        assert!(scene.bounds().is_none());
+        scene.set_moving(7, "Meshes\\A.nif", Mat4::from_translation(Vec3::X * 10.0));
+        let b = scene.bounds().expect("one instance");
+        assert_eq!(b.min.x, 9.0);
+        // Moving the same id again replaces it.
+        scene.set_moving(7, "meshes/a.nif", Mat4::from_translation(Vec3::X * 20.0));
+        assert_eq!(scene.moving_count(), 1);
+        assert_eq!(scene.bounds().expect("moved").min.x, 19.0);
+        scene.set_moving(8, "meshes/a.nif", Mat4::IDENTITY);
+        assert_eq!(scene.moving_count(), 2);
+        scene.remove_moving(7);
+        scene.remove_moving(99);
+        assert_eq!(scene.moving_count(), 1);
+        assert_eq!(scene.bounds().expect("left").min.x, -1.0);
     }
 
     #[test]
