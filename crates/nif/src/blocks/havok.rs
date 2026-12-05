@@ -270,7 +270,76 @@ fn rotate(q: [f32; 4], v: Vec3) -> Vec3 {
     ]
 }
 
+/// The triangles of one material of a [`CompressedMeshData`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialMesh {
+    /// Index into [`CompressedMeshData::chunk_materials`]; `None` for an
+    /// index past the table.
+    pub material: Option<usize>,
+    pub vertices: Vec<Vec3>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+/// Appends a triangle `t` over `n` vertices starting at `base`, unless it
+/// is degenerate or out of range.
+fn push_tri(base: usize, n: usize, t: [u16; 3], tris: &mut Vec<[u32; 3]>) {
+    let [a, b, c] = t.map(usize::from);
+    if a == b || b == c || a == c || a >= n || b >= n || c >= n {
+        return;
+    }
+    tris.push([(base + a) as u32, (base + b) as u32, (base + c) as u32]);
+}
+
 impl CompressedMeshData {
+    /// Appends the geometry of one chunk: vertices `chunk.translation +
+    /// q * error`, placed by the chunk's transform, and its strips and
+    /// listed triangles.
+    fn append_chunk(&self, chunk: &CmsChunk, verts: &mut Vec<Vec3>, tris: &mut Vec<[u32; 3]>) {
+        let base = verts.len();
+        let xf = self.transforms.get(usize::from(chunk.transform_index));
+        for q in chunk.vertices.as_chunks::<3>().0 {
+            let local = [
+                chunk.translation[0] + f32::from(q[0]) * self.error,
+                chunk.translation[1] + f32::from(q[1]) * self.error,
+                chunk.translation[2] + f32::from(q[2]) * self.error,
+            ];
+            let p = match xf {
+                Some(t) => {
+                    let r = rotate(t.rotation, local);
+                    [
+                        r[0] + t.translation[0],
+                        r[1] + t.translation[1],
+                        r[2] + t.translation[2],
+                    ]
+                }
+                None => local,
+            };
+            verts.push(p);
+        }
+        let n = verts.len() - base;
+        let mut at = 0usize;
+        for &len in &chunk.strips {
+            let len = usize::from(len);
+            let Some(strip) = chunk.indices.get(at..at + len) else {
+                break;
+            };
+            for k in 2..strip.len() {
+                let t = if k % 2 == 0 {
+                    [strip[k - 2], strip[k - 1], strip[k]]
+                } else {
+                    [strip[k - 1], strip[k - 2], strip[k]]
+                };
+                push_tri(base, n, t, tris);
+            }
+            at += len;
+        }
+        if let Some(rest) = chunk.indices.get(at..) {
+            for t in rest.as_chunks::<3>().0 {
+                push_tri(base, n, [t[0], t[1], t[2]], tris);
+            }
+        }
+    }
+
     /// Every triangle as positions (Havok units) and indices into them:
     /// chunk vertices are `chunk.translation + q * error`, then placed by
     /// the chunk's transform (rotation, then translation); big triangles
@@ -279,65 +348,62 @@ impl CompressedMeshData {
     pub fn triangles(&self) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let mut verts: Vec<Vec3> = Vec::new();
         let mut tris: Vec<[u32; 3]> = Vec::new();
-        let push = |base: usize, n: usize, t: [u16; 3], tris: &mut Vec<[u32; 3]>| {
-            let [a, b, c] = t.map(usize::from);
-            if a == b || b == c || a == c || a >= n || b >= n || c >= n {
-                return;
-            }
-            tris.push([(base + a) as u32, (base + b) as u32, (base + c) as u32]);
-        };
         for chunk in &self.chunks {
-            let base = verts.len();
-            let xf = self.transforms.get(usize::from(chunk.transform_index));
-            for q in chunk.vertices.as_chunks::<3>().0 {
-                let local = [
-                    chunk.translation[0] + f32::from(q[0]) * self.error,
-                    chunk.translation[1] + f32::from(q[1]) * self.error,
-                    chunk.translation[2] + f32::from(q[2]) * self.error,
-                ];
-                let p = match xf {
-                    Some(t) => {
-                        let r = rotate(t.rotation, local);
-                        [
-                            r[0] + t.translation[0],
-                            r[1] + t.translation[1],
-                            r[2] + t.translation[2],
-                        ]
-                    }
-                    None => local,
-                };
-                verts.push(p);
-            }
-            let n = verts.len() - base;
-            let mut at = 0usize;
-            for &len in &chunk.strips {
-                let len = usize::from(len);
-                let Some(strip) = chunk.indices.get(at..at + len) else {
-                    break;
-                };
-                for k in 2..strip.len() {
-                    let t = if k % 2 == 0 {
-                        [strip[k - 2], strip[k - 1], strip[k]]
-                    } else {
-                        [strip[k - 1], strip[k - 2], strip[k]]
-                    };
-                    push(base, n, t, &mut tris);
-                }
-                at += len;
-            }
-            if let Some(rest) = chunk.indices.get(at..) {
-                for t in rest.as_chunks::<3>().0 {
-                    push(base, n, [t[0], t[1], t[2]], &mut tris);
-                }
-            }
+            self.append_chunk(chunk, &mut verts, &mut tris);
         }
         let base = verts.len();
         verts.extend(self.big_verts.iter().map(|v| [v[0], v[1], v[2]]));
         let n = verts.len() - base;
         for t in &self.big_tris {
-            push(base, n, t.indices, &mut tris);
+            push_tri(base, n, t.indices, &mut tris);
         }
         (verts, tris)
+    }
+
+    /// The same triangles grouped by material (the chunk's
+    /// `material_index`, a big triangle's `material`), in the order each
+    /// material first appears. Each group has its own vertex list; the
+    /// material's filter is [`CompressedMeshData::chunk_materials`]
+    /// at `material`.
+    pub fn triangles_by_material(&self) -> Vec<MaterialMesh> {
+        let slot = |m: u32| {
+            let m = usize::try_from(m).unwrap_or(usize::MAX);
+            (m < self.chunk_materials.len()).then_some(m)
+        };
+        let mut groups: Vec<MaterialMesh> = Vec::new();
+        fn group(groups: &mut Vec<MaterialMesh>, m: Option<usize>) -> usize {
+            if let Some(i) = groups.iter().position(|g| g.material == m) {
+                return i;
+            }
+            groups.push(MaterialMesh {
+                material: m,
+                vertices: Vec::new(),
+                triangles: Vec::new(),
+            });
+            groups.len() - 1
+        }
+        for chunk in &self.chunks {
+            let i = group(&mut groups, slot(chunk.material_index));
+            let g = &mut groups[i];
+            self.append_chunk(chunk, &mut g.vertices, &mut g.triangles);
+        }
+        let n = self.big_verts.len();
+        for t in &self.big_tris {
+            let [a, b, c] = t.indices.map(usize::from);
+            if a == b || b == c || a == c || a >= n || b >= n || c >= n {
+                continue;
+            }
+            let i = group(&mut groups, slot(t.material));
+            let g = &mut groups[i];
+            let base = g.vertices.len() as u32;
+            for k in [a, b, c] {
+                let v = self.big_verts[k];
+                g.vertices.push([v[0], v[1], v[2]]);
+            }
+            g.triangles.push([base, base + 1, base + 2]);
+        }
+        groups.retain(|g| !g.triangles.is_empty());
+        groups
     }
 }
 

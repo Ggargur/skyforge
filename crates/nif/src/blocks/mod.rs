@@ -22,7 +22,7 @@ pub use anim::{
 pub use extra::{DecalVectorBlock, ExtraData, ExtraValue, FurniturePosition};
 pub use havok::{
     CmsBigTri, CmsChunk, CmsMaterial, CmsTransform, CollisionObject, CompressedMeshData,
-    HavokFilter, HavokShape, RigidBody, ShapePhantom, motion,
+    HavokFilter, HavokShape, MaterialMesh, RigidBody, ShapePhantom, motion,
 };
 pub use keys::{
     Key, KeyGroup, KeyTangents, KeyType, KeyValue, Quat, RotationKeys, TransformData,
@@ -226,7 +226,7 @@ block_kind! {
 pub(crate) fn parse_block(type_name: &str, data: &[u8], base: usize, ctx: &Ctx) -> Result<Block> {
     let mut r = Reader::new(data, base);
     let opaque = |data: &[u8]| (type_name.to_owned(), data.to_vec());
-    let sse = ctx.bs_version >= 100;
+    let sse = ctx.bs_version == 100;
     let block = if let Some(kind) = node::kind_for(type_name) {
         Block::Node(Box::new(node::parse(kind, &mut r, ctx)?))
     } else if let Some(kind) = shape::kind_for(type_name) {
