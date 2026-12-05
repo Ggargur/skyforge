@@ -220,10 +220,13 @@ fn get_open_state(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn set_open(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let open = boolean(c, 0, true);
+    let want = if open { 1 } else { 3 };
     if let Some(r) = st.reference(id)
         && r.open_state != 0
+        && r.open_state != want
     {
-        r.open_state = if open { 1 } else { 3 };
+        r.open_state = want;
+        st.note_open_changed(id);
     }
     Ok(Value::None)
 }

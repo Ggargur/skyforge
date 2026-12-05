@@ -221,6 +221,9 @@ pub(crate) struct State {
     /// References scripts enabled, disabled, moved or turned since the
     /// caller last took them.
     changed: BTreeSet<GlobalFormId>,
+    /// References whose open state changed since the caller last took
+    /// them.
+    open_changed: BTreeSet<GlobalFormId>,
     /// Enable/Disable calls that flipped a reference's state, and the
     /// distinct references they flipped.
     pub(crate) enable_flips: usize,
@@ -283,6 +286,7 @@ impl State {
             actors: ActorData::default(),
             forms: FormData::default(),
             changed: BTreeSet::new(),
+            open_changed: BTreeSet::new(),
             enable_flips: 0,
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
@@ -314,6 +318,19 @@ impl State {
     /// The changed references in FormID order, clearing the journal.
     pub fn take_changed(&mut self) -> Vec<GlobalFormId> {
         std::mem::take(&mut self.changed).into_iter().collect()
+    }
+
+    /// Notes that the open state of `id` changed.
+    pub fn note_open_changed(&mut self, id: GlobalFormId) {
+        self.open_changed.insert(id);
+    }
+
+    /// The references whose open state changed, with the state now.
+    pub fn take_open_changes(&mut self) -> Vec<(GlobalFormId, i32)> {
+        let ids = std::mem::take(&mut self.open_changed);
+        ids.into_iter()
+            .filter_map(|id| Some((id, self.reference(id)?.open_state)))
+            .collect()
     }
 
     // ------------------------------------------------------------- forms

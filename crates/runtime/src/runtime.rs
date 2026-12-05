@@ -450,8 +450,10 @@ impl Runtime {
         let (action, open) = activation::decide(target, &facts, ignore_block);
         if let Some(state) = open
             && let Some(r) = st.reference(target)
+            && r.open_state != state
         {
             r.open_state = state;
+            st.note_open_changed(target);
         }
         action
     }
@@ -831,6 +833,53 @@ impl Runtime {
             flips: st.enable_flips,
             references: st.enable_flipped_refs(),
         }
+    }
+
+    /// Moves a reference silently: the host reports where a simulated
+    /// body came to rest or moves (`GetPosition` follows it). Not a script
+    /// change: it does not show up in [`Runtime::take_changed_references`].
+    /// False when `id` is not a reference.
+    pub fn set_reference_placement(
+        &mut self,
+        id: GlobalFormId,
+        position: [f32; 3],
+        angle: [f32; 3],
+    ) -> bool {
+        match lock(&self.shared).reference(id) {
+            Some(r) => {
+                r.position = position;
+                r.angle = angle;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// References whose open state changed (a script's `SetOpen`, the
+    /// default processing of an activation) since the last call, with the
+    /// state now (1 open, 3 closed), in FormID order. The host follows a
+    /// door's collision with it.
+    pub fn take_open_changes(&mut self) -> Vec<(GlobalFormId, i32)> {
+        lock(&self.shared).take_open_changes()
+    }
+
+    /// An occupant entered (`entered`) or left the trigger volume of
+    /// `trigger`: sends `OnTriggerEnter` or `OnTriggerLeave` to its
+    /// scripts (and its aliases', like every event) with `who` as the
+    /// argument. Returns how many handlers were queued.
+    pub fn send_trigger(
+        &mut self,
+        trigger: GlobalFormId,
+        entered: bool,
+        who: Option<GlobalFormId>,
+    ) -> usize {
+        let name = if entered {
+            "OnTriggerEnter"
+        } else {
+            "OnTriggerLeave"
+        };
+        let arg = self.activator_value(who);
+        self.send_event(trigger, name, vec![arg])
     }
 
     /// A reference's current position.
