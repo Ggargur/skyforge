@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::batch::{FramePlan, InstanceRaw, MaterialId, MeshId};
+use crate::batch::{FramePlan, InstanceRaw, MaterialId, MeshId, SkinnedInstanceRaw};
 use crate::camera::FlyCamera;
 use crate::error::{RenderError, Result};
 use crate::lights::{FrameUniform, Lighting, ShadingSpace};
 use crate::material::{Material, PipelineKey};
 use crate::mesh::{PackedMesh, Vertex};
+use crate::skin::SkinVertex;
 use crate::texture::TextureUpload;
 
 #[path = "sky_gpu.rs"]
@@ -84,6 +85,8 @@ impl Gpu {
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
+    /// Second vertex stream of skinned meshes.
+    skin: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     index_count: u32,
     format: wgpu::IndexFormat,
@@ -124,6 +127,8 @@ pub struct Renderer {
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    /// GPU skinning: pipelines, layout, bone palette and instances.
+    skinned: SkinnedPass,
     samplers: HashMap<[wgpu::AddressMode; 2], wgpu::Sampler>,
     fallbacks: Fallbacks,
     /// Slots are `None` once removed; ids are never reused.
@@ -190,6 +195,194 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
             min_binding_size: None,
         },
         count: None,
+    }
+}
+
+/// A lighting pipeline for `key` with vertex entry `entry` over `buffers`.
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    color_format: wgpu::TextureFormat,
+    key: PipelineKey,
+    entry: &str,
+    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+) -> wgpu::RenderPipeline {
+    let blend = key.blend.map(|b| {
+        let c = wgpu::BlendComponent {
+            src_factor: b.src.to_wgpu(),
+            dst_factor: b.dst.to_wgpu(),
+            operation: wgpu::BlendOperation::Add,
+        };
+        wgpu::BlendState { color: c, alpha: c }
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("lighting"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: if key.two_sided {
+                None
+            } else {
+                Some(wgpu::Face::Back)
+            },
+            ..wgpu::PrimitiveState::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(key.depth_write),
+            depth_compare: Some(if key.depth_test {
+                wgpu::CompareFunction::GreaterEqual
+            } else {
+                wgpu::CompareFunction::Always
+            }),
+            stencil: wgpu::StencilState::default(),
+            bias: if key.decal {
+                wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 1.0,
+                    clamp: 0.0,
+                }
+            } else {
+                wgpu::DepthBiasState::default()
+            },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// GPU skinning state: the pipeline layout with the bone palette (group
+/// 2), its storage buffer and the per-draw instance buffer.
+struct SkinnedPass {
+    layout: wgpu::PipelineLayout,
+    palette_layout: wgpu::BindGroupLayout,
+    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    palette: wgpu::Buffer,
+    /// Matrices the palette buffer holds.
+    palette_capacity: u64,
+    palette_group: wgpu::BindGroup,
+    instances: wgpu::Buffer,
+    instance_capacity: u64,
+}
+
+impl SkinnedPass {
+    fn new(
+        device: &wgpu::Device,
+        frame: &wgpu::BindGroupLayout,
+        material: &wgpu::BindGroupLayout,
+    ) -> SkinnedPass {
+        let palette_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bone palette"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("skinned lighting"),
+            bind_group_layouts: &[Some(frame), Some(material), Some(&palette_layout)],
+            immediate_size: 0,
+        });
+        let palette_capacity = 256;
+        let palette = Self::palette_buffer(device, palette_capacity);
+        let palette_group = Self::palette_group(device, &palette_layout, &palette);
+        let instance_capacity = 256;
+        SkinnedPass {
+            layout,
+            pipelines: HashMap::new(),
+            palette,
+            palette_capacity,
+            palette_group,
+            palette_layout,
+            instances: Self::instance_buffer(device, instance_capacity),
+            instance_capacity,
+        }
+    }
+
+    fn palette_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bone palette"),
+            size: capacity * size_of::<glam::Mat4>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn palette_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bone palette"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        })
+    }
+
+    fn instance_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("skinned instances"),
+            size: capacity * size_of::<SkinnedInstanceRaw>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn set_palette(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bones: &[glam::Mat4]) {
+        let need = bones.len() as u64;
+        if need > self.palette_capacity {
+            self.palette_capacity = need.next_power_of_two();
+            self.palette = Self::palette_buffer(device, self.palette_capacity);
+            self.palette_group = Self::palette_group(device, &self.palette_layout, &self.palette);
+        }
+        if need > 0 {
+            queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(bones));
+        }
+    }
+
+    fn write_instances(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        raw: &[SkinnedInstanceRaw],
+    ) {
+        let need = raw.len() as u64;
+        if need > self.instance_capacity {
+            self.instance_capacity = need.next_power_of_two();
+            self.instances = Self::instance_buffer(device, self.instance_capacity);
+        }
+        if need > 0 {
+            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(raw));
+        }
     }
 }
 
@@ -267,6 +460,7 @@ impl Renderer {
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
+        let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
         Renderer {
@@ -283,6 +477,7 @@ impl Renderer {
             frame_buffer,
             frame_group,
             pipelines: HashMap::new(),
+            skinned,
             samplers: HashMap::new(),
             fallbacks,
             meshes: Vec::new(),
@@ -341,6 +536,7 @@ impl Renderer {
             });
         self.meshes.push(Some(GpuMesh {
             vertices,
+            skin: None,
             indices,
             index_count: mesh.indices.len() as u32,
             format: mesh.indices.format(),
@@ -558,67 +754,89 @@ impl Renderer {
         let (device, layout, shader, color_format) =
             (&self.device, &self.layout, &self.shader, self.color_format);
         self.pipelines.entry(key).or_insert_with(|| {
-            let blend = key.blend.map(|b| {
-                let c = wgpu::BlendComponent {
-                    src_factor: b.src.to_wgpu(),
-                    dst_factor: b.dst.to_wgpu(),
-                    operation: wgpu::BlendOperation::Add,
-                };
-                wgpu::BlendState { color: c, alpha: c }
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("lighting"),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: if key.two_sided {
-                        None
-                    } else {
-                        Some(wgpu::Face::Back)
-                    },
-                    ..wgpu::PrimitiveState::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(key.depth_write),
-                    depth_compare: Some(if key.depth_test {
-                        wgpu::CompareFunction::GreaterEqual
-                    } else {
-                        wgpu::CompareFunction::Always
-                    }),
-                    stencil: wgpu::StencilState::default(),
-                    bias: if key.decal {
-                        wgpu::DepthBiasState {
-                            constant: 2,
-                            slope_scale: 1.0,
-                            clamp: 0.0,
-                        }
-                    } else {
-                        wgpu::DepthBiasState::default()
-                    },
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some("fs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: color_format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            let buffers = [Some(Vertex::layout()), Some(InstanceRaw::layout())];
+            create_pipeline(
+                device,
+                layout,
+                shader,
+                color_format,
+                key,
+                "vs_main",
+                &buffers,
+            )
         })
+    }
+
+    fn skinned_pipeline(&mut self, key: PipelineKey) -> &wgpu::RenderPipeline {
+        let (device, layout, shader, color_format) = (
+            &self.device,
+            &self.skinned.layout,
+            &self.shader,
+            self.color_format,
+        );
+        self.skinned.pipelines.entry(key).or_insert_with(|| {
+            let buffers = [
+                Some(Vertex::layout()),
+                Some(SkinnedInstanceRaw::layout()),
+                Some(SkinVertex::layout()),
+            ];
+            create_pipeline(
+                device,
+                layout,
+                shader,
+                color_format,
+                key,
+                "vs_skinned",
+                &buffers,
+            )
+        })
+    }
+
+    /// Uploads a skinned mesh: its vertices plus the skinning stream
+    /// (`skin` must have one entry per vertex).
+    pub fn upload_skinned_mesh(&mut self, mesh: &PackedMesh, skin: &[SkinVertex]) -> MeshId {
+        let id = self.upload_mesh(mesh);
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("skin vertices"),
+                contents: bytemuck::cast_slice(skin),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        if let Some(Some(m)) = self.meshes.get_mut(id.0 as usize) {
+            m.skin = Some(buffer);
+        }
+        id
+    }
+
+    /// Replaces the bone palette skinned draws index into
+    /// ([`crate::batch::SkinnedItem::palette`]).
+    pub fn set_palette(&mut self, bones: &[glam::Mat4]) {
+        self.skinned.set_palette(&self.device, &self.queue, bones);
+    }
+
+    /// Draws instanced batches of the main pipeline (water shapes are the
+    /// water pass's).
+    fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, batches: &[crate::batch::Batch]) {
+        for b in batches {
+            let (Some(mesh), Some(mat)) = (
+                self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
+                self.material(b.material),
+            ) else {
+                continue;
+            };
+            if mat.material.shading == crate::material::Shading::Water {
+                continue;
+            }
+            let Some(pipe) = self.pipelines.get(&mat.material.pipeline_key()) else {
+                continue;
+            };
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(1, &mat.bind_group, &[]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
+            pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+        }
     }
 
     fn depth_view(&mut self, w: u32, h: u32) -> wgpu::TextureView {
@@ -698,6 +916,14 @@ impl Renderer {
                 self.pipeline(key);
             }
         }
+        for b in &plan.skinned {
+            if let Some(m) = self.material(b.material) {
+                let key = m.material.pipeline_key();
+                self.skinned_pipeline(key);
+            }
+        }
+        self.skinned
+            .write_instances(&self.device, &self.queue, &plan.skinned_instances);
         if self.terrain.live() {
             self.terrain
                 .ensure_pipeline(&self.device, self.color_format);
@@ -744,26 +970,38 @@ impl Renderer {
             self.sky.draw(&mut pass, self);
             self.terrain.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            // Opaque and alpha-tested first, then blended far to near.
-            for b in plan.opaque.iter().chain(&plan.blended) {
-                let (Some(mesh), Some(mat)) = (
-                    self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
-                    self.material(b.material),
-                ) else {
-                    continue;
-                };
-                if mat.material.shading == crate::material::Shading::Water {
-                    continue;
+            // Opaque and alpha-tested first, then skinned actors, then
+            // blended far to near.
+            self.draw_batches(&mut pass, &plan.opaque);
+            if !plan.skinned.is_empty() {
+                pass.set_bind_group(2, &self.skinned.palette_group, &[]);
+                pass.set_vertex_buffer(1, self.skinned.instances.slice(..));
+                for b in &plan.skinned {
+                    let (Some(mesh), Some(mat)) = (
+                        self.meshes.get(b.mesh.0 as usize).and_then(Option::as_ref),
+                        self.material(b.material),
+                    ) else {
+                        continue;
+                    };
+                    let (Some(skin), Some(pipe)) = (
+                        mesh.skin.as_ref(),
+                        self.skinned.pipelines.get(&mat.material.pipeline_key()),
+                    ) else {
+                        continue;
+                    };
+                    pass.set_pipeline(pipe);
+                    pass.set_bind_group(1, &mat.bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_vertex_buffer(2, skin.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
+                    for r in &b.ranges {
+                        let r = r.start.min(mesh.index_count)..r.end.min(mesh.index_count);
+                        pass.draw_indexed(r, 0, b.instance..b.instance + 1);
+                    }
                 }
-                let Some(pipe) = self.pipelines.get(&mat.material.pipeline_key()) else {
-                    continue;
-                };
-                pass.set_pipeline(pipe);
-                pass.set_bind_group(1, &mat.bind_group, &[]);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), mesh.format);
-                pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+                pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             }
+            self.draw_batches(&mut pass, &plan.blended);
         }
         if water_on {
             // A second pass so the depth buffer can be sampled: it is bound
@@ -944,6 +1182,7 @@ mod tests {
             ("NORMAL_MAP", f::NORMAL_MAP),
             ("TWO_SIDED", f::TWO_SIDED),
             ("FOG_TO_BLACK", f::FOG_TO_BLACK),
+            ("TINT", f::TINT),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");

@@ -301,6 +301,9 @@ pub struct Material {
     pub specular_color: [f32; 3],
     pub specular_strength: f32,
     pub envmap_scale: f32,
+    /// Hair tint (`BSLightingShaderProperty` type 6 colour) multiplying
+    /// the diffuse colour; unverified beyond a plain multiply.
+    pub tint: Option<[f32; 3]>,
 }
 
 impl Default for Material {
@@ -333,6 +336,7 @@ impl Default for Material {
             specular_color: [1.0; 3],
             specular_strength: 0.0,
             envmap_scale: 0.0,
+            tint: None,
         }
     }
 }
@@ -385,6 +389,10 @@ impl Material {
             envmap_scale: match shader.type_data {
                 ShaderTypeData::EnvironmentMap { scale } => scale,
                 _ => 0.0,
+            },
+            tint: match shader.type_data {
+                ShaderTypeData::HairTint { color } => Some(color),
+                _ => None,
             },
             ..Material::default()
         };
@@ -509,6 +517,7 @@ impl Material {
             self.alpha.blend.is_some_and(|b| b.dst == BlendFactor::One),
             material_flags::FOG_TO_BLACK,
         );
+        set(self.tint.is_some(), material_flags::TINT);
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -517,6 +526,10 @@ impl Material {
         let lin = |c: [f32; 3]| space.color(glam::Vec3::from(c)).to_array();
         let [er, eg, eb] = lin(self.emissive_color);
         let [sr, sg, sb] = lin(self.specular_color);
+        let tint = self.tint.map_or(0, |c| {
+            let b = lin(c).map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+            u32::from_le_bytes([b[0], b[1], b[2], 255])
+        });
         MaterialUniform {
             uv: [
                 self.uv_offset[0],
@@ -527,7 +540,7 @@ impl Material {
             emissive: [er, eg, eb, self.emissive_multiple],
             specular: [sr, sg, sb, self.specular_strength],
             params: [self.glossiness, self.opacity, threshold, self.envmap_scale],
-            flags: [flags, func, 0, 0],
+            flags: [flags, func, tint, 0],
         }
     }
 }
@@ -545,6 +558,8 @@ pub mod material_flags {
     pub const TWO_SIDED: u32 = 256;
     /// Additive blend (destination factor One): fog fades to black.
     pub const FOG_TO_BLACK: u32 = 512;
+    /// `flags[2]` holds an RGBA8 tint multiplying the diffuse colour.
+    pub const TINT: u32 = 1024;
 }
 
 /// Per-material uniform block (80 bytes, `vec4` aligned).
@@ -870,6 +885,22 @@ mod tests {
         assert_eq!(m.opacity, 0.8);
         assert!(m.vertex_colors);
         assert_ne!(m.uniform(G).flags[0] & material_flags::UNLIT, 0);
+    }
+
+    #[test]
+    fn hair_tint_is_packed_as_rgba8() {
+        let mut s = lighting(0, 0);
+        s.shader_type = 6;
+        s.type_data = ShaderTypeData::HairTint {
+            color: [1.0, 0.5, 0.0],
+        };
+        let m = Material::from_lighting(&s, None, None);
+        assert_eq!(m.tint, Some([1.0, 0.5, 0.0]));
+        let u = m.uniform(G);
+        assert_ne!(u.flags[0] & material_flags::TINT, 0);
+        assert_eq!(u.flags[2].to_le_bytes(), [255, 128, 0, 255]);
+        let plain = Material::from_lighting(&lighting(0, 0), None, None).uniform(G);
+        assert_eq!(plain.flags[0] & material_flags::TINT, 0);
     }
 
     #[test]
