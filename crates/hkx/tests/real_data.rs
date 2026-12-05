@@ -38,6 +38,8 @@ fn parses_every_vanilla_hkx() {
     let mut errors: BTreeMap<String, usize> = BTreeMap::new();
     let mut decode = Vec::new();
     let mut misaligned_blocks = 0;
+    // Animations using each rotation format (RotationFormat::bits order).
+    let mut formats = [0usize; 6];
     for p in &paths {
         let bytes = vfs.read(p).expect("read");
         let pf = match Packfile::parse(&bytes) {
@@ -67,6 +69,11 @@ fn parses_every_vanilla_hkx() {
                     decode.push((dt, p.clone()));
                 }
                 for a in &c.animations {
+                    if let AnimationData::Spline(s) = &a.data {
+                        for (f, n) in formats.iter_mut().enumerate() {
+                            *n += usize::from(s.rotation_formats & (1 << f) != 0);
+                        }
+                    }
                     if let AnimationData::Spline(s) = &a.data
                         && s.params.float_tracks == 0
                     {
@@ -112,6 +119,9 @@ fn parses_every_vanilla_hkx() {
         );
     }
     println!("blocks not ending where the next starts: {misaligned_blocks}");
+    println!(
+        "animations by rotation format [polar32, 40, 48, 24, straight16, uncompressed]: {formats:?}"
+    );
     assert_eq!(failed, 0);
     assert_eq!(misaligned_blocks, 0);
 }

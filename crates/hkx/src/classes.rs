@@ -24,8 +24,8 @@
 //! skeleton's parent and bone counts agree).
 
 use crate::error::{HkxError, Result};
-use crate::packfile::Packfile;
-use crate::spline::{QsTransform, SplineAnimation, SplineParams};
+use crate::packfile::{Packfile, field};
+use crate::spline::{MAX_TRACKS, QsTransform, SplineAnimation, SplineParams};
 
 /// Pointer, array and object sizes of the 64-bit layout.
 const PTR: usize = 8;
@@ -215,7 +215,7 @@ fn pointer_array(pf: &Packfile<'_>, at: u32, what: &'static str) -> Result<Vec<u
     let (start, n) = pf.array(at, PTR, what)?;
     (0..n)
         .map(|i| {
-            let slot = start + i * PTR as u32;
+            let slot = field(start, i * PTR as u32)?;
             pf.ptr(slot)
                 .ok_or(HkxError::BadPointer { what, offset: slot })
         })
@@ -223,10 +223,10 @@ fn pointer_array(pf: &Packfile<'_>, at: u32, what: &'static str) -> Result<Vec<u
 }
 
 fn read_skeleton(pf: &Packfile<'_>, at: u32) -> Result<Skeleton> {
-    let name = pf.string(at + 16).unwrap_or_default();
-    let (pstart, np) = pf.array(at + 24, 2, "parentIndices")?;
-    let (bstart, nb) = pf.array(at + 40, 16, "bones")?;
-    let (rstart, nr) = pf.array(at + 56, QS, "referencePose")?;
+    let name = pf.string(field(at, 16)?).unwrap_or_default();
+    let (pstart, np) = pf.array(field(at, 24)?, 2, "parentIndices")?;
+    let (bstart, nb) = pf.array(field(at, 40)?, 16, "bones")?;
+    let (rstart, nr) = pf.array(field(at, 56)?, QS, "referencePose")?;
     if nb > MAX_BONES || np != nb || (nr != nb && nr != 0) {
         return Err(HkxError::Malformed(format!(
             "skeleton {name:?}: {nb} bones, {np} parents, {nr} reference transforms"
@@ -234,21 +234,21 @@ fn read_skeleton(pf: &Packfile<'_>, at: u32) -> Result<Skeleton> {
     }
     let mut bones = Vec::with_capacity(nb as usize);
     for i in 0..nb {
-        let b = bstart + 16 * i;
-        let parent = pf.i16(pstart + 2 * i, "parentIndices")?;
+        let b = field(bstart, 16 * i)?;
+        let parent = pf.i16(field(pstart, 2 * i)?, "parentIndices")?;
         // Parents come first; anything else is treated as a root.
         let parent = usize::try_from(parent).ok().filter(|&p| p < i as usize);
         bones.push(Bone {
             name: pf.string(b).unwrap_or_default(),
             parent,
-            lock_translation: pf.u8(b + 8, "lockTranslation")? != 0,
+            lock_translation: pf.u8(field(b, 8)?, "lockTranslation")? != 0,
         });
     }
     let reference_pose = if nr == 0 {
         vec![QsTransform::IDENTITY; nb as usize]
     } else {
         (0..nr)
-            .map(|i| qs_at(pf, rstart + QS as u32 * i))
+            .map(|i| qs_at(pf, field(rstart, QS as u32 * i)?))
             .collect::<Result<_>>()?
     };
     Ok(Skeleton {
@@ -260,39 +260,75 @@ fn read_skeleton(pf: &Packfile<'_>, at: u32) -> Result<Skeleton> {
 
 fn u32_array(pf: &Packfile<'_>, at: u32, what: &'static str) -> Result<Vec<u32>> {
     let (start, n) = pf.array(at, 4, what)?;
-    (0..n).map(|i| pf.u32(start + 4 * i, what)).collect()
+    (0..n).map(|i| pf.u32(field(start, 4 * i)?, what)).collect()
 }
 
 fn count(v: i32, what: &str) -> Result<usize> {
     usize::try_from(v).map_err(|_| HkxError::Animation(format!("{what} {v}")))
 }
 
-fn read_animation(pf: &Packfile<'_>, at: u32, class: &str) -> Result<Animation> {
-    let duration = pf.f32(at + 20, "duration")?;
-    let transform_tracks = count(pf.i32(at + 24, "tracks")?, "transform tracks")?;
-    let float_tracks = count(pf.i32(at + 28, "tracks")?, "float tracks")?;
+/// Reads one animation; `budget` is the decoding work (bytes of spline
+/// data) the rest of the file may still spend (see
+/// [`SplineAnimation::decode`]).
+fn read_animation(
+    pf: &Packfile<'_>,
+    at: u32,
+    class: &str,
+    budget: &mut usize,
+) -> Result<Animation> {
+    let duration = pf.f32(field(at, 20)?, "duration")?;
+    let transform_tracks = count(pf.i32(field(at, 24)?, "tracks")?, "transform tracks")?;
+    let float_tracks = count(pf.i32(field(at, 28)?, "tracks")?, "float tracks")?;
+    // Every class: a track costs at least a 4-byte mask (spline) or a
+    // 48-byte transform (interleaved), so the counts are bounded by the
+    // data before anything is sized by them (`Skeleton::pose` allocates
+    // one transform per track).
+    let fits = transform_tracks
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(float_tracks))
+        .is_some_and(|n| n <= pf.data_len());
+    if transform_tracks > MAX_TRACKS || float_tracks > MAX_TRACKS || !fits {
+        return Err(HkxError::Animation(format!(
+            "{transform_tracks} transform and {float_tracks} float tracks"
+        )));
+    }
     let data = match class {
         "hkaSplineCompressedAnimation" => {
             let params = SplineParams {
                 transform_tracks,
                 float_tracks,
-                num_frames: count(pf.i32(at + 56, "numFrames")?, "frames")?,
-                num_blocks: count(pf.i32(at + 60, "numBlocks")?, "blocks")?,
-                max_frames_per_block: count(pf.i32(at + 64, "maxFramesPerBlock")?, "frames")?,
-                mask_and_quantization_size: count(pf.i32(at + 68, "maskSize")?, "mask size")?,
-                block_duration: pf.f32(at + 72, "blockDuration")?,
-                frame_duration: pf.f32(at + 80, "frameDuration")?,
+                num_frames: count(pf.i32(field(at, 56)?, "numFrames")?, "frames")?,
+                num_blocks: count(pf.i32(field(at, 60)?, "numBlocks")?, "blocks")?,
+                max_frames_per_block: count(
+                    pf.i32(field(at, 64)?, "maxFramesPerBlock")?,
+                    "frames",
+                )?,
+                mask_and_quantization_size: count(
+                    pf.i32(field(at, 68)?, "maskSize")?,
+                    "mask size",
+                )?,
+                block_duration: pf.f32(field(at, 72)?, "blockDuration")?,
+                frame_duration: pf.f32(field(at, 80)?, "frameDuration")?,
                 duration,
             };
-            let offsets = u32_array(pf, at + 88, "blockOffsets")?;
-            let (dstart, dlen) = pf.array(at + 152, 1, "data")?;
+            let offsets = u32_array(pf, field(at, 88)?, "blockOffsets")?;
+            let (dstart, dlen) = pf.array(field(at, 152)?, 1, "data")?;
             let bytes = pf.bytes(dstart, dlen as usize, "data")?;
-            AnimationData::Spline(SplineAnimation::decode(params, &offsets, bytes)?)
+            AnimationData::Spline(SplineAnimation::decode(params, &offsets, bytes, budget)?)
         }
         "hkaInterleavedUncompressedAnimation" => {
-            let (start, n) = pf.array(at + 56, QS, "transforms")?;
+            let (start, n) = pf.array(field(at, 56)?, QS, "transforms")?;
+            let whole = match (n as usize).checked_rem(transform_tracks) {
+                Some(r) => r == 0,
+                None => n == 0,
+            };
+            if !whole {
+                return Err(HkxError::Animation(format!(
+                    "{n} transforms for {transform_tracks} tracks"
+                )));
+            }
             let transforms = (0..n)
-                .map(|i| qs_at(pf, start + QS as u32 * i))
+                .map(|i| qs_at(pf, field(start, QS as u32 * i)?))
                 .collect::<Result<Vec<_>>>()?;
             let frames = transforms.len().checked_div(transform_tracks).unwrap_or(0);
             AnimationData::Interleaved { frames, transforms }
@@ -308,18 +344,18 @@ fn read_animation(pf: &Packfile<'_>, at: u32, class: &str) -> Result<Animation> 
 }
 
 fn read_binding(pf: &Packfile<'_>, at: u32, animations: &[u32]) -> Result<Binding> {
-    let (start, n) = pf.array(at + 32, 2, "transformTrackToBoneIndices")?;
+    let (start, n) = pf.array(field(at, 32)?, 2, "transformTrackToBoneIndices")?;
     let track_to_bone = (0..n)
-        .map(|i| pf.i16(start + 2 * i, "transformTrackToBoneIndices"))
+        .map(|i| pf.i16(field(start, 2 * i)?, "transformTrackToBoneIndices"))
         .collect::<Result<_>>()?;
     let animation = pf
-        .ptr(at + 24)
+        .ptr(field(at, 24)?)
         .and_then(|p| animations.iter().position(|&a| a == p));
     Ok(Binding {
-        skeleton_name: pf.string(at + 16),
+        skeleton_name: pf.string(field(at, 16)?),
         animation,
         track_to_bone,
-        blend_hint: pf.u8(at + 64, "blendHint")? as i8,
+        blend_hint: pf.u8(field(at, 64)?, "blendHint")? as i8,
     })
 }
 
@@ -329,19 +365,22 @@ impl AnimationContainer {
         let at = pf
             .find("hkaAnimationContainer")
             .ok_or(HkxError::Missing("hkaAnimationContainer"))?;
-        let skeletons = pointer_array(pf, at + 16, "skeletons")?
+        let skeletons = pointer_array(pf, field(at, 16)?, "skeletons")?
             .into_iter()
             .map(|s| read_skeleton(pf, s))
             .collect::<Result<_>>()?;
-        let anim_ptrs = pointer_array(pf, at + 32, "animations")?;
+        let anim_ptrs = pointer_array(pf, field(at, 32)?, "animations")?;
+        // One decoding budget for the whole file: animations sharing their
+        // data cannot multiply the work.
+        let mut budget = pf.data_len();
         let animations = anim_ptrs
             .iter()
             .map(|&a| {
                 let class = pf.class_at(a).unwrap_or("");
-                read_animation(pf, a, class)
+                read_animation(pf, a, class, &mut budget)
             })
             .collect::<Result<_>>()?;
-        let bindings = pointer_array(pf, at + 48, "bindings")?
+        let bindings = pointer_array(pf, field(at, 48)?, "bindings")?
             .into_iter()
             .map(|b| read_binding(pf, b, &anim_ptrs))
             .collect::<Result<_>>()?;

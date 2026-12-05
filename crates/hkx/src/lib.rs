@@ -39,7 +39,11 @@
 //!   quantized quaternion formats) from the public reverse-engineering
 //!   write-ups of `hkaSplineCompressedAnimation` (the format notes of the
 //!   HavokLib / HavokMax projects, github.com/PredatorCZ, and the XeNTaX
-//!   forum threads on Havok spline animations). No code was copied.
+//!   forum threads on Havok spline animations).
+//!
+//! These external notes and projects were read only as descriptions of
+//! the file format; no code from them (or from any other source) was
+//! copied, translated or linked.
 //!
 //! Every layout choice was checked on the vanilla files: see
 //! `tests/real_data.rs` (parse every `.hkx` of the animation archive,

@@ -38,6 +38,9 @@ pub const SECTION_HEADER_LEN: usize = 48;
 /// The only file version read: Havok 2010.2 (Skyrim).
 pub const FILE_VERSION: i32 = 8;
 const MAX_SECTIONS: usize = 16;
+/// Upper bound on the object data (vanilla files are under 2 MB); keeps
+/// every offset plus a member offset far from overflowing `u32`.
+pub const MAX_DATA: usize = 1 << 30;
 /// Upper bound on a NUL-terminated string read from the data.
 const MAX_STRING: usize = 4096;
 
@@ -87,6 +90,15 @@ fn cstr(b: &[u8], at: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&rest[..end]).into_owned())
 }
 
+/// `base + offset` for a member or element offset; an error instead of
+/// an overflow.
+pub fn field(base: u32, offset: u32) -> Result<u32> {
+    base.checked_add(offset).ok_or(HkxError::Truncated {
+        what: "member offset",
+        offset: base as usize,
+    })
+}
+
 impl<'a> Packfile<'a> {
     /// Reads the header, the section table and the fixups of `bytes`.
     pub fn parse(bytes: &'a [u8]) -> Result<Packfile<'a>> {
@@ -113,10 +125,10 @@ impl<'a> Packfile<'a> {
                 "file version {version_num} ({version})"
             )));
         }
-        if layout[0] != 8 || layout[1] != 1 {
+        if layout != [8, 1, 0, 1] {
             return Err(HkxError::Unsupported(format!(
-                "{}-byte pointers, little endian {} (SSE files are 8 and 1)",
-                layout[0], layout[1]
+                "layout rules {layout:?} (SSE files are [8, 1, 0, 1]: 8-byte pointers, \
+                 little endian, no padding reuse, empty base class optimisation)"
             )));
         }
         let n = usize::try_from(num_sections)
@@ -171,13 +183,37 @@ impl<'a> Packfile<'a> {
         let sec =
             |s: &Section, k: usize| &bytes[s.start + s.offsets[k]..s.start + s.offsets[k + 1]];
         let data = sec(data_sec, 0);
+        if data.len() > MAX_DATA {
+            return Err(HkxError::Unsupported(format!(
+                "{} bytes of object data",
+                data.len()
+            )));
+        }
         let names = &bytes[names_sec.start..names_sec.start + names_sec.offsets[1]];
+        // A pointer field (8 bytes) must lie in the data, and so must its
+        // target: every offset this reader adds to stays below `MAX_DATA`
+        // plus a small member offset, far from `u32::MAX`.
+        let check = |src: u32, dst: u32, what: &str| {
+            let fits = (src as usize)
+                .checked_add(8)
+                .is_some_and(|end| end <= data.len())
+                && (dst as usize) < data.len();
+            if fits {
+                Ok(())
+            } else {
+                Err(HkxError::Malformed(format!(
+                    "{what} fixup {src:#x} -> {dst:#x} outside {} bytes of data",
+                    data.len()
+                )))
+            }
+        };
 
         let mut local = HashMap::new();
         for e in sec(data_sec, 1).as_chunks::<8>().0 {
             let src = u32_at(e, 0, "local fixup")?;
             let dst = u32_at(e, 4, "local fixup")?;
             if src != u32::MAX {
+                check(src, dst, "local")?;
                 local.insert(src, dst);
             }
         }
@@ -188,6 +224,7 @@ impl<'a> Packfile<'a> {
             let dst = u32_at(e, 8, "global fixup")?;
             // Pointers into other sections (type data) are not followed.
             if src != u32::MAX && section == data_index {
+                check(src, dst, "global")?;
                 global.insert(src, dst);
             }
         }
@@ -197,6 +234,7 @@ impl<'a> Packfile<'a> {
             if src == u32::MAX {
                 continue;
             }
+            check(src, src, "virtual")?;
             let name_at = u32_at(e, 8, "virtual fixup")? as usize;
             let class = cstr(names, name_at)
                 .ok_or_else(|| HkxError::Malformed(format!("class name offset {name_at:#x}")))?;
@@ -279,7 +317,7 @@ impl<'a> Packfile<'a> {
     /// with elements of `elem` bytes: the buffer offset and the count. The
     /// whole buffer must lie in the data.
     pub fn array(&self, at: u32, elem: usize, what: &'static str) -> Result<(u32, u32)> {
-        let count = self.i32(at + 8, what)?;
+        let count = self.i32(field(at, 8)?, what)?;
         let count = u32::try_from(count).map_err(|_| HkxError::BadArray {
             what,
             offset: at,

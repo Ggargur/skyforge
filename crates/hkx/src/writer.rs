@@ -438,6 +438,42 @@ pub fn write_container(
     animations: &[EncodedSpline],
     bindings: &[Binding],
 ) -> Vec<u8> {
+    let anims: Vec<EncodedAnimation> = animations
+        .iter()
+        .cloned()
+        .map(EncodedAnimation::Spline)
+        .collect();
+    write_animations(skeletons, &anims, bindings)
+}
+
+/// An animation of any class the writer supports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EncodedAnimation {
+    Spline(EncodedSpline),
+    /// `hkaInterleavedUncompressedAnimation`: `transforms` frame-major.
+    Interleaved {
+        duration: f32,
+        tracks: usize,
+        transforms: Vec<QsTransform>,
+    },
+}
+
+fn write_interleaved(w: &mut DataWriter, duration: f32, tracks: usize, t: &[QsTransform]) -> u32 {
+    let at = w.object("hkaInterleavedUncompressedAnimation", 88);
+    w.set_u32(at + 16, 1);
+    w.set_f32(at + 20, duration);
+    w.set_u32(at + 24, tracks as u32);
+    let bytes: Vec<u8> = t.iter().flat_map(qs_bytes).collect();
+    w.array(at + 56, &bytes, t.len());
+    at
+}
+
+/// [`write_container`] with animations of any supported class.
+pub fn write_animations(
+    skeletons: &[Skeleton],
+    animations: &[EncodedAnimation],
+    bindings: &[Binding],
+) -> Vec<u8> {
     let mut w = DataWriter::default();
     let root = w.object("hkRootLevelContainer", 16);
     let variant = w.reserve(24);
@@ -452,7 +488,17 @@ pub fn write_container(
         .iter()
         .map(|s| write_skeleton(&mut w, s))
         .collect();
-    let anims: Vec<u32> = animations.iter().map(|a| write_spline(&mut w, a)).collect();
+    let anims: Vec<u32> = animations
+        .iter()
+        .map(|a| match a {
+            EncodedAnimation::Spline(e) => write_spline(&mut w, e),
+            EncodedAnimation::Interleaved {
+                duration,
+                tracks,
+                transforms,
+            } => write_interleaved(&mut w, *duration, *tracks, transforms),
+        })
+        .collect();
     let binds: Vec<u32> = bindings
         .iter()
         .map(|b| {

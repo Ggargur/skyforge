@@ -216,6 +216,9 @@ pub struct SplineAnimation {
     /// Where each block starts and where its transform track data ends
     /// in `data` (consistency checks).
     pub block_spans: Vec<(usize, usize)>,
+    /// Bit `f` set when a track stores rotations in format `f`
+    /// ([`RotationFormat::bits`]); statistics.
+    pub rotation_formats: u8,
 }
 
 /// Upper bound on transform tracks (vanilla skeletons have under 300).
@@ -361,10 +364,14 @@ fn read_rotation(c: &mut Cursor<'_>, flags: u8, format: RotationFormat) -> Resul
 
 impl SplineAnimation {
     /// Decodes every block of `data` (the animation's byte array).
+    /// `budget` caps the bytes all decodes of one file may read (blocks or
+    /// animations sharing bytes would otherwise multiply the work); what
+    /// this one reads is taken from it.
     pub fn decode(
         params: SplineParams,
         block_offsets: &[u32],
         data: &[u8],
+        budget: &mut usize,
     ) -> Result<SplineAnimation> {
         let tracks = params.transform_tracks;
         if tracks > MAX_TRACKS || params.float_tracks > MAX_TRACKS {
@@ -393,8 +400,7 @@ impl SplineAnimation {
         }
         let mut blocks = Vec::with_capacity(params.num_blocks);
         let mut block_spans = Vec::with_capacity(params.num_blocks);
-        // Blocks may not share bytes: total work stays linear in the data.
-        let mut consumed = 0usize;
+        let mut rotation_formats = 0u8;
         for &start in &block_offsets[..params.num_blocks] {
             let start = start as usize;
             let masks =
@@ -416,6 +422,9 @@ impl SplineAnimation {
                 })?;
                 let translation = read_vector(&mut c, m[1], q & 3 == 1, 0.0)?;
                 let rotation = read_rotation(&mut c, m[2], rot)?;
+                if m[2] != 0 {
+                    rotation_formats |= 1 << rot.bits();
+                }
                 let scale = read_vector(&mut c, m[3], (q >> 6) & 3 == 1, 1.0)?;
                 block.push(TrackBlock {
                     translation,
@@ -423,10 +432,9 @@ impl SplineAnimation {
                     scale,
                 });
             }
-            consumed += c.pos - start;
-            if consumed > data.len() {
-                return Err(HkxError::Animation("overlapping blocks".into()));
-            }
+            *budget = budget
+                .checked_sub(c.pos - start)
+                .ok_or_else(|| HkxError::Animation("blocks or animations share data".into()))?;
             blocks.push(block);
             block_spans.push((start, c.pos));
         }
@@ -434,6 +442,7 @@ impl SplineAnimation {
             params,
             blocks,
             block_spans,
+            rotation_formats,
         })
     }
 

@@ -5,7 +5,10 @@ use crate::error::HkxError;
 use crate::packfile::Packfile;
 use crate::quant::RotationFormat;
 use crate::spline::QsTransform;
-use crate::writer::{EncodedSpline, encode_spline, write_container};
+use crate::spline::SplineAnimation;
+use crate::writer::{
+    EncodedAnimation, EncodedSpline, encode_spline, write_animations, write_container,
+};
 
 fn quat_axis(axis: [f32; 3], angle: f32) -> [f32; 4] {
     let (s, c) = (angle * 0.5).sin_cos();
@@ -278,4 +281,162 @@ fn pose_keeps_locked_translations_and_unbound_bones() {
         .sum();
     assert!(1.0 - d.abs() < 1e-6);
     assert_eq!(pose[3], s.reference_pose[3]);
+}
+
+/// The `__data__` section: absolute start and the absolute bounds of its
+/// local, global and virtual fixup tables.
+fn data_tables(bytes: &[u8]) -> (usize, [(usize, usize); 3]) {
+    let h = 64 + 2 * 48;
+    let u = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let start = u(h + 20);
+    let o = [u(h + 24), u(h + 28), u(h + 32), u(h + 36)];
+    (
+        start,
+        [
+            (start + o[0], start + o[1]),
+            (start + o[1], start + o[2]),
+            (start + o[2], start + o[3]),
+        ],
+    )
+}
+
+/// Regression: fixup sources and targets near `u32::MAX` used to
+/// overflow member offsets (a panic in debug builds). Every field of
+/// every fixup set to such values must give an error, never a panic.
+#[test]
+fn fixups_out_of_range_are_rejected() {
+    let enc = encode_spline(&frames(20), 0.1, 16, RotationFormat::ThreeComp40, 1);
+    let bytes = file(&enc, vec![0, 1, 2, 3]);
+    let (_, tables) = data_tables(&bytes);
+    let data_len = Packfile::parse(&bytes).unwrap().data_len() as u32;
+    let mut tried = 0;
+    for (k, (lo, hi)) in tables.into_iter().enumerate() {
+        let entry = if k == 0 { 8 } else { 12 };
+        for e in (lo..hi).step_by(entry) {
+            if bytes[e..e + 4] == [0xFF; 4] {
+                continue; // padding
+            }
+            for field in (0..entry).step_by(4) {
+                if k > 0 && field == 4 {
+                    continue; // the section index
+                }
+                for v in [
+                    u32::MAX - 1,
+                    u32::MAX - 8,
+                    u32::MAX - 100,
+                    0x8000_0000,
+                    data_len,
+                ] {
+                    let mut b = bytes.clone();
+                    b[e + field..e + field + 4].copy_from_slice(&v.to_le_bytes());
+                    tried += 1;
+                    match Packfile::parse(&b) {
+                        Err(HkxError::Malformed(_)) => {}
+                        Err(e) => panic!("{e}"),
+                        Ok(_) if k == 2 && field == 8 => {} // a class name offset
+                        Ok(_) => panic!("fixup field {field} = {v:#x} accepted"),
+                    }
+                    let _ = AnimationContainer::parse(&b);
+                }
+            }
+        }
+    }
+    assert!(tried > 100);
+}
+
+/// Patches the `i32` at member `offset` of the first object of `class`.
+fn patch(bytes: &[u8], class: &str, offset: u32, v: i32) -> Vec<u8> {
+    let (start, _) = data_tables(bytes);
+    let at = Packfile::parse(bytes).unwrap().find(class).unwrap() + offset;
+    let mut b = bytes.to_vec();
+    let at = start + at as usize;
+    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    b
+}
+
+/// Track counts are capped for every animation class before anything is
+/// sized by them (`Skeleton::pose` allocates one transform per track).
+#[test]
+fn huge_track_counts_are_rejected_for_every_class() {
+    let enc = encode_spline(&frames(10), 0.1, 16, RotationFormat::ThreeComp48, 1);
+    let inter = EncodedAnimation::Interleaved {
+        duration: 0.9,
+        tracks: 4,
+        transforms: frames(10).concat(),
+    };
+    for (class, bytes) in [
+        ("hkaSplineCompressedAnimation", file(&enc, vec![])),
+        (
+            "hkaInterleavedUncompressedAnimation",
+            write_animations(&[skeleton()], &[inter], &[]),
+        ),
+    ] {
+        assert!(AnimationContainer::parse(&bytes).is_ok());
+        for (offset, v) in [
+            (24, i32::MAX),
+            (24, 1 << 26),
+            (24, 5000),
+            (28, i32::MAX),
+            (24, -1),
+        ] {
+            let b = patch(&bytes, class, offset, v);
+            assert!(
+                matches!(AnimationContainer::parse(&b), Err(HkxError::Animation(_))),
+                "{class}: tracks at {offset} = {v}"
+            );
+        }
+    }
+}
+
+#[test]
+fn interleaved_animation_samples_its_frames() {
+    let fr = frames(10);
+    let inter = EncodedAnimation::Interleaved {
+        duration: 0.9,
+        tracks: 4,
+        transforms: fr.concat(),
+    };
+    let c = AnimationContainer::parse(&write_animations(&[skeleton()], &[inter], &[])).unwrap();
+    let a = &c.animations[0];
+    assert!(matches!(
+        a.data,
+        AnimationData::Interleaved { frames: 10, .. }
+    ));
+    let mut out = vec![QsTransform::IDENTITY; 4];
+    for (f, want) in fr.iter().enumerate() {
+        a.sample(f as f32 * 0.1, &mut out);
+        for t in 0..4 {
+            assert_qs(&out[t], &want[t], 1e-6, &format!("frame {f} track {t}"));
+        }
+    }
+    // Half way between frames 2 and 3: translations interpolate linearly.
+    a.sample(0.25, &mut out);
+    let mid = (fr[2][1].translation[0] + fr[3][1].translation[0]) / 2.0;
+    assert!((out[1].translation[0] - mid).abs() < 1e-5);
+    // Transforms that are not a whole number of frames are rejected.
+    let bad = EncodedAnimation::Interleaved {
+        duration: 0.9,
+        tracks: 3,
+        transforms: fr.concat(),
+    };
+    let r = AnimationContainer::parse(&write_animations(&[], &[bad], &[]));
+    assert!(matches!(r, Err(HkxError::Animation(_))));
+}
+
+/// The decoding budget is shared by every animation of a file: data
+/// decoded twice (shared blocks or arrays) runs out of it.
+#[test]
+fn decode_budget_is_shared() {
+    let enc = encode_spline(&frames(47), 1.0 / 30.0, 16, RotationFormat::ThreeComp40, 1);
+    let mut budget = enc.data.len();
+    assert!(
+        SplineAnimation::decode(enc.params, &enc.block_offsets, &enc.data, &mut budget).is_ok()
+    );
+    assert!(budget < enc.data.len() / 8, "{budget} left");
+    let again = SplineAnimation::decode(enc.params, &enc.block_offsets, &enc.data, &mut budget);
+    assert!(matches!(again, Err(HkxError::Animation(_))));
+    // Every block pointing at the first block's bytes.
+    let same = vec![enc.block_offsets[0]; enc.block_offsets.len()];
+    let mut budget = enc.data.len() / 2;
+    assert!(SplineAnimation::decode(enc.params, &same, &enc.data, &mut budget).is_err());
 }

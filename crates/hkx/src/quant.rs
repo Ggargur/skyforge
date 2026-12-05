@@ -21,13 +21,16 @@
 //! * `UNCOMPRESSED` (16 bytes): four `f32`.
 //!
 //! `THREECOMP24` and `STRAIGHT16` are recognised but not decoded (no
-//! public description was found; none occurs in the vanilla files, see
-//! the crate's real-data test).
+//! public description was found).
 //!
 //! Sources: the format descriptions in the open HKX tooling write-ups
-//! listed in the crate docs; the bit layouts were checked against the
-//! vanilla animations (every decoded quaternion has unit length and the
-//! decoded idle poses look natural).
+//! listed in the crate docs. Only `THREECOMP40` occurs in the vanilla
+//! animations (every one of the 6028 spline animations with rotation data
+//! uses it, see the crate's real-data test); it is checked there (unit
+//! quaternions, bone lengths and rotations matching the skeleton NIF,
+//! natural idle poses). `THREECOMP48`, `POLAR32` and `UNCOMPRESSED` are
+//! verified only by round trips through this module's own encoder, so a
+//! misread of the published description would go unnoticed for them.
 
 /// Rotation quantization formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
