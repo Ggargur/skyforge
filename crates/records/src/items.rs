@@ -366,6 +366,11 @@ pub struct Armo<'a> {
     pub data: Option<ArmorData>,
     /// DNAM armor rating, stored x100.
     pub armor_rating: Option<i32>,
+    /// `MODL`: armor addons (`ARMA`), in file order (each after its
+    /// `INDX`).
+    pub addons: Vec<FormRef>,
+    /// `TNAM`: template armor.
+    pub template: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -401,6 +406,8 @@ impl<'a> RecordView<'a> for Armo<'a> {
                     })?)
                 }
                 b"DNAM" => v.armor_rating = Some(parse(d, |c| c.i32())?),
+                b"MODL" => v.addons.push(parse(d, |c| c.form())?),
+                b"TNAM" => v.template = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)

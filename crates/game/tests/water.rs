@@ -11,7 +11,7 @@ use glam::Vec3;
 use sky_game::exterior::{ExteriorStream, open_worldspace};
 use sky_game::sky::{Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
-use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace, plan_frame};
+use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
 
 const SIZE: (u32, u32) = (1280, 720);
 
@@ -123,7 +123,7 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
         scene.update(&mut renderer, 64 << 20);
         let lighting = sky.apply(&mut renderer, points.clone());
         renderer.set_water_time(40.0);
-        let plan = plan_frame(&scene.draw_items(), cam.position);
+        let plan = scene.frame_plan(cam.position);
         renderer.render(
             &target.view,
             SIZE,
@@ -255,7 +255,7 @@ fn renders_an_interior_with_water() {
     }
     scene.update(&mut renderer, 64 << 20);
     renderer.set_water_time(40.0);
-    let plan = plan_frame(&scene.draw_items(), cam.position);
+    let plan = scene.frame_plan(cam.position);
     renderer.render(
         &target.view,
         SIZE,

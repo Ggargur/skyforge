@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use sky_game::setup::load_cell;
-use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace, plan_frame};
+use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
 
 const SIZE: (u32, u32) = (1280, 720);
 /// Sentinel clear colour no lit surface should reproduce exactly.
@@ -83,7 +83,7 @@ fn render_cell(gpu: &Gpu, cell: &str) {
     });
     println!("{cell}: fog {:?}", setup.lighting.fog);
     let draw = |scene: &Scene, camera: &FlyCamera, renderer: &mut Renderer, clear| {
-        let plan = plan_frame(&scene.draw_items(), camera.position);
+        let plan = scene.frame_plan(camera.position);
         renderer.render(&target.view, SIZE, camera, &setup.lighting, &plan, clear);
         target
             .read_rgba8(&gpu.device, &gpu.queue)

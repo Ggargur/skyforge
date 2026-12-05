@@ -48,6 +48,8 @@ const UNLIT: u32 = 64u;
 const NORMAL_MAP: u32 = 128u;
 const TWO_SIDED: u32 = 256u;
 const FOG_TO_BLACK: u32 = 512u;
+const TINT: u32 = 1024u;
+const SPEC_MAP: u32 = 2048u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -86,29 +88,74 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
-@vertex
-fn vs_main(v: VsIn) -> VsOut {
-    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    let rot = mat3x3<f32>(v.m0.xyz, v.m1.xyz, v.m2.xyz);
-    let world = model * vec4<f32>(v.position, 1.0);
+// Shared vertex stage: `model` takes the vertex to world space.
+fn shade_vertex(model: mat4x4<f32>, position: vec3<f32>, normal: vec3<f32>, tangent: vec4<f32>, uv: vec2<f32>, color: vec4<f32>) -> VsOut {
+    let rot = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+    let world = model * vec4<f32>(position, 1.0);
     var o: VsOut;
     o.clip = frame.view_proj * world;
     o.world = world.xyz;
     // Placement scale is uniform in Skyrim, so the rotation part is a
     // valid normal matrix up to length.
-    o.normal = rot * v.normal;
-    o.tangent = vec4<f32>(rot * v.tangent.xyz, v.tangent.w);
-    o.uv = v.uv * mat.uv.zw + mat.uv.xy;
+    o.normal = rot * normal;
+    o.tangent = vec4<f32>(rot * tangent.xyz, tangent.w);
+    o.uv = uv * mat.uv.zw + mat.uv.xy;
     // Vertex colours are gamma-encoded like textures.
-    var rgb = v.color.rgb;
+    var rgb = color.rgb;
     if frame.counts.y == 1u {
         rgb = srgb_to_linear(rgb);
     }
-    o.color = vec4<f32>(rgb, v.color.a);
-    o.r0 = v.m0.xyz;
-    o.r1 = v.m1.xyz;
-    o.r2 = v.m2.xyz;
+    o.color = vec4<f32>(rgb, color.a);
+    o.r0 = model[0].xyz;
+    o.r1 = model[1].xyz;
+    o.r2 = model[2].xyz;
     return o;
+}
+
+@vertex
+fn vs_main(v: VsIn) -> VsOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    return shade_vertex(model, v.position, v.normal, v.tangent, v.uv, v.color);
+}
+
+// GPU skinning: the bone palette of every drawn actor shape, `B * S` per
+// bone (see `skin.rs`), indexed from the instance's palette base.
+@group(2) @binding(0) var<storage, read> bones: array<mat4x4<f32>>;
+
+struct VsSkinnedIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+    @location(9) bone_ids: vec4<u32>,
+    @location(10) weights: vec4<f32>,
+    @location(11) morph: vec3<f32>,
+    @location(12) palette: u32,
+    @location(13) morph_factor: f32,
+};
+
+@vertex
+fn vs_skinned(v: VsSkinnedIn) -> VsOut {
+    var skin = mat4x4<f32>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var total = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let w = v.weights[i];
+        if w > 0.0 {
+            skin += bones[v.palette + v.bone_ids[i]] * w;
+            total += w;
+        }
+    }
+    if total <= 0.0 {
+        skin = bones[v.palette];
+    }
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * skin;
+    let position = v.position + v.morph * v.morph_factor;
+    return shade_vertex(model, position, v.normal, v.tangent, v.uv, v.color);
 }
 
 fn alpha_passes(func: u32, a: f32, t: f32) -> bool {
@@ -173,6 +220,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let glow = textureSample(t_glow, s_tex, in.uv);
 
     var base = diffuse;
+    if has(TINT) {
+        base = vec4<f32>(base.rgb * unpack4x8unorm(mat.flags.z).rgb, base.a);
+    }
     if has(VERTEX_COLORS) {
         base = vec4<f32>(base.rgb * in.color.rgb, base.a);
     }
@@ -199,6 +249,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             // Model-space maps store (x, z, y) in (r, g, b); see
             // tests/real_data.rs `model_space_normal_maps_store_xzy`.
             n = normalize(mat3x3<f32>(in.r0, in.r1, in.r2) * t_n.xzy);
+            // Specular comes from the slot-7 map (red) when present.
+            if has(SPEC_MAP) {
+                spec_mask = glow.r;
+            }
             if !front && has(TWO_SIDED) {
                 n = -n;
             }

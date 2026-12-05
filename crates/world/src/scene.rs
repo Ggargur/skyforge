@@ -7,7 +7,9 @@ use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;
 use sky_records::items::LightData;
 use sky_records::world::Placed;
-use sky_records::{Cell, Ligh, RecordBody, RecordView, Refr, world_model};
+use sky_records::{Achr, Cell, Ligh, RecordBody, RecordView, Refr, world_model};
+
+use crate::actors::{ActorInstance, AppearanceError};
 
 use crate::error::{Error, Result};
 use crate::index::{IdMap, Loc, World};
@@ -161,6 +163,8 @@ pub enum SkipReason {
     NoLightData,
     /// A record failed to decode.
     Decode(String),
+    /// An actor (`ACHR`) whose appearance could not be assembled.
+    Actor(AppearanceError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +184,8 @@ pub struct CellScene {
     pub water: Option<crate::water::CellWater>,
     pub instances: Vec<Instance>,
     pub lights: Vec<LightInstance>,
+    /// Placed NPCs (`ACHR`) with their appearance.
+    pub actors: Vec<ActorInstance>,
     pub skipped: Vec<Skipped>,
 }
 
@@ -291,6 +297,7 @@ impl World<'_> {
             water: self.cell_water(&cell, cell_loc.plugin as usize, None),
             instances: Vec::new(),
             lights: Vec::new(),
+            actors: Vec::new(),
             skipped: Vec::new(),
         };
 
@@ -354,7 +361,7 @@ impl World<'_> {
             ));
             for r in group.records() {
                 let r = r?;
-                if r.signature() != Signature(*b"REFR") {
+                if !matches!(&r.signature().0, b"REFR" | b"ACHR") {
                     continue;
                 }
                 let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;
@@ -384,7 +391,9 @@ impl World<'_> {
                 continue;
             }
             let rec = self.record_at(loc)?;
-            if rec.signature() != Signature(*b"REFR") || rec.flags() & FLAG_DELETED != 0 {
+            let actor = rec.signature() == Signature(*b"ACHR");
+            if !(actor || rec.signature() == Signature(*b"REFR")) || rec.flags() & FLAG_DELETED != 0
+            {
                 continue;
             }
             let flags_raw = rec.flags();
@@ -395,14 +404,18 @@ impl World<'_> {
                     continue;
                 }
             };
-            let placed = match Refr::decode(&body, false) {
-                Ok(r) => r.0,
+            let placed = match decode_placed(&body) {
+                Ok(p) => p,
                 Err(e) => {
                     scene.skip(id, None, SkipReason::Decode(e.to_string()));
                     continue;
                 }
             };
-            self.place(scene, &mut bases, id, loc, flags_raw, &placed);
+            if actor {
+                self.place_actor(scene, id, loc, flags_raw, &placed);
+            } else {
+                self.place(scene, &mut bases, id, loc, flags_raw, &placed);
+            }
         }
         Ok(())
     }
@@ -428,26 +441,7 @@ impl World<'_> {
         let base = bases
             .entry(base_id)
             .or_insert_with(|| self.load_base(base_id));
-
-        let enable_parent = match placed.enable_parent {
-            None => None,
-            Some(e) => match self.order.resolve(plugin, e.parent.raw()) {
-                Ok(parent) => Some(EnableParent {
-                    parent,
-                    opposite_state: e.flags & XESP_OPPOSITE != 0,
-                    raw_flags: e.flags,
-                }),
-                Err(_) => {
-                    scene.skip(reference, Some(base_id), SkipReason::UnresolvedEnableParent);
-                    None
-                }
-            },
-        };
-        let flags = RefFlags {
-            initially_disabled: record_flags & FLAG_INITIALLY_DISABLED != 0,
-            persistent: record_flags & FLAG_PERSISTENT != 0,
-            enable_parent,
-        };
+        let flags = self.ref_flags(scene, reference, base_id, plugin, record_flags, placed);
         let teleport = placed.teleport.and_then(|t| {
             let door = self.order.resolve(plugin, t.destination.raw()).ok()?;
             (door != GlobalFormId::NULL).then_some(DoorLink {
@@ -456,17 +450,7 @@ impl World<'_> {
                 rotation: t.rotation,
             })
         });
-        let transform = placed
-            .placement
-            .map(|p| Transform {
-                position: p.position,
-                rotation: p.rotation,
-                scale: placed.scale.unwrap_or(1.0),
-            })
-            .unwrap_or(Transform {
-                scale: placed.scale.unwrap_or(1.0),
-                ..Transform::default()
-            });
+        let transform = placed_transform(placed);
 
         match base {
             Base::Model(sig, model, base_flags) => scene.instances.push(Instance {
@@ -511,6 +495,70 @@ impl World<'_> {
             Base::Failed(msg) => {
                 scene.skip(reference, Some(base_id), SkipReason::Decode(msg.clone()))
             }
+        }
+    }
+
+    /// Places an `ACHR`: its appearance is assembled from the records
+    /// (see [`crate::actors`]).
+    fn place_actor(
+        &self,
+        scene: &mut CellScene,
+        reference: GlobalFormId,
+        loc: Loc,
+        record_flags: u32,
+        placed: &Placed<'_>,
+    ) {
+        let plugin = loc.plugin as usize;
+        let Some(name) = placed.base.filter(|b| !b.is_null()) else {
+            scene.skip(reference, None, SkipReason::NoBase);
+            return;
+        };
+        let Ok(base_id) = self.order.resolve(plugin, name.raw()) else {
+            scene.skip(reference, None, SkipReason::UnresolvedBase);
+            return;
+        };
+        let flags = self.ref_flags(scene, reference, base_id, plugin, record_flags, placed);
+        match self.actor_appearance(base_id, reference) {
+            Ok(a) => scene.actors.push(ActorInstance {
+                reference,
+                base: base_id,
+                appearance: Arc::new(a),
+                transform: placed_transform(placed),
+                flags,
+            }),
+            Err(e) => scene.skip(reference, Some(base_id), SkipReason::Actor(e)),
+        }
+    }
+
+    /// Initially-disabled, persistent and enable-parent facts of a
+    /// reference (an unresolved enable parent is reported and dropped).
+    fn ref_flags(
+        &self,
+        scene: &mut CellScene,
+        reference: GlobalFormId,
+        base_id: GlobalFormId,
+        plugin: usize,
+        record_flags: u32,
+        placed: &Placed<'_>,
+    ) -> RefFlags {
+        let enable_parent = match placed.enable_parent {
+            None => None,
+            Some(e) => match self.order.resolve(plugin, e.parent.raw()) {
+                Ok(parent) => Some(EnableParent {
+                    parent,
+                    opposite_state: e.flags & XESP_OPPOSITE != 0,
+                    raw_flags: e.flags,
+                }),
+                Err(_) => {
+                    scene.skip(reference, Some(base_id), SkipReason::UnresolvedEnableParent);
+                    None
+                }
+            },
+        };
+        RefFlags {
+            initially_disabled: record_flags & FLAG_INITIALLY_DISABLED != 0,
+            persistent: record_flags & FLAG_PERSISTENT != 0,
+            enable_parent,
         }
     }
 
@@ -577,5 +625,32 @@ pub(crate) fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
     i > 0 && {
         let (p, s, e) = spans[i - 1];
         p == loc.plugin && (s..e).contains(&loc.offset)
+    }
+}
+
+/// Placement and scale of a reference as stored (identity without `DATA`).
+fn placed_transform(placed: &Placed<'_>) -> Transform {
+    let scale = placed.scale.unwrap_or(1.0);
+    placed
+        .placement
+        .map(|p| Transform {
+            position: p.position,
+            rotation: p.rotation,
+            scale,
+        })
+        .unwrap_or(Transform {
+            scale,
+            ..Transform::default()
+        })
+}
+
+/// Decodes a `REFR` or an `ACHR` (same layout).
+pub(crate) fn decode_placed<'a>(
+    body: &'a RecordBody<'_>,
+) -> std::result::Result<Placed<'a>, sky_records::DecodeError> {
+    if body.signature == Signature(*b"ACHR") {
+        Achr::decode(body, false).map(|a| a.0)
+    } else {
+        Refr::decode(body, false).map(|r| r.0)
     }
 }

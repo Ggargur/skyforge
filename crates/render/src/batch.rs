@@ -16,8 +16,22 @@ use glam::{Mat4, Vec3};
 /// `model` is a VFS path (`meshes/...nif`), `transform` model → world.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instance {
+    /// For an actor, only the key it is added and removed by.
     pub model: String,
     pub transform: Mat4,
+    /// Set for actors: drawn from these parts, skinned to the skeleton.
+    pub actor: Option<std::sync::Arc<crate::actor::ActorRecipe>>,
+}
+
+impl Instance {
+    /// A placed model.
+    pub fn new(model: impl Into<String>, transform: Mat4) -> Instance {
+        Instance {
+            model: model.into(),
+            transform,
+            actor: None,
+        }
+    }
 }
 
 /// Identifies uploaded geometry.
@@ -67,6 +81,63 @@ impl InstanceRaw {
     }
 }
 
+/// One skinned shape of an actor to draw once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkinnedItem {
+    pub mesh: MeshId,
+    pub material: MaterialId,
+    /// Actor → world.
+    pub transform: Mat4,
+    /// First matrix of the shape's bones in the bone palette.
+    pub palette: u32,
+    /// Weight morph factor (see [`crate::skin::morph_factor`]).
+    pub morph: f32,
+    /// Index ranges to draw (visible partitions).
+    pub ranges: Vec<Range<u32>>,
+    pub blended: bool,
+    /// World-space point used for back-to-front sorting.
+    pub center: Vec3,
+}
+
+/// Per-instance data of a skinned draw: model matrix, palette base and
+/// morph factor (80 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct SkinnedInstanceRaw {
+    pub model: [[f32; 4]; 4],
+    pub palette: u32,
+    pub morph: f32,
+    pub _pad: [u32; 2],
+}
+
+impl SkinnedInstanceRaw {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4,
+        12 => Uint32,
+        13 => Float32,
+    ];
+
+    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<SkinnedInstanceRaw>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}
+
+/// One skinned draw: `instance` indexes [`FramePlan::skinned_instances`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkinnedBatch {
+    pub mesh: MeshId,
+    pub material: MaterialId,
+    pub instance: u32,
+    pub ranges: Vec<Range<u32>>,
+}
+
 /// One instanced draw: `instances` indexes [`FramePlan::instances`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
@@ -83,11 +154,49 @@ pub struct FramePlan {
     /// In draw order: sorted far to near, then "No Sorter" draws in
     /// submission order.
     pub blended: Vec<Batch>,
+    pub skinned_instances: Vec<SkinnedInstanceRaw>,
+    /// Drawn after the opaque batches, before the blended ones: opaque
+    /// shapes grouped by material, then blended ones far to near.
+    pub skinned: Vec<SkinnedBatch>,
 }
 
 impl FramePlan {
     pub fn draw_count(&self) -> usize {
-        self.opaque.len() + self.blended.len()
+        self.opaque.len() + self.blended.len() + self.skinned.len()
+    }
+
+    /// Adds skinned draws (see [`FramePlan::skinned`]) for a camera at
+    /// `eye`; items with nothing visible are dropped.
+    pub fn add_skinned(&mut self, items: &[SkinnedItem], eye: Vec3) {
+        let mut opaque: Vec<&SkinnedItem> = items.iter().filter(|d| !d.blended).collect();
+        opaque.sort_by_key(|d| (d.material, d.mesh));
+        let mut blended: Vec<(f32, &SkinnedItem)> = items
+            .iter()
+            .filter(|d| d.blended)
+            .map(|d| (d.center.distance_squared(eye), d))
+            .collect();
+        blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for d in opaque
+            .into_iter()
+            .chain(blended.into_iter().map(|(_, d)| d))
+        {
+            if d.ranges.iter().all(|r| r.is_empty()) {
+                continue;
+            }
+            let instance = self.skinned_instances.len() as u32;
+            self.skinned_instances.push(SkinnedInstanceRaw {
+                model: d.transform.to_cols_array_2d(),
+                palette: d.palette,
+                morph: d.morph,
+                _pad: [0; 2],
+            });
+            self.skinned.push(SkinnedBatch {
+                mesh: d.mesh,
+                material: d.material,
+                instance,
+                ranges: d.ranges.clone(),
+            });
+        }
     }
 }
 
@@ -161,6 +270,40 @@ mod tests {
         let p = plan_frame(&items, Vec3::ZERO);
         let order: Vec<u32> = p.blended.iter().map(|b| b.mesh.0).collect();
         assert_eq!(order, [2, 1, 7, 8]);
+    }
+
+    fn skinned(mesh: u32, material: u32, x: f32, blended: bool) -> SkinnedItem {
+        SkinnedItem {
+            mesh: MeshId(mesh),
+            material: MaterialId(material),
+            transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+            palette: mesh * 10,
+            morph: 0.5,
+            ranges: std::iter::once(0..3).collect(),
+            blended,
+            center: Vec3::new(x, 0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn skinned_draws_opaque_by_material_then_blended_far_to_near() {
+        let mut hidden = skinned(9, 0, 0.0, false);
+        hidden.ranges = std::iter::once(3..3).collect();
+        let items = [
+            skinned(1, 2, 0.0, false),
+            skinned(2, 0, 5.0, true),
+            skinned(3, 1, 0.0, false),
+            skinned(4, 0, 50.0, true),
+            hidden,
+        ];
+        let mut p = FramePlan::default();
+        p.add_skinned(&items, Vec3::ZERO);
+        let order: Vec<u32> = p.skinned.iter().map(|b| b.mesh.0).collect();
+        assert_eq!(order, [3, 1, 4, 2], "fully hidden shapes are dropped");
+        let first = &p.skinned_instances[p.skinned[0].instance as usize];
+        assert_eq!((first.palette, first.morph), (30, 0.5));
+        assert_eq!(size_of::<SkinnedInstanceRaw>(), 80);
+        assert_eq!(p.draw_count(), 4);
     }
 
     #[test]

@@ -285,6 +285,7 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
     CellRef {
         id: gid(id),
         draw: Some(Draw {
+            actor: None,
             model: model.to_owned(),
             transform: Transform {
                 position: [x, 0.0, 0.0],

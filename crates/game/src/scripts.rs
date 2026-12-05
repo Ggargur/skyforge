@@ -318,6 +318,7 @@ impl Table {
                     self.add.push((
                         id.0,
                         Instance {
+                            actor: d.actor.clone(),
                             model: d.model.clone(),
                             transform: m,
                         },
@@ -1033,6 +1034,7 @@ mod tests {
         CellRef {
             id: id(n),
             draw: Some(Draw {
+                actor: None,
                 model: model.to_owned(),
                 transform: at(x),
             }),

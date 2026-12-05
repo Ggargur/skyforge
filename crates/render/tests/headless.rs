@@ -9,9 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::{Mat4, Vec3};
-use sky_render::{
-    FlyCamera, Gpu, Instance, Lighting, Offscreen, Renderer, Scene, ShadingSpace, plan_frame,
-};
+use sky_render::{FlyCamera, Gpu, Instance, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_vfs::Vfs;
 
 const CLEAR: wgpu::Color = wgpu::Color {
@@ -55,6 +53,7 @@ fn pine_path() -> String {
 
 fn barrel_at(x: f32) -> Instance {
     Instance {
+        actor: None,
         model: "Meshes\\Clutter\\Barrel01.nif".into(),
         transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
     }
@@ -106,7 +105,7 @@ fn draw(
         camera.position = bounds.center() + (camera.position - bounds.center()) / z;
     }
     let target = Offscreen::new(&gpu.device, size, size, renderer.color_format());
-    let plan = plan_frame(&scene.draw_items(), camera.position);
+    let plan = scene.frame_plan(camera.position);
     renderer.render(
         &target.view,
         (size, size),
@@ -153,6 +152,7 @@ fn renders_vanilla_barrel() {
     let (_, coverage) = render(
         &gpu,
         vec![Instance {
+            actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
         }],
@@ -174,6 +174,7 @@ fn gamma_is_default_and_linear_is_opt_in() {
     assert_eq!(gamma.shading_space(), ShadingSpace::Gamma);
     let barrel = || {
         vec![Instance {
+            actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
         }]
@@ -190,6 +191,7 @@ fn renders_instanced_and_alpha_tested_meshes() {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let mut instances: Vec<Instance> = (0..5).map(|i| barrel_at(i as f32 * 60.0)).collect();
     instances.push(Instance {
+        actor: None,
         model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
     });
@@ -213,6 +215,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
     scene.add_instances([
         barrel_at(0.0),
         Instance {
+            actor: None,
             model: pine.clone(),
             transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
         },
@@ -238,6 +241,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
     // Bring the pine back: it streams in again from the VFS.
     scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
     scene.add_instances([Instance {
+        actor: None,
         model: pine,
         transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
     }]);

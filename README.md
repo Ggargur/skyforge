@@ -30,10 +30,10 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, alias fills, new-game quest startup, cell load/unload events and the core Papyrus natives |
 | `sky-conditions` | `CTDA` condition evaluator over a query trait (OR binds tighter than AND); the condition functions vanilla quests use most |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
-| `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` with log entries and alias fill types, `CTDA` conditions with the xEdit function table, `LCTN`, `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`); localized string tables |
-| `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly |
+| `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` with log entries and alias fill types, `CTDA` conditions with the xEdit function table, `LCTN`, `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`, `LVLN`, `ARMA` armor addons, `OTFT` outfits, NPC appearance and `RACE` skin/skeleton fields); localized string tables |
+| `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly; placed NPC appearance (templates, leveled picks, outfit, race-matched addons, slot masking, FaceGen head) |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
-| `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming |
+| `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming, GPU skinning (rest pose) |
 | `sky-physics` | Collision world on rapier3d: NIF Havok shapes and `LAND` terrain built on workers, the player's character controller at a fixed 60 Hz |
 | `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the script host that runs `sky-runtime` in the frame loop; the `skyforge-viewer` CLI |
 
@@ -90,6 +90,25 @@ The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
 `SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`;
 the cell renders are `cargo test -p sky-game --release --test cells -- --ignored --nocapture`;
 the sky renders (Whiterun at hours 6, 12, 19, 23) are `cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture`.
+
+### Actors
+
+Placed NPCs (`ACHR`) are assembled from their records on the cell loader:
+the `TPLT` template chain (per template flag), race skeleton and skin
+(`WNAM`), the default outfit with leveled items picked deterministically per
+reference, `ARMA` addons matched to the race, sex and weight (`_0`/`_1` meshes
+are morphed on the worker), biped slot masking, and the FaceGen head. They draw
+GPU-skinned in the rest pose (a bone palette storage buffer, one draw per
+visible skin partition). Disabled actors are hidden through the runtime ref
+state. Unverified choices are listed in the `sky_world::actors` and
+`sky_render::skin` docs.
+
+On the vanilla interiors: 5839 actors in 759 cells assemble in 334 ms (no
+errors; 3236 generic NPCs have no FaceGen head and draw without one). The
+Bannered Mare: 6 visible actors, 885 palette bones built in about 0.2 ms, 72
+skinned draws, about 0.1 ms of GPU time per frame (1.05 ms vs 0.94 ms without
+actors, AMD on radv, 1280x720). Renders: `SKYRIM_DATA=... cargo test -p
+sky-game --release --test actors_real -- --ignored --nocapture`.
 
 ## Physics
 

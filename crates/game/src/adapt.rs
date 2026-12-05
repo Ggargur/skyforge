@@ -23,8 +23,13 @@
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
-use sky_render::{Fog, Instance, Lighting, PointLight};
-use sky_world::{CellLighting, CellScene, DoorLink, LightInstance, RefFlags, Transform};
+use std::sync::Arc;
+
+use sky_render::{ActorPart, ActorRecipe, Fog, Instance, Lighting, PointLight};
+use sky_world::{
+    ActorInstance, Appearance, CellLighting, CellScene, DoorLink, LightInstance, RefFlags,
+    Transform,
+};
 
 /// Eye height of the player above a spawn marker, in units.
 pub const EYE_HEIGHT: f32 = 120.0;
@@ -70,10 +75,66 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
         .iter()
         .filter(|i| is_visible(&i.flags) && !i.is_marker())
         .map(|i| Instance {
+            actor: None,
             model: i.model.to_string(),
             transform: model_matrix(&i.transform),
         })
+        .chain(
+            scene
+                .actors
+                .iter()
+                .filter(|a| is_visible(&a.flags))
+                .map(actor_instance),
+        )
         .collect()
+}
+
+/// The key an actor is drawn under (its `Instance::model`).
+pub fn actor_key(reference: GlobalFormId) -> String {
+    format!("actors/{:016x}", reference.0)
+}
+
+/// Model files behind a draw, for prefetching: an actor's parts (its
+/// `model` is only a key), else the model itself.
+pub fn model_files(model: &str, actor: Option<&ActorRecipe>) -> Vec<String> {
+    match actor {
+        Some(r) => r.parts.iter().map(|p| p.model.clone()).collect(),
+        None => vec![model.to_owned()],
+    }
+}
+
+/// The renderer's recipe for an appearance.
+pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
+    ActorRecipe {
+        skeleton: a.skeleton.clone(),
+        parts: a
+            .parts
+            .iter()
+            .map(|p| ActorPart {
+                model: p.model.clone(),
+                hidden_slots: p.hidden_slots,
+                weighted: p.weighted,
+            })
+            .collect(),
+        weight: a.weight,
+    }
+}
+
+/// Placement of an actor: the reference's, scaled by the actor's height.
+pub fn actor_transform(a: &ActorInstance) -> Transform {
+    Transform {
+        scale: a.transform.scale * a.appearance.height,
+        ..a.transform
+    }
+}
+
+/// Draw instance of an actor.
+pub fn actor_instance(a: &ActorInstance) -> Instance {
+    Instance {
+        model: actor_key(a.reference),
+        transform: model_matrix(&actor_transform(a)),
+        actor: Some(Arc::new(actor_recipe(&a.appearance))),
+    }
 }
 
 /// Unpacks `0xAABBGGRR` (bytes R, G, B, A as stored) into 0..1 RGB.
@@ -197,6 +258,8 @@ pub struct Draw {
     pub model: String,
     /// Placement as stored; scripts may move it later.
     pub transform: Transform,
+    /// Set for actors (`model` is then their key; see [`actor_key`]).
+    pub actor: Option<Arc<ActorRecipe>>,
 }
 
 /// A placed reference of a loaded cell, with what the script host needs to
@@ -268,6 +331,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         r.draw = (!i.is_marker()).then(|| Draw {
             model: i.model.to_string(),
             transform: i.transform,
+            actor: None,
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
@@ -275,6 +339,18 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         r.base = Some(i.base);
         r.teleport = i.teleport;
         r.door = &i.base_type.0 == b"DOOR";
+    }
+    for a in &scene.actors {
+        let r = entry(a.reference, &mut out);
+        let r = &mut out[r];
+        r.draw = Some(Draw {
+            model: actor_key(a.reference),
+            transform: actor_transform(a),
+            actor: Some(Arc::new(actor_recipe(&a.appearance))),
+        });
+        r.enable_parent = a.flags.enable_parent.map(|p| p.parent);
+        r.initially_disabled = a.flags.initially_disabled;
+        r.base = Some(a.base);
     }
     for l in &scene.lights {
         let r = entry(l.reference, &mut out);
@@ -343,6 +419,28 @@ mod tests {
     use super::*;
     use sky_loadorder::GlobalFormId;
     use sky_world::RefFlags;
+
+    #[test]
+    fn actors_prefetch_their_part_files_not_their_key() {
+        let recipe = ActorRecipe {
+            skeleton: "meshes/actors/character/character assets/skeleton.nif".into(),
+            parts: vec![ActorPart {
+                model: "meshes/body.nif".into(),
+                hidden_slots: 0,
+                weighted: true,
+            }],
+            weight: 0.5,
+        };
+        let key = actor_key(GlobalFormId(7));
+        assert_eq!(
+            model_files(&key, Some(&recipe)),
+            vec!["meshes/body.nif".to_owned()]
+        );
+        assert_eq!(
+            model_files("meshes/a.nif", None),
+            vec!["meshes/a.nif".to_owned()]
+        );
+    }
 
     fn xf(position: [f32; 3], rotation: [f32; 3], scale: f32) -> Transform {
         Transform {
@@ -564,6 +662,7 @@ mod tests {
             water: None,
             instances,
             lights: Vec::new(),
+            actors: Vec::new(),
             skipped: Vec::new(),
         }
     }

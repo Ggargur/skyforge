@@ -32,7 +32,8 @@ use glam::{Mat4, Vec3};
 use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
-use crate::batch::{DrawItem, Instance, MaterialId, MeshId};
+use crate::actor::ActorRecipe;
+use crate::batch::{DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame};
 use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
 use crate::material::Material;
@@ -40,6 +41,7 @@ use crate::mesh::Aabb;
 use crate::model::{Model, ModelOptions};
 use crate::pick::PickMesh;
 use crate::residency::Lru;
+use crate::skin::{ShapeSkin, Skeleton, morph_factor, palette, visible_ranges, weight_sibling};
 use crate::texture::TextureUpload;
 
 #[path = "scene_terrain.rs"]
@@ -59,6 +61,11 @@ struct ResidentShape {
     center: Vec3,
     /// Textures the shader binds for this shape's material.
     textures: Vec<String>,
+    /// Skinned shapes: bones, bind and partitions (no vertices).
+    skin: Option<Arc<ShapeSkin>>,
+    index_count: u32,
+    /// The model's weight morph: whether it is the heavy (`_1`) file.
+    heavy: Option<bool>,
 }
 
 /// A GPU-resident resource tracked by the LRU.
@@ -88,6 +95,13 @@ pub struct StreamStats {
     /// not count): 0 once everything the current instances use is
     /// resident. Prefetch loads are queued only then.
     pub drawn_pending: usize,
+    /// Actors placed, and those with at least one part drawn.
+    pub actors: usize,
+    pub actors_drawn: usize,
+    /// Bone matrices in the palette.
+    pub palette_bones: usize,
+    /// Time the last palette rebuild took, in microseconds.
+    pub palette_build_us: u64,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -143,20 +157,33 @@ impl TextureWaiters {
 
 /// Textures the current shader binds for `m`.
 fn bound_textures(m: &Material) -> Vec<String> {
-    let glow = if m.glow_map {
-        m.textures.glow.as_ref()
-    } else {
-        None
-    };
     [
-        m.textures.diffuse.as_ref(),
-        m.textures.normal.as_ref(),
-        glow,
+        m.textures.diffuse.as_deref(),
+        m.textures.normal.as_deref(),
+        m.mask_texture(),
     ]
     .into_iter()
     .flatten()
-    .cloned()
+    .map(str::to_owned)
     .collect()
+}
+
+/// Reads the `_0`/`_1` sibling of a skinned model and attaches the weight
+/// morph (on the loading worker). A missing or mismatched sibling leaves
+/// the model unmorphed.
+fn attach_weight_sibling(vfs: &Vfs, path: &str, model: &mut Model, opts: ModelOptions) {
+    if !model.is_skinned() {
+        return;
+    }
+    let Some((other, heavy)) = weight_sibling(path) else {
+        return;
+    };
+    let Ok(bytes) = vfs.read(&other) else {
+        return;
+    };
+    if let Ok(sibling) = Model::from_nif_bytes_with(&bytes, opts) {
+        model.set_weight_sibling(&sibling, heavy);
+    }
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -186,6 +213,14 @@ pub struct Scene {
     /// Everything drawn was resident at the last update: prefetch loads
     /// may be queued.
     prefetch_open: bool,
+    /// Placed actors: key, transform, recipe (paths normalised).
+    actors: Vec<(String, Mat4, Arc<ActorRecipe>)>,
+    skeletons: AssetCache<Skeleton>,
+    /// Draws of the actors, rebuilt when an actor or one of its assets
+    /// changes (see [`crate::actor`]).
+    actor_skinned: Vec<SkinnedItem>,
+    actor_static: Vec<DrawItem>,
+    actors_dirty: bool,
 }
 
 impl Scene {
@@ -200,9 +235,15 @@ impl Scene {
         let v = Arc::clone(&vfs);
         let models = AssetCache::new(threads, move |path: &str| {
             let bytes = v.read(path).map_err(|e| e.to_string())?;
-            let model = Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())?;
+            let mut model = Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())?;
+            attach_weight_sibling(&v, path, &mut model, opts);
             let pick = Arc::new(PickMesh::from_model(&model));
             Ok(LoadedModel { model, pick })
+        });
+        let s = Arc::clone(&vfs);
+        let skeletons = AssetCache::new(1, move |path: &str| {
+            let bytes = s.read(path).map_err(|e| e.to_string())?;
+            Skeleton::from_nif_bytes(&bytes).map_err(|e| e.to_string())
         });
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
@@ -231,6 +272,11 @@ impl Scene {
             prefetch_models: HashSet::new(),
             prefetch_textures: HashSet::new(),
             prefetch_open: false,
+            actors: Vec::new(),
+            skeletons,
+            actor_skinned: Vec::new(),
+            actor_static: Vec::new(),
+            actors_dirty: false,
         }
     }
 
@@ -280,15 +326,102 @@ impl Scene {
     pub fn add_instances(&mut self, instances: impl IntoIterator<Item = Instance>) {
         for inst in instances {
             let key = normalize_path(&inst.model);
+            if let Some(recipe) = inst.actor {
+                let recipe = Arc::new(recipe.normalized());
+                self.skeletons.request(&recipe.skeleton);
+                for p in &recipe.parts {
+                    self.models.request(&p.model);
+                }
+                self.actors.push((key, inst.transform, recipe));
+                self.actors_dirty = true;
+                continue;
+            }
             self.models.request(&key);
             self.instances.push((key, inst.transform));
         }
     }
 
-    /// Keeps only the instances `keep` accepts (e.g. when cells unload).
-    /// Their assets stay resident until the budget needs the room.
+    /// Keeps only the instances `keep` accepts (e.g. when cells unload);
+    /// actors are matched by their key. Their assets stay resident until
+    /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
         self.instances.retain(|(k, m)| keep(k, m));
+        let before = self.actors.len();
+        self.actors.retain(|(k, m, _)| keep(k, m));
+        self.actors_dirty |= self.actors.len() != before;
+    }
+
+    /// Skinned draws of the actors (see [`crate::actor`]).
+    pub fn skinned_items(&self) -> &[SkinnedItem] {
+        &self.actor_skinned
+    }
+
+    /// Everything to draw this frame for a camera at `eye`: the instanced
+    /// batches of [`Scene::draw_items`] plus the skinned actor draws.
+    pub fn frame_plan(&self, eye: Vec3) -> FramePlan {
+        let mut plan = plan_frame(&self.draw_items(), eye);
+        plan.add_skinned(&self.actor_skinned, eye);
+        plan
+    }
+
+    /// Rebuilds the actors' draws and bone palette from what is resident.
+    fn rebuild_actors(&mut self, r: &mut Renderer) {
+        let t0 = Instant::now();
+        let mut bones: Vec<Mat4> = Vec::new();
+        let mut skinned = Vec::new();
+        let mut statics = Vec::new();
+        let mut drawn = 0;
+        for (_, xf, recipe) in &self.actors {
+            let Some(skel) = self.skeletons.get(&recipe.skeleton).ready().cloned() else {
+                continue;
+            };
+            let mut any = false;
+            for part in &recipe.parts {
+                let Some(shapes) = self.resident.get(&part.model) else {
+                    continue;
+                };
+                any = true;
+                for s in shapes {
+                    let center = xf.transform_point3(s.center);
+                    let Some(skin) = &s.skin else {
+                        statics.push(DrawItem {
+                            mesh: s.mesh,
+                            material: s.material,
+                            transform: *xf * s.local,
+                            blended: s.blended,
+                            center,
+                            no_sort: s.no_sort,
+                        });
+                        continue;
+                    };
+                    let base = bones.len() as u32;
+                    bones.extend(palette(skin, &skel));
+                    let morph = match (s.heavy, part.weighted) {
+                        (Some(heavy), true) => morph_factor(heavy, recipe.weight),
+                        _ => 0.0,
+                    };
+                    skinned.push(SkinnedItem {
+                        mesh: s.mesh,
+                        material: s.material,
+                        transform: *xf,
+                        palette: base,
+                        morph,
+                        ranges: visible_ranges(skin, s.index_count, part.hidden_slots),
+                        blended: s.blended,
+                        center,
+                    });
+                }
+            }
+            drawn += usize::from(any);
+        }
+        r.set_palette(&bones);
+        self.stats.actors = self.actors.len();
+        self.stats.actors_drawn = drawn;
+        self.stats.palette_bones = bones.len();
+        self.stats.palette_build_us = t0.elapsed().as_micros() as u64;
+        self.actor_skinned = skinned;
+        self.actor_static = statics;
+        self.actors_dirty = false;
     }
 
     /// Places or moves the instance `id` (one a simulation drives, such
@@ -322,6 +455,9 @@ impl Scene {
         self.frame += 1;
         self.ready_models.extend(self.models.poll());
         self.ready_textures.extend(self.textures.poll());
+        if !self.skeletons.poll().is_empty() {
+            self.actors_dirty = true;
+        }
         let mut uploaded = 0;
         // Meshes are small: upload all that are ready.
         while let Some(key) = self.ready_models.pop_front() {
@@ -329,6 +465,7 @@ impl Scene {
                 self.picks.insert(key.clone(), Arc::clone(&loaded.pick));
                 self.make_resident(r, &key, &loaded.model);
                 uploaded += 1;
+                self.actors_dirty |= !self.actors.is_empty();
             } else if let AssetState::Failed(e) = self.models.get(&key) {
                 self.stats.models_failed += 1;
                 self.failures.push((key, e.to_string()));
@@ -365,6 +502,9 @@ impl Scene {
         self.update_water(r);
         self.touch_and_restream(r);
         self.evict(r);
+        if self.actors_dirty {
+            self.rebuild_actors(r);
+        }
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
         self.stats.gpu_bytes = self.lru.total();
@@ -427,7 +567,12 @@ impl Scene {
             .instances
             .iter()
             .chain(self.moving.values())
-            .map(|(k, _)| (k, true));
+            .map(|(k, _)| (k, true))
+            .chain(
+                self.actors
+                    .iter()
+                    .flat_map(|(_, _, a)| a.parts.iter().map(|p| (&p.model, true))),
+            );
         let prefetch = self.prefetch_models.iter().map(|k| (k, false));
         for (key, is_drawn) in drawn.chain(prefetch) {
             if !is_drawn && !room {
@@ -496,6 +641,7 @@ impl Scene {
                         }
                     }
                     self.model_bounds.remove(&key);
+                    self.actors_dirty |= !self.actors.is_empty();
                     self.picks.remove(&key);
                     self.models.forget(&key);
                     self.stats.models_resident = self.stats.models_resident.saturating_sub(1);
@@ -517,7 +663,10 @@ impl Scene {
         let mut shapes = Vec::with_capacity(model.shapes.len());
         let mut bytes = 0u64;
         for s in &model.shapes {
-            let mesh = r.upload_mesh(&s.mesh);
+            let mesh = match &s.skin {
+                Some(skin) => r.upload_skinned_mesh(&s.mesh, &skin.vertices),
+                None => r.upload_mesh(&s.mesh),
+            };
             bytes += s.mesh.gpu_bytes();
             let material = r.add_material(&s.material);
             let textures = bound_textures(&s.material);
@@ -538,6 +687,14 @@ impl Scene {
                 no_sort: s.material.alpha.no_sort,
                 center,
                 textures,
+                skin: s.skin.as_ref().map(|k| {
+                    Arc::new(ShapeSkin {
+                        vertices: Vec::new(),
+                        ..k.clone()
+                    })
+                }),
+                index_count: s.mesh.indices.len() as u32,
+                heavy: model.weight_heavy,
             });
         }
         if let Some(b) = model.bounds {
@@ -568,6 +725,7 @@ impl Scene {
                 });
             }
         }
+        out.extend_from_slice(&self.actor_static);
         out
     }
 
@@ -602,7 +760,7 @@ impl Scene {
         loop {
             self.update(r, usize::MAX);
             let s = self.stats;
-            if s.models_pending == 0 && s.textures_pending == 0 {
+            if s.models_pending == 0 && s.textures_pending == 0 && self.skeletons.pending() == 0 {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -614,6 +772,9 @@ impl Scene {
             self.ready_models.extend(m);
             let (t, _) = self.textures.wait_idle(slice);
             self.ready_textures.extend(t);
+            if !self.skeletons.wait_idle(slice).0.is_empty() {
+                self.actors_dirty = true;
+            }
         }
     }
 }

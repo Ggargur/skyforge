@@ -1,5 +1,6 @@
 //! Renderer for Skyrim SE assets.
 
+pub mod actor;
 pub mod batch;
 pub mod cache;
 pub mod camera;
@@ -10,12 +11,14 @@ pub mod material;
 pub mod mesh;
 pub mod model;
 pub mod pick;
+pub mod skin;
 pub mod sky;
 pub mod terrain;
 pub mod texture;
 pub mod water;
 
-pub use batch::{Instance, plan_frame};
+pub use actor::{ActorPart, ActorRecipe};
+pub use batch::{Instance, SkinnedItem, plan_frame};
 pub use cache::{AssetCache, AssetState};
 pub use camera::{FlyCamera, MoveInput};
 pub use error::{RenderError, Result};

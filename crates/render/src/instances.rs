@@ -33,6 +33,7 @@ pub fn parse_instances(text: &str) -> Result<Vec<Instance>> {
             *slot = t.parse().map_err(|_| err(format!("not a number: {t:?}")))?;
         }
         out.push(Instance {
+            actor: None,
             model: path.join(" "),
             transform: Mat4::from_cols_array(&m),
         });
@@ -86,6 +87,7 @@ mod tests {
     #[test]
     fn round_trips() {
         let inst = Instance {
+            actor: None,
             model: "meshes/x.nif".into(),
             transform: Mat4::from_scale_rotation_translation(
                 Vec3::splat(2.0),
