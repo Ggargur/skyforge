@@ -202,8 +202,8 @@ fn renders_bannered_mare_npcs() {
     pose_us.sort_unstable();
     let s = many.stats();
     println!(
-        "posing {} actors ({} palette bones): median {} us per frame",
-        s.actors_animated, s.palette_bones, pose_us[15]
+        "posing {} of {} animated actors ({} palette bones): median {} us per frame",
+        s.actors_posed, s.actors_animated, s.palette_bones, pose_us[15]
     );
 
     // GPU skinning cost: the spawn view with and without the skinned draws.

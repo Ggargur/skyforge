@@ -54,6 +54,18 @@ mod terrain;
 #[path = "scene_water.rs"]
 mod water;
 
+/// Animated actors farther than this from the camera (game units, about
+/// one exterior cell) are not re-posed; they keep their last pose. A
+/// viewer choice (the original throttles distant animation in its own
+/// way); the animation clock is absolute, so an actor coming back in range
+/// resumes at the current time, in phase with the others.
+pub const ANIMATION_DISTANCE: f32 = 4096.0;
+
+/// Whether an actor at `position` is re-posed for a camera at `eye`.
+fn animated_at(position: Vec3, eye: Option<Vec3>) -> bool {
+    eye.is_none_or(|e| e.distance_squared(position) <= ANIMATION_DISTANCE * ANIMATION_DISTANCE)
+}
+
 /// Default GPU budget for streamed meshes and textures.
 pub const DEFAULT_GPU_BUDGET: u64 = 2 << 30;
 
@@ -109,8 +121,10 @@ pub struct StreamStats {
     pub palette_build_us: u64,
     /// Drawn actors playing an animation.
     pub actors_animated: usize,
-    /// Time the last posing of every actor took (sampling, node
-    /// transforms, palette), in microseconds.
+    /// Actors posed by the last posing pass (animated ones beyond
+    /// [`ANIMATION_DISTANCE`] are skipped), and the time it took
+    /// (sampling, node transforms, palette upload), in microseconds.
+    pub actors_posed: usize,
     pub pose_us: u64,
 }
 
@@ -120,6 +134,10 @@ struct PosedActor {
     skeleton: Arc<Skeleton>,
     rig: Option<Rig>,
     bones: Vec<PaletteBone>,
+    /// Where the actor stands (for the animation distance).
+    position: Vec3,
+    /// Its entries in the palette.
+    range: std::ops::Range<usize>,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -249,6 +267,9 @@ pub struct Scene {
     posed_at: Option<f64>,
     scratch: PoseScratch,
     world: Vec<Mat4>,
+    pose_buf: Vec<Mat4>,
+    /// Camera position for the animation distance.
+    anim_eye: Option<Vec3>,
 }
 
 impl Scene {
@@ -317,6 +338,8 @@ impl Scene {
             posed_at: None,
             scratch: PoseScratch::default(),
             world: Vec::new(),
+            pose_buf: Vec::new(),
+            anim_eye: None,
         }
     }
 
@@ -477,9 +500,12 @@ impl Scene {
             drawn += usize::from(any);
             if !bones.is_empty() {
                 base += bones.len() as u32;
+                let start = base as usize - bones.len();
                 posed.push(PosedActor {
                     rig: self.rig(key, recipe, &skel),
                     skeleton: skel,
+                    range: start..start + bones.len(),
+                    position: xf.w_axis.truncate(),
                     bones,
                 });
             }
@@ -496,12 +522,29 @@ impl Scene {
         self.actors_dirty = false;
     }
 
-    /// Poses every drawn actor at the animation clock (the rest pose
-    /// without a rig) and uploads the palette.
-    fn pose_actors(&mut self, r: &mut Renderer) {
+    /// Where the camera is: animated actors farther than
+    /// [`ANIMATION_DISTANCE`] keep their last pose (see [`crate::anim`]).
+    /// Without a view point every animated actor is posed.
+    pub fn set_animation_view(&mut self, eye: Option<Vec3>) {
+        self.anim_eye = eye;
+    }
+
+    /// Poses the drawn actors at the animation clock and uploads what
+    /// changed. After a rebuild (`full`) every actor is posed (the rest
+    /// pose without a rig) and the whole palette uploaded; otherwise only
+    /// the animated actors within [`ANIMATION_DISTANCE`] are re-posed and
+    /// only their palette ranges uploaded.
+    fn pose_actors(&mut self, r: &mut Renderer, full: bool) {
         let t0 = Instant::now();
-        self.palette.clear();
+        if full {
+            self.palette.clear();
+        }
+        let mut posed = 0;
+        let mut dirty: Option<std::ops::Range<usize>> = None;
         for a in &self.posed {
+            if !full && (a.rig.is_none() || !animated_at(a.position, self.anim_eye)) {
+                continue;
+            }
             match &a.rig {
                 Some(rig) => rig.pose(
                     &a.skeleton,
@@ -511,10 +554,31 @@ impl Scene {
                 ),
                 None => a.skeleton.world(&[], &mut self.world),
             }
-            extend_palette(&a.bones, &self.world, &mut self.palette);
+            posed += 1;
+            if full {
+                extend_palette(&a.bones, &self.world, &mut self.palette);
+            } else if let Some(dst) = self.palette.get_mut(a.range.clone()) {
+                self.pose_buf.clear();
+                extend_palette(&a.bones, &self.world, &mut self.pose_buf);
+                dst.copy_from_slice(&self.pose_buf);
+                // Neighbouring actors go up in one write.
+                dirty = match dirty {
+                    Some(d) if d.end == a.range.start => Some(d.start..a.range.end),
+                    Some(d) => {
+                        r.update_palette(d.start, &self.palette[d]);
+                        Some(a.range.clone())
+                    }
+                    None => Some(a.range.clone()),
+                };
+            }
         }
-        r.set_palette(&self.palette);
+        if full {
+            r.set_palette(&self.palette);
+        } else if let Some(d) = dirty {
+            r.update_palette(d.start, &self.palette[d]);
+        }
         self.posed_at = Some(self.anim_time);
+        self.stats.actors_posed = posed;
         self.stats.pose_us = t0.elapsed().as_micros() as u64;
     }
 
@@ -599,12 +663,12 @@ impl Scene {
         if self.actors_dirty {
             self.rebuild_actors();
         }
-        let stale = match self.posed_at {
-            None => true,
-            Some(t) => t != self.anim_time && self.stats.actors_animated > 0,
-        };
-        if stale {
-            self.pose_actors(r);
+        match self.posed_at {
+            None => self.pose_actors(r, true),
+            Some(t) if t != self.anim_time && self.stats.actors_animated > 0 => {
+                self.pose_actors(r, false);
+            }
+            Some(_) => {}
         }
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
@@ -948,6 +1012,17 @@ mod tests {
         w.wait_for(&mut c, "textures/c.dds", false, MaterialId(2));
         w.forget_material(MaterialId(1));
         assert_eq!(w.take("textures/c.dds"), [MaterialId(2)]);
+    }
+
+    #[test]
+    fn distant_actors_are_not_reposed() {
+        let at = Vec3::new(100.0, 0.0, 0.0);
+        assert!(animated_at(at, None), "no view point: everything");
+        assert!(animated_at(at, Some(Vec3::ZERO)));
+        let far = Vec3::new(ANIMATION_DISTANCE + 1.0, 100.0, 0.0);
+        assert!(!animated_at(far, Some(Vec3::new(0.0, 100.0, 0.0))));
+        let edge = Vec3::new(ANIMATION_DISTANCE, 0.0, 0.0);
+        assert!(animated_at(edge, Some(Vec3::ZERO)));
     }
 
     #[test]

@@ -16,7 +16,15 @@
 //! bone matches its NIF node, `sky-hkx`'s real-data test), so it converts
 //! directly to a `glam` rotation.
 //!
-//! Unverified (viewer choices): the phase spread (a hash of the actor's
+//! Posing runs on the main thread: only animated actors within
+//! [`crate::scene::ANIMATION_DISTANCE`] of the camera are re-posed each
+//! frame (only their palette ranges are uploaded); farther ones keep their
+//! last pose. The scene does no frustum culling, so actors behind the
+//! camera but within the distance are still posed. The clock is absolute
+//! (scene time plus phase), so an actor coming back in range resumes
+//! where the others are, without accumulated drift.
+//!
+//! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
 //! loads and varies them through the behavior graph), playing only the
 //! base idle (no idle variations, no behavior graph), and ignoring root

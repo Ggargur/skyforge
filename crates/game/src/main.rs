@@ -1042,6 +1042,7 @@ impl App {
             self.clock = sky.clock;
         }
         if let (Some(gfx), Some(scene)) = (self.gfx.as_mut(), self.scene.as_mut()) {
+            scene.set_animation_view(Some(self.camera.position));
             scene.set_animation_time(self.anim_clock);
             scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         }
@@ -1080,6 +1081,7 @@ impl App {
         gfx.renderer
             .set_water_time(self.started.elapsed().as_secs_f32());
         // Never blocks: uploads whatever finished loading since last frame.
+        scene.set_animation_view(Some(self.camera.position));
         scene.set_animation_time(self.anim_clock);
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         for (path, err) in scene.failures().iter().skip(self.failures_logged) {

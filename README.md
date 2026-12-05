@@ -115,11 +115,14 @@ and `sky_render::anim` docs; `sky-hkx` cites its format sources.
 
 On the vanilla `Skyrim - Animations.bsa`: 7699 `.hkx` files, all parse
 (6126 spline-compressed animations, 376 skeletons, 1238 behavior and project
-files), no unknown animation class or quaternion format; an animation file
-decodes in 17 µs on average (max 0.5 ms). `mt_idle` (99 tracks, 275 frames)
-decodes in 75 µs; posing 99 bones takes 2 µs. Posing and palette upload for
-every actor per frame: 23 µs for the Bannered Mare's 6 actors, 0.53 ms for
-150 actors (22125 palette bones), on the main thread.
+files), no unknown animation class; every animation stores its rotations as
+`THREECOMP40` (the 48-bit and polar formats are verified only by round
+trip). An animation file decodes in 17 µs on average (max 0.6 ms).
+`mt_idle` (99 tracks, 275 frames) decodes in 75 µs; posing 99 bones takes
+2 µs. Posing and palette upload per frame, on the main thread: 24 µs for the
+Bannered Mare's 6 actors, 0.54 ms for 150 actors (22125 palette bones).
+Animated actors farther than 4096 units from the camera keep their last
+pose, and only re-posed palette ranges are uploaded.
 
 On the vanilla interiors: 5839 actors in 759 cells assemble in 334 ms (no
 errors; 3236 generic NPCs have no FaceGen head and draw without one). The
