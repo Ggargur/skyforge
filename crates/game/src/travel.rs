@@ -43,7 +43,7 @@
 //!   the cell, as with a loading screen.
 //! - A teleport within the space the player is in only moves the camera.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -62,6 +62,10 @@ use crate::setup::{InteriorData, assemble_interior};
 use crate::sink::SceneSink;
 use crate::stream::StreamConfig;
 use crate::water::WaterOptions;
+
+/// Failure messages kept by [`Travel::failures`]; older ones are dropped
+/// (see [`Travel::failure_count`]).
+pub const MAX_FAILURES: usize = 64;
 
 /// Scene key of an interior's water plane.
 pub const INTERIOR_WATER_KEY: u64 = u64::MAX;
@@ -154,7 +158,8 @@ pub enum Trip {
     Arrived(Box<Arrival>),
     /// Fading out until the destination is resident.
     Waiting,
-    /// The linked door is in no cell (or it or its cell is deleted).
+    /// The linked door is in no cell (or it or its cell is deleted), or
+    /// its space failed to assemble moments ago.
     Nowhere,
     /// Another trip is still waiting for its destination; this one is
     /// ignored.
@@ -197,7 +202,11 @@ pub struct Travel {
     /// What the scene's prefetch set was built from.
     prefetch_sig: Vec<(SpaceKey, usize)>,
     camera: Vec3,
-    failures: Vec<String>,
+    failures: VecDeque<String>,
+    failure_count: usize,
+    /// Spaces that failed to assemble, and when: not staged again for
+    /// [`TravelConfig::keep`].
+    failed: HashMap<SpaceKey, Instant>,
 }
 
 fn key_of(d: &Destination) -> SpaceKey {
@@ -293,7 +302,9 @@ impl Travel {
             destinations: HashMap::new(),
             prefetch_sig: Vec::new(),
             camera: Vec3::ZERO,
-            failures: Vec::new(),
+            failures: VecDeque::new(),
+            failure_count: 0,
+            failed: HashMap::new(),
         }
     }
 
@@ -388,9 +399,31 @@ impl Travel {
         self.fade.level(now)
     }
 
-    /// Staged spaces that failed to assemble, with the reason.
-    pub fn failures(&self) -> &[String] {
-        &self.failures
+    /// The latest failures (spaces that failed to assemble, trips given
+    /// up), at most [`MAX_FAILURES`], oldest first.
+    pub fn failures(&self) -> Vec<String> {
+        self.failures.iter().cloned().collect()
+    }
+
+    /// Failures since the start, including those no longer kept.
+    pub fn failure_count(&self) -> usize {
+        self.failure_count
+    }
+
+    fn fail(&mut self, message: String) {
+        if self.failures.len() >= MAX_FAILURES {
+            self.failures.pop_front();
+        }
+        self.failures.push_back(message);
+        self.failure_count += 1;
+    }
+
+    /// `key` failed to assemble less than [`TravelConfig::keep`] before
+    /// `now`.
+    fn failed_recently(&self, key: SpaceKey, now: Instant) -> bool {
+        self.failed
+            .get(&key)
+            .is_some_and(|&at| now.saturating_duration_since(at) < self.cfg.keep)
     }
 
     /// Where load door `from`, linked to `door` with arrival `position`,
@@ -408,10 +441,12 @@ impl Travel {
             .or_insert_with(|| doors::destination(world, door, position))
     }
 
-    /// Stages the space behind `dest` (or marks it wanted again).
+    /// Stages the space behind `dest` (or marks it wanted again). A space
+    /// that failed to assemble is not tried again for
+    /// [`TravelConfig::keep`].
     pub fn want(&mut self, dest: Destination, now: Instant) {
         let key = key_of(&dest);
-        if key == self.key {
+        if key == self.key || self.failed_recently(key, now) {
             return;
         }
         if let Some(s) = self.staged.iter_mut().find(|s| s.key == key) {
@@ -501,18 +536,18 @@ impl Travel {
     }
 
     fn advance_staged(&mut self, dt: f32, now: Instant) {
+        let mut failed = Vec::new();
         for s in &mut self.staged {
             match &mut s.slot {
                 Slot::Loading(rx) => match rx.try_recv() {
                     Ok(Ok(d)) => s.slot = Slot::Ready(Space::Interior(d)),
                     Ok(Err(e)) => {
-                        self.failures.push(e);
+                        failed.push((s.key, e));
                         s.slot = Slot::Failed;
                     }
                     Err(TryRecvError::Empty) => {}
                     Err(TryRecvError::Disconnected) => {
-                        let e = "interior assembly thread died".to_owned();
-                        self.failures.push(e);
+                        failed.push((s.key, "interior assembly thread died".to_owned()));
                         s.slot = Slot::Failed;
                     }
                 },
@@ -520,6 +555,13 @@ impl Travel {
                 _ => {}
             }
         }
+        for (key, e) in failed {
+            self.failed.insert(key, now);
+            self.fail(format!("{key:?}: {e}"));
+        }
+        let keep = self.cfg.keep;
+        self.failed
+            .retain(|_, at| now.saturating_duration_since(*at) < keep);
         let keep = self.cfg.keep;
         let pending = self.pending.as_ref().map(|p| p.key);
         self.staged.retain(|s| {
@@ -597,6 +639,11 @@ impl Travel {
             return Trip::Nowhere;
         };
         let key = key_of(&dest);
+        if key != self.key && self.failed_recently(key, now) {
+            // Fading out for a space that just failed would only fail
+            // again.
+            return Trip::Nowhere;
+        }
         if key == self.key {
             // Within the space: only the camera moves.
             return Trip::Arrived(Box::new(Arrival {
@@ -665,8 +712,7 @@ impl Travel {
                 }
                 if waited >= self.cfg.give_up {
                     // Never leave the player in the dark.
-                    self.failures
-                        .push(format!("gave up on {key:?} after {waited:.2?}"));
+                    self.fail(format!("gave up on {key:?} after {waited:.2?}"));
                     self.pending = None;
                     self.fade.back_in(now);
                 }

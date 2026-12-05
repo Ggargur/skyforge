@@ -48,6 +48,10 @@ pub const GHOST_DOOR: u32 = 0xA21;
 /// A deleted interior cell holding [`GONE_DOOR`].
 pub const GONE_CELL: u32 = 0x902;
 pub const GONE_DOOR: u32 = 0xA30;
+/// An interior cell whose `XCLL` is malformed, so assembling it fails,
+/// holding [`BAD_DOOR`].
+pub const BAD_CELL: u32 = 0x903;
+pub const BAD_DOOR: u32 = 0xA40;
 /// Town: the exterior cell east of [`TOWN_CELL`], whose `XCLL` is
 /// malformed so loading it fails.
 pub const BROKEN_CELL: u32 = 0x911;
@@ -122,6 +126,21 @@ fn placed(
     }
     b.extend(sub(b"DATA", &f32s(&[pos, [0.0; 3]].concat())));
     record(sig, flags, id, &b)
+}
+
+/// [`BAD_CELL`] with its door.
+fn bad_cell() -> Vec<u8> {
+    let body = [
+        sub(b"EDID", &zstr("Bad")),
+        sub(b"DATA", &[1, 0]),
+        sub(b"XCLL", &[0; 3]),
+    ]
+    .concat();
+    let mut v = record(b"CELL", 0, BAD_CELL, &body);
+    let label = BAD_CELL.to_le_bytes();
+    let door = placed(b"REFR", BAD_DOOR, 0, LOAD_DOOR_BASE, [0.0; 3], &[]);
+    v.extend(group(label, 6, &group(label, 9, &door)));
+    v
 }
 
 fn interior(id: u32, edid: &str, full: &str, refs: &[u8]) -> Vec<u8> {
@@ -267,6 +286,7 @@ pub fn doors_plugin() -> Vec<u8> {
         interior(INN, "Inn", "The Inn", &inn_refs),
         interior(CELLAR, "InnCellar", "Cellar", &cellar_refs),
         gone,
+        bad_cell(),
     ]
     .concat();
     let subblock = group(0i32.to_le_bytes(), 3, &cells);

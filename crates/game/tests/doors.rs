@@ -730,3 +730,56 @@ fn doors_to_deleted_references_or_cells_go_nowhere() {
         );
     }
 }
+
+#[test]
+fn a_failing_destination_is_not_retried_every_frame() {
+    let (mut t, mut h, mut s) = inn_travel(false);
+    let bad = Destination::Interior {
+        cell: gid(fx::BAD_CELL),
+    };
+    // Aimed at for a second: wanted every frame.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(1) {
+        let now = Instant::now();
+        t.want(bad, now);
+        t.update(&mut s, Some(&mut h), Vec3::ZERO, Vec3::Y, 0.016, now);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(t.failures().len(), 1, "{:?}", t.failures());
+    assert!(t.staged().is_empty());
+    // Going through a door into it now is refused at once (no black
+    // screen while it fails again).
+    let into = Teleport {
+        destination: gid(fx::BAD_DOOR),
+        ..cellar_teleport()
+    };
+    assert_eq!(
+        t.teleport(into, &mut s, Some(&mut h), Instant::now()),
+        Trip::Nowhere
+    );
+    assert!(!t.is_waiting());
+    // After `keep` it may be tried again.
+    let later = Instant::now() + TravelConfig::default().keep + Duration::from_secs(1);
+    t.want(bad, later);
+    assert_eq!(t.staged().len(), 1);
+}
+
+#[test]
+fn the_failure_log_is_bounded() {
+    let (mut t, mut h, mut s) = inn_travel_with(TravelConfig {
+        keep: Duration::from_millis(1),
+        ..cfg(false)
+    });
+    let bad = Destination::Interior {
+        cell: gid(fx::BAD_CELL),
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while t.failure_count() < sky_game::travel::MAX_FAILURES + 5 {
+        assert!(Instant::now() < deadline, "too slow");
+        let now = Instant::now();
+        t.want(bad, now);
+        t.update(&mut s, Some(&mut h), Vec3::ZERO, Vec3::Y, 0.016, now);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(t.failures().len(), sky_game::travel::MAX_FAILURES);
+}
