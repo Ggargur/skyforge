@@ -1,0 +1,484 @@
+//! Skinned shapes and skeletons: what GPU skinning needs from the NIFs.
+//!
+//! # Binding
+//!
+//! A skinned shape (`NiSkinInstance` / `BSDismemberSkinInstance`) names its
+//! bones by node; `NiSkinData` gives one transform per bone that takes a
+//! vertex from the shape into that bone's space at bind time. With the bone
+//! placed at `B` (bone → model root), the vertex lands at
+//! `sum_i w_i * B_i * S_i * p`. Measured over vanilla body and armor NIFs,
+//! with `B` the bone nodes the NIF itself carries this reproduces the shape
+//! where its own node transform puts it (`tests/real_data.rs` in sky-game),
+//! so the shape's node transform and `NiSkinData`'s overall skin transform
+//! are not applied on top. An actor's palette takes `B` from its skeleton
+//! (bones matched by name, case-insensitively) and falls back to the NIF's
+//! own node for bones the skeleton lacks.
+//!
+//! In SSE files the packed vertex data's bone indices already index the
+//! skin instance's bone list (checked on vanilla data: every partition's
+//! bone palette is the identity there); legacy shapes without packed
+//! weights take them from `NiSkinData` (the four heaviest per vertex).
+//!
+//! # Partitions and slots
+//!
+//! `BSDismemberSkinInstance` gives every skin partition a body part;
+//! [`slot_bit`] maps it to a biped slot and [`visible_ranges`] drops the
+//! partitions whose slot another worn item covers. The mapping (`n`,
+//! `100 + n` and `200 + n` all mean slot `n` for `n` in 30..=61) is
+//! inferred from nif.xml's `BSDismemberBodyPartType` names and vanilla
+//! data (hair is 131 on hair meshes, the head 230 and 130); unverified.
+//!
+//! # Weight morph
+//!
+//! Addons with the weight slider ship `_0` (thin) and `_1` (heavy) NIFs
+//! with the same vertices; [`weight_sibling`] names the other one and the
+//! renderer morphs between them per actor ([`morph_factor`]). Only
+//! positions are morphed; normals and tangents are the loaded file's
+//! (unverified that the original blends them too).
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3};
+use sky_nif::{Mesh, NiNode, NiSkinData, NiSkinInstance, NiSkinPartition, Nif};
+
+use crate::mesh::transform_to_mat4;
+
+/// Per-vertex skinning data (second vertex stream of skinned meshes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct SkinVertex {
+    /// Indices into the shape's bone list.
+    pub bones: [u8; 4],
+    /// Weights, summing to 1 (all zero: the vertex follows bone 0).
+    pub weights: [f32; 4],
+    /// Offset to the weight sibling's position (zero without one).
+    pub morph: [f32; 3],
+}
+
+impl SkinVertex {
+    /// Attributes at shader locations 9..=11.
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        9 => Uint8x4,
+        10 => Float32x4,
+        11 => Float32x3,
+    ];
+
+    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<SkinVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}
+
+/// One dismemberment partition: its body part and its triangles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkinPartitionRange {
+    pub body_part: u16,
+    /// Range in the packed index buffer (indices, not triangles).
+    pub indices: Range<u32>,
+}
+
+/// Everything needed to skin one shape.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ShapeSkin {
+    /// Bone names, lowercase, in skin-instance order.
+    pub bones: Vec<String>,
+    /// `NiSkinData` per-bone transforms (shape → bone at bind).
+    pub bind: Vec<Mat4>,
+    /// The NIF's own bone nodes (bone → model root), the fallback pose.
+    pub rest: Vec<Mat4>,
+    /// Empty without dismemberment data.
+    pub partitions: Vec<SkinPartitionRange>,
+    pub vertices: Vec<SkinVertex>,
+}
+
+impl ShapeSkin {
+    /// Reads the skin of `mesh`; `None` when it is not skinned or its skin
+    /// blocks are missing. `index_count` is the packed index count, which
+    /// the partition ranges must add up to (else they are dropped).
+    pub fn from_nif(nif: &Nif, mesh: &Mesh, index_count: usize) -> Option<ShapeSkin> {
+        let inst = nif.get_ref::<NiSkinInstance>(mesh.skin)?;
+        let data = nif.get_ref::<NiSkinData>(inst.data)?;
+        let mut bones = Vec::with_capacity(inst.bones.len());
+        let mut rest = Vec::with_capacity(inst.bones.len());
+        for b in &inst.bones {
+            let name = b
+                .and_then(|i| nif.get::<NiNode>(i))
+                .and_then(|n| n.av.name())
+                .unwrap_or_default();
+            bones.push(name.to_ascii_lowercase());
+            let tf = b.and_then(|i| nif.transform_of(i)).unwrap_or_default();
+            rest.push(transform_to_mat4(&tf));
+        }
+        let bind: Vec<Mat4> = (0..bones.len())
+            .map(|i| {
+                data.bones
+                    .get(i)
+                    .map_or(Mat4::IDENTITY, |b| transform_to_mat4(&b.skin_transform))
+            })
+            .collect();
+        let n = mesh.positions.len();
+        let vertices = if mesh.bone_weights.len() == n && mesh.bone_indices.len() == n {
+            mesh.bone_indices
+                .iter()
+                .zip(&mesh.bone_weights)
+                .map(|(&b, &w)| skin_vertex(b, w))
+                .collect()
+        } else {
+            weights_from_data(data, n)
+        };
+        let partitions = nif
+            .get_ref::<NiSkinPartition>(inst.skin_partition)
+            .zip(inst.dismember_partitions.as_ref())
+            .map(|(p, parts)| {
+                let counts = p.partitions.iter().map(|q| q.global_triangles().len() * 3);
+                partition_ranges(parts.iter().map(|b| b.body_part), counts, index_count)
+            })
+            .unwrap_or_default();
+        Some(ShapeSkin {
+            bones,
+            bind,
+            rest,
+            partitions,
+            vertices,
+        })
+    }
+
+    /// Sets each vertex's morph to `other - this` when both have the same
+    /// vertex count; returns whether it did.
+    pub fn set_morph(&mut self, this: &[Vec3], other: &[Vec3]) -> bool {
+        if this.len() != other.len() || this.len() != self.vertices.len() {
+            return false;
+        }
+        for ((v, a), b) in self.vertices.iter_mut().zip(this).zip(other) {
+            v.morph = (*b - *a).to_array();
+        }
+        true
+    }
+}
+
+/// Normalised weights (zero bones dropped to weight 0).
+fn skin_vertex(bones: [u8; 4], weights: [f32; 4]) -> SkinVertex {
+    let w = weights.map(|x| if x.is_finite() && x > 0.0 { x } else { 0.0 });
+    let sum: f32 = w.iter().sum();
+    SkinVertex {
+        bones,
+        weights: if sum > 0.0 { w.map(|x| x / sum) } else { w },
+        morph: [0.0; 3],
+    }
+}
+
+/// Per-vertex four heaviest influences from `NiSkinData`'s per-bone lists.
+fn weights_from_data(data: &NiSkinData, n: usize) -> Vec<SkinVertex> {
+    let mut all: Vec<Vec<(u8, f32)>> = vec![Vec::new(); n];
+    for (b, bone) in data.bones.iter().enumerate() {
+        let Ok(b) = u8::try_from(b) else { break };
+        for &(v, w) in &bone.vertex_weights {
+            if let Some(list) = all.get_mut(usize::from(v)) {
+                list.push((b, w));
+            }
+        }
+    }
+    all.into_iter()
+        .map(|mut l| {
+            l.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let (mut bones, mut weights) = ([0u8; 4], [0f32; 4]);
+            for (i, (b, w)) in l.into_iter().take(4).enumerate() {
+                bones[i] = b;
+                weights[i] = w;
+            }
+            skin_vertex(bones, weights)
+        })
+        .collect()
+}
+
+/// Index ranges of consecutive partitions; empty when the counts do not
+/// add up to `total` (some triangles were dropped while packing).
+pub fn partition_ranges(
+    body_parts: impl IntoIterator<Item = u16>,
+    index_counts: impl IntoIterator<Item = usize>,
+    total: usize,
+) -> Vec<SkinPartitionRange> {
+    let mut out = Vec::new();
+    let mut at = 0u32;
+    for (body_part, count) in body_parts.into_iter().zip(index_counts) {
+        let end = at + count as u32;
+        out.push(SkinPartitionRange {
+            body_part,
+            indices: at..end,
+        });
+        at = end;
+    }
+    if at as usize == total {
+        out
+    } else {
+        Vec::new()
+    }
+}
+
+/// Biped slot bit (`1 << (slot - 30)`) of a dismemberment body part; see
+/// the module docs. `None` for parts that are no slot.
+pub fn slot_bit(body_part: u16) -> Option<u32> {
+    let slot = match body_part {
+        30..=61 => body_part,
+        130..=161 => body_part - 100,
+        230..=261 => body_part - 200,
+        _ => return None,
+    };
+    Some(1 << (slot - 30))
+}
+
+/// Index ranges to draw: every partition whose slot is not in
+/// `hidden_slots`, adjacent ranges merged; the whole buffer when the shape
+/// has no partition data.
+pub fn visible_ranges(skin: &ShapeSkin, index_count: u32, hidden_slots: u32) -> Vec<Range<u32>> {
+    if skin.partitions.is_empty() {
+        return vec![0..index_count];
+    }
+    let mut out: Vec<Range<u32>> = Vec::new();
+    for p in &skin.partitions {
+        if slot_bit(p.body_part).is_some_and(|b| b & hidden_slots != 0) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.end == p.indices.start => last.end = p.indices.end,
+            _ => out.push(p.indices.clone()),
+        }
+    }
+    out
+}
+
+/// Bone name → bone-to-root transform of a skeleton NIF (rest pose).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Skeleton {
+    pub bones: HashMap<String, Mat4>,
+}
+
+impl Skeleton {
+    /// Every named node of `nif`, at its first path from the root.
+    pub fn from_nif(nif: &Nif) -> Skeleton {
+        let mut bones = HashMap::new();
+        for v in nif.walk() {
+            if let Some(name) = nif.get::<NiNode>(v.index).and_then(|n| n.av.name()) {
+                bones
+                    .entry(name.to_ascii_lowercase())
+                    .or_insert_with(|| transform_to_mat4(&v.transform));
+            }
+        }
+        Skeleton { bones }
+    }
+
+    pub fn from_nif_bytes(bytes: &[u8]) -> crate::Result<Skeleton> {
+        Ok(Skeleton::from_nif(&Nif::parse(bytes)?))
+    }
+}
+
+/// Bone matrices of `skin` posed by `skeleton`: `B_i * S_i` (see the
+/// module docs), the shape's own bone where the skeleton lacks it.
+pub fn palette(skin: &ShapeSkin, skeleton: &Skeleton) -> Vec<Mat4> {
+    skin.bones
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let bone = skeleton
+                .bones
+                .get(name)
+                .or_else(|| skin.rest.get(i))
+                .copied()
+                .unwrap_or(Mat4::IDENTITY);
+            bone * skin.bind.get(i).copied().unwrap_or(Mat4::IDENTITY)
+        })
+        .collect()
+}
+
+/// Skins one vertex on the CPU, as the shader does (tests, bounds).
+pub fn skin_point(palette: &[Mat4], v: &SkinVertex, p: Vec3, morph: f32) -> Vec3 {
+    let p = p + Vec3::from(v.morph) * morph;
+    let mut out = Vec3::ZERO;
+    let mut total = 0.0;
+    for (&b, &w) in v.bones.iter().zip(&v.weights) {
+        if w > 0.0 {
+            let m = palette
+                .get(usize::from(b))
+                .copied()
+                .unwrap_or(Mat4::IDENTITY);
+            out += m.transform_point3(p) * w;
+            total += w;
+        }
+    }
+    if total > 0.0 {
+        out
+    } else {
+        palette
+            .first()
+            .copied()
+            .unwrap_or(Mat4::IDENTITY)
+            .transform_point3(p)
+    }
+}
+
+/// The weight sibling of a model path and whether `path` is the heavy
+/// (`_1`) one: `x_1.nif` ↔ `x_0.nif`. `None` for other paths.
+pub fn weight_sibling(path: &str) -> Option<(String, bool)> {
+    let stem = path.strip_suffix(".nif")?;
+    if let Some(base) = stem.strip_suffix("_1") {
+        Some((format!("{base}_0.nif"), true))
+    } else {
+        stem.strip_suffix("_0")
+            .map(|base| (format!("{base}_1.nif"), false))
+    }
+}
+
+/// How far to move toward the sibling for actor weight `w` (0..=1):
+/// the morph goes from the loaded file to its sibling, so a `_1` file
+/// moves `1 - w` toward `_0` and a `_0` file `w` toward `_1`.
+pub fn morph_factor(heavy: bool, weight: f32) -> f32 {
+    let w = weight.clamp(0.0, 1.0);
+    if heavy { 1.0 - w } else { w }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+
+    fn v(bones: [u8; 4], weights: [f32; 4]) -> SkinVertex {
+        skin_vertex(bones, weights)
+    }
+
+    #[test]
+    fn skin_vertex_is_32_bytes_and_weights_normalise() {
+        assert_eq!(size_of::<SkinVertex>(), 32);
+        assert_eq!(SkinVertex::layout().array_stride, 32);
+        let s = v([0, 1, 0, 0], [2.0, 2.0, 0.0, f32::NAN]);
+        assert_eq!(s.weights, [0.5, 0.5, 0.0, 0.0]);
+    }
+
+    /// A shape bound in bind pose to two bones: posing the skeleton exactly
+    /// as at bind time gives back the shape's bind positions.
+    #[test]
+    fn bind_pose_round_trips() {
+        let bone_a = Mat4::from_translation(Vec3::new(0.0, 0.0, 100.0));
+        let bone_b = Mat4::from_rotation_translation(
+            Quat::from_rotation_z(0.7),
+            Vec3::new(10.0, 0.0, 120.0),
+        );
+        let skin = ShapeSkin {
+            bones: vec!["a".into(), "b".into()],
+            bind: vec![bone_a.inverse(), bone_b.inverse()],
+            rest: vec![bone_a, bone_b],
+            ..ShapeSkin::default()
+        };
+        let skel = Skeleton {
+            bones: HashMap::from([("a".into(), bone_a), ("b".into(), bone_b)]),
+        };
+        let pal = palette(&skin, &skel);
+        let p = Vec3::new(3.0, -2.0, 110.0);
+        let q = skin_point(&pal, &v([0, 1, 0, 0], [0.3, 0.7, 0.0, 0.0]), p, 0.0);
+        assert!((q - p).length() < 1e-3, "{q} vs {p}");
+    }
+
+    #[test]
+    fn skeleton_bones_move_their_vertices_and_missing_bones_fall_back() {
+        let bind_a = Mat4::from_translation(Vec3::new(0.0, 0.0, 100.0));
+        let skin = ShapeSkin {
+            bones: vec!["npc head".into(), "extra".into()],
+            bind: vec![bind_a.inverse(), Mat4::IDENTITY],
+            rest: vec![bind_a, Mat4::from_translation(Vec3::X * 5.0)],
+            ..ShapeSkin::default()
+        };
+        // The skeleton's head is 20 units higher than the shape's bind.
+        let skel = Skeleton {
+            bones: HashMap::from([(
+                "npc head".into(),
+                Mat4::from_translation(Vec3::new(0.0, 0.0, 120.0)),
+            )]),
+        };
+        let pal = palette(&skin, &skel);
+        let p = Vec3::new(1.0, 2.0, 105.0);
+        let head = skin_point(&pal, &v([0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]), p, 0.0);
+        assert!((head - Vec3::new(1.0, 2.0, 125.0)).length() < 1e-4);
+        let extra = skin_point(&pal, &v([1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]), p, 0.0);
+        assert!(
+            (extra - (p + Vec3::X * 5.0)).length() < 1e-4,
+            "own rest pose"
+        );
+        // Blending two bones half and half lands in between.
+        let mid = skin_point(&pal, &v([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]), p, 0.0);
+        assert!((mid - (head + extra) * 0.5).length() < 1e-4);
+    }
+
+    #[test]
+    fn unweighted_vertices_follow_the_first_bone() {
+        let pal = [Mat4::from_translation(Vec3::Z)];
+        let q = skin_point(&pal, &v([0; 4], [0.0; 4]), Vec3::ZERO, 0.0);
+        assert_eq!(q, Vec3::Z);
+    }
+
+    #[test]
+    fn morph_moves_toward_the_sibling() {
+        let mut skin = ShapeSkin {
+            vertices: vec![v([0; 4], [1.0, 0.0, 0.0, 0.0])],
+            ..ShapeSkin::default()
+        };
+        assert!(skin.set_morph(&[Vec3::ZERO], &[Vec3::new(2.0, 0.0, 0.0)]));
+        assert!(!skin.set_morph(&[Vec3::ZERO], &[]), "vertex counts differ");
+        let pal = [Mat4::IDENTITY];
+        let half = skin_point(&pal, &skin.vertices[0], Vec3::ZERO, 0.5);
+        assert_eq!(half, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(morph_factor(true, 1.0), 0.0, "a heavy actor keeps _1");
+        assert_eq!(morph_factor(true, 0.25), 0.75);
+        assert_eq!(morph_factor(false, 0.25), 0.25);
+        assert_eq!(morph_factor(false, 7.0), 1.0);
+    }
+
+    #[test]
+    fn weight_siblings() {
+        assert_eq!(
+            weight_sibling("meshes/a/malebody_1.nif"),
+            Some(("meshes/a/malebody_0.nif".into(), true))
+        );
+        assert_eq!(
+            weight_sibling("meshes/a/torsom_0.nif"),
+            Some(("meshes/a/torsom_1.nif".into(), false))
+        );
+        assert_eq!(weight_sibling("meshes/a/helmet.nif"), None);
+        assert_eq!(weight_sibling("meshes/a/x_2.nif"), None);
+    }
+
+    #[test]
+    fn body_parts_map_to_slots() {
+        assert_eq!(slot_bit(32), Some(1 << 2));
+        assert_eq!(slot_bit(131), Some(1 << 1), "hair");
+        assert_eq!(slot_bit(230), Some(1), "head");
+        assert_eq!(slot_bit(61), Some(1 << 31));
+        assert_eq!(slot_bit(0), None);
+        assert_eq!(slot_bit(1000), None);
+    }
+
+    #[test]
+    fn hidden_slots_drop_partitions_and_merge_the_rest() {
+        let skin = ShapeSkin {
+            partitions: partition_ranges([230, 131, 130, 143], [6, 9, 12, 3], 30),
+            ..ShapeSkin::default()
+        };
+        assert_eq!(visible_ranges(&skin, 30, 0), [0..30]);
+        assert_eq!(visible_ranges(&skin, 30, 1 << 1), [0..6, 15..30], "hair");
+        assert_eq!(
+            visible_ranges(&skin, 30, 1 | 2 | (1 << 13)),
+            Vec::<Range<u32>>::new()
+        );
+        let whole = ShapeSkin::default();
+        assert_eq!(visible_ranges(&whole, 9, u32::MAX), [0..9]);
+    }
+
+    #[test]
+    fn partition_counts_must_cover_the_buffer() {
+        assert_eq!(partition_ranges([32, 34], [6, 3], 9).len(), 2);
+        assert!(partition_ranges([32, 34], [6, 3], 12).is_empty());
+    }
+}

@@ -10,6 +10,7 @@ pub mod material;
 pub mod mesh;
 pub mod model;
 pub mod pick;
+pub mod skin;
 pub mod sky;
 pub mod terrain;
 pub mod texture;

@@ -6,6 +6,7 @@ use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Mesh, Nif};
 use crate::error::Result;
 use crate::material::{Material, Shading};
 use crate::mesh::{Aabb, PackedMesh, pack_mesh};
+use crate::skin::ShapeSkin;
 
 /// Objects named `EditorMarker` are editor-only helpers inside otherwise
 /// visible models (catapult `fireweaponmarker.nif`, `impactmarker01.nif`
@@ -145,6 +146,8 @@ pub struct ModelShape {
     pub material: Material,
     /// Set for sky-shader shapes of a [`ModelOptions::sky_dome`] load.
     pub sky: Option<SkyShape>,
+    /// Set for skinned shapes (see [`crate::skin`]).
+    pub skin: Option<ShapeSkin>,
 }
 
 /// All drawable shapes of a NIF, in model-root space.
@@ -153,16 +156,20 @@ pub struct Model {
     pub shapes: Vec<ModelShape>,
     /// Model-space bounds of every shape.
     pub bounds: Option<Aabb>,
+    /// Set once [`Model::set_weight_sibling`] attached a weight morph:
+    /// whether this file is the heavy (`_1`) one.
+    pub weight_heavy: Option<bool>,
 }
 
 impl Model {
     /// Packs shapes, dropping ones with no triangles.
     pub fn from_meshes(parts: impl IntoIterator<Item = (Mesh, Material)>) -> Result<Model> {
-        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)))
+        Model::from_parts(parts.into_iter().map(|(m, mat)| (m, mat, None)), None)
     }
 
     fn from_parts(
         parts: impl IntoIterator<Item = (Mesh, Material, Option<SkyShape>)>,
+        nif: Option<&Nif>,
     ) -> Result<Model> {
         let mut shapes = Vec::new();
         for (mesh, material, sky) in parts {
@@ -170,18 +177,24 @@ impl Model {
             if packed.indices.is_empty() {
                 continue;
             }
+            let skin = nif.and_then(|n| ShapeSkin::from_nif(n, &mesh, packed.indices.len()));
             shapes.push(ModelShape {
                 name: mesh.name,
                 mesh: packed,
                 material,
                 sky,
+                skin,
             });
         }
         let bounds = shapes
             .iter()
             .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
             .reduce(|a, b| a.union(&b));
-        Ok(Model { shapes, bounds })
+        Ok(Model {
+            shapes,
+            bounds,
+            weight_heavy: None,
+        })
     }
 
     /// Parses a NIF and translates every visible shape. Hidden shapes
@@ -248,7 +261,37 @@ impl Model {
                 parts.push((mesh, material, None));
             }
         }
-        Model::from_parts(parts)
+        Model::from_parts(parts, Some(nif))
+    }
+
+    /// Whether any shape is skinned.
+    pub fn is_skinned(&self) -> bool {
+        self.shapes.iter().any(|s| s.skin.is_some())
+    }
+
+    /// Attaches the weight morph toward `other` (this model's `_0`/`_1`
+    /// sibling; `heavy`: this one is `_1`). Shapes are paired in order and
+    /// must agree in vertex count; returns how many got a morph.
+    pub fn set_weight_sibling(&mut self, other: &Model, heavy: bool) -> usize {
+        let mut n = 0;
+        for (s, o) in self.shapes.iter_mut().zip(&other.shapes) {
+            let Some(skin) = s.skin.as_mut() else {
+                continue;
+            };
+            let pos = |m: &PackedMesh| -> Vec<glam::Vec3> {
+                m.vertices
+                    .iter()
+                    .map(|v| glam::Vec3::from(v.position))
+                    .collect()
+            };
+            if skin.set_morph(&pos(&s.mesh), &pos(&o.mesh)) {
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.weight_heavy = Some(heavy);
+        }
+        n
     }
 
     /// Every texture path any shape references (deduplicated).
