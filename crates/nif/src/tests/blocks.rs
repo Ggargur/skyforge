@@ -340,17 +340,17 @@ fn texture_set_and_alpha() {
 }
 
 #[test]
-fn collision_and_havok_blocks_are_opaque() {
+fn undecoded_collision_and_havok_blocks_are_opaque() {
     let mut b = NifBuilder::new();
-    b.block("bhkCollisionObject", vec![0, 0, 0, 0, 1, 0, 2, 0, 0, 0]);
-    b.block("bhkRigidBody", vec![9; 20]);
+    b.block("bhkPlaneShape", vec![9; 20]);
+    b.block("bhkBallAndSocketConstraint", vec![9; 48]);
     b.block("NiCollisionObject", vec![0xff; 4]);
     let nif = Nif::parse(&b.build()).unwrap();
     assert!(
-        matches!(nif.block(0), Some(Block::Collision { type_name, bytes }) if type_name == "bhkCollisionObject" && bytes.len() == 10)
+        matches!(nif.block(0), Some(Block::Havok { type_name, bytes }) if type_name == "bhkPlaneShape" && bytes.len() == 20)
     );
     assert!(
-        matches!(nif.block(1), Some(Block::Havok { type_name, .. }) if type_name == "bhkRigidBody")
+        matches!(nif.block(1), Some(Block::Havok { type_name, .. }) if type_name == "bhkBallAndSocketConstraint")
     );
     assert!(matches!(nif.block(2), Some(Block::Collision { .. })));
 }

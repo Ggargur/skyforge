@@ -221,7 +221,16 @@ fn check(path: &str, data: &[u8], st: &mut Stats) {
     }
     for (i, b) in nif.blocks().iter().enumerate() {
         let type_name = nif.type_name(i as u32).unwrap_or("?").to_owned();
-        if b.is_unknown() {
+        // Only constraints and the single vanilla bhkPlaneShape stay raw
+        // (in SSE streams; the few older files keep every bhk block raw).
+        let raw_havok = nif.header().bs_version >= 100
+            && matches!(b, Block::Havok { .. } | Block::Collision { .. })
+            && !type_name.ends_with("Constraint")
+            && !matches!(
+                type_name.as_str(),
+                "bhkBallSocketConstraintChain" | "bhkPlaneShape"
+            );
+        if b.is_unknown() || raw_havok {
             *st.unknown.entry(type_name).or_default() += 1;
         } else {
             *st.decoded.entry(type_name).or_default() += 1;

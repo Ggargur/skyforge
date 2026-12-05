@@ -2,6 +2,7 @@
 
 mod anim;
 mod extra;
+mod havok;
 mod keys;
 mod legacy;
 mod misc;
@@ -19,6 +20,10 @@ pub use anim::{
     PathInterpolator, TimeController,
 };
 pub use extra::{DecalVectorBlock, ExtraData, ExtraValue, FurniturePosition};
+pub use havok::{
+    CmsBigTri, CmsChunk, CmsMaterial, CmsTransform, CollisionObject, CompressedMeshData,
+    HavokFilter, HavokShape, RigidBody, ShapePhantom, motion,
+};
 pub use keys::{
     Key, KeyGroup, KeyTangents, KeyType, KeyValue, Quat, RotationKeys, TransformData,
     TransformSample, quat_mul, slerp, squad,
@@ -108,12 +113,24 @@ pub enum Block {
     MultiBoundData(Box<MultiBoundData>),
     Camera(Box<NiCamera>),
     Alpha(Box<NiAlphaProperty>),
-    /// `NiCollisionObject` and Havok `bhk*CollisionObject`, kept raw.
+    /// `bhkCollisionObject` and subclasses (SSE streams).
+    CollisionObject(Box<CollisionObject>),
+    /// `bhkRigidBody` / `bhkRigidBodyT` (SSE streams).
+    RigidBody(Box<RigidBody>),
+    /// `bhkSimpleShapePhantom` (SSE streams).
+    Phantom(Box<ShapePhantom>),
+    /// Havok shapes (SSE streams).
+    HavokShape(Box<HavokShape>),
+    /// `bhkCompressedMeshShapeData` (SSE streams).
+    CompressedMeshData(Box<CompressedMeshData>),
+    /// `NiCollisionObject`, and Havok collision objects of older streams,
+    /// kept raw.
     Collision {
         type_name: String,
         bytes: Vec<u8>,
     },
-    /// Other Havok (`bhk*`) blocks, kept raw.
+    /// Other Havok (`bhk*`) blocks (constraints; everything of older
+    /// streams), kept raw.
     Havok {
         type_name: String,
         bytes: Vec<u8>,
@@ -198,12 +215,18 @@ block_kind! {
     MultiBound => MultiBound,
     MultiBoundData => MultiBoundData,
     NiCamera => Camera,
+    CollisionObject => CollisionObject,
+    RigidBody => RigidBody,
+    ShapePhantom => Phantom,
+    HavokShape => HavokShape,
+    CompressedMeshData => CompressedMeshData,
 }
 
 /// Decodes one block from exactly its declared bytes.
 pub(crate) fn parse_block(type_name: &str, data: &[u8], base: usize, ctx: &Ctx) -> Result<Block> {
     let mut r = Reader::new(data, base);
     let opaque = |data: &[u8]| (type_name.to_owned(), data.to_vec());
+    let sse = ctx.bs_version >= 100;
     let block = if let Some(kind) = node::kind_for(type_name) {
         Block::Node(Box::new(node::parse(kind, &mut r, ctx)?))
     } else if let Some(kind) = shape::kind_for(type_name) {
@@ -226,6 +249,16 @@ pub(crate) fn parse_block(type_name: &str, data: &[u8], base: usize, ctx: &Ctx) 
         Block::PSysModifier(Box::new(particle::parse_modifier(type_name, &mut r, ctx)?))
     } else if particle::is_collider(type_name) {
         Block::PSysCollider(Box::new(particle::parse_collider(type_name, &mut r)?))
+    } else if sse && havok::is_collision_object(type_name) {
+        Block::CollisionObject(Box::new(havok::parse_collision_object(type_name, &mut r)?))
+    } else if sse && havok::is_shape(type_name) {
+        Block::HavokShape(Box::new(havok::parse_shape(type_name, &mut r)?))
+    } else if sse && matches!(type_name, "bhkRigidBody" | "bhkRigidBodyT") {
+        Block::RigidBody(Box::new(havok::parse_rigid_body(type_name, &mut r)?))
+    } else if sse && type_name == "bhkSimpleShapePhantom" {
+        Block::Phantom(Box::new(havok::parse_phantom(&mut r)?))
+    } else if sse && type_name == "bhkCompressedMeshShapeData" {
+        Block::CompressedMeshData(Box::new(havok::parse_compressed_mesh_data(&mut r)?))
     } else {
         match type_name {
             "NiFloatData" | "NiBoolData" | "NiPosData" | "NiTransformData" => {
