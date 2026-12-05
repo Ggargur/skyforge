@@ -96,9 +96,41 @@ pub struct Npc<'a> {
     pub weight: Option<f32>,
     /// `QNAM`: texture lighting (skin tone), RGB 0..=1.
     pub texture_lighting: Option<[f32; 3]>,
+    /// `NAM9`: the 19 face morph values (see [`FACE_MORPH_NAMES`]).
+    pub face_morphs: Option<[f32; FACE_MORPH_COUNT]>,
+    /// `NAMA`: face presets, four `u32` (nose, unknown, eyes, mouth;
+    /// `0xFFFFFFFF` for none).
+    pub face_presets: Option<[u32; 4]>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
+
+/// Number of face morph values in `NPC_` `NAM9`.
+pub const FACE_MORPH_COUNT: usize = 19;
+
+/// What each `NAM9` value moves (UESP "Skyrim Mod:Mod File Format/NPC_",
+/// xEdit "Face morphs"); the last one is unnamed.
+pub const FACE_MORPH_NAMES: [&str; FACE_MORPH_COUNT] = [
+    "Nose Long/Short",
+    "Nose Up/Down",
+    "Jaw Up/Down",
+    "Jaw Narrow/Wide",
+    "Jaw Forward/Back",
+    "Cheeks Up/Down",
+    "Cheeks Forward/Back",
+    "Eyes Up/Down",
+    "Eyes In/Out",
+    "Brows Up/Down",
+    "Brows In/Out",
+    "Brows Forward/Back",
+    "Lips Up/Down",
+    "Lips In/Out",
+    "Chin Narrow/Wide",
+    "Chin Up/Down",
+    "Chin Underbite/Overbite",
+    "Eyes Forward/Back",
+    "Unknown",
+];
 
 impl Npc<'_> {
     /// `ACBS` template flags (0 without `ACBS`).
@@ -136,6 +168,19 @@ impl<'a> RecordView<'a> for Npc<'a> {
                 b"NAM6" => v.height = Some(parse(d, |c| c.f32())?),
                 b"NAM7" => v.weight = Some(parse(d, |c| c.f32())?),
                 b"QNAM" => v.texture_lighting = Some(parse(d, |c| c.f32x3())?),
+                b"NAM9" => {
+                    v.face_morphs = Some(parse(d, |c| {
+                        let mut m = [0f32; FACE_MORPH_COUNT];
+                        for x in &mut m {
+                            *x = c.f32()?;
+                        }
+                        Ok(m)
+                    })?)
+                }
+                b"NAMA" => {
+                    v.face_presets =
+                        Some(parse(d, |c| Ok([c.u32()?, c.u32()?, c.u32()?, c.u32()?]))?)
+                }
                 b"ACBS" => {
                     v.base = Some(parse(d, |c| {
                         Ok(ActorBase {
@@ -210,11 +255,40 @@ pub struct Race<'a> {
     /// Skeleton models (`ANAM` after the `MNAM` and `FNAM` markers), male
     /// then female, as stored.
     pub skeletons: [Option<Cow<'a, str>>; 2],
+    /// Head data (after `NAM0`), male then female.
+    pub head_data: [RaceHeadData; 2],
+    /// `HCLF`: default hair colour (`CLFM`), male then female.
+    pub hair_colors: [Option<FormRef>; 2],
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
 
+/// A race's head data for one sex.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RaceHeadData {
+    /// `HEAD`: the default head parts (`HDPT`), in file order (xEdit lists
+    /// them under `INDX` 0..: hair, face, mouth, eyes, eyebrows).
+    pub parts: Vec<FormRef>,
+    /// `DFTM` / `DFTF`: default face texture set (`TXST`).
+    pub default_face_texture: Option<FormRef>,
+}
+
 impl Race<'_> {
+    /// The default head parts of the sex.
+    pub fn head_parts(&self, female: bool) -> &[FormRef] {
+        &self.head_data[usize::from(female)].parts
+    }
+
+    /// The default face texture set of the sex.
+    pub fn default_face_texture(&self, female: bool) -> Option<FormRef> {
+        self.head_data[usize::from(female)].default_face_texture
+    }
+
+    /// The default hair colour of the sex.
+    pub fn hair_color(&self, female: bool) -> Option<FormRef> {
+        self.hair_colors[usize::from(female)]
+    }
+
     /// Skeleton model for the sex, falling back to the male one.
     pub fn skeleton(&self, female: bool) -> Option<&str> {
         let [m, f] = &self.skeletons;
@@ -247,6 +321,9 @@ impl<'a> RecordView<'a> for Race<'a> {
         // The empty `MNAM`/`FNAM` markers say which sex the following
         // fields describe; the first `ANAM` after each is the skeleton.
         let mut sex: Option<usize> = None;
+        // Set by the head data marker `NAM0`: `HEAD` entries after it
+        // belong to the sex the last `MNAM`/`FNAM` named.
+        let mut in_head = false;
         decode_with!(Race, b"RACE", body, v, |sig, d| {
             if v.keywords.handle(sig, d)? {
                 return Ok(true);
@@ -260,6 +337,22 @@ impl<'a> RecordView<'a> for Race<'a> {
                     Some(slot @ None) => *slot = Some(text(d)),
                     _ => return Ok(false),
                 },
+                b"NAM0" if d.is_empty() => {
+                    in_head = true;
+                    return Ok(false);
+                }
+                b"HEAD" => {
+                    let part = parse(d, |c| c.form())?;
+                    match sex.filter(|_| in_head).and_then(|i| v.head_data.get_mut(i)) {
+                        Some(h) => h.parts.push(part),
+                        None => return Ok(false),
+                    }
+                }
+                b"DFTM" => v.head_data[0].default_face_texture = Some(parse(d, |c| c.form())?),
+                b"DFTF" => v.head_data[1].default_face_texture = Some(parse(d, |c| c.form())?),
+                b"HCLF" => {
+                    v.hair_colors = parse(d, |c| Ok([Some(c.form()?), Some(c.form()?)]))?;
+                }
                 b"WNAM" => v.skin = Some(parse(d, |c| c.form())?),
                 b"RNAM" => v.armor_race = Some(parse(d, |c| c.form())?),
                 b"EDID" => v.edid = text(d),
@@ -290,6 +383,196 @@ impl<'a> RecordView<'a> for Race<'a> {
                         size: c.u32()?,
                     });
                 }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `HDPT` part type (`PNAM`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HeadPartType {
+    /// Type 0: the mouth, and anything that is not one of the others.
+    #[default]
+    Misc,
+    Face,
+    Eyes,
+    Hair,
+    FacialHair,
+    Scar,
+    Eyebrows,
+    Other(u32),
+}
+
+impl HeadPartType {
+    pub fn from_raw(v: u32) -> HeadPartType {
+        match v {
+            0 => HeadPartType::Misc,
+            1 => HeadPartType::Face,
+            2 => HeadPartType::Eyes,
+            3 => HeadPartType::Hair,
+            4 => HeadPartType::FacialHair,
+            5 => HeadPartType::Scar,
+            6 => HeadPartType::Eyebrows,
+            o => HeadPartType::Other(o),
+        }
+    }
+}
+
+/// What an `HDPT` `NAM1` tri file is (`NAM0` before it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriKind {
+    /// Race morphs (one per race look).
+    Race,
+    /// The base morph file: the shape's vertices and face morph targets.
+    Tri,
+    /// Character creation morphs.
+    Chargen,
+    Other(u32),
+}
+
+impl TriKind {
+    pub fn from_raw(v: u32) -> TriKind {
+        match v {
+            0 => TriKind::Race,
+            1 => TriKind::Tri,
+            2 => TriKind::Chargen,
+            o => TriKind::Other(o),
+        }
+    }
+}
+
+/// `HDPT` `DATA` flags (xEdit "Flags").
+pub mod head_part_flags {
+    pub const PLAYABLE: u8 = 0x01;
+    pub const MALE: u8 = 0x02;
+    pub const FEMALE: u8 = 0x04;
+    /// Only drawn as an extra of another part (`HNAM`).
+    pub const EXTRA: u8 = 0x08;
+    pub const SOLID_TINT: u8 = 0x10;
+    pub const USES_BODY_COLOR: u8 = 0x20;
+}
+
+/// `HDPT`: a head part (face, eyes, hair, beard, scar, eyebrows, mouth).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Hdpt<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub full: Option<LString<'a>>,
+    /// `MODL`: the part's NIF, as stored.
+    pub model: Option<Cow<'a, str>>,
+    /// `DATA`: [`head_part_flags`].
+    pub flags: Option<u8>,
+    /// `PNAM`.
+    pub part_type: Option<HeadPartType>,
+    /// `HNAM`: extra parts drawn with this one.
+    pub extra_parts: Vec<FormRef>,
+    /// `NAM0`/`NAM1`: morph (`.tri`) files by kind, as stored.
+    pub tri_files: Vec<(TriKind, Cow<'a, str>)>,
+    /// `TNAM`: the texture set (`TXST`) the part is drawn with.
+    pub texture_set: Option<FormRef>,
+    /// `CNAM`: the colour (`CLFM`) the part uses.
+    pub color: Option<FormRef>,
+    /// `RNAM`: the races that may use the part (`FLST`).
+    pub valid_races: Option<FormRef>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl Hdpt<'_> {
+    fn flag(&self, bit: u8) -> bool {
+        self.flags.is_some_and(|f| f & bit != 0)
+    }
+    pub fn is_male(&self) -> bool {
+        self.flag(head_part_flags::MALE)
+    }
+    pub fn is_female(&self) -> bool {
+        self.flag(head_part_flags::FEMALE)
+    }
+    pub fn is_extra(&self) -> bool {
+        self.flag(head_part_flags::EXTRA)
+    }
+    /// The first tri file of `kind`.
+    pub fn tri_file(&self, kind: TriKind) -> Option<&str> {
+        self.tri_files
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, p)| p.as_ref())
+    }
+}
+
+impl<'a> RecordView<'a> for Hdpt<'a> {
+    const SIGNATURE: [u8; 4] = *b"HDPT";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        // Some files list their tri files without `NAM0` kinds: the
+        // position then names the kind (race, base, chargen).
+        let mut pending: Option<TriKind> = None;
+        decode_with!(Hdpt, b"HDPT", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"DATA" => {
+                    check_size(d, &[1])?;
+                    v.flags = Some(d[0]);
+                }
+                b"PNAM" => {
+                    v.part_type = Some(HeadPartType::from_raw(parse(d, |c| c.u32())?));
+                }
+                b"HNAM" => v.extra_parts.push(parse(d, |c| c.form())?),
+                b"NAM0" => pending = Some(TriKind::from_raw(parse(d, |c| c.u32())?)),
+                b"NAM1" => {
+                    let kind = pending
+                        .take()
+                        .unwrap_or_else(|| TriKind::from_raw(v.tri_files.len() as u32));
+                    v.tri_files.push((kind, text(d)));
+                }
+                b"TNAM" => v.texture_set = Some(parse(d, |c| c.form())?),
+                b"CNAM" => v.color = Some(parse(d, |c| c.form())?),
+                b"RNAM" => v.valid_races = Some(parse(d, |c| c.form())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `CLFM`: a colour form (hair colours).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Clfm<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub full: Option<LString<'a>>,
+    /// `CNAM`: red, green, blue and an unused fourth byte.
+    pub color: Option<[u8; 4]>,
+    /// `FNAM`: flags (1 playable, 2 remapping index).
+    pub flags: Option<u32>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl Clfm<'_> {
+    /// The colour as RGB, 0..=1.
+    pub fn rgb(&self) -> Option<[f32; 3]> {
+        let [r, g, b, _] = self.color?;
+        Some([r, g, b].map(|x| f32::from(x) / 255.0))
+    }
+}
+
+impl<'a> RecordView<'a> for Clfm<'a> {
+    const SIGNATURE: [u8; 4] = *b"CLFM";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Clfm, b"CLFM", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"CNAM" => {
+                    v.color = Some(parse(d, |c| Ok([c.u8()?, c.u8()?, c.u8()?, c.u8()?]))?)
+                }
+                b"FNAM" => v.flags = Some(parse(d, |c| c.u32())?),
                 _ => return Ok(false),
             }
             Ok(true)

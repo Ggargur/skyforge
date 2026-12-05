@@ -119,7 +119,13 @@ pub struct World<'a> {
     /// Built on first use by [`World::reference_cell`] and
     /// [`World::cell_space`].
     pub(crate) lookups: crate::cells::Lookups,
+    /// Whether an asset (a normalised path) exists in the mounted
+    /// archives; set by [`World::with_asset_probe`].
+    pub(crate) asset_probe: Option<AssetProbe>,
 }
+
+/// Answers whether a game asset exists (see [`World::with_asset_probe`]).
+pub type AssetProbe = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// The persistent cells of a worldspace (normally one, overridden by later
 /// plugins) and their references bucketed by grid cell, built on first use.
@@ -439,7 +445,17 @@ impl<'a> World<'a> {
             exteriors,
             persistent,
             lookups: crate::cells::Lookups::default(),
+            asset_probe: None,
         })
+    }
+
+    /// Gives the world a way to ask whether an asset exists, so actors
+    /// without a FaceGen head file get one built from head parts (see
+    /// [`crate::actors`]). Without one every FaceGen file is assumed to
+    /// exist.
+    pub fn with_asset_probe(mut self, probe: AssetProbe) -> World<'a> {
+        self.asset_probe = Some(probe);
+        self
     }
 
     /// Counts of what the index holds.
