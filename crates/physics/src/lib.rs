@@ -81,7 +81,12 @@
 //!   does), but not around triangle meshes;
 //! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the wake radius
 //!   ([`world::WAKE_RADIUS`]) and the character's mass for pushes
-//!   ([`player::PlayerConfig::mass`]).
+//!   ([`player::PlayerConfig::mass`]);
+//! - the settling rule ([`world::SETTLE_STEPS`]);
+//! - bit 7 (`0x80`) of the collision filter flags as "no collision"
+//!   (nif.xml's documentation): it also appears on ordinary clutter such
+//!   as `meshes/clutter/bucket01.nif`, which therefore has no collision
+//!   here.
 
 pub mod build;
 pub mod collision;

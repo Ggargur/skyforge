@@ -84,6 +84,17 @@ pub const MAX_ACTIVE_BODIES: usize = 128;
 /// Bodies farther than this from the focus (game units; half an exterior
 /// cell) start asleep.
 pub const WAKE_RADIUS: f32 = 2048.0;
+/// A body awake and slower than [`SETTLE_LINEAR`] and [`SETTLE_ANGULAR`]
+/// for this long is put to sleep, even if rapier would keep it awake
+/// (items piled on each other keep nudging one another forever, and one
+/// restless body keeps its whole pile awake). TODO(unverified): a bound of
+/// this port; Havok's deactivation rules are not documented.
+pub const SETTLE_STEPS: u32 = 4 * 60;
+/// Speed (Havok units per second) under which a body counts as settling.
+pub const SETTLE_LINEAR: f32 = 0.3;
+/// Angular speed (radians per second) under which a body counts as
+/// settling.
+pub const SETTLE_ANGULAR: f32 = 2.0;
 /// Instances and landscape cells inserted per [`CollisionWorld::update`]
 /// even when the budget is spent, so that work always advances.
 pub const MIN_INSERTS: usize = 4;
@@ -149,6 +160,8 @@ struct DynBody {
     curr: Pose,
     scale: f32,
     model: Arc<str>,
+    /// Steps in a row the body has been awake and slow.
+    slow_steps: u32,
 }
 
 /// Counts and timings of a [`CollisionWorld`].
@@ -629,6 +642,7 @@ impl CollisionWorld {
                 curr: pose,
                 scale,
                 model: Arc::clone(&model),
+                slow_steps: 0,
             },
         );
         self.promoted.push(Promoted {
@@ -886,6 +900,7 @@ impl CollisionWorld {
     /// ones within [`MAX_ACTIVE_BODIES`].
     fn after_step(&mut self) {
         let mut active: Vec<(f32, RigidBodyHandle)> = Vec::new();
+        let mut settled: Vec<RigidBodyHandle> = Vec::new();
         let focus = havok_point(self.focus);
         for (h, b) in self.physics.active_bodies() {
             if !b.is_dynamic() {
@@ -898,8 +913,20 @@ impl CollisionWorld {
                 d.prev = d.curr;
                 d.curr = *b.position();
                 self.dirty.insert(key);
+                let slow =
+                    b.linvel().length() < SETTLE_LINEAR && b.angvel().length() < SETTLE_ANGULAR;
+                d.slow_steps = if slow { d.slow_steps + 1 } else { 0 };
+                if d.slow_steps >= SETTLE_STEPS {
+                    settled.push(h);
+                    continue;
+                }
             }
             active.push(((b.translation() - focus).length_squared(), h));
+        }
+        for h in settled {
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                b.sleep();
+            }
         }
         if active.len() > self.max_active {
             // The farthest from the focus sleep, frozen where they are.
@@ -1156,11 +1183,28 @@ mod tests {
         w.bytes()
     }
 
+    /// A cube with no gravity and no damping.
+    fn drifter_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        let body = Body {
+            gravity_factor: 0.0,
+            linear_damping: 0.0,
+            angular_damping: 0.0,
+            ..Body::new(3, 4, 5.0, 1)
+        };
+        w.block("bhkRigidBody", body.bytes());
+        w.box_shape([0.25, 0.25, 0.25], 0.0);
+        w.bytes()
+    }
+
     pub(crate) fn world() -> CollisionWorld {
         let source: ModelSource = Arc::new(|p: &str| match p {
             "meshes/box.nif" => Ok(box_model()),
             "meshes/trigger.nif" => Ok(trigger_model()),
             "meshes/clutter.nif" => Ok(clutter_model()),
+            "meshes/drifter.nif" => Ok(drifter_model()),
             _ => Err(format!("{p}: not found")),
         });
         CollisionWorld::new(source, 2, LayerMask::CHARACTER_DEFAULT)
@@ -1442,6 +1486,37 @@ mod tests {
         let z = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.position.z);
         assert!(z(2).unwrap() < 500.0, "near body falls");
         assert!(z(1).is_none(), "far body stays at its placed pose");
+    }
+
+    #[test]
+    fn a_body_that_stays_slow_is_put_to_sleep_but_a_fast_one_is_not() {
+        let mut w = world();
+        // No gravity, no damping: nothing slows them but the settling rule.
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/drifter.nif", at(0.0, 1000.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let handles: Vec<(u64, ColliderHandle)> = w
+            .physics
+            .colliders
+            .iter()
+            .filter_map(|(h, c)| Some((u64::try_from(c.user_data).ok()?, h)))
+            .collect();
+        let at_speed = |w: &mut CollisionWorld, key: u64, v: f32| {
+            let h = handles.iter().find(|(k, _)| *k == key).unwrap().1;
+            // Gain up to `v` (the 5 kg body against the 80 kg pusher).
+            w.push(h, Vector::new(1.0, 0.0, 0.0), v / 0.94, 80.0);
+        };
+        at_speed(&mut w, 1, 0.2);
+        at_speed(&mut w, 2, 2.0);
+        // Both alive after 3 s, the slow one gone to sleep after 5.
+        steps(&mut w, 3 * 60);
+        assert_eq!(w.stats().active_bodies, 2);
+        steps(&mut w, 2 * 60);
+        assert_eq!(w.stats().active_bodies, 1);
+        let ups = w.take_pose_updates(1.0);
+        let asleep = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.asleep);
+        assert_eq!(asleep(1), Some(true));
+        assert_eq!(asleep(2), Some(false));
     }
 
     #[test]
