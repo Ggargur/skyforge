@@ -1,4 +1,5 @@
-//! Renders the Bannered Mare's NPCs offscreen, skinned in their rest pose.
+//! Renders the Bannered Mare's NPCs offscreen, playing their idle, at two
+//! animation times.
 //! Needs a GPU and the game data; never runs in CI:
 //! `SKYRIM_DATA=... cargo test -p sky-game --release --test actors_real -- --ignored --nocapture`
 //! PNGs go to `$SKY_RENDER_OUT` (default: `sky-render-out` in the system
@@ -108,9 +109,10 @@ fn renders_bannered_mare_npcs() {
     assert!(stats.actors_drawn >= 5, "{stats:?}");
     let skinned = scene.skinned_items().len();
     println!(
-        "{skinned} skinned draws, {} bones, palette built in {} us",
-        stats.palette_bones, stats.palette_build_us
+        "{skinned} skinned draws, {} bones, palette built in {} us, {} actors animated, posed in {} us",
+        stats.palette_bones, stats.palette_build_us, stats.actors_animated, stats.pose_us
     );
+    assert!(stats.actors_animated >= 5, "{stats:?}");
 
     // One portrait per actor: the camera 120 units in front of the actor
     // (actors face +Y rotated by their heading), at chest height, looking
@@ -132,34 +134,77 @@ fn renders_bannered_mare_npcs() {
     );
     let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
     save_png(&dir.join("mare-actors-spawn.png"), &px);
-    for (k, a) in actors.iter().enumerate() {
-        let h = a.transform.rotation[2];
-        let facing = Vec3::new(h.sin(), h.cos(), 0.0);
-        let feet = Vec3::from(a.transform.position);
-        camera.position = feet + facing * 130.0 + Vec3::Z * 100.0;
-        // Yaw 0 looks along +X, counter-clockwise; look back at the actor.
-        let back = -facing;
-        camera.yaw = back.y.atan2(back.x);
-        camera.pitch = -0.15;
-        let plan = scene.frame_plan(camera.position);
-        renderer.render(
-            &target.view,
-            SIZE,
-            &camera,
-            &setup.lighting,
-            &plan,
-            wgpu::Color::BLACK,
-        );
-        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
-        let path = dir.join(format!("mare-actor-{k}.png"));
-        save_png(&path, &px);
-        println!(
-            "actor {k} {:?} ({} parts): {}",
-            a.reference,
-            a.appearance.parts.len(),
-            path.display()
-        );
+    // Two animation times, 2.5 s apart (the idle lasts about 9 s).
+    for (label, t) in [("a", 1.0), ("b", 3.5)] {
+        scene.set_animation_time(t);
+        scene.update(&mut renderer, 0);
+        for (k, a) in actors.iter().enumerate() {
+            let h = a.transform.rotation[2];
+            let facing = Vec3::new(h.sin(), h.cos(), 0.0);
+            let feet = Vec3::from(a.transform.position);
+            camera.position = feet + facing * 150.0 + Vec3::Z * 90.0;
+            // Yaw 0 looks along +X, counter-clockwise; look back at the actor.
+            let back = -facing;
+            camera.yaw = back.y.atan2(back.x);
+            camera.pitch = -0.1;
+            let plan = scene.frame_plan(camera.position);
+            renderer.render(
+                &target.view,
+                SIZE,
+                &camera,
+                &setup.lighting,
+                &plan,
+                wgpu::Color::BLACK,
+            );
+            let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+            let path = dir.join(format!("mare-actor-{k}-{label}.png"));
+            save_png(&path, &px);
+            println!(
+                "actor {k} {:?} ({} parts) t={t}: {}",
+                a.reference,
+                a.appearance.parts.len(),
+                path.display()
+            );
+        }
     }
+
+    // Posing cost per frame: the cell's actors, then 25 copies of each.
+    let mut pose_us = Vec::new();
+    for k in 0..30 {
+        scene.set_animation_time(5.0 + f64::from(k) / 60.0);
+        scene.update(&mut renderer, 0);
+        pose_us.push(scene.stats().pose_us);
+    }
+    pose_us.sort_unstable();
+    let n = scene.stats().actors_animated;
+    println!("posing {n} actors: median {} us per frame", pose_us[15]);
+    let mut many = Scene::new(setup.vfs.clone(), 4);
+    let copies: Vec<_> = setup
+        .instances
+        .iter()
+        .filter(|i| i.actor.is_some())
+        .flat_map(|i| {
+            (0..25).map(move |c| {
+                let mut i = i.clone();
+                i.model = format!("{}#{c}", i.model);
+                i
+            })
+        })
+        .collect();
+    many.add_instances(copies);
+    assert!(many.wait_idle(&mut renderer, Duration::from_secs(120)));
+    let mut pose_us = Vec::new();
+    for k in 0..30 {
+        many.set_animation_time(5.0 + f64::from(k) / 60.0);
+        many.update(&mut renderer, 0);
+        pose_us.push(many.stats().pose_us);
+    }
+    pose_us.sort_unstable();
+    let s = many.stats();
+    println!(
+        "posing {} actors ({} palette bones): median {} us per frame",
+        s.actors_animated, s.palette_bones, pose_us[15]
+    );
 
     // GPU skinning cost: the spawn view with and without the skinned draws.
     camera.position = setup.spawn.position;

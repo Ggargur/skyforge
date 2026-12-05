@@ -383,3 +383,43 @@ fn outfit_leveled_items_honour_chance_none_by_seed() {
         "about half wear the hood: {hooded}"
     );
 }
+
+#[test]
+fn humans_loop_their_project_idle_and_creatures_keep_the_rest_pose() {
+    let m = idle_animation(
+        "meshes/actors/character/character assets/skeleton.nif",
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        m.skeleton,
+        "meshes/actors/character/character assets/skeleton.hkx"
+    );
+    assert_eq!(
+        m.idle,
+        "meshes/actors/character/animations/male/mt_idle.hkx"
+    );
+    let f = idle_animation(
+        "meshes/actors/character/character assets female/skeleton_female.nif",
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        f.skeleton,
+        "meshes/actors/character/character assets female/skeleton_female.hkx"
+    );
+    assert_eq!(
+        f.idle,
+        "meshes/actors/character/animations/female/mt_idle.hkx"
+    );
+    // Beast races share the human project.
+    let b = idle_animation(
+        "meshes/actors/character/character assets/skeletonbeast.nif",
+        false,
+    );
+    assert_eq!(b, Some(m));
+    assert_eq!(
+        idle_animation("meshes/actors/draugr/character assets/skeleton.nif", false),
+        None
+    );
+}
