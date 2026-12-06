@@ -33,6 +33,7 @@ use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
+use crate::actor::LocomotionPose;
 use crate::anim::{PoseScratch, Rig};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
@@ -144,6 +145,10 @@ pub struct StreamStats {
 /// The palette of one drawn actor: its skeleton, its rig when animated,
 /// and the palette entries of its skinned shapes, in palette order.
 struct PosedActor {
+    key: String,
+    /// Its draws in `actor_skinned` and `actor_static`.
+    skinned: std::ops::Range<usize>,
+    statics: std::ops::Range<usize>,
     skeleton: Arc<Skeleton>,
     rig: Option<Rig>,
     bones: Vec<PaletteBone>,
@@ -287,6 +292,17 @@ pub struct Scene {
     pose_buf: Vec<Mat4>,
     /// Camera position for the animation distance.
     anim_eye: Option<Vec3>,
+    /// Actors the AI drives: transform and clips, by key
+    /// ([`Scene::set_actor_motion`]).
+    motion: HashMap<String, (Mat4, Option<LocomotionPose>)>,
+    /// Key → index in `posed`.
+    posed_index: HashMap<String, usize>,
+    /// Model-space centre of each `actor_skinned` item, and local
+    /// transform and centre of each `actor_static` item.
+    skinned_local: Vec<Vec3>,
+    static_local: Vec<(Mat4, Vec3)>,
+    /// A driven actor moved or changed clips since the last posing.
+    motion_dirty: bool,
 }
 
 impl Scene {
@@ -358,6 +374,11 @@ impl Scene {
             world: Vec::new(),
             pose_buf: Vec::new(),
             anim_eye: None,
+            motion: HashMap::new(),
+            posed_index: HashMap::new(),
+            skinned_local: Vec::new(),
+            static_local: Vec::new(),
+            motion_dirty: false,
         }
     }
 
@@ -413,6 +434,9 @@ impl Scene {
                 if let Some(a) = &recipe.animation {
                     self.hkx.request(&a.skeleton);
                     self.hkx.request(&a.idle);
+                    for clip in a.walk.iter().chain(&a.run) {
+                        self.hkx.request(clip);
+                    }
                 }
                 for p in &recipe.parts {
                     self.models.request(&p.model);
@@ -433,7 +457,42 @@ impl Scene {
         self.instances.retain(|(k, m)| keep(k, m));
         let before = self.actors.len();
         self.actors.retain(|(k, m, _)| keep(k, m));
-        self.actors_dirty |= self.actors.len() != before;
+        if self.actors.len() != before {
+            self.actors_dirty = true;
+            let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
+            self.motion.retain(|k, _| live.contains(k.as_str()));
+        }
+    }
+
+    /// Moves the actor `key` to `transform` and, with `pose`, poses it
+    /// from its idle, walk and run clips (see [`crate::anim`]) instead of
+    /// its plain idle. Costs a few writes per draw of the actor; the
+    /// palette is re-posed by the next [`Scene::update`].
+    pub fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<LocomotionPose>) {
+        let key = normalize_path(key);
+        if let Some(&i) = self.posed_index.get(&key)
+            && let Some(a) = self.posed.get_mut(i)
+        {
+            a.position = transform.w_axis.truncate();
+            for k in a.skinned.clone() {
+                if let (Some(item), Some(c)) =
+                    (self.actor_skinned.get_mut(k), self.skinned_local.get(k))
+                {
+                    item.transform = transform;
+                    item.center = transform.transform_point3(*c);
+                }
+            }
+            for k in a.statics.clone() {
+                if let (Some(item), Some((local, c))) =
+                    (self.actor_static.get_mut(k), self.static_local.get(k))
+                {
+                    item.transform = transform * *local;
+                    item.center = transform.transform_point3(*c);
+                }
+            }
+        }
+        self.motion.insert(key, (transform, pose));
+        self.motion_dirty = true;
     }
 
     /// Skinned draws of the actors (see [`crate::actor`]).
@@ -461,7 +520,8 @@ impl Scene {
         let a = recipe.animation.as_ref()?;
         let skeleton = self.hkx.get(&a.skeleton).ready().cloned()?;
         let idle = self.hkx.get(&a.idle).ready().cloned()?;
-        Rig::new(skel, skeleton, idle, key)
+        let clip = |p: &Option<String>| p.as_ref().and_then(|p| self.hkx.get(p).ready().cloned());
+        Some(Rig::new(skel, skeleton, idle, key)?.with_locomotion(clip(&a.walk), clip(&a.run)))
     }
 
     /// Rebuilds the actors' draws and palette layout from what is
@@ -473,7 +533,11 @@ impl Scene {
         let mut statics = Vec::new();
         let mut posed = Vec::new();
         let mut drawn = 0;
+        let mut skinned_local = Vec::new();
+        let mut static_local = Vec::new();
         for (key, xf, recipe) in &self.actors {
+            let xf = &self.motion.get(key).map_or(*xf, |m| m.0);
+            let (skinned_start, statics_start) = (skinned.len(), statics.len());
             let Some(skel) = self.skeletons.get(&recipe.skeleton).ready().cloned() else {
                 continue;
             };
@@ -492,6 +556,7 @@ impl Scene {
                 for s in shapes {
                     let center = xf.transform_point3(s.center);
                     let Some(skin) = &s.skin else {
+                        static_local.push((s.local, s.center));
                         statics.push(DrawItem {
                             mesh: s.mesh,
                             material: s.material,
@@ -508,6 +573,7 @@ impl Scene {
                         (Some(heavy), true) => morph_factor(heavy, recipe.weight),
                         _ => 0.0,
                     };
+                    skinned_local.push(s.center);
                     skinned.push(SkinnedItem {
                         mesh: s.mesh,
                         material: s.material,
@@ -526,6 +592,9 @@ impl Scene {
                 base += bones.len() as u32;
                 let start = base as usize - bones.len();
                 posed.push(PosedActor {
+                    key: key.clone(),
+                    skinned: skinned_start..skinned.len(),
+                    statics: statics_start..statics.len(),
                     rig: self.rig(key, recipe, &skel),
                     skeleton: skel,
                     range: start..start + bones.len(),
@@ -541,6 +610,13 @@ impl Scene {
         self.stats.palette_build_us = t0.elapsed().as_micros() as u64;
         self.actor_skinned = skinned;
         self.actor_static = statics;
+        self.skinned_local = skinned_local;
+        self.static_local = static_local;
+        self.posed_index = posed
+            .iter()
+            .enumerate()
+            .map(|(i, p): (usize, &PosedActor)| (p.key.clone(), i))
+            .collect();
         self.posed = posed;
         self.posed_at = None;
         self.actors_dirty = false;
@@ -569,14 +645,18 @@ impl Scene {
             if !full && (a.rig.is_none() || !animated_at(a.position, self.anim_eye)) {
                 continue;
             }
-            match &a.rig {
-                Some(rig) => rig.pose(
+            let motion = self.motion.get(&a.key).and_then(|m| m.1);
+            match (&a.rig, motion) {
+                (Some(rig), Some(m)) => {
+                    rig.pose_blend(&a.skeleton, &m, &mut self.scratch, &mut self.world);
+                }
+                (Some(rig), None) => rig.pose(
                     &a.skeleton,
                     self.anim_time,
                     &mut self.scratch,
                     &mut self.world,
                 ),
-                None => a.skeleton.world(&[], &mut self.world),
+                (None, _) => a.skeleton.world(&[], &mut self.world),
             }
             posed += 1;
             if full {
@@ -602,6 +682,7 @@ impl Scene {
             r.update_palette(d.start, &self.palette[d]);
         }
         self.posed_at = Some(self.anim_time);
+        self.motion_dirty = false;
         self.stats.actors_posed = posed;
         self.stats.pose_us = t0.elapsed().as_micros() as u64;
     }
@@ -690,7 +771,9 @@ impl Scene {
         }
         match self.posed_at {
             None => self.pose_actors(r, true),
-            Some(t) if t != self.anim_time && self.stats.actors_animated > 0 => {
+            Some(t)
+                if (t != self.anim_time || self.motion_dirty) && self.stats.actors_animated > 0 =>
+            {
                 self.pose_actors(r, false);
             }
             Some(_) => {}

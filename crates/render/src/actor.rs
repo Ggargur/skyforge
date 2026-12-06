@@ -52,6 +52,21 @@ pub struct ActorAnimation {
     pub skeleton: String,
     /// The idle played in a loop.
     pub idle: String,
+    /// Forward walk and run clips, blended in by [`LocomotionPose`] when
+    /// the actor is driven ([`crate::Scene::set_actor_motion`]).
+    pub walk: Option<String>,
+    pub run: Option<String>,
+}
+
+/// The clips an AI-driven actor is posed with this frame: clip times in
+/// seconds (unwrapped: each is wrapped by its clip's length) and the
+/// weights of idle, walk and run (summing to 1). See [`crate::anim`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LocomotionPose {
+    pub idle_time: f64,
+    pub walk_time: f64,
+    pub run_time: f64,
+    pub weights: [f32; 3],
 }
 
 /// What an actor is made of.
@@ -95,6 +110,8 @@ impl ActorRecipe {
             animation: self.animation.as_ref().map(|a| ActorAnimation {
                 skeleton: normalize_path(&a.skeleton),
                 idle: normalize_path(&a.idle),
+                walk: a.walk.as_deref().map(normalize_path),
+                run: a.run.as_deref().map(normalize_path),
             }),
             skin_tone: self.skin_tone,
             hair_color: self.hair_color,
@@ -120,6 +137,8 @@ mod tests {
             animation: Some(ActorAnimation {
                 skeleton: "Meshes\\Actors\\Skeleton.HKX".into(),
                 idle: "meshes\\MT_Idle.hkx".into(),
+                walk: Some("Meshes\\MT_WalkForward.hkx".into()),
+                run: None,
             }),
             skin_tone: Some([0.5, 0.4, 0.3]),
             hair_color: None,
@@ -128,6 +147,7 @@ mod tests {
         let a = n.animation.as_ref().unwrap();
         assert_eq!(a.skeleton, "meshes/actors/skeleton.hkx");
         assert_eq!(a.idle, "meshes/mt_idle.hkx");
+        assert_eq!(a.walk.as_deref(), Some("meshes/mt_walkforward.hkx"));
         assert_eq!(n.skeleton, "meshes/actors/skeleton.nif");
         assert_eq!(n.parts[0].model, "meshes/a_1.nif");
         assert_eq!(n.parts[0].hidden_slots, 4);
