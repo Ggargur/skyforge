@@ -1,0 +1,332 @@
+//! The AI tick on a synthetic world: an innkeeper's day over game hours,
+//! with and without a physics floor.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld};
+use sky_ai::{
+    Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package,
+    PackageLocation, ProcedureKind,
+};
+use sky_loadorder::GlobalFormId;
+use sky_physics::{CollisionWorld, Gait, LayerMask, PlayerConfig};
+use sky_records::package::PackageSchedule;
+
+fn gid(n: u32) -> GlobalFormId {
+    GlobalFormId::new(0, n)
+}
+
+/// A 3000 × 3000 floor at z = 0 in 100-unit cells.
+fn floor_nav() -> NavWorld {
+    let n = 30u32;
+    let mut vertices = Vec::new();
+    for y in 0..=n {
+        for x in 0..=n {
+            vertices.push(Vec3::new(x as f32 * 100.0, y as f32 * 100.0, 0.0));
+        }
+    }
+    let v = |x: u32, y: u32| y * (n + 1) + x;
+    let tri = |x: u32, y: u32, k: u32| (y * n + x) * 2 + k;
+    let mut triangles = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            // First: (x,y)-(x+1,y)-(x+1,y+1): south, east, diagonal.
+            let south = if y > 0 {
+                Edge::Local(tri(x, y - 1, 1))
+            } else {
+                Edge::None
+            };
+            let east = if x + 1 < n {
+                Edge::Local(tri(x + 1, y, 1))
+            } else {
+                Edge::None
+            };
+            triangles.push(NavTri {
+                vertices: [v(x, y), v(x + 1, y), v(x + 1, y + 1)],
+                edges: [south, east, Edge::Local(tri(x, y, 1))],
+                flags: 0,
+            });
+            // Second: (x,y)-(x+1,y+1)-(x,y+1): diagonal, north, west.
+            let north = if y + 1 < n {
+                Edge::Local(tri(x, y + 1, 0))
+            } else {
+                Edge::None
+            };
+            let west = if x > 0 {
+                Edge::Local(tri(x - 1, y, 0))
+            } else {
+                Edge::None
+            };
+            triangles.push(NavTri {
+                vertices: [v(x, y), v(x + 1, y + 1), v(x, y + 1)],
+                edges: [Edge::Local(tri(x, y, 0)), north, west],
+                flags: 0,
+            });
+        }
+    }
+    let mut w = NavWorld::new();
+    w.add(Arc::new(NavMeshData {
+        id: gid(1),
+        vertices,
+        triangles,
+    }));
+    w
+}
+
+const BAR: u32 = 0x100;
+const BED: u32 = 0x101;
+
+struct Host {
+    refs: HashMap<GlobalFormId, Vec3>,
+}
+
+impl AiHost for Host {
+    fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
+        true
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        self.refs.get(&r).copied()
+    }
+    fn linked_reference(
+        &mut self,
+        _: GlobalFormId,
+        _: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        None
+    }
+}
+
+fn schedule(hour: i8, duration: i32) -> PackageSchedule {
+    PackageSchedule {
+        month: -1,
+        day_of_week: -1,
+        date: 0,
+        hour,
+        minute: -1,
+        unused: [0; 3],
+        duration,
+    }
+}
+
+/// Sleep in bed 22x8, sandbox at the bar the rest of the time.
+fn innkeeper() -> Vec<Package> {
+    vec![
+        Package {
+            id: gid(0x200),
+            edid: "InnkeeperSleep22x8".into(),
+            procedure: ProcedureKind::Sleep,
+            schedule: schedule(22, 8 * 60),
+            conditions: Vec::new(),
+            location: Some(PackageLocation {
+                place: Location::NearReference(gid(BED)),
+                radius: 0.0,
+            }),
+            target: None,
+            gait: Gait::Walk,
+        },
+        Package {
+            id: gid(0x201),
+            edid: "InnkeeperSandboxBar".into(),
+            procedure: ProcedureKind::Sandbox,
+            schedule: schedule(-1, 0),
+            conditions: Vec::new(),
+            location: Some(PackageLocation {
+                place: Location::NearReference(gid(BAR)),
+                radius: 300.0,
+            }),
+            target: None,
+            gait: Gait::Walk,
+        },
+    ]
+}
+
+struct Run {
+    /// (game hour, package edid, activity, feet) once per game hour.
+    hourly: Vec<(u32, String, Option<Activity>, Vec3)>,
+    events: Vec<AiEvent>,
+    lowest_z: f32,
+}
+
+/// Runs the AI from game hour `start` for `hours`, 60 ticks a real second
+/// at `time_scale` game seconds per real second.
+fn run(
+    ai: &mut Ai,
+    nav: &NavWorld,
+    mut collision: Option<&mut CollisionWorld>,
+    start: f64,
+    hours: f64,
+    time_scale: f64,
+) -> Run {
+    let mut host = Host {
+        refs: HashMap::from([
+            (gid(BAR), Vec3::new(2400.0, 2400.0, 0.0)),
+            (gid(BED), Vec3::new(400.0, 600.0, 0.0)),
+        ]),
+    };
+    let dt = 1.0f32 / 60.0;
+    let ticks = (hours * 3600.0 / time_scale / f64::from(dt)) as usize;
+    let mut out = Run {
+        hourly: Vec::new(),
+        events: Vec::new(),
+        lowest_z: f32::MAX,
+    };
+    let ready = |_: Vec3| true;
+    let mut last_hour = u32::MAX;
+    for k in 0..ticks {
+        let days = (start + k as f64 * f64::from(dt) * time_scale / 3600.0) / 24.0;
+        let time = GameTime::from_days_since_start(days);
+        let (ev, _) = ai.tick(
+            Frame {
+                dt,
+                time,
+                nav,
+                collision: collision.as_deref_mut(),
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        out.events.extend(ev);
+        let a = &ai.actors()[0];
+        out.lowest_z = out.lowest_z.min(a.feet().z);
+        let h = time.hour as u32;
+        if h != last_hour {
+            last_hour = h;
+            out.hourly.push((
+                h,
+                a.package().map(|p| p.edid.clone()).unwrap_or_default(),
+                a.activity(),
+                a.feet(),
+            ));
+        }
+    }
+    out
+}
+
+fn spec(feet: Vec3) -> ActorSpec {
+    ActorSpec {
+        reference: gid(0x50),
+        packages: innkeeper(),
+        feet,
+        yaw: 0.0,
+        editor_cell: None,
+        cell: None,
+        capsule: PlayerConfig::default(),
+    }
+}
+
+fn check_day(r: &Run) {
+    let bar = Vec3::new(2400.0, 2400.0, 0.0);
+    let bed = Vec3::new(400.0, 600.0, 0.0);
+    for (h, edid, act, feet) in &r.hourly {
+        eprintln!("{h:02}:00 {edid} {act:?} at {feet:.0?}");
+    }
+    // Late in the sandbox hours the innkeeper is at the bar.
+    for (h, edid, _, feet) in r.hourly.iter().filter(|(h, ..)| (12..=21).contains(h)) {
+        assert_eq!(edid, "InnkeeperSandboxBar", "hour {h}");
+        assert!(
+            feet.truncate().distance(bar.truncate()) <= 300.0 + 64.0,
+            "hour {h}: {feet:?}"
+        );
+    }
+    // Asleep in bed in the small hours.
+    for (h, edid, act, feet) in r.hourly.iter().filter(|(h, ..)| (1..=5).contains(h)) {
+        assert_eq!(edid, "InnkeeperSleep22x8", "hour {h}");
+        assert_eq!(*act, Some(Activity::Sleeping), "hour {h}");
+        assert!(
+            feet.truncate().distance(bed.truncate()) <= 64.0,
+            "hour {h}: {feet:?}"
+        );
+    }
+    // Start of the sandbox, then at 22:00 end/change/start to sleep, and
+    // back at 06:00.
+    let starts: Vec<_> = r
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            AiEvent::Start { package, .. } => Some(package.local_id()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, vec![0x201, 0x200, 0x201], "{:?}", r.events);
+    assert!(matches!(r.events[1], AiEvent::End { package, .. } if package == gid(0x201)));
+    assert!(matches!(r.events[2], AiEvent::Change { package, .. } if package == gid(0x201)));
+}
+
+#[test]
+fn innkeeper_keeps_bar_hours_and_sleeps_at_night_on_the_navmesh() {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    ai.add(spec(Vec3::new(1500.0, 1500.0, 0.0)));
+    // 10:00 to 08:00 the next day at time scale 120 (a game hour is 30
+    // real seconds).
+    let r = run(&mut ai, &nav, None, 10.0, 22.0, 120.0);
+    check_day(&r);
+    assert!(r.lowest_z >= -1.0, "stays on the floor: {}", r.lowest_z);
+    let a = &ai.actors()[0];
+    assert!(a.stats.walked > 3000.0, "walked {}", a.stats.walked);
+    assert_eq!(a.stats.rescues, 0);
+}
+
+#[test]
+fn innkeeper_walks_a_capsule_over_a_physics_floor() {
+    let nav = floor_nav();
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+    // A 100 m slab under the navmesh, its top at z = 0.
+    world.insert_shape(
+        rapier3d::prelude::SharedShape::cuboid(50.0, 50.0, 0.5),
+        Vec3::new(1500.0, 1500.0, -sky_physics::units::to_game(0.5)),
+    );
+    assert!(world.settle(std::time::Duration::from_secs(5)));
+    let mut ai = Ai::new(AiConfig::default());
+    ai.add(spec(Vec3::new(1500.0, 1500.0, 0.0)));
+    let r = run(&mut ai, &nav, Some(&mut world), 10.0, 22.0, 120.0);
+    check_day(&r);
+    let a = &ai.actors()[0];
+    assert!(a.has_capsule());
+    assert!(r.lowest_z > -5.0, "the capsule never sinks: {}", r.lowest_z);
+    assert_eq!(a.stats.rescues, 0);
+    // Walking pace: the blend reached the walk clip.
+    assert!(a.stats.walked > 3000.0);
+}
+
+#[test]
+fn far_actors_tick_less_often_and_the_budget_defers() {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig {
+        full_radius: 100.0,
+        ..AiConfig::default()
+    });
+    for i in 0..8 {
+        let mut s = spec(Vec3::new(500.0 + i as f32 * 100.0, 500.0, 0.0));
+        s.reference = gid(0x60 + i);
+        ai.add(s);
+    }
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(2400.0, 2400.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    let time = GameTime::from_days_since_start(0.5);
+    let frame = |nav| Frame {
+        dt: 1.0 / 60.0,
+        time,
+        nav,
+        collision: None,
+        player: Vec3::new(2900.0, 2900.0, 0.0),
+        ground_ready: &ready,
+    };
+    let (_, s) = ai.tick(frame(&nav), &mut host);
+    assert_eq!(s.full, 0);
+    assert!(
+        s.far >= 1 && s.far <= 3,
+        "a quarter of the far actors: {s:?}"
+    );
+    assert_eq!(s.far + s.deferred, 8);
+    // A zero budget starts nobody.
+    ai.config.budget = std::time::Duration::ZERO;
+    let (_, s) = ai.tick(frame(&nav), &mut host);
+    assert_eq!(s.deferred, 8);
+}

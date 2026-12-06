@@ -1,0 +1,374 @@
+//! Moving an actor along a path, and the clip blend that animates it.
+//!
+//! [`Mover`] follows a [`crate::navmesh::Path`]: it heads for the next
+//! corner, passes it when within [`CORNER_RADIUS`], and reports arrival
+//! within the goal tolerance; the facing turns toward the heading at
+//! [`TURN_RATE`]. An actor that makes less than [`STUCK_PROGRESS`] units of
+//! progress over [`STUCK_TIME`] seconds is stuck: the mover asks for a new
+//! path, and fails after [`MAX_REPATHS`] tries.
+//!
+//! [`GaitBlend`] turns the actor's horizontal speed into weights of the
+//! idle, walk and run clips (`mt_idle`, `mt_walkforward`,
+//! `mt_runforward`) and their clip times: below the walk speed the walk
+//! fades in over the idle and plays at `speed / walk speed`; between
+//! walk and run speeds walk and run cross-fade, each playing at
+//! `speed / its own speed`. The speed is smoothed over [`BLEND_TIME`].
+//!
+//! Unverified (the original drives this from its behavior graphs, #69):
+//! the turn rate, corner radius, stuck rule, the blend shape and time,
+//! and taking the movement type's speeds as the speeds the clips were
+//! authored for.
+
+use glam::{Vec2, Vec3};
+use sky_physics::{Gait, Movement};
+
+use crate::navmesh::Path;
+
+/// Radians per second an actor turns.
+pub const TURN_RATE: f32 = 4.7;
+/// A path corner counts as reached within this distance (game units).
+pub const CORNER_RADIUS: f32 = 24.0;
+/// Seconds over which progress is measured for the stuck rule.
+pub const STUCK_TIME: f32 = 2.0;
+/// Units of progress toward the next corner expected over [`STUCK_TIME`].
+pub const STUCK_PROGRESS: f32 = 24.0;
+/// New paths asked for before a move fails.
+pub const MAX_REPATHS: u32 = 3;
+/// Seconds the clip blend takes to follow a speed change.
+pub const BLEND_TIME: f32 = 0.25;
+
+/// What the mover wants this step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Steer {
+    /// Head along `direction` (unit, plan view) at `gait`.
+    Go { direction: Vec2, gait: Gait },
+    /// Arrived (or nothing to do): stand.
+    Stop,
+    /// Needs a (new) path to its goal.
+    Repath,
+    /// Gave up.
+    Failed,
+}
+
+/// Follows one path to a goal. See the module docs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mover {
+    pub goal: Vec3,
+    pub gait: Gait,
+    pub tolerance: f32,
+    path: Option<Path>,
+    next: usize,
+    /// Distance to the next corner at the start of the stuck window.
+    window_start: f32,
+    window: f32,
+    repaths: u32,
+    arrived: bool,
+}
+
+impl Mover {
+    pub fn new(goal: Vec3, gait: Gait, tolerance: f32) -> Mover {
+        Mover {
+            goal,
+            gait,
+            tolerance,
+            path: None,
+            next: 0,
+            window_start: f32::MAX,
+            window: 0.0,
+            repaths: 0,
+            arrived: false,
+        }
+    }
+
+    pub fn arrived(&self) -> bool {
+        self.arrived
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_ref()
+    }
+
+    /// Hands the mover a path (from a search for [`Steer::Repath`]).
+    pub fn set_path(&mut self, path: Path) {
+        self.path = Some(path);
+        self.next = 0;
+        self.window = 0.0;
+        self.window_start = f32::MAX;
+    }
+
+    /// No path could be found: counts as a failed try.
+    pub fn path_failed(&mut self) {
+        self.repaths += 1;
+    }
+
+    /// The next step for an actor with its feet at `at`, `dt` seconds on.
+    pub fn steer(&mut self, at: Vec3, dt: f32) -> Steer {
+        let flat = |v: Vec3| v.truncate();
+        if flat(self.goal - at).length() <= self.tolerance && (self.goal.z - at.z).abs() < 128.0 {
+            self.arrived = true;
+            return Steer::Stop;
+        }
+        if self.repaths > MAX_REPATHS {
+            return Steer::Failed;
+        }
+        let Some(path) = &self.path else {
+            return Steer::Repath;
+        };
+        // Pass the corners already reached.
+        while let Some(c) = path.points.get(self.next) {
+            let last = self.next + 1 == path.points.len();
+            if !last && flat(*c - at).length() <= CORNER_RADIUS {
+                self.next += 1;
+                self.window_start = f32::MAX;
+            } else {
+                break;
+            }
+        }
+        let Some(&corner) = path.points.get(self.next) else {
+            // Path used up without arriving: ask again.
+            self.path = None;
+            self.repaths += 1;
+            return Steer::Repath;
+        };
+        let to = flat(corner - at);
+        let d = to.length();
+        // Stuck rule.
+        self.window += dt;
+        if self.window_start == f32::MAX {
+            self.window_start = d;
+            self.window = 0.0;
+        } else if self.window >= STUCK_TIME {
+            let progress = self.window_start - d;
+            self.window = 0.0;
+            self.window_start = d;
+            if progress < STUCK_PROGRESS {
+                self.path = None;
+                self.repaths += 1;
+                return if self.repaths > MAX_REPATHS {
+                    Steer::Failed
+                } else {
+                    Steer::Repath
+                };
+            }
+        }
+        match to.try_normalize() {
+            Some(direction) => Steer::Go {
+                direction,
+                gait: self.gait,
+            },
+            None => Steer::Stop,
+        }
+    }
+}
+
+/// Turns `yaw` (radians, counter-clockwise from +x) toward `want` by at
+/// most [`TURN_RATE`] × `dt`.
+pub fn turn_toward(yaw: f32, want: f32, dt: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let diff = (want - yaw + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI;
+    let step = TURN_RATE * dt.max(0.0);
+    (yaw + diff.clamp(-step, step)).rem_euclid(tau)
+}
+
+/// The clips to blend for one actor this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ClipBlend {
+    /// Idle clip time (seconds, unwrapped: the renderer wraps it by the
+    /// clip's length).
+    pub idle_time: f64,
+    /// Walk clip time (seconds, unwrapped).
+    pub walk_time: f64,
+    /// Run clip time (seconds, unwrapped).
+    pub run_time: f64,
+    /// Weights of idle, walk and run; they sum to 1.
+    pub weights: [f32; 3],
+}
+
+/// Speed-driven clip blend of one actor. See the module docs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GaitBlend {
+    walk_speed: f32,
+    run_speed: f32,
+    speed: f32,
+    blend: ClipBlend,
+}
+
+impl GaitBlend {
+    /// A blend for an actor of `movement`, starting its idle at
+    /// `idle_offset` seconds.
+    pub fn new(movement: &Movement, idle_offset: f64) -> GaitBlend {
+        GaitBlend {
+            walk_speed: movement.walk.forward.max(1.0),
+            run_speed: movement.run.forward.max(movement.walk.forward + 1.0),
+            speed: 0.0,
+            blend: ClipBlend {
+                idle_time: idle_offset,
+                weights: [1.0, 0.0, 0.0],
+                ..ClipBlend::default()
+            },
+        }
+    }
+
+    /// The smoothed speed.
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    pub fn blend(&self) -> ClipBlend {
+        self.blend
+    }
+
+    /// Advances `dt` seconds at horizontal speed `speed` (units/s).
+    pub fn update(&mut self, speed: f32, dt: f32) -> ClipBlend {
+        let dt = dt.max(0.0);
+        let k = if BLEND_TIME > 0.0 {
+            (dt / BLEND_TIME).min(1.0)
+        } else {
+            1.0
+        };
+        self.speed += (speed.max(0.0) - self.speed) * k;
+        let s = self.speed;
+        let (w, r) = (self.walk_speed, self.run_speed);
+        let weights = if s <= w {
+            let a = s / w;
+            [1.0 - a, a, 0.0]
+        } else {
+            let t = ((s - w) / (r - w)).min(1.0);
+            [0.0, 1.0 - t, t]
+        };
+        let b = &mut self.blend;
+        b.idle_time += f64::from(dt);
+        // Below walking speed the walk slows down with the speed.
+        b.walk_time += f64::from(dt * s / w);
+        b.run_time += f64::from(dt * s / r);
+        b.weights = weights;
+        *b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(points: &[[f32; 3]]) -> Path {
+        Path {
+            points: points.iter().map(|&p| Vec3::from(p)).collect(),
+            triangles: 1,
+            expanded: 1,
+        }
+    }
+
+    /// Walks a point actor through the mover at `speed`.
+    fn walk(m: &mut Mover, mut at: Vec3, speed: f32, steps: usize) -> (Vec3, Steer) {
+        let dt = 1.0 / 60.0;
+        let mut last = Steer::Stop;
+        for _ in 0..steps {
+            last = m.steer(at, dt);
+            match last {
+                Steer::Go { direction, .. } => at += direction.extend(0.0) * speed * dt,
+                _ => break,
+            }
+        }
+        (at, last)
+    }
+
+    #[test]
+    fn follows_corners_and_arrives() {
+        let goal = Vec3::new(200.0, 200.0, 0.0);
+        let mut m = Mover::new(goal, Gait::Walk, 16.0);
+        assert_eq!(m.steer(Vec3::ZERO, 0.016), Steer::Repath);
+        m.set_path(path(&[[200.0, 0.0, 0.0], [200.0, 200.0, 0.0]]));
+        // First heads along +x.
+        match m.steer(Vec3::ZERO, 0.016) {
+            Steer::Go { direction, .. } => assert!(direction.x > 0.99),
+            s => panic!("{s:?}"),
+        }
+        let (at, last) = walk(&mut m, Vec3::ZERO, 100.0, 1000);
+        assert_eq!(last, Steer::Stop);
+        assert!(m.arrived());
+        assert!(at.distance(goal) <= 16.0 + 2.0);
+    }
+
+    #[test]
+    fn a_blocked_actor_repaths_then_fails() {
+        let mut m = Mover::new(Vec3::new(500.0, 0.0, 0.0), Gait::Run, 16.0);
+        let p = path(&[[500.0, 0.0, 0.0]]);
+        let mut repaths = 0;
+        let mut failed = false;
+        for _ in 0..(60 * 20) {
+            // The actor never moves (a wall).
+            match m.steer(Vec3::ZERO, 1.0 / 60.0) {
+                Steer::Repath => {
+                    repaths += 1;
+                    m.set_path(p.clone());
+                }
+                Steer::Failed => {
+                    failed = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(failed, "gives up");
+        assert_eq!(
+            repaths,
+            1 + MAX_REPATHS as usize,
+            "first path plus the retries"
+        );
+    }
+
+    #[test]
+    fn turning_is_rate_limited_and_takes_the_short_way() {
+        let y = turn_toward(0.0, std::f32::consts::PI * 0.5, 0.1);
+        assert!((y - TURN_RATE * 0.1).abs() < 1e-5);
+        // From 350° to 10°: through 0, not back round.
+        let a = 350f32.to_radians();
+        let y = turn_toward(a, 10f32.to_radians(), 1.0);
+        assert!((y - 10f32.to_radians()).abs() < 1e-4, "{y}");
+        let y = turn_toward(a, 20f32.to_radians(), 0.01);
+        assert!(y > a, "turns up through 360");
+    }
+
+    #[test]
+    fn blend_weights_follow_speed() {
+        let m = Movement::default();
+        let mut g = GaitBlend::new(&m, 0.0);
+        let b = g.update(0.0, 1.0);
+        assert_eq!(b.weights, [1.0, 0.0, 0.0]);
+        // Settle at walking speed.
+        for _ in 0..100 {
+            g.update(m.walk.forward, 0.05);
+        }
+        let b = g.blend();
+        assert!(b.weights[1] > 0.99, "{:?}", b.weights);
+        // The walk clip runs at real time at walking speed.
+        let before = b.walk_time;
+        let b = g.update(m.walk.forward, 0.5);
+        assert!((b.walk_time - before - 0.5).abs() < 1e-3);
+        // Halfway to running speed: half walk, half run.
+        let mid = (m.walk.forward + m.run.forward) * 0.5;
+        for _ in 0..200 {
+            g.update(mid, 0.05);
+        }
+        let b = g.blend();
+        assert!((b.weights[1] - 0.5).abs() < 0.01 && (b.weights[2] - 0.5).abs() < 0.01);
+        for _ in 0..200 {
+            g.update(m.run.forward * 2.0, 0.05);
+        }
+        assert_eq!(g.blend().weights, [0.0, 0.0, 1.0]);
+        let s: f32 = g.blend().weights.iter().sum();
+        assert!((s - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn blend_is_smoothed() {
+        let m = Movement::default();
+        let mut g = GaitBlend::new(&m, 0.0);
+        let b = g.update(m.run.forward, 1.0 / 60.0);
+        assert!(
+            b.weights[0] > 0.5,
+            "a step does not jump to running: {:?}",
+            b.weights
+        );
+    }
+}
