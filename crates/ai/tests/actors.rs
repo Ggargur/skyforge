@@ -20,6 +20,12 @@ fn gid(n: u32) -> GlobalFormId {
 
 /// A 3000 × 3000 floor at z = 0 in 100-unit cells.
 fn floor_nav() -> NavWorld {
+    floor_nav_with(|_, _| false)
+}
+
+/// [`floor_nav`] without the cells `blocked` names (their triangles are
+/// degenerate and nothing links to them).
+fn floor_nav_with(blocked: impl Fn(u32, u32) -> bool) -> NavWorld {
     let n = 30u32;
     let mut vertices = Vec::new();
     for y in 0..=n {
@@ -32,13 +38,23 @@ fn floor_nav() -> NavWorld {
     let mut triangles = Vec::new();
     for y in 0..n {
         for x in 0..n {
+            if blocked(x, y) {
+                for _ in 0..2 {
+                    triangles.push(NavTri {
+                        vertices: [0, 0, 0],
+                        edges: [Edge::None, Edge::None, Edge::None],
+                        flags: 0,
+                    });
+                }
+                continue;
+            }
             // First: (x,y)-(x+1,y)-(x+1,y+1): south, east, diagonal.
-            let south = if y > 0 {
+            let south = if y > 0 && !blocked(x, y - 1) {
                 Edge::Local(tri(x, y - 1, 1))
             } else {
                 Edge::None
             };
-            let east = if x + 1 < n {
+            let east = if x + 1 < n && !blocked(x + 1, y) {
                 Edge::Local(tri(x + 1, y, 1))
             } else {
                 Edge::None
@@ -49,12 +65,12 @@ fn floor_nav() -> NavWorld {
                 flags: 0,
             });
             // Second: (x,y)-(x+1,y+1)-(x,y+1): diagonal, north, west.
-            let north = if y + 1 < n {
+            let north = if y + 1 < n && !blocked(x, y + 1) {
                 Edge::Local(tri(x, y + 1, 0))
             } else {
                 Edge::None
             };
-            let west = if x > 0 {
+            let west = if x > 0 && !blocked(x - 1, y) {
                 Edge::Local(tri(x - 1, y, 0))
             } else {
                 Edge::None
@@ -329,4 +345,71 @@ fn far_actors_tick_less_often_and_the_budget_defers() {
     ai.config.budget = std::time::Duration::ZERO;
     let (_, s) = ai.tick(frame(&nav), &mut host);
     assert_eq!(s.deferred, 8);
+}
+
+#[test]
+fn an_actor_placed_far_above_the_navmesh_stays_put() {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    // On a ledge 300 units over the floor, with no navmesh of its own.
+    ai.add(spec(Vec3::new(1500.0, 1500.0, 300.0)));
+    let r = run(&mut ai, &nav, None, 10.0, 0.5, 120.0);
+    assert_eq!(r.lowest_z, 300.0, "never dropped to the floor");
+    let a = &ai.actors()[0];
+    assert_eq!(a.stats.walked, 0.0);
+    assert_eq!(a.stats.rescues, 0);
+}
+
+#[test]
+fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
+    // A wall from x 1000 to 2000, y 500 to 2500.
+    let nav = floor_nav_with(|x, y| (10..20).contains(&x) && (5..25).contains(&y));
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(500.0, 1500.0, 0.0));
+    s.packages = vec![Package {
+        id: gid(0x202),
+        edid: "TravelToBar".into(),
+        procedure: ProcedureKind::Travel,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(BAR)),
+            radius: 0.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+    }];
+    ai.add(s);
+    // The bar is behind the wall; a game hour is plenty at time scale 20.
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(2500.0, 1500.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    for k in 0..60 * 120 {
+        let time =
+            GameTime::from_days_since_start((10.0 + f64::from(k) / 60.0 * 20.0 / 3600.0) / 24.0);
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    }
+    let a = &ai.actors()[0];
+    assert!(
+        a.feet()
+            .truncate()
+            .distance(glam::Vec2::new(2500.0, 1500.0))
+            <= 64.0,
+        "stalled at {:?}",
+        a.feet()
+    );
+    // Around a corner of the wall: about 1118 + 1000 + 1118.
+    assert!(a.stats.walked < 3600.0, "walked {}", a.stats.walked);
+    assert_eq!(a.stats.path_failures, 0);
 }

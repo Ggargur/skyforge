@@ -8,7 +8,8 @@
 //!   is nearest the point among those containing it in plan view, else the
 //!   nearest triangle within [`LOCATE_REACH`]);
 //! - [`NavWorld::find_path`]: A* over triangles, then string pulling
-//!   ([`funnel`]) through the edges crossed;
+//!   ([`funnel`]) through the edges crossed, the turning points then
+//!   moved [`CORNER_CLEARANCE`] off the corners they wrap;
 //! - [`NavWorld::random_point`]: a point on the navmesh near a centre.
 //!
 //! # A*
@@ -45,6 +46,9 @@ pub const LOCATE_REACH: f32 = 192.0;
 /// feet hover a little over the floor and the navmesh is only an
 /// approximation of the collision.
 pub const STAND_TOLERANCE: f32 = 96.0;
+/// How far (game units) a path's turning points are kept from the corner
+/// they wrap. TODO(unverified): about a capsule radius (22).
+pub const CORNER_CLEARANCE: f32 = 24.0;
 
 /// Where a triangle edge leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,11 +459,38 @@ impl NavWorld {
             }
         }
         portals.push((to, to));
+        let mut points = funnel(&portals);
+        self.clear_corners(&mut points);
         Ok(Path {
-            points: funnel(&portals),
+            points,
             triangles: tris.len(),
             expanded,
         })
+    }
+
+    /// Moves each turning point of a pulled string [`CORNER_CLEARANCE`]
+    /// away from the corner it wraps (along the outside of the turn), when
+    /// the moved point is still on the navmesh at the same height, so
+    /// walkers do not graze walls and leave the navmesh.
+    fn clear_corners(&self, points: &mut [Vec3]) {
+        for i in 1..points.len().saturating_sub(1) {
+            let (a, c, b) = (points[i - 1], points[i], points[i + 1]);
+            let d1 = (c - a).truncate().normalize_or_zero();
+            let d2 = (b - c).truncate().normalize_or_zero();
+            // Nearly straight on: nothing to wrap.
+            if (d1 - d2).length() < 0.05 {
+                continue;
+            }
+            let out = (d1 - d2).normalize_or_zero();
+            let moved = c + (out * CORNER_CLEARANCE).extend(0.0);
+            if let Some((t, p)) = self.locate(moved + Vec3::Z * 32.0)
+                && p.truncate().distance(moved.truncate()) < 1.0
+                && let Some(z) = self.height_on(t, moved.truncate())
+                && (z - c.z).abs() <= STAND_TOLERANCE
+            {
+                points[i] = Vec3::new(moved.x, moved.y, z);
+            }
+        }
     }
 
     /// A* over triangles: the triangles from `start` to `goal` and the

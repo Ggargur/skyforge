@@ -45,7 +45,7 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, MoveInput, Movement, Player, PlayerConfig, STEP};
 
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
-use crate::navmesh::{NavWorld, PathError, PathLimits};
+use crate::navmesh::{NavWorld, PathError, PathLimits, STAND_TOLERANCE};
 use crate::package::{Location, Package, Target, select};
 use crate::procedure::{Activity, MoveStatus, Order, ProcInput, Procedure};
 use crate::rng::Rng;
@@ -53,6 +53,10 @@ use crate::time::GameTime;
 
 /// A capsule this far (game units) below the navmesh is put back on it.
 pub const RESCUE_DEPTH: f32 = 128.0;
+
+/// A navmesh-only actor stepping at most this far (game units) off the
+/// navmesh slides to its nearest point instead of stopping.
+pub const SLIDE: f32 = 16.0;
 
 /// Tuning of the AI tick (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -584,11 +588,23 @@ fn tick_actor(
             };
             let step = along * speed * dt;
             let next = *at + step.extend(0.0);
-            // Stay on the navmesh: snap to its plane, refuse to leave it.
+            // Stay on the navmesh: snap to its plane, refuse to leave it
+            // or to drop to a floor far from the feet (an actor placed
+            // where no navmesh is stays put).
             match f.nav.locate(next + Vec3::Z * 32.0) {
                 Some((t, p)) if p.truncate().distance(next.truncate()) < 1.0 => {
                     let z = f.nav.height_on(t, next.truncate()).unwrap_or(p.z);
-                    *at = Vec3::new(next.x, next.y, z);
+                    if (z - at.z).abs() <= STAND_TOLERANCE {
+                        *at = Vec3::new(next.x, next.y, z);
+                    }
+                }
+                // Just off an edge (path corners lie on the boundary):
+                // slide along it.
+                Some((_, p))
+                    if p.truncate().distance(next.truncate()) <= SLIDE
+                        && (p.z - at.z).abs() <= STAND_TOLERANCE =>
+                {
+                    *at = p;
                 }
                 _ if f.nav.is_empty() => *at = next,
                 _ => {}

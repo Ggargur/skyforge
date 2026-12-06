@@ -118,10 +118,13 @@ fn path_bends_round_a_wall_at_its_corner() {
     let to = Vec3::new(850.0, 50.0, 0.0);
     let p = w.find_path(from, to, PathLimits::default()).expect("path");
     assert_on_mesh(&w, from, &p.points);
-    // It turns at the wall's top corners (400,800) and (500,800).
+    // It turns at the wall's top corners (400,800) and (500,800), kept
+    // clear of them by the corner clearance, outside the wall.
     for corner in [Vec3::new(400.0, 800.0, 0.0), Vec3::new(500.0, 800.0, 0.0)] {
         assert!(
-            p.points.iter().any(|q| q.distance(corner) < 1e-3),
+            p.points.iter().any(|q| {
+                (q.distance(corner) - sky_ai::navmesh::CORNER_CLEARANCE).abs() < 1e-2 && q.y > 800.0
+            }),
             "{corner:?} not in {:?}",
             p.points
         );
