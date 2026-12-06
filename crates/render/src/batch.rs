@@ -81,6 +81,36 @@ impl InstanceRaw {
     }
 }
 
+/// Skin tone and hair colour of an actor, each packed as RGBA8 (gamma
+/// encoded, alpha 255) or 0 when not set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ActorTint {
+    pub skin: u32,
+    pub hair: u32,
+}
+
+impl ActorTint {
+    pub fn new(skin: Option<[f32; 3]>, hair: Option<[f32; 3]>) -> ActorTint {
+        ActorTint {
+            skin: Self::pack(skin),
+            hair: Self::pack(hair),
+        }
+    }
+
+    fn pack(c: Option<[f32; 3]>) -> u32 {
+        c.map_or(0, |c| {
+            let b = c.map(|x| {
+                if x.is_finite() {
+                    (x.clamp(0.0, 1.0) * 255.0).round() as u8
+                } else {
+                    0
+                }
+            });
+            u32::from_le_bytes([b[0], b[1], b[2], 255])
+        })
+    }
+}
+
 /// One skinned shape of an actor to draw once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkinnedItem {
@@ -92,6 +122,7 @@ pub struct SkinnedItem {
     pub palette: u32,
     /// Weight morph factor (see [`crate::skin::morph_factor`]).
     pub morph: f32,
+    pub tint: ActorTint,
     /// Index ranges to draw (visible partitions).
     pub ranges: Vec<Range<u32>>,
     pub blended: bool,
@@ -99,25 +130,27 @@ pub struct SkinnedItem {
     pub center: Vec3,
 }
 
-/// Per-instance data of a skinned draw: model matrix, palette base and
-/// morph factor (80 bytes).
+/// Per-instance data of a skinned draw: model matrix, palette base, morph
+/// factor and the packed skin tone and hair colour (80 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct SkinnedInstanceRaw {
     pub model: [[f32; 4]; 4],
     pub palette: u32,
     pub morph: f32,
-    pub _pad: [u32; 2],
+    pub skin: u32,
+    pub hair: u32,
 }
 
 impl SkinnedInstanceRaw {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
         5 => Float32x4,
         6 => Float32x4,
         7 => Float32x4,
         8 => Float32x4,
         12 => Uint32,
         13 => Float32,
+        14 => Uint32x2,
     ];
 
     pub fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -188,7 +221,8 @@ impl FramePlan {
                 model: d.transform.to_cols_array_2d(),
                 palette: d.palette,
                 morph: d.morph,
-                _pad: [0; 2],
+                skin: d.tint.skin,
+                hair: d.tint.hair,
             });
             self.skinned.push(SkinnedBatch {
                 mesh: d.mesh,
@@ -279,6 +313,7 @@ mod tests {
             transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
             palette: mesh * 10,
             morph: 0.5,
+            tint: ActorTint::new(Some([1.0, 0.5, 0.0]), None),
             ranges: std::iter::once(0..3).collect(),
             blended,
             center: Vec3::new(x, 0.0, 0.0),
@@ -303,7 +338,20 @@ mod tests {
         let first = &p.skinned_instances[p.skinned[0].instance as usize];
         assert_eq!((first.palette, first.morph), (30, 0.5));
         assert_eq!(size_of::<SkinnedInstanceRaw>(), 80);
+        assert_eq!(
+            (first.skin.to_le_bytes(), first.hair),
+            ([255, 128, 0, 255], 0),
+            "skin tone packed as RGBA8, no hair colour"
+        );
         assert_eq!(p.draw_count(), 4);
+    }
+
+    #[test]
+    fn tints_pack_as_rgba8_and_unset_is_zero() {
+        assert_eq!(ActorTint::new(None, None), ActorTint::default());
+        let t = ActorTint::new(Some([2.0, -1.0, f32::NAN]), Some([0.0, 0.2, 1.0]));
+        assert_eq!(t.skin.to_le_bytes(), [255, 0, 0, 255], "clamped, NaN is 0");
+        assert_eq!(t.hair.to_le_bytes(), [0, 51, 255, 255]);
     }
 
     #[test]

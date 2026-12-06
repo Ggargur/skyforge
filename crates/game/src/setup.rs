@@ -146,10 +146,11 @@ pub fn load_cell_with(
         let world = World::open(data, &names).context("indexing plugins");
         (world, vfs.join())
     });
-    let world = Arc::new(world?);
+    let vfs = Arc::new(vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??);
+    // NPCs without a FaceGen head file get one built from head parts.
+    let world = Arc::new(world?.with_asset_probe(crate::load::asset_probe(&vfs)));
     // Load doors look cells up from the frame loop: build the tables here.
     world.prepare_lookups();
-    let vfs = vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??;
     let id = world
         .interior_id(cell)
         .ok_or_else(|| anyhow!("no interior cell {cell}"))
@@ -162,7 +163,7 @@ pub fn load_cell_with(
         water: data.water.clone(),
         mesh_water: crate::water::default_style(&world),
         edid: data.edid.clone(),
-        vfs: Arc::new(vfs),
+        vfs,
         instances: data.instances.clone(),
         refs: data.refs.clone(),
         world,

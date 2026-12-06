@@ -50,6 +50,8 @@ const TWO_SIDED: u32 = 256u;
 const FOG_TO_BLACK: u32 = 512u;
 const TINT: u32 = 1024u;
 const SPEC_MAP: u32 = 2048u;
+const FACE_TINT: u32 = 4096u;
+const SKIN_TINT: u32 = 8192u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -58,6 +60,8 @@ const SPEC_MAP: u32 = 2048u;
 @group(1) @binding(2) var t_normal: texture_2d<f32>;
 @group(1) @binding(3) var t_glow: texture_2d<f32>;
 @group(1) @binding(4) var s_tex: sampler;
+// Face tint map (texture slot 6 of face shaders), neutral grey otherwise.
+@group(1) @binding(5) var t_tint: texture_2d<f32>;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -82,14 +86,39 @@ struct VsOut {
     @location(5) r0: vec3<f32>,
     @location(6) r1: vec3<f32>,
     @location(7) r2: vec3<f32>,
+    // Actor skin tone and hair colour (alpha 1 when set), per instance.
+    @location(8) @interpolate(flat) skin: vec4<f32>,
+    @location(9) @interpolate(flat) hair: vec4<f32>,
 };
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
+// An instance tint (RGBA8, gamma encoded; 0 = not set) as RGB plus a
+// "set" alpha.
+fn tint_color(packed: u32) -> vec4<f32> {
+    if packed == 0u {
+        return vec4<f32>(0.0);
+    }
+    var rgb = unpack4x8unorm(packed).rgb;
+    if frame.counts.y == 1u {
+        rgb = srgb_to_linear(rgb);
+    }
+    return vec4<f32>(rgb, 1.0);
+}
+
+// Overlay blend per channel; twin of `overlay` in material.rs.
+fn overlay(base: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
+    return select(
+        vec3<f32>(1.0) - 2.0 * (vec3<f32>(1.0) - base) * (vec3<f32>(1.0) - tint),
+        2.0 * base * tint,
+        base < vec3<f32>(0.5),
+    );
+}
+
 // Shared vertex stage: `model` takes the vertex to world space.
-fn shade_vertex(model: mat4x4<f32>, position: vec3<f32>, normal: vec3<f32>, tangent: vec4<f32>, uv: vec2<f32>, color: vec4<f32>) -> VsOut {
+fn shade_vertex(model: mat4x4<f32>, position: vec3<f32>, normal: vec3<f32>, tangent: vec4<f32>, uv: vec2<f32>, color: vec4<f32>, skin: u32, hair: u32) -> VsOut {
     let rot = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
     let world = model * vec4<f32>(position, 1.0);
     var o: VsOut;
@@ -109,13 +138,15 @@ fn shade_vertex(model: mat4x4<f32>, position: vec3<f32>, normal: vec3<f32>, tang
     o.r0 = model[0].xyz;
     o.r1 = model[1].xyz;
     o.r2 = model[2].xyz;
+    o.skin = tint_color(skin);
+    o.hair = tint_color(hair);
     return o;
 }
 
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    return shade_vertex(model, v.position, v.normal, v.tangent, v.uv, v.color);
+    return shade_vertex(model, v.position, v.normal, v.tangent, v.uv, v.color, 0u, 0u);
 }
 
 // GPU skinning: the bone palette of every drawn actor shape, `B * S` per
@@ -137,6 +168,8 @@ struct VsSkinnedIn {
     @location(11) morph: vec3<f32>,
     @location(12) palette: u32,
     @location(13) morph_factor: f32,
+    // Packed skin tone and hair colour.
+    @location(14) tints: vec2<u32>,
 };
 
 @vertex
@@ -155,7 +188,7 @@ fn vs_skinned(v: VsSkinnedIn) -> VsOut {
     }
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * skin;
     let position = v.position + v.morph * v.morph_factor;
-    return shade_vertex(model, position, v.normal, v.tangent, v.uv, v.color);
+    return shade_vertex(model, position, v.normal, v.tangent, v.uv, v.color, v.tints.x, v.tints.y);
 }
 
 fn alpha_passes(func: u32, a: f32, t: f32) -> bool {
@@ -218,10 +251,23 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let diffuse = textureSample(t_diffuse, s_tex, in.uv);
     let nmap = textureSample(t_normal, s_tex, in.uv);
     let glow = textureSample(t_glow, s_tex, in.uv);
+    let face_tint = textureSample(t_tint, s_tex, in.uv);
 
     var base = diffuse;
+    // Skin: the baked face tint map of a FaceGen head, else the actor's
+    // skin tone (QNAM), overlaid on the diffuse map.
+    if has(FACE_TINT) {
+        base = vec4<f32>(overlay(base.rgb, face_tint.rgb), base.a);
+    } else if has(SKIN_TINT) && in.skin.a > 0.0 {
+        base = vec4<f32>(overlay(base.rgb, in.skin.rgb), base.a);
+    }
     if has(TINT) {
-        base = vec4<f32>(base.rgb * unpack4x8unorm(mat.flags.z).rgb, base.a);
+        // Hair: the actor's hair colour when it has one, else the NIF's.
+        var hair = unpack4x8unorm(mat.flags.z).rgb;
+        if in.hair.a > 0.0 {
+            hair = in.hair.rgb;
+        }
+        base = vec4<f32>(base.rgb * hair, base.a);
     }
     if has(VERTEX_COLORS) {
         base = vec4<f32>(base.rgb * in.color.rgb, base.a);

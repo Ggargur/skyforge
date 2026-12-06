@@ -33,7 +33,26 @@
 //! * **Head.** The FaceGen head NIF of the NPC that provides the traits:
 //!   `meshes/actors/character/facegendata/facegeom/<plugin>/<id>.nif`, the
 //!   plugin that defines the NPC and its FormID without the load-order
-//!   byte, as eight hex digits.
+//!   byte, as eight hex digits. FaceGen files live under the plugin that
+//!   defines the NPC (the originating master), not the one that last
+//!   overrides it; the path is built from the defining plugin on purpose.
+//! * **Head parts** (when the FaceGen file does not exist, as for generic
+//!   and leveled NPCs): the head is built from `HDPT` records. The NPC's
+//!   own `PNAM` parts come first, then the race's default parts for the
+//!   sex (`RACE` head data) of the types the NPC lacks and every head
+//!   needs: face, mouth (type 0) and eyes. Default hair, eyebrows and the
+//!   rest are not added (a bald NPC stays bald). A part's `HNAM` extra
+//!   parts follow it (each part once). A part draws with its `TNAM`
+//!   texture set, the face with the race's default face texture when it has
+//!   none; texture set entry `TX00..TX07` replaces the NIF texture slot
+//!   `0, 1, 5, 2, 3, 4, 6, 7` (checked on vanilla sets: `TX02` is the
+//!   environment mask of the eyes, `TX03` the skin's subsurface map, `TX04`
+//!   the detail map). Hair colour is the NPC's `HCLF`, else the race's for
+//!   the sex.
+//! * **Skin tone.** The NPC's `QNAM` (it equals the colour of the skin tone
+//!   tint layer, `TINC` of the layer with `TINV` 100, in vanilla NPCs) is
+//!   handed to the renderer, which applies it to skin shapes (see
+//!   `sky_render::skin`).
 //! * **Size.** Height is the NPC's `NAM6` times the race's height for the
 //!   sex; weight (`NAM7`, 0..=100) becomes the 0..=1 morph between the
 //!   `_0` and `_1` meshes of addons with the weight slider enabled.
@@ -53,18 +72,21 @@
 //! (the original rolls at random), [`PICK_LEVEL`], the first-wins rule for
 //! conflicting outfit items, the armor-race fallback order, applying the
 //! race height on top of `NAM6`, and the partition-to-slot mapping (see the
-//! renderer's `actor` module). Head parts other than the FaceGen NIF (NPCs
-//! without FaceGen data) and inventory armor beyond the outfit are not
-//! assembled yet.
+//! renderer's `actor` module), the head part defaults (which types the race
+//! supplies), the armor addon priority tie-break and the female to male
+//! model fallback of addons (see [`fitting_addons`]). Inventory armor beyond
+//! the outfit is not assembled yet.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
-use sky_records::actors::template_flags;
+use sky_records::actors::{HeadPartType, TriKind, template_flags};
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::LVL_FROM_ALL_LEVELS;
-use sky_records::{Arma, Armo, FormRef, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView};
+use sky_records::{
+    Arma, Armo, Clfm, FormRef, Hdpt, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView, Txst,
+};
 
 use crate::index::World;
 use crate::scene::normalize_model_path;
@@ -90,6 +112,14 @@ pub struct NpcInfo {
     pub weight: f32,
     /// FaceGen head NIF (normalised path).
     pub facegen: Option<String>,
+    /// `PNAM` head parts, in file order.
+    pub head_parts: Vec<GlobalFormId>,
+    /// `HCLF` (`CLFM`).
+    pub hair_color: Option<GlobalFormId>,
+    /// `QNAM`: the skin tone.
+    pub skin_tone: Option<[f32; 3]>,
+    /// `NAM9` face morph values.
+    pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
 }
 
 /// A `RACE`, reduced.
@@ -102,6 +132,12 @@ pub struct RaceInfo {
     pub skeletons: [Option<String>; 2],
     /// Height multipliers, male then female.
     pub height: [f32; 2],
+    /// Default head parts (`HDPT`), male then female.
+    pub head_parts: [Vec<GlobalFormId>; 2],
+    /// Default face texture set (`TXST`), male then female.
+    pub face_texture: [Option<GlobalFormId>; 2],
+    /// Default hair colour (`CLFM`), male then female.
+    pub hair_color: [Option<GlobalFormId>; 2],
 }
 
 /// An `ARMO`, reduced.
@@ -121,6 +157,8 @@ pub struct AddonInfo {
     /// to male).
     pub models: [Option<String>; 2],
     pub weight_slider: [bool; 2],
+    /// `DNAM` priority, male then female.
+    pub priority: [u8; 2],
 }
 
 impl AddonInfo {
@@ -148,13 +186,49 @@ pub enum Form {
     Addon(AddonInfo),
     Outfit(Vec<GlobalFormId>),
     LeveledItem(LeveledInfo),
+    HeadPart(HeadPartInfo),
+    TextureSet(TextureSetInfo),
+    /// A `CLFM` colour, RGB 0..=1.
+    Color([f32; 3]),
 }
+
+/// An `HDPT`, reduced.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HeadPartInfo {
+    pub part_type: HeadPartType,
+    /// Normalised NIF path.
+    pub model: Option<String>,
+    /// `DATA` flags.
+    pub flags: u8,
+    pub extra_parts: Vec<GlobalFormId>,
+    pub texture_set: Option<GlobalFormId>,
+    /// Normalised base morph file (`.tri`, `meshes/...`).
+    pub tri: Option<String>,
+    /// Normalised chargen morph file.
+    pub chargen_tri: Option<String>,
+}
+
+/// A `TXST`, reduced: normalised `textures/...` paths of `TX00..TX07`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextureSetInfo {
+    pub textures: [Option<String>; 8],
+}
+
+/// The NIF texture slot a `TXST` entry (`TX00..TX07`) replaces.
+pub const TXST_NIF_SLOT: [u8; 8] = [0, 1, 5, 2, 3, 4, 6, 7];
 
 /// Record lookup for [`resolve_appearance`].
 pub trait ActorRecords {
     /// The winning record `id`, reduced; `None` when missing, of another
     /// type, or undecodable.
     fn form(&self, id: GlobalFormId) -> Option<Form>;
+
+    /// Whether the asset `path` (normalised) exists; used to tell NPCs with
+    /// a FaceGen head from those without. Without a way to know, every
+    /// path exists.
+    fn exists(&self, _path: &str) -> bool {
+        true
+    }
 }
 
 /// Where a part comes from.
@@ -182,6 +256,11 @@ pub struct AppearancePart {
     pub kind: PartKind,
     /// The `ARMA` it comes from (`None` for the head).
     pub addon: Option<GlobalFormId>,
+    /// Texture slot replacements `(NIF slot, normalised path)` from the
+    /// part's texture set (head parts only).
+    pub textures: Vec<(u8, String)>,
+    /// Base morph file of a head part (see `sky_world::actors` docs).
+    pub tri: Option<String>,
 }
 
 /// Everything needed to draw an actor in its rest pose.
@@ -198,6 +277,13 @@ pub struct Appearance {
     /// Scale from height: `NAM6` times the race's height.
     pub height: f32,
     pub parts: Vec<AppearancePart>,
+    /// The NPC's skin tone (`QNAM`), RGB 0..=1.
+    pub skin_tone: Option<[f32; 3]>,
+    /// Hair colour for head-part heads (`None` with a FaceGen head, which
+    /// carries it).
+    pub hair_color: Option<[f32; 3]>,
+    /// The NPC's face morph values (`NAM9`); only for head-part heads.
+    pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
 }
 
 /// The Havok rig and idle of an actor (see the module docs).
@@ -347,12 +433,16 @@ fn armor_of(db: &impl ActorRecords, id: GlobalFormId, seed: u64) -> Option<Armor
 }
 
 /// The addons of `armor` that fit `race`, else those that fit its armor
-/// race.
+/// race. Of two fitting addons whose biped slots overlap, the one with the
+/// higher `DNAM` priority for the sex is kept (the first of equal ones):
+/// the CK's description of the priority fields. Unverified against the
+/// original, as is the choice to apply it only within one armor.
 fn fitting_addons(
     db: &impl ActorRecords,
     armor: &ArmorInfo,
     race: GlobalFormId,
     armor_race: Option<GlobalFormId>,
+    sex: usize,
 ) -> Vec<(GlobalFormId, AddonInfo)> {
     let addons: Vec<(GlobalFormId, AddonInfo)> = armor
         .addons
@@ -367,13 +457,40 @@ fn fitting_addons(
         .filter(|(_, a)| a.fits(race))
         .cloned()
         .collect();
-    if !direct.is_empty() {
-        return direct;
-    }
-    match armor_race {
-        Some(r) => addons.into_iter().filter(|(_, a)| a.fits(r)).collect(),
-        None => Vec::new(),
-    }
+    let chosen = if !direct.is_empty() {
+        direct
+    } else {
+        match armor_race {
+            Some(r) => addons.into_iter().filter(|(_, a)| a.fits(r)).collect(),
+            None => Vec::new(),
+        }
+    };
+    drop_outranked(chosen, sex)
+}
+
+/// Removes addons whose slots overlap an addon of higher priority (equal
+/// priority: the earlier one stays).
+fn drop_outranked(
+    addons: Vec<(GlobalFormId, AddonInfo)>,
+    sex: usize,
+) -> Vec<(GlobalFormId, AddonInfo)> {
+    let keep: Vec<bool> = addons
+        .iter()
+        .enumerate()
+        .map(|(i, (_, a))| {
+            !addons.iter().enumerate().any(|(j, (_, b))| {
+                j != i
+                    && a.slots & b.slots != 0
+                    && (b.priority[sex], std::cmp::Reverse(j))
+                        > (a.priority[sex], std::cmp::Reverse(i))
+            })
+        })
+        .collect();
+    addons
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(a, k)| k.then_some(a))
+        .collect()
 }
 
 /// Assembles the appearance of the actor with base `base`; `seed` (the
@@ -423,31 +540,46 @@ pub fn resolve_appearance(
             hidden_slots: hidden,
             kind,
             addon: Some(id),
+            textures: Vec::new(),
+            tri: None,
         })
     };
     for a in &worn {
         let others = worn_slots & !a.slots;
-        for (id, addon) in fitting_addons(db, a, race_id, race.armor_race) {
+        for (id, addon) in fitting_addons(db, a, race_id, race.armor_race, sex) {
             parts.extend(part(id, &addon, others, PartKind::Worn));
         }
     }
     let skin = traits.skin.or(race.skin);
     if let Some(Form::Armor(skin)) = skin.and_then(|s| db.form(s)) {
-        for (id, addon) in fitting_addons(db, &skin, race_id, race.armor_race) {
+        for (id, addon) in fitting_addons(db, &skin, race_id, race.armor_race, sex) {
             if addon.slots != 0 && addon.slots & !worn_slots == 0 {
                 continue;
             }
             parts.extend(part(id, &addon, worn_slots, PartKind::Skin));
         }
     }
-    if let Some(head) = traits.facegen.clone() {
+    let facegen = traits.facegen.clone().filter(|p| db.exists(p));
+    let mut hair_color = None;
+    let mut face_morphs = None;
+    if let Some(head) = facegen {
         parts.push(AppearancePart {
             model: head,
             weighted: false,
             hidden_slots: worn_slots,
             kind: PartKind::Head,
             addon: None,
+            textures: Vec::new(),
+            tri: None,
         });
+    } else {
+        parts.extend(head_parts(db, &traits, &race, sex, worn_slots));
+        let color_of = |id: Option<GlobalFormId>| match id.and_then(|c| db.form(c)) {
+            Some(Form::Color(c)) => Some(c),
+            _ => None,
+        };
+        hair_color = color_of(traits.hair_color).or_else(|| color_of(race.hair_color[sex]));
+        face_morphs = traits.face_morphs;
     }
     Ok(Appearance {
         traits: traits_id,
@@ -457,7 +589,110 @@ pub fn resolve_appearance(
         weight: (traits.weight / 100.0).clamp(0.0, 1.0),
         height: traits.height * race.height[sex],
         parts,
+        skin_tone: traits.skin_tone,
+        hair_color,
+        face_morphs,
     })
+}
+
+/// Head part types every head needs: the race supplies them when the NPC
+/// has none of the type.
+const REQUIRED_TYPES: [HeadPartType; 3] =
+    [HeadPartType::Face, HeadPartType::Misc, HeadPartType::Eyes];
+
+/// The head of an NPC without a FaceGen file (see the module docs).
+fn head_parts(
+    db: &impl ActorRecords,
+    traits: &NpcInfo,
+    race: &RaceInfo,
+    sex: usize,
+    hidden: u32,
+) -> Vec<AppearancePart> {
+    let part_of = |id: GlobalFormId| match db.form(id) {
+        Some(Form::HeadPart(h)) => Some(h),
+        _ => None,
+    };
+    let mut ids: Vec<GlobalFormId> = traits.head_parts.clone();
+    let own: Vec<HeadPartType> = ids
+        .iter()
+        .filter_map(|&i| part_of(i).map(|h| h.part_type))
+        .collect();
+    for &d in &race.head_parts[sex] {
+        if let Some(h) = part_of(d)
+            && REQUIRED_TYPES.contains(&h.part_type)
+            && !own.contains(&h.part_type)
+        {
+            ids.push(d);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut queue: std::collections::VecDeque<GlobalFormId> = ids.into();
+    // Each part, then its extras, depth first; `seen` ends loops.
+    let mut stack: Vec<GlobalFormId> = Vec::new();
+    while let Some(next) = queue.pop_front() {
+        stack.push(next);
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) || seen.len() > 64 {
+                continue;
+            }
+            let Some(h) = part_of(id) else { continue };
+            stack.extend(h.extra_parts.iter().rev());
+            let Some(model) = h.model.clone() else {
+                continue;
+            };
+            let set = h.texture_set.or_else(|| {
+                (h.part_type == HeadPartType::Face)
+                    .then_some(race.face_texture[sex])
+                    .flatten()
+            });
+            out.push(AppearancePart {
+                model,
+                weighted: false,
+                hidden_slots: hidden,
+                kind: PartKind::Head,
+                addon: None,
+                textures: set.map(|s| texture_overrides(db, s)).unwrap_or_default(),
+                tri: h.tri.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// The slot replacements of a texture set.
+fn texture_overrides(db: &impl ActorRecords, set: GlobalFormId) -> Vec<(u8, String)> {
+    let Some(Form::TextureSet(t)) = db.form(set) else {
+        return Vec::new();
+    };
+    t.textures
+        .iter()
+        .zip(TXST_NIF_SLOT)
+        .filter_map(|(path, slot)| Some((slot, path.clone()?)))
+        .collect()
+}
+
+/// `textures/...` path of a texture set entry (they are stored relative to
+/// `textures`, with backslashes).
+pub fn normalize_texture_path(raw: &str) -> String {
+    let mut p: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    while p.starts_with('/') {
+        p.remove(0);
+    }
+    if !p.starts_with("textures/") {
+        p.insert_str(0, "textures/");
+    }
+    p
 }
 
 /// A placed actor (`ACHR`) with its appearance.
@@ -495,6 +730,7 @@ impl World<'_> {
         ))
     }
 
+    /// The record reduced for appearance assembly.
     fn reduce(&self, id: GlobalFormId) -> Option<Form> {
         self.with_record(id, |info, body| {
             let resolve = |r: FormRef| -> Option<GlobalFormId> {
@@ -536,8 +772,38 @@ impl World<'_> {
                         height: n.height.unwrap_or(1.0),
                         weight: n.weight.unwrap_or(0.0),
                         facegen: self.facegen_path(id),
+                        head_parts: resolve_all(&n.head_parts),
+                        hair_color: n.hair_color.and_then(resolve),
+                        skin_tone: n.texture_lighting,
+                        face_morphs: n.face_morphs,
                     })
                 }
+                b"HDPT" => {
+                    let h = decode::<Hdpt>(body)?;
+                    let tri = |k| h.tri_file(k).map(normalize_model_path);
+                    Form::HeadPart(HeadPartInfo {
+                        part_type: h.part_type.unwrap_or_default(),
+                        model: model(&h.model),
+                        flags: h.flags.unwrap_or(0),
+                        extra_parts: resolve_all(&h.extra_parts),
+                        texture_set: h.texture_set.and_then(resolve),
+                        tri: tri(TriKind::Tri),
+                        chargen_tri: tri(TriKind::Chargen),
+                    })
+                }
+                b"TXST" => {
+                    let t = decode::<Txst>(body)?;
+                    let path = |i: usize| {
+                        t.textures[i]
+                            .as_deref()
+                            .filter(|p| !p.trim().is_empty())
+                            .map(normalize_texture_path)
+                    };
+                    Form::TextureSet(TextureSetInfo {
+                        textures: std::array::from_fn(path),
+                    })
+                }
+                b"CLFM" => Form::Color(decode::<Clfm>(body)?.rgb()?),
                 b"LVLN" => {
                     let l = decode::<Lvln>(body)?;
                     Form::LeveledNpc(leveled(l.flags, l.chance_none, &l.entries))
@@ -553,6 +819,18 @@ impl World<'_> {
                         armor_race: r.armor_race.and_then(resolve),
                         skeletons: [model(&r.skeletons[0]), model(&r.skeletons[1])],
                         height: [r.height(false), r.height(true)],
+                        head_parts: [
+                            resolve_all(r.head_parts(false)),
+                            resolve_all(r.head_parts(true)),
+                        ],
+                        face_texture: [
+                            r.default_face_texture(false).and_then(resolve),
+                            r.default_face_texture(true).and_then(resolve),
+                        ],
+                        hair_color: [
+                            r.hair_color(false).and_then(resolve),
+                            r.hair_color(true).and_then(resolve),
+                        ],
                     })
                 }
                 b"ARMO" => {
@@ -574,6 +852,7 @@ impl World<'_> {
                         additional_races: resolve_all(&a.additional_races),
                         models: [model(&a.models[0]), model(&a.models[1])],
                         weight_slider: [slider(0), slider(1)],
+                        priority: [a.priority(false), a.priority(true)],
                     })
                 }
                 b"OTFT" => Form::Outfit(resolve_all(&decode::<Otft>(body)?.items)),
@@ -592,6 +871,10 @@ fn decode<'a, V: RecordView<'a>>(body: &'a RecordBody<'_>) -> Option<V> {
 impl ActorRecords for World<'_> {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
         self.reduce(id)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.asset_probe.as_ref().is_none_or(|probe| probe(path))
     }
 }
 

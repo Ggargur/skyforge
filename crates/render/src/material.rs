@@ -195,6 +195,24 @@ pub struct TextureSlots {
 }
 
 impl TextureSlots {
+    /// Replaces slot `i` (0..=7); other indices are ignored.
+    pub fn set_slot(&mut self, i: u8, path: String) {
+        let slot = match i {
+            0 => &mut self.diffuse,
+            1 => &mut self.normal,
+            2 => &mut self.glow,
+            3 => &mut self.height,
+            4 => &mut self.envmap,
+            5 => &mut self.env_mask,
+            6 => &mut self.inner,
+            7 => &mut self.backlight,
+            _ => return,
+        };
+        *slot = Some(path);
+    }
+}
+
+impl TextureSlots {
     pub fn from_set(set: &BSShaderTextureSet) -> TextureSlots {
         let at = |i: usize| set.textures.get(i).and_then(|s| texture_path(s));
         TextureSlots {
@@ -493,7 +511,7 @@ impl Material {
     ///
     /// [`mask_texture`]: Self::mask_texture
     fn spec_map(&self) -> bool {
-        !self.glow_map && self.model_space_normals && self.textures.backlight.is_some()
+        !self.glow_map && self.model_space_normals
     }
 
     /// The texture bound next to diffuse and normal: the glow map when the
@@ -501,6 +519,12 @@ impl Material {
     /// holds no specular), the specular map in slot 7 (`_s.dds` on skin).
     /// Unverified: slot 7 as the model-space specular map follows NifSkope's
     /// slot naming; the mask is read from the red channel.
+    ///
+    /// A model-space material without a slot 7 texture has no specular
+    /// source at all: its mask is 0 (the binding falls back to black). The
+    /// vanilla female hands (`femalehands_*.nif`, gloss 80, strength 1) are
+    /// such shapes; a full mask there drew the bright golden specks on
+    /// fingertips and hands (#66, #70).
     pub fn mask_texture(&self) -> Option<&str> {
         if self.glow_map {
             self.textures.glow.as_deref()
@@ -509,6 +533,24 @@ impl Material {
         } else {
             None
         }
+    }
+
+    /// The face tint map the face shader type (`BSLightingShaderProperty`
+    /// type 4) takes from texture slot 6; the FaceGen heads' tint is baked
+    /// per NPC.
+    pub fn face_tint_texture(&self) -> Option<&str> {
+        if self.shader_type == SHADER_FACE_TINT {
+            self.textures.inner.as_deref()
+        } else {
+            None
+        }
+    }
+
+    /// Whether the actor's skin tone applies: skin tint shapes (type 5) and
+    /// face shapes without a tint map of their own (type 4, head parts).
+    fn takes_skin_tone(&self) -> bool {
+        self.shader_type == SHADER_SKIN_TINT
+            || (self.shader_type == SHADER_FACE_TINT && self.face_tint_texture().is_none())
     }
 
     /// Shader parameters; colours are converted for `space`.
@@ -540,6 +582,11 @@ impl Material {
         );
         set(self.tint.is_some(), material_flags::TINT);
         set(self.spec_map(), material_flags::SPEC_MAP);
+        set(
+            self.face_tint_texture().is_some(),
+            material_flags::FACE_TINT,
+        );
+        set(self.takes_skin_tone(), material_flags::SKIN_TINT);
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -584,6 +631,43 @@ pub mod material_flags {
     pub const TINT: u32 = 1024;
     /// The third texture is a specular mask (red), not a glow map.
     pub const SPEC_MAP: u32 = 2048;
+    /// Binding 5 is the face tint map, blended over the diffuse colour.
+    pub const FACE_TINT: u32 = 4096;
+    /// The actor's skin tone (instance data) is blended over the diffuse
+    /// colour.
+    pub const SKIN_TINT: u32 = 8192;
+}
+
+/// `BSLightingShaderProperty` type 4: face tint (FaceGen heads and head
+/// parts).
+pub const SHADER_FACE_TINT: u32 = 4;
+/// `BSLightingShaderProperty` type 5: skin tint (bodies, hands, feet).
+pub const SHADER_SKIN_TINT: u32 = 5;
+
+/// How skin tints combine with the diffuse colour: the overlay blend,
+/// per channel (`2ab` below 0.5, `1 - 2(1-a)(1-b)` above), on gamma-space
+/// values. Twin of `overlay` in `shader.wgsl`.
+///
+/// Why overlay: vanilla skin diffuse maps are dark and neutral (the male
+/// head averages 0.30, the hands 0.30/0.25/0.23, never above 0.43) and the
+/// tint colours (`QNAM`, the baked face tint maps) are mid-dark too (0.44
+/// 0.34 0.27 for a Redguard woman). A plain multiply would make skin darker
+/// than either; overlay doubles the product in this range, which gives body
+/// and head the same brightness at the neck. Unverified against the
+/// original, which is not documented.
+pub fn overlay(base: [f32; 3], tint: [f32; 3]) -> [f32; 3] {
+    let f = |a: f32, b: f32| {
+        if a < 0.5 {
+            2.0 * a * b
+        } else {
+            1.0 - 2.0 * (1.0 - a) * (1.0 - b)
+        }
+    };
+    [
+        f(base[0], tint[0]),
+        f(base[1], tint[1]),
+        f(base[2], tint[2]),
+    ]
 }
 
 /// Per-material uniform block (80 bytes, `vec4` aligned).
@@ -952,6 +1036,79 @@ mod tests {
         );
         assert_eq!(glow.mask_texture(), Some("textures/g.dds"));
         assert_eq!(glow.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
+    }
+
+    #[test]
+    fn face_tint_map_and_skin_tone_follow_the_shader_type() {
+        let tex = set(&["d.dds", "n.dds", "", "", "", "", "tint.dds", "s.dds"]);
+        let mk = |t: u32, set: Option<&BSShaderTextureSet>| {
+            let mut l = lighting(0, 0);
+            l.shader_type = t;
+            Material::from_lighting(&l, set, None)
+        };
+        let flags = |m: &Material| m.uniform(G).flags[0];
+        // Type 4 with slot 6: the tint map, not the actor's skin tone.
+        let face = mk(4, Some(&tex));
+        assert_eq!(face.face_tint_texture(), Some("textures/tint.dds"));
+        assert_ne!(flags(&face) & material_flags::FACE_TINT, 0);
+        assert_eq!(flags(&face) & material_flags::SKIN_TINT, 0);
+        // Type 4 without one (a head part): skin tone.
+        let part = mk(4, Some(&set(&["d.dds", "n.dds"])));
+        assert_eq!(part.face_tint_texture(), None);
+        assert_eq!(flags(&part) & material_flags::FACE_TINT, 0);
+        assert_ne!(flags(&part) & material_flags::SKIN_TINT, 0);
+        // Skin tint shapes take the skin tone.
+        assert_ne!(flags(&mk(5, Some(&tex))) & material_flags::SKIN_TINT, 0);
+        // Slot 6 of other types is not a face tint (multilayer parallax).
+        for t in [0, 1, 6, 11] {
+            let m = mk(t, Some(&tex));
+            assert_eq!(m.face_tint_texture(), None, "type {t}");
+            assert_eq!(
+                flags(&m) & (material_flags::FACE_TINT | material_flags::SKIN_TINT),
+                0,
+                "type {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlay_blends_dark_skin_up_and_keeps_grey_neutral() {
+        // Below 0.5 it doubles the product, above it screens.
+        assert_eq!(overlay([0.3, 0.25, 0.0], [0.5, 0.4, 1.0]), [0.3, 0.2, 0.0]);
+        let o = overlay([0.8, 1.0, 0.5], [0.5, 0.2, 0.2]);
+        assert!((o[0] - 0.8).abs() < 1e-6, "mid grey tint is neutral");
+        assert!((o[1] - 1.0).abs() < 1e-6);
+        assert!((o[2] - 0.2).abs() < 1e-6);
+        // Vanilla Redguard woman: hand diffuse 0.30/0.25/0.23, QNAM tone.
+        let skin = overlay([0.30, 0.25, 0.23], [0.443, 0.341, 0.267]);
+        assert!(skin[0] > 0.25 && skin[0] < 0.30);
+    }
+
+    #[test]
+    fn slots_can_be_replaced_by_index() {
+        let mut s = TextureSlots::default();
+        for i in 0..8u8 {
+            s.set_slot(i, format!("t{i}"));
+        }
+        s.set_slot(8, "ignored".into());
+        assert_eq!(s.diffuse.as_deref(), Some("t0"));
+        assert_eq!(s.env_mask.as_deref(), Some("t5"));
+        assert_eq!(s.backlight.as_deref(), Some("t7"));
+        assert_eq!(s.iter().count(), 8);
+    }
+
+    #[test]
+    fn model_space_normals_without_a_specular_map_have_no_specular() {
+        // Vanilla female hands: MSN, specular on, gloss 80, no slot 7.
+        let hands = Material::from_lighting(
+            &lighting(slsf1::SPECULAR | slsf1::MODEL_SPACE_NORMALS, 0),
+            Some(&set(&["d.dds", "n_msn.dds", "sk.dds", "", "", "", "", ""])),
+            None,
+        );
+        // The shader reads the specular mask from binding 3 (black without
+        // a texture): a full mask would make the skin a mirror.
+        assert_ne!(hands.uniform(G).flags[0] & material_flags::SPEC_MAP, 0);
+        assert_eq!(hands.mask_texture(), None);
     }
 
     #[test]

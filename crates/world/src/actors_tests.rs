@@ -18,11 +18,16 @@ const fn slot(n: u32) -> u32 {
 }
 
 #[derive(Default)]
-struct Db(HashMap<GlobalFormId, Form>);
+struct Db(HashMap<GlobalFormId, Form>, HashSet<String>);
 
 impl ActorRecords for Db {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
         self.0.get(&id).cloned()
+    }
+    /// Without a file list every path exists (like a world without a
+    /// probe); with one, only the listed paths do.
+    fn exists(&self, path: &str) -> bool {
+        self.1.is_empty() || self.1.contains(path)
     }
 }
 
@@ -37,6 +42,7 @@ fn addon(slots: u32, race: GlobalFormId, model: &str) -> Form {
         additional_races: Vec::new(),
         models: [Some(format!("meshes/{model}_1.nif")), None],
         weight_slider: [true, false],
+        priority: [0; 2],
     })
 }
 
@@ -63,6 +69,7 @@ fn world() -> Db {
                     Some("meshes/skeleton_female.nif".into()),
                 ],
                 height: [height, 1.0],
+                ..RaceInfo::default()
             }),
         );
     }
@@ -209,18 +216,19 @@ fn addons_match_the_race_then_the_armor_race() {
         additional_races: vec![NORD],
         models: [Some("meshes/boots_nord.nif".into()), None],
         weight_slider: [false; 2],
+        priority: [0; 2],
     };
     db.0.insert(id(0x402), Form::Addon(nord.clone()));
-    let picked = fitting_addons(&db, &boots, NORD, Some(DEFAULT_RACE));
+    let picked = fitting_addons(&db, &boots, NORD, Some(DEFAULT_RACE), 0);
     assert_eq!(picked.len(), 1, "an exact race match wins");
     assert_eq!(picked[0].0, id(0x402));
 
     nord.additional_races.clear();
     db.0.insert(id(0x402), Form::Addon(nord));
-    let picked = fitting_addons(&db, &boots, NORD, Some(DEFAULT_RACE));
+    let picked = fitting_addons(&db, &boots, NORD, Some(DEFAULT_RACE), 0);
     assert_eq!(picked.len(), 1, "falls back to the armor race");
     assert_eq!(picked[0].0, id(0x401));
-    assert!(fitting_addons(&db, &boots, NORD, None).is_empty());
+    assert!(fitting_addons(&db, &boots, NORD, None, 0).is_empty());
 }
 
 #[test]
@@ -422,4 +430,315 @@ fn humans_loop_their_project_idle_and_creatures_keep_the_rest_pose() {
         idle_animation("meshes/actors/draugr/character assets/skeleton.nif", false),
         None
     );
+}
+
+// --- Head parts, skin tone and hair colour (#64, #65) ---
+
+const FACE: GlobalFormId = GlobalFormId(0xA00);
+const MOUTH: GlobalFormId = GlobalFormId(0xA01);
+const EYES_DEFAULT: GlobalFormId = GlobalFormId(0xA02);
+const HAIR_DEFAULT: GlobalFormId = GlobalFormId(0xA03);
+const EYES_BLUE: GlobalFormId = GlobalFormId(0xA04);
+const HAIR_LONG: GlobalFormId = GlobalFormId(0xA05);
+const BROWS: GlobalFormId = GlobalFormId(0xA06);
+const BEARD: GlobalFormId = GlobalFormId(0xA07);
+const TXST_FACE: GlobalFormId = GlobalFormId(0xB00);
+const TXST_EYES: GlobalFormId = GlobalFormId(0xB01);
+const COLOR_RACE: GlobalFormId = GlobalFormId(0xC00);
+const COLOR_NPC: GlobalFormId = GlobalFormId(0xC01);
+
+fn head_part(t: HeadPartType, model: &str) -> HeadPartInfo {
+    HeadPartInfo {
+        part_type: t,
+        model: Some(format!("meshes/{model}.nif")),
+        ..HeadPartInfo::default()
+    }
+}
+
+/// `world()` plus head parts: the Nord race defaults to a face, a mouth,
+/// default eyes and default hair; 0x101 has no FaceGen file.
+fn head_world() -> Db {
+    let mut db = world();
+    db.1.insert("meshes/skeleton.nif".into());
+    db.0.insert(FACE, Form::HeadPart(head_part(HeadPartType::Face, "face")));
+    db.0.insert(
+        MOUTH,
+        Form::HeadPart(head_part(HeadPartType::Misc, "mouth")),
+    );
+    db.0.insert(
+        EYES_DEFAULT,
+        Form::HeadPart(head_part(HeadPartType::Eyes, "eyes_default")),
+    );
+    db.0.insert(
+        HAIR_DEFAULT,
+        Form::HeadPart(head_part(HeadPartType::Hair, "hair_default")),
+    );
+    let mut blue = head_part(HeadPartType::Eyes, "eyes");
+    blue.texture_set = Some(TXST_EYES);
+    db.0.insert(EYES_BLUE, Form::HeadPart(blue));
+    db.0.insert(
+        HAIR_LONG,
+        Form::HeadPart(head_part(HeadPartType::Hair, "hair_long")),
+    );
+    db.0.insert(
+        BROWS,
+        Form::HeadPart(head_part(HeadPartType::Eyebrows, "brows")),
+    );
+    db.0.insert(
+        BEARD,
+        Form::HeadPart(head_part(HeadPartType::FacialHair, "beard")),
+    );
+    let mut textures: [Option<String>; 8] = Default::default();
+    textures[0] = Some("textures/face.dds".into());
+    textures[1] = Some("textures/face_n.dds".into());
+    textures[3] = Some("textures/face_sk.dds".into());
+    textures[7] = Some("textures/face_s.dds".into());
+    db.0.insert(TXST_FACE, Form::TextureSet(TextureSetInfo { textures }));
+    let mut textures: [Option<String>; 8] = Default::default();
+    textures[0] = Some("textures/eye.dds".into());
+    textures[2] = Some("textures/eye_mask.dds".into());
+    textures[5] = Some("textures/cube.dds".into());
+    db.0.insert(TXST_EYES, Form::TextureSet(TextureSetInfo { textures }));
+    db.0.insert(COLOR_RACE, Form::Color([0.5, 0.4, 0.3]));
+    db.0.insert(COLOR_NPC, Form::Color([0.9, 0.8, 0.1]));
+    if let Some(Form::Race(r)) = db.0.get_mut(&NORD) {
+        r.head_parts = [
+            vec![HAIR_DEFAULT, FACE, MOUTH, EYES_DEFAULT, BROWS],
+            Vec::new(),
+        ];
+        r.face_texture = [Some(TXST_FACE), None];
+        r.hair_color = [Some(COLOR_RACE), None];
+    }
+    // 0x101: a generic Nord whose FaceGen file does not exist.
+    let mut n = npc(NORD);
+    n.facegen = Some("meshes/head101.nif".into());
+    n.head_parts = vec![EYES_BLUE, HAIR_LONG];
+    n.skin_tone = Some([0.7, 0.6, 0.5]);
+    db.0.insert(id(0x101), Form::Npc(n));
+    db
+}
+
+fn heads(a: &Appearance) -> Vec<&AppearancePart> {
+    a.parts
+        .iter()
+        .filter(|p| p.kind == PartKind::Head)
+        .collect()
+}
+
+#[test]
+fn facegen_head_is_kept_when_its_file_exists() {
+    let mut db = head_world();
+    db.1.insert("meshes/head101.nif".into());
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    assert_eq!(
+        heads(&a)
+            .iter()
+            .map(|p| p.model.as_str())
+            .collect::<Vec<_>>(),
+        ["meshes/head101.nif"]
+    );
+    assert_eq!(
+        a.hair_color, None,
+        "the FaceGen NIF carries the hair colour"
+    );
+    assert_eq!(
+        a.skin_tone,
+        Some([0.7, 0.6, 0.5]),
+        "the body still needs it"
+    );
+}
+
+#[test]
+fn without_facegen_the_head_is_built_from_head_parts() {
+    let db = head_world();
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let h = heads(&a);
+    let models: Vec<&str> = h.iter().map(|p| p.model.as_str()).collect();
+    // The NPC's own parts first, then the race defaults of the types it
+    // lacks (face, mouth); its eyes replace the default eyes, its hair the
+    // default hair; the default eyebrows are not added.
+    assert_eq!(
+        models,
+        [
+            "meshes/eyes.nif",
+            "meshes/hair_long.nif",
+            "meshes/face.nif",
+            "meshes/mouth.nif"
+        ]
+    );
+    assert!(h.iter().all(|p| !p.weighted && p.addon.is_none()));
+}
+
+#[test]
+fn texture_sets_map_to_nif_slots_and_the_face_uses_the_race_default() {
+    let db = head_world();
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let h = heads(&a);
+    // TX00 -> 0, TX02 -> 5 (environment mask), TX05 -> 4 (environment).
+    assert_eq!(
+        h[0].textures,
+        [
+            (0, "textures/eye.dds".to_owned()),
+            (5, "textures/eye_mask.dds".to_owned()),
+            (4, "textures/cube.dds".to_owned())
+        ]
+    );
+    assert!(h[1].textures.is_empty(), "hair keeps its NIF textures");
+    // TX03 (the skin's subsurface map) -> slot 2, TX07 -> slot 7.
+    let face = h[2];
+    assert!(face.textures.contains(&(0, "textures/face.dds".to_owned())));
+    assert!(
+        face.textures
+            .contains(&(1, "textures/face_n.dds".to_owned()))
+    );
+    assert!(
+        face.textures
+            .contains(&(2, "textures/face_sk.dds".to_owned()))
+    );
+    assert!(
+        face.textures
+            .contains(&(7, "textures/face_s.dds".to_owned()))
+    );
+}
+
+#[test]
+fn hair_colour_is_the_npcs_then_the_races_and_skin_tone_is_kept() {
+    let mut db = head_world();
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    assert_eq!(a.hair_color, Some([0.5, 0.4, 0.3]), "race default");
+    assert_eq!(a.skin_tone, Some([0.7, 0.6, 0.5]));
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.hair_color = Some(COLOR_NPC);
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    assert_eq!(a.hair_color, Some([0.9, 0.8, 0.1]));
+}
+
+#[test]
+fn extra_parts_follow_their_part_and_loops_end() {
+    let mut db = head_world();
+    let mut face = head_part(HeadPartType::Face, "face");
+    face.extra_parts = vec![BEARD, FACE];
+    db.0.insert(FACE, Form::HeadPart(face));
+    let mut beard = head_part(HeadPartType::FacialHair, "beard");
+    beard.extra_parts = vec![FACE];
+    db.0.insert(BEARD, Form::HeadPart(beard));
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
+    assert_eq!(
+        models,
+        [
+            "meshes/eyes.nif",
+            "meshes/hair_long.nif",
+            "meshes/face.nif",
+            "meshes/beard.nif",
+            "meshes/mouth.nif"
+        ],
+        "each part once, extras right after their part"
+    );
+}
+
+#[test]
+fn head_parts_without_a_model_or_record_are_skipped() {
+    let mut db = head_world();
+    db.0.insert(
+        id(0xA10),
+        Form::HeadPart(HeadPartInfo {
+            part_type: HeadPartType::Scar,
+            ..HeadPartInfo::default()
+        }),
+    );
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.head_parts = vec![id(0xA10), id(0xA11), EYES_BLUE];
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
+    assert_eq!(
+        models,
+        ["meshes/eyes.nif", "meshes/face.nif", "meshes/mouth.nif"]
+    );
+}
+
+#[test]
+fn head_parts_come_from_the_traits_source_and_hide_under_helmets() {
+    let mut db = head_world();
+    db.0.insert(
+        id(0x210),
+        Form::Armor(ArmorInfo {
+            slots: slot(31),
+            addons: vec![id(0x211)],
+        }),
+    );
+    db.0.insert(id(0x211), addon(slot(31), NORD, "helmet"));
+    db.0.insert(id(0x300), Form::Outfit(vec![id(0x210)]));
+    let mut child = npc(IMPERIAL);
+    child.template = Some(id(0x101));
+    child.template_flags = template_flags::TRAITS;
+    child.outfit = Some(id(0x300));
+    child.facegen = Some("meshes/head500.nif".into());
+    db.0.insert(id(0x500), Form::Npc(child));
+    // The template is the traits source; the child's own FaceGen file is
+    // not used (and does not matter).
+    let a = resolve_appearance(&db, id(0x500), 0).unwrap();
+    assert_eq!(a.race, NORD);
+    let h = heads(&a);
+    assert_eq!(h.len(), 4);
+    assert!(h.iter().all(|p| p.hidden_slots == slot(31)));
+}
+
+#[test]
+fn female_defaults_come_from_the_female_head_data() {
+    let mut db = head_world();
+    if let Some(Form::Race(r)) = db.0.get_mut(&NORD) {
+        r.head_parts[1] = vec![MOUTH];
+    }
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.female = true;
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
+    assert_eq!(
+        models,
+        [
+            "meshes/eyes.nif",
+            "meshes/hair_long.nif",
+            "meshes/mouth.nif"
+        ],
+        "no female default face"
+    );
+    assert_eq!(a.hair_color, None, "no female default colour");
+}
+
+#[test]
+fn overlapping_addons_of_one_armor_keep_the_higher_priority() {
+    let mut db = world();
+    let armor = ArmorInfo {
+        slots: slot(32),
+        addons: vec![id(0x401), id(0x402), id(0x403)],
+    };
+    db.0.insert(id(0x400), Form::Armor(armor.clone()));
+    let mk = |slots, priority, model: &str| {
+        Form::Addon(AddonInfo {
+            slots,
+            race: Some(NORD),
+            additional_races: Vec::new(),
+            models: [Some(format!("meshes/{model}.nif")), None],
+            weight_slider: [false; 2],
+            priority,
+        })
+    };
+    db.0.insert(id(0x401), mk(slot(32), [1, 9], "low"));
+    db.0.insert(id(0x402), mk(slot(32), [5, 2], "high"));
+    db.0.insert(id(0x403), mk(slot(33), [0, 0], "other_slot"));
+    let names = |db: &Db, sex| -> Vec<String> {
+        fitting_addons(db, &armor, NORD, None, sex)
+            .into_iter()
+            .filter_map(|(_, a)| a.models[0].clone())
+            .collect()
+    };
+    assert_eq!(names(&db, 0), ["meshes/high.nif", "meshes/other_slot.nif"]);
+    assert_eq!(names(&db, 1), ["meshes/low.nif", "meshes/other_slot.nif"]);
+    // Equal priority: the first one stays.
+    db.0.insert(id(0x402), mk(slot(32), [1, 9], "same"));
+    assert_eq!(names(&db, 0), ["meshes/low.nif", "meshes/other_slot.nif"]);
 }

@@ -54,7 +54,7 @@ pub use exterior::{
     CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,
     Quadrant, TextureLayer, Worldspace, grid_of, normalize_texture_path,
 };
-pub use index::{ChildKind, RecordInfo, World, WorldStats};
+pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use scene::{
     CellLighting, CellScene, DoorLink, EnableParent, Instance, LightInstance, RECORD_IS_MARKER,
     RefFlags, SkipReason, Skipped, Transform, normalize_model_path, rotation_matrix,

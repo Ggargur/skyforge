@@ -111,6 +111,8 @@ struct GpuTexture {
 
 struct Fallbacks {
     white: wgpu::TextureView,
+    /// Neutral for the overlay blend (a face tint map not loaded yet).
+    grey: wgpu::TextureView,
     flat_normal: wgpu::TextureView,
     black: wgpu::TextureView,
 }
@@ -436,6 +438,7 @@ impl Renderer {
                 texture_entry(1),
                 texture_entry(2),
                 texture_entry(3),
+                texture_entry(5),
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -465,6 +468,7 @@ impl Renderer {
         });
         let fallbacks = Fallbacks {
             white: solid_texture(&device, &queue, [255; 4]),
+            grey: solid_texture(&device, &queue, [128, 128, 128, 255]),
             flat_normal: solid_texture(&device, &queue, [128, 128, 255, 255]),
             black: solid_texture(&device, &queue, [0, 0, 0, 255]),
         };
@@ -669,6 +673,11 @@ impl Renderer {
             Some(p) => pick(&Some(p.to_owned()), &self.fallbacks.black, m.glow_map),
             None => self.fallbacks.black.clone(),
         };
+        let tint = pick(
+            &m.face_tint_texture().map(str::to_owned),
+            &self.fallbacks.grey,
+            true,
+        );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
             layout: &self.material_layout,
@@ -692,6 +701,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&tint),
                 },
             ],
         });
@@ -1200,6 +1213,8 @@ mod tests {
             ("FOG_TO_BLACK", f::FOG_TO_BLACK),
             ("TINT", f::TINT),
             ("SPEC_MAP", f::SPEC_MAP),
+            ("FACE_TINT", f::FACE_TINT),
+            ("SKIN_TINT", f::SKIN_TINT),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");

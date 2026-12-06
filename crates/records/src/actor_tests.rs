@@ -5,14 +5,14 @@ use sky_esp::Record;
 
 use super::*;
 
-fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
+pub(crate) fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
     v.extend((data.len() as u16).to_le_bytes());
     v.extend(data);
     v
 }
 
-fn rec(sig: &[u8; 4], form_id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn rec(sig: &[u8; 4], form_id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
     let body = subs.concat();
     let mut v = sig.to_vec();
     v.extend((body.len() as u32).to_le_bytes());
@@ -23,22 +23,22 @@ fn rec(sig: &[u8; 4], form_id: u32, subs: &[Vec<u8>]) -> Vec<u8> {
     v
 }
 
-fn zs(s: &str) -> Vec<u8> {
+pub(crate) fn zs(s: &str) -> Vec<u8> {
     let mut v = s.as_bytes().to_vec();
     v.push(0);
     v
 }
 
-fn f(x: f32) -> [u8; 4] {
+pub(crate) fn f(x: f32) -> [u8; 4] {
     x.to_le_bytes()
 }
 
-fn id(x: u32) -> [u8; 4] {
+pub(crate) fn id(x: u32) -> [u8; 4] {
     x.to_le_bytes()
 }
 
 /// Test-only: leaks the buffers so views can outlive the call.
-fn body(bytes: &[u8]) -> &'static RecordBody<'static> {
+pub(crate) fn body(bytes: &[u8]) -> &'static RecordBody<'static> {
     let bytes: &'static [u8] = Vec::leak(bytes.to_vec());
     let rec = Record::parse(bytes).expect("record");
     Box::leak(Box::new(RecordBody::new(&rec).expect("body")))

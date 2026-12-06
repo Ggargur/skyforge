@@ -26,9 +26,11 @@ pub mod weather;
 pub mod world;
 
 #[cfg(test)]
-mod actor_tests;
+pub(crate) mod actor_tests;
 #[cfg(test)]
 mod condition_tests;
+#[cfg(test)]
+mod head_tests;
 #[cfg(test)]
 mod location_tests;
 #[cfg(test)]
@@ -46,7 +48,7 @@ mod water_tests;
 #[cfg(test)]
 mod weather_tests;
 
-pub use actors::{Npc, Race};
+pub use actors::{Clfm, Hdpt, Npc, Race};
 pub use armature::{Arma, Otft};
 pub use condition::Condition;
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
@@ -110,6 +112,8 @@ typed! {
     Ingr(Ingr) = b"INGR",
     Npc(Npc) = b"NPC_",
     Race(Race) = b"RACE",
+    Hdpt(Hdpt) = b"HDPT",
+    Clfm(Clfm) = b"CLFM",
     Cell(Cell) = b"CELL",
     Refr(Refr) = b"REFR",
     Achr(Achr) = b"ACHR",
