@@ -1,0 +1,194 @@
+//! Packages and navmeshes read from a synthetic plugin, and the AI glue's
+//! answers from the records (no script runtime).
+
+use glam::Vec3;
+use sky_ai::{AiHost, Location, ProcedureKind, Target};
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_game::ai::{GameHost, RefCache, load_navmesh, load_package};
+use sky_physics::Gait;
+use sky_records::FormRef;
+use sky_records::navmesh::{EdgeLink, NavTriangle, TRI_EDGE_LINK, encode_nvnm};
+use sky_world::testutil::{gid, world_of};
+
+fn u32s(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+/// `Sandbox` template: Travel then Sandbox; default location near the
+/// editor location, radius 512.
+fn template() -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr("Sandbox"));
+    b.extend(sub(b"PKDT", &[0, 0, 0, 0, 19, 0, 2, 0, 0, 0, 0, 0]));
+    b.extend(sub(b"PKCU", &u32s(&[1, 0, 10])));
+    b.extend(sub(b"ANAM", &zstr("Location")));
+    b.extend(sub(b"PLDT", &u32s(&[3, 0, 512])));
+    b.extend(sub(b"UNAM", &[0]));
+    b.extend(sub(b"XNAM", &[0x20]));
+    b.extend(sub(b"ANAM", &zstr("Procedure")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PNAM", &zstr("Travel")));
+    b.extend(sub(b"ANAM", &zstr("Procedure")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PNAM", &zstr("Sandbox")));
+    record(b"PACK", 0, 0x900, &b)
+}
+
+/// An instance of the template near reference 0x910, 22:00 for 8 hours,
+/// running (preferred speed flag set, speed 2).
+fn instance() -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr("InnkeeperSandbox"));
+    b.extend(sub(b"PKDT", &[0, 0x20, 0, 0, 18, 0, 2, 0, 0, 0, 0, 0]));
+    b.extend(sub(
+        b"PSDT",
+        &[0xff, 0xff, 0, 22, 0xff, 0, 0, 0, 0xe0, 1, 0, 0],
+    ));
+    b.extend(sub(b"PKCU", &u32s(&[1, 0x900, 10])));
+    b.extend(sub(b"ANAM", &zstr("Location")));
+    b.extend(sub(b"PLDT", &u32s(&[0, 0x910, 100])));
+    b.extend(sub(b"ANAM", &zstr("SingleRef")));
+    b.extend(sub(b"PTDA", &u32s(&[0, 0x911, 0])));
+    b.extend(sub(b"UNAM", &[0]));
+    b.extend(sub(b"UNAM", &[1]));
+    b.extend(sub(b"XNAM", &[0x20]));
+    record(b"PACK", 0, 0x901, &b)
+}
+
+/// A package with a condition (`GetIsID`).
+fn conditional() -> Vec<u8> {
+    let mut ctda = vec![0u8; 32];
+    ctda[4..8].copy_from_slice(&1f32.to_le_bytes());
+    ctda[8..10].copy_from_slice(&72u16.to_le_bytes());
+    let mut b = sub(b"EDID", &zstr("Conditional"));
+    b.extend(sub(b"PKDT", &[0, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0]));
+    b.extend(sub(b"CTDA", &ctda));
+    b.extend(sub(b"PKCU", &u32s(&[0, 0x900, 10])));
+    record(b"PACK", 0, 0x902, &b)
+}
+
+/// A placed reference at `at`, linked to 0x911 without a keyword.
+fn reference(id: u32, at: [f32; 3]) -> Vec<u8> {
+    let mut b = sub(b"NAME", &u32s(&[0x7]));
+    b.extend(sub(b"XLKR", &u32s(&[0, 0x911])));
+    let mut data = Vec::new();
+    for v in at.into_iter().chain([0.0; 3]) {
+        data.extend(v.to_le_bytes());
+    }
+    b.extend(sub(b"DATA", &data));
+    record(b"REFR", 0, id, &b)
+}
+
+fn navmesh() -> Vec<u8> {
+    let nvnm = encode_nvnm(
+        0x920,
+        &[
+            [0.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+            [100.0, 100.0, 0.0],
+            [0.0, 100.0, 0.0],
+        ],
+        &[
+            NavTriangle {
+                vertices: [0, 1, 2],
+                edges: [-1, -1, 1],
+                flags: 0,
+                cover: 0,
+            },
+            NavTriangle {
+                vertices: [0, 2, 3],
+                edges: [0, 0, -1],
+                flags: TRI_EDGE_LINK << 1,
+                cover: 0,
+            },
+        ],
+        &[EdgeLink {
+            kind: 0,
+            navmesh: FormRef(0x931),
+            triangle: 7,
+        }],
+    );
+    record(b"NAVM", 0, 0x930, &sub(b"NVNM", &nvnm))
+}
+
+fn plugin() -> Vec<u8> {
+    let mut f = tes4(1, 6, &[], None);
+    f.extend(group(
+        *b"PACK",
+        0,
+        &[template(), instance(), conditional()].concat(),
+    ));
+    // Loose references and navmesh: enough for record lookups by id.
+    f.extend(group(
+        *b"REFR",
+        0,
+        &[
+            reference(0x910, [10.0, 20.0, 30.0]),
+            reference(0x911, [1.0, 2.0, 3.0]),
+        ]
+        .concat(),
+    ));
+    f.extend(group(*b"NAVM", 0, &navmesh()));
+    f
+}
+
+#[test]
+fn a_package_takes_its_procedure_from_the_template_and_its_inputs_from_itself() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let p = load_package(&w, gid(0x901)).expect("package");
+    assert_eq!(p.edid, "InnkeeperSandbox");
+    assert_eq!(p.procedure, ProcedureKind::Sandbox);
+    assert_eq!((p.schedule.hour, p.schedule.duration), (22, 480));
+    let l = p.location.expect("location");
+    assert_eq!(l.place, Location::NearReference(gid(0x910)));
+    assert_eq!(l.radius, 100.0);
+    assert_eq!(p.target, Some(Target::Reference(gid(0x911))));
+    assert_eq!(p.gait, Gait::Run);
+    // The template alone: its own default input, any time.
+    let t = load_package(&w, gid(0x900)).expect("template");
+    assert_eq!(
+        t.location.map(|l| (l.place, l.radius)),
+        Some((Location::NearEditorLocation, 512.0))
+    );
+    assert_eq!(t.schedule.hour, -1);
+    assert_eq!(t.gait, Gait::Walk);
+    // Not a package.
+    assert!(load_package(&w, gid(0x910)).is_none());
+    assert!(load_package(&w, gid(0x999)).is_none());
+}
+
+#[test]
+fn navmeshes_load_with_their_links_resolved() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let n = load_navmesh(&w, gid(0x930)).expect("navmesh");
+    assert_eq!((n.vertices.len(), n.triangles.len()), (4, 2));
+    assert_eq!(
+        n.triangles[1].edges[1],
+        sky_ai::Edge::Link {
+            mesh: gid(0x931),
+            triangle: 7
+        }
+    );
+    assert!(load_navmesh(&w, gid(0x901)).is_none());
+}
+
+#[test]
+fn without_scripts_the_records_answer_and_conditions_fail() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let mut refs = RefCache::default();
+    let mut host = GameHost {
+        world: &w,
+        runtime: None,
+        refs: &mut refs,
+    };
+    assert_eq!(
+        host.position_of(gid(0x910)),
+        Some(Vec3::new(10.0, 20.0, 30.0))
+    );
+    assert_eq!(host.position_of(gid(0x999)), None);
+    assert_eq!(host.linked_reference(gid(0x910), None), Some(gid(0x911)));
+    assert_eq!(host.linked_reference(gid(0x910), Some(gid(1))), None);
+    let p = load_package(&w, gid(0x901)).expect("package");
+    assert!(host.conditions_pass(gid(0x910), &p));
+    let p = load_package(&w, gid(0x902)).expect("conditional package");
+    assert_eq!(p.conditions.len(), 1);
+    assert!(!host.conditions_pass(gid(0x910), &p));
+}

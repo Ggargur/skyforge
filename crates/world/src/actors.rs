@@ -294,6 +294,10 @@ pub struct IdleAnimation {
     /// `skeleton.hkx` path.
     pub skeleton: String,
     pub idle: String,
+    /// Forward walk and run loops (`mt_walkforward`, `mt_runforward`),
+    /// blended with the idle by speed while the AI moves the actor.
+    pub walk: String,
+    pub run: String,
 }
 
 /// The rig and default idle for an actor on the skeleton NIF
@@ -311,6 +315,8 @@ pub fn idle_animation(skeleton: &str, female: bool) -> Option<IdleAnimation> {
     Some(IdleAnimation {
         skeleton: format!("meshes/actors/character/{rig}"),
         idle: format!("meshes/actors/character/animations/{sex}/mt_idle.hkx"),
+        walk: format!("meshes/actors/character/animations/{sex}/mt_walkforward.hkx"),
+        run: format!("meshes/actors/character/animations/{sex}/mt_runforward.hkx"),
     })
 }
 

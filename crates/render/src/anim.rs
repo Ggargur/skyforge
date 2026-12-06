@@ -215,7 +215,7 @@ impl Rig {
                 let r = if acc.2.dot(r) < 0.0 { -r } else { r };
                 acc.0 += Vec3::from(q.translation) * w;
                 acc.1 += Vec3::from(q.scale) * w;
-                acc.2 = acc.2 + r * w;
+                acc.2 += r * w;
             }
         }
         scratch.local.clear();

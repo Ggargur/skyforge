@@ -1,6 +1,7 @@
 //! `sky-game`: glue between the world model and the renderer.
 
 pub mod adapt;
+pub mod ai;
 pub mod boot;
 pub mod doors;
 pub mod exterior;

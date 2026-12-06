@@ -2136,6 +2136,8 @@ dependencies = [
  "glam 0.34.3",
  "png",
  "pollster",
+ "sky-ai",
+ "sky-conditions",
  "sky-dds",
  "sky-esp",
  "sky-loadorder",
