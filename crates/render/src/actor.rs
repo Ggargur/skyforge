@@ -13,6 +13,8 @@
 
 use sky_vfs::normalize_path;
 
+use crate::material::texture_path;
+
 /// One skinned NIF of an actor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActorPart {
@@ -22,6 +24,25 @@ pub struct ActorPart {
     pub hidden_slots: u32,
     /// Morph between the `_0`/`_1` variants by [`ActorRecipe::weight`].
     pub weighted: bool,
+    /// Texture replacements `(NIF texture slot 0..=7, path)`: the part
+    /// draws with these in place of its NIF's textures (head parts with a
+    /// texture set).
+    pub textures: Vec<(u8, String)>,
+}
+
+impl ActorPart {
+    /// Key of the textured variant of this part's model; `None` without
+    /// replacements (the plain model is drawn).
+    pub fn variant_key(&self) -> Option<String> {
+        if self.textures.is_empty() {
+            return None;
+        }
+        let mut key = format!("{}#", self.model);
+        for (slot, path) in &self.textures {
+            key.push_str(&format!("{slot}={path};"));
+        }
+        Some(key)
+    }
 }
 
 /// The Havok files that animate an actor.
@@ -43,6 +64,12 @@ pub struct ActorRecipe {
     pub weight: f32,
     /// `None`: the rest pose.
     pub animation: Option<ActorAnimation>,
+    /// The NPC's skin tone (RGB 0..=1, gamma-encoded): applied to skin
+    /// shapes (see [`crate::skin`]).
+    pub skin_tone: Option<[f32; 3]>,
+    /// Hair colour for hair, beard and eyebrow shapes; `None` keeps the
+    /// colour their NIF carries (FaceGen heads bake it in).
+    pub hair_color: Option<[f32; 3]>,
 }
 
 impl ActorRecipe {
@@ -56,6 +83,11 @@ impl ActorRecipe {
                 .iter()
                 .map(|p| ActorPart {
                     model: normalize_path(&p.model),
+                    textures: p
+                        .textures
+                        .iter()
+                        .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
+                        .collect(),
                     ..p.clone()
                 })
                 .collect(),
@@ -64,6 +96,8 @@ impl ActorRecipe {
                 skeleton: normalize_path(&a.skeleton),
                 idle: normalize_path(&a.idle),
             }),
+            skin_tone: self.skin_tone,
+            hair_color: self.hair_color,
         }
     }
 }
@@ -80,12 +114,15 @@ mod tests {
                 model: "meshes\\A_1.nif".into(),
                 hidden_slots: 4,
                 weighted: true,
+                textures: vec![(0, "Actors\\Character\\Eyes\\EyeBlue.dds".into())],
             }],
             weight: 0.5,
             animation: Some(ActorAnimation {
                 skeleton: "Meshes\\Actors\\Skeleton.HKX".into(),
                 idle: "meshes\\MT_Idle.hkx".into(),
             }),
+            skin_tone: Some([0.5, 0.4, 0.3]),
+            hair_color: None,
         };
         let n = r.normalized();
         let a = n.animation.as_ref().unwrap();
@@ -94,5 +131,26 @@ mod tests {
         assert_eq!(n.skeleton, "meshes/actors/skeleton.nif");
         assert_eq!(n.parts[0].model, "meshes/a_1.nif");
         assert_eq!(n.parts[0].hidden_slots, 4);
+        assert_eq!(
+            n.parts[0].textures,
+            [(0, "textures/actors/character/eyes/eyeblue.dds".to_owned())]
+        );
+        assert_eq!(n.skin_tone, Some([0.5, 0.4, 0.3]));
+    }
+
+    #[test]
+    fn variant_keys_name_the_replacements() {
+        let mut p = ActorPart {
+            model: "meshes/head.nif".into(),
+            hidden_slots: 0,
+            weighted: false,
+            textures: Vec::new(),
+        };
+        assert_eq!(p.variant_key(), None);
+        p.textures = vec![(0, "textures/a.dds".into()), (7, "textures/b.dds".into())];
+        let k = p.variant_key().unwrap();
+        assert_eq!(k, "meshes/head.nif#0=textures/a.dds;7=textures/b.dds;");
+        p.textures[1].1 = "textures/c.dds".into();
+        assert_ne!(p.variant_key().unwrap(), k, "different textures, different key");
     }
 }

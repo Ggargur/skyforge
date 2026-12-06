@@ -19,7 +19,7 @@ pub mod texture;
 pub mod water;
 
 pub use actor::{ActorAnimation, ActorPart, ActorRecipe};
-pub use batch::{Instance, SkinnedItem, plan_frame};
+pub use batch::{ActorTint, Instance, SkinnedItem, plan_frame};
 pub use cache::{AssetCache, AssetState};
 pub use camera::{FlyCamera, MoveInput};
 pub use error::{RenderError, Result};

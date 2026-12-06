@@ -34,7 +34,9 @@ use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
 use crate::anim::{PoseScratch, Rig};
-use crate::batch::{DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame};
+use crate::batch::{
+    ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
+};
 use crate::cache::{AssetCache, AssetState};
 use crate::gpu::Renderer;
 use crate::material::Material;
@@ -69,6 +71,7 @@ fn animated_at(position: Vec3, eye: Option<Vec3>) -> bool {
 /// Default GPU budget for streamed meshes and textures.
 pub const DEFAULT_GPU_BUDGET: u64 = 2 << 30;
 
+#[derive(Clone)]
 struct ResidentShape {
     mesh: MeshId,
     material: MaterialId,
@@ -83,6 +86,16 @@ struct ResidentShape {
     index_count: u32,
     /// The model's weight morph: whether it is the heavy (`_1`) file.
     heavy: Option<bool>,
+    /// The material as loaded (variants replace its textures).
+    source: Arc<Material>,
+}
+
+/// The shapes of a model drawn with replaced textures (an actor's head
+/// part with a texture set): the base model's meshes, own materials.
+struct Variant {
+    /// The model the variant is made from.
+    base: String,
+    shapes: Vec<ResidentShape>,
 }
 
 /// A GPU-resident resource tracked by the LRU.
@@ -197,6 +210,7 @@ fn bound_textures(m: &Material) -> Vec<String> {
         m.textures.diffuse.as_deref(),
         m.textures.normal.as_deref(),
         m.mask_texture(),
+        m.face_tint_texture(),
     ]
     .into_iter()
     .flatten()
@@ -230,6 +244,9 @@ pub struct Scene {
     /// Instances a simulation moves every frame, by caller-chosen id.
     moving: HashMap<u64, (String, Mat4)>,
     resident: HashMap<String, Vec<ResidentShape>>,
+    /// Textured variants of resident actor parts, by
+    /// [`crate::actor::ActorPart::variant_key`].
+    variants: HashMap<String, Variant>,
     model_bounds: HashMap<String, Aabb>,
     waiters: TextureWaiters,
     /// Texture → resident materials that bind it.
@@ -310,6 +327,7 @@ impl Scene {
             instances: Vec::new(),
             moving: HashMap::new(),
             resident: HashMap::new(),
+            variants: HashMap::new(),
             model_bounds: HashMap::new(),
             waiters: TextureWaiters::default(),
             users: HashMap::new(),
@@ -461,8 +479,13 @@ impl Scene {
             };
             let mut bones = Vec::new();
             let mut any = false;
+            let tint = ActorTint::new(recipe.skin_tone, recipe.hair_color);
             for part in &recipe.parts {
-                let Some(shapes) = self.resident.get(&part.model) else {
+                let shapes = match part.variant_key() {
+                    Some(k) => self.variants.get(&k).map(|v| &v.shapes),
+                    None => self.resident.get(&part.model),
+                };
+                let Some(shapes) = shapes else {
                     continue;
                 };
                 any = true;
@@ -491,6 +514,7 @@ impl Scene {
                         transform: *xf,
                         palette: start,
                         morph,
+                        tint,
                         ranges: visible_ranges(skin, s.index_count, part.hidden_slots),
                         blended: s.blended,
                         center,
@@ -661,6 +685,7 @@ impl Scene {
         self.touch_and_restream(r);
         self.evict(r);
         if self.actors_dirty {
+            self.sync_variants(r);
             self.rebuild_actors();
         }
         match self.posed_at {
@@ -787,6 +812,26 @@ impl Scene {
                 }
             }
         }
+        // Textured variants of the drawn actor parts.
+        for (_, _, recipe) in &self.actors {
+            for part in &recipe.parts {
+                let Some(v) = part.variant_key().and_then(|k| self.variants.get(&k)) else {
+                    continue;
+                };
+                for s in &v.shapes {
+                    drawn_pending += s.textures.iter().filter(|t| self.texture_coming(r, t)).count();
+                    for t in &s.textures {
+                        self.lru.touch(&Res::Texture(t.clone()), self.frame);
+                    }
+                    if !r.material_complete(s.material) {
+                        for t in &s.textures {
+                            self.waiters
+                                .wait_for(&mut self.textures, t, r.has_texture(t), s.material);
+                        }
+                    }
+                }
+            }
+        }
         self.prefetch_open = drawn_pending == 0;
         self.stats.drawn_pending = drawn_pending;
     }
@@ -797,12 +842,17 @@ impl Scene {
                 Res::Model(key) => {
                     for s in self.resident.remove(&key).unwrap_or_default() {
                         r.remove_mesh(s.mesh);
-                        r.remove_material(s.material);
-                        self.waiters.forget_material(s.material);
-                        for t in &s.textures {
-                            if let Some(u) = self.users.get_mut(t) {
-                                u.retain(|&m| m != s.material);
-                            }
+                        self.drop_material(r, &s);
+                    }
+                    let stale: Vec<String> = self
+                        .variants
+                        .iter()
+                        .filter(|(_, v)| v.base == key)
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    for k in stale {
+                        for s in self.variants.remove(&k).map(|v| v.shapes).unwrap_or_default() {
+                            self.drop_material(r, &s);
                         }
                     }
                     self.model_bounds.remove(&key);
@@ -824,6 +874,64 @@ impl Scene {
         }
     }
 
+    /// Uploads `m` as a material and queues its textures.
+    fn bind_material(&mut self, r: &mut Renderer, m: &Material) -> (MaterialId, Vec<String>) {
+        let material = r.add_material(m);
+        let textures = bound_textures(m);
+        for tex in &textures {
+            self.users.entry(tex.clone()).or_default().push(material);
+            self.waiters
+                .wait_for(&mut self.textures, tex, r.has_texture(tex), material);
+        }
+        (material, textures)
+    }
+
+    /// Removes the material of `s` and what waits on it.
+    fn drop_material(&mut self, r: &mut Renderer, s: &ResidentShape) {
+        r.remove_material(s.material);
+        self.waiters.forget_material(s.material);
+        for t in &s.textures {
+            if let Some(u) = self.users.get_mut(t) {
+                u.retain(|&m| m != s.material);
+            }
+        }
+    }
+
+    /// Makes the textured variants of the actor parts whose models are
+    /// resident: the model's shapes with the part's texture replacements
+    /// (see [`crate::actor::ActorPart::textures`]), sharing the base meshes.
+    fn sync_variants(&mut self, r: &mut Renderer) {
+        let wanted: Vec<(String, String, Vec<(u8, String)>)> = self
+            .actors
+            .iter()
+            .flat_map(|(_, _, recipe)| recipe.parts.iter())
+            .filter_map(|p| Some((p.variant_key()?, p.model.clone(), p.textures.clone())))
+            .collect();
+        for (key, base, textures) in wanted {
+            if self.variants.contains_key(&key) {
+                continue;
+            }
+            let Some(shapes) = self.resident.get(&base).cloned() else {
+                continue;
+            };
+            let mut out = Vec::with_capacity(shapes.len());
+            for s in shapes {
+                let mut m = (*s.source).clone();
+                for (slot, path) in &textures {
+                    m.textures.set_slot(*slot, path.clone());
+                }
+                let (material, bound) = self.bind_material(r, &m);
+                out.push(ResidentShape {
+                    material,
+                    textures: bound,
+                    source: Arc::new(m),
+                    ..s
+                });
+            }
+            self.variants.insert(key, Variant { base, shapes: out });
+        }
+    }
+
     fn make_resident(&mut self, r: &mut Renderer, key: &str, model: &Model) {
         let mut shapes = Vec::with_capacity(model.shapes.len());
         let mut bytes = 0u64;
@@ -833,13 +941,7 @@ impl Scene {
                 None => r.upload_mesh(&s.mesh),
             };
             bytes += s.mesh.gpu_bytes();
-            let material = r.add_material(&s.material);
-            let textures = bound_textures(&s.material);
-            for tex in &textures {
-                self.users.entry(tex.clone()).or_default().push(material);
-                self.waiters
-                    .wait_for(&mut self.textures, tex, r.has_texture(tex), material);
-            }
+            let (material, textures) = self.bind_material(r, &s.material);
             let center = s
                 .mesh
                 .bounds
@@ -860,6 +962,7 @@ impl Scene {
                 }),
                 index_count: s.mesh.indices.len() as u32,
                 heavy: model.weight_heavy,
+                source: Arc::new(s.material.clone()),
             });
         }
         if let Some(b) = model.bounds {

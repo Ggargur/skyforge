@@ -114,8 +114,11 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 model: p.model.clone(),
                 hidden_slots: p.hidden_slots,
                 weighted: p.weighted,
+                textures: p.textures.clone(),
             })
             .collect(),
+        skin_tone: a.skin_tone,
+        hair_color: a.hair_color,
         weight: a.weight,
         animation: sky_world::idle_animation(&a.skeleton, a.female).map(|i| ActorAnimation {
             skeleton: i.skeleton,
@@ -432,9 +435,12 @@ mod tests {
                 model: "meshes/body.nif".into(),
                 hidden_slots: 0,
                 weighted: true,
+                textures: Vec::new(),
             }],
             weight: 0.5,
             animation: None,
+            skin_tone: None,
+            hair_color: None,
         };
         let key = actor_key(GlobalFormId(7));
         assert_eq!(
@@ -445,6 +451,35 @@ mod tests {
             model_files("meshes/a.nif", None),
             vec!["meshes/a.nif".to_owned()]
         );
+    }
+
+    #[test]
+    fn recipes_carry_tones_colours_and_texture_sets() {
+        let ap = Appearance {
+            traits: GlobalFormId(1),
+            race: GlobalFormId(2),
+            female: true,
+            skeleton: "meshes/actors/character/character assets female/skeleton_female.nif".into(),
+            weight: 0.25,
+            height: 1.0,
+            parts: vec![sky_world::actors::AppearancePart {
+                model: "meshes/eyes.nif".into(),
+                weighted: false,
+                hidden_slots: 4,
+                kind: sky_world::actors::PartKind::Head,
+                addon: None,
+                textures: vec![(0, "textures/eye.dds".into())],
+                tri: None,
+            }],
+            skin_tone: Some([0.4, 0.3, 0.2]),
+            hair_color: Some([0.9, 0.8, 0.1]),
+            face_morphs: None,
+        };
+        let r = actor_recipe(&ap);
+        assert_eq!(r.skin_tone, Some([0.4, 0.3, 0.2]));
+        assert_eq!(r.hair_color, Some([0.9, 0.8, 0.1]));
+        assert_eq!(r.parts[0].textures, [(0, "textures/eye.dds".to_owned())]);
+        assert_eq!(r.parts[0].hidden_slots, 4);
     }
 
     fn xf(position: [f32; 3], rotation: [f32; 3], scale: f32) -> Transform {

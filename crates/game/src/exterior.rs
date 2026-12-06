@@ -183,10 +183,11 @@ pub fn open_worldspace(
         let world = World::open(data, &names).context("indexing plugins");
         (world, vfs.join())
     });
-    let world = world?;
+    let vfs = Arc::new(vfs.map_err(|_| anyhow!("vfs thread panicked"))??);
+    // NPCs without a FaceGen head file get one built from head parts.
+    let world = world?.with_asset_probe(crate::load::asset_probe(&vfs));
     // Load doors look cells up from the frame loop: build the tables here.
     world.prepare_lookups();
-    let vfs = vfs.map_err(|_| anyhow!("vfs thread panicked"))??;
     let ws = world
         .worldspace_id(worldspace)
         .ok_or_else(|| anyhow!("no worldspace {worldspace}"))?;
@@ -202,7 +203,7 @@ pub fn open_worldspace(
         world: Arc::new(world),
         worldspace: ws,
         edid: info.edid,
-        vfs: Arc::new(vfs),
+        vfs,
         spawn: adapt::Spawn {
             position: centre.extend(ground + SPAWN_CLEARANCE),
             yaw: std::f32::consts::FRAC_PI_2,

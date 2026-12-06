@@ -141,6 +141,13 @@ pub fn archive_paths(
     Ok(out)
 }
 
+/// The asset probe of a world (see `sky_world::World::with_asset_probe`):
+/// whether a normalised path exists in the mounted files.
+pub fn asset_probe(vfs: &std::sync::Arc<Vfs>) -> sky_world::AssetProbe {
+    let vfs = std::sync::Arc::clone(vfs);
+    std::sync::Arc::new(move |path: &str| vfs.exists(path))
+}
+
 /// Mounts the archives for `plugins`, then loose files from `data` over
 /// them (as the game does).
 pub fn build_vfs(data: &Path, plugins: &[String], ini: Option<&Path>) -> Result<Vfs> {
