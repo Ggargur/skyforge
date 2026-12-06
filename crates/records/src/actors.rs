@@ -569,9 +569,7 @@ impl<'a> RecordView<'a> for Clfm<'a> {
             match sig {
                 b"EDID" => v.edid = text(d),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
-                b"CNAM" => {
-                    v.color = Some(parse(d, |c| Ok([c.u8()?, c.u8()?, c.u8()?, c.u8()?]))?)
-                }
+                b"CNAM" => v.color = Some(parse(d, |c| Ok([c.u8()?, c.u8()?, c.u8()?, c.u8()?]))?),
                 b"FNAM" => v.flags = Some(parse(d, |c| c.u32())?),
                 _ => return Ok(false),
             }

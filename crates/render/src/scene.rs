@@ -819,14 +819,22 @@ impl Scene {
                     continue;
                 };
                 for s in &v.shapes {
-                    drawn_pending += s.textures.iter().filter(|t| self.texture_coming(r, t)).count();
+                    drawn_pending += s
+                        .textures
+                        .iter()
+                        .filter(|t| self.texture_coming(r, t))
+                        .count();
                     for t in &s.textures {
                         self.lru.touch(&Res::Texture(t.clone()), self.frame);
                     }
                     if !r.material_complete(s.material) {
                         for t in &s.textures {
-                            self.waiters
-                                .wait_for(&mut self.textures, t, r.has_texture(t), s.material);
+                            self.waiters.wait_for(
+                                &mut self.textures,
+                                t,
+                                r.has_texture(t),
+                                s.material,
+                            );
                         }
                     }
                 }
@@ -851,7 +859,12 @@ impl Scene {
                         .map(|(k, _)| k.clone())
                         .collect();
                     for k in stale {
-                        for s in self.variants.remove(&k).map(|v| v.shapes).unwrap_or_default() {
+                        for s in self
+                            .variants
+                            .remove(&k)
+                            .map(|v| v.shapes)
+                            .unwrap_or_default()
+                        {
                             self.drop_material(r, &s);
                         }
                     }
@@ -901,7 +914,9 @@ impl Scene {
     /// resident: the model's shapes with the part's texture replacements
     /// (see [`crate::actor::ActorPart::textures`]), sharing the base meshes.
     fn sync_variants(&mut self, r: &mut Renderer) {
-        let wanted: Vec<(String, String, Vec<(u8, String)>)> = self
+        /// Variant key, base model path and the texture replacements.
+        type Wanted = (String, String, Vec<(u8, String)>);
+        let wanted: Vec<Wanted> = self
             .actors
             .iter()
             .flat_map(|(_, _, recipe)| recipe.parts.iter())

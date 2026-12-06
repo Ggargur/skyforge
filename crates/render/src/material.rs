@@ -582,7 +582,10 @@ impl Material {
         );
         set(self.tint.is_some(), material_flags::TINT);
         set(self.spec_map(), material_flags::SPEC_MAP);
-        set(self.face_tint_texture().is_some(), material_flags::FACE_TINT);
+        set(
+            self.face_tint_texture().is_some(),
+            material_flags::FACE_TINT,
+        );
         set(self.takes_skin_tone(), material_flags::SKIN_TINT);
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
@@ -660,7 +663,11 @@ pub fn overlay(base: [f32; 3], tint: [f32; 3]) -> [f32; 3] {
             1.0 - 2.0 * (1.0 - a) * (1.0 - b)
         }
     };
-    [f(base[0], tint[0]), f(base[1], tint[1]), f(base[2], tint[2])]
+    [
+        f(base[0], tint[0]),
+        f(base[1], tint[1]),
+        f(base[2], tint[2]),
+    ]
 }
 
 /// Per-material uniform block (80 bytes, `vec4` aligned).

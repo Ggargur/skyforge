@@ -481,7 +481,8 @@ fn drop_outranked(
             !addons.iter().enumerate().any(|(j, (_, b))| {
                 j != i
                     && a.slots & b.slots != 0
-                    && (b.priority[sex], std::cmp::Reverse(j)) > (a.priority[sex], std::cmp::Reverse(i))
+                    && (b.priority[sex], std::cmp::Reverse(j))
+                        > (a.priority[sex], std::cmp::Reverse(i))
             })
         })
         .collect();
@@ -617,10 +618,11 @@ fn head_parts(
         .filter_map(|&i| part_of(i).map(|h| h.part_type))
         .collect();
     for &d in &race.head_parts[sex] {
-        if let Some(h) = part_of(d) {
-            if REQUIRED_TYPES.contains(&h.part_type) && !own.contains(&h.part_type) {
-                ids.push(d);
-            }
+        if let Some(h) = part_of(d)
+            && REQUIRED_TYPES.contains(&h.part_type)
+            && !own.contains(&h.part_type)
+        {
+            ids.push(d);
         }
     }
     let mut seen = HashSet::new();
@@ -676,7 +678,13 @@ pub fn normalize_texture_path(raw: &str) -> String {
     let mut p: String = raw
         .trim()
         .chars()
-        .map(|c| if c == '\\' { '/' } else { c.to_ascii_lowercase() })
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
         .collect();
     while p.starts_with('/') {
         p.remove(0);

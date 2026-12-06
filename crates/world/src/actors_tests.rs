@@ -461,7 +461,10 @@ fn head_world() -> Db {
     let mut db = world();
     db.1.insert("meshes/skeleton.nif".into());
     db.0.insert(FACE, Form::HeadPart(head_part(HeadPartType::Face, "face")));
-    db.0.insert(MOUTH, Form::HeadPart(head_part(HeadPartType::Misc, "mouth")));
+    db.0.insert(
+        MOUTH,
+        Form::HeadPart(head_part(HeadPartType::Misc, "mouth")),
+    );
     db.0.insert(
         EYES_DEFAULT,
         Form::HeadPart(head_part(HeadPartType::Eyes, "eyes_default")),
@@ -528,11 +531,21 @@ fn facegen_head_is_kept_when_its_file_exists() {
     db.1.insert("meshes/head101.nif".into());
     let a = resolve_appearance(&db, id(0x101), 0).unwrap();
     assert_eq!(
-        heads(&a).iter().map(|p| p.model.as_str()).collect::<Vec<_>>(),
+        heads(&a)
+            .iter()
+            .map(|p| p.model.as_str())
+            .collect::<Vec<_>>(),
         ["meshes/head101.nif"]
     );
-    assert_eq!(a.hair_color, None, "the FaceGen NIF carries the hair colour");
-    assert_eq!(a.skin_tone, Some([0.7, 0.6, 0.5]), "the body still needs it");
+    assert_eq!(
+        a.hair_color, None,
+        "the FaceGen NIF carries the hair colour"
+    );
+    assert_eq!(
+        a.skin_tone,
+        Some([0.7, 0.6, 0.5]),
+        "the body still needs it"
+    );
 }
 
 #[test]
@@ -574,9 +587,18 @@ fn texture_sets_map_to_nif_slots_and_the_face_uses_the_race_default() {
     // TX03 (the skin's subsurface map) -> slot 2, TX07 -> slot 7.
     let face = h[2];
     assert!(face.textures.contains(&(0, "textures/face.dds".to_owned())));
-    assert!(face.textures.contains(&(1, "textures/face_n.dds".to_owned())));
-    assert!(face.textures.contains(&(2, "textures/face_sk.dds".to_owned())));
-    assert!(face.textures.contains(&(7, "textures/face_s.dds".to_owned())));
+    assert!(
+        face.textures
+            .contains(&(1, "textures/face_n.dds".to_owned()))
+    );
+    assert!(
+        face.textures
+            .contains(&(2, "textures/face_sk.dds".to_owned()))
+    );
+    assert!(
+        face.textures
+            .contains(&(7, "textures/face_s.dds".to_owned()))
+    );
 }
 
 #[test]
@@ -631,7 +653,10 @@ fn head_parts_without_a_model_or_record_are_skipped() {
     }
     let a = resolve_appearance(&db, id(0x101), 0).unwrap();
     let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
-    assert_eq!(models, ["meshes/eyes.nif", "meshes/face.nif", "meshes/mouth.nif"]);
+    assert_eq!(
+        models,
+        ["meshes/eyes.nif", "meshes/face.nif", "meshes/mouth.nif"]
+    );
 }
 
 #[test]
@@ -674,7 +699,11 @@ fn female_defaults_come_from_the_female_head_data() {
     let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
     assert_eq!(
         models,
-        ["meshes/eyes.nif", "meshes/hair_long.nif", "meshes/mouth.nif"],
+        [
+            "meshes/eyes.nif",
+            "meshes/hair_long.nif",
+            "meshes/mouth.nif"
+        ],
         "no female default face"
     );
     assert_eq!(a.hair_color, None, "no female default colour");

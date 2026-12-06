@@ -406,3 +406,86 @@ fn actor_appearances_of_vanilla_interiors() {
         "actor models missing: {other:?}"
     );
 }
+
+/// Every human actor of the vanilla interiors has a FaceGen head (the 3236
+/// actors without one are creatures, undead and automata whose head is part
+/// of their body). With the FaceGen files hidden, every human actor gets a
+/// head from head parts whose models and textures exist.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_without_facegen_get_head_parts() {
+    const HUMAN: &str = "meshes/actors/character/";
+    let dir = data_dir();
+    let vfs = std::sync::Arc::new(vanilla_vfs(&dir));
+    for hide_facegen in [false, true] {
+        let probe = std::sync::Arc::clone(&vfs);
+        let world = World::open(&dir, &MASTERS)
+            .expect("world")
+            .with_asset_probe(std::sync::Arc::new(move |p: &str| {
+                probe.exists(p) && !(hide_facegen && p.contains("/facegeom/"))
+            }));
+        let mut edids: Vec<&str> = world.interior_edids().collect();
+        edids.sort_unstable();
+        let t = Instant::now();
+        let (mut actors, mut human, mut facegen, mut built) = (0usize, 0usize, 0usize, 0usize);
+        let (mut headless_human, mut headless_other, mut hair, mut morphs) = (0usize, 0, 0, 0);
+        let mut missing: BTreeMap<String, usize> = BTreeMap::new();
+        let mut tex_missing: BTreeMap<String, usize> = BTreeMap::new();
+        for edid in &edids {
+            let Ok(scene) = world.interior(edid) else {
+                continue;
+            };
+            for a in &scene.actors {
+                actors += 1;
+                let ap = &a.appearance;
+                let is_human = ap.skeleton.starts_with(HUMAN);
+                human += usize::from(is_human);
+                let heads: Vec<_> = ap
+                    .parts
+                    .iter()
+                    .filter(|p| p.kind == sky_world::actors::PartKind::Head)
+                    .collect();
+                if heads.iter().any(|p| p.model.contains("/facegeom/")) {
+                    facegen += 1;
+                } else if !heads.is_empty() {
+                    built += 1;
+                } else if is_human {
+                    headless_human += 1;
+                } else {
+                    headless_other += 1;
+                }
+                hair += usize::from(ap.hair_color.is_some());
+                morphs += usize::from(ap.face_morphs.is_some());
+                for p in &heads {
+                    if !p.model.contains("/facegeom/") && !vfs.exists(&p.model) {
+                        *missing.entry(p.model.clone()).or_default() += 1;
+                    }
+                    // A few texture sets name files that were never shipped
+                    // (the renderer falls back to its neutral textures).
+                    for (_, t) in &p.textures {
+                        if !vfs.exists(t) {
+                            *tex_missing.entry(t.clone()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "FaceGen files {}: {actors} actors ({human} human) in {:?}: {facegen} FaceGen heads, \
+             {built} built from head parts, {headless_human} human and {headless_other} other \
+             without a head; {hair} with a hair colour, {morphs} with face morphs",
+            if hide_facegen { "hidden" } else { "present" },
+            t.elapsed()
+        );
+        println!("missing models: {missing:?}; missing textures: {tex_missing:?}");
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(headless_human, 0);
+        if hide_facegen {
+            assert!(
+                built >= human - headless_other.min(human),
+                "{built} vs {human}"
+            );
+            assert_eq!(facegen, 0);
+        }
+    }
+}

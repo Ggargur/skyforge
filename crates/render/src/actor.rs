@@ -151,6 +151,10 @@ mod tests {
         let k = p.variant_key().unwrap();
         assert_eq!(k, "meshes/head.nif#0=textures/a.dds;7=textures/b.dds;");
         p.textures[1].1 = "textures/c.dds".into();
-        assert_ne!(p.variant_key().unwrap(), k, "different textures, different key");
+        assert_ne!(
+            p.variant_key().unwrap(),
+            k,
+            "different textures, different key"
+        );
     }
 }

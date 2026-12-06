@@ -15,9 +15,12 @@
 //! own node for bones the skeleton lacks.
 //!
 //! In SSE files the packed vertex data's bone indices already index the
-//! skin instance's bone list (checked on vanilla data: every partition's
-//! bone palette is the identity there); legacy shapes without packed
-//! weights take them from `NiSkinData` (the four heaviest per vertex).
+//! skin instance's bone list: skinning with them as they are reproduces
+//! the shapes (see `tests/real_data.rs`), although most partitions' own
+//! bone palettes are not the identity (29246 of 37123 vanilla ones are
+//! not), so the partition palettes are not applied on top. Legacy shapes
+//! without packed weights take them from `NiSkinData` (the four heaviest
+//! per vertex).
 //!
 //! # Partitions and slots
 //!
@@ -39,10 +42,24 @@
 //! # Drawing (viewer choices, unverified against the original)
 //!
 //! Skinned draws run after static opaque geometry and before blended
-//! geometry. Hair colour multiplies the diffuse texture by the FaceGen
-//! head's `HairTint` shader colour; the face tint map (slot 6) and the
-//! NPC's skin tone (`QNAM`) are not applied yet. Skin with model-space
-//! normals takes its specular mask from texture slot 7 (red channel). An
+//! geometry. Hair colour multiplies the diffuse texture by the actor's
+//! hair colour (`HCLF`, for heads built from head parts) or else the
+//! `HairTint` shader colour the FaceGen NIF carries.
+//!
+//! Skin takes a tint blended over the diffuse map with the overlay blend
+//! ([`crate::material::overlay`], gamma space): a FaceGen head (shader
+//! type 4) uses its baked face tint map (texture slot 6, per NPC, which
+//! already contains the skin tone), bodies, hands, feet (type 5) and head
+//! parts (type 4 without a tint map) use the NPC's skin tone (`QNAM`, 0.5
+//! grey in creatures: neutral). The NIF's own skin tint colour is white in
+//! vanilla and ignored. Overlay rather than multiply because vanilla skin
+//! maps and tints are both dark; see the function for the numbers. The
+//! head's detail map (slot 3) is not applied (vanilla texture sets
+//! replace it with a blank one). Unverified against the original.
+//!
+//! Skin with model-space normals takes its specular mask from texture slot
+//! 7 (red channel); without that texture it has no specular at all (the
+//! vanilla female hands have none, and a full mask drew bright specks). An
 //! actor's scale is the reference scale times `NAM6` height times the
 //! race's height for its sex.
 

@@ -28,9 +28,9 @@ pub mod world;
 #[cfg(test)]
 pub(crate) mod actor_tests;
 #[cfg(test)]
-mod head_tests;
-#[cfg(test)]
 mod condition_tests;
+#[cfg(test)]
+mod head_tests;
 #[cfg(test)]
 mod location_tests;
 #[cfg(test)]

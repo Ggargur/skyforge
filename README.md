@@ -98,9 +98,23 @@ Placed NPCs (`ACHR`) are assembled from their records on the cell loader:
 the `TPLT` template chain (per template flag), race skeleton and skin
 (`WNAM`), the default outfit with leveled items picked deterministically per
 reference, `ARMA` addons matched to the race, sex and weight (`_0`/`_1` meshes
-are morphed on the worker), biped slot masking, and the FaceGen head. They draw
+are morphed on the worker), biped slot masking, and the FaceGen head (the head from head parts when the
+NPC has no FaceGen file). They draw
 GPU-skinned (a bone palette storage buffer, one draw per visible skin
 partition). Disabled actors are hidden through the runtime ref state.
+
+Skin is tinted per actor: a FaceGen head uses its baked face tint map
+(texture slot 6), bodies, hands, feet and head parts use the NPC's skin tone
+(`QNAM`), both blended over the diffuse map with the overlay blend in gamma
+space. Hair takes the NPC's hair colour (`HCLF` / `CLFM`) or the FaceGen
+shader colour. Actors with different tints or head part textures share the
+meshes and get their own material variants. Heads from head parts (`HDPT`)
+follow the NPC's `PNAM` list, plus the race's default face, mouth and eyes
+when the NPC names none; the head part texture sets (`TNAM`) apply to the
+eyes, brows and face. Face morphs (`NAM9`, the tri files) are not applied
+yet, so such heads show the race's default face. Skin with model-space
+normals and no specular map (the vanilla female hands) has no specular; it
+drew bright golden specks before.
 
 Human actors (skeletons under `meshes/actors/character/`) loop their default
 idle: the rig and clip the vanilla character files name
@@ -125,7 +139,9 @@ Animated actors farther than 4096 units from the camera keep their last
 pose, and only re-posed palette ranges are uploaded.
 
 On the vanilla interiors: 5839 actors in 759 cells assemble in 334 ms (no
-errors; 3236 generic NPCs have no FaceGen head and draw without one). The
+errors). All 2603 human actors have a FaceGen head; the 3236 without one are
+creatures, undead and automata, whose heads are in their skin addon. With the
+FaceGen files hidden, all 2603 humans build a head from head parts. The
 Bannered Mare: 6 visible actors, 885 palette bones built in about 0.2 ms, 72
 skinned draws, about 0.1 ms of GPU time per frame (1.05 ms vs 0.94 ms without
 actors, AMD on radv, 1280x720). Renders (two animation times per
