@@ -59,6 +59,11 @@ pub(crate) struct ActorData {
     relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
     /// `RACE` `DATA` flags by race.
     race_flags: HashMap<GlobalFormId, u32>,
+    /// The package each actor runs, as the AI last reported it.
+    pub packages: HashMap<GlobalFormId, GlobalFormId>,
+    /// Actors scripts asked to re-evaluate their package
+    /// (`EvaluatePackage`), oldest first, without repeats.
+    pub evaluate: Vec<GlobalFormId>,
 }
 
 impl State {

@@ -592,6 +592,8 @@ pub fn library() -> Vec<Script> {
             .func("", "AddSpell", nat("Bool", &[("a", "Spell"), b]))
             .func("", "HasSpell", nat("Bool", &[("a", "Form")]))
             .func("", "GetRelationshipRank", nat("Int", &[("a", "Actor")]))
+            .func("", "GetCurrentPackage", nat("Package", &[]))
+            .func("", "EvaluatePackage", nat("None", &[]))
             .func(
                 "",
                 "GetActorValuePercentage",

@@ -906,3 +906,27 @@ fn every_implemented_native_is_bound() {
     let mut seen = std::collections::HashSet::new();
     assert!(IMPLEMENTED.iter().all(|n| seen.insert(*n)), "duplicates");
 }
+
+#[test]
+fn current_package_follows_the_ai_and_evaluate_package_is_queued() {
+    let (mut rt, log) = booted();
+    let actor = |l| obj(l, "Actor");
+    let current = |rt: &mut Runtime| call(rt, actor(GUARD), "GetCurrentPackage", vec![]);
+    assert!(matches!(current(&mut rt), Value::None));
+    rt.package_changed(gid(GUARD), None, Some(gid(SPELL)));
+    let v = current(&mut rt);
+    assert!(
+        matches!(&v, Value::Object(o) if o.handle == form_handle(gid(SPELL))),
+        "{v:?} {}",
+        log.text()
+    );
+    rt.package_changed(gid(GUARD), Some(gid(SPELL)), None);
+    assert!(matches!(current(&mut rt), Value::None));
+    call(&mut rt, actor(GUARD), "EvaluatePackage", vec![]);
+    call(&mut rt, actor(PAL), "EvaluatePackage", vec![]);
+    call(&mut rt, actor(GUARD), "EvaluatePackage", vec![]);
+    assert_eq!(rt.take_package_evaluations(), [gid(GUARD), gid(PAL)]);
+    assert!(rt.take_package_evaluations().is_empty());
+    assert!(rt.conditions_pass(gid(GUARD), &[]));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}

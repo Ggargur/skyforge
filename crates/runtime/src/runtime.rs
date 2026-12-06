@@ -882,6 +882,65 @@ impl Runtime {
         self.send_event(trigger, name, vec![arg])
     }
 
+    /// Whether `conditions` pass run on `subject` (AI package conditions:
+    /// no quest, so alias parameters find nothing).
+    pub fn conditions_pass(
+        &self,
+        subject: GlobalFormId,
+        conditions: &[sky_conditions::Cond],
+    ) -> bool {
+        lock(&self.shared).evaluate(
+            GlobalFormId::NULL,
+            conditions,
+            Some(subject),
+            Some(&self.vm),
+        )
+    }
+
+    /// `GetLinkedRef(keyword)` of a reference.
+    pub fn linked_reference(
+        &self,
+        id: GlobalFormId,
+        keyword: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        lock(&self.shared).linked_ref(id, keyword)
+    }
+
+    /// The AI changed `actor`'s package: `GetCurrentPackage` answers `new`
+    /// from now on, and `OnPackageEnd(old)`, `OnPackageChange(old)` and
+    /// `OnPackageStart(new)` go to the actor's scripts. Returns the
+    /// handlers queued.
+    pub fn package_changed(
+        &mut self,
+        actor: GlobalFormId,
+        old: Option<GlobalFormId>,
+        new: Option<GlobalFormId>,
+    ) -> usize {
+        let (old_v, new_v) = {
+            let mut st = lock(&self.shared);
+            match new {
+                Some(p) => st.actors.packages.insert(actor, p),
+                None => st.actors.packages.remove(&actor),
+            };
+            (old.map(|p| st.form_value(p)), new.map(|p| st.form_value(p)))
+        };
+        let mut n = 0;
+        if let Some(v) = old_v {
+            n += self.send_event(actor, "OnPackageEnd", vec![v.clone()]);
+            n += self.send_event(actor, "OnPackageChange", vec![v]);
+        }
+        if let Some(v) = new_v {
+            n += self.send_event(actor, "OnPackageStart", vec![v]);
+        }
+        n
+    }
+
+    /// Actors scripts asked to re-evaluate their package
+    /// (`EvaluatePackage`) since the last call.
+    pub fn take_package_evaluations(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut lock(&self.shared).actors.evaluate)
+    }
+
     /// A reference's current position.
     pub fn position(&self, id: GlobalFormId) -> Option<[f32; 3]> {
         lock(&self.shared).reference(id).map(|r| r.position)
