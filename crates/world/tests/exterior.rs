@@ -3,7 +3,9 @@
 use sky_esp::Plugin;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
-use sky_world::{DEFAULT_LAND_DIFFUSE, World, grid_of, normalize_texture_path};
+use sky_world::{
+    DEFAULT_LAND_DIFFUSE, PARENT_USE_LAND, PARENT_USE_WATER, World, grid_of, normalize_texture_path,
+};
 
 const PERSISTENT: u32 = 0x400;
 
@@ -104,7 +106,16 @@ fn base_esm() -> Vec<u8> {
         &[ltex(0x820, 0x810), ltex(0x821, 0x811)].concat(),
     ));
 
-    let wrld = record(b"WRLD", 0, 0x3C, &sub(b"EDID", &zstr("Tamriel")));
+    let wrld = record(
+        b"WRLD",
+        0,
+        0x3C,
+        &[
+            sub(b"EDID", &zstr("Tamriel")),
+            sub(b"DNAM", &f32s(&[100.0, -500.0])),
+        ]
+        .concat(),
+    );
     // Persistent cell: one ref at (5000, 100) → grid (1, 0), one at
     // (-10, -10) → grid (-1, -1).
     let mut children = record(b"CELL", PERSISTENT, 0xD74, &[]);
@@ -291,4 +302,89 @@ fn texture_paths_are_normalised() {
         "textures/landscape/dirt02.dds"
     );
     assert_eq!(normalize_texture_path("textures\\a.dds"), "textures/a.dds");
+}
+
+/// Child.esm: worldspace "Child" (parent Tamriel, `parent_flags`) with its
+/// own cells (0,0) and (2,0) without LAND, (1,0) with its own LAND (offset
+/// 4 steps = 32 units) and no DNAM.
+fn child_esm(parent_flags: u16) -> Vec<u8> {
+    let mut f = tes4(1, 0, &["Base.esm"], None);
+    let wrld = record(
+        b"WRLD",
+        0,
+        0x0100_003D,
+        &[
+            sub(b"EDID", &zstr("Child")),
+            sub(b"WNAM", &0x3Cu32.to_le_bytes()),
+            sub(b"PNAM", &parent_flags.to_le_bytes()),
+        ]
+        .concat(),
+    );
+    let cells = [
+        ext_cell(0x0100_0910, 0, 0, &[]),
+        ext_cell(0x0100_0911, 1, 0, &[land(0x0100_0951, 4.0, 0, 0)]),
+        ext_cell(0x0100_0912, 2, 0, &[]),
+    ]
+    .concat();
+    let mut wrld_group = wrld;
+    wrld_group.extend(group(0x0100_003Du32.to_le_bytes(), 1, &block(&cells)));
+    f.extend(group(*b"WRLD", 0, &wrld_group));
+    f
+}
+
+fn heights(c: &sky_world::ExteriorCell) -> Option<Vec<f32>> {
+    c.land.as_ref().and_then(|l| l.heights.clone())
+}
+
+#[test]
+fn a_child_worldspace_takes_the_land_of_cells_without_any_from_its_parent() {
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Child.esm", child_esm(PARENT_USE_LAND | PARENT_USE_WATER)),
+    ];
+    let w = build(&files);
+    let child = w.worldspace_id("Child").expect("child");
+    // (0,0) has no LAND of its own: Tamriel's (0,0), a flat 16.
+    let c = w.exterior(child, 0, 0).unwrap().expect("cell");
+    assert_eq!(c.land.as_ref().map(|l| l.id), Some(gid(0x950)));
+    assert!(heights(&c).unwrap().iter().all(|&z| z == 16.0));
+    // The same grid cell: Tamriel's (1, 0) is another LAND.
+    let c = w.exterior(child, 1, 0).unwrap().expect("cell");
+    assert_eq!(
+        c.land.as_ref().map(|l| l.id),
+        Some(GlobalFormId::new(1, 0x951))
+    );
+    assert!(heights(&c).unwrap().iter().all(|&z| z == 32.0), "own land");
+    // Tamriel has no cell (2, 0): nothing to inherit.
+    let c = w.exterior(child, 2, 0).unwrap().expect("cell");
+    assert!(c.land.is_none());
+    // The water default comes from the parent too (the child has no DNAM).
+    let info = w.worldspace(child).unwrap();
+    assert_eq!(info.default_water_height, Some(-500.0));
+    assert_eq!(info.default_land_height, Some(100.0));
+}
+
+#[test]
+fn without_the_use_land_bit_a_child_keeps_its_own_cells_bare() {
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Child.esm", child_esm(PARENT_USE_WATER)),
+    ];
+    let w = build(&files);
+    let child = w.worldspace_id("Child").expect("child");
+    let c = w.exterior(child, 0, 0).unwrap().expect("cell");
+    assert!(c.land.is_none());
+    let info = w.worldspace(child).unwrap();
+    assert_eq!(info.default_water_height, Some(-500.0));
+    assert_eq!(info.default_land_height, None);
+}
+
+/// xEdit's `WRLD` `PNAM` flag order (`Use Land Data` is bit 0, `Use Climate
+/// Data` bit 4: vanilla Whiterun has 0x7F, which hid a wrong 0x20).
+#[test]
+fn parent_flag_bits_follow_xedit() {
+    assert_eq!(PARENT_USE_LAND, 0x01);
+    assert_eq!(PARENT_USE_WATER, 0x08);
+    assert_eq!(sky_world::PARENT_USE_CLIMATE, 0x10);
+    assert_eq!(sky_world::PARENT_USE_SKY_CELL, 0x40);
 }

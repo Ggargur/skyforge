@@ -23,8 +23,7 @@ use crate::error::Result;
 use crate::exterior::normalize_texture_path;
 use crate::index::World;
 
-/// `WRLD` `PNAM` bit: water data comes from the parent worldspace.
-pub const PARENT_USE_WATER: u16 = 0x08;
+pub use crate::exterior::PARENT_USE_WATER;
 
 /// FormID of the engine's default water in `Skyrim.esm`.
 pub const DEFAULT_WATER_FORM: u32 = 0x0000_0018;

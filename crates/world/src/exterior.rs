@@ -52,19 +52,40 @@ pub fn normalize_texture_path(raw: &str) -> String {
     p
 }
 
+/// `WRLD` `PNAM` bits (xEdit's `Use Land Data` ... `Use Sky Cell`): land
+/// (the cells' `LAND` and the default land height), LOD, map, water (type
+/// and default height), climate, and the sky cell (bit 6).
+pub const PARENT_USE_LAND: u16 = 0x01;
+/// See [`PARENT_USE_LAND`].
+pub const PARENT_USE_LOD: u16 = 0x02;
+/// See [`PARENT_USE_LAND`].
+pub const PARENT_USE_MAP: u16 = 0x04;
+/// See [`PARENT_USE_LAND`].
+pub const PARENT_USE_WATER: u16 = 0x08;
+/// See [`PARENT_USE_LAND`].
+pub const PARENT_USE_CLIMATE: u16 = 0x10;
+/// See [`PARENT_USE_LAND`].
+pub const PARENT_USE_SKY_CELL: u16 = 0x40;
+
+/// Parents followed when a worldspace inherits from a worldspace that
+/// inherits in turn.
+const MAX_PARENTS: usize = 8;
+
 /// Worldspace facts from the winning `WRLD`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Worldspace {
     pub id: GlobalFormId,
     pub edid: String,
     pub parent: Option<GlobalFormId>,
-    /// `PNAM`: which parts are inherited from `parent` (0x01 land data,
-    /// 0x02 LOD data, 0x04 map, 0x08 water, 0x20 climate, 0x40 sky cell).
+    /// `PNAM`: which parts are inherited from `parent` (the `PARENT_USE_*`
+    /// bits).
     pub parent_flags: u16,
     pub flags: u8,
     /// `NAM0`/`NAM9` object bounds (x, y) in game units.
     pub bounds: Option<([f32; 2], [f32; 2])>,
-    /// `DNAM`: default land height and default water height.
+    /// `DNAM`: default land height and default water height; the
+    /// parent's (and its parent's, ...) when `parent_flags` has
+    /// [`PARENT_USE_LAND`] / [`PARENT_USE_WATER`].
     pub default_land_height: Option<f32>,
     pub default_water_height: Option<f32>,
 }
@@ -136,6 +157,28 @@ pub struct ExteriorCell {
 impl World<'_> {
     /// Decodes the winning `WRLD` record of `id`.
     pub fn worldspace(&self, id: GlobalFormId) -> Result<Worldspace> {
+        let mut ws = self.worldspace_own(id)?;
+        // Inherited defaults: the parent's data replaces the child's when
+        // the flag says so (it is the parent's when the child has none).
+        let mut up = ws.clone();
+        for _ in 0..MAX_PARENTS {
+            let Some(parent) = up.parent else { break };
+            let Ok(p) = self.worldspace_own(parent) else {
+                break;
+            };
+            if up.parent_flags & PARENT_USE_LAND != 0 && p.default_land_height.is_some() {
+                ws.default_land_height = p.default_land_height;
+            }
+            if up.parent_flags & PARENT_USE_WATER != 0 && p.default_water_height.is_some() {
+                ws.default_water_height = p.default_water_height;
+            }
+            up = p;
+        }
+        Ok(ws)
+    }
+
+    /// [`World::worldspace`] without inherited data.
+    fn worldspace_own(&self, id: GlobalFormId) -> Result<Worldspace> {
         let not_found = || Error::WorldspaceNotFound(format!("{id:?}"));
         let loc = *self.records.get(&id).ok_or_else(not_found)?;
         let rec = self.record_at(loc)?;
@@ -226,9 +269,13 @@ impl World<'_> {
     /// references, the persistent references positioned inside it, and its
     /// landscape. `Ok(None)` when no plugin defines that cell.
     ///
-    /// TODO: child worldspaces whose `PNAM` inherits land or LOD data from
-    /// their `WNAM` parent should fall back to the parent's cells, `LAND`
-    /// and LOD (#25); only the worldspace's own cells are read today.
+    /// A child worldspace whose `PNAM` has [`PARENT_USE_LAND`] takes the
+    /// `LAND` of the same grid cell from its `WNAM` parent (and so on up)
+    /// for cells that have none of their own (Whiterun's city cells; its
+    /// ground is `wrterrain` meshes with cut-outs over Tamriel's land).
+    ///
+    /// TODO: LOD data (#25); cells the child does not define at all stay
+    /// absent.
     pub fn exterior(&self, world: GlobalFormId, x: i32, y: i32) -> Result<Option<ExteriorCell>> {
         let Some(cell_id) = self.exterior_id(world, x, y) else {
             return Ok(None);
@@ -314,13 +361,40 @@ impl World<'_> {
         spans.sort_unstable();
         self.place_refs(&mut scene, refs, &spans)?;
 
-        let land = self.landscape(cell_id)?;
+        let land = match self.landscape(cell_id)? {
+            Some(l) => Some(l),
+            None => self.inherited_landscape(world, x, y)?,
+        };
         Ok(Some(ExteriorCell {
             world,
             grid: (x, y),
             scene,
             land,
         }))
+    }
+
+    /// The landscape of grid cell `(x, y)` from the nearest ancestor of
+    /// `world` that has one, as long as every step up inherits land.
+    fn inherited_landscape(
+        &self,
+        world: GlobalFormId,
+        x: i32,
+        y: i32,
+    ) -> Result<Option<Landscape>> {
+        let mut id = world;
+        for _ in 0..MAX_PARENTS {
+            let ws = self.worldspace_own(id)?;
+            let Some(parent) = ws.parent.filter(|_| ws.parent_flags & PARENT_USE_LAND != 0) else {
+                return Ok(None);
+            };
+            if let Some(cell) = self.exterior_id(parent, x, y)
+                && let Some(land) = self.landscape(cell)?
+            {
+                return Ok(Some(land));
+            }
+            id = parent;
+        }
+        Ok(None)
     }
 
     /// The winning `LAND` among the temporary children of `cell`.

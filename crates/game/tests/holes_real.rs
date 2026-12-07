@@ -207,6 +207,19 @@ fn interior_hole_scan() {
         for (n, f) in bad {
             println!("  {n}: {:.2}%", f * 100.0);
         }
+        // The cells of the issue: these were 33% and 6.9% clear before the
+        // root transform fix. The Warmaidens are whole; Ysolda's roof
+        // planks leave slits (sky seen from inside: no outside shell).
+        let limit = match cell.as_str() {
+            "WhiterunWarmaidens" => Some(0.0005),
+            "WhiterunYsoldasHouse" => Some(0.01),
+            _ => None,
+        };
+        if let (Some(limit), true) = (limit, tag == "after") {
+            for (n, f) in &r {
+                assert!(*f <= limit, "{n}: {:.2}% of the view is clear", f * 100.0);
+            }
+        }
     }
 }
 
@@ -392,5 +405,55 @@ fn explain_interior_holes() {
     let cells = std::env::var("CELLS").unwrap_or_else(|_| "WhiterunBanneredMare".into());
     for cell in cells.split(',') {
         explain_interior(cell);
+    }
+}
+
+/// Whiterun's ground in the cells that have no LAND of their own (the
+/// worldspace inherits Tamriel's, `PNAM` 0x7F): straight down over the
+/// core cells, and the brazier and ferns by the planter beds on the
+/// (5,-2)/(5,-3) border (their holes were the root-transform bug of the
+/// `wrterrain` pieces; the inherited land fills the cells' edges). With
+/// `TAG=after` it asserts that (almost) no pixel shows the clear colour.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn whiterun_planters_and_core_cells() {
+    let mut views = Vec::new();
+    for (x, y) in [(5, -2), (5, -1), (4, -2), (7, -1), (7, -3)] {
+        views.push(View {
+            name: Box::leak(format!("core-{x}-{y}").into_boxed_str()),
+            eye: Vec3::new((x as f32 + 0.5) * 4096.0, (y as f32 + 0.5) * 4096.0, 1500.0),
+            heading: 0.0,
+            pitch: -89.0,
+        });
+    }
+    let spot = Vec3::new(23640.0, -8049.0, -3250.0);
+    for (k, h) in [0.0f32, 90.0, 180.0, 270.0].iter().enumerate() {
+        let a = (90.0 - h).to_radians();
+        views.push(View {
+            name: Box::leak(format!("planter-{k}").into_boxed_str()),
+            eye: spot - Vec3::new(a.cos(), a.sin(), 0.0) * 400.0 + Vec3::Z * 300.0,
+            heading: *h,
+            pitch: -55.0,
+        });
+    }
+    views.push(View {
+        name: "planter-top",
+        eye: spot + Vec3::Z * 1200.0,
+        heading: 0.0,
+        pitch: -89.0,
+    });
+    let counts = render("WhiterunWorld", (5, -2), &views, &tag());
+    let pixels = (SIZE.0 * SIZE.1) as usize;
+    if tag() == "after" {
+        for (v, n) in views.iter().zip(&counts) {
+            // Straight down over a cell also sees the edge of the
+            // worldspace, where there is nothing: up to 1%.
+            let per_mille = if v.name.starts_with("core") { 10 } else { 1 };
+            assert!(
+                *n * 1000 < pixels * per_mille,
+                "{}: {n} of {pixels} pixels show the clear colour",
+                v.name
+            );
+        }
     }
 }
