@@ -20,6 +20,10 @@ pub enum KeyAction {
     ToggleFly,
     ToggleTorch,
     Activate,
+    /// F5: save to the quicksave.
+    QuickSave,
+    /// F9: load the quicksave.
+    QuickLoad,
     Exit,
 }
 
@@ -66,6 +70,8 @@ pub fn apply_key(
         KeyCode::ShiftLeft | KeyCode::ShiftRight => input.fast = pressed,
         KeyCode::KeyL if once => return KeyAction::ToggleTorch,
         KeyCode::KeyE if once => return KeyAction::Activate,
+        KeyCode::F5 if once => return KeyAction::QuickSave,
+        KeyCode::F9 if once => return KeyAction::QuickLoad,
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
     }
@@ -84,7 +90,14 @@ mod tests {
     fn a_repeating_key_does_not_repeat_its_action() {
         let mut i = MoveInput::default();
         assert_eq!(press(&mut i, KeyCode::KeyF, true), KeyAction::ToggleFly);
-        for code in [KeyCode::KeyF, KeyCode::KeyE, KeyCode::KeyL, KeyCode::Space] {
+        for code in [
+            KeyCode::KeyF,
+            KeyCode::KeyE,
+            KeyCode::KeyL,
+            KeyCode::Space,
+            KeyCode::F5,
+            KeyCode::F9,
+        ] {
             assert_eq!(
                 apply_key(&mut i, code, true, true, true),
                 KeyAction::None,
@@ -94,6 +107,8 @@ mod tests {
         assert_eq!(press(&mut i, KeyCode::KeyE, true), KeyAction::Activate);
         assert_eq!(press(&mut i, KeyCode::KeyL, true), KeyAction::ToggleTorch);
         assert_eq!(press(&mut i, KeyCode::Space, true), KeyAction::Jump);
+        assert_eq!(press(&mut i, KeyCode::F5, true), KeyAction::QuickSave);
+        assert_eq!(press(&mut i, KeyCode::F9, true), KeyAction::QuickLoad);
         // Releasing never acts.
         assert_eq!(
             apply_key(&mut i, KeyCode::KeyF, false, false, true),

@@ -2307,6 +2307,7 @@ dependencies = [
  "sky-records",
  "sky-render",
  "sky-runtime",
+ "sky-save",
  "sky-tri",
  "sky-vfs",
  "sky-world",
@@ -2420,6 +2421,23 @@ dependencies = [
  "sky-papyrus",
  "sky-pex",
  "sky-records",
+ "sky-vfs",
+ "sky-world",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sky-save"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "lz4_flex",
+ "sky-esp",
+ "sky-loadorder",
+ "sky-papyrus",
+ "sky-pex",
+ "sky-records",
+ "sky-runtime",
  "sky-vfs",
  "sky-world",
  "thiserror 2.0.21",

@@ -638,6 +638,41 @@ impl Travel {
         let Some(dest) = self.destination(t.door, t.destination, t.position) else {
             return Trip::Nowhere;
         };
+        self.go_to(dest, t, scene, host, now)
+    }
+
+    /// Takes the player to `dest`, arriving with the feet at `position`
+    /// and the heading of `rotation` (radians, as in `XTEL`), like a load
+    /// door (a loaded save's position).
+    pub fn travel_to(
+        &mut self,
+        dest: Destination,
+        position: [f32; 3],
+        rotation: [f32; 3],
+        scene: &mut dyn SceneSink,
+        host: Option<&mut ScriptHost>,
+        now: Instant,
+    ) -> Trip {
+        if self.pending.is_some() {
+            return Trip::Busy;
+        }
+        let t = Teleport {
+            door: GlobalFormId::NULL,
+            destination: GlobalFormId::NULL,
+            position,
+            rotation,
+        };
+        self.go_to(dest, t, scene, host, now)
+    }
+
+    fn go_to(
+        &mut self,
+        dest: Destination,
+        t: Teleport,
+        scene: &mut dyn SceneSink,
+        host: Option<&mut ScriptHost>,
+        now: Instant,
+    ) -> Trip {
         let key = key_of(&dest);
         if key != self.key && self.failed_recently(key, now) {
             // Fading out for a space that just failed would only fail

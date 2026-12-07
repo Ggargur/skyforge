@@ -335,21 +335,28 @@ mod natives_world;
 pub mod quest;
 mod runtime;
 pub mod scripts;
+mod snapshot;
 mod sound;
 mod state;
 mod summary;
 
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
-pub use conditions::{LocationEnablePoint, LocationLists, UniqueActor};
+pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
-pub use handle::{Target, form_handle, papyrus_type, player_base, player_ref};
+pub use handle::{
+    Target, alias_handle, form_handle, handle_target, papyrus_type, player_base, player_ref,
+};
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};
 pub use runtime::{
     Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, Placement, RefInfo, Runtime,
     RuntimeStats, StartupReport,
+};
+pub use snapshot::{
+    ActorSnapshot, AliasSnapshot, CommandSnapshot, RefSnapshot, RuntimeRestoreReport,
+    RuntimeSnapshot, TimerSnapshot,
 };
 pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};

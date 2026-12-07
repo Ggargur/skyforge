@@ -548,6 +548,83 @@ impl ScriptHost {
         }
     }
 
+    /// Swaps in a runtime restored from a save (`sky_save`) and returns
+    /// the one it replaces. Every reference of the loaded cells is shown
+    /// at once as the new runtime says (enabled, placement, dead, door
+    /// open or shut; a body the physics moved goes back to where the save
+    /// has it), and gets its load events again a few per frame (the
+    /// restored runtime has nothing loaded). `GameDaysPassed` continues
+    /// from `game_days` when given.
+    ///
+    /// `reload_cells` false: the save is of another space, which the
+    /// player is about to travel to. The cells shown now get no load
+    /// events (their scripts must not run in the loaded game); they stay
+    /// on screen until the arrival unloads them, and the arrival's cells
+    /// load as usual.
+    pub fn load_runtime(
+        &mut self,
+        runtime: Runtime,
+        game_days: Option<f64>,
+        reload_cells: bool,
+    ) -> Option<Runtime> {
+        let old = self.runtime.replace(runtime);
+        // Work queued for the old runtime: loads are redone below (or not
+        // at all), unloads concern references the new one never loaded.
+        self.jobs.clear();
+        if let Some(days) = game_days.filter(|d| d.is_finite()) {
+            let c = &mut self.clock;
+            c.elapsed_hours = days * 24.0 - f64::from(c.start_hour);
+        }
+        let Some(rt) = self.runtime.as_ref() else {
+            return old;
+        };
+        let mut ids: Vec<GlobalFormId> = self.table.entries.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let Some(e) = self.table.entries.get_mut(&id) else {
+                continue;
+            };
+            e.processed = false;
+            if e.moved.take().is_some()
+                && let (Some(m), Some(d)) = (e.shown.take(), &e.draw)
+            {
+                self.table.remove.push((id.0, d.model.clone(), m));
+                self.table.redrawn.insert(id.0);
+            }
+            if e.door {
+                let open = rt
+                    .reference_info(id)
+                    .is_some_and(|i| matches!(i.open_state, 1 | 2));
+                if open != self.table.open_doors.contains(&id) {
+                    if open {
+                        self.table.open_doors.insert(id);
+                    } else {
+                        self.table.open_doors.remove(&id);
+                    }
+                    self.table.door_calls.push((id.0, !open));
+                }
+            }
+            if e.visual() {
+                self.table.set_dead(id, rt.is_dead(id));
+                self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+            }
+        }
+        // Refs the old runtime had changed are re-shown above; what the
+        // restored one reports as changed is already applied.
+        if let Some(rt) = self.runtime.as_mut() {
+            rt.take_changed_references();
+            rt.take_open_changes();
+        }
+        if reload_cells {
+            let mut cells: Vec<CellKey> = self.table.cells.keys().copied().collect();
+            cells.sort_unstable();
+            for cell in cells {
+                self.jobs.push_back(Job::Load { cell, next: 0 });
+            }
+        }
+        old
+    }
+
     pub fn is_running(&self) -> bool {
         self.runtime.is_some()
     }
@@ -567,6 +644,14 @@ impl ScriptHost {
     /// Cell work (references to load or unload in the runtime) waiting.
     pub fn jobs_pending(&self) -> usize {
         self.jobs.len()
+    }
+
+    /// Every reference of the loaded cells, in id order: what
+    /// [`ScriptHost::load_runtime`] asks the new runtime about.
+    pub fn reference_ids(&self) -> Vec<GlobalFormId> {
+        let mut ids: Vec<GlobalFormId> = self.table.entries.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Whether the scene currently shows an instance for `id`.

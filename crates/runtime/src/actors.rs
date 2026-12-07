@@ -38,7 +38,7 @@ pub const MAX_ENTRIES: usize = 65_536;
 
 /// What an `NPC_` base gives its actors.
 #[derive(Debug, Default)]
-struct NpcInfo {
+pub(crate) struct NpcInfo {
     factions: Vec<(GlobalFormId, i8)>,
     spells: Vec<GlobalFormId>,
     acbs: Option<ActorBase>,
@@ -48,26 +48,26 @@ struct NpcInfo {
 
 /// One actor's mutable state, created from its base on first use.
 #[derive(Debug, Default)]
-struct ActorState {
+pub(crate) struct ActorState {
     /// Faction to rank. A negative rank means "not in the faction".
-    factions: BTreeMap<GlobalFormId, i8>,
-    spells: BTreeSet<GlobalFormId>,
-    perks: Vec<GlobalFormId>,
+    pub factions: BTreeMap<GlobalFormId, i8>,
+    pub spells: BTreeSet<GlobalFormId>,
+    pub perks: Vec<GlobalFormId>,
 }
 
 #[derive(Default)]
 pub(crate) struct ActorData {
-    npcs: HashMap<GlobalFormId, Option<Arc<NpcInfo>>>,
-    states: HashMap<GlobalFormId, ActorState>,
+    pub(crate) npcs: HashMap<GlobalFormId, Option<Arc<NpcInfo>>>,
+    pub(crate) states: HashMap<GlobalFormId, ActorState>,
     /// Faction to (other faction to reaction): `XNAM` rows, then runtime
     /// changes.
-    reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
+    pub(crate) reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
     /// `RELA` ranks by (parent, child), built on first use.
-    relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
+    pub(crate) relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
     /// `RACE` `DATA` flags by race.
-    race_flags: HashMap<GlobalFormId, u32>,
+    pub(crate) race_flags: HashMap<GlobalFormId, u32>,
     /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
-    essential: HashMap<GlobalFormId, bool>,
+    pub(crate) essential: HashMap<GlobalFormId, bool>,
     /// The package each actor runs, as the AI last reported it.
     pub packages: HashMap<GlobalFormId, GlobalFormId>,
     /// Actors scripts asked to re-evaluate their package

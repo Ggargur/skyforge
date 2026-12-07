@@ -194,10 +194,10 @@ pub(crate) struct Stack {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Clock {
-    real: f64,
-    unpaused: f64,
-    game_hours: f64,
+pub(crate) struct Clock {
+    pub real: f64,
+    pub unpaused: f64,
+    pub game_hours: f64,
 }
 
 /// The Papyrus VM. See the crate docs for semantics.
@@ -210,14 +210,16 @@ pub struct Vm {
     class_index: HashMap<String, ClassId>,
     linking: Vec<String>,
     pub(crate) functions: Vec<Arc<CompiledFn>>,
+    /// First function of each class: a class's functions are contiguous.
+    pub(crate) fn_base: Vec<FnId>,
     natives: HashMap<(String, String), NativeFn>,
     pub(crate) instances: Vec<Instance>,
     pub(crate) objects: BTreeMap<Handle, ObjectEntry>,
-    stacks: BTreeMap<StackId, Stack>,
-    queue: VecDeque<StackId>,
-    sleepers: Vec<StackId>,
-    next_stack: u64,
-    clock: Clock,
+    pub(crate) stacks: BTreeMap<StackId, Stack>,
+    pub(crate) queue: VecDeque<StackId>,
+    pub(crate) sleepers: Vec<StackId>,
+    pub(crate) next_stack: u64,
+    pub(crate) clock: Clock,
 }
 
 pub(crate) enum Flow {
@@ -237,6 +239,7 @@ impl Vm {
             class_index: HashMap::new(),
             linking: Vec::new(),
             functions: Vec::new(),
+            fn_base: Vec::new(),
             natives: HashMap::new(),
             instances: Vec::new(),
             objects: BTreeMap::new(),
@@ -317,11 +320,12 @@ impl Vm {
             .link(parent)
             .inspect_err(|_| self.functions.truncate(fn_mark))?;
         self.classes.push(class);
+        self.fn_base.push(fn_mark);
         self.class_index.insert(key, id);
         Ok(id)
     }
 
-    fn known_class(&self, name: &str) -> Option<ClassId> {
+    pub(crate) fn known_class(&self, name: &str) -> Option<ClassId> {
         self.class_index.get(&lower(name)).copied()
     }
 

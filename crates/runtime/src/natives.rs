@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, NativeResult, Value, Vm};
 
-use crate::handle::{Target, target};
+use crate::handle::{Target, handle_target};
 use crate::state::{Message, State};
 
 pub(crate) type Shared = Arc<Mutex<State>>;
@@ -44,7 +44,7 @@ pub(crate) fn string(c: &NativeCall<'_>, i: usize) -> String {
 
 pub(crate) fn form_arg(c: &NativeCall<'_>, i: usize) -> Option<GlobalFormId> {
     match c.args.get(i) {
-        Some(Value::Object(o)) => match target(o.handle) {
+        Some(Value::Object(o)) => match handle_target(o.handle) {
             Target::Form(id) => Some(id),
             Target::Alias(_) => None,
         },
@@ -53,7 +53,7 @@ pub(crate) fn form_arg(c: &NativeCall<'_>, i: usize) -> Option<GlobalFormId> {
 }
 
 pub(crate) fn this_form(c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
-    match c.this.as_ref().map(|o| target(o.handle)) {
+    match c.this.as_ref().map(|o| handle_target(o.handle)) {
         Some(Target::Form(id)) => Ok(id),
         _ => Err(format!("{}.{} needs a form", c.class, c.name)),
     }
@@ -76,7 +76,7 @@ pub(crate) fn this_quest(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFor
 }
 
 fn this_alias(st: &State, c: &NativeCall<'_>) -> Result<usize, String> {
-    match c.this.as_ref().map(|o| target(o.handle)) {
+    match c.this.as_ref().map(|o| handle_target(o.handle)) {
         Some(Target::Alias(i)) if i < st.aliases.len() => Ok(i),
         _ => Err(format!("{}.{} needs a quest alias", c.class, c.name)),
     }

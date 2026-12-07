@@ -707,7 +707,10 @@ pub fn library() -> Vec<Script> {
                 "TraceUser",
                 nat("Bool", &[("l", "String"), ("s", "String"), i]).global(),
             ),
-        Script::new("Utility").func("", "Unbound", nat("None", &[]).global()),
+        Script::new("Utility")
+            .func("", "Unbound", nat("None", &[]).global())
+            .func("", "Wait", nat("None", &[("s", "Float")]).global())
+            .func("", "WaitGameTime", nat("None", &[("h", "Float")]).global()),
         Script::new("Sound")
             .extends("Form")
             .func("", "Play", nat("Int", &[("s", "ObjectReference")]))

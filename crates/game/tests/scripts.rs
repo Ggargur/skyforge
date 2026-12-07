@@ -691,3 +691,79 @@ fn a_simulated_reference_tells_the_runtime_where_it_is() {
         }
     }]);
 }
+
+/// Writes and reads `save` and restores it into a fresh runtime, as the
+/// viewer loads.
+fn through_the_file(save: &sky_save::SaveGame, log: &GameLog) -> (Runtime, f64) {
+    let w = world();
+    let bytes = sky_save::write(save, w.load_order());
+    let (back, report) = sky_save::read(&bytes, w.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    let mut src = MemorySource::default();
+    for s in scripts() {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(w, src, log.clone());
+    rt.restore(&back.runtime);
+    (rt, back.info.game_days)
+}
+
+#[test]
+fn loading_a_save_shows_the_saved_state_again() {
+    let (mut host, mut scene, log) = started();
+    let before = shown(&scene);
+    let count = scene.instances.len();
+    let (save, _) = sky_game::saves::capture(&mut host, None, "test").expect("running");
+    // After the save: the lever hides things and the physics pushes a body.
+    host.activate(Vec3::ZERO, Vec3::X, &scene).expect("lever");
+    settle(&mut host, &mut scene);
+    assert_ne!(shown(&scene), before);
+    let at = Vec3::new(10.0, 20.0, 30.0);
+    host.bodies_moved(&[PoseUpdate {
+        key: gid(WATCHED).0,
+        draw: gid(WATCHED).0,
+        model: "meshes/watched.nif".into(),
+        transform: glam::Mat4::from_translation(at),
+        position: at,
+        rotation: glam::Quat::IDENTITY,
+        asleep: true,
+    }]);
+    let (rt, days) = through_the_file(&save, &log);
+    assert!(host.load_runtime(rt, Some(days), true).is_some());
+    settle(&mut host, &mut scene);
+    assert_eq!(shown(&scene), before, "the saved visibility is back");
+    assert_eq!(scene.instances.len(), count, "nothing duplicated or lost");
+    let rt = host.runtime().expect("runtime");
+    assert_eq!(rt.position(gid(WATCHED)), Some([1500.0, 0.0, 0.0]));
+    assert!(!rt.is_disabled(gid(TARGET)));
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+#[test]
+fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
+    let (mut host, mut scene, log) = started();
+    let (save, _) = sky_game::saves::capture(&mut host, None, "test").expect("running");
+    // The cell is shown again (its work queued) when the load arrives;
+    // the save is of another space, so the player is about to leave it.
+    host.cell_unloaded(CellKey::Interior);
+    host.cell_loaded(CellKey::Interior, cell());
+    assert!(host.jobs_pending() > 0);
+    let (rt, days) = through_the_file(&save, &log);
+    host.load_runtime(rt, Some(days), false);
+    assert_eq!(host.jobs_pending(), 0, "no work for the old space");
+    settle(&mut host, &mut scene);
+    let rt = host.runtime_mut().expect("runtime");
+    assert!(!rt.is_reference_loaded(gid(LEVER)));
+    assert!(!rt.is_reference_loaded(gid(WATCHED)));
+    assert!(
+        !traces(&mut host)
+            .iter()
+            .any(|t| t == "cell attach" || t.starts_with("load ")),
+        "no OnLoad/OnCellAttach in the restored game"
+    );
+    // The arrival unloads the old space without touching the runtime's
+    // references (they were never loaded there).
+    host.cell_unloaded(CellKey::Interior);
+    settle(&mut host, &mut scene);
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}

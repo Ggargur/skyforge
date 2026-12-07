@@ -20,7 +20,7 @@ use crate::state::{RefState, State};
 
 /// Plugin index of references created at runtime (created reference
 /// aliases): never a load-order position, and below the alias handle tag.
-pub(crate) const CREATED_PLUGIN: u32 = 0x3FFF_FFFF;
+pub const CREATED_PLUGIN: u32 = 0x3FFF_FFFF;
 /// Record header flags of references.
 const FLAG_DELETED: u32 = 0x20;
 const FLAG_PERSISTENT: u32 = 0x400;
@@ -101,13 +101,13 @@ fn merge_versions<T: Copy + PartialEq>(
 #[derive(Default)]
 pub(crate) struct Lookups {
     /// Persistent, non-deleted `REFR`/`ACHR`, in FormID order.
-    persistent: Option<Arc<Vec<GlobalFormId>>>,
+    pub(crate) persistent: Option<Arc<Vec<GlobalFormId>>>,
     /// Every `LCTN`, in FormID order.
-    all_locations: Option<Arc<Vec<GlobalFormId>>>,
-    locations: HashMap<GlobalFormId, Arc<LocationLists>>,
-    cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
+    pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
+    pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
+    pub(crate) cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
     /// References created so far.
-    created: u32,
+    pub(crate) created: u32,
 }
 
 /// Condition queries answered from the state, for conditions of `quest`.

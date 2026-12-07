@@ -105,6 +105,7 @@
 mod exec;
 mod link;
 mod log;
+mod snapshot;
 pub mod value;
 mod vm;
 
@@ -114,5 +115,6 @@ pub mod testutil;
 
 pub use link::LinkError;
 pub use log::*;
+pub use snapshot::*;
 pub use value::*;
 pub use vm::*;
