@@ -34,12 +34,28 @@
 //! The cost is bounded two ways:
 //!
 //! - A body is inserted fixed, at its placed pose, like the engine's
-//!   placed clutter: it becomes dynamic when it is pushed
-//!   ([`CollisionWorld::push`], [`CollisionWorld::activate`]). (Items placed
-//!   inside other geometry, a broom a hand deep in a floor trim, would
-//!   otherwise be thrown out of it, or through it.)
+//!   placed clutter. (Items placed inside other geometry, a broom a hand
+//!   deep in a floor trim, would otherwise be thrown out of it, or through
+//!   it, at load.) It becomes dynamic, and awake, only by one of:
+//!   - [`CollisionWorld::push`], the character walking into it;
+//!   - [`CollisionWorld::activate`] / [`CollisionWorld::activate_all`],
+//!     the calls for anything else that moves a body, such as an arrow, a
+//!     spell, the player picking it up or a script (none of them exist in
+//!     the game yet);
+//!   - touching an awake body: every step, a placed body that an awake
+//!     one is about to touch (its shape moved by its velocity for the
+//!     step, within [`WAKE_MARGIN`]) wakes, so a pushed bowl pushes the
+//!     apples it runs into, and the plate on it falls when it is pushed
+//!     away. The wake is one hop per step, outward from the awake body,
+//!     and passes through a pile only while something in it is awake. A
+//!     pair deeper in one another than [`WAKE_DEPTH`] does not wake (that
+//!     is how the plugin placed them, not a collision), and sensors and
+//!     colliders that do not interact by layer never do.
+//!
+//!   Nothing else wakes a body: not the landscape or static instances
+//!   (they never become dynamic), and not a nearby cell load.
 //! - A body that falls more than [`FALL_LIMIT`] below where it was placed
-//!   is put back there, fixed.
+//!   with no ground under it is put back there, fixed.
 //! - Over [`MAX_ACTIVE_BODIES`] awake bodies, the slow ones farthest from
 //!   the focus are put to sleep until the count is back under it. A body
 //!   that moves is never frozen (it would hang in mid-air): the cap is
@@ -63,7 +79,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
+use rapier3d::geometry::BoundingVolume;
 use rapier3d::math::{Pose, Rotation, Vector};
+use rapier3d::parry::query::contact;
 use rapier3d::prelude::{
     CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, InteractionGroups,
     PhysicsWorld, QueryFilter, QueryFilterFlags, QueryPipeline, Ray, RigidBodyBuilder,
@@ -96,8 +114,17 @@ pub const MAX_ACTIVE_BODIES: usize = 128;
 /// instant only.
 pub const CAP_SLOW_STEPS: u32 = 15;
 /// A body that falls this far (game units; about 30 m) below its
-/// placed pose went through the world: it goes back there, fixed.
+/// placed pose, with nothing below it to land on (or no position at all),
+/// went through the world: it goes back there, fixed. One with ground
+/// below is on a long real fall (down a shaft) and left to land.
 pub const FALL_LIMIT: f32 = 2048.0;
+/// An awake body touching a placed one wakes it only when they overlap by
+/// less than this (game units): deeper is how the plugin placed them
+/// (see [`CollisionWorld::step`]), not a collision.
+pub const WAKE_DEPTH: f32 = 7.0;
+/// How close (game units) a placed body has to be to an awake one for it
+/// to wake: in contact, or about to be within the step.
+pub const WAKE_MARGIN: f32 = 1.5;
 /// A body awake and slower than [`SETTLE_LINEAR`] and [`SETTLE_ANGULAR`]
 /// for this long is put to sleep, even if rapier would keep it awake
 /// (items piled on each other keep nudging one another forever, and one
@@ -108,8 +135,14 @@ pub const SETTLE_STEPS: u32 = 4 * 60;
 /// [`SETTLE_TURN`] of where it was for [`SETTLE_STEPS`] counts as settled
 /// whatever its speed (resting contacts jitter).
 pub const SETTLE_DISTANCE: f32 = 0.05;
-/// See [`SETTLE_DISTANCE`] (radians).
+/// See [`SETTLE_DISTANCE`] (radians). Not tighter: a cheese wheel rocking
+/// on its rim wobbled by about 0.24 rad for as long as it was awake, which
+/// the previous 0.1 never counted as settled, so it kept its whole pile
+/// awake.
 pub const SETTLE_TURN: f32 = 0.3;
+/// How far below a fallen body [`CollisionWorld::step`] looks for ground
+/// (Havok metres).
+const GROUND_SEARCH: f32 = 100_000.0;
 /// Speed (Havok units per second) under which a body counts as settling.
 pub const SETTLE_LINEAR: f32 = 0.3;
 /// Angular speed (radians per second) under which a body counts as
@@ -1002,6 +1035,7 @@ impl CollisionWorld {
     /// Runs one fixed step of [`STEP`] seconds.
     pub fn step(&mut self) {
         let t = Instant::now();
+        self.wake_ahead();
         self.physics.step();
         self.after_step();
         let took = t.elapsed();
@@ -1012,13 +1046,91 @@ impl CollisionWorld {
         self.step_times.push_back(took);
     }
 
+    /// Wakes the placed bodies that the awake ones are about to touch: the
+    /// Havok rule that a moving body wakes what it runs into, and that what
+    /// rests on a body wakes when that body moves (the bowl the plate sits
+    /// on is pushed away). It looks one step ahead, at each awake body
+    /// moved by its velocity, so the body it reaches is awake for the step
+    /// the touch happens in (waking it afterwards would let the mover
+    /// bounce off it as if it were fixed). One hop per step: a pile wakes
+    /// from the touched body outward, a layer a step, for as long as
+    /// something in it is awake.
+    ///
+    /// A pair that overlaps deeper than [`WAKE_DEPTH`] does not wake: that
+    /// is items placed inside one another (a broom through a plate), which
+    /// the plugin put there and which would be thrown apart. The awake
+    /// body is pushed out of it by the fixed one alone, and the fixed one
+    /// wakes if they end up touching with less depth. Only colliders that
+    /// interact by layer count, and sensors never do.
+    fn wake_ahead(&mut self) {
+        let depth = to_havok(WAKE_DEPTH);
+        let margin = to_havok(WAKE_MARGIN);
+        let mut wake: Vec<(u64, RigidBodyHandle)> = Vec::new();
+        for d in self.bodies.values() {
+            let Some(body) = self.physics.bodies.get(d.handle) else {
+                continue;
+            };
+            if !body.is_dynamic() || body.is_sleeping() {
+                continue;
+            }
+            let ahead = body.linvel() * STEP;
+            let filter = QueryFilter::default()
+                .exclude_sensors()
+                .exclude_rigid_body(d.handle)
+                .predicate(&is_enabled);
+            for &c in body.colliders() {
+                let Some(mine) = self.physics.colliders.get(c) else {
+                    continue;
+                };
+                if mine.is_sensor() {
+                    continue;
+                }
+                let mut pose = *mine.position();
+                pose.translation += ahead;
+                let reach = mine.shape().compute_aabb(&pose).loosened(margin);
+                for (_, other) in self.physics.intersect_aabb_conservative(reach, filter) {
+                    let Some(parent) = other.parent() else {
+                        continue;
+                    };
+                    let Some((key, placed)) = u64::try_from(other.user_data)
+                        .ok()
+                        .and_then(|k| self.bodies.get(&k).map(|p| (k, p)))
+                    else {
+                        continue;
+                    };
+                    let fixed = self
+                        .physics
+                        .bodies
+                        .get(parent)
+                        .is_some_and(|b| b.is_fixed());
+                    if placed.handle != parent
+                        || !fixed
+                        || !mine.collision_groups().test(other.collision_groups())
+                    {
+                        continue;
+                    }
+                    let near =
+                        contact(&pose, mine.shape(), other.position(), other.shape(), margin);
+                    if matches!(near, Ok(Some(ct)) if ct.dist >= -depth) {
+                        wake.push((key, parent));
+                    }
+                }
+            }
+        }
+        wake.sort_unstable_by_key(|&(k, _)| k);
+        wake.dedup_by_key(|w| w.0);
+        for (_, h) in wake {
+            self.activate_handle(h);
+        }
+    }
+
     /// Records the poses of the bodies that moved, and keeps the awake
     /// ones within [`MAX_ACTIVE_BODIES`].
     fn after_step(&mut self) {
         // (distance to the focus squared, handle, may sleep under the cap)
         let mut active: Vec<(f32, RigidBodyHandle, bool)> = Vec::new();
         let mut settled: Vec<RigidBodyHandle> = Vec::new();
-        let mut fallen: Vec<(u64, RigidBodyHandle)> = Vec::new();
+        let mut fallen: Vec<(u64, RigidBodyHandle, Pose)> = Vec::new();
         let focus = havok_point(self.focus);
         for (h, b) in self.physics.active_bodies() {
             if !b.is_dynamic() {
@@ -1030,7 +1142,7 @@ impl CollisionWorld {
             if let Some(d) = self.bodies.get_mut(&key) {
                 let t = b.translation();
                 if !t.is_finite() || t.z < d.placed.translation.z - to_havok(FALL_LIMIT) {
-                    fallen.push((key, h));
+                    fallen.push((key, h, *b.position()));
                     continue;
                 }
                 d.prev = d.curr;
@@ -1063,7 +1175,17 @@ impl CollisionWorld {
                 b.sleep();
             }
         }
-        for (key, h) in fallen {
+        for (key, h, at) in fallen {
+            // Past the limit with ground below it is a long fall, not a
+            // body through the world: it goes on and lands.
+            if at.translation.is_finite() && self.ground_under(h, at.translation) {
+                if let Some(d) = self.bodies.get_mut(&key) {
+                    d.prev = d.curr;
+                    d.curr = at;
+                    self.dirty.insert(key);
+                }
+                continue;
+            }
             let Some(d) = self.bodies.get_mut(&key) else {
                 continue;
             };
@@ -1098,6 +1220,19 @@ impl CollisionWorld {
             }
         }
         self.active_now = awake;
+    }
+
+    /// Whether anything solid is below `from`, other than the body `h`.
+    fn ground_under(&self, h: RigidBodyHandle, from: Vector) -> bool {
+        let filter = QueryFilter::default()
+            .exclude_sensors()
+            .exclude_rigid_body(h)
+            .predicate(&is_enabled);
+        let ray = Ray::new(from, Vector::new(0.0, 0.0, -1.0));
+        self.physics
+            .query_pipeline_with_filter(filter)
+            .cast_ray(&ray, GROUND_SEARCH, true)
+            .is_some()
     }
 
     /// Instances that became simulated bodies since the last call.
@@ -1173,14 +1308,18 @@ impl CollisionWorld {
         if !b.is_fixed() {
             return;
         }
-        b.set_body_type(RigidBodyType::Dynamic, true);
-        let Some(d) = u64::try_from(b.user_data)
+        // Only a placed body ever becomes dynamic: the landscape and the
+        // static instances are fixed for good.
+        let Some((key, d)) = u64::try_from(b.user_data)
             .ok()
             .and_then(|k| self.bodies.get_mut(&k).map(|d| (k, d)))
         else {
             return;
         };
-        let (key, d) = d;
+        if d.handle != h {
+            return;
+        }
+        b.set_body_type(RigidBodyType::Dynamic, true);
         if !d.announced {
             d.announced = true;
             self.promoted.push(Promoted {
@@ -1477,7 +1616,7 @@ mod tests {
         );
     }
 
-    /// Wakes every body: placed bodies start asleep.
+    /// Activates every placed body (they start fixed, as placed).
     fn wake_all(w: &mut CollisionWorld) {
         w.activate_all();
     }
@@ -1803,7 +1942,7 @@ mod tests {
     }
 
     #[test]
-    fn placed_bodies_start_asleep_at_their_placed_pose_until_touched() {
+    fn placed_bodies_start_fixed_at_their_placed_pose_until_touched() {
         let mut w = world();
         w.set_focus(Vec3::ZERO);
         w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
@@ -1827,6 +1966,88 @@ mod tests {
         assert_eq!(ups.len(), 1, "{ups:?}");
         assert_eq!(ups[0].key, 1);
         assert!(ups[0].position.z < 500.0);
+    }
+
+    /// Pushes the placed body of reference `key`.
+    fn push_key(w: &mut CollisionWorld, key: u64, dir: Vector, speed: f32) {
+        let h = w
+            .physics
+            .colliders
+            .iter()
+            .find(|(_, c)| c.user_data == u128::from(key))
+            .map(|(h, _)| h)
+            .unwrap();
+        w.push(h, dir, speed, 80.0);
+    }
+
+    #[test]
+    fn a_pushed_body_wakes_the_placed_body_it_runs_into() {
+        let mut w = world();
+        floor(&mut w);
+        // Two cubes on the floor a hand apart, and a third far away.
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 17.6));
+        w.add_reference(2, "meshes/clutter.nif", at(40.0, 0.0, 17.6));
+        w.add_reference(3, "meshes/clutter.nif", at(2000.0, 0.0, 17.6));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 5);
+        assert!(w.take_pose_updates(1.0).is_empty());
+        push_key(&mut w, 1, Vector::new(1.0, 0.0, 0.0), 4.0);
+        let mut seen: HashMap<u64, Vec3> = HashMap::new();
+        for _ in 0..90 {
+            w.step();
+            for u in w.take_pose_updates(1.0) {
+                seen.insert(u.key, u.position);
+            }
+        }
+        let two = seen.get(&2).expect("the cube it hit woke");
+        assert!(two.x > 45.0, "and was pushed on: {two:?}");
+        assert!(!seen.contains_key(&3), "the far one is untouched");
+        let promoted: Vec<u64> = w.take_promoted().iter().map(|p| p.key).collect();
+        assert!(promoted.contains(&1) && promoted.contains(&2));
+    }
+
+    #[test]
+    fn a_body_loses_its_support_and_falls_when_what_it_rests_on_moves_away() {
+        let mut w = world();
+        // No floor: the cube under the plate falls as soon as it is
+        // activated, the plate (touching it, placed) follows.
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 535.6));
+        w.add_reference(3, "meshes/clutter.nif", at(3000.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 5);
+        assert!(w.take_pose_updates(1.0).is_empty(), "all held as placed");
+        assert!(w.activate(1));
+        steps(&mut w, 30);
+        let ups = w.take_pose_updates(1.0);
+        let z = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.position.z);
+        assert!(z(1).is_some_and(|z| z < 500.0));
+        assert!(z(2).is_some_and(|z| z < 530.0), "the plate fell: {ups:?}");
+        assert!(z(3).is_none(), "the far cube was not woken");
+    }
+
+    #[test]
+    fn a_body_woken_inside_another_does_not_wake_it_into_a_blast() {
+        let mut w = world();
+        floor(&mut w);
+        // Two items a hand deep into one another, as at load.
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 17.6));
+        w.add_reference(2, "meshes/clutter.nif", at(8.0, 0.0, 23.6));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 5);
+        assert!(w.activate(1));
+        // While they are deep in one another the second one stays held.
+        steps(&mut w, 2);
+        let ups = w.take_pose_updates(1.0);
+        assert!(ups.iter().all(|u| u.key != 2), "{ups:?}");
+        // Later, whatever wakes, nothing is thrown about.
+        steps(&mut w, 10 * 60);
+        assert_eq!(w.stats().active_bodies, 0);
+        let ups = w.take_pose_updates(1.0);
+        assert!(
+            ups.iter().all(|u| u.position.length() < 400.0),
+            "nothing flew: {ups:?}"
+        );
     }
 
     #[test]
@@ -1860,6 +2081,28 @@ mod tests {
         assert!(
             (u.position - Vec3::new(0.0, 0.0, 500.0)).length() < 0.01,
             "{u:?}"
+        );
+    }
+
+    #[test]
+    fn a_long_fall_onto_ground_lands_instead_of_going_back_where_it_was_placed() {
+        let mut w = world();
+        // The ground is deeper than FALL_LIMIT below the placed pose: a
+        // shaft, not a hole in the world.
+        w.insert_shape(
+            SharedShape::cuboid(50.0, 50.0, 1.0),
+            Vec3::new(0.0, 0.0, -3000.0 - crate::HAVOK_SCALE),
+        );
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 2);
+        wake_all(&mut w);
+        steps(&mut w, 30 * 60);
+        let ups = w.take_pose_updates(1.0);
+        let u = ups.iter().find(|u| u.key == 1).expect("reported");
+        assert!(
+            u.position.z < -2900.0 && u.position.z > -3100.0,
+            "it landed on the ground below: {u:?}"
         );
     }
 

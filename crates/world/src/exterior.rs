@@ -52,19 +52,29 @@ pub fn normalize_texture_path(raw: &str) -> String {
     p
 }
 
-/// `WRLD` `PNAM` bits (xEdit's `Use Land Data` ... `Use Sky Cell`): land
-/// (the cells' `LAND` and the default land height), LOD, map, water (type
-/// and default height), climate, and the sky cell (bit 6).
+/// `WRLD` `PNAM` bits, named as xEdit names them (`Use Land Data`, `Use
+/// LOD Data`, `Use Map Data`, `Use Water Data`, `Use Climate Data`, `Use
+/// Image Space Data`, `Use Sky Cell`).
+///
+/// Honoured: land (the cells' `LAND` and the default land height; see
+/// [`World::exterior`]), water (the default water height, see
+/// [`World::worldspace`]) and climate (the weather lookup, see the
+/// `weather` module). Parsed but not honoured yet: LOD (#25), map, image
+/// space and sky cell. A child's own data wins over the parent's: a cell
+/// that has a `LAND` of its own keeps it, the parent's fills only the
+/// cells with none.
 pub const PARENT_USE_LAND: u16 = 0x01;
-/// See [`PARENT_USE_LAND`].
+/// See [`PARENT_USE_LAND`]. Not honoured (#25).
 pub const PARENT_USE_LOD: u16 = 0x02;
-/// See [`PARENT_USE_LAND`].
+/// See [`PARENT_USE_LAND`]. Not honoured.
 pub const PARENT_USE_MAP: u16 = 0x04;
 /// See [`PARENT_USE_LAND`].
 pub const PARENT_USE_WATER: u16 = 0x08;
 /// See [`PARENT_USE_LAND`].
 pub const PARENT_USE_CLIMATE: u16 = 0x10;
-/// See [`PARENT_USE_LAND`].
+/// See [`PARENT_USE_LAND`]. Not honoured.
+pub const PARENT_USE_IMAGE_SPACE: u16 = 0x20;
+/// See [`PARENT_USE_LAND`]. Not honoured.
 pub const PARENT_USE_SKY_CELL: u16 = 0x40;
 
 /// Parents followed when a worldspace inherits from a worldspace that
@@ -273,6 +283,10 @@ impl World<'_> {
     /// `LAND` of the same grid cell from its `WNAM` parent (and so on up)
     /// for cells that have none of their own (Whiterun's city cells; its
     /// ground is `wrterrain` meshes with cut-outs over Tamriel's land).
+    /// A cell with a `LAND` of its own keeps it (a choice: the child's
+    /// data wins, as the other `PARENT_USE_*` data does). A parent that
+    /// is missing, or a parent chain that loops, ends the search with no
+    /// land.
     ///
     /// TODO: LOD data (#25); cells the child does not define at all stay
     /// absent.
@@ -382,11 +396,19 @@ impl World<'_> {
         y: i32,
     ) -> Result<Option<Landscape>> {
         let mut id = world;
+        let mut seen = vec![world];
         for _ in 0..MAX_PARENTS {
-            let ws = self.worldspace_own(id)?;
+            // A `WNAM` that points at nothing ends the walk.
+            let Ok(ws) = self.worldspace_own(id) else {
+                return Ok(None);
+            };
             let Some(parent) = ws.parent.filter(|_| ws.parent_flags & PARENT_USE_LAND != 0) else {
                 return Ok(None);
             };
+            if seen.contains(&parent) {
+                return Ok(None);
+            }
+            seen.push(parent);
             if let Some(cell) = self.exterior_id(parent, x, y)
                 && let Some(land) = self.landscape(cell)?
             {

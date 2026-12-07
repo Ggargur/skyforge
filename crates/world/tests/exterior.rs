@@ -386,5 +386,122 @@ fn parent_flag_bits_follow_xedit() {
     assert_eq!(PARENT_USE_LAND, 0x01);
     assert_eq!(PARENT_USE_WATER, 0x08);
     assert_eq!(sky_world::PARENT_USE_CLIMATE, 0x10);
+    assert_eq!(sky_world::PARENT_USE_LOD, 0x02);
+    assert_eq!(sky_world::PARENT_USE_MAP, 0x04);
+    assert_eq!(sky_world::PARENT_USE_IMAGE_SPACE, 0x20);
     assert_eq!(sky_world::PARENT_USE_SKY_CELL, 0x40);
+}
+
+/// A worldspace record with a parent and a bare exterior cell (0,0).
+fn bare_world(id: u32, name: &str, parent: u32, flags: u16, cell: u32) -> Vec<u8> {
+    let wrld = record(
+        b"WRLD",
+        0,
+        id,
+        &[
+            sub(b"EDID", &zstr(name)),
+            sub(b"WNAM", &parent.to_le_bytes()),
+            sub(b"PNAM", &flags.to_le_bytes()),
+        ]
+        .concat(),
+    );
+    let mut g = wrld;
+    g.extend(group(
+        id.to_le_bytes(),
+        1,
+        &block(&ext_cell(cell, 0, 0, &[])),
+    ));
+    g
+}
+
+fn plugin_with_worlds(masters: &[&str], worlds: &[Vec<u8>]) -> Vec<u8> {
+    let mut f = tes4(1, 0, masters, None);
+    f.extend(group(*b"WRLD", 0, &worlds.concat()));
+    f
+}
+
+fn grand_esm() -> Vec<u8> {
+    plugin_with_worlds(
+        &["Base.esm", "Child.esm"],
+        &[bare_world(
+            0x0200_0040,
+            "Grand",
+            0x0100_003D,
+            PARENT_USE_LAND,
+            0x0200_0930,
+        )],
+    )
+}
+
+#[test]
+fn land_is_inherited_through_two_levels() {
+    // Grand (0,0) -> Child (0,0, bare) -> Tamriel (0,0): Tamriel's LAND.
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Child.esm", child_esm(PARENT_USE_LAND)),
+        ("Grand.esm", grand_esm()),
+    ];
+    let w = build(&files);
+    let grand = w.worldspace_id("Grand").expect("grand");
+    let c = w.exterior(grand, 0, 0).unwrap().expect("cell");
+    assert_eq!(c.land.as_ref().map(|l| l.id), Some(gid(0x950)));
+    assert!(heights(&c).unwrap().iter().all(|&z| z == 16.0));
+    // The default land height comes all the way up as well; the water
+    // height does not (no level asks for it).
+    let info = w.worldspace(grand).unwrap();
+    assert_eq!(info.default_land_height, Some(100.0));
+    assert_eq!(info.default_water_height, None);
+}
+
+#[test]
+fn a_chain_that_breaks_at_a_level_without_the_bit_stops_there() {
+    // Grand inherits from Child, but Child does not inherit land.
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Child.esm", child_esm(PARENT_USE_WATER)),
+        ("Grand.esm", grand_esm()),
+    ];
+    let w = build(&files);
+    let grand = w.worldspace_id("Grand").expect("grand");
+    let c = w.exterior(grand, 0, 0).unwrap().expect("cell");
+    assert!(c.land.is_none());
+}
+
+#[test]
+fn a_parent_loop_or_a_dangling_parent_means_no_land_not_an_error() {
+    let worlds = [
+        // P -> Q -> P, and D -> a record that does not exist.
+        bare_world(
+            0x0100_0050,
+            "LoopP",
+            0x0100_0051,
+            PARENT_USE_LAND,
+            0x0100_0940,
+        ),
+        bare_world(
+            0x0100_0051,
+            "LoopQ",
+            0x0100_0050,
+            PARENT_USE_LAND,
+            0x0100_0941,
+        ),
+        bare_world(
+            0x0100_0052,
+            "Dangling",
+            0x0100_00FF,
+            PARENT_USE_LAND,
+            0x0100_0942,
+        ),
+    ];
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Loop.esm", plugin_with_worlds(&["Base.esm"], &worlds)),
+    ];
+    let w = build(&files);
+    for name in ["LoopP", "LoopQ", "Dangling"] {
+        let id = w.worldspace_id(name).expect(name);
+        let c = w.exterior(id, 0, 0).unwrap().expect("cell");
+        assert!(c.land.is_none(), "{name}");
+        assert!(w.worldspace(id).is_ok(), "{name}");
+    }
 }

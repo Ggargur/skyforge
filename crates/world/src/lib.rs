@@ -52,8 +52,9 @@ pub use cells::CellSpace;
 pub use error::{Error, Result};
 pub use exterior::{
     CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,
-    PARENT_USE_CLIMATE, PARENT_USE_LAND, PARENT_USE_LOD, PARENT_USE_MAP, PARENT_USE_SKY_CELL,
-    PARENT_USE_WATER, Quadrant, TextureLayer, Worldspace, grid_of, normalize_texture_path,
+    PARENT_USE_CLIMATE, PARENT_USE_IMAGE_SPACE, PARENT_USE_LAND, PARENT_USE_LOD, PARENT_USE_MAP,
+    PARENT_USE_SKY_CELL, PARENT_USE_WATER, Quadrant, TextureLayer, Worldspace, grid_of,
+    normalize_texture_path,
 };
 pub use index::{AssetProbe, ChildKind, RecordInfo, World, WorldStats};
 pub use scene::{
