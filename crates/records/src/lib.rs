@@ -17,6 +17,8 @@ pub mod land;
 pub mod lists;
 pub mod location;
 pub mod model;
+pub mod navmesh;
+pub mod package;
 pub mod quest;
 pub mod social;
 pub mod strings;
@@ -35,6 +37,10 @@ mod head_tests;
 mod location_tests;
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod navmesh_tests;
+#[cfg(test)]
+mod package_tests;
 #[cfg(test)]
 mod quest_tests;
 #[cfg(test)]
@@ -60,6 +66,8 @@ pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Flst, Lvli, Lvln};
 pub use location::Lctn;
 pub use model::world_model;
+pub use navmesh::{Navi, Navm};
+pub use package::Pack;
 pub use quest::Qust;
 pub use social::{Fact, Rela};
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
@@ -134,4 +142,7 @@ typed! {
     Arma(Arma) = b"ARMA",
     Otft(Otft) = b"OTFT",
     Lctn(Lctn) = b"LCTN",
+    Navm(Navm) = b"NAVM",
+    Navi(Navi) = b"NAVI",
+    Pack(Pack) = b"PACK",
 }

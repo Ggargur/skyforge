@@ -2079,6 +2079,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "sky-ai"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "rapier3d",
+ "sky-conditions",
+ "sky-loadorder",
+ "sky-physics",
+ "sky-records",
+]
+
+[[package]]
 name = "sky-bsa"
 version = "0.1.0"
 dependencies = [
@@ -2124,6 +2136,8 @@ dependencies = [
  "glam 0.34.3",
  "png",
  "pollster",
+ "sky-ai",
+ "sky-conditions",
  "sky-dds",
  "sky-esp",
  "sky-loadorder",

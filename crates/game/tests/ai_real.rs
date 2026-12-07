@@ -1,0 +1,593 @@
+//! NPCs following their packages on the real game data, headless: the
+//! Bannered Mare (with physics capsules) and Whiterun's streets (navmesh
+//! only) for game hours at a high time scale, with the script runtime
+//! answering package conditions. Reports each NPC's packages and where it
+//! ends up, the AI tick cost and the pathfinding time. A third test
+//! renders an NPC mid-walk (needs a GPU).
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release \
+//!     --test ai_real -- --ignored --nocapture --test-threads 1
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_ai::actor::RESCUE_DEPTH;
+use sky_ai::navmesh::STAND_TOLERANCE;
+use sky_ai::{AiConfig, GameTime};
+use sky_game::ai::{AiDriver, AiFrame, CellAi};
+use sky_game::boot::{GameLog, boot};
+use sky_game::doors::{self, Destination};
+use sky_game::physics::{PhysicsData, PhysicsSink, collision_layers, vfs_source};
+use sky_game::sink::{RecordingScene, SceneSink};
+use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
+use sky_runtime::Runtime;
+use sky_world::World;
+
+const THREADS: usize = 4;
+const DT: f32 = 1.0 / 60.0;
+/// Of the 32 enabled Whiterun actors in range, those placed on the
+/// navmesh (within [`STAND_TOLERANCE`] of it) and those over one in plan
+/// view: most stand about 300 units above the only navmesh under them
+/// (checked against every `NAVM` of the worldspace), so they stay put. A
+/// lookup regression shows up as fewer.
+const ON_NAV: usize = 2;
+const OVER_NAV: usize = 17;
+
+fn data_dir() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+/// The first `EDID` of a record.
+fn edid(world: &World<'_>, id: GlobalFormId) -> String {
+    world
+        .with_record(id, |_, body| {
+            let d = body.data();
+            if d.len() >= 6 && &d[..4] == b"EDID" {
+                let n = u16::from_le_bytes([d[4], d[5]]) as usize;
+                let s = d.get(6..6 + n).unwrap_or_default();
+                String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()
+            } else {
+                format!("{id:?}")
+            }
+        })
+        .and_then(Result::ok)
+        .unwrap_or_else(|| format!("{id:?}"))
+}
+
+fn start_runtime(world: &Arc<World<'static>>, vfs: &Arc<sky_vfs::Vfs>) -> Runtime {
+    let t = Instant::now();
+    let log = GameLog::new(None).expect("log");
+    let b = boot(Arc::clone(world), Arc::clone(vfs), log).expect("script startup");
+    eprintln!("scripts started in {:.2?}", t.elapsed());
+    b.runtime
+}
+
+#[derive(Default)]
+struct Report {
+    ticks: Vec<Duration>,
+    path_time: Duration,
+    max_path_tick: Duration,
+    paths: usize,
+    path_failures: usize,
+    deferred: usize,
+    /// Collision world steps (not part of the AI tick).
+    physics: Duration,
+    /// Package changes per actor: (game hour, package).
+    history: BTreeMap<GlobalFormId, Vec<(f32, String)>>,
+}
+
+/// Runs the AI from game hour `start` for `hours` at `time_scale` game
+/// seconds per real second, 60 ticks a second.
+#[allow(clippy::too_many_arguments)]
+fn simulate(
+    world: &World<'_>,
+    driver: &mut AiDriver,
+    mut runtime: Option<&mut Runtime>,
+    mut collision: Option<&mut CollisionWorld>,
+    player: Vec3,
+    start: f64,
+    hours: f64,
+    time_scale: f64,
+) -> Report {
+    let ticks = (hours * 3600.0 / time_scale / f64::from(DT)) as usize;
+    let ready = |_: Vec3| true;
+    let mut r = Report::default();
+    for k in 0..ticks {
+        let hour = start + k as f64 * f64::from(DT) * time_scale / 3600.0;
+        // The game loop steps the collision world before the actors move
+        // (as the player's rig does).
+        let step_started = Instant::now();
+        if let Some(c) = collision.as_deref_mut() {
+            c.update(Duration::from_millis(2));
+            c.set_focus(player);
+            c.step();
+        }
+        r.physics += step_started.elapsed();
+        let (_, s) = driver.tick(AiFrame {
+            world,
+            runtime: runtime.as_deref_mut(),
+            collision: collision.as_deref_mut(),
+            player,
+            dt: DT,
+            time: GameTime::from_days_since_start(hour / 24.0),
+            ground_ready: &ready,
+        });
+        r.ticks.push(s.time);
+        r.path_time += s.path_time;
+        r.max_path_tick = r.max_path_tick.max(s.path_time);
+        r.paths += s.paths;
+        r.path_failures += s.path_failures;
+        r.deferred += s.deferred;
+        for a in driver.ai.actors() {
+            let name = a.package().map_or("-".to_owned(), |p| p.edid.clone());
+            let h = r.history.entry(a.reference).or_default();
+            if h.last().is_none_or(|(_, n)| *n != name) {
+                h.push(((hour % 24.0) as f32, name));
+            }
+        }
+    }
+    r
+}
+
+fn print_report(
+    label: &str,
+    world: &World<'_>,
+    driver: &AiDriver,
+    r: &Report,
+    bases: &BTreeMap<GlobalFormId, GlobalFormId>,
+) {
+    let mut t = r.ticks.clone();
+    t.sort_unstable();
+    let pct = |p: f64| t[((t.len() - 1) as f64 * p) as usize];
+    let mean = t.iter().sum::<Duration>() / t.len().max(1) as u32;
+    eprintln!(
+        "{label}: {} actors, {} ticks; AI tick mean {mean:.2?} p50 {:.2?} p99 {:.2?} max {:.2?}; \
+         {} paths in {:.2?} ({:.1?} per path, max {:.2?} in one tick), {} failed, {} actor-ticks deferred; \
+         collision steps {:.2?} per tick",
+        driver.ai.actors().len(),
+        t.len(),
+        pct(0.5),
+        pct(0.99),
+        pct(1.0),
+        r.paths,
+        r.path_time,
+        r.path_time / r.paths.max(1) as u32,
+        r.max_path_tick,
+        r.path_failures,
+        r.deferred,
+        r.physics / t.len().max(1) as u32,
+    );
+    for a in driver.ai.actors() {
+        let name = bases
+            .get(&a.reference)
+            .map_or_else(String::new, |b| edid(world, *b));
+        let packages: Vec<String> = r
+            .history
+            .get(&a.reference)
+            .map(|h| h.iter().map(|(t, p)| format!("{t:05.2}h {p}")).collect())
+            .unwrap_or_default();
+        let s = &a.stats;
+        eprintln!(
+            "  {name} {:?}: {:?} {:?} -> {:.0?} (from {:.0?}), walked {:.0}, {} paths ({} failed), \
+             {} rescues, lowest {:.1} under the navmesh; capsule {}\n    {}",
+            a.reference,
+            a.activity(),
+            a.package().map(|p| p.procedure.name().to_owned()),
+            a.feet(),
+            a.editor_feet,
+            s.walked,
+            s.paths,
+            s.path_failures,
+            s.rescues,
+            -s.lowest_below_nav.min(0.0),
+            a.has_capsule(),
+            packages.join(" | "),
+        );
+    }
+}
+
+fn check(driver: &AiDriver, r: &Report) {
+    let actors = driver.ai.actors();
+    let running = actors.iter().filter(|a| a.package().is_some()).count();
+    assert!(
+        running * 10 >= actors.len() * 7,
+        "{running} of {} run a package",
+        actors.len()
+    );
+    for a in actors {
+        assert!(
+            a.stats.lowest_below_nav > -RESCUE_DEPTH,
+            "{:?} fell {} under the navmesh",
+            a.reference,
+            a.stats.lowest_below_nav
+        );
+        assert_eq!(a.stats.rescues, 0, "{:?}", a.reference);
+    }
+    let mut t = r.ticks.clone();
+    t.sort_unstable();
+    let p99 = t[(t.len() - 1) * 99 / 100];
+    assert!(p99 < Duration::from_millis(8), "AI tick p99 {p99:?}");
+    assert!(
+        r.max_path_tick < Duration::from_millis(20),
+        "pathfinding in one tick {:?}",
+        r.max_path_tick
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn bannered_mare_npcs_follow_their_packages() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let cell = setup.interior.cell;
+    let scene = world.interior_cell(cell).expect("cell");
+    let t = Instant::now();
+    let c = CellAi::read(&world, cell, &scene.actors, setup.physics.player());
+    eprintln!(
+        "read {} navmeshes ({} triangles) and {} actors' packages in {:.2?}",
+        c.navmeshes.len(),
+        c.navmeshes.iter().map(|m| m.triangles.len()).sum::<usize>(),
+        c.actors.len(),
+        t.elapsed()
+    );
+    assert!(!c.navmeshes.is_empty());
+    let bases: BTreeMap<_, _> = scene.actors.iter().map(|a| (a.reference, a.base)).collect();
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_cell(c);
+
+    let mut collision = CollisionWorld::with_layers(
+        vfs_source(Arc::clone(&setup.vfs)),
+        THREADS,
+        collision_layers(&world).unwrap_or_default(),
+    );
+    PhysicsSink {
+        scene: &mut RecordingScene::default(),
+        world: Some(&mut collision),
+    }
+    .add_instances(setup.instances.clone());
+    assert!(
+        collision.settle(Duration::from_secs(60)),
+        "collision never settled"
+    );
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let player = setup.spawn.position;
+    // 08:00 to midnight at time scale 240 (a game hour is 15 real seconds).
+    let r = simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        Some(&mut collision),
+        player,
+        8.0,
+        16.0,
+        240.0,
+    );
+    print_report("Bannered Mare", &world, &driver, &r, &bases);
+    check(&driver, &r);
+    let hulda = driver
+        .ai
+        .actors()
+        .iter()
+        .find(|a| {
+            bases
+                .get(&a.reference)
+                .is_some_and(|b| edid(&world, *b) == "Hulda")
+        })
+        .expect("Hulda");
+    assert_eq!(
+        hulda.package().map(|p| p.edid.as_str()),
+        Some("WhiterunInnkeeperPackage")
+    );
+    assert!(hulda.has_capsule());
+}
+
+/// The Bannered Mare's door out to Whiterun: where it lets out.
+fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> Vec3 {
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let link = setup
+        .refs
+        .iter()
+        .filter_map(|r| r.teleport)
+        .find(|l| {
+            matches!(
+                doors::destination(world, l.door, l.position),
+                Some(Destination::Exterior { world, .. }) if world == ws
+            )
+        })
+        .expect("a door to Whiterun");
+    Vec3::from(link.position)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_npcs_follow_their_packages() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let at = mare_door_outside(&world, &setup);
+    let (gx, gy) = sky_world::grid_of(at.x, at.y);
+    let capsule = PhysicsData::read(&world).player();
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mut driver = AiDriver::new(AiConfig::default());
+    let mut bases = BTreeMap::new();
+    let t = Instant::now();
+    let (mut cells, mut tris, mut disabled) = (0, 0, 0);
+    for y in gy - 3..=gy + 3 {
+        for x in gx - 3..=gx + 3 {
+            let (Some(id), Ok(Some(ext))) = (world.exterior_id(ws, x, y), world.exterior(ws, x, y))
+            else {
+                continue;
+            };
+            bases.extend(ext.scene.actors.iter().map(|a| (a.reference, a.base)));
+            let mut c = CellAi::read(&world, id, &ext.scene.actors, capsule);
+            let before = c.actors.len();
+            c.retain(|r| !runtime.is_disabled(r));
+            disabled += before - c.actors.len();
+            tris += c.navmeshes.iter().map(|m| m.triangles.len()).sum::<usize>();
+            cells += 1;
+            driver.add_cell(c);
+        }
+    }
+    eprintln!(
+        "{cells} cells around {:?} (door at {at:.0?}): {} navmeshes ({tris} triangles), \
+         {} enabled actors ({disabled} disabled left out), read in {:.2?}",
+        (gx, gy),
+        driver.nav.len(),
+        driver.ai.actors().len(),
+        t.elapsed()
+    );
+    {
+        // Every NAVM of the worldspace in range is loaded (checked against
+        // a scan of all NAVMs, by the grid cell their NVNM names).
+        let (mut n, mut tr, mut loaded) = (0, 0, 0);
+        for id in world.ids_with_signature(*b"NAVM") {
+            let g = world.with_record(id, |info, body| {
+                let v = <sky_records::Navm as sky_records::RecordView>::decode(body, false).ok()?;
+                let g = v.geometry?;
+                let w = world
+                    .load_order()
+                    .resolve(info.plugin, g.cell.worldspace.raw())
+                    .ok()?;
+                Some((w, g.cell.grid, g.triangle_count()))
+            });
+            if let Some(Ok(Some((w, Some((x, y)), t)))) = g
+                && w == ws
+                && (gx - 3..=gx + 3).contains(&i32::from(x))
+                && (gy - 3..=gy + 3).contains(&i32::from(y))
+            {
+                n += 1;
+                tr += t;
+                loaded += usize::from(driver.nav.contains(id));
+            }
+        }
+        eprintln!("{n} NAVMs of the worldspace in range ({tr} triangles), {loaded} loaded");
+        assert_eq!(loaded, n);
+    }
+    assert!(driver.ai.actors().len() >= 10);
+    // 06:00 to 18:00 at time scale 240, navmesh only.
+    let r = simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        None,
+        at,
+        6.0,
+        12.0,
+        240.0,
+    );
+    print_report("Whiterun", &world, &driver, &r, &bases);
+    check(&driver, &r);
+    // Most townsfolk start in their houses and need doors (not done yet),
+    // and several guards stand where there is no navmesh (they stay put);
+    // the rest walk their packages.
+    let placed_on_nav = |a: &sky_ai::AiActor| {
+        driver
+            .nav
+            .locate(a.editor_feet + Vec3::Z * 32.0)
+            .is_some_and(|(_, p)| {
+                p.truncate().distance(a.editor_feet.truncate()) < 1.0
+                    && (p.z - a.editor_feet.z).abs() <= STAND_TOLERANCE
+            })
+    };
+    // Over a navmesh in plan view, at any height (a lookup from well
+    // above finds the floor under it).
+    let over_nav = |a: &sky_ai::AiActor| {
+        driver
+            .nav
+            .locate(a.editor_feet + Vec3::Z * 2000.0)
+            .is_some_and(|(_, p)| p.truncate().distance(a.editor_feet.truncate()) < 1.0)
+    };
+    let (on, off): (Vec<_>, Vec<_>) = driver.ai.actors().iter().partition(|a| placed_on_nav(a));
+    eprintln!(
+        "{} of {} actors placed on the navmesh",
+        on.len(),
+        driver.ai.actors().len()
+    );
+    let over = driver.ai.actors().iter().filter(|a| over_nav(a)).count();
+    eprintln!("{over} over a navmesh in plan view");
+    assert!(on.len() >= ON_NAV, "{} on the navmesh", on.len());
+    assert!(over >= OVER_NAV, "{over} over a navmesh");
+    // Those placed away from the navmesh stay where the editor put them,
+    // never dropping to a navmesh below.
+    for a in &off {
+        assert!(
+            a.feet().distance(a.editor_feet) < 1.0,
+            "{:?} moved from {:?} to {:?}",
+            a.reference,
+            a.editor_feet,
+            a.feet()
+        );
+    }
+    let walkers = driver
+        .ai
+        .actors()
+        .iter()
+        .filter(|a| a.stats.walked > 500.0)
+        .count();
+    assert!(walkers >= 1, "{walkers} actors walked");
+}
+
+const SIZE: (u32, u32) = (1280, 720);
+
+fn out_dir() -> PathBuf {
+    let d = std::env::var_os("SKY_RENDER_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("sky-render-out"));
+    std::fs::create_dir_all(&d).expect("create output dir");
+    d
+}
+
+fn save_png(path: &Path, px: &[u8]) {
+    let file = std::fs::File::create(path).expect("png file");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("png header");
+    w.write_image_data(px).expect("png data");
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_an_npc_mid_walk() {
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let cell = setup.interior.cell;
+    let scene_records = world.interior_cell(cell).expect("cell");
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_cell(CellAi::read(
+        &world,
+        cell,
+        &scene_records.actors,
+        setup.physics.player(),
+    ));
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut scene = Scene::new(setup.vfs.clone(), 4);
+    scene.add_instances(setup.instances.clone());
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    // Navmesh only, normal time scale from 10:00, until someone walks
+    // steadily (no scripts: unconditional packages).
+    let ready = |_: Vec3| true;
+    let player = setup.spawn.position;
+    let mut hour = 10.0f64;
+    let tick = |driver: &mut AiDriver, hour: &mut f64| {
+        *hour += f64::from(DT) * 20.0 / 3600.0;
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: None,
+            collision: None,
+            player,
+            dt: DT,
+            time: GameTime::from_days_since_start(*hour / 24.0),
+            ground_ready: &ready,
+        });
+    };
+    // A man (legs not under a skirt) walking a long way, else anyone.
+    let male = |r: GlobalFormId| {
+        scene_records
+            .actors
+            .iter()
+            .any(|a| a.reference == r && !a.appearance.female)
+    };
+    let mut walker = None;
+    let mut anyone = None;
+    for _ in 0..60 * 600 {
+        tick(&mut driver, &mut hour);
+        walker = driver
+            .ai
+            .actors()
+            .iter()
+            .filter(|a| {
+                a.clips().weights[1] > 0.9
+                    && a.speed() > 50.0
+                    && a.path().is_some_and(|p| p.length(a.feet()) > 400.0)
+            })
+            .map(|a| a.reference)
+            .fold(
+                None,
+                |m: Option<GlobalFormId>, r| if m.is_some_and(male) { m } else { Some(r) },
+            );
+        if walker.is_some_and(male) {
+            break;
+        }
+        anyone = anyone.or(walker);
+    }
+    let walker = walker
+        .filter(|r| male(*r))
+        .or(anyone)
+        .expect("nobody walked in ten minutes");
+    let dir = out_dir();
+    for frame in 0..4 {
+        // A fifth of a second between frames.
+        for _ in 0..12 {
+            tick(&mut driver, &mut hour);
+        }
+        for (key, m, pose) in driver.motions() {
+            scene.set_actor_motion(&key, m, Some(pose));
+        }
+        scene.update(&mut renderer, 0);
+        let a = driver.ai.actor(walker).expect("walker");
+        let clips = a.clips();
+        // From either side, 150 units off, at chest height.
+        let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
+        for (label, side) in [
+            ("l", Vec3::new(-facing.y, facing.x, 0.0)),
+            ("r", Vec3::new(facing.y, -facing.x, 0.0)),
+        ] {
+            let camera = FlyCamera {
+                position: a.feet() + side * 170.0 + Vec3::Z * 90.0,
+                yaw: (-side.y).atan2(-side.x),
+                pitch: -0.25,
+                ..FlyCamera::default()
+            };
+            let plan = scene.frame_plan(camera.position);
+            renderer.render(
+                &target.view,
+                SIZE,
+                &camera,
+                &setup.lighting,
+                &plan,
+                wgpu::Color::BLACK,
+            );
+            let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+            let path = dir.join(format!("mare-walk-{frame}{label}.png"));
+            save_png(&path, &px);
+            eprintln!(
+                "{} {walker:?} at {:.0?} speed {:.0} weights {:?} walk t {:.2}: {}",
+                bases_name(&world, &scene_records, walker),
+                a.feet(),
+                a.speed(),
+                clips.weights,
+                clips.walk_time,
+                path.display()
+            );
+        }
+    }
+    assert!(scene.stats().actors_animated >= 5);
+}
+
+fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) -> String {
+    scene
+        .actors
+        .iter()
+        .find(|a| a.reference == r)
+        .map_or_else(String::new, |a| edid(world, a.base))
+}

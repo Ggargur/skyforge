@@ -24,6 +24,17 @@
 //! (scene time plus phase), so an actor coming back in range resumes
 //! where the others are, without accumulated drift.
 //!
+//! # Locomotion
+//!
+//! An actor the AI drives ([`crate::Scene::set_actor_motion`]) is posed
+//! from up to three clips instead: idle, forward walk and forward run,
+//! each sampled at its own time (wrapped by its length) and blended by the
+//! weights of its [`LocomotionPose`] (see `sky_ai::locomotion` for how
+//! they follow the speed). Per bone the translations and scales are the
+//! weighted mean and the rotations the normalised weighted sum of the
+//! quaternions, each flipped into the first one's hemisphere (nlerp).
+//! TODO(unverified): the original blends in its behavior graphs (#69).
+//!
 //! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
 //! loads and varies them through the behavior graph), playing only the
@@ -35,6 +46,7 @@ use std::sync::Arc;
 use glam::{Mat4, Quat, Vec3};
 use sky_hkx::{AnimationContainer, Binding, QsTransform};
 
+use crate::actor::LocomotionPose;
 use crate::skin::Skeleton;
 
 /// `hkQsTransform` → matrix (translation · rotation · scale).
@@ -70,6 +82,17 @@ pub struct PoseScratch {
     tracks: Vec<QsTransform>,
     bones: Vec<QsTransform>,
     local: Vec<Mat4>,
+    /// Weighted sums of the blended clips: translation, scale, rotation.
+    sum: Vec<(Vec3, Vec3, Quat)>,
+}
+
+/// Wraps an unwrapped clip time into `0..duration`.
+fn wrap(t: f64, duration: f32) -> f32 {
+    if duration > 0.0 {
+        t.rem_euclid(f64::from(duration)) as f32
+    } else {
+        0.0
+    }
 }
 
 /// An idle bound to one skeleton NIF.
@@ -77,6 +100,8 @@ pub struct PoseScratch {
 pub struct Rig {
     skeleton: Arc<AnimationContainer>,
     idle: Arc<AnimationContainer>,
+    walk: Option<Arc<AnimationContainer>>,
+    run: Option<Arc<AnimationContainer>>,
     /// Havok bone → NIF node.
     bone_to_node: Vec<Option<usize>>,
     phase: f32,
@@ -105,9 +130,112 @@ impl Rig {
         Some(Rig {
             skeleton,
             idle,
+            walk: None,
+            run: None,
             bone_to_node,
             phase,
         })
+    }
+
+    /// The same rig with walk and run clips for [`Rig::pose_blend`].
+    pub fn with_locomotion(
+        mut self,
+        walk: Option<Arc<AnimationContainer>>,
+        run: Option<Arc<AnimationContainer>>,
+    ) -> Rig {
+        self.walk = walk.filter(|w| !w.animations.is_empty());
+        self.run = run.filter(|r| !r.animations.is_empty());
+        self
+    }
+
+    /// Whether the rig has a walk clip.
+    pub fn has_locomotion(&self) -> bool {
+        self.walk.is_some()
+    }
+
+    /// Node → root transforms of `nif` posed with the clips of `m` (see
+    /// the module docs). A clip the rig lacks gives its weight to the
+    /// idle.
+    pub fn pose_blend(
+        &self,
+        nif: &Skeleton,
+        m: &LocomotionPose,
+        scratch: &mut PoseScratch,
+        world: &mut Vec<Mat4>,
+    ) {
+        let Some(hk) = self.skeleton.skeletons.first() else {
+            nif.world(&[], world);
+            return;
+        };
+        let mut layers: [(Option<&AnimationContainer>, f64, f32); 3] = [
+            (Some(&*self.idle), m.idle_time, m.weights[0]),
+            (self.walk.as_deref(), m.walk_time, m.weights[1]),
+            (self.run.as_deref(), m.run_time, m.weights[2]),
+        ];
+        // Missing clips: their weight goes to the idle.
+        for k in 1..3 {
+            if layers[k].0.is_none() {
+                layers[0].2 += layers[k].2;
+                layers[k].2 = 0.0;
+            }
+        }
+        let total: f32 = layers.iter().map(|l| l.2.max(0.0)).sum();
+        if total <= 1e-6 {
+            layers[0].2 = 1.0;
+        }
+        scratch.sum.clear();
+        scratch.sum.resize(
+            hk.bones.len(),
+            (Vec3::ZERO, Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 0.0)),
+        );
+        let identity = Binding::default();
+        let mut weight_sum = 0.0f32;
+        for (container, time, weight) in layers {
+            let (Some(c), w) = (container, weight.max(0.0)) else {
+                continue;
+            };
+            let Some(anim) = c.animations.first() else {
+                continue;
+            };
+            if w <= 1e-4 {
+                continue;
+            }
+            weight_sum += w;
+            let binding = c.bindings.first().unwrap_or(&identity);
+            hk.pose(
+                anim,
+                binding,
+                wrap(time, anim.duration),
+                &mut scratch.tracks,
+                &mut scratch.bones,
+            );
+            for (acc, q) in scratch.sum.iter_mut().zip(&scratch.bones) {
+                let r = Quat::from_array(q.rotation);
+                // Same hemisphere as what is summed so far.
+                let r = if acc.2.dot(r) < 0.0 { -r } else { r };
+                acc.0 += Vec3::from(q.translation) * w;
+                acc.1 += Vec3::from(q.scale) * w;
+                acc.2 += r * w;
+            }
+        }
+        scratch.local.clear();
+        scratch.local.extend(nif.nodes.iter().map(|n| n.local));
+        if weight_sum > 0.0 {
+            let inv = 1.0 / weight_sum;
+            for (bone, (t, s, r)) in scratch.sum.iter().enumerate() {
+                let r = if r.length_squared() > 1e-12 {
+                    r.normalize()
+                } else {
+                    Quat::IDENTITY
+                };
+                if let Some(Some(node)) = self.bone_to_node.get(bone)
+                    && let Some(l) = scratch.local.get_mut(*node)
+                {
+                    *l = Mat4::from_scale_rotation_translation(*s * inv, r, *t * inv);
+                }
+            }
+        }
+        nif.world(&scratch.local, world);
     }
 
     /// Bones of the Havok skeleton that drive a NIF node.
@@ -254,6 +382,53 @@ mod tests {
         rig.pose(&nif, 0.25, &mut scratch, &mut again);
         rig.pose(&nif, 1.25, &mut scratch, &mut world);
         assert!((origin(world[3]) - origin(again[3])).length() < 1e-4);
+    }
+
+    #[test]
+    fn locomotion_blends_clips_by_weight() {
+        let (skel, idle) = files();
+        let nif = nif();
+        // The idle file doubles as the walk clip, sampled at other times.
+        let mut rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor")
+            .unwrap()
+            .with_locomotion(Some(Arc::clone(&idle)), None);
+        rig.phase = 0.0;
+        assert!(rig.has_locomotion());
+        let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
+        let pose = |idle_time, walk_time, weights| LocomotionPose {
+            idle_time,
+            walk_time,
+            run_time: 0.0,
+            weights,
+        };
+        // All walk: the walk clip at its own time (wrapped).
+        rig.pose_blend(
+            &nif,
+            &pose(0.0, 2.75, [0.0, 1.0, 0.0]),
+            &mut scratch,
+            &mut world,
+        );
+        rig.pose(&nif, 0.75, &mut scratch, &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+        // Half 22.5° and half 67.5°: 45°.
+        rig.pose_blend(
+            &nif,
+            &pose(0.25, 0.75, [0.5, 0.5, 0.0]),
+            &mut scratch,
+            &mut world,
+        );
+        let h = 4.0 * std::f32::consts::FRAC_1_SQRT_2;
+        let hand = origin(world[3]);
+        assert!((hand - Vec3::new(h, h, 110.0)).length() < 1e-2, "{hand}");
+        // No run clip: its weight goes to the idle.
+        rig.pose_blend(
+            &nif,
+            &pose(0.5, 0.0, [0.0, 0.0, 1.0]),
+            &mut scratch,
+            &mut world,
+        );
+        rig.pose(&nif, 0.5, &mut scratch, &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
     }
 
     #[test]

@@ -1,0 +1,16 @@
+[package]
+name = "sky-ai"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "NPC AI: navmesh pathfinding (A* + funnel), package schedules and selection, procedures, locomotion"
+
+[dependencies]
+sky-loadorder = { path = "../loadorder" }
+sky-records = { path = "../records" }
+sky-conditions = { path = "../conditions" }
+sky-physics = { path = "../physics" }
+glam = "0.34.3"
+
+[dev-dependencies]
+rapier3d = "0.36.1"

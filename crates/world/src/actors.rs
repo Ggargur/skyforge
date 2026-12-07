@@ -120,6 +120,8 @@ pub struct NpcInfo {
     pub skin_tone: Option<[f32; 3]>,
     /// `NAM9` face morph values.
     pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
+    /// `PKID` AI packages, in priority order.
+    pub packages: Vec<GlobalFormId>,
 }
 
 /// A `RACE`, reduced.
@@ -292,6 +294,10 @@ pub struct IdleAnimation {
     /// `skeleton.hkx` path.
     pub skeleton: String,
     pub idle: String,
+    /// Forward walk and run loops (`mt_walkforward`, `mt_runforward`),
+    /// blended with the idle by speed while the AI moves the actor.
+    pub walk: String,
+    pub run: String,
 }
 
 /// The rig and default idle for an actor on the skeleton NIF
@@ -309,6 +315,8 @@ pub fn idle_animation(skeleton: &str, female: bool) -> Option<IdleAnimation> {
     Some(IdleAnimation {
         skeleton: format!("meshes/actors/character/{rig}"),
         idle: format!("meshes/actors/character/animations/{sex}/mt_idle.hkx"),
+        walk: format!("meshes/actors/character/animations/{sex}/mt_walkforward.hkx"),
+        run: format!("meshes/actors/character/animations/{sex}/mt_runforward.hkx"),
     })
 }
 
@@ -716,6 +724,19 @@ impl World<'_> {
         resolve_appearance(self, base, reference.0)
     }
 
+    /// The AI packages (`PKID`) of an actor with base `base` placed as
+    /// `reference`, in priority order: those of the NPC the template chain
+    /// gives for the "use AI packages" flag (leveled lists picked like
+    /// [`World::actor_appearance`] does).
+    pub fn actor_packages(
+        &self,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Result<Vec<GlobalFormId>, AppearanceError> {
+        template_source(self, base, template_flags::AI_PACKAGES, reference.0)
+            .map(|(_, npc)| npc.packages)
+    }
+
     /// The FaceGen head path of `npc`: the plugin that defines it and its
     /// FormID without the load-order byte.
     pub fn facegen_path(&self, npc: GlobalFormId) -> Option<String> {
@@ -776,6 +797,7 @@ impl World<'_> {
                         hair_color: n.hair_color.and_then(resolve),
                         skin_tone: n.texture_lighting,
                         face_morphs: n.face_morphs,
+                        packages: resolve_all(&n.packages),
                     })
                 }
                 b"HDPT" => {

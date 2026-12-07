@@ -87,6 +87,8 @@ pub struct Npc<'a> {
     pub sleep_outfit: Option<FormRef>,
     /// `PNAM`: head parts (`HDPT`), in file order.
     pub head_parts: Vec<FormRef>,
+    /// `PKID`: AI packages (`PACK`), in priority order.
+    pub packages: Vec<FormRef>,
     /// `HCLF`: hair colour (`CLFM`).
     pub hair_color: Option<FormRef>,
     /// `NAM6`: height multiplier.
@@ -164,6 +166,7 @@ impl<'a> RecordView<'a> for Npc<'a> {
                 b"DOFT" => v.default_outfit = Some(parse(d, |c| c.form())?),
                 b"SOFT" => v.sleep_outfit = Some(parse(d, |c| c.form())?),
                 b"PNAM" => v.head_parts.push(parse(d, |c| c.form())?),
+                b"PKID" => v.packages.push(parse(d, |c| c.form())?),
                 b"HCLF" => v.hair_color = Some(parse(d, |c| c.form())?),
                 b"NAM6" => v.height = Some(parse(d, |c| c.f32())?),
                 b"NAM7" => v.weight = Some(parse(d, |c| c.f32())?),

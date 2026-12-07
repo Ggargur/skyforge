@@ -531,6 +531,8 @@ fn random_float(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "GetCurrentLocation"),
     ("ObjectReference", "GetLinkedRef"),
+    ("Actor", "GetCurrentPackage"),
+    ("Actor", "EvaluatePackage"),
     ("Location", "IsChild"),
     ("Form", "GetFormID"),
     ("Form", "HasKeyword"),

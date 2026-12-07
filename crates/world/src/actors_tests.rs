@@ -420,6 +420,14 @@ fn humans_loop_their_project_idle_and_creatures_keep_the_rest_pose() {
         f.idle,
         "meshes/actors/character/animations/female/mt_idle.hkx"
     );
+    assert_eq!(
+        m.walk,
+        "meshes/actors/character/animations/male/mt_walkforward.hkx"
+    );
+    assert_eq!(
+        f.run,
+        "meshes/actors/character/animations/female/mt_runforward.hkx"
+    );
     // Beast races share the human project.
     let b = idle_animation(
         "meshes/actors/character/character assets/skeletonbeast.nif",

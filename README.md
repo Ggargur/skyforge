@@ -31,11 +31,12 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-runtime` | Game state over the record index (references, quests, aliases, globals, factions, actors, lists), VMAD script attachment, alias fills, new-game quest startup, cell load/unload events and the core Papyrus natives |
 | `sky-conditions` | `CTDA` condition evaluator over a query trait (OR binds tighter than AND); the condition functions vanilla quests use most |
 | `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
-| `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` with log entries and alias fill types, `CTDA` conditions with the xEdit function table, `LCTN`, `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`, `LVLN`, `ARMA` armor addons, `OTFT` outfits, NPC appearance and `RACE` skin/skeleton fields); localized string tables |
+| `sky-records` | Zero-copy typed record views with byte-exact round trip (incl. `QUST` with log entries and alias fill types, `CTDA` conditions with the xEdit function table, `LCTN`, `VMAD` scripts and fragments, `FACT`, `RELA`, `FLST`, `LVLI`, `LVLN`, `ARMA` armor addons, `OTFT` outfits, NPC appearance and `RACE` skin/skeleton fields, `NAVM` navmesh geometry, `NAVI`, `PACK` packages); localized string tables |
 | `sky-world` | Whole-load-order record index (parallel, override-aware); interior and exterior (worldspace grid, persistent refs, landscape) cell assembly; placed NPC appearance (templates, leveled picks, outfit, race-matched addons, slot masking, FaceGen head) |
 | `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
 | `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming, GPU skinning, actor idle animation |
 | `sky-physics` | Collision world on rapier3d: NIF Havok shapes and `LAND` terrain built on workers, the player's character controller at a fixed 60 Hz |
+| `sky-ai` | NPC AI: navmesh A* and funnel paths, package selection by schedule and conditions, Sandbox/Travel/Wait/Sleep procedures, capsule or navmesh locomotion, idle/walk/run blend weights |
 | `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the script host that runs `sky-runtime` in the frame loop; the `skyforge-viewer` CLI |
 
 ## Renderer
@@ -307,12 +308,54 @@ until everything drawn is resident: 78 ms without prefetch and 82 ms with it (wa
 cache), 211 ms and 225 ms with a cold one; the prefetch completes afterwards (227 ms
 warm, 643 ms cold).
 
+## AI
+
+`sky-ai` runs NPCs on their AI packages (CK wiki "Package", UESP "AI Packages", the
+`NAVM`/`PACK` layouts from xEdit; every guess is a `TODO(unverified)` in the crate docs):
+
+- **Navmeshes**: `sky-records` decodes `NVNM` geometry (vertices, triangles with their
+  neighbours and edge links, door and cover triangles, the search grid) zero-copy; all 15966
+  `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every `NAVI` and `PACK` decode
+  strictly (every field consumed whole). Only edge links of kind 0 join meshes; kinds 1 and 2
+  (2351 each, unnamed in xEdit, maybe ledges) are treated as boundaries for now. Meshes with
+  non-finite vertices are rejected, and degenerate or huge triangles stay out of the lookup grid,
+  so loading costs as much as the mesh. Paths are A* over triangles (bounded to 30 000
+  expansions), string-pulled through the crossed edges, turning points kept 24 units off the
+  corners they wrap.
+- **Packages**: an actor runs the first package of its `PKID` list (or its template's) whose
+  `PSDT` schedule allows the game time and whose conditions pass, re-evaluated every real
+  second (staggered) and on `EvaluatePackage`; the procedure comes from the `PKCU` template's tree, the
+  location and target from the data inputs. Sandbox and Eat (wander to random navmesh points in
+  the radius and idle), Travel, Sleep (go there and lie still; no furniture yet) and Follow
+  run; Wait, Sit and the other procedures go to the location and stand. Changes send `OnPackageEnd`/`OnPackageChange`/`OnPackageStart` to the
+  actor's scripts and `GetCurrentPackage` answers.
+- **Locomotion**: within 4096 units of the player an actor walks a `sky-physics` capsule (the
+  player's controller and speeds from `NPC_Default_MT`); further away it slides along the
+  navmesh and ticks every fourth frame. Path searches are resumable and budgeted per frame (4 new
+  searches and 4096 triangle expansions between them; a longer search carries on next frame), and
+  the whole AI tick stops starting actors after 2 ms; an actor that sinks 128 units under its navmesh is put back. The renderer blends
+  `mt_idle`, `mt_walkforward` and `mt_runforward` by the actor's speed.
+
+Headless runs over the real data (`SKYRIM_DATA=... cargo test -p sky-game --release --test
+ai_real -- --ignored --nocapture --test-threads 1`), time scale 240, 60 ticks per second:
+
+| Run | Actors | AI tick p50 / p99 / max | Paths (mean search) | Under the navmesh (worst) |
+|---|---|---|---|---|
+| Bannered Mare, 08:00–24:00, capsules | 6 | 109 µs / 0.40 ms / 0.96 ms | 145 (4.5 µs) | 17 units, no rescues |
+| Whiterun exterior (7×7 cells), 06:00–18:00 | 32 | 6.6 µs / 7.6 µs / 0.27 ms | 44 (35 µs) | none |
+
+In the Mare Hulda keeps `WhiterunInnkeeperPackage` (sandbox by the bar), Saadia takes her 9x12
+package at 09:00 and drops it at 21:00, Brenuin switches to `BrenuinMarketPackage14x5` at 14:00
+and back to the Mare at 19:00, Lucia switches at 20:00. Most townsfolk start the day in their
+houses, and packages that lead to another cell need doors, which the AI does not use yet. The
+AI is not wired into the viewer yet.
+
 ## Roadmap
 
 1. ~~Data layer~~: esp, bsa, loadorder, vfs
 2. ~~Asset formats~~: NIF meshes, DDS textures, typed records, texture optimiser
 3. **Renderer** (current) (wgpu), cell/worldspace streaming, terrain
-4. Scripting: ~~Papyrus VM~~ (PEX bytecode), game state and core natives (in progress: `sky-runtime`); then AI packages, combat; physics (Havok replacement: static collision and the player done, `sky-physics`)
+4. Scripting: ~~Papyrus VM~~ (PEX bytecode), game state and core natives (in progress: `sky-runtime`); AI packages (in progress: `sky-ai`), combat; physics (Havok replacement: static collision and the player done, `sky-physics`)
 5. Audio, UI (Scaleform replacement), save games
 6. Asset optimiser, SKSE compatibility layer
 

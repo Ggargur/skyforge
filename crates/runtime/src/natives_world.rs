@@ -156,6 +156,24 @@ fn get_linked_ref(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(r.map_or(Value::None, |r| st.form_value(r)))
 }
 
+/// `Actor.GetCurrentPackage()`: the package the AI runs (None before the
+/// AI has run the actor).
+fn get_current_package(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let p = st.actors.packages.get(&id).copied();
+    Ok(p.map_or(Value::None, |p| st.form_value(p)))
+}
+
+/// `Actor.EvaluatePackage()`: the AI re-evaluates the actor's package on
+/// its next tick.
+fn evaluate_package(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    if !st.actors.evaluate.contains(&id) {
+        st.actors.evaluate.push(id);
+    }
+    Ok(Value::None)
+}
+
 /// `Location.IsChild(other)`: whether this location is below `other` in
 /// the `PNAM` chain (a location is not its own child).
 fn location_is_child(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -481,6 +499,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "Activate") => activate,
         ("ObjectReference", "GetCurrentLocation") => get_current_location,
         ("ObjectReference", "GetLinkedRef") => get_linked_ref,
+        ("Actor", "GetCurrentPackage") => get_current_package,
+        ("Actor", "EvaluatePackage") => evaluate_package,
         ("Location", "IsChild") => location_is_child,
         ("ObjectReference", "Lock") => lock,
         ("ObjectReference", "SetLockLevel") => set_lock_level,

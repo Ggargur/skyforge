@@ -338,6 +338,36 @@ impl World<'_> {
         Ok(refs)
     }
 
+    /// The navigation meshes (`NAVM`) of `cell` (interior or exterior), in
+    /// load order: those whose winning record lies in one of the cell's
+    /// child groups.
+    pub fn cell_navmeshes(&self, cell: GlobalFormId) -> Result<Vec<GlobalFormId>> {
+        let mut spans: Vec<Span> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for g in self.cell_children(cell) {
+            let group = self.group_at(g.loc)?;
+            spans.push((
+                g.loc.plugin,
+                g.loc.offset,
+                g.loc.offset + group.header.group_size,
+            ));
+            for r in group.records() {
+                let r = r?;
+                if &r.signature().0 != b"NAVM" {
+                    continue;
+                }
+                let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;
+                if seen.insert(id) {
+                    out.push(id);
+                }
+            }
+        }
+        spans.sort_unstable();
+        out.retain(|id| self.records.get(id).is_some_and(|&l| in_spans(&spans, l)));
+        Ok(out)
+    }
+
     /// The child groups of `cell` in every plugin.
     pub(crate) fn cell_children(&self, cell: GlobalFormId) -> &[crate::index::ChildGroup] {
         self.children.get(&cell).map(Vec::as_slice).unwrap_or(&[])

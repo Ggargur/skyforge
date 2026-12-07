@@ -123,6 +123,8 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         animation: sky_world::idle_animation(&a.skeleton, a.female).map(|i| ActorAnimation {
             skeleton: i.skeleton,
             idle: i.idle,
+            walk: Some(i.walk),
+            run: Some(i.run),
         }),
     }
 }
