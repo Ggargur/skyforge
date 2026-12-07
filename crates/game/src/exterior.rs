@@ -20,7 +20,9 @@ use sky_loadorder::GlobalFormId;
 use sky_render::terrain::{
     TerrainInput, TerrainLayer, TerrainMesh, TerrainQuadInput, TerrainTexture, build_terrain,
 };
-use sky_render::{GrassBatch, GrassInstance, GrassMesh, Instance, Lighting, PointLight, WaterPlane};
+use sky_render::{
+    GrassBatch, GrassInstance, GrassMesh, Instance, Lighting, PointLight, WaterPlane,
+};
 use sky_vfs::Vfs;
 use sky_world::grass::{GrassCell, GrassSettings};
 use sky_world::{LandTexture, Landscape, World};

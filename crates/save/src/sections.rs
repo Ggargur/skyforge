@@ -795,6 +795,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         inventory_filters,
         loaded,
         paused,
+        // In `SKY_` ([`read_weather`]).
+        weather: Default::default(),
     })
 }
 
@@ -865,5 +867,51 @@ pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> 
         let t = r.form()?;
         Ok(both(a, t))
     })?;
+    Ok(())
+}
+
+// ------------------------------------------------------------ weather
+
+/// The `SKY_` section: the sky's weather state.
+pub(crate) fn write_weather(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    let st = &s.weather;
+    w.opt_form(st.current);
+    w.opt_form(st.outgoing);
+    w.f32(st.transition);
+    w.bool(st.accelerated);
+    w.bool(st.overridden);
+    w.f32(st.hours_to_change);
+    w.u64(st.rng);
+}
+
+/// Reads `SKY_` into `s` (a save without it leaves the default: the place
+/// picks a weather). A weather whose plugin is gone reads as none; a
+/// transition without both of its weathers is over.
+pub(crate) fn read_weather(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    let current = r.opt_form()?;
+    let outgoing = r.opt_form()?;
+    let transition = r.f32()?;
+    let accelerated = r.bool()?;
+    let overridden = r.bool()?;
+    let hours_to_change = r.f32()?;
+    let rng = r.u64()?;
+    let fading = current.is_some() && outgoing.is_some() && transition.is_finite();
+    s.weather = sky_runtime::WeatherState {
+        current,
+        outgoing: outgoing.filter(|_| fading),
+        transition: if fading {
+            transition.clamp(0.0, 1.0)
+        } else {
+            1.0
+        },
+        accelerated: accelerated && fading,
+        overridden: overridden && current.is_some(),
+        hours_to_change: if hours_to_change.is_finite() {
+            hours_to_change
+        } else {
+            0.0
+        },
+        rng,
+    };
     Ok(())
 }

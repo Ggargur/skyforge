@@ -231,7 +231,10 @@ mod tests {
         s.set_active(A, false, false);
         assert_eq!((s.current, s.outgoing, s.transition), (Some(A), None, 1.0));
         s.set_active(B, false, false);
-        assert_eq!((s.current, s.outgoing, s.transition), (Some(B), Some(A), 0.0));
+        assert_eq!(
+            (s.current, s.outgoing, s.transition),
+            (Some(B), Some(A), 0.0)
+        );
         assert!(s.in_transition());
         s.force_active(C, true);
         assert_eq!((s.current, s.outgoing, s.transition), (Some(C), None, 1.0));
@@ -296,7 +299,10 @@ mod tests {
         let first = s.current.expect("settled");
         assert!(!s.in_transition(), "settling does not fade");
         assert!((CHANGE_HOURS_MIN..=CHANGE_HOURS_MAX).contains(&s.hours_to_change));
-        assert!(!s.advance_change(CHANGE_HOURS_MIN - 0.1, &choices), "not due yet");
+        assert!(
+            !s.advance_change(CHANGE_HOURS_MIN - 0.1, &choices),
+            "not due yet"
+        );
         // Over enough periods the other weather comes up, with a fade.
         let mut changed = false;
         for _ in 0..64 {

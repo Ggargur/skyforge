@@ -3,8 +3,8 @@
 
 use sky_esp::Signature;
 use sky_loadorder::GlobalFormId;
-use sky_records::weather::{ClimateTiming, DirectionalAmbient, TodColors, WeatherData, WeatherFog};
 use sky_records::sound::REGION_WEATHER;
+use sky_records::weather::{ClimateTiming, DirectionalAmbient, TodColors, WeatherData, WeatherFog};
 use sky_records::weather::{
     ParticleData, WEATHER_CLOUDY, WEATHER_PLEASANT, WEATHER_RAINY, WEATHER_SNOW,
 };
@@ -150,10 +150,15 @@ impl Weather {
     /// 3 snow, `None` (-1) without a class flag.
     pub fn classification(&self) -> Option<u8> {
         let f = self.data?.flags;
-        [WEATHER_PLEASANT, WEATHER_CLOUDY, WEATHER_RAINY, WEATHER_SNOW]
-            .iter()
-            .position(|bit| f & bit != 0)
-            .map(|i| i as u8)
+        [
+            WEATHER_PLEASANT,
+            WEATHER_CLOUDY,
+            WEATHER_RAINY,
+            WEATHER_SNOW,
+        ]
+        .iter()
+        .position(|bit| f & bit != 0)
+        .map(|i| i as u8)
     }
 }
 
@@ -469,7 +474,10 @@ mod tests {
         assert_eq!(rain.sounds, vec![(gid(0x900), WEATHER_SOUND_PRECIPITATION)]);
         let snow = world.weather(gid(0x801)).expect("snow");
         assert_eq!((snow.classification(), snow.precipitation), (Some(3), None));
-        assert_eq!(world.weather(gid(0x802)).expect("odd").classification(), None);
+        assert_eq!(
+            world.weather(gid(0x802)).expect("odd").classification(),
+            None
+        );
         let p = world.precipitation(gid(0x810)).expect("particles");
         assert_eq!(p.texture, "textures/effects/rain.dds");
         assert_eq!(p.data.box_size, Some(1300));
@@ -481,10 +489,15 @@ mod tests {
         let world = world_of(vec![("Test.esm", plugin())]).expect("world");
         let list = world.cell_weathers(gid(0x830)).expect("list");
         assert_eq!(
-            list.iter().map(|w| (w.weather, w.chance)).collect::<Vec<_>>(),
+            list.iter()
+                .map(|w| (w.weather, w.chance))
+                .collect::<Vec<_>>(),
             vec![(gid(0x801), 70), (gid(0x802), 30)]
         );
-        assert!(world.cell_weathers(gid(0x831)).is_none(), "no weather entry");
+        assert!(
+            world.cell_weathers(gid(0x831)).is_none(),
+            "no weather entry"
+        );
         assert!(world.cell_weathers(gid(0x832)).is_none(), "no regions");
         assert!(world.cell_weathers(gid(0x800)).is_none(), "not a cell");
     }

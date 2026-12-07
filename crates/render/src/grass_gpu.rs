@@ -336,9 +336,7 @@ impl Renderer {
     /// [`refresh_grass_model`](Self::refresh_grass_model)) a shape is not
     /// drawn, so grass never shows as white cards.
     pub fn add_grass_model(&mut self, path: &str, model: &Model) -> Vec<String> {
-        let height = model
-            .bounds
-            .map_or(1.0, |b| b.max.z.max(1.0));
+        let height = model.bounds.map_or(1.0, |b| b.max.z.max(1.0));
         let mut shapes = Vec::new();
         let mut textures = Vec::new();
         for s in &model.shapes {

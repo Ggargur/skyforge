@@ -694,6 +694,15 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("SoundCategory", "UnPause"),
     ("SoundCategory", "SetVolume"),
     ("SoundCategory", "SetFrequency"),
+    ("Weather", "SetActive"),
+    ("Weather", "ForceActive"),
+    ("Weather", "ReleaseOverride"),
+    ("Weather", "GetCurrentWeather"),
+    ("Weather", "GetOutgoingWeather"),
+    ("Weather", "GetCurrentWeatherTransition"),
+    ("Weather", "GetSkyMode"),
+    ("Weather", "FindWeather"),
+    ("Weather", "GetClassification"),
 ];
 
 fn function(class: &str, name: &str) -> Option<Native> {

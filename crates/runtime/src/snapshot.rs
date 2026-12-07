@@ -17,7 +17,8 @@
 //! combat targets), faction reactions, form list and
 //! leveled list contents, location keyword data, event registrations and
 //! inventory filters, update registrations and their clocks, the random
-//! generator, open user logs, queued runtime commands, running stage
+//! generator, the sky's weather (current, outgoing, transition, override,
+//! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
 //! attached where, and `PlayAndWait` stacks.
 //!
@@ -189,6 +190,8 @@ pub struct RuntimeSnapshot {
     pub loaded: Vec<GlobalFormId>,
     /// Objects whose update registrations wait for a reload.
     pub paused: Vec<Handle>,
+    /// The sky's weather: current, outgoing, transition, override.
+    pub weather: crate::weather::WeatherState,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -356,7 +359,14 @@ impl Runtime {
             three_d: _,
             loaded_refs,
             paused,
+            weather,
         } = &mut *guard;
+        let crate::weather::WeatherData {
+            state: weather,
+            // The host reports where the player is every frame.
+            sky_mode: _,
+            choices: _,
+        } = weather;
         let crate::conditions::Lookups {
             persistent: _,
             all_locations: _,
@@ -570,6 +580,7 @@ impl Runtime {
             inventory_filters,
             loaded,
             paused,
+            weather: *weather,
         }
     }
 
@@ -680,6 +691,7 @@ impl Runtime {
             .collect();
         st.clock_real = snap.clock_real;
         st.clock_game = snap.clock_game;
+        st.weather.state = snap.weather;
 
         st.actors.states = snap
             .actors

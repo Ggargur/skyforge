@@ -71,7 +71,10 @@ fn full_density_fills_the_grid_inside_the_cell() {
         assert!((2.0 * CELL_SIZE..=3.0 * CELL_SIZE).contains(&i.position[0]));
         assert!((-3.0 * CELL_SIZE..=-2.0 * CELL_SIZE).contains(&i.position[1]));
         assert_eq!(i.position[2], 0.0);
-        assert_eq!((i.up, i.scale, i.color), ([0.0, 0.0, 1.0], [1.0; 3], [1.0; 3]));
+        assert_eq!(
+            (i.up, i.scale, i.color),
+            ([0.0, 0.0, 1.0], [1.0; 3], [1.0; 3])
+        );
     }
 }
 
@@ -103,7 +106,11 @@ fn density_is_the_share_of_candidates_kept() {
             "{density}: {share}"
         );
     }
-    assert!(place(&land(0.0), None, &[grass(100, data(0))], &[]).instances.is_empty());
+    assert!(
+        place(&land(0.0), None, &[grass(100, data(0))], &[])
+            .instances
+            .is_empty()
+    );
 }
 
 #[test]
@@ -127,7 +134,10 @@ fn a_layer_takes_the_ground_from_the_base_by_its_opacity() {
         let (x, y) = (i.position[0] - x0, i.position[1] - y0);
         if i.grass == b {
             b_count += 1;
-            assert!(x < 8.0 * VERTEX_SPACING + 1.0 && y < CELL_SIZE / 2.0, "{x} {y}");
+            assert!(
+                x < 8.0 * VERTEX_SPACING + 1.0 && y < CELL_SIZE / 2.0,
+                "{x} {y}"
+            );
         } else if x < 6.5 * VERTEX_SPACING && y < CELL_SIZE / 2.0 {
             a_west += 1;
         }
@@ -153,9 +163,21 @@ fn slope_limits_drop_grass() {
         max_slope: 90,
         ..data(100)
     };
-    assert!(!place(&steep, None, &[grass(1, ok)], &[]).instances.is_empty());
-    assert!(place(&steep, None, &[grass(1, too_steep)], &[]).instances.is_empty());
-    assert!(place(&steep, None, &[grass(1, too_flat)], &[]).instances.is_empty());
+    assert!(
+        !place(&steep, None, &[grass(1, ok)], &[])
+            .instances
+            .is_empty()
+    );
+    assert!(
+        place(&steep, None, &[grass(1, too_steep)], &[])
+            .instances
+            .is_empty()
+    );
+    assert!(
+        place(&steep, None, &[grass(1, too_flat)], &[])
+            .instances
+            .is_empty()
+    );
     let (_, n) = ground(steep.heights.as_deref().expect("heights"), 2000.0, 2000.0);
     assert!((slope_degrees(n) - 45.0).abs() < 0.01);
 }
@@ -185,9 +207,11 @@ fn grass_follows_the_ground_height_and_slope() {
     // Without the flags only the height varies and it stands upright.
     let plain = GrassData { flags: 0, ..fit };
     let cell = place(&l, None, &[grass(1, plain)], &[]);
-    assert!(cell.instances.iter().all(|i| i.up == [0.0, 0.0, 1.0]
-        && i.scale[0] == 1.0
-        && i.scale[1] == 1.0));
+    assert!(
+        cell.instances
+            .iter()
+            .all(|i| i.up == [0.0, 0.0, 1.0] && i.scale[0] == 1.0 && i.scale[1] == 1.0)
+    );
 }
 
 #[test]
@@ -238,7 +262,11 @@ fn nothing_grows_without_heights_or_grass() {
     let mut l = land(0.0);
     assert!(place(&l, None, &[], &[]).instances.is_empty());
     l.heights = None;
-    assert!(place(&l, None, &[grass(1, data(100))], &[]).instances.is_empty());
+    assert!(
+        place(&l, None, &[grass(1, data(100))], &[])
+            .instances
+            .is_empty()
+    );
 }
 
 fn gras_data(density: u8) -> Vec<u8> {
@@ -271,7 +299,11 @@ fn the_world_resolves_the_grasses_of_a_land_texture() {
     f.extend(group(*b"LTEX", 0, &record(b"LTEX", 0, 0x810, &ltex)));
     let world = world_of(vec![("Test.esm", f)]).expect("world");
     let got = world.land_grasses(gid(0x810));
-    assert_eq!(got.len(), 2, "the grass without a model and the missing one are skipped");
+    assert_eq!(
+        got.len(),
+        2,
+        "the grass without a model and the missing one are skipped"
+    );
     assert_eq!(got[0].id, gid(0x800));
     assert_eq!(got[0].edid, "Field");
     assert_eq!(got[0].model, "meshes/landscape/grass/field01.nif");
@@ -294,6 +326,10 @@ fn the_world_resolves_the_grasses_of_a_land_texture() {
         None,
         &GrassSettings::default(),
     );
-    assert_eq!(cell.types.len(), 1, "the same grass listed twice is one type");
+    assert_eq!(
+        cell.types.len(),
+        1,
+        "the same grass listed twice is one type"
+    );
     assert!(cell.instances.len() > 10_000);
 }

@@ -323,7 +323,11 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 fn lerp_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+    [
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+    ]
 }
 
 /// The sky `t` of the way (0..=1) through a transition from weather
@@ -520,7 +524,11 @@ mod tests {
         let a = flat_sky(
             0.0,
             None,
-            vec![cloud(0, "same", 1.0), cloud(1, "old", 0.8), cloud(2, "gone", 1.0)],
+            vec![
+                cloud(0, "same", 1.0),
+                cloud(1, "old", 0.8),
+                cloud(2, "gone", 1.0),
+            ],
         );
         let b = flat_sky(1.0, None, vec![cloud(0, "same", 0.5), cloud(1, "new", 1.0)]);
         let m = blend_sky(&a, &b, 0.25);

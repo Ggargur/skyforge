@@ -269,7 +269,10 @@ fn precipitation_decodes_both_data_sizes_and_round_trips() {
     ));
 
     let old = rec(b"SPGD", 1, &[sub(b"DATA", &spgd_data(false))]);
-    let d = Spgd::decode(body(&old), false).expect("SPGD").data.expect("DATA");
+    let d = Spgd::decode(body(&old), false)
+        .expect("SPGD")
+        .data
+        .expect("DATA");
     assert_eq!((d.box_size, d.particle_density), (None, None));
     assert_eq!(d.kind, PRECIPITATION_RAIN);
 

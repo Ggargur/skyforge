@@ -201,7 +201,15 @@ mod tests {
     use crate::camera::FlyCamera;
 
     fn inst(x: f32, y: f32, z: f32) -> GrassInstance {
-        GrassInstance::new([x, y, z], 0.0, [1.0, 1.0], 1.0, [0.0, 0.0, 1.0], 0.0, [1.0; 3])
+        GrassInstance::new(
+            [x, y, z],
+            0.0,
+            [1.0, 1.0],
+            1.0,
+            [0.0, 0.0, 1.0],
+            0.0,
+            [1.0; 3],
+        )
     }
 
     #[test]
@@ -239,8 +247,14 @@ mod tests {
         .expect("mesh");
         assert_eq!(m.batches.len(), 1);
         assert_eq!(m.instance_count(), 2);
-        assert_eq!(m.bounds.min, Vec3::new(0.0, 0.0, -10.0) - GRASS_BOUNDS_MARGIN);
-        assert_eq!(m.bounds.max, Vec3::new(100.0, 50.0, 10.0) + GRASS_BOUNDS_MARGIN);
+        assert_eq!(
+            m.bounds.min,
+            Vec3::new(0.0, 0.0, -10.0) - GRASS_BOUNDS_MARGIN
+        );
+        assert_eq!(
+            m.bounds.max,
+            Vec3::new(100.0, 50.0, 10.0) + GRASS_BOUNDS_MARGIN
+        );
     }
 
     #[test]
@@ -272,11 +286,29 @@ mod tests {
             min: Vec3::new(x - 500.0, y - 500.0, 0.0),
             max: Vec3::new(x + 500.0, y + 500.0, 200.0),
         };
-        assert!(grass_visible(&cell(3000.0, 0.0), cam.position, &planes, &f), "ahead");
-        assert!(grass_visible(&cell(0.0, 0.0), cam.position, &planes, &f), "around the eye");
-        assert!(!grass_visible(&cell(-3000.0, 0.0), cam.position, &planes, &f), "behind");
-        assert!(!grass_visible(&cell(1000.0, 9000.0), cam.position, &planes, &f), "beside");
-        assert!(!grass_visible(&cell(9000.0, 0.0), cam.position, &planes, &f), "too far");
-        assert!(grass_visible(&cell(8400.0, 0.0), cam.position, &planes, &f), "fading");
+        assert!(
+            grass_visible(&cell(3000.0, 0.0), cam.position, &planes, &f),
+            "ahead"
+        );
+        assert!(
+            grass_visible(&cell(0.0, 0.0), cam.position, &planes, &f),
+            "around the eye"
+        );
+        assert!(
+            !grass_visible(&cell(-3000.0, 0.0), cam.position, &planes, &f),
+            "behind"
+        );
+        assert!(
+            !grass_visible(&cell(1000.0, 9000.0), cam.position, &planes, &f),
+            "beside"
+        );
+        assert!(
+            !grass_visible(&cell(9000.0, 0.0), cam.position, &planes, &f),
+            "too far"
+        );
+        assert!(
+            grass_visible(&cell(8400.0, 0.0), cam.position, &planes, &f),
+            "fading"
+        );
     }
 }
