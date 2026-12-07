@@ -99,9 +99,6 @@ struct ResidentShape {
     root: Option<Arc<str>>,
 }
 
-/// Where an unskinned shape of an actor hangs: the skeleton node its
-/// model's root is named after (a shield's `SHIELD`), else the actor's
-/// root.
 /// Whether any of `actors` wears the model `key` (normalised path).
 fn actors_wear<'a>(mut actors: impl Iterator<Item = &'a ActorRecipe>, key: &str) -> bool {
     actors.any(|r| r.parts.iter().any(|p| p.model == key))
@@ -114,6 +111,9 @@ fn skin_stream_bytes(skin: Option<&ShapeSkin>) -> u64 {
     })
 }
 
+/// Where an unskinned shape of an actor hangs: the skeleton node its
+/// model's root is named after (a shield's `SHIELD`), else the actor's
+/// root.
 fn attached_node(root: Option<&str>, skeleton: &Skeleton) -> Option<usize> {
     skeleton.index.get(root?).copied()
 }
@@ -379,6 +379,9 @@ pub struct Scene {
     actor_skinned: Vec<SkinnedItem>,
     actor_static: Vec<DrawItem>,
     actors_dirty: bool,
+    /// Skeleton and project paths of removed actors, forgotten at the next
+    /// update unless an actor uses them again.
+    unused_rigs: Vec<String>,
     /// Palettes of the drawn actors, in palette order.
     posed: Vec<PosedActor>,
     palette: Vec<Mat4>,
@@ -476,6 +479,7 @@ impl Scene {
             actor_skinned: Vec::new(),
             actor_static: Vec::new(),
             actors_dirty: false,
+            unused_rigs: Vec::new(),
             posed: Vec::new(),
             palette: Vec::new(),
             anim_time: 0.0,
@@ -573,23 +577,35 @@ impl Scene {
             self.actors_dirty = true;
             let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
             self.motion.retain(|k, _| live.contains(k.as_str()));
-            // Skeletons and behavior projects no actor uses any more are
-            // dropped (they reload if an actor comes back).
-            let used = |f: &dyn Fn(&ActorRecipe) -> Option<&str>, path: &str| {
-                self.actors.iter().any(|(_, _, r)| f(r) == Some(path))
-            };
+            // Their skeletons and behavior projects are dropped at the next
+            // update if no actor uses them by then (a death is a remove and
+            // an add in one frame: the rig stays).
             for r in &gone {
-                if !used(&|r| Some(r.skeleton.as_str()), &r.skeleton) {
-                    self.skeletons.forget(&r.skeleton);
+                self.unused_rigs.push(r.skeleton.clone());
+                if let Some(a) = &r.animation {
+                    self.unused_rigs.push(a.project.clone());
                 }
-                if let Some(a) = &r.animation
-                    && !used(
-                        &|r| r.animation.as_ref().map(|a| a.project.as_str()),
-                        &a.project,
-                    )
-                {
-                    self.projects.forget(&a.project);
-                }
+            }
+        }
+    }
+
+    /// Forgets the skeletons and behavior projects of removed actors that
+    /// no actor uses (they reload if one comes back).
+    fn forget_unused_rigs(&mut self) {
+        if self.unused_rigs.is_empty() {
+            return;
+        }
+        let mut used: HashSet<&str> = HashSet::new();
+        for (_, _, r) in &self.actors {
+            used.insert(r.skeleton.as_str());
+            if let Some(a) = &r.animation {
+                used.insert(a.project.as_str());
+            }
+        }
+        for path in std::mem::take(&mut self.unused_rigs) {
+            if !used.contains(path.as_str()) {
+                self.skeletons.forget(&path);
+                self.projects.forget(&path);
             }
         }
     }
@@ -977,6 +993,7 @@ impl Scene {
     /// the GPU budget. Returns the number of assets made resident.
     pub fn update(&mut self, r: &mut Renderer, upload_budget: usize) -> usize {
         self.frame += 1;
+        self.forget_unused_rigs();
         self.ready_models.extend(self.models.poll());
         self.ready_textures.extend(self.textures.poll());
         if !self.skeletons.poll().is_empty() | !self.projects.poll().is_empty() {
@@ -1605,6 +1622,33 @@ mod tests {
         assert!(!animated_at(far, Some(Vec3::new(0.0, 100.0, 0.0))));
         let edge = Vec3::new(ANIMATION_DISTANCE, 0.0, 0.0);
         assert!(animated_at(edge, Some(Vec3::ZERO)));
+    }
+
+    /// An actor removed and added back in one frame (a death) keeps its
+    /// skeleton; one gone for good has it forgotten.
+    #[test]
+    fn a_redrawn_actor_keeps_its_skeleton() {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let actor = |key: &str| Instance {
+            model: key.into(),
+            transform: Mat4::IDENTITY,
+            actor: Some(Arc::new(ActorRecipe {
+                skeleton: "meshes/s.nif".into(),
+                ..Default::default()
+            })),
+        };
+        scene.add_instances([actor("a")]);
+        scene.skeletons.wait_idle(T);
+        let loaded = |s: &Scene| !matches!(s.skeletons.get("meshes/s.nif"), AssetState::Unknown);
+        assert!(loaded(&scene));
+        scene.retain_instances(|_, _| false);
+        assert!(loaded(&scene), "not forgotten before the frame's adds");
+        scene.add_instances([actor("a")]);
+        scene.forget_unused_rigs();
+        assert!(loaded(&scene), "kept for the redrawn actor");
+        scene.retain_instances(|_, _| false);
+        scene.forget_unused_rigs();
+        assert!(!loaded(&scene), "forgotten");
     }
 
     #[test]

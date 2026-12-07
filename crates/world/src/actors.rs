@@ -26,7 +26,13 @@
 //!   "Followers": the highest armor rating, clothing by value): the
 //!   candidates are taken by `DNAM` armor rating, then `DATA` value, then
 //!   outfit before inventory and list order, and one whose biped slots
-//!   overlap an armor already taken is not worn.
+//!   overlap an armor already taken is not worn. The pick is greedy per
+//!   item: a multi-slot armor competes with its whole rating, so a
+//!   three-slot set rated 35 is worn over a cuirass rated 30 and boots
+//!   rated 10 (no public source says how the original weighs multi-slot
+//!   items). Shields in the inventory are worn like any armor
+//!   (TODO(unverified): the original equips a shield only with a
+//!   one-handed weapon).
 //! * **Addons.** Per worn `ARMO`, every `ARMA` that fits the actor's race
 //!   (`RNAM` or an additional race); when none does, those that fit the
 //!   race's armor race (`RACE` `RNAM`). The skin `ARMO` (`NPC_` `WNAM`,
@@ -79,8 +85,8 @@
 //! race height on top of `NAM6`, and the partition-to-slot mapping (see the
 //! renderer's `actor` module), the head part defaults (which types the race
 //! supplies), the armor addon priority tie-break and the female to male
-//! model fallback of addons (see [`fitting_addons`]). Weapons and shields
-//! in the inventory are not drawn.
+//! model fallback of addons (see [`fitting_addons`]). Weapons in the
+//! inventory are not drawn.
 
 use std::collections::HashSet;
 use std::sync::Arc;
