@@ -22,7 +22,7 @@ use sky_game::adapt;
 use sky_game::exterior::{open_worldspace, terrain_input, terrain_key};
 use sky_game::physics::{collision_layers, terrain_heights, vfs_source};
 use sky_physics::layers::layer;
-use sky_physics::{CollisionWorld, HitSurface, model_collision};
+use sky_physics::{CollisionWorld, HAVOK_SCALE, HitSurface, Piece, model_collision};
 use sky_render::terrain::{
     QUAD_GRID, TerrainInput, TerrainLayer, TerrainMesh, TerrainQuadInput, TerrainTexture,
     build_terrain, quad_indices, quadrant_origin,
@@ -141,9 +141,85 @@ fn landscape_collision_has_the_drawn_triangulation() {
 // ------------------------------------------------------------ real data
 
 struct Drawn {
-    reference: sky_loadorder::GlobalFormId,
+    reference: String,
     model: String,
     xf: Mat4,
+}
+
+/// Collision that is invisible on purpose, per model: the model has no
+/// drawn shapes (a collision box), or parts on the transparent or
+/// invisible-wall layer (city walls carry a barrier above the battlements),
+/// whose bounds are kept here (model space, game units).
+#[derive(Default)]
+struct Design {
+    bare: bool,
+    barriers: Vec<(Vec3, Vec3)>,
+}
+
+/// Bounds of a piece in Havok units.
+fn piece_bounds(p: &Piece) -> Option<(Vec3, Vec3)> {
+    let points: Vec<Vec3> = match p {
+        Piece::Ball { center, radius } => {
+            return Some((
+                *center - Vec3::splat(*radius),
+                *center + Vec3::splat(*radius),
+            ));
+        }
+        Piece::Cuboid {
+            center,
+            half_extents,
+            border,
+            ..
+        } => {
+            let r = half_extents.length() + border;
+            return Some((*center - Vec3::splat(r), *center + Vec3::splat(r)));
+        }
+        Piece::Capsule { a, b, radius } => {
+            return Some((
+                a.min(*b) - Vec3::splat(*radius),
+                a.max(*b) + Vec3::splat(*radius),
+            ));
+        }
+        Piece::Convex { points, .. } => points.clone(),
+        Piece::Mesh { vertices, .. } => vertices.clone(),
+    };
+    let first = *points.first()?;
+    Some(
+        points
+            .iter()
+            .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p))),
+    )
+}
+
+fn design_of(nif_bytes: &[u8], drawn_shapes: bool) -> Design {
+    let mut d = Design {
+        bare: !drawn_shapes,
+        barriers: Vec::new(),
+    };
+    let Ok(nif) = sky_nif::Nif::parse(nif_bytes) else {
+        return d;
+    };
+    for part in &model_collision(&nif).parts {
+        if !matches!(part.layer, layer::TRANSPARENT | layer::INVISIBLE_WALL) {
+            continue;
+        }
+        for (lo, hi) in part.pieces.iter().filter_map(piece_bounds) {
+            d.barriers.push((lo * HAVOK_SCALE, hi * HAVOK_SCALE));
+        }
+    }
+    d
+}
+
+impl Design {
+    /// Whether `local` (model space, game units) is inside the collision
+    /// the model means to be invisible.
+    fn covers(&self, local: Vec3) -> bool {
+        self.bare
+            || self.barriers.iter().any(|(lo, hi)| {
+                local.cmpge(*lo - Vec3::splat(SLACK)).all()
+                    && local.cmple(*hi + Vec3::splat(SLACK)).all()
+            })
+    }
 }
 
 /// Why a collider that nothing drawn explains is there.
@@ -168,6 +244,65 @@ fn data_dir() -> Option<PathBuf> {
         eprintln!("SKYRIM_DATA not set; skipping");
     }
     d
+}
+
+/// A rectangle of rays, straight down, in one landscape cell (or none).
+struct Area {
+    grid: (i32, i32),
+    origin: Vec2,
+    min: Vec2,
+    max: Vec2,
+}
+
+/// Casts a ray down a grid over each of `areas` and sorts every hit:
+/// the drawn landscape at the drawn height, a drawn mesh containing the
+/// point, collision invisible by design, or unexplained.
+fn analyse(
+    cw: &CollisionWorld,
+    vfs: &sky_vfs::Vfs,
+    drawn: &[Drawn],
+    meshes: &HashMap<(i32, i32), TerrainMesh>,
+    areas: &[Area],
+    step: f32,
+) -> ScanReport {
+    // Drawn models, once each, with what they mean to hide.
+    let mut models: HashMap<String, Option<Model>> = HashMap::new();
+    let mut designs: HashMap<String, Design> = HashMap::new();
+    for d in drawn {
+        if models.contains_key(&d.model) {
+            continue;
+        }
+        let bytes = vfs.read(&d.model).ok();
+        let model = bytes.as_deref().and_then(|b| Model::from_nif_bytes(b).ok());
+        if let Some(b) = bytes.as_deref() {
+            let shapes = model.as_ref().is_some_and(|m| !m.shapes.is_empty());
+            designs.insert(d.model.clone(), design_of(b, shapes));
+        }
+        models.insert(d.model.clone(), model);
+    }
+    let mut report = ScanReport::default();
+    for a in areas {
+        let mut y = a.min.y + step / 2.0;
+        while y < a.max.y {
+            let mut x = a.min.x + step / 2.0;
+            while x < a.max.x {
+                report.rays += 1;
+                cast(
+                    cw,
+                    meshes,
+                    drawn,
+                    &models,
+                    &designs,
+                    a,
+                    Vec2::new(x, y),
+                    &mut report,
+                );
+                x += step;
+            }
+            y += step;
+        }
+    }
+    report
 }
 
 /// Loads the `radius` cells around `centre`, builds the collision of them
@@ -202,76 +337,67 @@ fn scan(worldspace: &str, centre: (i32, i32), radius: i32, step: f32) -> ScanRep
                 let xf = adapt::model_matrix(&i.transform);
                 cw.add_reference(drawn.len() as u64, &i.model, xf);
                 drawn.push(Drawn {
-                    reference: i.reference,
+                    reference: format!("{:?}", i.reference),
                     model: i.model.to_string(),
                     xf,
                 });
             }
         }
     }
+    settle(&mut cw);
+    let inner = radius - 1;
+    let mut areas = Vec::new();
+    for gx in centre.0 - inner..=centre.0 + inner {
+        for gy in centre.1 - inner..=centre.1 + inner {
+            let origin = Vec2::new(gx as f32, gy as f32) * CELL;
+            areas.push(Area {
+                grid: (gx, gy),
+                origin,
+                min: origin,
+                max: origin + Vec2::splat(CELL),
+            });
+        }
+    }
+    analyse(&cw, &setup.vfs, &drawn, &meshes, &areas, step)
+}
+
+/// The same for an interior: rays over the footprint of its instances.
+fn scan_interior(cell: &str, step: f32) -> ScanReport {
+    let data = data_dir().expect("SKYRIM_DATA");
+    let setup = sky_game::setup::load_cell(&data, None, None, cell).expect("load cell");
+    let layers = collision_layers(&setup.world).unwrap_or_default();
+    let mut cw = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 4, layers);
+    let mut drawn = Vec::new();
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for i in setup.instances.iter().filter(|i| i.actor.is_none()) {
+        cw.add_reference(drawn.len() as u64, &i.model, i.transform);
+        let p = i.transform.w_axis.truncate().truncate();
+        lo = lo.min(p);
+        hi = hi.max(p);
+        drawn.push(Drawn {
+            reference: format!("#{}", drawn.len()),
+            model: i.model.clone(),
+            xf: i.transform,
+        });
+    }
+    assert!(!drawn.is_empty(), "{cell} has no instances");
+    settle(&mut cw);
+    let area = Area {
+        grid: (0, 0),
+        origin: Vec2::ZERO,
+        min: lo - Vec2::splat(256.0),
+        max: hi + Vec2::splat(256.0),
+    };
+    analyse(&cw, &setup.vfs, &drawn, &HashMap::new(), &[area], step)
+}
+
+fn settle(cw: &mut CollisionWorld) {
     assert!(
         cw.settle(Duration::from_secs(600)),
         "collision never settled"
     );
     // New bodies reach the broad phase with the next step.
     cw.step();
-    // Drawn models, once each.
-    let mut models: HashMap<String, Option<Model>> = HashMap::new();
-    for d in &drawn {
-        models.entry(d.model.clone()).or_insert_with(|| {
-            let bytes = setup.vfs.read(&d.model).ok()?;
-            Model::from_nif_bytes(&bytes).ok()
-        });
-    }
-
-    // Models whose collision is invisible on purpose: a part on the
-    // transparent or invisible-wall layer (city walls carry a barrier
-    // above the battlements), or no drawn shapes at all (collision boxes).
-    let mut by_design: HashMap<String, bool> = HashMap::new();
-    for (name, m) in &models {
-        let barrier = setup
-            .vfs
-            .read(name)
-            .ok()
-            .and_then(|b| sky_nif::Nif::parse(&b).ok())
-            .is_some_and(|nif| {
-                model_collision(&nif)
-                    .parts
-                    .iter()
-                    .any(|p| matches!(p.layer, layer::TRANSPARENT | layer::INVISIBLE_WALL))
-            });
-        let bare = m.as_ref().is_some_and(|m| m.shapes.is_empty());
-        by_design.insert(name.clone(), barrier || bare);
-    }
-
-    let mut report = ScanReport::default();
-    let inner = radius - 1;
-    for gx in centre.0 - inner..=centre.0 + inner {
-        for gy in centre.1 - inner..=centre.1 + inner {
-            let origin = Vec2::new(gx as f32, gy as f32) * CELL;
-            let mut y = origin.y + step / 2.0;
-            while y < origin.y + CELL {
-                let mut x = origin.x + step / 2.0;
-                while x < origin.x + CELL {
-                    report.rays += 1;
-                    cast(
-                        &cw,
-                        &meshes,
-                        &drawn,
-                        &models,
-                        &by_design,
-                        (gx, gy),
-                        origin,
-                        Vec2::new(x, y),
-                        &mut report,
-                    );
-                    x += step;
-                }
-                y += step;
-            }
-        }
-    }
-    report
 }
 
 #[derive(Default)]
@@ -292,9 +418,8 @@ fn cast(
     meshes: &HashMap<(i32, i32), TerrainMesh>,
     drawn: &[Drawn],
     models: &HashMap<String, Option<Model>>,
-    by_design: &HashMap<String, bool>,
-    grid: (i32, i32),
-    origin: Vec2,
+    designs: &HashMap<String, Design>,
+    area: &Area,
     p: Vec2,
     report: &mut ScanReport,
 ) {
@@ -306,56 +431,51 @@ fn cast(
         HitSurface::Terrain(_) => {
             report.terrain_hits += 1;
             if let Some(h) = meshes
-                .get(&grid)
-                .and_then(|m| drawn_height(m, origin, p.x, p.y))
+                .get(&area.grid)
+                .and_then(|m| drawn_height(m, area.origin, p.x, p.y))
                 && (h - hit.z).abs() > 0.5
             {
                 report.terrain_mismatch.push(format!(
-                    "cell {grid:?} ({:.0}, {:.0}): collision {:.1}, drawn {h:.1}",
-                    p.x, p.y, hit.z
+                    "cell {:?} ({:.0}, {:.0}): collision {:.1}, drawn {h:.1}",
+                    area.grid, p.x, p.y, hit.z
                 ));
             }
         }
         HitSurface::Instance { model, key } => {
-            // The instance that was hit is one of the drawn instances of
-            // that model whose collision contains the point: take the
-            // nearest by bounds, or any.
-            let candidates: Vec<&Drawn> = drawn.get(key as usize).into_iter().collect();
-            let explained = candidates.iter().any(|d| {
-                models
-                    .get(&d.model)
-                    .and_then(Option::as_ref)
-                    .and_then(|m| m.world_bounds(&d.xf))
-                    .is_some_and(|b| contains(&b, point, SLACK))
-                    && models
-                        .get(&d.model)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|m| !m.shapes.is_empty())
-            });
-            if explained {
+            // The key is the index of the drawn instance that was hit.
+            let Some(d) = drawn.get(key as usize) else {
+                report.unexplained.insert(
+                    (
+                        "no drawn instance has this key".to_owned(),
+                        model.to_string(),
+                    ),
+                    (1, point, String::new()),
+                );
+                return;
+            };
+            let drawn_model = models.get(&d.model).and_then(Option::as_ref);
+            let in_drawn_bounds = drawn_model
+                .filter(|m| !m.shapes.is_empty())
+                .and_then(|m| m.world_bounds(&d.xf))
+                .is_some_and(|b| contains(&b, point, SLACK));
+            if in_drawn_bounds {
                 report.explained_by_mesh += 1;
                 return;
             }
-            if by_design.get(&*model).copied().unwrap_or(false) {
+            // Collision that is invisible on purpose: the point has to be
+            // inside the bounds of that collision, not just on the model.
+            let local = d.xf.inverse().transform_point3(point);
+            if designs.get(&d.model).is_some_and(|s| s.covers(local)) {
                 *report.by_design.entry(model.to_string()).or_default() += 1;
                 return;
             }
-            let near = candidates.iter().min_by(|a, b| {
-                let da = a.xf.w_axis.truncate().distance(point);
-                let db = b.xf.w_axis.truncate().distance(point);
-                da.total_cmp(&db)
-            });
-            let (reason, reference) = match near {
-                Some(d) => (
-                    classify(models.get(&d.model).and_then(Option::as_ref), point, &d.xf),
-                    format!("{:?}", d.reference),
-                ),
-                None => ("no drawn instance of this model", String::new()),
-            };
             let e = report
                 .unexplained
-                .entry((reason.to_owned(), model.to_string()))
-                .or_insert((0, point, reference));
+                .entry((
+                    classify(drawn_model, point, &d.xf).to_owned(),
+                    model.to_string(),
+                ))
+                .or_insert((0, point, d.reference.clone()));
             e.0 += 1;
         }
     }
@@ -406,4 +526,40 @@ fn riverwood_collides_where_it_draws() {
     assert!(r.terrain_hits > 1000);
     assert!(r.terrain_mismatch.is_empty(), "landscape collision differs");
     assert!(r.unexplained.is_empty(), "collision with nothing drawn");
+}
+
+/// The city: its ground is `wrterrain` meshes over the land it inherits
+/// from Tamriel, which collides too.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_city_collides_where_it_draws() {
+    if data_dir().is_none() {
+        return;
+    }
+    let r = scan("WhiterunWorld", (5, -2), 2, 128.0);
+    print_report("WhiterunWorld core", &r);
+    assert!(r.terrain_hits > 100, "the inherited land collides");
+    assert!(r.terrain_mismatch.is_empty(), "landscape collision differs");
+    assert!(r.unexplained.is_empty(), "collision with nothing drawn");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn interiors_collide_where_they_draw() {
+    if data_dir().is_none() {
+        return;
+    }
+    for cell in [
+        "WhiterunBanneredMare",
+        "WhiterunYsoldasHouse",
+        "WhiterunWarmaidens",
+    ] {
+        let r = scan_interior(cell, 48.0);
+        print_report(cell, &r);
+        assert!(r.explained_by_mesh > 100, "{cell}: too few hits");
+        assert!(
+            r.unexplained.is_empty(),
+            "{cell}: collision with nothing drawn"
+        );
+    }
 }

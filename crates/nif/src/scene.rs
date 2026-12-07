@@ -102,7 +102,13 @@ impl Nif {
     /// engine overwrites it with the reference's placement (several
     /// hundred vanilla wall and floor pieces store a stray 90 degree turn
     /// there, which would put their walls in the wrong place). Transforms
-    /// are relative to the root's space. The number of visits is capped at
+    /// are relative to the root's space. This is the rule for a model
+    /// placed by a reference; a model attached to a node (a weapon on a
+    /// bone, an animation or art object) is positioned by another path of
+    /// the engine, so its caller has to decide for itself whether the
+    /// root's stored transform applies ([`walk_with_roots`](Self::walk_with_roots)):
+    /// a few vanilla weapon and animation-object roots are rotated. The
+    /// number of visits is capped at
     /// 16 per block (plus a small constant) to defuse files that share
     /// blocks in exponentially many ways.
     pub fn walk(&self) -> Walk<'_> {

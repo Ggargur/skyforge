@@ -327,7 +327,13 @@ impl Skeleton {
             nodes.push(SkeletonNode {
                 name,
                 parent,
-                local: transform_to_mat4(&node.av.transform),
+                // The engine replaces a root's own transform with the
+                // placement's (see `Nif::walk`), as `bones` has it.
+                local: if v.parent.is_none() {
+                    Mat4::IDENTITY
+                } else {
+                    transform_to_mat4(&node.av.transform)
+                },
             });
         }
         Skeleton {
