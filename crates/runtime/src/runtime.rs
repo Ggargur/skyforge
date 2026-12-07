@@ -122,11 +122,11 @@ pub const MAX_QUEUED_TELEPORTS: usize = 8;
 /// Game state plus the Papyrus VM, bound together. See the crate docs.
 pub struct Runtime {
     vm: Vm,
-    shared: Shared,
+    pub(crate) shared: Shared,
     /// Scripts attached per handle by this runtime.
-    attached: HashMap<Handle, Vec<String>>,
+    pub(crate) attached: HashMap<Handle, Vec<String>>,
     /// Running stage fragments; the quest to stop when one ends.
-    fragments: Vec<(StackId, Option<GlobalFormId>)>,
+    pub(crate) fragments: Vec<(StackId, Option<GlobalFormId>)>,
     /// Base object scripts, by base.
     base_scripts: HashMap<GlobalFormId, Vec<ScriptAttach>>,
     stats: RuntimeStats,
@@ -135,7 +135,7 @@ pub struct Runtime {
     /// References known to have no scripts, so a reload skips the lookup.
     scriptless: HashSet<GlobalFormId>,
     /// Load doors scripts activated for the player, oldest first.
-    teleports: VecDeque<Teleport>,
+    pub(crate) teleports: VecDeque<Teleport>,
 }
 
 /// Startup work deferred until every script is attached.

@@ -187,11 +187,11 @@ pub(crate) struct State {
     defs: HashMap<GlobalFormId, Option<Arc<QuestDef>>>,
     pub quests: HashMap<GlobalFormId, QuestState>,
     /// Quests that have run at least once (for the run-once flag).
-    started_once: std::collections::HashSet<GlobalFormId>,
+    pub(crate) started_once: std::collections::HashSet<GlobalFormId>,
     pub aliases: Vec<AliasSlot>,
-    alias_index: HashMap<(GlobalFormId, u32), usize>,
+    pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
     pub(crate) refs: HashMap<GlobalFormId, Option<RefState>>,
-    globals: HashMap<GlobalFormId, Option<f32>>,
+    pub(crate) globals: HashMap<GlobalFormId, Option<f32>>,
     pub(crate) types: HashMap<GlobalFormId, &'static str>,
     /// Unique actor base to its placed reference, built on first use.
     unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
@@ -216,7 +216,7 @@ pub(crate) struct State {
     pub evaluator: sky_conditions::Evaluator,
     /// Caches for conditions and alias fills (see `conditions.rs`).
     pub(crate) lookups: crate::conditions::Lookups,
-    rng: u64,
+    pub(crate) rng: u64,
     /// Sound requests and `PlayAndWait` stacks (`sound.rs`).
     pub(crate) sounds: crate::sound::Sounds,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
@@ -226,20 +226,20 @@ pub(crate) struct State {
     /// plugin position, built on first use.
     legacy_prefixes: Option<HashMap<u32, usize>>,
     keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
-    timers: Vec<Timer>,
+    pub(crate) timers: Vec<Timer>,
     /// Unpaused real seconds and game hours since startup.
-    clock_real: f64,
-    clock_game: f64,
+    pub(crate) clock_real: f64,
+    pub(crate) clock_game: f64,
     /// Factions, spells, perks and relationships of actors.
     pub(crate) actors: ActorData,
     /// Form lists, leveled lists, location data, registrations.
     pub(crate) forms: FormData,
     /// References scripts enabled, disabled, moved or turned since the
     /// caller last took them.
-    changed: BTreeSet<GlobalFormId>,
+    pub(crate) changed: BTreeSet<GlobalFormId>,
     /// References whose open state changed since the caller last took
     /// them.
-    open_changed: BTreeSet<GlobalFormId>,
+    pub(crate) open_changed: BTreeSet<GlobalFormId>,
     /// Enable/Disable calls that flipped a reference's state, and the
     /// distinct references they flipped.
     pub(crate) enable_flips: usize,
@@ -257,13 +257,13 @@ pub(crate) struct State {
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
 /// script on an object.
-struct Timer {
-    handle: Handle,
-    script: String,
-    game_time: bool,
-    due: f64,
+pub(crate) struct Timer {
+    pub handle: Handle,
+    pub script: String,
+    pub game_time: bool,
+    pub due: f64,
     /// Repeat interval; None for single updates.
-    interval: Option<f64>,
+    pub interval: Option<f64>,
 }
 
 impl State {
@@ -619,7 +619,7 @@ impl State {
         moved.or_else(|| self.world.reference_cell(id))
     }
 
-    fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {
+    pub(crate) fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {
         let order = self.world.load_order();
         let loaded = self.world.with_record(id, |info, body| {
             let placed: Option<Placed<'_>> = match &info.signature.0 {

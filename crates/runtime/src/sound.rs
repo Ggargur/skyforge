@@ -56,13 +56,13 @@ pub enum SoundRequest {
 /// The sound side of the shared state.
 #[derive(Debug, Default)]
 pub(crate) struct Sounds {
-    next_instance: i32,
+    pub(crate) next_instance: i32,
     requests: VecDeque<SoundRequest>,
     /// `PlayAndWait` stacks by instance.
-    waiting: HashMap<i32, StackId>,
+    pub(crate) waiting: HashMap<i32, StackId>,
     /// Plays dropped at the cap before the host saw them: a
     /// `PlayAndWait` on one returns at the next take.
-    dropped_plays: Vec<i32>,
+    pub(crate) dropped_plays: Vec<i32>,
     pub dropped: u64,
 }
 

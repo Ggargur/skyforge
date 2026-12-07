@@ -33,12 +33,12 @@ pub struct LeveledAddition {
 #[derive(Default)]
 pub(crate) struct FormData {
     /// Form list contents: `LNAM` entries, then additions.
-    form_lists: HashMap<GlobalFormId, Option<Vec<GlobalFormId>>>,
-    leveled: HashMap<GlobalFormId, Vec<LeveledAddition>>,
-    keyword_data: HashMap<(GlobalFormId, GlobalFormId), f32>,
+    pub(crate) form_lists: HashMap<GlobalFormId, Option<Vec<GlobalFormId>>>,
+    pub(crate) leveled: HashMap<GlobalFormId, Vec<LeveledAddition>>,
+    pub(crate) keyword_data: HashMap<(GlobalFormId, GlobalFormId), f32>,
     /// Lowercase script name: registrations belong to a script instance.
-    registrations: HashSet<(Handle, String, EventKind)>,
-    inventory_filters: HashMap<(Handle, String), Vec<GlobalFormId>>,
+    pub(crate) registrations: HashSet<(Handle, String, EventKind)>,
+    pub(crate) inventory_filters: HashMap<(Handle, String), Vec<GlobalFormId>>,
 }
 
 impl State {

@@ -60,6 +60,10 @@ impl ArrayRef {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Identity of the shared elements (for snapshots).
+    pub(crate) fn identity(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
     /// Same array (reference identity), as `==` on arrays compares.
     pub fn same(&self, other: &ArrayRef) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

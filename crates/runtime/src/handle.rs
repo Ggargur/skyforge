@@ -45,11 +45,11 @@ pub fn form_handle(id: GlobalFormId) -> Handle {
     Handle(id.0)
 }
 
-pub(crate) fn alias_handle(index: usize) -> Handle {
+pub fn alias_handle(index: usize) -> Handle {
     Handle(ALIAS_TAG | index as u64)
 }
 
-pub(crate) fn target(h: Handle) -> Target {
+pub fn handle_target(h: Handle) -> Target {
     if h.0 & ALIAS_TAG != 0 {
         Target::Alias((h.0 & !ALIAS_TAG) as usize)
     } else {
