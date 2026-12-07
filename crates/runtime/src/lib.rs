@@ -214,10 +214,13 @@
 //!   bound for reading them back.
 //! - `IsDead` is true for an `ACHR` with the "starts dead" record flag
 //!   (`0x200`) and for actors scripts killed (`Kill`, `KillSilent`,
-//!   `KillEssential`) until `Resurrect`; an essential base (`ACBS` `0x2`)
-//!   survives all but `KillEssential` (no bleedout yet). `Kill` and
-//!   `KillEssential` send `OnDying` then `OnDeath(killer)`; a death or
-//!   resurrection is reported with the changed references. `IsGhost` is the base's
+//!   `KillEssential`) until `Resurrect`. An essential actor (`ACBS` `0x2`
+//!   or an Essential reference alias holding it) survives all but
+//!   `KillEssential` (no bleedout yet); a protected one (`ACBS` `0x800` or
+//!   a Protected alias) also survives a killer other than the player. All
+//!   three send `OnDying` then `OnDeath(killer)` (unverified for
+//!   `KillSilent`); a death or resurrection is reported with the changed
+//!   references. `IsGhost` is the base's
 //!   `ACBS` flag `0x20000000`. `GetLevel` is the `ACBS` level; with the
 //!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
 //!   1000) times a player level fixed at 1, truncated, raised to the

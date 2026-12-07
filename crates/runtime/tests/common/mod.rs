@@ -206,10 +206,15 @@ pub fn dnam(flags: u16) -> Vec<u8> {
 }
 
 pub fn alias(id: u32, name: &str, fill: &[u8; 4], target: u32) -> Vec<u8> {
+    alias_with(id, name, 0, fill, target)
+}
+
+/// [`alias`] with `FNAM` flags.
+pub fn alias_with(id: u32, name: &str, flags: u32, fill: &[u8; 4], target: u32) -> Vec<u8> {
     [
         sub(b"ALST", &u32s(id)),
         sub(b"ALID", &zstr(name)),
-        sub(b"FNAM", &u32s(0)),
+        sub(b"FNAM", &u32s(flags)),
         sub(fill, &u32s(target)),
         sub(b"ALED", &[]),
     ]
@@ -283,7 +288,14 @@ pub fn plugin() -> Vec<u8> {
         sub(b"QOBJ", &10u16.to_le_bytes()),
         sub(b"FNAM", &u32s(0)),
         alias(0, "Marker", b"ALFR", MARKER),
-        alias(1, "Boss", b"ALUA", BOSS_NPC),
+        // Essential while the quest holds it.
+        alias_with(
+            1,
+            "Boss",
+            sky_records::quest::ALIAS_ESSENTIAL,
+            b"ALUA",
+            BOSS_NPC,
+        ),
         alias(2, "Hero", b"ALUA", 0x7),
     ]
     .concat();

@@ -130,7 +130,8 @@ pub fn plugin() -> Vec<u8> {
         GUARD_NPC,
         &[
             edid("Guard"),
-            acbs(0, 7, 1, 0),
+            // Protected: only the player kills it.
+            acbs(0x800, 7, 1, 0),
             snam(FACT_A, 2),
             sub(b"SPLO", &u32s(&[SPELL])),
         ]

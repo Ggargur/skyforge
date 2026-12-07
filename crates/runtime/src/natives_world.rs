@@ -343,21 +343,27 @@ fn is_dead(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.is_dead(id).unwrap_or(false)))
 }
 
-/// `Kill`, `KillSilent` and `KillEssential`: an essential actor survives
-/// the first two (it would bleed out; there is no bleedout yet). `Kill`
-/// and `KillEssential` send `OnDying` and `OnDeath` with the killer;
-/// `KillSilent` sends nothing (TODO(unverified): the CK wiki says it
-/// gives no kill credit; whether its events go out is not documented).
-fn kill(st: &mut State, c: &NativeCall<'_>, essential_too: bool, events: bool) -> Res {
+/// `Kill`, `KillSilent` and `KillEssential`. An essential actor survives
+/// the first two (it would bleed out; there is no bleedout yet), and a
+/// protected one survives them unless the player is the killer;
+/// `KillEssential` kills both. All three send `OnDying` and `OnDeath`
+/// with the killer. TODO(unverified): the CK wiki says `KillSilent` skips
+/// the death alarm and kill credit (neither exists here); that its events
+/// still go out is assumed, not documented. Whether `KillEssential` also
+/// overrides protection is unverified.
+fn kill(st: &mut State, c: &NativeCall<'_>, essential_too: bool) -> Res {
     let id = this_actor(st, c)?;
-    if !essential_too && st.is_essential(id).unwrap_or(false) {
-        return Ok(Value::None);
+    let killer = form_arg(c, 0);
+    if !essential_too {
+        if st.is_essential(id).unwrap_or(false) {
+            return Ok(Value::None);
+        }
+        if st.is_protected(id).unwrap_or(false) && killer != Some(st.player) {
+            return Ok(Value::None);
+        }
     }
-    if st.set_dead(id, true) && events {
-        st.commands.push_back(Command::Died {
-            actor: id,
-            killer: form_arg(c, 0),
-        });
+    if st.set_dead(id, true) {
+        st.commands.push_back(Command::Died { actor: id, killer });
     }
     Ok(Value::None)
 }
@@ -557,9 +563,9 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "DamageActorValue") => damage_actor_value,
         ("Actor", "SetCrimeFaction") => set_crime_faction,
         ("Actor", "IsDead") => is_dead,
-        ("Actor", "Kill") => |st, c| kill(st, c, false, true),
-        ("Actor", "KillSilent") => |st, c| kill(st, c, false, false),
-        ("Actor", "KillEssential") => |st, c| kill(st, c, true, true),
+        ("Actor", "Kill") => |st, c| kill(st, c, false),
+        ("Actor", "KillSilent") => |st, c| kill(st, c, false),
+        ("Actor", "KillEssential") => |st, c| kill(st, c, true),
         ("Actor", "Resurrect") => resurrect,
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLevel") => get_level,

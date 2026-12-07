@@ -610,3 +610,31 @@ fn the_player_is_found_through_skyrim_esm_position() {
     let got = call_static(&mut rt, "Game", "GetPlayer", vec![]);
     assert_eq!(as_obj(&got), Some(form_handle(player)));
 }
+
+/// An actor held by an essential alias survives `Kill` while the alias
+/// holds it, and dies of it once cleared.
+#[test]
+fn an_essential_alias_keeps_its_actor_alive() {
+    let (mut rt, _log) = booted();
+    assert_eq!(rt.alias_ref(gid(START_QUEST), 1), Some(gid(BOSS)));
+    let boss = obj(BOSS, "Actor");
+    call(&mut rt, boss.clone(), "Kill", vec![Value::None]);
+    assert!(!rt.is_dead(gid(BOSS)), "essential through the alias");
+    let alias = call(
+        &mut rt,
+        obj(START_QUEST, "Quest"),
+        "GetAlias",
+        vec![Value::Int(1)],
+    );
+    let Value::Object(alias) = alias else {
+        panic!("{alias:?}")
+    };
+    call(
+        &mut rt,
+        ObjRef::new(alias.handle, "ReferenceAlias"),
+        "Clear",
+        vec![],
+    );
+    call(&mut rt, boss, "Kill", vec![Value::None]);
+    assert!(rt.is_dead(gid(BOSS)));
+}

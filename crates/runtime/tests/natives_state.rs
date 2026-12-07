@@ -427,12 +427,17 @@ fn kill_and_resurrect_change_is_dead_and_report_the_actor() {
     let actor = |l| obj(l, "Actor");
     let dead = |rt: &mut Runtime, l| flag(call(rt, actor(l), "IsDead", vec![]));
     assert!(!dead(&mut rt, GUARD));
-    call(&mut rt, actor(GUARD), "Kill", vec![Value::None]);
+    // Protected: others (or no one) cannot kill it, the player can.
+    call(&mut rt, actor(GUARD), "Kill", vec![val(SCALER, "Actor")]);
+    call(&mut rt, actor(GUARD), "KillSilent", vec![Value::None]);
+    assert!(!dead(&mut rt, GUARD));
+    let player = Value::Object(ObjRef::new(form_handle(rt.player()), "Actor"));
+    call(&mut rt, actor(GUARD), "Kill", vec![player]);
     assert!(dead(&mut rt, GUARD));
     assert!(rt.is_dead(gid(GUARD)));
     assert_eq!(rt.take_changed_references(), vec![gid(GUARD)]);
     // Killing the dead changes nothing.
-    call(&mut rt, actor(GUARD), "Kill", vec![Value::None]);
+    call(&mut rt, actor(GUARD), "KillEssential", vec![Value::None]);
     assert!(rt.take_changed_references().is_empty());
     // An essential actor does not die of Kill, only of KillEssential.
     call(&mut rt, actor(SCALER), "Kill", vec![val(GUARD, "Actor")]);

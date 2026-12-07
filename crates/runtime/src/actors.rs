@@ -9,6 +9,7 @@ use std::sync::Arc;
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::ActorBase;
+use sky_records::quest::{ALIAS_ESSENTIAL, ALIAS_PROTECTED, AliasKind};
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_records::{Fact, Npc, Race, RecordView, Rela};
 
@@ -21,6 +22,8 @@ const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
 /// `ACBS` flag: the actor is essential (it does not die, it bleeds out).
 const ACBS_ESSENTIAL: u32 = 0x2;
+/// `ACBS` flag: protected (only the player can kill it).
+const ACBS_PROTECTED: u32 = 0x800;
 /// `ACBS` flag: female.
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
@@ -409,14 +412,29 @@ impl State {
         Some(self.reference(actor).is_some_and(|r| r.dead))
     }
 
-    /// Whether an actor's base has the essential flag.
+    /// Whether an actor is essential: its base's flag, or a reference
+    /// alias holding it with the Essential flag.
     pub fn is_essential(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.base_or_alias_flag(actor, ACBS_ESSENTIAL, ALIAS_ESSENTIAL)
+    }
+
+    /// Whether an actor is protected (only the player can kill it): its
+    /// base's flag, or a reference alias holding it with the Protected
+    /// flag.
+    pub fn is_protected(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.base_or_alias_flag(actor, ACBS_PROTECTED, ALIAS_PROTECTED)
+    }
+
+    fn base_or_alias_flag(&mut self, actor: GlobalFormId, acbs: u32, alias: u32) -> Option<bool> {
         let base = self.actor_base(actor)?;
-        Some(
-            self.npc_info(base)
-                .acbs
-                .is_some_and(|a| a.flags & ACBS_ESSENTIAL != 0),
-        )
+        let on_base = self
+            .npc_info(base)
+            .acbs
+            .is_some_and(|a| a.flags & acbs != 0);
+        let by_alias = self.aliases_holding(actor).into_iter().any(|i| {
+            self.aliases[i].kind == AliasKind::Reference && self.aliases[i].flags & alias != 0
+        });
+        Some(on_base || by_alias)
     }
 
     /// Sets whether `actor` is dead; returns whether that changed it (the
