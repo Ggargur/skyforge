@@ -335,6 +335,7 @@ mod natives_world;
 pub mod quest;
 mod runtime;
 pub mod scripts;
+mod sound;
 mod state;
 mod summary;
 
@@ -350,6 +351,7 @@ pub use runtime::{
     Activated, EnableChanges, LoadedRef, MAX_QUEUED_TELEPORTS, Placement, RefInfo, Runtime,
     RuntimeStats, StartupReport,
 };
+pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
 

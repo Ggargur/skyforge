@@ -1,0 +1,621 @@
+//! Sound records resolved for playing: `SOUN` and `SNDR` to a
+//! [`SoundDef`], `SNCT` category chains, `MUSC` music types and `MUST`
+//! tracks. Read on demand from the [`World`] and kept.
+//!
+//! Field meanings are from UESP and the xEdit definitions; the ones that
+//! are guesses say so.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use glam::Vec3;
+use sky_audio::{Attenuation, PlayParams};
+use sky_loadorder::GlobalFormId;
+use sky_records::sound::{
+    MUSC_CYCLE_TRACKS, MUSC_MAINTAIN_TRACK_ORDER, MUSC_PLAYS_ONE_SELECTION, MUST_PALETTE,
+    MUST_SILENT, MUST_SINGLE,
+};
+use sky_records::{FormRef, Musc, Must, RecordBody, RecordView, Snct, Sndr, Sopm, Soun, Wrld};
+use sky_world::World;
+
+use super::Rng;
+use super::read::Job;
+
+/// The mixer category of music (no `SNCT` behind it).
+pub const MUSIC_CATEGORY: u32 = u32::MAX;
+
+/// `Data\Sound\FX\x.wav` -> `sound/fx/x.wav`: lowercase with `/`, the
+/// `Data\` prefix dropped. Paths without one are relative to
+/// `Data\Sound\` unless they start in `sound\` or `music\`; a few vanilla
+/// paths are absolute build paths (`C:\...\Data\Sound\...`).
+pub fn sound_path(stored: &str) -> String {
+    let p = stored.replace('\\', "/").to_ascii_lowercase();
+    let p = p.trim_start_matches('/');
+    let p = p.rfind("/data/").map_or(p, |i| &p[i + 1..]);
+    match p.strip_prefix("data/") {
+        Some(rest) => rest.to_string(),
+        None if p.starts_with("sound/") || p.starts_with("music/") => p.to_string(),
+        None => format!("sound/{p}"),
+    }
+}
+
+/// Decibels below full to a linear gain.
+pub fn db_to_gain(db: f32) -> f32 {
+    10f32.powf(-db / 20.0)
+}
+
+/// A sound descriptor ready to play.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundDef {
+    pub id: GlobalFormId,
+    /// VFS paths; one is picked per play.
+    pub files: Vec<String>,
+    pub looping: bool,
+    /// Linear gain from the static attenuation.
+    pub volume: f32,
+    /// Playback rate from the frequency shift (percent).
+    pub pitch: f32,
+    /// Random playback rate change, ± this fraction.
+    pub pitch_variance: f32,
+    /// Random attenuation, up to this many dB.
+    pub db_variance: f32,
+    /// Distance attenuation; `None` plays unpositioned.
+    pub attenuation: Option<Attenuation>,
+    pub category: Option<GlobalFormId>,
+}
+
+impl SoundDef {
+    /// A file and how to play it at `position` (`None`, or a sound without
+    /// attenuation, plays unpositioned).
+    pub fn pick(&self, rng: &mut Rng, position: Option<Vec3>) -> Option<(&str, PlayParams)> {
+        let file = match self.files.len() {
+            0 => return None,
+            1 => &self.files[0],
+            n => &self.files[rng.below(n)],
+        };
+        let pitch = self.pitch * (1.0 + self.pitch_variance * (rng.unit() * 2.0 - 1.0));
+        let volume = self.volume * db_to_gain(self.db_variance * rng.unit());
+        let attenuation = self.attenuation.unwrap_or_default();
+        Some((
+            file,
+            PlayParams {
+                volume,
+                pitch: pitch.max(0.05),
+                looping: self.looping,
+                position: self.attenuation.and(position).map(|p| p.to_array()),
+                attenuation,
+                category: 0,
+                fade_in: if self.looping { 0.5 } else { 0.0 },
+            },
+        ))
+    }
+}
+
+/// A music type (`MUSC`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MusicType {
+    pub id: GlobalFormId,
+    pub edid: String,
+    pub flags: u32,
+    pub priority: u16,
+    /// Fade duration, seconds.
+    pub fade: f32,
+    pub tracks: Vec<GlobalFormId>,
+}
+
+impl MusicType {
+    pub fn plays_one(&self) -> bool {
+        self.flags & MUSC_PLAYS_ONE_SELECTION != 0
+    }
+
+    pub fn in_order(&self) -> bool {
+        self.flags & (MUSC_CYCLE_TRACKS | MUSC_MAINTAIN_TRACK_ORDER) != 0
+    }
+}
+
+/// A music track (`MUST`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Track {
+    /// A file streamed once.
+    Single { file: String, fade_out: f32 },
+    /// Silence for `duration` seconds.
+    Silent { duration: f32 },
+    /// One of these tracks.
+    Palette { tracks: Vec<GlobalFormId> },
+}
+
+/// A sound category (`SNCT`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Category {
+    pub parent: Option<GlobalFormId>,
+    /// The record's volume, 0..=1.
+    pub volume: f32,
+    /// The mixer's key for it.
+    pub key: u32,
+}
+
+/// Script changes to a category (`SoundCategory` natives).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CategoryState {
+    pub volume: f32,
+    pub muted: bool,
+    pub paused: bool,
+}
+
+impl Default for CategoryState {
+    fn default() -> Self {
+        CategoryState {
+            volume: 1.0,
+            muted: false,
+            paused: false,
+        }
+    }
+}
+
+/// Runs `f` on the winning record of `id` when it is a `sig`, with a
+/// resolver for the form ids inside it.
+fn read<T>(
+    world: &World<'_>,
+    id: GlobalFormId,
+    sig: &[u8; 4],
+    f: impl FnOnce(&RecordBody<'_>, bool, &dyn Fn(FormRef) -> Option<GlobalFormId>) -> Option<T>,
+) -> Option<T> {
+    world
+        .with_record(id, |info, body| {
+            if info.signature.0 != *sig {
+                return None;
+            }
+            let order = world.load_order();
+            let resolve = |r: FormRef| {
+                (!r.is_null())
+                    .then(|| order.resolve(info.plugin, r.raw()).ok())
+                    .flatten()
+            };
+            f(body, info.localized, &resolve)
+        })?
+        .ok()?
+}
+
+/// The signature of the winning record of `id`.
+pub fn signature(world: &World<'_>, id: GlobalFormId) -> Option<[u8; 4]> {
+    world.with_record(id, |info, _| info.signature.0)?.ok()
+}
+
+/// A record read the bank asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ask {
+    Sound(GlobalFormId),
+    Category(GlobalFormId),
+    Music(GlobalFormId),
+    Track(GlobalFormId),
+    /// A worldspace's music type (`WRLD` `ZNAM`).
+    WorldMusic(GlobalFormId),
+}
+
+/// A category record: its parent and volume.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CategoryRecord {
+    pub parent: Option<GlobalFormId>,
+    pub volume: f32,
+}
+
+/// A category and its parents, up the chain.
+pub type CategoryChain = Vec<(GlobalFormId, Option<CategoryRecord>)>;
+
+/// What a read found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    /// A sound, with its category chain.
+    Sound(GlobalFormId, Option<SoundDef>, CategoryChain),
+    Category(GlobalFormId, CategoryChain),
+    Music(GlobalFormId, Option<MusicType>),
+    Track(GlobalFormId, Option<Track>),
+    WorldMusic(GlobalFormId, Option<GlobalFormId>),
+}
+
+impl Answer {
+    /// `ask`'s record is not there.
+    pub fn missing(ask: Ask) -> Answer {
+        match ask {
+            Ask::Sound(id) => Answer::Sound(id, None, Vec::new()),
+            Ask::Category(id) => Answer::Category(id, Vec::new()),
+            Ask::Music(id) => Answer::Music(id, None),
+            Ask::Track(id) => Answer::Track(id, None),
+            Ask::WorldMusic(id) => Answer::WorldMusic(id, None),
+        }
+    }
+}
+
+/// Reads what `ask` names (on the reader thread, or at once).
+pub fn answer(world: &World<'_>, ask: Ask) -> Answer {
+    match ask {
+        Ask::Sound(id) => {
+            let def = read_sound(world, id);
+            let chain = def
+                .as_ref()
+                .and_then(|d| d.category)
+                .map_or_else(Vec::new, |c| read_category_chain(world, c));
+            Answer::Sound(id, def, chain)
+        }
+        Ask::Category(id) => Answer::Category(id, read_category_chain(world, id)),
+        Ask::Music(id) => Answer::Music(id, read_music_type(world, id)),
+        Ask::Track(id) => Answer::Track(id, read_track(world, id)),
+        Ask::WorldMusic(id) => Answer::WorldMusic(id, read_world_music(world, id)),
+    }
+}
+
+/// The descriptor of a `SOUN` (through its `SDSC`) or an `SNDR`.
+pub fn read_sound(w: &World<'_>, id: GlobalFormId) -> Option<SoundDef> {
+    let descriptor = match signature(w, id)? {
+        [b'S', b'O', b'U', b'N'] => read(w, id, b"SOUN", |b, l, r| {
+            Soun::decode(b, l).ok()?.descriptor.and_then(r)
+        })?,
+        [b'S', b'N', b'D', b'R'] => id,
+        _ => return None,
+    };
+    let (mut def, model) = read(w, descriptor, b"SNDR", |b, l, r| {
+        let s = Sndr::decode(b, l).ok()?;
+        let v = s.values.unwrap_or_default();
+        Some((
+            SoundDef {
+                id: descriptor,
+                files: s.files.iter().map(|f| sound_path(f)).collect(),
+                looping: s.is_looping(),
+                volume: db_to_gain(v.static_attenuation_db),
+                pitch: 1.0 + f32::from(v.frequency_shift) / 100.0,
+                pitch_variance: f32::from(v.frequency_variance).abs() / 100.0,
+                db_variance: f32::from(v.db_variance),
+                attenuation: None,
+                category: s.category.and_then(r),
+            },
+            s.output_model.and_then(r),
+        ))
+    })?;
+    // Without an output model the sound is positional with the default
+    // attenuation (a guess).
+    def.attenuation = Some(Attenuation::default());
+    if let Some(m) = model {
+        let sopm = read(w, m, b"SOPM", |b, l, _| {
+            let s = Sopm::decode(b, l).ok()?;
+            Some((s.attenuates(), s.attenuation))
+        });
+        if let Some((attenuates, a)) = sopm {
+            def.attenuation = match (attenuates, a) {
+                (false, _) => None,
+                (true, Some(a)) => Some(Attenuation {
+                    min: a.min_distance,
+                    max: a.max_distance,
+                    // Guess: the five points are evenly spaced between the
+                    // two distances.
+                    curve: a.curve.map(|c| f32::from(c) / 100.0),
+                }),
+                (true, None) => Some(Attenuation::default()),
+            };
+        }
+    }
+    Some(def)
+}
+
+/// A category and its parents (at most 16).
+pub fn read_category_chain(w: &World<'_>, id: GlobalFormId) -> CategoryChain {
+    let mut out: CategoryChain = Vec::new();
+    let mut at = Some(id);
+    while let Some(c) = at {
+        if out.len() >= 16 || out.iter().any(|(k, _)| *k == c) {
+            break;
+        }
+        let rec = read(w, c, b"SNCT", |b, l, r| {
+            let s = Snct::decode(b, l).ok()?;
+            Some(CategoryRecord {
+                parent: s.parent.and_then(r),
+                volume: s.volume.unwrap_or(1.0),
+            })
+        });
+        out.push((c, rec));
+        at = rec.and_then(|r| r.parent);
+    }
+    out
+}
+
+pub fn read_music_type(w: &World<'_>, id: GlobalFormId) -> Option<MusicType> {
+    read(w, id, b"MUSC", |b, l, r| {
+        let m = Musc::decode(b, l).ok()?;
+        Some(MusicType {
+            id,
+            edid: m.edid.to_string(),
+            flags: m.flags.unwrap_or(0),
+            priority: m.priority.unwrap_or(50),
+            fade: m.fade.unwrap_or(3.0),
+            tracks: m.tracks.iter().filter_map(|t| r(*t)).collect(),
+        })
+    })
+}
+
+pub fn read_track(w: &World<'_>, id: GlobalFormId) -> Option<Track> {
+    read(w, id, b"MUST", |b, l, r| {
+        let t = Must::decode(b, l).ok()?;
+        Some(match t.kind? {
+            MUST_SINGLE => Track::Single {
+                file: sound_path(t.file.as_deref()?),
+                fade_out: t.fade_out.unwrap_or(0.0),
+            },
+            MUST_SILENT => Track::Silent {
+                duration: t.duration.unwrap_or(0.0),
+            },
+            MUST_PALETTE => Track::Palette {
+                tracks: t.tracks.iter().filter_map(|x| r(*x)).collect(),
+            },
+            _ => return None,
+        })
+    })
+}
+
+pub fn read_world_music(w: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
+    read(w, id, b"WRLD", |b, l, r| {
+        Wrld::decode(b, l).ok()?.music.and_then(r)
+    })
+}
+
+/// A record the bank knows, does not know, or is reading.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lookup<T> {
+    Ready(T),
+    /// No such record (or not of the type).
+    Missing,
+    /// Being read: ask again later.
+    Pending,
+}
+
+impl<T> Lookup<T> {
+    pub fn ready(self) -> Option<T> {
+        match self {
+            Lookup::Ready(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+fn lookup<T: Clone>(v: Option<&Option<T>>) -> Lookup<T> {
+    match v {
+        Some(Some(t)) => Lookup::Ready(t.clone()),
+        Some(None) => Lookup::Missing,
+        None => Lookup::Pending,
+    }
+}
+
+/// Sound records, resolved once each: read at once ([`SoundBank::new`]),
+/// or on the reader thread ([`SoundBank::with_reads`]) so the frame never
+/// decodes a record; then a first lookup is [`Lookup::Pending`].
+pub struct SoundBank {
+    world: Arc<World<'static>>,
+    sounds: HashMap<GlobalFormId, Option<Arc<SoundDef>>>,
+    categories: HashMap<GlobalFormId, Option<Category>>,
+    music: HashMap<GlobalFormId, Option<Arc<MusicType>>>,
+    tracks: HashMap<GlobalFormId, Option<Arc<Track>>>,
+    world_music: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    /// Category changes from scripts.
+    states: HashMap<GlobalFormId, CategoryState>,
+    /// Categories whose mixer volume changed since the last
+    /// [`SoundBank::take_category_changes`].
+    dirty: bool,
+    /// Where reads go; `None`: read at once.
+    reads: Option<Sender<Job>>,
+    asked: HashSet<Ask>,
+}
+
+impl SoundBank {
+    /// A bank reading records at once, on the caller's thread.
+    pub fn new(world: Arc<World<'static>>) -> SoundBank {
+        SoundBank {
+            world,
+            sounds: HashMap::new(),
+            categories: HashMap::new(),
+            music: HashMap::new(),
+            tracks: HashMap::new(),
+            world_music: HashMap::new(),
+            states: HashMap::new(),
+            dirty: false,
+            reads: None,
+            asked: HashSet::new(),
+        }
+    }
+
+    /// Reads go to `reads` (the reader thread); answers come back through
+    /// [`SoundBank::apply`].
+    pub fn with_reads(mut self, reads: Sender<Job>) -> SoundBank {
+        self.reads = Some(reads);
+        self
+    }
+
+    pub fn world(&self) -> &Arc<World<'static>> {
+        &self.world
+    }
+
+    /// Records asked of the reader and not answered yet.
+    pub fn pending(&self) -> usize {
+        self.asked.len()
+    }
+
+    fn known(&self, ask: Ask) -> bool {
+        match ask {
+            Ask::Sound(id) => self.sounds.contains_key(&id),
+            Ask::Category(id) => self.categories.contains_key(&id),
+            Ask::Music(id) => self.music.contains_key(&id),
+            Ask::Track(id) => self.tracks.contains_key(&id),
+            Ask::WorldMusic(id) => self.world_music.contains_key(&id),
+        }
+    }
+
+    /// Makes `ask` known: true when it is.
+    fn get(&mut self, ask: Ask) -> bool {
+        if self.known(ask) {
+            return true;
+        }
+        match &self.reads {
+            None => {
+                let a = answer(&self.world, ask);
+                self.apply(a);
+                true
+            }
+            Some(tx) => {
+                if self.asked.insert(ask) {
+                    let _ = tx.send(Job::Record(ask));
+                }
+                false
+            }
+        }
+    }
+
+    fn add_categories(&mut self, chain: CategoryChain) {
+        for (id, rec) in chain {
+            if self.categories.contains_key(&id) {
+                continue;
+            }
+            let key = self.categories.len() as u32 + 1;
+            let c = rec.map(|r| Category {
+                parent: r.parent,
+                volume: r.volume,
+                key,
+            });
+            self.dirty |= c.is_some();
+            self.categories.insert(id, c);
+        }
+    }
+
+    /// Takes in a read.
+    pub fn apply(&mut self, a: Answer) {
+        match a {
+            Answer::Sound(id, def, chain) => {
+                self.asked.remove(&Ask::Sound(id));
+                self.add_categories(chain);
+                self.sounds.insert(id, def.map(Arc::new));
+            }
+            Answer::Category(id, chain) => {
+                self.asked.remove(&Ask::Category(id));
+                if chain.is_empty() {
+                    self.categories.insert(id, None);
+                }
+                self.add_categories(chain);
+            }
+            Answer::Music(id, m) => {
+                self.asked.remove(&Ask::Music(id));
+                self.music.insert(id, m.map(Arc::new));
+            }
+            Answer::Track(id, t) => {
+                self.asked.remove(&Ask::Track(id));
+                self.tracks.insert(id, t.map(Arc::new));
+            }
+            Answer::WorldMusic(id, m) => {
+                self.asked.remove(&Ask::WorldMusic(id));
+                self.world_music.insert(id, m);
+            }
+        }
+    }
+
+    /// The descriptor of a `SOUN` (through its `SDSC`) or an `SNDR`.
+    pub fn lookup_sound(&mut self, id: GlobalFormId) -> Lookup<Arc<SoundDef>> {
+        self.get(Ask::Sound(id));
+        lookup(self.sounds.get(&id))
+    }
+
+    /// [`SoundBank::lookup_sound`] when ready.
+    pub fn sound(&mut self, id: GlobalFormId) -> Option<Arc<SoundDef>> {
+        self.lookup_sound(id).ready()
+    }
+
+    /// A sound category, with its mixer key.
+    pub fn category(&mut self, id: GlobalFormId) -> Option<Category> {
+        self.get(Ask::Category(id));
+        self.categories.get(&id).copied().flatten()
+    }
+
+    /// The mixer key of a sound's category (0: none).
+    pub fn category_key(&mut self, def: &SoundDef) -> u32 {
+        def.category
+            .and_then(|c| self.category(c))
+            .map_or(0, |c| c.key)
+    }
+
+    /// Applies a script change to a category.
+    pub fn change_category(
+        &mut self,
+        id: GlobalFormId,
+        volume: Option<f32>,
+        muted: Option<bool>,
+        paused: Option<bool>,
+    ) {
+        self.get(Ask::Category(id));
+        let s = self.states.entry(id).or_default();
+        if let Some(v) = volume {
+            s.volume = v;
+        }
+        if let Some(m) = muted {
+            s.muted = m;
+        }
+        if let Some(p) = paused {
+            s.paused = p;
+        }
+        self.dirty = true;
+    }
+
+    /// The volume and pause of a category with its parents': the record
+    /// volumes and script changes multiply down the chain.
+    pub fn effective(&self, id: GlobalFormId) -> (f32, bool) {
+        let (mut volume, mut paused) = (1.0, false);
+        let mut at = Some(id);
+        for _ in 0..16 {
+            let Some(c) = at else { break };
+            let Some(Some(cat)) = self.categories.get(&c) else {
+                break;
+            };
+            let s = self.states.get(&c).copied().unwrap_or_default();
+            volume *= cat.volume * s.volume * if s.muted { 0.0 } else { 1.0 };
+            paused |= s.paused;
+            at = cat.parent;
+        }
+        (volume, paused)
+    }
+
+    /// Every known category's mixer key, volume and pause, when any
+    /// changed since the last call.
+    pub fn take_category_changes(&mut self) -> Vec<(u32, f32, bool)> {
+        if !std::mem::take(&mut self.dirty) {
+            return Vec::new();
+        }
+        let mut out: Vec<(u32, f32, bool)> = self
+            .categories
+            .iter()
+            .filter_map(|(id, c)| {
+                let (v, p) = self.effective(*id);
+                Some((c.as_ref()?.key, v, p))
+            })
+            .collect();
+        out.sort_by_key(|c| c.0);
+        out
+    }
+
+    pub fn lookup_music_type(&mut self, id: GlobalFormId) -> Lookup<Arc<MusicType>> {
+        self.get(Ask::Music(id));
+        lookup(self.music.get(&id))
+    }
+
+    pub fn music_type(&mut self, id: GlobalFormId) -> Option<Arc<MusicType>> {
+        self.lookup_music_type(id).ready()
+    }
+
+    pub fn lookup_track(&mut self, id: GlobalFormId) -> Lookup<Arc<Track>> {
+        self.get(Ask::Track(id));
+        lookup(self.tracks.get(&id))
+    }
+
+    pub fn track(&mut self, id: GlobalFormId) -> Option<Arc<Track>> {
+        self.lookup_track(id).ready()
+    }
+
+    /// The music type of a worldspace (`None` also while being read).
+    pub fn world_music(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        self.get(Ask::WorldMusic(id));
+        self.world_music.get(&id).copied().flatten()
+    }
+}

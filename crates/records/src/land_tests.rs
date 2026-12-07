@@ -183,6 +183,7 @@ fn wrld_fields() {
     assert_eq!(w.bounds_max, Some([229376.0, 192512.0]));
     assert_eq!(w.land_data, Some([-27000.0, -14000.0]));
     assert_eq!(w.water, Some(FormRef(0x18)));
-    assert_eq!(w.unknown.len(), 1);
+    assert_eq!(w.music, Some(FormRef(0x77)));
+    assert!(w.unknown.is_empty());
     assert_eq!(w.subrecords_raw(), b.data());
 }

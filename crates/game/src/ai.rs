@@ -400,6 +400,27 @@ const FULL_ANIMATE_DISTANCE: f32 = sky_render::scene::ANIMATION_DISTANCE;
 /// Farther, every this many frames.
 const FAR_ANIMATE_EVERY: u64 = 4;
 
+/// Footsteps are heard within this distance of the player.
+pub const FOOTSTEP_DISTANCE: f32 = 2048.0;
+/// Footsteps kept at most between [`AiDriver::take_footsteps`] calls.
+const MAX_FOOTSTEPS: usize = 256;
+
+/// A foot event (`FootLeft`, `FootSprintRight`...) an actor's graph raised.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Footstep {
+    pub actor: GlobalFormId,
+    /// The event name as the graph has it.
+    pub event: String,
+    pub feet: Vec3,
+    /// Units per second.
+    pub speed: f32,
+}
+
+/// Whether a graph event is a footstep (the tags of the `FSTP` records).
+pub fn is_foot_event(name: &str) -> bool {
+    name.len() > 4 && name.as_bytes()[..4].eq_ignore_ascii_case(b"foot")
+}
+
 /// The space a cell is in: itself for an interior, its worldspace for
 /// an exterior cell (grid or persistent). None for a form that is not a
 /// cell.
@@ -912,6 +933,8 @@ pub struct AiDriver {
     animate_frame: u64,
     /// Actors removed since the last tick, for the runtime to forget.
     departed: Vec<GlobalFormId>,
+    /// Foot events of the actors near the player, until taken.
+    footsteps: Vec<Footstep>,
 }
 
 impl AiDriver {
@@ -926,6 +949,7 @@ impl AiDriver {
             animators: HashMap::new(),
             animate_frame: 0,
             departed: Vec::new(),
+            footsteps: Vec::new(),
         }
     }
 
@@ -1101,6 +1125,22 @@ impl AiDriver {
                 || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
                 || a.pose().is_some() != anim.posed();
             anim.advance(a.feet(), a.yaw(), a.speed(), a.pose(), dt, due);
+            // Near actors update every frame, so what they raised is new.
+            if near && a.feet().distance(player) <= FOOTSTEP_DISTANCE {
+                let first = self.footsteps.len();
+                for e in anim.raised_events().filter(|e| is_foot_event(e)) {
+                    // Blended clips raise the same trigger each.
+                    let again = self.footsteps[first..].iter().any(|s| s.event == e);
+                    if !again && self.footsteps.len() < MAX_FOOTSTEPS {
+                        self.footsteps.push(Footstep {
+                            actor: a.reference,
+                            event: e.to_owned(),
+                            feet: a.feet(),
+                            speed: a.speed(),
+                        });
+                    }
+                }
+            }
             if anim.busy() != self.ai.is_held(a.reference) {
                 held.push((a.reference, anim.busy()));
             }
@@ -1108,6 +1148,11 @@ impl AiDriver {
         for (r, h) in held {
             self.ai.hold(r, h);
         }
+    }
+
+    /// The foot events raised near the player since the last call.
+    pub fn take_footsteps(&mut self) -> Vec<Footstep> {
+        std::mem::take(&mut self.footsteps)
     }
 
     /// The graph of a running actor.
@@ -1132,6 +1177,16 @@ impl AiDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foot_events_are_the_footstep_tags() {
+        for e in ["FootLeft", "FootSprintRight", "footscuffleft", "FootFront"] {
+            assert!(is_foot_event(e), "{e}");
+        }
+        for e in ["Foot", "moveStart", "SoundPlay.NPCFootstep", "", "Fo"] {
+            assert!(!is_foot_event(e), "{e}");
+        }
+    }
 
     #[test]
     fn matrices_round_trip_the_stored_heading() {

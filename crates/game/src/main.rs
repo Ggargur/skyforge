@@ -35,6 +35,11 @@
 //!
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
+//!
+//! Sound (`sky_game::audio`): ambient loops of sound markers and acoustic
+//! spaces, region sounds, music by location, the NPCs' footsteps and the
+//! scripts' sounds, heard from the camera. `--no-audio` mixes without a
+//! sound device (as when none opens); the exit report has its cost.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -46,7 +51,9 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
 use sky_ai::GameTime;
+use sky_audio::{Backend, Engine, EngineConfig, Listener};
 use sky_game::adapt::{EYE_HEIGHT, Spawn};
+use sky_game::audio::{AudioFrame, GameAudio, vfs_reader};
 use sky_game::boot::{Booted, GameLog, spawn_boot};
 use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
@@ -169,6 +176,11 @@ struct Args {
     /// Do not draw distant LOD: nothing shows beyond the loaded cells.
     #[arg(long)]
     no_lod: bool,
+    /// Do not open a sound device: sound is still mixed, into nothing
+    /// (also the case when the device fails to open or the viewer is
+    /// built without the `audio-device` feature).
+    #[arg(long)]
+    no_audio: bool,
 }
 
 /// The script runtime's side of the viewer.
@@ -473,6 +485,9 @@ struct App {
     travel_failures_logged: usize,
     /// Distant LOD (off with `--no-lod`).
     lod: LodView,
+    /// Sound: ambience, music, footsteps and the scripts' sounds.
+    audio: Option<GameAudio<Engine>>,
+    audio_backend: Backend,
     error: Option<anyhow::Error>,
 }
 
@@ -576,6 +591,8 @@ impl App {
         self.camera.yaw = setup.spawn.yaw;
         self.camera.speed = 400.0;
         self.spawn = Some(setup.spawn);
+        // The AI reads the actors' behavior graphs through it.
+        self.vfs = Some(Arc::clone(&setup.vfs));
         // Before the cell loads: the host holds its actors for the AI.
         self.start_ai(&setup.world, setup.physics);
         match self.scripts.as_mut() {
@@ -597,6 +614,7 @@ impl App {
         self.start_names(&setup.world, &setup.vfs);
         self.world = Some(setup.world);
         self.vfs = Some(setup.vfs);
+        self.start_audio();
         self.water_plane = setup.water;
         self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
     }
@@ -808,6 +826,7 @@ impl App {
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.world = Some(Arc::clone(&setup.world));
+        self.start_audio();
         self.start_ai(&setup.world, setup.physics);
         let scripted = self.scripts.is_some();
         if let Some(sc) = self.scripts.as_mut() {
@@ -1005,6 +1024,73 @@ impl App {
                 self.ai_on = false;
             }
         }
+    }
+
+    /// Opens the sound engine once the world is known.
+    fn start_audio(&mut self) {
+        let (None, Some(world), Some(vfs)) = (&self.audio, &self.world, &self.vfs) else {
+            return;
+        };
+        let engine = Engine::new(
+            EngineConfig {
+                backend: self.audio_backend,
+                ..EngineConfig::default()
+            },
+            vfs_reader(Arc::clone(vfs)),
+        );
+        eprintln!(
+            "audio: {:?} backend at {} Hz",
+            engine.backend(),
+            engine.sample_rate()
+        );
+        self.audio = Some(GameAudio::new(engine, Arc::clone(world)));
+    }
+
+    /// One frame of sound, heard from the camera.
+    fn update_audio(&mut self, dt: f32) {
+        let (Some(audio), Some(world), Some(travel)) = (
+            self.audio.as_mut(),
+            self.world.as_ref(),
+            self.travel.as_ref(),
+        ) else {
+            return;
+        };
+        let (cells, here, worldspace) = match (travel.current(), travel.exterior()) {
+            (SpaceKey::Interior(c), _) => (vec![c], Some(c), None),
+            (SpaceKey::Exterior(ws), ext) => {
+                let cells = ext.map_or_else(Vec::new, |e| {
+                    e.loaded_grids()
+                        .into_iter()
+                        .filter_map(|(x, y)| world.exterior_id(ws, x, y))
+                        .collect()
+                });
+                let p = self.camera.position;
+                let grid = (
+                    (p.x / sky_game::stream::CELL_SIZE).floor() as i32,
+                    (p.y / sky_game::stream::CELL_SIZE).floor() as i32,
+                );
+                (cells, world.exterior_id(ws, grid.0, grid.1), Some(ws))
+            }
+        };
+        let footsteps = self
+            .ai
+            .as_mut()
+            .map(|a| a.driver.take_footsteps())
+            .unwrap_or_default();
+        let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
+        audio.update(AudioFrame {
+            listener: Listener {
+                position: self.camera.position.to_array(),
+                forward: self.camera.forward().to_array(),
+                up: [0.0, 0.0, 1.0],
+            },
+            dt,
+            cells: &cells,
+            here,
+            worldspace,
+            footsteps,
+            runtime,
+        });
     }
 
     /// One frame of the actors' AI: the shown cells' actors move in the
@@ -1223,6 +1309,7 @@ impl App {
         self.update_lod();
         self.update_scripts(dt);
         self.update_ai(dt);
+        self.update_audio(dt);
         self.go();
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
@@ -1706,6 +1793,12 @@ fn main() -> Result<()> {
             since: None,
             failures_logged: 0,
         },
+        audio: None,
+        audio_backend: if args.no_audio || !cfg!(feature = "audio-device") {
+            Backend::Null
+        } else {
+            Backend::Device
+        },
         error: None,
     };
     event_loop.run_app(&mut app)?;
@@ -1714,6 +1807,9 @@ fn main() -> Result<()> {
     }
     if app.ai.is_some() {
         eprintln!("{}", app.ai_perf.report());
+    }
+    if let Some(a) = &app.audio {
+        eprintln!("{}", a.report());
     }
     if !app.tick_times.is_empty() {
         let mut t: Vec<Duration> = std::mem::take(&mut app.tick_times).into();

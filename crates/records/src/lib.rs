@@ -21,6 +21,7 @@ pub mod navmesh;
 pub mod package;
 pub mod quest;
 pub mod social;
+pub mod sound;
 pub mod strings;
 pub mod vmad;
 pub mod water;
@@ -46,6 +47,8 @@ mod quest_tests;
 #[cfg(test)]
 mod social_tests;
 #[cfg(test)]
+mod sound_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vmad_tests;
@@ -70,6 +73,7 @@ pub use navmesh::{Navi, Navm};
 pub use package::Pack;
 pub use quest::Qust;
 pub use social::{Fact, Rela};
+pub use sound::{Aspc, Fstp, Fsts, Ipct, Ipds, Musc, Must, Regn, Snct, Sndr, Sopm, Soun};
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
 pub use water::Watr;
@@ -145,4 +149,16 @@ typed! {
     Navm(Navm) = b"NAVM",
     Navi(Navi) = b"NAVI",
     Pack(Pack) = b"PACK",
+    Soun(Soun) = b"SOUN",
+    Sndr(Sndr) = b"SNDR",
+    Snct(Snct) = b"SNCT",
+    Sopm(Sopm) = b"SOPM",
+    Musc(Musc) = b"MUSC",
+    Must(Must) = b"MUST",
+    Aspc(Aspc) = b"ASPC",
+    Regn(Regn) = b"REGN",
+    Fsts(Fsts) = b"FSTS",
+    Fstp(Fstp) = b"FSTP",
+    Ipds(Ipds) = b"IPDS",
+    Ipct(Ipct) = b"IPCT",
 }

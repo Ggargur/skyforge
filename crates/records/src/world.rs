@@ -74,6 +74,12 @@ pub struct Cell<'a> {
     pub water_height: Option<f32>,
     /// `XCWT`: water type (`WATR`).
     pub water_type: Option<FormRef>,
+    /// `XCLR`: the regions an exterior cell is in.
+    pub regions: Vec<FormRef>,
+    /// `XCAS`: acoustic space (`ASPC`).
+    pub acoustic_space: Option<FormRef>,
+    /// `XCMO`: music type (`MUSC`).
+    pub music: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -110,6 +116,9 @@ impl<'a> RecordView<'a> for Cell<'a> {
                 }
                 b"XCLW" => v.water_height = Some(parse(d, |c| c.f32())?),
                 b"XCWT" => v.water_type = Some(parse(d, |c| c.form())?),
+                b"XCLR" => v.regions = decode_form_array(d)?,
+                b"XCAS" => v.acoustic_space = Some(parse(d, |c| c.form())?),
+                b"XCMO" => v.music = Some(parse(d, |c| c.form())?),
                 b"XCLL" => {
                     check_size(d, &[40, 64, 92])?;
                     let mut c = Cursor::new(d);

@@ -1,0 +1,516 @@
+//! What a cell sounds like and how an actor's feet sound, read from the
+//! records off the main thread ([`Reader`]).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use glam::{Mat3, Vec3};
+use sky_loadorder::GlobalFormId;
+use sky_records::sound::{REGION_SOUND_PLEASANT, RegionSound};
+use sky_records::world::rotation_matrix;
+use sky_records::{
+    Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, RecordBody, RecordView, Refr, Regn,
+};
+use sky_world::{PartKind, World};
+
+use super::bank::{Answer, Ask, answer};
+
+/// Record header flags of references that are not there.
+const DELETED: u32 = 0x20;
+const INITIALLY_DISABLED: u32 = 0x800;
+
+/// `XPRM` primitive types.
+const PRIMITIVE_BOX: u32 = 1;
+const PRIMITIVE_SPHERE: u32 = 2;
+
+/// A placed sound marker (a reference to a `SOUN`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Emitter {
+    pub reference: GlobalFormId,
+    pub sound: GlobalFormId,
+    pub position: Vec3,
+}
+
+/// The volume of a placed acoustic space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Volume {
+    /// Half extents, in the reference's rotated frame.
+    Box {
+        half: Vec3,
+        rotation: Mat3,
+    },
+    Sphere {
+        radius: f32,
+    },
+}
+
+/// A placed acoustic space: its ambient loop plays inside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpaceBox {
+    pub reference: GlobalFormId,
+    pub center: Vec3,
+    pub volume: Volume,
+    /// The space's ambient `SNDR`.
+    pub ambient: Option<GlobalFormId>,
+}
+
+impl SpaceBox {
+    pub fn contains(&self, p: Vec3) -> bool {
+        let d = p - self.center;
+        match self.volume {
+            Volume::Box { half, rotation } => {
+                let l = rotation.transpose() * d;
+                l.x.abs() <= half.x && l.y.abs() <= half.y && l.z.abs() <= half.z
+            }
+            Volume::Sphere { radius } => d.length() <= radius,
+        }
+    }
+}
+
+/// A region sound, resolved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AmbientSound {
+    pub sound: GlobalFormId,
+    pub flags: u32,
+    pub chance: f32,
+}
+
+/// The sounds of one cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CellSounds {
+    pub cell: GlobalFormId,
+    pub emitters: Vec<Emitter>,
+    pub spaces: Vec<SpaceBox>,
+    /// The ambient `SNDR` of the cell's acoustic space (`XCAS`).
+    pub ambient: Option<GlobalFormId>,
+    /// The sounds of the regions the cell is in (`XCLR`), for the weather
+    /// classes in [`AMBIENT_WEATHER`].
+    pub region_sounds: Vec<AmbientSound>,
+    /// The cell's music (`XCMO`), else its highest priority region's.
+    pub music: Option<GlobalFormId>,
+}
+
+/// Region sounds are kept for this weather class: the weather does not
+/// pick them yet.
+pub const AMBIENT_WEATHER: u32 = REGION_SOUND_PLEASANT;
+
+fn resolver<'w>(
+    world: &'w World<'_>,
+    plugin: usize,
+) -> impl Fn(FormRef) -> Option<GlobalFormId> + 'w {
+    move |r: FormRef| {
+        (!r.is_null())
+            .then(|| world.load_order().resolve(plugin, r.raw()).ok())
+            .flatten()
+    }
+}
+
+/// Decodes the winning `V` of `id` and maps it with a resolver.
+fn with<T>(
+    world: &World<'_>,
+    id: GlobalFormId,
+    sig: &[u8; 4],
+    f: impl FnOnce(&RecordBody<'_>, bool, &dyn Fn(FormRef) -> Option<GlobalFormId>, u32) -> Option<T>,
+) -> Option<T> {
+    world
+        .with_record(id, |info, body| {
+            if info.signature.0 != *sig {
+                return None;
+            }
+            f(
+                body,
+                info.localized,
+                &resolver(world, info.plugin),
+                info.flags,
+            )
+        })?
+        .ok()?
+}
+
+fn f32_at(d: &[u8], i: usize) -> Option<f32> {
+    Some(f32::from_le_bytes(d.get(i..i + 4)?.try_into().ok()?))
+}
+
+/// The `XPRM` primitive of a placed acoustic space: bounds (half
+/// extents, stored at half the size xEdit shows), colour, type.
+///
+/// PR #96 adds `Placed::primitive` for `XPRM`; whichever of the two PRs
+/// merges second switches this to it.
+fn primitive(d: &[u8]) -> Option<Volume> {
+    let half = Vec3::new(f32_at(d, 0)?, f32_at(d, 4)?, f32_at(d, 8)?);
+    let kind = d
+        .get(28..32)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap_or([0; 4])));
+    match kind {
+        Some(PRIMITIVE_SPHERE) => Some(Volume::Sphere { radius: half.x }),
+        Some(PRIMITIVE_BOX) | None => Some(Volume::Box {
+            half,
+            rotation: Mat3::IDENTITY,
+        }),
+        _ => None,
+    }
+}
+
+/// The ambient loop of an `ASPC`.
+fn aspc_ambient(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
+    aspc(world, id).and_then(|a| a.0)
+}
+
+/// The ambient loop of an `ASPC` and the region whose sounds it uses
+/// (`RDAT`, "use sound from region", interiors only).
+fn aspc(
+    world: &World<'_>,
+    id: GlobalFormId,
+) -> Option<(Option<GlobalFormId>, Option<GlobalFormId>)> {
+    with(world, id, b"ASPC", |b, l, r, _| {
+        let a = Aspc::decode(b, l).ok()?;
+        Some((a.ambient.and_then(r), a.region.and_then(r)))
+    })
+}
+
+/// Reads the sounds of `cell`: its placed sound markers and acoustic
+/// spaces, its acoustic space, region sounds and music.
+pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
+    let mut out = CellSounds {
+        cell,
+        emitters: Vec::new(),
+        spaces: Vec::new(),
+        ambient: None,
+        region_sounds: Vec::new(),
+        music: None,
+    };
+    let parts = with(world, cell, b"CELL", |b, l, r, _| {
+        let c = Cell::decode(b, l).ok()?;
+        Some((
+            c.acoustic_space.and_then(r),
+            c.music.and_then(r),
+            c.regions.iter().filter_map(|x| r(*x)).collect::<Vec<_>>(),
+        ))
+    });
+    let Some((space, music, regions)) = parts else {
+        return out;
+    };
+    let (ambient, space_region) = space.and_then(|s| aspc(world, s)).unwrap_or_default();
+    out.ambient = ambient;
+    out.music = music;
+    let mut region_music: Option<(u8, GlobalFormId)> = None;
+    // An interior's acoustic space may take its sounds from a region.
+    let interior = matches!(world.cell_space(cell), Some(sky_world::CellSpace::Interior));
+    let space_region = space_region.filter(|_| interior);
+    for region in regions.into_iter().chain(space_region) {
+        let Some(data) = with(world, region, b"REGN", |b, l, r, _| {
+            let g = Regn::decode(b, l).ok()?;
+            let d = g.sound()?;
+            let sounds: Vec<(RegionSound, GlobalFormId)> = d
+                .sounds
+                .iter()
+                .filter_map(|s| Some((*s, r(s.sound)?)))
+                .collect();
+            Some((d.priority, d.music.and_then(r), sounds))
+        }) else {
+            continue;
+        };
+        let (priority, music, sounds) = data;
+        if let Some(m) = music
+            && region_music.is_none_or(|(p, _)| priority > p)
+        {
+            region_music = Some((priority, m));
+        }
+        for (s, id) in sounds {
+            if s.flags == 0 || s.flags & AMBIENT_WEATHER != 0 {
+                out.region_sounds.push(AmbientSound {
+                    sound: id,
+                    flags: s.flags,
+                    chance: s.chance,
+                });
+            }
+        }
+    }
+    if out.music.is_none() {
+        out.music = region_music.map(|m| m.1);
+    }
+    for reference in world.cell_refs(cell).unwrap_or_default() {
+        let placed = with(world, reference, b"REFR", |b, l, r, flags| {
+            if flags & (DELETED | INITIALLY_DISABLED) != 0 {
+                return None;
+            }
+            let p = Refr::decode(b, l).ok()?.0;
+            let base = p.base.and_then(r)?;
+            let at = p.placement?;
+            let xprm = p
+                .subrecords
+                .iter()
+                .find(|s| &s.signature.0 == b"XPRM")
+                .and_then(|s| primitive(s.data));
+            Some((base, at, p.scale.unwrap_or(1.0), xprm))
+        });
+        let Some((base, at, scale, xprm)) = placed else {
+            continue;
+        };
+        let position = Vec3::from_array(at.position);
+        match super::bank::signature(world, base) {
+            Some(s) if &s == b"SOUN" => out.emitters.push(Emitter {
+                reference,
+                sound: base,
+                position,
+            }),
+            Some(s) if &s == b"ASPC" => {
+                let Some(volume) = xprm else { continue };
+                let volume = match volume {
+                    Volume::Box { half, .. } => Volume::Box {
+                        half: half * scale,
+                        rotation: Mat3::from_cols_array_2d(&rotation_matrix(at.rotation))
+                            .transpose(),
+                    },
+                    Volume::Sphere { radius } => Volume::Sphere {
+                        radius: radius * scale,
+                    },
+                };
+                out.spaces.push(SpaceBox {
+                    reference,
+                    center: position,
+                    volume,
+                    ambient: aspc_ambient(world, base),
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Footstep sets are split by gait (`FSTS` `XCNT`).
+pub const GAITS: usize = 5;
+pub const GAIT_WALK: usize = 0;
+pub const GAIT_RUN: usize = 1;
+
+/// What an actor's feet sound like: by lowercase `FSTP` tag, the sound
+/// for each gait (walk, run, sprint, sneak, swim).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FootSounds {
+    pub set: Option<GlobalFormId>,
+    pub tags: HashMap<String, [Option<GlobalFormId>; GAITS]>,
+}
+
+impl FootSounds {
+    /// The sound for the foot event `event` at `gait`, else another
+    /// gait's.
+    pub fn sound(&self, event: &str, gait: usize) -> Option<GlobalFormId> {
+        let by_gait = self.tags.get(&event.to_ascii_lowercase())?;
+        by_gait
+            .get(gait)
+            .copied()
+            .flatten()
+            .or_else(|| by_gait.iter().flatten().next().copied())
+    }
+}
+
+/// Impact data sets give a sound per material; the ground's material is
+/// not known yet, so these are preferred by `MATT` editor id.
+const EXTERIOR_MATERIALS: [&str; 2] = ["MaterialDirt", "MaterialGrass"];
+const INTERIOR_MATERIALS: [&str; 2] = ["MaterialStone", "MaterialWood"];
+
+fn edid(world: &World<'_>, id: GlobalFormId) -> Option<String> {
+    world
+        .with_record(id, |_, body| {
+            let d = body.data();
+            if d.get(0..4)? != b"EDID" {
+                return None;
+            }
+            let n = usize::from(u16::from_le_bytes(d.get(4..6)?.try_into().ok()?));
+            let s = d.get(6..6 + n)?;
+            let s = s.strip_suffix(&[0]).unwrap_or(s);
+            Some(String::from_utf8_lossy(s).into_owned())
+        })?
+        .ok()?
+}
+
+/// The `SNDR` of an impact data set for the default material.
+fn impact_sound(world: &World<'_>, ipds: GlobalFormId, interior: bool) -> Option<GlobalFormId> {
+    let pairs = with(world, ipds, b"IPDS", |b, l, r, _| {
+        let s = Ipds::decode(b, l).ok()?;
+        Some(
+            s.impacts
+                .iter()
+                .filter_map(|(m, i)| Some((r(*m)?, r(*i)?)))
+                .collect::<Vec<_>>(),
+        )
+    })?;
+    let prefer = if interior {
+        INTERIOR_MATERIALS
+    } else {
+        EXTERIOR_MATERIALS
+    };
+    let names: Vec<Option<String>> = pairs.iter().map(|(m, _)| edid(world, *m)).collect();
+    let pick = prefer
+        .iter()
+        .find_map(|want| {
+            names
+                .iter()
+                .position(|n| n.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(want)))
+        })
+        .unwrap_or(0);
+    let impact = pairs.get(pick)?.1;
+    with(world, impact, b"IPCT", |b, l, r, _| {
+        Ipct::decode(b, l).ok()?.sound.and_then(r)
+    })
+}
+
+/// The footstep sounds of a footstep set (`FSTS`).
+pub fn read_foot_sounds(world: &World<'_>, set: GlobalFormId, interior: bool) -> FootSounds {
+    let mut out = FootSounds {
+        set: Some(set),
+        ..FootSounds::default()
+    };
+    let Some((counts, steps)) = with(world, set, b"FSTS", |b, l, r, _| {
+        let s = Fsts::decode(b, l).ok()?;
+        let steps: Vec<Option<GlobalFormId>> = s.footsteps.iter().map(|f| r(*f)).collect();
+        Some((s.counts.unwrap_or([steps.len() as u32, 0, 0, 0, 0]), steps))
+    }) else {
+        return out;
+    };
+    let mut i = 0;
+    for (gait, n) in counts.iter().enumerate() {
+        for _ in 0..*n {
+            let Some(Some(step)) = steps.get(i) else {
+                i += 1;
+                continue;
+            };
+            i += 1;
+            let Some((tag, ipds)) = with(world, *step, b"FSTP", |b, l, r, _| {
+                let p = Fstp::decode(b, l).ok()?;
+                Some((p.tag?.to_ascii_lowercase(), p.impacts.and_then(r)?))
+            }) else {
+                continue;
+            };
+            if let Some(sound) = impact_sound(world, ipds, interior) {
+                out.tags.entry(tag).or_default()[gait.min(GAITS - 1)] = Some(sound);
+            }
+        }
+    }
+    out
+}
+
+/// The footstep set of a placed actor: its worn feet's addon, else its
+/// skin's (the first addon with one).
+pub fn actor_footstep_set(world: &World<'_>, actor: GlobalFormId) -> Option<GlobalFormId> {
+    let base = with(world, actor, b"ACHR", |b, l, r, _| {
+        Achr::decode(b, l).ok()?.0.base.and_then(r)
+    })?;
+    let look = world.actor_appearance(base, actor).ok()?;
+    let set_of = |addon: GlobalFormId| {
+        with(world, addon, b"ARMA", |b, l, r, _| {
+            Arma::decode(b, l).ok()?.footstep_set.and_then(r)
+        })
+    };
+    [PartKind::Worn, PartKind::Skin].iter().find_map(|kind| {
+        look.parts
+            .iter()
+            .filter(|p| p.kind == *kind)
+            .filter_map(|p| p.addon)
+            .find_map(set_of)
+    })
+}
+
+/// A read for the [`Reader`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Job {
+    Cell(GlobalFormId),
+    /// An actor's feet; `true` in an interior.
+    Feet(GlobalFormId, bool),
+    /// A sound bank record.
+    Record(Ask),
+}
+
+#[derive(Debug, Clone)]
+pub enum Done {
+    Cell(Arc<CellSounds>),
+    Feet(GlobalFormId, Arc<FootSounds>),
+    Record(Answer),
+}
+
+/// Reads cells and actors on a worker thread.
+pub struct Reader {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+}
+
+/// Reads one job against `world` (footstep sets are kept once read).
+pub fn reading(world: Arc<World<'static>>) -> impl FnMut(Job) -> Done + Send + 'static {
+    let mut sets: HashMap<(GlobalFormId, bool), Arc<FootSounds>> = HashMap::new();
+    move |job| match job {
+        Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
+        Job::Record(ask) => Done::Record(answer(&world, ask)),
+        Job::Feet(a, interior) => {
+            let sounds = match actor_footstep_set(&world, a) {
+                Some(set) => sets
+                    .entry((set, interior))
+                    .or_insert_with(|| Arc::new(read_foot_sounds(&world, set, interior)))
+                    .clone(),
+                None => Arc::new(FootSounds::default()),
+            };
+            Done::Feet(a, sounds)
+        }
+    }
+}
+
+/// What a job reads as when its read failed: nothing there.
+pub fn missing(job: Job) -> Done {
+    match job {
+        Job::Cell(cell) => Done::Cell(Arc::new(CellSounds {
+            cell,
+            emitters: Vec::new(),
+            spaces: Vec::new(),
+            ambient: None,
+            region_sounds: Vec::new(),
+            music: None,
+        })),
+        Job::Feet(a, _) => Done::Feet(a, Arc::new(FootSounds::default())),
+        Job::Record(ask) => Done::Record(Answer::missing(ask)),
+    }
+}
+
+impl Reader {
+    pub fn spawn(world: Arc<World<'static>>) -> Reader {
+        Reader::spawn_with(reading(world))
+    }
+
+    /// A reader running `read` for each job; a read that panics answers
+    /// [`missing`], so nothing waits on it forever.
+    pub fn spawn_with(mut read: impl FnMut(Job) -> Done + Send + 'static) -> Reader {
+        let (jobs, rx) = channel::<Job>();
+        let (tx, done) = channel();
+        std::thread::Builder::new()
+            .name("audio-reads".into())
+            .spawn(move || {
+                for job in rx {
+                    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(job)))
+                        .unwrap_or_else(|_| missing(job));
+                    if tx.send(out).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn the audio read thread");
+        Reader { jobs, done }
+    }
+
+    /// Where jobs go (for the sound bank).
+    pub fn sender(&self) -> Sender<Job> {
+        self.jobs.clone()
+    }
+
+    pub fn ask(&self, job: Job) {
+        let _ = self.jobs.send(job);
+    }
+
+    pub fn try_take(&self) -> Option<Done> {
+        self.done.try_recv().ok()
+    }
+
+    /// Waits up to `timeout` for a read (tests).
+    pub fn take_timeout(&self, timeout: std::time::Duration) -> Option<Done> {
+        self.done.recv_timeout(timeout).ok()
+    }
+}

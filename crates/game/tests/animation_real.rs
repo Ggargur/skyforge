@@ -131,3 +131,33 @@ fn actors_leaving_a_bed_while_getting_in_walk_off() {
         }
     }
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn walking_raises_foot_events() {
+    let Some(mut a) = animator() else { return };
+    let mut feet = Vec3::ZERO;
+    let mut steps: Vec<(f32, String)> = Vec::new();
+    for i in 0..(6.0 / DT) as usize {
+        feet.x += 80.0 * DT;
+        a.update(feet, 0.0, 80.0, None, DT);
+        for e in a.raised_events() {
+            // Blended clips raise the same trigger each (the driver keeps
+            // one).
+            if sky_game::ai::is_foot_event(e)
+                && !steps.iter().any(|s| s.0 == i as f32 * DT && s.1 == e)
+            {
+                steps.push((i as f32 * DT, e.to_owned()));
+            }
+        }
+    }
+    println!(
+        "{} foot events: {:?}",
+        steps.len(),
+        &steps[..steps.len().min(8)]
+    );
+    assert!(steps.iter().any(|s| s.1 == "FootLeft"));
+    assert!(steps.iter().any(|s| s.1 == "FootRight"));
+    // About two steps a second at a walk.
+    assert!((6..=40).contains(&steps.len()), "{}", steps.len());
+}

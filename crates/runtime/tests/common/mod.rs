@@ -708,6 +708,24 @@ pub fn library() -> Vec<Script> {
                 nat("Bool", &[("l", "String"), ("s", "String"), i]).global(),
             ),
         Script::new("Utility").func("", "Unbound", nat("None", &[]).global()),
+        Script::new("Sound")
+            .extends("Form")
+            .func("", "Play", nat("Int", &[("s", "ObjectReference")]))
+            .func("", "PlayAndWait", nat("Bool", &[("s", "ObjectReference")]))
+            .func("", "StopInstance", nat("None", &[i]).global())
+            .func("", "SetInstanceVolume", nat("None", &[i, f]).global()),
+        Script::new("MusicType")
+            .extends("Form")
+            .func("", "Add", nat("None", &[]))
+            .func("", "Remove", nat("None", &[])),
+        Script::new("SoundCategory")
+            .extends("Form")
+            .func("", "Mute", nat("None", &[]))
+            .func("", "UnMute", nat("None", &[]))
+            .func("", "Pause", nat("None", &[]))
+            .func("", "UnPause", nat("None", &[]))
+            .func("", "SetVolume", nat("None", &[f]))
+            .func("", "SetFrequency", nat("None", &[f])),
     ]
 }
 

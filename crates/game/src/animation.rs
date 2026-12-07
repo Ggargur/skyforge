@@ -219,6 +219,15 @@ impl Animator {
         }
     }
 
+    /// Names of the events the graph raised in its last update (clip
+    /// triggers such as `FootLeft`).
+    pub fn raised_events(&self) -> impl Iterator<Item = &str> + '_ {
+        self.instance
+            .raised()
+            .iter()
+            .filter_map(|&e| self.project.events.get(usize::from(e)).map(String::as_str))
+    }
+
     /// Whether the graph holds a furniture pose (as last updated).
     pub fn posed(&self) -> bool {
         self.pose.is_some()

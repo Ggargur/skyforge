@@ -253,6 +253,8 @@ pub struct Wrld<'a> {
     pub lod_water: Option<FormRef>,
     /// `NAM4`: LOD water height.
     pub lod_water_height: Option<f32>,
+    /// `ZNAM`: default music type (`MUSC`).
+    pub music: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -266,6 +268,7 @@ impl<'a> RecordView<'a> for Wrld<'a> {
                 b"EDID" => v.edid = text(d),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"WNAM" => v.parent = Some(parse(d, |c| c.form())?),
+                b"ZNAM" => v.music = Some(parse(d, |c| c.form())?),
                 b"PNAM" => v.parent_flags = Some(parse(d, |c| c.u16())?),
                 b"DATA" => v.flags = Some(parse(d, |c| c.u8())?),
                 b"NAM0" => v.bounds_min = Some(parse(d, |c| Ok([c.f32()?, c.f32()?]))?),

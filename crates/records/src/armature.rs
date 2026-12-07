@@ -76,6 +76,8 @@ pub struct Arma<'a> {
     pub skin_textures: [Option<FormRef>; 2],
     /// `MODL`: further races the addon fits.
     pub additional_races: Vec<FormRef>,
+    /// `SNDD`: footstep set (`FSTS`).
+    pub footstep_set: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -126,6 +128,7 @@ impl<'a> RecordView<'a> for Arma<'a> {
                     })?)
                 }
                 b"RNAM" => v.race = Some(parse(d, |c| c.form())?),
+                b"SNDD" => v.footstep_set = Some(parse(d, |c| c.form())?),
                 b"DNAM" => {
                     check_size(d, &[12])?;
                     let mut c = Cursor::new(d);
