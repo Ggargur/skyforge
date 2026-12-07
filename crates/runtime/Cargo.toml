@@ -17,5 +17,6 @@ thiserror = { workspace = true }
 [dev-dependencies]
 sky-esp = { path = "../esp", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }
+sky-pex = { path = "../pex" }
 sky-vfs = { path = "../vfs" }
 sky-world = { path = "../world", features = ["testutil"] }

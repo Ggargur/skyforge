@@ -176,3 +176,53 @@ fn new_game_startup_over_vanilla_masters() {
     assert_eq!(report.unfilled_aliases, 0);
     assert!(stats.scripts_attached > 0);
 }
+
+/// Vanilla `Actor.pex` runs `KillEssential` as script code: on an actor
+/// whose base is essential and unique, `Kill` leaves it alive and
+/// `KillEssential` (`IsUnique`, `SetEssential(false)`, `Kill`) kills it,
+/// with no unbound natives on the way.
+#[test]
+#[ignore]
+fn vanilla_kill_essential_kills_an_essential_unique_actor() {
+    use sky_loadorder::GlobalFormId;
+    use sky_papyrus::{ObjRef, Value};
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let vfs = Vfs::builder()
+        .archives(
+            ["Skyrim - Misc.bsa", "Update.bsa"]
+                .iter()
+                .map(|n| dir.join(n))
+                .filter(|p| p.exists()),
+        )
+        .build()
+        .expect("vfs");
+    let log = MemoryLog::default();
+    let mut rt = Runtime::new(world, VfsScripts(vfs), log.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(5_000_000);
+    // Placed actors whose base has ACBS essential and unique (0x22).
+    for local in [78981u32, 89351, 89353] {
+        let id = GlobalFormId(u64::from(local));
+        let me = ObjRef::new(sky_runtime::form_handle(id), "Actor");
+        let call = |rt: &mut Runtime, name: &str| {
+            let job = rt.vm_mut().call_method(me.clone(), name, vec![Value::None]);
+            rt.run_ops(1_000_000);
+            rt.vm_mut().take_result(job)
+        };
+        assert!(!rt.is_dead(id), "{local}: alive at start");
+        call(&mut rt, "Kill");
+        assert!(!rt.is_dead(id), "{local}: essential");
+        call(&mut rt, "KillEssential");
+        assert!(rt.is_dead(id), "{local}: killed by KillEssential");
+    }
+    let text = log.text();
+    let unbound: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("IsUnique") || l.contains("SetEssential"))
+        .collect();
+    assert!(unbound.is_empty(), "{unbound:?}");
+}

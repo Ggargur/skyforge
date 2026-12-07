@@ -162,7 +162,7 @@ pub(crate) enum Command {
     /// The quest started: attach its alias scripts (and reset its own
     /// scripts when `reset`), then send `OnInit`.
     QuestStarted { quest: GlobalFormId, reset: bool },
-    /// An actor died (`Kill`, `KillEssential`): `OnDying` then `OnDeath`
+    /// An actor died (`Kill`, `KillSilent`): `OnDying` then `OnDeath`
     /// to its scripts, with the killer.
     Died {
         actor: GlobalFormId,

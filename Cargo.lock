@@ -2257,6 +2257,7 @@ dependencies = [
  "sky-esp",
  "sky-loadorder",
  "sky-papyrus",
+ "sky-pex",
  "sky-records",
  "sky-vfs",
  "sky-world",

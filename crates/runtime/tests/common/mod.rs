@@ -587,6 +587,10 @@ pub fn library() -> Vec<Script> {
             .func("", "SetDestroyed", nat("None", &[b]))
             .func("", "ClearDestruction", nat("None", &[]))
             .func("", "AddInventoryEventFilter", nat("None", &[("a", "Form")])),
+        Script::new("ActorBase")
+            .extends("Form")
+            .func("", "IsUnique", nat("Bool", &[]))
+            .func("", "SetEssential", nat("None", &[b])),
         Script::new("Actor")
             .extends("ObjectReference")
             .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
@@ -597,7 +601,26 @@ pub fn library() -> Vec<Script> {
             .func("", "IsDead", nat("Bool", &[]))
             .func("", "Kill", nat("None", &[("a", "Actor")]))
             .func("", "KillSilent", nat("None", &[("a", "Actor")]))
-            .func("", "KillEssential", nat("None", &[("a", "Actor")]))
+            // Not native: Actor.psc's body (unique bases lose their
+            // essential flag, then Kill).
+            .func(
+                "",
+                "KillEssential",
+                Func::new("None")
+                    .params(&[("akKiller", "Actor")])
+                    .locals(&[
+                        ("::NoneVar", "None"),
+                        ("f", "Form"),
+                        ("ab", "ActorBase"),
+                        ("u", "Bool"),
+                    ])
+                    .code(
+                        "CallMethod GetBaseObject self f\nCast ab f\n\
+                         CallMethod IsUnique ab u\nJmpF u 2\n\
+                         CallMethod SetEssential ab ::NoneVar false\n\
+                         CallMethod Kill self ::NoneVar akKiller",
+                    ),
+            )
             .func("", "Resurrect", nat("None", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
             .func("", "IsInCombat", nat("Bool", &[]))

@@ -24,6 +24,8 @@ const ACBS_IS_GHOST: u32 = 0x2000_0000;
 const ACBS_ESSENTIAL: u32 = 0x2;
 /// `ACBS` flag: protected (only the player can kill it).
 const ACBS_PROTECTED: u32 = 0x800;
+/// `ACBS` flag: unique.
+const ACBS_UNIQUE: u32 = 0x20;
 /// `ACBS` flag: female.
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
@@ -64,6 +66,8 @@ pub(crate) struct ActorData {
     relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
     /// `RACE` `DATA` flags by race.
     race_flags: HashMap<GlobalFormId, u32>,
+    /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
+    essential: HashMap<GlobalFormId, bool>,
     /// The package each actor runs, as the AI last reported it.
     pub packages: HashMap<GlobalFormId, GlobalFormId>,
     /// Actors scripts asked to re-evaluate their package
@@ -412,10 +416,28 @@ impl State {
         Some(self.reference(actor).is_some_and(|r| r.dead))
     }
 
-    /// Whether an actor is essential: its base's flag, or a reference
-    /// alias holding it with the Essential flag.
+    /// Whether an actor is essential: its base's flag (as scripts last set
+    /// it), or a reference alias holding it with the Essential flag.
     pub fn is_essential(&mut self, actor: GlobalFormId) -> Option<bool> {
-        self.base_or_alias_flag(actor, ACBS_ESSENTIAL, ALIAS_ESSENTIAL)
+        let base = self.actor_base(actor)?;
+        let by_alias = self.base_or_alias_flag(actor, 0, ALIAS_ESSENTIAL)?;
+        let by_base = match self.actors.essential.get(&base) {
+            Some(&set) => set,
+            None => self.base_or_alias_flag(actor, ACBS_ESSENTIAL, 0)?,
+        };
+        Some(by_base || by_alias)
+    }
+
+    /// Whether an `NPC_` base has the unique flag.
+    pub fn is_unique_base(&mut self, base: GlobalFormId) -> bool {
+        self.npc_info(base)
+            .acbs
+            .is_some_and(|a| a.flags & ACBS_UNIQUE != 0)
+    }
+
+    /// Sets an `NPC_` base's essential flag for the rest of the game.
+    pub fn set_base_essential(&mut self, base: GlobalFormId, essential: bool) {
+        self.actors.essential.insert(base, essential);
     }
 
     /// Whether an actor is protected (only the player can kill it): its

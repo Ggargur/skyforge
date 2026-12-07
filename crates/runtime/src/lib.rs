@@ -213,14 +213,16 @@
 //!   the second the other's toward this one. `Faction.GetReaction` is
 //!   bound for reading them back.
 //! - `IsDead` is true for an `ACHR` with the "starts dead" record flag
-//!   (`0x200`) and for actors scripts killed (`Kill`, `KillSilent`,
-//!   `KillEssential`) until `Resurrect`. An essential actor (`ACBS` `0x2`
-//!   or an Essential reference alias holding it) survives all but
-//!   `KillEssential` (no bleedout yet); a protected one (`ACBS` `0x800` or
-//!   a Protected alias) also survives a killer other than the player. All
-//!   three send `OnDying` then `OnDeath(killer)` (unverified for
-//!   `KillSilent`); a death or resurrection is reported with the changed
-//!   references. `IsGhost` is the base's
+//!   (`0x200`) and for actors scripts killed (`Kill`, `KillSilent`)
+//!   until `Resurrect`. An essential actor (`ACBS` `0x2`, as
+//!   `ActorBase.SetEssential` last set it, or an Essential reference alias
+//!   holding it) survives them (no bleedout yet); a protected one (`ACBS`
+//!   `0x800` or a Protected alias) survives a killer other than the
+//!   player. `KillEssential` is `Actor.psc` script code: it clears a
+//!   unique base's (`ACBS` `0x20`, `ActorBase.IsUnique`) essential flag
+//!   for good and calls `Kill`. Both natives send `OnDying` then
+//!   `OnDeath(killer)` (unverified for `KillSilent`, see its native); a
+//!   death or resurrection is reported with the changed references. `IsGhost` is the base's
 //!   `ACBS` flag `0x20000000`. `GetLevel` is the `ACBS` level; with the
 //!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
 //!   1000) times a player level fixed at 1, truncated, raised to the
