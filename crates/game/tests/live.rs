@@ -119,6 +119,7 @@ fn innkeeper() -> CellActor {
             }),
         ],
         home: Some(SpaceKey::Interior(gid(fx::INN))),
+        starts_dead: false,
     }
 }
 
@@ -692,8 +693,6 @@ fn a_script_moves_a_visiting_actor_home() {
     assert_eq!(g.position(), Some(Vec3::new(-300.0, 0.0, 0.0)));
 }
 
-/// Disabled while away, she does not show where she is; enabled, she
-/// does.
 /// Whether the scene draws her, and dead.
 fn drawn_dead(scene: &RecordingScene) -> Option<bool> {
     scene
@@ -725,6 +724,8 @@ fn killed_by_a_script_she_stops_and_lies_dead_where_she_fell() {
     assert_eq!(drawn_dead(&g.scene), Some(false));
 }
 
+/// Disabled while away, she does not show where she is; enabled, she
+/// does.
 #[test]
 fn disabled_while_away_she_stays_hidden_until_enabled() {
     let mut g = Game::new(23.0);
@@ -1005,4 +1006,78 @@ fn a_far_visitor_walks_home_offstage_without_flickering() {
     }
     assert_eq!(back, 0, "ran again in town {back} frames");
     assert_eq!(g.position(), Some(BAR));
+}
+
+/// [`records`] whose innkeeper was placed dead ("starts dead"): the cell
+/// read keeps her (so a resurrection can bring her back), marked dead.
+fn records_dead_innkeeper() -> CellReader {
+    let world = doors_world().expect("door fixture");
+    world.prepare_lookups();
+    let world = std::sync::Mutex::new(world);
+    Arc::new(move |cell: GlobalFormId| {
+        let inn = cell == gid(fx::INN);
+        let mut actors = Vec::new();
+        if inn {
+            let w = world.lock().ok()?;
+            let placed = [sky_world::ActorInstance {
+                reference: gid(ACTOR),
+                base: gid(fx::INNKEEPER_BASE),
+                appearance: Arc::new(sky_world::Appearance {
+                    traits: gid(fx::INNKEEPER_BASE),
+                    race: gid(fx::INNKEEPER_BASE),
+                    female: true,
+                    skeleton: String::new(),
+                    behavior: None,
+                    weight: 0.5,
+                    height: 1.0,
+                    parts: Vec::new(),
+                    skin_tone: None,
+                    hair_color: None,
+                    face_morphs: None,
+                }),
+                transform: Transform {
+                    position: BAR.to_array(),
+                    ..Transform::default()
+                },
+                flags: sky_world::RefFlags {
+                    starts_dead: true,
+                    ..Default::default()
+                },
+            }];
+            let read = CellAi::read(&w, cell, &placed, PlayerConfig::default());
+            let corpse = read
+                .actors
+                .iter()
+                .find(|a| a.spec.reference == gid(ACTOR))
+                .expect("the corpse is read");
+            assert!(corpse.starts_dead, "read as dead");
+            actors.push(CellActor {
+                starts_dead: true,
+                ..innkeeper()
+            });
+        }
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors,
+            doors: Vec::new(),
+            furniture: Vec::new(),
+        })
+    })
+}
+
+/// Placed dead, she lies still; resurrected by a script, she runs her
+/// packages.
+#[test]
+fn placed_dead_she_runs_once_resurrected() {
+    let mut g = Game::with(12.0, records_dead_innkeeper());
+    // The runtime has her dead as her record says.
+    g.script("Kill", vec![Value::None]);
+    for _ in 0..30 {
+        g.frame();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!g.running(), "the dead do not run");
+    g.script("Resurrect", vec![]);
+    g.until(|g| g.running());
 }

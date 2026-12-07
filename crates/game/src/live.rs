@@ -989,12 +989,17 @@ impl LiveAi {
                     home: a.home,
                 },
             );
+            // Without a runtime the placed dead never come back.
             let Some(h) = host.as_deref_mut() else {
-                run.push(a);
+                if !a.starts_dead {
+                    run.push(a);
+                }
                 continue;
             };
             let Some(rt) = h.runtime() else {
-                run.push(a);
+                if !a.starts_dead {
+                    run.push(a);
+                }
                 continue;
             };
             let now = space_now(world, rt, id);
