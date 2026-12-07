@@ -310,3 +310,64 @@ fn lvln_entries_keep_their_padding() {
     let bad = rec(b"LVLN", 3, &[sub(b"LVLO", &[0; 8])]);
     assert!(Lvln::decode(body(&bad), false).is_err());
 }
+
+/// Truncated, oversized and out-of-order fields of the actor views fail
+/// or are kept raw instead of panicking or being misread.
+#[test]
+fn hostile_actor_fields() {
+    let bad = |r: &[u8]| Npc::decode(body(r), false).is_err();
+    assert!(
+        bad(&rec(b"NPC_", 1, &[sub(b"ACBS", &[0; 23])])),
+        "short ACBS"
+    );
+    assert!(
+        bad(&rec(b"NPC_", 1, &[sub(b"CNTO", &[0; 7])])),
+        "short CNTO"
+    );
+    assert!(bad(&rec(b"NPC_", 1, &[sub(b"ACBS", &[])])), "empty ACBS");
+
+    // A skeleton before any sex marker belongs to no one.
+    let r = rec(
+        b"RACE",
+        1,
+        &[
+            sub(b"ANAM", &zs("stray.nif")),
+            sub(b"FNAM", &[]),
+            sub(b"ANAM", &zs("female.nif")),
+        ],
+    );
+    let r = Race::decode(body(&r), false).unwrap();
+    assert_eq!(r.skeleton(false), None, "the stray one is dropped");
+    assert_eq!(r.skeleton(true), Some("female.nif"));
+    // A non-empty FNAM is not a sex marker.
+    let r = rec(
+        b"RACE",
+        2,
+        &[sub(b"FNAM", &[1, 2]), sub(b"ANAM", &zs("x.nif"))],
+    );
+    let r = Race::decode(body(&r), false).unwrap();
+    assert_eq!((r.skeleton(false), r.skeleton(true)), (None, None));
+
+    let dnam = |n: usize| rec(b"ARMA", 1, &[sub(b"DNAM", &vec![0; n])]);
+    assert!(Arma::decode(body(&dnam(5)), false).is_err(), "short DNAM");
+    assert!(Arma::decode(body(&dnam(0)), false).is_err(), "empty DNAM");
+
+    let armo = |s: &[u8; 4], n: usize| rec(b"ARMO", 1, &[sub(s, &vec![0; n])]);
+    assert!(Armo::decode(body(&armo(b"DNAM", 3)), false).is_err());
+    assert!(Armo::decode(body(&armo(b"DATA", 4)), false).is_err());
+    assert!(Armo::decode(body(&armo(b"BOD2", 7)), false).is_err());
+
+    for n in [1, 5, 7] {
+        let o = rec(b"OTFT", 1, &[sub(b"INAM", &vec![0; n])]);
+        assert!(Otft::decode(body(&o), false).is_err(), "INAM of {n}");
+    }
+    let o = rec(b"OTFT", 1, &[sub(b"INAM", &[])]);
+    assert!(Otft::decode(body(&o), false).unwrap().items.is_empty());
+
+    for n in [0, 4, 11, 13] {
+        let l = rec(b"LVLN", 1, &[sub(b"LVLO", &vec![0; n])]);
+        assert!(Lvln::decode(body(&l), false).is_err(), "LVLO of {n}");
+    }
+    let l = rec(b"LVLN", 1, &[sub(b"LVLD", &[])]);
+    assert!(Lvln::decode(body(&l), false).is_err(), "empty LVLD");
+}
