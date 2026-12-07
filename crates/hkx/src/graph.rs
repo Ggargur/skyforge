@@ -1,0 +1,1391 @@
+//! Running a behavior project: which clips an actor plays, at what time
+//! and weight.
+//!
+//! A [`Project`] is the static part, shared by every actor of a project:
+//! its character, its behavior graphs (the root behavior and every graph
+//! a [`NodeKind::Reference`] reaches), one table of variables and one of
+//! events for all of them (graphs share a variable or event by name, the
+//! way the root behavior hands its variables to the graphs it
+//! references), each clip's animation (an index into
+//! [`CharacterData::animations`]) and length.
+//!
+//! An [`Instance`] is one actor's state: variable values, the current
+//! state of each active state machine, clip times. [`Instance::update`]
+//! walks the active generators from the root and returns the clips to
+//! blend ([`ClipSample`]):
+//!
+//! * **State machines** start in their start state (`startStateId`, or
+//!   the variable bound to it, or the nested state a transition into
+//!   their parent asked for). Events sent since the last update are
+//!   offered to each active state machine, parents first: the current
+//!   state's transitions, then the wildcard transitions, in order; the
+//!   first whose event matches and whose condition (an expression over
+//!   the variables, [`Expr`]) holds is taken. A transition with a
+//!   blending effect fades the old state out over its duration. Entering
+//!   a state sends its enter events, leaving it its exit events (next
+//!   update). A state machine just activated sees no events this update.
+//! * **Clips** advance by `dt` times their playback speed from their
+//!   start time; looping clips wrap, single-play clips hold their last
+//!   frame. A clip's triggers send their event when its time passes
+//!   them.
+//! * **Blenders**: a parametric blender places its children on the
+//!   parameter axis at their weights and blends the two around the
+//!   parameter (cyclic ones wrap between the cyclic bounds); others
+//!   blend children by weight. A synchronised blender plays its children
+//!   at one shared phase, advancing at the weighted mean of their cycle
+//!   lengths (a walk and a run blended keep their feet in step).
+//! * **Selectors** play the generator their (bound) index picks;
+//!   **references** play the other graph's root; **wrappers** their
+//!   generator (`BSCyclicBlendTransitionGenerator` passes its bound
+//!   `fBlendParameter` to its blender).
+//!
+//! Not done (unverified simplifications): modifiers (foot IK, look-at,
+//! offsets, event-driven modifiers...), bone weights (a non-parametric
+//! blender's children that blend only some bones are left out), transition
+//! intervals and delays, `isActive` bindings, character properties,
+//! ragdoll and the Bethesda generators' own behaviour beyond handing on
+//! their generator (bone switches play their default generator).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::animdata::Motion;
+use crate::behavior::{
+    BehaviorGraph, Blender, CharacterData, ClipMode, Node, NodeId, NodeKind, ProjectData,
+    StateMachine, Transition, blender_flags, transition_flags,
+};
+use crate::error::{HkxError, Result};
+
+/// Clips returned by one update at most (the heaviest are kept).
+pub const MAX_CLIPS: usize = 8;
+/// Generators walked per update at most (a guard against cycles).
+const MAX_VISITS: usize = 4096;
+/// Nesting of generators walked at most.
+const MAX_DEPTH: usize = 96;
+/// Children below this weight are not played.
+const MIN_WEIGHT: f32 = 1e-3;
+/// Length assumed for a clip whose length is unknown (seconds).
+const UNKNOWN_LENGTH: f32 = 1.0;
+
+/// A clip to blend: an animation of the character at a time and weight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipSample {
+    /// Index into [`CharacterData::animations`].
+    pub animation: u32,
+    /// Local time in the animation (seconds).
+    pub time: f32,
+    pub weight: f32,
+}
+
+/// A variable of a [`Project`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectVariable {
+    pub name: String,
+    pub initial: f32,
+}
+
+/// A parsed condition expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Number(f32),
+    /// A project variable.
+    Var(u16),
+    /// A name no graph defines (reads 0).
+    Unknown,
+    Not(Box<Expr>),
+    Neg(Box<Expr>),
+    Bin(Op, Box<Expr>, Box<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Or,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl Expr {
+    /// Parses `text` (identifiers, numbers, `! - && || == != < <= > >=
+    /// + - * /` and parentheses), resolving names with `var`; `None` for
+    /// text that does not parse.
+    pub fn parse(text: &str, var: &dyn Fn(&str) -> Option<u16>) -> Option<Expr> {
+        let tokens = tokenize(text)?;
+        let mut p = Parser {
+            tokens: &tokens,
+            at: 0,
+            var,
+        };
+        let e = p.or()?;
+        (p.at == tokens.len()).then_some(e)
+    }
+
+    pub fn eval(&self, vars: &[f32]) -> f32 {
+        let b = |x: bool| if x { 1.0 } else { 0.0 };
+        match self {
+            Expr::Number(n) => *n,
+            Expr::Var(v) => vars.get(usize::from(*v)).copied().unwrap_or(0.0),
+            Expr::Unknown => 0.0,
+            Expr::Not(e) => b(e.eval(vars) == 0.0),
+            Expr::Neg(e) => -e.eval(vars),
+            Expr::Bin(op, l, r) => {
+                let x = l.eval(vars);
+                match op {
+                    Op::Or => b(x != 0.0 || r.eval(vars) != 0.0),
+                    Op::And => b(x != 0.0 && r.eval(vars) != 0.0),
+                    _ => {
+                        let y = r.eval(vars);
+                        match op {
+                            Op::Eq => b(x == y),
+                            Op::Ne => b(x != y),
+                            Op::Lt => b(x < y),
+                            Op::Le => b(x <= y),
+                            Op::Gt => b(x > y),
+                            Op::Ge => b(x >= y),
+                            Op::Add => x + y,
+                            Op::Sub => x - y,
+                            Op::Mul => x * y,
+                            Op::Div if y != 0.0 => x / y,
+                            _ => 0.0,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Num(f32),
+    Ident(String),
+    Sym(&'static str),
+}
+
+fn tokenize(text: &str) -> Option<Vec<Token>> {
+    const SYMS: [&str; 16] = [
+        "&&", "||", "==", "!=", "<=", ">=", "<", ">", "!", "(", ")", "+", "-", "*", "/", "=",
+    ];
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c.is_ascii_digit() || c == b'.' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                i += 1;
+            }
+            out.push(Token::Num(text[start..i].parse().ok()?));
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            out.push(Token::Ident(text[start..i].to_owned()));
+        } else {
+            let s = SYMS.iter().find(|s| text[i..].starts_with(**s))?;
+            // A lone `=` compares like `==`.
+            out.push(Token::Sym(if *s == "=" { "==" } else { s }));
+            i += s.len();
+        }
+        if out.len() > 256 {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+struct Parser<'t, 'v> {
+    tokens: &'t [Token],
+    at: usize,
+    var: &'v dyn Fn(&str) -> Option<u16>,
+}
+
+impl Parser<'_, '_> {
+    fn eat(&mut self, s: &str) -> bool {
+        if matches!(self.tokens.get(self.at), Some(Token::Sym(x)) if *x == s) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn binary(&mut self, ops: &[(&str, Op)], next: fn(&mut Self) -> Option<Expr>) -> Option<Expr> {
+        let mut l = next(self)?;
+        'outer: loop {
+            for (s, op) in ops {
+                if self.eat(s) {
+                    let r = next(self)?;
+                    l = Expr::Bin(*op, Box::new(l), Box::new(r));
+                    continue 'outer;
+                }
+            }
+            return Some(l);
+        }
+    }
+
+    fn or(&mut self) -> Option<Expr> {
+        self.binary(&[("||", Op::Or)], Self::and)
+    }
+
+    fn and(&mut self) -> Option<Expr> {
+        self.binary(&[("&&", Op::And)], Self::cmp)
+    }
+
+    fn cmp(&mut self) -> Option<Expr> {
+        self.binary(
+            &[
+                ("==", Op::Eq),
+                ("!=", Op::Ne),
+                ("<=", Op::Le),
+                (">=", Op::Ge),
+                ("<", Op::Lt),
+                (">", Op::Gt),
+            ],
+            Self::sum,
+        )
+    }
+
+    fn sum(&mut self) -> Option<Expr> {
+        self.binary(&[("+", Op::Add), ("-", Op::Sub)], Self::product)
+    }
+
+    fn product(&mut self) -> Option<Expr> {
+        self.binary(&[("*", Op::Mul), ("/", Op::Div)], Self::unary)
+    }
+
+    fn unary(&mut self) -> Option<Expr> {
+        if self.eat("!") {
+            return Some(Expr::Not(Box::new(self.unary()?)));
+        }
+        if self.eat("-") {
+            return Some(Expr::Neg(Box::new(self.unary()?)));
+        }
+        if self.eat("(") {
+            let e = self.or()?;
+            return self.eat(")").then_some(e);
+        }
+        let t = self.tokens.get(self.at)?;
+        self.at += 1;
+        match t {
+            Token::Num(n) => Some(Expr::Number(*n)),
+            Token::Ident(s) if s.eq_ignore_ascii_case("true") => Some(Expr::Number(1.0)),
+            Token::Ident(s) if s.eq_ignore_ascii_case("false") => Some(Expr::Number(0.0)),
+            Token::Ident(s) => Some((self.var)(s).map_or(Expr::Unknown, Expr::Var)),
+            Token::Sym(_) => None,
+        }
+    }
+}
+
+/// Lowercase, backslash-separated: how behavior paths are compared.
+pub fn normalize(path: &str) -> String {
+    path.replace('/', "\\").to_ascii_lowercase()
+}
+
+/// The key under which an animation path is looked up: lowercase, and
+/// without a `male\` or `female\` folder (the male and female character
+/// files list the same animations, index for index, with the sex folder
+/// as the only difference; graphs name the male ones).
+fn animation_key(path: &str) -> String {
+    let p = normalize(path);
+    p.split('\\')
+        .filter(|s| *s != "male" && *s != "female")
+        .collect::<Vec<_>>()
+        .join("\\")
+}
+
+/// Per graph data of a [`Project`].
+#[derive(Debug, Clone, Default)]
+struct GraphData {
+    /// Local variable → project variable.
+    vars: Vec<u16>,
+    /// Local event → project event.
+    events: Vec<u16>,
+    /// Node → animation index (clips only; `u32::MAX`: not found).
+    animations: Vec<u32>,
+    /// Node → referenced graph (references only).
+    references: Vec<Option<u16>>,
+    /// Node → condition of each transition, by state index then
+    /// transition index, then wildcards (state machines only).
+    conditions: Vec<Vec<Vec<Option<Arc<Expr>>>>>,
+    /// Node → `(local time, project event)` of the clip's animation data
+    /// triggers (the animation's annotations; empty when unknown).
+    annotations: Vec<Vec<(f32, u16)>>,
+}
+
+/// The static part of a behavior project (see the module docs).
+#[derive(Debug, Clone, Default)]
+pub struct Project {
+    pub character: CharacterData,
+    /// `[0]` is the root behavior.
+    pub graphs: Vec<BehaviorGraph>,
+    /// Normalised behavior path of each graph (relative to the project).
+    pub graph_paths: Vec<String>,
+    pub variables: Vec<ProjectVariable>,
+    pub events: Vec<String>,
+    var_index: HashMap<String, u16>,
+    event_index: HashMap<String, u16>,
+    data: Vec<GraphData>,
+    /// Length (seconds at speed 1) of each animation, 0 when unknown.
+    lengths: Vec<f32>,
+    /// Expressions that did not parse (treated as false).
+    pub bad_conditions: usize,
+    /// Folder of the project file (normalised VFS path ending in `/`,
+    /// empty when built by hand).
+    pub folder: String,
+    /// Root motion of each animation, when known ([`Project::load`]).
+    motions: Vec<Option<Arc<Motion>>>,
+}
+
+/// Behavior graphs a project may load at most.
+const MAX_GRAPHS: usize = 64;
+
+/// A VFS path: lowercase, forward slashes.
+fn vfs_path(p: &str) -> String {
+    p.replace('\\', "/").to_ascii_lowercase()
+}
+
+impl Project {
+    /// Builds a project from its character and graphs (`(path, graph)`,
+    /// the root behavior first; paths relative to the project, as
+    /// references name them).
+    pub fn new(character: CharacterData, graphs: Vec<(String, BehaviorGraph)>) -> Project {
+        let mut p = Project {
+            character,
+            ..Project::default()
+        };
+        for (path, g) in graphs {
+            p.graph_paths.push(normalize(&path));
+            p.graphs.push(g);
+        }
+        let by_key: HashMap<String, u32> = p
+            .character
+            .animations
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (animation_key(a), i as u32))
+            .collect();
+        p.lengths = vec![0.0; p.character.animations.len()];
+        let graph_index: HashMap<String, u16> = p
+            .graph_paths
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i as u16))
+            .collect();
+        let mut exprs: HashMap<String, Option<Arc<Expr>>> = HashMap::new();
+        let mut data = Vec::with_capacity(p.graphs.len());
+        for g in &p.graphs {
+            let mut d = GraphData::default();
+            for v in &g.variables {
+                let key = v.name.to_ascii_lowercase();
+                let next = p.variables.len() as u16;
+                let id = *p.var_index.entry(key).or_insert_with(|| {
+                    p.variables.push(ProjectVariable {
+                        name: v.name.clone(),
+                        initial: v.initial,
+                    });
+                    next
+                });
+                d.vars.push(id);
+            }
+            for e in &g.events {
+                let key = e.to_ascii_lowercase();
+                let next = p.events.len() as u16;
+                let id = *p.event_index.entry(key).or_insert_with(|| {
+                    p.events.push(e.clone());
+                    next
+                });
+                d.events.push(id);
+            }
+            data.push(d);
+        }
+        for (g, d) in p.graphs.iter().zip(&mut data) {
+            for n in &g.nodes {
+                d.animations.push(match &n.kind {
+                    NodeKind::Clip(c) => by_key
+                        .get(&animation_key(&c.animation))
+                        .copied()
+                        .unwrap_or(u32::MAX),
+                    _ => u32::MAX,
+                });
+                d.references.push(match &n.kind {
+                    NodeKind::Reference { behavior } => {
+                        graph_index.get(&normalize(behavior)).copied()
+                    }
+                    _ => None,
+                });
+                d.conditions.push(match &n.kind {
+                    NodeKind::StateMachine(sm) => {
+                        let mut parse = |ts: &[Transition]| -> Vec<Option<Arc<Expr>>> {
+                            ts.iter()
+                                .map(|t| {
+                                    let text = t.condition.as_ref()?;
+                                    exprs
+                                        .entry(text.clone())
+                                        .or_insert_with(|| {
+                                            let var = |s: &str| {
+                                                p.var_index.get(&s.to_ascii_lowercase()).copied()
+                                            };
+                                            Expr::parse(text, &var).map(Arc::new)
+                                        })
+                                        .clone()
+                                })
+                                .collect()
+                        };
+                        let mut v: Vec<_> =
+                            sm.states.iter().map(|s| parse(&s.transitions)).collect();
+                        v.push(parse(&sm.wildcard));
+                        v
+                    }
+                    _ => Vec::new(),
+                });
+            }
+        }
+        p.bad_conditions = exprs.values().filter(|e| e.is_none()).count();
+        p.data = data;
+        p
+    }
+
+    /// Loads the project file `path` (a VFS path such as
+    /// `meshes/actors/character/defaultmale.hkx`) with `read`: its first
+    /// character, the character's root behavior and every behavior it
+    /// references, and the clip lengths and root motion of the
+    /// project's animation data ([`crate::animdata`];
+    /// `meshes/animationdata/<project>.txt` and
+    /// `boundanims/anims_<project>.txt`, optional).
+    pub fn load(path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Project> {
+        let path = vfs_path(path);
+        let folder = path
+            .rfind('/')
+            .map_or(String::new(), |i| path[..=i].to_owned());
+        let missing = |what: &'static str| HkxError::Missing(what);
+        let project = ProjectData::parse(&read(&path).ok_or(missing("project file"))?)?;
+        let char_path = project
+            .characters
+            .first()
+            .ok_or(missing("character in the project"))?;
+        let character = CharacterData::parse(
+            &read(&format!("{folder}{}", vfs_path(char_path))).ok_or(missing("character file"))?,
+        )?;
+        let mut graphs: Vec<(String, BehaviorGraph)> = Vec::new();
+        let mut queue = vec![character.behavior.clone()];
+        while let Some(rel) = queue.pop() {
+            if graphs.len() >= MAX_GRAPHS
+                || graphs.iter().any(|(p, _)| normalize(p) == normalize(&rel))
+            {
+                continue;
+            }
+            let Some(bytes) = read(&format!("{folder}{}", vfs_path(&rel))) else {
+                if graphs.is_empty() {
+                    return Err(missing("root behavior"));
+                }
+                continue;
+            };
+            let g = BehaviorGraph::parse(&bytes)?;
+            queue.extend(g.references().map(str::to_owned));
+            graphs.push((rel, g));
+        }
+        let mut p = Project::new(character, graphs);
+        p.folder = folder;
+        let stem = path
+            .rsplit('/')
+            .next()
+            .and_then(|f| f.strip_suffix(".hkx"))
+            .unwrap_or_default();
+        let text = |p: String| read(&p).map(|b| String::from_utf8_lossy(&b).into_owned());
+        if let (Some(clips), Some(motion)) = (
+            text(format!("meshes/animationdata/{stem}.txt")),
+            text(format!("meshes/animationdata/boundanims/anims_{stem}.txt")),
+        ) {
+            let clips = crate::animdata::parse_project(&clips)?;
+            let by_name = clips.by_name();
+            let motion = crate::animdata::parse_motion(&motion)?;
+            let mut shared: HashMap<u32, Arc<Motion>> = HashMap::new();
+            let mut found = Vec::new();
+            let mut notes = Vec::new();
+            for (gi, g) in p.graphs.iter().enumerate() {
+                for (ni, n) in g.nodes.iter().enumerate() {
+                    let Some(info) = by_name
+                        .get(&n.name.to_ascii_lowercase())
+                        .and_then(|&i| clips.clips.get(i))
+                    else {
+                        continue;
+                    };
+                    let events: Vec<(f32, u16)> = info
+                        .triggers
+                        .iter()
+                        .filter_map(|(e, t)| Some((*t, p.event(e)?)))
+                        .collect();
+                    if !events.is_empty() {
+                        notes.push((gi, ni, events));
+                    }
+                    let (Some(anim), Some(m)) = (
+                        p.clip_animation(gi as u16, ni as NodeId),
+                        motion.get(&info.id),
+                    ) else {
+                        continue;
+                    };
+                    let m = shared.entry(info.id).or_insert_with(|| Arc::new(m.clone()));
+                    found.push((anim, Arc::clone(m)));
+                }
+            }
+            for (gi, ni, events) in notes {
+                if let Some(d) = p.data.get_mut(gi) {
+                    d.annotations.resize(d.animations.len(), Vec::new());
+                    d.annotations[ni] = events;
+                }
+            }
+            p.motions = vec![None; p.character.animations.len()];
+            for (anim, m) in found {
+                p.set_length(anim as usize, m.duration);
+                p.motions[anim as usize] = Some(m);
+            }
+        }
+        Ok(p)
+    }
+
+    /// VFS path of the rig (the character's Havok skeleton).
+    pub fn rig_path(&self) -> String {
+        format!("{}{}", self.folder, vfs_path(&self.character.rig))
+    }
+
+    /// VFS path of the animation `index`.
+    pub fn animation_path(&self, index: u32) -> Option<String> {
+        let a = self.character.animations.get(index as usize)?;
+        Some(format!("{}{}", self.folder, vfs_path(a)))
+    }
+
+    /// Root motion of the animation `index`, when the animation data
+    /// gives it.
+    pub fn motion(&self, index: u32) -> Option<&Motion> {
+        self.motions.get(index as usize)?.as_deref()
+    }
+
+    /// Sets the length (seconds at speed 1) of the animation `index`.
+    pub fn set_length(&mut self, index: usize, seconds: f32) {
+        if let Some(l) = self.lengths.get_mut(index) {
+            *l = seconds.max(0.0);
+        }
+    }
+
+    /// The length of the animation `index` (0 when unknown).
+    pub fn length(&self, index: u32) -> f32 {
+        self.lengths.get(index as usize).copied().unwrap_or(0.0)
+    }
+
+    /// Index of the animation `path` (case-insensitive, either sex's
+    /// folder).
+    pub fn animation(&self, path: &str) -> Option<u32> {
+        let key = animation_key(path);
+        self.character
+            .animations
+            .iter()
+            .position(|a| animation_key(a) == key)
+            .map(|i| i as u32)
+    }
+
+    pub fn variable(&self, name: &str) -> Option<u16> {
+        self.var_index.get(&name.to_ascii_lowercase()).copied()
+    }
+
+    pub fn event(&self, name: &str) -> Option<u16> {
+        self.event_index.get(&name.to_ascii_lowercase()).copied()
+    }
+
+    /// The animation of a clip node.
+    fn clip_animation(&self, graph: u16, node: NodeId) -> Option<u32> {
+        let a = *self
+            .data
+            .get(usize::from(graph))?
+            .animations
+            .get(node as usize)?;
+        (a != u32::MAX).then_some(a)
+    }
+
+    fn node(&self, graph: u16, node: NodeId) -> Option<&Node> {
+        self.graphs.get(usize::from(graph))?.node(node)
+    }
+}
+
+/// A state machine fading out an old state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fade {
+    state: i32,
+    elapsed: f32,
+    duration: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Rt {
+    Machine { current: i32, fade: Option<Fade> },
+    Clip { time: f32 },
+    Blend { phase: f32 },
+    Plain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Slot {
+    /// Update in which the node was last walked.
+    seen: u32,
+    rt: Rt,
+}
+
+fn key(graph: u16, node: NodeId) -> u64 {
+    (u64::from(graph) << 32) | u64::from(node)
+}
+
+/// One actor's behavior state (see the module docs).
+#[derive(Debug, Clone, Default)]
+pub struct Instance {
+    vars: Vec<f32>,
+    slots: HashMap<u64, Slot>,
+    /// Events for the next update.
+    pending: Vec<u16>,
+    /// Events of this update.
+    events: Vec<u16>,
+    /// Nested states asked for by transitions: state machine → state.
+    nested: HashMap<u64, i32>,
+    tick: u32,
+    visits: usize,
+    out: Vec<ClipSample>,
+}
+
+/// What a walk hands down to a generator.
+#[derive(Debug, Clone, Copy)]
+struct Ctx {
+    dt: f32,
+    weight: f32,
+    /// Phase (0..1) of a synchronising blender above.
+    sync: Option<f32>,
+    /// Blend parameter set by a wrapper above.
+    param: Option<f32>,
+    depth: usize,
+}
+
+impl Instance {
+    pub fn new(p: &Project) -> Instance {
+        Instance {
+            vars: p.variables.iter().map(|v| v.initial).collect(),
+            ..Instance::default()
+        }
+    }
+
+    pub fn get(&self, var: u16) -> f32 {
+        self.vars.get(usize::from(var)).copied().unwrap_or(0.0)
+    }
+
+    pub fn set(&mut self, var: u16, value: f32) {
+        if let Some(v) = self.vars.get_mut(usize::from(var)) {
+            *v = value;
+        }
+    }
+
+    /// Sets the variable `name` if the project has it.
+    pub fn set_named(&mut self, p: &Project, name: &str, value: f32) {
+        if let Some(v) = p.variable(name) {
+            self.set(v, value);
+        }
+    }
+
+    /// Sends `event` for the next update.
+    pub fn send(&mut self, event: u16) {
+        if self.pending.len() < 64 {
+            self.pending.push(event);
+        }
+    }
+
+    /// Sends the event `name` if the project has it; false otherwise.
+    pub fn send_named(&mut self, p: &Project, name: &str) -> bool {
+        p.event(name).map(|e| self.send(e)).is_some()
+    }
+
+    /// The clips of the last update.
+    pub fn clips(&self) -> &[ClipSample] {
+        &self.out
+    }
+
+    /// Names of the current states of the active state machines, root
+    /// first (for tests and debugging).
+    pub fn active_states(&self, p: &Project) -> Vec<String> {
+        let mut out: Vec<(u64, String)> = self
+            .slots
+            .iter()
+            .filter_map(|(k, s)| {
+                let Rt::Machine { current, .. } = s.rt else {
+                    return None;
+                };
+                let node = p.node((k >> 32) as u16, *k as u32)?;
+                let NodeKind::StateMachine(sm) = &node.kind else {
+                    return None;
+                };
+                let st = sm.state_index(current).map(|i| &sm.states[i])?;
+                Some((*k, st.name.clone()))
+            })
+            .collect();
+        out.sort();
+        out.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// Advances `dt` seconds: delivers the events sent since the last
+    /// update, walks the active generators and returns the clips to
+    /// blend (weights summing to 1; empty when nothing plays).
+    pub fn update(&mut self, p: &Project, dt: f32) -> &[ClipSample] {
+        self.tick = self.tick.wrapping_add(1);
+        self.events.clear();
+        std::mem::swap(&mut self.events, &mut self.pending);
+        self.out.clear();
+        self.visits = 0;
+        if let Some(root) = p.graphs.first().and_then(|g| g.root) {
+            let ctx = Ctx {
+                dt: dt.max(0.0),
+                weight: 1.0,
+                sync: None,
+                param: None,
+                depth: 0,
+            };
+            self.walk(p, 0, root, ctx);
+        }
+        let tick = self.tick;
+        self.slots.retain(|_, s| s.seen == tick);
+        self.nested.clear();
+        // One sample per animation and time (synchronised clips of one
+        // animation at several speeds play it at one time).
+        let mut i = 0;
+        while i < self.out.len() {
+            let c = self.out[i];
+            if let Some(j) = self.out[..i]
+                .iter()
+                .position(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
+            {
+                self.out[j].weight += c.weight;
+                self.out.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        // Heaviest first, at most MAX_CLIPS, weights summing to 1.
+        self.out.sort_by(|a, b| {
+            b.weight
+                .partial_cmp(&a.weight)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        self.out.truncate(MAX_CLIPS);
+        let total: f32 = self.out.iter().map(|c| c.weight).sum();
+        if total > 0.0 {
+            for c in &mut self.out {
+                c.weight /= total;
+            }
+        }
+        &self.out
+    }
+
+    /// Whether the node `k` was walked in the previous update (or
+    /// already in this one).
+    fn is_active(&self, k: u64) -> bool {
+        let tick = self.tick;
+        self.slots
+            .get(&k)
+            .is_some_and(|s| s.seen == tick || s.seen == tick.wrapping_sub(1))
+    }
+
+    /// The slot of a node, and whether it was walked in the previous
+    /// update (or already in this one).
+    fn slot(&mut self, k: u64, fresh: Rt) -> (&mut Slot, bool) {
+        let tick = self.tick;
+        let prev = tick.wrapping_sub(1);
+        let e = self.slots.entry(k).or_insert(Slot { seen: 0, rt: fresh });
+        let active = e.seen == tick || e.seen == prev;
+        if !active {
+            e.rt = fresh;
+        }
+        e.seen = tick;
+        (e, active)
+    }
+
+    fn bound(&self, p: &Project, graph: u16, node: &Node, member: &str) -> Option<f32> {
+        let b = node.binding(member)?;
+        let var = *p
+            .data
+            .get(usize::from(graph))?
+            .vars
+            .get(usize::try_from(b.variable).ok()?)?;
+        let v = self.get(var);
+        Some(if b.bit >= 0 {
+            ((v as i32 >> b.bit) & 1) as f32
+        } else {
+            v
+        })
+    }
+
+    fn walk(&mut self, p: &Project, graph: u16, id: NodeId, ctx: Ctx) {
+        self.visits += 1;
+        if self.visits > MAX_VISITS || ctx.depth > MAX_DEPTH || ctx.weight < MIN_WEIGHT * 0.1 {
+            return;
+        }
+        let Some(node) = p.node(graph, id) else {
+            return;
+        };
+        let inner = Ctx {
+            depth: ctx.depth + 1,
+            ..ctx
+        };
+        match &node.kind {
+            NodeKind::StateMachine(sm) => self.machine(p, graph, id, node, sm, inner),
+            NodeKind::Clip(_) => self.clip(p, graph, id, node, ctx),
+            NodeKind::Blender(b) => self.blender(p, graph, id, node, b, inner),
+            NodeKind::Selector {
+                generators,
+                selected,
+            } => {
+                self.slot(key(graph, id), Rt::Plain);
+                let i = self
+                    .bound(p, graph, node, "selectedGeneratorIndex")
+                    .map_or(i32::from(*selected), |v| v as i32);
+                let pick = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| generators.get(i))
+                    .or(generators.first())
+                    .copied()
+                    .flatten();
+                if let Some(c) = pick {
+                    self.walk(
+                        p,
+                        graph,
+                        c,
+                        Ctx {
+                            param: None,
+                            ..inner
+                        },
+                    );
+                }
+            }
+            NodeKind::Reference { .. } => {
+                self.slot(key(graph, id), Rt::Plain);
+                let target = p
+                    .data
+                    .get(usize::from(graph))
+                    .and_then(|d| d.references.get(id as usize).copied().flatten());
+                if let Some(g) = target
+                    && let Some(root) = p.graphs.get(usize::from(g)).and_then(|g| g.root)
+                {
+                    self.walk(
+                        p,
+                        g,
+                        root,
+                        Ctx {
+                            param: None,
+                            ..inner
+                        },
+                    );
+                }
+            }
+            NodeKind::Wrapper { generator } => {
+                self.slot(key(graph, id), Rt::Plain);
+                let param = self.bound(p, graph, node, "fBlendParameter").or(ctx.param);
+                if let Some(c) = generator {
+                    self.walk(p, graph, *c, Ctx { param, ..inner });
+                }
+            }
+            NodeKind::Other => {}
+        }
+    }
+
+    fn machine(
+        &mut self,
+        p: &Project,
+        graph: u16,
+        id: NodeId,
+        node: &Node,
+        sm: &StateMachine,
+        ctx: Ctx,
+    ) {
+        let k = key(graph, id);
+        let start = if self.is_active(k) {
+            0
+        } else {
+            let asked = self
+                .nested
+                .remove(&k)
+                .or_else(|| self.bound(p, graph, node, "startStateId").map(|v| v as i32));
+            asked
+                .filter(|s| sm.state_index(*s).is_some())
+                .or_else(|| sm.state_index(sm.start_state).map(|_| sm.start_state))
+                .or_else(|| sm.states.first().map(|s| s.id))
+                .unwrap_or(0)
+        };
+        let (slot, active) = self.slot(
+            k,
+            Rt::Machine {
+                current: start,
+                fade: None,
+            },
+        );
+        let Rt::Machine {
+            mut current,
+            mut fade,
+        } = slot.rt
+        else {
+            return;
+        };
+        if !active && let Some(i) = sm.state_index(current) {
+            self.raise(p, graph, &sm.states[i].enter_events);
+        }
+        if active {
+            if let Some(t) = self.pick_transition(p, graph, id, sm, current) {
+                let from = current;
+                current = t.to_state;
+                fade = t.blend.filter(|d| *d > 0.0).map(|duration| Fade {
+                    state: from,
+                    elapsed: 0.0,
+                    duration,
+                });
+                if let Some(i) = sm.state_index(from) {
+                    self.raise(p, graph, &sm.states[i].exit_events);
+                }
+                if let Some(i) = sm.state_index(current) {
+                    self.raise(p, graph, &sm.states[i].enter_events);
+                    if t.flags & transition_flags::TO_NESTED_STATE_ID_IS_VALID != 0
+                        && let Some(g) = sm.states[i].generator
+                        && let Some(inner) = self.first_machine(p, graph, g)
+                    {
+                        self.nested.insert(inner, t.to_nested_state);
+                    }
+                }
+            } else if let Some(f) = &mut fade {
+                f.elapsed += ctx.dt;
+            }
+        }
+        if fade.is_some_and(|f| f.elapsed >= f.duration || f.state == current) {
+            fade = None;
+        }
+        if let Some(s) = self.slots.get_mut(&k) {
+            s.rt = Rt::Machine { current, fade };
+        }
+        let gen_of = |state: i32| sm.state_index(state).and_then(|i| sm.states[i].generator);
+        let new_weight = fade.map_or(1.0, |f| (f.elapsed / f.duration).clamp(0.0, 1.0));
+        if let Some(f) = fade
+            && let Some(g) = gen_of(f.state)
+        {
+            self.walk(
+                p,
+                graph,
+                g,
+                Ctx {
+                    weight: ctx.weight * (1.0 - new_weight),
+                    param: None,
+                    ..ctx
+                },
+            );
+        }
+        if let Some(g) = gen_of(current) {
+            self.walk(
+                p,
+                graph,
+                g,
+                Ctx {
+                    weight: ctx.weight * new_weight,
+                    param: None,
+                    ..ctx
+                },
+            );
+        }
+    }
+
+    /// The transition the current state takes this update, if any.
+    fn pick_transition<'s>(
+        &self,
+        p: &Project,
+        graph: u16,
+        id: NodeId,
+        sm: &'s StateMachine,
+        current: i32,
+    ) -> Option<&'s Transition> {
+        let data = p.data.get(usize::from(graph))?;
+        let conds = data.conditions.get(id as usize)?;
+        let si = sm.state_index(current)?;
+        let lists = [
+            (&sm.states[si].transitions, conds.get(si)),
+            (&sm.wildcard, conds.last()),
+        ];
+        let holds = |t: &Transition, c: Option<&Option<Arc<Expr>>>| {
+            if t.flags & transition_flags::DISABLE_CONDITION != 0 || t.condition.is_none() {
+                return true;
+            }
+            c.and_then(|c| c.as_ref())
+                .is_some_and(|e| e.eval(&self.vars) != 0.0)
+        };
+        let ok = |t: &Transition| {
+            t.flags & transition_flags::DISABLED == 0
+                && sm.state_index(t.to_state).is_some()
+                && (t.to_state != current
+                    || t.flags
+                        & transition_flags::ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE
+                        != 0)
+        };
+        for &ev in &self.events {
+            for (list, c) in lists {
+                for (i, t) in list.iter().enumerate() {
+                    let local = usize::try_from(t.event).ok();
+                    let matches = local.and_then(|l| data.events.get(l)) == Some(&ev);
+                    if matches && ok(t) && holds(t, c.and_then(|c| c.get(i))) {
+                        return Some(t);
+                    }
+                }
+            }
+        }
+        // Transitions taken on their condition alone.
+        for (list, c) in lists {
+            for (i, t) in list.iter().enumerate() {
+                if t.event < 0
+                    && t.condition.is_some()
+                    && t.flags & transition_flags::DISABLE_CONDITION == 0
+                    && ok(t)
+                    && holds(t, c.and_then(|c| c.get(i)))
+                {
+                    return Some(t);
+                }
+            }
+        }
+        None
+    }
+
+    /// The first state machine at or below `id` through wrappers,
+    /// selectors and references.
+    fn first_machine(&self, p: &Project, graph: u16, id: NodeId) -> Option<u64> {
+        let (mut graph, mut id) = (graph, id);
+        for _ in 0..MAX_DEPTH {
+            let node = p.node(graph, id)?;
+            match &node.kind {
+                NodeKind::StateMachine(_) => return Some(key(graph, id)),
+                NodeKind::Wrapper { generator } => id = (*generator)?,
+                NodeKind::Selector {
+                    generators,
+                    selected,
+                } => {
+                    let i = self
+                        .bound(p, graph, node, "selectedGeneratorIndex")
+                        .map_or(i32::from(*selected), |v| v as i32);
+                    id = usize::try_from(i)
+                        .ok()
+                        .and_then(|i| generators.get(i))
+                        .or(generators.first())
+                        .copied()
+                        .flatten()?;
+                }
+                NodeKind::Reference { .. } => {
+                    let g = p
+                        .data
+                        .get(usize::from(graph))?
+                        .references
+                        .get(id as usize)?
+                        .as_ref()?;
+                    graph = *g;
+                    id = p.graphs.get(usize::from(graph))?.root?;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn raise(&mut self, p: &Project, graph: u16, events: &[i32]) {
+        let Some(d) = p.data.get(usize::from(graph)) else {
+            return;
+        };
+        for &e in events {
+            if let Some(&g) = usize::try_from(e).ok().and_then(|e| d.events.get(e)) {
+                self.send(g);
+            }
+        }
+    }
+
+    /// A clip's length after cropping, at speed 1.
+    fn clip_length(p: &Project, graph: u16, id: NodeId, node: &Node) -> f32 {
+        let NodeKind::Clip(c) = &node.kind else {
+            return UNKNOWN_LENGTH;
+        };
+        let full = p
+            .clip_animation(graph, id)
+            .map(|a| p.length(a))
+            .filter(|l| *l > 0.0)
+            .unwrap_or(UNKNOWN_LENGTH);
+        (full - c.crop_start.max(0.0) - c.crop_end.max(0.0)).max(1e-3)
+    }
+
+    fn clip(&mut self, p: &Project, graph: u16, id: NodeId, node: &Node, ctx: Ctx) {
+        let NodeKind::Clip(c) = &node.kind else {
+            return;
+        };
+        let len = Self::clip_length(p, graph, id, node);
+        let start = c.start_time.clamp(0.0, len);
+        let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
+        let Rt::Clip { time: before } = slot.rt else {
+            return;
+        };
+        let raw = match ctx.sync {
+            Some(phase) => phase * len,
+            // Activated this update: from its start time.
+            None if !active => start + ctx.dt * c.playback_speed,
+            None => before + ctx.dt * c.playback_speed,
+        };
+        let time = match c.mode {
+            ClipMode::SinglePlay => raw.clamp(0.0, len),
+            ClipMode::PingPong => {
+                let t = raw.rem_euclid(2.0 * len);
+                if t > len { 2.0 * len - t } else { t }
+            }
+            _ => {
+                if ctx.sync.is_some() {
+                    raw.clamp(0.0, len)
+                } else {
+                    raw.rem_euclid(len)
+                }
+            }
+        };
+        slot.rt = Rt::Clip { time };
+        // Triggers passed since the last update (the first update fires
+        // those at the start time).
+        let notes = p
+            .data
+            .get(usize::from(graph))
+            .and_then(|d| d.annotations.get(id as usize))
+            .map_or(&[][..], Vec::as_slice);
+        if !c.triggers.is_empty() || !notes.is_empty() {
+            let from = if active { before } else { start - 1e-4 };
+            let to = raw;
+            let looping = !matches!(c.mode, ClipMode::SinglePlay) && ctx.sync.is_none();
+            let passed = |at: f32| {
+                if looping && len > 0.0 {
+                    // Unwrapped times: any lap's copy of the trigger.
+                    let lap = ((to - at) / len).floor();
+                    let last = at + lap * len;
+                    last > from && last <= to
+                } else {
+                    at > from && at <= to
+                }
+            };
+            let mut fire = Vec::new();
+            for t in &c.triggers {
+                let at = if t.relative_to_end {
+                    len + t.local_time
+                } else {
+                    t.local_time
+                };
+                if passed(at) {
+                    fire.push(t.event);
+                }
+            }
+            self.raise(p, graph, &fire);
+            for &(at, event) in notes {
+                if passed(at - c.crop_start.max(0.0)) {
+                    self.send(event);
+                }
+            }
+        }
+        if let Some(animation) = p.clip_animation(graph, id) {
+            self.out.push(ClipSample {
+                animation,
+                time: c.crop_start.max(0.0) + time,
+                weight: ctx.weight,
+            });
+        }
+    }
+
+    /// Weights of a blender's children for parameter `param`.
+    fn child_weights(&self, p: &Project, graph: u16, b: &Blender, param: f32, out: &mut Vec<f32>) {
+        out.clear();
+        let weight_of = |c: &crate::behavior::BlenderChild| {
+            c.bindings
+                .iter()
+                .find(|x| !x.property && x.member == "weight")
+                .and_then(|x| {
+                    let d = p.data.get(usize::from(graph))?;
+                    let v = *d.vars.get(usize::try_from(x.variable).ok()?)?;
+                    Some(self.get(v))
+                })
+                .unwrap_or(c.weight)
+        };
+        let n = b.children.len();
+        out.resize(n, 0.0);
+        if n == 0 {
+            return;
+        }
+        if b.flags & blender_flags::PARAMETRIC_BLEND != 0 {
+            let mut order: Vec<(f32, usize)> = b
+                .children
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (weight_of(c), i))
+                .collect();
+            order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let cyclic = b.flags & blender_flags::IS_PARAMETRIC_BLEND_CYCLIC != 0
+                && b.max_cyclic > b.min_cyclic;
+            if cyclic {
+                let range = b.max_cyclic - b.min_cyclic;
+                let x = (param - b.min_cyclic).rem_euclid(range) + b.min_cyclic;
+                // The pair around x, wrapping from the last to the first.
+                let mut lo = order.len() - 1;
+                for (k, (pos, _)) in order.iter().enumerate() {
+                    if *pos <= x {
+                        lo = k;
+                    }
+                }
+                let hi = (lo + 1) % order.len();
+                let (a, b2) = (order[lo].0, order[hi].0);
+                let span = (b2 - a).rem_euclid(range);
+                let along = (x - a).rem_euclid(range);
+                let f = if span > 1e-6 {
+                    (along / span).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                out[order[lo].1] += 1.0 - f;
+                out[order[hi].1] += f;
+            } else {
+                let first = order[0].0;
+                let last = order[order.len() - 1].0;
+                let x = param.clamp(first, last);
+                let hi = order
+                    .iter()
+                    .position(|(pos, _)| *pos >= x)
+                    .unwrap_or(order.len() - 1);
+                let lo = hi.saturating_sub(1);
+                let (a, b2) = (order[lo].0, order[hi].0);
+                let f = if b2 - a > 1e-6 {
+                    ((x - a) / (b2 - a)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                out[order[lo].1] += 1.0 - f;
+                out[order[hi].1] += f;
+            }
+        } else {
+            // Children blending only some bones are left out (see the
+            // module docs).
+            for (o, c) in out.iter_mut().zip(&b.children) {
+                *o = if c.bone_weights {
+                    0.0
+                } else {
+                    weight_of(c).max(0.0)
+                };
+            }
+            if out.iter().all(|w| *w <= 0.0) {
+                out[0] = 1.0;
+            }
+            let total: f32 = out.iter().sum();
+            if total > 1.0 {
+                for o in out.iter_mut() {
+                    *o /= total;
+                }
+            }
+        }
+    }
+
+    fn param(&self, p: &Project, graph: u16, node: &Node, b: &Blender, ctx: &Ctx) -> f32 {
+        ctx.param
+            .or_else(|| self.bound(p, graph, node, "blendParameter"))
+            .unwrap_or(b.blend_parameter)
+    }
+
+    /// Cycle length (seconds) of a generator at its playback speed.
+    fn cycle(&self, p: &Project, graph: u16, id: NodeId, depth: usize, param: Option<f32>) -> f32 {
+        let Some(node) = p.node(graph, id) else {
+            return UNKNOWN_LENGTH;
+        };
+        if depth > 16 {
+            return UNKNOWN_LENGTH;
+        }
+        match &node.kind {
+            NodeKind::Clip(c) => {
+                Self::clip_length(p, graph, id, node) / c.playback_speed.abs().max(1e-3)
+            }
+            NodeKind::Blender(b) => {
+                let ctx = Ctx {
+                    dt: 0.0,
+                    weight: 1.0,
+                    sync: None,
+                    param,
+                    depth: 0,
+                };
+                let x = self.param(p, graph, node, b, &ctx);
+                let mut w = Vec::new();
+                self.child_weights(p, graph, b, x, &mut w);
+                let (mut sum, mut total) = (0.0, 0.0);
+                for (c, wi) in b.children.iter().zip(&w) {
+                    if *wi > MIN_WEIGHT
+                        && let Some(g) = c.generator
+                    {
+                        sum += wi * self.cycle(p, graph, g, depth + 1, None);
+                        total += wi;
+                    }
+                }
+                if total > 0.0 {
+                    sum / total
+                } else {
+                    UNKNOWN_LENGTH
+                }
+            }
+            NodeKind::Wrapper { generator: Some(g) } => {
+                let param = self.bound(p, graph, node, "fBlendParameter").or(param);
+                self.cycle(p, graph, *g, depth + 1, param)
+            }
+            _ => UNKNOWN_LENGTH,
+        }
+    }
+
+    fn blender(&mut self, p: &Project, graph: u16, id: NodeId, node: &Node, b: &Blender, ctx: Ctx) {
+        let param = self.param(p, graph, node, b, &ctx);
+        let mut weights = Vec::new();
+        self.child_weights(p, graph, b, param, &mut weights);
+        let sync = b.flags & blender_flags::SYNC != 0;
+        let (slot, active) = self.slot(key(graph, id), Rt::Blend { phase: 0.0 });
+        let Rt::Blend { phase: before } = slot.rt else {
+            return;
+        };
+        let phase = match ctx.sync {
+            Some(ph) => ph,
+            None if sync => {
+                let cycle = self.cycle(p, graph, id, 0, ctx.param).max(1e-3);
+                if active {
+                    (before + ctx.dt / cycle).rem_euclid(1.0)
+                } else {
+                    0.0
+                }
+            }
+            None => 0.0,
+        };
+        if let Some(s) = self.slots.get_mut(&key(graph, id)) {
+            s.rt = Rt::Blend { phase };
+        }
+        let child_sync = if sync { Some(phase) } else { ctx.sync };
+        for (c, w) in b.children.iter().zip(weights) {
+            if w > MIN_WEIGHT
+                && let Some(g) = c.generator
+            {
+                self.walk(
+                    p,
+                    graph,
+                    g,
+                    Ctx {
+                        weight: ctx.weight * w,
+                        sync: child_sync,
+                        param: None,
+                        ..ctx
+                    },
+                );
+            }
+        }
+    }
+}

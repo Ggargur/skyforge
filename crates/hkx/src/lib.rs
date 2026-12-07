@@ -49,17 +49,24 @@
 //! `tests/real_data.rs` (parse every `.hkx` of the animation archive,
 //! decode the humans' idle against their skeleton).
 
+pub mod animdata;
+pub mod behavior;
 pub mod classes;
 pub mod error;
+pub mod graph;
 pub mod packfile;
 pub mod quant;
 pub mod spline;
 #[cfg(any(test, feature = "writer"))]
 pub mod writer;
+#[cfg(any(test, feature = "writer"))]
+pub mod writer_behavior;
 
 pub use classes::{Animation, AnimationContainer, AnimationData, Binding, Bone, Skeleton};
 pub use error::{HkxError, Result};
 pub use packfile::Packfile;
 pub use spline::{QsTransform, SplineAnimation};
+#[cfg(test)]
+mod graph_tests;
 #[cfg(test)]
 mod tests;

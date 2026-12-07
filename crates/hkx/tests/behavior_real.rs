@@ -1,0 +1,246 @@
+//! Behavior graphs of the vanilla data; never run in CI:
+//! `SKYRIM_DATA=... cargo test -p sky-hkx --release --test behavior_real -- --ignored --nocapture`
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use sky_hkx::Packfile;
+use sky_hkx::behavior::{BehaviorGraph, NodeKind};
+use sky_hkx::graph::{Expr, Instance, Project};
+use sky_vfs::Vfs;
+
+fn vfs() -> Vfs {
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
+    Vfs::builder()
+        .archive(data.join("Skyrim - Meshes0.bsa"))
+        .archive(data.join("Skyrim - Meshes1.bsa"))
+        .archive(data.join("Skyrim - Animations.bsa"))
+        .build()
+        .expect("vfs")
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_vanilla_behavior_graph_reads() {
+    let vfs = vfs();
+    let paths: Vec<String> = vfs
+        .list("")
+        .filter(|p| p.ends_with(".hkx"))
+        .map(str::to_owned)
+        .collect();
+    let (mut graphs, mut nodes, mut failed) = (0, 0, Vec::new());
+    let mut classes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut conditions: BTreeMap<String, usize> = BTreeMap::new();
+    let t = Instant::now();
+    for p in &paths {
+        let bytes = vfs.read(p).expect("read");
+        let Ok(pf) = Packfile::parse(&bytes) else {
+            continue;
+        };
+        if pf.find("hkbBehaviorGraph").is_none() {
+            continue;
+        }
+        match BehaviorGraph::read(&pf) {
+            Ok(g) => {
+                graphs += 1;
+                nodes += g.nodes.len();
+                for n in &g.nodes {
+                    if matches!(n.kind, NodeKind::Other) {
+                        *classes.entry(n.class.clone()).or_default() += 1;
+                    }
+                    if let NodeKind::StateMachine(sm) = &n.kind {
+                        for t in sm
+                            .states
+                            .iter()
+                            .flat_map(|s| &s.transitions)
+                            .chain(&sm.wildcard)
+                        {
+                            if let Some(c) = &t.condition {
+                                *conditions.entry(c.clone()).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => failed.push(format!("{p}: {e}")),
+        }
+    }
+    println!(
+        "{graphs} graphs, {nodes} generators in {:.0?}; unread generator classes: {classes:?}",
+        t.elapsed()
+    );
+    let any = |_: &str| Some(0);
+    let bad: Vec<&String> = conditions
+        .keys()
+        .filter(|c| Expr::parse(c, &any).is_none())
+        .collect();
+    println!(
+        "{} distinct conditions, unparsed: {bad:?}",
+        conditions.len()
+    );
+    assert!(failed.is_empty(), "{failed:#?}");
+    assert!(graphs > 300, "{graphs}");
+    // One vanilla condition is not an expression ("x > .3 , < .7"): it
+    // never holds.
+    assert!(bad.len() <= 1, "{bad:?}");
+}
+
+fn load(vfs: &Vfs, path: &str) -> Project {
+    let read = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
+    let t = Instant::now();
+    let p = Project::load(path, &read).expect("project");
+    println!(
+        "{path}: {} graphs, {} variables, {} events, {} animations, loaded in {:.0?}",
+        p.graphs.len(),
+        p.variables.len(),
+        p.events.len(),
+        p.character.animations.len(),
+        t.elapsed()
+    );
+    p
+}
+
+/// The heaviest clip's file name and weight.
+fn top(p: &Project, a: &Instance) -> (String, f32) {
+    let c = a.clips().first().expect("a clip plays");
+    let name = p.character.animations[c.animation as usize]
+        .rsplit('\\')
+        .next()
+        .unwrap()
+        .to_ascii_lowercase();
+    (name, c.weight)
+}
+
+fn run(p: &Project, a: &mut Instance, seconds: f32) {
+    let steps = (seconds / 0.05).ceil() as usize;
+    for _ in 0..steps {
+        a.update(p, 0.05);
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_human_project_walks_runs_turns_and_sits() {
+    let vfs = vfs();
+    for (path, sex) in [
+        ("meshes/actors/character/defaultmale.hkx", "male"),
+        ("meshes/actors/character/defaultfemale.hkx", "female"),
+    ] {
+        let p = load(&vfs, path);
+        assert!(p.graphs.len() >= 10, "{}", p.graphs.len());
+        assert_eq!(p.bad_conditions, 0);
+        let rig = p.rig_path();
+        assert!(vfs.read(&rig).is_ok(), "{rig}");
+        let walk = p
+            .animation(&format!("Animations\\{sex}\\MT_WalkForward.hkx"))
+            .expect("walk");
+        let w = p.animation_path(walk).unwrap();
+        assert!(vfs.read(&w).is_ok(), "{w}");
+        // The walk's length and root speed from the animation data; the
+        // graph places the walk at the same speed in its speed blend.
+        let m = p.motion(walk).expect("walk motion");
+        println!(
+            "walk {w}: {:.3} s, {:.2} units/s",
+            p.length(walk),
+            m.speed()
+        );
+        assert!(p.length(walk) > 0.5);
+        assert!((m.speed() - 82.45).abs() < 1.0, "{}", m.speed());
+
+        let mut a = Instance::new(&p);
+        // The root behavior starts in first person (i1stPerson 1).
+        a.set_named(&p, "i1stPerson", 0.0);
+        run(&p, &mut a, 1.0);
+        println!("{sex} standing: {:?}", a.active_states(&p));
+        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+
+        a.set_named(&p, "Speed", 82.45);
+        a.set_named(&p, "SpeedSampled", 82.45);
+        assert!(a.send_named(&p, "moveStart"));
+        run(&p, &mut a, 1.0);
+        println!("{sex} walking: {:?} {:?}", top(&p, &a), a.active_states(&p));
+        assert_eq!(top(&p, &a), ("mt_walkforward.hkx".into(), 1.0));
+        a.set_named(&p, "SpeedSampled", 351.0);
+        run(&p, &mut a, 0.5);
+        assert_eq!(top(&p, &a).0, "mt_runforward.hkx");
+        a.set_named(&p, "SpeedSampled", 82.45);
+        a.set_named(&p, "Direction", 0.25);
+        run(&p, &mut a, 0.5);
+        println!("{sex} walking right: {:?}", a.clips());
+        assert_eq!(top(&p, &a).0, "mt_walkright.hkx");
+        a.set_named(&p, "Direction", 0.0);
+        a.set_named(&p, "Speed", 0.0);
+        a.set_named(&p, "SpeedSampled", 0.0);
+        assert!(a.send_named(&p, "moveStop"));
+        run(&p, &mut a, 1.0);
+        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+
+        // Turning in place.
+        a.set_named(&p, "TurnDelta", -60.0);
+        assert!(a.send_named(&p, "turnRight"));
+        run(&p, &mut a, 0.5);
+        println!("{sex} turning: {:?} {:?}", top(&p, &a), a.active_states(&p));
+        assert_eq!(top(&p, &a).0, "mt_turnright60.hkx");
+        a.send_named(&p, "turnStop");
+        run(&p, &mut a, 0.5);
+        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+
+        // A chair: enter, sit, exit, stand.
+        assert!(a.send_named(&p, "IdleChairFrontEnter"));
+        run(&p, &mut a, 0.2);
+        println!(
+            "{sex} sitting down: {:?} {:?}",
+            top(&p, &a),
+            a.active_states(&p)
+        );
+        assert!(
+            top(&p, &a).0.starts_with("chair_frontenter"),
+            "{:?}",
+            top(&p, &a)
+        );
+        run(&p, &mut a, 4.0);
+        println!("{sex} seated: {:?} {:?}", top(&p, &a), a.active_states(&p));
+        assert!(top(&p, &a).0.starts_with("chair_idle"), "{:?}", top(&p, &a));
+        assert!(a.send_named(&p, "IdleChairFrontExit"));
+        run(&p, &mut a, 0.2);
+        assert!(
+            top(&p, &a).0.starts_with("chair_frontexit"),
+            "{:?}",
+            top(&p, &a)
+        );
+        run(&p, &mut a, 4.0);
+        println!(
+            "{sex} up again: {:?} {:?}",
+            top(&p, &a),
+            a.active_states(&p)
+        );
+        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+
+        // A bed.
+        assert!(a.send_named(&p, "IdleBedLeftEnterStart"));
+        run(&p, &mut a, 8.0);
+        println!("{sex} in bed: {:?} {:?}", top(&p, &a), a.active_states(&p));
+        assert_eq!(top(&p, &a).0, "bed_leftsleep.hkx");
+        a.send_named(&p, "IdleBedExitStart");
+        run(&p, &mut a, 10.0);
+        assert_eq!(top(&p, &a).0, "mt_idle.hkx");
+
+        // Cost of one update of a walking actor.
+        a.set_named(&p, "Speed", 120.0);
+        a.set_named(&p, "SpeedSampled", 120.0);
+        a.send_named(&p, "moveStart");
+        run(&p, &mut a, 1.0);
+        let n = 20_000;
+        let t = Instant::now();
+        for _ in 0..n {
+            a.update(&p, 1.0 / 60.0);
+        }
+        println!(
+            "{sex}: {:.2} us per update, {} clips: {:?}",
+            t.elapsed().as_secs_f64() * 1e6 / f64::from(n),
+            a.clips().len(),
+            a.clips()
+        );
+    }
+}
