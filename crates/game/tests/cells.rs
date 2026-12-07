@@ -182,7 +182,7 @@ fn marker_flag_hides_markers_and_never_drops_bsx_meshes() {
             if i.is_marker() {
                 hidden += 1;
                 assert!(!i.model.contains("beartrap") && !i.model.contains("spiketrap"));
-            } else if visible {
+            } else if visible && !i.is_primitive() {
                 kept += 1;
                 assert!(drawn.contains(&*i.model));
                 if flagged {

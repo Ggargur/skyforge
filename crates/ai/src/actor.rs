@@ -261,6 +261,9 @@ pub struct AiActor {
     area: f32,
     /// A walk the game asked for ([`Ai::detour`]), over the procedure.
     detour: Option<Vec3>,
+    /// What the game's combat has it do ([`Ai::set_combat`]), over the
+    /// procedure and any detour.
+    combat: Option<Order>,
     mover: Option<Mover>,
     /// The path search for the mover, run a slice a frame.
     search: Option<PathSearch>,
@@ -431,6 +434,7 @@ impl Ai {
             place_ref: None,
             area: MIN_AREA,
             detour: None,
+            combat: None,
             mover: None,
             search: None,
             status: MoveStatus::Idle,
@@ -497,6 +501,25 @@ impl Ai {
             }
             a.detour = goal;
         }
+    }
+
+    /// Has an actor fight: `order` (approach, face, flee) replaces what
+    /// its procedure would do until set back to None. The procedure keeps
+    /// its state and goes on afterwards.
+    pub fn set_combat(&mut self, reference: GlobalFormId, order: Option<Order>) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if order.is_none() && a.combat.is_some() {
+                a.mover = None;
+                a.search = None;
+                a.status = MoveStatus::Idle;
+            }
+            a.combat = order;
+        }
+    }
+
+    /// The combat order of an actor ([`Ai::set_combat`]).
+    pub fn combat(&self, reference: GlobalFormId) -> Option<Order> {
+        self.actor(reference).and_then(|a| a.combat)
     }
 
     /// Whether an actor is on a walk asked by [`Ai::detour`].
@@ -799,13 +822,14 @@ fn tick_actor(
         }),
         None => Order::Stand,
     };
-    let order = match a.detour {
-        Some(goal) => Order::Go {
+    let order = match (a.combat, a.detour) {
+        (Some(c), _) => c,
+        (None, Some(goal)) => Order::Go {
             goal,
             gait: sky_physics::Gait::Walk,
             tolerance: 48.0,
         },
-        None => order,
+        (None, None) => order,
     };
     // Leaving a marker: back to its entry point.
     if let Some(seat) = a.using
@@ -911,6 +935,10 @@ fn tick_actor(
                         };
                         want_gait = gait;
                         a.status = MoveStatus::Moving;
+                    }
+                    Steer::Stop | Steer::Failed if a.combat.is_some() => {
+                        // Within reach (or no way there): combat decides.
+                        a.status = MoveStatus::Arrived;
                     }
                     Steer::Stop | Steer::Failed if a.detour.is_some() => {
                         // The detour is over; the procedure walks on.

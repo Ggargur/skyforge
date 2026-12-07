@@ -100,6 +100,7 @@ fn innkeeper() -> CellActor {
         capsule: PlayerConfig::default(),
     };
     CellActor {
+        gear: Default::default(),
         spec,
         scale: 1.0,
         recipe: None,
@@ -1034,6 +1035,8 @@ fn records_dead_innkeeper() -> CellReader {
                     skin_tone: None,
                     hair_color: None,
                     face_morphs: None,
+                    weapon: None,
+                    armor: Vec::new(),
                 }),
                 transform: Transform {
                     position: BAR.to_array(),

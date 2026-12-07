@@ -57,7 +57,7 @@ mod water_tests;
 #[cfg(test)]
 mod weather_tests;
 
-pub use actors::{Clfm, Hdpt, Npc, Race};
+pub use actors::{Clas, Clfm, Hdpt, Npc, Race};
 pub use armature::{Arma, Otft};
 pub use condition::Condition;
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
@@ -125,6 +125,7 @@ typed! {
     Npc(Npc) = b"NPC_",
     Race(Race) = b"RACE",
     Hdpt(Hdpt) = b"HDPT",
+    Clas(Clas) = b"CLAS",
     Clfm(Clfm) = b"CLFM",
     Cell(Cell) = b"CELL",
     Refr(Refr) = b"REFR",

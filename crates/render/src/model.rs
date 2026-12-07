@@ -148,6 +148,30 @@ pub struct ModelShape {
     pub sky: Option<SkyShape>,
     /// Set for skinned shapes (see [`crate::skin`]).
     pub skin: Option<ShapeSkin>,
+    /// Under a node named `Scb` (a weapon's scabbard): it stays on the
+    /// sheath node when the weapon is drawn.
+    pub scabbard: bool,
+}
+
+/// Per block: whether it is a node named `Scb` or lies under one (a
+/// weapon model's scabbard).
+fn scabbard_blocks(nif: &Nif) -> Vec<bool> {
+    let mut out = vec![false; nif.blocks().len()];
+    for v in nif.walk() {
+        let parent = v
+            .parent
+            .and_then(|p| out.get(p as usize).copied())
+            .unwrap_or(false);
+        let named = v
+            .block
+            .av_object()
+            .and_then(|a| a.name())
+            .is_some_and(|n| n.eq_ignore_ascii_case("Scb"));
+        if let Some(slot) = out.get_mut(v.index as usize) {
+            *slot |= parent || named;
+        }
+    }
+    out
 }
 
 /// All drawable shapes of a NIF, in model-root space.
@@ -175,13 +199,16 @@ impl Model {
         nif: Option<&Nif>,
     ) -> Result<Model> {
         let mut shapes = Vec::new();
+        let scabbards = nif.map(scabbard_blocks).unwrap_or_default();
         for (mesh, material, sky) in parts {
             let packed = pack_mesh(&mesh)?;
             if packed.indices.is_empty() {
                 continue;
             }
             let skin = nif.and_then(|n| ShapeSkin::from_nif(n, &mesh, packed.indices.len()));
+            let scabbard = scabbards.get(mesh.block as usize).copied() == Some(true);
             shapes.push(ModelShape {
+                scabbard,
                 name: mesh.name,
                 mesh: packed,
                 material,

@@ -563,7 +563,8 @@ impl LiveAi {
         let capsule = cfg.capsule;
         let budget = cfg.explore_budget;
         let graph = std::sync::Mutex::new(SpaceGraph::new());
-        LiveAi::new(
+        let combat = crate::combat::CombatConfig::from_world(&world);
+        let mut live = LiveAi::new(
             cfg,
             Arc::new(move |cell| {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -585,7 +586,9 @@ impl LiveAi {
                 .ok()
                 .flatten()
             }),
-        )
+        )?;
+        live.driver.combat.config = combat;
+        Ok(live)
     }
 
     /// Reads cells with `reader` on a worker thread.
@@ -738,6 +741,9 @@ impl LiveAi {
         }
         for (key, m, pose) in self.driver.motions() {
             scene.set_actor_motion(key, m, pose);
+        }
+        for (key, drawn) in self.driver.take_weapon_changes() {
+            scene.set_actor_weapon_drawn(key, drawn);
         }
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);

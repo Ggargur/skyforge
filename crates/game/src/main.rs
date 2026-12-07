@@ -19,7 +19,8 @@
 //! Controls: WASD move, Space jumps (flying: Space/C up/down), Shift
 //! sprints (flying: fast), hold a mouse button to look, E activates the reference under the crosshair (doors open and
 //! close, load doors take the camera to their destination, `OnActivate`
-//! goes to its scripts), L toggles a torch light at the camera, Esc quits.
+//! goes to its scripts), L toggles a torch light at the camera, R punches
+//! the actor in front (T: a power attack; it fights back), Esc quits.
 //! The crosshair's activate prompt ("Open Whiterun") is logged and shown
 //! in the window title.
 //!
@@ -456,6 +457,8 @@ struct App {
     anim_clock: f64,
     /// When the activate key was pressed, until handled.
     activate: Option<Instant>,
+    /// The attack key was pressed (true: a power attack).
+    attack: Option<bool>,
     total_frames: u64,
     max_frames: Option<u64>,
     first_frame: bool,
@@ -1213,6 +1216,23 @@ impl App {
             ground_ready: &ready,
         });
         self.ai_perf.add(&stats);
+        // The player's swing (fists): the actor in front takes it.
+        if let Some(power) = self.attack.take()
+            && let Some(rt) = sc.host.runtime_mut()
+        {
+            let forward = self.camera.forward();
+            let yaw = forward.y.atan2(forward.x);
+            match ai.driver.player_attack(rt, player, yaw, power) {
+                Some(b) => eprintln!(
+                    "attack {:08x}: {:.1} damage ({:.1} before armor and block) -> {:?}",
+                    b.target.local_id(),
+                    b.damage,
+                    b.raw,
+                    b.outcome
+                ),
+                None => eprintln!("attack: nobody in reach"),
+            }
+        }
     }
 
     /// One frame of scripts, within its budget: game clock, cell work, the
@@ -1876,6 +1896,7 @@ impl App {
                 self.save(path, "quicksave");
             }
             KeyAction::QuickLoad => self.quickload(),
+            KeyAction::Attack { power } => self.attack = Some(power),
             KeyAction::Exit => el.exit(),
         }
     }
@@ -2060,6 +2081,7 @@ fn main() -> Result<()> {
         clock: SkyClock::new(args.hour, args.time_scale),
         anim_clock: 0.0,
         activate: None,
+        attack: None,
         total_frames: 0,
         max_frames: args.max_frames,
         first_frame: false,

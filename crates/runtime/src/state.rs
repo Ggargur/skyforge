@@ -176,6 +176,20 @@ pub(crate) enum Command {
         activator: Option<GlobalFormId>,
         default_only: bool,
     },
+    /// A melee hit: `OnHit` to the target's scripts.
+    Hit {
+        target: GlobalFormId,
+        attacker: Option<GlobalFormId>,
+        source: Option<GlobalFormId>,
+        power: bool,
+        blocked: bool,
+    },
+    /// Combat started (a target) or ended: `OnCombatStateChanged`.
+    CombatState {
+        actor: GlobalFormId,
+        target: Option<GlobalFormId>,
+        state: i32,
+    },
     /// A stage was set: pick its log entry (conditions may read script
     /// variables, so the runtime does it), apply the entry's flags and run
     /// its fragment.

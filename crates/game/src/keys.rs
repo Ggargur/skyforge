@@ -24,6 +24,10 @@ pub enum KeyAction {
     QuickSave,
     /// F9: load the quicksave.
     QuickLoad,
+    /// Swing at whoever stands in front (R; T for a power attack).
+    Attack {
+        power: bool,
+    },
     Exit,
 }
 
@@ -72,6 +76,8 @@ pub fn apply_key(
         KeyCode::KeyE if once => return KeyAction::Activate,
         KeyCode::F5 if once => return KeyAction::QuickSave,
         KeyCode::F9 if once => return KeyAction::QuickLoad,
+        KeyCode::KeyR if once => return KeyAction::Attack { power: false },
+        KeyCode::KeyT if once => return KeyAction::Attack { power: true },
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
     }
@@ -109,6 +115,18 @@ mod tests {
         assert_eq!(press(&mut i, KeyCode::Space, true), KeyAction::Jump);
         assert_eq!(press(&mut i, KeyCode::F5, true), KeyAction::QuickSave);
         assert_eq!(press(&mut i, KeyCode::F9, true), KeyAction::QuickLoad);
+        assert_eq!(
+            press(&mut i, KeyCode::KeyR, true),
+            KeyAction::Attack { power: false }
+        );
+        assert_eq!(
+            press(&mut i, KeyCode::KeyT, true),
+            KeyAction::Attack { power: true }
+        );
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyR, true, true, true),
+            KeyAction::None
+        );
         // Releasing never acts.
         assert_eq!(
             apply_key(&mut i, KeyCode::KeyF, false, false, true),

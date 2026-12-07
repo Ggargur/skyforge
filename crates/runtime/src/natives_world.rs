@@ -356,15 +356,7 @@ fn is_dead(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn kill(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     let killer = form_arg(c, 0);
-    if st.is_essential(id).unwrap_or(false) {
-        return Ok(Value::None);
-    }
-    if st.is_protected(id).unwrap_or(false) && killer != Some(st.player) {
-        return Ok(Value::None);
-    }
-    if st.set_dead(id, true) {
-        st.commands.push_back(Command::Died { actor: id, killer });
-    }
+    st.kill(id, killer);
     Ok(Value::None)
 }
 
@@ -390,9 +382,16 @@ fn set_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `Resurrect`: alive again, with full health.
 fn resurrect(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     st.set_dead(id, false);
+    if let Some(v) = st.actor_values(id) {
+        v.bleeding_out = false;
+        if let Some(s) = v.entry(crate::actor_values::HEALTH) {
+            s.damage = 0.0;
+        }
+    }
     Ok(Value::None)
 }
 
@@ -432,10 +431,94 @@ fn get_relationship_rank(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Int(rank.unwrap_or(0)))
 }
 
-/// No combat exists yet: false.
+/// The player or a placed actor.
+fn this_living(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+    let id = this_form(c)?;
+    if st.is_living_kind(id) {
+        Ok(id)
+    } else {
+        Err(format!("{id:?} is not an actor"))
+    }
+}
+
+/// Whether the AI has the actor in combat.
 fn is_in_combat(st: &mut State, c: &NativeCall<'_>) -> Res {
-    this_actor(st, c)?;
-    Ok(Value::Bool(false))
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(st.combat_target(id).is_some()))
+}
+
+fn get_combat_state(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Int(if st.combat_target(id).is_some() {
+        crate::actor_values::COMBAT_ACTIVE
+    } else {
+        crate::actor_values::COMBAT_NONE
+    }))
+}
+
+fn get_combat_target(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(st
+        .combat_target(id)
+        .map_or(Value::None, |t| st.form_value(t)))
+}
+
+/// `StartCombat(target)`: queued for the game's AI.
+fn start_combat(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let Some(t) = form_arg(c, 0).filter(|&t| st.is_living_kind(t)) {
+        st.request_combat(id, Some(t));
+    }
+    Ok(Value::None)
+}
+
+fn stop_combat(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.request_combat(id, None);
+    Ok(Value::None)
+}
+
+fn av_name(c: &NativeCall<'_>) -> String {
+    crate::natives::string(c, 0)
+}
+
+fn get_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Float(st.av_get(id, &av_name(c)).unwrap_or(0.0)))
+}
+
+fn get_base_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Float(st.av_base(id, &av_name(c)).unwrap_or(0.0)))
+}
+
+fn set_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.av_set_base(id, &av_name(c), float(c, 1, 0.0));
+    Ok(Value::None)
+}
+
+fn mod_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.av_mod(id, &av_name(c), float(c, 1, 0.0));
+    Ok(Value::None)
+}
+
+fn force_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.av_force(id, &av_name(c), float(c, 1, 0.0));
+    Ok(Value::None)
+}
+
+fn restore_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.av_restore(id, &av_name(c), float(c, 1, 0.0));
+    Ok(Value::None)
+}
+
+fn is_bleeding_out(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(st.is_bleeding_out(id)))
 }
 
 /// Nothing commands actors yet: false.
@@ -444,9 +527,10 @@ fn is_commanded_actor(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(false))
 }
 
-/// A stub: there are no actor values to damage.
+/// Damages the value; health at 0 kills (or downs) the actor.
 fn damage_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
-    this_actor(st, c)?;
+    let id = this_living(st, c)?;
+    st.av_damage(id, &av_name(c), float(c, 1, 0.0));
     Ok(Value::None)
 }
 
@@ -464,10 +548,11 @@ fn set_crime_faction(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
-/// 1.0 until actor values exist.
 fn get_actor_value_percentage(st: &mut State, c: &NativeCall<'_>) -> Res {
-    this_actor(st, c)?;
-    Ok(Value::Float(1.0))
+    let id = this_living(st, c)?;
+    Ok(Value::Float(
+        st.av_percentage(id, &av_name(c)).unwrap_or(1.0),
+    ))
 }
 
 // ------------------------------------------------------------- Location
@@ -596,6 +681,17 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "HasSpell") => has_spell,
         ("Actor", "GetRelationshipRank") => get_relationship_rank,
         ("Actor", "GetActorValuePercentage") => get_actor_value_percentage,
+        ("Actor", "GetActorValue") => get_actor_value,
+        ("Actor", "GetBaseActorValue") => get_base_actor_value,
+        ("Actor", "SetActorValue") => set_actor_value,
+        ("Actor", "ModActorValue") => mod_actor_value,
+        ("Actor", "ForceActorValue") => force_actor_value,
+        ("Actor", "RestoreActorValue") => restore_actor_value,
+        ("Actor", "IsBleedingOut") => is_bleeding_out,
+        ("Actor", "GetCombatState") => get_combat_state,
+        ("Actor", "GetCombatTarget") => get_combat_target,
+        ("Actor", "StartCombat") => start_combat,
+        ("Actor", "StopCombat") => stop_combat,
         ("Location", "SetKeywordData") => set_keyword_data,
         ("Location", "GetKeywordData") => get_keyword_data,
         ("FormList", "AddForm") => form_list_add,

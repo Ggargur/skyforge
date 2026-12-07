@@ -121,7 +121,8 @@ use sky_records::actors::{HeadPartType, TriKind, head_part_flags, template_flags
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Arma, Armo, Clfm, FormRef, Hdpt, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView, Txst,
+    Arma, Armo, Clas, Clfm, FormRef, Hdpt, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView,
+    Txst, Weap,
 };
 
 use crate::index::World;
@@ -165,6 +166,18 @@ pub struct NpcInfo {
     pub packages: Vec<GlobalFormId>,
     /// `CNTO` inventory: item (an `ARMO`, `LVLI`, weapon, ...) and count.
     pub inventory: Vec<(GlobalFormId, i32)>,
+    /// `ACBS`: level, flags and the attribute offsets.
+    pub acbs: Option<sky_records::actors::ActorBase>,
+    /// `CNAM` class (`CLAS`).
+    pub class: Option<GlobalFormId>,
+    /// `DNAM` skills and attributes.
+    pub stats: Option<sky_records::actors::NpcStats>,
+    /// `AIDT`.
+    pub ai: Option<sky_records::actors::AiData>,
+    /// `SNAM` faction memberships: faction and rank.
+    pub factions: Vec<(GlobalFormId, i8)>,
+    /// `ZNAM` combat style.
+    pub combat_style: Option<GlobalFormId>,
 }
 
 /// A `RACE`, reduced.
@@ -191,6 +204,9 @@ pub struct RaceInfo {
     pub morph_race: String,
     /// The race has the `Vampire` keyword.
     pub vampire: bool,
+    /// `DATA`: starting attributes, regeneration, skill boosts, unarmed
+    /// damage and reach.
+    pub data: Option<sky_records::actors::RaceData>,
 }
 
 /// An `ARMO`, reduced.
@@ -202,6 +218,8 @@ pub struct ArmorInfo {
     pub rating: i32,
     /// `DATA` value in gold.
     pub value: i32,
+    /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
+    pub armor_type: u32,
 }
 
 /// An `ARMA`, reduced.
@@ -250,6 +268,34 @@ pub enum Form {
     TextureSet(TextureSetInfo),
     /// A `CLFM` colour, RGB 0..=1.
     Color([f32; 3]),
+    /// A `CLAS` `DATA`.
+    Class(sky_records::actors::ClassData),
+    Weapon(WeaponInfo),
+}
+
+/// A `WEAP`, reduced to what equipping and fighting with it need.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WeaponInfo {
+    /// Normalised third-person model.
+    pub model: Option<String>,
+    /// `DATA` base damage.
+    pub damage: u16,
+    /// `DATA` weight.
+    pub weight: f32,
+    pub value: u32,
+    /// `DNAM` animation type: 0 hand to hand, 1 one-handed sword, 2
+    /// dagger, 3 war axe, 4 mace, 5 two-handed sword, 6 two-handed axe or
+    /// hammer, 7 bow, 8 staff, 9 crossbow.
+    pub animation_type: u8,
+    pub speed: f32,
+    pub reach: f32,
+    /// `DNAM` skill (an actor value index; `u32::MAX` none).
+    pub skill: u32,
+    /// `DNAM` stagger.
+    pub stagger: f32,
+    pub flags: u16,
+    /// `CRDT` critical damage.
+    pub crit_damage: u16,
 }
 
 /// An `HDPT`, reduced.
@@ -366,6 +412,29 @@ pub struct Appearance {
     pub hair_color: Option<[f32; 3]>,
     /// The NPC's face morph values (`NAM9`); only for head-part heads.
     pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
+    /// The weapon it carries in its right hand, if any (see
+    /// [`crate::actor_stats::pick_weapon`]).
+    pub weapon: Option<EquippedWeapon>,
+    /// The armor it wears (not the skin): rating and type.
+    pub armor: Vec<WornArmor>,
+}
+
+/// A weapon an actor equips.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EquippedWeapon {
+    /// The `WEAP` record.
+    pub form: GlobalFormId,
+    pub info: WeaponInfo,
+}
+
+/// A worn armor or clothing item.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WornArmor {
+    /// `DNAM` rating, times 100.
+    pub rating: i32,
+    /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
+    pub armor_type: u32,
+    pub slots: u32,
 }
 
 /// Why an actor has no appearance.
@@ -481,11 +550,28 @@ fn armors_of(
     depth: usize,
     out: &mut Vec<ArmorInfo>,
 ) {
+    let mut items = Vec::new();
+    items_of(db, id, seed, depth, &mut items);
+    out.extend(items.into_iter().filter_map(|(_, f)| match f {
+        Form::Armor(a) => Some(a),
+        _ => None,
+    }));
+}
+
+/// The armors and weapons an item stands for, in order, with their
+/// records; leveled items are rolled as [`armors_of`] says.
+pub(crate) fn items_of(
+    db: &impl ActorRecords,
+    id: GlobalFormId,
+    seed: u64,
+    depth: usize,
+    out: &mut Vec<(GlobalFormId, Form)>,
+) {
     if depth >= MAX_CHAIN {
         return;
     }
     match db.form(id) {
-        Some(Form::Armor(a)) => out.push(a),
+        Some(f @ (Form::Armor(_) | Form::Weapon(_))) => out.push((id, f)),
         Some(Form::LeveledItem(l)) => {
             let roll = mix(seed ^ id.0.rotate_left(17));
             if (roll % 100) < u64::from(l.chance_none) {
@@ -498,11 +584,11 @@ fn armors_of(
                 let cap = PICK_LEVEL.max(lowest);
                 for &(level, entry) in &l.entries {
                     if level <= cap {
-                        armors_of(db, entry, seed, depth + 1, out);
+                        items_of(db, entry, seed, depth + 1, out);
                     }
                 }
             } else if let Some(entry) = pick_leveled(&l, seed ^ id.0) {
-                armors_of(db, entry, seed, depth + 1, out);
+                items_of(db, entry, seed, depth + 1, out);
             }
         }
         _ => {}
@@ -637,6 +723,15 @@ pub fn resolve_appearance(
     }
     let worn = equip(armors);
     let worn_slots = worn.iter().fold(0, |s, a| s | a.slots);
+    let armor = worn
+        .iter()
+        .map(|a| WornArmor {
+            rating: a.rating,
+            armor_type: a.armor_type,
+            slots: a.slots,
+        })
+        .collect();
+    let weapon = crate::actor_stats::pick_weapon(db, &stock, seed);
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
@@ -712,6 +807,8 @@ pub fn resolve_appearance(
         skin_tone: traits.skin_tone,
         hair_color,
         face_morphs,
+        weapon,
+        armor,
     })
 }
 
@@ -1056,6 +1153,16 @@ impl World<'_> {
                             .iter()
                             .filter_map(|i| Some((resolve(i.item)?, i.count)))
                             .collect(),
+                        acbs: n.base,
+                        class: n.class.and_then(resolve),
+                        stats: n.stats,
+                        ai: n.ai_data,
+                        factions: n
+                            .factions
+                            .iter()
+                            .filter_map(|m| Some((resolve(m.faction)?, m.rank)))
+                            .collect(),
+                        combat_style: n.combat_style.and_then(resolve),
                     })
                 }
                 b"HDPT" => {
@@ -1121,6 +1228,7 @@ impl World<'_> {
                         vampire: r.keywords.forms.iter().any(|&k| {
                             resolve(k).and_then(|k| self.edid_of(k)).as_deref() == Some("Vampire")
                         }),
+                        data: r.data,
                     })
                 }
                 b"ARMO" => {
@@ -1130,6 +1238,7 @@ impl World<'_> {
                         addons: resolve_all(&a.addons),
                         rating: a.armor_rating.unwrap_or(0),
                         value: a.data.map_or(0, |d| d.value),
+                        armor_type: a.body.map_or(0, |b| b.armor_type),
                     })
                 }
                 b"ARMA" => {
@@ -1155,6 +1264,24 @@ impl World<'_> {
                     })
                 }
                 b"OTFT" => Form::Outfit(resolve_all(&decode::<Otft>(body)?.items)),
+                b"CLAS" => Form::Class(decode::<Clas>(body)?.data?),
+                b"WEAP" => {
+                    let w = decode::<Weap>(body)?;
+                    let st = w.stats.unwrap_or_default();
+                    Form::Weapon(WeaponInfo {
+                        model: model(&w.model),
+                        damage: w.data.map_or(0, |d| d.damage),
+                        weight: w.data.map_or(0.0, |d| d.weight),
+                        value: w.data.map_or(0, |d| d.value),
+                        animation_type: st.animation_type,
+                        speed: st.speed,
+                        reach: st.reach,
+                        skill: st.skill,
+                        stagger: st.stagger,
+                        flags: st.flags,
+                        crit_damage: w.crit.map_or(0, |c| c.damage),
+                    })
+                }
                 _ => return None,
             })
         })?

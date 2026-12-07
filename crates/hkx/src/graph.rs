@@ -1219,6 +1219,9 @@ impl Instance {
             return;
         };
         let raw = match ctx.sync {
+            // A single-play clip never goes back: a synchronised cycle
+            // that wrapped leaves it at its end.
+            Some(phase) if c.mode == ClipMode::SinglePlay && active && phase * len < before => len,
             Some(phase) => phase * len,
             // Activated this update: from its start time.
             None if !active => start + ctx.dt * c.playback_speed,
@@ -1447,6 +1450,62 @@ impl Instance {
         }
     }
 
+    /// Whether every clip a generator reaches through blenders and
+    /// wrappers plays once ([`ClipMode::SinglePlay`]); false for anything
+    /// else, or past `budget` nodes.
+    fn plays_once(
+        &self,
+        p: &Project,
+        graph: u16,
+        id: NodeId,
+        depth: usize,
+        budget: &mut usize,
+    ) -> bool {
+        if *budget == 0 || depth > 16 {
+            return false;
+        }
+        *budget -= 1;
+        match p.node(graph, id).map(|n| &n.kind) {
+            Some(NodeKind::Clip(c)) => c.mode == ClipMode::SinglePlay,
+            Some(NodeKind::Blender(b)) => {
+                let mut any = false;
+                for g in b.children.iter().filter_map(|c| c.generator) {
+                    if !self.plays_once(p, graph, g, depth + 1, budget) {
+                        return false;
+                    }
+                    any = true;
+                }
+                any
+            }
+            Some(NodeKind::Wrapper { generator: Some(g) }) => {
+                self.plays_once(p, graph, *g, depth + 1, budget)
+            }
+            // Whichever state it is in.
+            Some(NodeKind::StateMachine(sm)) => {
+                let mut any = false;
+                for g in sm.states.iter().filter_map(|s| s.generator) {
+                    if !self.plays_once(p, graph, g, depth + 1, budget) {
+                        return false;
+                    }
+                    any = true;
+                }
+                any
+            }
+            // Whichever it picks (the unequip clips by weapon type).
+            Some(NodeKind::Selector { generators, .. }) => {
+                let mut any = false;
+                for &g in generators.iter().flatten() {
+                    if !self.plays_once(p, graph, g, depth + 1, budget) {
+                        return false;
+                    }
+                    any = true;
+                }
+                any
+            }
+            _ => false,
+        }
+    }
+
     fn blender(&mut self, p: &Project, graph: u16, id: NodeId, node: &Node, b: &Blender, ctx: Ctx) {
         let param = self.param(p, graph, node, b, &ctx);
         let mut weights = Vec::new();
@@ -1467,7 +1526,18 @@ impl Instance {
                     .max(1e-3);
                 self.visits += allowed - budget;
                 if active {
-                    (before + ctx.dt / cycle).rem_euclid(1.0)
+                    let next = before + ctx.dt / cycle;
+                    // A blend of single-play clips (an attack placed by
+                    // direction) plays once: it holds its end instead of
+                    // wrapping, so the end triggers fire.
+                    if next >= 1.0 && {
+                        let mut budget = MAX_CYCLE_VISITS;
+                        self.plays_once(p, graph, id, 0, &mut budget)
+                    } {
+                        1.0
+                    } else {
+                        next.rem_euclid(1.0)
+                    }
                 } else {
                     0.0
                 }

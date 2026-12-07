@@ -108,8 +108,117 @@ pub struct Npc<'a> {
     /// `FMRI` / `FMRS` pairs: a face part index and its values (xEdit "Face
     /// Morphs"; no vanilla NPC has them, so their meaning is unchecked).
     pub face_parts: Vec<(u32, Vec<f32>)>,
+    /// `DNAM`: skills and the attribute values the CK computed.
+    pub stats: Option<NpcStats>,
+    /// `AIDT`: aggression, confidence and the other AI attributes.
+    pub ai_data: Option<AiData>,
+    /// `ZNAM`: combat style (`CSTY`).
+    pub combat_style: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
+}
+
+/// Skills in the order `NPC_` `DNAM` and `CLAS` `DATA` list them (xEdit):
+/// One-handed, Two-handed, Archery (`Marksman`), Block, Smithing, Heavy
+/// Armor, Light Armor, Pickpocket, Lockpicking, Sneak, Alchemy, Speech,
+/// Alteration, Conjuration, Destruction, Illusion, Restoration,
+/// Enchanting. Their actor value indices run from 6 in the same order.
+pub const SKILL_COUNT: usize = 18;
+
+/// NPC_ `DNAM` (52 bytes, xEdit "Player Skills").
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct NpcStats {
+    pub skill_values: [u8; SKILL_COUNT],
+    pub skill_offsets: [u8; SKILL_COUNT],
+    pub health: u16,
+    pub magicka: u16,
+    pub stamina: u16,
+    pub far_away_distance: f32,
+    pub geared_up_weapons: u8,
+}
+
+/// NPC_ `AIDT` (20 bytes, xEdit "AI Data"). Aggression: 0 unaggressive,
+/// 1 aggressive, 2 very aggressive, 3 frenzied. Confidence: 0 cowardly,
+/// 1 cautious, 2 average, 3 brave, 4 foolhardy. Assistance: 0 helps
+/// nobody, 1 helps allies, 2 helps friends and allies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AiData {
+    pub aggression: u8,
+    pub confidence: u8,
+    pub energy: u8,
+    pub morality: u8,
+    pub mood: u8,
+    pub assistance: u8,
+    pub aggro_radius_behavior: bool,
+    pub warn: u32,
+    pub warn_attack: u32,
+    pub attack: u32,
+}
+
+/// `CLAS` `DATA` (36 bytes, xEdit).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ClassData {
+    /// Skill the class trains (an index into the skill list, -1 none).
+    pub teaches: i8,
+    pub max_training_level: u8,
+    /// Per skill, in [`SKILL_COUNT`] order.
+    pub skill_weights: [u8; SKILL_COUNT],
+    pub bleedout_default: f32,
+    pub voice_points: u32,
+    /// Health, magicka and stamina weights.
+    pub attribute_weights: [u8; 3],
+    pub flags: u8,
+}
+
+/// A class (`CLAS`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Clas<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub full: Option<LString<'a>>,
+    pub data: Option<ClassData>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Clas<'a> {
+    const SIGNATURE: [u8; 4] = *b"CLAS";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Clas, b"CLAS", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"DATA" => {
+                    check_size(d, &[36])?;
+                    let mut c = Cursor::new(d);
+                    c.skip(4)?;
+                    let teaches = c.i8()?;
+                    let max_training_level = c.u8()?;
+                    let mut skill_weights = [0u8; SKILL_COUNT];
+                    for w in &mut skill_weights {
+                        *w = c.u8()?;
+                    }
+                    let bleedout_default = c.f32()?;
+                    let voice_points = c.u32()?;
+                    let attribute_weights = [c.u8()?, c.u8()?, c.u8()?];
+                    let flags = c.u8()?;
+                    c.done()?;
+                    v.data = Some(ClassData {
+                        teaches,
+                        max_training_level,
+                        skill_weights,
+                        bleedout_default,
+                        voice_points,
+                        attribute_weights,
+                        flags,
+                    });
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
 }
 
 /// Number of face morph values in `NPC_` `NAM9`.
@@ -226,6 +335,54 @@ impl<'a> RecordView<'a> for Npc<'a> {
                         })
                     })?)
                 }
+                b"DNAM" => {
+                    check_size(d, &[52])?;
+                    let mut c = Cursor::new(d);
+                    let mut skill_values = [0u8; SKILL_COUNT];
+                    for s in &mut skill_values {
+                        *s = c.u8()?;
+                    }
+                    let mut skill_offsets = [0u8; SKILL_COUNT];
+                    for s in &mut skill_offsets {
+                        *s = c.u8()?;
+                    }
+                    let (health, magicka, stamina) = (c.u16()?, c.u16()?, c.u16()?);
+                    c.skip(2)?;
+                    let far_away_distance = c.f32()?;
+                    let geared_up_weapons = c.u8()?;
+                    c.skip(3)?;
+                    c.done()?;
+                    v.stats = Some(NpcStats {
+                        skill_values,
+                        skill_offsets,
+                        health,
+                        magicka,
+                        stamina,
+                        far_away_distance,
+                        geared_up_weapons,
+                    });
+                }
+                b"AIDT" => {
+                    v.ai_data = Some(parse(d, |c| {
+                        let a = AiData {
+                            aggression: c.u8()?,
+                            confidence: c.u8()?,
+                            energy: c.u8()?,
+                            morality: c.u8()?,
+                            mood: c.u8()?,
+                            assistance: c.u8()?,
+                            aggro_radius_behavior: c.u8()? != 0,
+                            warn: {
+                                c.skip(1)?;
+                                c.u32()?
+                            },
+                            warn_attack: c.u32()?,
+                            attack: c.u32()?,
+                        };
+                        Ok(a)
+                    })?)
+                }
+                b"ZNAM" => v.combat_style = Some(parse(d, |c| c.form())?),
                 b"SNAM" => v.factions.push(parse(d, |c| {
                     let m = FactionMembership {
                         faction: c.form()?,
@@ -266,6 +423,15 @@ pub struct RaceData {
     pub acceleration: f32,
     pub deceleration: f32,
     pub size: u32,
+    /// Fraction of health below which the actor limps.
+    pub injured_health_pct: f32,
+    /// Percent of the maximum regenerated per second (`HealRate`,
+    /// `MagickaRate`, `StaminaRate`).
+    pub health_regen: f32,
+    pub magicka_regen: f32,
+    pub stamina_regen: f32,
+    pub unarmed_damage: f32,
+    pub unarmed_reach: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -445,6 +611,18 @@ impl<'a> RecordView<'a> for Race<'a> {
                         acceleration: c.f32()?,
                         deceleration: c.f32()?,
                         size: c.u32()?,
+                        injured_health_pct: {
+                            c.skip(8)?;
+                            c.f32()?
+                        },
+                        health_regen: {
+                            c.skip(4)?;
+                            c.f32()?
+                        },
+                        magicka_regen: c.f32()?,
+                        stamina_regen: c.f32()?,
+                        unarmed_damage: c.f32()?,
+                        unarmed_reach: c.f32()?,
                     });
                 }
                 _ => return Ok(false),

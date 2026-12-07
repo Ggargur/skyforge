@@ -183,6 +183,26 @@ fn decode_all_supported_records() {
         w.data.map(|d| d.damage)
     );
     assert_eq!(name, Some("Iron Sword"));
+
+    // Nords regenerate like UESP's defaults: HealRate 0.7, StaminaRate 5
+    // (5% a second), MagickaRate 3; unarmed damage 4.
+    let nord = plugin
+        .records()
+        .filter_map(Result::ok)
+        .find(|r| r.signature() == b"RACE" && r.form_id() == 0x00013746)
+        .expect("NordRace");
+    let body = RecordBody::new(&nord).expect("body");
+    let d = sky_records::Race::decode(&body, false)
+        .expect("decode")
+        .data
+        .expect("DATA");
+    println!("NordRace DATA {d:?}");
+    assert_eq!(d.starting_health, 50.0);
+    assert_eq!(
+        (d.health_regen, d.stamina_regen, d.magicka_regen),
+        (0.7, 5.0, 3.0)
+    );
+    assert_eq!(d.unarmed_damage, 4.0);
     assert_eq!(total_failures, 0, "decode failures");
 }
 

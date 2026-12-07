@@ -561,6 +561,41 @@ impl Runtime {
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
                     self.send_event(actor, "OnDeath", vec![arg]);
                 }
+                Command::Hit {
+                    target,
+                    attacker,
+                    source,
+                    power,
+                    blocked,
+                } => {
+                    let aggressor = self.activator_value(attacker);
+                    let source = self.activator_value(source);
+                    self.send_event(
+                        target,
+                        "OnHit",
+                        vec![
+                            aggressor,
+                            source,
+                            Value::None,
+                            Value::Bool(power),
+                            Value::Bool(false),
+                            Value::Bool(false),
+                            Value::Bool(blocked),
+                        ],
+                    );
+                }
+                Command::CombatState {
+                    actor,
+                    target,
+                    state,
+                } => {
+                    let target = self.activator_value(target);
+                    self.send_event(
+                        actor,
+                        "OnCombatStateChanged",
+                        vec![target, Value::Int(state)],
+                    );
+                }
                 Command::Activate {
                     target,
                     activator,
@@ -1027,6 +1062,96 @@ impl Runtime {
     /// Forms scripts added to a leveled list, in order.
     pub fn leveled_additions(&self, id: GlobalFormId) -> Vec<LeveledAddition> {
         lock(&self.shared).leveled_additions(id)
+    }
+
+    // ------------------------------------------------------- actor values
+
+    /// An actor value (`GetActorValue`) of the player or a placed actor;
+    /// None for anything else.
+    pub fn actor_value(&self, id: GlobalFormId, name: &str) -> Option<f32> {
+        lock(&self.shared).av_get(id, name)
+    }
+
+    /// The maximum of an actor value (no damage).
+    pub fn actor_value_max(&self, id: GlobalFormId, name: &str) -> Option<f32> {
+        let mut st = lock(&self.shared);
+        let n = crate::actor_values::canonical(name);
+        Some(st.actor_values(id)?.state(&n).maximum())
+    }
+
+    /// `GetActorValuePercentage`.
+    pub fn actor_value_percentage(&self, id: GlobalFormId, name: &str) -> Option<f32> {
+        lock(&self.shared).av_percentage(id, name)
+    }
+
+    /// `DamageActorValue`; health at 0 kills (or downs) the actor.
+    pub fn damage_actor_value(
+        &mut self,
+        id: GlobalFormId,
+        name: &str,
+        amount: f32,
+    ) -> crate::actor_values::HitOutcome {
+        lock(&self.shared).av_damage(id, name, amount)
+    }
+
+    /// `RestoreActorValue`.
+    pub fn restore_actor_value(&mut self, id: GlobalFormId, name: &str, amount: f32) {
+        lock(&self.shared).av_restore(id, name, amount)
+    }
+
+    /// The actor values of `id`, copied (for saving or inspection).
+    pub fn actor_values(&self, id: GlobalFormId) -> Option<crate::actor_values::ActorValues> {
+        lock(&self.shared).actor_values(id).cloned()
+    }
+
+    /// A melee hit: `OnHit` to the target's scripts, then the damage (a
+    /// kill sends `OnDying` and `OnDeath`).
+    pub fn hit(&mut self, h: crate::actor_values::Hit) -> crate::actor_values::HitOutcome {
+        lock(&self.shared).hit(h)
+    }
+
+    /// Regenerates health, magicka and stamina for `dt` seconds.
+    pub fn regenerate(&mut self, dt: f32) {
+        lock(&self.shared).regenerate(dt)
+    }
+
+    /// Whether an essential actor is down.
+    pub fn is_bleeding_out(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).is_bleeding_out(id)
+    }
+
+    /// The AI's combat target of `id` (`GetCombatTarget`).
+    pub fn combat_target(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).combat_target(id)
+    }
+
+    /// The AI tells who `id` fights (None: it stopped); scripts get
+    /// `OnCombatStateChanged` on a change.
+    pub fn set_combat_target(&mut self, id: GlobalFormId, target: Option<GlobalFormId>) -> bool {
+        lock(&self.shared).set_combat_target(id, target)
+    }
+
+    /// Scripts' `StartCombat` (Some target) and `StopCombat` (None)
+    /// since the last call, oldest first.
+    pub fn take_combat_requests(&mut self) -> Vec<(GlobalFormId, Option<GlobalFormId>)> {
+        std::mem::take(&mut lock(&self.shared).actors.combat.requests)
+    }
+
+    /// How `a` regards `b` by their factions: 0 neutral, 1 enemy, 2 ally,
+    /// 3 friend.
+    pub fn actor_reaction(&self, a: GlobalFormId, b: GlobalFormId) -> u32 {
+        lock(&self.shared).actor_reaction(a, b)
+    }
+
+    /// The factions of the player or a placed actor, with ranks.
+    pub fn actor_factions(&self, id: GlobalFormId) -> Vec<(GlobalFormId, i8)> {
+        lock(&self.shared).actor_factions(id)
+    }
+
+    /// Kills `actor` (as `Kill`): false when it survives (essential, or
+    /// protected and not killed by the player) or was dead already.
+    pub fn kill(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
+        lock(&self.shared).kill(actor, killer)
     }
 
     /// Perks scripts gave an actor, in order.
