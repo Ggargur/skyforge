@@ -537,7 +537,7 @@ impl CellActor {
 pub struct CellAi {
     pub cell: GlobalFormId,
     pub navmeshes: Vec<Arc<NavMeshData>>,
-    /// The cell's enabled actors.
+    /// The cell's enabled actors that are alive.
     pub actors: Vec<CellActor>,
     /// Load doors of the spaces around the cell and its actors' places,
     /// newly read ([`crate::routes::explore`]). Filled by the caller (it
@@ -561,7 +561,8 @@ impl CellAi {
         let home = space_of_cell(world, cell);
         let actors = actors
             .iter()
-            .filter(|a| is_visible(&a.flags))
+            // The dead do not run.
+            .filter(|a| is_visible(&a.flags) && !a.flags.starts_dead)
             .map(|a| {
                 let scale = a.transform.scale * a.appearance.height;
                 let spec = ActorSpec {

@@ -128,6 +128,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         hair_color: a.hair_color,
         weight: a.weight,
         animation: a.behavior.clone().map(|project| ActorAnimation { project }),
+        dead: false,
     }
 }
 
@@ -139,12 +140,16 @@ pub fn actor_transform(a: &ActorInstance) -> Transform {
     }
 }
 
-/// Draw instance of an actor.
+/// Draw instance of an actor (lying dead when it starts dead; the script
+/// host follows the runtime's state from then on).
 pub fn actor_instance(a: &ActorInstance) -> Instance {
     Instance {
         model: actor_key(a.reference),
         transform: model_matrix(&actor_transform(a)),
-        actor: Some(Arc::new(actor_recipe(&a.appearance))),
+        actor: Some(Arc::new(ActorRecipe {
+            dead: a.flags.starts_dead,
+            ..actor_recipe(&a.appearance)
+        })),
     }
 }
 
@@ -357,7 +362,10 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         r.draw = Some(Draw {
             model: actor_key(a.reference),
             transform: actor_transform(a),
-            actor: Some(Arc::new(actor_recipe(&a.appearance))),
+            actor: Some(Arc::new(ActorRecipe {
+                dead: a.flags.starts_dead,
+                ..actor_recipe(&a.appearance)
+            })),
         });
         r.enable_parent = a.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = a.flags.initially_disabled;
@@ -446,6 +454,7 @@ mod tests {
             animation: None,
             skin_tone: None,
             hair_color: None,
+            dead: false,
         };
         let key = actor_key(GlobalFormId(7));
         assert_eq!(

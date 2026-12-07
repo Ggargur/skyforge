@@ -133,6 +133,11 @@ use crate::sink::SceneSink;
 use crate::stream::grid_of;
 use crate::travel::SpaceKey;
 
+/// An actor the AI does not run: disabled or dead.
+fn still(rt: &Runtime, id: GlobalFormId) -> bool {
+    rt.is_disabled(id) || rt.is_dead(id)
+}
+
 /// Tuning of [`LiveAi`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiveConfig {
@@ -1004,7 +1009,7 @@ impl LiveAi {
                 self.dirty = true;
                 continue;
             }
-            let disabled = rt.is_disabled(id);
+            let disabled = still(rt, id);
             let placement = rt.placement(id);
             let chosen = self
                 .known
@@ -1259,7 +1264,7 @@ impl LiveAi {
             .collect();
         let mut started = 0;
         for (id, w, cell, key) in visits {
-            if h.runtime().is_some_and(|rt| rt.is_disabled(id)) {
+            if h.runtime().is_some_and(|rt| still(rt, id)) {
                 continue;
             }
             let Some(k) = self.known.get(&id) else {
@@ -1329,7 +1334,7 @@ impl LiveAi {
                 return;
             };
             let running = self.driver.ai.actor(id).is_some();
-            if rt.is_disabled(id) {
+            if still(rt, id) {
                 if running {
                     self.driver.remove_actor(id);
                     self.written.remove(&id);
@@ -1645,7 +1650,7 @@ impl LiveAi {
             let Some(mut w) = self.away.get(&id).copied() else {
                 continue;
             };
-            if h.runtime().is_some_and(|rt| rt.is_disabled(id)) {
+            if h.runtime().is_some_and(|rt| still(rt, id)) {
                 self.trips.insert(id, trip);
                 continue;
             }
@@ -1737,7 +1742,7 @@ impl LiveAi {
                 continue;
             };
             let rt = h.runtime();
-            if rt.is_some_and(|rt| rt.is_disabled(id)) {
+            if rt.is_some_and(|rt| still(rt, id)) {
                 continue;
             }
             let Some((package, place)) = Self::chosen(k, id, rt, time) else {
@@ -1782,7 +1787,7 @@ impl LiveAi {
                 if self.away.contains_key(&id) || self.driver.ai.actor(id).is_some() {
                     continue;
                 }
-                if runtime.is_some_and(|rt| rt.is_disabled(id))
+                if runtime.is_some_and(|rt| still(rt, id))
                     || host.is_some_and(|h| h.is_held(id))
                 {
                     continue;

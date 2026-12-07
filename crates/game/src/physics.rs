@@ -297,8 +297,18 @@ pub fn terrain_heights(mesh: &TerrainMesh) -> Option<(Vec2, Vec<f32>)> {
     Some((origin, h))
 }
 
+/// The capsule of an actor drawn at `transform` (its feet, uniform scale):
+/// the character controller's size at that scale.
+pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4) {
+    let (scale, _, feet) = transform.to_scale_rotation_translation();
+    let c = PlayerConfig::default();
+    let s = scale.x.abs();
+    world.set_actor(key, feet, c.radius * s, c.height * s);
+}
+
 /// A [`SceneSink`] that also keeps a [`CollisionWorld`] in step with what
-/// the scene shows: instances, landscape and prefetched models.
+/// the scene shows: instances, landscape and prefetched models, and the
+/// capsules of living actors (moved by the AI from then on).
 pub struct PhysicsSink<'a> {
     pub scene: &'a mut dyn SceneSink,
     /// `None` passes everything to the scene alone (no walking player).
@@ -358,10 +368,20 @@ impl SceneSink for PhysicsSink<'_> {
 
     fn add_references(&mut self, refs: Vec<(u64, Instance)>) {
         if let Some(w) = self.world.as_deref_mut() {
-            // Actors get no static collision (no actor physics yet).
-            for (key, i) in refs.iter().filter(|(_, i)| i.actor.is_none()) {
-                if w.add_reference(*key, &i.model, i.transform) {
-                    self.scene.remove_moving(*key);
+            for (key, i) in &refs {
+                match &i.actor {
+                    // A living actor stands in a capsule; the dead lie
+                    // where the player walks over them.
+                    Some(recipe) => {
+                        if !recipe.dead {
+                            add_actor_capsule(w, *key, &i.transform);
+                        }
+                    }
+                    None => {
+                        if w.add_reference(*key, &i.model, i.transform) {
+                            self.scene.remove_moving(*key);
+                        }
+                    }
                 }
             }
         }
@@ -374,6 +394,9 @@ impl SceneSink for PhysicsSink<'_> {
             return;
         };
         let keys: Vec<u64> = refs.iter().map(|r| r.0).collect();
+        for &k in &keys {
+            w.remove_actor(k);
+        }
         let bodies = w.remove_references(&keys);
         if bodies.is_empty() {
             self.scene.remove_references(refs);
@@ -520,9 +543,11 @@ impl Rig {
     /// A rig over `world` with the player's feet at `feet`, held until
     /// the collision there is resident.
     pub fn new(world: CollisionWorld, cfg: PlayerConfig, feet: Vec3) -> Rig {
+        let mut world = world;
+        world.set_actor(PLAYER, feet, cfg.radius, cfg.height);
         Rig {
             world,
-            player: Player::new(cfg, feet),
+            player: Player::new(cfg, feet).with_capsule(PLAYER),
             clock: FixedStep::default(),
             mode: Mode::Walk,
             held_since: Some(Instant::now()),
@@ -559,6 +584,10 @@ impl Rig {
     /// there is resident (a load door, a fly-to-walk switch).
     pub fn teleport(&mut self, feet: Vec3) {
         self.player.teleport(feet);
+        if self.mode == Mode::Walk {
+            let c = self.player.config();
+            self.world.set_actor(PLAYER, feet, c.radius, c.height);
+        }
         self.held_since = Some(Instant::now());
         // A stall of the place left behind says nothing about this one.
         self.stalled_since = None;
@@ -566,15 +595,17 @@ impl Rig {
 
     /// Switches between walking and flying; walking starts at `feet`.
     pub fn set_mode(&mut self, mode: Mode, feet: Vec3) {
-        if mode == Mode::Walk && self.mode != Mode::Walk {
+        let was = self.mode;
+        self.mode = mode;
+        if mode == Mode::Walk && was != Mode::Walk {
             self.teleport(feet);
         }
-        if mode == Mode::Fly && self.mode == Mode::Walk {
-            // The free camera is not in the world: it triggers nothing and
-            // leaves what the player was in.
+        if mode == Mode::Fly && was == Mode::Walk {
+            // The free camera is not in the world: it triggers nothing,
+            // leaves what the player was in and blocks no one.
             self.world.leave_all(PLAYER);
+            self.world.remove_actor(PLAYER);
         }
-        self.mode = mode;
     }
 
     /// Runs the physics for a frame of `dt` seconds. `space_ready` says
@@ -889,6 +920,56 @@ mod tests {
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
             },
         )
+    }
+
+    fn actor_at(dead: bool, x: f32) -> Instance {
+        Instance {
+            model: format!("actors/{x}"),
+            transform: Mat4::from_scale_rotation_translation(
+                Vec3::splat(1.5),
+                glam::Quat::from_rotation_z(1.0),
+                Vec3::new(x, 0.0, 10.0),
+            ),
+            actor: Some(Arc::new(sky_render::ActorRecipe {
+                dead,
+                ..Default::default()
+            })),
+        }
+    }
+
+    #[test]
+    fn living_actors_get_capsules_the_dead_none() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let (alive, dead) = (actor_at(false, 100.0), actor_at(true, 300.0));
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_references(vec![(0x10, alive.clone()), (0x11, dead)]);
+        assert_eq!(rig.world.actor_feet(0x10), Some(Vec3::new(100.0, 0.0, 10.0)));
+        let r = rig.world.actor_radius(0x10).expect("radius");
+        assert!((r - 22.0 * 1.5).abs() < 1e-3, "scaled: {r}");
+        assert_eq!(rig.world.actor_feet(0x11), None, "a corpse is walked over");
+        assert_eq!(scene.instances.len(), 2, "both drawn");
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .remove_references(&[(0x10, alive.model, alive.transform)]);
+        assert_eq!(rig.world.actor_feet(0x10), None);
+    }
+
+    #[test]
+    fn the_walking_player_has_a_capsule_the_free_camera_none() {
+        let mut rig = clutter_rig();
+        assert_eq!(rig.world.actor_feet(PLAYER), Some(Vec3::new(5000.0, 0.0, 0.0)));
+        rig.set_mode(Mode::Fly, Vec3::ZERO);
+        assert_eq!(rig.world.actor_feet(PLAYER), None);
+        rig.set_mode(Mode::Walk, Vec3::new(10.0, 0.0, 5.0));
+        assert_eq!(rig.world.actor_feet(PLAYER), Some(Vec3::new(10.0, 0.0, 5.0)));
+        rig.teleport(Vec3::new(20.0, 0.0, 5.0));
+        assert_eq!(rig.world.actor_feet(PLAYER), Some(Vec3::new(20.0, 0.0, 5.0)));
     }
 
     #[test]

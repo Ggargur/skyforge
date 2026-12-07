@@ -27,6 +27,7 @@ use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemorySource, ObjRef, Value};
 use sky_physics::{Gait, PlayerConfig};
 use sky_records::package::PackageSchedule;
+use sky_render::ActorRecipe;
 use sky_runtime::{Runtime, form_handle};
 use sky_world::testutil::{self as fx, doors_world, gid};
 use sky_world::{Transform, World};
@@ -266,7 +267,10 @@ fn scripts() -> MemorySource {
                     &[("t", "ObjectReference"), f("x"), f("y"), f("z"), b],
                 ),
             ),
-        Script::new("Actor").extends("ObjectReference"),
+        Script::new("Actor")
+            .extends("ObjectReference")
+            .func("", "Kill", nat("None", &[("k", "Actor")]))
+            .func("", "Resurrect", nat("None", &[])),
     ] {
         src.insert(s.name(), s.build());
     }
@@ -294,7 +298,7 @@ fn drawn_actor() -> CellRef {
                 position: BAR.to_array(),
                 ..Transform::default()
             },
-            actor: None,
+            actor: Some(Arc::new(ActorRecipe::default())),
         }),
         light: None,
         enable_parent: None,
@@ -690,6 +694,37 @@ fn a_script_moves_a_visiting_actor_home() {
 
 /// Disabled while away, she does not show where she is; enabled, she
 /// does.
+/// Whether the scene draws her, and dead.
+fn drawn_dead(scene: &RecordingScene) -> Option<bool> {
+    scene
+        .instances
+        .iter()
+        .find(|i| i.model == actor_key(gid(ACTOR)))
+        .map(|i| i.actor.as_ref().is_some_and(|r| r.dead))
+}
+
+#[test]
+fn killed_by_a_script_she_stops_and_lies_dead_where_she_fell() {
+    let mut g = Game::new(12.0);
+    g.until(|g| g.running());
+    g.frame();
+    assert_eq!(drawn_dead(&g.scene), Some(false));
+    g.script("Kill", vec![Value::None]);
+    g.frame();
+    assert!(!g.running(), "the dead do not run");
+    assert!(g.shown());
+    assert_eq!(drawn_dead(&g.scene), Some(true));
+    let at = g.position().expect("placed");
+    for _ in 0..20 {
+        g.frame();
+    }
+    assert_eq!(g.position(), Some(at), "a corpse stays put");
+    // Brought back, she runs again.
+    g.script("Resurrect", vec![]);
+    g.until(|g| g.running());
+    assert_eq!(drawn_dead(&g.scene), Some(false));
+}
+
 #[test]
 fn disabled_while_away_she_stays_hidden_until_enabled() {
     let mut g = Game::new(23.0);
