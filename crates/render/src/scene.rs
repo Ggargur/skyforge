@@ -196,6 +196,8 @@ struct PosedActor {
     position: Vec3,
     /// Its entries in the palette.
     range: std::ops::Range<usize>,
+    /// Dead: posed once, lying down (see [`crate::actor::dead_pose`]).
+    dead: bool,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -625,6 +627,8 @@ impl Scene {
         let mut static_local = Vec::new();
         for (key, xf, recipe) in &self.actors {
             let xf = &self.motion.get(key).map_or(*xf, |m| m.0);
+            let lying = *xf * crate::actor::dead_pose();
+            let xf = if recipe.dead { &lying } else { xf };
             let (skinned_start, statics_start) = (skinned.len(), statics.len());
             let Some(skel) = self.skeletons.get(&recipe.skeleton).ready().cloned() else {
                 continue;
@@ -715,12 +719,16 @@ impl Scene {
                     range: start..start + bones.len(),
                     position: xf.w_axis.truncate(),
                     bones,
+                    dead: recipe.dead,
                 });
             }
         }
         self.stats.actors = self.actors.len();
         self.stats.actors_drawn = drawn;
-        self.stats.actors_animated = posed.iter().filter(|p| p.rig.is_some()).count();
+        self.stats.actors_animated = posed
+            .iter()
+            .filter(|p| p.rig.is_some() && !p.dead)
+            .count();
         self.stats.palette_bones = base as usize;
         self.stats.palette_build_us = t0.elapsed().as_micros() as u64;
         self.actor_skinned = skinned;
@@ -759,11 +767,15 @@ impl Scene {
         // Clips a driven actor asked for that it does not hold yet.
         let mut missing: Vec<(usize, u32)> = Vec::new();
         for (index, a) in self.posed.iter().enumerate() {
-            if !full && (a.rig.is_none() || !animated_at(a.position, self.anim_eye)) {
+            if !full && (a.rig.is_none() || a.dead || !animated_at(a.position, self.anim_eye)) {
                 continue;
             }
             let motion = self.motion.get(&a.key).and_then(|m| m.1);
             match (&a.rig, motion) {
+                // The idle's first frame, once.
+                (Some(rig), _) if a.dead => {
+                    rig.pose(&a.skeleton, 0.0, &mut self.scratch, &mut self.world)
+                }
                 (Some(rig), Some(m)) => {
                     let mut layers = [(&*self.empty_clip, 0.0, 0.0); MAX_CLIPS];
                     let mut n = 0;

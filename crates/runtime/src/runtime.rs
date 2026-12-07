@@ -440,7 +440,7 @@ impl Runtime {
             locked: r.locked,
             lock_level: r.lock_level,
             open_state: r.open_state,
-            dead: r.starts_dead,
+            dead: r.dead,
             teleport: r.teleport,
         };
         facts.kind = match &sig {
@@ -556,6 +556,11 @@ impl Runtime {
             };
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
+                Command::Died { actor, killer } => {
+                    let arg = self.activator_value(killer);
+                    self.send_event(actor, "OnDying", vec![arg.clone()]);
+                    self.send_event(actor, "OnDeath", vec![arg]);
+                }
                 Command::Activate {
                     target,
                     activator,
@@ -791,6 +796,12 @@ impl Runtime {
     /// Whether a reference is disabled (enable parents included).
     pub fn is_disabled(&self, id: GlobalFormId) -> bool {
         lock(&self.shared).is_disabled(id)
+    }
+
+    /// Whether the actor `id` is dead (started dead or killed by a
+    /// script); false for anything that is not an actor.
+    pub fn is_dead(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).is_dead(id).unwrap_or(false)
     }
 
     /// A reference's current position and angles; None when `id` is not a

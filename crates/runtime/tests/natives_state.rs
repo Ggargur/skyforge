@@ -421,6 +421,38 @@ fn locks_open_state_destruction_and_editor_location() {
 }
 
 #[test]
+fn kill_and_resurrect_change_is_dead_and_report_the_actor() {
+    let (mut rt, log) = booted();
+    rt.take_changed_references();
+    let actor = |l| obj(l, "Actor");
+    let dead = |rt: &mut Runtime, l| flag(call(rt, actor(l), "IsDead", vec![]));
+    assert!(!dead(&mut rt, GUARD));
+    call(&mut rt, actor(GUARD), "Kill", vec![Value::None]);
+    assert!(dead(&mut rt, GUARD));
+    assert!(rt.is_dead(gid(GUARD)));
+    assert_eq!(rt.take_changed_references(), vec![gid(GUARD)]);
+    // Killing the dead changes nothing.
+    call(&mut rt, actor(GUARD), "Kill", vec![Value::None]);
+    assert!(rt.take_changed_references().is_empty());
+    // An essential actor does not die of Kill, only of KillEssential.
+    call(&mut rt, actor(SCALER), "Kill", vec![val(GUARD, "Actor")]);
+    assert!(!dead(&mut rt, SCALER));
+    call(&mut rt, actor(SCALER), "KillEssential", vec![Value::None]);
+    assert!(dead(&mut rt, SCALER));
+    call(&mut rt, actor(PAL), "KillSilent", vec![Value::None]);
+    assert!(dead(&mut rt, PAL));
+    // A corpse placed dead comes back.
+    rt.take_changed_references();
+    call(&mut rt, actor(GHOST), "Resurrect", vec![]);
+    assert!(!dead(&mut rt, GHOST));
+    assert_eq!(rt.take_changed_references(), vec![gid(GHOST)]);
+    // Not an actor: nothing.
+    call(&mut rt, obj(STATIC_REF, "Actor"), "Kill", vec![Value::None]);
+    assert!(!rt.is_dead(gid(STATIC_REF)));
+    assert_eq!(errors(&log), 1, "Kill on a non-actor: {}", log.text());
+}
+
+#[test]
 fn actor_basics_dead_ghost_level_spells_perks_relationships() {
     let (mut rt, log) = booted();
     let actor = |l| obj(l, "Actor");

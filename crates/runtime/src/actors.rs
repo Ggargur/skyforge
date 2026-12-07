@@ -19,6 +19,8 @@ use crate::state::State;
 const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
+/// `ACBS` flag: the actor is essential (it does not die, it bleeds out).
+const ACBS_ESSENTIAL: u32 = 0x2;
 /// `ACBS` flag: female.
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
@@ -400,11 +402,40 @@ impl State {
         flags & RACE_CHILD != 0
     }
 
-    /// `IsDead`: only the record's "starts dead" flag, as there is no
-    /// health or combat yet.
+    /// `IsDead`: started dead or killed by a script (there is no health
+    /// or combat yet).
     pub fn is_dead(&mut self, actor: GlobalFormId) -> Option<bool> {
         self.actor_base(actor)?;
-        Some(self.reference(actor).is_some_and(|r| r.starts_dead))
+        Some(self.reference(actor).is_some_and(|r| r.dead))
+    }
+
+    /// Whether an actor's base has the essential flag.
+    pub fn is_essential(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let base = self.actor_base(actor)?;
+        Some(
+            self.npc_info(base)
+                .acbs
+                .is_some_and(|a| a.flags & ACBS_ESSENTIAL != 0),
+        )
+    }
+
+    /// Sets whether `actor` is dead; returns whether that changed it (the
+    /// change is noted for the game, which draws it dead or alive).
+    pub fn set_dead(&mut self, actor: GlobalFormId, dead: bool) -> bool {
+        if self.actor_base(actor).is_none() {
+            return false;
+        }
+        let changed = match self.reference(actor) {
+            Some(r) if r.dead != dead => {
+                r.dead = dead;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.note_changed(actor);
+        }
+        changed
     }
 
     // ---------------------------------------------------- relationships

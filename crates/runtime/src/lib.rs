@@ -212,8 +212,12 @@
 //!   toward the other (friend instead of ally, neutral instead of enemy),
 //!   the second the other's toward this one. `Faction.GetReaction` is
 //!   bound for reading them back.
-//! - `IsDead` is true only for an `ACHR` with the "starts dead" record
-//!   flag (`0x200`): nothing can kill an actor yet. `IsGhost` is the base's
+//! - `IsDead` is true for an `ACHR` with the "starts dead" record flag
+//!   (`0x200`) and for actors scripts killed (`Kill`, `KillSilent`,
+//!   `KillEssential`) until `Resurrect`; an essential base (`ACBS` `0x2`)
+//!   survives all but `KillEssential` (no bleedout yet). `Kill` and
+//!   `KillEssential` send `OnDying` then `OnDeath(killer)`; a death or
+//!   resurrection is reported with the changed references. `IsGhost` is the base's
 //!   `ACBS` flag `0x20000000`. `GetLevel` is the `ACBS` level; with the
 //!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
 //!   1000) times a player level fixed at 1, truncated, raised to the

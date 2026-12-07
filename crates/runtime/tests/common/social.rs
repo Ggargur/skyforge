@@ -142,12 +142,12 @@ pub fn plugin() -> Vec<u8> {
         GHOST_NPC,
         &[edid("Ghost"), acbs(0x2000_0000, 1, 1, 0)].concat(),
     ));
-    // Level multiplier 2.5 (stored x1000), at least level 3.
+    // Essential; level multiplier 2.5 (stored x1000), at least level 3.
     npcs.extend(record(
         b"NPC_",
         0,
         SCALER_NPC,
-        &[edid("Scaler"), acbs(0x80, 2500, 3, 0)].concat(),
+        &[edid("Scaler"), acbs(0x82, 2500, 3, 0)].concat(),
     ));
     npcs.extend(record(b"NPC_", 0, PAL_NPC, &edid("Pal")));
     npcs.extend(record(
