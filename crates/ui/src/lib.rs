@@ -1,0 +1,45 @@
+//! The game's menus: the original Scaleform (Flash AS2) movies in
+//! `Interface/`, run by the Ruffle Flash player.
+//!
+//! Running the movies themselves keeps replacement menus from mods
+//! working. What Scaleform adds over a Flash player is supplied here:
+//!
+//! - [`bridge`]: the game calls any AS2 function or variable by its path
+//!   from the root, and gets the movie's `GameDelegate` calls back
+//!   ([`Menu::invoke`], [`Menu::take_calls`]).
+//! - [`fonts`]: the fonts named by `fontconfig.txt`, served as
+//!   `gfxfontlib.swf`.
+//! - [`gpu`]: drawing a menu into a texture on the game's device and
+//!   blending it over the frame.
+//! - [`hud`] and [`message_box`]: the HUD (meters, compass, crosshair,
+//!   activate prompt, notifications) and Papyrus message boxes.
+//! - [`layer`]: both over a game frame, with input routing and timing.
+
+pub mod assets;
+pub mod bridge;
+pub mod fonts;
+pub mod gpu;
+pub mod hud;
+pub mod layer;
+pub mod menu;
+pub mod message_box;
+pub mod patch;
+
+pub use assets::UiAssets;
+pub use fonts::{FontConfig, FontLibrary};
+pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
+pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};
+pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
+
+pub use gpu::{UiCompositor, UiGpu, UiTexture};
+pub use menu::{Menu, UiCall, UiKey, UiMouse, Value};
+
+#[derive(Debug, thiserror::Error)]
+pub enum UiError {
+    #[error("{0} not found")]
+    NotFound(String),
+    #[error("SWF: {0}")]
+    Swf(String),
+    #[error("GPU: {0}")]
+    Gpu(String),
+}

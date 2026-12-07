@@ -1,0 +1,229 @@
+//! The HUD (`interface/hudmenu.swf`) driven by game state.
+//!
+//! The movie's functions live on `_root.HUDMovieBaseInstance`. Their names
+//! and arguments are the ones mods call through SKSE's `UI.Invoke` and
+//! hook (SkyUI's minimap hooks `SetCompassAngle`; many Papyrus mods call
+//! `SetHealthMeterPercent`), as listed in public HUD write-ups:
+//!
+//! - `InitExtensions()`: the game calls it once the menu is loaded.
+//! - `SetHealthMeterPercent(percent 0..100, force)`, and `Magicka`, `Stamina`.
+//! - `SetCompassAngle(playerAngle, compassAngle, showCompass)`: degrees,
+//!   0 north, 90 east.
+//! - `SetCrosshairTarget(activate, name, showButton, textOnly, favorMode,
+//!   showCrosshair, weight, cost, fieldValue, fieldText)`.
+//! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
+
+use std::time::Duration;
+
+use crate::menu::{Menu, Value};
+
+const ROOT: &str = "_root.HUDMovieBaseInstance";
+
+/// How long the movie's opening animation runs.
+const STARTUP: Duration = Duration::from_millis(2500);
+
+/// What the crosshair is on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrosshairTarget {
+    /// The activate prompt, e.g. `Open Whiterun`.
+    pub text: String,
+}
+
+/// The game state the HUD shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HudState {
+    /// Player health, magicka and stamina as fractions of their maximum.
+    pub health: f32,
+    pub magicka: f32,
+    pub stamina: f32,
+    /// The camera's heading in degrees: 0 north (+Y), 90 east (+X).
+    pub heading: f32,
+    pub crosshair: Option<CrosshairTarget>,
+}
+
+impl Default for HudState {
+    fn default() -> HudState {
+        HudState {
+            health: 1.0,
+            magicka: 1.0,
+            stamina: 1.0,
+            heading: 0.0,
+            crosshair: None,
+        }
+    }
+}
+
+/// Heading (0 north, clockwise) of a camera facing `(cos yaw, sin yaw)`.
+pub fn heading_from_yaw(yaw: f32) -> f32 {
+    (90.0 - yaw.to_degrees()).rem_euclid(360.0)
+}
+
+/// Meter percent as the movie takes it: the fraction clamped to 0..1 and
+/// times 100, rounded to a tenth so tiny changes are not resent.
+fn percent(f: f32) -> f64 {
+    (f64::from(f.clamp(0.0, 1.0)) * 1000.0).round() / 10.0
+}
+
+/// The `force` arguments of the `Set*MeterPercent` calls that take a
+/// meter from `before` (none at the start) to `now`, in order.
+///
+/// Seen through the bridge: unforced, the movie's meter takes the value
+/// as its target and fades in (only when the target moves), but its bar
+/// only follows while filling up; forced, the bar jumps straight to the
+/// value without showing the meter. So a fall is sent unforced (the
+/// meter shows) and then forced (the bar drops at once), a rise only
+/// unforced (the bar fills), and a full meter at the start only forced
+/// (it stays hidden, as in the game).
+fn meter_calls(before: Option<f64>, now: f64) -> &'static [bool] {
+    match before {
+        Some(b) if b == now => &[],
+        Some(b) if now > b => &[false],
+        None if now >= 100.0 => &[true],
+        _ => &[false, true],
+    }
+}
+
+/// The HUD menu and what was last sent to it.
+pub struct Hud {
+    menu: Menu,
+    sent: Option<HudState>,
+}
+
+impl Hud {
+    /// Starts the HUD on a loaded `hudmenu.swf`.
+    pub fn new(mut menu: Menu) -> Hud {
+        menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
+        // The base mode on the movie's mode stack: every part shows.
+        menu.invoke(
+            &format!("{ROOT}.ShowElements"),
+            &[Value::String("All".into()), true.into()],
+        );
+        menu.invoke(&format!("{ROOT}.SetCrosshairEnabled"), &[true.into()]);
+        // The movie opens with a short animation by the compass (a gold
+        // emblem for about two seconds). The game loads the HUD behind
+        // its main menu, so the player never sees it: run it out here.
+        let frame = Duration::from_secs_f64(1.0 / menu.frame_rate().max(1.0));
+        let frames = (STARTUP.as_secs_f64() / frame.as_secs_f64()).ceil() as usize;
+        for _ in 0..frames {
+            menu.advance(frame);
+        }
+        Hud { menu, sent: None }
+    }
+
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        &mut self.menu
+    }
+
+    fn call(&mut self, function: &str, args: &[Value]) -> Value {
+        self.menu.invoke(&format!("{ROOT}.{function}"), args)
+    }
+
+    /// Sends what changed since the last update.
+    pub fn update(&mut self, s: &HudState) {
+        let old = self.sent.take();
+        let meters = [
+            (
+                "SetHealthMeterPercent",
+                s.health,
+                old.as_ref().map(|o| o.health),
+            ),
+            (
+                "SetMagickaMeterPercent",
+                s.magicka,
+                old.as_ref().map(|o| o.magicka),
+            ),
+            (
+                "SetStaminaMeterPercent",
+                s.stamina,
+                old.as_ref().map(|o| o.stamina),
+            ),
+        ];
+        for (function, now, before) in meters {
+            let p = percent(now);
+            let before = before.map(percent);
+            for force in meter_calls(before, p) {
+                self.call(function, &[p.into(), (*force).into()]);
+            }
+        }
+        let heading = f64::from(s.heading.rem_euclid(360.0));
+        if old
+            .as_ref()
+            .is_none_or(|o| (f64::from(o.heading.rem_euclid(360.0)) - heading).abs() > 0.01)
+        {
+            self.call(
+                "SetCompassAngle",
+                &[heading.into(), heading.into(), true.into()],
+            );
+        }
+        if old.as_ref().is_none_or(|o| o.crosshair != s.crosshair) {
+            let args: Vec<Value> = match &s.crosshair {
+                Some(t) => vec![
+                    true.into(),
+                    Value::String(t.text.clone()),
+                    true.into(),
+                    false.into(),
+                    false.into(),
+                    true.into(),
+                    Value::Undefined,
+                    Value::Undefined,
+                    Value::Undefined,
+                    Value::Undefined,
+                ],
+                None => vec![
+                    false.into(),
+                    Value::String(String::new()),
+                    false.into(),
+                    false.into(),
+                    false.into(),
+                    true.into(),
+                    Value::Undefined,
+                    Value::Undefined,
+                    Value::Undefined,
+                    Value::Undefined,
+                ],
+            };
+            self.call("SetCrosshairTarget", &args);
+        }
+        self.sent = Some(s.clone());
+    }
+
+    /// A `Debug.Notification` line (top left, fades out on its own).
+    pub fn notify(&mut self, text: &str) {
+        self.call("ShowMessage", &[Value::String(text.to_string())]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heading_is_clockwise_from_north() {
+        use std::f32::consts::FRAC_PI_2;
+        assert!((heading_from_yaw(FRAC_PI_2) - 0.0).abs() < 1e-3); // +Y
+        assert!((heading_from_yaw(0.0) - 90.0).abs() < 1e-3); // +X east
+        assert!((heading_from_yaw(-FRAC_PI_2) - 180.0).abs() < 1e-3);
+        assert!((heading_from_yaw(std::f32::consts::PI) - 270.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn meters_drop_forced_and_fill_unforced() {
+        assert_eq!(meter_calls(None, 100.0), [true]);
+        assert_eq!(meter_calls(None, 40.0), [false, true]);
+        assert_eq!(meter_calls(Some(100.0), 20.0), [false, true]);
+        assert_eq!(meter_calls(Some(20.0), 50.0), [false]);
+        assert_eq!(meter_calls(Some(50.0), 50.0), [] as [bool; 0]);
+    }
+
+    #[test]
+    fn percents_are_clamped_and_rounded() {
+        assert_eq!(percent(0.75), 75.0);
+        assert_eq!(percent(1.5), 100.0);
+        assert_eq!(percent(-1.0), 0.0);
+        assert_eq!(percent(0.12345), 12.3);
+    }
+}

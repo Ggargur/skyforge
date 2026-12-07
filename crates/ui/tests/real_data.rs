@@ -1,0 +1,487 @@
+//! The vanilla menus, headless. Needs SKYRIM_DATA (a Skyrim SE Data dir).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ruffle_render::backend::ViewportDimensions;
+use ruffle_render::backend::null::NullRenderer;
+use sky_ui::{Menu, UiAssets, Value};
+use sky_vfs::Vfs;
+
+fn assets() -> Arc<UiAssets> {
+    let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let vfs = Vfs::builder()
+        .archive(dir.join("Skyrim - Interface.bsa"))
+        .loose_dir(&dir)
+        .build()
+        .expect("vfs");
+    UiAssets::from_vfs(Arc::new(vfs))
+}
+
+fn null(size: (u32, u32)) -> Box<NullRenderer> {
+    Box::new(NullRenderer::new(ViewportDimensions {
+        width: size.0,
+        height: size.1,
+        scale_factor: 1.0,
+    }))
+}
+
+fn hud(assets: &Arc<UiAssets>) -> Menu {
+    let mut m = Menu::load(
+        Arc::clone(assets),
+        "interface/hudmenu.swf",
+        null((1280, 720)),
+        (1280, 720),
+    )
+    .expect("hudmenu");
+    for _ in 0..10 {
+        m.advance(Duration::from_millis(33));
+    }
+    m
+}
+
+fn num(v: &Value) -> f64 {
+    match v {
+        Value::Number(n) => *n,
+        other => panic!("not a number: {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_bridge_reads_writes_and_calls_into_the_hud() {
+    let a = assets();
+    let mut m = hud(&a);
+    // A variable the bridge sets and reads back.
+    m.set("_root.skyforgeProbe", Value::Number(42.0));
+    assert_eq!(num(&m.get("_root.skyforgeProbe")), 42.0);
+    // The HUD's instance (a movie clip: read through its properties) and
+    // one of its functions exist.
+    assert_eq!(
+        m.get("_root.HUDMovieBaseInstance._name"),
+        Value::String("HUDMovieBaseInstance".into())
+    );
+    assert!(
+        matches!(
+            m.get("_root.HUDMovieBaseInstance.SetHealthMeterPercent"),
+            Value::Object(_)
+        ),
+        "no SetHealthMeterPercent"
+    );
+    // A built-in through invoke: Math.max(3, 7).
+    assert_eq!(
+        num(&m.invoke("Math.max", &[Value::Number(3.0), Value::Number(7.0)])),
+        7.0
+    );
+    let log = m.take_log();
+    assert!(
+        !log.iter().any(|l| l.contains("Error")),
+        "movie errors: {log:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_font_library_maps_every_vanilla_alias() {
+    let a = assets();
+    let lib = a.font_library();
+    let names: Vec<&str> = lib.exports.iter().map(|(n, _)| n.as_str()).collect();
+    for alias in [
+        "$EverywhereFont",
+        "$EverywhereBoldFont",
+        "$EverywhereMediumFont",
+        "$DragonFont",
+        "$ConsoleFont",
+    ] {
+        assert!(names.contains(&alias), "{alias} missing from {names:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn notifications_reach_the_hud_message_queue() {
+    let a = assets();
+    let mut h = sky_ui::Hud::new(hud(&a));
+    h.update(&sky_ui::HudState::default());
+    h.notify("Skyforge says hello");
+    let m = h.menu_mut();
+    m.advance(Duration::from_millis(33));
+    let queued = [
+        m.get("_root.HUDMovieBaseInstance.MessagesInstance.MessageArray"),
+        m.get("_root.HUDMovieBaseInstance.MessagesInstance.ShownMessageArray"),
+    ];
+    let text = format!("{queued:?}");
+    assert!(text.contains("Skyforge says hello"), "{text}");
+    let log = m.take_log();
+    assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
+}
+
+/// Draws the HUD (1280×720) after going through `states` (each sent
+/// every frame for `frames` 60 Hz frames, as the game sends them) and
+/// returns its RGBA pixels; also writes them over gray to `png`.
+fn draw_hud(
+    a: &Arc<UiAssets>,
+    states: &[sky_ui::HudState],
+    frames: usize,
+    notify: Option<&str>,
+    png: &str,
+) -> Vec<u8> {
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    let ui = sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue);
+    let (renderer, texture) = ui.renderer((1280, 720)).expect("renderer");
+    let menu = Menu::load(
+        Arc::clone(a),
+        "interface/hudmenu.swf",
+        renderer,
+        (1280, 720),
+    )
+    .expect("hudmenu");
+    let mut h = sky_ui::Hud::new(menu);
+    if let Some(text) = notify {
+        h.notify(text);
+    }
+    for state in states {
+        for _ in 0..frames {
+            h.update(state);
+            h.menu_mut().advance(Duration::from_millis(16));
+        }
+    }
+    h.menu_mut().render();
+    let t = texture.lock().unwrap().clone();
+    let rgba = sky_ui::gpu::read_rgba(&gpu.device, &gpu.queue, &t).expect("read");
+    // Over mid gray (premultiplied), for looking at.
+    let out: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            let a = u32::from(p[3]);
+            let over = |c: u8| (u32::from(c) + 96 * (255 - a) / 255).min(255) as u8;
+            [over(p[0]), over(p[1]), over(p[2])]
+        })
+        .collect();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let f = std::fs::File::create(dir.join(png)).unwrap();
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), 1280, 720);
+    e.set_color(png::ColorType::Rgb);
+    e.write_header().unwrap().write_image_data(&out).unwrap();
+    eprintln!("wrote {}", dir.join(png).display());
+    rgba
+}
+
+/// Columns in `x0..x1` of the bottom 120 rows holding a strongly
+/// coloured (meter fill) pixel: the drawn length of a meter's bar.
+fn bar_length(px: &[u8], x0: usize, x1: usize) -> usize {
+    (x0..x1)
+        .filter(|&x| {
+            (600..720).any(|y| {
+                let p = &px[(y * 1280 + x) * 4..][..4];
+                let hi = p[..3].iter().max().copied().unwrap_or(0);
+                let lo = p[..3].iter().min().copied().unwrap_or(0);
+                p[3] > 128 && hi - lo > 60
+            })
+        })
+        .count()
+}
+
+/// Opaque pixels in `x0..x1` of the bottom 120 rows.
+fn bottom_pixels(px: &[u8], x0: usize, x1: usize) -> usize {
+    (600..720)
+        .flat_map(|y| (x0..x1).map(move |x| (y * 1280 + x) * 4 + 3))
+        .filter(|&i| px[i] > 128)
+        .count()
+}
+
+/// Every meter at `f` of its maximum.
+fn meters_at(f: f32) -> sky_ui::HudState {
+    sky_ui::HudState {
+        health: f,
+        magicka: f,
+        stamina: f,
+        ..Default::default()
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_hud_draws_and_its_meters_follow_the_state() {
+    let a = assets();
+    let full = sky_ui::HudState {
+        crosshair: Some(sky_ui::CrosshairTarget {
+            text: "Open Breezehome".into(),
+        }),
+        ..Default::default()
+    };
+    let px = draw_hud(
+        &a,
+        std::slice::from_ref(&full),
+        30,
+        Some("Skyforge says hello"),
+        "hud_full.png",
+    );
+    let drawn = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
+    assert!(drawn > 2000, "almost nothing drawn: {drawn} pixels");
+    // Full meters stay hidden, as in the game.
+    assert_eq!(bar_length(&px, 0, 1280), 0, "full meters show");
+    // The compass shows; the movie's opening animation beside it (a gold
+    // emblem in its first seconds, played out at load) does not.
+    let opaque = |x: std::ops::Range<usize>, y: std::ops::Range<usize>| {
+        y.flat_map(|y| x.clone().map(move |x| (y * 1280 + x) * 4 + 3))
+            .filter(|&i| px[i] > 128)
+            .count()
+    };
+    assert!(opaque(460..820, 15..65) > 1000, "no compass");
+    assert_eq!(opaque(822..880, 15..65), 0, "the opening emblem shows");
+    // Down from full (damage, casting, sprinting) and back up: each
+    // meter's bar is as long as its value says.
+    let meters = [
+        ("magicka", 0, 427),
+        ("health", 427, 853),
+        ("stamina", 853, 1280),
+    ];
+    let mut lengths = Vec::new();
+    for (name, states) in [
+        ("20", vec![meters_at(1.0), meters_at(0.2)]),
+        ("50", vec![meters_at(1.0), meters_at(0.2), meters_at(0.5)]),
+        ("90", vec![meters_at(1.0), meters_at(0.9)]),
+    ] {
+        let px = draw_hud(&a, &states, 120, None, &format!("hud_{name}.png"));
+        let l: Vec<usize> = meters
+            .iter()
+            .map(|&(_, x0, x1)| bar_length(&px, x0, x1))
+            .collect();
+        eprintln!("bars at {name}%: {l:?}");
+        lengths.push(l);
+    }
+    let ratio = |a: usize, b: usize| a as f64 / b.max(1) as f64;
+    for (i, (name, _, _)) in meters.iter().enumerate() {
+        let (l20, l50, l90) = (lengths[0][i], lengths[1][i], lengths[2][i]);
+        assert!(l20 > 0, "{name} at 20% not drawn");
+        assert!(l20 < l50 && l50 < l90, "{name}: {l20} {l50} {l90}");
+        // The bar scales with the value (within the meter's end caps).
+        let (r20, r50) = (ratio(l20, l90), ratio(l50, l90));
+        assert!((0.1..0.4).contains(&r20), "{name}: 20/90 = {r20:.2}");
+        assert!((0.4..0.7).contains(&r50), "{name}: 50/90 = {r50:.2}");
+    }
+    // Empty stamina shows its empty meter, not nothing.
+    let px = draw_hud(
+        &a,
+        &[
+            meters_at(1.0),
+            sky_ui::HudState {
+                stamina: 0.0,
+                ..meters_at(1.0)
+            },
+        ],
+        120,
+        None,
+        "hud_stamina0.png",
+    );
+    let frame = bottom_pixels(&px, 853, 1280);
+    assert!(frame > 200, "empty stamina meter hidden: {frame} pixels");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_message_box_shows_its_text_and_answers_the_key() {
+    let a = assets();
+    let menu = Menu::load(
+        Arc::clone(&a),
+        "interface/messagebox.swf",
+        null((1280, 720)),
+        (1280, 720),
+    )
+    .expect("messagebox");
+    let mut mb = sky_ui::MessageBox::new(menu);
+    mb.show("The forge is lit.", &["Yes", "No"]);
+    mb.show("Second message", &[]);
+    for _ in 0..10 {
+        mb.update(Duration::from_millis(33));
+    }
+    assert!(mb.is_open());
+    let text = mb.menu_mut().get("_root.MessageMenu.MessageText.text");
+    assert_eq!(text, Value::String("The forge is lit.".into()));
+    // Enter chooses the focused (first) button.
+    mb.key(sky_ui::UiKey::Enter, true);
+    mb.key(sky_ui::UiKey::Enter, false);
+    for _ in 0..5 {
+        mb.update(Duration::from_millis(33));
+    }
+    let answers = mb.take_answers();
+    assert_eq!(answers.len(), 1, "log: {:?}", mb.menu_mut().take_log());
+    assert_eq!(answers[0].button, 0);
+    assert_eq!(answers[0].request.buttons, vec!["Yes", "No"]);
+    // The queued one is up next; Escape takes its last (only) button.
+    assert_eq!(mb.current().unwrap().text, "Second message");
+    for _ in 0..5 {
+        mb.update(Duration::from_millis(33));
+    }
+    mb.key(sky_ui::UiKey::Escape, true);
+    mb.update(Duration::from_millis(33));
+    let answers = mb.take_answers();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].request.buttons, vec!["Ok"]);
+    assert!(!mb.is_open());
+}
+
+/// The layer over a 1280×720 frame for `frames` frames, waiting for the
+/// GPU each frame: (UI CPU timings, mean wall time per frame with the GPU
+/// work finished).
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn ui_layer_frame_time() {
+    let a = assets();
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let ui = sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue);
+    let t = std::time::Instant::now();
+    a.font_library();
+    let fonts = t.elapsed();
+    let mut layer = sky_ui::UiLayer::new(
+        a,
+        Some((ui, format)),
+        (1280, 720),
+        sky_ui::UiOptions::default(),
+    );
+    assert_eq!(
+        layer.origins(),
+        (
+            Some(sky_ui::MenuOrigin::Base),
+            Some(sky_ui::MenuOrigin::Base)
+        )
+    );
+    eprintln!(
+        "load: font library {fonts:.2?}, menus {:.2?}",
+        t.elapsed() - fonts
+    );
+    let frame = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 1280,
+            height: 720,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = frame.create_view(&Default::default());
+    let mut state = sky_ui::HudState::default();
+    layer.notify("Timing run");
+    let frames = 240;
+    let mut wall = Duration::ZERO;
+    let mut upd = Duration::ZERO;
+    for i in 0..frames {
+        // Something changes every frame: the compass turns, a meter moves.
+        state.heading = i as f32 * 1.5;
+        state.health = 0.5 + 0.5 * ((i as f32) * 0.05).sin();
+        state.crosshair = (i % 60 < 30).then(|| sky_ui::CrosshairTarget {
+            text: "Open Breezehome".into(),
+        });
+        if i == 120 {
+            layer.message("Timing a message box.", &["Ok"]);
+        }
+        let t = std::time::Instant::now();
+        layer.hud().expect("hud").update(&state);
+        if i >= 30 {
+            upd += t.elapsed();
+        }
+        layer.update(Duration::from_secs_f32(1.0 / 60.0), &state);
+        layer.render(&view);
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        if i >= 30 {
+            wall += t.elapsed();
+        }
+    }
+    let t = layer.timings();
+    let wall = wall / (frames - 30) as u32;
+    let upd = upd / (frames - 30) as u32;
+    eprintln!(
+        "ui frame: cpu last {:.3?} mean {:.3?} max {:.3?}; with gpu wait mean {wall:.3?}; game-to-movie calls {upd:.3?}",
+        t.last, t.mean, t.max
+    );
+    // The budget is about 1 ms; this catches regressions with room for a
+    // loaded machine.
+    assert!(t.mean < Duration::from_millis(5), "{t:?}");
+}
+
+/// The game's Interface archive with the mod folders under
+/// SKYFORGE_UI_MODS (each holding an `Interface/`) over it, and the
+/// archive alone as the base game's files.
+fn modded_assets(mods: &[&str]) -> Arc<UiAssets> {
+    let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let mods_dir = PathBuf::from(std::env::var("SKYFORGE_UI_MODS").expect("SKYFORGE_UI_MODS"));
+    let bsa = dir.join("Skyrim - Interface.bsa");
+    let mut b = Vfs::builder().archive(&bsa);
+    for m in mods {
+        b = b.loose_dir(mods_dir.join(m));
+    }
+    let vanilla = Vfs::builder().archive(&bsa).build().expect("vanilla vfs");
+    UiAssets::from_vfs_with_vanilla(Arc::new(b.build().expect("vfs")), Arc::new(vanilla))
+}
+
+/// Better MessageBox Controls' `messagebox.swf` runs a timer script that
+/// allocates without bound under this player. By default the base game's
+/// message box runs instead. Run under a memory cap (`ulimit -v`).
+#[test]
+#[ignore = "needs SKYRIM_DATA and SKYFORGE_UI_MODS (a folder with Better MessageBox Controls)"]
+fn a_modded_message_box_is_replaced_by_the_base_games_by_default() {
+    let a = modded_assets(&["Better MessageBox Controls"]);
+    assert!(a.is_modded("interface/messagebox.swf"));
+    let mut layer = sky_ui::UiLayer::new(a, None, (1280, 720), sky_ui::UiOptions::default());
+    assert_eq!(layer.origins().1, Some(sky_ui::MenuOrigin::Base));
+    let state = sky_ui::HudState::default();
+    layer.message("The forge is lit.", &["Yes", "No"]);
+    for _ in 0..120 {
+        layer.update(Duration::from_millis(16), &state);
+    }
+    layer.key(sky_ui::UiKey::Enter, true);
+    layer.key(sky_ui::UiKey::Enter, false);
+    for _ in 0..120 {
+        layer.update(Duration::from_millis(16), &state);
+    }
+    let answers = layer.take_answers();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].button, 0);
+}
+
+/// SkyHUD's `hudmenu.swf` (which loads `skyhud/compassmarkerart.swf`)
+/// runs when modded menus are allowed.
+#[test]
+#[ignore = "needs SKYRIM_DATA and SKYFORGE_UI_MODS (a folder with SkyHUD)"]
+fn a_modded_hud_runs_when_modded_menus_are_on() {
+    let a = modded_assets(&["SkyHUD"]);
+    assert!(a.is_modded("interface/hudmenu.swf"));
+    let mut layer = sky_ui::UiLayer::new(
+        a,
+        None,
+        (1280, 720),
+        sky_ui::UiOptions { modded_menus: true },
+    );
+    assert_eq!(layer.origins().0, Some(sky_ui::MenuOrigin::Mod));
+    let mut state = sky_ui::HudState::default();
+    for i in 0..120 {
+        state.heading = i as f32;
+        state.health = 0.5;
+        layer.update(Duration::from_millis(16), &state);
+    }
+    layer.notify("Skyforge says hello");
+    for _ in 0..30 {
+        layer.update(Duration::from_millis(16), &state);
+    }
+    assert_eq!(
+        layer.origins().0,
+        Some(sky_ui::MenuOrigin::Mod),
+        "fell back"
+    );
+    let hud = layer.hud().expect("hud").menu_mut();
+    assert!(!hud.overran());
+    let log = hud.take_log();
+    assert!(!log.iter().any(|l| l.contains("load failed")), "{log:?}");
+}

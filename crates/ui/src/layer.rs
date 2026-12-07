@@ -1,0 +1,470 @@
+//! The menus a game frame shows: the HUD under the message box, their
+//! input, drawing and timing.
+//!
+//! Each menu loads on its own, so one that fails leaves the others up.
+//! Mods replace menu movies routinely, and a replacement may rely on
+//! Scaleform behaviour the player lacks: a runaway script in one can
+//! exhaust memory faster than the player's script time limit stops it
+//! (the limit is not checked everywhere a script can run). So a menu a
+//! mod replaces is only used with [`UiOptions::modded_menus`]; otherwise,
+//! and when the mod's movie fails to load or one of its scripts runs into
+//! the time limit, the base game's movie is used instead, with a warning.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ruffle_render::backend::RenderBackend;
+
+use crate::gpu::{UiCompositor, UiGpu, UiTexture};
+use crate::hud::{Hud, HudState};
+use crate::menu::{Menu, UiKey, UiMouse};
+use crate::message_box::{MessageAnswer, MessageBox};
+use crate::{UiAssets, UiError};
+
+const HUD: &str = "interface/hudmenu.swf";
+const MESSAGE_BOX: &str = "interface/messagebox.swf";
+
+/// Wall time spent in the UI per frame (advance and render, CPU side,
+/// including submitting Ruffle's GPU work), over the last frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct UiTimings {
+    pub last: Duration,
+    pub mean: Duration,
+    pub max: Duration,
+}
+
+impl UiTimings {
+    /// Frames of UI time the timings are over.
+    pub const WINDOW: usize = 120;
+}
+
+/// How the layer picks its menus.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UiOptions {
+    /// Use the menus mods replace (falling back to the base game's when
+    /// one fails or misbehaves). Off, the base game's are always used.
+    pub modded_menus: bool,
+}
+
+/// Where a running menu's movie came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuOrigin {
+    /// The base game's (or the only one there is).
+    Base,
+    /// A mod's replacement.
+    Mod,
+}
+
+/// One running menu: the HUD or the message box, its texture and origin.
+struct Slot<T> {
+    item: T,
+    texture: Option<UiTexture>,
+    origin: MenuOrigin,
+    /// The base game's movie also ran into the time limit (warned once).
+    warned: bool,
+}
+
+/// The HUD and the message box, drawn over the game.
+pub struct UiLayer {
+    assets: Arc<UiAssets>,
+    options: UiOptions,
+    size: (u32, u32),
+    hud: Option<Slot<Hud>>,
+    message: Option<Slot<MessageBox>>,
+    gpu: Option<(UiGpu, UiCompositor)>,
+    times: std::collections::VecDeque<Duration>,
+}
+
+impl UiLayer {
+    /// Loads `hudmenu.swf` and `messagebox.swf`. With `gpu` they draw
+    /// into textures blended over frames of `target` format; without,
+    /// they run headless. A menu that cannot load is left out (logged).
+    pub fn new(
+        assets: Arc<UiAssets>,
+        gpu: Option<(UiGpu, wgpu::TextureFormat)>,
+        size: (u32, u32),
+        options: UiOptions,
+    ) -> UiLayer {
+        let gpu = gpu.map(|(g, format)| {
+            let c = UiCompositor::new(g.device(), format);
+            (g, c)
+        });
+        let mut layer = UiLayer {
+            assets,
+            options,
+            size,
+            hud: None,
+            message: None,
+            gpu,
+            times: Default::default(),
+        };
+        layer.hud = layer.open(HUD).map(|(menu, texture, origin)| Slot {
+            item: Hud::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
+        layer.message = layer.open(MESSAGE_BOX).map(|(menu, texture, origin)| Slot {
+            item: MessageBox::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
+        layer
+    }
+
+    /// The HUD, when it loaded.
+    pub fn hud(&mut self) -> Option<&mut Hud> {
+        self.hud.as_mut().map(|s| &mut s.item)
+    }
+
+    /// The message box, when it loaded.
+    pub fn message_box(&mut self) -> Option<&mut MessageBox> {
+        self.message.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Where the HUD and the message box came from (none: not loaded).
+    pub fn origins(&self) -> (Option<MenuOrigin>, Option<MenuOrigin>) {
+        (
+            self.hud.as_ref().map(|s| s.origin),
+            self.message.as_ref().map(|s| s.origin),
+        )
+    }
+
+    /// Whether a menu takes the keyboard and mouse from the game.
+    pub fn wants_input(&self) -> bool {
+        self.message.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// `Debug.Notification` (logged without a HUD).
+    pub fn notify(&mut self, text: &str) {
+        match self.hud() {
+            Some(h) => h.notify(text),
+            None => eprintln!("notification: {text}"),
+        }
+    }
+
+    /// `Debug.MessageBox` (one `Ok` button) or a message with buttons
+    /// (logged, and never answered, without a message box).
+    pub fn message(&mut self, text: &str, buttons: &[&str]) {
+        match self.message_box() {
+            Some(m) => m.show(text, buttons),
+            None => eprintln!("message box: {text}"),
+        }
+    }
+
+    /// Message box answers since the last take.
+    pub fn take_answers(&mut self) -> Vec<MessageAnswer> {
+        self.message_box()
+            .map(MessageBox::take_answers)
+            .unwrap_or_default()
+    }
+
+    /// A key, for the open menu (the HUD takes none).
+    pub fn key(&mut self, key: UiKey, down: bool) {
+        if let Some(m) = self.message_box() {
+            m.key(key, down);
+        }
+        self.check_overruns();
+    }
+
+    pub fn mouse(&mut self, m: UiMouse) {
+        if let Some(b) = self.message_box() {
+            b.mouse(m);
+        }
+        self.check_overruns();
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.size = (width, height);
+        if let Some(h) = self.hud() {
+            h.menu_mut().resize(width, height);
+        }
+        if let Some(m) = self.message_box() {
+            m.menu_mut().resize(width, height);
+        }
+    }
+
+    /// Advances the menus by `dt` with the game's `state`.
+    pub fn update(&mut self, dt: Duration, state: &HudState) {
+        let t = Instant::now();
+        if let Some(h) = self.hud() {
+            h.update(state);
+            h.menu_mut().advance(dt);
+        }
+        if let Some(m) = self.message_box() {
+            m.update(dt);
+        }
+        self.check_overruns();
+        self.record(t.elapsed());
+    }
+
+    /// Draws the menus over `view` (the frame the game just drew).
+    pub fn render(&mut self, view: &wgpu::TextureView) {
+        let t = Instant::now();
+        if let Some(h) = self.hud() {
+            h.menu_mut().render();
+        }
+        let open = self.wants_input();
+        if let Some(m) = self.message_box() {
+            m.render();
+        }
+        if let Some((g, c)) = &self.gpu {
+            let mut menus: Vec<&UiTexture> = Vec::new();
+            if let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
+                menus.push(t);
+            }
+            if open && let Some(t) = self.message.as_ref().and_then(|s| s.texture.as_ref()) {
+                menus.push(t);
+            }
+            let mut enc = g
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ui") });
+            c.draw(g.device(), &mut enc, view, &menus);
+            g.queue().submit([enc.finish()]);
+        }
+        // Rendering is part of the same frame's UI time.
+        if let Some(last) = self.times.back_mut() {
+            *last += t.elapsed();
+        }
+    }
+
+    /// A renderer (and its texture) for one menu.
+    fn renderer(&self) -> Result<(Box<dyn RenderBackend>, Option<UiTexture>), UiError> {
+        match &self.gpu {
+            Some((g, _)) => {
+                let (renderer, texture) = g.renderer(self.size)?;
+                Ok((renderer, Some(texture)))
+            }
+            None => Ok((
+                Box::new(ruffle_render::backend::null::NullRenderer::new(
+                    ruffle_render::backend::ViewportDimensions {
+                        width: self.size.0,
+                        height: self.size.1,
+                        scale_factor: 1.0,
+                    },
+                )),
+                None,
+            )),
+        }
+    }
+
+    /// Loads `path`'s movie from `origin`.
+    fn load(&self, path: &str, origin: MenuOrigin) -> Result<(Menu, Option<UiTexture>), UiError> {
+        let bytes = match origin {
+            MenuOrigin::Mod => self.assets.read(path),
+            MenuOrigin::Base => self
+                .assets
+                .read_vanilla(path)
+                .or_else(|| self.assets.read(path)),
+        }
+        .ok_or_else(|| UiError::NotFound(path.to_string()))?;
+        let (renderer, texture) = self.renderer()?;
+        let menu = Menu::from_bytes(Arc::clone(&self.assets), path, &bytes, renderer, self.size)?;
+        Ok((menu, texture))
+    }
+
+    /// Loads `path`, from a mod when it replaces it and the options allow
+    /// it, else (or when the mod's fails) the base game's.
+    fn open(&self, path: &str) -> Option<(Menu, Option<UiTexture>, MenuOrigin)> {
+        if self.assets.is_modded(path) {
+            if self.options.modded_menus {
+                match self.load(path, MenuOrigin::Mod) {
+                    Ok((m, t)) => return Some((m, t, MenuOrigin::Mod)),
+                    Err(e) => {
+                        eprintln!("ui: {path} from a mod failed ({e}); using the base game's")
+                    }
+                }
+            } else {
+                eprintln!(
+                    "ui: a mod replaces {path}; using the base game's (modded menus are off)"
+                );
+            }
+        }
+        match self.load(path, MenuOrigin::Base) {
+            Ok((m, t)) => Some((m, t, MenuOrigin::Base)),
+            Err(e) => {
+                eprintln!("ui: {path} off: {e}");
+                None
+            }
+        }
+    }
+
+    /// A mod's menu whose script ran into the time limit is swapped for
+    /// the base game's (the player stopped the script mid-way, so the
+    /// movie cannot be trusted from then on).
+    fn check_overruns(&mut self) {
+        let hud = self
+            .hud
+            .as_mut()
+            .and_then(|s| overran(HUD, s.item.menu(), s.origin, &mut s.warned))
+            == Some(true);
+        if hud && let Some((menu, texture, origin)) = self.open_base(HUD) {
+            self.hud = Some(Slot {
+                item: Hud::new(menu),
+                texture,
+                origin,
+                warned: false,
+            });
+        }
+        let message = self
+            .message
+            .as_mut()
+            .and_then(|s| overran(MESSAGE_BOX, s.item.menu(), s.origin, &mut s.warned))
+            == Some(true);
+        if message
+            && let Some((menu, texture, origin)) = self.open_base(MESSAGE_BOX)
+            && let Some(slot) = self.message.as_mut()
+        {
+            slot.item.replace_menu(menu);
+            slot.texture = texture;
+            slot.origin = origin;
+        }
+    }
+
+    fn open_base(&self, path: &str) -> Option<(Menu, Option<UiTexture>, MenuOrigin)> {
+        match self.load(path, MenuOrigin::Base) {
+            Ok((m, t)) => Some((m, t, MenuOrigin::Base)),
+            Err(e) => {
+                eprintln!("ui: the base game's {path} failed too: {e}");
+                None
+            }
+        }
+    }
+
+    fn record(&mut self, d: Duration) {
+        if self.times.len() == UiTimings::WINDOW {
+            self.times.pop_front();
+        }
+        self.times.push_back(d);
+    }
+
+    pub fn timings(&self) -> UiTimings {
+        let n = self.times.len().max(1) as u32;
+        UiTimings {
+            last: self.times.back().copied().unwrap_or_default(),
+            mean: self.times.iter().sum::<Duration>() / n,
+            max: self.times.iter().max().copied().unwrap_or_default(),
+        }
+    }
+}
+
+/// Whether `menu` (from `origin`) must be swapped for the base game's:
+/// `Some(true)` for a mod's movie that ran into the script time limit.
+/// The base game's own is only warned about, once.
+fn overran(path: &str, menu: &Menu, origin: MenuOrigin, warned: &mut bool) -> Option<bool> {
+    if !menu.overran() {
+        return None;
+    }
+    match origin {
+        MenuOrigin::Mod => {
+            eprintln!(
+                "ui: a script in the mod's {path} ran into the time limit; using the base game's"
+            );
+            Some(true)
+        }
+        MenuOrigin::Base => {
+            if !*warned {
+                eprintln!("ui: a script in {path} ran into the time limit");
+                *warned = true;
+            }
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::{Asm, SET_MEMBER};
+    use crate::patch::{TAG_DO_ACTION, build_movie, tag};
+
+    const POP: u8 = 0x17;
+    const INIT_OBJECT: u8 = 0x43;
+    const JUMP: u8 = 0x99;
+
+    /// A movie whose frame 1 runs `code`.
+    fn movie(code: &Asm) -> Vec<u8> {
+        let mut action = code.0.clone();
+        action.push(0);
+        build_movie(10, 640, 480, &[tag(TAG_DO_ACTION, &action)])
+    }
+
+    fn empty_movie() -> Vec<u8> {
+        movie(&Asm::default())
+    }
+
+    /// `_root.MessageMenu = {InitExtensions: function () { for (;;) {} }}`:
+    /// a message box whose set-up never returns.
+    fn spinning_message_box() -> Vec<u8> {
+        let mut spin = Asm::default();
+        spin.long_op(JUMP, &(-5i16).to_le_bytes());
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("MessageMenu")
+            .push_str("InitExtensions")
+            .function(&[], &spin.0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        movie(&code)
+    }
+
+    /// The base game's movies for both menus; `mods` replaces some.
+    fn assets(mods: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> Arc<UiAssets> {
+        let base = |p: &str| (p == HUD || p == MESSAGE_BOX).then(empty_movie);
+        UiAssets::with_vanilla(move |p| mods(p).or_else(|| base(p)), base)
+    }
+
+    fn layer(assets: Arc<UiAssets>, modded_menus: bool) -> UiLayer {
+        UiLayer::new(assets, None, (640, 480), UiOptions { modded_menus })
+    }
+
+    #[test]
+    fn a_mods_menus_are_only_used_when_allowed() {
+        let mut code = Asm::default();
+        code.push_null().op(POP);
+        let other = movie(&code);
+        let a = assets(move |p| (p == HUD).then(|| other.clone()));
+        assert_eq!(
+            layer(Arc::clone(&a), false).origins(),
+            (Some(MenuOrigin::Base), Some(MenuOrigin::Base))
+        );
+        assert_eq!(
+            layer(a, true).origins(),
+            (Some(MenuOrigin::Mod), Some(MenuOrigin::Base))
+        );
+    }
+
+    #[test]
+    fn a_mods_menu_that_fails_to_load_falls_back_and_one_failure_leaves_the_rest() {
+        let a = assets(|p| (p == MESSAGE_BOX).then(|| b"not a movie".to_vec()));
+        assert_eq!(
+            layer(a, true).origins(),
+            (Some(MenuOrigin::Base), Some(MenuOrigin::Base))
+        );
+        // No HUD at all: the message box still runs.
+        let only_box = UiAssets::new(|p| (p == MESSAGE_BOX).then(empty_movie));
+        let mut l = layer(only_box, false);
+        assert_eq!(l.origins(), (None, Some(MenuOrigin::Base)));
+        l.message("Still here", &[]);
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert!(l.wants_input());
+    }
+
+    #[test]
+    fn a_mods_menu_whose_script_runs_into_the_time_limit_is_swapped_for_the_base_games() {
+        let spin = spinning_message_box();
+        let a = assets(move |p| (p == MESSAGE_BOX).then(|| spin.clone()));
+        let mut l = layer(a, true);
+        assert_eq!(l.origins().1, Some(MenuOrigin::Mod));
+        l.message("First", &["Yes", "No"]);
+        l.message("Second", &[]);
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+        // The open message shows again on the base game's movie.
+        let m = l.message_box().unwrap();
+        assert_eq!(m.current().unwrap().text, "First");
+        assert!(!m.menu().overran());
+    }
+}
