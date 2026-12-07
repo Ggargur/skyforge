@@ -45,11 +45,14 @@
 //! sleeping and eating walk. Vanilla has 6427 of its 7611 packages at
 //! "run" (mostly sandboxing), and its townsfolk walk.
 
+use std::sync::Arc;
+
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_physics::Gait;
 use sky_records::package::{InputValue, PackageSchedule, PackageTarget};
 
+use crate::procedure::Allow;
 use crate::time::{GameTime, schedule_allows};
 
 /// `PKDT` flag: the preferred speed applies (xEdit "Preferred Speed").
@@ -58,18 +61,31 @@ pub const FLAG_PREFERRED_SPEED: u32 = 0x2000;
 /// What a package makes its actor do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProcedureKind {
-    /// Wander and idle near the location (also `Wander`).
+    /// Wander and idle near the location, using furniture and idle
+    /// markers (also `Wander`).
     Sandbox,
-    /// Go to the location and stay (also `Patrol`, `Escort`, `FollowTo`:
-    /// their extra behaviour is not done).
+    /// Go to the location and stay (also `FollowTo`).
     Travel,
-    /// Go to the location (the bed) and sleep there.
+    /// Go to a bed at the location and sleep there.
     Sleep,
-    /// Sandbox near food (stub: sandboxing).
+    /// Sit near the location (the eat template's `Sit`), else sandbox.
     Eat,
-    /// Go to the location and stand (`Sit`, `UseIdleMarker`: furniture
-    /// is not used yet).
+    /// Sit on the furniture the package names (else one near the
+    /// location).
     Sit,
+    /// Use the idle marker the package names (else one near the
+    /// location).
+    UseIdleMarker,
+    /// Walk the linked-reference chain from the patrol start.
+    Patrol,
+    /// Walk to the location, waiting for the target.
+    Escort,
+    /// Run from the target (or to the location).
+    Flee,
+    /// Go to the target and face it.
+    UseItemAt,
+    /// Walk up to the target and face it.
+    Dialogue,
     /// Stand (at the location when it has one): `Wait`, `HoldPosition`,
     /// `Guard`, `KeepAnEyeOn`.
     Wait,
@@ -94,10 +110,16 @@ impl ProcedureKind {
     pub fn named(main: &str) -> ProcedureKind {
         match main.to_ascii_lowercase().as_str() {
             "sandbox" | "wander" => ProcedureKind::Sandbox,
-            "travel" | "patrol" | "escort" | "followto" => ProcedureKind::Travel,
+            "travel" | "followto" => ProcedureKind::Travel,
+            "patrol" => ProcedureKind::Patrol,
+            "escort" => ProcedureKind::Escort,
+            "flee" => ProcedureKind::Flee,
+            "useitemat" => ProcedureKind::UseItemAt,
+            "dialogue" => ProcedureKind::Dialogue,
             "sleep" => ProcedureKind::Sleep,
             "eat" => ProcedureKind::Eat,
-            "sit" | "useidlemarker" => ProcedureKind::Sit,
+            "sit" => ProcedureKind::Sit,
+            "useidlemarker" => ProcedureKind::UseIdleMarker,
             "wait" | "holdposition" | "guard" | "keepaneyeon" => ProcedureKind::Wait,
             "follow" => ProcedureKind::Follow,
             _ => ProcedureKind::Other(main.to_owned()),
@@ -111,6 +133,12 @@ impl ProcedureKind {
             ProcedureKind::Sleep => "Sleep",
             ProcedureKind::Eat => "Eat",
             ProcedureKind::Sit => "Sit",
+            ProcedureKind::UseIdleMarker => "UseIdleMarker",
+            ProcedureKind::Patrol => "Patrol",
+            ProcedureKind::Escort => "Escort",
+            ProcedureKind::Flee => "Flee",
+            ProcedureKind::UseItemAt => "UseItemAt",
+            ProcedureKind::Dialogue => "Dialogue",
             ProcedureKind::Wait => "Wait",
             ProcedureKind::Follow => "Follow",
             ProcedureKind::Other(s) => s,
@@ -264,7 +292,252 @@ pub struct Package {
     pub target: Option<Target>,
     /// Travelling speed (see the module docs).
     pub gait: Gait,
+    /// What the main procedure's inputs allow (sandbox furniture, idle
+    /// markers and sleeping; patrol repeat).
+    pub allow: Allow,
+    /// The procedure tree when a branch has conditions: the procedure,
+    /// location and target are then chosen when the package starts
+    /// ([`Package::resolve`]).
+    pub tree: Option<Arc<ProcTree>>,
 }
+
+/// The procedure a package runs with what it reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub procedure: ProcedureKind,
+    pub location: Option<PackageLocation>,
+    pub target: Option<Target>,
+    pub allow: Allow,
+}
+
+/// A composite branch of a procedure tree (CK wiki "Procedure Tree").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Composite {
+    /// Children run in order.
+    Sequence,
+    /// The first child whose conditions pass runs.
+    Stacked,
+    /// Children run together.
+    Simultaneous,
+    /// One child at random runs.
+    Random,
+}
+
+impl Composite {
+    pub fn named(kind: &str) -> Composite {
+        match kind.to_ascii_lowercase().as_str() {
+            "stacked" | "stack" => Composite::Stacked,
+            "simultaneous" => Composite::Simultaneous,
+            "random" => Composite::Random,
+            _ => Composite::Sequence,
+        }
+    }
+}
+
+/// One node of a [`ProcTree`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum TreeNode {
+    Composite {
+        kind: Composite,
+        conditions: Vec<Cond>,
+        children: Vec<usize>,
+    },
+    /// The procedure of [`ProcTree::choices`] at this index.
+    Procedure {
+        conditions: Vec<Cond>,
+        choice: usize,
+    },
+}
+
+/// A template's procedure tree with its branch conditions (node 0 is the
+/// root), and the procedure each leaf runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcTree {
+    pub nodes: Vec<TreeNode>,
+    pub choices: Vec<Choice>,
+    /// Per choice: 2 for a procedure that says what the package does, 1
+    /// for a timer, 0 for door or dialogue handling (see
+    /// [`main_procedure`]).
+    rank: Vec<u8>,
+}
+
+/// Whether the tree can evaluate a branch condition: not one run on
+/// package or event data (not modelled), nor one naming a package data
+/// input.
+pub fn evaluable(c: &Cond) -> bool {
+    use sky_records::condition::RunOn;
+    !matches!(c.run_on, RunOn::PackageData | RunOn::EventData)
+        && !c
+            .params
+            .iter()
+            .any(|p| matches!(p, sky_conditions::Param::Packdata(_)))
+}
+
+impl ProcTree {
+    /// The tree of `branches` (record order, depth first, each with its
+    /// conditions); its procedures, in order, run `choices`. None when
+    /// the counts do not match or the branches are not one tree.
+    pub fn build(
+        branches: &[(TreeBranch<'_>, Vec<Cond>)],
+        choices: Vec<Choice>,
+    ) -> Option<ProcTree> {
+        let tree: Vec<TreeBranch<'_>> = branches.iter().map(|b| b.0).collect();
+        let timer = timers(&tree);
+        let mut nodes = Vec::with_capacity(branches.len());
+        let mut names = Vec::new();
+        // (node, children left) of the open composites.
+        let mut open: Vec<(usize, u32)> = Vec::new();
+        for (i, (b, conditions)) in branches.iter().enumerate() {
+            while open.last().is_some_and(|o| o.1 == 0) {
+                open.pop();
+            }
+            if let Some(o) = open.last_mut() {
+                o.1 -= 1;
+                if let Some(TreeNode::Composite { children, .. }) = nodes.get_mut(o.0) {
+                    children.push(i);
+                }
+            } else if i > 0 {
+                // A second root: not a tree.
+                return None;
+            }
+            match *b {
+                TreeBranch::Composite { kind, children } => {
+                    nodes.push(TreeNode::Composite {
+                        kind: Composite::named(kind),
+                        conditions: conditions.clone(),
+                        children: Vec::new(),
+                    });
+                    if children > 0 {
+                        open.push((i, children));
+                    }
+                }
+                TreeBranch::Procedure(name) => {
+                    nodes.push(TreeNode::Procedure {
+                        conditions: conditions.clone(),
+                        choice: names.len(),
+                    });
+                    names.push(name);
+                }
+            }
+        }
+        if names.len() != choices.len() || nodes.is_empty() {
+            return None;
+        }
+        let rank = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                if is_auxiliary(n) {
+                    0
+                } else if timer.get(i).copied().unwrap_or(false) {
+                    1
+                } else {
+                    2
+                }
+            })
+            .collect();
+        Some(ProcTree {
+            nodes,
+            choices,
+            rank,
+        })
+    }
+
+    /// Whether any branch has conditions it can evaluate.
+    pub fn has_conditions(&self) -> bool {
+        self.nodes.iter().any(|n| match n {
+            TreeNode::Composite { conditions, .. } | TreeNode::Procedure { conditions, .. } => {
+                conditions.iter().any(evaluable)
+            }
+        })
+    }
+
+    /// The procedure the tree runs (see the module docs). None when
+    /// nothing runs.
+    pub fn choose(&self, pass: &mut dyn FnMut(&[Cond]) -> bool, seed: u32) -> Option<&Choice> {
+        let i = self.run(0, pass, seed, 0)?;
+        self.choices.get(i)
+    }
+
+    fn run(
+        &self,
+        node: usize,
+        pass: &mut dyn FnMut(&[Cond]) -> bool,
+        seed: u32,
+        depth: usize,
+    ) -> Option<usize> {
+        if depth > 32 {
+            return None;
+        }
+        let ok = |conds: &[Cond], pass: &mut dyn FnMut(&[Cond]) -> bool| {
+            if conds.iter().all(evaluable) {
+                return conds.is_empty() || pass(conds);
+            }
+            // OR binds tighter than AND (a term flagged OR joins the
+            // next): each OR group passes on any term that can be
+            // evaluated and passes; a group of none of those, as
+            // [`UNEVALUABLE_PASS`] says.
+            let mut start = 0;
+            while start < conds.len() {
+                let end = conds[start..]
+                    .iter()
+                    .position(|c| !c.or)
+                    .map_or(conds.len(), |k| start + k + 1);
+                let group = &conds[start..end];
+                let mut known = group.iter().filter(|c| evaluable(c)).peekable();
+                let passed = if known.peek().is_none() {
+                    UNEVALUABLE_PASS
+                } else {
+                    known.any(|c| {
+                        pass(&[Cond {
+                            or: false,
+                            ..c.clone()
+                        }])
+                    }) || (UNEVALUABLE_PASS && group.iter().any(|c| !evaluable(c)))
+                };
+                if !passed {
+                    return false;
+                }
+                start = end;
+            }
+            true
+        };
+        match self.nodes.get(node)? {
+            TreeNode::Procedure { conditions, choice } => ok(conditions, pass).then_some(*choice),
+            TreeNode::Composite {
+                kind,
+                conditions,
+                children,
+            } => {
+                if !ok(conditions, pass) {
+                    return None;
+                }
+                match kind {
+                    Composite::Stacked => children
+                        .iter()
+                        .find_map(|&c| self.run(c, pass, seed, depth + 1)),
+                    Composite::Random => {
+                        let ran: Vec<usize> = children
+                            .iter()
+                            .filter_map(|&c| self.run(c, pass, seed, depth + 1))
+                            .collect();
+                        ran.get(seed as usize % ran.len().max(1)).copied()
+                    }
+                    Composite::Sequence | Composite::Simultaneous => children
+                        .iter()
+                        .filter_map(|&c| self.run(c, pass, seed, depth + 1))
+                        .enumerate()
+                        .max_by_key(|&(k, i)| (self.rank.get(i).copied().unwrap_or(0), k))
+                        .map(|(_, i)| i),
+                }
+            }
+        }
+    }
+}
+
+/// Whether a branch whose conditions include ones the tree cannot
+/// evaluate ([`evaluable`]) runs (when the rest pass).
+pub const UNEVALUABLE_PASS: bool = false;
 
 impl Package {
     /// The location of a `PLDT` value; `resolve` makes a global id of a
@@ -341,6 +614,27 @@ impl Package {
         }
     }
 
+    /// The procedure, location, target and allowances the package runs
+    /// with: chosen by its tree's branch conditions (`pass`) when it has
+    /// some, else the main procedure's. `seed` picks among a `Random`
+    /// branch's children.
+    pub fn resolve(&self, pass: &mut dyn FnMut(&[Cond]) -> bool, seed: u32) -> Choice {
+        if let Some(c) = self
+            .tree
+            .as_deref()
+            .filter(|t| t.has_conditions())
+            .and_then(|t| t.choose(pass, seed))
+        {
+            return c.clone();
+        }
+        Choice {
+            procedure: self.procedure.clone(),
+            location: self.location,
+            target: self.target,
+            allow: self.allow,
+        }
+    }
+
     /// Whether the schedule allows the package at `t`.
     pub fn scheduled(&self, t: &GameTime) -> bool {
         schedule_allows(&self.schedule, t)
@@ -386,6 +680,8 @@ mod tests {
             location: None,
             target: None,
             gait: Gait::Walk,
+            allow: Allow::default(),
+            tree: None,
         }
     }
 
@@ -492,6 +788,64 @@ mod tests {
         assert_eq!(timers(&two), [false, true, false]);
     }
 
+    /// Branch conditions: a term on package data is not evaluated, but
+    /// the terms OR'd with it are; AND'd with it, the branch does not run.
+    #[test]
+    fn a_branch_runs_on_the_other_terms_of_an_or() {
+        use TreeBranch::{Composite, Procedure};
+        let choice = |k| Choice {
+            procedure: k,
+            location: None,
+            target: None,
+            allow: Allow::default(),
+        };
+        let data = Cond {
+            run_on: sky_records::condition::RunOn::PackageData,
+            ..cond()
+        };
+        let or = Cond { or: true, ..cond() };
+        let tree = |conds: Vec<Cond>| {
+            ProcTree::build(
+                &[
+                    (
+                        Composite {
+                            kind: "Stacked",
+                            children: 2,
+                        },
+                        Vec::new(),
+                    ),
+                    (Procedure("Sit"), conds),
+                    (Procedure("Sandbox"), Vec::new()),
+                ],
+                vec![choice(ProcedureKind::Sit), choice(ProcedureKind::Sandbox)],
+            )
+            .expect("tree")
+        };
+        let chosen = |t: &ProcTree, passes: bool| {
+            let mut pass = |c: &[Cond]| {
+                assert!(c.iter().all(evaluable), "asked about package data");
+                passes
+            };
+            t.choose(&mut pass, 0).map(|c| c.procedure.clone())
+        };
+        // A OR data: A decides.
+        let t = tree(vec![or.clone(), data.clone()]);
+        assert_eq!(chosen(&t, true), Some(ProcedureKind::Sit));
+        assert_eq!(chosen(&t, false), Some(ProcedureKind::Sandbox));
+        // data OR A: the same.
+        let t = tree(vec![
+            Cond {
+                or: true,
+                ..data.clone()
+            },
+            cond(),
+        ]);
+        assert_eq!(chosen(&t, true), Some(ProcedureKind::Sit));
+        // A AND data: data is not known, the branch does not run.
+        let t = tree(vec![cond(), data]);
+        assert_eq!(chosen(&t, true), Some(ProcedureKind::Sandbox));
+    }
+
     #[test]
     fn only_place_procedures_go_to_their_target() {
         assert!(target_is_place("Patrol"));
@@ -519,7 +873,8 @@ mod tests {
             K::from_procedures(["UnlockDoors"]),
             K::Other("UnlockDoors".into())
         );
-        assert_eq!(K::from_procedures(["Flee"]), K::Other("Flee".into()));
+        assert_eq!(K::from_procedures(["Flee"]), K::Flee);
+        assert_eq!(K::from_procedures(["Orbit"]), K::Other("Orbit".into()));
         assert_eq!(K::from_procedures([]), K::Other(String::new()));
     }
 

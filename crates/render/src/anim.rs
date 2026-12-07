@@ -102,6 +102,9 @@ pub struct Rig {
     idle: Arc<AnimationContainer>,
     walk: Option<Arc<AnimationContainer>>,
     run: Option<Arc<AnimationContainer>>,
+    /// Furniture poses ([`crate::actor::ActorAnimation::poses`]); `None`
+    /// for one not loaded.
+    poses: Vec<Option<Arc<AnimationContainer>>>,
     /// Havok bone → NIF node.
     bone_to_node: Vec<Option<usize>>,
     phase: f32,
@@ -132,6 +135,7 @@ impl Rig {
             idle,
             walk: None,
             run: None,
+            poses: Vec::new(),
             bone_to_node,
             phase,
         })
@@ -145,6 +149,15 @@ impl Rig {
     ) -> Rig {
         self.walk = walk.filter(|w| !w.animations.is_empty());
         self.run = run.filter(|r| !r.animations.is_empty());
+        self
+    }
+
+    /// The same rig with furniture poses ([`LocomotionPose::pose`]).
+    pub fn with_poses(mut self, poses: Vec<Option<Arc<AnimationContainer>>>) -> Rig {
+        self.poses = poses
+            .into_iter()
+            .map(|p| p.filter(|c| !c.animations.is_empty()))
+            .collect();
         self
     }
 
@@ -172,6 +185,12 @@ impl Rig {
             (self.walk.as_deref(), m.walk_time, m.weights[1]),
             (self.run.as_deref(), m.run_time, m.weights[2]),
         ];
+        // A furniture pose the rig has is played alone.
+        if let Some((k, t)) = m.pose
+            && let Some(Some(clip)) = self.poses.get(usize::from(k))
+        {
+            layers = [(Some(&**clip), t, 1.0), (None, 0.0, 0.0), (None, 0.0, 0.0)];
+        }
         // Missing clips: their weight goes to the idle.
         for k in 1..3 {
             if layers[k].0.is_none() {
@@ -400,6 +419,7 @@ mod tests {
             walk_time,
             run_time: 0.0,
             weights,
+            pose: None,
         };
         // All walk: the walk clip at its own time (wrapped).
         rig.pose_blend(
@@ -429,6 +449,35 @@ mod tests {
         );
         rig.pose(&nif, 0.5, &mut scratch, &mut want);
         assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_furniture_pose_plays_alone_when_the_rig_has_it() {
+        let (skel, idle) = files();
+        let nif = nif();
+        // The idle file doubles as the pose clip.
+        let mut rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor")
+            .unwrap()
+            .with_poses(vec![None, Some(Arc::clone(&idle))]);
+        rig.phase = 0.0;
+        let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
+        let pose = |pose| LocomotionPose {
+            idle_time: 0.0,
+            walk_time: 0.0,
+            run_time: 0.0,
+            weights: [1.0, 0.0, 0.0],
+            pose,
+        };
+        // Pose 1 at 0.5 s, whatever the idle's time.
+        rig.pose_blend(&nif, &pose(Some((1, 0.5))), &mut scratch, &mut world);
+        rig.pose(&nif, 0.5, &mut scratch, &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+        // A pose not loaded (or not listed): the idle plays.
+        for missing in [0, 7] {
+            rig.pose_blend(&nif, &pose(Some((missing, 0.5))), &mut scratch, &mut world);
+            rig.pose(&nif, 0.0, &mut scratch, &mut want);
+            assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+        }
     }
 
     #[test]

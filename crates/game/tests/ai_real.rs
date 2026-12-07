@@ -84,6 +84,10 @@ struct Report {
     physics: Duration,
     /// Package changes per actor: (game hour, package).
     history: BTreeMap<GlobalFormId, Vec<(f32, String)>>,
+    /// Actor-ticks spent on furniture or markers, by use.
+    uses: BTreeMap<String, usize>,
+    /// Actors that used furniture or a marker, by use.
+    users: BTreeMap<String, std::collections::BTreeSet<GlobalFormId>>,
 }
 
 /// Runs the AI from game hour `start` for `hours` at `time_scale` game
@@ -130,6 +134,11 @@ fn simulate(
         r.path_failures += s.path_failures;
         r.deferred += s.deferred;
         for a in driver.ai.actors() {
+            if let Some((kind, _, _)) = a.pose() {
+                let k = format!("{kind:?}");
+                *r.uses.entry(k.clone()).or_default() += 1;
+                r.users.entry(k).or_default().insert(a.reference);
+            }
             let name = a.package().map_or("-".to_owned(), |p| p.edid.clone());
             let h = r.history.entry(a.reference).or_default();
             if h.last().is_none_or(|(_, n)| *n != name) {
@@ -168,6 +177,10 @@ fn print_report(
         r.deferred,
         r.physics / t.len().max(1) as u32,
     );
+    for (k, n) in &r.uses {
+        let who = r.users.get(k).map_or(0, |u| u.len());
+        eprintln!("  furniture {k}: {who} actors, {n} actor-ticks");
+    }
     for a in driver.ai.actors() {
         let name = bases
             .get(&a.reference)
@@ -235,7 +248,15 @@ fn bannered_mare_npcs_follow_their_packages() {
     let cell = setup.interior.cell;
     let scene = world.interior_cell(cell).expect("cell");
     let t = Instant::now();
-    let c = CellAi::read(&world, cell, &scene.actors, setup.physics.player());
+    let mut c = CellAi::read(&world, cell, &scene.actors, setup.physics.player());
+    let markers = sky_game::furniture::vfs_markers(Arc::clone(&setup.vfs));
+    c.furniture = sky_game::furniture::cell_furniture(&world, &scene, &markers);
+    let seats: usize = c.furniture.iter().map(|f| f.markers.len()).sum();
+    eprintln!("{} furniture, {seats} markers", c.furniture.len());
+    assert!(
+        c.furniture.len() >= 10 && seats >= 20,
+        "the Mare's chairs and beds"
+    );
     eprintln!(
         "read {} navmeshes ({} triangles) and {} actors' packages in {:.2?}",
         c.navmeshes.len(),
@@ -292,6 +313,9 @@ fn bannered_mare_npcs_follow_their_packages() {
         Some("WhiterunInnkeeperPackage")
     );
     assert!(hulda.has_capsule());
+    // Issue #78: people sit at the Mare's chairs and benches by day.
+    let sat = r.users.get("Sit").map_or(0, |u| u.len());
+    assert!(sat >= 2, "{sat} actors sat");
 }
 
 /// The Bannered Mare's door out to Whiterun: where it lets out.
@@ -654,6 +678,144 @@ fn renders_an_npc_mid_walk() {
             );
         }
     }
+    assert!(scene.stats().actors_animated >= 5);
+}
+
+/// Issue #78: people at the Mare's furniture are drawn in its pose (the
+/// sit loop on a chair or bench, a sleep loop in bed): one picture each
+/// from in front, to look at.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_npcs_on_furniture() {
+    use sky_ai::furniture::MarkerUse;
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let cell = setup.interior.cell;
+    let scene_records = world.interior_cell(cell).expect("cell");
+    let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
+    let markers = sky_game::furniture::vfs_markers(Arc::clone(&setup.vfs));
+    c.furniture = sky_game::furniture::cell_furniture(&world, &scene_records, &markers);
+    let fresh = || {
+        let mut d = AiDriver::new(AiConfig::default());
+        d.add_cell(c.clone());
+        d
+    };
+    for clip in sky_game::furniture::pose_clips(false)
+        .iter()
+        .chain(&sky_game::furniture::pose_clips(true))
+    {
+        assert!(setup.vfs.exists(clip), "{clip}");
+    }
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut scene = Scene::new(setup.vfs.clone(), 4);
+    scene.add_instances(setup.instances.clone());
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    let ready = |_: Vec3| true;
+    let player = setup.spawn.position;
+    let tick = |driver: &mut AiDriver, hour: &mut f64| {
+        *hour += f64::from(DT) * 240.0 / 3600.0;
+        driver.tick(AiFrame {
+            world: &world,
+            runtime: None,
+            collision: None,
+            player,
+            dt: DT,
+            time: GameTime::from_days_since_start(*hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+    };
+    let dir = out_dir();
+    let mut shot = |driver: &AiDriver, who: GlobalFormId, label: &str| {
+        for (key, m, pose) in driver.motions() {
+            scene.set_actor_motion(key, m, Some(pose));
+        }
+        scene.update(&mut renderer, 0);
+        let a = driver.ai.actor(who).expect("actor");
+        let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
+        let lying = a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep);
+        let camera = if lying {
+            // From above, the marker's heading pointing up the picture:
+            // the head lies toward the top or the bottom.
+            FlyCamera {
+                position: a.feet() - facing * 30.0 + Vec3::Z * 150.0,
+                yaw: a.yaw(),
+                pitch: -1.35,
+                ..FlyCamera::default()
+            }
+        } else {
+            // In front and a little to the side, looking down at it.
+            let side = Vec3::new(-facing.y, facing.x, 0.0);
+            let off = (facing + side * 0.6).normalize();
+            FlyCamera {
+                position: a.feet() + off * 150.0 + Vec3::Z * 140.0,
+                yaw: (-off.y).atan2(-off.x),
+                pitch: -0.55,
+                ..FlyCamera::default()
+            }
+        };
+        // Brighter than the inn at night, to see the pose.
+        let mut lighting = setup.lighting.clone();
+        lighting.ambient_cube = None;
+        lighting.ambient = lighting.ambient.max(Vec3::splat(0.75));
+        let plan = scene.frame_plan(camera.position);
+        renderer.render(
+            &target.view,
+            SIZE,
+            &camera,
+            &lighting,
+            &plan,
+            wgpu::Color::BLACK,
+        );
+        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+        let path = dir.join(format!("mare-{label}.png"));
+        save_png(&path, &px);
+        eprintln!(
+            "{} {who:?} {:?} at {:.0?}: {}",
+            bases_name(&world, &scene_records, who),
+            a.pose(),
+            a.feet(),
+            path.display()
+        );
+    };
+    // From 10:00 for twelve hours, then from 23:00 for six (all starting
+    // where the editor put them): each actor that holds a sit or sleep
+    // pose for a second is shot once.
+    let mut shots: Vec<(GlobalFormId, MarkerUse)> = Vec::new();
+    for (from, hours) in [(10.0f64, 12), (23.0, 6)] {
+        let mut driver = fresh();
+        let mut hour = from;
+        let mut held: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
+        for _ in 0..60 * 15 * hours {
+            tick(&mut driver, &mut hour);
+            let posed: Vec<(GlobalFormId, MarkerUse)> = driver
+                .ai
+                .actors()
+                .iter()
+                .filter_map(|a| Some((a.reference, a.pose()?.0)))
+                .filter(|(_, k)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+                .collect();
+            held.retain(|r, _| posed.iter().any(|p| p.0 == *r));
+            for (r, kind) in posed {
+                let n = held.entry(r).or_default();
+                *n += 1;
+                if *n == 60 && !shots.contains(&(r, kind)) {
+                    let label = format!("{kind:?}{}", shots.len()).to_lowercase();
+                    shot(&driver, r, &label);
+                    shots.push((r, kind));
+                }
+            }
+        }
+    }
+    assert!(
+        shots.iter().any(|s| s.1 == MarkerUse::Sit),
+        "nobody sat: {shots:?}"
+    );
     assert!(scene.stats().actors_animated >= 5);
 }
 

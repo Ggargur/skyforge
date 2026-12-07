@@ -47,10 +47,11 @@ use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, MoveInput, Movement, Player, PlayerConfig, STEP};
 
+use crate::furniture::{FurnitureSet, MarkerUse, Seat};
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
-use crate::package::{Location, Package, Target, select};
-use crate::procedure::{Activity, MoveStatus, Order, ProcInput, Procedure};
+use crate::package::{Choice, Location, Package, Target, select};
+use crate::procedure::{Activity, Allow, Links, MoveStatus, Order, ProcInput, Procedure};
 use crate::rng::Rng;
 use crate::time::GameTime;
 
@@ -60,6 +61,16 @@ pub const RESCUE_DEPTH: f32 = 128.0;
 /// A navmesh-only actor stepping at most this far (game units) off the
 /// navmesh slides to its nearest point instead of stopping.
 pub const SLIDE: f32 = 16.0;
+
+/// Crowds: a walking actor steers around others within this distance
+/// beyond both capsules' radii.
+pub const AVOID_MARGIN: f32 = 48.0;
+
+/// How far furniture is looked for around an "in cell" location's point.
+pub const IN_CELL_AREA: f32 = 4096.0;
+
+/// How far furniture is looked for around a package's place, at least.
+pub const MIN_AREA: f32 = 256.0;
 
 /// Tuning of the AI tick (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +129,30 @@ pub trait AiHost {
     fn way_into(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
         let _ = (actor, cell);
         None
+    }
+    /// Whether procedure-tree branch conditions pass, run on `actor`
+    /// (see [`Package::resolve`]). By default they do.
+    fn branch_conditions_pass(
+        &mut self,
+        actor: GlobalFormId,
+        conditions: &[sky_conditions::Cond],
+    ) -> bool {
+        let _ = (actor, conditions);
+        true
+    }
+}
+
+/// A procedure's questions about references, answered by the host.
+struct HostLinks<'a> {
+    host: &'a mut dyn AiHost,
+}
+
+impl Links for HostLinks<'_> {
+    fn next(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.host.linked_reference(reference, None)
+    }
+    fn position(&mut self, reference: GlobalFormId) -> Option<Vec3> {
+        self.host.position_of(reference)
     }
 }
 
@@ -201,7 +236,20 @@ pub struct AiActor {
     pub cell: Option<GlobalFormId>,
     capsule: PlayerConfig,
     current: Option<usize>,
+    /// What the running package's tree chose.
+    choice: Option<Choice>,
     procedure: Option<Procedure>,
+    /// The marker whose pose the actor holds.
+    using: Option<Seat>,
+    /// The pose held: what the marker is for, and whether the furniture
+    /// is a bedroll.
+    pose: Option<(MarkerUse, crate::furniture::Side, bool)>,
+    /// The reference the package names as its place or target.
+    place_ref: Option<GlobalFormId>,
+    /// How far around the centre furniture is looked for.
+    area: f32,
+    /// A walk the game asked for ([`Ai::detour`]), over the procedure.
+    detour: Option<Vec3>,
     mover: Option<Mover>,
     /// The path search for the mover, run a slice a frame.
     search: Option<PathSearch>,
@@ -235,6 +283,23 @@ impl AiActor {
 
     pub fn activity(&self) -> Option<Activity> {
         self.procedure.as_ref().map(Procedure::activity)
+    }
+
+    /// The procedure the running package chose (by its branch
+    /// conditions).
+    pub fn procedure_kind(&self) -> Option<&crate::ProcedureKind> {
+        self.procedure.as_ref().map(|p| &p.kind)
+    }
+
+    /// The furniture marker whose pose it holds.
+    pub fn using(&self) -> Option<Seat> {
+        self.using
+    }
+
+    /// The pose it holds on a marker: what the marker is for, the side
+    /// it was entered from, and whether it is a bedroll.
+    pub fn pose(&self) -> Option<(MarkerUse, crate::furniture::Side, bool)> {
+        self.pose
     }
 
     /// Its character controller (scaled to its size).
@@ -304,6 +369,8 @@ pub struct TickStats {
 pub struct Ai {
     pub config: AiConfig,
     actors: Vec<AiActor>,
+    /// The furniture and idle markers of the loaded cells.
+    pub furniture: FurnitureSet,
     frame: u64,
 }
 
@@ -316,6 +383,7 @@ impl Ai {
         Ai {
             config,
             actors: Vec::new(),
+            furniture: FurnitureSet::new(),
             frame: 0,
         }
     }
@@ -343,7 +411,13 @@ impl Ai {
             cell: spec.cell,
             capsule: spec.capsule,
             current: None,
+            choice: None,
             procedure: None,
+            using: None,
+            pose: None,
+            place_ref: None,
+            area: MIN_AREA,
+            detour: None,
             mover: None,
             search: None,
             status: MoveStatus::Idle,
@@ -362,11 +436,19 @@ impl Ai {
 
     pub fn remove(&mut self, reference: GlobalFormId) {
         self.actors.retain(|a| a.reference != reference);
+        self.furniture.release(reference);
     }
 
     /// Drops every actor `keep` refuses.
     pub fn retain(&mut self, mut keep: impl FnMut(&AiActor) -> bool) {
-        self.actors.retain(|a| keep(a));
+        let furniture = &mut self.furniture;
+        self.actors.retain(|a| {
+            let k = keep(a);
+            if !k {
+                furniture.release(a.reference);
+            }
+            k
+        });
     }
 
     /// `EvaluatePackage`: re-evaluate on the next tick.
@@ -388,6 +470,24 @@ impl Ai {
         }
     }
 
+    /// Has an actor walk to `goal` before its procedure goes on (None:
+    /// stop such a walk). It ends on arrival, or when the walk fails.
+    pub fn detour(&mut self, reference: GlobalFormId, goal: Option<Vec3>) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if a.detour != goal {
+                a.mover = None;
+                a.search = None;
+                a.status = MoveStatus::Idle;
+            }
+            a.detour = goal;
+        }
+    }
+
+    /// Whether an actor is on a walk asked by [`Ai::detour`].
+    pub fn on_detour(&self, reference: GlobalFormId) -> bool {
+        self.actor(reference).is_some_and(|a| a.detour.is_some())
+    }
+
     /// Moves an actor (a script `MoveTo`, a teleport).
     pub fn teleport(&mut self, reference: GlobalFormId, feet: Vec3) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
@@ -395,6 +495,14 @@ impl Ai {
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
+            // Off any furniture: the procedure looks again.
+            if a.using.take().is_some() {
+                a.pose = None;
+                self.furniture.release(reference);
+                if let Some(p) = a.procedure.as_mut() {
+                    *p = Procedure::new(p.kind.clone());
+                }
+            }
         }
     }
 
@@ -412,6 +520,14 @@ impl Ai {
             nodes: self.config.path_nodes_per_tick,
         };
         let n = self.actors.len();
+        // Where the actors near the player stand, for steering around one
+        // another.
+        let crowd: Vec<(GlobalFormId, Vec2, f32)> = self
+            .actors
+            .iter()
+            .filter(|a| a.feet().distance(f.player) <= self.config.full_radius)
+            .map(|a| (a.reference, a.feet().truncate(), a.capsule.radius))
+            .collect();
         // Start where the last frame stopped, so a spent budget does not
         // always starve the same actors.
         let first = (self.frame as usize).wrapping_mul(7) % n.max(1);
@@ -445,6 +561,8 @@ impl Ai {
                 host,
                 &mut events,
                 &mut stats,
+                &mut self.furniture,
+                if near { &crowd } else { &[] },
             );
         }
         stats.time = t0.elapsed();
@@ -498,6 +616,51 @@ fn run_search(
     r
 }
 
+/// The direction a walker heading along `wish` (unit) from `me` takes
+/// to keep clear of the others of `crowd` (see [`AVOID_MARGIN`]): away
+/// from those close, and to the side of those ahead.
+/// TODO(unverified): the original's avoidance is not documented.
+pub fn avoid(
+    me: GlobalFormId,
+    at: Vec2,
+    radius: f32,
+    wish: Vec2,
+    crowd: &[(GlobalFormId, Vec2, f32)],
+) -> Vec2 {
+    let mut push = Vec2::ZERO;
+    for &(other, p, r) in crowd {
+        if other == me {
+            continue;
+        }
+        let range = radius + r + AVOID_MARGIN;
+        let d = at - p;
+        let dist = d.length();
+        if dist >= range || dist < 1e-3 {
+            continue;
+        }
+        let w = 1.0 - dist / range;
+        let away = d / dist;
+        // How much the other stands in the way.
+        let ahead = (-away).dot(wish);
+        if ahead > 0.2 {
+            let side = Vec2::new(-wish.y, wish.x);
+            let side = if side.dot(away) >= 0.0 { side } else { -side };
+            push += side * (w * ahead * 1.5);
+        }
+        push += away * (w * 0.5);
+    }
+    if push == Vec2::ZERO {
+        return wish;
+    }
+    // Never turn back: keep some of the way forward.
+    let out = (wish + push).normalize_or(wish);
+    if out.dot(wish) < 0.0 {
+        (out - wish * out.dot(wish)).normalize_or(wish)
+    } else {
+        out
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tick_actor(
     a: &mut AiActor,
@@ -509,6 +672,8 @@ fn tick_actor(
     host: &mut dyn AiHost,
     events: &mut Vec<AiEvent>,
     stats: &mut TickStats,
+    furniture: &mut FurnitureSet,
+    crowd: &[(GlobalFormId, Vec2, f32)],
 ) {
     // 1. Package.
     a.evaluate_in -= dt;
@@ -537,40 +702,81 @@ fn tick_actor(
             a.search = None;
             a.status = MoveStatus::Idle;
             a.procedure = None;
+            a.choice = None;
+            furniture.release(actor);
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
                 events.push(AiEvent::Start {
                     actor,
                     package: p.id,
                 });
-                a.procedure = Some(Procedure::new(p.procedure.clone()));
-                a.centre = resolve_location(a, p, host);
+                let seed = a.rng.next_u64() as u32;
+                let choice =
+                    p.resolve(&mut |conds| host.branch_conditions_pass(actor, conds), seed);
+                a.procedure = Some(Procedure::new(choice.procedure.clone()));
+                a.centre = resolve_location(a, &choice, host);
+                a.place_ref = place_reference(a, &choice, host);
+                a.area = match choice.location.map(|l| l.place) {
+                    Some(Location::InCell(_)) => IN_CELL_AREA,
+                    _ => choice.location.map_or(0.0, |l| l.radius).max(MIN_AREA),
+                };
+                a.choice = Some(choice);
             }
         }
     }
     // Follow targets move: keep them current.
-    let (radius, gait) = match a.package() {
-        Some(p) => (p.location.map_or(0.0, |l| l.radius), p.gait),
-        None => (0.0, sky_physics::Gait::Walk),
+    let (radius, gait, allow) = match (a.choice.as_ref(), a.package()) {
+        (Some(c), Some(p)) => (c.location.map_or(0.0, |l| l.radius), p.gait, c.allow),
+        _ => (0.0, sky_physics::Gait::Walk, Allow::default()),
     };
-    let target = a.package().and_then(|p| p.target);
+    let target = a.choice.as_ref().and_then(|c| c.target);
     a.target = target.and_then(|t| resolve_target(a, t, host));
 
     // 2. Procedure.
     let feet = a.feet();
     let order = match a.procedure.as_mut() {
         Some(proc_) => proc_.update(&mut ProcInput {
+            actor: a.reference,
             at: feet,
             centre: a.centre,
             radius,
+            area: a.area,
             target: a.target,
+            place_ref: a.place_ref,
             gait,
-            status: a.status,
+            allow,
+            // A detour's walk is not the procedure's.
+            status: if a.detour.is_some() {
+                MoveStatus::Idle
+            } else {
+                a.status
+            },
             nav: f.nav,
+            furniture,
+            links: &mut HostLinks { host },
             rng: &mut a.rng,
             dt,
         }),
         None => Order::Stand,
     };
+    let order = match a.detour {
+        Some(goal) => Order::Go {
+            goal,
+            gait: sky_physics::Gait::Walk,
+            tolerance: 48.0,
+        },
+        None => order,
+    };
+    // Leaving a marker: back to its entry point.
+    if let Some(seat) = a.using
+        && order != Order::Use(seat)
+    {
+        a.using = None;
+        a.pose = None;
+        if let Some(m) = furniture.marker(seat) {
+            a.body = Body::Kinematic(m.entry);
+        }
+    }
+    let feet = a.feet();
     let mut wish = Vec2::ZERO;
     let mut want_gait = sky_physics::Gait::Walk;
     match order {
@@ -578,6 +784,28 @@ fn tick_actor(
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
+        }
+        Order::Face(yaw) => {
+            a.mover = None;
+            a.search = None;
+            a.status = MoveStatus::Idle;
+            a.yaw = turn_toward(a.yaw, yaw, dt);
+        }
+        Order::Use(seat) => {
+            a.mover = None;
+            a.search = None;
+            a.status = MoveStatus::Idle;
+            if let Some(m) = furniture.marker(seat) {
+                // The pose: on the marker, facing its way (the body is
+                // out of the collision world while it holds it).
+                a.body = Body::Kinematic(m.at);
+                a.yaw = m.yaw;
+                a.using = Some(seat);
+                let bedroll = furniture.get(seat.furniture).is_some_and(|f| f.bedroll);
+                a.pose = Some((m.kind, m.side, bedroll));
+            }
+            a.blend.update(0.0, dt);
+            return;
         }
         Order::Go {
             goal,
@@ -616,7 +844,9 @@ fn tick_actor(
                                         expanded: 0,
                                     });
                                 } else {
-                                    m.path_failed();
+                                    // The navmesh does not change in the
+                                    // meantime: asking again is no use.
+                                    m.give_up();
                                 }
                             }
                         }
@@ -627,9 +857,26 @@ fn tick_actor(
                 }
                 match steer {
                     Steer::Go { direction, gait } => {
-                        wish = direction;
+                        wish = if crowd.is_empty() {
+                            direction
+                        } else {
+                            avoid(
+                                a.reference,
+                                feet.truncate(),
+                                a.capsule.radius,
+                                direction,
+                                crowd,
+                            )
+                        };
                         want_gait = gait;
                         a.status = MoveStatus::Moving;
+                    }
+                    Steer::Stop | Steer::Failed if a.detour.is_some() => {
+                        // The detour is over; the procedure walks on.
+                        a.detour = None;
+                        a.mover = None;
+                        a.search = None;
+                        a.status = MoveStatus::Idle;
                     }
                     Steer::Stop => a.status = MoveStatus::Arrived,
                     Steer::Failed => a.status = MoveStatus::Failed,
@@ -729,7 +976,22 @@ fn tick_actor(
     a.blend.update(speed, dt);
 }
 
-fn resolve_location(a: &AiActor, p: &Package, host: &mut dyn AiHost) -> Option<Vec3> {
+/// The reference a package's choice names as its place (else its
+/// target): the bed, chair or patrol start it is about.
+fn place_reference(a: &AiActor, c: &Choice, host: &mut dyn AiHost) -> Option<GlobalFormId> {
+    let place = c.location.and_then(|l| match l.place {
+        Location::NearReference(r) => Some(r),
+        Location::NearLinkedReference(kw) => host.linked_reference(a.reference, kw),
+        _ => None,
+    });
+    place.or_else(|| match c.target? {
+        Target::Reference(r) => Some(r),
+        Target::LinkedReference(kw) => host.linked_reference(a.reference, kw),
+        _ => None,
+    })
+}
+
+fn resolve_location(a: &AiActor, p: &Choice, host: &mut dyn AiHost) -> Option<Vec3> {
     let l = p.location?;
     Some(match l.place {
         Location::NearReference(r) => host.way_to(a.reference, r)?,

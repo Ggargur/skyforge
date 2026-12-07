@@ -101,6 +101,13 @@ impl Mover {
         self.repaths += 1;
     }
 
+    /// No path can be found (asking again would give the same answer):
+    /// the walk fails.
+    pub fn give_up(&mut self) {
+        self.path = None;
+        self.repaths = MAX_REPATHS + 1;
+    }
+
     /// The next step for an actor with its feet at `at`, `dt` seconds on.
     pub fn steer(&mut self, at: Vec3, dt: f32) -> Steer {
         let flat = |v: Vec3| v.truncate();
@@ -249,6 +256,16 @@ impl GaitBlend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search that cannot succeed (no navmesh under the start or the
+    /// goal, nothing reaches it) is not run again: the walk fails.
+    #[test]
+    fn a_hopeless_search_fails_the_walk_at_once() {
+        let mut m = Mover::new(Vec3::new(900.0, 0.0, 0.0), Gait::Walk, 24.0);
+        assert_eq!(m.steer(Vec3::ZERO, 0.1), Steer::Repath);
+        m.give_up();
+        assert_eq!(m.steer(Vec3::ZERO, 0.1), Steer::Failed);
+    }
 
     fn path(points: &[[f32; 3]]) -> Path {
         Path {

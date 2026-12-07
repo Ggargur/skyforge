@@ -111,6 +111,9 @@ pub struct NavMeshData {
     pub id: GlobalFormId,
     pub vertices: Vec<Vec3>,
     pub triangles: Vec<NavTri>,
+    /// Door triangles (`NVNM` door list): the triangle in front of each
+    /// (load) door and the door reference.
+    pub doors: Vec<(u32, GlobalFormId)>,
 }
 
 impl NavMeshData {
@@ -158,10 +161,16 @@ impl NavMeshData {
                 }
             })
             .collect();
+        let doors = g
+            .door_triangles()
+            .filter(|d| d.triangle >= 0)
+            .filter_map(|d| Some((d.triangle as u32, resolve(d.door)?)))
+            .collect();
         Ok(NavMeshData {
             id,
             vertices,
             triangles,
+            doors,
         })
     }
 
@@ -282,6 +291,8 @@ pub struct NavWorld {
     /// Bumped by every add and remove: a [`PathSearch`] begun on another
     /// generation starts over.
     generation: u64,
+    /// Door reference → its door triangles (slot, triangle).
+    doors: HashMap<GlobalFormId, Vec<TriRef>>,
 }
 
 fn cell_of(p: Vec2) -> (i32, i32) {
@@ -403,6 +414,14 @@ impl NavWorld {
             *c = cells.into_iter().collect();
         }
         self.by_id.insert(mesh.id, slot);
+        for &(tri, door) in &mesh.doors {
+            if (tri as usize) < mesh.triangles.len() {
+                self.doors
+                    .entry(door)
+                    .or_default()
+                    .push(TriRef { slot, tri });
+            }
+        }
         if let Some(s) = self.slots.get_mut(slot as usize) {
             *s = Some(mesh);
         }
@@ -415,8 +434,15 @@ impl NavWorld {
             return;
         };
         self.generation += 1;
-        if let Some(s) = self.slots.get_mut(slot as usize) {
-            *s = None;
+        if let Some(Some(mesh)) = self.slots.get_mut(slot as usize).map(Option::take) {
+            for (_, door) in &mesh.doors {
+                if let Some(v) = self.doors.get_mut(door) {
+                    v.retain(|t| t.slot != slot);
+                    if v.is_empty() {
+                        self.doors.remove(door);
+                    }
+                }
+            }
         }
         let cells = self
             .slot_cells
@@ -432,6 +458,21 @@ impl NavWorld {
             }
         }
         self.free.push(slot);
+    }
+
+    /// The point in front of door `door` on the loaded navmeshes: the
+    /// centre of its door triangle (`NVNM` door list) nearest `near`.
+    /// None when no loaded mesh lists the door.
+    pub fn door_point(&self, door: GlobalFormId, near: Vec3) -> Option<Vec3> {
+        self.doors
+            .get(&door)?
+            .iter()
+            .filter_map(|&t| self.corners(t))
+            .map(|c| (c[0] + c[1] + c[2]) / 3.0)
+            .min_by(|a, b| {
+                a.distance_squared(near)
+                    .total_cmp(&b.distance_squared(near))
+            })
     }
 
     /// Lookup cells indexed (for tests and stats).

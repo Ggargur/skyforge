@@ -86,6 +86,16 @@ impl World<'_> {
         (start..end).contains(&loc.offset).then_some(cell)
     }
 
+    /// The persistent cell(s) of worldspace `world` (its load doors and
+    /// other persistent references live there); empty for an unknown
+    /// worldspace.
+    pub fn persistent_cells(&self, world: GlobalFormId) -> Vec<GlobalFormId> {
+        self.persistent
+            .get(&world)
+            .map(|p| p.cells.clone())
+            .unwrap_or_default()
+    }
+
     /// Whether `cell` is an interior or a cell of a worldspace. `None`
     /// when no plugin defines a `CELL` with that id, or it is deleted.
     pub fn cell_space(&self, cell: GlobalFormId) -> Option<CellSpace> {

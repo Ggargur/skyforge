@@ -65,6 +65,7 @@ fn grid(id: u32, origin: Vec3, w: u32, h: u32, size: f32, blocked: &[(u32, u32)]
         id: gid(id),
         vertices,
         triangles,
+        doors: Vec::new(),
     }
 }
 
@@ -298,6 +299,7 @@ fn raw_mesh(id: u32, vertices: Vec<Vec3>, tris: &[[u32; 3]]) -> NavMeshData {
                 flags: 0,
             })
             .collect(),
+        doors: Vec::new(),
     }
 }
 

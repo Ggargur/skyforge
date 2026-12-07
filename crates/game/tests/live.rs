@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::Vec3;
+use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
 use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
 use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, Place};
@@ -66,6 +67,8 @@ fn packages() -> Vec<Package> {
             }),
             target: None,
             gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
         },
         Package {
             id: gid(0x1002),
@@ -79,6 +82,8 @@ fn packages() -> Vec<Package> {
             }),
             target: None,
             gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
         },
     ]
 }
@@ -125,7 +130,99 @@ fn records() -> CellReader {
             } else {
                 Vec::new()
             },
-            toward: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
+        })
+    })
+}
+
+/// An `n` × `n` floor of 100-unit cells from `origin`, at z = 0.
+fn floor_mesh(id: u32, origin: Vec3, n: u32) -> NavMeshData {
+    let mut vertices = Vec::new();
+    for y in 0..=n {
+        for x in 0..=n {
+            vertices.push(origin + Vec3::new(x as f32 * 100.0, y as f32 * 100.0, 0.0));
+        }
+    }
+    let v = |x: u32, y: u32| y * (n + 1) + x;
+    let tri = |x: u32, y: u32, k: u32| (y * n + x) * 2 + k;
+    let link = |ok: bool, t: u32| if ok { Edge::Local(t) } else { Edge::None };
+    let mut triangles = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            triangles.push(NavTri {
+                vertices: [v(x, y), v(x + 1, y), v(x + 1, y + 1)],
+                edges: [
+                    link(y > 0, tri(x, y.saturating_sub(1), 1)),
+                    link(x + 1 < n, tri(x + 1, y, 1)),
+                    Edge::Local(tri(x, y, 1)),
+                ],
+                flags: 0,
+            });
+            triangles.push(NavTri {
+                vertices: [v(x, y), v(x + 1, y + 1), v(x, y + 1)],
+                edges: [
+                    Edge::Local(tri(x, y, 0)),
+                    link(y + 1 < n, tri(x, y + 1, 0)),
+                    link(x > 0, tri(x.saturating_sub(1), y, 0)),
+                ],
+                flags: 0,
+            });
+        }
+    }
+    NavMeshData {
+        id: gid(id),
+        vertices,
+        triangles,
+        doors: Vec::new(),
+    }
+}
+
+/// [`records`] with a floor under the inn (x -600..600, y -200..1000).
+fn records_with_floor() -> CellReader {
+    let floor = Arc::new(floor_mesh(0x7001, Vec3::new(-600.0, -200.0, 0.0), 12));
+    Arc::new(move |cell: GlobalFormId| {
+        let inn = cell == gid(fx::INN);
+        Some(CellAi {
+            cell,
+            navmeshes: if inn {
+                vec![Arc::clone(&floor)]
+            } else {
+                Vec::new()
+            },
+            actors: if inn { vec![innkeeper()] } else { Vec::new() },
+            doors: Vec::new(),
+            furniture: Vec::new(),
+        })
+    })
+}
+
+/// [`records`] whose inn read also brings the load doors around it, as
+/// [`LiveAi::for_world`]'s reader does (`delay`: the read takes that
+/// long).
+fn records_with_doors(delay: Duration) -> CellReader {
+    let world = doors_world().expect("door fixture");
+    world.prepare_lookups();
+    let world = std::sync::Mutex::new(world);
+    Arc::new(move |cell: GlobalFormId| {
+        let inn = cell == gid(fx::INN);
+        let doors = if inn {
+            std::thread::sleep(delay);
+            let w = world.lock().ok()?;
+            let spaces = [
+                SpaceKey::Interior(gid(fx::INN)),
+                SpaceKey::Exterior(gid(fx::TOWN)),
+            ];
+            sky_game::routes::explore(&w, &mut sky_game::routes::SpaceGraph::new(), spaces, 48)
+        } else {
+            Vec::new()
+        };
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: if inn { vec![innkeeper()] } else { Vec::new() },
+            doors,
+            furniture: Vec::new(),
         })
     })
 }
@@ -458,13 +555,15 @@ fn in_the_morning_she_walks_back_through_the_door_near_the_player() {
     g.go_to_town();
     g.until(|g| g.ai.driver.ai.actor(gid(ACTOR)).is_some());
     // 06:00: her package is in the inn; the player is near, so she
-    // goes through the inn's door (she sleeps right by it) and is home.
+    // goes through the inn's door (she sleeps right by it) and is home,
+    // where she walks on from the door to the bar.
     g.until(|g| g.ai.away(gid(ACTOR)).is_none());
     g.frame();
     assert!(g.ai.driver.ai.actor(gid(ACTOR)).is_none());
     assert!(!g.host.is_shown(gid(ACTOR)));
     assert!(!g.host.is_away(gid(ACTOR)));
-    assert_eq!(g.position(), Some(BAR), "the runtime has her at work");
+    assert_ne!(g.position(), Some(BAR), "she does not jump to the bar");
+    g.until(|g| g.position() == Some(BAR));
     g.go_to_inn();
     g.until(|g| g.ai.driver.ai.actor(gid(ACTOR)).is_some());
     g.frame();
@@ -688,14 +787,15 @@ fn walking_into_another_grid_cell_moves_her_runtime_cell() {
     assert_eq!(g.cell(), Some(gid(fx::BROKEN_CELL)));
 }
 
-/// The spaces an interior is reached through, nearest first, out to the
-/// worldspace: the cellar's only door leads to the inn, whose door leads
-/// to the town (a door into either leads toward the cellar).
+/// The spaces a space is reached through, nearest first, read from the
+/// load doors only: the cellar's only door leads to the inn, whose door
+/// leads to the town (a door into either leads toward the cellar); the
+/// town's doors (in its persistent cell) lead back in.
 #[test]
 fn an_interior_is_reached_through_the_spaces_its_doors_lead_to() {
     let world = doors_world().expect("door fixture");
     world.prepare_lookups();
-    let mut cache = std::collections::HashMap::new();
+    let mut cache = sky_game::routes::SpaceGraph::new();
     let town = SpaceKey::Exterior(gid(fx::TOWN));
     let inn = SpaceKey::Interior(gid(fx::INN));
     let cellar = SpaceKey::Interior(gid(fx::CELLAR));
@@ -705,7 +805,7 @@ fn an_interior_is_reached_through_the_spaces_its_doors_lead_to() {
         to_inn.contains(&town) && to_inn.contains(&cellar),
         "{to_inn:?}"
     );
-    assert!(ways_toward(&world, town, &mut cache).is_empty());
+    assert_eq!(ways_toward(&world, town, &mut cache), [inn, cellar]);
 }
 
 /// No door out: once she waited, she goes to bed when the player looks
@@ -726,4 +826,147 @@ fn with_no_door_she_goes_once_unseen_after_waiting() {
     g.view = -Vec3::Y;
     g.until(|g| g.ai.away(gid(ACTOR)).is_some());
     assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77: a wait for a door that ended (her package changed back)
+/// does not count toward the next one: she waits her patience again.
+#[test]
+fn an_old_wait_for_a_door_does_not_count_again() {
+    let mut g = Game::doorless(21.99, 1.0);
+    g.player = Vec3::new(0.0, -2000.0, 0.0);
+    g.view = Vec3::Y;
+    g.until(|g| g.running());
+    // Seen at 22:00, she waits half her patience...
+    g.until(|g| g.hour > 22.0);
+    for _ in 0..10 {
+        g.frame();
+    }
+    // ...then her package is work again for two seconds.
+    g.hour = 21.0;
+    for _ in 0..40 {
+        g.frame();
+    }
+    // 22:00 again, the player looking away: she waits anew first.
+    g.hour = 22.01;
+    g.view = -Vec3::Y;
+    for _ in 0..10 {
+        g.frame();
+    }
+    assert!(g.running(), "the old wait counted");
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77: out of patience while seen, she first walks somewhere the
+/// player does not see, and goes from there (never where she stood).
+#[test]
+fn out_of_patience_and_seen_she_walks_out_of_view_first() {
+    let mut g = Game::build(21.99, records_with_floor(), false, 1.0);
+    // The player looks along +x from below: the inn's west half (and
+    // more than `near_view` away) is out of view.
+    g.player = Vec3::new(0.0, -1100.0, 0.0);
+    g.view = Vec3::X;
+    g.until(|g| g.running());
+    let mut last = None;
+    for _ in 0..1000 {
+        g.frame();
+        if g.ai.away(gid(ACTOR)).is_some() {
+            break;
+        }
+        last = g.ai.driver.ai.actor(gid(ACTOR)).map(|a| a.feet());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(g.ai.away(gid(ACTOR)).is_some(), "she never went");
+    let last = last.expect("ran");
+    assert!(last.distance(BAR) > 50.0, "she went from where she stood");
+    // (`last` is a frame before she went: at the edge of the view.)
+    assert!(last.x < 5.0, "she went in view: {last}");
+    assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77 review: far from the player she leaves for her bed in town
+/// and walks there offstage (through the inn's door), without coming
+/// back to run in the inn on the way.
+#[test]
+fn far_from_the_player_she_walks_to_bed_offstage_without_flickering() {
+    let mut g = Game::with(21.99, records_with_doors(Duration::ZERO));
+    g.player = Vec3::new(9000.0, 0.0, 0.0);
+    g.until(|g| g.running());
+    g.until(|g| g.ai.doors_known() > 0);
+    g.until(|g| !g.running());
+    assert_ne!(g.position(), Some(BED), "she walks, she does not jump");
+    let mut back = 0;
+    for _ in 0..600 {
+        g.frame();
+        if g.running() {
+            back += 1;
+        }
+        if g.position() == Some(BED) {
+            break;
+        }
+    }
+    assert_eq!(back, 0, "ran again in the inn {back} frames");
+    assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77 review: no door she can reach, patience out and unseen,
+/// she goes, with the doors read, and gets to her bed.
+#[test]
+fn with_no_reachable_door_she_walks_to_bed_once_unseen() {
+    let mut g = Game::build(21.99, records_with_doors(Duration::ZERO), false, 1.0);
+    g.player = Vec3::new(0.0, -2000.0, 0.0);
+    g.view = -Vec3::Y;
+    g.until(|g| g.running());
+    g.until(|g| g.ai.doors_known() > 0);
+    g.until(|g| !g.running());
+    assert_ne!(g.position(), Some(BED), "she walks, she does not jump");
+    let mut back = 0;
+    for _ in 0..600 {
+        g.frame();
+        if g.running() {
+            back += 1;
+        }
+        if g.position() == Some(BED) {
+            break;
+        }
+    }
+    assert_eq!(back, 0, "ran again in the inn {back} frames");
+    assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77 review: a cell read that arrives after the cell went still
+/// teaches the AI its doors.
+#[test]
+fn the_doors_of_a_read_dropped_on_arrival_are_kept() {
+    let mut g = Game::with(10.0, records_with_doors(Duration::from_millis(300)));
+    g.frame();
+    g.go_to_town();
+    g.until(|g| g.ai.doors_known() > 0);
+}
+
+/// Issue #77 review: a visitor in the shown town, far from the player,
+/// leaves for work in the inn and walks there offstage without coming
+/// back to run in town on the way.
+#[test]
+fn a_far_visitor_walks_home_offstage_without_flickering() {
+    let mut g = Game::with(5.9, records_with_doors(Duration::ZERO));
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.until(|g| g.ai.doors_known() > 0);
+    g.go_to_town();
+    g.player = IN_TOWN + Vec3::new(9000.0, 0.0, 0.0);
+    g.until(|g| g.running());
+    g.until(|g| !g.running());
+    assert_ne!(g.position(), Some(BAR), "she walks, she does not jump");
+    let mut back = 0;
+    for _ in 0..600 {
+        g.frame();
+        if g.running() {
+            back += 1;
+        }
+        if g.position() == Some(BAR) {
+            break;
+        }
+    }
+    assert_eq!(back, 0, "ran again in town {back} frames");
+    assert_eq!(g.position(), Some(BAR));
 }

@@ -132,6 +132,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
             idle: i.idle,
             walk: Some(i.walk),
             run: Some(i.run),
+            poses: crate::furniture::pose_clips(a.female),
         }),
     }
 }

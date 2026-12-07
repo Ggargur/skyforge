@@ -303,7 +303,7 @@ fn a_package_takes_its_procedure_from_the_template_and_its_inputs_from_itself() 
 fn the_main_procedure_reads_its_own_data_inputs() {
     let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
     let p = load_package(&w, gid(0x941)).expect("package");
-    assert_eq!(p.procedure, ProcedureKind::Travel);
+    assert_eq!(p.procedure, ProcedureKind::Patrol);
     assert_eq!(
         p.location.map(|l| l.place),
         Some(Location::NearLinkedReference(None))
@@ -374,6 +374,7 @@ fn without_scripts_the_records_answer_and_conditions_fail() {
         runtime: None,
         refs: &mut refs,
         ways: None,
+        nav: None,
     };
     assert_eq!(
         host.position_of(gid(0x910)),

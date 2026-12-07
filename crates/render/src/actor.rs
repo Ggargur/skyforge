@@ -90,6 +90,9 @@ pub struct ActorAnimation {
     /// the actor is driven ([`crate::Scene::set_actor_motion`]).
     pub walk: Option<String>,
     pub run: Option<String>,
+    /// Clips held in place of the others while the actor uses furniture
+    /// (sitting, sleeping, leaning): [`LocomotionPose::pose`] picks one.
+    pub poses: Vec<String>,
 }
 
 /// The clips an AI-driven actor is posed with this frame: clip times in
@@ -101,6 +104,9 @@ pub struct LocomotionPose {
     pub walk_time: f64,
     pub run_time: f64,
     pub weights: [f32; 3],
+    /// One of [`ActorAnimation::poses`] played alone at a time (seconds,
+    /// unwrapped), when the rig has it.
+    pub pose: Option<(u8, f64)>,
 }
 
 /// What an actor is made of.
@@ -157,6 +163,7 @@ impl ActorRecipe {
                 idle: normalize_path(&a.idle),
                 walk: a.walk.as_deref().map(normalize_path),
                 run: a.run.as_deref().map(normalize_path),
+                poses: a.poses.iter().map(|p| normalize_path(p)).collect(),
             }),
             skin_tone: self.skin_tone,
             hair_color: self.hair_color,
@@ -185,6 +192,7 @@ mod tests {
                 idle: "meshes\\MT_Idle.hkx".into(),
                 walk: Some("Meshes\\MT_WalkForward.hkx".into()),
                 run: None,
+                poses: vec!["Meshes\\Chair.HKX".into()],
             }),
             skin_tone: Some([0.5, 0.4, 0.3]),
             hair_color: None,
@@ -194,6 +202,7 @@ mod tests {
         assert_eq!(a.skeleton, "meshes/actors/skeleton.hkx");
         assert_eq!(a.idle, "meshes/mt_idle.hkx");
         assert_eq!(a.walk.as_deref(), Some("meshes/mt_walkforward.hkx"));
+        assert_eq!(a.poses, ["meshes/chair.hkx"]);
         assert_eq!(n.skeleton, "meshes/actors/skeleton.nif");
         assert_eq!(n.parts[0].model, "meshes/a_1.nif");
         assert_eq!(n.parts[0].hidden_slots, 4);

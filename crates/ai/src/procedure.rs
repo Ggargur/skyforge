@@ -1,47 +1,101 @@
 //! Package procedures as state machines.
 //!
 //! Each tick a [`Procedure`] looks at where the actor is, the package's
-//! location centre and target, and how the last move went, and gives an
-//! [`Order`]: stand, or go somewhere at some gait. The actor's
-//! [`crate::locomotion::Mover`] carries a move out.
+//! location centre and target, the furniture around
+//! ([`crate::furniture`]) and how the last move went, and gives an
+//! [`Order`]: stand, face somewhere, go somewhere at some gait, or hold a
+//! furniture marker's pose. The actor's [`crate::locomotion::Mover`]
+//! carries a move out.
 //!
-//! - Sandbox (and Eat, stubbed): go within the radius of the centre if
-//!   outside it, then alternate idling ([`SANDBOX_IDLE`] seconds) and
-//!   walking to a random navmesh point within the radius. Furniture,
-//!   idle markers and eating are not used yet.
+//! - Sandbox: go within the radius of the centre if outside it, then
+//!   idle ([`SANDBOX_IDLE`] seconds) and do something: sometimes
+//!   ([`SANDBOX_USE_CHANCE`]) use a free marker within the radius that
+//!   the package allows (furniture: sit and lean markers; idle markers;
+//!   beds only when it allows sleeping) for [`SANDBOX_USE`] seconds (an
+//!   idle marker: its own idle time when it has one), else walk to a
+//!   random navmesh point within the radius.
+//! - Eat: sit on a free seat near the centre (the eat template's `Sit`),
+//!   else sandbox. Eating idles are not played.
 //! - Travel: go to the centre (within its radius, at least
 //!   [`MIN_TOLERANCE`]), then stand.
-//! - Sleep: walk to the centre (the bed), then sleep (stand: beds are not
-//!   used yet).
-//! - Sit, Wait and procedures not done yet: go to the centre when farther
-//!   than its radius, then stand.
+//! - Sleep: walk to the free bed nearest the centre (the bed the package
+//!   names when it names one), lie down until the package ends. With no
+//!   bed: walk to the centre and sleep standing.
+//! - Sit (and UseIdleMarker): the furniture (idle marker) the package
+//!   names, else a free one near the centre; held until the package ends.
+//!   With none: go to the centre and stand.
+//! - Patrol: walk the chain of linked references from the patrol start
+//!   (the package's place); at an idle marker stand for its idle time
+//!   facing its heading. A chain that loops goes round; at the end of
+//!   one that does not, a repeatable patrol walks back along it, else the
+//!   actor stands at the end. After [`SEAT_TRIES`] failed walks in a row
+//!   it stands.
+//!
+//! A walk to a marker that fails is tried again after a short wait, up
+//! to [`SEAT_TRIES`] in a row. A marker whose entry is off the navmesh
+//! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
+//! of its entry in plan view.
+//! - Escort: walk to the centre, waiting (facing the target) while the
+//!   target is farther than [`ESCORT_WAIT`] until it comes within
+//!   [`ESCORT_RESUME`].
+//! - Flee: run to the centre when the package has one, else away from the
+//!   target until [`FLEE_SAFE`] from it.
+//! - UseItemAt: go to the target (else the centre) and stand facing it.
+//! - Dialogue: walk to within [`TALK_DISTANCE`] of the target and face it.
+//! - Wait and procedures not done yet: go to the centre when farther than
+//!   its radius, then stand.
 //! - Follow: go toward the target when farther than [`FOLLOW_FAR`],
 //!   running beyond [`FOLLOW_RUN`], and stop within [`FOLLOW_NEAR`].
 //!
 //! Unverified (the CK wiki names the procedures and their inputs, not
-//! their timings): the idle times, the minimum radius
-//! ([`MIN_RADIUS`]), the follow distances and what a failed move does
-//! (sandbox idles briefly and picks another point; the others stand).
+//! their timings): the idle and use times, the chance to use a marker,
+//! the minimum radius ([`MIN_RADIUS`]), the follow, escort, flee and talk
+//! distances, the end of a patrol that does not loop, and what a failed
+//! move does (sandbox idles briefly and picks another point; the others
+//! stand).
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
+use sky_loadorder::GlobalFormId;
 use sky_physics::Gait;
 
+use crate::furniture::{Furniture, FurnitureSet, Marker, MarkerUse, Seat};
 use crate::navmesh::NavWorld;
 use crate::package::ProcedureKind;
 use crate::rng::Rng;
 
 /// Seconds a sandboxing actor idles between walks.
 pub const SANDBOX_IDLE: (f32, f32) = (4.0, 14.0);
+/// Chance that a sandboxing actor uses a marker rather than walks.
+pub const SANDBOX_USE_CHANCE: f32 = 0.5;
+/// Seconds a sandboxing actor uses a marker.
+pub const SANDBOX_USE: (f32, f32) = (20.0, 60.0);
 /// Smallest sandbox/wait radius (game units).
 pub const MIN_RADIUS: f32 = 128.0;
 /// Smallest arrival tolerance (game units).
 pub const MIN_TOLERANCE: f32 = 48.0;
+/// How near a marker's entry point counts as there.
+pub const ENTRY_TOLERANCE: f32 = 24.0;
+/// A marker whose entry is off the navmesh (up on a cart's bench, say)
+/// is taken from this near its entry in plan view.
+pub const USE_REACH: f32 = 64.0;
+/// An entry this far above or below the navmesh under it is off it.
+pub const ENTRY_STEP: f32 = 48.0;
 /// Follow: start moving beyond this distance from the target.
 pub const FOLLOW_FAR: f32 = 384.0;
 /// Follow: run beyond this distance.
 pub const FOLLOW_RUN: f32 = 768.0;
 /// Follow: stop within this distance.
 pub const FOLLOW_NEAR: f32 = 192.0;
+/// Escort: wait for a target farther than this.
+pub const ESCORT_WAIT: f32 = 512.0;
+/// Escort: go on once the target is this near.
+pub const ESCORT_RESUME: f32 = 256.0;
+/// Flee: safe this far from the target.
+pub const FLEE_SAFE: f32 = 2048.0;
+/// Dialogue: how near the target the actor stands.
+pub const TALK_DISTANCE: f32 = 128.0;
+/// Patrol: markers remembered for walking back.
+pub const PATROL_TRAIL: usize = 64;
 
 /// How the last move went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -58,11 +112,15 @@ pub enum MoveStatus {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Order {
     Stand,
+    /// Stand turning to this heading.
+    Face(f32),
     Go {
         goal: Vec3,
         gait: Gait,
         tolerance: f32,
     },
+    /// Hold the pose of this furniture marker.
+    Use(Seat),
 }
 
 /// What the actor is doing, for reports.
@@ -71,8 +129,11 @@ pub enum Activity {
     Starting,
     Going,
     Idling,
+    /// Asleep standing (no bed).
     Sleeping,
     Standing,
+    /// Holding a marker's pose.
+    Using(MarkerUse),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,28 +150,101 @@ enum Phase {
     },
     Sleeping,
     Standing,
+    Facing(f32),
+    Using {
+        seat: Seat,
+        kind: MarkerUse,
+        /// Seconds left; None: until the package ends.
+        left: Option<f32>,
+    },
 }
 
 /// What follows a move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Then {
     Idle,
     Sleep,
     Stand,
+    Use {
+        seat: Seat,
+        hold: Option<f32>,
+    },
+    /// A patrol reached this marker.
+    Patrolled(GlobalFormId),
+}
+
+/// What the package allows (sandbox inputs, patrol repeat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allow {
+    pub furniture: bool,
+    pub idle_markers: bool,
+    pub sleeping: bool,
+    /// A patrol walks back along a chain that does not loop.
+    pub repeat: bool,
+}
+
+impl Default for Allow {
+    fn default() -> Self {
+        Allow {
+            furniture: true,
+            idle_markers: true,
+            sleeping: false,
+            repeat: true,
+        }
+    }
+}
+
+/// References a procedure asks about (linked references of patrol
+/// markers, where they are).
+pub trait Links {
+    /// The reference's linked reference (no keyword).
+    fn next(&mut self, reference: GlobalFormId) -> Option<GlobalFormId>;
+    fn position(&mut self, reference: GlobalFormId) -> Option<Vec3>;
+}
+
+/// No links (tests, procedures that need none).
+pub struct NoLinks;
+
+impl Links for NoLinks {
+    fn next(&mut self, _: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn position(&mut self, _: GlobalFormId) -> Option<Vec3> {
+        None
+    }
 }
 
 /// One tick's view of the world.
 pub struct ProcInput<'a> {
+    pub actor: GlobalFormId,
     pub at: Vec3,
     pub centre: Option<Vec3>,
     pub radius: f32,
+    /// How far from the centre furniture is looked for (an "in cell"
+    /// location: the whole cell).
+    pub area: f32,
     pub target: Option<Vec3>,
+    /// The reference the package names as its place or target (a bed, a
+    /// chair, a patrol start).
+    pub place_ref: Option<GlobalFormId>,
     /// The package's travelling gait.
     pub gait: Gait,
+    pub allow: Allow,
     pub status: MoveStatus,
     pub nav: &'a NavWorld,
+    pub furniture: &'a mut FurnitureSet,
+    pub links: &'a mut dyn Links,
     pub rng: &'a mut Rng,
     pub dt: f32,
+}
+
+/// A patrol's way along its chain.
+#[derive(Debug, Clone, PartialEq)]
+struct Patrol {
+    /// Markers passed, oldest first (bounded): walked back when the
+    /// chain ends.
+    trail: Vec<GlobalFormId>,
+    back: bool,
 }
 
 /// A running procedure. See the module docs.
@@ -118,6 +252,32 @@ pub struct ProcInput<'a> {
 pub struct Procedure {
     pub kind: ProcedureKind,
     phase: Phase,
+    patrol: Option<Patrol>,
+    /// The marker it last held (a sandboxing actor moves on to another).
+    last: Option<Seat>,
+    /// Walks that failed in a row (to markers, along a patrol); it stops
+    /// trying after [`SEAT_TRIES`].
+    tries: u8,
+    /// A walk to a seat failed: look for one again after the wait.
+    seek_again: bool,
+}
+
+/// Failed walks to a marker before a procedure does without.
+pub const SEAT_TRIES: u8 = 3;
+
+/// The heading from `from` toward `to` (plan view); None when they meet.
+fn heading_to(from: Vec3, to: Vec3) -> Option<f32> {
+    let d = (to - from).truncate();
+    (d.length_squared() > 1.0).then(|| d.y.atan2(d.x))
+}
+
+/// The point on the navmesh under `p` (else `p` at the floor of `near`).
+fn on_nav(nav: &NavWorld, p: Vec3, near: Vec3) -> Vec3 {
+    match nav.locate(p + Vec3::Z * 64.0) {
+        Some((_, q)) if q.truncate().distance(p.truncate()) < 48.0 => q,
+        _ if (p.z - near.z).abs() < 128.0 => p,
+        _ => p.with_z(near.z),
+    }
 }
 
 impl Procedure {
@@ -125,6 +285,10 @@ impl Procedure {
         Procedure {
             kind,
             phase: Phase::Start,
+            patrol: None,
+            last: None,
+            tries: 0,
+            seek_again: false,
         }
     }
 
@@ -134,7 +298,20 @@ impl Procedure {
             Phase::Going { .. } => Activity::Going,
             Phase::Idle { .. } => Activity::Idling,
             Phase::Sleeping => Activity::Sleeping,
-            Phase::Standing => Activity::Standing,
+            Phase::Standing | Phase::Facing(_) => Activity::Standing,
+            Phase::Using { kind, .. } => Activity::Using(kind),
+        }
+    }
+
+    /// The marker held or headed for.
+    pub fn seat(&self) -> Option<Seat> {
+        match self.phase {
+            Phase::Using { seat, .. }
+            | Phase::Going {
+                then: Then::Use { seat, .. },
+                ..
+            } => Some(seat),
+            _ => None,
         }
     }
 
@@ -159,13 +336,33 @@ impl Procedure {
         Order::Stand
     }
 
+    fn stand(&mut self) -> Order {
+        self.phase = Phase::Standing;
+        Order::Stand
+    }
+
+    fn face(&mut self, yaw: f32) -> Order {
+        self.phase = Phase::Facing(yaw);
+        Order::Face(yaw)
+    }
+
     /// The order for this tick.
     pub fn update(&mut self, i: &mut ProcInput<'_>) -> Order {
         match self.kind {
-            ProcedureKind::Sandbox | ProcedureKind::Eat => self.sandbox(i),
+            ProcedureKind::Sandbox => self.sandbox(i),
+            ProcedureKind::Eat => self.eat(i),
             ProcedureKind::Follow => self.follow(i),
             ProcedureKind::Travel => self.reach(i, Then::Stand, true),
-            ProcedureKind::Sleep => self.reach(i, Then::Sleep, true),
+            ProcedureKind::Sleep => self.sleep(i),
+            ProcedureKind::Sit => self.sit(i, &[MarkerUse::Sit, MarkerUse::Lean]),
+            ProcedureKind::UseIdleMarker => {
+                self.sit(i, &[MarkerUse::Stand, MarkerUse::Lean, MarkerUse::Sit])
+            }
+            ProcedureKind::Patrol => self.patrol(i),
+            ProcedureKind::Escort => self.escort(i),
+            ProcedureKind::Flee => self.flee(i),
+            ProcedureKind::UseItemAt => self.use_item_at(i),
+            ProcedureKind::Dialogue => self.dialogue(i),
             _ => self.reach(i, Then::Stand, false),
         }
     }
@@ -191,23 +388,178 @@ impl Procedure {
                         self.phase = Phase::Sleeping;
                         Order::Stand
                     }
-                    _ => {
-                        self.phase = Phase::Standing;
-                        Order::Stand
+                    Then::Use { seat, hold } if !failed => self.sit_down(i, seat, hold),
+                    Then::Use { .. } => {
+                        i.furniture.release(i.actor);
+                        // Try again after a while.
+                        self.tries = self.tries.saturating_add(1);
+                        self.seek_again = true;
+                        self.idle(i.rng, (1.0, 3.0))
                     }
+                    Then::Patrolled(_) if failed => {
+                        // Again from the start after a while, a few times.
+                        self.tries = self.tries.saturating_add(1);
+                        if self.tries >= SEAT_TRIES {
+                            self.stand()
+                        } else {
+                            self.idle(i.rng, (1.0, 3.0))
+                        }
+                    }
+                    Then::Patrolled(marker) => {
+                        self.tries = 0;
+                        self.patrol_arrived(i, marker)
+                    }
+                    _ => self.stand(),
                 })
             }
-            _ => Some(Order::Go {
-                goal,
-                gait,
-                tolerance,
-            }),
+            _ => {
+                // A marker whose entry is off the navmesh is taken from
+                // beside it: the walk there ends short of it.
+                if let Then::Use { seat, hold } = then
+                    && let Some(m) = i.furniture.marker(seat)
+                {
+                    let off = (m.entry.z - goal.z).abs() > ENTRY_STEP
+                        || m.entry.truncate().distance(goal.truncate()) > ENTRY_TOLERANCE;
+                    if off && i.at.truncate().distance(m.entry.truncate()) <= USE_REACH {
+                        return Some(self.sit_down(i, seat, hold));
+                    }
+                }
+                Some(Order::Go {
+                    goal,
+                    gait,
+                    tolerance,
+                })
+            }
         }
+    }
+
+    /// At a marker's entry: takes it (or, taken meanwhile, waits and
+    /// looks again).
+    fn sit_down(&mut self, i: &mut ProcInput<'_>, seat: Seat, hold: Option<f32>) -> Order {
+        let kind = i.furniture.marker(seat).map(|m| m.kind);
+        match kind {
+            Some(kind) if i.furniture.reserve(seat, i.actor) => {
+                self.tries = 0;
+                self.seek_again = false;
+                self.phase = Phase::Using {
+                    seat,
+                    kind,
+                    left: hold,
+                };
+                Order::Use(seat)
+            }
+            _ => {
+                i.furniture.release(i.actor);
+                self.tries = self.tries.saturating_add(1);
+                self.seek_again = true;
+                self.idle(i.rng, (1.0, 3.0))
+            }
+        }
+    }
+
+    /// Holding a marker: the order, or None once its time is up (the
+    /// marker is let go).
+    fn using(&mut self, i: &mut ProcInput<'_>) -> Option<Order> {
+        let Phase::Using { seat, kind, left } = self.phase else {
+            return None;
+        };
+        if i.furniture.marker(seat).is_none() || i.furniture.user(seat) != Some(i.actor) {
+            // Its cell unloaded, or taken: stand.
+            i.furniture.release(i.actor);
+            return None;
+        }
+        match left {
+            Some(l) if l <= i.dt => {
+                i.furniture.release(i.actor);
+                self.last = Some(seat);
+                None
+            }
+            Some(l) => {
+                self.phase = Phase::Using {
+                    seat,
+                    kind,
+                    left: Some(l - i.dt),
+                };
+                Some(Order::Use(seat))
+            }
+            None => Some(Order::Use(seat)),
+        }
+    }
+
+    /// Heads for the free marker `want` accepts (of `only` when given)
+    /// within `radius` of `centre`, reserving it. None when there is none.
+    fn take_seat(
+        &mut self,
+        i: &mut ProcInput<'_>,
+        centre: Vec3,
+        radius: f32,
+        only: Option<GlobalFormId>,
+        hold: Option<f32>,
+        want: impl Fn(&Furniture, &Marker) -> bool,
+    ) -> Option<Order> {
+        let free = i.furniture.free(i.actor, centre, radius, i.at, only, want);
+        let seat = if hold.is_some() {
+            // A sandboxing actor: any but the one it just left.
+            let others: Vec<Seat> = free
+                .iter()
+                .map(|(_, s)| *s)
+                .filter(|s| Some(*s) != self.last)
+                .collect();
+            if others.is_empty() {
+                return None;
+            }
+            others[i.rng.below(others.len() as u32) as usize]
+        } else {
+            free.first()?.1
+        };
+        if !i.furniture.reserve(seat, i.actor) {
+            return None;
+        }
+        let m = *i.furniture.marker(seat)?;
+        let hold = match (hold, m.kind) {
+            (Some(_), MarkerUse::Stand) => {
+                let wait = i.furniture.get(seat.furniture).map_or(0.0, |f| f.wait);
+                if wait > 0.0 { Some(wait) } else { hold }
+            }
+            _ => hold,
+        };
+        let entry = on_nav(i.nav, m.entry, i.at);
+        Some(self.go(entry, Gait::Walk, ENTRY_TOLERANCE, Then::Use { seat, hold }))
+    }
+
+    /// Idling after a failed walk to a marker: stand; once the idle is
+    /// over start again (so the marker is looked for again).
+    fn retry(&mut self, i: &ProcInput<'_>) -> Option<Order> {
+        let Phase::Idle { left } = self.phase else {
+            return None;
+        };
+        if left > i.dt {
+            self.phase = Phase::Idle { left: left - i.dt };
+            return Some(Order::Stand);
+        }
+        self.phase = Phase::Start;
+        None
+    }
+
+    /// Whether to look for a marker now.
+    fn seeking(&self) -> bool {
+        matches!(self.phase, Phase::Start) && self.tries < SEAT_TRIES
+    }
+
+    /// The furniture the package names, when it is loaded furniture.
+    fn named(i: &ProcInput<'_>) -> Option<GlobalFormId> {
+        i.place_ref.filter(|r| i.furniture.get(*r).is_some())
     }
 
     fn sandbox(&mut self, i: &mut ProcInput<'_>) -> Order {
         if let Some(o) = self.going(i) {
             return o;
+        }
+        if let Some(o) = self.using(i) {
+            return o;
+        }
+        if matches!(self.phase, Phase::Using { .. }) {
+            return self.idle(i.rng, (1.0, 3.0));
         }
         let centre = i.centre.unwrap_or(i.at);
         let radius = i.radius.max(MIN_RADIUS);
@@ -227,11 +579,102 @@ impl Procedure {
                 self.phase = Phase::Idle { left: left - i.dt };
                 Order::Stand
             }
-            _ => match i.nav.random_point(centre, radius, i.rng) {
-                Some(goal) => self.go(goal, Gait::Walk, 16.0, Then::Idle),
-                None => self.idle(i.rng, SANDBOX_IDLE),
-            },
+            _ => {
+                let allow = i.allow;
+                if i.rng.unit() < SANDBOX_USE_CHANCE {
+                    let hold = Some(i.rng.range(SANDBOX_USE.0, SANDBOX_USE.1));
+                    let want = |_: &Furniture, m: &Marker| match m.kind {
+                        MarkerUse::Sit | MarkerUse::Lean => allow.furniture,
+                        MarkerUse::Stand => allow.idle_markers,
+                        MarkerUse::Sleep => allow.sleeping,
+                    };
+                    if let Some(o) = self.take_seat(i, centre, radius, None, hold, want) {
+                        return o;
+                    }
+                }
+                match i.nav.random_point(centre, radius, i.rng) {
+                    Some(goal) => self.go(goal, Gait::Walk, 16.0, Then::Idle),
+                    None => self.idle(i.rng, SANDBOX_IDLE),
+                }
+            }
         }
+    }
+
+    fn eat(&mut self, i: &mut ProcInput<'_>) -> Order {
+        // After a failed walk to a seat, the wait over, look again.
+        if self.seek_again {
+            if let Some(o) = self.retry(i) {
+                return o;
+            }
+            self.seek_again = false;
+        }
+        if self.seeking()
+            && let Some(centre) = i.centre
+        {
+            let only = Self::named(i);
+            let area = i.area;
+            if let Some(o) =
+                self.take_seat(i, centre, area, only, None, |_, m| m.kind == MarkerUse::Sit)
+            {
+                return o;
+            }
+        }
+        if let Some(o) = self.going(i) {
+            return o;
+        }
+        if let Some(o) = self.using(i) {
+            return o;
+        }
+        self.sandbox(i)
+    }
+
+    fn sleep(&mut self, i: &mut ProcInput<'_>) -> Order {
+        if let Some(o) = self.retry(i) {
+            return o;
+        }
+        if self.seeking()
+            && let Some(centre) = i.centre
+        {
+            let only = Self::named(i);
+            let area = i.area;
+            if let Some(o) = self.take_seat(i, centre, area, only, None, |_, m| {
+                m.kind == MarkerUse::Sleep
+            }) {
+                return o;
+            }
+        }
+        if let Some(o) = self.going(i) {
+            return o;
+        }
+        if let Some(o) = self.using(i) {
+            return o;
+        }
+        self.reach(i, Then::Sleep, true)
+    }
+
+    /// Sit, UseIdleMarker: hold a marker of `uses` until the package ends.
+    fn sit(&mut self, i: &mut ProcInput<'_>, uses: &[MarkerUse]) -> Order {
+        if let Some(o) = self.retry(i) {
+            return o;
+        }
+        if self.seeking()
+            && let Some(centre) = i.centre.or(i.target)
+        {
+            let only = Self::named(i);
+            let area = i.area;
+            if let Some(o) =
+                self.take_seat(i, centre, area, only, None, |_, m| uses.contains(&m.kind))
+            {
+                return o;
+            }
+        }
+        if let Some(o) = self.going(i) {
+            return o;
+        }
+        if let Some(o) = self.using(i) {
+            return o;
+        }
+        self.reach(i, Then::Stand, false)
     }
 
     /// Go to the centre (when `always`, or when outside the radius), then
@@ -243,8 +686,7 @@ impl Procedure {
         match self.phase {
             Phase::Start => {
                 let Some(centre) = i.centre else {
-                    self.phase = Phase::Standing;
-                    return Order::Stand;
+                    return self.stand();
                 };
                 let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
                 let far = i.at.truncate().distance(centre.truncate()) > tolerance;
@@ -264,21 +706,217 @@ impl Procedure {
                     Order::Stand
                 }
             }
+            Phase::Facing(y) => Order::Face(y),
             _ => Order::Stand,
+        }
+    }
+
+    fn patrol(&mut self, i: &mut ProcInput<'_>) -> Order {
+        if let Some(o) = self.going(i) {
+            return o;
+        }
+        if let Some(o) = self.retry(i) {
+            return o;
+        }
+        if let Some(o) = self.using(i) {
+            return o;
+        }
+        match self.phase {
+            Phase::Start => {
+                let start = i.place_ref;
+                let Some(start) = start else {
+                    return self.reach(i, Then::Stand, true);
+                };
+                self.patrol = Some(Patrol {
+                    trail: Vec::new(),
+                    back: false,
+                });
+                self.patrol_to(i, start)
+            }
+            // A marker's idle time is up: on along the chain.
+            Phase::Using { seat, .. } => self.patrol_next(i, seat.furniture),
+            Phase::Facing(y) => Order::Face(y),
+            _ => Order::Stand,
+        }
+    }
+
+    fn patrol_to(&mut self, i: &mut ProcInput<'_>, marker: GlobalFormId) -> Order {
+        match i.links.position(marker) {
+            Some(at) => {
+                let goal = on_nav(i.nav, at, i.at);
+                self.go(goal, i.gait, MIN_TOLERANCE, Then::Patrolled(marker))
+            }
+            None => self.stand(),
+        }
+    }
+
+    /// At patrol marker `marker`: an idle marker holds the actor for its
+    /// idle time, else it goes on.
+    fn patrol_arrived(&mut self, i: &mut ProcInput<'_>, marker: GlobalFormId) -> Order {
+        let idle = i
+            .furniture
+            .get(marker)
+            .filter(|f| f.wait > 0.0 && f.offers(MarkerUse::Stand))
+            .map(|f| f.wait);
+        if let Some(wait) = idle {
+            let seat = Seat {
+                furniture: marker,
+                marker: 0,
+            };
+            if i.furniture.reserve(seat, i.actor) {
+                self.phase = Phase::Using {
+                    seat,
+                    kind: MarkerUse::Stand,
+                    left: Some(wait),
+                };
+                return Order::Use(seat);
+            }
+        }
+        self.patrol_next(i, marker)
+    }
+
+    fn patrol_next(&mut self, i: &mut ProcInput<'_>, marker: GlobalFormId) -> Order {
+        let repeat = i.allow.repeat;
+        let Some(p) = self.patrol.as_mut() else {
+            return self.stand();
+        };
+        let next = if p.back {
+            p.trail.pop()
+        } else {
+            let next = i.links.next(marker);
+            if next.is_some() {
+                if p.trail.len() >= PATROL_TRAIL {
+                    p.trail.remove(0);
+                }
+                p.trail.push(marker);
+            }
+            next
+        };
+        match next {
+            Some(n) => self.patrol_to(i, n),
+            None if repeat => {
+                // The end of the chain (or back at its start): turn round.
+                p.back = !p.back;
+                let again = if p.back {
+                    p.trail.pop()
+                } else {
+                    i.links.next(marker)
+                };
+                match again {
+                    Some(n) => {
+                        if !p.back {
+                            p.trail.push(marker);
+                        }
+                        self.patrol_to(i, n)
+                    }
+                    None => self.stand(),
+                }
+            }
+            None => {
+                let yaw = i.furniture.marker(Seat {
+                    furniture: marker,
+                    marker: 0,
+                });
+                match yaw {
+                    Some(m) => {
+                        let y = m.yaw;
+                        self.face(y)
+                    }
+                    None => self.stand(),
+                }
+            }
+        }
+    }
+
+    fn escort(&mut self, i: &mut ProcInput<'_>) -> Order {
+        let Some(centre) = i.centre else {
+            return self.follow(i);
+        };
+        if let Some(target) = i.target {
+            let d = i.at.truncate().distance(target.truncate());
+            let waiting = matches!(self.phase, Phase::Facing(_));
+            if d > ESCORT_WAIT || (waiting && d > ESCORT_RESUME) {
+                let yaw = heading_to(i.at, target).unwrap_or(0.0);
+                return self.face(yaw);
+            }
+        }
+        let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
+        if i.at.truncate().distance(centre.truncate()) <= tolerance
+            || matches!(self.phase, Phase::Standing)
+        {
+            return self.stand();
+        }
+        if i.status == MoveStatus::Failed && matches!(self.phase, Phase::Going { .. }) {
+            return self.stand();
+        }
+        self.go(centre, Gait::Walk, tolerance, Then::Stand)
+    }
+
+    fn flee(&mut self, i: &mut ProcInput<'_>) -> Order {
+        if i.centre.is_some() {
+            if let Some(o) = self.going(i) {
+                return o;
+            }
+            if let (Phase::Start, Some(c)) = (self.phase, i.centre) {
+                let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
+                return self.go(c, Gait::Run, tolerance, Then::Stand);
+            }
+            return Order::Stand;
+        }
+        let Some(from) = i.target else {
+            return self.stand();
+        };
+        let d = i.at.truncate().distance(from.truncate());
+        if d >= FLEE_SAFE {
+            return self.stand();
+        }
+        let under_way = matches!(self.phase, Phase::Going { .. }) && i.status == MoveStatus::Moving;
+        if under_way && let Some(o) = self.going(i) {
+            return o;
+        }
+        let away = (i.at - from).truncate().try_normalize().unwrap_or(Vec2::X);
+        let ahead = i.at + (away * (FLEE_SAFE - d + 256.0).min(1024.0)).extend(0.0);
+        let goal = i.nav.random_point(ahead, 384.0, i.rng).unwrap_or(ahead);
+        self.go(goal, Gait::Run, MIN_TOLERANCE, Then::Stand)
+    }
+
+    fn use_item_at(&mut self, i: &mut ProcInput<'_>) -> Order {
+        let Some(spot) = i.target.or(i.centre) else {
+            return self.stand();
+        };
+        self.go_and_face(i, spot, 96.0, i.gait)
+    }
+
+    fn dialogue(&mut self, i: &mut ProcInput<'_>) -> Order {
+        let Some(other) = i.target else {
+            return self.reach(i, Then::Stand, false);
+        };
+        self.go_and_face(i, other, TALK_DISTANCE, Gait::Walk)
+    }
+
+    /// Go within `near` of `spot`, then face it.
+    fn go_and_face(&mut self, i: &mut ProcInput<'_>, spot: Vec3, near: f32, gait: Gait) -> Order {
+        let d = i.at.truncate().distance(spot.truncate());
+        let going = matches!(self.phase, Phase::Going { .. });
+        let failed = going && i.status == MoveStatus::Failed;
+        if d > near + if going { 0.0 } else { 64.0 } && !failed {
+            return self.go(spot, gait, near, Then::Stand);
+        }
+        match heading_to(i.at, spot) {
+            Some(y) => self.face(y),
+            None => self.stand(),
         }
     }
 
     fn follow(&mut self, i: &mut ProcInput<'_>) -> Order {
         let Some(target) = i.target else {
-            self.phase = Phase::Standing;
-            return Order::Stand;
+            return self.stand();
         };
         let d = i.at.truncate().distance(target.truncate());
         let moving = matches!(self.phase, Phase::Going { .. });
         if (moving && d > FOLLOW_NEAR) || d > FOLLOW_FAR {
             if i.status == MoveStatus::Failed {
-                self.phase = Phase::Standing;
-                return Order::Stand;
+                return self.stand();
             }
             let gait = if d > FOLLOW_RUN {
                 Gait::Run
@@ -287,8 +925,7 @@ impl Procedure {
             };
             self.go(target, gait, FOLLOW_NEAR, Then::Stand)
         } else {
-            self.phase = Phase::Standing;
-            Order::Stand
+            self.stand()
         }
     }
 }
@@ -296,9 +933,14 @@ impl Procedure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::furniture::Side;
     use crate::navmesh::{Edge, NavMeshData, NavTri};
-    use sky_loadorder::GlobalFormId;
+    use std::collections::HashMap;
     use std::sync::Arc;
+
+    fn gid(n: u32) -> GlobalFormId {
+        GlobalFormId::new(0, n)
+    }
 
     /// A 2000 × 2000 floor of two triangles around the origin.
     fn floor() -> NavWorld {
@@ -323,26 +965,60 @@ mod tests {
                     flags: 0,
                 },
             ],
+            doors: Vec::new(),
         }));
         w
     }
 
+    /// Patrol markers: reference → (position, next).
+    #[derive(Default)]
+    struct Chain(HashMap<GlobalFormId, (Vec3, Option<GlobalFormId>)>);
+
+    impl Links for Chain {
+        fn next(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+            self.0.get(&r)?.1
+        }
+        fn position(&mut self, r: GlobalFormId) -> Option<Vec3> {
+            Some(self.0.get(&r)?.0)
+        }
+    }
+
     struct Sim {
         nav: NavWorld,
+        furniture: FurnitureSet,
+        links: Chain,
         rng: Rng,
         at: Vec3,
         status: MoveStatus,
         goal: Option<(Vec3, f32)>,
+        actor: GlobalFormId,
+        place_ref: Option<GlobalFormId>,
+        allow: Allow,
+        area: f32,
+        /// Walks do not move it (it is against something).
+        frozen: bool,
+        /// Every this many walks fails (0: none do).
+        fail_every: u32,
+        walks: u32,
     }
 
     impl Sim {
         fn new(at: Vec3) -> Sim {
             Sim {
                 nav: floor(),
+                furniture: FurnitureSet::new(),
+                links: Chain::default(),
                 rng: Rng::new(3),
                 at,
                 status: MoveStatus::Idle,
                 goal: None,
+                actor: gid(0x77),
+                place_ref: None,
+                allow: Allow::default(),
+                area: 1024.0,
+                frozen: false,
+                fail_every: 0,
+                walks: 0,
             }
         }
 
@@ -356,28 +1032,42 @@ mod tests {
             target: Option<Vec3>,
         ) -> Order {
             let mut i = ProcInput {
+                actor: self.actor,
                 at: self.at,
                 centre,
                 radius,
+                area: self.area,
                 target,
+                place_ref: self.place_ref,
                 gait: Gait::Run,
+                allow: self.allow,
                 status: self.status,
                 nav: &self.nav,
+                furniture: &mut self.furniture,
+                links: &mut self.links,
                 rng: &mut self.rng,
                 dt: 0.1,
             };
             let o = p.update(&mut i);
             match o {
-                Order::Stand => {
+                Order::Stand | Order::Face(_) | Order::Use(_) => {
                     self.status = MoveStatus::Idle;
                     self.goal = None;
                 }
                 Order::Go {
                     goal, tolerance, ..
                 } => {
+                    if self.goal.is_none_or(|(g, _)| g.distance(goal) > 1.0) {
+                        self.walks += 1;
+                    }
                     self.goal = Some((goal, tolerance));
                     let to = goal - self.at;
-                    if to.truncate().length() <= tolerance {
+                    if self.fail_every > 0 && self.walks.is_multiple_of(self.fail_every) {
+                        self.status = MoveStatus::Failed;
+                        self.goal = None;
+                    } else if self.frozen {
+                        self.status = MoveStatus::Moving;
+                    } else if to.truncate().length() <= tolerance {
                         self.status = MoveStatus::Arrived;
                     } else {
                         self.at += to.normalize_or_zero() * to.length().min(10.0);
@@ -386,6 +1076,15 @@ mod tests {
                 }
             }
             o
+        }
+    }
+
+    fn chair(id: u32, at: Vec3, kind: MarkerUse) -> Furniture {
+        Furniture {
+            reference: gid(id),
+            markers: vec![Marker::new(at, 0.0, kind, Side::Front)],
+            bedroll: false,
+            wait: 0.0,
         }
     }
 
@@ -416,6 +1115,7 @@ mod tests {
                         walks += 1;
                     }
                 }
+                Order::Face(_) | Order::Use(_) => panic!("no furniture here"),
             }
         }
         assert!(entered.is_some(), "reached the area");
@@ -423,6 +1123,64 @@ mod tests {
             walks > 100 && idle_ticks > 1000,
             "walks {walks} idles {idle_ticks}"
         );
+    }
+
+    #[test]
+    fn sandbox_uses_free_furniture_and_idle_markers_it_is_allowed() {
+        let centre = Vec3::ZERO;
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut marker = chair(2, Vec3::new(-100.0, 50.0, 0.0), MarkerUse::Stand);
+        marker.wait = 5.0;
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(1, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sit),
+                marker,
+                chair(3, Vec3::new(0.0, 100.0, 0.0), MarkerUse::Sleep),
+            ],
+        );
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        let mut used: HashMap<GlobalFormId, usize> = HashMap::new();
+        let mut marker_runs = Vec::new();
+        let mut run = 0;
+        for _ in 0..40_000 {
+            let o = sim.tick(&mut p, Some(centre), 400.0, None);
+            if let Order::Use(seat) = o {
+                *used.entry(seat.furniture).or_default() += 1;
+                run += 1;
+                if seat.furniture != gid(2) {
+                    continue;
+                }
+            } else if run > 0 {
+                marker_runs.push(run);
+                run = 0;
+            }
+        }
+        assert!(used.get(&gid(1)).copied().unwrap_or(0) > 100, "{used:?}");
+        assert!(used.get(&gid(2)).copied().unwrap_or(0) > 10, "{used:?}");
+        assert!(!used.contains_key(&gid(3)), "no sleeping allowed: {used:?}");
+        // The idle marker holds the actor for its idle time (5 s, 50 ticks).
+        assert!(
+            marker_runs.iter().any(|r| (50..=51).contains(r)),
+            "{marker_runs:?}"
+        );
+
+        // Not allowed: furniture or idle markers.
+        let mut sim2 = Sim::new(Vec3::ZERO);
+        sim2.allow = Allow {
+            furniture: false,
+            idle_markers: false,
+            ..Allow::default()
+        };
+        sim2.furniture = sim.furniture.clone();
+        sim2.furniture.release(sim.actor);
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        for _ in 0..10_000 {
+            assert!(!matches!(
+                sim2.tick(&mut p, Some(centre), 400.0, None),
+                Order::Use(_)
+            ));
+        }
     }
 
     #[test]
@@ -467,6 +1225,320 @@ mod tests {
     }
 
     #[test]
+    fn sleep_lies_in_the_named_bed_or_the_nearest_free_one() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let near = Vec3::new(300.0, 0.0, 0.0);
+        let named = Vec3::new(-400.0, 0.0, 0.0);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(1, near, MarkerUse::Sleep),
+                chair(2, named, MarkerUse::Sleep),
+                chair(3, Vec3::new(10.0, 0.0, 0.0), MarkerUse::Sit),
+            ],
+        );
+        // The package names bed 2.
+        sim.place_ref = Some(gid(2));
+        let mut p = Procedure::new(ProcedureKind::Sleep);
+        let mut o = Order::Stand;
+        for _ in 0..200 {
+            o = sim.tick(&mut p, Some(named), 0.0, None);
+        }
+        let seat = Seat {
+            furniture: gid(2),
+            marker: 0,
+        };
+        assert_eq!(o, Order::Use(seat));
+        assert_eq!(p.activity(), Activity::Using(MarkerUse::Sleep));
+        assert_eq!(sim.furniture.user(seat), Some(sim.actor));
+
+        // Another sleeper near both, its package naming no bed: bed 2 is
+        // taken, so bed 1.
+        let mut other = Sim::new(Vec3::new(-300.0, 0.0, 0.0));
+        other.actor = gid(0x78);
+        other.furniture = sim.furniture.clone();
+        let mut p = Procedure::new(ProcedureKind::Sleep);
+        for _ in 0..200 {
+            o = other.tick(&mut p, Some(Vec3::ZERO), 0.0, None);
+        }
+        assert_eq!(
+            o,
+            Order::Use(Seat {
+                furniture: gid(1),
+                marker: 0
+            })
+        );
+    }
+
+    #[test]
+    fn sit_and_eat_take_a_seat_and_hold_it() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![chair(1, Vec3::new(200.0, 100.0, 0.0), MarkerUse::Sit)],
+        );
+        for kind in [ProcedureKind::Sit, ProcedureKind::Eat] {
+            sim.at = Vec3::ZERO;
+            sim.furniture.release(sim.actor);
+            let mut p = Procedure::new(kind.clone());
+            let mut o = Order::Stand;
+            for _ in 0..500 {
+                o = sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+            }
+            assert!(matches!(o, Order::Use(_)), "{kind:?}: {o:?}");
+            assert_eq!(p.activity(), Activity::Using(MarkerUse::Sit));
+            assert!(p.seat().is_some());
+        }
+        // No seat: sit stands at its place, eat sandboxes.
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        for _ in 0..100 {
+            assert!(!matches!(
+                sim.tick(&mut p, Some(Vec3::ZERO), 0.0, None),
+                Order::Use(_)
+            ));
+        }
+        assert_eq!(p.activity(), Activity::Standing);
+    }
+
+    /// A seat up on a cart's bench: its entry is off the navmesh, and
+    /// the actor walking to it is stopped by the cart short of it. Close
+    /// to it in plan view, it takes the seat.
+    #[test]
+    fn a_seat_up_off_the_navmesh_is_taken_from_beside_it() {
+        let mut sim = Sim::new(Vec3::new(0.0, 0.0, 0.0));
+        let mut bench = chair(1, Vec3::new(112.0, 0.0, 138.0), MarkerUse::Sit);
+        bench.markers[0].entry = Vec3::new(48.0, 0.0, 138.0);
+        sim.furniture.set_cell(gid(0x100), vec![bench]);
+        sim.frozen = true;
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        let mut o = Order::Stand;
+        for _ in 0..20 {
+            o = sim.tick(&mut p, Some(Vec3::new(112.0, 0.0, 138.0)), 0.0, None);
+        }
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
+        // Far from it (in plan view), it walks on.
+        let mut sim = Sim::new(Vec3::new(-600.0, 0.0, 0.0));
+        let mut bench = chair(1, Vec3::new(112.0, 0.0, 138.0), MarkerUse::Sit);
+        bench.markers[0].entry = Vec3::new(48.0, 0.0, 138.0);
+        sim.furniture.set_cell(gid(0x100), vec![bench]);
+        sim.frozen = true;
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        for _ in 0..20 {
+            let o = sim.tick(&mut p, Some(Vec3::new(112.0, 0.0, 138.0)), 0.0, None);
+            assert!(matches!(o, Order::Go { .. }), "{o:?}");
+        }
+    }
+
+    /// A walk that fails now and then (crowds, doors) does not end a
+    /// patrol: only failures in a row do.
+    #[test]
+    fn a_patrol_keeps_going_past_occasional_failures() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let pts = [
+            Vec3::new(200.0, 0.0, 0.0),
+            Vec3::new(400.0, 0.0, 0.0),
+            Vec3::new(400.0, 300.0, 0.0),
+        ];
+        sim.links.0.insert(gid(10), (pts[0], Some(gid(11))));
+        sim.links.0.insert(gid(11), (pts[1], Some(gid(12))));
+        sim.links.0.insert(gid(12), (pts[2], Some(gid(10))));
+        sim.place_ref = Some(gid(10));
+        sim.fail_every = 10;
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        for _ in 0..30_000 {
+            sim.tick(&mut p, None, 0.0, None);
+        }
+        assert!(sim.walks > 100, "{} walks", sim.walks);
+        assert_ne!(p.activity(), Activity::Standing);
+    }
+
+    /// Eat looks for a seat again after a walk to one failed.
+    #[test]
+    fn eat_tries_a_seat_again_after_a_failed_walk() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![chair(1, Vec3::new(200.0, 100.0, 0.0), MarkerUse::Sit)],
+        );
+        sim.fail_every = 1;
+        let mut p = Procedure::new(ProcedureKind::Eat);
+        for _ in 0..5 {
+            sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+        }
+        sim.fail_every = 0;
+        let mut o = Order::Stand;
+        for _ in 0..2000 {
+            o = sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+            if matches!(o, Order::Use(_)) {
+                break;
+            }
+        }
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
+        // And holds it while the package runs (not a sandbox's while).
+        for _ in 0..1000 {
+            o = sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+        }
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
+    }
+
+    #[test]
+    fn patrol_walks_its_chain_waits_at_idle_markers_and_turns_round() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let pts = [
+            Vec3::new(200.0, 0.0, 0.0),
+            Vec3::new(400.0, 0.0, 0.0),
+            Vec3::new(400.0, 300.0, 0.0),
+        ];
+        // 10 → 11 → 12, no loop; 11 is an idle marker with 2 s.
+        sim.links.0.insert(gid(10), (pts[0], Some(gid(11))));
+        sim.links.0.insert(gid(11), (pts[1], Some(gid(12))));
+        sim.links.0.insert(gid(12), (pts[2], None));
+        let mut marker = Furniture::idle_marker(gid(11), pts[1], [0.0; 3], 2.0);
+        marker.wait = 2.0;
+        sim.furniture.set_cell(gid(0x100), vec![marker]);
+        sim.place_ref = Some(gid(10));
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        let mut visits = Vec::new();
+        let mut waited = 0;
+        for _ in 0..3000 {
+            let o = sim.tick(&mut p, Some(pts[0]), 0.0, None);
+            if let Order::Use(_) = o {
+                waited += 1;
+            }
+            for (k, pt) in pts.iter().enumerate() {
+                if sim.at.distance(*pt) < MIN_TOLERANCE && visits.last() != Some(&k) {
+                    visits.push(k);
+                }
+            }
+        }
+        // There and back again, more than once.
+        assert!(
+            visits.windows(5).any(|w| w == [0, 1, 2, 1, 0]),
+            "{visits:?}"
+        );
+        assert!(waited >= 20, "waited {waited}");
+
+        // Not repeatable: stands at the end.
+        let mut sim2 = Sim::new(Vec3::ZERO);
+        sim2.links = Chain(sim.links.0.clone());
+        sim2.place_ref = Some(gid(10));
+        sim2.allow.repeat = false;
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        for _ in 0..3000 {
+            sim2.tick(&mut p, Some(pts[0]), 0.0, None);
+        }
+        assert!(sim2.at.distance(pts[2]) < MIN_TOLERANCE);
+        assert_eq!(p.activity(), Activity::Standing);
+
+        // A loop goes round: 10 → 11 → 12 → 10.
+        let mut sim3 = Sim::new(Vec3::ZERO);
+        sim3.links = Chain(sim.links.0.clone());
+        sim3.links.0.insert(gid(12), (pts[2], Some(gid(10))));
+        sim3.place_ref = Some(gid(10));
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        let mut order = Vec::new();
+        for _ in 0..4000 {
+            sim3.tick(&mut p, Some(pts[0]), 0.0, None);
+            for (k, pt) in pts.iter().enumerate() {
+                if sim3.at.distance(*pt) < MIN_TOLERANCE && order.last() != Some(&k) {
+                    order.push(k);
+                }
+            }
+        }
+        assert!(order.windows(4).any(|w| w == [0, 1, 2, 0]), "{order:?}");
+        assert!(!order.windows(3).any(|w| w == [1, 2, 1]), "{order:?}");
+    }
+
+    /// A patrol marker it cannot reach (in another space, off the
+    /// navmesh): it waits and tries the chain again a few times, then
+    /// stands, never walking the chain in place.
+    #[test]
+    fn a_patrol_that_cannot_walk_waits_then_stands() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.links
+            .0
+            .insert(gid(10), (Vec3::new(9e4, 0.0, 0.0), Some(gid(11))));
+        sim.links
+            .0
+            .insert(gid(11), (Vec3::new(9e4, 900.0, 0.0), Some(gid(10))));
+        sim.place_ref = Some(gid(10));
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        let mut walks = 0;
+        for _ in 0..2000 {
+            let o = sim.tick(&mut p, None, 0.0, None);
+            if matches!(o, Order::Go { .. }) {
+                walks += 1;
+                sim.status = MoveStatus::Failed;
+            }
+        }
+        assert!(walks <= usize::from(SEAT_TRIES), "{walks} walks");
+        assert_eq!(p.activity(), Activity::Standing);
+    }
+
+    #[test]
+    fn escort_waits_for_a_target_that_falls_behind() {
+        let goal = Vec3::new(900.0, 0.0, 0.0);
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Escort);
+        // Target close: goes.
+        let o = sim.tick(&mut p, Some(goal), 0.0, Some(Vec3::new(-50.0, 0.0, 0.0)));
+        assert!(matches!(o, Order::Go { .. }));
+        // Target far behind: waits facing it.
+        let far = Vec3::new(-700.0, 0.0, 0.0);
+        let o = sim.tick(&mut p, Some(goal), 0.0, Some(far));
+        let Order::Face(y) = o else { panic!("{o:?}") };
+        assert!((y.abs() - std::f32::consts::PI).abs() < 0.1, "{y}");
+        // It comes within the wait distance but not the resume one: waits.
+        let mid = sim.at - Vec3::new(400.0, 0.0, 0.0);
+        assert!(matches!(
+            sim.tick(&mut p, Some(goal), 0.0, Some(mid)),
+            Order::Face(_)
+        ));
+        // Near again: goes on, and gets there.
+        for _ in 0..300 {
+            let near = sim.at - Vec3::new(100.0, 0.0, 0.0);
+            sim.tick(&mut p, Some(goal), 0.0, Some(near));
+        }
+        assert!(sim.at.distance(goal) <= MIN_TOLERANCE + 1.0);
+    }
+
+    #[test]
+    fn flee_runs_away_until_safe() {
+        let from = Vec3::new(-100.0, 0.0, 0.0);
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Flee);
+        let o = sim.tick(&mut p, None, 0.0, Some(from));
+        let Order::Go { goal, gait, .. } = o else {
+            panic!("{o:?}")
+        };
+        assert_eq!(gait, Gait::Run);
+        assert!(goal.x > 0.0, "away from the threat: {goal}");
+        // Far away already: stands.
+        let mut sim = Sim::new(Vec3::new(FLEE_SAFE + 10.0, 0.0, 0.0));
+        let mut p = Procedure::new(ProcedureKind::Flee);
+        assert_eq!(sim.tick(&mut p, None, 0.0, Some(Vec3::ZERO)), Order::Stand);
+    }
+
+    #[test]
+    fn dialogue_and_use_item_at_go_up_to_the_target_and_face_it() {
+        let other = Vec3::new(500.0, 0.0, 0.0);
+        for kind in [ProcedureKind::Dialogue, ProcedureKind::UseItemAt] {
+            let mut sim = Sim::new(Vec3::ZERO);
+            let mut p = Procedure::new(kind.clone());
+            let mut o = Order::Stand;
+            for _ in 0..200 {
+                o = sim.tick(&mut p, None, 0.0, Some(other));
+            }
+            assert!(sim.at.distance(other) <= 130.0, "{kind:?} {}", sim.at);
+            let Order::Face(y) = o else {
+                panic!("{kind:?}: {o:?}")
+            };
+            assert!(y.abs() < 0.05, "{y}");
+        }
+    }
+
+    #[test]
     fn wait_stands_where_it_is_inside_its_radius() {
         let mut sim = Sim::new(Vec3::new(10.0, 0.0, 0.0));
         let mut p = Procedure::new(ProcedureKind::Wait);
@@ -475,7 +1547,7 @@ mod tests {
             Order::Stand
         );
         assert_eq!(p.activity(), Activity::Standing);
-        let mut p = Procedure::new(ProcedureKind::Other("Flee".into()));
+        let mut p = Procedure::new(ProcedureKind::Other("Orbit".into()));
         assert_eq!(sim.tick(&mut p, None, 0.0, None), Order::Stand);
     }
 

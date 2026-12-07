@@ -56,14 +56,24 @@
 //!   ([`ways_toward`], [`Ways::toward`]: the Mare's front door on the way
 //!   to Dragonsreach, Dragonsreach's door on the way to its jail). It also moves when the player is farther than
 //!   [`LiveConfig::pop_radius`]. With no door, or one it does not reach,
-//!   it waits; after [`LiveConfig::patience`] it moves once the player
-//!   does not see it (see below).
+//!   it waits; after [`LiveConfig::patience`] it first walks to a
+//!   navmesh point the player does not see, and goes from there once
+//!   unseen. A wait counts for one package, and ends when the actor
+//!   stops waiting.
 //! - **Offstage** (away, or at home in a cell no longer shown,
 //!   [`LiveAi::offstage`]): a few such actors a frame
 //!   ([`LiveConfig::offscreen_per_frame`], in turn) have their package
-//!   chosen again; when it changed, the
-//!   actor moves to the new place at once (low detail: no travel time).
-//!   A script's move holds until the package changes.
+//!   chosen again; when it changed, the actor walks there ([`Trip`]):
+//!   at walking speed along the fewest load doors between the spaces
+//!   ([`crate::routes::SpaceGraph`]), straight within each space, and
+//!   through each door at once. The runtime follows where it is. With
+//!   no known way it moves at once. A script's move holds until the
+//!   package changes.
+//! - **Through a door**: a running actor that reaches its door (within
+//!   [`LiveConfig::door_reach`] of it, or at the navmesh's door triangle
+//!   in front of it) goes on from the door's far side the same way.
+//!   Coming into a shown cell through a door (or unseen), a trip ends
+//!   and the actor runs there; one at home walks on to its place.
 //! - **Arriving near the player**: an actor never appears or vanishes
 //!   within [`LiveConfig::pop_radius`] of the player. A move into the
 //!   shown space near the player puts the actor at a shown load door
@@ -76,14 +86,16 @@
 //!
 //! # Unverified
 //!
-//! - Moving is instant away from the player: the original's low-process
-//!   travel along the navmesh/door graph (`NAVI`) over time is not done.
+//! - Offstage travel walks straight lines between doors at walking
+//!   speed: the original's low-process travel over `NAVI` and its costs
+//!   is not followed, and doors are passed without opening (no door
+//!   animation).
 //! - "Seen" is a distance and a half-plane in front of the player, not a
-//!   line of sight test; an actor that waited out its patience goes or
-//!   comes where it stands, it does not walk out of view first.
-//! - The way toward an interior goes through the spaces its doors lead
-//!   to, a few doors deep and only out to the first worldspace; a
-//!   worldspace reached only through another is waited for.
+//!   line of sight test.
+//! - The doors known are those of the spaces read so far (the spaces of
+//!   the shown cells and of their actors' places, and those their doors
+//!   lead to, [`LiveConfig::explore_budget`] spaces per read), up to
+//!   [`crate::routes::MAX_HOPS`] doors deep.
 //! - Only actors whose cell has loaded once are moved: the original also
 //!   runs persistent actors of cells never loaded.
 //! - An actor going home to a cell of the shown space that is not shown
@@ -91,10 +103,10 @@
 //! - A load door counts as reached within [`LiveConfig::door_reach`].
 //! - Non-persistent actors move like persistent ones. A visitor keeps its
 //!   record's draw.
-//! - Actors sent to one place stand on a spiral around it, not on the
-//!   cell's beds or markers.
+//! - Actors sent to one place offstage stand on a spiral around it; the
+//!   cell's beds and markers are used once it runs.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -113,6 +125,8 @@ use crate::ai::{
     AiDriver, AiFrame, CellAi, Place, WayOut, Ways, actor_matrix, space_of_cell, yaw_of,
 };
 use crate::doors::{self, Destination};
+use crate::furniture::{MarkerSource, cell_furniture};
+use crate::routes::{Leg, SpaceGraph, explore};
 use crate::scripts::{CellKey, ScriptHost};
 use crate::sink::SceneSink;
 use crate::stream::grid_of;
@@ -143,6 +157,8 @@ pub struct LiveConfig {
     /// Within this of the player everything counts as in view; farther
     /// (and within [`LiveConfig::pop_radius`]), what is in front.
     pub near_view: f32,
+    /// Spaces whose doors a cell read may read ([`crate::routes::explore`]).
+    pub explore_budget: usize,
 }
 
 impl Default for LiveConfig {
@@ -157,6 +173,7 @@ impl Default for LiveConfig {
             spread: 64.0,
             patience: 60.0,
             near_view: 1024.0,
+            explore_budget: 48,
         }
     }
 }
@@ -240,6 +257,26 @@ type Written = (Vec3, f32, Option<(i32, i32)>);
 /// Actors held in a cell the AI is not given are shown after this.
 const UNASKED_HOLD: Duration = Duration::from_secs(1);
 
+/// An actor this close to the point in front of a load door (its door
+/// triangle) has reached the door.
+const DOOR_APPROACH: f32 = 64.0;
+
+/// A running actor not seen waiting for a door this long (seconds) since
+/// stopped waiting.
+const LEAVE_STALE: f32 = 1.0;
+
+/// An offstage actor not seen waiting for a way in this long (seconds)
+/// since stopped waiting (offstage actors are looked at in turn).
+const ARRIVE_STALE: f32 = 10.0;
+
+/// Points tried for a walk out of view, and how far.
+const DETOUR_TRIES: usize = 12;
+const DETOUR_RADIUS: f32 = 1536.0;
+
+/// A travelling actor's position goes to the runtime at least this often
+/// (seconds).
+const TELL_EVERY: f32 = 1.0;
+
 /// The AI of the shown cells. See the module docs.
 pub struct LiveAi {
     pub driver: AiDriver,
@@ -277,8 +314,80 @@ pub struct LiveAi {
     view: Vec3,
     /// When running actors began waiting for a door out, and offstage
     /// actors for a way in near the player.
-    leave_waits: HashMap<GlobalFormId, f32>,
-    arrive_waits: HashMap<GlobalFormId, f32>,
+    leave_waits: HashMap<GlobalFormId, Wait>,
+    arrive_waits: HashMap<GlobalFormId, Wait>,
+    /// The load doors between spaces known so far.
+    graph: SpaceGraph,
+    /// The graph version and space `ways.toward` was built for.
+    toward_for: Option<(u64, Option<SpaceKey>, usize)>,
+    /// Offstage actors walking a way through spaces.
+    trips: HashMap<GlobalFormId, Trip>,
+    /// Running actors walking out of the player's view (their patience
+    /// ran out), and where to.
+    detours: HashMap<GlobalFormId, Vec3>,
+    /// For detour points.
+    rng: sky_ai::Rng,
+}
+
+/// An actor waiting (for a door, or for a way in) since `since`, for
+/// `package`, last seen waiting at `seen` (all real seconds of
+/// [`LiveAi`]'s clock).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Wait {
+    since: f32,
+    seen: f32,
+    package: Option<GlobalFormId>,
+}
+
+/// An offstage actor walking a way ([`crate::routes::Leg`]s) toward its
+/// package's place: it moves along each leg at walking speed and goes
+/// through each door at once (see the module docs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trip {
+    legs: VecDeque<Leg>,
+    at: Vec3,
+    speed: f32,
+    /// When the runtime was last told where it is.
+    told: f32,
+    /// Whether it is in a cell shown (it walks on through the shown
+    /// cells it started in; coming into one, it shows).
+    shown: bool,
+}
+
+impl Trip {
+    /// The space it walks in now.
+    pub fn space(&self) -> Option<SpaceKey> {
+        self.legs.front().map(|l| l.space)
+    }
+
+    /// Where it ends.
+    pub fn goal(&self) -> Option<Vec3> {
+        self.legs.back().map(|l| l.to)
+    }
+
+    /// Walks `step` game units on: whether it went through a door, and
+    /// whether it is at the end.
+    fn walk(&mut self, mut step: f32) -> (bool, bool) {
+        let mut crossed = false;
+        while let Some(leg) = self.legs.front().copied() {
+            let d = self.at.distance(leg.to);
+            if step < d {
+                self.at += (leg.to - self.at) / d * step;
+                return (crossed, false);
+            }
+            step -= d;
+            self.at = leg.to;
+            if !leg.door || self.legs.len() == 1 {
+                return (crossed, true);
+            }
+            self.legs.pop_front();
+            if let Some(next) = self.legs.front() {
+                self.at = next.from;
+                crossed = true;
+            }
+        }
+        (crossed, true)
+    }
 }
 
 /// The space a load door's destination is in.
@@ -297,12 +406,13 @@ pub fn ways_of(world: &World<'_>, host: &ScriptHost, here: Option<SpaceKey>) -> 
         doors: host
             .load_doors()
             .into_iter()
-            .filter_map(|(_, at, link)| {
+            .filter_map(|(id, at, link)| {
                 let d = doors::destination(world, link.door, link.position)?;
                 Some(WayOut {
                     door: at,
                     to: space_of(&d),
                     arrival: Vec3::from(link.position),
+                    reference: Some(id),
                 })
             })
             .collect(),
@@ -311,16 +421,25 @@ pub fn ways_of(world: &World<'_>, host: &ScriptHost, here: Option<SpaceKey>) -> 
 
 /// Reads cell `cell`'s AI from the records: an interior, or a grid cell
 /// of a worldspace. None for other forms or a cell that fails to read.
-pub fn read_cell(world: &World<'_>, cell: GlobalFormId, capsule: PlayerConfig) -> Option<CellAi> {
-    let actors = match world.cell_space(cell)? {
-        CellSpace::Interior => world.interior_cell(cell).ok()?.actors,
+pub fn read_cell(
+    world: &World<'_>,
+    cell: GlobalFormId,
+    capsule: PlayerConfig,
+    markers: Option<&MarkerSource>,
+) -> Option<CellAi> {
+    let scene = match world.cell_space(cell)? {
+        CellSpace::Interior => world.interior_cell(cell).ok()?,
         CellSpace::Exterior {
             world: ws,
             grid: Some((x, y)),
-        } => world.exterior(ws, x, y).ok()??.scene.actors,
+        } => world.exterior(ws, x, y).ok()??.scene,
         CellSpace::Exterior { grid: None, .. } => return None,
     };
-    Some(CellAi::read(world, cell, &actors, capsule))
+    let mut c = CellAi::read(world, cell, &scene.actors, capsule);
+    if let Some(m) = markers {
+        c.furniture = cell_furniture(world, &scene, m);
+    }
+    Some(c)
 }
 
 /// The angles stored for an actor facing `yaw`.
@@ -370,58 +489,19 @@ fn place_of(known: &Known, package: GlobalFormId) -> Option<Place> {
     known.places.get(i).copied().flatten()
 }
 
-/// Load doors followed from a place's interior to find the spaces it is
-/// reached through.
-const TOWARD_DEPTH: usize = 3;
-
-/// The spaces an interior is reached through, nearest first: those its
-/// load doors lead to, then those theirs lead to (a few deep), up to a
-/// worldspace (not searched further). A door into any of them leads
-/// toward it. Empty for a worldspace or an interior shut in. `cache`
-/// keeps the answers.
-pub fn ways_toward(
-    world: &World<'_>,
-    space: SpaceKey,
-    cache: &mut HashMap<SpaceKey, Vec<SpaceKey>>,
-) -> Vec<SpaceKey> {
-    let SpaceKey::Interior(start) = space else {
-        return Vec::new();
-    };
-    if let Some(v) = cache.get(&space) {
-        return v.clone();
-    }
-    let mut seen = HashSet::from([space]);
-    let mut out = Vec::new();
-    let mut frontier = vec![start];
-    for _ in 0..TOWARD_DEPTH {
-        let mut next = Vec::new();
-        let mut outside = false;
-        for c in frontier {
-            let Ok(scene) = world.interior_cell(c) else {
-                continue;
-            };
-            for link in scene.instances.iter().filter_map(|i| i.teleport.as_ref()) {
-                let Some(d) = doors::destination(world, link.door, link.position) else {
-                    continue;
-                };
-                let to = space_of(&d);
-                if !seen.insert(to) {
-                    continue;
-                }
-                out.push(to);
-                match to {
-                    SpaceKey::Interior(cell) => next.push(cell),
-                    SpaceKey::Exterior(_) => outside = true,
-                }
-            }
-        }
-        if outside || next.is_empty() {
-            break;
-        }
-        frontier = next;
-    }
-    cache.insert(space, out.clone());
-    out
+/// The spaces a space is reached through, nearest first (fewest doors),
+/// read from load doors only ([`crate::routes::explore`]): those its
+/// doors lead to, then those theirs lead to, through worldspaces to
+/// other worldspaces. `graph` keeps what was read.
+pub fn ways_toward(world: &World<'_>, space: SpaceKey, graph: &mut SpaceGraph) -> Vec<SpaceKey> {
+    explore(world, graph, [space], usize::MAX);
+    let mut d: Vec<(SpaceKey, u8)> = graph
+        .depths(space)
+        .into_iter()
+        .filter(|(s, _)| *s != space)
+        .collect();
+    d.sort_by_key(|(s, n)| (*n, format!("{s:?}")));
+    d.into_iter().map(|(s, _)| s).collect()
 }
 
 /// The `k`th point of a spiral around `at` (`k = 0` is `at`).
@@ -437,26 +517,30 @@ fn spread_point(at: Vec3, k: usize, step: f32) -> Vec3 {
 impl LiveAi {
     /// Reads cells of `world` on a worker thread; an error when the
     /// thread cannot start (run without the AI then).
-    pub fn for_world(world: Arc<World<'static>>, cfg: LiveConfig) -> std::io::Result<LiveAi> {
+    pub fn for_world(
+        world: Arc<World<'static>>,
+        markers: Option<MarkerSource>,
+        cfg: LiveConfig,
+    ) -> std::io::Result<LiveAi> {
         let capsule = cfg.capsule;
-        let toward = std::sync::Mutex::new(HashMap::new());
+        let budget = cfg.explore_budget;
+        let graph = std::sync::Mutex::new(SpaceGraph::new());
         LiveAi::new(
             cfg,
             Arc::new(move |cell| {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut c = read_cell(&world, cell, capsule)?;
-                    if let Ok(mut cache) = toward.lock() {
-                        let spaces: HashSet<SpaceKey> = c
-                            .actors
-                            .iter()
-                            .flat_map(|a| a.places.iter().flatten().map(|p| p.space))
-                            .collect();
-                        for space in spaces {
-                            let via = ways_toward(&world, space, &mut cache);
-                            if !via.is_empty() {
-                                c.toward.push((space, via));
-                            }
+                    let mut c = read_cell(&world, cell, capsule, markers.as_ref())?;
+                    // The doors around the cell's space and its actors'
+                    // places, read once.
+                    let mut spaces: Vec<SpaceKey> = Vec::new();
+                    spaces.extend(space_of_cell(&world, cell));
+                    for p in c.actors.iter().flat_map(|a| a.places.iter().flatten()) {
+                        if !spaces.contains(&p.space) {
+                            spaces.push(p.space);
                         }
+                    }
+                    if let Ok(mut g) = graph.lock() {
+                        c.doors = explore(&world, &mut g, spaces, budget);
                     }
                     Some(c)
                 }))
@@ -503,6 +587,11 @@ impl LiveAi {
             view: Vec3::ZERO,
             leave_waits: HashMap::new(),
             arrive_waits: HashMap::new(),
+            graph: SpaceGraph::new(),
+            toward_for: None,
+            trips: HashMap::new(),
+            detours: HashMap::new(),
+            rng: sky_ai::Rng::new(0x5eed_1ea5),
         })
     }
 
@@ -518,6 +607,11 @@ impl LiveAi {
     }
 
     /// Where an actor out of its record's space is.
+    /// Spaces whose load doors the AI knows.
+    pub fn doors_known(&self) -> usize {
+        self.graph.len()
+    }
+
     pub fn away(&self, actor: GlobalFormId) -> Option<Away> {
         self.away.get(&actor).copied().filter(|w| w.out)
     }
@@ -601,6 +695,7 @@ impl LiveAi {
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
+            self.travel(world, host.as_deref_mut(), dt);
             self.bound_away();
         }
         for (key, m, pose) in self.driver.motions() {
@@ -647,17 +742,32 @@ impl LiveAi {
         here: Option<SpaceKey>,
     ) {
         let version = host.map_or(0, ScriptHost::doors_version);
-        if self.ways_for == Some((version, here)) {
-            return;
+        if self.ways_for != Some((version, here)) {
+            self.ways_for = Some((version, here));
+            let toward = std::mem::take(&mut self.ways.toward);
+            self.ways = match host {
+                Some(h) => ways_of(world, h, here),
+                None => Ways::default(),
+            };
+            self.ways.here = here;
+            self.ways.toward = toward;
         }
-        self.ways_for = Some((version, here));
-        let toward = std::mem::take(&mut self.ways.toward);
-        self.ways = match host {
-            Some(h) => ways_of(world, h, here),
-            None => Ways::default(),
-        };
-        self.ways.here = here;
-        self.ways.toward = toward;
+        // How far each place's space is from every other, by doors: when
+        // the doors known, the space or the actors known changed.
+        let key = (self.graph.version(), here, self.known.len());
+        if self.toward_for != Some(key) {
+            self.toward_for = Some(key);
+            let places: HashSet<SpaceKey> = self
+                .known
+                .values()
+                .flat_map(|k| k.places.iter().flatten().map(|p| p.space))
+                .collect();
+            self.ways.toward = places
+                .into_iter()
+                .filter(|s| Some(*s) != here)
+                .map(|s| (s, self.graph.depths(s)))
+                .collect();
+        }
     }
 
     /// Follows the shown cells: reads the new ones, drops the gone ones.
@@ -688,7 +798,15 @@ impl LiveAi {
     fn drop_cell(&mut self, cell: GlobalFormId) {
         self.active.remove(&cell);
         self.pending.remove(&cell);
-        self.held.retain(|c| c.0 != cell);
+        let (gone, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|c| c.0 == cell);
+        self.held = held;
+        for (_, read) in gone {
+            if let Some(c) = read {
+                self.keep_doors(c.doors);
+            }
+        }
         // Visitors keep where they got to (the runtime has it); actors at
         // home stay offstage, their package chosen offscreen.
         for a in self.driver.ai.actors() {
@@ -739,9 +857,21 @@ impl LiveAi {
     fn poll_reads(&mut self) {
         while let Ok((cell, read)) = self.results.try_recv() {
             if !self.pending.remove(&cell) || !self.active.contains_key(&cell) {
+                // The cell went: its doors are still worth knowing (the
+                // worker will not read those spaces again).
+                if let Some(c) = read {
+                    self.keep_doors(c.doors);
+                }
                 continue;
             }
             self.held.push((cell, read));
+        }
+    }
+
+    /// Adds the load doors a cell read brought.
+    fn keep_doors(&mut self, doors: Vec<(SpaceKey, Vec<crate::routes::Door>)>) {
+        for (space, d) in doors {
+            self.graph.add(space, d);
         }
     }
 
@@ -879,12 +1009,13 @@ impl LiveAi {
         self.cell_actors.insert(cell, ids);
         // Visitors may start in it now.
         self.dirty = true;
-        self.ways.toward.extend(c.toward);
+        self.keep_doors(c.doors);
         self.driver.add_cell(CellAi {
             cell,
             navmeshes: c.navmeshes,
             actors: run,
-            toward: Vec::new(),
+            doors: Vec::new(),
+            furniture: c.furniture,
         });
         if let (Some(h), Some(k)) = (host, key) {
             h.release_cell(k);
@@ -908,6 +1039,8 @@ impl LiveAi {
         self.written.remove(&actor);
         self.leave_waits.remove(&actor);
         self.arrive_waits.remove(&actor);
+        self.trips.remove(&actor);
+        self.detours.remove(&actor);
         if self.visiting.remove(&actor) {
             host.leave(actor);
         }
@@ -963,14 +1096,28 @@ impl LiveAi {
     }
 
     /// Whether `actor` has waited out [`LiveConfig::patience`] in `waits`
-    /// (it starts waiting now if it was not).
+    /// for `package`. It starts waiting now if it was not, if it waited
+    /// for another package, or if it was last seen waiting more than
+    /// `stale` seconds ago (it stopped waiting since).
     fn waited(
         clock: f32,
         patience: f32,
-        waits: &mut HashMap<GlobalFormId, f32>,
+        waits: &mut HashMap<GlobalFormId, Wait>,
         actor: GlobalFormId,
+        package: Option<GlobalFormId>,
+        stale: f32,
     ) -> bool {
-        clock - *waits.entry(actor).or_insert(clock) >= patience
+        let fresh = Wait {
+            since: clock,
+            seen: clock,
+            package,
+        };
+        let w = waits.entry(actor).or_insert(fresh);
+        if w.package != package || clock - w.seen > stale {
+            *w = fresh;
+        }
+        w.seen = clock;
+        clock - w.since >= patience
     }
 
     /// Whether the cell `actor`'s record places it in is shown.
@@ -1015,7 +1162,16 @@ impl LiveAi {
         });
         let Some(door) = door else {
             // No way in: once it waited, it comes where it is not seen.
-            let waited = Self::waited(self.clock, self.cfg.patience, &mut self.arrive_waits, actor);
+            // Offstage actors are looked at in turn, not every frame.
+            let stale = ARRIVE_STALE.max(self.cfg.patience);
+            let waited = Self::waited(
+                self.clock,
+                self.cfg.patience,
+                &mut self.arrive_waits,
+                actor,
+                package,
+                stale,
+            );
             if waited && !self.in_view(place.at) {
                 self.move_hidden(world, host, actor, place, package, yaw);
                 return true;
@@ -1059,7 +1215,9 @@ impl LiveAi {
         let visits: Vec<(GlobalFormId, Away, GlobalFormId, CellKey)> = self
             .away
             .iter()
-            .filter(|(id, w)| w.out && self.driver.ai.actor(**id).is_none())
+            .filter(|(id, w)| {
+                w.out && self.driver.ai.actor(**id).is_none() && !self.trips.contains_key(id)
+            })
             .filter_map(|(&id, w)| {
                 let (cell, key) = self.shown_cell(world, w)?;
                 Some((id, *w, cell, key))
@@ -1237,7 +1395,8 @@ impl LiveAi {
     }
 
     /// Running actors whose package is in another space go through the
-    /// door they reached, or when the player is far (see the module
+    /// door they reached, or when the player is far; one that waited out
+    /// its patience walks out of view first, then goes (see the module
     /// docs).
     fn leave_for_elsewhere(
         &mut self,
@@ -1254,31 +1413,251 @@ impl LiveAi {
                 bound.push((a.reference, package, place, a.feet(), a.yaw()));
             }
         }
-        if bound.len() < self.leave_waits.len() {
-            self.leave_waits
-                .retain(|id, _| bound.iter().any(|b| b.0 == *id));
+        // Waits and walks out of view of actors no longer leaving end.
+        self.leave_waits
+            .retain(|id, _| bound.iter().any(|b| b.0 == *id));
+        let stopped: Vec<GlobalFormId> = self
+            .detours
+            .keys()
+            .filter(|id| !bound.iter().any(|b| b.0 == **id))
+            .copied()
+            .collect();
+        for id in stopped {
+            self.detours.remove(&id);
+            self.driver.ai.detour(id, None);
         }
         let mut go = Vec::new();
         for (id, package, place, feet, yaw) in bound {
             let far = feet.distance(player) > self.cfg.pop_radius;
+            let nav = Some(&self.driver.nav);
             let ways = &self.ways;
-            let at_door = ways.doors.iter().any(|d| {
-                ways.leads_toward(d.to, place.space) && feet.distance(d.door) <= self.cfg.door_reach
-            });
+            let door = ways
+                .doors
+                .iter()
+                .filter(|d| ways.leads_toward(d.to, place.space))
+                .find(|d| {
+                    feet.distance(d.door) <= self.cfg.door_reach
+                        || feet.distance(d.approach(nav)) <= DOOR_APPROACH
+                })
+                .copied();
+            if far || door.is_some() {
+                go.push((
+                    id,
+                    place,
+                    package,
+                    yaw,
+                    door.map(|d| (d.to, d.arrival)),
+                    feet,
+                ));
+                continue;
+            }
             // A door it cannot reach: once it waited, it goes unseen.
-            let unseen = !far
-                && !at_door
-                && Self::waited(self.clock, self.cfg.patience, &mut self.leave_waits, id)
-                && !self.in_view(feet);
-            if far || at_door || unseen {
-                go.push((id, place, package, yaw));
+            let waited = Self::waited(
+                self.clock,
+                self.cfg.patience,
+                &mut self.leave_waits,
+                id,
+                Some(package),
+                LEAVE_STALE,
+            );
+            if !waited {
+                continue;
+            }
+            if !self.in_view(feet) {
+                go.push((id, place, package, yaw, None, feet));
+            } else if !self.driver.ai.on_detour(id) {
+                // Seen: first walk somewhere out of view.
+                if let Some(p) = self.out_of_view(feet) {
+                    self.detours.insert(id, p);
+                    self.driver.ai.detour(id, Some(p));
+                }
             }
         }
         let n = go.len();
-        for (id, place, package, yaw) in go {
-            self.move_hidden(world, h, id, place, Some(package), yaw);
+        for (id, place, package, yaw, door, feet) in go {
+            self.detours.remove(&id);
+            // On through the door (or from where it stands, unseen), then
+            // on its way offstage.
+            let (space, from) = match (door, self.here) {
+                (Some(d), _) => d,
+                (None, Some(here)) => (here, feet),
+                (None, None) => {
+                    self.move_hidden(world, h, id, place, Some(package), yaw);
+                    continue;
+                }
+            };
+            if !self.start_trip(world, h, id, space, from, place, Some(package), yaw) {
+                self.move_hidden(world, h, id, place, Some(package), yaw);
+            }
         }
         n
+    }
+
+    /// A navmesh point near `from` the player does not see (else the
+    /// farthest from the player of those tried).
+    fn out_of_view(&mut self, from: Vec3) -> Option<Vec3> {
+        let mut best: Option<Vec3> = None;
+        for _ in 0..DETOUR_TRIES {
+            let Some(p) = self
+                .driver
+                .nav
+                .random_point(from, DETOUR_RADIUS, &mut self.rng)
+            else {
+                break;
+            };
+            if !self.in_view(p) {
+                return Some(p);
+            }
+            if best.is_none_or(|b| b.distance(self.player) < p.distance(self.player)) {
+                best = Some(p);
+            }
+        }
+        best
+    }
+
+    /// Starts `actor` on its way from `from` in `space` to `place` through
+    /// the known doors (see [`Trip`]): it leaves the AI and is kept
+    /// offstage where it walks. False (and nothing done) when no way is
+    /// known.
+    #[allow(clippy::too_many_arguments)]
+    fn start_trip(
+        &mut self,
+        world: &World<'_>,
+        host: &mut ScriptHost,
+        actor: GlobalFormId,
+        space: SpaceKey,
+        from: Vec3,
+        place: Place,
+        package: Option<GlobalFormId>,
+        yaw: f32,
+    ) -> bool {
+        let home = self.known.get(&actor).and_then(|k| k.home);
+        let goal = if home == Some(place.space) {
+            place.at
+        } else {
+            let k = self
+                .away
+                .iter()
+                .filter(|(o, w)| {
+                    **o != actor && w.space == place.space && w.target.distance(place.at) < 1.0
+                })
+                .count();
+            spread_point(place.at, k, self.cfg.spread)
+        };
+        let Some(legs) = self.graph.route(space, from, place.space, goal) else {
+            return false;
+        };
+        self.driver.remove_actor(actor);
+        self.written.remove(&actor);
+        self.leave_waits.remove(&actor);
+        self.arrive_waits.remove(&actor);
+        self.detours.remove(&actor);
+        if self.visiting.remove(&actor) {
+            host.leave(actor);
+        }
+        let out = home != Some(space);
+        let cell = host
+            .runtime_mut()
+            .and_then(|rt| put(world, rt, actor, space, from, yaw, None));
+        host.set_away(actor, out);
+        self.away.insert(
+            actor,
+            Away {
+                out,
+                space,
+                at: from,
+                yaw,
+                cell,
+                target: place.at,
+                package,
+            },
+        );
+        let speed = self.cfg.capsule.movement.walk.forward.max(1.0);
+        let shown = self
+            .away
+            .get(&actor)
+            .is_some_and(|w| self.shown_cell(world, w).is_some());
+        self.trips.insert(
+            actor,
+            Trip {
+                legs: legs.into(),
+                at: from,
+                speed,
+                told: self.clock,
+                shown,
+            },
+        );
+        self.dirty = true;
+        true
+    }
+
+    /// Offstage actors on their way walk on (see [`Trip`]). Coming into
+    /// a shown cell of the space shown through a door (or unseen), or at
+    /// the end, the trip ends: a visitor shows there, an actor back home
+    /// runs; arriving where the player looks, it waits until unseen.
+    fn travel(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>, dt: f32) {
+        let Some(h) = host else {
+            return;
+        };
+        if self.trips.is_empty() {
+            return;
+        }
+        let ids: Vec<GlobalFormId> = self.trips.keys().copied().collect();
+        for id in ids {
+            let Some(mut trip) = self.trips.remove(&id) else {
+                continue;
+            };
+            let Some(mut w) = self.away.get(&id).copied() else {
+                continue;
+            };
+            if h.runtime().is_some_and(|rt| rt.is_disabled(id)) {
+                self.trips.insert(id, trip);
+                continue;
+            }
+            let was = (w.space, w.cell);
+            let (crossed, done) = trip.walk(trip.speed * dt);
+            let space = trip.space().unwrap_or(w.space);
+            let home = self.known.get(&id).and_then(|k| k.home);
+            w.space = space;
+            w.at = trip.at;
+            w.out = home != Some(space);
+            w.cell = cell_at(world, space, w.at).or(w.cell);
+            if (w.space, w.cell) != was || self.clock - trip.told > TELL_EVERY || done {
+                trip.told = self.clock;
+                if let Some(rt) = h.runtime_mut() {
+                    put(world, rt, id, w.space, w.at, w.yaw, w.cell);
+                }
+                if w.space != was.0 {
+                    h.set_away(id, w.out);
+                }
+            }
+            self.away.insert(id, w);
+            let here = self.here == Some(space);
+            let shown = here && self.shown_cell(world, &w).is_some();
+            let seen = self.in_view(w.at);
+            // Into the cells shown through a door, or where unseen; one
+            // that set out in a shown cell walks on through it (it left
+            // there for elsewhere) unless it ends there.
+            let entered = !trip.shown || done;
+            let arrive = shown && (crossed || (entered && !seen));
+            trip.shown = shown;
+            if !arrive {
+                if done && !shown {
+                    // At its place offstage.
+                    continue;
+                }
+                self.trips.insert(id, trip);
+                continue;
+            }
+            if !w.out && shown {
+                // Home in a shown cell: it runs there (`recheck`).
+                if self.home_shown(id) {
+                    self.away.remove(&id);
+                    h.set_away(id, false);
+                }
+            }
+            self.dirty = true;
+        }
     }
 
     /// Low detail for a few actors away and not running a frame, in turn:
@@ -1339,16 +1718,19 @@ impl LiveAi {
                 }
                 continue;
             };
-            if self.arrive(
-                world,
-                h,
-                id,
-                place,
-                Some(package),
-                w.yaw,
-                Some(w.space),
-                player,
-            ) {
+            let on_way = self.start_trip(world, h, id, w.space, w.at, place, Some(package), w.yaw);
+            if on_way
+                || self.arrive(
+                    world,
+                    h,
+                    id,
+                    place,
+                    Some(package),
+                    w.yaw,
+                    Some(w.space),
+                    player,
+                )
+            {
                 moved += 1;
             }
         }
