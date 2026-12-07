@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sky_ai::actor::RESCUE_DEPTH;
+use sky_ai::navmesh::STAND_TOLERANCE;
 use sky_ai::{AiConfig, GameTime};
 use sky_game::ai::{AiDriver, AiFrame, CellAi};
 use sky_game::boot::{GameLog, boot};
@@ -30,6 +31,13 @@ use sky_world::World;
 
 const THREADS: usize = 4;
 const DT: f32 = 1.0 / 60.0;
+/// Of the 32 enabled Whiterun actors in range, those placed on the
+/// navmesh (within [`STAND_TOLERANCE`] of it) and those over one in plan
+/// view: most stand about 300 units above the only navmesh under them
+/// (checked against every `NAVM` of the worldspace), so they stay put. A
+/// lookup regression shows up as fewer.
+const ON_NAV: usize = 2;
+const OVER_NAV: usize = 17;
 
 fn data_dir() -> Option<PathBuf> {
     let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
@@ -386,24 +394,44 @@ fn whiterun_npcs_follow_their_packages() {
     // Most townsfolk start in their houses and need doors (not done yet),
     // and several guards stand where there is no navmesh (they stay put);
     // the rest walk their packages.
-    let on_nav = driver
-        .ai
-        .actors()
-        .iter()
-        .filter(|a| {
-            driver
-                .nav
-                .locate(a.editor_feet + Vec3::Z * 32.0)
-                .is_some_and(|(_, p)| {
-                    p.truncate().distance(a.editor_feet.truncate()) < 1.0
-                        && (p.z - a.editor_feet.z).abs() <= 96.0
-                })
-        })
-        .count();
+    let placed_on_nav = |a: &sky_ai::AiActor| {
+        driver
+            .nav
+            .locate(a.editor_feet + Vec3::Z * 32.0)
+            .is_some_and(|(_, p)| {
+                p.truncate().distance(a.editor_feet.truncate()) < 1.0
+                    && (p.z - a.editor_feet.z).abs() <= STAND_TOLERANCE
+            })
+    };
+    // Over a navmesh in plan view, at any height (a lookup from well
+    // above finds the floor under it).
+    let over_nav = |a: &sky_ai::AiActor| {
+        driver
+            .nav
+            .locate(a.editor_feet + Vec3::Z * 2000.0)
+            .is_some_and(|(_, p)| p.truncate().distance(a.editor_feet.truncate()) < 1.0)
+    };
+    let (on, off): (Vec<_>, Vec<_>) = driver.ai.actors().iter().partition(|a| placed_on_nav(a));
     eprintln!(
-        "{on_nav} of {} actors placed on the navmesh",
+        "{} of {} actors placed on the navmesh",
+        on.len(),
         driver.ai.actors().len()
     );
+    let over = driver.ai.actors().iter().filter(|a| over_nav(a)).count();
+    eprintln!("{over} over a navmesh in plan view");
+    assert!(on.len() >= ON_NAV, "{} on the navmesh", on.len());
+    assert!(over >= OVER_NAV, "{over} over a navmesh");
+    // Those placed away from the navmesh stay where the editor put them,
+    // never dropping to a navmesh below.
+    for a in &off {
+        assert!(
+            a.feet().distance(a.editor_feet) < 1.0,
+            "{:?} moved from {:?} to {:?}",
+            a.reference,
+            a.editor_feet,
+            a.feet()
+        );
+    }
     let walkers = driver
         .ai
         .actors()

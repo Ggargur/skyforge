@@ -928,5 +928,17 @@ fn current_package_follows_the_ai_and_evaluate_package_is_queued() {
     assert_eq!(rt.take_package_evaluations(), [gid(GUARD), gid(PAL)]);
     assert!(rt.take_package_evaluations().is_empty());
     assert!(rt.conditions_pass(gid(GUARD), &[]));
+    // An actor that leaves the loaded cells is forgotten.
+    rt.package_changed(gid(GUARD), None, Some(gid(SPELL)));
+    rt.package_changed(gid(PAL), None, Some(gid(SPELL)));
+    call(&mut rt, actor(GUARD), "EvaluatePackage", vec![]);
+    call(&mut rt, actor(PAL), "EvaluatePackage", vec![]);
+    rt.forget_actor_packages(&[gid(GUARD)]);
+    assert!(matches!(current(&mut rt), Value::None));
+    assert!(matches!(
+        call(&mut rt, actor(PAL), "GetCurrentPackage", vec![]),
+        Value::Object(_)
+    ));
+    assert_eq!(rt.take_package_evaluations(), [gid(PAL)]);
     assert_eq!(errors(&log), 0, "{}", log.text());
 }

@@ -314,13 +314,14 @@ impl<'a> RecordView<'a> for Pack<'a> {
                     sec = Section::OnChange;
                     v.on_change = Some(PackageEvent::default());
                 }
+                // The owner quest follows the events in the masters.
+                (b"QNAM", _) => v.owner_quest = Some(parse(d, |c| c.form())?),
                 (_, Section::OnBegin) => return event_field(&mut v.on_begin, sig, d),
                 (_, Section::OnEnd) => return event_field(&mut v.on_end, sig, d),
                 (_, Section::OnChange) => return event_field(&mut v.on_change, sig, d),
                 (b"EDID", _) => v.edid = text(d),
                 (b"PKDT", _) => v.general = Some(decode_general(d)?),
                 (b"PSDT", _) => v.schedule = Some(decode_schedule(d)?),
-                (b"QNAM", _) => v.owner_quest = Some(parse(d, |c| c.form())?),
                 (b"CTDA" | b"CIS1" | b"CIS2", Section::Header) => {
                     return condition_field(&mut v.conditions, sig, d);
                 }

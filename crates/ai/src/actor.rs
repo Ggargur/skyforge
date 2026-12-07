@@ -9,9 +9,11 @@
 //!    through [`Ai::evaluate_package`]), sending
 //!    [`AiEvent::End`]/[`AiEvent::Change`]/[`AiEvent::Start`] when it
 //!    changes;
-//! 2. runs the procedure, finds paths for movers that need one (at most
-//!    [`AiConfig::paths_per_tick`] searches a frame, each bounded by
-//!    [`AiConfig::path_limits`]; the others wait a frame standing);
+//! 2. runs the procedure, finds paths for movers that need one: at most
+//!    [`AiConfig::paths_per_tick`] new searches a frame and
+//!    [`AiConfig::path_nodes_per_tick`] triangle expansions between all of
+//!    them; a search that needs more carries on next frame (its actor
+//!    standing), and gives up at [`AiConfig::path_limits`];
 //! 3. moves the body.
 //!
 //! # Bodies and level of detail
@@ -45,7 +47,7 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, MoveInput, Movement, Player, PlayerConfig, STEP};
 
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
-use crate::navmesh::{NavWorld, PathError, PathLimits, STAND_TOLERANCE};
+use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Location, Package, Target, select};
 use crate::procedure::{Activity, MoveStatus, Order, ProcInput, Procedure};
 use crate::rng::Rng;
@@ -65,6 +67,9 @@ pub struct AiConfig {
     pub far_every: u32,
     pub evaluate_every: f32,
     pub paths_per_tick: usize,
+    /// Triangles all path searches together expand a frame; a search
+    /// that needs more carries on next frame.
+    pub path_nodes_per_tick: usize,
     pub path_limits: PathLimits,
     pub budget: Duration,
 }
@@ -76,6 +81,7 @@ impl Default for AiConfig {
             far_every: 4,
             evaluate_every: 1.0,
             paths_per_tick: 4,
+            path_nodes_per_tick: 4096,
             path_limits: PathLimits::default(),
             budget: Duration::from_millis(2),
         }
@@ -178,6 +184,8 @@ pub struct AiActor {
     current: Option<usize>,
     procedure: Option<Procedure>,
     mover: Option<Mover>,
+    /// The path search for the mover, run a slice a frame.
+    search: Option<PathSearch>,
     status: MoveStatus,
     centre: Option<Vec3>,
     target: Option<Vec3>,
@@ -311,6 +319,7 @@ impl Ai {
             current: None,
             procedure: None,
             mover: None,
+            search: None,
             status: MoveStatus::Idle,
             centre: None,
             target: None,
@@ -346,6 +355,7 @@ impl Ai {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.body = Body::Kinematic(feet);
             a.mover = None;
+            a.search = None;
             a.status = MoveStatus::Idle;
         }
     }
@@ -359,7 +369,10 @@ impl Ai {
             actors: self.actors.len(),
             ..TickStats::default()
         };
-        let mut paths_left = self.config.paths_per_tick;
+        let mut budget = PathBudget {
+            searches: self.config.paths_per_tick,
+            nodes: self.config.path_nodes_per_tick,
+        };
         let n = self.actors.len();
         // Start where the last frame stopped, so a spent budget does not
         // always starve the same actors.
@@ -390,7 +403,7 @@ impl Ai {
                 dt,
                 near,
                 &cfg,
-                &mut paths_left,
+                &mut budget,
                 host,
                 &mut events,
                 &mut stats,
@@ -401,6 +414,52 @@ impl Ai {
     }
 }
 
+/// What path searching may still do this frame.
+#[derive(Debug, Clone, Copy)]
+struct PathBudget {
+    /// New searches.
+    searches: usize,
+    /// Triangle expansions.
+    nodes: usize,
+}
+
+/// Runs the actor's path search to `goal` for what is left of the
+/// frame's budget, beginning one when none is under way: `None` while it
+/// needs more frames (or no budget is left).
+fn run_search(
+    search: &mut Option<PathSearch>,
+    nav: &NavWorld,
+    feet: Vec3,
+    goal: Vec3,
+    cfg: &AiConfig,
+    budget: &mut PathBudget,
+    stats: &mut TickStats,
+) -> Option<Result<Path, PathError>> {
+    if budget.nodes == 0 {
+        return None;
+    }
+    if search.is_none() {
+        if budget.searches == 0 {
+            return None;
+        }
+        budget.searches -= 1;
+        match nav.begin_path(feet, goal) {
+            Ok(s) => *search = Some(s),
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    let s = search.as_mut()?;
+    let before = s.expanded();
+    let r = nav.continue_path(s, cfg.path_limits, budget.nodes);
+    let spent = s.expanded().saturating_sub(before);
+    budget.nodes = budget.nodes.saturating_sub(spent.max(1));
+    stats.path_nodes += spent;
+    if r.is_some() {
+        *search = None;
+    }
+    r
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tick_actor(
     a: &mut AiActor,
@@ -408,7 +467,7 @@ fn tick_actor(
     dt: f32,
     near: bool,
     cfg: &AiConfig,
-    paths_left: &mut usize,
+    budget: &mut PathBudget,
     host: &mut dyn AiHost,
     events: &mut Vec<AiEvent>,
     stats: &mut TickStats,
@@ -437,6 +496,7 @@ fn tick_actor(
             a.current = next;
             a.stats.package_changes += 1;
             a.mover = None;
+            a.search = None;
             a.status = MoveStatus::Idle;
             a.procedure = None;
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
@@ -478,6 +538,7 @@ fn tick_actor(
     match order {
         Order::Stand => {
             a.mover = None;
+            a.search = None;
             a.status = MoveStatus::Idle;
         }
         Order::Go {
@@ -491,30 +552,20 @@ fn tick_actor(
                 .is_some_and(|m| m.goal.distance(goal) < 64.0 && m.gait == gait);
             if !same {
                 a.mover = Some(Mover::new(goal, gait, tolerance));
+                a.search = None;
             }
             if let Some(m) = a.mover.as_mut() {
                 let mut steer = m.steer(feet, dt);
                 if steer == Steer::Repath {
-                    if *paths_left == 0 {
-                        stats.paths_waiting += 1;
-                    } else {
-                        *paths_left -= 1;
-                        let t = Instant::now();
-                        let r = f.nav.find_path(feet, m.goal, cfg.path_limits);
-                        stats.path_time += t.elapsed();
+                    let t = Instant::now();
+                    let r = run_search(&mut a.search, f.nav, feet, m.goal, cfg, budget, stats);
+                    stats.path_time += t.elapsed();
+                    if let Some(r) = r {
                         stats.paths += 1;
                         a.stats.paths += 1;
                         match r {
-                            Ok(p) => {
-                                stats.path_nodes += p.expanded;
-                                m.set_path(p);
-                            }
+                            Ok(p) => m.set_path(p),
                             Err(e) => {
-                                if let PathError::TooFar { expanded }
-                                | PathError::Unreachable { expanded } = e
-                                {
-                                    stats.path_nodes += expanded;
-                                }
                                 stats.path_failures += 1;
                                 a.stats.path_failures += 1;
                                 // Off the navmesh but close: head straight
@@ -532,6 +583,8 @@ fn tick_actor(
                             }
                         }
                         steer = m.steer(feet, 0.0);
+                    } else {
+                        stats.paths_waiting += 1;
                     }
                 }
                 match steer {

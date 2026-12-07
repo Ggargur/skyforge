@@ -13,30 +13,23 @@ fn gid(n: u32) -> GlobalFormId {
 
 /// Fills the local edges of `tris` from shared vertex pairs.
 fn connect(tris: &mut [NavTri]) {
-    let mut by_edge: HashMap<(u32, u32), (usize, usize)> = HashMap::new();
+    let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
     for (ti, t) in tris.iter().enumerate() {
         for e in 0..3 {
             let (a, b) = (t.vertices[e], t.vertices[(e + 1) % 3]);
-            by_edge.insert((a.min(b), a.max(b)), (ti, e));
+            by_edge.entry((a.min(b), a.max(b))).or_default().push(ti);
         }
     }
-    let snapshot: Vec<NavTri> = tris.to_vec();
     for (ti, t) in tris.iter_mut().enumerate() {
         for e in 0..3 {
-            let (a, b) = (snapshot[ti].vertices[e], snapshot[ti].vertices[(e + 1) % 3]);
-            let key = (a.min(b), a.max(b));
-            // The other triangle with this edge.
-            let other = snapshot.iter().enumerate().find(|(oi, o)| {
-                *oi != ti
-                    && (0..3).any(|k| {
-                        let (c, d) = (o.vertices[k], o.vertices[(k + 1) % 3]);
-                        (c.min(d), c.max(d)) == key
-                    })
-            });
-            t.edges[e] = other.map_or(Edge::None, |(oi, _)| Edge::Local(oi as u32));
+            let (a, b) = (t.vertices[e], t.vertices[(e + 1) % 3]);
+            let other = by_edge[&(a.min(b), a.max(b))]
+                .iter()
+                .copied()
+                .find(|&oi| oi != ti);
+            t.edges[e] = other.map_or(Edge::None, |oi| Edge::Local(oi as u32));
         }
     }
-    let _ = by_edge;
 }
 
 /// A `w` × `h` grid of `size`-unit cells at height `z`, origin at
@@ -290,4 +283,215 @@ fn funnel_keeps_the_corner_of_a_turn() {
     assert_eq!(pts[1], goal);
     assert_eq!(funnel(&[(start, start), (goal, goal)]), vec![goal]);
     assert!(funnel(&[]).is_empty());
+}
+
+/// A mesh of the given vertices with one triangle per index triple.
+fn raw_mesh(id: u32, vertices: Vec<Vec3>, tris: &[[u32; 3]]) -> NavMeshData {
+    NavMeshData {
+        id: gid(id),
+        vertices,
+        triangles: tris
+            .iter()
+            .map(|&vertices| NavTri {
+                vertices,
+                edges: [Edge::None; 3],
+                flags: 0,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn hostile_triangles_stay_out_of_the_lookup_and_load_fast() {
+    let mut w = NavWorld::new();
+    let started = std::time::Instant::now();
+    // Huge, far, degenerate and non-finite triangles, and one sane one.
+    w.add(Arc::new(raw_mesh(
+        1,
+        vec![
+            Vec3::new(-1e7, -1e7, 0.0),
+            Vec3::new(1e7, -1e7, 0.0),
+            Vec3::new(0.0, 1e7, 0.0),
+            Vec3::new(3e38, 3e38, 0.0),
+            Vec3::new(3e38, -3e38, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(100.0, 0.0, 0.0),
+            Vec3::new(200.0, 0.0, 0.0),
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, 100.0, 0.0),
+        ],
+        &[[0, 1, 2], [3, 4, 5], [5, 6, 7], [5, 6, 8], [5, 6, 9]],
+    )));
+    assert!(started.elapsed() < std::time::Duration::from_millis(200));
+    // Only the sane triangle is indexed: one lookup cell.
+    assert_eq!(w.lookup_cells(), 1);
+    assert!(w.locate(Vec3::new(20.0, 20.0, 0.0)).is_some());
+    // Nothing near a far point, nor an unbounded search around it.
+    let mut rng = sky_ai::Rng::new(1);
+    assert!(
+        w.random_point(Vec3::new(1e6, 1e6, 0.0), f32::INFINITY, &mut rng)
+            .is_none()
+    );
+    assert!(
+        w.random_point(Vec3::new(f32::NAN, 0.0, 0.0), 100.0, &mut rng)
+            .is_none()
+    );
+}
+
+#[test]
+fn navmesh_records_with_non_finite_vertices_are_rejected() {
+    use sky_records::FormRef;
+    use sky_records::navmesh::{NavMeshGeometry, NavTriangle, encode_nvnm};
+    let tri = NavTriangle {
+        vertices: [0, 1, 2],
+        edges: [-1, -1, -1],
+        flags: 0,
+        cover: 0,
+    };
+    for bad in [f32::NAN, f32::INFINITY] {
+        let bytes = encode_nvnm(
+            1,
+            &[[0.0; 3], [bad, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[tri],
+            &[],
+        );
+        let g = NavMeshGeometry::decode(&bytes).expect("decodes");
+        let err = NavMeshData::from_geometry(gid(1), &g, |_: FormRef| None).unwrap_err();
+        assert_eq!(err, sky_ai::navmesh::NavMeshError::NonFinite { vertex: 1 });
+    }
+}
+
+#[test]
+fn only_plain_edge_links_are_walkable() {
+    use sky_records::FormRef;
+    use sky_records::navmesh::{
+        EdgeLink, NavMeshGeometry, NavTriangle, TRI_EDGE_LINK, encode_nvnm,
+    };
+    // Edge 0 links with kind 0, edge 1 with kind 1, edge 2 with kind 2.
+    let tri = NavTriangle {
+        vertices: [0, 1, 2],
+        edges: [0, 1, 2],
+        flags: TRI_EDGE_LINK | (TRI_EDGE_LINK << 1) | (TRI_EDGE_LINK << 2),
+        cover: 0,
+    };
+    let links: Vec<EdgeLink> = (0..3)
+        .map(|kind| EdgeLink {
+            kind,
+            navmesh: FormRef(0x20),
+            triangle: 3,
+        })
+        .collect();
+    let bytes = encode_nvnm(
+        1,
+        &[[0.0; 3], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]],
+        &[tri],
+        &links,
+    );
+    let g = NavMeshGeometry::decode(&bytes).expect("decodes");
+    let m = NavMeshData::from_geometry(gid(1), &g, |r: FormRef| Some(gid(r.0))).expect("mesh");
+    assert_eq!(
+        m.triangles[0].edges,
+        [
+            Edge::Link {
+                mesh: gid(0x20),
+                triangle: 3
+            },
+            Edge::None,
+            Edge::None
+        ]
+    );
+}
+
+#[test]
+fn removing_a_mesh_touches_only_its_own_lookup_cells() {
+    let mut w = NavWorld::new();
+    w.add(Arc::new(grid(1, Vec3::ZERO, 4, 4, 256.0, &[])));
+    let one = w.lookup_cells();
+    w.add(Arc::new(grid(
+        2,
+        Vec3::new(1e5, 1e5, 0.0),
+        4,
+        4,
+        256.0,
+        &[],
+    )));
+    assert!(w.lookup_cells() > one);
+    w.remove(gid(2));
+    assert_eq!(w.lookup_cells(), one);
+    // Re-adding reuses the freed slot.
+    w.add(Arc::new(grid(
+        2,
+        Vec3::new(1e5, 1e5, 0.0),
+        4,
+        4,
+        256.0,
+        &[],
+    )));
+    w.remove(gid(1));
+    w.remove(gid(2));
+    assert_eq!(w.lookup_cells(), 0);
+    assert!(w.is_empty());
+}
+
+#[test]
+fn a_hopeless_search_over_45k_triangles_runs_in_bounded_slices() {
+    // 150 × 150 cells, two triangles each: 45 000 triangles, and an
+    // island the goal is on that nothing links to.
+    let big = grid(1, Vec3::ZERO, 150, 150, 64.0, &[]);
+    assert_eq!(big.triangles.len(), 45_000);
+    let w = world(vec![
+        big,
+        grid(2, Vec3::new(20_000.0, 0.0, 0.0), 2, 2, 64.0, &[]),
+    ]);
+    let from = Vec3::new(10.0, 10.0, 0.0);
+    let to = Vec3::new(20_050.0, 50.0, 0.0);
+    let limits = PathLimits { max_nodes: 100_000 };
+    let budget = 4096;
+    let mut s = w.begin_path(from, to).expect("both ends on a mesh");
+    let mut slices = 0;
+    let result = loop {
+        let before = s.expanded();
+        let r = w.continue_path(&mut s, limits, budget);
+        assert!(
+            s.expanded() - before <= budget,
+            "a slice ran over its budget"
+        );
+        slices += 1;
+        if let Some(r) = r {
+            break r;
+        }
+    };
+    assert_eq!(
+        result.unwrap_err(),
+        PathError::Unreachable { expanded: 45_000 }
+    );
+    assert!(slices >= 45_000 / budget, "{slices} slices");
+    // One go with the default limits stops at its node cap.
+    assert!(matches!(
+        w.find_path(from, to, PathLimits::default()).unwrap_err(),
+        PathError::TooFar { .. }
+    ));
+}
+
+#[test]
+fn a_search_begun_before_the_world_changed_starts_over() {
+    let mut w = world(vec![grid(1, Vec3::ZERO, 10, 10, 100.0, &[])]);
+    let from = Vec3::new(50.0, 50.0, 0.0);
+    let to = Vec3::new(950.0, 950.0, 0.0);
+    let mut s = w.begin_path(from, to).expect("search");
+    assert!(w.continue_path(&mut s, PathLimits::default(), 3).is_none());
+    w.add(Arc::new(grid(
+        2,
+        Vec3::new(5000.0, 0.0, 0.0),
+        2,
+        2,
+        100.0,
+        &[],
+    )));
+    let p = loop {
+        if let Some(r) = w.continue_path(&mut s, PathLimits::default(), 3) {
+            break r.expect("path");
+        }
+    };
+    assert_eq!(p.points, vec![to]);
 }

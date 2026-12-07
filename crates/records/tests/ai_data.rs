@@ -1,5 +1,7 @@
-//! Every `NAVM`, `NAVI` and `PACK` of the five masters decodes strictly and
-//! re-emits byte for byte. Run with:
+//! Every `NAVM`, `NAVI` and `PACK` of the five masters decodes strictly:
+//! each field the views read is consumed whole (a short or long field is an
+//! error). The views keep the raw subrecords, so re-emitting them is only a
+//! check that nothing is dropped, not of the field layouts. Run with:
 //! `SKYRIM_DATA=/path/to/Data cargo test --release -p sky-records --test ai_data -- --ignored --nocapture`
 
 use std::collections::BTreeMap;
@@ -19,7 +21,7 @@ const MASTERS: [&str; 5] = [
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn navmeshes_and_packages_of_the_masters_round_trip() {
+fn navmeshes_and_packages_of_the_masters_decode_strictly() {
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
@@ -89,7 +91,7 @@ fn navmeshes_and_packages_of_the_masters_round_trip() {
                     }
                     if t.subrecords_raw() != body.data() {
                         failures += 1;
-                        eprintln!("ROUND TRIP {:08X}", rec.form_id());
+                        eprintln!("RAW SUBRECORDS LOST {:08X}", rec.form_id());
                     }
                 }
                 Err(e) => {
@@ -109,4 +111,8 @@ fn navmeshes_and_packages_of_the_masters_round_trip() {
     eprintln!("location kinds: {locations:?}");
     eprintln!("procedures in templates: {procedures:?}");
     assert_eq!(failures, 0);
+    assert!(
+        !unknown.contains_key("PACK QNAM"),
+        "the owner quest is decoded"
+    );
 }

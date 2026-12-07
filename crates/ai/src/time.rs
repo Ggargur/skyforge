@@ -8,8 +8,9 @@
 //!
 //! # Schedule rules
 //!
-//! A package runs when every set field matches: the month (-1 any), the
-//! day of the week (-1 any; 7 Morndas to Fredas, 8 Sundas and Loredas,
+//! A package runs when every set field matches: the month (-1 any; 12..15
+//! the seasons spring, summer, autumn and winter, as xEdit names them),
+//! the day of the week (-1 any; 7 Morndas to Fredas, 8 Sundas and Loredas,
 //! 9 Morndas/Middas/Fredas, 10 Tirdas/Turdas), the date (0 any), and the
 //! time: from `hour:minute` for `duration` minutes, wrapping past
 //! midnight. Unverified choices:
@@ -17,8 +18,13 @@
 //! - an hour of -1, or a duration of 0 or less, means any time of day
 //!   (vanilla has "24x8" sleep packages stored with hour -1 and duration
 //!   0, which only make sense as "always");
-//! - the day, date and month are those of the current moment, also for a
-//!   window that started the evening before.
+//! - a season is three months, the way the Tamrielic months follow the
+//!   Gregorian ones: spring First Seed to Second Seed, summer Midyear to
+//!   Last Seed, autumn Hearthfire to Sun's Dusk, winter Evening Star to
+//!   Sun's Dawn;
+//! - a window that wraps past midnight is matched against the day, date
+//!   and month it started on, so a Loredas 22:00 window still runs at
+//!   02:00 on Sundas.
 
 use sky_records::package::PackageSchedule;
 
@@ -75,40 +81,74 @@ impl GameTime {
         }
     }
 
+    /// The same hour of the day before (the calendar wraps a year).
+    pub fn previous_day(&self) -> GameTime {
+        let weekday = (self.weekday + 6) % 7;
+        let (month, date) = if self.date > 1 {
+            (self.month, self.date - 1)
+        } else {
+            let m = (self.month + 11) % 12;
+            (m, MONTH_DAYS[m as usize % 12])
+        };
+        GameTime {
+            month,
+            date,
+            weekday,
+            hour: self.hour,
+        }
+    }
+
     /// Minutes since midnight.
     pub fn minute_of_day(&self) -> f32 {
         self.hour * 60.0
     }
 }
 
+/// The months (0..12) of a `PSDT` season, 12..=15 (see the module docs).
+fn season_months(season: i8) -> Option<[u32; 3]> {
+    match season {
+        12 => Some([2, 3, 4]),
+        13 => Some([5, 6, 7]),
+        14 => Some([8, 9, 10]),
+        15 => Some([11, 0, 1]),
+        _ => None,
+    }
+}
+
 /// Whether a schedule allows its package at `t` (see the module docs).
 pub fn schedule_allows(s: &PackageSchedule, t: &GameTime) -> bool {
-    if s.month >= 0 && s.month as u32 != t.month {
+    // The time window first: it decides which day the other fields see.
+    let mut day = *t;
+    if s.hour >= 0 && s.duration > 0 && s.duration < 24 * 60 {
+        let start = f32::from(s.hour) * 60.0 + f32::from(s.minute.max(0));
+        let now = t.minute_of_day();
+        let since = (now - start).rem_euclid(24.0 * 60.0);
+        if since >= s.duration as f32 {
+            return false;
+        }
+        if now < start {
+            // Past midnight: the window began the day before.
+            day = t.previous_day();
+        }
+    }
+    let month_ok = match s.month {
+        m if m < 0 => true,
+        m @ 0..=11 => m as u32 == day.month,
+        m => season_months(m).is_none_or(|ms| ms.contains(&day.month)),
+    };
+    if !month_ok {
         return false;
     }
     let day_ok = match s.day_of_week {
         d if d < 0 => true,
-        d @ 0..=6 => d as u32 == t.weekday,
-        7 => (1..=5).contains(&t.weekday),
-        8 => t.weekday == 0 || t.weekday == 6,
-        9 => matches!(t.weekday, 1 | 3 | 5),
-        10 => matches!(t.weekday, 2 | 4),
+        d @ 0..=6 => d as u32 == day.weekday,
+        7 => (1..=5).contains(&day.weekday),
+        8 => day.weekday == 0 || day.weekday == 6,
+        9 => matches!(day.weekday, 1 | 3 | 5),
+        10 => matches!(day.weekday, 2 | 4),
         _ => true,
     };
-    if !day_ok {
-        return false;
-    }
-    if s.date != 0 && u32::from(s.date) != t.date {
-        return false;
-    }
-    if s.hour < 0 || s.duration <= 0 {
-        return true;
-    }
-    let start = f32::from(s.hour) * 60.0 + f32::from(s.minute.max(0));
-    let now = t.minute_of_day();
-    let since = (now - start).rem_euclid(24.0 * 60.0);
-    // A duration of a whole day or more covers every minute.
-    since < s.duration as f32 || s.duration >= 24 * 60
+    day_ok && (s.date == 0 || u32::from(s.date) == day.date)
 }
 
 #[cfg(test)]
@@ -197,5 +237,59 @@ mod tests {
         let mut s = sched(-1, 0);
         s.month = 8;
         assert!(!schedule_allows(&s, &at(1.0)));
+    }
+
+    #[test]
+    fn seasons_cover_three_months_each() {
+        let mut s = sched(-1, 0);
+        // Last Seed (7) is summer.
+        s.month = 13;
+        assert!(schedule_allows(&s, &at(1.0)));
+        for season in [12, 14, 15] {
+            s.month = season;
+            assert!(!schedule_allows(&s, &at(1.0)), "season {season}");
+        }
+        s.month = 15;
+        let mut t = at(1.0);
+        t.month = 0;
+        assert!(schedule_allows(&s, &t), "Morning Star is winter");
+        s.month = 16;
+        assert!(schedule_allows(&s, &t), "unknown values do not filter");
+    }
+
+    #[test]
+    fn a_window_past_midnight_belongs_to_the_day_it_started() {
+        // Loredas (6) from 22:00 for 8 hours.
+        let mut s = sched(22, 8 * 60);
+        s.day_of_week = 6;
+        let mut t = at(23.0);
+        t.weekday = 6;
+        assert!(schedule_allows(&s, &t));
+        // 02:00 on Sundas is still Loredas night.
+        t.weekday = 0;
+        t.hour = 2.0;
+        assert!(schedule_allows(&s, &t));
+        // But not 02:00 on Loredas, which is Fredas night.
+        t.weekday = 6;
+        assert!(!schedule_allows(&s, &t));
+        // The date and the month roll back across a month's start.
+        let mut s = sched(22, 8 * 60);
+        s.date = 31;
+        s.month = 6;
+        let t = GameTime {
+            month: 7,
+            date: 1,
+            weekday: 3,
+            hour: 1.0,
+        };
+        assert!(schedule_allows(&s, &t));
+        let back = GameTime {
+            month: 0,
+            date: 1,
+            weekday: 0,
+            hour: 1.0,
+        }
+        .previous_day();
+        assert_eq!((back.month, back.date, back.weekday), (11, 31, 6));
     }
 }

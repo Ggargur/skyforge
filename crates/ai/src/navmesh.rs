@@ -19,7 +19,10 @@
 //! is the distance between the two points, the heuristic the straight
 //! distance to the goal, so the search is admissible on the midpoint
 //! graph. The search gives up after [`PathLimits::max_nodes`] expansions,
-//! which bounds its cost per request.
+//! which bounds its cost per request. [`NavWorld::begin_path`] and
+//! [`NavWorld::continue_path`] run it a slice of expansions at a time, so
+//! a caller can spread a long search over frames; [`NavWorld::find_path`]
+//! runs it in one go.
 //!
 //! Unverified (no public source describes the original's search): the
 //! midpoint metric, no extra cost for water or non-preferred triangles,
@@ -49,6 +52,35 @@ pub const STAND_TOLERANCE: f32 = 96.0;
 /// How far (game units) a path's turning points are kept from the corner
 /// they wrap. TODO(unverified): about a capsule radius (22).
 pub const CORNER_CLEARANCE: f32 = 24.0;
+/// Most lookup cells one triangle may cover (a 32 × 32 block, 8192 units
+/// across, more than a whole exterior cell); a triangle past this (broken
+/// or hostile data) is not indexed, so loading stays linear in the
+/// triangle count.
+pub const MAX_TRIANGLE_CELLS: i64 = 1024;
+/// Widest radius (game units) [`NavWorld::random_point`] scans.
+pub const MAX_SEARCH_RADIUS: f32 = 8192.0;
+/// Edge link kind of an ordinary walkable link between navmeshes.
+/// TODO(unverified): vanilla also has kinds 1 and 2 (2351 each in the
+/// masters), probably ledge up/down jumps. They are boundaries here, so
+/// no path relies on a jump the actor cannot make.
+pub const LINK_WALK: u32 = 0;
+
+/// Why a navmesh was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavMeshError {
+    /// A vertex with a NaN or infinite coordinate.
+    NonFinite { vertex: usize },
+}
+
+impl std::fmt::Display for NavMeshError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NavMeshError::NonFinite { vertex } => write!(f, "vertex {vertex} is not finite"),
+        }
+    }
+}
+
+impl std::error::Error for NavMeshError {}
 
 /// Where a triangle edge leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,13 +112,18 @@ pub struct NavMeshData {
 
 impl NavMeshData {
     /// Copies the geometry of the `NAVM` `id`; `resolve` turns the raw
-    /// FormIDs of its edge links into global ones.
+    /// FormIDs of its edge links into global ones. Links of kinds other
+    /// than [`LINK_WALK`] become boundaries. A mesh with a non-finite
+    /// vertex is refused.
     pub fn from_geometry(
         id: GlobalFormId,
         g: &NavMeshGeometry<'_>,
         resolve: impl Fn(FormRef) -> Option<GlobalFormId>,
-    ) -> NavMeshData {
+    ) -> Result<NavMeshData, NavMeshError> {
         let vertices: Vec<Vec3> = g.vertices().map(Vec3::from).collect();
+        if let Some(vertex) = vertices.iter().position(|v| !v.is_finite()) {
+            return Err(NavMeshError::NonFinite { vertex });
+        }
         let triangles = g
             .triangles()
             .map(|t| {
@@ -99,13 +136,15 @@ impl NavMeshData {
                         return Edge::Local(e as u32);
                     }
                     match g.edge_link(e as usize) {
-                        Some(l) if l.triangle >= 0 => match resolve(l.navmesh) {
-                            Some(mesh) => Edge::Link {
-                                mesh,
-                                triangle: l.triangle as u32,
-                            },
-                            None => Edge::None,
-                        },
+                        Some(l) if l.triangle >= 0 && l.kind == LINK_WALK => {
+                            match resolve(l.navmesh) {
+                                Some(mesh) => Edge::Link {
+                                    mesh,
+                                    triangle: l.triangle as u32,
+                                },
+                                None => Edge::None,
+                            }
+                        }
                         _ => Edge::None,
                     }
                 };
@@ -116,11 +155,11 @@ impl NavMeshData {
                 }
             })
             .collect();
-        NavMeshData {
+        Ok(NavMeshData {
             id,
             vertices,
             triangles,
-        }
+        })
     }
 
     fn corners(&self, t: &NavTri) -> Option<[Vec3; 3]> {
@@ -189,13 +228,48 @@ pub enum PathError {
     TooFar { expanded: usize },
 }
 
+/// A path search in progress: begun by [`NavWorld::begin_path`] and run
+/// a slice at a time by [`NavWorld::continue_path`], so a far or hopeless
+/// goal costs a bounded amount per frame.
+#[derive(Debug, Clone)]
+pub struct PathSearch {
+    from: Vec3,
+    to: Vec3,
+    start: TriRef,
+    goal: TriRef,
+    /// Per triangle: best cost, its point, the triangle it came from.
+    best: HashMap<TriRef, (f32, Vec3, Option<TriRef>)>,
+    open: BinaryHeap<Reverse<(u32, TriRef)>>,
+    closed: std::collections::HashSet<TriRef>,
+    expanded: usize,
+    generation: u64,
+}
+
+impl PathSearch {
+    /// Triangles expanded so far.
+    pub fn expanded(&self) -> usize {
+        self.expanded
+    }
+
+    /// The located goal point.
+    pub fn goal(&self) -> Vec3 {
+        self.to
+    }
+}
+
 /// The loaded navmeshes. See the module docs.
 #[derive(Debug, Default)]
 pub struct NavWorld {
     slots: Vec<Option<Arc<NavMeshData>>>,
     by_id: HashMap<GlobalFormId, u32>,
     grid: HashMap<(i32, i32), Vec<TriRef>>,
+    /// The lookup cells each slot's triangles are in, so unloading a mesh
+    /// costs as much as the mesh.
+    slot_cells: Vec<Vec<(i32, i32)>>,
     free: Vec<u32>,
+    /// Bumped by every add and remove: a [`PathSearch`] begun on another
+    /// generation starts over.
+    generation: u64,
 }
 
 fn cell_of(p: Vec2) -> (i32, i32) {
@@ -203,6 +277,28 @@ fn cell_of(p: Vec2) -> (i32, i32) {
         (p.x / LOCATE_CELL).floor() as i32,
         (p.y / LOCATE_CELL).floor() as i32,
     )
+}
+
+/// The lookup cells a triangle's plan-view bounds cover, `None` when the
+/// triangle is not finite, degenerate, or covers more than
+/// [`MAX_TRIANGLE_CELLS`].
+fn triangle_cells(c: &[Vec3; 3]) -> Option<((i32, i32), (i32, i32))> {
+    if !c.iter().all(|v| v.is_finite()) || barycentric(c, c[0].truncate()).is_none() {
+        return None;
+    }
+    let lo = c[0].truncate().min(c[1].truncate()).min(c[2].truncate()) / LOCATE_CELL;
+    let hi = c[0].truncate().max(c[1].truncate()).max(c[2].truncate()) / LOCATE_CELL;
+    let (lo, hi) = (lo.floor(), hi.floor());
+    let span =
+        (f64::from(hi.x) - f64::from(lo.x) + 1.0) * (f64::from(hi.y) - f64::from(lo.y) + 1.0);
+    let limit = i32::MAX as f32;
+    if span > MAX_TRIANGLE_CELLS as f64
+        || lo.abs().max_element() >= limit
+        || hi.abs().max_element() >= limit
+    {
+        return None;
+    }
+    Some(((lo.x as i32, lo.y as i32), (hi.x as i32, hi.y as i32)))
 }
 
 /// `cross(a, b)` of plan-view vectors: positive when `b` is
@@ -260,26 +356,30 @@ impl NavWorld {
         self.slots.iter().flatten().map(|m| m.triangles.len()).sum()
     }
 
-    /// Adds (or replaces) a mesh.
+    /// Adds (or replaces) a mesh. Triangles that are not finite,
+    /// degenerate, or cover more than [`MAX_TRIANGLE_CELLS`] lookup cells
+    /// are left out of the lookup (paths may still cross them), so the
+    /// cost is linear in the triangle count.
     pub fn add(&mut self, mesh: Arc<NavMeshData>) {
         self.remove(mesh.id);
+        self.generation += 1;
         let slot = match self.free.pop() {
             Some(s) => s,
             None => {
                 self.slots.push(None);
+                self.slot_cells.push(Vec::new());
                 (self.slots.len() - 1) as u32
             }
         };
+        let mut cells = std::collections::HashSet::new();
         for (i, t) in mesh.triangles.iter().enumerate() {
-            let Some(c) = mesh.corners(t) else {
+            let Some(((x0, y0), (x1, y1))) = mesh.corners(t).as_ref().and_then(triangle_cells)
+            else {
                 continue;
             };
-            let lo = c[0].truncate().min(c[1].truncate()).min(c[2].truncate());
-            let hi = c[0].truncate().max(c[1].truncate()).max(c[2].truncate());
-            let (x0, y0) = cell_of(lo);
-            let (x1, y1) = cell_of(hi);
             for x in x0..=x1 {
                 for y in y0..=y1 {
+                    cells.insert((x, y));
                     self.grid.entry((x, y)).or_default().push(TriRef {
                         slot,
                         tri: i as u32,
@@ -287,25 +387,44 @@ impl NavWorld {
                 }
             }
         }
+        if let Some(c) = self.slot_cells.get_mut(slot as usize) {
+            *c = cells.into_iter().collect();
+        }
         self.by_id.insert(mesh.id, slot);
         if let Some(s) = self.slots.get_mut(slot as usize) {
             *s = Some(mesh);
         }
     }
 
-    /// Removes a mesh; does nothing when it is not loaded.
+    /// Removes a mesh; does nothing when it is not loaded. Costs as much
+    /// as the mesh's lookup cells.
     pub fn remove(&mut self, id: GlobalFormId) {
         let Some(slot) = self.by_id.remove(&id) else {
             return;
         };
+        self.generation += 1;
         if let Some(s) = self.slots.get_mut(slot as usize) {
             *s = None;
         }
-        self.grid.retain(|_, v| {
-            v.retain(|t| t.slot != slot);
-            !v.is_empty()
-        });
+        let cells = self
+            .slot_cells
+            .get_mut(slot as usize)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for key in cells {
+            if let Some(v) = self.grid.get_mut(&key) {
+                v.retain(|t| t.slot != slot);
+                if v.is_empty() {
+                    self.grid.remove(&key);
+                }
+            }
+        }
         self.free.push(slot);
+    }
+
+    /// Lookup cells indexed (for tests and stats).
+    pub fn lookup_cells(&self) -> usize {
+        self.grid.len()
     }
 
     fn mesh(&self, slot: u32) -> Option<&NavMeshData> {
@@ -423,13 +542,72 @@ impl NavWorld {
         near.map(|(_, t, at)| (t, at))
     }
 
-    /// A shortest path from `from` to `to` (see the module docs).
+    /// A shortest path from `from` to `to` (see the module docs), in one
+    /// go: [`NavWorld::begin_path`] and [`NavWorld::continue_path`] with
+    /// the whole [`PathLimits::max_nodes`].
     pub fn find_path(&self, from: Vec3, to: Vec3, limits: PathLimits) -> Result<Path, PathError> {
+        let mut s = self.begin_path(from, to)?;
+        match self.continue_path(&mut s, limits, usize::MAX) {
+            Some(r) => r,
+            None => Err(PathError::TooFar {
+                expanded: s.expanded,
+            }),
+        }
+    }
+
+    /// Starts a search from `from` to `to` that [`NavWorld::continue_path`]
+    /// runs a slice at a time.
+    pub fn begin_path(&self, from: Vec3, to: Vec3) -> Result<PathSearch, PathError> {
         let (start, from) = self.locate(from).ok_or(PathError::NoStart)?;
         let (goal, to) = self.locate(to).ok_or(PathError::NoGoal)?;
-        let tris = self.search(start, from, goal, to, limits)?;
-        let expanded = tris.1;
-        let tris = tris.0;
+        let mut best = HashMap::new();
+        best.insert(start, (0.0, from, None));
+        let mut open = BinaryHeap::new();
+        open.push(Reverse((from.distance(to).to_bits(), start)));
+        Ok(PathSearch {
+            from,
+            to,
+            start,
+            goal,
+            best,
+            open,
+            closed: std::collections::HashSet::new(),
+            expanded: 0,
+            generation: self.generation,
+        })
+    }
+
+    /// Runs `s` for at most `budget` more expansions: `None` while it is
+    /// still going, else the path or why there is none. A search begun
+    /// before a mesh was added or removed starts over (from its located
+    /// start and goal).
+    pub fn continue_path(
+        &self,
+        s: &mut PathSearch,
+        limits: PathLimits,
+        budget: usize,
+    ) -> Option<Result<Path, PathError>> {
+        if s.generation != self.generation {
+            match self.begin_path(s.from, s.to) {
+                Ok(fresh) => *s = fresh,
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        let tris = match self.search(s, limits, budget)? {
+            Ok(t) => t,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(self.pull(s.from, s.to, &tris, s.expanded))
+    }
+
+    /// The path through the triangles `tris` found by a search.
+    fn pull(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        tris: &[TriRef],
+        expanded: usize,
+    ) -> Result<Path, PathError> {
         let mut portals = Vec::with_capacity(tris.len() + 1);
         portals.push((from, from));
         for w in tris.windows(2) {
@@ -493,45 +671,46 @@ impl NavWorld {
         }
     }
 
-    /// A* over triangles: the triangles from `start` to `goal` and the
-    /// number expanded.
+    /// A* over triangles for at most `budget` expansions: `None` while
+    /// unfinished, else the triangles from the start to the goal.
     fn search(
         &self,
-        start: TriRef,
-        from: Vec3,
-        goal: TriRef,
-        to: Vec3,
+        s: &mut PathSearch,
         limits: PathLimits,
-    ) -> Result<(Vec<TriRef>, usize), PathError> {
-        if start == goal {
-            return Ok((vec![start], 1));
+        budget: usize,
+    ) -> Option<Result<Vec<TriRef>, PathError>> {
+        if s.start == s.goal {
+            s.expanded = s.expanded.max(1);
+            return Some(Ok(vec![s.start]));
         }
-        // Per triangle: best cost, its point, the triangle it came from.
-        let mut best: HashMap<TriRef, (f32, Vec3, Option<TriRef>)> = HashMap::new();
-        let mut open: BinaryHeap<Reverse<(u32, TriRef)>> = BinaryHeap::new();
-        best.insert(start, (0.0, from, None));
-        open.push(Reverse((from.distance(to).to_bits(), start)));
-        let mut expanded = 0usize;
-        let mut closed: std::collections::HashSet<TriRef> = std::collections::HashSet::new();
-        while let Some(Reverse((_, t))) = open.pop() {
+        let (goal, to) = (s.goal, s.to);
+        let mut slice = 0usize;
+        loop {
+            let Some(Reverse((_, t))) = s.open.pop() else {
+                return Some(Err(PathError::Unreachable {
+                    expanded: s.expanded,
+                }));
+            };
             if t == goal {
                 let mut out = vec![t];
                 let mut at = t;
-                while let Some(&(_, _, Some(prev))) = best.get(&at) {
+                while let Some(&(_, _, Some(prev))) = s.best.get(&at) {
                     out.push(prev);
                     at = prev;
                 }
                 out.reverse();
-                return Ok((out, expanded));
+                return Some(Ok(out));
             }
-            if !closed.insert(t) {
+            if !s.closed.insert(t) {
                 continue;
             }
-            expanded += 1;
-            if expanded > limits.max_nodes {
-                return Err(PathError::TooFar { expanded });
+            s.expanded += 1;
+            if s.expanded > limits.max_nodes {
+                return Some(Err(PathError::TooFar {
+                    expanded: s.expanded,
+                }));
             }
-            let Some(&(g, p, _)) = best.get(&t) else {
+            let Some(&(g, p, _)) = s.best.get(&t) else {
                 continue;
             };
             let Some(c) = self.corners(t) else { continue };
@@ -545,22 +724,28 @@ impl NavWorld {
                     entry_point(c[i], c[(i + 1) % 3], p, to)
                 };
                 let ng = g + p.distance(mid);
-                if best.get(&n).is_some_and(|&(bg, _, _)| bg <= ng) {
+                if s.best.get(&n).is_some_and(|&(bg, _, _)| bg <= ng) {
                     continue;
                 }
-                best.insert(n, (ng, mid, Some(t)));
+                s.best.insert(n, (ng, mid, Some(t)));
                 let f = ng + mid.distance(to);
-                open.push(Reverse((f.to_bits(), n)));
+                s.open.push(Reverse((f.to_bits(), n)));
+            }
+            slice += 1;
+            if slice >= budget {
+                return None;
             }
         }
-        Err(PathError::Unreachable { expanded })
     }
 
     /// A point on the navmesh within `radius` (plan view) of `centre`,
     /// `None` when no triangle is near. Not checked for reachability.
     pub fn random_point(&self, centre: Vec3, radius: f32, rng: &mut Rng) -> Option<Vec3> {
         let q = centre.truncate();
-        let r = radius.max(1.0);
+        if !centre.is_finite() {
+            return None;
+        }
+        let r = radius.clamp(1.0, MAX_SEARCH_RADIUS);
         let (x0, y0) = cell_of(q - Vec2::splat(r));
         let (x1, y1) = cell_of(q + Vec2::splat(r));
         let mut candidates: Vec<TriRef> = Vec::new();

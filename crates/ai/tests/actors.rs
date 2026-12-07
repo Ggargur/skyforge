@@ -26,11 +26,18 @@ fn floor_nav() -> NavWorld {
 /// [`floor_nav`] without the cells `blocked` names (their triangles are
 /// degenerate and nothing links to them).
 fn floor_nav_with(blocked: impl Fn(u32, u32) -> bool) -> NavWorld {
-    let n = 30u32;
+    let mut w = NavWorld::new();
+    w.add(Arc::new(floor_mesh(1, Vec3::ZERO, 30, blocked)));
+    w
+}
+
+/// An `n` × `n` floor of 100-unit cells from `origin`, without the
+/// `blocked` cells.
+fn floor_mesh(id: u32, origin: Vec3, n: u32, blocked: impl Fn(u32, u32) -> bool) -> NavMeshData {
     let mut vertices = Vec::new();
     for y in 0..=n {
         for x in 0..=n {
-            vertices.push(Vec3::new(x as f32 * 100.0, y as f32 * 100.0, 0.0));
+            vertices.push(origin + Vec3::new(x as f32 * 100.0, y as f32 * 100.0, 0.0));
         }
     }
     let v = |x: u32, y: u32| y * (n + 1) + x;
@@ -82,13 +89,11 @@ fn floor_nav_with(blocked: impl Fn(u32, u32) -> bool) -> NavWorld {
             });
         }
     }
-    let mut w = NavWorld::new();
-    w.add(Arc::new(NavMeshData {
-        id: gid(1),
+    NavMeshData {
+        id: gid(id),
         vertices,
         triangles,
-    }));
-    w
+    }
 }
 
 const BAR: u32 = 0x100;
@@ -412,4 +417,70 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
     // Around a corner of the wall: about 1118 + 1000 + 1118.
     assert!(a.stats.walked < 3600.0, "walked {}", a.stats.walked);
     assert_eq!(a.stats.path_failures, 0);
+}
+
+#[test]
+fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
+    // 150 × 150 cells (45 000 triangles), and an island with the goal on
+    // it that nothing links to.
+    let mut nav = NavWorld::new();
+    nav.add(Arc::new(floor_mesh(1, Vec3::ZERO, 150, |_, _| false)));
+    nav.add(Arc::new(floor_mesh(
+        2,
+        Vec3::new(40_000.0, 0.0, 0.0),
+        2,
+        |_, _| false,
+    )));
+    assert_eq!(nav.triangle_count(), 45_008);
+    let config = AiConfig {
+        path_limits: sky_ai::navmesh::PathLimits { max_nodes: 100_000 },
+        ..AiConfig::default()
+    };
+    let per_tick = config.path_nodes_per_tick;
+    let mut ai = Ai::new(config);
+    let mut s = spec(Vec3::new(50.0, 50.0, 0.0));
+    s.packages = vec![Package {
+        id: gid(0x203),
+        edid: "TravelToIsland".into(),
+        procedure: ProcedureKind::Travel,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(BAR)),
+            radius: 0.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+    }];
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(40_100.0, 100.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    let time = GameTime::from_days_since_start(0.5);
+    let mut ticks = 0;
+    while ai.actors()[0].stats.path_failures == 0 {
+        let (_, stats) = ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(50.0, 50.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        assert!(
+            stats.path_nodes <= per_tick,
+            "tick {ticks} expanded {}",
+            stats.path_nodes
+        );
+        ticks += 1;
+        assert!(ticks < 100, "the search never ended");
+    }
+    // The whole floor, a slice a frame.
+    assert!(ticks > 45_000 / per_tick, "{ticks} ticks");
+    let a = &ai.actors()[0];
+    assert_eq!(a.stats.walked, 0.0, "stood while searching");
 }

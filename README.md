@@ -315,9 +315,13 @@ warm, 643 ms cold).
 
 - **Navmeshes**: `sky-records` decodes `NVNM` geometry (vertices, triangles with their
   neighbours and edge links, door and cover triangles, the search grid) zero-copy; all 15966
-  `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every `NAVI` and `PACK` re-emit
-  byte for byte. Paths are A* over triangles (bounded to 30 000 expansions), string-pulled
-  through the crossed edges, turning points kept 24 units off the corners they wrap.
+  `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every `NAVI` and `PACK` decode
+  strictly (every field consumed whole). Only edge links of kind 0 join meshes; kinds 1 and 2
+  (2351 each, unnamed in xEdit, maybe ledges) are treated as boundaries for now. Meshes with
+  non-finite vertices are rejected, and degenerate or huge triangles stay out of the lookup grid,
+  so loading costs as much as the mesh. Paths are A* over triangles (bounded to 30 000
+  expansions), string-pulled through the crossed edges, turning points kept 24 units off the
+  corners they wrap.
 - **Packages**: an actor runs the first package of its `PKID` list (or its template's) whose
   `PSDT` schedule allows the game time and whose conditions pass, re-evaluated every real
   second (staggered) and on `EvaluatePackage`; the procedure comes from the `PKCU` template's tree, the
@@ -327,8 +331,9 @@ warm, 643 ms cold).
   actor's scripts and `GetCurrentPackage` answers.
 - **Locomotion**: within 4096 units of the player an actor walks a `sky-physics` capsule (the
   player's controller and speeds from `NPC_Default_MT`); further away it slides along the
-  navmesh and ticks every fourth frame. Path searches are budgeted per frame (4, and 2 ms for the
-  whole AI tick); an actor that sinks 128 units under its navmesh is put back. The renderer blends
+  navmesh and ticks every fourth frame. Path searches are resumable and budgeted per frame (4 new
+  searches and 4096 triangle expansions between them; a longer search carries on next frame), and
+  the whole AI tick stops starting actors after 2 ms; an actor that sinks 128 units under its navmesh is put back. The renderer blends
   `mt_idle`, `mt_walkforward` and `mt_runforward` by the actor's speed.
 
 Headless runs over the real data (`SKYRIM_DATA=... cargo test -p sky-game --release --test
@@ -336,8 +341,8 @@ ai_real -- --ignored --nocapture --test-threads 1`), time scale 240, 60 ticks pe
 
 | Run | Actors | AI tick p50 / p99 / max | Paths (mean search) | Under the navmesh (worst) |
 |---|---|---|---|---|
-| Bannered Mare, 08:00–24:00, capsules | 6 | 110 µs / 0.41 ms / 0.96 ms | 145 (5.1 µs) | 17 units, no rescues |
-| Whiterun exterior (7×7 cells), 06:00–18:00 | 32 | 6.5 µs / 7.5 µs / 0.25 ms | 44 (34 µs) | none |
+| Bannered Mare, 08:00–24:00, capsules | 6 | 109 µs / 0.40 ms / 0.96 ms | 145 (4.5 µs) | 17 units, no rescues |
+| Whiterun exterior (7×7 cells), 06:00–18:00 | 32 | 6.6 µs / 7.6 µs / 0.27 ms | 44 (35 µs) | none |
 
 In the Mare Hulda keeps `WhiterunInnkeeperPackage` (sandbox by the bar), Saadia takes her 9x12
 package at 09:00 and drops it at 21:00, Brenuin switches to `BrenuinMarketPackage14x5` at 14:00

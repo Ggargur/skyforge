@@ -154,13 +154,15 @@ pub fn load_navmesh(world: &World<'_>, id: GlobalFormId) -> Option<NavMeshData> 
             let n = Navm::decode(body, false).ok()?;
             let g = n.geometry.as_ref()?;
             let order = world.load_order();
-            Some(NavMeshData::from_geometry(id, g, |r: FormRef| {
+            // A mesh with non-finite vertices is not loaded.
+            NavMeshData::from_geometry(id, g, |r: FormRef| {
                 if r.is_null() {
                     None
                 } else {
                     order.resolve(info.plugin, r.raw()).ok()
                 }
-            }))
+            })
+            .ok()
         })?
         .ok()
         .flatten()
@@ -269,6 +271,20 @@ struct Placed {
 }
 
 impl RefCache {
+    /// References cached.
+    pub fn len(&self) -> usize {
+        self.refs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.refs.is_empty()
+    }
+
+    /// Forgets every reference (they are read again when asked).
+    pub fn clear(&mut self) {
+        self.refs.clear();
+    }
+
     fn get(&mut self, world: &World<'_>, id: GlobalFormId) -> Option<&Placed> {
         self.refs
             .entry(id)
@@ -390,6 +406,8 @@ pub struct AiDriver {
     cells: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     /// Draw scale of each actor.
     scales: HashMap<GlobalFormId, f32>,
+    /// Actors removed since the last tick, for the runtime to forget.
+    departed: Vec<GlobalFormId>,
 }
 
 impl AiDriver {
@@ -400,6 +418,7 @@ impl AiDriver {
             refs: RefCache::default(),
             cells: HashMap::new(),
             scales: HashMap::new(),
+            departed: Vec::new(),
         }
     }
 
@@ -420,16 +439,31 @@ impl AiDriver {
         }
     }
 
-    /// Drops a cell's navmeshes and the actors in it.
+    /// Drops a cell's navmeshes and the actors in it, and the cached
+    /// references (the next tick reads the ones still asked for); the
+    /// runtime forgets the actors' packages on the next tick.
     pub fn remove_cell(&mut self, cell: GlobalFormId) {
         if let Some(ids) = self.cells.remove(&cell) {
             for id in ids {
                 self.nav.remove(id);
             }
         }
-        self.ai.retain(|a| a.cell != Some(cell));
+        let departed = &mut self.departed;
+        self.ai.retain(|a| {
+            let keep = a.cell != Some(cell);
+            if !keep {
+                departed.push(a.reference);
+            }
+            keep
+        });
         let ai = &self.ai;
         self.scales.retain(|r, _| ai.actor(*r).is_some());
+        self.refs.clear();
+    }
+
+    /// References cached for the AI.
+    pub fn cached_refs(&self) -> usize {
+        self.refs.len()
     }
 
     pub fn has_cell(&self, cell: GlobalFormId) -> bool {
@@ -440,7 +474,9 @@ impl AiDriver {
     /// events to scripts after.
     pub fn tick(&mut self, f: AiFrame<'_, '_>) -> (Vec<AiEvent>, TickStats) {
         let mut runtime = f.runtime;
+        let departed = std::mem::take(&mut self.departed);
         if let Some(rt) = runtime.as_deref_mut() {
+            rt.forget_actor_packages(&departed);
             for a in rt.take_package_evaluations() {
                 self.ai.evaluate_package(a);
             }
@@ -500,6 +536,36 @@ mod tests {
             let front = m.transform_vector3(Vec3::Y);
             assert!((front.y.atan2(front.x) - yaw).abs() % std::f32::consts::TAU < 1e-4);
         }
+    }
+
+    #[test]
+    fn removing_a_cell_forgets_its_actors_and_the_cached_references() {
+        let cell = GlobalFormId::new(0, 0x10);
+        let other = GlobalFormId::new(0, 0x11);
+        let spec = |r: u32, c| ActorSpec {
+            reference: GlobalFormId::new(0, r),
+            packages: Vec::new(),
+            feet: Vec3::ZERO,
+            yaw: 0.0,
+            editor_cell: Some(c),
+            cell: Some(c),
+            capsule: sky_physics::PlayerConfig::default(),
+        };
+        let mut d = AiDriver::new(AiConfig::default());
+        for (c, r) in [(cell, 0x20), (other, 0x21)] {
+            d.add_cell(CellAi {
+                cell: c,
+                navmeshes: Vec::new(),
+                actors: vec![(spec(r, c), 1.0)],
+            });
+        }
+        d.refs.refs.insert(GlobalFormId::new(0, 0x30), None);
+        d.remove_cell(cell);
+        assert_eq!(d.cached_refs(), 0);
+        assert_eq!(d.departed, [GlobalFormId::new(0, 0x20)]);
+        assert!(d.ai.actor(GlobalFormId::new(0, 0x20)).is_none());
+        assert!(d.ai.actor(GlobalFormId::new(0, 0x21)).is_some());
+        assert_eq!(d.scales.len(), 1);
     }
 
     #[test]

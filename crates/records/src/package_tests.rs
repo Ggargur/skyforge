@@ -79,6 +79,8 @@ fn package_instance_decodes_schedule_values_and_round_trips() {
         sub(b"XNAM", &[0x20]),
     ];
     subs.extend(events());
+    // The owner quest comes after the events.
+    subs.push(sub(b"QNAM", &u32s(&[0x7A])));
     let bytes = rec(0x18959, &subs);
     let b = body(&bytes);
     let v = Pack::decode(b, false).expect("decode");
@@ -109,6 +111,7 @@ fn package_instance_decodes_schedule_values_and_round_trips() {
     ));
     assert_eq!(v.input_indexes, vec![0, 1, 2, 3]);
     assert_eq!(v.marker, Some(0x20));
+    assert_eq!(v.owner_quest, Some(FormRef(0x7A)));
     assert!(v.on_begin.is_some() && v.on_end.is_some() && v.on_change.is_some());
     assert!(v.unknown.iter().all(|s| &s.signature.0 == b"PDTO"));
     assert_eq!(Typed::Pack(v).subrecords_raw(), b.data());

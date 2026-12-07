@@ -941,6 +941,20 @@ impl Runtime {
         std::mem::take(&mut lock(&self.shared).actors.evaluate)
     }
 
+    /// Drops the AI state of actors that left the loaded cells: their
+    /// current package and pending re-evaluations.
+    pub fn forget_actor_packages(&mut self, actors: &[GlobalFormId]) {
+        if actors.is_empty() {
+            return;
+        }
+        let gone: std::collections::HashSet<_> = actors.iter().copied().collect();
+        let mut st = lock(&self.shared);
+        for a in &gone {
+            st.actors.packages.remove(a);
+        }
+        st.actors.evaluate.retain(|a| !gone.contains(a));
+    }
+
     /// A reference's current position.
     pub fn position(&self, id: GlobalFormId) -> Option<[f32; 3]> {
         lock(&self.shared).reference(id).map(|r| r.position)
