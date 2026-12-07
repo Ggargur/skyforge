@@ -24,4 +24,5 @@ pub mod sink;
 pub mod sky;
 pub mod stream;
 pub mod travel;
+pub mod ui;
 pub mod water;

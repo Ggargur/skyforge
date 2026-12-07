@@ -73,6 +73,7 @@ use sky_game::sky::{
 };
 use sky_game::stream::StreamConfig;
 use sky_game::travel::{Arrival, SpaceKey, Travel, TravelConfig, Trip};
+use sky_game::ui::{KeyRoute, hud_state, route_key, ui_messages};
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
@@ -81,6 +82,7 @@ use sky_render::{
     Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
 use sky_runtime::{DefaultAction, Teleport};
+use sky_ui::{UiAssets, UiGpu, UiLayer, UiMouse};
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
@@ -200,6 +202,20 @@ struct Args {
     /// frame, as if activated (for smoke runs of doors and autosaves).
     #[arg(long)]
     door_at: Option<u64>,
+    /// Do not run the menus (`Interface/*.swf` through Ruffle): no HUD,
+    /// notifications or message boxes (they are logged instead).
+    #[arg(long)]
+    no_ui: bool,
+    /// Show a message box with this text once the menus are up (for smoke
+    /// runs of the message box and its input).
+    #[arg(long)]
+    ui_message: Option<String>,
+    /// Write the presented frame with this number to `--screenshot`.
+    #[arg(long, requires = "screenshot")]
+    screenshot_at: Option<u64>,
+    /// PNG file for `--screenshot-at`.
+    #[arg(long)]
+    screenshot: Option<PathBuf>,
 }
 
 /// Saving and loading (see [`sky_game::saves`]).
@@ -533,6 +549,16 @@ struct App {
     audio: Option<GameAudio<Engine>>,
     audio_backend: Backend,
     saves: Saves,
+    /// The menus over the frame; none until the VFS is known, or with
+    /// `--no-ui` or after they failed to load.
+    ui: Option<UiLayer>,
+    ui_on: bool,
+    /// `--ui-message`, shown once the menus are up.
+    ui_message: Option<String>,
+    /// The mouse cursor in window pixels.
+    cursor: (f64, f64),
+    /// `--screenshot-at` and `--screenshot`.
+    screenshot: Option<(u64, PathBuf)>,
     error: Option<anyhow::Error>,
 }
 
@@ -588,6 +614,10 @@ impl App {
             config.view_formats.push(view_format);
         }
         config.present_mode = wgpu::PresentMode::AutoVsync;
+        // For `--screenshot`.
+        if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            config.usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         surface.configure(&gpu.device, &config);
         let renderer = Renderer::new(&gpu, view_format, self.space);
         if !renderer.bc_supported {
@@ -1406,6 +1436,7 @@ impl App {
         self.update_travel(dt);
         self.update_lod();
         self.update_scripts(dt);
+        self.update_ui_messages();
         self.update_ai(dt);
         self.update_audio(dt);
         self.go();
@@ -1495,6 +1526,7 @@ impl App {
 
     /// Renders and presents the frame `tick` prepared.
     fn draw(&mut self, dt: f32, fade: f32) {
+        self.update_ui(dt);
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
@@ -1590,6 +1622,17 @@ impl App {
                 faded_color(self.clear, fade)
             },
         );
+        if let Some(ui) = self.ui.as_mut() {
+            ui.render(&view);
+        }
+        if let Some((at, path)) = &self.screenshot
+            && *at == self.total_frames
+        {
+            match screenshot(&gfx.gpu, &frame.texture, path) {
+                Ok(()) => eprintln!("screenshot: {}", path.display()),
+                Err(e) => eprintln!("screenshot: {e:#}"),
+            }
+        }
         gfx.window.pre_present_notify();
         gfx.gpu.queue.present(frame);
         if !self.first_frame {
@@ -1655,6 +1698,80 @@ impl App {
             ));
             self.frames = 0;
             self.title_at = now;
+        }
+    }
+
+    /// Starts the menus once the window and the game's files are there.
+    fn ensure_ui(&mut self) {
+        if self.ui.is_some() || !self.ui_on {
+            return;
+        }
+        let (Some(gfx), Some(vfs)) = (&self.gfx, &self.vfs) else {
+            return;
+        };
+        let g = &gfx.gpu;
+        let ui_gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
+        let size = (gfx.config.width, gfx.config.height);
+        let t = Instant::now();
+        match UiLayer::new(
+            UiAssets::from_vfs(Arc::clone(vfs)),
+            Some((ui_gpu, gfx.view_format)),
+            size,
+        ) {
+            Ok(ui) => {
+                eprintln!("ui: HUD and message box loaded in {:.2?}", t.elapsed());
+                self.ui = Some(ui);
+            }
+            Err(e) => {
+                eprintln!("ui: menus off: {e}");
+                self.ui_on = false;
+            }
+        }
+    }
+
+    /// The scripts' notifications and message boxes, to the menus (or the
+    /// log without them).
+    fn update_ui_messages(&mut self) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let m = ui_messages(rt.take_messages());
+        for text in &m.notifications {
+            match self.ui.as_mut() {
+                Some(ui) => ui.notify(text),
+                None => eprintln!("notification: {text}"),
+            }
+        }
+        for text in &m.message_boxes {
+            match self.ui.as_mut() {
+                Some(ui) => ui.message(text, &[]),
+                None => eprintln!("message box: {text}"),
+            }
+        }
+    }
+
+    /// The HUD follows the game; the menus run for `dt`.
+    fn update_ui(&mut self, dt: f32) {
+        self.ensure_ui();
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
+        if let Some(text) = self.ui_message.take() {
+            ui.message(&text, &[]);
+        }
+        let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
+        ui.update(Duration::from_secs_f32(dt), &state);
+        for a in ui.take_answers() {
+            eprintln!(
+                "message box: {:?} answered {:?}",
+                a.request.text,
+                a.request.buttons[a.button.min(a.request.buttons.len() - 1)]
+            );
+        }
+        if ui.wants_input() {
+            // Movement keys held when the menu opened are let go.
+            self.input = MoveInput::default();
         }
     }
 
@@ -1884,6 +2001,17 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode, pressed: bool, repeat: bool, el: &ActiveEventLoop) {
+        let menu_open = self.ui.as_ref().is_some_and(UiLayer::wants_input);
+        match route_key(menu_open, code) {
+            KeyRoute::Game => {}
+            KeyRoute::Menu(k) => {
+                if let Some(ui) = self.ui.as_mut() {
+                    ui.key(k, pressed);
+                }
+                return;
+            }
+            KeyRoute::Dropped => return,
+        }
         let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
         match apply_key(&mut self.input, code, pressed, repeat, walking) {
             KeyAction::None => {}
@@ -1923,6 +2051,9 @@ impl ApplicationHandler for App {
                     g.config.width = size.width;
                     g.config.height = size.height;
                     g.surface.configure(&g.gpu.device, &g.config);
+                    if let Some(ui) = self.ui.as_mut() {
+                        ui.resize(size.width, size.height);
+                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -1930,8 +2061,28 @@ impl ApplicationHandler for App {
                     self.key(code, event.state == ElementState::Pressed, event.repeat, el);
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = (position.x, position.y);
+                if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
+                    ui.mouse(UiMouse::Move {
+                        x: position.x,
+                        y: position.y,
+                    });
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
-                if matches!(button, MouseButton::Left | MouseButton::Right) {
+                let (x, y) = self.cursor;
+                if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
+                    // A menu takes the mouse: no looking around.
+                    self.looking = false;
+                    if button == MouseButton::Left {
+                        ui.mouse(if state == ElementState::Pressed {
+                            UiMouse::Down { x, y }
+                        } else {
+                            UiMouse::Up { x, y }
+                        });
+                    }
+                } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                     self.looking = state == ElementState::Pressed;
                 }
             }
@@ -2153,6 +2304,11 @@ fn main() -> Result<()> {
             load_at: args.quickload_at,
             door_at: args.door_at,
         },
+        ui: None,
+        ui_on: !args.no_ui,
+        ui_message: args.ui_message,
+        cursor: (0.0, 0.0),
+        screenshot: args.screenshot_at.zip(args.screenshot),
         error: None,
     };
     event_loop.run_app(&mut app)?;
@@ -2164,6 +2320,15 @@ fn main() -> Result<()> {
     }
     if let Some(a) = &app.audio {
         eprintln!("{}", a.report());
+    }
+    if let Some(ui) = &app.ui {
+        let t = ui.timings();
+        eprintln!(
+            "ui: per frame (last {} frames) mean {:.3?}, max {:.3?}",
+            sky_ui::UiTimings::WINDOW,
+            t.mean,
+            t.max
+        );
     }
     if !app.tick_times.is_empty() {
         let mut t: Vec<Duration> = std::mem::take(&mut app.tick_times).into();
@@ -2187,4 +2352,32 @@ fn main() -> Result<()> {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Writes the surface `texture` (the frame about to be presented) as a PNG.
+fn screenshot(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) -> Result<()> {
+    let format = texture.format().remove_srgb_suffix();
+    let bgra = format == wgpu::TextureFormat::Bgra8Unorm;
+    if !bgra && format != wgpu::TextureFormat::Rgba8Unorm {
+        bail!("surface format {:?} not supported", texture.format());
+    }
+    if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+        bail!("the surface cannot be copied from");
+    }
+    let mut rgba = sky_ui::gpu::read_rgba(&gpu.device, &gpu.queue, texture)?;
+    for p in rgba.as_chunks_mut::<4>().0 {
+        if bgra {
+            p.swap(0, 2);
+        }
+        p[3] = 255;
+    }
+    let f = std::fs::File::create(path)?;
+    let mut e = png::Encoder::new(
+        std::io::BufWriter::new(f),
+        texture.width(),
+        texture.height(),
+    );
+    e.set_color(png::ColorType::Rgba);
+    e.write_header()?.write_image_data(&rgba)?;
+    Ok(())
 }

@@ -1,0 +1,27 @@
+[package]
+name = "sky-ui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The game's Scaleform menus (Interface/*.swf) run by the Ruffle Flash player: the AS2 bridge, fonts from fontconfig.txt, wgpu overlay, HUD and message box"
+
+[dependencies]
+sky-vfs = { path = "../vfs" }
+thiserror = { workspace = true }
+flate2 = { workspace = true }
+wgpu = "30.0.2"
+# Ruffle is not on crates.io: pinned to the nightly-2026-12-07 tag, which
+# uses our wgpu (30.0.2). MIT OR Apache-2.0.
+ruffle_core = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed", default-features = false }
+ruffle_render = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed" }
+ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed" }
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+url = "2"
+async-channel = "2"
+encoding_rs = "0.8"
+swf = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed" }
+
+[dev-dependencies]
+pollster = "0.4"
+png = "0.18"
+sky-render = { path = "../render" }

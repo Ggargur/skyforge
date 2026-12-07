@@ -35,6 +35,8 @@ sky-hkx = { path = "../hkx" }
 sky-conditions = { path = "../conditions" }
 sky-audio = { path = "../audio" }
 sky-save = { path = "../save" }
+sky-ui = { path = "../ui" }
+png = "0.18"
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.34.3"
