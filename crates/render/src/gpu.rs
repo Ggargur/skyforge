@@ -366,7 +366,7 @@ impl SkinnedPass {
 
     fn set_palette(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bones: &[glam::Mat4]) {
         let limit =
-            device.limits().max_storage_buffer_binding_size as u64 / size_of::<glam::Mat4>() as u64;
+            device.limits().max_storage_buffer_binding_size / size_of::<glam::Mat4>() as u64;
         let need = bones.len() as u64;
         let capacity = palette_capacity(self.palette_capacity, need, limit);
         if capacity != self.palette_capacity {
