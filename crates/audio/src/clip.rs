@@ -115,7 +115,10 @@ impl AsRef<[u8]> for Tail {
 
 enum Inner {
     /// WAV decodes in one go; it is handed out in blocks.
-    Pcm { samples: Vec<f32>, at: usize },
+    Pcm {
+        samples: Vec<f32>,
+        at: usize,
+    },
     Xwm(Box<XwmDecoder<Tail>>),
 }
 
@@ -230,7 +233,10 @@ mod tests {
     fn probes_and_decodes_wav_inside_fuz() {
         let b = fuz(&wav(&[16384; 10000]));
         let i = probe(&b).unwrap();
-        assert_eq!((i.kind, i.audio, i.frames, i.channels), (Kind::Fuz, Kind::Wav, 10000, 1));
+        assert_eq!(
+            (i.kind, i.audio, i.frames, i.channels),
+            (Kind::Fuz, Kind::Wav, 10000, 1)
+        );
         assert!((i.seconds() - 1.25).abs() < 1e-9);
         let c = decode(&b).unwrap();
         assert_eq!(c.frames(), 10000);

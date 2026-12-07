@@ -378,7 +378,10 @@ impl Mixer {
         };
         // Equal-power pan law.
         let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-        [g * a.cos() * std::f32::consts::SQRT_2, g * a.sin() * std::f32::consts::SQRT_2]
+        [
+            g * a.cos() * std::f32::consts::SQRT_2,
+            g * a.sin() * std::f32::consts::SQRT_2,
+        ]
     }
 
     /// Renders `out.len() / 2` stereo frames (interleaved), replacing `out`.
@@ -636,7 +639,10 @@ mod tests {
         tx.send(Command::StopAll).unwrap();
         tx.send(play(2, [0.0, 5.0, 0.0])).unwrap();
         let out = render(&mut m, 4);
-        assert!((out[0] - 1.0).abs() < 1e-5 && (out[1] - 1.0).abs() < 1e-5, "{out:?}");
+        assert!(
+            (out[0] - 1.0).abs() < 1e-5 && (out[1] - 1.0).abs() < 1e-5,
+            "{out:?}"
+        );
         tx.send(Command::StopAll).unwrap();
         tx.send(play(3, [-2000.0, 0.0, 0.0])).unwrap();
         assert!(render(&mut m, 4).iter().all(|&s| s == 0.0));

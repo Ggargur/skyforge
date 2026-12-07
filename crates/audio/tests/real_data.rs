@@ -114,7 +114,10 @@ fn every_vanilla_sound_decodes() {
         );
     }
     println!("longest: {:.1} s {}", t.longest.0, t.longest.1);
-    println!("{} files decode one WMA frame short of their dpds total", t.short);
+    println!(
+        "{} files decode one WMA frame short of their dpds total",
+        t.short
+    );
     for f in t.failures.iter().take(20) {
         println!("FAIL {f}");
     }

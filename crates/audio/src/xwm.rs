@@ -36,7 +36,8 @@ impl<'a> Xwm<'a> {
             return Err(AudioError::Format("RIFF form is not XWMA"));
         }
         let find = |id: &[u8; 4]| list.iter().find(|c| &c.id == id).map(|c| c.data);
-        let format = WaveFormat::parse(find(b"fmt ").ok_or(AudioError::Format("xWMA without fmt"))?)?;
+        let format =
+            WaveFormat::parse(find(b"fmt ").ok_or(AudioError::Format("xWMA without fmt"))?)?;
         if format.tag != TAG_WMAV2 && format.tag != TAG_WMAV1 {
             return Err(AudioError::Unsupported(format!(
                 "xWMA format tag {:#06x}",
@@ -44,7 +45,9 @@ impl<'a> Xwm<'a> {
             )));
         }
         if format.block_align == 0 || format.channels > 2 {
-            return Err(AudioError::Format("xWMA with zero block align or >2 channels"));
+            return Err(AudioError::Format(
+                "xWMA with zero block align or >2 channels",
+            ));
         }
         let decoded_bytes = find(b"dpds")
             .map(|d| (0..d.len() / 4).map(|i| u32_at(d, 4 * i)).collect())
@@ -173,7 +176,9 @@ impl<B: AsRef<[u8]>> XwmDecoder<B> {
                 continue;
             }
             let AudioPlanes::Float(planes) = block.planes else {
-                return Err(AudioError::Decode("WMA decoder gave integer samples".into()));
+                return Err(AudioError::Decode(
+                    "WMA decoder gave integer samples".into(),
+                ));
             };
             let base = out.len();
             out.resize(base + frames * self.channels, 0.0);
@@ -218,7 +223,10 @@ mod tests {
 
     #[test]
     fn parses_chunks_and_frames_from_dpds() {
-        let dpds: Vec<u8> = [16384u32, 32768].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let dpds: Vec<u8> = [16384u32, 32768]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
         let b = riff(
             b"XWMA",
             &[

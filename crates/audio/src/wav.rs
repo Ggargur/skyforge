@@ -129,7 +129,9 @@ impl<'a> Wav<'a> {
     ) -> Result<Vec<f32>> {
         let align = usize::from(self.format.block_align);
         if align == 0 || ch == 0 || ch > 2 {
-            return Err(AudioError::Format("ADPCM with zero block align or >2 channels"));
+            return Err(AudioError::Format(
+                "ADPCM with zero block align or >2 channels",
+            ));
         }
         let mut pcm = Vec::with_capacity(self.frames() * ch);
         for b in self.data.chunks(align) {
@@ -361,7 +363,10 @@ mod tests {
             let align = bits / 8;
             let b = riff(
                 b"WAVE",
-                &[(b"fmt ", &fmt(tag, 1, 8000, align, bits, &[])), (b"data", &data)],
+                &[
+                    (b"fmt ", &fmt(tag, 1, 8000, align, bits, &[])),
+                    (b"data", &data),
+                ],
             );
             let w = Wav::parse(&b).unwrap();
             assert_eq!(w.frames(), 1, "{tag} {bits}");
@@ -386,7 +391,10 @@ mod tests {
 
     #[test]
     fn unsupported_and_missing_chunks_are_errors() {
-        let b = riff(b"WAVE", &[(b"fmt ", &fmt(0x55, 1, 8000, 1, 0, &[])), (b"data", &[0])]);
+        let b = riff(
+            b"WAVE",
+            &[(b"fmt ", &fmt(0x55, 1, 8000, 1, 0, &[])), (b"data", &[0])],
+        );
         assert!(matches!(
             Wav::parse(&b).unwrap().decode(),
             Err(AudioError::Unsupported(_))

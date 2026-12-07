@@ -18,7 +18,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::clip::{Clip, Decoder, probe};
-use crate::mixer::{Command, Listener, MixEvent, MixStats, Mixer, PlayParams, Source, StreamSource, VoiceId};
+use crate::mixer::{
+    Command, Listener, MixEvent, MixStats, Mixer, PlayParams, Source, StreamSource, VoiceId,
+};
 
 /// Reads a file by path (from the VFS); `None` when missing.
 pub type Reader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
@@ -189,7 +191,12 @@ impl Engine {
                 output = Some(null_output(m));
             }
             Backend::Manual => {
-                manual = Some(Mixer::new(sample_rate, rx.take().unwrap(), etx, mix_stats.clone()));
+                manual = Some(Mixer::new(
+                    sample_rate,
+                    rx.take().unwrap(),
+                    etx,
+                    mix_stats.clone(),
+                ));
             }
             Backend::Device => {}
         }
@@ -578,7 +585,11 @@ fn device_output(_: Receiver<Command>, _: Sender<MixEvent>, _: Arc<MixStats>) ->
 }
 
 #[cfg(feature = "device")]
-fn device_output(rx: Receiver<Command>, events: Sender<MixEvent>, stats: Arc<MixStats>) -> DeviceResult {
+fn device_output(
+    rx: Receiver<Command>,
+    events: Sender<MixEvent>,
+    stats: Arc<MixStats>,
+) -> DeviceResult {
     crate::device::open(rx, events, stats).map(|(stop, thread, rate)| {
         (
             Output {
@@ -655,8 +666,14 @@ mod tests {
         let b = e.play("sound/bad.wav", PlayParams::default());
         let ev = e.wait_loaded(Duration::from_secs(5));
         assert_eq!(ev.len(), 2);
-        assert!(ev.iter().any(|x| matches!(x, Event::Failed(i, _) if *i == a)));
-        assert!(ev.iter().any(|x| matches!(x, Event::Failed(i, _) if *i == b)));
+        assert!(
+            ev.iter()
+                .any(|x| matches!(x, Event::Failed(i, _) if *i == a))
+        );
+        assert!(
+            ev.iter()
+                .any(|x| matches!(x, Event::Failed(i, _) if *i == b))
+        );
         assert_eq!(e.active_voices(), 0);
     }
 
@@ -677,7 +694,11 @@ mod tests {
         let mut loud = 0;
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(2));
-            loud += e.render(100).iter().filter(|&&s| (s - 0.25).abs() < 1e-6).count();
+            loud += e
+                .render(100)
+                .iter()
+                .filter(|&&s| (s - 0.25).abs() < 1e-6)
+                .count();
         }
         assert!(loud > 8000, "{loud}");
         assert!(e.is_active(id));

@@ -48,7 +48,10 @@ mod tests {
         b.extend([7, 8, 9]);
         b.extend(b"RIFF");
         let f = Fuz::parse(&b).unwrap();
-        assert_eq!((f.version, f.lip, f.audio), (1, &[7u8, 8, 9][..], &b"RIFF"[..]));
+        assert_eq!(
+            (f.version, f.lip, f.audio),
+            (1, &[7u8, 8, 9][..], &b"RIFF"[..])
+        );
         assert_eq!(f.audio_offset(), 15);
     }
 
