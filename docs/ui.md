@@ -4,8 +4,8 @@ Skyrim's menus are Flash movies (`Interface/*.swf`) that the original plays
 with Scaleform. Skyforge plays the same files with
 [Ruffle](https://ruffle.rs), an open-source Flash player (MIT OR Apache-2.0).
 
-So far two menus run: the HUD and the message box. Inventory, map, dialogue
-and the rest are not done.
+So far three menus run: the HUD, the message box and the dialogue menu (see
+[Dialogue](dialogue.md)). Inventory, map and the rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
 come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,

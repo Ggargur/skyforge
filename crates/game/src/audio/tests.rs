@@ -1067,3 +1067,36 @@ fn engine_output_mixes_a_game_sound() {
     a.update(frame(Vec3::ZERO, &[], None));
     assert_eq!(a.ended, vec![7]);
 }
+
+#[test]
+fn speech_plays_at_the_speaker_and_reports_how_it_ended() {
+    let mut a = audio();
+    let said = a.speak(
+        "sound/voice/p.esm/femalenord/q_t_00012345_1.fuz",
+        [10.0, 20.0, 30.0],
+    );
+    let (path, params) = &a.out.playing[&said];
+    assert_eq!(path, "sound/voice/p.esm/femalenord/q_t_00012345_1.fuz");
+    assert_eq!(params.position, Some([10.0, 20.0, 30.0]));
+    assert!(!params.looping);
+    a.update(frame(Vec3::ZERO, &[], None));
+    assert_eq!(a.take_speech_ended(), vec![]);
+    a.out.finish(said);
+    a.update(frame(Vec3::ZERO, &[], None));
+    assert_eq!(a.take_speech_ended(), vec![(said, true)]);
+    assert_eq!(a.take_speech_ended(), vec![]);
+
+    // A file that cannot be read.
+    let missing = a.speak("sound/voice/p.esm/femalenord/none.fuz", [0.0; 3]);
+    a.out.playing.remove(&missing);
+    a.out.events.push(Event::Failed(missing, "no file".into()));
+    a.update(frame(Vec3::ZERO, &[], None));
+    assert_eq!(a.take_speech_ended(), vec![(missing, false)]);
+
+    // Cutting a line off is not reported: the caller did it.
+    let cut = a.speak("sound/voice/p.esm/femalenord/cut.fuz", [0.0; 3]);
+    a.stop_speech(cut);
+    a.update(frame(Vec3::ZERO, &[], None));
+    assert_eq!(a.out.stopped, vec![cut]);
+    assert_eq!(a.take_speech_ended(), vec![]);
+}

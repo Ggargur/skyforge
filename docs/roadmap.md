@@ -50,7 +50,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
 | AI | Packages, procedures, furniture, travel through doors | Door animation, ownership (#84) |
 | Combat | Melee, actor values, blocking | Magic, archery, perks, sneak, crime (#103) |
-| Dialogue | — | Topics, responses, voice, lip sync (#118) |
+| Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 
 ## 5. Audio, UI, saves — first parts done
 

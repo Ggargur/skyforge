@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use sky_esp::{Signature, Subrecords};
 use sky_loadorder::GlobalFormId;
 use sky_records::field::decode_lstring;
-use sky_records::{StringTable, StringTables};
+use sky_records::{LString, StringTable, StringTables};
 use sky_vfs::Vfs;
 use sky_world::{CellSpace, DoorLink, World};
 
@@ -79,6 +79,14 @@ impl Names {
     /// The `FULL` name of the winning record of `id`.
     pub fn full(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {
         self.text(world, id, *b"FULL")
+    }
+
+    /// String `id` of `table` of the plugin at load-order position
+    /// `plugin` (dialogue texts, which the runtime keeps as ids).
+    pub fn table_text(&self, plugin: usize, id: u32, table: StringTable) -> Option<String> {
+        LString::Id { id, table }
+            .resolve(self.tables.get(&plugin)?)
+            .map(str::to_owned)
     }
 
     /// A localized text field `sig` of the winning record of `id`.

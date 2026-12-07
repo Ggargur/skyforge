@@ -183,6 +183,7 @@ impl Game {
 fn hulda_greets_and_offers_her_topics_on_a_new_game() {
     let Some(mut g) = new_game() else { return };
     let hulda = g.actor("Hulda");
+    eprintln!("Hulda is reference {:08x}", hulda.local_id());
     let t = Instant::now();
     let greeting = g.rt.dialogue_start(hulda);
     eprintln!("greeting in {:?}: {:?}", t.elapsed(), g.lines(&greeting));
