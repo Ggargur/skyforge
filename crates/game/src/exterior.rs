@@ -439,6 +439,20 @@ impl ExteriorStream {
         grids
     }
 
+    /// Cells whose full-detail landscape is in the scene (none while
+    /// detached): distant LOD is hidden under them. A cell without
+    /// landscape keeps its LOD, so the ground never opens.
+    pub fn lod_hidden_cells(&self) -> HashSet<Grid> {
+        if !self.attached {
+            return HashSet::new();
+        }
+        self.cells
+            .iter()
+            .filter(|(_, c)| c.terrain.is_some())
+            .map(|(g, _)| *g)
+            .collect()
+    }
+
     /// References of every loaded cell, for [`ScriptHost::warm`].
     pub fn reference_ids(&self) -> Vec<GlobalFormId> {
         self.cells

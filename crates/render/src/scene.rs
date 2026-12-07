@@ -52,10 +52,13 @@ use crate::skin::{
 use crate::texture::TextureUpload;
 use sky_hkx::AnimationContainer;
 
+#[path = "scene_lod.rs"]
+mod lod;
 #[path = "scene_terrain.rs"]
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
+pub use lod::LOD_UPLOADS_PER_UPDATE;
 
 /// Animated actors farther than this from the camera (game units, about
 /// one exterior cell) are not re-posed; they keep their last pose. A
@@ -297,6 +300,7 @@ pub struct Scene {
     failures: Vec<(String, String)>,
     terrain: terrain::TerrainState,
     water: water::WaterState,
+    lod: lod::LodState,
     picks: HashMap<String, Arc<PickMesh>>,
     prefetch_models: HashSet<String>,
     prefetch_textures: HashSet<String>,
@@ -388,6 +392,7 @@ impl Scene {
             failures: Vec::new(),
             terrain: terrain::TerrainState::default(),
             water: water::WaterState::default(),
+            lod: lod::LodState::default(),
             picks: HashMap::new(),
             prefetch_models: HashSet::new(),
             prefetch_textures: HashSet::new(),
@@ -832,6 +837,7 @@ impl Scene {
         r.refresh_materials(touched);
         self.update_terrain(r);
         self.update_water(r);
+        self.update_lod(r);
         self.touch_and_restream(r);
         self.evict(r);
         if self.actors_dirty {

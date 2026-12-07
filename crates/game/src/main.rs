@@ -29,6 +29,10 @@
 //! the frame to black until it is resident. The time from E to the swap
 //! and to the first destination frame is logged.
 //!
+//! Exteriors draw distant LOD (terrain, water and objects from
+//! `meshes/terrain/<world>`) beyond the loaded cells, streamed on worker
+//! threads; `--no-lod` turns it off.
+//!
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
 
@@ -48,6 +52,7 @@ use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::keys::{KeyAction, apply_key};
 use sky_game::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
+use sky_game::lod::{LodConfig, LodStream};
 use sky_game::names::{DEFAULT_LANGUAGE, Names};
 use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
 use sky_game::pick::{CollisionRays, NoCollision};
@@ -161,6 +166,9 @@ struct Args {
     /// their records place them.
     #[arg(long)]
     no_ai: bool,
+    /// Do not draw distant LOD: nothing shows beyond the loaded cells.
+    #[arg(long)]
+    no_lod: bool,
 }
 
 /// The script runtime's side of the viewer.
@@ -463,7 +471,22 @@ struct App {
     failures_logged_cells: usize,
     /// [`Travel::failure_count`] already logged.
     travel_failures_logged: usize,
+    /// Distant LOD (off with `--no-lod`).
+    lod: LodView,
     error: Option<anyhow::Error>,
+}
+
+/// The viewer's distant LOD: the stream of the worldspace the camera is
+/// in (kept across worldspaces drawing the same LOD, e.g. `Tamriel` and
+/// `WhiterunWorld`), none in interiors.
+struct LodView {
+    on: bool,
+    stream: Option<LodStream>,
+    /// The worldspace the stream was picked for.
+    space: Option<GlobalFormId>,
+    /// When the stream was opened or last moved, until it settled.
+    since: Option<Instant>,
+    failures_logged: usize,
 }
 
 impl App {
@@ -886,6 +909,78 @@ impl App {
         }
     }
 
+    /// Streams the distant LOD of the worldspace the camera is in (blocks
+    /// load on workers and swap in whole groups, so nothing pops open),
+    /// hidden under the cells drawn at full detail.
+    fn update_lod(&mut self) {
+        let (Some(travel), Some(scene), Some(world), Some(vfs)) = (
+            self.travel.as_ref(),
+            self.scene.as_mut(),
+            self.world.as_ref(),
+            self.vfs.as_ref(),
+        ) else {
+            return;
+        };
+        let lod = &mut self.lod;
+        let here = match travel.current() {
+            SpaceKey::Exterior(ws) if lod.on => Some(ws),
+            _ => None,
+        };
+        if here != lod.space {
+            lod.space = here;
+            // The same LOD (a child worldspace inheriting its parent's)
+            // keeps the stream and its blocks.
+            let source = here.and_then(|ws| sky_game::lod::source(world, vfs, ws));
+            let same = matches!((&source, &lod.stream), (Some(s), Some(l)) if s.world.eq_ignore_ascii_case(l.world()));
+            if !same {
+                if let Some(mut old) = lod.stream.take() {
+                    old.clear(scene);
+                }
+                if let Some(s) = source {
+                    let cfg = LodConfig {
+                        distances: LodConfig::default()
+                            .distances
+                            .covering(self.stream_config.unload_distance),
+                        ..LodConfig::default()
+                    };
+                    eprintln!("lod: drawing {}'s distant LOD", s.world);
+                    lod.stream = Some(LodStream::new(
+                        Arc::clone(vfs),
+                        &s.world,
+                        s.settings,
+                        s.water,
+                        cfg,
+                        self.threads.clamp(1, 2),
+                    ));
+                    lod.failures_logged = 0;
+                }
+            }
+        }
+        let Some(stream) = lod.stream.as_mut() else {
+            return;
+        };
+        let hidden = travel
+            .exterior()
+            .map(|e| e.lod_hidden_cells())
+            .unwrap_or_default();
+        let before = Instant::now();
+        stream.update(scene, self.camera.position, &hidden);
+        if !stream.settled() {
+            lod.since.get_or_insert(before);
+        } else if let Some(t) = lod.since {
+            lod.since = None;
+            eprintln!(
+                "lod: {} blocks shown, settled in {:.2?}",
+                stream.shown().len(),
+                t.elapsed()
+            );
+        }
+        for (b, e) in stream.failures().iter().skip(lod.failures_logged) {
+            eprintln!("lod: block {b:?}: {e}");
+        }
+        lod.failures_logged = stream.failures().len();
+    }
+
     fn start_ai(&mut self, world: &Arc<sky_world::World<'static>>, physics: PhysicsData) {
         if !self.ai_on {
             return;
@@ -1125,6 +1220,7 @@ impl App {
         let work = Instant::now();
         self.move_player(dt);
         self.update_travel(dt);
+        self.update_lod();
         self.update_scripts(dt);
         self.update_ai(dt);
         self.go();
@@ -1603,6 +1699,13 @@ fn main() -> Result<()> {
         failures_logged: 0,
         failures_logged_cells: 0,
         travel_failures_logged: 0,
+        lod: LodView {
+            on: !args.no_lod,
+            stream: None,
+            space: None,
+            since: None,
+            failures_logged: 0,
+        },
         error: None,
     };
     event_loop.run_app(&mut app)?;
