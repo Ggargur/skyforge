@@ -85,7 +85,8 @@ impl Side {
 /// One marker in world space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Marker {
-    /// Where the user's feet go.
+    /// Where the user's feet (the skeleton's root) go: on the floor, also
+    /// for a seat or a bed, whose height the furniture clips carry.
     pub at: Vec3,
     /// The user's heading (radians counter-clockwise from +x).
     pub yaw: f32,
@@ -165,8 +166,16 @@ impl Furniture {
                 let kind = MarkerUse::from_animation_type(m.animation_type)?;
                 let heading = rz + m.heading;
                 let yaw = std::f32::consts::FRAC_PI_2 - heading;
+                // The marker's height is the seat or mattress (34 on a
+                // chair, 37 on a bed, 9.5 on a bedroll, 0 at a workbench),
+                // but the furniture clips already carry it: their root
+                // stays on the floor (no vertical root motion) with the
+                // pelvis at seat height. The user's root stays at the
+                // reference's height.
+                let mut at = to_world(m.offset);
+                at.z = position.z;
                 Some(Marker::new(
-                    to_world(m.offset),
+                    at,
                     yaw,
                     kind,
                     Side::from_entry_bits(m.entry_bits),
@@ -469,6 +478,27 @@ mod tests {
                 .abs_diff_eq(Vec3::new(-ENTRY_DISTANCE, 0.0, 0.0), 1e-3)
         );
         // Unknown animation types are left out.
+        // Seat and mattress heights stay out of the user's root: the clips
+        // lift the body (issue #105).
+        let chair = Furniture::place(
+            gid(4),
+            Vec3::new(0.0, 0.0, 50.0),
+            [0.0; 3],
+            2.0,
+            &[ModelMarker {
+                offset: Vec3::new(0.0, -10.0, 34.0),
+                heading: 0.0,
+                animation_type: 1,
+                entry_bits: 1,
+            }],
+        );
+        assert!(
+            chair.markers[0]
+                .at
+                .abs_diff_eq(Vec3::new(0.0, -20.0, 50.0), 1e-3),
+            "{}",
+            chair.markers[0].at
+        );
         let none = Furniture::place(
             gid(3),
             Vec3::ZERO,

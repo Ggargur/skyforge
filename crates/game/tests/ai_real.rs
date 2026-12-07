@@ -314,7 +314,9 @@ fn bannered_mare_npcs_follow_their_packages() {
         hulda.package().map(|p| p.edid.as_str()),
         Some("WhiterunInnkeeperPackage")
     );
-    assert!(hulda.has_capsule());
+    // A capsule, unless she holds a furniture pose (the body leaves the
+    // collision world while seated).
+    assert!(hulda.has_capsule() || hulda.pose().is_some());
     // Issue #78: people sit at the Mare's chairs and benches by day.
     let sat = r.users.get("Sit").map_or(0, |u| u.len());
     assert!(sat >= 2, "{sat} actors sat");
@@ -782,7 +784,8 @@ fn renders_npcs_on_furniture() {
         let a = driver.ai.actor(who).expect("actor");
         let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
         let lying = a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep);
-        let camera = if lying {
+        let side = Vec3::new(-facing.y, facing.x, 0.0);
+        let first = if lying {
             // From above, the marker's heading pointing up the picture:
             // the head lies toward the top or the bottom.
             FlyCamera {
@@ -793,7 +796,6 @@ fn renders_npcs_on_furniture() {
             }
         } else {
             // In front and a little to the side, looking down at it.
-            let side = Vec3::new(-facing.y, facing.x, 0.0);
             let off = (facing + side * 0.6).normalize();
             FlyCamera {
                 position: a.feet() + off * 150.0 + Vec3::Z * 140.0,
@@ -802,22 +804,35 @@ fn renders_npcs_on_furniture() {
                 ..FlyCamera::default()
             }
         };
+        // Level from the side, to see the body on its seat or mattress
+        // (issue #105).
+        let level = FlyCamera {
+            position: a.feet() + side * 160.0 + Vec3::Z * 50.0,
+            yaw: (-side.y).atan2(-side.x),
+            pitch: 0.0,
+            ..FlyCamera::default()
+        };
         // Brighter than the inn at night, to see the pose.
         let mut lighting = setup.lighting.clone();
         lighting.ambient_cube = None;
         lighting.ambient = lighting.ambient.max(Vec3::splat(0.75));
-        let plan = scene.frame_plan(camera.position);
-        renderer.render(
-            &target.view,
-            SIZE,
-            &camera,
-            &lighting,
-            &plan,
-            wgpu::Color::BLACK,
-        );
-        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
         let path = dir.join(format!("mare-{label}.png"));
-        save_png(&path, &px);
+        for (camera, path) in [
+            (first, path.clone()),
+            (level, dir.join(format!("mare-{label}-side.png"))),
+        ] {
+            let plan = scene.frame_plan(camera.position);
+            renderer.render(
+                &target.view,
+                SIZE,
+                &camera,
+                &lighting,
+                &plan,
+                wgpu::Color::BLACK,
+            );
+            let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+            save_png(&path, &px);
+        }
         eprintln!(
             "{} {who:?} {:?} at {:.0?} states {:?}: {}",
             bases_name(&world, &scene_records, who),
