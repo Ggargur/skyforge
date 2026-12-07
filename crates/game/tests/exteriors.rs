@@ -322,3 +322,29 @@ fn renders_whiterun_sky_at_hours() {
         &[6.0, 12.0, 19.0, 23.0],
     );
 }
+
+/// Renders the views in `$SKY_VIEWS` (`;`-separated `name x y z heading
+/// pitch`) of Tamriel at noon, for looking at a spot found in the data.
+#[test]
+#[ignore = "needs a GPU, SKYRIM_DATA and SKY_VIEWS"]
+fn renders_tamriel_views_from_env() {
+    let spec = std::env::var("SKY_VIEWS").expect("SKY_VIEWS not set");
+    let views: Vec<View> = spec
+        .split(';')
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            let f: Vec<&str> = s.split_whitespace().collect();
+            let n = |i: usize| f[i].parse::<f32>().expect("number");
+            View {
+                name: f[0].to_owned().leak(),
+                eye: Vec3::new(n(1), n(2), n(3)),
+                heading: n(4),
+                pitch: n(5),
+                sun: false,
+            }
+        })
+        .collect();
+    let first = views.first().expect("a view").eye;
+    let at = sky_world::grid_of(first.x, first.y);
+    render_views_at(&gpu(), at, &views, &[12.0]);
+}
