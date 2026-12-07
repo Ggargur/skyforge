@@ -14,7 +14,7 @@ use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, Place};
 use sky_game::boot::GameLog;
 use sky_game::exterior::load_cell_with_refs;
-use sky_game::live::{CellReader, LiveAi, LiveConfig, LiveFrame};
+use sky_game::live::{CellReader, LiveAi, LiveConfig, LiveFrame, ways_toward};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::assemble_interior;
 use sky_game::sink::RecordingScene;
@@ -125,17 +125,19 @@ fn records() -> CellReader {
             } else {
                 Vec::new()
             },
+            toward: Vec::new(),
         })
     })
 }
 
-fn live(reader: CellReader) -> LiveAi {
+fn live(reader: CellReader, patience: f32) -> LiveAi {
     LiveAi::new(
         LiveConfig {
             ai: AiConfig {
                 full_radius: 2000.0,
                 ..AiConfig::default()
             },
+            patience,
             ..LiveConfig::default()
         },
         reader,
@@ -229,6 +231,8 @@ struct Game {
     ai: LiveAi,
     here: SpaceKey,
     player: Vec3,
+    /// Where the player looks (zero: unknown).
+    view: Vec3,
     hour: f64,
 }
 
@@ -238,12 +242,26 @@ impl Game {
     }
 
     fn with(hour: f64, reader: CellReader) -> Game {
+        Game::build(hour, reader, true, 60.0)
+    }
+
+    /// The inn with no load door out; actors wait `patience` seconds for
+    /// one.
+    fn doorless(hour: f64, patience: f32) -> Game {
+        Game::build(hour, records(), false, patience)
+    }
+
+    fn build(hour: f64, reader: CellReader, doors: bool, patience: f32) -> Game {
         let world = doors_world().expect("door fixture");
         world.prepare_lookups();
         let mut host = host(&world);
-        let ai = live(reader);
+        let ai = live(reader, patience);
         ai.attach(&mut host);
-        host.cell_loaded(CellKey::Interior, inn_refs(&world));
+        let mut refs = inn_refs(&world);
+        if !doors {
+            refs.retain(|r| r.teleport.is_none());
+        }
+        host.cell_loaded(CellKey::Interior, refs);
         Game {
             world,
             host,
@@ -251,6 +269,7 @@ impl Game {
             ai,
             here: SpaceKey::Interior(gid(fx::INN)),
             player: Vec3::new(0.0, -100.0, 0.0),
+            view: Vec3::ZERO,
             hour,
         }
     }
@@ -285,6 +304,7 @@ impl Game {
             here: Some(self.here),
             cells: &cells,
             player: self.player,
+            view: self.view,
             dt,
             time: GameTime::from_days_since_start(self.hour / 24.0),
             ground_ready: &ready,
@@ -616,4 +636,94 @@ fn a_read_that_never_comes_does_not_hold_the_frame() {
     assert!(!g.running());
     assert!(!g.shown());
     assert!(g.host.is_held(gid(ACTOR)));
+}
+
+/// With no door out and the player near, she waits at work when her
+/// bed time comes; once the player has left, she goes to bed (unseen).
+#[test]
+fn waiting_for_a_door_she_goes_once_the_player_leaves() {
+    let mut g = Game::doorless(21.95, 60.0);
+    g.until(|g| g.running());
+    g.until(|g| g.hour > 22.01);
+    assert!(g.running(), "she waits in view");
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+    g.go_to_town();
+    g.player = Vec3::new(15000.0, -2000.0, 0.0);
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some_and(|w| w.at == BED));
+    assert_eq!(g.position(), Some(BED));
+    assert_eq!(g.cell(), Some(gid(fx::TOWN_CELL)));
+}
+
+/// Her cell unloads and loads again within one frame: the AI has it
+/// read already, and she shows again (not held for ever).
+#[test]
+fn a_cell_reloaded_within_a_frame_shows_its_actors_again() {
+    let mut g = Game::new(10.0);
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    g.host.cell_unloaded(CellKey::Interior);
+    let refs = inn_refs(&g.world);
+    g.host.cell_loaded(CellKey::Interior, refs);
+    g.frame();
+    g.frame();
+    assert!(!g.host.is_held(gid(ACTOR)));
+    assert!(g.shown());
+    assert_eq!(g.ai.stats().held, 0);
+}
+
+/// She walks into the next grid cell: the runtime's cell follows
+/// (`GetParentCell`).
+#[test]
+fn walking_into_another_grid_cell_moves_her_runtime_cell() {
+    let mut g = Game::new(23.0);
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.go_to_town();
+    g.until(|g| g.running());
+    assert_eq!(g.cell(), Some(gid(fx::TOWN_CELL)));
+    g.ai.driver
+        .ai
+        .teleport(gid(ACTOR), Vec3::new(9000.0, 9100.0, 0.0));
+    g.frame();
+    assert_eq!(g.cell(), Some(gid(fx::BROKEN_CELL)));
+}
+
+/// The spaces an interior is reached through, nearest first, out to the
+/// worldspace: the cellar's only door leads to the inn, whose door leads
+/// to the town (a door into either leads toward the cellar).
+#[test]
+fn an_interior_is_reached_through_the_spaces_its_doors_lead_to() {
+    let world = doors_world().expect("door fixture");
+    world.prepare_lookups();
+    let mut cache = std::collections::HashMap::new();
+    let town = SpaceKey::Exterior(gid(fx::TOWN));
+    let inn = SpaceKey::Interior(gid(fx::INN));
+    let cellar = SpaceKey::Interior(gid(fx::CELLAR));
+    assert_eq!(ways_toward(&world, cellar, &mut cache), [inn, town]);
+    let to_inn = ways_toward(&world, inn, &mut cache);
+    assert!(
+        to_inn.contains(&town) && to_inn.contains(&cellar),
+        "{to_inn:?}"
+    );
+    assert!(ways_toward(&world, town, &mut cache).is_empty());
+}
+
+/// No door out: once she waited, she goes to bed when the player looks
+/// away from her (far enough), never while seen.
+#[test]
+fn with_no_door_she_goes_once_unseen_after_waiting() {
+    let mut g = Game::doorless(21.99, 1.0);
+    g.player = Vec3::new(0.0, -2000.0, 0.0);
+    // Looking at her: she waits.
+    g.view = Vec3::Y;
+    g.until(|g| g.running());
+    for _ in 0..200 {
+        g.frame();
+    }
+    assert!(g.hour > 22.0);
+    assert!(g.running(), "seen, she stays");
+    // The player turns away.
+    g.view = -Vec3::Y;
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    assert_eq!(g.position(), Some(BED));
 }

@@ -121,6 +121,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 hidden_slots: p.hidden_slots,
                 weighted: p.weighted,
                 textures: p.textures.clone(),
+                shape_textures: p.shape_textures.clone(),
             })
             .collect(),
         skin_tone: a.skin_tone,
@@ -444,6 +445,7 @@ mod tests {
                 hidden_slots: 0,
                 weighted: true,
                 textures: Vec::new(),
+                shape_textures: Vec::new(),
             }],
             weight: 0.5,
             animation: None,
@@ -477,6 +479,7 @@ mod tests {
                 kind: sky_world::actors::PartKind::Head,
                 addon: None,
                 textures: vec![(0, "textures/eye.dds".into())],
+                shape_textures: Vec::new(),
                 tri: None,
             }],
             skin_tone: Some([0.4, 0.3, 0.2]),

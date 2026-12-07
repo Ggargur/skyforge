@@ -199,6 +199,7 @@ impl<S: SceneSink> Town<S> {
             here: Some(SpaceKey::Exterior(self.ws)),
             cells: &cells,
             player: self.player,
+            view: Vec3::ZERO,
             dt: DT,
             time: GameTime::from_days_since_start(days),
             ground_ready: &ready,
@@ -484,8 +485,9 @@ fn renders_the_market_with_live_npcs() {
         },
         "market",
     );
-    // Close up, to see his outfit (a Use All leveled list): helmet,
-    // cuirass and boots show; his hands are bare and no shield shows.
+    // Close up, to see his outfit (a Use All leveled list): the Whiterun
+    // helmet and cuirass (Stormcloak meshes in Whiterun yellow, by their
+    // alternate textures), boots, and the shield hung from his SHIELD node.
     let eye = market + facing * 150.0 + Vec3::Z * 110.0;
     let to = market + Vec3::Z * 80.0 - eye;
     shoot(

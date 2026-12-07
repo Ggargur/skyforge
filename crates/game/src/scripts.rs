@@ -134,6 +134,9 @@ pub struct HostConfig {
     pub vm_budget: Duration,
     /// Wall time cells loading and unloading may take per frame.
     pub attach_budget: Duration,
+    /// An actor held back longer than this is shown anyway
+    /// ([`HostStats::held_timeouts`]): the AI never placed it.
+    pub hold_timeout: Duration,
 }
 
 impl Default for HostConfig {
@@ -141,6 +144,7 @@ impl Default for HostConfig {
         HostConfig {
             vm_budget: DEFAULT_UPDATE_BUDGET,
             attach_budget: ATTACH_BUDGET,
+            hold_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -192,6 +196,9 @@ pub struct HostStats {
     pub script_changes: usize,
     pub vm_ops: u64,
     pub activations: usize,
+    /// Actors shown after being held back past
+    /// [`HostConfig::hold_timeout`] (the AI never placed them).
+    pub held_timeouts: usize,
 }
 
 /// What the activate key did.
@@ -299,8 +306,8 @@ struct Table {
     /// Hold back the actors of cells that load, until released
     /// ([`ScriptHost::set_hold_actors`]).
     hold_actors: bool,
-    /// Actors held back: not shown until released.
-    held: HashSet<GlobalFormId>,
+    /// Actors held back (not shown until released) and for how long.
+    held: HashMap<GlobalFormId, Duration>,
     /// Bumped when the shown load doors change.
     doors_version: u64,
 }
@@ -313,7 +320,7 @@ impl Table {
             return false;
         };
         let visible =
-            visible && (e.visitor || !self.away.contains(&id)) && !self.held.contains(&id);
+            visible && (e.visitor || !self.away.contains(&id)) && !self.held.contains_key(&id);
         let mut changed = false;
         let moved = |draw: &Draw| match placement {
             Some(p) => Transform {
@@ -383,6 +390,9 @@ impl Table {
             self.doors.remove(&id);
             self.open_doors.remove(&id);
             self.held.remove(&id);
+            if e.shown.is_some() && e.teleport.is_some() {
+                self.doors_version += 1;
+            }
             if let Some(p) = e.enable_parent
                 && let Some(kids) = self.children.get_mut(&p)
             {
@@ -588,7 +598,7 @@ impl ScriptHost {
                 self.table.doors.insert(id);
             }
             if self.table.hold_actors && r.draw.as_ref().is_some_and(|d| is_actor_draw(id, d)) {
-                self.table.held.insert(id);
+                self.table.held.insert(id, Duration::ZERO);
             }
             self.table.entries.insert(id, Entry::new(cell, r));
             ids.push(id);
@@ -688,10 +698,29 @@ impl ScriptHost {
         self.table.hold_actors = hold;
     }
 
+    /// Shows the actors held back longer than the timeout.
+    fn age_held(&mut self, dt: Duration) {
+        if self.table.held.is_empty() {
+            return;
+        }
+        let timeout = self.cfg.hold_timeout;
+        let mut expired = Vec::new();
+        for (id, age) in &mut self.table.held {
+            *age += dt;
+            if *age > timeout {
+                expired.push(*id);
+            }
+        }
+        self.stats.held_timeouts += expired.len();
+        for id in expired {
+            self.release(id);
+        }
+    }
+
     /// Shows a held actor ([`ScriptHost::set_hold_actors`]) as the
     /// runtime says.
     pub fn release(&mut self, id: GlobalFormId) {
-        if !self.table.held.remove(&id) {
+        if self.table.held.remove(&id).is_none() {
             return;
         }
         let (visible, placement) = self.wanted_state(id);
@@ -707,7 +736,7 @@ impl ScriptHost {
             .map(|v| {
                 v.iter()
                     .copied()
-                    .filter(|id| self.table.held.contains(id))
+                    .filter(|id| self.table.held.contains_key(id))
                     .collect()
             })
             .unwrap_or_default();
@@ -718,7 +747,27 @@ impl ScriptHost {
 
     /// Whether `id` is held back ([`ScriptHost::set_hold_actors`]).
     pub fn is_held(&self, id: GlobalFormId) -> bool {
-        self.table.held.contains(&id)
+        self.table.held.contains_key(&id)
+    }
+
+    /// Actors held back now.
+    pub fn held_count(&self) -> usize {
+        self.table.held.len()
+    }
+
+    /// The cells of the actors held back, each with its longest hold.
+    pub fn held_cells(&self) -> Vec<(CellKey, Duration)> {
+        let mut out: Vec<(CellKey, Duration)> = Vec::new();
+        for (id, &age) in &self.table.held {
+            let Some(e) = self.table.entries.get(id) else {
+                continue;
+            };
+            match out.iter_mut().find(|c| c.0 == e.cell) {
+                Some(c) => c.1 = c.1.max(age),
+                None => out.push((e.cell, age)),
+            }
+        }
+        out
     }
 
     /// The references scripts enabled, disabled, moved or turned in the
@@ -837,6 +886,10 @@ impl ScriptHost {
                 report.ops = rt.update(self.cfg.vm_budget).ops;
             }
             self.apply_changes();
+        }
+        // The AI places held actors once scripts run: until then they wait.
+        if self.is_running() {
+            self.age_held(input.dt);
         }
         self.table.flush(scene);
         report.jobs_pending = self.jobs.len();
@@ -1426,6 +1479,27 @@ mod tests {
         host.set_hold_actors(false);
         host.cell_loaded(CellKey::Interior, vec![actor(2, 2.0)]);
         assert!(host.is_shown(id(2)));
+    }
+
+    /// The doors version changes when a shown load door goes, with its
+    /// cell too (the AI rebuilds its ways out on it).
+    #[test]
+    fn the_doors_version_changes_when_a_load_door_cell_unloads() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        let mut door = drawn(1, "meshes/door.nif", 1.0);
+        door.teleport = Some(sky_world::DoorLink {
+            door: id(9),
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+        });
+        host.cell_loaded(CellKey::Grid((0, 0)), vec![door]);
+        host.frame(&mut scene, &input());
+        let shown = host.doors_version();
+        assert_eq!(host.load_doors().len(), 1);
+        host.cell_unloaded(CellKey::Grid((0, 0)));
+        assert!(host.load_doors().is_empty());
+        assert_ne!(host.doors_version(), shown);
     }
 
     #[test]

@@ -43,6 +43,7 @@ fn addon(slots: u32, race: GlobalFormId, model: &str) -> Form {
         models: [Some(format!("meshes/{model}_1.nif")), None],
         weight_slider: [true, false],
         priority: [0; 2],
+        alternate: Default::default(),
     })
 }
 
@@ -179,6 +180,55 @@ fn worn_armor_masks_the_skin_and_hides_other_slots() {
     );
 }
 
+/// An addon's alternate textures (`MO2S`) retexture named shapes of its
+/// model: the Whiterun guards wear the Stormcloak cuirass in Whiterun's
+/// colours.
+#[test]
+fn an_addons_alternate_textures_retexture_its_named_shapes() {
+    let mut db = world();
+    let cuirass = id(0x200);
+    let set = id(0x220);
+    db.0.insert(
+        cuirass,
+        Form::Armor(ArmorInfo {
+            slots: slot(32),
+            addons: vec![id(0x201)],
+        }),
+    );
+    let Form::Addon(mut aa) = addon(slot(32), NORD, "cuirass") else {
+        unreachable!("an addon")
+    };
+    aa.alternate[0] = vec![("StormCloak".into(), set)];
+    db.0.insert(id(0x201), Form::Addon(aa));
+    let mut textures: [Option<String>; 8] = Default::default();
+    textures[0] = Some("textures/whiterun.dds".into());
+    textures[1] = Some("textures/whiterun_n.dds".into());
+    db.0.insert(set, Form::TextureSet(TextureSetInfo { textures }));
+    db.0.insert(id(0x300), Form::Outfit(vec![cuirass]));
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        n.outfit = Some(id(0x300));
+    }
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.parts[0].model, "meshes/cuirass_1.nif");
+    assert_eq!(
+        a.parts[0].shape_textures,
+        [(
+            "StormCloak".to_owned(),
+            vec![
+                (0, "textures/whiterun.dds".to_owned()),
+                (1, "textures/whiterun_n.dds".to_owned())
+            ]
+        )]
+    );
+    assert!(a.parts[1].shape_textures.is_empty(), "the skin's hands");
+    // A female with no model of her own wears the male one, retextured.
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        n.female = true;
+    }
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.parts[0].shape_textures.len(), 1);
+}
+
 #[test]
 fn conflicting_outfit_items_first_one_wins() {
     let mut db = world();
@@ -217,6 +267,7 @@ fn addons_match_the_race_then_the_armor_race() {
         models: [Some("meshes/boots_nord.nif".into()), None],
         weight_slider: [false; 2],
         priority: [0; 2],
+        alternate: Default::default(),
     };
     db.0.insert(id(0x402), Form::Addon(nord.clone()));
     let picked = fitting_addons(&db, &boots, NORD, Some(DEFAULT_RACE), 0);
@@ -795,6 +846,7 @@ fn overlapping_addons_of_one_armor_keep_the_higher_priority() {
             models: [Some(format!("meshes/{model}.nif")), None],
             weight_slider: [false; 2],
             priority,
+            alternate: Default::default(),
         })
     };
     db.0.insert(id(0x401), mk(slot(32), [1, 9], "low"));

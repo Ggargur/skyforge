@@ -358,18 +358,21 @@ their positions go back to the runtime (`GetPosition` follows; a script `MoveTo`
 The runtime owns where each actor is: a position and the cell holding it (`GetParentCell`;
 `MoveTo` into another space works). An actor whose package place is in another space (an
 interior, another worldspace) moves there offscreen: at once when its cell loads (its actors are
-held back until placed), through the shown load door toward that space when it reaches it, or at
+held back until placed), through the shown load door toward that space (or toward a space it is
+reached through, such as the city outside on the way to Dragonsreach) when it reaches it, or at
 once when the player is far. Actors offstage (away, or at home in a cell no longer shown) have
 their package chosen again a few a frame, in turn; a script's move holds until the package
 changes. No actor appears or vanishes within 8192 units of the player: one arriving near comes
-out of a load door and walks, else it waits. Away from its own cell an actor is hidden there and
+out of a load door and walks, else it waits; after 60 s of waiting it goes or comes where the
+player does not see. Away from its own cell an actor is hidden there and
 shows in the cell it is in when that cell is shown. Moving is instant (no travel time); the crate
 docs list the unverified choices.
 
 At a new game (08:00) in Whiterun the 43 garrison actors staged behind Dragonsreach end at their
 posts or out of sight: the 12 Stormcloaks stay disabled, the night shift sleeps in the jail, the
 Dragonsreach and porch guards go to those spaces, the gate and exterior guards to Tamriel, the
-guardhouse pair to their chairs, and the market guard stands at his post in his outfit
+guardhouse pair to their chairs, and the market guard stands at his post in his outfit (the
+Stormcloak meshes in Whiterun yellow by their alternate textures, the shield on his arm)
 (`SKYRIM_DATA=... cargo test -p sky-game --release --test live_real -- --ignored --nocapture`).
 The AI costs 0.1-0.3 ms a frame in the viewer (`--cell WhiterunBanneredMare` and `--worldspace
 Tamriel --at 4 -3`, 600 frames).

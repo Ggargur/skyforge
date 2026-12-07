@@ -442,6 +442,8 @@ struct App {
     /// Wall time of each frame's game side (player, travel, scripts, AI).
     /// The last [`TICK_TIMES`] frames' game-side time.
     tick_times: VecDeque<Duration>,
+    /// Held actors shown on the host's timeout, so far.
+    held_timeouts: usize,
     /// The collision world and the walking player (cells and worldspaces).
     rig: Option<Rig>,
     /// Start flying (`--fly`).
@@ -942,6 +944,7 @@ impl App {
             here: Some(here),
             cells: &cells,
             player,
+            view: self.camera.forward(),
             dt,
             time: GameTime::from_days_since_start(days),
             ground_ready: &ready,
@@ -979,6 +982,14 @@ impl App {
             },
             &input,
         );
+        let timeouts = sc.host.stats().held_timeouts;
+        if timeouts > self.held_timeouts {
+            eprintln!(
+                "warning: {} actors held for the AI past the timeout were shown unplaced",
+                timeouts - self.held_timeouts
+            );
+            self.held_timeouts = timeouts;
+        }
         // Simulated clutter and triggers report to the scene and scripts.
         if let Some(rig) = self.rig.as_mut() {
             let poses = rig.sync(scene);
@@ -1573,6 +1584,7 @@ fn main() -> Result<()> {
         ai: None,
         ai_perf: AiPerf::default(),
         tick_times: VecDeque::with_capacity(TICK_TIMES),
+        held_timeouts: 0,
         rig: None,
         start_flying: args.fly,
         jump: false,

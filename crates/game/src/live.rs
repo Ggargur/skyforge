@@ -17,15 +17,21 @@
 //! The host holds back the actors of a cell that loads
 //! ([`ScriptHost::set_hold_actors`]) until their read arrives and each is
 //! placed: one that is elsewhere never shows at its record's spot, and
-//! one placed again shows there at once. Actors whose read never arrives
-//! stay hidden.
+//! one placed again shows there at once. A cell loaded again whose read
+//! is applied already is released at once, one the AI is not given after
+//! a second; any actor still held after [`HostConfig::hold_timeout`] is
+//! shown with a warning ([`HostStats::held_timeouts`]).
+//!
+//! [`HostConfig::hold_timeout`]: crate::scripts::HostConfig::hold_timeout
+//! [`HostStats::held_timeouts`]: crate::scripts::HostStats::held_timeouts
 //!
 //! # Where an actor is
 //!
 //! The runtime owns it: a position and the cell holding it
 //! ([`Runtime::parent_cell`], `GetParentCell`). The AI writes both when
 //! it moves an actor to another space ([`Runtime::set_reference_location`]);
-//! a script's `MoveTo` sets both too. An actor is *away* when that cell is
+//! a script's `MoveTo` sets both too, and a running actor that walks into
+//! another grid cell moves the cell too. An actor is *away* when that cell is
 //! not in its record's space: it is hidden in its own cell
 //! ([`ScriptHost::set_away`]), and when a cell of the space shown holds
 //! its position it shows there ([`ScriptHost::visit`]) and runs. What
@@ -44,10 +50,14 @@
 //!   It never shows in its own cell.
 //! - **Running**: when the package of a running actor sends it to another
 //!   space, it walks to the shown load door toward that space whose far
-//!   side is nearest the place ([`Ways`], [`AiHost::way_to`]) and moves
-//!   when it reaches it ([`LiveConfig::door_reach`]). It also moves when
-//!   the player is farther than [`LiveConfig::pop_radius`]; with no door
-//!   and the player near, it waits.
+//!   side is nearest the place ([`Ways`], `AiHost::way_to`) and moves
+//!   when it reaches it ([`LiveConfig::door_reach`]). With no door into
+//!   that space, a door into a space it is reached through does
+//!   ([`ways_toward`], [`Ways::toward`]: the Mare's front door on the way
+//!   to Dragonsreach, Dragonsreach's door on the way to its jail). It also moves when the player is farther than
+//!   [`LiveConfig::pop_radius`]. With no door, or one it does not reach,
+//!   it waits; after [`LiveConfig::patience`] it moves once the player
+//!   does not see it (see below).
 //! - **Offstage** (away, or at home in a cell no longer shown,
 //!   [`LiveAi::offstage`]): a few such actors a frame
 //!   ([`LiveConfig::offscreen_per_frame`], in turn) have their package
@@ -57,16 +67,23 @@
 //! - **Arriving near the player**: an actor never appears or vanishes
 //!   within [`LiveConfig::pop_radius`] of the player. A move into the
 //!   shown space near the player puts the actor at a shown load door
-//!   from the space it is in, and it walks to its place; with no such
-//!   door the move waits until the player is farther.
+//!   from the space it is in (or one that is reached through),
+//!   and it walks to its place. With no such door the move waits; after
+//!   [`LiveConfig::patience`] it happens once the player does not see the
+//!   place. "Seen" is within [`LiveConfig::near_view`], or within
+//!   [`LiveConfig::pop_radius`] and in front of the player.
 //! - Actors sent to one place stand apart ([`LiveConfig::spread`]).
 //!
 //! # Unverified
 //!
 //! - Moving is instant away from the player: the original's low-process
 //!   travel along the navmesh/door graph (`NAVI`) over time is not done.
-//! - "In view" is a distance ([`LiveConfig::pop_radius`]), not a line of
-//!   sight test.
+//! - "Seen" is a distance and a half-plane in front of the player, not a
+//!   line of sight test; an actor that waited out its patience goes or
+//!   comes where it stands, it does not walk out of view first.
+//! - The way toward an interior goes through the spaces its doors lead
+//!   to, a few doors deep and only out to the first worldspace; a
+//!   worldspace reached only through another is waited for.
 //! - Only actors whose cell has loaded once are moved: the original also
 //!   runs persistent actors of cells never loaded.
 //! - An actor going home to a cell of the shown space that is not shown
@@ -120,6 +137,12 @@ pub struct LiveConfig {
     pub load_snap: f32,
     /// How far apart actors sent to one place stand.
     pub spread: f32,
+    /// Seconds an actor waits for a door (to leave, or to come in near
+    /// the player) before it may go where the player does not see.
+    pub patience: f32,
+    /// Within this of the player everything counts as in view; farther
+    /// (and within [`LiveConfig::pop_radius`]), what is in front.
+    pub near_view: f32,
 }
 
 impl Default for LiveConfig {
@@ -132,6 +155,8 @@ impl Default for LiveConfig {
             pop_radius: 8192.0,
             load_snap: 512.0,
             spread: 64.0,
+            patience: 60.0,
+            near_view: 1024.0,
         }
     }
 }
@@ -180,6 +205,8 @@ pub struct LiveStats {
     pub visits: usize,
     /// Actors away from their record's space.
     pub away: usize,
+    /// Actors the host holds back until the AI places them.
+    pub held: usize,
 }
 
 /// One frame of input for [`LiveAi::update`].
@@ -193,6 +220,8 @@ pub struct LiveFrame<'a, 'w> {
     pub here: Option<SpaceKey>,
     pub cells: &'a [(GlobalFormId, CellKey)],
     pub player: Vec3,
+    /// Where the player looks, level (zero: unknown, all near is seen).
+    pub view: Vec3,
     /// Real seconds since the last frame.
     pub dt: f32,
     pub time: GameTime,
@@ -204,6 +233,12 @@ pub struct LiveFrame<'a, 'w> {
 /// cell is not shown are forgotten (the runtime still knows where they
 /// are; their cell's next load finds them away again).
 const AWAY_LIMIT: usize = 2048;
+
+/// Where a running actor was last written: feet, yaw, grid cell.
+type Written = (Vec3, f32, Option<(i32, i32)>);
+
+/// Actors held in a cell the AI is not given are shown after this.
+const UNASKED_HOLD: Duration = Duration::from_secs(1);
 
 /// The AI of the shown cells. See the module docs.
 pub struct LiveAi {
@@ -223,8 +258,9 @@ pub struct LiveAi {
     away: BTreeMap<GlobalFormId, Away>,
     /// Actors shown in a cell they visit.
     visiting: HashSet<GlobalFormId>,
-    /// Where each running actor was last written to the runtime.
-    written: HashMap<GlobalFormId, (Vec3, f32)>,
+    /// Where each running actor was last written to the runtime, and
+    /// the grid cell then (in a worldspace).
+    written: HashMap<GlobalFormId, Written>,
     here: Option<SpaceKey>,
     ways: Ways,
     /// The host's doors version and the space `ways` was built for.
@@ -235,6 +271,14 @@ pub struct LiveAi {
     /// changed).
     dirty: bool,
     stats: LiveStats,
+    /// Real seconds since start, the player and where they look.
+    clock: f32,
+    player: Vec3,
+    view: Vec3,
+    /// When running actors began waiting for a door out, and offstage
+    /// actors for a way in near the player.
+    leave_waits: HashMap<GlobalFormId, f32>,
+    arrive_waits: HashMap<GlobalFormId, f32>,
 }
 
 /// The space a load door's destination is in.
@@ -249,6 +293,7 @@ fn space_of(d: &Destination) -> SpaceKey {
 pub fn ways_of(world: &World<'_>, host: &ScriptHost, here: Option<SpaceKey>) -> Ways {
     Ways {
         here,
+        toward: HashMap::new(),
         doors: host
             .load_doors()
             .into_iter()
@@ -319,6 +364,66 @@ fn put(
     cell
 }
 
+/// The place of `known`'s package `package`.
+fn place_of(known: &Known, package: GlobalFormId) -> Option<Place> {
+    let i = known.spec.packages.iter().position(|q| q.id == package)?;
+    known.places.get(i).copied().flatten()
+}
+
+/// Load doors followed from a place's interior to find the spaces it is
+/// reached through.
+const TOWARD_DEPTH: usize = 3;
+
+/// The spaces an interior is reached through, nearest first: those its
+/// load doors lead to, then those theirs lead to (a few deep), up to a
+/// worldspace (not searched further). A door into any of them leads
+/// toward it. Empty for a worldspace or an interior shut in. `cache`
+/// keeps the answers.
+pub fn ways_toward(
+    world: &World<'_>,
+    space: SpaceKey,
+    cache: &mut HashMap<SpaceKey, Vec<SpaceKey>>,
+) -> Vec<SpaceKey> {
+    let SpaceKey::Interior(start) = space else {
+        return Vec::new();
+    };
+    if let Some(v) = cache.get(&space) {
+        return v.clone();
+    }
+    let mut seen = HashSet::from([space]);
+    let mut out = Vec::new();
+    let mut frontier = vec![start];
+    for _ in 0..TOWARD_DEPTH {
+        let mut next = Vec::new();
+        let mut outside = false;
+        for c in frontier {
+            let Ok(scene) = world.interior_cell(c) else {
+                continue;
+            };
+            for link in scene.instances.iter().filter_map(|i| i.teleport.as_ref()) {
+                let Some(d) = doors::destination(world, link.door, link.position) else {
+                    continue;
+                };
+                let to = space_of(&d);
+                if !seen.insert(to) {
+                    continue;
+                }
+                out.push(to);
+                match to {
+                    SpaceKey::Interior(cell) => next.push(cell),
+                    SpaceKey::Exterior(_) => outside = true,
+                }
+            }
+        }
+        if outside || next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+    cache.insert(space, out.clone());
+    out
+}
+
 /// The `k`th point of a spiral around `at` (`k = 0` is `at`).
 fn spread_point(at: Vec3, k: usize, step: f32) -> Vec3 {
     if k == 0 {
@@ -334,11 +439,26 @@ impl LiveAi {
     /// thread cannot start (run without the AI then).
     pub fn for_world(world: Arc<World<'static>>, cfg: LiveConfig) -> std::io::Result<LiveAi> {
         let capsule = cfg.capsule;
+        let toward = std::sync::Mutex::new(HashMap::new());
         LiveAi::new(
             cfg,
             Arc::new(move |cell| {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    read_cell(&world, cell, capsule)
+                    let mut c = read_cell(&world, cell, capsule)?;
+                    if let Ok(mut cache) = toward.lock() {
+                        let spaces: HashSet<SpaceKey> = c
+                            .actors
+                            .iter()
+                            .flat_map(|a| a.places.iter().flatten().map(|p| p.space))
+                            .collect();
+                        for space in spaces {
+                            let via = ways_toward(&world, space, &mut cache);
+                            if !via.is_empty() {
+                                c.toward.push((space, via));
+                            }
+                        }
+                    }
+                    Some(c)
                 }))
                 .ok()
                 .flatten()
@@ -378,6 +498,11 @@ impl LiveAi {
             cursor: None,
             dirty: false,
             stats: LiveStats::default(),
+            clock: 0.0,
+            player: Vec3::ZERO,
+            view: Vec3::ZERO,
+            leave_waits: HashMap::new(),
+            arrive_waits: HashMap::new(),
         })
     }
 
@@ -429,11 +554,15 @@ impl LiveAi {
             here,
             cells,
             player,
+            view,
             dt,
             time,
             ground_ready,
         } = f;
         let mut stats = LiveStats::default();
+        self.clock += dt;
+        self.player = player;
+        self.view = view.with_z(0.0).normalize_or_zero();
         if self.here != here {
             self.here = here;
             self.dirty = true;
@@ -451,6 +580,7 @@ impl LiveAi {
             for (cell, read) in std::mem::take(&mut self.held) {
                 self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
             }
+            self.release_placed(host.as_deref_mut());
             self.follow_scripts(world, host.as_deref_mut(), &time);
             if std::mem::take(&mut self.dirty) {
                 stats.visits = self.start_visits(world, host.as_deref_mut());
@@ -468,18 +598,45 @@ impl LiveAi {
                 ways: Some(&self.ways),
             });
             stats.tick = tick;
-            self.write_back(host.as_deref_mut());
+            self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
-            stats.moved += self.offscreen(world, host, &time, player);
+            stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
             self.bound_away();
         }
         for (key, m, pose) in self.driver.motions() {
             scene.set_actor_motion(key, m, Some(pose));
         }
         stats.away = self.away.values().filter(|w| w.out).count();
+        stats.held = host.as_deref().map_or(0, ScriptHost::held_count);
         stats.time = t0.elapsed();
         self.stats = stats;
         stats
+    }
+
+    /// Releases actors the host holds in cells whose read was applied
+    /// already (the cell unloaded and loaded again within a frame), and
+    /// in cells the AI is not given (after [`UNASKED_HOLD`]).
+    fn release_placed(&mut self, host: Option<&mut ScriptHost>) {
+        let Some(h) = host else {
+            return;
+        };
+        if h.held_count() == 0 {
+            return;
+        }
+        for (key, age) in h.held_cells() {
+            let cell = self
+                .active
+                .iter()
+                .find(|(_, k)| **k == key)
+                .map(|(c, _)| *c);
+            let release = match cell {
+                Some(c) => !self.pending.contains(&c) && !self.held.iter().any(|r| r.0 == c),
+                None => age >= UNASKED_HOLD,
+            };
+            if release {
+                h.release_cell(key);
+            }
+        }
     }
 
     /// Rebuilds the ways out when the shown doors or the space changed.
@@ -494,13 +651,13 @@ impl LiveAi {
             return;
         }
         self.ways_for = Some((version, here));
+        let toward = std::mem::take(&mut self.ways.toward);
         self.ways = match host {
             Some(h) => ways_of(world, h, here),
-            None => Ways {
-                here,
-                doors: Vec::new(),
-            },
+            None => Ways::default(),
         };
+        self.ways.here = here;
+        self.ways.toward = toward;
     }
 
     /// Follows the shown cells: reads the new ones, drops the gone ones.
@@ -545,9 +702,18 @@ impl LiveAi {
                 w.yaw = a.yaw();
                 continue;
             }
-            let Some(space) = self.known.get(&a.reference).and_then(|k| k.home) else {
+            let Some(k) = self.known.get(&a.reference) else {
                 continue;
             };
+            let Some(space) = k.home else {
+                continue;
+            };
+            // A package whose place is elsewhere (one it waited to reach
+            // a door for) is still to be followed: not "done".
+            let package = a
+                .package()
+                .map(|p| p.id)
+                .filter(|&p| place_of(k, p).is_none_or(|pl| pl.space == space));
             self.away.insert(
                 a.reference,
                 Away {
@@ -557,7 +723,7 @@ impl LiveAi {
                     yaw: a.yaw(),
                     cell: Some(cell),
                     target: a.feet(),
-                    package: a.package().map(|p| p.id),
+                    package,
                 },
             );
         }
@@ -711,10 +877,14 @@ impl LiveAi {
             run.push(a);
         }
         self.cell_actors.insert(cell, ids);
+        // Visitors may start in it now.
+        self.dirty = true;
+        self.ways.toward.extend(c.toward);
         self.driver.add_cell(CellAi {
             cell,
             navmeshes: c.navmeshes,
             actors: run,
+            toward: Vec::new(),
         });
         if let (Some(h), Some(k)) = (host, key) {
             h.release_cell(k);
@@ -736,6 +906,8 @@ impl LiveAi {
     ) {
         self.driver.remove_actor(actor);
         self.written.remove(&actor);
+        self.leave_waits.remove(&actor);
+        self.arrive_waits.remove(&actor);
         if self.visiting.remove(&actor) {
             host.leave(actor);
         }
@@ -778,6 +950,29 @@ impl LiveAi {
         self.dirty = true;
     }
 
+    /// Whether the player may see `at` (see [`LiveConfig::near_view`]).
+    fn in_view(&self, at: Vec3) -> bool {
+        let d = at - self.player;
+        let dist = d.length();
+        if dist > self.cfg.pop_radius {
+            return false;
+        }
+        dist <= self.cfg.near_view
+            || self.view == Vec3::ZERO
+            || self.view.dot(d.with_z(0.0).normalize_or_zero()) > 0.0
+    }
+
+    /// Whether `actor` has waited out [`LiveConfig::patience`] in `waits`
+    /// (it starts waiting now if it was not).
+    fn waited(
+        clock: f32,
+        patience: f32,
+        waits: &mut HashMap<GlobalFormId, f32>,
+        actor: GlobalFormId,
+    ) -> bool {
+        clock - *waits.entry(actor).or_insert(clock) >= patience
+    }
+
     /// Whether the cell `actor`'s record places it in is shown.
     fn home_shown(&self, actor: GlobalFormId) -> bool {
         self.cell_actors.values().any(|ids| ids.contains(&actor))
@@ -810,7 +1005,7 @@ impl LiveAi {
             self.ways
                 .doors
                 .iter()
-                .filter(|d| d.to == from)
+                .filter(|d| self.ways.leads_toward(d.to, from))
                 .min_by(|a, b| {
                     a.door
                         .distance_squared(place.at)
@@ -819,6 +1014,12 @@ impl LiveAi {
                 .map(|d| d.door)
         });
         let Some(door) = door else {
+            // No way in: once it waited, it comes where it is not seen.
+            let waited = Self::waited(self.clock, self.cfg.patience, &mut self.arrive_waits, actor);
+            if waited && !self.in_view(place.at) {
+                self.move_hidden(world, host, actor, place, package, yaw);
+                return true;
+            }
             return false;
         };
         let inside = Place {
@@ -842,6 +1043,11 @@ impl LiveAi {
             return None;
         }
         let c = cell_at(world, here, away.at)?;
+        // Once its read is applied: adding the read drops actors it
+        // does not list from the cell.
+        if self.pending.contains(&c) || self.held.iter().any(|r| r.0 == c) {
+            return None;
+        }
         Some((c, *self.active.get(&c)?))
     }
 
@@ -947,7 +1153,7 @@ impl LiveAi {
                 let was = self.written.get(&id).map(|w| w.0);
                 if was.is_none_or(|w| w.distance(at) > 1.0) {
                     self.driver.ai.teleport(id, at);
-                    self.written.insert(id, (at, yaw_of(p.angle)));
+                    self.written.insert(id, (at, yaw_of(p.angle), None));
                 }
                 if let Some(w) = self.away.get_mut(&id) {
                     w.at = at;
@@ -983,21 +1189,39 @@ impl LiveAi {
         }
     }
 
-    /// Where the running actors are goes to the runtime.
-    fn write_back(&mut self, host: Option<&mut ScriptHost>) {
+    /// Where the running actors are goes to the runtime: the position,
+    /// and the cell when one walks into another grid cell.
+    fn write_back(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>) {
         let Some(rt) = host.and_then(ScriptHost::runtime_mut) else {
             return;
         };
+        let ws = match self.here {
+            Some(SpaceKey::Exterior(ws)) => Some(ws),
+            _ => None,
+        };
         for a in self.driver.ai.actors() {
             let (feet, yaw) = (a.feet(), a.yaw());
-            let same = self
-                .written
-                .get(&a.reference)
-                .is_some_and(|&(p, y)| p.distance_squared(feet) < 0.01 && (y - yaw).abs() < 1e-4);
-            if !same {
-                rt.set_reference_placement(a.reference, feet.to_array(), angle_of_yaw(yaw));
-                self.written.insert(a.reference, (feet, yaw));
+            let last = self.written.get(&a.reference).copied();
+            let same = last
+                .is_some_and(|(p, y, _)| p.distance_squared(feet) < 0.01 && (y - yaw).abs() < 1e-4);
+            if same {
+                continue;
             }
+            let grid = ws.map(|_| grid_of(feet.truncate()));
+            let cell = match (ws, grid) {
+                (Some(ws), Some(g)) if last.is_none_or(|l| l.2 != grid) => {
+                    world.exterior_id(ws, g.0, g.1)
+                }
+                _ => None,
+            };
+            let angle = angle_of_yaw(yaw);
+            match cell {
+                Some(c) if rt.parent_cell(a.reference) != Some(c) => {
+                    rt.set_reference_location(a.reference, feet.to_array(), angle, c)
+                }
+                _ => rt.set_reference_placement(a.reference, feet.to_array(), angle),
+            };
+            self.written.insert(a.reference, (feet, yaw, grid));
         }
     }
 
@@ -1024,20 +1248,30 @@ impl LiveAi {
         let Some(h) = host else {
             return 0;
         };
-        let mut go = Vec::new();
+        let mut bound = Vec::new();
         for a in self.driver.ai.actors() {
-            let Some((package, place)) = self.elsewhere(a) else {
-                continue;
-            };
-            let feet = a.feet();
+            if let Some((package, place)) = self.elsewhere(a) {
+                bound.push((a.reference, package, place, a.feet(), a.yaw()));
+            }
+        }
+        if bound.len() < self.leave_waits.len() {
+            self.leave_waits
+                .retain(|id, _| bound.iter().any(|b| b.0 == *id));
+        }
+        let mut go = Vec::new();
+        for (id, package, place, feet, yaw) in bound {
             let far = feet.distance(player) > self.cfg.pop_radius;
-            let at_door = self
-                .ways
-                .doors
-                .iter()
-                .any(|d| d.to == place.space && feet.distance(d.door) <= self.cfg.door_reach);
-            if far || at_door {
-                go.push((a.reference, place, package, a.yaw()));
+            let ways = &self.ways;
+            let at_door = ways.doors.iter().any(|d| {
+                ways.leads_toward(d.to, place.space) && feet.distance(d.door) <= self.cfg.door_reach
+            });
+            // A door it cannot reach: once it waited, it goes unseen.
+            let unseen = !far
+                && !at_door
+                && Self::waited(self.clock, self.cfg.patience, &mut self.leave_waits, id)
+                && !self.in_view(feet);
+            if far || at_door || unseen {
+                go.push((id, place, package, yaw));
             }
         }
         let n = go.len();

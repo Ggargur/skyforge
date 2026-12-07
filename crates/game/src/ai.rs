@@ -339,17 +339,36 @@ pub struct WayOut {
 pub struct Ways {
     pub here: Option<SpaceKey>,
     pub doors: Vec<WayOut>,
+    /// For an interior: the spaces it is reached through, nearest first
+    /// (`live::ways_toward`). A door into one leads toward it.
+    pub toward: HashMap<SpaceKey, Vec<SpaceKey>>,
 }
 
 impl Ways {
+    /// Whether a door to `to` leads toward `space`: into it, or into a
+    /// space it is reached through.
+    pub fn leads_toward(&self, to: SpaceKey, space: SpaceKey) -> bool {
+        to == space || self.toward.get(&space).is_some_and(|v| v.contains(&to))
+    }
+
     /// The door toward `space` whose far side is nearest `toward` (any
-    /// door to it without a point).
+    /// door to it without a point); with no door into it, a door into
+    /// the nearest space it is reached through.
     pub fn door_to(&self, space: SpaceKey, toward: Option<Vec3>) -> Option<&WayOut> {
         let dist = |w: &&WayOut| toward.map_or(0.0, |t| w.arrival.distance_squared(t));
-        self.doors
+        let direct = self
+            .doors
             .iter()
             .filter(|w| w.to == space)
-            .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+            .min_by(|a, b| dist(a).total_cmp(&dist(b)));
+        direct.or_else(|| {
+            let via = self.toward.get(&space)?;
+            self.doors
+                .iter()
+                .filter_map(|w| Some((via.iter().position(|s| *s == w.to)?, w)))
+                .min_by_key(|(i, _)| *i)
+                .map(|(_, w)| w)
+        })
     }
 }
 
@@ -387,6 +406,10 @@ pub struct CellAi {
     pub navmeshes: Vec<Arc<NavMeshData>>,
     /// The cell's enabled actors.
     pub actors: Vec<CellActor>,
+    /// For interiors its actors' packages send them to: the spaces each
+    /// is reached through ([`Ways::toward`]). Filled by the caller (it
+    /// reads other cells).
+    pub toward: Vec<(SpaceKey, Vec<SpaceKey>)>,
 }
 
 impl CellAi {
@@ -432,6 +455,7 @@ impl CellAi {
             cell,
             navmeshes: cell_navmeshes(world, cell),
             actors,
+            toward: Vec::new(),
         }
     }
 
@@ -934,6 +958,7 @@ mod tests {
                 cell: c,
                 navmeshes: Vec::new(),
                 actors: vec![CellActor::bare(spec(r, c), 1.0)],
+                toward: Vec::new(),
             });
         }
         // The departing actor, the other cell's actor and a marker.
@@ -976,6 +1001,7 @@ mod tests {
                 CellActor::bare(with_package(0x20), 1.0),
                 CellActor::bare(spec(0x21, cell), 1.0),
             ],
+            toward: Vec::new(),
         });
         let ready = |_: Vec3| true;
         d.tick(AiFrame {
@@ -1008,6 +1034,7 @@ mod tests {
                 CellActor::bare(bigger, 2.0),
                 CellActor::bare(spec(0x22, cell), 1.0),
             ],
+            toward: Vec::new(),
         });
         let kept = d.ai.actor(id(0x20)).map(|a| a.feet());
         assert_eq!(kept, Some(moved), "the kept actor was not reset");
@@ -1054,5 +1081,29 @@ mod tests {
             (p.idle_time, p.walk_time, p.run_time, p.weights),
             (1.0, 2.0, 3.0, [0.25, 0.75, 0.0])
         );
+    }
+
+    /// With no shown door into a place's interior, a door into the
+    /// worldspace it is reached from leads toward it.
+    #[test]
+    fn a_door_out_to_the_worldspace_leads_toward_an_interior_beyond() {
+        let ws = SpaceKey::Exterior(GlobalFormId::new(0, 0x3C));
+        let hall = SpaceKey::Interior(GlobalFormId::new(0, 0x900));
+        let other = SpaceKey::Interior(GlobalFormId::new(0, 0x901));
+        let out = WayOut {
+            door: Vec3::new(1.0, 2.0, 0.0),
+            to: ws,
+            arrival: Vec3::ZERO,
+        };
+        let mut ways = Ways {
+            here: Some(other),
+            doors: vec![out],
+            toward: HashMap::new(),
+        };
+        assert!(ways.door_to(hall, None).is_none());
+        ways.toward.insert(hall, vec![ws]);
+        assert_eq!(ways.door_to(hall, None), Some(&out));
+        assert!(ways.leads_toward(ws, hall));
+        assert!(!ways.leads_toward(other, hall));
     }
 }

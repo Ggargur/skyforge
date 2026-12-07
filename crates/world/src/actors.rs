@@ -161,6 +161,9 @@ pub struct AddonInfo {
     pub weight_slider: [bool; 2],
     /// `DNAM` priority, male then female.
     pub priority: [u8; 2],
+    /// Alternate textures of the models, male then female: (shape name,
+    /// `TXST`) (`MO2S`/`MO3S`).
+    pub alternate: [Vec<(String, GlobalFormId)>; 2],
 }
 
 impl AddonInfo {
@@ -261,6 +264,9 @@ pub struct AppearancePart {
     /// Texture slot replacements `(NIF slot, normalised path)` from the
     /// part's texture set (head parts only).
     pub textures: Vec<(u8, String)>,
+    /// Texture slot replacements for the model's shapes of one name (an
+    /// armor addon's alternate textures).
+    pub shape_textures: Vec<(String, Vec<(u8, String)>)>,
     /// Base morph file of a head part (see `sky_world::actors` docs).
     pub tri: Option<String>,
 }
@@ -563,7 +569,15 @@ pub fn resolve_appearance(
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
-        let model = a.models[sex].clone().or_else(|| a.models[0].clone())?;
+        // A female with no model of her own wears the male one, and its
+        // alternate textures.
+        let own = if a.models[sex].is_some() { sex } else { 0 };
+        let model = a.models[own].clone()?;
+        let shape_textures = a.alternate[own]
+            .iter()
+            .map(|(name, set)| (name.clone(), texture_overrides(db, *set)))
+            .filter(|(_, t)| !t.is_empty())
+            .collect();
         Some(AppearancePart {
             model,
             weighted: a.weight_slider[sex],
@@ -571,6 +585,7 @@ pub fn resolve_appearance(
             kind,
             addon: Some(id),
             textures: Vec::new(),
+            shape_textures,
             tri: None,
         })
     };
@@ -600,6 +615,7 @@ pub fn resolve_appearance(
             kind: PartKind::Head,
             addon: None,
             textures: Vec::new(),
+            shape_textures: Vec::new(),
             tri: None,
         });
     } else {
@@ -683,6 +699,7 @@ fn head_parts(
                 kind: PartKind::Head,
                 addon: None,
                 textures: set.map(|s| texture_overrides(db, s)).unwrap_or_default(),
+                shape_textures: Vec::new(),
                 tri: h.tri.clone(),
             });
         }
@@ -897,6 +914,13 @@ impl World<'_> {
                         models: [model(&a.models[0]), model(&a.models[1])],
                         weight_slider: [slider(0), slider(1)],
                         priority: [a.priority(false), a.priority(true)],
+                        alternate: a.alternate_textures.clone().map(|list| {
+                            list.into_iter()
+                                .filter_map(|t| {
+                                    Some((t.name.into_owned(), resolve(t.texture_set)?))
+                                })
+                                .collect()
+                        }),
                     })
                 }
                 b"OTFT" => Form::Outfit(resolve_all(&decode::<Otft>(body)?.items)),
