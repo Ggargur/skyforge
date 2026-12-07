@@ -25,7 +25,9 @@ use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use std::sync::Arc;
 
-use sky_render::{ActorAnimation, ActorPart, ActorRecipe, Fog, Instance, Lighting, PointLight};
+use sky_render::{
+    ActorAnimation, ActorPart, ActorRecipe, Fog, Instance, Lighting, PartMorph, PointLight,
+};
 use sky_world::{
     ActorInstance, Appearance, CellLighting, CellScene, DoorLink, LightInstance, RefFlags,
     Transform,
@@ -100,11 +102,12 @@ pub fn is_actor_draw(reference: GlobalFormId, draw: &Draw) -> bool {
     draw.actor.is_some() || draw.model == actor_key(reference)
 }
 
-/// Model files behind a draw, for prefetching: an actor's parts (its
-/// `model` is only a key), else the model itself.
+/// Model files behind a draw, for prefetching: an actor's parts as the
+/// scene loads them (its `model` is only a key; a morphed head part loads
+/// under its morph key), else the model itself.
 pub fn model_files(model: &str, actor: Option<&ActorRecipe>) -> Vec<String> {
     match actor {
-        Some(r) => r.parts.iter().map(|p| p.model.clone()).collect(),
+        Some(r) => r.normalized().parts.into_iter().map(|p| p.model).collect(),
         None => vec![model.to_owned()],
     }
 }
@@ -122,6 +125,15 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 weighted: p.weighted,
                 textures: p.textures.clone(),
                 shape_textures: p.shape_textures.clone(),
+                morphs: p
+                    .morphs
+                    .iter()
+                    .map(|m| PartMorph {
+                        tri: m.tri.clone(),
+                        weights: m.weights.clone(),
+                    })
+                    .collect(),
+                variant: None,
             })
             .collect(),
         skin_tone: a.skin_tone,
@@ -449,6 +461,7 @@ mod tests {
                 weighted: true,
                 textures: Vec::new(),
                 shape_textures: Vec::new(),
+                ..ActorPart::default()
             }],
             weight: 0.5,
             animation: None,
@@ -485,7 +498,11 @@ mod tests {
                 addon: None,
                 textures: vec![(0, "textures/eye.dds".into())],
                 shape_textures: Vec::new(),
-                tri: None,
+                name: Some("FemaleEyesHumanBlue".into()),
+                morphs: vec![sky_world::actors::FaceMorph {
+                    tri: "meshes/eyes.tri".into(),
+                    weights: vec![("SkinnyMorph".into(), 0.5)],
+                }],
             }],
             skin_tone: Some([0.4, 0.3, 0.2]),
             hair_color: Some([0.9, 0.8, 0.1]),
@@ -496,6 +513,13 @@ mod tests {
         assert_eq!(r.hair_color, Some([0.9, 0.8, 0.1]));
         assert_eq!(r.parts[0].textures, [(0, "textures/eye.dds".to_owned())]);
         assert_eq!(r.parts[0].hidden_slots, 4);
+        assert_eq!(
+            r.parts[0].morphs,
+            [PartMorph {
+                tri: "meshes/eyes.tri".into(),
+                weights: vec![("SkinnyMorph".into(), 0.5)],
+            }]
+        );
         assert_eq!(
             r.animation.map(|a| a.project).as_deref(),
             Some("meshes/actors/character/defaultfemale.hkx")

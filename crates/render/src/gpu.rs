@@ -450,6 +450,7 @@ impl Renderer {
                 texture_entry(2),
                 texture_entry(3),
                 texture_entry(5),
+                texture_entry(6),
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -691,6 +692,12 @@ impl Renderer {
             &self.fallbacks.grey,
             true,
         );
+        // Raw view: the shader divides by the blank map's UNORM value.
+        let detail = pick(
+            &m.face_detail_texture().map(str::to_owned),
+            &self.fallbacks.white,
+            false,
+        );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
             layout: &self.material_layout,
@@ -718,6 +725,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&tint),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&detail),
                 },
             ],
         });

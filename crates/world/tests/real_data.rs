@@ -481,11 +481,11 @@ fn actors_without_facegen_get_head_parts() {
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(headless_human, 0);
         if hide_facegen {
-            assert!(
-                built >= human - headless_other.min(human),
-                "{built} vs {human}"
-            );
+            // Every human actor gets a built head; no other actor does.
+            assert_eq!(built, human);
             assert_eq!(facegen, 0);
+        } else {
+            assert_eq!(facegen + built, human);
         }
     }
 }

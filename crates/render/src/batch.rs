@@ -90,7 +90,10 @@ pub struct ActorTint {
 }
 
 impl ActorTint {
+    /// An all-zero skin tone counts as unset: a `QNAM` left at zero would
+    /// otherwise overlay the skin to black.
     pub fn new(skin: Option<[f32; 3]>, hair: Option<[f32; 3]>) -> ActorTint {
+        let skin = skin.filter(|c| *c != [0.0; 3]);
         ActorTint {
             skin: Self::pack(skin),
             hair: Self::pack(hair),
@@ -352,6 +355,8 @@ mod tests {
         let t = ActorTint::new(Some([2.0, -1.0, f32::NAN]), Some([0.0, 0.2, 1.0]));
         assert_eq!(t.skin.to_le_bytes(), [255, 0, 0, 255], "clamped, NaN is 0");
         assert_eq!(t.hair.to_le_bytes(), [0, 51, 255, 255]);
+        // An all-zero skin tone (QNAM left empty) is no tone, not black.
+        assert_eq!(ActorTint::new(Some([0.0; 3]), None).skin, 0);
     }
 
     #[test]

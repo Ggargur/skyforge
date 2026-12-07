@@ -521,7 +521,8 @@ impl Material {
     /// slot naming; the mask is read from the red channel.
     ///
     /// A model-space material without a slot 7 texture has no specular
-    /// source at all: its mask is 0 (the binding falls back to black). The
+    /// source at all: its mask is 0 (the binding falls back to black;
+    /// unverified, chosen because a full mask is visibly wrong). The
     /// vanilla female hands (`femalehands_*.nif`, gloss 80, strength 1) are
     /// such shapes; a full mask there drew the bright golden specks on
     /// fingertips and hands (#66, #70).
@@ -541,6 +542,19 @@ impl Material {
     pub fn face_tint_texture(&self) -> Option<&str> {
         if self.shader_type == SHADER_FACE_TINT {
             self.textures.inner.as_deref()
+        } else {
+            None
+        }
+    }
+
+    /// The face detail map of the face shader type (texture slot 3, from
+    /// TXST `TX04`): vanilla ships `BlankDetailmap.dds`, a constant
+    /// (66, 65, 66)/255, and age maps varying around it, so the shader
+    /// scales the diffuse colour by `detail / blank` (neutral for the
+    /// blank map).
+    pub fn face_detail_texture(&self) -> Option<&str> {
+        if self.shader_type == SHADER_FACE_TINT {
+            self.textures.height.as_deref()
         } else {
             None
         }
@@ -587,6 +601,10 @@ impl Material {
             material_flags::FACE_TINT,
         );
         set(self.takes_skin_tone(), material_flags::SKIN_TINT);
+        set(
+            self.face_detail_texture().is_some(),
+            material_flags::FACE_DETAIL,
+        );
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -636,6 +654,8 @@ pub mod material_flags {
     /// The actor's skin tone (instance data) is blended over the diffuse
     /// colour.
     pub const SKIN_TINT: u32 = 8192;
+    /// Binding 6 is the face detail map, scaling the diffuse colour.
+    pub const FACE_DETAIL: u32 = 16384;
 }
 
 /// `BSLightingShaderProperty` type 4: face tint (FaceGen heads and head
@@ -1069,6 +1089,30 @@ mod tests {
                 "type {t}"
             );
         }
+    }
+
+    #[test]
+    fn face_detail_map_comes_from_slot_3_of_face_shaders() {
+        let tex = set(&["d.dds", "n.dds", "", "detail.dds", "", "", "", "s.dds"]);
+        let mk = |t: u32| {
+            let mut l = lighting(0, 0);
+            l.shader_type = t;
+            Material::from_lighting(&l, Some(&tex), None)
+        };
+        let face = mk(4);
+        assert_eq!(face.face_detail_texture(), Some("textures/detail.dds"));
+        assert_ne!(face.uniform(G).flags[0] & material_flags::FACE_DETAIL, 0);
+        // Slot 3 of other shader types is a height (parallax) map.
+        for t in [0, 1, 3, 5] {
+            let m = mk(t);
+            assert_eq!(m.face_detail_texture(), None, "type {t}");
+            assert_eq!(m.uniform(G).flags[0] & material_flags::FACE_DETAIL, 0);
+        }
+        // A face without slot 3 has no detail map.
+        let mut l = lighting(0, 0);
+        l.shader_type = 4;
+        let bare = Material::from_lighting(&l, Some(&set(&["d.dds"])), None);
+        assert_eq!(bare.face_detail_texture(), None);
     }
 
     #[test]

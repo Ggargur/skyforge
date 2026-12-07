@@ -30,7 +30,9 @@ use crate::material::texture_path;
 /// One skinned NIF of an actor.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActorPart {
-    /// `meshes/...` path.
+    /// `meshes/...` path; after [`ActorRecipe::normalized`], the key the
+    /// part loads under (a morph key for a morphed part, see
+    /// [`parse_morph_key`]).
     pub model: String,
     /// Biped slots (bit `n` is slot `30 + n`) whose partitions are hidden.
     pub hidden_slots: u32,
@@ -45,6 +47,63 @@ pub struct ActorPart {
     /// trailing `:n` on the name (the nth shape of that name, as the CK
     /// writes it) is ignored.
     pub shape_textures: Vec<(String, Vec<(u8, String)>)>,
+    /// Morphs added to the part's vertices before it is drawn (a head
+    /// part built from morph files; see `sky_tri`).
+    pub morphs: Vec<PartMorph>,
+    /// Key of the textured variant ([`ActorPart::variant_key`]), worked
+    /// out by [`ActorRecipe::normalized`] so the scene does not rebuild it
+    /// every frame.
+    pub variant: Option<String>,
+}
+
+/// Named morphs of one `.tri` file at their weights.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PartMorph {
+    /// `meshes/...` path of the morph file.
+    pub tri: String,
+    /// `(morph name, weight)`.
+    pub weights: Vec<(String, f32)>,
+}
+
+/// Separates the model of a morph key from its morphs.
+const MORPH_MARK: &str = "#morph";
+
+/// The key a part with `morphs` loads under: the model, then each file
+/// with its `name=weight` pairs (`{model}#morph{tri}:{name}={w},...;`).
+/// Paths and names must not contain `#`, `:`, `;`, `,` or `=`.
+pub fn morph_key(model: &str, morphs: &[PartMorph]) -> String {
+    let mut key = format!("{model}{MORPH_MARK}");
+    for m in morphs {
+        key.push_str(&m.tri);
+        key.push(':');
+        for (i, (name, w)) in m.weights.iter().enumerate() {
+            if i > 0 {
+                key.push(',');
+            }
+            key.push_str(&format!("{name}={w}"));
+        }
+        key.push(';');
+    }
+    key
+}
+
+/// The model and the morphs of a [`morph_key`]; `None` for any other key.
+pub fn parse_morph_key(key: &str) -> Option<(&str, Vec<PartMorph>)> {
+    let (model, rest) = key.split_once(MORPH_MARK)?;
+    let mut out = Vec::new();
+    for file in rest.split(';').filter(|f| !f.is_empty()) {
+        let (tri, list) = file.split_once(':')?;
+        let mut weights = Vec::new();
+        for pair in list.split(',').filter(|p| !p.is_empty()) {
+            let (name, w) = pair.split_once('=')?;
+            weights.push((name.to_owned(), w.parse().ok()?));
+        }
+        out.push(PartMorph {
+            tri: tri.to_owned(),
+            weights,
+        });
+    }
+    Some((model, out))
 }
 
 /// A shape name without the CK's `:n` suffix.
@@ -171,25 +230,52 @@ impl ActorRecipe {
             parts: self
                 .parts
                 .iter()
-                .map(|p| ActorPart {
-                    model: normalize_path(&p.model),
-                    textures: p
-                        .textures
+                .map(|p| {
+                    let morphs: Vec<PartMorph> = p
+                        .morphs
                         .iter()
-                        .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
-                        .collect(),
-                    shape_textures: p
-                        .shape_textures
-                        .iter()
-                        .map(|(name, list)| {
-                            let list = list
+                        .map(|m| PartMorph {
+                            tri: normalize_path(&m.tri),
+                            weights: m
+                                .weights
                                 .iter()
-                                .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
-                                .collect();
-                            (name.clone(), list)
+                                .map(|(n, w)| (n.to_ascii_lowercase(), *w))
+                                .collect(),
                         })
-                        .collect(),
-                    ..p.clone()
+                        .collect();
+                    // An already normalised morph key keeps its model.
+                    let model = match parse_morph_key(&p.model) {
+                        Some((m, _)) => normalize_path(m),
+                        None => normalize_path(&p.model),
+                    };
+                    let model = if morphs.is_empty() {
+                        model
+                    } else {
+                        morph_key(&model, &morphs)
+                    };
+                    let mut part = ActorPart {
+                        model,
+                        morphs,
+                        textures: p
+                            .textures
+                            .iter()
+                            .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
+                            .collect(),
+                        shape_textures: p
+                            .shape_textures
+                            .iter()
+                            .map(|(name, list)| {
+                                let list = list
+                                    .iter()
+                                    .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
+                                    .collect();
+                                (name.clone(), list)
+                            })
+                            .collect(),
+                        ..p.clone()
+                    };
+                    part.variant = part.variant_key();
+                    part
                 })
                 .collect(),
             weight: self.weight,
@@ -240,6 +326,7 @@ mod tests {
                 weighted: true,
                 textures: vec![(0, "Actors\\Character\\Eyes\\EyeBlue.dds".into())],
                 shape_textures: vec![("Cloak".into(), vec![(0, "Armor\\W.dds".into())])],
+                ..ActorPart::default()
             }],
             weight: 0.5,
             animation: Some(ActorAnimation {
@@ -269,6 +356,84 @@ mod tests {
         assert_eq!(n.skin_tone, Some([0.5, 0.4, 0.3]));
     }
 
+    fn morphed(model: &str, nose: f32) -> ActorPart {
+        ActorPart {
+            model: model.into(),
+            morphs: vec![
+                PartMorph {
+                    tri: "Meshes\\Head Races.tri".into(),
+                    weights: vec![("NordRace".into(), 1.0)],
+                },
+                PartMorph {
+                    tri: "meshes/headchargen.tri".into(),
+                    weights: vec![("NoseLong".into(), nose), ("EyesType16".into(), 1.0)],
+                },
+            ],
+            ..ActorPart::default()
+        }
+    }
+
+    fn recipe(parts: Vec<ActorPart>) -> ActorRecipe {
+        ActorRecipe {
+            skeleton: "meshes/skeleton.nif".into(),
+            parts,
+            weight: 0.0,
+            animation: None,
+            skin_tone: None,
+            hair_color: None,
+            dead: false,
+        }
+    }
+
+    /// A morphed part loads under a key naming its morphs: two NPCs with
+    /// one head part and different faces get different models.
+    #[test]
+    fn morphed_parts_load_under_a_key_naming_their_morphs() {
+        let n = recipe(vec![
+            morphed("Meshes\\Head.nif", 0.5),
+            morphed("meshes/head.nif", 0.25),
+            ActorPart {
+                model: "meshes/head.nif".into(),
+                ..ActorPart::default()
+            },
+        ])
+        .normalized();
+        let keys: Vec<&str> = n.parts.iter().map(|p| p.model.as_str()).collect();
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(keys[2], "meshes/head.nif", "no morphs, the plain model");
+        let (model, files) = parse_morph_key(keys[0]).expect("a morph key");
+        assert_eq!(model, "meshes/head.nif");
+        assert_eq!(
+            files,
+            [
+                PartMorph {
+                    tri: "meshes/head races.tri".into(),
+                    weights: vec![("nordrace".into(), 1.0)],
+                },
+                PartMorph {
+                    tri: "meshes/headchargen.tri".into(),
+                    weights: vec![("noselong".into(), 0.5), ("eyestype16".into(), 1.0)],
+                },
+            ]
+        );
+        // Keys are normalised paths (prefetch lists normalise theirs).
+        assert_eq!(normalize_path(keys[0]), keys[0]);
+        assert_eq!(parse_morph_key("meshes/head.nif"), None);
+        // Normalising twice keeps the key.
+        assert_eq!(n.normalized().parts[0].model, n.parts[0].model);
+    }
+
+    /// The textured variant key is worked out once, by `normalized`.
+    #[test]
+    fn normalized_parts_carry_their_variant_key() {
+        let mut p = morphed("meshes/head.nif", 0.5);
+        p.textures = vec![(0, "textures/a.dds".into())];
+        let n = recipe(vec![p]).normalized();
+        let v = n.parts[0].variant.clone().expect("textured");
+        assert!(v.starts_with(&n.parts[0].model), "{v}");
+        assert_eq!(n.parts[0].variant_key().as_ref(), Some(&v));
+    }
+
     #[test]
     fn variant_keys_name_the_replacements() {
         let mut p = ActorPart {
@@ -277,6 +442,7 @@ mod tests {
             weighted: false,
             textures: Vec::new(),
             shape_textures: Vec::new(),
+            ..ActorPart::default()
         };
         assert_eq!(p.variant_key(), None);
         p.textures = vec![(0, "textures/a.dds".into()), (7, "textures/b.dds".into())];
@@ -300,6 +466,7 @@ mod tests {
             weighted: true,
             textures: Vec::new(),
             shape_textures: Vec::new(),
+            ..ActorPart::default()
         };
         assert_eq!(p.variant_key(), None);
         p.shape_textures = vec![

@@ -270,6 +270,7 @@ fn bound_textures(m: &Material) -> Vec<String> {
         m.textures.normal.as_deref(),
         m.mask_texture(),
         m.face_tint_texture(),
+        m.face_detail_texture(),
     ]
     .into_iter()
     .flatten()
@@ -329,6 +330,47 @@ fn load_weighted(
     model.set_weight_sibling(&sibling, heavy);
     pairs.put(&other, sibling);
     Ok(model)
+}
+
+/// Parsed morph files shared by the model loaders (actors of one race
+/// share them); cleared when it grows past [`TriCache::MAX`] files.
+#[derive(Default, Clone)]
+struct TriCache(Arc<std::sync::Mutex<HashMap<String, Arc<sky_tri::Tri>>>>);
+
+impl TriCache {
+    const MAX: usize = 256;
+
+    /// The parsed file at `path`; `None` when it is missing or invalid.
+    fn get(&self, vfs: &Vfs, path: &str) -> Option<Arc<sky_tri::Tri>> {
+        if let Some(t) = self.0.lock().ok()?.get(path) {
+            return Some(Arc::clone(t));
+        }
+        let tri = Arc::new(sky_tri::Tri::parse(&vfs.read(path).ok()?).ok()?);
+        let mut map = self.0.lock().ok()?;
+        if map.len() >= Self::MAX {
+            map.clear();
+        }
+        map.insert(path.to_owned(), Arc::clone(&tri));
+        Some(tri)
+    }
+}
+
+/// A head part NIF with its morphs applied (on the loading worker). A
+/// missing or broken morph file is skipped: the part keeps those vertices.
+fn load_morphed(
+    vfs: &Vfs,
+    tris: &TriCache,
+    model: &str,
+    morphs: &[crate::actor::PartMorph],
+    opts: ModelOptions,
+) -> std::result::Result<Model, String> {
+    let bytes = vfs.read(model).map_err(|e| e.to_string())?;
+    let files: Vec<_> = morphs
+        .iter()
+        .filter_map(|m| Some((tris.get(vfs, &m.tri)?, m.weights.as_slice())))
+        .collect();
+    let refs: Vec<_> = files.iter().map(|(t, w)| (t.as_ref(), *w)).collect();
+    Model::from_nif_bytes_morphed(&bytes, opts, &refs).map_err(|e| e.to_string())
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -417,12 +459,16 @@ impl Scene {
     pub fn with_options(vfs: Arc<Vfs>, threads: usize, opts: ModelOptions) -> Scene {
         let v = Arc::clone(&vfs);
         let pairs = WeightPairs::default();
+        let tris = TriCache::default();
         let models = AssetCache::new(threads, move |path: &str| {
             let parse = |p: &str| {
                 let bytes = v.read(p).map_err(|e| e.to_string())?;
                 Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
             };
-            let model = load_weighted(&pairs, path, parse)?;
+            let model = match crate::actor::parse_morph_key(path) {
+                Some((base, morphs)) => load_morphed(&v, &tris, base, &morphs, opts)?,
+                None => load_weighted(&pairs, path, parse)?,
+            };
             let pick = Arc::new(PickMesh::from_model(&model));
             Ok(LoadedModel { model, pick })
         });
@@ -728,8 +774,8 @@ impl Scene {
             let mut any = false;
             let tint = ActorTint::new(recipe.skin_tone, recipe.hair_color);
             for part in &recipe.parts {
-                let shapes = match part.variant_key() {
-                    Some(k) => self.variants.get(&k).map(|v| &v.shapes),
+                let shapes = match &part.variant {
+                    Some(k) => self.variants.get(k).map(|v| &v.shapes),
                     None => self.resident.get(&part.model),
                 };
                 let Some(shapes) = shapes else {
@@ -1179,7 +1225,7 @@ impl Scene {
         // Textured variants of the drawn actor parts.
         for (_, _, recipe) in &self.actors {
             for part in &recipe.parts {
-                let Some(v) = part.variant_key().and_then(|k| self.variants.get(&k)) else {
+                let Some(v) = part.variant.as_ref().and_then(|k| self.variants.get(k)) else {
                     continue;
                 };
                 for s in &v.shapes {
@@ -1216,6 +1262,9 @@ impl Scene {
                         r.remove_mesh(s.mesh);
                         self.drop_material(r, &s);
                     }
+                    // Variants are only dropped here, with their base model
+                    // (they share its meshes): one no actor uses any more
+                    // keeps its materials until the base model is evicted.
                     let stale: Vec<String> = self
                         .variants
                         .iter()
@@ -1282,8 +1331,12 @@ impl Scene {
             .actors
             .iter()
             .flat_map(|(_, _, recipe)| recipe.parts.iter())
-            .filter_map(|p| Some((p.variant_key()?, p.clone())))
-            .filter(|(k, _)| !self.variants.contains_key(k))
+            .filter(|p| {
+                p.variant
+                    .as_ref()
+                    .is_some_and(|k| !self.variants.contains_key(k))
+            })
+            .filter_map(|p| Some((p.variant.clone()?, p.clone())))
             .collect();
         for (key, part) in wanted {
             let base = part.model.clone();
