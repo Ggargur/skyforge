@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         h.num_blocks(),
         nif.root_refs()
     );
-    for v in nif.walk() {
+    for v in nif.walk_with_roots() {
         let name = v.block.av_object().and_then(|a| a.name()).unwrap_or("");
         println!(
             "{:indent$}[{}] {} {name}",

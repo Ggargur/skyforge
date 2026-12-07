@@ -69,8 +69,14 @@ fn walk_is_depth_first_with_accumulated_transforms() {
             (2, 1, Some(0))
         ]
     );
-    // C = Root(t=10, s=2) * A(t=1) * C(t=(0,1,0)) → (10 + 2*1, 2*1, 0)
+    // The root's own transform (t=10, s=2) is not applied: C = A(t=1) *
+    // C(t=(0,1,0)) → (1, 1, 0).
     let c = visits.iter().find(|v| v.index == 3).unwrap();
+    assert_eq!(c.transform.translation, [1.0, 1.0, 0.0]);
+    assert_eq!(c.transform.scale, 1.0);
+    // Composed in, it would be Root(t=10, s=2) * A * C → (12, 2, 0).
+    let raw: Vec<_> = nif.walk_with_roots().collect();
+    let c = raw.iter().find(|v| v.index == 3).unwrap();
     assert_eq!(c.transform.translation, [12.0, 2.0, 0.0]);
     assert_eq!(c.transform.scale, 2.0);
 }
@@ -173,19 +179,23 @@ fn mesh_uses_the_first_path_transform() {
     };
     let mut b = NifBuilder::new();
     let mut w = W::new();
+    w.node(-1, &[1]);
+    b.block("NiNode", w.take());
+    let mut w = W::new();
     w.av_object(-1, &[], [3.0, 0.0, 0.0], 1.0)
-        .refs(&[1])
+        .refs(&[2])
         .refs(&[]);
     b.block("NiNode", w.take());
     b.block("BSTriShape", shape());
     b.block("BSTriShape", shape());
     let nif = Nif::parse(&b.build()).unwrap();
-    let m = nif.mesh(1).unwrap().unwrap();
-    assert_eq!(m.transform.translation, [3.0, 0.0, 0.0]);
-    // Block 2 is not reachable from a root: identity transform.
     let m = nif.mesh(2).unwrap().unwrap();
+    assert_eq!(m.transform.translation, [3.0, 0.0, 0.0]);
+    // Block 3 is not reachable from a root: identity transform.
+    let m = nif.mesh(3).unwrap().unwrap();
     assert_eq!(m.transform, crate::Transform::IDENTITY);
     assert!(nif.mesh(0).unwrap().is_none());
+    assert!(nif.mesh(1).unwrap().is_none());
 }
 
 #[test]
@@ -215,4 +225,61 @@ fn editor_marker_is_bit_5_of_bsx_flags() {
     let nif = Nif::parse(&b.build()).unwrap();
     assert_eq!(nif.bsx_flags(), None);
     assert!(!nif.is_editor_marker());
+}
+
+/// Root(0, rotated 90 degrees about z and moved) → shape(1) at (1, 0, 0).
+fn rotated_root() -> Nif {
+    use super::{ShapeSpec, tri_shape, triangle_vertices};
+    let v = triangle_vertices();
+    let mut b = NifBuilder::new();
+    let mut w = W::new();
+    let rot_z90 = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    w.av_object_rotated(-1, &[], [50.0, 60.0, 70.0], rot_z90, 2.0)
+        .refs(&[1])
+        .refs(&[]);
+    b.block("BSFadeNode", w.take());
+    b.block(
+        "BSTriShape",
+        tri_shape(&ShapeSpec {
+            num_vertices: 3,
+            vertex_bytes: &v,
+            triangles: &[[0, 1, 2]],
+            translation: [1.0, 0.0, 0.0],
+            ..ShapeSpec::default()
+        })
+        .take(),
+    );
+    Nif::parse(&b.build()).unwrap()
+}
+
+#[test]
+fn the_roots_own_transform_is_replaced_by_the_placement() {
+    // The engine sets the root's local transform to the reference's
+    // placement, so whatever the file stores there (several hundred
+    // vanilla wall and floor pieces carry a 90 degree turn) never shows.
+    let nif = rotated_root();
+    let visits: Vec<_> = nif.walk().collect();
+    assert_eq!(visits[0].transform, crate::Transform::IDENTITY);
+    assert_eq!(visits[1].transform.translation, [1.0, 0.0, 0.0]);
+    assert_eq!(visits[1].transform.rotation, crate::math::IDENTITY33);
+    assert_eq!(visits[1].transform.scale, 1.0);
+    let m = nif.mesh(1).unwrap().unwrap();
+    assert_eq!(m.transform.translation, [1.0, 0.0, 0.0]);
+    assert_eq!(nif.transform_of(1).unwrap().translation, [1.0, 0.0, 0.0]);
+    let from_meshes: Vec<_> = nif.meshes().collect::<crate::Result<_>>().unwrap();
+    assert_eq!(from_meshes[0].transform.translation, [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn walk_with_roots_keeps_the_stored_root_transform() {
+    let nif = rotated_root();
+    let visits: Vec<_> = nif.walk_with_roots().collect();
+    assert_eq!(visits[0].transform.translation, [50.0, 60.0, 70.0]);
+    assert_eq!(visits[0].transform.scale, 2.0);
+    // Shape at (1,0,0) under Rz(90) * 2 + (50,60,70) → (50, 62, 70).
+    let t = visits[1].transform.apply([0.0; 3]);
+    assert!(
+        (t[0] - 50.0).abs() < 1e-4 && (t[1] - 62.0).abs() < 1e-4,
+        "{t:?}"
+    );
 }

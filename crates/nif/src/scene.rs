@@ -12,8 +12,9 @@ pub struct Visit<'a> {
     pub parent: Option<u32>,
     /// Depth below the root (roots are 0).
     pub depth: usize,
-    /// Transform from this object's space to its root's space
-    /// (the root's own transform included).
+    /// Transform from this object's space to its root's space (the
+    /// root's own transform excluded unless the walk came from
+    /// [`Nif::walk_with_roots`]).
     pub transform: Transform,
 }
 
@@ -35,6 +36,9 @@ pub(crate) fn max_visits(blocks: usize) -> usize {
 /// total number of visits is also capped (see [`Nif::walk`]).
 pub struct Walk<'a> {
     nif: &'a Nif,
+    /// Compose the roots' own transforms into the visits (see
+    /// [`Nif::walk_with_roots`]).
+    keep_roots: bool,
     /// Pending `(index, parent, depth, parent transform)`.
     stack: Vec<(u32, Option<u32>, usize, Transform)>,
     /// Blocks on the path from the root to the last visited block.
@@ -68,8 +72,8 @@ impl<'a> Iterator for Walk<'a> {
             }
             self.budget -= 1;
             let transform = match block.av_object() {
-                Some(av) => parent_tf.compose(&av.transform),
-                None => parent_tf,
+                Some(av) if parent.is_some() || self.keep_roots => parent_tf.compose(&av.transform),
+                _ => parent_tf,
             };
             self.path.push(index);
             if let Some(flag) = self.on_path.get_mut(index as usize) {
@@ -93,10 +97,25 @@ impl<'a> Iterator for Walk<'a> {
 }
 
 impl Nif {
-    /// Traverses the scene graph from the roots. The number of visits is
-    /// capped at 16 per block (plus a small constant) to defuse files that
-    /// share blocks in exponentially many ways.
+    /// Traverses the scene graph from the roots, as the engine places the
+    /// model: a root's own local transform is *not* applied, because the
+    /// engine overwrites it with the reference's placement (several
+    /// hundred vanilla wall and floor pieces store a stray 90 degree turn
+    /// there, which would put their walls in the wrong place). Transforms
+    /// are relative to the root's space. The number of visits is capped at
+    /// 16 per block (plus a small constant) to defuse files that share
+    /// blocks in exponentially many ways.
     pub fn walk(&self) -> Walk<'_> {
+        self.walk_roots(false)
+    }
+
+    /// [`walk`](Self::walk) with the roots' stored transforms composed in,
+    /// for tools that show the file as written.
+    pub fn walk_with_roots(&self) -> Walk<'_> {
+        self.walk_roots(true)
+    }
+
+    fn walk_roots(&self, keep_roots: bool) -> Walk<'_> {
         let stack = self
             .root_refs()
             .iter()
@@ -106,6 +125,7 @@ impl Nif {
             .collect();
         Walk {
             nif: self,
+            keep_roots,
             stack,
             path: Vec::new(),
             on_path: vec![false; self.blocks().len()],
