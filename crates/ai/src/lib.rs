@@ -6,13 +6,19 @@
 //!   the choice of an actor's package (the first of its `PKID` list whose
 //!   schedule and conditions pass), procedures read from the package
 //!   template's procedure tree.
-//! - [`procedure`]: Sandbox, Travel, Sleep, Eat (stub), Sit/Wait and
-//!   Follow as state machines giving move orders.
+//!   Branch conditions of the procedure tree pick the branch that runs
+//!   ([`package::ProcTree`]).
+//! - [`procedure`]: Sandbox, Travel, Sleep, Eat, Sit, UseIdleMarker,
+//!   Patrol, Escort, Flee, UseItemAt, Dialogue, Wait and Follow as state
+//!   machines giving orders (move, face, hold a furniture pose).
+//! - [`furniture`]: beds, chairs, lean and idle markers with their
+//!   markers in world space, and who uses which.
 //! - [`locomotion`]: following a path (corners, arrival, stuck rule,
 //!   turning) and the idle/walk/run clip blend by speed.
 //! - [`actor`]: the actors and the per-frame tick: capsules through the
 //!   collision world near the player, cheaper navmesh movement far away,
-//!   a time budget and a cap on path searches per frame, package events.
+//!   a time budget and a cap on path searches per frame, package events,
+//!   walkers stepping around each other ([`actor::avoid`]).
 //!
 //! Sources: xEdit's TES5 definitions and UESP for the records
 //! (`sky_records::navmesh`, `sky_records::package`), the CK wiki and
@@ -20,14 +26,16 @@
 //! original's code; choices no public source settles are marked
 //! TODO(unverified) where they live, and listed in each module's docs.
 //!
-//! Not done yet: behavior graphs (#69), furniture and idle markers, door
-//! traversal between cells, combat, dialogue, crowds (actors do not avoid
-//! each other), and most procedures beyond the core ones.
+//! Not done yet: behavior graphs (#69), furniture enter/exit animations,
+//! combat, dialogue beyond walking up to the target, and the procedure
+//! details listed in [`procedure`]. Travel between cells is the game's
+//! side (`sky_game::live`).
 //!
 //! There is no global state: every actor carries its own random
 //! generator, seeded from its reference.
 
 pub mod actor;
+pub mod furniture;
 pub mod locomotion;
 pub mod navmesh;
 pub mod package;

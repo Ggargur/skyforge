@@ -93,6 +93,7 @@ fn floor_mesh(id: u32, origin: Vec3, n: u32, blocked: impl Fn(u32, u32) -> bool)
         id: gid(id),
         vertices,
         triangles,
+        doors: Vec::new(),
     }
 }
 
@@ -146,6 +147,8 @@ fn innkeeper() -> Vec<Package> {
             }),
             target: None,
             gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
         },
         Package {
             id: gid(0x201),
@@ -159,6 +162,8 @@ fn innkeeper() -> Vec<Package> {
             }),
             target: None,
             gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
         },
     ]
 }
@@ -383,6 +388,8 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
         }),
         target: None,
         gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
     }];
     ai.add(s);
     // The bar is behind the wall; a game hour is plenty at time scale 20.
@@ -451,6 +458,8 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
         }),
         target: None,
         gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -541,6 +550,8 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
             }),
             target: None,
             gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
         },
     );
     // The bed package first: at 23:00 the actor heads for the door.

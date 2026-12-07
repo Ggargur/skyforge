@@ -131,6 +131,7 @@ impl<S: SceneSink> Town<S> {
         let capsule = PhysicsData::read(&world).player();
         let ai = LiveAi::for_world(
             Arc::clone(&world),
+            Some(sky_game::furniture::vfs_markers(Arc::clone(&setup.vfs))),
             LiveConfig {
                 ai: AiConfig::default(),
                 capsule,

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
-use sky_ai::package::TreeBranch;
+use sky_ai::package::{Choice, ProcTree, TreeBranch};
 use sky_ai::{
     ActorSpec, Ai, AiConfig, AiEvent, AiHost, ClipBlend, Frame, GameTime, Location, NavMeshData,
     NavWorld, Package, ProcedureKind, TickStats,
@@ -56,6 +56,18 @@ struct RawValue {
     index: Option<u8>,
     location: Option<sky_ai::PackageLocation>,
     target: Option<sky_ai::Target>,
+    flag: Option<bool>,
+}
+
+/// One branch of a procedure tree, owned.
+#[derive(Debug, Clone)]
+struct RawBranch {
+    kind: String,
+    children: u32,
+    procedure: Option<String>,
+    /// The data inputs (`PKC2`) the procedure reads.
+    inputs: Vec<u8>,
+    conditions: Vec<Cond>,
 }
 
 /// What one `PACK` record contributes, owned.
@@ -67,10 +79,9 @@ struct RawPackage {
     conditions: Vec<Cond>,
     template: Option<GlobalFormId>,
     values: Vec<RawValue>,
-    /// The tree's procedures with the data inputs (`PKC2`) each reads.
-    procedures: Vec<(String, Vec<u8>)>,
-    /// Which procedures only time another ([`sky_ai::package::timers`]).
-    timers: Vec<bool>,
+    branches: Vec<RawBranch>,
+    /// Data input names (`UNAM`/`BNAM`).
+    names: Vec<(u8, String)>,
 }
 
 fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
@@ -100,23 +111,35 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         index: p.input_indexes.get(i).copied(),
                         location,
                         target,
+                        flag: match v.value {
+                            sky_records::package::InputValue::Bool(b) => Some(b),
+                            _ => None,
+                        },
                     }
                 })
                 .collect();
             let g = p.general;
-            let tree: Vec<TreeBranch<'_>> = p
-                .branches
-                .iter()
-                .map(|b| match b.procedure.as_deref() {
-                    Some(name) => TreeBranch::Procedure(name),
-                    None => TreeBranch::Composite {
-                        kind: &b.kind,
-                        children: b.root.map_or(0, |r| r.0),
-                    },
-                })
-                .collect();
             Some(RawPackage {
-                timers: sky_ai::package::timers(&tree),
+                branches: p
+                    .branches
+                    .iter()
+                    .map(|b| RawBranch {
+                        kind: b.kind.to_string(),
+                        children: b.root.map_or(0, |r| r.0),
+                        procedure: b.procedure.as_deref().map(str::to_owned),
+                        inputs: b.inputs.clone(),
+                        conditions: b
+                            .conditions
+                            .iter()
+                            .map(|c| Cond::resolve(c, resolve_ref))
+                            .collect(),
+                    })
+                    .collect(),
+                names: p
+                    .definitions
+                    .iter()
+                    .filter_map(|d| Some((d.index, d.name.as_deref()?.to_owned())))
+                    .collect(),
                 edid: p.edid.to_string(),
                 flags: g.map_or(0, |g| g.flags),
                 preferred_speed: g.map_or(0, |g| g.preferred_speed),
@@ -128,11 +151,6 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                     .collect(),
                 template: p.template.and_then(|t| resolve_ref(t.template)),
                 values,
-                procedures: p
-                    .branches
-                    .iter()
-                    .filter_map(|b| Some((b.procedure.as_deref()?.to_owned(), b.inputs.clone())))
-                    .collect(),
             })
         })?
         .ok()
@@ -179,14 +197,53 @@ fn place_and_target(
     )
 }
 
+/// What the data inputs `reads` allow, by their names (`names`) and
+/// values (`chain`, instance first): "Allow Sleeping", "Allow Idle
+/// Markers", "Allow Sitting"/"Allow Furniture", "Repeatable?". Inputs
+/// not read keep [`sky_ai::procedure::Allow`]'s defaults.
+fn allow_of(
+    reads: &[u8],
+    names: &[(u8, String)],
+    chain: &[&[RawValue]],
+) -> sky_ai::procedure::Allow {
+    let mut allow = sky_ai::procedure::Allow::default();
+    for &i in reads.iter().filter(|&&i| i != NO_INPUT) {
+        let Some((_, name)) = names.iter().find(|(n, _)| *n == i) else {
+            continue;
+        };
+        let Some(value) = chain
+            .iter()
+            .find_map(|values| values.iter().rev().find(|v| v.index == Some(i)))
+            .and_then(|v| v.flag)
+        else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
+        if name.contains("delete") {
+            continue;
+        }
+        if name.starts_with("allow sleeping") {
+            allow.sleeping = value;
+        } else if name.starts_with("allow idle markers") {
+            allow.idle_markers = value;
+        } else if name.starts_with("allow sitting") || name.starts_with("allow furniture") {
+            allow.furniture = value;
+        } else if name.starts_with("repeatable") {
+            allow.repeat = value;
+        }
+    }
+    allow
+}
+
 /// The package `id` ready to run: its schedule, conditions and inputs,
-/// the procedure from its template chain (see [`sky_ai::package`]). None
-/// when `id` is not a readable `PACK`.
+/// the procedure from its template chain (see [`sky_ai::package`]), and
+/// the tree when a branch has conditions. None when `id` is not a
+/// readable `PACK`.
 pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     let own = read_raw(world, id)?;
     let mut chain = vec![own.values.clone()];
-    let mut procedures = own.procedures.clone();
-    let mut timers = own.timers.clone();
+    let mut branches = own.branches.clone();
+    let mut names = own.names.clone();
     let mut next = own.template;
     for _ in 0..MAX_TEMPLATE_DEPTH {
         let Some(t) = next.filter(|&t| t != id) else {
@@ -196,29 +253,77 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
             break;
         };
         chain.push(raw.values);
-        if procedures.is_empty() {
-            procedures = raw.procedures;
-            timers = raw.timers;
+        if branches.is_empty() {
+            branches = raw.branches;
+        }
+        if names.is_empty() {
+            names = raw.names;
         }
         next = raw.template;
     }
-    let names: Vec<&str> = procedures.iter().map(|(n, _)| n.as_str()).collect();
-    let main = sky_ai::package::main_procedure(&names, &timers);
-    let main_name = main.and_then(|i| names.get(i)).copied();
-    let reads = main
-        .and_then(|i| procedures.get(i))
-        .map_or(&[][..], |(_, r)| r.as_slice());
+    let tree: Vec<TreeBranch<'_>> = branches
+        .iter()
+        .map(|b| match b.procedure.as_deref() {
+            Some(name) => TreeBranch::Procedure(name),
+            None => TreeBranch::Composite {
+                kind: &b.kind,
+                children: b.children,
+            },
+        })
+        .collect();
+    let timers = sky_ai::package::timers(&tree);
+    let procedures: Vec<&RawBranch> = branches.iter().filter(|b| b.procedure.is_some()).collect();
     let chain_refs: Vec<&[RawValue]> = chain.iter().map(Vec::as_slice).collect();
-    let (location, target) = place_and_target(main_name, reads, &chain_refs);
+    let choices: Vec<Choice> = procedures
+        .iter()
+        .map(|b| {
+            let name = b.procedure.as_deref().unwrap_or_default();
+            let (location, target) = place_and_target(Some(name), &b.inputs, &chain_refs);
+            Choice {
+                procedure: ProcedureKind::named(name),
+                location,
+                target,
+                allow: allow_of(&b.inputs, &names, &chain_refs),
+            }
+        })
+        .collect();
+    let names_of: Vec<&str> = procedures
+        .iter()
+        .filter_map(|b| b.procedure.as_deref())
+        .collect();
+    let main = sky_ai::package::main_procedure(&names_of, &timers);
+    let main_choice = main.and_then(|i| choices.get(i)).cloned();
+    let (location, target) = match &main_choice {
+        Some(c) => (c.location, c.target),
+        None => place_and_target(None, &[], &chain_refs),
+    };
+    let conditional = branches.iter().any(|b| !b.conditions.is_empty());
+    let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
+        tree.iter()
+            .zip(&branches)
+            .map(|(t, b)| (*t, b.conditions.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let tree = conditional
+        .then(|| ProcTree::build(&with_conditions, choices))
+        .flatten()
+        .filter(ProcTree::has_conditions)
+        .map(Arc::new);
     Some(Package {
         id,
         edid: own.edid,
-        procedure: main_name.map_or(ProcedureKind::Other(String::new()), ProcedureKind::named),
+        procedure: main_choice
+            .as_ref()
+            .map_or(ProcedureKind::Other(String::new()), |c| c.procedure.clone()),
         schedule: own.schedule.unwrap_or(ANY_TIME),
         conditions: own.conditions,
         location,
         target,
         gait: Package::gait_of(own.flags, own.preferred_speed),
+        allow: main_choice.map(|c| c.allow).unwrap_or_default(),
+        tree,
     })
 }
 
@@ -283,13 +388,20 @@ pub fn actor_matrix(feet: Vec3, yaw: f32, scale: f32) -> Mat4 {
     })
 }
 
-/// The renderer's pose for a clip blend.
-pub fn locomotion_pose(c: &ClipBlend) -> LocomotionPose {
+/// The renderer's pose for a clip blend; on furniture (`pose`, from
+/// [`sky_ai::AiActor::pose`]) its loop, on the idle's clock.
+pub fn locomotion_pose(
+    c: &ClipBlend,
+    pose: Option<(sky_ai::furniture::MarkerUse, sky_ai::furniture::Side, bool)>,
+) -> LocomotionPose {
     LocomotionPose {
         idle_time: c.idle_time,
         walk_time: c.walk_time,
         run_time: c.run_time,
         weights: c.weights,
+        pose: pose
+            .and_then(|(k, s, b)| crate::furniture::PoseClip::of(k, s, b))
+            .map(|p| (p as u8, c.idle_time)),
     }
 }
 
@@ -330,6 +442,21 @@ pub struct WayOut {
     pub to: SpaceKey,
     /// Where it lets out there.
     pub arrival: Vec3,
+    /// The door reference, when known (its door triangle on the navmesh
+    /// is where actors walk to).
+    pub reference: Option<GlobalFormId>,
+}
+
+impl WayOut {
+    /// Where an actor walks to go through: the centre of the door's
+    /// triangle on `nav` (the `NVNM` door list), else the door.
+    pub fn approach(&self, nav: Option<&NavWorld>) -> Vec3 {
+        self.reference
+            .zip(nav)
+            .and_then(|(r, n)| n.door_point(r, self.door))
+            .filter(|p| p.distance(self.door) < 512.0)
+            .unwrap_or(self.door)
+    }
 }
 
 /// The space the AI runs in and its load doors: what turns a package
@@ -339,21 +466,28 @@ pub struct WayOut {
 pub struct Ways {
     pub here: Option<SpaceKey>,
     pub doors: Vec<WayOut>,
-    /// For an interior: the spaces it is reached through, nearest first
-    /// (`live::ways_toward`). A door into one leads toward it.
-    pub toward: HashMap<SpaceKey, Vec<SpaceKey>>,
+    /// For a place's space: how many doors each space is from it
+    /// ([`crate::routes::SpaceGraph::depths`]). A door into a space
+    /// nearer the place than this one leads toward it.
+    pub toward: HashMap<SpaceKey, HashMap<SpaceKey, u8>>,
 }
 
 impl Ways {
+    /// How many doors `from` is from `space` (unknown: as far as can be).
+    fn depth(&self, space: SpaceKey, from: Option<SpaceKey>) -> u8 {
+        from.and_then(|f| self.toward.get(&space)?.get(&f).copied())
+            .unwrap_or(u8::MAX)
+    }
+
     /// Whether a door to `to` leads toward `space`: into it, or into a
-    /// space it is reached through.
+    /// space nearer it than this one.
     pub fn leads_toward(&self, to: SpaceKey, space: SpaceKey) -> bool {
-        to == space || self.toward.get(&space).is_some_and(|v| v.contains(&to))
+        to == space || self.depth(space, Some(to)) < self.depth(space, self.here)
     }
 
     /// The door toward `space` whose far side is nearest `toward` (any
     /// door to it without a point); with no door into it, a door into
-    /// the nearest space it is reached through.
+    /// the space nearest it (fewest doors) that is nearer than this one.
     pub fn door_to(&self, space: SpaceKey, toward: Option<Vec3>) -> Option<&WayOut> {
         let dist = |w: &&WayOut| toward.map_or(0.0, |t| w.arrival.distance_squared(t));
         let direct = self
@@ -362,11 +496,12 @@ impl Ways {
             .filter(|w| w.to == space)
             .min_by(|a, b| dist(a).total_cmp(&dist(b)));
         direct.or_else(|| {
-            let via = self.toward.get(&space)?;
+            let here = self.depth(space, self.here);
             self.doors
                 .iter()
-                .filter_map(|w| Some((via.iter().position(|s| *s == w.to)?, w)))
-                .min_by_key(|(i, _)| *i)
+                .map(|w| (self.depth(space, Some(w.to)), w))
+                .filter(|(d, _)| *d < here)
+                .min_by_key(|(d, _)| *d)
                 .map(|(_, w)| w)
         })
     }
@@ -406,10 +541,13 @@ pub struct CellAi {
     pub navmeshes: Vec<Arc<NavMeshData>>,
     /// The cell's enabled actors.
     pub actors: Vec<CellActor>,
-    /// For interiors its actors' packages send them to: the spaces each
-    /// is reached through ([`Ways::toward`]). Filled by the caller (it
+    /// Load doors of the spaces around the cell and its actors' places,
+    /// newly read ([`crate::routes::explore`]). Filled by the caller (it
     /// reads other cells).
-    pub toward: Vec<(SpaceKey, Vec<SpaceKey>)>,
+    pub doors: Vec<(SpaceKey, Vec<crate::routes::Door>)>,
+    /// Its furniture and idle markers ([`crate::furniture`]). Filled by
+    /// the caller (it reads models).
+    pub furniture: Vec<sky_ai::furniture::Furniture>,
 }
 
 impl CellAi {
@@ -455,7 +593,8 @@ impl CellAi {
             cell,
             navmeshes: cell_navmeshes(world, cell),
             actors,
-            toward: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
         }
     }
 
@@ -637,17 +776,22 @@ pub struct GameHost<'a, 'w> {
     /// The space the actors are in and its doors; None: every place is
     /// taken to be in the actors' space.
     pub ways: Option<&'a Ways>,
+    /// The loaded navmeshes: a load door is walked to at its door
+    /// triangle ([`NavWorld::door_point`]).
+    pub nav: Option<&'a NavWorld>,
 }
 
 impl GameHost<'_, '_> {
-    /// The door toward `space` when it is not the actors' space.
+    /// The door toward `space` when it is not the actors' space: the
+    /// point in front of it on the navmesh (its door triangle), else the
+    /// door itself.
     fn way_out(&self, space: Option<SpaceKey>, toward: Option<Vec3>) -> Option<Option<Vec3>> {
         let ways = self.ways?;
         let space = space?;
         if ways.here == Some(space) {
             return None;
         }
-        Some(ways.door_to(space, toward).map(|w| w.door))
+        Some(ways.door_to(space, toward).map(|w| w.approach(self.nav)))
     }
 }
 
@@ -696,6 +840,13 @@ impl AiHost for GameHost<'_, '_> {
     fn way_into(&mut self, _actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
         self.way_out(space_of_cell(self.world, cell), None)
             .flatten()
+    }
+
+    fn branch_conditions_pass(&mut self, actor: GlobalFormId, conditions: &[Cond]) -> bool {
+        // Without scripts they cannot be evaluated: the branch does not
+        // run (the package falls back to its main procedure).
+        self.runtime
+            .is_some_and(|rt| rt.conditions_pass(actor, conditions))
     }
 }
 
@@ -778,6 +929,7 @@ impl AiDriver {
             self.nav.add(m);
         }
         self.cells.insert(c.cell, ids);
+        self.ai.furniture.set_cell(c.cell, c.furniture);
         let keep: std::collections::HashSet<GlobalFormId> =
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
@@ -820,6 +972,7 @@ impl AiDriver {
     /// does not change, bounded by the references packages name).
     pub fn remove_cell(&mut self, cell: GlobalFormId) {
         self.drop_navmeshes(cell);
+        self.ai.furniture.remove_cell(cell);
         self.drop_actors(|a| a.cell == Some(cell));
     }
 
@@ -875,6 +1028,7 @@ impl AiDriver {
             runtime: runtime.as_deref(),
             refs: &mut self.refs,
             ways: f.ways,
+            nav: Some(&self.nav),
         };
         let (events, stats) = self.ai.tick(
             Frame {
@@ -901,7 +1055,7 @@ impl AiDriver {
             Some((
                 self.keys.get(&a.reference)?.as_str(),
                 actor_matrix(a.feet(), a.yaw(), scale),
-                locomotion_pose(&a.clips()),
+                locomotion_pose(&a.clips(), a.pose()),
             ))
         })
     }
@@ -945,6 +1099,7 @@ mod tests {
             id: GlobalFormId::new(0, id),
             vertices: Vec::new(),
             triangles: Vec::new(),
+            doors: Vec::new(),
         })
     }
 
@@ -958,7 +1113,8 @@ mod tests {
                 cell: c,
                 navmeshes: Vec::new(),
                 actors: vec![CellActor::bare(spec(r, c), 1.0)],
-                toward: Vec::new(),
+                doors: Vec::new(),
+                furniture: Vec::new(),
             });
         }
         // The departing actor, the other cell's actor and a marker.
@@ -989,6 +1145,8 @@ mod tests {
             location: None,
             target: None,
             gait: sky_physics::Gait::Walk,
+            allow: Default::default(),
+            tree: None,
         };
         let with_package = |r| ActorSpec {
             packages: vec![wait.clone()],
@@ -1001,7 +1159,8 @@ mod tests {
                 CellActor::bare(with_package(0x20), 1.0),
                 CellActor::bare(spec(0x21, cell), 1.0),
             ],
-            toward: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
         });
         let ready = |_: Vec3| true;
         d.tick(AiFrame {
@@ -1034,7 +1193,8 @@ mod tests {
                 CellActor::bare(bigger, 2.0),
                 CellActor::bare(spec(0x22, cell), 1.0),
             ],
-            toward: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
         });
         let kept = d.ai.actor(id(0x20)).map(|a| a.feet());
         assert_eq!(kept, Some(moved), "the kept actor was not reset");
@@ -1076,11 +1236,23 @@ mod tests {
             run_time: 3.0,
             weights: [0.25, 0.75, 0.0],
         };
-        let p = locomotion_pose(&c);
+        let p = locomotion_pose(&c, None);
         assert_eq!(
-            (p.idle_time, p.walk_time, p.run_time, p.weights),
-            (1.0, 2.0, 3.0, [0.25, 0.75, 0.0])
+            (p.idle_time, p.walk_time, p.run_time, p.weights, p.pose),
+            (1.0, 2.0, 3.0, [0.25, 0.75, 0.0], None)
         );
+        use sky_ai::furniture::{MarkerUse, Side};
+        let sit = locomotion_pose(&c, Some((MarkerUse::Sit, Side::Front, false)));
+        assert_eq!(sit.pose, Some((crate::furniture::PoseClip::Sit as u8, 1.0)));
+        let bed = locomotion_pose(&c, Some((MarkerUse::Sleep, Side::Right, false)));
+        let paths = crate::furniture::pose_clips(true);
+        let clip = bed.pose.map(|(k, _)| paths[usize::from(k)].as_str());
+        assert_eq!(
+            clip,
+            Some("meshes/actors/character/animations/bed_rightsleep.hkx")
+        );
+        let stand = locomotion_pose(&c, Some((MarkerUse::Stand, Side::Front, false)));
+        assert_eq!(stand.pose, None, "the idle plays at an idle marker");
     }
 
     /// With no shown door into a place's interior, a door into the
@@ -1094,6 +1266,7 @@ mod tests {
             door: Vec3::new(1.0, 2.0, 0.0),
             to: ws,
             arrival: Vec3::ZERO,
+            reference: None,
         };
         let mut ways = Ways {
             here: Some(other),
@@ -1101,9 +1274,19 @@ mod tests {
             toward: HashMap::new(),
         };
         assert!(ways.door_to(hall, None).is_none());
-        ways.toward.insert(hall, vec![ws]);
+        // The hall is one door from the worldspace, which is one from here.
+        ways.toward
+            .insert(hall, HashMap::from([(hall, 0), (ws, 1), (other, 2)]));
         assert_eq!(ways.door_to(hall, None), Some(&out));
         assert!(ways.leads_toward(ws, hall));
         assert!(!ways.leads_toward(other, hall));
+        // From a space nearer the hall than the worldspace, the door out
+        // to it leads away.
+        ways.here = Some(SpaceKey::Interior(GlobalFormId::new(0, 0x902)));
+        ways.toward
+            .get_mut(&hall)
+            .map(|d| d.insert(ways.here.unwrap(), 1));
+        assert!(ways.door_to(hall, None).is_none());
+        assert!(!ways.leads_toward(ws, hall));
     }
 }

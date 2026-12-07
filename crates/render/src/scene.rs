@@ -466,7 +466,7 @@ impl Scene {
                 if let Some(a) = &recipe.animation {
                     self.hkx.request(&a.skeleton);
                     self.hkx.request(&a.idle);
-                    for clip in a.walk.iter().chain(&a.run) {
+                    for clip in a.walk.iter().chain(&a.run).chain(&a.poses) {
                         self.hkx.request(clip);
                     }
                 }
@@ -553,7 +553,16 @@ impl Scene {
         let skeleton = self.hkx.get(&a.skeleton).ready().cloned()?;
         let idle = self.hkx.get(&a.idle).ready().cloned()?;
         let clip = |p: &Option<String>| p.as_ref().and_then(|p| self.hkx.get(p).ready().cloned());
-        Some(Rig::new(skel, skeleton, idle, key)?.with_locomotion(clip(&a.walk), clip(&a.run)))
+        let poses = a
+            .poses
+            .iter()
+            .map(|p| self.hkx.get(p).ready().cloned())
+            .collect();
+        Some(
+            Rig::new(skel, skeleton, idle, key)?
+                .with_locomotion(clip(&a.walk), clip(&a.run))
+                .with_poses(poses),
+        )
     }
 
     /// Rebuilds the actors' draws and palette layout from what is
