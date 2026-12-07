@@ -214,6 +214,19 @@ pub enum Answer {
     WorldMusic(GlobalFormId, Option<GlobalFormId>),
 }
 
+impl Answer {
+    /// `ask`'s record is not there.
+    pub fn missing(ask: Ask) -> Answer {
+        match ask {
+            Ask::Sound(id) => Answer::Sound(id, None, Vec::new()),
+            Ask::Category(id) => Answer::Category(id, Vec::new()),
+            Ask::Music(id) => Answer::Music(id, None),
+            Ask::Track(id) => Answer::Track(id, None),
+            Ask::WorldMusic(id) => Answer::WorldMusic(id, None),
+        }
+    }
+}
+
 /// Reads what `ask` names (on the reader thread, or at once).
 pub fn answer(world: &World<'_>, ask: Ask) -> Answer {
     match ask {

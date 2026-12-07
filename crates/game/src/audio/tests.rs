@@ -1,11 +1,13 @@
 //! The game audio over a synthetic plugin and a recording output.
 
+use super::bank::{Answer, Ask};
 use super::bank::{MUSIC_CATEGORY, Track, sound_path};
-use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds};
+use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_records::sound::{LOOP, MUST_PALETTE, MUST_SILENT, MUST_SINGLE, SOPM_ATTENUATES};
 use sky_world::testutil::world_of;
+use std::sync::mpsc::{Sender, channel};
 
 /// What the game asked of the output.
 #[derive(Default)]
@@ -489,16 +491,24 @@ fn world() -> Arc<World<'static>> {
     world_of(vec![("Sounds.esm", plugin())]).expect("world")
 }
 
-/// Records read at once, so a frame sees them (see [`audio_threaded`]).
+/// Records read at once, so a frame sees them (see [`audio_held`]).
 fn audio() -> GameAudio<Fake> {
     let mut a = GameAudio::new(Fake::default(), world());
     a.bank = SoundBank::new(Arc::clone(a.bank.world()));
     a
 }
 
-/// As the viewer runs it: records read on the reader thread.
-fn audio_threaded() -> GameAudio<Fake> {
-    GameAudio::new(Fake::default(), world())
+/// Records read on a reader that waits for each job until the sender
+/// is dropped, so a test knows nothing was read yet.
+fn audio_held() -> (GameAudio<Fake>, Sender<()>) {
+    let w = world();
+    let (open, gate) = channel::<()>();
+    let mut read = reading(Arc::clone(&w));
+    let reader = Reader::spawn_with(move |job| {
+        let _ = gate.recv();
+        read(job)
+    });
+    (GameAudio::with_reader(Fake::default(), w, reader), open)
 }
 
 fn frame(at: Vec3, cells: &[GlobalFormId], here: Option<GlobalFormId>) -> AudioFrame<'_> {
@@ -873,7 +883,7 @@ fn script_sounds_play_stop_and_report_their_end() {
 
 #[test]
 fn records_are_read_off_the_frame_and_used_once_read() {
-    let mut a = audio_threaded();
+    let (mut a, open) = audio_held();
     let cells = [gid(ROOM)];
     // Script plays wait for their sound's record; changes made meanwhile
     // apply when it plays, a stop ends it unplayed.
@@ -897,9 +907,12 @@ fn records_are_read_off_the_frame_and_used_once_read() {
         ],
         |_| Some([5.0, 0.0, 0.0]),
     );
+    // However long the frame is late, the reads are held back.
+    std::thread::sleep(Duration::from_millis(50));
     a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
     assert!(a.out.played.is_empty(), "nothing is read in the frame");
     assert_eq!(a.ended, vec![2]);
+    drop(open);
     for _ in 0..4 {
         a.settle(Duration::from_secs(5));
         a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
@@ -915,6 +928,71 @@ fn records_are_read_off_the_frame_and_used_once_read() {
     assert!(a.out.voice("music/explore/explore_a.wav").is_some());
     let fx = a.bank.category(gid(CAT_FX)).unwrap().key;
     assert!((a.out.categories[&fx].0 - 0.5).abs() < 1e-3);
+}
+
+#[test]
+fn a_waiting_play_of_a_missing_sound_leaves_nothing_behind() {
+    let (mut a, open) = audio_held();
+    a.requests(
+        vec![
+            SoundRequest::Play {
+                instance: 7,
+                sound: gid(0xDEAD),
+                source: Some(gid(0xC00)),
+            },
+            SoundRequest::SetVolume {
+                instance: 7,
+                volume: 0.5,
+            },
+        ],
+        |_| Some([1.0, 0.0, 0.0]),
+    );
+    assert!(a.is_deferred(7));
+    drop(open);
+    a.settle(Duration::from_secs(5));
+    a.update(frame(Vec3::ZERO, &[], None));
+    assert_eq!(a.ended, vec![7], "the script goes on");
+    assert!(a.out.played.is_empty());
+    assert!(a.deferred.is_empty());
+    assert!(a.deferred_at.is_empty());
+    assert!(a.deferred_volume.is_empty());
+}
+
+#[test]
+fn a_panicking_read_answers_missing_and_the_reader_goes_on() {
+    let reader = Reader::spawn_with(|job| match job {
+        Job::Record(Ask::Sound(id)) if id == gid(1) => panic!("a bad record"),
+        other => missing_not_expected(other),
+    });
+    reader.ask(Job::Record(Ask::Sound(gid(1))));
+    reader.ask(Job::Cell(gid(2)));
+    let first = reader
+        .take_timeout(Duration::from_secs(5))
+        .expect("an answer");
+    assert!(matches!(
+        first,
+        Done::Record(Answer::Sound(id, None, ref chain)) if id == gid(1) && chain.is_empty()
+    ));
+    let second = reader
+        .take_timeout(Duration::from_secs(5))
+        .expect("still reading");
+    assert!(matches!(second, Done::Cell(ref c) if c.cell == gid(2) && c.music == Some(gid(3))));
+}
+
+/// A read that works (for the panic test).
+fn missing_not_expected(job: Job) -> Done {
+    match job {
+        Job::Cell(cell) => {
+            let Done::Cell(c) = super::read::missing(job) else {
+                unreachable!()
+            };
+            let mut c = (*c).clone();
+            c.cell = cell;
+            c.music = Some(gid(3));
+            Done::Cell(Arc::new(c))
+        }
+        other => super::read::missing(other),
+    }
 }
 
 #[test]

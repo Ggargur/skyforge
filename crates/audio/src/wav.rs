@@ -311,8 +311,12 @@ fn ms_block(b: &[u8], ch: usize, coefs: &[(i32, i32)], out: &mut Vec<i16>) -> Re
             } else {
                 i32::from(n)
             };
-            let pred = (s1[c] * coef[c].0 + s2[c] * coef[c].1) >> 8;
-            let new = (pred + signed * delta[c]).clamp(-32768, 32767);
+            // In i64: file coefficients reach -32768, and the sum of two
+            // such products does not fit an i32.
+            let pred = (i64::from(s1[c]) * i64::from(coef[c].0)
+                + i64::from(s2[c]) * i64::from(coef[c].1))
+                >> 8;
+            let new = (pred + i64::from(signed) * i64::from(delta[c])).clamp(-32768, 32767) as i32;
             s2[c] = s1[c];
             s1[c] = new;
             // FFmpeg's bounds: at least 16, at most `i32::MAX / 768` so
@@ -345,6 +349,19 @@ mod tests {
         let mut out = Vec::new();
         ms_block(&b, 2, &MS_DEFAULT_COEFS, &mut out).expect("decodes");
         assert_eq!(out.len(), 4 + 100);
+    }
+
+    #[test]
+    fn ms_adpcm_file_coefficients_cannot_overflow_the_predictor() {
+        // Both samples at -32768 with coefficients of -32768 from the file:
+        // the products alone add up past `i32`.
+        let coefs = [(-32768, -32768)];
+        let mut b = vec![0u8, 0xFF, 0x7F, 0x00, 0x80, 0x00, 0x80];
+        b.extend([0x77u8; 8]);
+        let mut out = Vec::new();
+        ms_block(&b, 1, &coefs, &mut out).expect("decodes");
+        assert_eq!(out.len(), 2 + 16);
+        assert_eq!(out[2], i16::MAX, "the prediction saturates");
     }
 
     fn fmt(tag: u16, ch: u16, rate: u32, align: u16, bits: u16, extra: &[u8]) -> Vec<u8> {

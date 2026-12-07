@@ -199,6 +199,11 @@ impl<O: AudioOut> GameAudio<O> {
     /// Records are read on the reader thread, never in the frame.
     pub fn new(out: O, world: Arc<World<'static>>) -> GameAudio<O> {
         let reader = Reader::spawn(Arc::clone(&world));
+        GameAudio::with_reader(out, world, reader)
+    }
+
+    /// With the given reader (tests hold one back).
+    pub fn with_reader(out: O, world: Arc<World<'static>>, reader: Reader) -> GameAudio<O> {
         GameAudio {
             out,
             bank: SoundBank::new(world).with_reads(reader.sender()),
@@ -422,6 +427,7 @@ impl<O: AudioOut> GameAudio<O> {
                         }
                     };
                     let saved = self.deferred_at.remove(&instance).flatten();
+                    let volume = self.deferred_volume.remove(&instance);
                     let at = source
                         .and_then(|s| saved.or_else(|| position(s)))
                         .map(Vec3::from_array);
@@ -431,7 +437,7 @@ impl<O: AudioOut> GameAudio<O> {
                     match voice {
                         Some(v) => {
                             self.stats.script_plays += 1;
-                            if let Some(volume) = self.deferred_volume.remove(&instance) {
+                            if let Some(volume) = volume {
                                 self.out.set_volume(v, volume);
                             }
                             if self.script_voices.len() >= MAX_SCRIPT_VOICES

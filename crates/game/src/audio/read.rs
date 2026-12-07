@@ -436,31 +436,57 @@ pub struct Reader {
     done: Receiver<Done>,
 }
 
+/// Reads one job against `world` (footstep sets are kept once read).
+pub fn reading(world: Arc<World<'static>>) -> impl FnMut(Job) -> Done + Send + 'static {
+    let mut sets: HashMap<(GlobalFormId, bool), Arc<FootSounds>> = HashMap::new();
+    move |job| match job {
+        Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
+        Job::Record(ask) => Done::Record(answer(&world, ask)),
+        Job::Feet(a, interior) => {
+            let sounds = match actor_footstep_set(&world, a) {
+                Some(set) => sets
+                    .entry((set, interior))
+                    .or_insert_with(|| Arc::new(read_foot_sounds(&world, set, interior)))
+                    .clone(),
+                None => Arc::new(FootSounds::default()),
+            };
+            Done::Feet(a, sounds)
+        }
+    }
+}
+
+/// What a job reads as when its read failed: nothing there.
+pub fn missing(job: Job) -> Done {
+    match job {
+        Job::Cell(cell) => Done::Cell(Arc::new(CellSounds {
+            cell,
+            emitters: Vec::new(),
+            spaces: Vec::new(),
+            ambient: None,
+            region_sounds: Vec::new(),
+            music: None,
+        })),
+        Job::Feet(a, _) => Done::Feet(a, Arc::new(FootSounds::default())),
+        Job::Record(ask) => Done::Record(Answer::missing(ask)),
+    }
+}
+
 impl Reader {
     pub fn spawn(world: Arc<World<'static>>) -> Reader {
+        Reader::spawn_with(reading(world))
+    }
+
+    /// A reader running `read` for each job; a read that panics answers
+    /// [`missing`], so nothing waits on it forever.
+    pub fn spawn_with(mut read: impl FnMut(Job) -> Done + Send + 'static) -> Reader {
         let (jobs, rx) = channel::<Job>();
         let (tx, done) = channel();
         std::thread::Builder::new()
             .name("audio-reads".into())
             .spawn(move || {
-                let mut sets: HashMap<(GlobalFormId, bool), Arc<FootSounds>> = HashMap::new();
                 for job in rx {
-                    let out = match job {
-                        Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
-                        Job::Record(ask) => Done::Record(answer(&world, ask)),
-                        Job::Feet(a, interior) => {
-                            let sounds = match actor_footstep_set(&world, a) {
-                                Some(set) => sets
-                                    .entry((set, interior))
-                                    .or_insert_with(|| {
-                                        Arc::new(read_foot_sounds(&world, set, interior))
-                                    })
-                                    .clone(),
-                                None => Arc::new(FootSounds::default()),
-                            };
-                            Done::Feet(a, sounds)
-                        }
-                    };
+                    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(job)))
+                        .unwrap_or_else(|_| missing(job));
                     if tx.send(out).is_err() {
                         break;
                     }
