@@ -235,12 +235,17 @@ pub const SETTLE_ANGULAR: f32 = 2.0;
 pub const JOINT_SETTLE_ANGULAR: f32 = 0.05;
 /// See [`JOINT_SETTLE_ANGULAR`] (a second).
 pub const JOINT_SLOW_STEPS: u32 = 60;
-/// A jointed body calm ([`SETTLE_LINEAR`], [`SETTLE_ANGULAR`]) this long is
-/// damped by at least [`JOINT_CALM_DAMPING`] until it moves fast again: a
+/// A jointed body slower than [`JOINT_CALM_ANGULAR`] (and
+/// [`SETTLE_LINEAR`]) this long is damped by at least
+/// [`JOINT_CALM_DAMPING`] until it moves fast again ([`SETTLE_ANGULAR`]): a
 /// sign's authored damping is low, and its last small swing died out over
-/// minutes. With it the swing dies out in seconds, back at the joint's
-/// rest, and the sign sleeps there. TODO(unverified): a bound of this port.
+/// minutes. With it the last swing dies out in seconds, back at the
+/// joint's rest, and the sign sleeps there; a larger swing decays at its
+/// own pace. TODO(unverified): a bound of this port.
 pub const JOINT_CALM_STEPS: u32 = 60;
+/// See [`JOINT_CALM_STEPS`] (radians per second): a hanging sign's swing
+/// peaks below this only once it is a few hundredths of a radian.
+pub const JOINT_CALM_ANGULAR: f32 = 0.3;
 /// See [`JOINT_CALM_STEPS`] (linear and angular damping).
 pub const JOINT_CALM_DAMPING: f32 = 1.5;
 /// See [`JOINT_SETTLE_ANGULAR`] (radians).
@@ -370,6 +375,9 @@ struct DynBody {
     /// Steps in a row a jointed body has been slower than
     /// [`JOINT_SETTLE_ANGULAR`].
     joint_slow_steps: u32,
+    /// Steps in a row a jointed body has been slower than
+    /// [`JOINT_CALM_ANGULAR`].
+    calm_steps: u32,
     /// The authored (linear, angular) damping, and whether
     /// [`JOINT_CALM_DAMPING`] is in force instead.
     damping: (f32, f32),
@@ -1138,6 +1146,7 @@ impl CollisionWorld {
                 still_steps: 0,
                 jointed,
                 joint_slow_steps: 0,
+                calm_steps: 0,
                 damping: (b.params.linear_damping, b.params.angular_damping),
                 calmed: false,
                 woke: 0,
@@ -1754,7 +1763,11 @@ impl CollisionWorld {
             let tight = d.jointed && self.steps - d.woke < u64::from(JOINT_RESTLESS_STEPS);
             let stopped = linvel < SETTLE_LINEAR && angvel < JOINT_SETTLE_ANGULAR;
             d.joint_slow_steps = if stopped { d.joint_slow_steps + 1 } else { 0 };
-            let calm = d.jointed && d.slow_steps >= JOINT_CALM_STEPS;
+            let quiet = linvel < SETTLE_LINEAR && angvel < JOINT_CALM_ANGULAR;
+            d.calm_steps = if quiet { d.calm_steps + 1 } else { 0 };
+            // Calmed once its swing is small, until it moves fast again.
+            let calm =
+                d.jointed && (d.calm_steps >= JOINT_CALM_STEPS || (d.calmed && d.slow_steps > 0));
             if calm != d.calmed {
                 d.calmed = calm;
                 damp.push((h, calm, d.damping));
@@ -1847,6 +1860,7 @@ impl CollisionWorld {
             d.slow_steps = 0;
             d.still_steps = 0;
             d.joint_slow_steps = 0;
+            d.calm_steps = 0;
             d.calmed = false;
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.set_linear_damping(d.damping.0);
@@ -3590,6 +3604,27 @@ mod tests {
         assert!(most > 0.05, "it swings: {most}");
         let off = asleep.expect("it settles");
         assert!(off < 0.03, "asleep mid-swing, {off} rad from rest");
+    }
+
+    #[test]
+    fn a_swinging_sign_is_damped_only_once_its_swing_is_small() {
+        let mut w = hung("meshes/hinge.nif", Vector::new(0.0, 6.0, 0.0));
+        // The largest turn of the last second, when the damping comes on.
+        let mut recent = std::collections::VecDeque::new();
+        let mut swing_when_calmed = None;
+        for _ in 0..180 * 60 {
+            w.step();
+            recent.push_back(board_turn(&w).to_axis_angle().1);
+            if recent.len() > 60 {
+                recent.pop_front();
+            }
+            if w.bodies[&1].calmed {
+                swing_when_calmed = Some(recent.iter().copied().fold(0.0f32, f32::max));
+                break;
+            }
+        }
+        let swing = swing_when_calmed.expect("calmed in the end");
+        assert!(swing < 0.08, "damped mid-swing, swinging {swing} rad");
     }
 
     #[test]
