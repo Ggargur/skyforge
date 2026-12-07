@@ -62,6 +62,8 @@ pub struct Mover {
     window_start: f32,
     window: f32,
     repaths: u32,
+    /// The stuck rule fired during this walk.
+    stuck: bool,
     arrived: bool,
 }
 
@@ -76,12 +78,19 @@ impl Mover {
             window_start: f32::MAX,
             window: 0.0,
             repaths: 0,
+            stuck: false,
             arrived: false,
         }
     }
 
     pub fn arrived(&self) -> bool {
         self.arrived
+    }
+
+    /// Whether the actor got stuck on this walk (it may then squeeze past
+    /// other actors).
+    pub fn was_stuck(&self) -> bool {
+        self.stuck
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -149,6 +158,7 @@ impl Mover {
             self.window = 0.0;
             self.window_start = d;
             if progress < STUCK_PROGRESS {
+                self.stuck = true;
                 self.path = None;
                 self.repaths += 1;
                 return if self.repaths > MAX_REPATHS {

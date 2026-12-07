@@ -160,6 +160,8 @@ pub struct Player {
     grounded: bool,
     /// The key of its capsule in the collision world, if it has one.
     capsule_key: Option<u64>,
+    /// Passes through other characters' capsules (see [`Player::set_squeeze`]).
+    squeeze: bool,
 }
 
 impl Player {
@@ -190,6 +192,7 @@ impl Player {
             vz: 0.0,
             grounded: false,
             capsule_key: None,
+            squeeze: false,
         }
     }
 
@@ -205,6 +208,15 @@ impl Player {
     /// The key of the capsule this character carries.
     pub fn capsule_key(&self) -> Option<u64> {
         self.capsule_key
+    }
+
+    /// While set, the character walks through other actors' capsules (it
+    /// still collides with the world and the player, and others still meet
+    /// its own capsule): how a stuck actor squeezes past another in a
+    /// passage too narrow for both. TODO(unverified): the original pushes actors
+    /// aside instead.
+    pub fn set_squeeze(&mut self, squeeze: bool) {
+        self.squeeze = squeeze;
     }
 
     pub fn config(&self) -> &PlayerConfig {
@@ -294,7 +306,11 @@ impl Player {
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
         let mut touched: Vec<(ColliderHandle, Vector)> = Vec::new();
         let mv = {
-            let queries = world.character_queries(self.capsule_key);
+            let queries = if self.squeeze {
+                world.squeeze_queries()
+            } else {
+                world.character_queries(self.capsule_key)
+            };
             let pos = self.centre();
             self.kcc
                 .move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {

@@ -88,7 +88,9 @@
 //! through. A controller with [`player::Player::with_capsule`] carries its
 //! capsule along. Capsules do not push dynamic bodies (only the mover's
 //! controller does), and overlapping capsules are let apart rather than
-//! stuck. TODO(unverified): actor capsule size is the player's scaled by the
+//! stuck. A controller set to squeeze ([`player::Player::set_squeeze`],
+//! an actor the AI found stuck) walks through other actors' capsules but
+//! not the player's ([`world::CollisionWorld::squeeze_queries`]). TODO(unverified): actor capsule size is the player's scaled by the
 //! reference scale (not the race's bound).
 //!
 //! # Triggers

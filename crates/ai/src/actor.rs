@@ -948,6 +948,8 @@ fn tick_actor(
                 };
                 let steps = ((dt / STEP).ceil() as usize).clamp(1, 4);
                 let sdt = dt / steps as f32;
+                // Stuck on this walk: squeeze past other actors.
+                p.set_squeeze(a.mover.as_ref().is_some_and(Mover::was_stuck));
                 for _ in 0..steps {
                     p.step(w, &input, sdt);
                 }
@@ -992,12 +994,8 @@ fn tick_actor(
             }
         }
     }
-    // A capsule moved on the navmesh goes along (one moved through the
-    // collision world carries its own).
-    if let (Body::Kinematic(at), Some(w)) = (&a.body, f.collision.as_deref_mut()) {
-        w.move_actor(a.reference.0, *at);
-    }
     // Never out of the world.
+    let mut rescued = false;
     let after = a.feet();
     if let Some((t, p)) = f.nav.locate(after + Vec3::Z * 32.0)
         && p.truncate().distance(after.truncate()) < 1.0
@@ -1016,7 +1014,15 @@ fn tick_actor(
                 }
                 Body::Kinematic(_) => Body::Kinematic(fixed),
             };
+            rescued = true;
         }
+    }
+    // A capsule moved on the navmesh goes along, as does a rescued one
+    // (one moved through the collision world carries its own).
+    if (rescued || matches!(a.body, Body::Kinematic(_)))
+        && let Some(w) = f.collision.as_deref_mut()
+    {
+        w.move_actor(a.reference.0, a.feet());
     }
     let moved = (a.feet() - before).truncate().length();
     a.stats.walked += moved;

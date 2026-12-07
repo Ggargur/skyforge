@@ -458,6 +458,11 @@ fn is_solid_world(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled() && !is_actor(c)
 }
 
+/// The world and the player's capsule (not other actors').
+fn is_world_or_player(_: ColliderHandle, c: &Collider) -> bool {
+    c.is_enabled() && (!is_actor(c) || c.user_data == ACTOR_TAG | u128::from(PLAYER))
+}
+
 impl CollisionWorld {
     /// A world loading models through `source` on `threads` workers; the
     /// character collides with the layers in `character`, and the vanilla
@@ -1502,6 +1507,16 @@ impl CollisionWorld {
             filter = filter.exclude_collider(own.handle);
         }
         self.physics.query_pipeline_with_filter(filter)
+    }
+
+    /// [`CollisionWorld::character_queries`] for an actor squeezing past
+    /// others: the world and the player's capsule only.
+    pub fn squeeze_queries(&self) -> QueryPipeline<'_> {
+        self.physics.query_pipeline_with_filter(
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&is_world_or_player),
+        )
     }
 
     /// Places the capsule of the character `key` (an actor, the player)
