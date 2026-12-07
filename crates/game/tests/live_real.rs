@@ -131,7 +131,7 @@ impl<S: SceneSink> Town<S> {
         let capsule = PhysicsData::read(&world).player();
         let ai = LiveAi::for_world(
             Arc::clone(&world),
-            Some(sky_game::furniture::vfs_markers(Arc::clone(&setup.vfs))),
+            Some(sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs))),
             LiveConfig {
                 ai: AiConfig::default(),
                 capsule,
@@ -213,6 +213,18 @@ impl<S: SceneSink> Town<S> {
             .runtime()
             .and_then(|rt| rt.position(id))
             .map(Vec3::from)
+    }
+
+    /// Frames until the AI's cell reads are in (frames here run faster
+    /// than the worker reads).
+    fn read_ai(&mut self) {
+        let t = Instant::now();
+        self.frame(true);
+        while self.ai.pending() > 0 {
+            assert!(t.elapsed() < Duration::from_secs(60), "AI reads never came");
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame(true);
+        }
     }
 
     /// Frames until the cells around the player are in, the runtime runs
@@ -406,6 +418,7 @@ fn renders_the_market_with_live_npcs() {
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
     let lighting = ExteriorStream::default_lighting();
     town.settle();
+    town.read_ai();
     // A quarter of a game hour.
     let mut seconds = 0.0f64;
     for _ in 0..(900.0 / TIME_SCALE / DT) as usize {

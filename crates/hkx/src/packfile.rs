@@ -61,6 +61,8 @@ pub struct Packfile<'a> {
     local: HashMap<u32, u32>,
     global: HashMap<u32, u32>,
     objects: Vec<Object>,
+    /// Object offset → index in `objects`.
+    by_offset: HashMap<u32, usize>,
     /// Offset of the root object (normally an `hkRootLevelContainer`).
     pub contents: u32,
 }
@@ -240,12 +242,18 @@ impl<'a> Packfile<'a> {
                 .ok_or_else(|| HkxError::Malformed(format!("class name offset {name_at:#x}")))?;
             objects.push(Object { offset: src, class });
         }
+        let by_offset = objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.offset, i))
+            .collect();
         Ok(Packfile {
             version,
             data,
             local,
             global,
             objects,
+            by_offset,
             contents,
         })
     }
@@ -265,9 +273,9 @@ impl<'a> Packfile<'a> {
 
     /// The class of the object at `offset`.
     pub fn class_at(&self, offset: u32) -> Option<&str> {
-        self.objects
-            .iter()
-            .find(|o| o.offset == offset)
+        self.by_offset
+            .get(&offset)
+            .and_then(|&i| self.objects.get(i))
             .map(|o| o.class.as_str())
     }
 

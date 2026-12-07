@@ -1,0 +1,859 @@
+//! Behavior files and graph runs on a small synthetic project.
+
+use crate::behavior::{
+    BehaviorGraph, Blender, BlenderChild, CharacterData, Clip, ClipMode, ClipTrigger, Node,
+    NodeKind, ProjectData, State, StateMachine, Transition, Variable, VariableBinding,
+    VariableType, blender_flags, transition_flags,
+};
+use crate::graph::{ClipSample, Expr, Instance, Project};
+use crate::writer_behavior::{write_behavior, write_character, write_project};
+
+const IDLE: u32 = 0;
+const WALK: u32 = 1;
+const RUN: u32 = 2;
+const RIGHT: u32 = 3;
+const SIT_ENTER: u32 = 4;
+const SIT_LOOP: u32 = 5;
+const SIT_EXIT: u32 = 6;
+
+fn character(sex: &str) -> CharacterData {
+    CharacterData {
+        name: "Man".into(),
+        rig: "Rig\\skeleton.hkx".into(),
+        behavior: "Behaviors\\Root.hkx".into(),
+        animations: vec![
+            format!("Animations\\{sex}\\Idle.hkx"),
+            format!("Animations\\{sex}\\Walk.hkx"),
+            format!("Animations\\{sex}\\Run.hkx"),
+            "Animations\\WalkRight.hkx".into(),
+            "Animations\\SitEnter.hkx".into(),
+            "Animations\\SitLoop.hkx".into(),
+            "Animations\\SitExit.hkx".into(),
+        ],
+        scale: 1.0,
+    }
+}
+
+fn node(class: &str, name: &str, kind: NodeKind) -> Node {
+    Node {
+        class: class.into(),
+        name: name.into(),
+        bindings: Vec::new(),
+        kind,
+    }
+}
+
+fn bind(member: &str, variable: i32) -> VariableBinding {
+    VariableBinding {
+        member: member.into(),
+        variable,
+        bit: -1,
+        property: false,
+    }
+}
+
+fn clip(name: &str, animation: &str, mode: ClipMode, triggers: Vec<ClipTrigger>) -> Node {
+    node(
+        "hkbClipGenerator",
+        name,
+        NodeKind::Clip(Clip {
+            animation: animation.into(),
+            mode,
+            playback_speed: 1.0,
+            crop_start: 0.0,
+            crop_end: 0.0,
+            start_time: 0.0,
+            enforced_duration: 0.0,
+            flags: 0,
+            triggers,
+        }),
+    )
+}
+
+fn on(event: i32, to_state: i32) -> Transition {
+    Transition {
+        event,
+        to_state,
+        to_nested_state: 0,
+        priority: 0,
+        flags: transition_flags::DISABLE_CONDITION,
+        condition: None,
+        blend: None,
+    }
+}
+
+fn state(id: i32, name: &str, generator: u32, transitions: Vec<Transition>) -> State {
+    State {
+        id,
+        name: name.into(),
+        generator: Some(generator),
+        transitions,
+        enter_events: Vec::new(),
+        exit_events: Vec::new(),
+        probability: 1.0,
+        enable: true,
+    }
+}
+
+fn child(generator: u32, weight: f32) -> BlenderChild {
+    BlenderChild {
+        generator: Some(generator),
+        weight,
+        world_from_model_weight: 1.0,
+        bone_weights: false,
+        bindings: Vec::new(),
+    }
+}
+
+// Events.
+const MOVE_START: i32 = 0;
+const MOVE_STOP: i32 = 1;
+const SIT_ENTER_EV: i32 = 2;
+const SIT_IDLE: i32 = 3;
+const SIT_EXIT_EV: i32 = 4;
+const SIT_DONE: i32 = 5;
+
+/// A root state machine standing (idle), moving (a direction blend of a
+/// speed blend of walk and run, and a right walk) and sitting (enter,
+/// loop, exit, driven by clip triggers).
+fn graph() -> BehaviorGraph {
+    let real = |name: &str| Variable {
+        name: name.into(),
+        kind: VariableType::Real,
+        initial: 0.0,
+    };
+    let mut root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(
+                    0,
+                    "Stand",
+                    1,
+                    vec![Transition {
+                        flags: 0,
+                        condition: Some("Speed > 0 && !bSlow".into()),
+                        blend: Some(0.5),
+                        ..on(MOVE_START, 1)
+                    }],
+                ),
+                state(1, "Move", 2, vec![on(MOVE_STOP, 0)]),
+                state(2, "Sit", 6, vec![on(SIT_DONE, 0)]),
+            ],
+            wildcard: vec![Transition {
+                flags: transition_flags::DISABLE_CONDITION
+                    | transition_flags::TO_NESTED_STATE_ID_IS_VALID,
+                to_nested_state: 0,
+                ..on(SIT_ENTER_EV, 2)
+            }],
+        }),
+    );
+    root.bindings = vec![];
+    let mut wrap = node(
+        "BSCyclicBlendTransitionGenerator",
+        "DirWrap",
+        NodeKind::Wrapper { generator: Some(3) },
+    );
+    wrap.bindings = vec![bind("fBlendParameter", 1)];
+    let dir = node(
+        "hkbBlenderGenerator",
+        "Dir",
+        NodeKind::Blender(Blender {
+            blend_parameter: 0.0,
+            min_cyclic: 0.0,
+            max_cyclic: 1.0,
+            sync_master: -1,
+            flags: blender_flags::SYNC
+                | blender_flags::PARAMETRIC_BLEND
+                | blender_flags::IS_PARAMETRIC_BLEND_CYCLIC,
+            children: vec![child(4, 0.0), child(5, 0.25)],
+        }),
+    );
+    let mut fwd = node(
+        "hkbBlenderGenerator",
+        "Fwd",
+        NodeKind::Blender(Blender {
+            blend_parameter: 0.0,
+            min_cyclic: 0.0,
+            max_cyclic: 1.0,
+            sync_master: -1,
+            flags: blender_flags::SYNC | blender_flags::PARAMETRIC_BLEND,
+            children: vec![child(8, 300.0), child(7, 80.0)],
+        }),
+    );
+    fwd.bindings = vec![bind("blendParameter", 0)];
+    let sit = node(
+        "hkbStateMachine",
+        "SitMachine",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 1,
+            states: vec![
+                state(0, "SitEnter", 9, vec![on(SIT_IDLE, 1)]),
+                state(1, "SitLoop", 10, vec![on(SIT_EXIT_EV, 2)]),
+                state(2, "SitExit", 11, vec![]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let end = |event| ClipTrigger {
+        local_time: 0.0,
+        event,
+        relative_to_end: true,
+    };
+    BehaviorGraph {
+        name: "Root.hkb".into(),
+        root: Some(0),
+        variables: vec![
+            real("Speed"),
+            real("Direction"),
+            Variable {
+                name: "bSlow".into(),
+                kind: VariableType::Bool,
+                initial: 0.0,
+            },
+        ],
+        events: [
+            "moveStart",
+            "moveStop",
+            "sitEnter",
+            "sitIdle",
+            "sitExit",
+            "sitDone",
+        ]
+        .map(String::from)
+        .to_vec(),
+        nodes: vec![
+            root,
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+            wrap,
+            dir,
+            fwd,
+            clip(
+                "Right",
+                "Animations\\WalkRight.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+            sit,
+            clip(
+                "Walk",
+                "Animations\\male\\Walk.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+            clip(
+                "Run",
+                "Animations\\male\\Run.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+            clip(
+                "SitEnter",
+                "Animations\\SitEnter.hkx",
+                ClipMode::SinglePlay,
+                vec![end(SIT_IDLE)],
+            ),
+            clip(
+                "SitLoop",
+                "Animations\\SitLoop.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+            clip(
+                "SitExit",
+                "Animations\\SitExit.hkx",
+                ClipMode::SinglePlay,
+                vec![end(SIT_DONE)],
+            ),
+        ],
+    }
+}
+
+fn project(sex: &str) -> Project {
+    let mut p = Project::new(
+        character(sex),
+        vec![("Behaviors\\Root.hkx".into(), graph())],
+    );
+    for (i, l) in [4.0, 1.0, 0.5, 1.0, 2.0, 3.0, 1.0].into_iter().enumerate() {
+        p.set_length(i, l);
+    }
+    p
+}
+
+fn weight(clips: &[ClipSample], animation: u32) -> f32 {
+    clips
+        .iter()
+        .filter(|c| c.animation == animation)
+        .map(|c| c.weight)
+        .sum()
+}
+
+fn time(clips: &[ClipSample], animation: u32) -> f32 {
+    clips
+        .iter()
+        .find(|c| c.animation == animation)
+        .unwrap()
+        .time
+}
+
+fn approx(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn behavior_files_round_trip() {
+    let g = graph();
+    let once = BehaviorGraph::parse(&write_behavior(&g)).unwrap();
+    assert_eq!(once.name, g.name);
+    assert_eq!(once.variables, g.variables);
+    assert_eq!(once.events, g.events);
+    assert_eq!(once.nodes.len(), g.nodes.len());
+    // Nodes are numbered as found; the same graph reads the same again.
+    let twice = BehaviorGraph::parse(&write_behavior(&once)).unwrap();
+    assert_eq!(twice, once);
+    let root = once.node(once.root.unwrap()).unwrap();
+    let NodeKind::StateMachine(sm) = &root.kind else {
+        panic!("root {root:?}");
+    };
+    assert_eq!(sm.states.len(), 3);
+    let t = &sm.states[0].transitions[0];
+    assert_eq!(
+        (t.event, t.to_state, t.blend, t.condition.as_deref()),
+        (0, 1, Some(0.5), Some("Speed > 0 && !bSlow"))
+    );
+    assert_eq!(
+        sm.wildcard[0].flags & transition_flags::TO_NESTED_STATE_ID_IS_VALID,
+        0x2000
+    );
+    let fwd = once.node(once.find("fwd").unwrap()).unwrap();
+    assert_eq!(fwd.binding("blendParameter").unwrap().variable, 0);
+    let NodeKind::Blender(b) = &fwd.kind else {
+        panic!()
+    };
+    assert_eq!((b.flags, b.children[1].weight), (0x11, 80.0));
+    let enter = once.node(once.find("SitEnter").unwrap()).unwrap();
+    let NodeKind::Clip(c) = &enter.kind else {
+        panic!()
+    };
+    assert_eq!(
+        (c.mode, c.triggers[0].event, c.triggers[0].relative_to_end),
+        (ClipMode::SinglePlay, 3, true)
+    );
+    assert_eq!(once.variable("SPEED"), Some(0));
+    assert_eq!(once.event("sitdone"), Some(5));
+}
+
+#[test]
+fn project_and_character_files_round_trip() {
+    let p = ProjectData {
+        characters: vec!["Characters\\Man.hkx".into()],
+    };
+    assert_eq!(ProjectData::parse(&write_project(&p)).unwrap(), p);
+    let c = character("male");
+    assert_eq!(CharacterData::parse(&write_character(&c)).unwrap(), c);
+}
+
+#[test]
+fn hostile_behavior_files_fail_cleanly() {
+    let bytes = write_behavior(&graph());
+    for n in [0, 10, 64, bytes.len() / 2] {
+        let _ = BehaviorGraph::parse(&bytes[..n]);
+    }
+    // Flipping bytes of the data never panics.
+    for at in (200..bytes.len()).step_by(7) {
+        let mut b = bytes.clone();
+        b[at] ^= 0xA5;
+        let _ = BehaviorGraph::parse(&b);
+    }
+    assert!(CharacterData::parse(&bytes).is_err());
+}
+
+#[test]
+fn the_start_state_plays_its_clip_and_time_advances() {
+    let p = project("male");
+    let mut a = Instance::new(&p);
+    let c = a.update(&p, 0.0).to_vec();
+    assert_eq!(c.len(), 1);
+    assert_eq!((c[0].animation, c[0].time, c[0].weight), (IDLE, 0.0, 1.0));
+    a.update(&p, 1.5);
+    assert!(approx(time(a.clips(), IDLE), 1.5));
+    // Looping: 4 s idle.
+    a.update(&p, 3.0);
+    assert!(approx(time(a.clips(), IDLE), 0.5));
+    assert_eq!(a.active_states(&p), ["Stand"]);
+}
+
+#[test]
+fn a_condition_gates_an_event_and_the_blend_fades_in() {
+    let p = project("male");
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    // Speed 0: the condition fails.
+    assert!(a.send_named(&p, "moveStart"));
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Stand"]);
+    a.set_named(&p, "Speed", 80.0);
+    a.set_named(&p, "bSlow", 1.0);
+    a.send_named(&p, "MOVESTART");
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Stand"]);
+    a.set_named(&p, "bSlow", 0.0);
+    a.send_named(&p, "moveStart");
+    let c = a.update(&p, 0.1).to_vec();
+    assert_eq!(a.active_states(&p), ["Move"]);
+    // Fading over 0.5 s: the idle is still all there on the first update.
+    assert!(approx(weight(&c, IDLE), 1.0), "{c:?}");
+    a.update(&p, 0.25);
+    assert!(approx(weight(a.clips(), IDLE), 0.5), "{:?}", a.clips());
+    assert!(approx(weight(a.clips(), WALK), 0.5));
+    a.update(&p, 0.25);
+    assert!(approx(weight(a.clips(), WALK), 1.0));
+    assert!(!a.send_named(&p, "noSuchEvent"));
+}
+
+#[test]
+fn speed_and_direction_pick_and_synchronise_the_clips() {
+    let p = project("male");
+    let mut a = Instance::new(&p);
+    a.set_named(&p, "Speed", 190.0);
+    a.update(&p, 0.0);
+    a.send_named(&p, "moveStart");
+    a.update(&p, 0.0);
+    a.update(&p, 1.0);
+    // Half way from 80 to 300: half walk, half run.
+    let c = a.clips().to_vec();
+    assert!(
+        approx(weight(&c, WALK), 0.5) && approx(weight(&c, RUN), 0.5),
+        "{c:?}"
+    );
+    // Synchronised: both at the same phase of their cycles (walk 1 s,
+    // run 0.5 s; the blend's rate is their mean, 1.5 cycles a second).
+    let before = time(&c, WALK);
+    assert!(approx(before, time(&c, RUN) * 2.0));
+    a.update(&p, 1.0 / 3.0);
+    let after = time(a.clips(), WALK);
+    assert!(
+        approx((after - before).rem_euclid(1.0), 0.5),
+        "{before} {after}"
+    );
+    assert!(approx(after, time(a.clips(), RUN) * 2.0));
+    // Below the slowest child: all walk; above the fastest: all run.
+    a.set_named(&p, "Speed", 10.0);
+    a.update(&p, 0.1);
+    assert!(approx(weight(a.clips(), WALK), 1.0));
+    a.set_named(&p, "Speed", 900.0);
+    a.update(&p, 0.1);
+    assert!(approx(weight(a.clips(), RUN), 1.0));
+    // Direction: an eighth of a turn is half way to the right walk...
+    a.set_named(&p, "Speed", 80.0);
+    a.set_named(&p, "Direction", 0.125);
+    a.update(&p, 0.1);
+    assert!(approx(weight(a.clips(), RIGHT), 0.5) && approx(weight(a.clips(), WALK), 0.5));
+    // ...and the blend wraps from the right walk (0.25) back to forward
+    // (0 = 1): at 0.9 forward has (0.9 - 0.25) / 0.75 of it.
+    a.set_named(&p, "Direction", 0.9);
+    a.update(&p, 0.1);
+    assert!(
+        approx(weight(a.clips(), WALK), 0.65 / 0.75),
+        "{:?}",
+        a.clips()
+    );
+}
+
+#[test]
+fn clip_triggers_drive_a_furniture_sequence() {
+    let p = project("male");
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.5);
+    a.send_named(&p, "sitEnter");
+    a.update(&p, 0.0);
+    // The wildcard asked for the nested enter state (not the start state).
+    assert_eq!(a.active_states(&p), ["Sit", "SitEnter"]);
+    assert_eq!(a.clips()[0].animation, SIT_ENTER);
+    a.update(&p, 1.0);
+    assert!(approx(time(a.clips(), SIT_ENTER), 1.0));
+    // The enter clip (2 s) ends and holds; its trigger moves on next
+    // update.
+    a.update(&p, 1.5);
+    assert!(approx(time(a.clips(), SIT_ENTER), 2.0));
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Sit", "SitLoop"]);
+    assert_eq!(a.clips()[0].animation, SIT_LOOP);
+    for _ in 0..10 {
+        a.update(&p, 1.0);
+        assert_eq!(a.active_states(&p), ["Sit", "SitLoop"]);
+    }
+    a.send_named(&p, "sitExit");
+    a.update(&p, 0.5);
+    assert_eq!(a.clips()[0].animation, SIT_EXIT);
+    a.update(&p, 0.6);
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Stand"]);
+    assert_eq!(a.clips()[0].animation, IDLE);
+    // Entered again later, the idle starts over.
+    assert!(approx(time(a.clips(), IDLE), 0.1));
+}
+
+#[test]
+fn female_characters_play_their_own_animations() {
+    let p = project("female");
+    assert_eq!(p.animation("animations\\MALE\\idle.hkx"), Some(IDLE));
+    let mut a = Instance::new(&p);
+    let c = a.update(&p, 0.0);
+    assert_eq!(c[0].animation, IDLE);
+    assert_eq!(
+        p.character.animations[IDLE as usize],
+        "Animations\\female\\Idle.hkx"
+    );
+}
+
+#[test]
+fn expressions_parse_and_evaluate() {
+    let var = |s: &str| match s {
+        "a" => Some(0),
+        "b" => Some(1),
+        _ => None,
+    };
+    let vars = [2.0, 0.0];
+    let eval = |s: &str| Expr::parse(s, &var).map(|e| e.eval(&vars));
+    assert_eq!(eval("a == 2"), Some(1.0));
+    assert_eq!(eval("a = 2"), Some(1.0));
+    assert_eq!(eval("!b && (a >= 2)"), Some(1.0));
+    assert_eq!(eval("( b ) || a < 1"), Some(0.0));
+    assert_eq!(eval("a * 3 - 1 > 4.5"), Some(1.0));
+    assert_eq!(eval("-a + 2"), Some(0.0));
+    assert_eq!(eval("unknown == 0"), Some(1.0));
+    assert_eq!(eval("TRUE && a != 1"), Some(1.0));
+    for bad in ["", "a ==", "(a", "a b", "a # 2", "1..2"] {
+        assert_eq!(eval(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_bad_condition_never_holds() {
+    let mut g = graph();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        sm.states[0].transitions[0].condition = Some("Speed >".into());
+    }
+    let p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    assert_eq!(p.bad_conditions, 1);
+    let mut a = Instance::new(&p);
+    a.set_named(&p, "Speed", 80.0);
+    a.update(&p, 0.1);
+    a.send_named(&p, "moveStart");
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Stand"]);
+}
+
+#[test]
+fn references_play_the_other_graphs_root() {
+    let mut top = graph();
+    // The root's stand state plays a reference to a second graph whose
+    // root is the run clip.
+    top.nodes.push(node(
+        "hkbBehaviorReferenceGenerator",
+        "Ref",
+        NodeKind::Reference {
+            behavior: "Behaviors\\Other.HKX".into(),
+        },
+    ));
+    let r = (top.nodes.len() - 1) as u32;
+    if let NodeKind::StateMachine(sm) = &mut top.nodes[0].kind {
+        sm.states[0].generator = Some(r);
+    }
+    let other = BehaviorGraph {
+        name: "Other".into(),
+        root: Some(0),
+        variables: vec![],
+        events: vec![],
+        nodes: vec![clip(
+            "Run",
+            "Animations\\male\\Run.hkx",
+            ClipMode::Looping,
+            vec![],
+        )],
+    };
+    let p = Project::new(
+        character("male"),
+        vec![
+            ("Behaviors\\Root.hkx".into(), top),
+            ("behaviors/other.hkx".into(), other),
+        ],
+    );
+    let mut a = Instance::new(&p);
+    assert_eq!(a.update(&p, 0.0)[0].animation, RUN);
+}
+
+#[test]
+fn a_project_loads_from_its_files() {
+    use std::collections::HashMap;
+    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+    let dir = "meshes/actors/man/";
+    files.insert(
+        format!("{dir}man.hkx"),
+        write_project(&ProjectData {
+            characters: vec!["Characters\\Man.hkx".into()],
+        }),
+    );
+    files.insert(
+        format!("{dir}characters/man.hkx"),
+        write_character(&character("male")),
+    );
+    files.insert(format!("{dir}behaviors/root.hkx"), write_behavior(&graph()));
+    files.insert(
+        "meshes/animationdata/man.txt".into(),
+        b"1\n1\nBehaviors\\Root.hkx\n1\nWalk\n3\n1\n0\n0\n0\n\nIdle\n4\n1\n0\n0\n1\nsitEnter:0.5\n"
+            .to_vec(),
+    );
+    files.insert(
+        "meshes/animationdata/boundanims/anims_man.txt".into(),
+        b"3\n1.25\n1\n1.25 0 100 0\n1\n1.25 0 0 0 1\n\n4\n6\n1\n6 0 0 0\n1\n6 0 0 0 1\n".to_vec(),
+    );
+    let read = |p: &str| files.get(p).cloned();
+    let p = Project::load("Meshes\\Actors\\Man\\MAN.hkx", &read).unwrap();
+    // Shared: a second load while the first is held is the same project.
+    let a = Project::load_shared("meshes/actors/man/man.hkx", &read).unwrap();
+    let b = Project::load_shared("Meshes\\Actors\\Man\\MAN.hkx", &read).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+    assert_eq!(a.graphs.len(), p.graphs.len());
+    assert_eq!(p.graphs.len(), 1);
+    assert_eq!(p.rig_path(), "meshes/actors/man/rig/skeleton.hkx");
+    assert_eq!(
+        p.animation_path(WALK).unwrap(),
+        "meshes/actors/man/animations/male/walk.hkx"
+    );
+    assert_eq!(
+        (p.length(WALK), p.length(IDLE), p.length(RUN)),
+        (1.25, 6.0, 0.0)
+    );
+    assert!((p.motion(WALK).unwrap().speed() - 80.0).abs() < 1e-3);
+    assert!(p.motion(RUN).is_none());
+    // The idle's animation data trigger (an annotation) sends its event.
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.4);
+    a.update(&p, 0.2);
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Sit", "SitEnter"]);
+    // Without animation data the lengths stay unknown.
+    files.remove("meshes/animationdata/man.txt");
+    let read = |p: &str| files.get(p).cloned();
+    let p = Project::load("meshes/actors/man/man.hkx", &read).unwrap();
+    assert_eq!(p.length(WALK), 0.0);
+    assert!(Project::load("meshes/actors/nobody.hkx", &read).is_err());
+}
+
+/// A one-graph project of `nodes` (node 0 the root).
+fn bare(nodes: Vec<Node>, variables: Vec<Variable>, events: Vec<String>) -> Project {
+    let g = BehaviorGraph {
+        name: "Root.hkb".into(),
+        root: Some(0),
+        variables,
+        events,
+        nodes,
+    };
+    let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    for i in 0..7 {
+        p.set_length(i, 1.0);
+    }
+    p
+}
+
+fn sync_blender(children: Vec<BlenderChild>) -> Node {
+    node(
+        "hkbBlenderGenerator",
+        "Loop",
+        NodeKind::Blender(Blender {
+            blend_parameter: 0.0,
+            min_cyclic: 0.0,
+            max_cyclic: 1.0,
+            sync_master: -1,
+            flags: blender_flags::SYNC,
+            children,
+        }),
+    )
+}
+
+#[test]
+fn a_blender_cycle_through_itself_costs_a_bounded_update() {
+    // A synchronised blender whose children are itself (and a clip):
+    // measuring its cycle must not recurse k^depth times.
+    let children = (0..6)
+        .map(|_| child(0, 1.0))
+        .chain([child(1, 1.0)])
+        .collect();
+    let p = bare(
+        vec![
+            sync_blender(children),
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        a.update(&p, 0.1);
+    }
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn a_clip_reached_twice_in_an_update_advances_once() {
+    // A non-synchronised blender with the same clip twice.
+    let p = bare(
+        vec![
+            node(
+                "hkbBlenderGenerator",
+                "Twice",
+                NodeKind::Blender(Blender {
+                    blend_parameter: 0.0,
+                    min_cyclic: 0.0,
+                    max_cyclic: 1.0,
+                    sync_master: -1,
+                    flags: 0,
+                    children: vec![child(1, 1.0), child(1, 1.0)],
+                }),
+            ),
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    a.update(&p, 0.25);
+    assert!(approx(time(a.clips(), IDLE), 0.25), "{:?}", a.clips());
+    assert!(approx(weight(a.clips(), IDLE), 1.0));
+}
+
+#[test]
+fn triggers_of_a_synchronised_loop_fire_when_it_wraps() {
+    // A synchronised blender over a 1 s loop with a trigger at 0.9 s that
+    // moves the root machine on.
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![ClipTrigger {
+            local_time: 0.9,
+            event: 0,
+            relative_to_end: false,
+        }],
+    );
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "Walk", 1, vec![on(0, 1)]),
+                state(1, "Idle", 3, vec![]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let p = bare(
+        vec![
+            root,
+            sync_blender(vec![child(2, 1.0)]),
+            walk,
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        vec!["step".into()],
+    );
+    let mut a = Instance::new(&p);
+    // Short of the trigger, then over it into the next lap (0.5 to 0.2).
+    a.update(&p, 0.0);
+    a.update(&p, 0.5);
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Walk"]);
+    a.update(&p, 0.7);
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Idle"], "{:?}", a.clips());
+}
+
+#[test]
+fn variable_and_event_ids_never_wrap() {
+    let variables: Vec<Variable> = (0..70_000)
+        .map(|i| Variable {
+            name: format!("v{i}"),
+            kind: VariableType::Real,
+            initial: 0.0,
+        })
+        .collect();
+    let events: Vec<String> = (0..70_000).map(|i| format!("e{i}")).collect();
+    let p = bare(
+        vec![clip(
+            "Idle",
+            "Animations\\male\\Idle.hkx",
+            ClipMode::Looping,
+            vec![],
+        )],
+        variables,
+        events,
+    );
+    assert!(p.variables.len() < 65_536 && p.events.len() < 65_536);
+    // Past the limit, names are not found rather than aliasing others.
+    assert_eq!(p.variable("v0"), Some(0));
+    assert_eq!(p.variable("v69999"), None);
+    assert_eq!(p.event("e69999"), None);
+    let mut a = Instance::new(&p);
+    a.set_named(&p, "v69999", 5.0);
+    assert_eq!(a.get(0), 0.0);
+}
+
+#[test]
+fn a_fade_into_a_nested_state_takes_it() {
+    // The wildcard into the sitting machine fades in over half a second:
+    // its nested enter state is taken all the same, and events reach the
+    // machine faded to.
+    let mut g = graph();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        sm.wildcard[0].blend = Some(0.5);
+    }
+    let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    for (i, l) in [4.0, 1.0, 0.5, 1.0, 2.0, 3.0, 1.0].into_iter().enumerate() {
+        p.set_length(i, l);
+    }
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    a.send_named(&p, "sitEnter");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Sit", "SitEnter"]);
+    a.send_named(&p, "sitIdle");
+    a.update(&p, 0.1);
+    assert!(a.taken().contains(&p.event("sitIdle").unwrap()));
+    assert_eq!(a.active_states(&p), ["Sit", "SitLoop"]);
+    // An event no state takes is not taken.
+    a.send_named(&p, "moveStop");
+    a.update(&p, 0.1);
+    assert!(a.taken().is_empty());
+}

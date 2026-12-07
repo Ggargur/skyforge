@@ -2140,6 +2140,7 @@ dependencies = [
  "sky-conditions",
  "sky-dds",
  "sky-esp",
+ "sky-hkx",
  "sky-loadorder",
  "sky-nif",
  "sky-papyrus",

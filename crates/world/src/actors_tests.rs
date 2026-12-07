@@ -506,51 +506,40 @@ fn outfit_leveled_items_honour_chance_none_by_seed() {
 }
 
 #[test]
-fn humans_loop_their_project_idle_and_creatures_keep_the_rest_pose() {
-    let m = idle_animation(
-        "meshes/actors/character/character assets/skeleton.nif",
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        m.skeleton,
-        "meshes/actors/character/character assets/skeleton.hkx"
-    );
-    assert_eq!(
-        m.idle,
-        "meshes/actors/character/animations/male/mt_idle.hkx"
-    );
-    let f = idle_animation(
-        "meshes/actors/character/character assets female/skeleton_female.nif",
-        true,
-    )
-    .unwrap();
-    assert_eq!(
-        f.skeleton,
-        "meshes/actors/character/character assets female/skeleton_female.hkx"
-    );
-    assert_eq!(
-        f.idle,
-        "meshes/actors/character/animations/female/mt_idle.hkx"
-    );
-    assert_eq!(
-        m.walk,
-        "meshes/actors/character/animations/male/mt_walkforward.hkx"
-    );
-    assert_eq!(
-        f.run,
-        "meshes/actors/character/animations/female/mt_runforward.hkx"
-    );
-    // Beast races share the human project.
-    let b = idle_animation(
-        "meshes/actors/character/character assets/skeletonbeast.nif",
-        false,
-    );
-    assert_eq!(b, Some(m));
-    assert_eq!(
-        idle_animation("meshes/actors/draugr/character assets/skeleton.nif", false),
-        None
-    );
+fn humans_get_their_race_behavior_and_creatures_none() {
+    let mut db = world();
+    let human = |path: &str| Some(format!("meshes/actors/character/{path}"));
+    let Some(Form::Race(r)) = db.0.get_mut(&NORD) else {
+        unreachable!()
+    };
+    r.skeletons = [
+        human("character assets/skeleton.nif"),
+        human("character assets female/skeleton_female.nif"),
+    ];
+    r.behaviors = [human("defaultmale.hkx"), human("defaultfemale.hkx")];
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.behavior, human("defaultmale.hkx"));
+    // A female without a project of her own uses the male one.
+    let mut f = npc(NORD);
+    f.female = true;
+    db.0.insert(id(0x101), Form::Npc(f));
+    let Some(Form::Race(r)) = db.0.get_mut(&NORD) else {
+        unreachable!()
+    };
+    r.behaviors[1] = None;
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    assert_eq!(a.behavior, human("defaultmale.hkx"));
+    // Skeletons outside the human folder (creatures) are not animated yet.
+    let Some(Form::Race(r)) = db.0.get_mut(&NORD) else {
+        unreachable!()
+    };
+    r.skeletons = [
+        Some("meshes/actors/draugr/character assets/skeleton.nif".into()),
+        None,
+    ];
+    r.behaviors = [Some("meshes/actors/draugr/draugrproject.hkx".into()), None];
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.behavior, None);
 }
 
 // --- Head parts, skin tone and hair colour (#64, #65) ---

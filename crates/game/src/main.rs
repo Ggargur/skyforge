@@ -989,11 +989,11 @@ impl App {
             capsule: physics.player(),
             ..LiveConfig::default()
         };
-        let markers = self
+        let assets = self
             .vfs
             .as_ref()
-            .map(|v| sky_game::furniture::vfs_markers(Arc::clone(v)));
-        match LiveAi::for_world(Arc::clone(world), markers, cfg) {
+            .map(|v| sky_game::live::AiAssets::from_vfs(Arc::clone(v)));
+        match LiveAi::for_world(Arc::clone(world), assets, cfg) {
             Ok(ai) => {
                 if let Some(sc) = self.scripts.as_mut() {
                     ai.attach(&mut sc.host);

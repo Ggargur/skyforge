@@ -100,6 +100,19 @@ fn race_skeletons_follow_the_sex_markers() {
             sub(b"MODT", &[1, 2, 3]),
             sub(b"FNAM", &[]),
             sub(b"ANAM", &zs("Actors/Character/skeleton_female.nif")),
+            // Body data: models that are not behaviors.
+            sub(b"NAM1", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"INDX", &[0, 0, 0, 0]),
+            sub(b"MODL", &zs("body.nif")),
+            // Behavior graphs.
+            sub(b"NAM3", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"MODL", &zs("Actors\\Character\\DefaultMale.hkx")),
+            sub(b"MODT", &[1, 2]),
+            sub(b"FNAM", &[]),
+            sub(b"MODL", &zs("Actors\\Character\\DefaultFemale.hkx")),
+            sub(b"NAM4", &[0, 0, 0, 0]),
             // Head data: the markers come back, no skeleton after them.
             sub(b"NAM0", &[]),
             sub(b"MNAM", &[]),
@@ -116,6 +129,14 @@ fn race_skeletons_follow_the_sex_markers() {
         Some("Actors/Character/skeleton_female.nif")
     );
     assert_eq!(r.height(true), 1.0);
+    assert_eq!(
+        r.behavior(false),
+        Some("Actors\\Character\\DefaultMale.hkx")
+    );
+    assert_eq!(
+        r.behavior(true),
+        Some("Actors\\Character\\DefaultFemale.hkx")
+    );
     assert_eq!(r.subrecords_raw(), b.data());
 
     let male_only = rec(
@@ -125,6 +146,7 @@ fn race_skeletons_follow_the_sex_markers() {
     );
     let r = Race::decode(body(&male_only), false).unwrap();
     assert_eq!(r.skeleton(true), Some("skel.nif"), "female falls back");
+    assert_eq!(r.behavior(true), None);
 }
 
 #[test]

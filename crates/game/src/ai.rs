@@ -18,19 +18,21 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use sky_ai::package::{Choice, ProcTree, TreeBranch};
 use sky_ai::{
-    ActorSpec, Ai, AiConfig, AiEvent, AiHost, ClipBlend, Frame, GameTime, Location, NavMeshData,
-    NavWorld, Package, ProcedureKind, TickStats,
+    ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, NavMeshData, NavWorld,
+    Package, ProcedureKind, TickStats,
 };
 use sky_conditions::Cond;
+use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_records::package::PackageSchedule;
 use sky_records::{FormRef, Navm, Pack, RecordView};
-use sky_render::{ActorRecipe, LocomotionPose};
+use sky_render::{ActorRecipe, ClipMix};
 use sky_runtime::Runtime;
 use sky_world::{ActorInstance, CellSpace, Transform, World};
 
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
+use crate::animation::Animator;
 use crate::travel::SpaceKey;
 
 /// Longest `PKCU` template chain followed.
@@ -388,22 +390,15 @@ pub fn actor_matrix(feet: Vec3, yaw: f32, scale: f32) -> Mat4 {
     })
 }
 
-/// The renderer's pose for a clip blend; on furniture (`pose`, from
-/// [`sky_ai::AiActor::pose`]) its loop, on the idle's clock.
-pub fn locomotion_pose(
-    c: &ClipBlend,
-    pose: Option<(sky_ai::furniture::MarkerUse, sky_ai::furniture::Side, bool)>,
-) -> LocomotionPose {
-    LocomotionPose {
-        idle_time: c.idle_time,
-        walk_time: c.walk_time,
-        run_time: c.run_time,
-        weights: c.weights,
-        pose: pose
-            .and_then(|(k, s, b)| crate::furniture::PoseClip::of(k, s, b))
-            .map(|p| (p as u8, c.idle_time)),
-    }
-}
+/// Seconds over which the actors' graphs are started apart (see
+/// [`Animator::new`]).
+const IDLE_SPREAD: f32 = 4.0;
+
+/// Within this distance of the player the actors' graphs run every frame
+/// (the renderer animates actors this near).
+const FULL_ANIMATE_DISTANCE: f32 = sky_render::scene::ANIMATION_DISTANCE;
+/// Farther, every this many frames.
+const FAR_ANIMATE_EVERY: u64 = 4;
 
 /// The space a cell is in: itself for an interior, its worldspace for
 /// an exterior cell (grid or persistent). None for a form that is not a
@@ -515,6 +510,8 @@ pub struct CellActor {
     pub scale: f32,
     /// How it is drawn, for showing it in a cell its record is not in.
     pub recipe: Option<Arc<ActorRecipe>>,
+    /// Its behavior project (filled by the caller, which reads files).
+    pub project: Option<Arc<Project>>,
     /// Where each of its packages sends it (None: where it stands).
     pub places: Vec<Option<Place>>,
     /// The space its record is in.
@@ -528,6 +525,7 @@ impl CellActor {
             places: vec![None; spec.packages.len()],
             spec,
             scale,
+            project: None,
             recipe: None,
             home: None,
         }
@@ -583,6 +581,7 @@ impl CellAi {
                 CellActor {
                     scale,
                     recipe: Some(Arc::new(actor_recipe(&a.appearance))),
+                    project: None,
                     places,
                     home,
                     spec,
@@ -901,6 +900,10 @@ pub struct AiDriver {
     scales: HashMap<GlobalFormId, f32>,
     /// Each actor's draw key ([`actor_key`]), made once.
     keys: HashMap<GlobalFormId, String>,
+    /// The behavior graphs of the actors that have one.
+    animators: HashMap<GlobalFormId, Animator>,
+    /// Frames animated, for spreading the far actors' updates.
+    animate_frame: u64,
     /// Actors removed since the last tick, for the runtime to forget.
     departed: Vec<GlobalFormId>,
 }
@@ -914,6 +917,8 @@ impl AiDriver {
             cells: HashMap::new(),
             scales: HashMap::new(),
             keys: HashMap::new(),
+            animators: HashMap::new(),
+            animate_frame: 0,
             departed: Vec::new(),
         }
     }
@@ -934,23 +939,46 @@ impl AiDriver {
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
         for a in c.actors {
-            self.add_actor(a.spec, a.scale);
+            self.add_actor(a.spec, a.scale, a.project);
         }
     }
 
-    /// Runs `spec` drawn at `scale`; an actor already running keeps its
-    /// package, procedure and position, and takes the new scale and
+    /// Runs `spec` drawn at `scale`, played through `project` when it has
+    /// one ([`crate::animation`]); an actor already running keeps its
+    /// package, procedure, position and graph, and takes the new scale and
     /// capsule.
-    pub fn add_actor(&mut self, spec: ActorSpec, scale: f32) {
+    pub fn add_actor(&mut self, spec: ActorSpec, scale: f32, project: Option<Arc<Project>>) {
         let old = self.scales.insert(spec.reference, scale);
-        self.keys
+        let key = self
+            .keys
             .entry(spec.reference)
             .or_insert_with(|| actor_key(spec.reference));
-        if self.ai.actor(spec.reference).is_none() {
+        match project {
+            Some(p) => {
+                let same = self
+                    .animators
+                    .get(&spec.reference)
+                    .is_some_and(|a| Arc::ptr_eq(a.project(), &p));
+                if !same {
+                    let phase = sky_render::anim::phase(key, IDLE_SPREAD);
+                    self.animators
+                        .insert(spec.reference, Animator::new(p, phase));
+                }
+            }
+            None => {
+                self.animators.remove(&spec.reference);
+            }
+        }
+        let reference = spec.reference;
+        if self.ai.actor(reference).is_none() {
             self.ai.add(spec);
         } else if old != Some(scale) {
-            self.ai.set_capsule(spec.reference, spec.capsule);
+            self.ai.set_capsule(reference, spec.capsule);
         }
+        // Held only while its animator gets it up: a new animator (or
+        // none) is not getting up from anything.
+        let busy = self.animators.get(&reference).is_some_and(Animator::busy);
+        self.ai.hold(reference, busy);
     }
 
     /// Stops running `reference` (it left for another space): unlike a
@@ -959,6 +987,7 @@ impl AiDriver {
         self.ai.remove(reference);
         self.scales.remove(&reference);
         self.keys.remove(&reference);
+        self.animators.remove(&reference);
     }
 
     /// Draw scale of a running actor.
@@ -999,6 +1028,7 @@ impl AiDriver {
         for r in &self.departed[start..] {
             self.scales.remove(r);
             self.keys.remove(r);
+            self.animators.remove(r);
             self.refs.forget(*r);
         }
     }
@@ -1044,18 +1074,50 @@ impl AiDriver {
         if let Some(rt) = runtime {
             send_package_events(rt, &events);
         }
+        self.animate(f.dt, f.player);
         (events, stats)
     }
 
-    /// Each actor's draw key, transform and locomotion pose, for
-    /// `Scene::set_actor_motion`.
-    pub fn motions(&self) -> impl Iterator<Item = (&str, Mat4, LocomotionPose)> + '_ {
+    /// Advances the actors' graphs `dt` seconds from what the AI did:
+    /// every frame near `player`, every [`FAR_ANIMATE_EVERY`] frames
+    /// farther than [`FULL_ANIMATE_DISTANCE`] (the renderer keeps those
+    /// actors' last pose anyway). An actor getting up from furniture is
+    /// held by the AI until it is up ([`Animator::busy`]).
+    fn animate(&mut self, dt: f32, player: Vec3) {
+        self.animate_frame = self.animate_frame.wrapping_add(1);
+        let mut held = Vec::new();
+        for (i, a) in self.ai.actors().iter().enumerate() {
+            let Some(anim) = self.animators.get_mut(&a.reference) else {
+                continue;
+            };
+            let near = a.feet().distance(player) <= FULL_ANIMATE_DISTANCE;
+            let due = near
+                || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
+                || a.pose().is_some() != anim.posed();
+            anim.advance(a.feet(), a.yaw(), a.speed(), a.pose(), dt, due);
+            if anim.busy() != self.ai.is_held(a.reference) {
+                held.push((a.reference, anim.busy()));
+            }
+        }
+        for (r, h) in held {
+            self.ai.hold(r, h);
+        }
+    }
+
+    /// The graph of a running actor.
+    pub fn animator(&self, reference: GlobalFormId) -> Option<&Animator> {
+        self.animators.get(&reference)
+    }
+
+    /// Each actor's draw key, transform and the clips its graph plays
+    /// (`None` without a graph), for `Scene::set_actor_motion`.
+    pub fn motions(&self) -> impl Iterator<Item = (&str, Mat4, Option<ClipMix>)> + '_ {
         self.ai.actors().iter().filter_map(|a| {
             let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
             Some((
                 self.keys.get(&a.reference)?.as_str(),
                 actor_matrix(a.feet(), a.yaw(), scale),
-                locomotion_pose(&a.clips(), a.pose()),
+                self.animators.get(&a.reference).map(Animator::mix),
             ))
         })
     }
@@ -1226,33 +1288,6 @@ mod tests {
         }
         assert!(refs.len() <= RefCache::LIMIT, "{}", refs.len());
         assert!(refs.len() >= 10);
-    }
-
-    #[test]
-    fn clip_blends_become_render_poses() {
-        let c = ClipBlend {
-            idle_time: 1.0,
-            walk_time: 2.0,
-            run_time: 3.0,
-            weights: [0.25, 0.75, 0.0],
-        };
-        let p = locomotion_pose(&c, None);
-        assert_eq!(
-            (p.idle_time, p.walk_time, p.run_time, p.weights, p.pose),
-            (1.0, 2.0, 3.0, [0.25, 0.75, 0.0], None)
-        );
-        use sky_ai::furniture::{MarkerUse, Side};
-        let sit = locomotion_pose(&c, Some((MarkerUse::Sit, Side::Front, false)));
-        assert_eq!(sit.pose, Some((crate::furniture::PoseClip::Sit as u8, 1.0)));
-        let bed = locomotion_pose(&c, Some((MarkerUse::Sleep, Side::Right, false)));
-        let paths = crate::furniture::pose_clips(true);
-        let clip = bed.pose.map(|(k, _)| paths[usize::from(k)].as_str());
-        assert_eq!(
-            clip,
-            Some("meshes/actors/character/animations/bed_rightsleep.hkx")
-        );
-        let stand = locomotion_pose(&c, Some((MarkerUse::Stand, Side::Front, false)));
-        assert_eq!(stand.pose, None, "the idle plays at an idle marker");
     }
 
     /// With no shown door into a place's interior, a door into the

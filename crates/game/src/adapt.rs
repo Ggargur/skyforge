@@ -127,13 +127,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         skin_tone: a.skin_tone,
         hair_color: a.hair_color,
         weight: a.weight,
-        animation: sky_world::idle_animation(&a.skeleton, a.female).map(|i| ActorAnimation {
-            skeleton: i.skeleton,
-            idle: i.idle,
-            walk: Some(i.walk),
-            run: Some(i.run),
-            poses: crate::furniture::pose_clips(a.female),
-        }),
+        animation: a.behavior.clone().map(|project| ActorAnimation { project }),
     }
 }
 
@@ -471,6 +465,7 @@ mod tests {
             race: GlobalFormId(2),
             female: true,
             skeleton: "meshes/actors/character/character assets female/skeleton_female.nif".into(),
+            behavior: Some("meshes/actors/character/defaultfemale.hkx".into()),
             weight: 0.25,
             height: 1.0,
             parts: vec![sky_world::actors::AppearancePart {
@@ -492,6 +487,10 @@ mod tests {
         assert_eq!(r.hair_color, Some([0.9, 0.8, 0.1]));
         assert_eq!(r.parts[0].textures, [(0, "textures/eye.dds".to_owned())]);
         assert_eq!(r.parts[0].hidden_slots, 4);
+        assert_eq!(
+            r.animation.map(|a| a.project).as_deref(),
+            Some("meshes/actors/character/defaultfemale.hkx")
+        );
     }
 
     fn xf(position: [f32; 3], rotation: [f32; 3], scale: f32) -> Transform {

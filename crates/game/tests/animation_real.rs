@@ -1,0 +1,133 @@
+//! The animator on the vanilla human graph; never run in CI:
+//! `SKYRIM_DATA=... cargo test -p sky-game --release --test animation_real -- --ignored --nocapture`
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_ai::furniture::{MarkerUse, Side};
+use sky_game::animation::{Animator, Pose, vfs_projects};
+use sky_vfs::Vfs;
+
+const DT: f32 = 1.0 / 30.0;
+
+fn animator() -> Option<Animator> {
+    let data = PathBuf::from(std::env::var_os("SKYRIM_DATA")?);
+    let vfs = Vfs::builder()
+        .archive(data.join("Skyrim - Meshes0.bsa"))
+        .archive(data.join("Skyrim - Meshes1.bsa"))
+        .archive(data.join("Skyrim - Animations.bsa"))
+        .build()
+        .expect("vfs");
+    let project = vfs_projects(Arc::new(vfs))("meshes/actors/character/defaultmale.hkx")
+        .expect("the male project");
+    Some(Animator::new(project, 0.0))
+}
+
+/// The heaviest clip's file name.
+fn top(a: &Animator) -> String {
+    let c = a.clips().first().expect("a clip plays");
+    a.project()
+        .animation_path(c.animation)
+        .unwrap_or_default()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Sits (or lies) at `pose` for `seconds`.
+fn hold(a: &mut Animator, pose: Pose, seconds: f32) {
+    for _ in 0..(seconds / DT) as usize {
+        a.update(Vec3::ZERO, 0.0, 0.0, Some(pose), DT);
+    }
+}
+
+/// Leaves the furniture and walks off along +x at 80 units/s, as the AI
+/// does: standing still while the animator is busy getting up (with
+/// `wait`), else from the first frame. Seconds until the walk plays,
+/// and the seconds spent getting up.
+fn leave(a: &mut Animator, wait: bool) -> (Option<f32>, f32) {
+    let mut feet = Vec3::ZERO;
+    let mut busy = 0.0;
+    for i in 0..(20.0 / DT) as usize {
+        let still = wait && a.busy();
+        if a.busy() {
+            busy += DT;
+        }
+        let speed = if still { 0.0 } else { 80.0 };
+        feet.x += speed * DT;
+        a.update(feet, 0.0, speed, None, DT);
+        if top(a) == "mt_walkforward.hkx" {
+            return (Some(i as f32 * DT), busy);
+        }
+    }
+    (None, busy)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_walk_off_after_getting_up_from_furniture() {
+    let Some(mut a) = animator() else { return };
+    for (pose, wait, held) in [
+        ((MarkerUse::Sit, Side::Front, false), true, "chair_idle"),
+        ((MarkerUse::Sit, Side::Left, false), false, "chair_idle"),
+        ((MarkerUse::Sleep, Side::Left, false), true, "bed_leftsleep"),
+        (
+            (MarkerUse::Sleep, Side::Right, true),
+            false,
+            "bedroll_rightsleep",
+        ),
+        (
+            (MarkerUse::Lean, Side::Behind, false),
+            true,
+            "wall_idlebackloop",
+        ),
+    ] {
+        hold(&mut a, pose, 12.0);
+        let seated = top(&a);
+        assert!(
+            seated.starts_with(held),
+            "{pose:?}: {seated} {:?}",
+            a.states()
+        );
+        let (walking, busy) = leave(&mut a, wait);
+        println!("{pose:?} ({seated}): up in {busy:.2} s, walking after {walking:?} s");
+        assert!(busy > 0.3, "{pose:?}: no exit clip played");
+        let walking = walking.unwrap_or_else(|| panic!("{pose:?}: never walked: {:?}", a.states()));
+        // The walk starts soon after the exit clip ends.
+        assert!(walking < busy + 1.5, "{pose:?}: {walking} after {busy}");
+        // Stop before the next piece of furniture.
+        for _ in 0..30 {
+            a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        }
+        assert_eq!(top(&a), "mt_idle.hkx", "{:?}", a.states());
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_leaving_a_bed_while_getting_in_walk_off() {
+    let Some(fresh) = animator() else { return };
+    for pose in [
+        (MarkerUse::Sleep, Side::Left, false),
+        (MarkerUse::Sleep, Side::Right, true),
+        (MarkerUse::Sit, Side::Front, false),
+    ] {
+        for frames in [1, 5, 30, 90, 150, 300, 450] {
+            let mut a = fresh.clone();
+            hold(&mut a, pose, frames as f32 * DT);
+            let (walking, busy) = leave(&mut a, true);
+            println!(
+                "{pose:?} left after {frames} frames: up in {busy:.2} s, walking after {walking:?}"
+            );
+            let walking = walking.unwrap_or_else(|| {
+                panic!(
+                    "{pose:?} after {frames} frames: never walked: {:?}",
+                    a.states()
+                )
+            });
+            assert!(walking < 16.0, "{pose:?} after {frames} frames: {walking}");
+        }
+    }
+}

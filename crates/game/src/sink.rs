@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{Aabb, Instance, LocomotionPose, PickMesh, Scene, WaterPlane};
+use sky_render::{Aabb, ClipMix, Instance, PickMesh, Scene, WaterPlane};
 
 /// Instances, landscape and water of the world being shown.
 pub trait SceneSink {
@@ -59,7 +59,7 @@ pub trait SceneSink {
 
     /// Draws the actor `key` ([`crate::adapt::actor_key`]) at `transform`,
     /// posed by `pose` (the AI moving it). Nothing by default.
-    fn set_actor_motion(&mut self, _key: &str, _transform: Mat4, _pose: Option<LocomotionPose>) {}
+    fn set_actor_motion(&mut self, _key: &str, _transform: Mat4, _pose: Option<ClipMix>) {}
 }
 
 /// Removes from `scene` one instance per entry of `refs` with that model
@@ -144,7 +144,7 @@ impl SceneSink for Scene {
         Scene::remove_moving(self, key);
     }
 
-    fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<LocomotionPose>) {
+    fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         Scene::set_actor_motion(self, key, transform, pose);
     }
 }
@@ -179,7 +179,7 @@ pub struct RecordingScene {
     /// scene in the real one).
     pub removal_calls: usize,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
-    pub motions: HashMap<String, (Mat4, Option<LocomotionPose>)>,
+    pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
 }
 
 impl RecordingScene {
@@ -266,7 +266,7 @@ impl SceneSink for RecordingScene {
         self.collision.insert(key, enabled);
     }
 
-    fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<LocomotionPose>) {
+    fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         self.motions.insert(key.to_owned(), (transform, pose));
     }
 }

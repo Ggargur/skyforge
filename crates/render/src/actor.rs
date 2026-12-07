@@ -11,6 +11,7 @@
 //! frame only copies the finished draws and, for animated actors, poses
 //! the skeleton and rewrites the palette ([`crate::Scene::set_animation_time`]).
 
+use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 use sky_vfs::normalize_path;
 
 use crate::material::texture_path;
@@ -79,34 +80,38 @@ impl ActorPart {
     }
 }
 
-/// The Havok files that animate an actor.
+/// What animates an actor (see [`crate::anim`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorAnimation {
-    /// The rig: `skeleton.hkx` of the actor's behavior project.
-    pub skeleton: String,
-    /// The idle played in a loop.
-    pub idle: String,
-    /// Forward walk and run clips, blended in by [`LocomotionPose`] when
-    /// the actor is driven ([`crate::Scene::set_actor_motion`]).
-    pub walk: Option<String>,
-    pub run: Option<String>,
-    /// Clips held in place of the others while the actor uses furniture
-    /// (sitting, sleeping, leaning): [`LocomotionPose::pose`] picks one.
-    pub poses: Vec<String>,
+    /// The behavior project (e.g. `meshes/actors/character/defaultmale.hkx`):
+    /// its character names the rig and the animations, its graph the
+    /// idle.
+    pub project: String,
 }
 
-/// The clips an AI-driven actor is posed with this frame: clip times in
-/// seconds (unwrapped: each is wrapped by its clip's length) and the
-/// weights of idle, walk and run (summing to 1). See [`crate::anim`].
+/// The clips an AI-driven actor is posed with this frame: animations of
+/// its behavior project at a time (seconds) and weight, as its graph
+/// plays them (`sky_hkx::graph`). At most [`MAX_CLIPS`].
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct LocomotionPose {
-    pub idle_time: f64,
-    pub walk_time: f64,
-    pub run_time: f64,
-    pub weights: [f32; 3],
-    /// One of [`ActorAnimation::poses`] played alone at a time (seconds,
-    /// unwrapped), when the rig has it.
-    pub pose: Option<(u8, f64)>,
+pub struct ClipMix {
+    len: u8,
+    clips: [ClipSample; MAX_CLIPS],
+}
+
+impl ClipMix {
+    /// The first [`MAX_CLIPS`] of `clips`.
+    pub fn new(clips: &[ClipSample]) -> ClipMix {
+        let mut m = ClipMix::default();
+        for (slot, c) in m.clips.iter_mut().zip(clips) {
+            *slot = *c;
+            m.len += 1;
+        }
+        m
+    }
+
+    pub fn clips(&self) -> &[ClipSample] {
+        &self.clips[..usize::from(self.len)]
+    }
 }
 
 /// What an actor is made of.
@@ -159,11 +164,7 @@ impl ActorRecipe {
                 .collect(),
             weight: self.weight,
             animation: self.animation.as_ref().map(|a| ActorAnimation {
-                skeleton: normalize_path(&a.skeleton),
-                idle: normalize_path(&a.idle),
-                walk: a.walk.as_deref().map(normalize_path),
-                run: a.run.as_deref().map(normalize_path),
-                poses: a.poses.iter().map(|p| normalize_path(p)).collect(),
+                project: normalize_path(&a.project),
             }),
             skin_tone: self.skin_tone,
             hair_color: self.hair_color,
@@ -188,21 +189,14 @@ mod tests {
             }],
             weight: 0.5,
             animation: Some(ActorAnimation {
-                skeleton: "Meshes\\Actors\\Skeleton.HKX".into(),
-                idle: "meshes\\MT_Idle.hkx".into(),
-                walk: Some("Meshes\\MT_WalkForward.hkx".into()),
-                run: None,
-                poses: vec!["Meshes\\Chair.HKX".into()],
+                project: "Meshes\\Actors\\Character\\DefaultMale.HKX".into(),
             }),
             skin_tone: Some([0.5, 0.4, 0.3]),
             hair_color: None,
         };
         let n = r.normalized();
         let a = n.animation.as_ref().unwrap();
-        assert_eq!(a.skeleton, "meshes/actors/skeleton.hkx");
-        assert_eq!(a.idle, "meshes/mt_idle.hkx");
-        assert_eq!(a.walk.as_deref(), Some("meshes/mt_walkforward.hkx"));
-        assert_eq!(a.poses, ["meshes/chair.hkx"]);
+        assert_eq!(a.project, "meshes/actors/character/defaultmale.hkx");
         assert_eq!(n.skeleton, "meshes/actors/skeleton.nif");
         assert_eq!(n.parts[0].model, "meshes/a_1.nif");
         assert_eq!(n.parts[0].hidden_slots, 4);
