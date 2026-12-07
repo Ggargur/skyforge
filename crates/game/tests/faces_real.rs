@@ -123,6 +123,7 @@ fn morph_built_heads_match_facegen() {
     let mut missing: BTreeMap<String, usize> = BTreeMap::new();
     let mut extra: BTreeMap<String, usize> = BTreeMap::new();
     let mut textures_differ: Vec<String> = Vec::new();
+    let mut unmatched: Vec<String> = Vec::new();
     let t = Instant::now();
     for (id, facegen, a) in &npcs {
         let fg_bytes = vfs.read(facegen).expect("nif");
@@ -170,6 +171,10 @@ fn morph_built_heads_match_facegen() {
                     worst = worst.max(e);
                 }
                 break;
+            }
+            if part_material.is_none() {
+                // No shape of the part has the FaceGen shape's vertices.
+                unmatched.push(format!("{id:?} {name} ({})", p.model));
             }
             // The face (the FaceGen shape with a tint map) draws with the
             // FaceGen face's textures: the replacements, else the part
@@ -236,6 +241,11 @@ fn morph_built_heads_match_facegen() {
     println!("FaceGen shapes not built: {missing:?}");
     println!("built parts not in the FaceGen head: {extra:?}");
     println!(
+        "parts without a shape of the FaceGen shape's size: {} {:?}",
+        unmatched.len(),
+        &unmatched[..unmatched.len().min(10)]
+    );
+    println!(
         "face texture mismatches: {} {:?}",
         textures_differ.len(),
         &textures_differ[..textures_differ.len().min(10)]
@@ -243,6 +253,7 @@ fn morph_built_heads_match_facegen() {
     assert!(percentile(&errors, 0.99) < 0.02, "{}", dist(&errors));
     assert!(errors[errors.len() - 1] < 0.25, "{}", dist(&errors));
     assert!(missing.is_empty(), "{missing:?}");
+    assert!(unmatched.is_empty(), "{unmatched:?}");
     // The one exception: a Khajiit (0x105551) whose FaceGen head has no
     // hair though its record lists two hair parts.
     assert!(extra.keys().all(|k| k.contains("(1070417)")), "{extra:?}");

@@ -4,16 +4,17 @@
 //!
 //! * header, 64 bytes: magic `FRTRI003`, then `i32` counts: vertices `V`,
 //!   triangles `T`, quads `Q`, labelled vertices, labelled surface points,
-//!   texture coordinates `X`, extension flags (bit 0: per-face texture
-//!   indices follow), difference morphs, stat morphs, stat morph vertices
-//!   `K`; 16 reserved bytes.
+//!   texture coordinates `X`, extension flags `E`, difference morphs,
+//!   stat morphs, stat morph vertices `K`; 16 reserved bytes.
 //! * `V + K` vertex positions (`f32 x3`; the `K` after the base belong to
 //!   the stat morphs), `T x3` and `Q x4` `i32` indices;
 //! * labelled vertices (`i32` index, string) and surface points (`i32`
-//!   triangle, `f32 x3`, string); strings are an `i32` length counting the
-//!   trailing NUL, then the bytes;
-//! * `X` texture coordinates (`f32 x2`), then with extension bit 0 `T x3`
-//!   and `Q x4` texture indices;
+//!   triangle, `f32 x3`, string); strings are an `i32` length in
+//!   characters counting the trailing NUL, then the characters: 8-bit, or
+//!   16-bit for the labels when `E` bit 1 is set;
+//! * texture coordinates (`f32 x2`), only when `E` bit 0 is set: with
+//!   `X` = 0 one per vertex (`V`), else `X` of them followed by per-facet
+//!   indices into them (`T x3`, `Q x4` `i32`);
 //! * difference morphs: name, `f32` scale, `V` deltas of `i16 x3` (a delta
 //!   is the stored value times the scale);
 //! * stat morphs: name, `i32` count, that many `i32` vertex indices (their
@@ -126,6 +127,12 @@ impl<'a> Reader<'a> {
         self.take(n).map(|_| ())
     }
 
+    /// Skips a string of `char_size`-byte characters.
+    fn skip_string(&mut self, char_size: usize) -> Result<()> {
+        let n = count(self.i32()?, "string length")?;
+        self.skip(n, char_size)
+    }
+
     fn string(&mut self) -> Result<String> {
         let n = count(self.i32()?, "string length")?;
         let s = self.take(n)?;
@@ -196,18 +203,23 @@ impl Tri {
         r.skip(k, 12)?;
         r.skip(t, 12)?;
         r.skip(q, 16)?;
+        let label_char = if ext & 2 != 0 { 2 } else { 1 };
         for _ in 0..lv {
             r.i32()?;
-            r.string()?;
+            r.skip_string(label_char)?;
         }
         for _ in 0..ls {
             r.skip(1, 16)?;
-            r.string()?;
+            r.skip_string(label_char)?;
         }
-        r.skip(x, 8)?;
         if ext & 1 != 0 {
-            r.skip(t, 12)?;
-            r.skip(q, 16)?;
+            if x == 0 {
+                r.skip(v, 8)?;
+            } else {
+                r.skip(x, 8)?;
+                r.skip(t, 12)?;
+                r.skip(q, 16)?;
+            }
         }
         let mut morphs = Vec::new();
         for _ in 0..diffs {

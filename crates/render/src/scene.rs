@@ -333,24 +333,58 @@ fn load_weighted(
 }
 
 /// Parsed morph files shared by the model loaders (actors of one race
-/// share them); cleared when it grows past [`TriCache::MAX`] files.
+/// share them); past [`TriCache::MAX`] files the least recently used one
+/// is dropped.
 #[derive(Default, Clone)]
-struct TriCache(Arc<std::sync::Mutex<HashMap<String, Arc<sky_tri::Tri>>>>);
+struct TriCache(Arc<std::sync::Mutex<TriFiles>>);
+
+#[derive(Default)]
+struct TriFiles {
+    /// File → (parsed file, last use).
+    files: HashMap<String, (Arc<sky_tri::Tri>, u64)>,
+    clock: u64,
+}
 
 impl TriCache {
     const MAX: usize = 256;
 
     /// The parsed file at `path`; `None` when it is missing or invalid.
     fn get(&self, vfs: &Vfs, path: &str) -> Option<Arc<sky_tri::Tri>> {
-        if let Some(t) = self.0.lock().ok()?.get(path) {
-            return Some(Arc::clone(t));
+        self.get_or_load(path, || {
+            Some(Arc::new(sky_tri::Tri::parse(&vfs.read(path).ok()?).ok()?))
+        })
+    }
+
+    /// The cached file at `path`, else `load`'s (cached when `Some`).
+    fn get_or_load(
+        &self,
+        path: &str,
+        load: impl FnOnce() -> Option<Arc<sky_tri::Tri>>,
+    ) -> Option<Arc<sky_tri::Tri>> {
+        {
+            let mut c = self.0.lock().ok()?;
+            c.clock += 1;
+            let now = c.clock;
+            if let Some((t, used)) = c.files.get_mut(path) {
+                *used = now;
+                return Some(Arc::clone(t));
+            }
         }
-        let tri = Arc::new(sky_tri::Tri::parse(&vfs.read(path).ok()?).ok()?);
-        let mut map = self.0.lock().ok()?;
-        if map.len() >= Self::MAX {
-            map.clear();
+        // Parsed without the lock: other loaders keep going meanwhile.
+        let tri = load()?;
+        let mut c = self.0.lock().ok()?;
+        if c.files.len() >= Self::MAX
+            && let Some(oldest) = c
+                .files
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            c.files.remove(&oldest);
         }
-        map.insert(path.to_owned(), Arc::clone(&tri));
+        c.clock += 1;
+        let now = c.clock;
+        c.files.insert(path.to_owned(), (Arc::clone(&tri), now));
         Some(tri)
     }
 }
@@ -466,7 +500,7 @@ impl Scene {
                 Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
             };
             let model = match crate::actor::parse_morph_key(path) {
-                Some((base, morphs)) => load_morphed(&v, &tris, base, &morphs, opts)?,
+                Some((base, morphs)) => load_morphed(&v, &tris, &base, &morphs, opts)?,
                 None => load_weighted(&pairs, path, parse)?,
             };
             let pick = Arc::new(PickMesh::from_model(&model));

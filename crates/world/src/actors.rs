@@ -47,9 +47,10 @@
 //!   plugin that defines the NPC and its FormID without the load-order
 //!   byte, as eight hex digits. Vanilla FaceGen files live under the plugin
 //!   that defines the NPC (the originating master), not the one that last
-//!   overrides it, so that path comes first; modded load orders sometimes
-//!   ship them under an overriding plugin, whose paths are tried next (the
-//!   last override first, see [`facegen_candidates`]).
+//!   overrides it, so that path comes first. Trying the overriding
+//!   plugins' paths next (the last override first, see
+//!   [`facegen_candidates`]) is our own fallback for modded load orders
+//!   that ship the files there; unverified against the original.
 //! * **Head parts** (when no FaceGen file exists, as for generic and
 //!   leveled NPCs): the head is built from `HDPT` records. The NPC's own
 //!   `PNAM` parts come first (all of them, two of one type included), then
@@ -1166,7 +1167,7 @@ impl World<'_> {
 /// load-order byte is dropped) known to `plugins`, the defining plugin
 /// first: the file under the defining plugin, then under the overriding
 /// plugins from the last one back. Vanilla files sit under the defining
-/// plugin; modded load orders sometimes ship them under an overriding one.
+/// plugin; the override fallback is our own choice (unverified).
 pub fn facegen_candidates(plugins: &[&str], local_id: u32) -> Vec<String> {
     let path = |p: &str| {
         format!(

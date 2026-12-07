@@ -3,13 +3,27 @@ use super::*;
 /// A stat morph: name, vertex indices, positions.
 type StatMorph = (&'static str, Vec<i32>, Vec<[f32; 3]>);
 
-/// A FRTRI003 file: `base` vertices, one triangle, the `diffs` morphs
+/// How a file stores texture coordinates.
+#[derive(Clone, Copy, PartialEq)]
+enum Uv {
+    /// Extension bit 0 clear; `x` coordinates counted but none stored.
+    Absent { x: i32 },
+    /// Extension bit 0 set, `X` = 0: one coordinate per vertex.
+    PerVertex,
+    /// Extension bit 0 set: `x` coordinates plus per-facet indices.
+    PerFacet { x: i32 },
+}
+
+/// A FRTRI003 file: `base` vertices, one triangle and one quad, the `diffs` morphs
 /// (name, scale, deltas per vertex) and the `stats` morphs (name,
 /// vertex indices, positions).
 struct Writer {
     base: Vec<[f32; 3]>,
-    texture_coords: bool,
+    uv: Uv,
+    /// Extension bit 1: labels are 16-bit characters.
+    wide_labels: bool,
     labelled: Vec<(i32, &'static str)>,
+    surface: Vec<(i32, &'static str)>,
     diffs: Vec<(&'static str, f32, Vec<[i16; 3]>)>,
     stats: Vec<StatMorph>,
 }
@@ -18,8 +32,10 @@ impl Writer {
     fn new(base: Vec<[f32; 3]>) -> Writer {
         Writer {
             base,
-            texture_coords: true,
+            uv: Uv::PerFacet { x: 4 },
+            wide_labels: false,
             labelled: Vec::new(),
+            surface: Vec::new(),
             diffs: Vec::new(),
             stats: Vec::new(),
         }
@@ -36,14 +52,29 @@ impl Writer {
         let f = |b: &mut Vec<u8>, v: f32| b.extend_from_slice(&v.to_le_bytes());
         let v = self.base.len() as i32;
         let stat_verts: usize = self.stats.iter().map(|s| s.1.len()).sum();
+        let (x, ext) = match self.uv {
+            Uv::Absent { x } => (x, 0),
+            Uv::PerVertex => (0, 1),
+            Uv::PerFacet { x } => (x, 1),
+        };
+        let ext = ext | if self.wide_labels { 2 } else { 0 };
+        let label = |b: &mut Vec<u8>, text: &str| {
+            b.extend_from_slice(&(text.len() as i32 + 1).to_le_bytes());
+            for c in text.bytes().chain([0]) {
+                b.push(c);
+                if self.wide_labels {
+                    b.push(0);
+                }
+            }
+        };
         for x in [
             v,
             1,
-            0,
+            1,
             self.labelled.len() as i32,
-            0,
-            if self.texture_coords { v } else { 0 },
-            i32::from(self.texture_coords),
+            self.surface.len() as i32,
+            x,
+            ext,
             self.diffs.len() as i32,
             self.stats.len() as i32,
             stat_verts as i32,
@@ -60,18 +91,30 @@ impl Writer {
             }
         }
         [0, 1, 2].iter().for_each(|&t| i(&mut b, t));
-        for (index, label) in &self.labelled {
+        [0, 1, 2, 0].iter().for_each(|&t| i(&mut b, t));
+        for (index, text) in &self.labelled {
             i(&mut b, *index);
-            i(&mut b, label.len() as i32 + 1);
-            b.extend_from_slice(label.as_bytes());
-            b.push(0);
+            label(&mut b, text);
         }
-        if self.texture_coords {
-            for _ in &self.base {
-                f(&mut b, 0.5);
-                f(&mut b, 0.5);
+        for (tri, text) in &self.surface {
+            i(&mut b, *tri);
+            [0.25, 0.25, 0.5].iter().for_each(|&c| f(&mut b, c));
+            label(&mut b, text);
+        }
+        let coords = |b: &mut Vec<u8>, n: usize| {
+            for _ in 0..n {
+                f(b, 0.5);
+                f(b, 0.5);
             }
-            [0, 1, 2].iter().for_each(|&t| i(&mut b, t));
+        };
+        match self.uv {
+            Uv::Absent { .. } => {}
+            Uv::PerVertex => coords(&mut b, self.base.len()),
+            Uv::PerFacet { x } => {
+                coords(&mut b, x as usize);
+                [0, 1, 2].iter().for_each(|&t| i(&mut b, t));
+                [0, 1, 2, 3].iter().for_each(|&t| i(&mut b, t));
+            }
         }
         for (name, scale, d) in &self.diffs {
             i(&mut b, name.len() as i32 + 1);
@@ -158,12 +201,49 @@ fn applying_to_a_shape_of_another_size_is_an_error() {
 #[test]
 fn files_without_texture_coordinates_or_with_labels_and_stat_morphs_parse() {
     let mut w = Writer::new(three()).diff("A", 1.0, vec![[1, 2, 3]; 3]);
-    w.texture_coords = false;
+    w.uv = Uv::Absent { x: 0 };
     w.labelled = vec![(1, "tip")];
     w.stats = vec![("S", vec![0, 2], vec![[9.0; 3], [8.0; 3]])];
     let t = Tri::parse(&w.bytes()).unwrap();
     assert_eq!(t.base(), three());
     assert_eq!(t.morph("A").unwrap().delta(1), [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn every_texture_coordinate_layout_finds_the_morphs() {
+    // Per FRTRI003: coordinates exist only with extension bit 0; `X` = 0
+    // means one per vertex, else `X` of them plus per-facet index lists.
+    for uv in [
+        Uv::Absent { x: 0 },
+        Uv::Absent { x: 5 },
+        Uv::PerVertex,
+        Uv::PerFacet { x: 4 },
+        Uv::PerFacet { x: 1 },
+    ] {
+        let mut w = Writer::new(three()).diff("A", 1.0, vec![[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
+        w.uv = uv;
+        let t = Tri::parse(&w.bytes()).unwrap();
+        let m = t.morph("A").expect("morph");
+        assert_eq!(m.delta(2), [7.0, 8.0, 9.0]);
+        let b = w.bytes();
+        assert!(Tri::parse(&b[..b.len() - 1]).is_err());
+    }
+}
+
+#[test]
+fn sixteen_bit_labels_are_skipped_by_character_count() {
+    for wide in [false, true] {
+        let mut w = Writer::new(three()).diff("A", 1.0, vec![[1, 2, 3]; 3]);
+        w.wide_labels = wide;
+        w.labelled = vec![(1, "tip"), (2, "chin")];
+        w.surface = vec![(0, "cheek")];
+        let t = Tri::parse(&w.bytes()).unwrap();
+        assert_eq!(
+            t.morph("A").unwrap().delta(1),
+            [1.0, 2.0, 3.0],
+            "wide {wide}"
+        );
+    }
 }
 
 #[test]

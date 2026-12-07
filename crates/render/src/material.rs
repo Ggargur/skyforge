@@ -658,6 +658,11 @@ pub mod material_flags {
     pub const FACE_DETAIL: u32 = 16384;
 }
 
+/// The constant value of the shipped `BlankDetailmap.dds`: face detail
+/// maps scale the diffuse colour relative to it (`BLANK_DETAIL` in
+/// `shader.wgsl`).
+pub const BLANK_DETAIL: [u8; 3] = [66, 65, 66];
+
 /// `BSLightingShaderProperty` type 4: face tint (FaceGen heads and head
 /// parts).
 pub const SHADER_FACE_TINT: u32 = 4;

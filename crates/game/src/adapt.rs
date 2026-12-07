@@ -107,7 +107,7 @@ pub fn is_actor_draw(reference: GlobalFormId, draw: &Draw) -> bool {
 /// under its morph key), else the model itself.
 pub fn model_files(model: &str, actor: Option<&ActorRecipe>) -> Vec<String> {
     match actor {
-        Some(r) => r.normalized().parts.into_iter().map(|p| p.model).collect(),
+        Some(r) => r.parts.iter().map(ActorPart::load_key).collect(),
         None => vec![model.to_owned()],
     }
 }

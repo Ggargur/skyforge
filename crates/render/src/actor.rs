@@ -68,19 +68,52 @@ pub struct PartMorph {
 /// Separates the model of a morph key from its morphs.
 const MORPH_MARK: &str = "#morph";
 
+/// Characters escaped (as `%xx`, lowercase hex) in the parts of a morph
+/// key: its delimiters, the escape itself, and the path separators that
+/// normalising would rewrite.
+const KEY_ESCAPED: &[char] = &['#', ':', ';', ',', '=', '%', '/', '\\'];
+
+/// `s` with the key delimiters escaped; `/` stays when `path` (paths are
+/// normalised already).
+fn escape_key(s: &str, path: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if KEY_ESCAPED.contains(&c) && !(path && c == '/') {
+            out.push_str(&format!("%{:02x}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn unescape_key(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let hex: String = chars.by_ref().take(2).collect();
+            out.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
 /// The key a part with `morphs` loads under: the model, then each file
-/// with its `name=weight` pairs (`{model}#morph{tri}:{name}={w},...;`).
-/// Paths and names must not contain `#`, `:`, `;`, `,` or `=`.
+/// with its `name=weight` pairs (`{model}#morph{tri}:{name}={w},...;`),
+/// delimiters inside paths and names escaped as `%xx`.
 pub fn morph_key(model: &str, morphs: &[PartMorph]) -> String {
-    let mut key = format!("{model}{MORPH_MARK}");
+    let mut key = format!("{}{MORPH_MARK}", escape_key(model, true));
     for m in morphs {
-        key.push_str(&m.tri);
+        key.push_str(&escape_key(&m.tri, true));
         key.push(':');
         for (i, (name, w)) in m.weights.iter().enumerate() {
             if i > 0 {
                 key.push(',');
             }
-            key.push_str(&format!("{name}={w}"));
+            key.push_str(&format!("{}={w}", escape_key(name, false)));
         }
         key.push(';');
     }
@@ -88,7 +121,7 @@ pub fn morph_key(model: &str, morphs: &[PartMorph]) -> String {
 }
 
 /// The model and the morphs of a [`morph_key`]; `None` for any other key.
-pub fn parse_morph_key(key: &str) -> Option<(&str, Vec<PartMorph>)> {
+pub fn parse_morph_key(key: &str) -> Option<(String, Vec<PartMorph>)> {
     let (model, rest) = key.split_once(MORPH_MARK)?;
     let mut out = Vec::new();
     for file in rest.split(';').filter(|f| !f.is_empty()) {
@@ -96,14 +129,14 @@ pub fn parse_morph_key(key: &str) -> Option<(&str, Vec<PartMorph>)> {
         let mut weights = Vec::new();
         for pair in list.split(',').filter(|p| !p.is_empty()) {
             let (name, w) = pair.split_once('=')?;
-            weights.push((name.to_owned(), w.parse().ok()?));
+            weights.push((unescape_key(name)?, w.parse().ok()?));
         }
         out.push(PartMorph {
-            tri: tri.to_owned(),
+            tri: unescape_key(tri)?,
             weights,
         });
     }
-    Some((model, out))
+    Some((unescape_key(model)?, out))
 }
 
 /// A shape name without the CK's `:n` suffix.
@@ -115,6 +148,39 @@ fn base_name(name: &str) -> &str {
 }
 
 impl ActorPart {
+    /// The key the part loads under: its normalised model, or for a
+    /// morphed part the morph key (as [`ActorRecipe::normalized`] sets it).
+    pub fn load_key(&self) -> String {
+        self.key_for(&self.normalized_morphs())
+    }
+
+    fn normalized_morphs(&self) -> Vec<PartMorph> {
+        self.morphs
+            .iter()
+            .map(|m| PartMorph {
+                tri: normalize_path(&m.tri),
+                weights: m
+                    .weights
+                    .iter()
+                    .map(|(n, w)| (n.to_ascii_lowercase(), *w))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn key_for(&self, morphs: &[PartMorph]) -> String {
+        // An already normalised morph key keeps its model.
+        let model = match parse_morph_key(&self.model) {
+            Some((m, _)) => normalize_path(&m),
+            None => normalize_path(&self.model),
+        };
+        if morphs.is_empty() {
+            model
+        } else {
+            morph_key(&model, morphs)
+        }
+    }
+
     /// Key of the textured variant of this part's model; `None` without
     /// replacements (the plain model is drawn).
     pub fn variant_key(&self) -> Option<String> {
@@ -231,28 +297,8 @@ impl ActorRecipe {
                 .parts
                 .iter()
                 .map(|p| {
-                    let morphs: Vec<PartMorph> = p
-                        .morphs
-                        .iter()
-                        .map(|m| PartMorph {
-                            tri: normalize_path(&m.tri),
-                            weights: m
-                                .weights
-                                .iter()
-                                .map(|(n, w)| (n.to_ascii_lowercase(), *w))
-                                .collect(),
-                        })
-                        .collect();
-                    // An already normalised morph key keeps its model.
-                    let model = match parse_morph_key(&p.model) {
-                        Some((m, _)) => normalize_path(m),
-                        None => normalize_path(&p.model),
-                    };
-                    let model = if morphs.is_empty() {
-                        model
-                    } else {
-                        morph_key(&model, &morphs)
-                    };
+                    let morphs = p.normalized_morphs();
+                    let model = p.key_for(&morphs);
                     let mut part = ActorPart {
                         model,
                         morphs,
@@ -421,6 +467,51 @@ mod tests {
         assert_eq!(parse_morph_key("meshes/head.nif"), None);
         // Normalising twice keeps the key.
         assert_eq!(n.normalized().parts[0].model, n.parts[0].model);
+    }
+
+    /// Delimiters in paths and morph names are escaped: the key still
+    /// parses back to the same morphs and survives normalising.
+    #[test]
+    fn morph_keys_escape_their_delimiters() {
+        let odd = "a#b:c;d,e=f%g/h\\i";
+        let part = ActorPart {
+            model: "meshes/odd#morph;head.nif".into(),
+            morphs: vec![PartMorph {
+                tri: "meshes/odd:a,b=c;.tri".into(),
+                weights: vec![(odd.into(), -0.5), ("plain".into(), 1.0)],
+            }],
+            ..ActorPart::default()
+        };
+        let n = recipe(vec![part]).normalized();
+        let key = &n.parts[0].model;
+        assert_eq!(&normalize_path(key), key);
+        let (model, files) = parse_morph_key(key).expect("a morph key");
+        assert_eq!(model, "meshes/odd#morph;head.nif");
+        assert_eq!(
+            files,
+            [PartMorph {
+                tri: "meshes/odd:a,b=c;.tri".into(),
+                weights: vec![(odd.to_ascii_lowercase(), -0.5), ("plain".into(), 1.0)],
+            }]
+        );
+        assert_eq!(n.normalized().parts[0].model, *key);
+    }
+
+    /// A part's load key alone matches what `normalized` gives it.
+    #[test]
+    fn a_parts_load_key_is_its_normalized_model() {
+        let r = recipe(vec![
+            morphed("Meshes\\Head.nif", 0.5),
+            ActorPart {
+                model: "Meshes\\Hair.nif".into(),
+                ..ActorPart::default()
+            },
+        ]);
+        let n = r.normalized();
+        for (p, np) in r.parts.iter().zip(&n.parts) {
+            assert_eq!(p.load_key(), np.model);
+            assert_eq!(np.load_key(), np.model, "normalised twice");
+        }
     }
 
     /// The textured variant key is worked out once, by `normalized`.
