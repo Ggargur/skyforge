@@ -171,6 +171,15 @@ struct Args {
     /// first weather of the worldspace's climate by chance.
     #[arg(long)]
     weather: Option<String>,
+    /// Debug: fade to this weather (EditorID) at frame `--weather-at`.
+    #[arg(long, requires = "weather_at")]
+    weather_to: Option<String>,
+    /// Frame for `--weather-to`.
+    #[arg(long)]
+    weather_at: Option<u64>,
+    /// Debug: `--weather-to` fades accelerated (`fWeatherTransAccel`).
+    #[arg(long)]
+    weather_fast: bool,
     /// Game seconds per real second (the original's `TimeScale`, 20); 0
     /// freezes the clock.
     #[arg(long, default_value_t = DEFAULT_TIME_SCALE)]
@@ -236,9 +245,10 @@ struct Args {
     /// runs of the message box and its input).
     #[arg(long)]
     ui_message: Option<String>,
-    /// Write the presented frame with this number to `--screenshot`.
-    #[arg(long, requires = "screenshot")]
-    screenshot_at: Option<u64>,
+    /// Write the presented frames with these numbers to `--screenshot`
+    /// (with more than one, the frame number goes into the file name).
+    #[arg(long, requires = "screenshot", num_args = 1..)]
+    screenshot_at: Vec<u64>,
     /// PNG file for `--screenshot-at`.
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -362,6 +372,27 @@ enum SkySlot {
     /// `None`: the worldspace has no climate.
     Ready(Option<ReadSky>),
     Failed,
+}
+
+/// The viewer's side of the weather: the state when no runtime keeps it,
+/// and what the place the camera is in allows.
+#[derive(Default)]
+struct WeatherView {
+    /// The weather state without a runtime (`--no-scripts`).
+    state: sky_world::weather_state::WeatherState,
+    /// Worldspace and cell the weather lists below are of.
+    place: Option<(GlobalFormId, i32, i32)>,
+    choices: Vec<sky_world::weather::ClimateWeather>,
+    /// Entered a worldspace: a weather it does not allow goes at once.
+    settle: bool,
+    /// `--weather`, forced when the first sky shows.
+    forced: Option<String>,
+    /// `--weather-to` and `--weather-at`.
+    to: Option<(String, u64)>,
+    /// `--weather-fast`.
+    fast: bool,
+    /// `fWeatherTransAccel`, read once.
+    accel: Option<f32>,
 }
 
 /// Starts reading the sky of `ws` on a worker.
@@ -534,6 +565,10 @@ struct App {
     /// Its assets, uploaded on the first frame after it is set.
     sky_assets: Option<ReadSky>,
     sky_loaded: bool,
+    /// Worldspace of `sky`.
+    sky_ws: Option<GlobalFormId>,
+    /// Weather: what is shown and where it is going.
+    weather_view: WeatherView,
     /// Skies by worldspace.
     skies: HashMap<GlobalFormId, SkySlot>,
     /// Display names, read on a worker.
@@ -603,7 +638,7 @@ struct App {
     /// The mouse cursor in window pixels.
     cursor: (f64, f64),
     /// `--screenshot-at` and `--screenshot`.
-    screenshot: Option<(u64, PathBuf)>,
+    screenshot: Option<(Vec<u64>, PathBuf)>,
     error: Option<anyhow::Error>,
 }
 
@@ -832,6 +867,8 @@ impl App {
         self.sky = Some(Sky::new(data.clone(), self.clock));
         self.sky_assets = Some(Arc::clone(read));
         self.sky_loaded = false;
+        self.sky_ws = Some(ws);
+        self.weather_view.settle = true;
     }
 
     /// Leaves the current sky; the clock goes on without it.
@@ -840,6 +877,7 @@ impl App {
             self.clock = sky.clock;
         }
         self.sky_assets = None;
+        self.sky_ws = None;
     }
 
     /// The camera arrived through a load door: lighting, sky and clear
@@ -1626,6 +1664,7 @@ impl App {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
+        let mut runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
         match self.sky.as_mut() {
             Some(sky) => {
                 if !self.sky_loaded {
@@ -1634,15 +1673,75 @@ impl App {
                         sky.install(&mut gfx.renderer, &assets.1);
                     }
                 }
+                if let (Some(world), Some(vfs), Some(ws)) = (&self.world, &self.vfs, self.sky_ws) {
+                    let view = &mut self.weather_view;
+                    // A runtime without a weather (just booted, or a save
+                    // from before weathers were saved) takes the one shown.
+                    let mut state = runtime
+                        .as_ref()
+                        .map(|rt| rt.weather_state())
+                        .filter(|s| s.current.is_some())
+                        .unwrap_or(view.state);
+                    let cell = |v: f32| (v / sky_game::stream::CELL_SIZE).floor() as i32;
+                    let place = (
+                        ws,
+                        cell(self.camera.position.x),
+                        cell(self.camera.position.y),
+                    );
+                    if view.place != Some(place) {
+                        view.place = Some(place);
+                        view.choices = world.weather_choices(place.0, place.1, place.2);
+                        if let Some(rt) = runtime.as_mut() {
+                            let ids: Vec<GlobalFormId> =
+                                view.choices.iter().map(|c| c.weather).collect();
+                            rt.set_sky_place(sky_runtime::SKY_MODE_FULL, &ids);
+                        }
+                    }
+                    if std::mem::take(&mut view.settle) {
+                        match view.forced.take().and_then(|e| world.weather_id(&e)) {
+                            Some(id) => state.force_active(id, true),
+                            None => state.settle(&view.choices),
+                        }
+                    }
+                    if let Some((edid, _)) = view.to.take_if(|(_, at)| self.total_frames >= *at) {
+                        match world.weather_id(&edid) {
+                            Some(id) => state.set_active(id, true, view.fast),
+                            None => eprintln!("--weather-to: no weather {edid}"),
+                        }
+                    }
+                    let accel = *view.accel.get_or_insert_with(|| {
+                        sky_world::settings::float_settings(world, &["fWeatherTransAccel"])[0]
+                            .unwrap_or(sky_world::weather_state::DEFAULT_TRANS_ACCEL)
+                    });
+                    // A weather still being read holds its transition.
+                    if sky.follow(&mut gfx.renderer, world, vfs, &state) {
+                        state.advance_transition(dt, sky.trans_delta(), accel);
+                    }
+                    let hours = dt * sky.clock.time_scale / 3600.0;
+                    state.advance_change(hours, &view.choices);
+                    view.state = state;
+                    if let Some(rt) = runtime.as_mut() {
+                        rt.set_weather_state(state);
+                    }
+                }
                 let points = std::mem::take(&mut self.lighting.points);
                 self.lighting = sky.update(&mut gfx.renderer, dt, points);
                 // One game clock: indoors it runs on without the sky.
                 self.clock = sky.clock;
             }
-            None => gfx.renderer.set_sky(None),
+            None => {
+                gfx.renderer.set_sky(None);
+                gfx.renderer.set_precipitation(Vec::new());
+                if self.weather_view.place.take().is_some()
+                    && let Some(rt) = runtime.as_mut()
+                {
+                    rt.set_sky_place(sky_runtime::SKY_MODE_INTERIOR, &[]);
+                }
+            }
         }
         if fade >= 1.0 {
             gfx.renderer.set_sky(None);
+            gfx.renderer.set_precipitation(Vec::new());
         }
         // Until the cell arrives, an empty scene keeps the frame loop going.
         let scene = match self.scene.as_mut() {
@@ -1739,8 +1838,16 @@ impl App {
             ui.render(&view);
         }
         if let Some((at, path)) = &self.screenshot
-            && *at == self.total_frames
+            && at.contains(&self.total_frames)
         {
+            let numbered;
+            let path = if at.len() > 1 {
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                numbered = path.with_file_name(format!("{stem}_{:05}.png", self.total_frames));
+                &numbered
+            } else {
+                path
+            };
             match screenshot(&gfx.gpu, &frame.texture, path) {
                 Ok(()) => eprintln!("screenshot: {}", path.display()),
                 Err(e) => eprintln!("screenshot: {e:#}"),
@@ -2385,10 +2492,11 @@ fn main() -> Result<()> {
         stream_config,
         water_options,
         prefetch: !args.no_prefetch,
-        weather: args.weather,
+        weather: args.weather.clone(),
         sky: None,
         sky_assets: None,
         sky_loaded: false,
+        sky_ws: None,
         skies: HashMap::new(),
         names: None,
         pending_names: None,
@@ -2454,7 +2562,16 @@ fn main() -> Result<()> {
         data_dir: args.data.clone(),
         ui_message: args.ui_message,
         cursor: (0.0, 0.0),
-        screenshot: args.screenshot_at.zip(args.screenshot),
+        screenshot: args
+            .screenshot
+            .filter(|_| !args.screenshot_at.is_empty())
+            .map(|p| (args.screenshot_at.clone(), p)),
+        weather_view: WeatherView {
+            to: args.weather_to.zip(args.weather_at),
+            fast: args.weather_fast,
+            forced: args.weather,
+            ..WeatherView::default()
+        },
         error: None,
     };
     event_loop.run_app(&mut app)?;
