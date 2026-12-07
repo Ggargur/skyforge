@@ -206,6 +206,7 @@ mod tests {
             }],
             bounds: None,
             weight_heavy: None,
+            root: None,
         };
         let p = PickMesh::from_model(&model);
         assert_eq!(p.triangle_count(), 1);

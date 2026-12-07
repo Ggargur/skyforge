@@ -28,20 +28,54 @@ pub struct ActorPart {
     /// draws with these in place of its NIF's textures (head parts with a
     /// texture set).
     pub textures: Vec<(u8, String)>,
+    /// Texture replacements for the shapes of one name (an armor addon's
+    /// alternate textures, `MO2S`): `(shape name, replacements)`. A
+    /// trailing `:n` on the name (the nth shape of that name, as the CK
+    /// writes it) is ignored.
+    pub shape_textures: Vec<(String, Vec<(u8, String)>)>,
+}
+
+/// A shape name without the CK's `:n` suffix.
+fn base_name(name: &str) -> &str {
+    match name.rsplit_once(':') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    }
 }
 
 impl ActorPart {
     /// Key of the textured variant of this part's model; `None` without
     /// replacements (the plain model is drawn).
     pub fn variant_key(&self) -> Option<String> {
-        if self.textures.is_empty() {
+        if self.textures.is_empty() && self.shape_textures.is_empty() {
             return None;
         }
         let mut key = format!("{}#", self.model);
         for (slot, path) in &self.textures {
             key.push_str(&format!("{slot}={path};"));
         }
+        for (shape, textures) in &self.shape_textures {
+            key.push_str(&format!("[{shape}]"));
+            for (slot, path) in textures {
+                key.push_str(&format!("{slot}={path};"));
+            }
+        }
         Some(key)
+    }
+
+    /// The replacements for a shape named `shape`: the whole part's, then
+    /// those its name has.
+    pub fn textures_for<'a>(
+        &'a self,
+        shape: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a (u8, String)> + 'a {
+        let named = self
+            .shape_textures
+            .iter()
+            .filter(move |(name, _)| shape.is_some_and(|s| base_name(s) == base_name(name)));
+        self.textures
+            .iter()
+            .chain(named.flat_map(|(_, t)| t.iter()))
     }
 }
 
@@ -103,6 +137,17 @@ impl ActorRecipe {
                         .iter()
                         .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
                         .collect(),
+                    shape_textures: p
+                        .shape_textures
+                        .iter()
+                        .map(|(name, list)| {
+                            let list = list
+                                .iter()
+                                .filter_map(|(slot, t)| Some((*slot, texture_path(t)?)))
+                                .collect();
+                            (name.clone(), list)
+                        })
+                        .collect(),
                     ..p.clone()
                 })
                 .collect(),
@@ -132,6 +177,7 @@ mod tests {
                 hidden_slots: 4,
                 weighted: true,
                 textures: vec![(0, "Actors\\Character\\Eyes\\EyeBlue.dds".into())],
+                shape_textures: vec![("Cloak".into(), vec![(0, "Armor\\W.dds".into())])],
             }],
             weight: 0.5,
             animation: Some(ActorAnimation {
@@ -155,6 +201,13 @@ mod tests {
             n.parts[0].textures,
             [(0, "textures/actors/character/eyes/eyeblue.dds".to_owned())]
         );
+        assert_eq!(
+            n.parts[0].shape_textures,
+            [(
+                "Cloak".to_owned(),
+                vec![(0, "textures/armor/w.dds".to_owned())]
+            )]
+        );
         assert_eq!(n.skin_tone, Some([0.5, 0.4, 0.3]));
     }
 
@@ -165,6 +218,7 @@ mod tests {
             hidden_slots: 0,
             weighted: false,
             textures: Vec::new(),
+            shape_textures: Vec::new(),
         };
         assert_eq!(p.variant_key(), None);
         p.textures = vec![(0, "textures/a.dds".into()), (7, "textures/b.dds".into())];
@@ -175,6 +229,50 @@ mod tests {
             p.variant_key().unwrap(),
             k,
             "different textures, different key"
+        );
+    }
+
+    /// Alternate textures replace those of the shapes of one name (the
+    /// CK's `:n` suffix names the nth of that name).
+    #[test]
+    fn shape_textures_apply_to_the_shapes_they_name() {
+        let mut p = ActorPart {
+            model: "meshes/cuirass_1.nif".into(),
+            hidden_slots: 0,
+            weighted: true,
+            textures: Vec::new(),
+            shape_textures: Vec::new(),
+        };
+        assert_eq!(p.variant_key(), None);
+        p.shape_textures = vec![
+            ("StormCloak".into(), vec![(0, "textures/w.dds".into())]),
+            ("HelmetGO:0".into(), vec![(1, "textures/h_n.dds".into())]),
+        ];
+        let k = p.variant_key().expect("a variant");
+        assert!(
+            k.contains("StormCloak") && k.contains("textures/w.dds"),
+            "{k}"
+        );
+        let of =
+            |p: &ActorPart, name: Option<&str>| p.textures_for(name).cloned().collect::<Vec<_>>();
+        assert_eq!(
+            of(&p, Some("StormCloak")),
+            [(0, "textures/w.dds".to_owned())]
+        );
+        assert_eq!(
+            of(&p, Some("HelmetGO")),
+            [(1, "textures/h_n.dds".to_owned())]
+        );
+        assert!(of(&p, Some("Belt")).is_empty());
+        assert!(of(&p, None).is_empty());
+        // The whole part's come first.
+        p.textures = vec![(7, "textures/s.dds".into())];
+        assert_eq!(
+            of(&p, Some("StormCloak")),
+            [
+                (7, "textures/s.dds".to_owned()),
+                (0, "textures/w.dds".to_owned())
+            ]
         );
     }
 }

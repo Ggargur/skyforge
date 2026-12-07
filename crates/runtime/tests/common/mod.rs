@@ -553,6 +553,7 @@ pub fn library() -> Vec<Script> {
                 nat("None", &[f, ("g", "Float"), ("h", "Float")]),
             )
             .func("", "GetBaseObject", nat("Form", &[]))
+            .func("", "GetParentCell", nat("Form", &[]))
             .func("", "BlockActivation", nat("None", &[b]))
             .func("", "IsActivationBlocked", nat("Bool", &[]))
             .func("", "SetNoFavorAllowed", nat("None", &[b]))

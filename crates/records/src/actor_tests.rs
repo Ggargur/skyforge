@@ -173,6 +173,51 @@ fn arma_fields_and_race_matching() {
     assert!(Arma::decode(body(&bad), false).is_err());
 }
 
+/// `MO2S`/`MO3S`: per-shape texture sets (count, then name, `TXST`,
+/// 3D index), as the Whiterun guards' Stormcloak meshes use.
+#[test]
+fn arma_alternate_textures() {
+    let alt = |list: &[(&str, u32, u32)]| {
+        let mut d = (list.len() as u32).to_le_bytes().to_vec();
+        for (name, set, index) in list {
+            d.extend((name.len() as u32).to_le_bytes());
+            d.extend(name.as_bytes());
+            d.extend(set.to_le_bytes());
+            d.extend(index.to_le_bytes());
+        }
+        d
+    };
+    let a = rec(
+        b"ARMA",
+        1,
+        &[
+            sub(b"MOD2", &zs("Armor/StormCloaks/CuirassM_1.nif")),
+            sub(
+                b"MO2S",
+                &alt(&[("StormCloak", 0x215A3, 1), ("Belt", 0x9, 0)]),
+            ),
+            sub(b"MO3S", &alt(&[("StormcloakF", 0x2150E, 0)])),
+        ],
+    );
+    let a = Arma::decode(body(&a), false).unwrap();
+    let names = |i: usize| {
+        a.alternate_textures[i]
+            .iter()
+            .map(|t| (t.name.to_string(), t.texture_set, t.index))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(0),
+        [
+            ("StormCloak".to_owned(), FormRef(0x215A3), 1),
+            ("Belt".to_owned(), FormRef(0x9), 0)
+        ]
+    );
+    assert_eq!(names(1), [("StormcloakF".to_owned(), FormRef(0x2150E), 0)]);
+    let short = rec(b"ARMA", 2, &[sub(b"MO2S", &alt(&[("x", 1, 0)])[..10])]);
+    assert!(Arma::decode(body(&short), false).is_err());
+}
+
 #[test]
 fn armo_addons_and_template() {
     let a = rec(

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use sky_esp::Subrecord;
 
-use crate::error::Result;
+use crate::error::{ErrorKind, Result};
 use crate::field::*;
 use crate::items::{ArmorBody, RecordView, decode_with, view_accessors};
 
@@ -26,6 +26,35 @@ pub struct ArmaData {
     pub weight_slider: [u8; 2],
 }
 
+/// One entry of a model's alternate textures (`MO2S`...; UESP "Mod File
+/// Format/MODS Field"): the shape named `name` (the `index`th of that
+/// name) draws with texture set `texture_set`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlternateTexture<'a> {
+    pub name: Cow<'a, str>,
+    pub texture_set: FormRef,
+    pub index: u32,
+}
+
+/// Reads a `MO*S` field: a count, then each entry's name (sized), `TXST`
+/// and 3D index.
+pub fn alternate_textures(d: &[u8]) -> std::result::Result<Vec<AlternateTexture<'_>>, ErrorKind> {
+    let mut c = Cursor::new(d);
+    let n = c.u32()? as usize;
+    let mut out = Vec::with_capacity(n.min(c.remaining() / 12));
+    for _ in 0..n {
+        let len = c.u32()? as usize;
+        let name = text(c.bytes(len)?);
+        out.push(AlternateTexture {
+            name,
+            texture_set: c.form()?,
+            index: c.u32()?,
+        });
+    }
+    c.done()?;
+    Ok(out)
+}
+
 /// `ARMA`: one armor addon, the per-race meshes of an `ARMO`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Arma<'a> {
@@ -40,6 +69,9 @@ pub struct Arma<'a> {
     pub models: [Option<Cow<'a, str>>; 2],
     /// First-person models (`MOD4` male, `MOD5` female), as stored.
     pub first_person: [Option<Cow<'a, str>>; 2],
+    /// Texture sets replacing those of named shapes of the third-person
+    /// models (`MO2S` male, `MO3S` female).
+    pub alternate_textures: [Vec<AlternateTexture<'a>>; 2],
     /// Skin textures (`NAM0` male, `NAM1` female; `TXST`).
     pub skin_textures: [Option<FormRef>; 2],
     /// `MODL`: further races the addon fits.
@@ -104,6 +136,8 @@ impl<'a> RecordView<'a> for Arma<'a> {
                 }
                 b"MOD2" => v.models[0] = Some(text(d)),
                 b"MOD3" => v.models[1] = Some(text(d)),
+                b"MO2S" => v.alternate_textures[0] = alternate_textures(d)?,
+                b"MO3S" => v.alternate_textures[1] = alternate_textures(d)?,
                 b"MOD4" => v.first_person[0] = Some(text(d)),
                 b"MOD5" => v.first_person[1] = Some(text(d)),
                 b"NAM0" => v.skin_textures[0] = Some(parse(d, |c| c.form())?),

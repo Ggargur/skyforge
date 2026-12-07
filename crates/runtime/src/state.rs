@@ -72,6 +72,9 @@ pub(crate) struct RefState {
     pub position: [f32; 3],
     /// Radians, as stored in `DATA`.
     pub angle: [f32; 3],
+    /// The cell it was moved to (`MoveTo`, the host's AI); None: its
+    /// record's cell.
+    pub cell: Option<GlobalFormId>,
     /// Parent and whether the child takes the opposite state.
     pub enable_parent: Option<(GlobalFormId, bool)>,
     /// `BlockActivation`.
@@ -119,6 +122,7 @@ impl RefState {
             disabled: false,
             position: [0.0; 3],
             angle: [0.0; 3],
+            cell: None,
             enable_parent: None,
             activation_blocked: false,
             locked: false,
@@ -596,6 +600,12 @@ impl State {
         self.refs.get_mut(&id)?.as_mut()
     }
 
+    /// The cell a reference is in: where it was moved, else its record's.
+    pub fn parent_cell(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let moved = self.reference(id)?.cell;
+        moved.or_else(|| self.world.reference_cell(id))
+    }
+
     fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {
         let order = self.world.load_order();
         let loaded = self.world.with_record(id, |info, body| {
@@ -672,6 +682,7 @@ impl State {
                 disabled: false,
                 position: [0.0; 3],
                 angle: [0.0; 3],
+                cell: None,
                 enable_parent: None,
                 activation_blocked: false,
                 locked: false,

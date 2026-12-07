@@ -484,3 +484,94 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
     let a = &ai.actors()[0];
     assert_eq!(a.stats.walked, 0.0, "stood while searching");
 }
+
+/// A host for which the bed is in another space: the way to it is a
+/// door at [`DOOR`], and the way into cell 0x77 a door at [`CELL_DOOR`].
+struct ElsewhereHost {
+    inner: Host,
+}
+
+const DOOR: Vec3 = Vec3::new(2000.0, 500.0, 0.0);
+const CELL_DOOR: Vec3 = Vec3::new(300.0, 2500.0, 0.0);
+
+impl AiHost for ElsewhereHost {
+    fn conditions_pass(&mut self, a: GlobalFormId, p: &Package) -> bool {
+        self.inner.conditions_pass(a, p)
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        self.inner.position_of(r)
+    }
+    fn linked_reference(
+        &mut self,
+        a: GlobalFormId,
+        k: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        self.inner.linked_reference(a, k)
+    }
+    fn way_to(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> Option<Vec3> {
+        assert_eq!(actor, gid(0x50));
+        if reference == gid(BED) {
+            Some(DOOR)
+        } else {
+            self.position_of(reference)
+        }
+    }
+    fn way_into(&mut self, _: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
+        (cell == gid(0x77)).then_some(CELL_DOOR)
+    }
+}
+
+#[test]
+fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages.insert(
+        1,
+        Package {
+            id: gid(0x202),
+            edid: "SleepInAnotherCell".into(),
+            procedure: ProcedureKind::Sleep,
+            schedule: schedule(22, 8 * 60),
+            conditions: Vec::new(),
+            location: Some(PackageLocation {
+                place: Location::InCell(gid(0x77)),
+                radius: 0.0,
+            }),
+            target: None,
+            gait: Gait::Walk,
+        },
+    );
+    // The bed package first: at 23:00 the actor heads for the door.
+    ai.add(s.clone());
+    let mut host = ElsewhereHost {
+        inner: Host {
+            refs: HashMap::from([(gid(BED), Vec3::new(400.0, 600.0, 0.0))]),
+        },
+    };
+    let night = GameTime::from_days_since_start(23.0 / 24.0);
+    let frame = |nav| Frame {
+        dt: 1.0 / 60.0,
+        time: night,
+        nav,
+        collision: None,
+        player: Vec3::new(1500.0, 1500.0, 0.0),
+        ground_ready: &ready,
+    };
+    for _ in 0..60 * 30 {
+        ai.tick(frame(&nav), &mut host);
+    }
+    let a = &ai.actors()[0];
+    assert_eq!(a.centre(), Some(DOOR));
+    assert!(a.feet().distance(DOOR) < 64.0, "{:?}", a.feet());
+    // Without the bed package: into cell 0x77 through its door.
+    s.packages.remove(0);
+    ai.add(s);
+    for _ in 0..60 * 30 {
+        ai.tick(frame(&nav), &mut host);
+    }
+    let a = &ai.actors()[0];
+    assert_eq!(a.centre(), Some(CELL_DOOR));
+    assert!(a.feet().distance(CELL_DOOR) < 64.0, "{:?}", a.feet());
+}

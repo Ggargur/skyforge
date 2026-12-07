@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{Aabb, Instance, PickMesh, Scene, WaterPlane};
+use sky_render::{Aabb, Instance, LocomotionPose, PickMesh, Scene, WaterPlane};
 
 /// Instances, landscape and water of the world being shown.
 pub trait SceneSink {
@@ -56,6 +56,10 @@ pub trait SceneSink {
     /// Turns the collision of the reference `key` on or off (a door's
     /// follows its open state). Nothing by default.
     fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
+
+    /// Draws the actor `key` ([`crate::adapt::actor_key`]) at `transform`,
+    /// posed by `pose` (the AI moving it). Nothing by default.
+    fn set_actor_motion(&mut self, _key: &str, _transform: Mat4, _pose: Option<LocomotionPose>) {}
 }
 
 /// Removes from `scene` one instance per entry of `refs` with that model
@@ -139,6 +143,10 @@ impl SceneSink for Scene {
     fn remove_moving(&mut self, key: u64) {
         Scene::remove_moving(self, key);
     }
+
+    fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<LocomotionPose>) {
+        Scene::set_actor_motion(self, key, transform, pose);
+    }
 }
 
 /// A scene that only remembers what it was given.
@@ -170,6 +178,8 @@ pub struct RecordingScene {
     /// Calls of [`SceneSink::remove_references`] (each may scan the whole
     /// scene in the real one).
     pub removal_calls: usize,
+    /// The last [`SceneSink::set_actor_motion`] of each actor.
+    pub motions: HashMap<String, (Mat4, Option<LocomotionPose>)>,
 }
 
 impl RecordingScene {
@@ -254,5 +264,9 @@ impl SceneSink for RecordingScene {
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
         self.collision.insert(key, enabled);
+    }
+
+    fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<LocomotionPose>) {
+        self.motions.insert(key.to_owned(), (transform, pose));
     }
 }

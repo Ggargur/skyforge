@@ -336,3 +336,43 @@ fn the_host_moves_simulated_references_silently() {
     assert!(rt.take_changed_references().is_empty());
     assert!(!rt.set_reference_placement(GlobalFormId::new(9, 9), [0.0; 3], [0.0; 3]));
 }
+
+/// A reference knows the cell it is in: its record's, then where
+/// `MoveTo` takes it (the target's cell, in another space too) or the
+/// host moves it (an actor its AI sent elsewhere). `GetParentCell`
+/// answers.
+#[test]
+fn a_reference_is_in_its_records_cell_until_moved_to_another() {
+    let (mut rt, log) = runtime();
+    let keeper = d(doors::INNKEEPER);
+    let parent = |rt: &mut Runtime| match call(rt, keeper, "GetParentCell", vec![]) {
+        Value::Object(o) => Some(o.handle),
+        _ => None,
+    };
+    assert_eq!(rt.parent_cell(keeper), Some(d(doors::INN)));
+    assert_eq!(parent(&mut rt), Some(form_handle(d(doors::INN))));
+    rt.take_changed_references();
+    // MoveTo the town's door: into its grid cell, in the town.
+    let door = Value::Object(obj(d(doors::TOWN_INN_DOOR)));
+    let at = |x: f32| Value::Float(x);
+    call(
+        &mut rt,
+        keeper,
+        "MoveTo",
+        vec![door, at(0.0), at(0.0), at(0.0), Value::Bool(true)],
+    );
+    let town = d(doors::TOWN_CELL);
+    assert_eq!(rt.parent_cell(keeper), Some(town));
+    assert_eq!(parent(&mut rt), Some(form_handle(town)));
+    assert_eq!(rt.position(keeper), rt.position(d(doors::TOWN_INN_DOOR)));
+    assert_eq!(rt.take_changed_references(), [keeper], "a script move");
+    // The host moves it back into the inn, silently.
+    let inn = d(doors::INN);
+    assert!(rt.set_reference_location(keeper, [1.0, 2.0, 3.0], [0.0; 3], inn));
+    assert_eq!(rt.parent_cell(keeper), Some(inn));
+    assert_eq!(rt.position(keeper), Some([1.0, 2.0, 3.0]));
+    assert!(rt.take_changed_references().is_empty());
+    // Not a reference.
+    assert_eq!(rt.parent_cell(inn), None);
+    assert!(log.entries().is_empty(), "{}", log.text());
+}

@@ -159,6 +159,9 @@ pub struct Model {
     /// Set once [`Model::set_weight_sibling`] attached a weight morph:
     /// whether this file is the heavy (`_1`) one.
     pub weight_heavy: Option<bool>,
+    /// The root node's name, lowercase: for an unskinned actor part, the
+    /// skeleton node it hangs from (a shield's `SHIELD`).
+    pub root: Option<String>,
 }
 
 impl Model {
@@ -190,10 +193,17 @@ impl Model {
             .iter()
             .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
             .reduce(|a, b| a.union(&b));
+        let root = nif
+            .and_then(|n| {
+                let (i, _) = n.roots().next()?;
+                Some(n.get::<sky_nif::NiNode>(i)?.av.name()?.to_ascii_lowercase())
+            })
+            .filter(|r| !r.is_empty());
         Ok(Model {
             shapes,
             bounds,
             weight_heavy: None,
+            root,
         })
     }
 

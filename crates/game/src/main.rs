@@ -32,7 +32,7 @@
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -41,11 +41,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
+use sky_ai::GameTime;
 use sky_game::adapt::{EYE_HEIGHT, Spawn};
 use sky_game::boot::{Booted, GameLog, spawn_boot};
 use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::keys::{KeyAction, apply_key};
+use sky_game::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
 use sky_game::names::{DEFAULT_LANGUAGE, Names};
 use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
 use sky_game::pick::{CollisionRays, NoCollision};
@@ -155,6 +157,10 @@ struct Args {
     /// Start flying instead of walking (F toggles).
     #[arg(long)]
     fly: bool,
+    /// Do not run the actors' AI (it runs with scripts): NPCs stand where
+    /// their records place them.
+    #[arg(long)]
+    no_ai: bool,
 }
 
 /// The script runtime's side of the viewer.
@@ -189,6 +195,53 @@ impl ScriptState {
             Err(_) => eprintln!("scripts disabled: the startup thread died"),
         }
         self.boot = None;
+    }
+}
+
+/// Frames whose game-side time is kept for the exit report.
+const TICK_TIMES: usize = 8192;
+
+/// What the AI cost over the run, for the exit report.
+#[derive(Default)]
+struct AiPerf {
+    frames: u64,
+    total: Duration,
+    worst: Duration,
+    actors: usize,
+    most_actors: usize,
+    paths: usize,
+    moved: usize,
+    visits: usize,
+    away: usize,
+}
+
+impl AiPerf {
+    fn add(&mut self, s: &LiveStats) {
+        self.frames += 1;
+        self.total += s.time;
+        self.worst = self.worst.max(s.time);
+        self.actors = s.tick.actors;
+        self.most_actors = self.most_actors.max(s.tick.actors);
+        self.paths += s.tick.paths;
+        self.moved += s.moved;
+        self.visits += s.visits;
+        self.away = s.away;
+    }
+
+    fn report(&self) -> String {
+        let mean = self.total.as_secs_f64() * 1e3 / self.frames.max(1) as f64;
+        format!(
+            "ai: {} frames, {mean:.3} ms mean, {:.3} ms worst; {} actors at exit ({} most), \
+             {} paths, {} moved to another space, {} visits, {} away",
+            self.frames,
+            self.worst.as_secs_f64() * 1e3,
+            self.actors,
+            self.most_actors,
+            self.paths,
+            self.moved,
+            self.visits,
+            self.away
+        )
     }
 }
 
@@ -382,6 +435,15 @@ struct App {
     camera: FlyCamera,
     /// Collision layers and movement values, from the setup.
     physics: Option<PhysicsData>,
+    /// Whether the actors' AI runs (scripts on and no `--no-ai`).
+    ai_on: bool,
+    ai: Option<LiveAi>,
+    ai_perf: AiPerf,
+    /// Wall time of each frame's game side (player, travel, scripts, AI).
+    /// The last [`TICK_TIMES`] frames' game-side time.
+    tick_times: VecDeque<Duration>,
+    /// Held actors shown on the host's timeout, so far.
+    held_timeouts: usize,
     /// The collision world and the walking player (cells and worldspaces).
     rig: Option<Rig>,
     /// Start flying (`--fly`).
@@ -491,6 +553,8 @@ impl App {
         self.camera.yaw = setup.spawn.yaw;
         self.camera.speed = 400.0;
         self.spawn = Some(setup.spawn);
+        // Before the cell loads: the host holds its actors for the AI.
+        self.start_ai(&setup.world, setup.physics);
         match self.scripts.as_mut() {
             Some(sc) => {
                 // The host shows the references and the lights.
@@ -721,6 +785,7 @@ impl App {
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.world = Some(Arc::clone(&setup.world));
+        self.start_ai(&setup.world, setup.physics);
         let scripted = self.scripts.is_some();
         if let Some(sc) = self.scripts.as_mut() {
             sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
@@ -821,6 +886,72 @@ impl App {
         }
     }
 
+    fn start_ai(&mut self, world: &Arc<sky_world::World<'static>>, physics: PhysicsData) {
+        if !self.ai_on {
+            return;
+        }
+        let cfg = LiveConfig {
+            capsule: physics.player(),
+            ..LiveConfig::default()
+        };
+        match LiveAi::for_world(Arc::clone(world), cfg) {
+            Ok(ai) => {
+                if let Some(sc) = self.scripts.as_mut() {
+                    ai.attach(&mut sc.host);
+                }
+                self.ai = Some(ai);
+            }
+            Err(e) => {
+                eprintln!("ai: worker failed to start ({e}); running without the AI");
+                self.ai_on = false;
+            }
+        }
+    }
+
+    /// One frame of the actors' AI: the shown cells' actors move in the
+    /// scene, the runtime follows them.
+    fn update_ai(&mut self, dt: f32) {
+        let (Some(ai), Some(world), Some(travel), Some(scene), Some(sc)) = (
+            self.ai.as_mut(),
+            self.world.as_ref(),
+            self.travel.as_ref(),
+            self.scene.as_mut(),
+            self.scripts.as_mut(),
+        ) else {
+            return;
+        };
+        let here = travel.current();
+        let cells: Vec<(GlobalFormId, CellKey)> = match (here, travel.exterior()) {
+            (SpaceKey::Interior(c), _) => vec![(c, CellKey::Interior)],
+            (SpaceKey::Exterior(ws), Some(ext)) => ext
+                .loaded_grids()
+                .into_iter()
+                .filter_map(|(x, y)| Some((world.exterior_id(ws, x, y)?, CellKey::Grid((x, y)))))
+                .collect(),
+            (SpaceKey::Exterior(_), None) => Vec::new(),
+        };
+        let days = sc.host.game_days().unwrap_or_else(|| {
+            (f64::from(self.clock.hour) + self.clock.game_seconds / 3600.0) / 24.0
+        });
+        let ext = travel.exterior();
+        let ready = |p: Vec3| ext.is_none_or(|e| e.ready_around(p, 0));
+        let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let stats = ai.update(LiveFrame {
+            world,
+            host: Some(&mut sc.host),
+            scene,
+            collision: self.rig.as_mut().map(|r| &mut r.world),
+            here: Some(here),
+            cells: &cells,
+            player,
+            view: self.camera.forward(),
+            dt,
+            time: GameTime::from_days_since_start(days),
+            ground_ready: &ready,
+        });
+        self.ai_perf.add(&stats);
+    }
+
     /// One frame of scripts, within its budget: game clock, cell work, the
     /// VM, what scripts changed in the scene, and the activate key.
     fn update_scripts(&mut self, dt: f32) {
@@ -851,6 +982,14 @@ impl App {
             },
             &input,
         );
+        let timeouts = sc.host.stats().held_timeouts;
+        if timeouts > self.held_timeouts {
+            eprintln!(
+                "warning: {} actors held for the AI past the timeout were shown unplaced",
+                timeouts - self.held_timeouts
+            );
+            self.held_timeouts = timeouts;
+        }
         // Simulated clutter and triggers report to the scene and scripts.
         if let Some(rig) = self.rig.as_mut() {
             let poses = rig.sync(scene);
@@ -979,10 +1118,16 @@ impl App {
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
         self.anim_clock += f64::from(dt);
+        let work = Instant::now();
         self.move_player(dt);
         self.update_travel(dt);
         self.update_scripts(dt);
+        self.update_ai(dt);
         self.go();
+        if self.tick_times.len() == TICK_TIMES {
+            self.tick_times.pop_front();
+        }
+        self.tick_times.push_back(work.elapsed());
         let fade = self
             .travel
             .as_ref()
@@ -1435,6 +1580,11 @@ fn main() -> Result<()> {
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
         camera: FlyCamera::default(),
         physics: None,
+        ai_on: scripts_on && !args.no_ai,
+        ai: None,
+        ai_perf: AiPerf::default(),
+        tick_times: VecDeque::with_capacity(TICK_TIMES),
+        held_timeouts: 0,
         rig: None,
         start_flying: args.fly,
         jump: false,
@@ -1454,6 +1604,21 @@ fn main() -> Result<()> {
     event_loop.run_app(&mut app)?;
     if let Some(rig) = &app.rig {
         eprintln!("{}", rig.report());
+    }
+    if app.ai.is_some() {
+        eprintln!("{}", app.ai_perf.report());
+    }
+    if !app.tick_times.is_empty() {
+        let mut t: Vec<Duration> = std::mem::take(&mut app.tick_times).into();
+        t.sort_unstable();
+        let at = |q: f64| t[((t.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
+        eprintln!(
+            "game side per frame: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms ({} frames)",
+            at(0.5),
+            at(0.99),
+            at(1.0),
+            t.len()
+        );
     }
     if let Some(sc) = &app.scripts {
         eprintln!("{}", sky_game::boot::report(&sc.host, &sc.log));

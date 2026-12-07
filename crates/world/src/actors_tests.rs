@@ -43,6 +43,7 @@ fn addon(slots: u32, race: GlobalFormId, model: &str) -> Form {
         models: [Some(format!("meshes/{model}_1.nif")), None],
         weight_slider: [true, false],
         priority: [0; 2],
+        alternate: Default::default(),
     })
 }
 
@@ -179,6 +180,55 @@ fn worn_armor_masks_the_skin_and_hides_other_slots() {
     );
 }
 
+/// An addon's alternate textures (`MO2S`) retexture named shapes of its
+/// model: the Whiterun guards wear the Stormcloak cuirass in Whiterun's
+/// colours.
+#[test]
+fn an_addons_alternate_textures_retexture_its_named_shapes() {
+    let mut db = world();
+    let cuirass = id(0x200);
+    let set = id(0x220);
+    db.0.insert(
+        cuirass,
+        Form::Armor(ArmorInfo {
+            slots: slot(32),
+            addons: vec![id(0x201)],
+        }),
+    );
+    let Form::Addon(mut aa) = addon(slot(32), NORD, "cuirass") else {
+        unreachable!("an addon")
+    };
+    aa.alternate[0] = vec![("StormCloak".into(), set)];
+    db.0.insert(id(0x201), Form::Addon(aa));
+    let mut textures: [Option<String>; 8] = Default::default();
+    textures[0] = Some("textures/whiterun.dds".into());
+    textures[1] = Some("textures/whiterun_n.dds".into());
+    db.0.insert(set, Form::TextureSet(TextureSetInfo { textures }));
+    db.0.insert(id(0x300), Form::Outfit(vec![cuirass]));
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        n.outfit = Some(id(0x300));
+    }
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.parts[0].model, "meshes/cuirass_1.nif");
+    assert_eq!(
+        a.parts[0].shape_textures,
+        [(
+            "StormCloak".to_owned(),
+            vec![
+                (0, "textures/whiterun.dds".to_owned()),
+                (1, "textures/whiterun_n.dds".to_owned())
+            ]
+        )]
+    );
+    assert!(a.parts[1].shape_textures.is_empty(), "the skin's hands");
+    // A female with no model of her own wears the male one, retextured.
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        n.female = true;
+    }
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.parts[0].shape_textures.len(), 1);
+}
+
 #[test]
 fn conflicting_outfit_items_first_one_wins() {
     let mut db = world();
@@ -217,6 +267,7 @@ fn addons_match_the_race_then_the_armor_race() {
         models: [Some("meshes/boots_nord.nif".into()), None],
         weight_slider: [false; 2],
         priority: [0; 2],
+        alternate: Default::default(),
     };
     db.0.insert(id(0x402), Form::Addon(nord.clone()));
     let picked = fitting_addons(&db, &boots, NORD, Some(DEFAULT_RACE), 0);
@@ -355,6 +406,68 @@ fn broken_chains_and_missing_records_are_errors() {
         resolve_appearance(&db, id(0x900), 0),
         Err(AppearanceError::NoRace(id(0x900)))
     );
+}
+
+/// Vanilla `OutfitListGuardWhiterun`: one leveled list flagged "Use All"
+/// (`LVLF` 0x04) holding the whole uniform, one entry a nested list.
+#[test]
+fn a_use_all_leveled_list_wears_every_entry_nested_lists_too() {
+    let mut db = world();
+    for (n, s, name) in [
+        (0x200, 32, "cuirass"),
+        (0x210, 31, "helmet"),
+        (0x230, 33, "gauntlets"),
+        (0x240, 37, "boots"),
+    ] {
+        db.0.insert(
+            id(n),
+            Form::Armor(ArmorInfo {
+                slots: slot(s),
+                addons: vec![id(n + 1)],
+            }),
+        );
+        db.0.insert(id(n + 1), addon(slot(s), NORD, name));
+    }
+    // Boots from a nested list that picks one.
+    db.0.insert(
+        id(0x250),
+        Form::LeveledItem(LeveledInfo {
+            flags: 0,
+            chance_none: 0,
+            entries: vec![(1, id(0x240))],
+        }),
+    );
+    db.0.insert(
+        id(0x220),
+        Form::LeveledItem(LeveledInfo {
+            flags: LVL_USE_ALL,
+            chance_none: 0,
+            entries: vec![
+                (1, id(0x210)),
+                (1, id(0x200)),
+                (1, id(0x230)),
+                (1, id(0x250)),
+            ],
+        }),
+    );
+    db.0.insert(id(0x300), Form::Outfit(vec![id(0x220)]));
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        n.outfit = Some(id(0x300));
+    }
+    for seed in 0..8 {
+        let a = resolve_appearance(&db, id(0x100), seed).unwrap();
+        let m = models(&a);
+        for part in ["helmet", "cuirass", "gauntlets", "boots"] {
+            let model = format!("meshes/{part}_1.nif");
+            assert!(m.contains(&model.as_str()), "seed {seed}: {m:?}");
+        }
+    }
+    // A "Use All" list's own chance none drops the whole list.
+    if let Some(Form::LeveledItem(l)) = db.0.get_mut(&id(0x220)) {
+        l.chance_none = 100;
+    }
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert!(!models(&a).contains(&"meshes/helmet_1.nif"));
 }
 
 #[test]
@@ -733,6 +846,7 @@ fn overlapping_addons_of_one_armor_keep_the_higher_priority() {
             models: [Some(format!("meshes/{model}.nif")), None],
             weight_slider: [false; 2],
             priority,
+            alternate: Default::default(),
         })
     };
     db.0.insert(id(0x401), mk(slot(32), [1, 9], "low"));

@@ -121,6 +121,7 @@ fn simulate(
             dt: DT,
             time: GameTime::from_days_since_start(hour / 24.0),
             ground_ready: &ready,
+            ways: None,
         });
         r.ticks.push(s.time);
         r.path_time += s.path_time;
@@ -478,7 +479,7 @@ fn whiterun_garrison_follows_the_civil_war_enable_markers() {
     let mut others = Vec::new();
     for a in &ext.scene.actors {
         let Some(parent) = enable_parent(&world, a.reference) else {
-            others.push(edid(&world, a.reference));
+            others.push((edid(&world, a.reference), edid(&world, a.base)));
             continue;
         };
         let e = by_marker.entry(edid(&world, parent)).or_default();
@@ -501,8 +502,15 @@ fn whiterun_garrison_follows_the_civil_war_enable_markers() {
     assert_eq!(count("CWGarrisonEnableMarkerSonsWhiterun"), (0, 8));
     assert_eq!(count("CWGarrisonEnableMarkerSonsWhiterunExterior"), (0, 4));
     // The Imperial field commander (persistent, no parent) and a
-    // skeleton corpse.
-    assert_eq!(others.len(), 2, "{others:?}");
+    // skeleton corpse: (reference, base) editor ids.
+    others.sort();
+    let names: Vec<(&str, &str)> = others
+        .iter()
+        .map(|(r, b)| (r.as_str(), b.as_str()))
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names[0].0, "CWFieldCOImperialWhiterunCapital", "{names:?}");
+    assert_eq!(names[1].1, "TreasCorpseSkeletonRigid", "{names:?}");
 }
 
 const SIZE: (u32, u32) = (1280, 720);
@@ -562,6 +570,7 @@ fn renders_an_npc_mid_walk() {
             dt: DT,
             time: GameTime::from_days_since_start(*hour / 24.0),
             ground_ready: &ready,
+            ways: None,
         });
     };
     // A man (legs not under a skirt) walking a long way, else anyone.
@@ -605,7 +614,7 @@ fn renders_an_npc_mid_walk() {
             tick(&mut driver, &mut hour);
         }
         for (key, m, pose) in driver.motions() {
-            scene.set_actor_motion(&key, m, Some(pose));
+            scene.set_actor_motion(key, m, Some(pose));
         }
         scene.update(&mut renderer, 0);
         let a = driver.ai.actor(walker).expect("walker");

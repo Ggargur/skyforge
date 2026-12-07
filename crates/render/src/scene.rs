@@ -89,6 +89,36 @@ struct ResidentShape {
     heavy: Option<bool>,
     /// The material as loaded (variants replace its textures).
     source: Arc<Material>,
+    /// The shape's NIF name (alternate textures name shapes).
+    name: Option<Arc<str>>,
+    /// Its model's root node name ([`crate::Model::root`]).
+    root: Option<Arc<str>>,
+}
+
+/// Where an unskinned shape of an actor hangs: the skeleton node its
+/// model's root is named after (a shield's `SHIELD`), else the actor's
+/// root.
+fn attached_node(root: Option<&str>, skeleton: &Skeleton) -> Option<usize> {
+    skeleton.index.get(root?).copied()
+}
+
+/// An unskinned actor draw: its shape's local transform and model-space
+/// centre, the skeleton node it hangs from and that node's last
+/// node-to-root transform.
+#[derive(Debug, Clone, Copy)]
+struct StaticLocal {
+    local: Mat4,
+    center: Vec3,
+    node: Option<usize>,
+    node_xf: Mat4,
+}
+
+impl StaticLocal {
+    fn place(&self, item: &mut DrawItem, actor: Mat4) {
+        let m = actor * self.node_xf;
+        item.transform = m * self.local;
+        item.center = m.transform_point3(self.center);
+    }
 }
 
 /// The shapes of a model drawn with replaced textures (an actor's head
@@ -149,6 +179,8 @@ struct PosedActor {
     /// Its draws in `actor_skinned` and `actor_static`.
     skinned: std::ops::Range<usize>,
     statics: std::ops::Range<usize>,
+    /// Where it is drawn.
+    transform: Mat4,
     skeleton: Arc<Skeleton>,
     rig: Option<Rig>,
     bones: Vec<PaletteBone>,
@@ -300,7 +332,7 @@ pub struct Scene {
     /// Model-space centre of each `actor_skinned` item, and local
     /// transform and centre of each `actor_static` item.
     skinned_local: Vec<Vec3>,
-    static_local: Vec<(Mat4, Vec3)>,
+    static_local: Vec<StaticLocal>,
     /// A driven actor moved or changed clips since the last posing.
     motion_dirty: bool,
 }
@@ -482,12 +514,12 @@ impl Scene {
                     item.center = transform.transform_point3(*c);
                 }
             }
+            a.transform = transform;
             for k in a.statics.clone() {
-                if let (Some(item), Some((local, c))) =
+                if let (Some(item), Some(l)) =
                     (self.actor_static.get_mut(k), self.static_local.get(k))
                 {
-                    item.transform = transform * *local;
-                    item.center = transform.transform_point3(*c);
+                    l.place(item, transform);
                 }
             }
         }
@@ -556,15 +588,31 @@ impl Scene {
                 for s in shapes {
                     let center = xf.transform_point3(s.center);
                     let Some(skin) = &s.skin else {
-                        static_local.push((s.local, s.center));
-                        statics.push(DrawItem {
+                        // Hung from its skeleton node, at rest until posed.
+                        let node = attached_node(s.root.as_deref(), &skel);
+                        let l = StaticLocal {
+                            local: s.local,
+                            center: s.center,
+                            node,
+                            node_xf: s
+                                .root
+                                .as_deref()
+                                .filter(|_| node.is_some())
+                                .and_then(|r| skel.bones.get(r))
+                                .copied()
+                                .unwrap_or(Mat4::IDENTITY),
+                        };
+                        let mut item = DrawItem {
                             mesh: s.mesh,
                             material: s.material,
                             transform: *xf * s.local,
                             blended: s.blended,
                             center,
                             no_sort: s.no_sort,
-                        });
+                        };
+                        l.place(&mut item, *xf);
+                        static_local.push(l);
+                        statics.push(item);
                         continue;
                     };
                     let start = base + bones.len() as u32;
@@ -595,6 +643,7 @@ impl Scene {
                     key: key.clone(),
                     skinned: skinned_start..skinned.len(),
                     statics: statics_start..statics.len(),
+                    transform: *xf,
                     rig: self.rig(key, recipe, &skel),
                     skeleton: skel,
                     range: start..start + bones.len(),
@@ -659,6 +708,17 @@ impl Scene {
                 (None, _) => a.skeleton.world(&[], &mut self.world),
             }
             posed += 1;
+            // Unskinned parts follow their nodes.
+            for k in a.statics.clone() {
+                if let (Some(item), Some(l)) =
+                    (self.actor_static.get_mut(k), self.static_local.get_mut(k))
+                    && let Some(n) = l.node
+                    && let Some(w) = self.world.get(n)
+                {
+                    l.node_xf = *w;
+                    l.place(item, a.transform);
+                }
+            }
             if full {
                 extend_palette(&a.bones, &self.world, &mut self.palette);
             } else if let Some(dst) = self.palette.get_mut(a.range.clone()) {
@@ -997,15 +1057,15 @@ impl Scene {
     /// resident: the model's shapes with the part's texture replacements
     /// (see [`crate::actor::ActorPart::textures`]), sharing the base meshes.
     fn sync_variants(&mut self, r: &mut Renderer) {
-        /// Variant key, base model path and the texture replacements.
-        type Wanted = (String, String, Vec<(u8, String)>);
-        let wanted: Vec<Wanted> = self
+        let wanted: Vec<(String, crate::actor::ActorPart)> = self
             .actors
             .iter()
             .flat_map(|(_, _, recipe)| recipe.parts.iter())
-            .filter_map(|p| Some((p.variant_key()?, p.model.clone(), p.textures.clone())))
+            .filter_map(|p| Some((p.variant_key()?, p.clone())))
+            .filter(|(k, _)| !self.variants.contains_key(k))
             .collect();
-        for (key, base, textures) in wanted {
+        for (key, part) in wanted {
+            let base = part.model.clone();
             if self.variants.contains_key(&key) {
                 continue;
             }
@@ -1015,7 +1075,7 @@ impl Scene {
             let mut out = Vec::with_capacity(shapes.len());
             for s in shapes {
                 let mut m = (*s.source).clone();
-                for (slot, path) in &textures {
+                for (slot, path) in part.textures_for(s.name.as_deref()) {
                     m.textures.set_slot(*slot, path.clone());
                 }
                 let (material, bound) = self.bind_material(r, &m);
@@ -1061,6 +1121,8 @@ impl Scene {
                 index_count: s.mesh.indices.len() as u32,
                 heavy: model.weight_heavy,
                 source: Arc::new(s.material.clone()),
+                name: s.name.as_deref().map(Arc::from),
+                root: model.root.as_deref().map(Arc::from),
             });
         }
         if let Some(b) = model.bounds {
@@ -1160,6 +1222,40 @@ mod tests {
 
     fn cache() -> AssetCache<u32> {
         AssetCache::new(1, |_: &str| Ok(7))
+    }
+
+    /// An unskinned part hangs from the skeleton node its root is named
+    /// after (a shield's `SHIELD`) and follows it as it is posed.
+    #[test]
+    fn unskinned_parts_hang_from_their_node() {
+        let mut skel = Skeleton::default();
+        skel.index.insert("shield".into(), 3);
+        assert_eq!(attached_node(Some("shield"), &skel), Some(3));
+        assert_eq!(attached_node(Some("cuirassm"), &skel), None);
+        assert_eq!(attached_node(None, &skel), None);
+        let l = StaticLocal {
+            local: Mat4::from_translation(Vec3::X),
+            center: Vec3::ZERO,
+            node: Some(3),
+            node_xf: Mat4::from_translation(Vec3::new(0.0, 10.0, 100.0)),
+        };
+        let mut item = DrawItem {
+            mesh: MeshId(0),
+            material: MaterialId(0),
+            transform: Mat4::IDENTITY,
+            blended: false,
+            center: Vec3::ZERO,
+            no_sort: false,
+        };
+        l.place(
+            &mut item,
+            Mat4::from_translation(Vec3::new(500.0, 0.0, 0.0)),
+        );
+        assert_eq!(
+            item.transform.w_axis.truncate(),
+            Vec3::new(501.0, 10.0, 100.0)
+        );
+        assert_eq!(item.center, Vec3::new(500.0, 10.0, 100.0));
     }
 
     #[test]

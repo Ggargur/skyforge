@@ -79,6 +79,9 @@ impl<'a> RecordView<'a> for Lvli<'a> {
 /// level").
 pub const LVL_FROM_ALL_LEVELS: u8 = 0x01;
 
+/// `LVLF` flag: every entry is given, not one picked (UESP "Use All").
+pub const LVL_USE_ALL: u8 = 0x04;
+
 /// `LVLN`: a leveled actor list (same entry layout as [`Lvli`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lvln<'a> {

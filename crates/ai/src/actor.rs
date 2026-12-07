@@ -12,8 +12,9 @@
 //! 2. runs the procedure, finds paths for movers that need one: at most
 //!    [`AiConfig::paths_per_tick`] new searches a frame and
 //!    [`AiConfig::path_nodes_per_tick`] triangle expansions and
-//!    string-pulling steps between all of them; a search that needs more carries on next frame (its actor
-//!    standing), and gives up at [`AiConfig::path_limits`];
+//!    string-pulling steps between all of them; a search that needs more
+//!    carries on next frame (its actor standing), and gives up at
+//!    [`AiConfig::path_limits`];
 //! 3. moves the body.
 //!
 //! # Bodies and level of detail
@@ -100,6 +101,24 @@ pub trait AiHost {
         actor: GlobalFormId,
         keyword: Option<GlobalFormId>,
     ) -> Option<GlobalFormId>;
+    /// Where `actor` heads for a package place at `reference`: the
+    /// reference itself when it is in the actor's space; for one in
+    /// another space (an interior, another worldspace) the host gives the
+    /// way out toward it (a load door), or None. By default the
+    /// reference's position.
+    fn way_to(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> Option<Vec3> {
+        let _ = actor;
+        self.position_of(reference)
+    }
+    /// Where `actor` heads for a package place in cell `cell` (an "in
+    /// cell" location, or its editor location's cell): when the cell is
+    /// in another space, a way into it (a load door). None (the default)
+    /// keeps the rule for the actor's own space: its editor location in
+    /// its editor cell, else where it stands.
+    fn way_into(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
+        let _ = (actor, cell);
+        None
+    }
 }
 
 /// A package change.
@@ -218,6 +237,11 @@ impl AiActor {
         self.procedure.as_ref().map(Procedure::activity)
     }
 
+    /// Its character controller (scaled to its size).
+    pub fn capsule(&self) -> &PlayerConfig {
+        &self.capsule
+    }
+
     pub fn has_capsule(&self) -> bool {
         matches!(self.body, Body::Physics(_))
     }
@@ -266,6 +290,8 @@ pub struct TickStats {
     pub deferred: usize,
     pub paths: usize,
     pub path_time: Duration,
+    /// Path work done: triangle expansions plus string-pulling steps
+    /// (what [`AiConfig::path_nodes_per_tick`] bounds).
     pub path_nodes: usize,
     pub path_failures: usize,
     /// Path searches that had to wait for the next frame.
@@ -347,6 +373,18 @@ impl Ai {
     pub fn evaluate_package(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.evaluate_in = 0.0;
+        }
+    }
+
+    /// Changes an actor's controller (its size changed); a capsule in
+    /// the collision world is made again at its feet.
+    pub fn set_capsule(&mut self, reference: GlobalFormId, capsule: PlayerConfig) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.capsule = capsule;
+            if let Body::Physics(p) = &a.body {
+                let feet = p.feet();
+                a.body = Body::Physics(Box::new(Player::new(capsule, feet)));
+            }
         }
     }
 
@@ -694,19 +732,20 @@ fn tick_actor(
 fn resolve_location(a: &AiActor, p: &Package, host: &mut dyn AiHost) -> Option<Vec3> {
     let l = p.location?;
     Some(match l.place {
-        Location::NearReference(r) => host.position_of(r)?,
-        Location::InCell(c) => {
-            if a.editor_cell == Some(c) {
-                a.editor_feet
-            } else {
-                a.feet()
-            }
-        }
-        Location::NearEditorLocation | Location::Other(_) => a.editor_feet,
+        Location::NearReference(r) => host.way_to(a.reference, r)?,
+        Location::InCell(c) => match host.way_into(a.reference, c) {
+            Some(way) => way,
+            None if a.editor_cell == Some(c) => a.editor_feet,
+            None => a.feet(),
+        },
+        Location::NearEditorLocation | Location::Other(_) => a
+            .editor_cell
+            .and_then(|c| host.way_into(a.reference, c))
+            .unwrap_or(a.editor_feet),
         Location::NearSelf => a.feet(),
         Location::NearLinkedReference(kw) => {
             let r = host.linked_reference(a.reference, kw)?;
-            host.position_of(r)?
+            host.way_to(a.reference, r)?
         }
     })
 }

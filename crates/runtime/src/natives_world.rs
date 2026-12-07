@@ -156,6 +156,14 @@ fn get_linked_ref(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(r.map_or(Value::None, |r| st.form_value(r)))
 }
 
+/// `GetParentCell()`: the cell the reference is in (where `MoveTo` or the
+/// AI took it, else its record's).
+fn get_parent_cell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_ref(st, c)?;
+    let cell = st.parent_cell(id);
+    Ok(cell.map_or(Value::None, |cell| st.form_value(cell)))
+}
+
 /// `Actor.GetCurrentPackage()`: the package the AI runs (None before the
 /// AI has run the actor).
 fn get_current_package(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -499,6 +507,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "Activate") => activate,
         ("ObjectReference", "GetCurrentLocation") => get_current_location,
         ("ObjectReference", "GetLinkedRef") => get_linked_ref,
+        ("ObjectReference", "GetParentCell") => get_parent_cell,
         ("Actor", "GetCurrentPackage") => get_current_package,
         ("Actor", "EvaluatePackage") => evaluate_package,
         ("Location", "IsChild") => location_is_child,

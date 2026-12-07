@@ -195,6 +195,12 @@ pub fn report(host: &ScriptHost, log: &GameLog) -> String {
         st.script_changes,
         st.activations
     ));
+    if st.held_timeouts > 0 {
+        out.push_str(&format!(
+            "  warning: {} actors shown after being held for the AI past the timeout\n",
+            st.held_timeouts
+        ));
+    }
     if let Some((p50, p99, max)) = host.frame_percentiles() {
         out.push_str(&format!(
             "  script time per frame: p50 {p50:.2?}, p99 {p99:.2?}, max {max:.2?}; {} VM instructions\n",

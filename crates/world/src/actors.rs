@@ -83,7 +83,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, TriKind, template_flags};
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
-use sky_records::lists::LVL_FROM_ALL_LEVELS;
+use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
     Arma, Armo, Clfm, FormRef, Hdpt, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView, Txst,
 };
@@ -161,6 +161,9 @@ pub struct AddonInfo {
     pub weight_slider: [bool; 2],
     /// `DNAM` priority, male then female.
     pub priority: [u8; 2],
+    /// Alternate textures of the models, male then female: (shape name,
+    /// `TXST`) (`MO2S`/`MO3S`).
+    pub alternate: [Vec<(String, GlobalFormId)>; 2],
 }
 
 impl AddonInfo {
@@ -261,6 +264,9 @@ pub struct AppearancePart {
     /// Texture slot replacements `(NIF slot, normalised path)` from the
     /// part's texture set (head parts only).
     pub textures: Vec<(u8, String)>,
+    /// Texture slot replacements for the model's shapes of one name (an
+    /// armor addon's alternate textures).
+    pub shape_textures: Vec<(String, Vec<(u8, String)>)>,
     /// Base morph file of a head part (see `sky_world::actors` docs).
     pub tri: Option<String>,
 }
@@ -421,23 +427,44 @@ pub fn template_source(
     Ok((id, npc))
 }
 
-/// The armor an outfit item stands for (leveled items picked by `seed`).
-fn armor_of(db: &impl ActorRecords, id: GlobalFormId, seed: u64) -> Option<ArmorInfo> {
-    let mut id = id;
-    for _ in 0..MAX_CHAIN {
-        match db.form(id)? {
-            Form::Armor(a) => return Some(a),
-            Form::LeveledItem(l) => {
-                let roll = mix(seed ^ id.0.rotate_left(17));
-                if (roll % 100) < u64::from(l.chance_none) {
-                    return None;
-                }
-                id = pick_leveled(&l, seed ^ id.0)?;
-            }
-            _ => return None,
-        }
+/// The armors an outfit item stands for, in order: an armor itself; a
+/// leveled item that passes its chance none (rolled by `seed`) gives one
+/// entry picked by `seed`, or with "Use All" ([`LVL_USE_ALL`]) every entry
+/// at or below [`PICK_LEVEL`] (else the lowest level's), nested lists
+/// alike. TODO(unverified): the level filter of "Use All".
+fn armors_of(
+    db: &impl ActorRecords,
+    id: GlobalFormId,
+    seed: u64,
+    depth: usize,
+    out: &mut Vec<ArmorInfo>,
+) {
+    if depth >= MAX_CHAIN {
+        return;
     }
-    None
+    match db.form(id) {
+        Some(Form::Armor(a)) => out.push(a),
+        Some(Form::LeveledItem(l)) => {
+            let roll = mix(seed ^ id.0.rotate_left(17));
+            if (roll % 100) < u64::from(l.chance_none) {
+                return;
+            }
+            if l.flags & LVL_USE_ALL != 0 {
+                let Some(lowest) = l.entries.iter().map(|e| e.0).min() else {
+                    return;
+                };
+                let cap = PICK_LEVEL.max(lowest);
+                for &(level, entry) in &l.entries {
+                    if level <= cap {
+                        armors_of(db, entry, seed, depth + 1, out);
+                    }
+                }
+            } else if let Some(entry) = pick_leveled(&l, seed ^ id.0) {
+                armors_of(db, entry, seed, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The addons of `armor` that fit `race`, else those that fit its armor
@@ -528,10 +555,11 @@ pub fn resolve_appearance(
     };
     let mut worn: Vec<ArmorInfo> = Vec::new();
     let mut worn_slots = 0u32;
+    let mut armors = Vec::new();
     for item in items {
-        let Some(a) = armor_of(db, item, seed) else {
-            continue;
-        };
+        armors_of(db, item, seed, 0, &mut armors);
+    }
+    for a in armors {
         if a.slots & worn_slots != 0 {
             continue;
         }
@@ -541,7 +569,15 @@ pub fn resolve_appearance(
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
-        let model = a.models[sex].clone().or_else(|| a.models[0].clone())?;
+        // A female with no model of her own wears the male one, and its
+        // alternate textures.
+        let own = if a.models[sex].is_some() { sex } else { 0 };
+        let model = a.models[own].clone()?;
+        let shape_textures = a.alternate[own]
+            .iter()
+            .map(|(name, set)| (name.clone(), texture_overrides(db, *set)))
+            .filter(|(_, t)| !t.is_empty())
+            .collect();
         Some(AppearancePart {
             model,
             weighted: a.weight_slider[sex],
@@ -549,6 +585,7 @@ pub fn resolve_appearance(
             kind,
             addon: Some(id),
             textures: Vec::new(),
+            shape_textures,
             tri: None,
         })
     };
@@ -578,6 +615,7 @@ pub fn resolve_appearance(
             kind: PartKind::Head,
             addon: None,
             textures: Vec::new(),
+            shape_textures: Vec::new(),
             tri: None,
         });
     } else {
@@ -661,6 +699,7 @@ fn head_parts(
                 kind: PartKind::Head,
                 addon: None,
                 textures: set.map(|s| texture_overrides(db, s)).unwrap_or_default(),
+                shape_textures: Vec::new(),
                 tri: h.tri.clone(),
             });
         }
@@ -875,6 +914,13 @@ impl World<'_> {
                         models: [model(&a.models[0]), model(&a.models[1])],
                         weight_slider: [slider(0), slider(1)],
                         priority: [a.priority(false), a.priority(true)],
+                        alternate: a.alternate_textures.clone().map(|list| {
+                            list.into_iter()
+                                .filter_map(|t| {
+                                    Some((t.name.into_owned(), resolve(t.texture_set)?))
+                                })
+                                .collect()
+                        }),
                     })
                 }
                 b"OTFT" => Form::Outfit(resolve_all(&decode::<Otft>(body)?.items)),
