@@ -178,6 +178,26 @@ impl NifWriter {
         self.block("bhkBoxShape", w.0)
     }
 
+    /// A `bhkConvexVerticesShape` over `points` with convex radius
+    /// `radius` (no face planes).
+    pub fn convex_vertices(&mut self, points: &[[f32; 3]], radius: f32) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).f32s(&[radius]).zeros(24);
+        w.u32(points.len() as u32);
+        for p in points {
+            w.f32s(p).f32s(&[0.0]);
+        }
+        w.u32(0);
+        self.block("bhkConvexVerticesShape", w.0)
+    }
+
+    /// An empty `NiSkinInstance`: the model counts as skinned.
+    pub fn skin_instance(&mut self) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(-1).i32(-1).i32(-1).refs(&[]);
+        self.block("NiSkinInstance", w.0)
+    }
+
     pub fn sphere(&mut self, radius: f32) -> i32 {
         let mut w = Bytes::default();
         w.u32(0).f32s(&[radius]);

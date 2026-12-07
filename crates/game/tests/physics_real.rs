@@ -342,7 +342,7 @@ fn the_mares_clutter_settles_and_stays_at_rest() {
         rig.frame(&idle, STEP, true);
         let poses = rig.sync(&mut scene);
         for u in &poses {
-            latest.insert(u.key, u.position);
+            latest.insert(u.draw, u.position);
         }
         host.bodies_moved(&poses);
         peak = peak.max(rig.stats().active_bodies);
@@ -376,13 +376,15 @@ fn the_mares_clutter_settles_and_stays_at_rest() {
     // awake.
     assert_eq!(s.active_bodies, 0, "bodies still awake after 60 s");
     let (early, late) = (&snapshots[0], &snapshots[1]);
-    let mut worst = 0.0f32;
+    let (mut worst, mut worst_key) = (0.0f32, 0u64);
     for (k, p) in late {
         let q = early.get(k).copied().unwrap_or(*p);
-        worst = worst.max(p.distance(q));
+        if p.distance(q) > worst {
+            (worst, worst_key) = (p.distance(q), *k);
+        }
         assert!(p.z > feet.z - 600.0, "{k:x} fell through the floor: {p}");
     }
-    eprintln!("largest drift between 50 s and 60 s: {worst:.4} units");
+    eprintln!("largest drift between 50 s and 60 s: {worst:.4} units ({worst_key:x})");
     assert!(worst < 0.5, "drift {worst}");
 }
 
@@ -413,7 +415,7 @@ fn the_mares_clutter_comes_out_the_same_every_time() {
         for _ in 0..(12 * 60) {
             rig.frame(&idle, STEP, true);
             for u in rig.sync(&mut scene) {
-                latest.insert(u.key, u.position);
+                latest.insert(u.draw, u.position);
             }
         }
         latest
@@ -623,4 +625,145 @@ fn a_trigger_volume_in_whiterun_reports_the_player() {
         "{events:?}"
     );
     assert_eq!(host.trigger_events(&events), 0);
+}
+
+/// Every vanilla model whose bodies are jointed, built from the archives:
+/// (path, simulated bodies its shapes have).
+fn jointed_models(vfs: &sky_vfs::Vfs, layers: sky_physics::Layers) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for path in vfs.list("meshes/").filter(|p| p.ends_with(".nif")) {
+        let Ok(bytes) = vfs.read(path) else { continue };
+        let Ok(nif) = sky_nif::Nif::parse(&bytes) else {
+            continue;
+        };
+        let m = sky_physics::model_collision(&nif);
+        if m.joints.is_empty() {
+            continue;
+        }
+        let s = sky_physics::build::model_shapes(&m, 1.0, |p| layers.role(p));
+        if !s.joints.is_empty() {
+            out.push((path.to_owned(), s.bodies.len()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_jointed_vanilla_model_keeps_all_its_parts() {
+    let Some(data) = data_dir() else { return };
+    let (setup, _, _) = mare_and_door(&data);
+    let layers = collision_layers(&setup.world).unwrap_or_default();
+    let models = jointed_models(&setup.vfs, layers);
+    eprintln!("{} jointed models", models.len());
+    assert!(models.len() > 40, "{}", models.len());
+    let mut w = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 4, layers);
+    for (i, (path, _)) in models.iter().enumerate() {
+        let at = Vec3::new(i as f32 * 1000.0, 0.0, 10000.0);
+        w.add_reference(i as u64 + 1, path, glam::Mat4::from_translation(at));
+    }
+    assert!(w.settle(Duration::from_secs(120)));
+    for k in 1..=models.len() as u64 {
+        w.activate(k);
+    }
+    let mut lost = Vec::new();
+    let ups = w.take_pose_updates(1.0);
+    for (i, (path, bodies)) in models.iter().enumerate() {
+        let key = i as u64 + 1;
+        let mine: Vec<_> = ups.iter().filter(|u| u.key == key).collect();
+        // Every body is a drawn part, and the rest leaves every body's
+        // node out (the nodes listed are the bodies').
+        let parts = mine
+            .iter()
+            .filter(|u| u.draw != sky_physics::world::draw_id(key, sky_physics::world::REST_PART))
+            .count();
+        let rest = mine.iter().find(|u| u.model.contains("|-|"));
+        let listed = rest.map_or(0, |r| {
+            r.model.rsplit('|').next().unwrap().split(',').count()
+        });
+        if parts != *bodies || listed != *bodies {
+            lost.push(format!(
+                "{path}: {bodies} bodies, {parts} drawn, {listed} listed"
+            ));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_bannered_mare_sign_swings_and_settles() {
+    let Some(data) = data_dir() else { return };
+    let (setup, _, _) = mare_and_door(&data);
+    let layers = collision_layers(&setup.world).unwrap_or_default();
+    let path = setup
+        .vfs
+        .list("meshes/")
+        .find(|p| p.ends_with("/signwrbanneredmare01.nif"))
+        .expect("the Bannered Mare sign")
+        .to_owned();
+    let mut w = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 2, layers);
+    let at = Vec3::new(0.0, 0.0, 5000.0);
+    w.add_reference(1, &path, glam::Mat4::from_translation(at));
+    assert!(w.settle(Duration::from_secs(10)));
+    assert_eq!(w.stats().bodies, 1, "the board is a body");
+    assert!(w.activate(1));
+    let start = w.take_pose_updates(1.0);
+    let rest = start.iter().find(|u| u.draw == 1).expect("board pose");
+    let (p0, r0) = (rest.position, rest.rotation);
+    let (mut most, mut last) = (0.0f32, r0);
+    let mut asleep_at = None;
+    // A minute: the board's damping is low, it swings a while.
+    for n in 0..(60 * 60) {
+        if n == 1 {
+            // A gust: the board is pushed sideways.
+            assert!(w.kick(1, Vec3::new(150.0, 150.0, 0.0)));
+        }
+        w.step();
+        for u in w.take_pose_updates(1.0).iter().filter(|u| u.draw == 1) {
+            most = most.max(u.rotation.angle_between(r0));
+            last = u.rotation;
+            assert!(
+                u.position.distance(p0) < 60.0,
+                "off its hook: {}",
+                u.position
+            );
+            if u.asleep && asleep_at.is_none() && n > 2 {
+                asleep_at = Some(n);
+            }
+        }
+    }
+    eprintln!("swung {most:.2} rad, asleep after {asleep_at:?} steps");
+    assert!(most > 0.1, "it swings: {most}");
+    assert!(asleep_at.is_some(), "it settles");
+    let hangs = last.angle_between(r0);
+    assert!(hangs < 0.2, "hangs back down: {hangs}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn hanging_game_stays_on_its_hook() {
+    let Some(data) = data_dir() else { return };
+    let (setup, _, _) = mare_and_door(&data);
+    let layers = collision_layers(&setup.world).unwrap_or_default();
+    let path = setup
+        .vfs
+        .list("meshes/")
+        .find(|p| p.ends_with("/hangingrabbit01.nif"))
+        .expect("a hanging rabbit")
+        .to_owned();
+    let mut w = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 2, layers);
+    let at = Vec3::new(0.0, 0.0, 5000.0);
+    w.add_reference(1, &path, glam::Mat4::from_translation(at));
+    assert!(w.settle(Duration::from_secs(10)));
+    // Skinned and hooked: fixed until its bones are simulated.
+    w.activate(1);
+    for _ in 0..120 {
+        w.step();
+    }
+    for u in w.take_pose_updates(1.0) {
+        assert!(u.position.distance(at) < 10.0, "fell: {}", u.position);
+    }
+    assert_eq!(w.stats().active_bodies, 0);
 }

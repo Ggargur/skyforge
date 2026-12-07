@@ -182,14 +182,17 @@ pub struct ModelCollision {
 /// Deepest shape nesting followed (vanilla stays under 5).
 const MAX_DEPTH: usize = 16;
 
-/// How a body moves. Constrained dynamic bodies (hanging signs, hanging
-/// game, cart wheels) are dynamic too: their constraints become joints
-/// ([`ModelCollision::joints`]).
-fn motion_of(rb: &RigidBody) -> Motion {
+/// How a body moves. Constrained dynamic bodies (hanging signs, cart
+/// wheels) are dynamic too: their constraints become joints
+/// ([`ModelCollision::joints`]). In a skinned model (hanging game,
+/// corpses) they stay fixed: its bones are not simulated, and its bodies
+/// merged into one free body would fall off their hooks.
+fn motion_of(rb: &RigidBody, skinned: bool) -> Motion {
+    let constrained = rb.constraints.iter().any(Option::is_some);
     match rb.motion_system {
         motion::KEYFRAMED => Motion::Keyframed,
         motion::FIXED | motion::CHARACTER => Motion::Fixed,
-        _ if rb.mass > 0.0 => Motion::Dynamic,
+        _ if rb.mass > 0.0 && !(skinned && constrained) => Motion::Dynamic,
         _ => Motion::Fixed,
     }
 }
@@ -267,6 +270,10 @@ pub fn primitive_collision(key: &str) -> Option<ModelCollision> {
 /// resolve (dangling references, unknown shapes) are skipped; a model
 /// without Havok blocks gives an empty [`ModelCollision`].
 pub fn model_collision(nif: &Nif) -> ModelCollision {
+    let skinned = nif
+        .blocks()
+        .iter()
+        .any(|b| matches!(b, Block::SkinInstance(_)));
     let mut parts = Vec::new();
     let mut seen = std::collections::HashSet::new();
     // Body block to the body's frame in model space.
@@ -303,7 +310,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                     node: v.index,
                     rigid_body: co.body,
                     layer: rb.filter.layer,
-                    motion: motion_of(rb),
+                    motion: motion_of(rb, skinned),
                     mass: rb.mass,
                     phantom: false,
                     no_collision: rb.filter.no_collision(),
@@ -351,10 +358,6 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
         })
         .flatten()
         .collect();
-    let skinned = nif
-        .blocks()
-        .iter()
-        .any(|b| matches!(b, Block::SkinInstance(_)));
     ModelCollision {
         parts,
         joints,
@@ -972,6 +975,26 @@ mod tests {
         assert!(approx(j.frame_a.rotation * Vec3::X, Vec3::X));
         assert!(approx(j.frame_a.rotation * Vec3::Y, Vec3::NEG_Z));
         assert!(!m.skinned);
+    }
+
+    #[test]
+    fn a_skinned_model_keeps_its_constrained_bodies_fixed() {
+        // Hanging game: its bones are not simulated yet, and one merged
+        // free body would fall off the hook.
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0); // 0
+        w.collision_object(0, 2); // 1
+        let hooked = Body {
+            constrained: true,
+            ..Body::new(3, 4, 5.0, 1)
+        };
+        w.block("bhkRigidBody", hooked.bytes()); // 2
+        w.sphere(0.5); // 3
+        w.ball_and_socket(2, -1, [0.0; 3], [0.0; 3]); // 4
+        w.skin_instance(); // 5
+        let m = model_collision(&w.parse());
+        assert!(m.skinned);
+        assert_eq!(m.parts[0].motion, Motion::Fixed);
     }
 
     #[test]

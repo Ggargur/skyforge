@@ -34,8 +34,8 @@
 //!     ball-and-socket, hinge and limited hinge, ragdoll, prismatic, stiff
 //!     spring and ball chains; malleable and breakable wrappers soften or
 //!     break them). Each body is drawn as its part of the model and what no
-//!     body moves as the fixed rest ([`world::part_model`]). A skinned model
-//!     (hanging game, corpses) is still one merged body;
+//!     body moves as the fixed rest ([`world::part_model`]). In a skinned model
+//!     (hanging game, corpses) the constrained bodies stay fixed, as placed;
 //!   - parts on trigger layers (`COLL` `GNAM` bit 0) and phantoms become a
 //!     sensor volume that reports the player entering and leaving;
 //!   - parts flagged "no collision" (`0x40` of the filter flags; `0x80` is
@@ -114,8 +114,8 @@
 //!
 //! # Not done yet
 //!
-//! - Skinned models with constraints (hanging game, ragdoll corpses) are
-//!   one merged body: their bones are not simulated.
+//! - Skinned models with constraints (hanging game, ragdoll corpses) keep
+//!   their constrained bodies fixed: their bones are not simulated.
 //! - Constraint motors are not driven (only their friction holds).
 //! - Triggers sense the player only; dynamic bodies and actors do not
 //!   enter them.

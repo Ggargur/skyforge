@@ -6,6 +6,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{SharedShape, TriMeshFlags};
 
 use crate::collision::{BodyParams, Frame, Joint, JointKind, ModelCollision, Part, Piece};
+use crate::layers::LayerMask;
 use crate::units::to_havok;
 
 /// Vertices per landscape side (`LAND` heights are 33 × 33).
@@ -92,6 +93,10 @@ pub struct ModelShapes {
     pub surface: Surface,
     pub triangles: usize,
     pub primitives: usize,
+    /// Every fixed part is on a layer only characters collide with (stair
+    /// helpers, character-only collision boxes): simulated bodies pass
+    /// through the fixed shapes.
+    pub character_only: bool,
 }
 
 impl std::fmt::Debug for ModelShapes {
@@ -383,6 +388,7 @@ pub fn model_shapes(
     let mut dynamic: Vec<&Part> = Vec::new();
     let mut triggers: Vec<&Part> = Vec::new();
     let mut fixed = (0.0f32, 0.0f32, 0u32);
+    let mut character_only = true;
     for part in &model.parts {
         match role(part) {
             Role::Skip => continue,
@@ -395,6 +401,7 @@ pub fn model_shapes(
                 continue;
             }
             Role::Static => {
+                character_only &= LayerMask::CHARACTER_ONLY.contains(part.layer);
                 fixed = (
                     fixed.0 + part.body.friction,
                     fixed.1 + part.body.restitution,
@@ -449,6 +456,7 @@ pub fn model_shapes(
         },
         triangles: tri_count,
         primitives,
+        character_only: character_only && fixed.2 > 0,
     }
 }
 
