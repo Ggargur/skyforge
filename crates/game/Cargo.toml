@@ -12,6 +12,12 @@ name = "sky_game"
 name = "skyforge-viewer"
 path = "src/main.rs"
 
+[features]
+# Sound output through the system's audio device (cpal); without it the
+# viewer mixes into the null backend.
+default = ["audio-device"]
+audio-device = ["sky-audio/device"]
+
 [dependencies]
 sky-esp = { path = "../esp" }
 sky-loadorder = { path = "../loadorder" }
@@ -27,6 +33,7 @@ sky-ai = { path = "../ai" }
 sky-nif = { path = "../nif" }
 sky-hkx = { path = "../hkx" }
 sky-conditions = { path = "../conditions" }
+sky-audio = { path = "../audio" }
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.34.3"

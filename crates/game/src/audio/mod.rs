@@ -1,0 +1,486 @@
+//! The game's sound over `sky_audio`: ambient loops of placed sound
+//! markers and acoustic spaces, region sounds, music by location,
+//! footsteps from the actors' animation events and the sounds scripts
+//! play (`Sound.Play`, `MusicType.Add`, `SoundCategory`).
+//!
+//! [`GameAudio::update`] runs once a frame on the main thread; record
+//! reads of cells and actors happen on a worker ([`read::Reader`]),
+//! decoding and mixing in `sky_audio`'s threads.
+
+pub mod ambience;
+pub mod bank;
+pub mod music;
+pub mod read;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_audio::{Backend, Engine, Event, Listener, PlayParams, VoiceId};
+use sky_loadorder::GlobalFormId;
+use sky_records::RecordView;
+use sky_runtime::{Runtime, SoundRequest};
+use sky_vfs::Vfs;
+use sky_world::World;
+
+use crate::ai::Footstep;
+use ambience::Ambience;
+use bank::{SoundBank, SoundDef};
+use music::Music;
+use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, Reader};
+
+/// Where voices play: the engine, or a recording fake in tests.
+pub trait AudioOut {
+    fn play(&mut self, path: &str, params: PlayParams) -> VoiceId;
+    fn stop(&mut self, id: VoiceId, fade: f32);
+    fn set_position(&mut self, id: VoiceId, position: [f32; 3]);
+    fn set_volume(&mut self, id: VoiceId, volume: f32);
+    fn set_category(&mut self, category: u32, volume: f32, paused: bool);
+    fn set_listener(&mut self, listener: Listener);
+    fn is_active(&self, id: VoiceId) -> bool;
+    /// Voices that ended since the last call.
+    fn update(&mut self) -> Vec<Event>;
+}
+
+impl AudioOut for Engine {
+    fn play(&mut self, path: &str, params: PlayParams) -> VoiceId {
+        Engine::play(self, path, params)
+    }
+    fn stop(&mut self, id: VoiceId, fade: f32) {
+        Engine::stop(self, id, fade);
+    }
+    fn set_position(&mut self, id: VoiceId, position: [f32; 3]) {
+        Engine::set_position(self, id, position);
+    }
+    fn set_volume(&mut self, id: VoiceId, volume: f32) {
+        Engine::set_volume(self, id, volume);
+    }
+    fn set_category(&mut self, category: u32, volume: f32, paused: bool) {
+        Engine::set_category(self, category, volume, paused);
+    }
+    fn set_listener(&mut self, listener: Listener) {
+        Engine::set_listener(self, listener);
+    }
+    fn is_active(&self, id: VoiceId) -> bool {
+        Engine::is_active(self, id)
+    }
+    fn update(&mut self) -> Vec<Event> {
+        Engine::update(self)
+    }
+}
+
+/// A small deterministic generator (splitmix64) for picking files and
+/// variations.
+#[derive(Debug, Clone)]
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed)
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform in `0..1`.
+    pub fn unit(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// Uniform in `0..n` (`n > 0`).
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next_u64() % n.max(1) as u64) as usize
+    }
+}
+
+/// Plays `def` at `position` with its category; `fade` seconds of fade
+/// in for loops.
+pub fn play(
+    out: &mut dyn AudioOut,
+    bank: &mut SoundBank,
+    rng: &mut Rng,
+    def: &SoundDef,
+    position: Option<Vec3>,
+    fade: f32,
+) -> Option<VoiceId> {
+    let (file, mut params) = def.pick(rng, position)?;
+    params.category = bank.category_key(def);
+    if def.looping {
+        params.fade_in = fade;
+    }
+    let file = file.to_owned();
+    Some(out.play(&file, params))
+}
+
+/// A VFS reader for the engine: a `.wav` the descriptor names may be
+/// shipped as `.xwm`.
+pub fn vfs_reader(vfs: Arc<Vfs>) -> sky_audio::Reader {
+    Arc::new(move |path: &str| {
+        vfs.read(path).ok().map(|b| b.into_owned()).or_else(|| {
+            let xwm = format!("{}.xwm", path.strip_suffix(".wav")?);
+            vfs.read(&xwm).ok().map(|b| b.into_owned())
+        })
+    })
+}
+
+/// Speed (units/s) from which footsteps use the run sounds (a guess).
+const RUN_SPEED: f32 = 250.0;
+
+/// Script sound instances kept at most (oldest forgotten).
+const MAX_SCRIPT_VOICES: usize = 256;
+
+/// One frame of input for [`GameAudio::update`].
+pub struct AudioFrame<'a> {
+    /// The camera.
+    pub listener: Listener,
+    pub dt: f32,
+    /// The shown cells.
+    pub cells: &'a [GlobalFormId],
+    /// The cell the player is in.
+    pub here: Option<GlobalFormId>,
+    /// The worldspace, outside.
+    pub worldspace: Option<GlobalFormId>,
+    pub footsteps: Vec<Footstep>,
+    pub runtime: Option<&'a mut Runtime>,
+}
+
+/// What the audio did over the run.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AudioStats {
+    pub frames: u64,
+    pub update_time: Duration,
+    pub update_max: Duration,
+    pub footsteps_raised: u64,
+    pub footsteps_heard: u64,
+    pub footsteps_silent: u64,
+    pub script_plays: u64,
+    pub script_unresolved: u64,
+    pub cells_read: u64,
+}
+
+/// The game's audio (see the module docs).
+pub struct GameAudio<O: AudioOut> {
+    pub out: O,
+    pub bank: SoundBank,
+    pub ambience: Ambience,
+    pub music: Music,
+    reader: Reader,
+    /// Cells asked of the reader.
+    asked: HashSet<GlobalFormId>,
+    /// Actors' footstep sounds (`None`: being read).
+    feet: HashMap<GlobalFormId, Option<Arc<FootSounds>>>,
+    /// Script instances and their voices, both ways.
+    script_voices: HashMap<i32, VoiceId>,
+    script_instances: HashMap<VoiceId, i32>,
+    /// Script instances that ended and were not told to the runtime yet.
+    ended: Vec<i32>,
+    world_music: Option<(GlobalFormId, Option<GlobalFormId>)>,
+    rng: Rng,
+    interior: bool,
+    pub stats: AudioStats,
+}
+
+impl<O: AudioOut> GameAudio<O> {
+    pub fn new(out: O, world: Arc<World<'static>>) -> GameAudio<O> {
+        GameAudio {
+            out,
+            bank: SoundBank::new(Arc::clone(&world)),
+            ambience: Ambience::default(),
+            music: Music::default(),
+            reader: Reader::spawn(world),
+            asked: HashSet::new(),
+            feet: HashMap::new(),
+            script_voices: HashMap::new(),
+            script_instances: HashMap::new(),
+            ended: Vec::new(),
+            world_music: None,
+            rng: Rng::new(0x5EED_A0D1_0000_0001),
+            interior: false,
+            stats: AudioStats::default(),
+        }
+    }
+
+    /// Waits up to `timeout` for the reads asked so far (tests).
+    pub fn settle(&mut self, timeout: Duration) {
+        let end = Instant::now() + timeout;
+        while self.pending_reads() > 0 {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.reader.take_timeout(left) {
+                Some(d) => self.take_read(d),
+                None => break,
+            }
+        }
+    }
+
+    fn pending_reads(&self) -> usize {
+        self.asked
+            .iter()
+            .filter(|c| !self.ambience.has_cell(**c))
+            .count()
+            + self.feet.values().filter(|f| f.is_none()).count()
+    }
+
+    fn take_read(&mut self, d: Done) {
+        match d {
+            Done::Cell(c) => {
+                if self.asked.contains(&c.cell) {
+                    self.stats.cells_read += 1;
+                    self.ambience.add_cell(c);
+                }
+            }
+            Done::Feet(a, s) => {
+                self.feet.insert(a, Some(s));
+            }
+        }
+    }
+
+    /// One frame.
+    pub fn update(&mut self, f: AudioFrame<'_>) {
+        let t0 = Instant::now();
+        let ear = Vec3::from_array(f.listener.position);
+        self.out.set_listener(f.listener);
+        while let Some(d) = self.reader.try_take() {
+            self.take_read(d);
+        }
+        // Cells: read the new ones, forget the gone.
+        let interior = f.worldspace.is_none();
+        if interior != self.interior {
+            self.interior = interior;
+            self.feet.clear();
+        }
+        for c in f.cells {
+            if self.asked.insert(*c) {
+                self.reader.ask(Job::Cell(*c));
+            }
+        }
+        self.asked.retain(|c| f.cells.contains(c));
+        self.ambience.keep_cells(f.cells);
+        let mut runtime = f.runtime;
+        self.scripts(runtime.as_deref_mut());
+        self.ambience.update(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            ear,
+            f.here,
+            f.dt,
+        );
+        let location = self.location_music(f.here, f.worldspace);
+        self.music
+            .update(&mut self.out, &mut self.bank, &mut self.rng, location, f.dt);
+        self.stats.footsteps_raised += f.footsteps.len() as u64;
+        for step in f.footsteps {
+            self.footstep(&step);
+        }
+        for (key, volume, paused) in self.bank.take_category_changes() {
+            self.out.set_category(key, volume, paused);
+        }
+        for e in self.out.update() {
+            let id = match e {
+                Event::Finished(id) | Event::Failed(id, _) => id,
+            };
+            if let Some(i) = self.script_instances.remove(&id) {
+                self.script_voices.remove(&i);
+                self.ended.push(i);
+            }
+        }
+        match runtime {
+            Some(rt) => {
+                for i in self.ended.drain(..) {
+                    rt.sound_finished(i);
+                }
+            }
+            None if self.ended.len() > MAX_SCRIPT_VOICES => self.ended.clear(),
+            None => {}
+        }
+        let took = t0.elapsed();
+        self.stats.frames += 1;
+        self.stats.update_time += took;
+        self.stats.update_max = self.stats.update_max.max(took);
+    }
+
+    /// The location's music: the cell's or its region's, else the
+    /// worldspace's.
+    fn location_music(
+        &mut self,
+        here: Option<GlobalFormId>,
+        worldspace: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        if let Some(m) = here
+            .and_then(|h| self.ambience.cell(h))
+            .and_then(|c| c.music)
+        {
+            return Some(m);
+        }
+        let ws = worldspace?;
+        if self.world_music.is_none_or(|(w, _)| w != ws) {
+            let world = Arc::clone(self.bank.world());
+            let m = world
+                .with_record(ws, |info, body| {
+                    let w = sky_records::Wrld::decode(body, info.localized).ok()?;
+                    let r = w.music.filter(|m| !m.is_null())?;
+                    world.load_order().resolve(info.plugin, r.raw()).ok()
+                })
+                .and_then(Result::ok)
+                .flatten();
+            self.world_music = Some((ws, m));
+        }
+        self.world_music.and_then(|w| w.1)
+    }
+
+    /// Plays a foot event: the actor's footstep set's sound for the event
+    /// and gait, at its feet.
+    fn footstep(&mut self, step: &Footstep) {
+        let sounds = match self.feet.get(&step.actor) {
+            Some(Some(s)) => Arc::clone(s),
+            Some(None) => return,
+            None => {
+                self.feet.insert(step.actor, None);
+                self.reader.ask(Job::Feet(step.actor, self.interior));
+                return;
+            }
+        };
+        let gait = if step.speed >= RUN_SPEED {
+            GAIT_RUN
+        } else {
+            GAIT_WALK
+        };
+        let Some(def) = sounds
+            .sound(&step.event, gait)
+            .and_then(|s| self.bank.sound(s))
+        else {
+            self.stats.footsteps_silent += 1;
+            return;
+        };
+        if play(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            &def,
+            Some(step.feet),
+            0.0,
+        )
+        .is_some()
+        {
+            self.stats.footsteps_heard += 1;
+        }
+    }
+
+    /// Carries out what scripts asked.
+    fn scripts(&mut self, runtime: Option<&mut Runtime>) {
+        let Some(rt) = runtime else { return };
+        let requests = rt.take_sound_requests();
+        self.requests(requests, |s| rt.position(s));
+    }
+
+    /// Carries out script requests; `position` places a source reference.
+    pub fn requests(
+        &mut self,
+        requests: Vec<SoundRequest>,
+        position: impl Fn(GlobalFormId) -> Option<[f32; 3]>,
+    ) {
+        for r in requests {
+            match r {
+                SoundRequest::Play {
+                    instance,
+                    sound,
+                    source,
+                } => {
+                    let at = source.and_then(&position).map(Vec3::from_array);
+                    let voice = self.bank.sound(sound).and_then(|def| {
+                        play(&mut self.out, &mut self.bank, &mut self.rng, &def, at, 0.0)
+                    });
+                    match voice {
+                        Some(v) => {
+                            self.stats.script_plays += 1;
+                            if self.script_voices.len() >= MAX_SCRIPT_VOICES
+                                && let Some(old) = self.script_voices.keys().min().copied()
+                                && let Some(ov) = self.script_voices.remove(&old)
+                            {
+                                self.script_instances.remove(&ov);
+                            }
+                            self.script_voices.insert(instance, v);
+                            self.script_instances.insert(v, instance);
+                        }
+                        None => {
+                            // Nothing to play: a waiting script goes on.
+                            self.stats.script_unresolved += 1;
+                            self.ended.push(instance);
+                        }
+                    }
+                }
+                SoundRequest::Stop { instance } => {
+                    if let Some(v) = self.script_voices.get(&instance) {
+                        self.out.stop(*v, 0.05);
+                    }
+                }
+                SoundRequest::SetVolume { instance, volume } => {
+                    if let Some(v) = self.script_voices.get(&instance) {
+                        self.out.set_volume(*v, volume);
+                    }
+                }
+                SoundRequest::MusicAdd(m) => self.music.add(m),
+                SoundRequest::MusicRemove(m) => self.music.remove(m),
+                SoundRequest::Category {
+                    category,
+                    volume,
+                    muted,
+                    paused,
+                    ..
+                } => self.bank.change_category(category, volume, muted, paused),
+            }
+        }
+    }
+
+    /// Stops the ambience (the player left the space).
+    pub fn leave(&mut self) {
+        self.ambience.stop_all(&mut self.out);
+    }
+}
+
+impl GameAudio<Engine> {
+    /// What the audio cost over the run, for the exit report.
+    pub fn report(&self) -> String {
+        let e = self.out.stats();
+        let s = &self.stats;
+        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        format!(
+            "audio: {:?} backend at {} Hz; mixing {:.2}% of a core ({} blocks, {:.3} ms worst), \
+             {} underruns; {} files decoded in {:.0} ms ({:.1} ms worst), {} streamed, \
+             {} failed, {:.1} MB cached; game side {:.3} ms mean, {:.3} ms worst over {} frames; \
+             {} cells read, {} foot events, {} heard ({} without a sound), {} script sounds \
+             ({} unresolved), {} music tracks",
+            e.backend.unwrap_or(Backend::Null),
+            e.sample_rate,
+            e.mix_load() * 100.0,
+            e.mixed_blocks,
+            ms(e.mix_max),
+            e.underruns,
+            e.decoded_files,
+            ms(e.decode_time),
+            ms(e.decode_max),
+            e.streams,
+            e.failures,
+            e.cache_bytes as f64 / 1e6,
+            ms(s.update_time) / s.frames.max(1) as f64,
+            ms(s.update_max),
+            s.frames,
+            s.cells_read,
+            s.footsteps_raised,
+            s.footsteps_heard,
+            s.footsteps_silent,
+            s.script_plays,
+            s.script_unresolved,
+            self.music.tracks_started,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

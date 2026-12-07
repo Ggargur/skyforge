@@ -2295,6 +2295,7 @@ dependencies = [
  "png",
  "pollster",
  "sky-ai",
+ "sky-audio",
  "sky-conditions",
  "sky-dds",
  "sky-esp",
