@@ -397,6 +397,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Emission: the glow map's colour, else the surface's own colour
     // (Own_Emit tints the diffuse, it does not paint the emissive colour
     // over it: glowing windows keep their mullions, nirnroot its leaves).
+    // The glow map is not also multiplied by the diffuse: deathbell's glow
+    // slot holds its own diffuse texture, and with the diffuse multiplied
+    // in, Falmer totem crystals, lexicon runes and Falmer drips go dark.
     var emit = vec3<f32>(0.0);
     if has(GLOW_MAP) {
         emit = glow.rgb * mat.emissive.rgb * mat.emissive.w;

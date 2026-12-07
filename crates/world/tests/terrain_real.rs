@@ -87,11 +87,13 @@ fn inner_seams(
     (n, bad)
 }
 
-/// The `ATXT`/`VTXT` layers are read in the right quadrant, orientation and
-/// order: the four quadrants of a cell paint the same texture weights on the
-/// vertices they share far more often than any other reading would. The
-/// seams that remain are in the data (most next to a quadrant full at five
-/// or six layers), not in the reading.
+/// The `ATXT`/`VTXT` layers are read in the right quadrant and orientation:
+/// the four quadrants of a cell, and neighbouring cells, paint the same
+/// texture weights on the vertices they share far more often than any
+/// swapped, flipped or turned reading would. The seams that remain are in
+/// the data (most next to a quadrant full at five or six layers), not in
+/// the reading. (Layer order is not tested: blending the layers by sum
+/// instead of over one another agrees about as well.)
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn tamriel_layers_agree_across_quadrant_borders() {
@@ -144,9 +146,11 @@ fn tamriel_layers_agree_across_quadrant_borders() {
     assert!(max_layer < 7, "layer {max_layer}");
     assert_eq!(duplicates, 0);
 
+    let mut grids = Vec::new();
     let mut lands = Vec::new();
     for (x, y) in world.exterior_grids(tam).collect::<Vec<_>>() {
         if let Some(l) = world.exterior_land(tam, x, y).expect("land") {
+            grids.push((x, y));
             lands.push(l);
         }
     }
@@ -168,10 +172,12 @@ fn tamriel_layers_agree_across_quadrant_borders() {
     assert!(current * 100 < n, "{current} of {n}");
     for (name, quads, remap) in [
         ("SE and NW swapped", [0, 2, 1, 3], ident),
+        // (Transposing each quadrant is the same, for inner seams, as
+        // swapping SE and NW: it is a whole-cell transpose with that swap.)
         (
-            "transposed",
+            "each quadrant rotated",
             [0, 1, 2, 3],
-            (|p| (p % 17) * 17 + p / 17) as fn(usize) -> usize,
+            (|p| (p % 17) * 17 + 16 - p / 17) as fn(usize) -> usize,
         ),
         ("rows flipped", [0, 1, 2, 3], |p| {
             (16 - p / 17) * 17 + p % 17
@@ -184,4 +190,68 @@ fn tamriel_layers_agree_across_quadrant_borders() {
         println!("  {name}: {bad} differ");
         assert!(bad > current * 10, "{name}: {bad}");
     }
+
+    // A whole cell's layers turned or flipped against its heights leaves
+    // the seams inside it as they are; the borders between cells show it.
+    let at: HashMap<(i32, i32), &Landscape> = grids.iter().copied().zip(&lands).collect();
+    type Turn = fn(usize, usize) -> (usize, usize);
+    let (n, current) = outer_seams(&at, |r, c| (r, c));
+    println!("between cells: {current} of {n} shared vertices differ");
+    assert!(current * 50 < n, "{current} of {n}");
+    let turns: [(&str, Turn); 4] = [
+        ("cells flipped north-south", |r, c| (32 - r, c)),
+        ("cells flipped east-west", |r, c| (r, 32 - c)),
+        ("cells transposed", |r, c| (c, r)),
+        ("cells rotated", |r, c| (c, 32 - r)),
+    ];
+    for (name, turn) in turns {
+        let (_, bad) = outer_seams(&at, turn);
+        println!("  {name}: {bad} differ");
+        assert!(bad > current * 5, "{name}: {bad}");
+    }
+}
+
+/// Texture weights at vertex `(r, c)` (0..=32, row 0 south) of a whole
+/// cell whose layers are read through `turn`.
+fn cell_weights(
+    land: &Landscape,
+    r: usize,
+    c: usize,
+    turn: fn(usize, usize) -> (usize, usize),
+) -> HashMap<&str, f32> {
+    let (r, c) = turn(r, c);
+    let q = usize::from(r >= 16) * 2 + usize::from(c >= 16);
+    let (qr, qc) = (r - 16 * (q / 2), c - 16 * (q % 2));
+    weights_at(land, q, qr * 17 + qc)
+}
+
+/// Vertices shared by neighbouring cells, and how many look clearly
+/// different (> 0.5) from either side, every cell's layers read through
+/// `turn`.
+fn outer_seams(
+    at: &HashMap<(i32, i32), &Landscape>,
+    turn: fn(usize, usize) -> (usize, usize),
+) -> (usize, usize) {
+    let (mut n, mut bad) = (0, 0);
+    for (&(x, y), land) in at {
+        for i in 0..=32 {
+            if let Some(east) = at.get(&(x + 1, y)) {
+                n += 1;
+                let d = distance(
+                    &cell_weights(land, i, 32, turn),
+                    &cell_weights(east, i, 0, turn),
+                );
+                bad += usize::from(d > 0.5);
+            }
+            if let Some(north) = at.get(&(x, y + 1)) {
+                n += 1;
+                let d = distance(
+                    &cell_weights(land, 32, i, turn),
+                    &cell_weights(north, 0, i, turn),
+                );
+                bad += usize::from(d > 0.5);
+            }
+        }
+    }
+    (n, bad)
 }
