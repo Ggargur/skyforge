@@ -230,10 +230,31 @@ impl Model {
     /// [`from_nif`](Self::from_nif) with explicit options: `EditorMarker`
     /// subtrees are always culled, effect shapes unless `draw_effects`.
     pub fn from_nif_with(nif: &Nif, opts: ModelOptions) -> Result<Model> {
+        Model::from_nif_edited(nif, opts, &[])
+    }
+
+    /// [`from_nif_bytes_with`](Self::from_nif_bytes_with) with `morphs`
+    /// added to the vertices first (see [`morph_meshes`]); normals and
+    /// tangents keep the NIF's.
+    pub fn from_nif_bytes_morphed(
+        bytes: &[u8],
+        opts: ModelOptions,
+        morphs: &[(&sky_tri::Tri, &[(String, f32)])],
+    ) -> Result<Model> {
+        let nif = Nif::parse(bytes)?;
+        Model::from_nif_edited(&nif, opts, morphs)
+    }
+
+    fn from_nif_edited(
+        nif: &Nif,
+        opts: ModelOptions,
+        morphs: &[(&sky_tri::Tri, &[(String, f32)])],
+    ) -> Result<Model> {
         let flags = cull_flags(nif);
         let mut parts = Vec::new();
-        for mesh in nif.meshes() {
-            let mesh = mesh?;
+        let mut meshes = nif.meshes().collect::<std::result::Result<Vec<_>, _>>()?;
+        morph_meshes(&mut meshes, morphs);
+        for mesh in meshes {
             let hidden = nif
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
@@ -326,6 +347,32 @@ impl Model {
     }
 }
 
+/// Adds each morph file's named morphs to `mesh` when the file has as
+/// many vertices as the shape (a head part NIF's vertices are in the order
+/// of its morph files'). Returns how many files applied.
+pub fn morph_mesh(mesh: &mut Mesh, morphs: &[(&sky_tri::Tri, &[(String, f32)])]) -> usize {
+    morphs
+        .iter()
+        .filter(|(tri, weights)| tri.apply(weights, &mut mesh.positions).is_ok())
+        .count()
+}
+
+/// Adds each morph file to the first of `meshes` it fits (as many
+/// vertices). Shape names cannot pick the shape: they do not name the head
+/// part (`EyesMale` in the part `MaleEyesHumanAmber`), and every vanilla
+/// head part NIF has a single shape. Returns how many files applied.
+pub fn morph_meshes(meshes: &mut [Mesh], morphs: &[(&sky_tri::Tri, &[(String, f32)])]) -> usize {
+    morphs
+        .iter()
+        .filter(|(tri, weights)| {
+            meshes
+                .iter_mut()
+                .find(|m| m.positions.len() == tri.vertex_count())
+                .is_some_and(|m| tri.apply(weights, &mut m.positions).is_ok())
+        })
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +401,53 @@ mod tests {
             },
             ..Material::default()
         }
+    }
+
+    /// Morph files apply to the shapes with as many vertices as they have;
+    /// other shapes keep their positions.
+    #[test]
+    fn morphs_move_the_shapes_their_file_fits() {
+        let t = sky_tri::Tri::new(
+            vec![[0.0; 3]; 3],
+            vec![
+                sky_tri::DiffMorph::new("Nose", 0.5, vec![[2, 0, 0], [0, 0, 0], [0, 4, 0]]),
+                sky_tri::DiffMorph::new("Skinny", 1.0, vec![[0, 0, 1]; 3]),
+            ],
+        );
+        let weights = vec![("nose".to_owned(), 1.0), ("Skinny".to_owned(), 0.5)];
+        let mut fits = tri(0.0);
+        let mut other = tri(0.0);
+        other.positions.push([5.0; 3]);
+        let morphs = [(&t, weights.as_slice())];
+        assert_eq!(morph_mesh(&mut fits, &morphs), 1);
+        assert_eq!(morph_mesh(&mut other, &morphs), 0);
+        assert_eq!(
+            fits.positions,
+            [[1.0, 0.0, 0.5], [1.0, 0.0, 0.5], [0.0, 3.0, 0.5]]
+        );
+        assert_eq!(other.positions, {
+            let mut p = tri(0.0).positions;
+            p.push([5.0; 3]);
+            p
+        });
+    }
+
+    /// A morph file belongs to one shape: in a NIF with two shapes of its
+    /// size only the first moves.
+    #[test]
+    fn a_morph_file_moves_only_the_first_shape_it_fits() {
+        let t = sky_tri::Tri::new(
+            vec![[0.0; 3]; 3],
+            vec![sky_tri::DiffMorph::new("Up", 1.0, vec![[0, 0, 1]; 3])],
+        );
+        let weights = vec![("up".to_owned(), 1.0)];
+        let mut small = tri(0.0);
+        small.positions.pop();
+        let mut meshes = vec![small.clone(), tri(0.0), tri(0.0)];
+        assert_eq!(morph_meshes(&mut meshes, &[(&t, weights.as_slice())]), 1);
+        assert_eq!(meshes[0].positions, small.positions);
+        assert!(meshes[1].positions.iter().all(|p| p[2] == 1.0));
+        assert_eq!(meshes[2].positions, tri(0.0).positions);
     }
 
     #[test]

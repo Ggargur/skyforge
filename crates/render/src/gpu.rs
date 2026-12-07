@@ -33,6 +33,13 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// WGSL source of the lighting shader.
 pub const SHADER: &str = include_str!("shader.wgsl");
 
+/// Bound for a face detail map not loaded (yet): the blank map's value,
+/// which the shader's detail scaling leaves unchanged.
+const DETAIL_FALLBACK: [u8; 4] = {
+    let [r, g, b] = crate::material::BLANK_DETAIL;
+    [r, g, b, 255]
+};
+
 /// Adapter, device and queue.
 pub struct Gpu {
     pub instance: wgpu::Instance,
@@ -116,6 +123,8 @@ struct Fallbacks {
     white: wgpu::TextureView,
     /// Neutral for the overlay blend (a face tint map not loaded yet).
     grey: wgpu::TextureView,
+    /// Neutral for the face detail map (one not loaded yet).
+    blank_detail: wgpu::TextureView,
     flat_normal: wgpu::TextureView,
     black: wgpu::TextureView,
 }
@@ -450,6 +459,7 @@ impl Renderer {
                 texture_entry(2),
                 texture_entry(3),
                 texture_entry(5),
+                texture_entry(6),
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -480,6 +490,7 @@ impl Renderer {
         let fallbacks = Fallbacks {
             white: solid_texture(&device, &queue, [255; 4]),
             grey: solid_texture(&device, &queue, [128, 128, 128, 255]),
+            blank_detail: solid_texture(&device, &queue, DETAIL_FALLBACK),
             flat_normal: solid_texture(&device, &queue, [128, 128, 255, 255]),
             black: solid_texture(&device, &queue, [0, 0, 0, 255]),
         };
@@ -691,6 +702,12 @@ impl Renderer {
             &self.fallbacks.grey,
             true,
         );
+        // Raw view: the shader divides by the blank map's UNORM value.
+        let detail = pick(
+            &m.face_detail_texture().map(str::to_owned),
+            &self.fallbacks.blank_detail,
+            false,
+        );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
             layout: &self.material_layout,
@@ -718,6 +735,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&tint),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&detail),
                 },
             ],
         });
@@ -1197,6 +1218,16 @@ fn palette_capacity(current: u64, need: u64, limit: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_detail_map_binds_the_blank_value_the_shader_divides_by() {
+        // A detail map still streaming (or missing) must be neutral: the
+        // shader scales by `detail / BLANK_DETAIL`.
+        let [r, g, b] = crate::material::BLANK_DETAIL;
+        let line = format!("vec3<f32>({r}.0, {g}.0, {b}.0) / 255.0");
+        assert!(SHADER.contains(&line), "shader blank detail is {line}");
+        assert_eq!(DETAIL_FALLBACK, [r, g, b, 255]);
+    }
 
     #[test]
     fn shader_parses_and_validates() {

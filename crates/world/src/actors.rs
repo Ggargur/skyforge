@@ -45,22 +45,48 @@
 //! * **Head.** The FaceGen head NIF of the NPC that provides the traits:
 //!   `meshes/actors/character/facegendata/facegeom/<plugin>/<id>.nif`, the
 //!   plugin that defines the NPC and its FormID without the load-order
-//!   byte, as eight hex digits. FaceGen files live under the plugin that
-//!   defines the NPC (the originating master), not the one that last
-//!   overrides it; the path is built from the defining plugin on purpose.
-//! * **Head parts** (when the FaceGen file does not exist, as for generic
-//!   and leveled NPCs): the head is built from `HDPT` records. The NPC's
-//!   own `PNAM` parts come first, then the race's default parts for the
-//!   sex (`RACE` head data) of the types the NPC lacks and every head
-//!   needs: face, mouth (type 0) and eyes. Default hair, eyebrows and the
-//!   rest are not added (a bald NPC stays bald). A part's `HNAM` extra
-//!   parts follow it (each part once). A part draws with its `TNAM`
-//!   texture set, the face with the race's default face texture when it has
-//!   none; texture set entry `TX00..TX07` replaces the NIF texture slot
-//!   `0, 1, 5, 2, 3, 4, 6, 7` (checked on vanilla sets: `TX02` is the
-//!   environment mask of the eyes, `TX03` the skin's subsurface map, `TX04`
-//!   the detail map). Hair colour is the NPC's `HCLF`, else the race's for
-//!   the sex.
+//!   byte, as eight hex digits. Vanilla FaceGen files live under the plugin
+//!   that defines the NPC (the originating master), not the one that last
+//!   overrides it, so that path comes first. Trying the overriding
+//!   plugins' paths next (the last override first, see
+//!   [`facegen_candidates`]) is our own fallback for modded load orders
+//!   that ship the files there; unverified against the original.
+//! * **Head parts** (when no FaceGen file exists, as for generic and
+//!   leveled NPCs): the head is built from `HDPT` records. The NPC's own
+//!   `PNAM` parts come first (all of them, two of one type included), then
+//!   the race's default parts for the sex (`RACE` head data) of every type
+//!   the NPC has no part of; extra parts (`DATA` flag 0x08, the hairlines)
+//!   do not count for their type. A part's `HNAM` extra parts follow it
+//!   (each part once). A part draws with its `TNAM` texture set; texture
+//!   set entry `TX00..TX07` replaces the NIF texture slot `0, 1, 5, 2, 3,
+//!   4, 6, 7` (`TX02` is the environment mask of the eyes, `TX03` the
+//!   skin's subsurface map, `TX04` the detail map). The face draws with the
+//!   NPC's face texture set (`FTST`), else the race's default (`DFTM` /
+//!   `DFTF`), else its own, except for the diffuse and specular maps (slots
+//!   0 and 7): those come from its own set, else stay the NIF's. Hair
+//!   colour is the NPC's `HCLF`, else the race's for the sex. These rules
+//!   reproduce the shapes and face textures of every vanilla human FaceGen
+//!   head (one Khajiit and Astrid's face aside; see the `faces_real` test of
+//!   `sky-game`).
+//! * **Face morphs** of a head part built from head parts, added to the
+//!   part's vertices in this order (each a [`FaceMorph`]; morph names are
+//!   looked up in the part's `.tri` files):
+//!   * the race file (`NAM0` 0): the morph named after the morph race, the
+//!     `RACE` `NAM8` race's `EDID` (vampires name their living race, the
+//!     Dremora the Dark Elf), else the race's own, at weight 1;
+//!   * the chargen file (`NAM0` 2): the `NAM9` sliders, each moving toward
+//!     one of a pair of morphs by its absolute value ([`SLIDERS`], negative
+//!     first; the 19th value is unused); the `NAMA` presets `NoseType<n>`,
+//!     `EyesType<n>` and `LipType<n>` at weight 1 (the second preset has no
+//!     morphs); `VampireMorph` at weight 1 for races with the `Vampire`
+//!     keyword;
+//!   * the base file (`NAM0` 1): only `SkinnyMorph`, at `1 - NAM7 / 100`
+//!     (its other morphs are expressions).
+//!
+//!   Fitted against the FaceGen heads, which bake the same morphs: over all
+//!   vanilla human NPCs the built vertices are within 0.01 units of the
+//!   FaceGen ones for 99% of them and within 0.21 units for all. `FMRI` /
+//!   `FMRS` face part data is not applied: no vanilla NPC has any.
 //! * **Skin tone.** The NPC's `QNAM` (it equals the colour of the skin tone
 //!   tint layer, `TINC` of the layer with `TINV` 100, in vanilla NPCs) is
 //!   handed to the renderer, which applies it to skin shapes (see
@@ -83,16 +109,15 @@
 //! order (rating, value, outfit first; ties and multi-slot items are not
 //! documented), the armor-race fallback order, applying the
 //! race height on top of `NAM6`, and the partition-to-slot mapping (see the
-//! renderer's `actor` module), the head part defaults (which types the race
-//! supplies), the armor addon priority tie-break and the female to male
-//! model fallback of addons (see [`fitting_addons`]). Weapons in the
-//! inventory are not drawn.
+//! renderer's `actor` module), the armor addon priority tie-break and the
+//! female to male model fallback of addons (see [`fitting_addons`]).
+//! Weapons in the inventory are not drawn.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
-use sky_records::actors::{HeadPartType, TriKind, template_flags};
+use sky_records::actors::{HeadPartType, TriKind, head_part_flags, template_flags};
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
@@ -121,8 +146,9 @@ pub struct NpcInfo {
     pub height: f32,
     /// `NAM7`, 0..=100.
     pub weight: f32,
-    /// FaceGen head NIF (normalised path).
-    pub facegen: Option<String>,
+    /// FaceGen head NIF candidates (normalised paths), the first that
+    /// exists is used (see [`facegen_candidates`]).
+    pub facegen: Vec<String>,
     /// `PNAM` head parts, in file order.
     pub head_parts: Vec<GlobalFormId>,
     /// `HCLF` (`CLFM`).
@@ -131,6 +157,10 @@ pub struct NpcInfo {
     pub skin_tone: Option<[f32; 3]>,
     /// `NAM9` face morph values.
     pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
+    /// `NAMA` face presets: nose, unknown, eyes, mouth (`u32::MAX` none).
+    pub face_presets: Option<[u32; 4]>,
+    /// `FTST`: the face texture set.
+    pub face_texture: Option<GlobalFormId>,
     /// `PKID` AI packages, in priority order.
     pub packages: Vec<GlobalFormId>,
     /// `CNTO` inventory: item (an `ARMO`, `LVLI`, weapon, ...) and count.
@@ -156,6 +186,11 @@ pub struct RaceInfo {
     pub face_texture: [Option<GlobalFormId>; 2],
     /// Default hair colour (`CLFM`), male then female.
     pub hair_color: [Option<GlobalFormId>; 2],
+    /// Name of the race morph its head parts use: the `EDID` of the morph
+    /// race (`NAM8`), else the race's own.
+    pub morph_race: String,
+    /// The race has the `Vampire` keyword.
+    pub vampire: bool,
 }
 
 /// An `ARMO`, reduced.
@@ -220,6 +255,8 @@ pub enum Form {
 /// An `HDPT`, reduced.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HeadPartInfo {
+    /// `EDID` (FaceGen heads name their shapes after it).
+    pub edid: String,
     pub part_type: HeadPartType,
     /// Normalised NIF path.
     pub model: Option<String>,
@@ -227,7 +264,9 @@ pub struct HeadPartInfo {
     pub flags: u8,
     pub extra_parts: Vec<GlobalFormId>,
     pub texture_set: Option<GlobalFormId>,
-    /// Normalised base morph file (`.tri`, `meshes/...`).
+    /// Normalised race morph file (`.tri`, `meshes/...`).
+    pub race_tri: Option<String>,
+    /// Normalised base morph file.
     pub tri: Option<String>,
     /// Normalised chargen morph file.
     pub chargen_tri: Option<String>,
@@ -287,8 +326,20 @@ pub struct AppearancePart {
     /// Texture slot replacements for the model's shapes of one name (an
     /// armor addon's alternate textures).
     pub shape_textures: Vec<(String, Vec<(u8, String)>)>,
-    /// Base morph file of a head part (see `sky_world::actors` docs).
-    pub tri: Option<String>,
+    /// The `HDPT` `EDID` of a head part (FaceGen heads name their shapes
+    /// after it).
+    pub name: Option<String>,
+    /// Morphs to apply to a head part's vertices (see the module docs).
+    pub morphs: Vec<FaceMorph>,
+}
+
+/// Morphs of one morph file applied to a head part: `(morph name,
+/// weight)`, each adding its deltas times the weight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceMorph {
+    /// Normalised `.tri` path.
+    pub tri: String,
+    pub weights: Vec<(String, f32)>,
 }
 
 /// Everything needed to draw an actor in its rest pose.
@@ -606,7 +657,8 @@ pub fn resolve_appearance(
             addon: Some(id),
             textures: Vec::new(),
             shape_textures,
-            tri: None,
+            name: None,
+            morphs: Vec::new(),
         })
     };
     for a in &worn {
@@ -624,7 +676,7 @@ pub fn resolve_appearance(
             parts.extend(part(id, &addon, worn_slots, PartKind::Skin));
         }
     }
-    let facegen = traits.facegen.clone().filter(|p| db.exists(p));
+    let facegen = traits.facegen.iter().find(|p| db.exists(p)).cloned();
     let mut hair_color = None;
     let mut face_morphs = None;
     if let Some(head) = facegen {
@@ -636,7 +688,8 @@ pub fn resolve_appearance(
             addon: None,
             textures: Vec::new(),
             shape_textures: Vec::new(),
-            tri: None,
+            name: None,
+            morphs: Vec::new(),
         });
     } else {
         parts.extend(head_parts(db, &traits, &race, sex, worn_slots));
@@ -662,11 +715,6 @@ pub fn resolve_appearance(
     })
 }
 
-/// Head part types every head needs: the race supplies them when the NPC
-/// has none of the type.
-const REQUIRED_TYPES: [HeadPartType; 3] =
-    [HeadPartType::Face, HeadPartType::Misc, HeadPartType::Eyes];
-
 /// The head of an NPC without a FaceGen file (see the module docs).
 fn head_parts(
     db: &impl ActorRecords,
@@ -680,13 +728,15 @@ fn head_parts(
         _ => None,
     };
     let mut ids: Vec<GlobalFormId> = traits.head_parts.clone();
+    // Extra parts (hairlines) do not stand in for a type.
     let own: Vec<HeadPartType> = ids
         .iter()
-        .filter_map(|&i| part_of(i).map(|h| h.part_type))
+        .filter_map(|&i| part_of(i))
+        .filter(|h| h.flags & head_part_flags::EXTRA == 0)
+        .map(|h| h.part_type)
         .collect();
     for &d in &race.head_parts[sex] {
         if let Some(h) = part_of(d)
-            && REQUIRED_TYPES.contains(&h.part_type)
             && !own.contains(&h.part_type)
         {
             ids.push(d);
@@ -708,23 +758,130 @@ fn head_parts(
             let Some(model) = h.model.clone() else {
                 continue;
             };
-            let set = h.texture_set.or_else(|| {
-                (h.part_type == HeadPartType::Face)
-                    .then_some(race.face_texture[sex])
-                    .flatten()
-            });
+            let textures = if h.part_type == HeadPartType::Face {
+                face_textures(
+                    db,
+                    traits
+                        .face_texture
+                        .or(race.face_texture[sex])
+                        .or(h.texture_set),
+                    h.texture_set,
+                )
+            } else {
+                h.texture_set
+                    .map(|s| texture_overrides(db, s))
+                    .unwrap_or_default()
+            };
             out.push(AppearancePart {
                 model,
                 weighted: false,
                 hidden_slots: hidden,
                 kind: PartKind::Head,
                 addon: None,
-                textures: set.map(|s| texture_overrides(db, s)).unwrap_or_default(),
+                textures,
                 shape_textures: Vec::new(),
-                tri: h.tri.clone(),
+                morphs: part_morphs(&h, traits, race),
+                name: Some(h.edid.clone()),
             });
         }
     }
+    out
+}
+
+/// NIF slots of the face that keep the part NIF's own textures: the
+/// diffuse and specular maps.
+const FACE_NIF_SLOTS: [u8; 2] = [0, 7];
+
+/// The face's textures: those of `face_set` (the NPC's face texture set,
+/// else the race default, else the face part's) but for the diffuse and
+/// specular maps, which are the face part's own set's (`part_set`), else
+/// the face NIF's (as in FaceGen heads).
+fn face_textures(
+    db: &impl ActorRecords,
+    face_set: Option<GlobalFormId>,
+    part_set: Option<GlobalFormId>,
+) -> Vec<(u8, String)> {
+    let mut out = face_set
+        .map(|s| texture_overrides(db, s))
+        .unwrap_or_default();
+    out.retain(|(slot, _)| !FACE_NIF_SLOTS.contains(slot));
+    let own = part_set
+        .map(|s| texture_overrides(db, s))
+        .unwrap_or_default();
+    out.extend(
+        own.into_iter()
+            .filter(|(slot, _)| FACE_NIF_SLOTS.contains(slot)),
+    );
+    out
+}
+
+/// `NAM9` sliders: the morphs a negative and a positive value move toward
+/// (fitted against FaceGen heads; the 19th value is unused).
+const SLIDERS: [(&str, &str); 18] = [
+    ("NoseShort", "NoseLong"),
+    ("NoseDown", "NoseUp"),
+    ("JawUp", "JawDown"),
+    ("JawNarrow", "JawWide"),
+    ("JawBack", "JawForward"),
+    ("CheeksDown", "CheeksUp"),
+    ("CheeksIn", "CheeksOut"),
+    ("EyesMoveDown", "EyesMoveUp"),
+    ("EyesMoveIn", "EyesMoveOut"),
+    ("BrowDown", "BrowUp"),
+    ("BrowIn", "BrowOut"),
+    ("BrowBack", "BrowForward"),
+    ("LipMoveDown", "LipMoveUp"),
+    ("LipMoveIn", "LipMoveOut"),
+    ("ChinThin", "ChinWide"),
+    ("ChinMoveUp", "ChinMoveDown"),
+    ("Overbite", "Underbite"),
+    ("EyesBack", "EyesForward"),
+];
+
+/// `NAMA` presets with morphs: (index, morph name prefix).
+const PRESETS: [(usize, &str); 3] = [(0, "NoseType"), (2, "EyesType"), (3, "LipType")];
+
+/// The morphs of head part `h` for the NPC `npc` of race `race` (see the
+/// module docs).
+fn part_morphs(h: &HeadPartInfo, npc: &NpcInfo, race: &RaceInfo) -> Vec<FaceMorph> {
+    let mut out = Vec::new();
+    let mut push = |tri: &Option<String>, weights: Vec<(String, f32)>| {
+        if let Some(tri) = tri
+            && !weights.is_empty()
+        {
+            out.push(FaceMorph {
+                tri: tri.clone(),
+                weights,
+            });
+        }
+    };
+    let race_morph = (!race.morph_race.is_empty())
+        .then(|| (race.morph_race.clone(), 1.0))
+        .into_iter()
+        .collect();
+    push(&h.race_tri, race_morph);
+    let mut chargen = Vec::new();
+    for (v, (neg, pos)) in npc.face_morphs.iter().flatten().zip(SLIDERS) {
+        if v.is_finite() && *v != 0.0 {
+            let name = if *v > 0.0 { pos } else { neg };
+            chargen.push((name.to_owned(), v.abs()));
+        }
+    }
+    for (i, prefix) in PRESETS {
+        if let Some(n) = npc.face_presets.map(|p| p[i]).filter(|&n| n != u32::MAX) {
+            chargen.push((format!("{prefix}{n}"), 1.0));
+        }
+    }
+    if race.vampire {
+        chargen.push(("VampireMorph".to_owned(), 1.0));
+    }
+    push(&h.chargen_tri, chargen);
+    let thin = 1.0 - (npc.weight / 100.0).clamp(0.0, 1.0);
+    let skinny = (thin > 0.0)
+        .then(|| ("SkinnyMorph".to_owned(), thin))
+        .into_iter()
+        .collect();
+    push(&h.tri, skinny);
     out
 }
 
@@ -797,6 +954,40 @@ impl World<'_> {
             .map(|(_, npc)| npc.packages)
     }
 
+    /// The FaceGen head paths to try for `npc`: under the plugin that
+    /// defines it, then under each plugin that overrides it, the last one
+    /// first (see [`facegen_candidates`]).
+    pub fn facegen_paths(&self, npc: GlobalFormId) -> Vec<String> {
+        let plugins = self.load_order().plugins();
+        let mut names: Vec<&str> = plugins
+            .get(npc.plugin_index() as usize)
+            .map(|p| p.name.as_str())
+            .into_iter()
+            .collect();
+        if let Some(Ok(versions)) = self.with_record_versions(npc, |info, _| info.plugin) {
+            names.extend(
+                versions
+                    .iter()
+                    .filter_map(|&i| plugins.get(i))
+                    .map(|p| p.name.as_str()),
+            );
+        }
+        names.dedup();
+        facegen_candidates(&names, npc.local_id())
+    }
+
+    /// The `EDID` of the winning record `id`.
+    fn edid_of(&self, id: GlobalFormId) -> Option<String> {
+        self.with_record(id, |_, body| {
+            sky_esp::Subrecords::new(body.data())
+                .map_while(Result::ok)
+                .find(|s| &s.signature.0 == b"EDID")
+                .map(|s| sky_esp::decode_zstring(s.data))
+        })?
+        .ok()
+        .flatten()
+    }
+
     /// The FaceGen head path of `npc`: the plugin that defines it and its
     /// FormID without the load-order byte.
     pub fn facegen_path(&self, npc: GlobalFormId) -> Option<String> {
@@ -852,11 +1043,13 @@ impl World<'_> {
                         outfit: n.default_outfit.and_then(resolve),
                         height: n.height.unwrap_or(1.0),
                         weight: n.weight.unwrap_or(0.0),
-                        facegen: self.facegen_path(id),
+                        facegen: self.facegen_paths(id),
                         head_parts: resolve_all(&n.head_parts),
                         hair_color: n.hair_color.and_then(resolve),
                         skin_tone: n.texture_lighting,
                         face_morphs: n.face_morphs,
+                        face_presets: n.face_presets,
+                        face_texture: n.face_texture.and_then(resolve),
                         packages: resolve_all(&n.packages),
                         inventory: n
                             .inventory
@@ -869,11 +1062,13 @@ impl World<'_> {
                     let h = decode::<Hdpt>(body)?;
                     let tri = |k| h.tri_file(k).map(normalize_model_path);
                     Form::HeadPart(HeadPartInfo {
+                        edid: h.edid.to_string(),
                         part_type: h.part_type.unwrap_or_default(),
                         model: model(&h.model),
                         flags: h.flags.unwrap_or(0),
                         extra_parts: resolve_all(&h.extra_parts),
                         texture_set: h.texture_set.and_then(resolve),
+                        race_tri: tri(TriKind::Race),
                         tri: tri(TriKind::Tri),
                         chargen_tri: tri(TriKind::Chargen),
                     })
@@ -919,6 +1114,13 @@ impl World<'_> {
                             r.hair_color(false).and_then(resolve),
                             r.hair_color(true).and_then(resolve),
                         ],
+                        morph_race: match r.morph_race.and_then(resolve) {
+                            Some(m) => self.edid_of(m).unwrap_or_default(),
+                            None => r.edid.to_string(),
+                        },
+                        vampire: r.keywords.forms.iter().any(|&k| {
+                            resolve(k).and_then(|k| self.edid_of(k)).as_deref() == Some("Vampire")
+                        }),
                     })
                 }
                 b"ARMO" => {
@@ -959,6 +1161,29 @@ impl World<'_> {
         .ok()
         .flatten()
     }
+}
+
+/// FaceGen head paths for the record `local_id` (its FormID; the
+/// load-order byte is dropped) known to `plugins`, the defining plugin
+/// first: the file under the defining plugin, then under the overriding
+/// plugins from the last one back. Vanilla files sit under the defining
+/// plugin; the override fallback is our own choice (unverified).
+pub fn facegen_candidates(plugins: &[&str], local_id: u32) -> Vec<String> {
+    let path = |p: &str| {
+        format!(
+            "meshes/actors/character/facegendata/facegeom/{}/{:08x}.nif",
+            p.to_ascii_lowercase(),
+            local_id & 0x00FF_FFFF
+        )
+    };
+    let mut out: Vec<String> = plugins.first().map(|p| path(p)).into_iter().collect();
+    for p in plugins.iter().skip(1).rev() {
+        let c = path(p);
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn decode<'a, V: RecordView<'a>>(body: &'a RecordBody<'_>) -> Option<V> {

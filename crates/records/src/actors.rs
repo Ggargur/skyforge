@@ -103,6 +103,11 @@ pub struct Npc<'a> {
     /// `NAMA`: face presets, four `u32` (nose, unknown, eyes, mouth;
     /// `0xFFFFFFFF` for none).
     pub face_presets: Option<[u32; 4]>,
+    /// `FTST`: the face texture set (`TXST`) chosen for the head.
+    pub face_texture: Option<FormRef>,
+    /// `FMRI` / `FMRS` pairs: a face part index and its values (xEdit "Face
+    /// Morphs"; no vanilla NPC has them, so their meaning is unchecked).
+    pub face_parts: Vec<(u32, Vec<f32>)>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -184,6 +189,26 @@ impl<'a> RecordView<'a> for Npc<'a> {
                     v.face_presets =
                         Some(parse(d, |c| Ok([c.u32()?, c.u32()?, c.u32()?, c.u32()?]))?)
                 }
+                b"FTST" => v.face_texture = Some(parse(d, |c| c.form())?),
+                b"FMRI" => v.face_parts.push((parse(d, |c| c.u32())?, Vec::new())),
+                b"FMRS" => {
+                    if d.len() % 4 != 0 {
+                        return Err(crate::error::ErrorKind::NotMultiple {
+                            unit: 4,
+                            actual: d.len(),
+                        });
+                    }
+                    let values = d
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|c| f32::from_le_bytes(*c))
+                        .collect();
+                    match v.face_parts.last_mut() {
+                        Some((_, slot)) if slot.is_empty() => *slot = values,
+                        _ => return Ok(false),
+                    }
+                }
                 b"ACBS" => {
                     v.base = Some(parse(d, |c| {
                         Ok(ActorBase {
@@ -255,6 +280,9 @@ pub struct Race<'a> {
     pub skin: Option<FormRef>,
     /// `RNAM`: armor race, the race armor addons are made for.
     pub armor_race: Option<FormRef>,
+    /// `NAM8`: morph race, the race whose head morphs this one uses
+    /// (vampire races name their living race).
+    pub morph_race: Option<FormRef>,
     /// Skeleton models (`ANAM` after the `MNAM` and `FNAM` markers), male
     /// then female, as stored.
     pub skeletons: [Option<Cow<'a, str>>; 2],
@@ -390,6 +418,7 @@ impl<'a> RecordView<'a> for Race<'a> {
                 }
                 b"WNAM" => v.skin = Some(parse(d, |c| c.form())?),
                 b"RNAM" => v.armor_race = Some(parse(d, |c| c.form())?),
+                b"NAM8" => v.morph_race = Some(parse(d, |c| c.form())?),
                 b"EDID" => v.edid = text(d),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),

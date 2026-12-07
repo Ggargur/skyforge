@@ -52,11 +52,17 @@
 //! type 4) uses its baked face tint map (texture slot 6, per NPC, which
 //! already contains the skin tone), bodies, hands, feet (type 5) and head
 //! parts (type 4 without a tint map) use the NPC's skin tone (`QNAM`, 0.5
-//! grey in creatures: neutral). The NIF's own skin tint colour is white in
-//! vanilla and ignored. Overlay rather than multiply because vanilla skin
-//! maps and tints are both dark; see the function for the numbers. The
-//! head's detail map (slot 3) is not applied (vanilla texture sets
-//! replace it with a blank one). Unverified against the original.
+//! grey in creatures: neutral; all zero: unset). The NIF's own skin tint
+//! colour is ignored: 750 of the 1631 vanilla type 5 shapes carry a
+//! non-white one, and it equals the NPC's `QNAM` there (baked by the
+//! FaceGen export), so the actor's tone already covers it. Overlay rather
+//! than multiply because vanilla skin maps and tints are both dark; see
+//! the function for the numbers. Face shapes then scale the result by
+//! their detail map (slot 3) relative to the shipped blank one, whose
+//! constant value is (66, 65, 66)/255 (see
+//! [`crate::material::Material::face_detail_texture`]). Both blends work
+//! on gamma values in either shading space. Unverified against the
+//! original.
 //!
 //! Skin with model-space normals takes its specular mask from texture slot
 //! 7 (red channel); without that texture it has no specular at all (the

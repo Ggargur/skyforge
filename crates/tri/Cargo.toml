@@ -1,0 +1,9 @@
+[package]
+name = "sky-tri"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "FaceGen TRI morph files (FRTRI003) as Skyrim head parts use them: parsing and applying morphs"
+
+[dependencies]
+thiserror = { workspace = true }

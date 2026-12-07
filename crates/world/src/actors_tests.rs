@@ -86,7 +86,7 @@ fn world() -> Db {
     db.0.insert(HANDS_AA, addon(slot(33), DEFAULT_RACE, "hands"));
     db.0.insert(FEET_AA, addon(slot(37), DEFAULT_RACE, "feet"));
     let mut n = npc(NORD);
-    n.facegen = Some("meshes/head100.nif".into());
+    n.facegen = vec!["meshes/head100.nif".into()];
     db.0.insert(id(0x100), Form::Npc(n));
     db
 }
@@ -309,7 +309,7 @@ fn traits_and_inventory_come_from_their_templates() {
     let mut child = npc(IMPERIAL);
     child.template = Some(id(0x100));
     child.template_flags = template_flags::TRAITS;
-    child.facegen = Some("meshes/head500.nif".into());
+    child.facegen = vec!["meshes/head500.nif".into()];
     db.0.insert(id(0x500), Form::Npc(child.clone()));
     let a = resolve_appearance(&db, id(0x500), 0).unwrap();
     assert_eq!(a.traits, id(0x100));
@@ -335,7 +335,7 @@ fn traits_and_inventory_come_from_their_templates() {
 fn leveled_templates_pick_deterministically_by_reference() {
     let mut db = world();
     let mut other = npc(IMPERIAL);
-    other.facegen = Some("meshes/head101.nif".into());
+    other.facegen = vec!["meshes/head101.nif".into()];
     db.0.insert(id(0x101), Form::Npc(other));
     db.0.insert(
         id(0x600),
@@ -630,7 +630,7 @@ fn head_world() -> Db {
     }
     // 0x101: a generic Nord whose FaceGen file does not exist.
     let mut n = npc(NORD);
-    n.facegen = Some("meshes/head101.nif".into());
+    n.facegen = vec!["meshes/head101.nif".into()];
     n.head_parts = vec![EYES_BLUE, HAIR_LONG];
     n.skin_tone = Some([0.7, 0.6, 0.5]);
     db.0.insert(id(0x101), Form::Npc(n));
@@ -674,15 +674,16 @@ fn without_facegen_the_head_is_built_from_head_parts() {
     let h = heads(&a);
     let models: Vec<&str> = h.iter().map(|p| p.model.as_str()).collect();
     // The NPC's own parts first, then the race defaults of the types it
-    // lacks (face, mouth); its eyes replace the default eyes, its hair the
-    // default hair; the default eyebrows are not added.
+    // lacks (face, mouth, eyebrows); its eyes replace the default eyes,
+    // its hair the default hair (as in the vanilla FaceGen heads).
     assert_eq!(
         models,
         [
             "meshes/eyes.nif",
             "meshes/hair_long.nif",
             "meshes/face.nif",
-            "meshes/mouth.nif"
+            "meshes/mouth.nif",
+            "meshes/brows.nif"
         ]
     );
     assert!(h.iter().all(|p| !p.weighted && p.addon.is_none()));
@@ -703,20 +704,15 @@ fn texture_sets_map_to_nif_slots_and_the_face_uses_the_race_default() {
         ]
     );
     assert!(h[1].textures.is_empty(), "hair keeps its NIF textures");
-    // TX03 (the skin's subsurface map) -> slot 2, TX07 -> slot 7.
+    // TX03 (the skin's subsurface map) -> slot 2; the face keeps its
+    // NIF's diffuse (slot 0) and specular (slot 7) maps.
     let face = h[2];
-    assert!(face.textures.contains(&(0, "textures/face.dds".to_owned())));
-    assert!(
-        face.textures
-            .contains(&(1, "textures/face_n.dds".to_owned()))
-    );
-    assert!(
-        face.textures
-            .contains(&(2, "textures/face_sk.dds".to_owned()))
-    );
-    assert!(
-        face.textures
-            .contains(&(7, "textures/face_s.dds".to_owned()))
+    assert_eq!(
+        face.textures,
+        [
+            (1, "textures/face_n.dds".to_owned()),
+            (2, "textures/face_sk.dds".to_owned())
+        ]
     );
 }
 
@@ -751,7 +747,8 @@ fn extra_parts_follow_their_part_and_loops_end() {
             "meshes/hair_long.nif",
             "meshes/face.nif",
             "meshes/beard.nif",
-            "meshes/mouth.nif"
+            "meshes/mouth.nif",
+            "meshes/brows.nif"
         ],
         "each part once, extras right after their part"
     );
@@ -774,7 +771,13 @@ fn head_parts_without_a_model_or_record_are_skipped() {
     let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
     assert_eq!(
         models,
-        ["meshes/eyes.nif", "meshes/face.nif", "meshes/mouth.nif"]
+        [
+            "meshes/eyes.nif",
+            "meshes/hair_default.nif",
+            "meshes/face.nif",
+            "meshes/mouth.nif",
+            "meshes/brows.nif"
+        ]
     );
 }
 
@@ -795,14 +798,14 @@ fn head_parts_come_from_the_traits_source_and_hide_under_helmets() {
     child.template = Some(id(0x101));
     child.template_flags = template_flags::TRAITS;
     child.outfit = Some(id(0x300));
-    child.facegen = Some("meshes/head500.nif".into());
+    child.facegen = vec!["meshes/head500.nif".into()];
     db.0.insert(id(0x500), Form::Npc(child));
     // The template is the traits source; the child's own FaceGen file is
     // not used (and does not matter).
     let a = resolve_appearance(&db, id(0x500), 0).unwrap();
     assert_eq!(a.race, NORD);
     let h = heads(&a);
-    assert_eq!(h.len(), 4);
+    assert_eq!(h.len(), 5);
     assert!(h.iter().all(|p| p.hidden_slots == slot(31)));
 }
 
@@ -827,6 +830,229 @@ fn female_defaults_come_from_the_female_head_data() {
         "no female default face"
     );
     assert_eq!(a.hair_color, None, "no female default colour");
+}
+
+// --- Face morphs and the face texture set (#72) ---
+
+/// `head_world()` with tri files on the face (race, base and chargen)
+/// and the eyes (base and chargen), and face data on 0x101.
+fn morph_world() -> Db {
+    let mut db = head_world();
+    let mut face = head_part(HeadPartType::Face, "face");
+    face.edid = "MaleHeadNord".into();
+    face.race_tri = Some("meshes/faceraces.tri".into());
+    face.tri = Some("meshes/face.tri".into());
+    face.chargen_tri = Some("meshes/facechargen.tri".into());
+    db.0.insert(FACE, Form::HeadPart(face));
+    let mut eyes = head_part(HeadPartType::Eyes, "eyes");
+    eyes.texture_set = Some(TXST_EYES);
+    eyes.tri = Some("meshes/eyes.tri".into());
+    eyes.chargen_tri = Some("meshes/eyeschargen.tri".into());
+    db.0.insert(EYES_BLUE, Form::HeadPart(eyes));
+    if let Some(Form::Race(r)) = db.0.get_mut(&NORD) {
+        r.morph_race = "NordRace".into();
+    }
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        let mut m = [0.0; sky_records::actors::FACE_MORPH_COUNT];
+        m[0] = 0.5; // nose long
+        m[2] = -1.0; // jaw up
+        m[17] = -0.25; // eyes back
+        m[18] = f32::MAX; // unused
+        n.face_morphs = Some(m);
+        n.face_presets = Some([13, 0xFFFF_FFFF, 16, 0xFFFF_FFFF]);
+        n.weight = 65.0;
+    }
+    db
+}
+
+fn morphs_of<'a>(a: &'a Appearance, model: &str) -> &'a [FaceMorph] {
+    &a.parts
+        .iter()
+        .find(|p| p.model == model)
+        .expect("part")
+        .morphs
+}
+
+fn weights(m: &FaceMorph) -> Vec<(&str, f32)> {
+    m.weights.iter().map(|(n, w)| (n.as_str(), *w)).collect()
+}
+
+/// An NPC's own parts all stay, two of one type included (vanilla FaceGen
+/// heads keep both scars of a left and right gash); hairlines, extra
+/// parts, do not stand in for the race's default mouth.
+#[test]
+fn own_parts_of_one_type_all_stay_and_extras_do_not_replace_defaults() {
+    let mut db = head_world();
+    let mut line = head_part(HeadPartType::Misc, "hairline");
+    line.flags = sky_records::actors::head_part_flags::EXTRA;
+    db.0.insert(id(0xA20), Form::HeadPart(line));
+    db.0.insert(
+        id(0xA21),
+        Form::HeadPart(head_part(HeadPartType::Scar, "left")),
+    );
+    db.0.insert(
+        id(0xA22),
+        Form::HeadPart(head_part(HeadPartType::Scar, "right")),
+    );
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.head_parts = vec![id(0xA20), id(0xA21), id(0xA22), id(0xA21)];
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let models: Vec<&str> = heads(&a).iter().map(|p| p.model.as_str()).collect();
+    assert_eq!(
+        models,
+        [
+            "meshes/hairline.nif",
+            "meshes/left.nif",
+            "meshes/right.nif",
+            "meshes/hair_default.nif",
+            "meshes/face.nif",
+            "meshes/mouth.nif",
+            "meshes/eyes_default.nif",
+            "meshes/brows.nif"
+        ]
+    );
+}
+
+#[test]
+fn head_parts_carry_race_chargen_and_weight_morphs() {
+    let db = morph_world();
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let face = morphs_of(&a, "meshes/face.nif");
+    let files: Vec<&str> = face.iter().map(|m| m.tri.as_str()).collect();
+    assert_eq!(
+        files,
+        [
+            "meshes/faceraces.tri",
+            "meshes/facechargen.tri",
+            "meshes/face.tri"
+        ]
+    );
+    assert_eq!(weights(&face[0]), [("NordRace", 1.0)]);
+    // Sliders: a positive value moves toward the second morph of the
+    // pair, a negative one toward the first; presets: nose, eyes, mouth
+    // (`0xFFFFFFFF` is none).
+    assert_eq!(
+        weights(&face[1]),
+        [
+            ("NoseLong", 0.5),
+            ("JawUp", 1.0),
+            ("EyesBack", 0.25),
+            ("NoseType13", 1.0),
+            ("EyesType16", 1.0)
+        ]
+    );
+    // The base file only gives the weight morph: thin at weight 0.
+    let skinny = weights(&face[2]);
+    assert_eq!(skinny.len(), 1);
+    assert_eq!(skinny[0].0, "SkinnyMorph");
+    assert!((skinny[0].1 - 0.35).abs() < 1e-6);
+    let name = |m: &str| a.parts.iter().find(|p| p.model == m).unwrap().name.clone();
+    assert_eq!(name("meshes/face.nif").as_deref(), Some("MaleHeadNord"));
+    // Parts without tri files have no morphs.
+    assert!(morphs_of(&a, "meshes/mouth.nif").is_empty());
+    assert_eq!(morphs_of(&a, "meshes/eyes.nif").len(), 2);
+}
+
+#[test]
+fn vampires_add_the_vampire_morph_and_heavy_npcs_skip_the_skinny_one() {
+    let mut db = morph_world();
+    if let Some(Form::Race(r)) = db.0.get_mut(&NORD) {
+        r.vampire = true;
+    }
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.weight = 100.0;
+        n.face_morphs = None;
+        n.face_presets = None;
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let face = morphs_of(&a, "meshes/face.nif");
+    assert_eq!(face.len(), 2, "race and chargen; no skinny morph at 100");
+    assert_eq!(weights(&face[1]), [("VampireMorph", 1.0)]);
+}
+
+#[test]
+fn facegen_heads_have_no_morphs() {
+    let mut db = morph_world();
+    db.1.insert("meshes/head101.nif".into());
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    assert!(a.parts.iter().all(|p| p.morphs.is_empty()));
+}
+
+#[test]
+fn the_face_uses_the_npcs_face_texture_set_first() {
+    let mut db = morph_world();
+    let mut textures: [Option<String>; 8] = Default::default();
+    textures[0] = Some("textures/npcface.dds".into());
+    textures[4] = Some("textures/npcdetail.dds".into());
+    db.0.insert(id(0xB10), Form::TextureSet(TextureSetInfo { textures }));
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.face_texture = Some(id(0xB10));
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let face = a
+        .parts
+        .iter()
+        .find(|p| p.model == "meshes/face.nif")
+        .unwrap();
+    // TX04, the detail map, goes to NIF slot 3; the diffuse map stays the
+    // NIF's.
+    assert_eq!(face.textures, [(3, "textures/npcdetail.dds".to_owned())]);
+    // The face part's own set gives the diffuse and specular maps.
+    let mut own: [Option<String>; 8] = Default::default();
+    own[0] = Some("textures/vampire.dds".into());
+    own[1] = Some("textures/vampire_n.dds".into());
+    db.0.insert(
+        id(0xB11),
+        Form::TextureSet(TextureSetInfo { textures: own }),
+    );
+    if let Some(Form::HeadPart(f)) = db.0.get_mut(&FACE) {
+        f.texture_set = Some(id(0xB11));
+    }
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    let face = a
+        .parts
+        .iter()
+        .find(|p| p.model == "meshes/face.nif")
+        .unwrap();
+    assert_eq!(
+        face.textures,
+        [
+            (3, "textures/npcdetail.dds".to_owned()),
+            (0, "textures/vampire.dds".to_owned())
+        ]
+    );
+    let eyes = a
+        .parts
+        .iter()
+        .find(|p| p.model == "meshes/eyes.nif")
+        .unwrap();
+    assert_eq!(eyes.textures[0], (0, "textures/eye.dds".to_owned()));
+}
+
+#[test]
+fn the_facegen_file_of_an_overriding_plugin_is_the_fallback() {
+    let mut db = head_world();
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x101)) {
+        n.facegen = vec!["meshes/head101.nif".into(), "meshes/mod/head101.nif".into()];
+    }
+    db.1.insert("meshes/mod/head101.nif".into());
+    let a = resolve_appearance(&db, id(0x101), 0).unwrap();
+    assert_eq!(
+        heads(&a)
+            .iter()
+            .map(|p| p.model.as_str())
+            .collect::<Vec<_>>(),
+        ["meshes/mod/head101.nif"]
+    );
+    assert_eq!(
+        facegen_candidates(&["Skyrim.esm", "Patch.esp", "Mod.esp"], 0x0101_3BBD),
+        [
+            "meshes/actors/character/facegendata/facegeom/skyrim.esm/00013bbd.nif",
+            "meshes/actors/character/facegendata/facegeom/mod.esp/00013bbd.nif",
+            "meshes/actors/character/facegendata/facegeom/patch.esp/00013bbd.nif",
+        ]
+    );
 }
 
 #[test]

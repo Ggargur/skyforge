@@ -2148,6 +2148,7 @@ dependencies = [
  "sky-records",
  "sky-render",
  "sky-runtime",
+ "sky-tri",
  "sky-vfs",
  "sky-world",
  "wgpu",
@@ -2244,6 +2245,7 @@ dependencies = [
  "sky-dds",
  "sky-hkx",
  "sky-nif",
+ "sky-tri",
  "sky-vfs",
  "thiserror 2.0.21",
  "wgpu",
@@ -2261,6 +2263,13 @@ dependencies = [
  "sky-records",
  "sky-vfs",
  "sky-world",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sky-tri"
+version = "0.1.0"
+dependencies = [
  "thiserror 2.0.21",
 ]
 

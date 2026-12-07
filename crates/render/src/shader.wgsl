@@ -52,6 +52,7 @@ const TINT: u32 = 1024u;
 const SPEC_MAP: u32 = 2048u;
 const FACE_TINT: u32 = 4096u;
 const SKIN_TINT: u32 = 8192u;
+const FACE_DETAIL: u32 = 16384u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -62,6 +63,13 @@ const SKIN_TINT: u32 = 8192u;
 @group(1) @binding(4) var s_tex: sampler;
 // Face tint map (texture slot 6 of face shaders), neutral grey otherwise.
 @group(1) @binding(5) var t_tint: texture_2d<f32>;
+// Face detail map (texture slot 3 of face shaders, raw UNORM), white
+// otherwise.
+@group(1) @binding(6) var t_detail: texture_2d<f32>;
+
+// The shipped blank detail map's constant value: a detail map scales the
+// diffuse colour relative to it.
+const BLANK_DETAIL: vec3<f32> = vec3<f32>(66.0, 65.0, 66.0) / 255.0;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -93,6 +101,27 @@ struct VsOut {
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = max(c, vec3<f32>(0.0));
+    return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3<f32>(0.0031308));
+}
+
+// Colour (texture or tint) values in the active shading space to gamma
+// encoding and back: the skin blends are defined on gamma values.
+fn to_gamma(c: vec3<f32>) -> vec3<f32> {
+    if frame.counts.y == 1u {
+        return linear_to_srgb(c);
+    }
+    return c;
+}
+
+fn from_gamma(c: vec3<f32>) -> vec3<f32> {
+    if frame.counts.y == 1u {
+        return srgb_to_linear(c);
+    }
+    return c;
 }
 
 // An instance tint (RGBA8, gamma encoded; 0 = not set) as RGB plus a
@@ -266,15 +295,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let diffuse = textureSample(t_diffuse, s_tex, in.uv);
     let nmap = textureSample(t_normal, s_tex, in.uv);
     let glow = textureSample(t_glow, s_tex, in.uv);
-    let face_tint = textureSample(t_tint, s_tex, in.uv);
 
     var base = diffuse;
     // Skin: the baked face tint map of a FaceGen head, else the actor's
-    // skin tone (QNAM), overlaid on the diffuse map.
+    // skin tone (QNAM), overlaid on the diffuse map; then the face detail
+    // map. Both blends work on gamma values, in either shading space.
+    // (`has` reads a uniform, so the samples stay in uniform control flow.)
     if has(FACE_TINT) {
-        base = vec4<f32>(overlay(base.rgb, face_tint.rgb), base.a);
+        let face_tint = textureSample(t_tint, s_tex, in.uv);
+        base = vec4<f32>(from_gamma(overlay(to_gamma(base.rgb), to_gamma(face_tint.rgb))), base.a);
     } else if has(SKIN_TINT) && in.skin.a > 0.0 {
-        base = vec4<f32>(overlay(base.rgb, in.skin.rgb), base.a);
+        base = vec4<f32>(from_gamma(overlay(to_gamma(base.rgb), to_gamma(in.skin.rgb))), base.a);
+    }
+    if has(FACE_DETAIL) {
+        let detail = textureSample(t_detail, s_tex, in.uv).rgb;
+        let g = clamp(to_gamma(base.rgb) * detail / BLANK_DETAIL, vec3<f32>(0.0), vec3<f32>(1.0));
+        base = vec4<f32>(from_gamma(g), base.a);
     }
     if has(TINT) {
         // Hair: the actor's hair colour when it has one, else the NIF's.

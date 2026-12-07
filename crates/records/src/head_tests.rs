@@ -209,3 +209,43 @@ fn race_head_data_per_sex() {
         assert!(Race::decode(body(&bad), false).is_err());
     }
 }
+
+#[test]
+fn npc_face_texture_and_face_part_morphs() {
+    let fmrs = [f(1.0), f(-2.0), f(0.5)].concat();
+    let n = rec(
+        b"NPC_",
+        1,
+        &[
+            sub(b"FTST", &id(0x6_45DB)),
+            sub(b"FMRI", &id(3)),
+            sub(b"FMRS", &fmrs),
+            sub(b"FMRI", &id(7)),
+            sub(b"FMRS", &f(4.0)),
+        ],
+    );
+    let b = body(&n);
+    let n = Npc::decode(b, false).unwrap();
+    assert_eq!(n.face_texture, Some(FormRef(0x6_45DB)));
+    assert_eq!(n.face_parts, [(3, vec![1.0, -2.0, 0.5]), (7, vec![4.0])]);
+    assert!(n.unknown.is_empty());
+    assert_eq!(n.subrecords_raw(), b.data());
+    for bad in [
+        rec(b"NPC_", 1, &[sub(b"FTST", &[0; 3])]),
+        rec(b"NPC_", 1, &[sub(b"FMRI", &[0; 2])]),
+        rec(b"NPC_", 1, &[sub(b"FMRI", &id(1)), sub(b"FMRS", &[0; 6])]),
+    ] {
+        assert!(Npc::decode(body(&bad), false).is_err());
+    }
+}
+
+#[test]
+fn race_morph_race() {
+    let r = rec(b"RACE", 1, &[sub(b"NAM8", &id(0x13746))]);
+    let b = body(&r);
+    let r = Race::decode(b, false).unwrap();
+    assert_eq!(r.morph_race, Some(FormRef(0x13746)));
+    assert_eq!(r.subrecords_raw(), b.data());
+    let bad = rec(b"RACE", 1, &[sub(b"NAM8", &[0; 2])]);
+    assert!(Race::decode(body(&bad), false).is_err());
+}

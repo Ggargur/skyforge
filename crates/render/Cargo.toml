@@ -13,6 +13,7 @@ sky-nif = { path = "../nif" }
 sky-dds = { path = "../dds" }
 sky-vfs = { path = "../vfs" }
 sky-hkx = { path = "../hkx" }
+sky-tri = { path = "../tri" }
 thiserror = { workspace = true }
 wgpu = "30.0.2"
 glam = { version = "0.34.3", features = ["bytemuck"] }
