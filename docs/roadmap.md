@@ -1,0 +1,69 @@
+# Roadmap
+
+Issue numbers refer to the
+[issue tracker](https://github.com/Ggargur/skyforge/issues), which is the
+source of truth. This page is the overview.
+
+## Phases
+
+| Phase | State |
+|---|---|
+| 1. Data layer | Done |
+| 2. Asset formats | Done |
+| 3. Renderer and world streaming | Mostly done |
+| 4. Simulation: scripts, AI, physics, combat | In progress |
+| 5. Audio, UI, saves | First part of each done |
+| 6. Asset optimiser, SKSE compatibility | Textures only; SKSE not started |
+
+## 1. Data layer — done
+
+Plugins (ESM/ESP/ESL), BSA archives, load order without plugin limits, the
+virtual filesystem.
+
+## 2. Asset formats — done
+
+NIF meshes, DDS textures, typed records, Havok animation and behavior files,
+FaceGen tri files, Papyrus PEX.
+
+Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
+
+## 3. Renderer and world streaming — mostly done
+
+| Done | Open |
+|---|---|
+| Interior and exterior cells, streaming | Grass (#28) |
+| Terrain | Skirt and decal blending (#107, #111) |
+| Sky and weather | Weather transitions (#31); moons, rain, snow, aurora (#32) |
+| Water | Reflections and refraction (#35); issues #110, #115, #116 |
+| Distant LOD | Tree LOD, fades (#86) |
+| Fog | Edge cases (#23) |
+| Skinned actors, faces | Tint layers on built heads (#92) |
+| | Environment maps, parallax (#17); refraction (#40) |
+
+## 4. Simulation — in progress
+
+| System | Done | Open |
+|---|---|---|
+| Papyrus VM | All opcodes, scheduler, snapshots | Review follow-ups (#45) |
+| Game state and natives | Quests, aliases, references, actors, actor values | Remaining natives, fill types, fragments (#47, #55) |
+| Physics | Static collision, player, clutter, joints, triggers | Skinned constraints, motors (#95); ragdolls (#90) |
+| Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
+| AI | Packages, procedures, furniture, travel through doors | Door animation, ownership (#84) |
+| Combat | Melee, actor values, blocking | Magic, archery, perks, sneak, crime (#103) |
+| Dialogue | — | Topics, responses, voice, lip sync (#118) |
+
+## 5. Audio, UI, saves — first parts done
+
+| System | Done | Open |
+|---|---|---|
+| Audio | Decoders, mixer, ambience, music, footsteps | Reverb, ground materials, combat music (#98) |
+| UI | HUD, notifications, message boxes | Every other menu; modded menus by default (#117) |
+| Saves | Own format, quicksave, autosave | State not restored yet, hitches (#101) |
+
+## 6. Optimiser and SKSE
+
+- **Optimiser:** texture recompression works (#11 for tuning). Mesh
+  optimisation and archive deduplication are not started.
+- **SKSE compatibility layer:** not started. Native SKSE plugins are built
+  against the original executable's memory layout, so they need a translation
+  layer.

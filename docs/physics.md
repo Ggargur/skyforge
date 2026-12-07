@@ -1,0 +1,136 @@
+# Physics
+
+`sky-physics` replaces Havok with **rapier3d 0.36.1** (pure Rust).
+
+The world runs in Havok units (metres). The CK wiki's "Unit" page gives
+`hk × 69.99125 = game units`. NIF collision is stored in Havok units and node
+transforms in game units.
+
+Shapes are built on worker threads; the frame inserts finished ones within
+1 ms. The collision world follows the scene, so what scripts enable, disable
+or move gains or loses collision.
+
+## Static collision
+
+Every `bhkRigidBody` of a placed model becomes a fixed collider at the
+reference's transform and scale when:
+
+- its layer is one the character controller collides with
+  (`L_CHARCONTROLLER`'s row of the `COLL` records), and
+- it is solid (not a trigger, water, acoustic space, ...).
+
+Supported shapes: box, sphere, capsule, cylinder, convex vertices, transform,
+list, MOPP over compressed mesh, and NiTriStrips.
+
+Each loaded exterior cell adds its `LAND` heights as a mesh, split like the
+drawn landscape.
+
+In a filter's flags, bit `0x40` means "no collision". Bit `0x80` is a linked
+group and does collide (buckets, food and doors carry it).
+
+## The player
+
+| Property | Value | Source |
+|---|---|---|
+| Capsule height | 128 units | 6 ft, the playable races at scale 1.0 |
+| Walk / run | 80.1 / 370 | `MOVT` `NPC_Default_MT` |
+| Sprint | 500 | `MOVT` `NPC_Sprinting_MT` |
+| Jump height | 76 | `fJumpHeightMin` |
+| Step rate | 60 Hz | the original's `fMaxTime` 0.0166 |
+
+Speeds by direction (forward, back, left, right) come from `MOVT`. The sprint
+set falls back to run's sideways speeds because its own are 0.
+
+Movement is interpolated between steps for drawing.
+
+After a spawn or a load door the player is held until the collision within
+2048 units is resident, so it never falls through a floor that is still
+loading.
+
+## Clutter
+
+A `bhkRigidBody` with dynamic motion becomes a simulated body.
+
+- Mass, friction, restitution, damping and centre of mass come from its
+  `cinfo`. Friction and restitution of two surfaces multiply, as in Havok.
+- All dynamic parts of an unconstrained model are one body. Dynamic meshes are
+  simulated as convex hulls. CCD is on.
+- The player pushes it as a 90 kg character. Pushes act at the contact point,
+  so an off-centre push spins the body.
+- Its pose feeds the render instance and the runtime's `GetPosition` and
+  `GetAngle`.
+
+**Sleeping.** Bodies farther than 2048 units are created asleep. A body
+settles after 4 s near where it was, or after 10 s of slow movement. With more
+than 128 awake, the slow ones farthest from the player are put to sleep, but a
+moving body is never frozen.
+
+**Waking.** Wake looks along the swept motion of the step, so a fast body
+wakes what it is about to hit.
+
+## Constraints
+
+An unskinned model whose bodies have constraints (hanging signs, cart wheels)
+gets one rapier body per `bhkRigidBody`, joined by joints that keep their
+limits.
+
+Parsed and mapped: ball and socket, hinge, limited hinge, ragdoll, prismatic,
+stiff spring, ball chain, and the malleable and breakable wrappers. A
+breakable joint is removed past its threshold.
+
+Skinned constrained models and ragdoll corpses are not simulated (#95, #90).
+
+## Triggers
+
+Volumes on the `COLL` trigger layers (`L_TRIGGER`, `L_ACTORZONE`, `L_GASTRAP`,
+`L_TRAP_TRIGGER`) are sensors. While the player walks, entering or leaving one
+sends `OnTriggerEnter` or `OnTriggerLeave` through the runtime to the
+reference and its aliases.
+
+`XPRM` box and sphere references with an `XTRI` layer are built without a
+model file: a sensor on trigger layers, a fixed box otherwise. Vanilla
+interiors have 2388 of them.
+
+## Doors and activation
+
+Collision is removed while a door is open and restored when it closes. The
+runtime journals the open state, so scripts and activation both move the
+collision.
+
+Activation picks use collision where the reference has it (clutter, doors),
+and the render triangles otherwise.
+
+## Unverified
+
+These are listed in the crate docs:
+
+- gravity 9.8 m/s², capsule radius 22, step height 32, max slope 50°;
+- character mass 90 kg;
+- the settle rules and the 128 bound;
+- the friction of terrain;
+- inertia from the shape around the authored centre of mass;
+- whether the original sends a trigger leave when the trigger unloads;
+- the joint mapping details (#95).
+
+## Numbers
+
+Headless walk over the real data on a Ryzen 5 9600X. Step is the player move
+plus the world step. Measured before constraints were added.
+
+| Walk | Step p50 | Step p99 | Colliders | Simulated bodies | Landscape cells | Collision resident after load |
+|---|---|---|---|---|---|---|
+| Bannered Mare | 256 µs | 0.90 ms | 614 | 245 | 0 | 8.8 ms |
+| Whiterun streets | 261 µs | 0.71 ms | 785 | 116 | 7 | 11.2 ms |
+| Tamriel 4,-3 | 117 µs | 0.56 ms | 1607 | 63 | 48 | 10.2 ms |
+
+Those steps include a cell's clutter falling and settling at load. Idle in the
+viewer, with nothing awake, the step is about 30 µs (p50).
+
+The Mare's clutter, left alone, settles the same way on every run. The player
+never went below the ground it stood on in any walk.
+
+## Tests
+
+```sh
+cargo test -p sky-game --release --test physics_real -- --ignored --nocapture --test-threads 1
+```

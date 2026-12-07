@@ -1,0 +1,152 @@
+# Getting started
+
+## Requirements
+
+- **Skyrim Special Edition**, installed. Skyforge reads its `Data` directory
+  and never modifies it.
+- **Rust**, stable. The UI crate's dependency (Ruffle) needs Rust 1.100 or
+  newer.
+- **A GPU with Vulkan** (Linux, Windows) or **DX12** (Windows).
+- **Linux only: ALSA headers**, because the sound output (cpal) links ALSA:
+
+  | Distribution | Package |
+  |---|---|
+  | Debian, Ubuntu | `libasound2-dev` |
+  | Arch | `alsa-lib` |
+  | Fedora | `alsa-lib-devel` |
+
+## Building
+
+```sh
+cargo build --release -p sky-game
+```
+
+The first build takes a few minutes; Ruffle alone is about one.
+
+To build without a sound device at all (no ALSA needed):
+
+```sh
+cargo build --release -p sky-game --no-default-features
+```
+
+The viewer then mixes sound into a null backend, as it does with `--no-audio`
+or when the device fails to open.
+
+## Running the viewer
+
+Every command below starts with:
+
+```sh
+cargo run --release -p sky-game --bin skyforge-viewer -- --data "<Skyrim>/Data"
+```
+
+Add one of these to choose what to load:
+
+| You want | Add |
+|---|---|
+| An exterior | `--worldspace Tamriel --at 4 -3` |
+| An interior | `--cell WhiterunBanneredMare` |
+| One mesh | `--mesh meshes/clutter/barrel01.nif` (repeatable) |
+| A list of placed meshes | `--instances placed.txt` (one `model-path m0..m15` per line, column-major) |
+
+`--cell` and `--worldspace` load the five masters, mount archives and loose
+files like the game does, and run scripts, AI, physics, sound and the HUD. The
+window opens at once; the log prints the time to the first frame and to
+everything being resident.
+
+To load mods, pass `--plugins plugins.txt`. Lines starting with `*` are
+active, as in the game's own file.
+
+## Controls
+
+| Key | Action |
+|---|---|
+| W A S D | Move |
+| Mouse button (hold) | Look around |
+| Space | Jump (flying: go up) |
+| C or Left Ctrl | Flying: go down |
+| Shift | Sprint (flying: faster) |
+| F | Toggle flying |
+| E | Activate the reference under the crosshair |
+| R | Attack the actor in front |
+| T | Power attack |
+| L | Toggle a torch light |
+| F5 | Quicksave |
+| F9 | Quickload |
+| Esc | Quit |
+
+When a message box is open it takes Enter, Space, Escape, Tab, the arrows and
+the mouse.
+
+## Flags
+
+### What to load
+
+| Flag | Meaning |
+|---|---|
+| `--data <DIR>` | Skyrim `Data` directory (required). Every `Skyrim - *.bsa` in it is mounted |
+| `--cell <EditorID>` | Interior cell to load |
+| `--worldspace <EditorID>` | Exterior worldspace to stream |
+| `--at <X> <Y>` | Start cell for `--worldspace` |
+| `--mesh <PATH>` | Mesh to show at the origin (repeatable) |
+| `--instances <FILE>` | Instance list |
+| `--plugins <FILE>` | `plugins.txt` with extra plugins |
+| `--ini <FILE>` | `Skyrim.ini` whose `sResourceArchiveList` gives the archive order. Default: the SSE order |
+
+### World
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--grids-to-load <N>` | 5 | Cells per side around the camera (the original's `uGridsToLoad`, odd) |
+| `--hour <0-24>` | 8 | Start hour (the original's `GameHour`) |
+| `--time-scale <N>` | 20 | Game seconds per real second (the original's `TimeScale`). 0 freezes the clock |
+| `--weather <EditorID>` | by chance | Weather for `--worldspace`, e.g. `SkyrimClear` |
+| `--fly` | off | Start flying |
+| `--threads <N>` | 4 | Loader threads per asset kind |
+
+### Turning systems off
+
+| Flag | Effect |
+|---|---|
+| `--no-scripts` | No Papyrus. References show by their record flags only |
+| `--no-ai` | NPCs stand where their records place them |
+| `--no-lod` | Nothing is drawn beyond the loaded cells |
+| `--no-audio` | No sound device. Sound is still mixed, into nothing |
+| `--no-ui` | No HUD or menus. Notifications and message boxes are logged |
+| `--no-prefetch` | Load doors fade to black while the destination loads |
+| `--no-autosave` | No autosave on load doors |
+| `--no-nif-water` | Hide stream and pool meshes |
+
+### Opt-in
+
+| Flag | Effect |
+|---|---|
+| `--linear-lighting` | Shade in linear space. Not how the original looks |
+| `--modded-menus` | Run menus that mods replace. See [UI](ui.md) for why this is off |
+| `--interior-water-planes` | Draw the flagged interiors' water plane. See [Rendering](rendering.md#water) |
+| `--draw-effects` | Debug: draw effect shapes as static geometry |
+
+### Saves
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--save-dir <DIR>` | `saves` | Where quicksaves and autosaves go |
+
+### Timing and smoke runs
+
+| Flag | Meaning |
+|---|---|
+| `--max-frames <N>` | Exit after N presented frames |
+| `--papyrus-log <FILE>` | Write every Papyrus log entry to a file |
+| `--quicksave-at <N>` | Press F5 at frame N |
+| `--quickload-at <N>` | Press F9 at frame N |
+| `--door-at <N>` | Go through the nearest load door at frame N |
+| `--ui-message <TEXT>` | Show a message box once the menus are up |
+| `--screenshot-at <N>` | Write frame N to `--screenshot` |
+| `--screenshot <FILE>` | PNG file for `--screenshot-at` |
+
+On exit the viewer prints a summary: script time per frame, cells and
+references handled, Papyrus errors, unbound natives that scripts called, and
+the audio, AI and UI cost.
+
+`skyforge-viewer --help` always has the current list.

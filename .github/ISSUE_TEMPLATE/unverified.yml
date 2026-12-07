@@ -1,0 +1,21 @@
+name: Verify a behaviour
+description: Check an unverified choice against the original game, or report the result of a check
+labels: ["help wanted"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Behaviour
+      description: The unverified choice, and where it is documented (crate, module or issue).
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How to check it
+      description: Steps in the original game that would settle it, or the steps you took.
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: What the original game does, if you checked. Observation only; nothing from the executable.
