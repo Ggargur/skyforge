@@ -6,6 +6,7 @@ pub mod boot;
 pub mod doors;
 pub mod exterior;
 pub mod keys;
+pub mod live;
 pub mod load;
 pub mod names;
 pub mod physics;

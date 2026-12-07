@@ -1,0 +1,519 @@
+//! The AI in the game loop ([`LiveAi`]) on the real game data, headless:
+//! Whiterun at a new game, with the exterior streamed around the
+//! Bannered Mare's door as the viewer does, the collision world, the
+//! script runtime and the AI. Lists every guard's package and where it
+//! is after a game hour, and checks that no running actor floats above
+//! the floor. A third test renders the market with the NPCs moving
+//! (needs a GPU; the images go to `SKY_RENDER_OUT`).
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release \
+//!     --test live_real -- --ignored --nocapture --test-threads 1
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_ai::{AiConfig, GameTime};
+use sky_game::boot::{GameLog, boot};
+use sky_game::doors::{self, Destination};
+use sky_game::exterior::ExteriorStream;
+use sky_game::live::{LiveAi, LiveConfig, LiveFrame};
+use sky_game::physics::{PhysicsData, PhysicsSink, collision_layers, vfs_source};
+use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
+use sky_game::sink::{RecordingScene, SceneSink};
+use sky_game::sky::SkyClock;
+use sky_game::stream::StreamConfig;
+use sky_game::travel::SpaceKey;
+use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
+use sky_world::World;
+
+const THREADS: usize = 4;
+const DT: f32 = 1.0 / 30.0;
+const TIME_SCALE: f32 = 20.0;
+/// How far above the floor (collision below its feet) a running actor
+/// may stand once settled: a capsule rests on its skin, a kinematic
+/// actor on the navmesh, which is drawn within about this of the floor.
+const FLOAT: f32 = 48.0;
+/// The garrison's staging cell behind Dragonsreach (issue #81).
+const STAGING: (i32, i32) = (6, 0);
+
+fn data_dir() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+/// The first `EDID` of a record.
+fn edid(world: &World<'_>, id: GlobalFormId) -> String {
+    world
+        .with_record(id, |_, body| {
+            let d = body.data();
+            if d.len() >= 6 && &d[..4] == b"EDID" {
+                let n = u16::from_le_bytes([d[4], d[5]]) as usize;
+                let s = d.get(6..6 + n).unwrap_or_default();
+                String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()
+            } else {
+                format!("{:08x}", id.local_id())
+            }
+        })
+        .and_then(Result::ok)
+        .unwrap_or_else(|| format!("{:08x}", id.local_id()))
+}
+
+/// The Bannered Mare's door out to Whiterun: where it lets out.
+fn mare_door_outside(world: &World<'_>, setup: &sky_game::setup::CellSetup) -> Vec3 {
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let link = setup
+        .refs
+        .iter()
+        .filter_map(|r| r.teleport)
+        .find(|l| {
+            matches!(
+                doors::destination(world, l.door, l.position),
+                Some(Destination::Exterior { world, .. }) if world == ws
+            )
+        })
+        .expect("a door to Whiterun");
+    Vec3::from(link.position)
+}
+
+struct Town<S> {
+    world: Arc<World<'static>>,
+    ws: GlobalFormId,
+    host: ScriptHost,
+    stream: ExteriorStream,
+    collision: CollisionWorld,
+    scene: S,
+    ai: LiveAi,
+    player: Vec3,
+    clock: SkyClock,
+}
+
+impl<S: SceneSink> Town<S> {
+    /// Whiterun at a new game (08:00), the player outside the Mare,
+    /// shown in the scene `make` gives (with the data's files).
+    fn new(make: impl FnOnce(&Arc<sky_vfs::Vfs>) -> S) -> Option<Town<S>> {
+        let data = data_dir()?;
+        let setup =
+            sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+        let world = Arc::clone(&setup.world);
+        let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+        let player = mare_door_outside(&world, &setup);
+        let t = Instant::now();
+        let b = boot(
+            Arc::clone(&world),
+            Arc::clone(&setup.vfs),
+            GameLog::new(None).expect("log"),
+        )
+        .expect("script startup");
+        eprintln!("scripts started in {:.2?}", t.elapsed());
+        let mut host = ScriptHost::new(HostConfig::default());
+        host.set_runtime(b.runtime);
+        // Wide enough to hold the garrison's staging cell.
+        let cfg = StreamConfig {
+            radius: 4,
+            unload_distance: 6,
+            ..StreamConfig::default()
+        };
+        let stream = ExteriorStream::with_refs(Arc::clone(&world), ws, cfg, THREADS, true);
+        let collision = CollisionWorld::with_layers(
+            vfs_source(Arc::clone(&setup.vfs)),
+            THREADS,
+            collision_layers(&world).unwrap_or_default(),
+        );
+        let capsule = PhysicsData::read(&world).player();
+        let ai = LiveAi::for_world(
+            Arc::clone(&world),
+            LiveConfig {
+                ai: AiConfig::default(),
+                capsule,
+                ..LiveConfig::default()
+            },
+        );
+        Some(Town {
+            world,
+            scene: make(&setup.vfs),
+            ws,
+            host,
+            stream,
+            collision,
+            ai,
+            player,
+            clock: SkyClock::new(8.0, TIME_SCALE),
+        })
+    }
+
+    /// One frame as the viewer runs it: stream, collision, scripts, AI.
+    fn frame(&mut self, ai: bool) -> Duration {
+        self.clock.advance(DT);
+        self.stream.update_scripted(
+            &mut PhysicsSink {
+                scene: &mut self.scene,
+                world: Some(&mut self.collision),
+            },
+            &mut self.host,
+            self.player,
+            DT,
+        );
+        self.collision.update(Duration::from_millis(4));
+        self.collision.set_focus(self.player);
+        self.collision.step();
+        self.host.frame(
+            &mut PhysicsSink {
+                scene: &mut self.scene,
+                world: Some(&mut self.collision),
+            },
+            &FrameInput {
+                dt: Duration::from_secs_f32(DT),
+                clock: self.clock,
+                player: self.player,
+                yaw: 0.0,
+            },
+        );
+        if !ai {
+            return Duration::ZERO;
+        }
+        let cells: Vec<(GlobalFormId, CellKey)> = self
+            .stream
+            .loaded_grids()
+            .into_iter()
+            .filter_map(|g| Some((self.world.exterior_id(self.ws, g.0, g.1)?, CellKey::Grid(g))))
+            .collect();
+        let days = self.host.game_days().unwrap_or(8.0 / 24.0);
+        let stream = &self.stream;
+        let ready = |p: Vec3| stream.ready_around(p, 0);
+        let s = self.ai.update(LiveFrame {
+            world: &self.world,
+            host: Some(&mut self.host),
+            scene: &mut self.scene,
+            collision: Some(&mut self.collision),
+            here: Some(SpaceKey::Exterior(self.ws)),
+            cells: &cells,
+            player: self.player,
+            dt: DT,
+            time: GameTime::from_days_since_start(days),
+            ground_ready: &ready,
+        });
+        s.time
+    }
+
+    fn position(&self, id: GlobalFormId) -> Option<Vec3> {
+        self.host
+            .runtime()
+            .and_then(|rt| rt.position(id))
+            .map(Vec3::from)
+    }
+
+    /// Frames until the cells around the player are in, the runtime runs
+    /// and the collision settled; the streamed grids.
+    fn settle(&mut self) -> Vec<(i32, i32)> {
+        let t = Instant::now();
+        while !(self.stream.ready_around(self.player, 4) && self.host.is_running()) {
+            self.frame(false);
+            assert!(t.elapsed() < Duration::from_secs(120), "never streamed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            self.collision.settle(Duration::from_secs(120)),
+            "collision never settled"
+        );
+        let grids = self.stream.loaded_grids();
+        eprintln!(
+            "{} cells around {:?} streamed in {:.2?}",
+            grids.len(),
+            sky_world::grid_of(self.player.x, self.player.y),
+            t.elapsed()
+        );
+        grids
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_guards_after_an_hour_of_a_new_game() {
+    let Some(mut town) = Town::new(|_| RecordingScene::default()) else {
+        return;
+    };
+    // Cells stream in and the collision settles before the AI starts.
+    let grids = town.settle();
+    assert!(grids.contains(&STAGING), "staging cell not in range");
+    // The actors of the streamed cells, from the records.
+    let mut actors: BTreeMap<GlobalFormId, (GlobalFormId, Vec3, (i32, i32))> = BTreeMap::new();
+    for &(x, y) in &grids {
+        if let Ok(Some(ext)) = town.world.exterior(town.ws, x, y) {
+            for a in &ext.scene.actors {
+                actors.insert(
+                    a.reference,
+                    (a.base, Vec3::from(a.transform.position), (x, y)),
+                );
+            }
+        }
+    }
+    // One game hour from 08:00.
+    let frames = (3600.0 / TIME_SCALE / DT) as usize;
+    let mut times = Vec::with_capacity(frames);
+    for _ in 0..frames {
+        times.push(town.frame(true));
+    }
+    times.sort_unstable();
+    let ms = |d: Duration| d.as_secs_f64() * 1e3;
+    eprintln!(
+        "{frames} frames: AI p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms; {:?}",
+        ms(times[frames / 2]),
+        ms(times[frames * 99 / 100]),
+        ms(times[frames - 1]),
+        town.ai.stats()
+    );
+
+    // Every guard (and every actor of the staging cell): package, state
+    // and where it is.
+    let rt = town.host.runtime().expect("runtime");
+    let mut staged_shown = Vec::new();
+    eprintln!(
+        "{:<40} {:<34} {:<9} {:<44} position",
+        "guard", "base", "state", "package"
+    );
+    for (&id, &(base, editor, grid)) in &actors {
+        let base_name = edid(&town.world, base);
+        if !base_name.contains("Guard") && grid != STAGING {
+            continue;
+        }
+        let running = town.ai.driver.ai.actor(id);
+        let state = if rt.is_disabled(id) {
+            "disabled"
+        } else if let Some(a) = town.ai.away(id) {
+            if town.host.is_shown(id) {
+                "visiting"
+            } else {
+                match a.space {
+                    SpaceKey::Interior(_) => "inside",
+                    SpaceKey::Exterior(w) if w == town.ws => "away",
+                    SpaceKey::Exterior(_) => "outside",
+                }
+            }
+        } else if running.is_some() {
+            "running"
+        } else {
+            "-"
+        };
+        let package = running
+            .and_then(|a| a.package())
+            .map_or("-".to_owned(), |p| p.edid.clone());
+        let at = town.position(id).unwrap_or(editor);
+        eprintln!(
+            "{:<40} {:<34} {:<9} {:<44} {:.0?}{}",
+            edid(&town.world, id),
+            base_name,
+            state,
+            package,
+            at,
+            town.ai
+                .away(id)
+                .map(|a| format!(" in {:?}", a.space))
+                .unwrap_or_default()
+        );
+        // An actor with no package (the skeleton corpse) stays put.
+        let has_package = running.is_none_or(|a| a.package().is_some());
+        if grid == STAGING && has_package && town.host.is_shown(id) && at.distance(editor) < 512.0 {
+            staged_shown.push(edid(&town.world, id));
+        }
+    }
+    // Issue #81: the garrison is at its posts or out of sight, never
+    // standing at the staging markers.
+    assert!(
+        staged_shown.is_empty(),
+        "shown at staging: {staged_shown:?}"
+    );
+
+    // No running actor floats: its feet are within FLOAT of the floor
+    // under them, the collision or the navmesh (the porch of Dragonsreach
+    // has a navmesh but no collision in WhiterunWorld: the guards posted
+    // there stand on the navmesh, 375 units above the nearest collision).
+    let mut floating = Vec::new();
+    let mut over_navmesh_only = Vec::new();
+    for a in town.ai.driver.ai.actors() {
+        let feet = a.feet();
+        let ground = town.collision.ground_below(feet + Vec3::Z * 8.0, 4096.0);
+        let nav = town
+            .ai
+            .driver
+            .nav
+            .locate(feet + Vec3::Z * 32.0)
+            .map(|(_, p)| p.z)
+            .filter(|z| *z <= feet.z + 32.0);
+        let Some(floor) = ground.into_iter().chain(nav).reduce(f32::max) else {
+            continue;
+        };
+        let name = edid(&town.world, a.reference);
+        if ground.is_none_or(|g| feet.z - g > FLOAT) {
+            over_navmesh_only.push(name.clone());
+        }
+        if feet.z - floor > FLOAT {
+            floating.push((name, feet.z - floor, feet));
+        }
+    }
+    let running = town.ai.driver.ai.actors().len();
+    eprintln!(
+        "{running} running actors; on the navmesh with no collision under: \
+         {over_navmesh_only:?}; floating: {floating:.0?}"
+    );
+    assert!(running >= 5, "{running} running");
+    assert!(floating.is_empty(), "floating: {floating:.0?}");
+}
+
+const SIZE: (u32, u32) = (1280, 720);
+
+fn out_dir() -> PathBuf {
+    let d = std::env::var_os("SKY_RENDER_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("sky-render-out"));
+    std::fs::create_dir_all(&d).expect("create output dir");
+    d
+}
+
+fn save_png(path: &Path, px: &[u8]) {
+    let file = std::fs::File::create(path).expect("png file");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("png header");
+    w.write_image_data(px).expect("png data");
+}
+
+/// The market at 08:15 with the live AI: the market guard at his post
+/// and a day patrol walking past, from above the stalls, then from the
+/// side of the walker a fifth of a second apart.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_the_market_with_live_npcs() {
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let Some(mut town) = Town::new(|vfs| Scene::new(Arc::clone(vfs), THREADS)) else {
+        return;
+    };
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let lighting = ExteriorStream::default_lighting();
+    town.settle();
+    // A quarter of a game hour.
+    let mut seconds = 0.0f64;
+    for _ in 0..(900.0 / TIME_SCALE / DT) as usize {
+        town.frame(true);
+        seconds += f64::from(DT);
+    }
+    let (market, market_yaw) = town
+        .ai
+        .driver
+        .ai
+        .actors()
+        .iter()
+        .find(|a| edid(&town.world, a.reference) == "GuardWhiterunImperialMarket")
+        .map(|a| (a.feet(), a.yaw()))
+        .expect("the market guard runs");
+    let walking = |town: &Town<Scene>| {
+        town.ai
+            .driver
+            .ai
+            .actors()
+            .iter()
+            .filter(|a| a.speed() > 50.0)
+            // A guard if any walks, the nearest to the market.
+            .min_by_key(|a| {
+                let guard = edid(&town.world, a.reference).contains("Guard");
+                (!guard, a.feet().distance(market) as u32)
+            })
+            .map(|a| a.reference)
+    };
+    let mut walker = walking(&town);
+    for _ in 0..(30.0 / DT) as usize {
+        if walker.is_some() {
+            break;
+        }
+        town.frame(true);
+        seconds += f64::from(DT);
+        walker = walking(&town);
+    }
+    let dir = out_dir();
+    let mut shoot = |town: &mut Town<Scene>, seconds: f64, camera: FlyCamera, name: &str| {
+        town.scene.set_animation_view(Some(camera.position));
+        town.scene.set_animation_time(seconds);
+        assert!(
+            town.scene
+                .wait_idle(&mut renderer, Duration::from_secs(180))
+        );
+        let plan = town.scene.frame_plan(camera.position);
+        renderer.render(
+            &target.view,
+            SIZE,
+            &camera,
+            &lighting,
+            &plan,
+            wgpu::Color {
+                r: 0.55,
+                g: 0.65,
+                b: 0.8,
+                a: 1.0,
+            },
+        );
+        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+        let path = dir.join(format!("{name}.png"));
+        save_png(&path, &px);
+        eprintln!("{}", path.display());
+    };
+    // The market guard at his post, from in front of him.
+    let facing = Vec3::new(market_yaw.cos(), market_yaw.sin(), 0.0);
+    let eye = market + facing * 320.0 + Vec3::Z * 160.0;
+    let to = market + Vec3::Z * 80.0 - eye;
+    shoot(
+        &mut town,
+        seconds,
+        FlyCamera {
+            position: eye,
+            yaw: to.y.atan2(to.x),
+            pitch: (to.z / to.truncate().length()).atan(),
+            ..FlyCamera::default()
+        },
+        "market",
+    );
+    let Some(walker) = walker else {
+        eprintln!("nobody walking near the market");
+        return;
+    };
+    for frame in 0..3 {
+        for _ in 0..6 {
+            town.frame(true);
+            seconds += f64::from(DT);
+        }
+        let Some(a) = town.ai.driver.ai.actor(walker) else {
+            break;
+        };
+        let (feet, yaw) = (a.feet(), a.yaw());
+        eprintln!(
+            "{} at {feet:.0?} speed {:.0} package {:?}",
+            edid(&town.world, walker),
+            a.speed(),
+            a.package().map(|p| p.edid.clone())
+        );
+        let facing = Vec3::new(yaw.cos(), yaw.sin(), 0.0);
+        let side = Vec3::new(-facing.y, facing.x, 0.0);
+        shoot(
+            &mut town,
+            seconds,
+            FlyCamera {
+                position: feet + side * 220.0 + Vec3::Z * 110.0,
+                yaw: (-side.y).atan2(-side.x),
+                pitch: -0.2,
+                ..FlyCamera::default()
+            },
+            &format!("market-walker-{frame}"),
+        );
+    }
+    assert!(town.scene.stats().actors_animated >= 1);
+}

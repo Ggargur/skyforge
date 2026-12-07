@@ -325,7 +325,8 @@ warm, 643 ms cold).
 - **Packages**: an actor runs the first package of its `PKID` list (or its template's) whose
   `PSDT` schedule allows the game time and whose conditions pass, re-evaluated every real
   second (staggered) and on `EvaluatePackage`; the procedure comes from the `PKCU` template's tree, the
-  location and target from the data inputs. Sandbox and Eat (wander to random navmesh points in
+  location and target from the data inputs the main procedure reads (`PKC2`; door and
+  dialogue procedures and a `Wait` that only times another one are not the main one). Sandbox and Eat (wander to random navmesh points in
   the radius and idle), Travel, Sleep (go there and lie still; no furniture yet) and Follow
   run; Wait, Sit and the other procedures go to the location and stand. Changes send `OnPackageEnd`/`OnPackageChange`/`OnPackageStart` to the
   actor's scripts and `GetCurrentPackage` answers.
@@ -347,8 +348,26 @@ ai_real -- --ignored --nocapture --test-threads 1`), time scale 240, 60 ticks pe
 In the Mare Hulda keeps `WhiterunInnkeeperPackage` (sandbox by the bar), Saadia takes her 9x12
 package at 09:00 and drops it at 21:00, Brenuin switches to `BrenuinMarketPackage14x5` at 14:00
 and back to the Mare at 19:00, Lucia switches at 20:00. Most townsfolk start the day in their
-houses, and packages that lead to another cell need doors, which the AI does not use yet. The
-AI is not wired into the viewer yet.
+houses, and packages that lead to another cell need doors, which the AI does not use yet.
+
+### AI in the viewer
+
+With scripts on, the viewer runs the AI of the shown cells (`sky_game::live`; `--no-ai` turns
+it off): cells are read on a worker as they stream in, actors move in the scene each frame and
+their positions go back to the runtime (`GetPosition` follows; a script `MoveTo` moves the AI).
+An actor whose package place is in another space (an interior, another worldspace) moves there
+offscreen: at once when its cell loads or when it is far from the player, through the nearest
+shown load door toward that space when it is near. Away from its own cell it is hidden there and
+shows in the cell it is in when that cell is shown. Packages of actors away are chosen again
+every second. Moving is instant (no travel time); the crate docs list the unverified choices.
+
+At a new game (08:00) in Whiterun the 43 garrison actors staged behind Dragonsreach end at their
+posts or out of sight: the 12 Stormcloaks stay disabled, the night shift sleeps in the jail, the
+Dragonsreach and porch guards go to those spaces, the gate and exterior guards to Tamriel, the
+guardhouse pair to their chairs, and the market guard stands at his post
+(`SKYRIM_DATA=... cargo test -p sky-game --release --test live_real -- --ignored --nocapture`).
+The AI costs 0.1-0.3 ms a frame in the viewer (`--cell WhiterunBanneredMare` and `--worldspace
+Tamriel --at 4 -3`, 600 frames).
 
 ## Roadmap
 

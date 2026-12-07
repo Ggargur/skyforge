@@ -17,19 +17,20 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use sky_ai::{
-    ActorSpec, Ai, AiConfig, AiEvent, AiHost, ClipBlend, Frame, GameTime, NavMeshData, NavWorld,
-    Package, ProcedureKind, TickStats,
+    ActorSpec, Ai, AiConfig, AiEvent, AiHost, ClipBlend, Frame, GameTime, Location, NavMeshData,
+    NavWorld, Package, ProcedureKind, TickStats,
 };
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_records::package::PackageSchedule;
 use sky_records::{FormRef, Navm, Pack, RecordView};
-use sky_render::LocomotionPose;
+use sky_render::{ActorRecipe, LocomotionPose};
 use sky_runtime::Runtime;
-use sky_world::{ActorInstance, Transform, World};
+use sky_world::{ActorInstance, CellSpace, Transform, World};
 
-use crate::adapt::{actor_key, is_visible, model_matrix};
+use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
+use crate::travel::SpaceKey;
 
 /// Longest `PKCU` template chain followed.
 const MAX_TEMPLATE_DEPTH: usize = 4;
@@ -45,6 +46,14 @@ const ANY_TIME: PackageSchedule = PackageSchedule {
     duration: 0,
 };
 
+/// One value of a `PACK`: the data input it fills, resolved.
+#[derive(Debug, Clone, Copy)]
+struct RawValue {
+    index: Option<u8>,
+    location: Option<sky_ai::PackageLocation>,
+    target: Option<sky_ai::Target>,
+}
+
 /// What one `PACK` record contributes, owned.
 struct RawPackage {
     edid: String,
@@ -53,9 +62,9 @@ struct RawPackage {
     schedule: Option<PackageSchedule>,
     conditions: Vec<Cond>,
     template: Option<GlobalFormId>,
-    location: Option<sky_ai::PackageLocation>,
-    target: Option<sky_ai::Target>,
-    procedures: Vec<String>,
+    values: Vec<RawValue>,
+    /// The tree's procedures with the data inputs (`PKC2`) each reads.
+    procedures: Vec<(String, Vec<u8>)>,
 }
 
 fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
@@ -74,8 +83,20 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                 }
             };
             let resolve = |raw: u32| resolve_ref(FormRef(raw));
-            let (location, target) =
-                Package::inputs_of(p.inputs.iter().map(|i| &i.value), &resolve);
+            let values = p
+                .inputs
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let (location, target) =
+                        Package::inputs_of(std::iter::once(&v.value), &resolve);
+                    RawValue {
+                        index: p.input_indexes.get(i).copied(),
+                        location,
+                        target,
+                    }
+                })
+                .collect();
             let g = p.general;
             Some(RawPackage {
                 edid: p.edid.to_string(),
@@ -88,13 +109,50 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                     .map(|c| Cond::resolve(c, resolve_ref))
                     .collect(),
                 template: p.template.and_then(|t| resolve_ref(t.template)),
-                location,
-                target,
-                procedures: p.procedures().map(str::to_owned).collect(),
+                values,
+                procedures: p
+                    .branches
+                    .iter()
+                    .filter_map(|b| Some((b.procedure.as_deref()?.to_owned(), b.inputs.clone())))
+                    .collect(),
             })
         })?
         .ok()
         .flatten()
+}
+
+/// The location and target the main procedure reads (see
+/// [`sky_ai::package`]): its data inputs looked up in `values` (later
+/// values override earlier ones), else the first location and target
+/// values of the instance, then of the templates (`chain`, instance
+/// first).
+fn place_and_target(
+    reads: &[u8],
+    chain: &[&[RawValue]],
+) -> (Option<sky_ai::PackageLocation>, Option<sky_ai::Target>) {
+    let by_index = |index: u8| {
+        chain
+            .iter()
+            .find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
+    };
+    let read: Vec<RawValue> = reads.iter().filter_map(|&i| by_index(i).copied()).collect();
+    let location = read.iter().find_map(|v| v.location);
+    let target = read.iter().find_map(|v| v.target);
+    if location.is_some() || target.is_some() {
+        return (
+            location.or_else(|| target.and_then(Package::location_at)),
+            target,
+        );
+    }
+    let first = |f: &dyn Fn(&RawValue) -> bool| {
+        chain
+            .iter()
+            .find_map(|values| values.iter().find(|v| f(v)).copied())
+    };
+    (
+        first(&|v| v.location.is_some()).and_then(|v| v.location),
+        first(&|v| v.target.is_some()).and_then(|v| v.target),
+    )
 }
 
 /// The package `id` ready to run: its schedule, conditions and inputs,
@@ -102,28 +160,33 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
 /// when `id` is not a readable `PACK`.
 pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     let own = read_raw(world, id)?;
-    let (mut location, mut target) = (own.location, own.target);
+    let mut chain = vec![own.values.clone()];
     let mut procedures = own.procedures.clone();
     let mut next = own.template;
     for _ in 0..MAX_TEMPLATE_DEPTH {
-        if !procedures.is_empty() {
-            break;
-        }
         let Some(t) = next.filter(|&t| t != id) else {
             break;
         };
         let Some(raw) = read_raw(world, t) else {
             break;
         };
-        location = location.or(raw.location);
-        target = target.or(raw.target);
-        procedures = raw.procedures;
+        chain.push(raw.values);
+        if procedures.is_empty() {
+            procedures = raw.procedures;
+        }
         next = raw.template;
     }
+    let names: Vec<&str> = procedures.iter().map(|(n, _)| n.as_str()).collect();
+    let main = sky_ai::package::main_procedure(&names);
+    let reads = main
+        .and_then(|i| procedures.get(i))
+        .map_or(&[][..], |(_, r)| r.as_slice());
+    let chain_refs: Vec<&[RawValue]> = chain.iter().map(Vec::as_slice).collect();
+    let (location, target) = place_and_target(reads, &chain_refs);
     Some(Package {
         id,
         edid: own.edid,
-        procedure: ProcedureKind::from_procedures(procedures.iter().map(String::as_str)),
+        procedure: ProcedureKind::from_procedures(names.iter().copied()),
         schedule: own.schedule.unwrap_or(ANY_TIME),
         conditions: own.conditions,
         location,
@@ -203,13 +266,100 @@ pub fn locomotion_pose(c: &ClipBlend) -> LocomotionPose {
     }
 }
 
+/// The space a cell is in: itself for an interior, its worldspace for
+/// an exterior cell (grid or persistent). None for a form that is not a
+/// cell.
+pub fn space_of_cell(world: &World<'_>, cell: GlobalFormId) -> Option<SpaceKey> {
+    Some(match world.cell_space(cell)? {
+        CellSpace::Interior => SpaceKey::Interior(cell),
+        CellSpace::Exterior { world, .. } => SpaceKey::Exterior(world),
+    })
+}
+
+/// The space a placed reference is in (its record's cell).
+pub fn space_of_reference(world: &World<'_>, reference: GlobalFormId) -> Option<SpaceKey> {
+    space_of_cell(world, world.reference_cell(reference)?)
+}
+
+/// Where a package sends its actor, read from the records: the space,
+/// the point and the cell holding it (for an "in cell" location, or a
+/// reference's cell; a persistent exterior reference's is the
+/// worldspace's persistent cell).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub space: SpaceKey,
+    pub at: Vec3,
+    pub cell: Option<GlobalFormId>,
+    /// The package location's radius.
+    pub radius: f32,
+}
+
+/// Where a load door leads, for an actor heading out of its space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WayOut {
+    /// Where the door stands.
+    pub door: Vec3,
+    /// The space it leads to.
+    pub to: SpaceKey,
+    /// Where it lets out there.
+    pub arrival: Vec3,
+}
+
+/// The space the AI runs in and its load doors: what turns a package
+/// place in another space into a walk to the door toward it
+/// ([`AiHost::way_to`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ways {
+    pub here: Option<SpaceKey>,
+    pub doors: Vec<WayOut>,
+}
+
+impl Ways {
+    /// The door toward `space` whose far side is nearest `toward` (any
+    /// door to it without a point).
+    pub fn door_to(&self, space: SpaceKey, toward: Option<Vec3>) -> Option<&WayOut> {
+        let dist = |w: &&WayOut| toward.map_or(0.0, |t| w.arrival.distance_squared(t));
+        self.doors
+            .iter()
+            .filter(|w| w.to == space)
+            .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+    }
+}
+
+/// One actor of a cell, read for the AI.
+#[derive(Debug, Clone)]
+pub struct CellActor {
+    pub spec: ActorSpec,
+    /// Draw scale.
+    pub scale: f32,
+    /// How it is drawn, for showing it in a cell its record is not in.
+    pub recipe: Option<Arc<ActorRecipe>>,
+    /// Where each of its packages sends it (None: where it stands).
+    pub places: Vec<Option<Place>>,
+    /// The space its record is in.
+    pub home: Option<SpaceKey>,
+}
+
+impl CellActor {
+    /// An actor with no recipe or places, in no space (tests).
+    pub fn bare(spec: ActorSpec, scale: f32) -> CellActor {
+        CellActor {
+            places: vec![None; spec.packages.len()],
+            spec,
+            scale,
+            recipe: None,
+            home: None,
+        }
+    }
+}
+
 /// The record work for one cell's AI (see the module docs).
 #[derive(Debug, Clone)]
 pub struct CellAi {
     pub cell: GlobalFormId,
     pub navmeshes: Vec<Arc<NavMeshData>>,
-    /// Specs of the cell's enabled actors, with their draw scale.
-    pub actors: Vec<(ActorSpec, f32)>,
+    /// The cell's enabled actors.
+    pub actors: Vec<CellActor>,
 }
 
 impl CellAi {
@@ -221,6 +371,8 @@ impl CellAi {
         actors: &[ActorInstance],
         capsule: PlayerConfig,
     ) -> CellAi {
+        let mut refs = RefCache::default();
+        let home = space_of_cell(world, cell);
         let actors = actors
             .iter()
             .filter(|a| is_visible(&a.flags))
@@ -233,13 +385,20 @@ impl CellAi {
                     yaw: yaw_of(a.transform.rotation),
                     editor_cell: Some(cell),
                     cell: Some(cell),
-                    capsule: PlayerConfig {
-                        height: capsule.height * scale,
-                        radius: capsule.radius * scale,
-                        ..capsule
-                    },
+                    capsule: scaled_capsule(capsule, scale),
                 };
-                (spec, scale)
+                let places = spec
+                    .packages
+                    .iter()
+                    .map(|p| place_of(world, &mut refs, &spec, p))
+                    .collect();
+                CellActor {
+                    scale,
+                    recipe: Some(Arc::new(actor_recipe(&a.appearance))),
+                    places,
+                    home,
+                    spec,
+                }
             })
             .collect();
         CellAi {
@@ -253,12 +412,95 @@ impl CellAi {
     /// enabled: `!Runtime::is_disabled`, which also follows enable
     /// parents).
     pub fn retain(&mut self, mut keep: impl FnMut(GlobalFormId) -> bool) {
-        self.actors.retain(|(s, _)| keep(s.reference));
+        self.actors.retain(|a| keep(a.spec.reference));
     }
 }
 
-/// Positions and linked references of placed references, read from their
-/// records once.
+/// The controller of an actor drawn at `scale`.
+pub fn scaled_capsule(capsule: PlayerConfig, scale: f32) -> PlayerConfig {
+    PlayerConfig {
+        height: capsule.height * scale,
+        radius: capsule.radius * scale,
+        ..capsule
+    }
+}
+
+/// Where package `p` sends the actor `spec`, from the records (see
+/// [`Place`]); None for "near self" and packages without a location.
+/// TODO(unverified): an "in cell" location in a cell that is not the
+/// editor cell is the arrival point of a load door into it (else its
+/// first placed reference).
+pub fn place_of(
+    world: &World<'_>,
+    refs: &mut RefCache,
+    spec: &ActorSpec,
+    p: &Package,
+) -> Option<Place> {
+    let radius = p.location?.radius;
+    let at_reference = |refs: &mut RefCache, r: GlobalFormId| {
+        let cell = world.reference_cell(r);
+        Some(Place {
+            space: space_of_cell(world, cell?)?,
+            at: refs.get(world, r)?.position,
+            cell,
+            radius,
+        })
+    };
+    let in_cell = |refs: &mut RefCache, c: GlobalFormId| {
+        let at = if spec.editor_cell == Some(c) {
+            spec.feet
+        } else {
+            entry_point(world, refs, c)?
+        };
+        Some(Place {
+            space: space_of_cell(world, c)?,
+            at,
+            cell: Some(c),
+            radius,
+        })
+    };
+    match p.location?.place {
+        Location::NearReference(r) => at_reference(refs, r),
+        Location::NearLinkedReference(kw) => {
+            let r = refs
+                .get(world, spec.reference)?
+                .linked
+                .iter()
+                .find(|(k, _)| *k == kw)
+                .map(|(_, r)| *r)?;
+            at_reference(refs, r)
+        }
+        Location::InCell(c) => in_cell(refs, c),
+        Location::NearEditorLocation | Location::Other(_) => in_cell(refs, spec.editor_cell?),
+        Location::NearSelf => None,
+    }
+}
+
+/// Where an actor comes into `cell`: the arrival point of a load door
+/// leading in, else the first placed reference's position.
+fn entry_point(world: &World<'_>, refs: &mut RefCache, cell: GlobalFormId) -> Option<Vec3> {
+    let ids = world.cell_refs(cell).ok()?;
+    let mut first = None;
+    for id in ids {
+        let Some(p) = refs.get(world, id).cloned() else {
+            continue;
+        };
+        first = first.or(Some(p.position));
+        // A door here leads out; its partner's link lets out here.
+        let back = p
+            .teleport
+            .and_then(|(partner, _)| refs.get(world, partner)?.teleport);
+        if let Some((door, arrival)) = back
+            && door == id
+        {
+            return Some(arrival);
+        }
+    }
+    first
+}
+
+/// Positions, linked references and door links of placed references,
+/// read from their records once (at most [`RefCache::LIMIT`] kept).
 #[derive(Debug, Default)]
 pub struct RefCache {
     refs: HashMap<GlobalFormId, Option<Placed>>,
@@ -268,9 +510,15 @@ pub struct RefCache {
 struct Placed {
     position: Vec3,
     linked: Vec<(Option<GlobalFormId>, GlobalFormId)>,
+    /// `XTEL`: the linked door and where it lets out.
+    teleport: Option<(GlobalFormId, Vec3)>,
 }
 
 impl RefCache {
+    /// References kept: past it the cache starts over (the references
+    /// packages name are few; a long session must not grow it forever).
+    pub const LIMIT: usize = 4096;
+
     /// References cached.
     pub fn len(&self) -> usize {
         self.refs.len()
@@ -291,6 +539,9 @@ impl RefCache {
     }
 
     fn get(&mut self, world: &World<'_>, id: GlobalFormId) -> Option<&Placed> {
+        if self.refs.len() >= Self::LIMIT && !self.refs.contains_key(&id) {
+            self.refs.clear();
+        }
         self.refs
             .entry(id)
             .or_insert_with(|| read_placed(world, id))
@@ -309,6 +560,9 @@ fn read_placed(world: &World<'_>, id: GlobalFormId) -> Option<Placed> {
             let order = world.load_order();
             let resolve = |r: FormRef| order.resolve(info.plugin, r.raw()).ok();
             Some(Placed {
+                teleport: p
+                    .teleport
+                    .and_then(|t| Some((resolve(t.destination)?, Vec3::from(t.position)))),
                 position: Vec3::from(p.placement?.position),
                 linked: p
                     .linked_refs
@@ -329,6 +583,21 @@ pub struct GameHost<'a, 'w> {
     pub world: &'a World<'w>,
     pub runtime: Option<&'a Runtime>,
     pub refs: &'a mut RefCache,
+    /// The space the actors are in and its doors; None: every place is
+    /// taken to be in the actors' space.
+    pub ways: Option<&'a Ways>,
+}
+
+impl GameHost<'_, '_> {
+    /// The door toward `space` when it is not the actors' space.
+    fn way_out(&self, space: Option<SpaceKey>, toward: Option<Vec3>) -> Option<Option<Vec3>> {
+        let ways = self.ways?;
+        let space = space?;
+        if ways.here == Some(space) {
+            return None;
+        }
+        Some(ways.door_to(space, toward).map(|w| w.door))
+    }
 }
 
 impl AiHost for GameHost<'_, '_> {
@@ -361,6 +630,21 @@ impl AiHost for GameHost<'_, '_> {
             .iter()
             .find(|(k, _)| *k == keyword)
             .map(|(_, r)| *r)
+    }
+
+    /// The reference, or the door toward it when it is in another space
+    /// (None when no shown door leads there).
+    fn way_to(&mut self, _actor: GlobalFormId, reference: GlobalFormId) -> Option<Vec3> {
+        let at = self.position_of(reference);
+        match self.way_out(space_of_reference(self.world, reference), at) {
+            Some(door) => door,
+            None => at,
+        }
+    }
+
+    fn way_into(&mut self, _actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
+        self.way_out(space_of_cell(self.world, cell), None)
+            .flatten()
     }
 }
 
@@ -400,6 +684,8 @@ pub struct AiFrame<'a, 'w> {
     pub time: GameTime,
     /// Whether the collision under a point is resident.
     pub ground_ready: &'a dyn Fn(Vec3) -> bool,
+    /// The space the actors are in and its load doors (see [`Ways`]).
+    pub ways: Option<&'a Ways>,
 }
 
 /// The AI of the loaded cells.
@@ -439,14 +725,35 @@ impl AiDriver {
         }
         self.cells.insert(c.cell, ids);
         let keep: std::collections::HashSet<GlobalFormId> =
-            c.actors.iter().map(|(s, _)| s.reference).collect();
+            c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
-        for (spec, scale) in c.actors {
-            self.scales.insert(spec.reference, scale);
-            if self.ai.actor(spec.reference).is_none() {
-                self.ai.add(spec);
-            }
+        for a in c.actors {
+            self.add_actor(a.spec, a.scale);
         }
+    }
+
+    /// Runs `spec` drawn at `scale`; an actor already running keeps its
+    /// package, procedure and position, and takes the new scale and
+    /// capsule.
+    pub fn add_actor(&mut self, spec: ActorSpec, scale: f32) {
+        let old = self.scales.insert(spec.reference, scale);
+        if self.ai.actor(spec.reference).is_none() {
+            self.ai.add(spec);
+        } else if old != Some(scale) {
+            self.ai.set_capsule(spec.reference, spec.capsule);
+        }
+    }
+
+    /// Stops running `reference` (it left for another space): unlike a
+    /// cell unload, the runtime keeps its package.
+    pub fn remove_actor(&mut self, reference: GlobalFormId) {
+        self.ai.remove(reference);
+        self.scales.remove(&reference);
+    }
+
+    /// Draw scale of a running actor.
+    pub fn scale(&self, reference: GlobalFormId) -> Option<f32> {
+        self.scales.get(&reference).copied()
     }
 
     /// Drops a cell's navmeshes and the actors in it, with their cached
@@ -508,6 +815,7 @@ impl AiDriver {
             world: f.world,
             runtime: runtime.as_deref(),
             refs: &mut self.refs,
+            ways: f.ways,
         };
         let (events, stats) = self.ai.tick(
             Frame {
@@ -590,7 +898,7 @@ mod tests {
             d.add_cell(CellAi {
                 cell: c,
                 navmeshes: Vec::new(),
-                actors: vec![(spec(r, c), 1.0)],
+                actors: vec![CellActor::bare(spec(r, c), 1.0)],
             });
         }
         // The departing actor, the other cell's actor and a marker.
@@ -608,33 +916,94 @@ mod tests {
 
     #[test]
     fn adding_a_loaded_cell_again_keeps_the_actors_still_in_it() {
+        let world = sky_world::testutil::doors_world().expect("world");
         let cell = GlobalFormId::new(0, 0x10);
+        let id = |n| GlobalFormId::new(0, n);
         let mut d = AiDriver::new(AiConfig::default());
+        let wait = Package {
+            id: id(0x50),
+            edid: "Wait".into(),
+            procedure: ProcedureKind::Wait,
+            schedule: ANY_TIME,
+            conditions: Vec::new(),
+            location: None,
+            target: None,
+            gait: sky_physics::Gait::Walk,
+        };
+        let with_package = |r| ActorSpec {
+            packages: vec![wait.clone()],
+            ..spec(r, cell)
+        };
         d.add_cell(CellAi {
             cell,
             navmeshes: vec![empty_mesh(0x40)],
-            actors: vec![(spec(0x20, cell), 1.0), (spec(0x21, cell), 1.0)],
+            actors: vec![
+                CellActor::bare(with_package(0x20), 1.0),
+                CellActor::bare(spec(0x21, cell), 1.0),
+            ],
         });
+        let ready = |_: Vec3| true;
+        d.tick(AiFrame {
+            world: &world,
+            runtime: None,
+            collision: None,
+            player: Vec3::ZERO,
+            dt: 0.1,
+            time: GameTime::from_days_since_start(0.5),
+            ground_ready: &ready,
+            ways: None,
+        });
+        let running = |d: &AiDriver| d.ai.actor(id(0x20)).and_then(|a| a.package().map(|p| p.id));
+        assert_eq!(running(&d), Some(id(0x50)));
         // Moved off its editor spot: the actor (its package, procedure and
         // position) must survive the reload.
         let moved = Vec3::new(50.0, 0.0, 0.0);
-        d.ai.teleport(GlobalFormId::new(0, 0x20), moved);
-        // Read again: 0x21 is gone (disabled since), 0x22 is new, and the
-        // navmesh changed.
+        d.ai.teleport(id(0x20), moved);
+        for r in [0x20, 0x21, 0x30] {
+            d.refs.refs.insert(id(r), None);
+        }
+        // Read again: 0x21 is gone (disabled since), 0x22 is new, the
+        // navmesh changed and 0x20 is twice the size.
+        let mut bigger = with_package(0x20);
+        bigger.capsule = scaled_capsule(bigger.capsule, 2.0);
         d.add_cell(CellAi {
             cell,
             navmeshes: vec![empty_mesh(0x41)],
-            actors: vec![(spec(0x20, cell), 2.0), (spec(0x22, cell), 1.0)],
+            actors: vec![
+                CellActor::bare(bigger, 2.0),
+                CellActor::bare(spec(0x22, cell), 1.0),
+            ],
         });
-        let kept = d.ai.actor(GlobalFormId::new(0, 0x20)).map(|a| a.feet());
+        let kept = d.ai.actor(id(0x20)).map(|a| a.feet());
         assert_eq!(kept, Some(moved), "the kept actor was not reset");
-        assert!(d.ai.actor(GlobalFormId::new(0, 0x21)).is_none());
-        assert!(d.ai.actor(GlobalFormId::new(0, 0x22)).is_some());
-        assert_eq!(d.departed, [GlobalFormId::new(0, 0x21)]);
-        assert!(!d.nav.contains(GlobalFormId::new(0, 0x40)));
-        assert!(d.nav.contains(GlobalFormId::new(0, 0x41)));
-        assert_eq!(d.scales.get(&GlobalFormId::new(0, 0x20)), Some(&2.0));
+        assert_eq!(running(&d), Some(id(0x50)), "the kept actor's package");
+        let height = d.ai.actor(id(0x20)).map(|a| a.capsule().height);
+        assert_eq!(
+            height,
+            Some(PlayerConfig::default().height * 2.0),
+            "the capsule follows the scale"
+        );
+        assert!(d.ai.actor(id(0x21)).is_none());
+        assert!(d.ai.actor(id(0x22)).is_some());
+        assert_eq!(d.departed, [id(0x21)]);
+        // Only the departed actor's record was dropped from the cache.
+        assert!(!d.refs.refs.contains_key(&id(0x21)));
+        assert!(d.refs.refs.contains_key(&id(0x20)) && d.refs.refs.contains_key(&id(0x30)));
+        assert!(!d.nav.contains(id(0x40)));
+        assert!(d.nav.contains(id(0x41)));
+        assert_eq!(d.scales.get(&id(0x20)), Some(&2.0));
         assert_eq!(d.scales.len(), 2);
+    }
+
+    #[test]
+    fn the_reference_cache_is_bounded() {
+        let world = sky_world::testutil::doors_world().expect("world");
+        let mut refs = RefCache::default();
+        for n in 0..RefCache::LIMIT as u32 + 10 {
+            refs.get(&world, GlobalFormId::new(0, 0x10_0000 + n));
+        }
+        assert!(refs.len() <= RefCache::LIMIT, "{}", refs.len());
+        assert!(refs.len() >= 10);
     }
 
     #[test]

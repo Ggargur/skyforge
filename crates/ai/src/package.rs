@@ -15,17 +15,25 @@
 //! tree says what to do. A tree is mostly a sequence of an optional
 //! `Travel` to the location, door handling and the main procedure, so
 //! [`ProcedureKind::from_procedures`] takes the last procedure that is
-//! not door or dialogue handling as the package's procedure, and the
+//! not door or dialogue handling as the package's procedure (a `Wait`
+//! beside another procedure only times it: [`main_procedure`]), and the
 //! procedures travel to their location first themselves
 //! ([`crate::procedure`]). TODO(unverified): branch conditions and the
 //! other branches of a tree are not evaluated.
 //!
 //! # Data inputs
 //!
-//! The location is the first `Location` value and the target the first
-//! `SingleRef`/`TargetSelector` value of the instance (else of the
-//! template). TODO(unverified): the template's input names
-//! (`PKC2` indexes) are not used to pick them.
+//! Each value of a package (and of its templates) fills a data input by
+//! index (`UNAM`); the instance's values override the template's. The
+//! main procedure's branch lists the inputs it reads (`PKC2`): the
+//! location is the first `Location` among them and the target the first
+//! `SingleRef`/`TargetSelector`; a procedure that reads a target but no
+//! location (a `Patrol`'s `PathStart`) goes to the target
+//! ([`Package::location_at`]). A branch that lists no input it can
+//! find falls back to the first `Location` and target values of the
+//! instance (else of the template). TODO(unverified): branch conditions
+//! are not evaluated, and the other procedures of a `Simultaneous`
+//! branch (`Guard` beside a `Patrol`) are not run.
 //!
 //! # Speed
 //!
@@ -73,14 +81,8 @@ impl ProcedureKind {
     /// The kind of a procedure tree's procedures, in order (see the
     /// module docs).
     pub fn from_procedures<'a>(procs: impl IntoIterator<Item = &'a str>) -> ProcedureKind {
-        const AUX: [&str; 5] = ["UnlockDoors", "LockDoors", "Say", "ForceGreet", "Shout"];
         let procs: Vec<&str> = procs.into_iter().collect();
-        let main = procs
-            .iter()
-            .rev()
-            .find(|p| !AUX.iter().any(|a| a.eq_ignore_ascii_case(p)))
-            .or(procs.last());
-        let Some(main) = main else {
+        let Some(main) = main_procedure(&procs).and_then(|i| procs.get(i)) else {
             return ProcedureKind::Other(String::new());
         };
         match main.to_ascii_lowercase().as_str() {
@@ -109,13 +111,35 @@ impl ProcedureKind {
     }
 }
 
+/// Procedures that handle doors or dialogue around the one that says
+/// what the package does.
+const AUXILIARY: [&str; 5] = ["UnlockDoors", "LockDoors", "Say", "ForceGreet", "Shout"];
+
+/// Which of a tree's procedures (in order) says what the package does:
+/// the last one that is not door or dialogue handling nor a `Wait`
+/// beside another procedure (the sit template's timer), else the last
+/// that is not door or dialogue handling, else the last. None for an
+/// empty tree. See the module docs.
+pub fn main_procedure(procs: &[&str]) -> Option<usize> {
+    let auxiliary = |p: &&str| AUXILIARY.iter().any(|a| a.eq_ignore_ascii_case(p));
+    procs
+        .iter()
+        .rposition(|p| !auxiliary(p) && !p.eq_ignore_ascii_case("Wait"))
+        .or_else(|| procs.iter().rposition(|p| !auxiliary(p)))
+        .or(procs.len().checked_sub(1))
+}
+
 /// Where a package happens (`PLDT`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Location {
     /// Near a reference.
     NearReference(GlobalFormId),
-    /// In a cell: TODO(unverified) taken as near the actor's editor
-    /// location when that is in the cell, else where the actor is.
+    /// In a cell: the point the host gives ([`AiHost::way_into`]: the
+    /// load door toward it when it is in another space); else
+    /// TODO(unverified) near the actor's editor location when that is in
+    /// the cell, else where the actor is.
+    ///
+    /// [`AiHost::way_into`]: crate::AiHost::way_into
     InCell(GlobalFormId),
     /// Near the actor's editor location.
     NearEditorLocation,
@@ -209,6 +233,19 @@ impl Package {
             }
         }
         (location, target)
+    }
+
+    /// A location at a target, for a procedure whose place is a
+    /// reference input (a `Patrol`'s `PathStart`); None for target kinds
+    /// not done.
+    pub fn location_at(t: Target) -> Option<PackageLocation> {
+        let place = match t {
+            Target::Reference(r) => Location::NearReference(r),
+            Target::LinkedReference(k) => Location::NearLinkedReference(k),
+            Target::SelfRef => Location::NearSelf,
+            Target::Other(_) => return None,
+        };
+        Some(PackageLocation { place, radius: 0.0 })
     }
 
     /// The gait for travelling (see the module docs).
@@ -342,6 +379,10 @@ mod tests {
         );
         assert_eq!(K::from_procedures(["Travel"]), K::Travel);
         assert_eq!(K::from_procedures(["HoldPosition"]), K::Wait);
+        // The sit template: Sit, then Sit beside a Wait (its timer).
+        assert_eq!(K::from_procedures(["Sit", "Sit", "Wait"]), K::Sit);
+        assert_eq!(K::from_procedures(["Wait"]), K::Wait);
+        assert_eq!(K::from_procedures(["UnlockDoors", "Wait"]), K::Wait);
         assert_eq!(
             K::from_procedures(["UnlockDoors"]),
             K::Other("UnlockDoors".into())

@@ -65,6 +65,95 @@ fn conditional() -> Vec<u8> {
     record(b"PACK", 0, 0x902, &b)
 }
 
+/// A template shaped like vanilla's `CWPatrolAndGuardContestedHold`: a
+/// `Simultaneous` root whose `Guard` reads a location near the linked
+/// reference with keyword 0x960 (data input 17, set on the template, as
+/// a value of the instance) and whose `Patrol` starts at the
+/// `PathStart` target, the linked reference without a keyword (data
+/// input 12, a value of the template only).
+fn patrol_template() -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr("PatrolAndGuard"));
+    b.extend(sub(b"PKDT", &[0, 0, 0, 0, 19, 0, 2, 0, 0, 0, 0, 0]));
+    b.extend(sub(b"PKCU", &u32s(&[2, 0, 10])));
+    b.extend(sub(b"ANAM", &zstr("SingleRef")));
+    b.extend(sub(b"PTDA", &u32s(&[3, 0, 0])));
+    b.extend(sub(b"ANAM", &zstr("Location")));
+    b.extend(sub(b"PLDT", &u32s(&[6, 0x960, 1000])));
+    b.extend(sub(b"UNAM", &[12]));
+    b.extend(sub(b"UNAM", &[17]));
+    b.extend(sub(b"XNAM", &[0x20]));
+    b.extend(sub(b"ANAM", &zstr("Simultaneous")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PRCB", &u32s(&[2, 0])));
+    b.extend(sub(b"ANAM", &zstr("Procedure")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PNAM", &zstr("Guard")));
+    b.extend(sub(b"FNAM", &u32s(&[0])));
+    b.extend(sub(b"PKC2", &[17]));
+    b.extend(sub(b"ANAM", &zstr("Procedure")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PNAM", &zstr("Patrol")));
+    b.extend(sub(b"FNAM", &u32s(&[0])));
+    b.extend(sub(b"PKC2", &[12]));
+    b.extend(sub(b"PKC2", &[255]));
+    record(b"PACK", 0, 0x940, &b)
+}
+
+/// An instance of [`patrol_template`] that sets only the `Guard`'s
+/// location (input 17), as vanilla's `CWPatrolAndGuardWhileHoldContested`.
+fn patrol_instance() -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr("PatrolAndGuardWhileContested"));
+    b.extend(sub(b"PKDT", &[0, 0, 0, 0, 18, 0, 2, 0, 0, 0, 0, 0]));
+    b.extend(sub(b"PKCU", &u32s(&[1, 0x940, 10])));
+    b.extend(sub(b"ANAM", &zstr("Location")));
+    b.extend(sub(b"PLDT", &u32s(&[6, 0x960, 1000])));
+    b.extend(sub(b"UNAM", &[17]));
+    b.extend(sub(b"XNAM", &[0x20]));
+    record(b"PACK", 0, 0x941, &b)
+}
+
+/// The sit template's tree: `Sit`, then `Sit` beside a `Wait` (its timer),
+/// as vanilla's `SitTarget`; the instance sits at its linked reference
+/// (vanilla's `WhiterunGuardhouseActivity`).
+fn sit_package() -> Vec<u8> {
+    let mut t = sub(b"EDID", &zstr("SitTarget"));
+    t.extend(sub(b"PKDT", &[0, 0, 0, 0, 19, 0, 2, 0, 0, 0, 0, 0]));
+    t.extend(sub(b"PKCU", &u32s(&[1, 0, 10])));
+    t.extend(sub(b"ANAM", &zstr("SingleRef")));
+    t.extend(sub(b"PTDA", &u32s(&[2, 0, 0])));
+    t.extend(sub(b"UNAM", &[16]));
+    t.extend(sub(b"XNAM", &[0x20]));
+    for (name, inputs) in [
+        ("Sequence", &[][..]),
+        ("Sit", &[16u8][..]),
+        ("Simultaneous", &[]),
+        ("Sit", &[16]),
+        ("Wait", &[3, 4]),
+    ] {
+        if name == "Sequence" || name == "Simultaneous" {
+            t.extend(sub(b"ANAM", &zstr(name)));
+            t.extend(sub(b"CITC", &u32s(&[0])));
+            t.extend(sub(b"PRCB", &u32s(&[2, 0])));
+            continue;
+        }
+        t.extend(sub(b"ANAM", &zstr("Procedure")));
+        t.extend(sub(b"CITC", &u32s(&[0])));
+        t.extend(sub(b"PNAM", &zstr(name)));
+        t.extend(sub(b"FNAM", &u32s(&[1])));
+        for &i in inputs {
+            t.extend(sub(b"PKC2", &[i]));
+        }
+    }
+    let mut i = sub(b"EDID", &zstr("GuardhouseActivity"));
+    i.extend(sub(b"PKDT", &[0, 0, 0, 0, 18, 0, 2, 0, 0, 0, 0, 0]));
+    i.extend(sub(b"PKCU", &u32s(&[1, 0x942, 10])));
+    i.extend(sub(b"ANAM", &zstr("SingleRef")));
+    i.extend(sub(b"PTDA", &u32s(&[3, 0, 0])));
+    i.extend(sub(b"UNAM", &[16]));
+    i.extend(sub(b"XNAM", &[0x20]));
+    [record(b"PACK", 0, 0x942, &t), record(b"PACK", 0, 0x943, &i)].concat()
+}
+
 /// A placed reference at `at`, linked to 0x911 without a keyword.
 fn reference(id: u32, at: [f32; 3]) -> Vec<u8> {
     let mut b = sub(b"NAME", &u32s(&[0x7]));
@@ -114,7 +203,15 @@ fn plugin() -> Vec<u8> {
     f.extend(group(
         *b"PACK",
         0,
-        &[template(), instance(), conditional()].concat(),
+        &[
+            template(),
+            instance(),
+            conditional(),
+            patrol_template(),
+            patrol_instance(),
+            sit_package(),
+        ]
+        .concat(),
     ));
     // Loose references and navmesh: enough for record lookups by id.
     f.extend(group(
@@ -155,6 +252,43 @@ fn a_package_takes_its_procedure_from_the_template_and_its_inputs_from_itself() 
     assert!(load_package(&w, gid(0x999)).is_none());
 }
 
+/// Issue #81: ten Whiterun guards run `CWPatrolAndGuardWhileHoldContested`
+/// because it is their only package and has no conditions. What it does
+/// is the template's `Patrol`, from the `PathStart` input it reads (the
+/// guard's linked reference: its post), not the first location value
+/// (the `Guard` procedure's contested-hold link, which they lack).
+#[test]
+fn the_main_procedure_reads_its_own_data_inputs() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let p = load_package(&w, gid(0x941)).expect("package");
+    assert_eq!(p.procedure, ProcedureKind::Travel);
+    assert_eq!(
+        p.location.map(|l| l.place),
+        Some(Location::NearLinkedReference(None))
+    );
+    assert_eq!(p.target, Some(Target::LinkedReference(None)));
+    // The template on its own reads the same.
+    let t = load_package(&w, gid(0x940)).expect("template");
+    assert_eq!(
+        t.location.map(|l| l.place),
+        Some(Location::NearLinkedReference(None))
+    );
+}
+
+/// The Whiterun guardhouse's two guards sit at their linked chairs (in
+/// the guardhouse): the `Wait` beside the `Sit` only times it.
+#[test]
+fn a_wait_beside_another_procedure_is_not_the_main_one() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let p = load_package(&w, gid(0x943)).expect("package");
+    assert_eq!(p.procedure, ProcedureKind::Sit);
+    assert_eq!(p.target, Some(Target::LinkedReference(None)));
+    assert_eq!(
+        p.location.map(|l| l.place),
+        Some(Location::NearLinkedReference(None))
+    );
+}
+
 #[test]
 fn navmeshes_load_with_their_links_resolved() {
     let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
@@ -178,6 +312,7 @@ fn without_scripts_the_records_answer_and_conditions_fail() {
         world: &w,
         runtime: None,
         refs: &mut refs,
+        ways: None,
     };
     assert_eq!(
         host.position_of(gid(0x910)),

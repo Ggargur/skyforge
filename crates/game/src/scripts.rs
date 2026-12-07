@@ -238,6 +238,8 @@ struct Entry {
     moved: Option<Mat4>,
     /// The light in the light list.
     lit: Option<PointLight>,
+    /// Shown here although its record is elsewhere ([`ScriptHost::visit`]).
+    visitor: bool,
 }
 
 impl Entry {
@@ -263,6 +265,7 @@ impl Entry {
             shown: None,
             moved: None,
             lit: None,
+            visitor: false,
         }
     }
 
@@ -290,6 +293,9 @@ struct Table {
     door_calls: Vec<(u64, bool)>,
     /// References with a door link (`XTEL`).
     doors: HashSet<GlobalFormId>,
+    /// References the game took out of the cell their record places them
+    /// in ([`ScriptHost::set_away`]).
+    away: HashSet<GlobalFormId>,
 }
 
 impl Table {
@@ -299,6 +305,7 @@ impl Table {
         let Some(e) = self.entries.get_mut(&id) else {
             return false;
         };
+        let visible = visible && (e.visitor || !self.away.contains(&id));
         let mut changed = false;
         let moved = |draw: &Draw| match placement {
             Some(p) => Transform {
@@ -547,6 +554,10 @@ impl ScriptHost {
         let mut ids = Vec::with_capacity(refs.len());
         for r in refs {
             let id = r.id;
+            // A visitor stays where it visits.
+            if self.table.entries.get(&id).is_some_and(|e| e.visitor) {
+                continue;
+            }
             // A reference listed by two cells belongs to the newer one.
             if let Some(old) = self.table.entries.get(&id).map(|e| e.cell) {
                 self.table
@@ -603,6 +614,108 @@ impl ScriptHost {
             && let Some(kids) = self.table.children.get_mut(&p)
         {
             kids.retain(|k| *k != id);
+        }
+    }
+
+    /// Whether `id` is shown as the runtime (or, before it runs, the
+    /// record) says.
+    fn wanted_state(&self, id: GlobalFormId) -> (bool, Option<Placement>) {
+        match self.runtime.as_ref() {
+            Some(rt) => (!rt.is_disabled(id), rt.placement(id)),
+            None => (
+                self.table
+                    .entries
+                    .get(&id)
+                    .is_some_and(|e| e.static_visible),
+                None,
+            ),
+        }
+    }
+
+    /// The game took `id` out of the cell its record places it in (the
+    /// AI moved an actor to another space): it is not shown there,
+    /// whatever the runtime says, also when that cell loads again, until
+    /// `set_away(id, false)` brings it back. A visitor entry
+    /// ([`ScriptHost::visit`]) still shows.
+    pub fn set_away(&mut self, id: GlobalFormId, away: bool) {
+        let changed = if away {
+            self.table.away.insert(id)
+        } else {
+            self.table.away.remove(&id)
+        };
+        if !changed || self.table.entries.get(&id).is_none_or(|e| e.visitor) {
+            return;
+        }
+        let (visible, placement) = self.wanted_state(id);
+        self.table.apply(id, visible, placement);
+    }
+
+    /// Game days passed (`GameDaysPassed`) as of the last frame; None
+    /// before the first frame with a runtime.
+    pub fn game_days(&self) -> Option<f64> {
+        let c = &self.clock;
+        c.last_game_seconds?;
+        Some((f64::from(c.start_hour) + c.elapsed_hours) / 24.0)
+    }
+
+    /// Whether `id` is away from its cell ([`ScriptHost::set_away`]).
+    pub fn is_away(&self, id: GlobalFormId) -> bool {
+        self.table.away.contains(&id)
+    }
+
+    /// Shows `r` as a reference of the loaded cell `cell` although its
+    /// record is elsewhere (an actor the AI brought into this space), as
+    /// the runtime says (enabled, placement); its load events follow a
+    /// few per frame like the cell's. It goes with the cell, or with
+    /// [`ScriptHost::leave`]; the cell it belongs to does not take it
+    /// back while it visits. False when `cell` is not loaded.
+    pub fn visit(&mut self, cell: CellKey, r: CellRef) -> bool {
+        if !self.table.cells.contains_key(&cell) {
+            return false;
+        }
+        let id = r.id;
+        self.take_out(id);
+        let mut e = Entry::new(cell, r);
+        e.visitor = true;
+        self.table.entries.insert(id, e);
+        if let Some(v) = self.table.cells.get_mut(&cell) {
+            v.push(id);
+        }
+        let (visible, placement) = self.wanted_state(id);
+        self.table.apply(id, visible, placement);
+        if self.runtime.is_some() {
+            self.jobs.push_back(Job::Load {
+                cell,
+                next: self.table.cells.get(&cell).map_or(0, |v| v.len() - 1),
+            });
+        }
+        true
+    }
+
+    /// A visitor ([`ScriptHost::visit`]) left: its instance goes at the
+    /// next frame and it gets the unload events. Nothing for a reference
+    /// that is not visiting.
+    pub fn leave(&mut self, id: GlobalFormId) {
+        if !self.table.entries.get(&id).is_some_and(|e| e.visitor) {
+            return;
+        }
+        self.take_out(id);
+        if self.runtime.is_some() {
+            self.jobs.push_back(Job::Unload {
+                ids: vec![id],
+                next: 0,
+            });
+        }
+    }
+
+    /// Takes `id` out of the table and the cell that lists it.
+    fn take_out(&mut self, id: GlobalFormId) {
+        if let Some(old) = self.table.entries.get(&id).map(|e| e.cell) {
+            self.table
+                .cells
+                .entry(old)
+                .and_modify(|v| v.retain(|x| *x != id));
+            self.forget(id);
         }
     }
 
@@ -1145,6 +1258,64 @@ mod tests {
         host.frame(&mut scene, &input());
         assert_eq!(scene.instances.len(), 1);
         assert_eq!(scene.instances[0].transform.w_axis.x, 2.0);
+    }
+
+    #[test]
+    fn a_reference_away_from_its_cell_stays_hidden_until_it_returns() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 1.0)]);
+        host.frame(&mut scene, &input());
+        host.set_away(id(1), true);
+        host.frame(&mut scene, &input());
+        assert!(!host.is_shown(id(1)));
+        assert_eq!(scene.count("meshes/a.nif"), 0);
+        // Still away when its cell loads again; away before it ever
+        // loaded never reaches the scene.
+        host.cell_loaded(CellKey::Interior, vec![drawn(1, "meshes/a.nif", 1.0)]);
+        host.set_away(id(2), true);
+        host.cell_loaded(CellKey::Grid((0, 0)), vec![drawn(2, "meshes/b.nif", 1.0)]);
+        host.frame(&mut scene, &input());
+        assert!(!host.is_shown(id(1)) && !host.is_shown(id(2)));
+        assert_eq!(scene.count("meshes/a.nif") + scene.count("meshes/b.nif"), 0);
+        host.set_away(id(1), false);
+        host.frame(&mut scene, &input());
+        assert!(host.is_shown(id(1)));
+        assert_eq!(scene.count("meshes/a.nif"), 1);
+    }
+
+    #[test]
+    fn a_visitor_shows_in_the_cell_it_visits_until_it_leaves_or_the_cell_unloads() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        // Not loaded: nowhere to show it.
+        assert!(!host.visit(CellKey::Grid((0, 0)), drawn(1, "meshes/v.nif", 50.0)));
+        host.cell_loaded(CellKey::Grid((0, 0)), vec![drawn(2, "meshes/a.nif", 1.0)]);
+        host.set_away(id(1), true);
+        assert!(host.visit(CellKey::Grid((0, 0)), drawn(1, "meshes/v.nif", 50.0)));
+        host.frame(&mut scene, &input());
+        assert!(
+            host.is_shown(id(1)),
+            "away from home, shown where it visits"
+        );
+        assert_eq!(host.shown_transform(id(1)).map(|m| m.w_axis.x), Some(50.0));
+        // Its home cell loading does not take it back.
+        host.cell_loaded(CellKey::Grid((1, 0)), vec![drawn(1, "meshes/v.nif", 9.0)]);
+        host.frame(&mut scene, &input());
+        assert_eq!(scene.count("meshes/v.nif"), 1);
+        assert_eq!(host.shown_transform(id(1)).map(|m| m.w_axis.x), Some(50.0));
+        host.leave(id(1));
+        host.frame(&mut scene, &input());
+        assert!(!host.is_shown(id(1)));
+        assert_eq!(scene.count("meshes/v.nif"), 0);
+        // Visiting again, then the cell unloads with it.
+        assert!(host.visit(CellKey::Grid((0, 0)), drawn(1, "meshes/v.nif", 60.0)));
+        host.frame(&mut scene, &input());
+        assert_eq!(scene.count("meshes/v.nif"), 1);
+        host.cell_unloaded(CellKey::Grid((0, 0)));
+        host.frame(&mut scene, &input());
+        assert_eq!(scene.count("meshes/v.nif"), 0);
+        assert!(!host.is_shown(id(1)));
     }
 
     #[test]

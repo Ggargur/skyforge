@@ -428,6 +428,17 @@ impl ExteriorStream {
         (models, textures)
     }
 
+    /// Grids shown in the scene: the loaded cells while attached, none
+    /// while detached.
+    pub fn loaded_grids(&self) -> Vec<Grid> {
+        if !self.attached {
+            return Vec::new();
+        }
+        let mut grids: Vec<Grid> = self.cells.keys().copied().collect();
+        grids.sort_unstable();
+        grids
+    }
+
     /// References of every loaded cell, for [`ScriptHost::warm`].
     pub fn reference_ids(&self) -> Vec<GlobalFormId> {
         self.cells
