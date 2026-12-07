@@ -131,10 +131,11 @@ struct Args {
     /// effect shader path they show as white or pink geometry.
     #[arg(long)]
     draw_effects: bool,
-    /// Debug: no water plane in interiors with the has-water flag (drawn
-    /// at the cell's XCLW height by default).
+    /// Draw a water plane in interiors with the has-water flag, at the
+    /// cell's XCLW height. Off by default: every vanilla flagged interior
+    /// has XCLW 0, which floods many of them (#36).
     #[arg(long)]
-    no_interior_water_planes: bool,
+    interior_water_planes: bool,
     /// Debug: hide BSWaterShaderProperty meshes (streams, pools), drawn
     /// with the default water type by default.
     #[arg(long)]
@@ -1990,7 +1991,7 @@ fn main() -> Result<()> {
     }
     let stream_config = StreamConfig::from_grids_to_load(args.grids_to_load);
     let water_options = WaterOptions {
-        interior_planes: !args.no_interior_water_planes,
+        interior_planes: args.interior_water_planes,
         nif_meshes: !args.no_nif_water,
     };
     let mut pending_exterior = None;

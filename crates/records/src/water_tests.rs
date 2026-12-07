@@ -100,6 +100,13 @@ fn watr_decodes_both_sizes_and_round_trips() {
 }
 
 #[test]
+fn missing_tail_fields_take_xedit_defaults() {
+    let v = crate::water::WaterVisual::default();
+    assert_eq!(v.under_fog(), [1.0, 0.0, 1000.0]);
+    assert_eq!((v.fog_amount(), v.uv_scale(0)), (1.0, 100.0));
+}
+
+#[test]
 fn watr_rejects_wrong_dnam_size() {
     let bytes = rec(b"WATR", 1, &[sub(b"DNAM", &[0u8; 100])]);
     assert!(Watr::decode(body(&bytes), false).is_err());

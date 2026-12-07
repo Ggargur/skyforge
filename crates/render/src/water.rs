@@ -19,6 +19,9 @@
 //! colour    = mix(under, reflected, F * shore) + sun specular * shore
 //! ```
 //!
+//! Seen from below (eye under the surface) fog and shore are 0, so the
+//! surface is clear: the under-water fog (`DNAM` 140..148) is not modelled.
+//!
 //! The pass blends premultiplied: the fragment writes
 //! `body * fog * (1 - F) + reflected * F + specular` with alpha
 //! `1 - (1 - fog) * (1 - F)`, so shallow water shows its bed and only the

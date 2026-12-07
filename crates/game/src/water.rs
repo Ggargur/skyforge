@@ -14,7 +14,11 @@ use glam::{Vec2, Vec3};
 use sky_render::{WaterLayer, WaterPlane, WaterStyle};
 use sky_world::{CELL_SIZE, WaterType, World};
 
-/// Water features that can be turned off (both on by default).
+/// Water features and their defaults: NIF water meshes are drawn, interior
+/// planes are opt-in. Every vanilla interior with the has-water flag has
+/// `XCLW` exactly 0 (a CK default, not authored water: the real pools are
+/// placed water meshes at their own heights), and in 46 of them the
+/// player's head starts under a plane at 0 (#36).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WaterOptions {
     /// Draw a plane for interiors with the has-water flag (at `XCLW`).
@@ -27,7 +31,7 @@ pub struct WaterOptions {
 impl Default for WaterOptions {
     fn default() -> Self {
         WaterOptions {
-            interior_planes: true,
+            interior_planes: false,
             nif_meshes: true,
         }
     }
@@ -52,8 +56,14 @@ pub fn style(w: &WaterType) -> WaterStyle {
         WaterLayer {
             velocity: dir * v.wind_speed[i] * SCROLL_PER_WIND_SPEED,
             // The noise UV scale is the world size of one texture repeat.
+            // 0 (blood water's layer 1, whose amplitude is 0 too) turns the
+            // layer off rather than repeating every world unit.
             scale: 1.0 / v.uv_scale(i).max(1.0),
-            amplitude: v.amplitude_scale(i) * AMPLITUDE_SCALE,
+            amplitude: if v.uv_scale(i) > 0.0 {
+                v.amplitude_scale(i) * AMPLITUDE_SCALE
+            } else {
+                0.0
+            },
         }
     });
     WaterStyle {
@@ -170,9 +180,9 @@ mod tests {
     }
 
     #[test]
-    fn water_features_are_on_by_default() {
+    fn nif_water_is_on_and_interior_planes_are_opt_in() {
         let o = WaterOptions::default();
-        assert!(o.interior_planes && o.nif_meshes);
+        assert!(!o.interior_planes && o.nif_meshes);
     }
 
     #[test]
@@ -200,6 +210,11 @@ mod tests {
         assert!((1.0 / s.layers[0].scale - 1920.0).abs() < 1e-2);
         assert!((1.0 / s.layers[1].scale - 6703.0).abs() < 1e-1);
         assert!((1.0 / s.layers[2].scale - 488.0).abs() < 1e-2);
+        // A UV scale of 0 turns its layer off.
+        let mut w = water();
+        w.visual.tail[(176 - 124) / 4] = 0.0;
+        assert_eq!(style(&w).layers[1].amplitude, 0.0);
+        assert!(style(&w).layers[0].amplitude > 0.0);
     }
 
     #[test]

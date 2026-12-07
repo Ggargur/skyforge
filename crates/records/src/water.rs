@@ -75,9 +75,10 @@ impl WaterVisual {
     pub fn fog_amount(&self) -> f32 {
         self.at(132).unwrap_or(1.0)
     }
-    /// Offsets 140, 144, 148: under-water fog amount, near and far plane.
+    /// Offsets 140, 144, 148: under-water fog amount, near and far plane
+    /// (xEdit defaults 1, 0, 1000 when the `DNAM` is short).
     pub fn under_fog(&self) -> [f32; 3] {
-        [140, 144, 148].map(|o| self.at(o).unwrap_or(0.0))
+        [(140, 1.0), (144, 0.0), (148, 1000.0)].map(|(o, d)| self.at(o).unwrap_or(d))
     }
     /// Offset 152: refraction magnitude.
     pub fn refraction_magnitude(&self) -> f32 {

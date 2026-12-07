@@ -313,6 +313,57 @@ fn lists_interiors_with_water() {
     assert!(!found.is_empty());
 }
 
+/// With the default options no vanilla interior spawns the player under a
+/// drawn water plane. Every flagged interior has `XCLW` 0, and dozens of
+/// them start well below it (the sanctuary, the Ragged Flagon, Gyldenhul),
+/// so interior planes must stay opt-in.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn no_vanilla_interior_spawns_under_drawn_water() {
+    use sky_game::setup::assemble_interior;
+    use sky_game::water::WaterOptions;
+    use sky_world::World;
+    /// Eye height above the spawn feet (about a standing player's).
+    const EYE: f32 = 120.0;
+    let names = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ];
+    let world = World::open(data_dir(), &names).expect("world");
+    let (mut flagged, mut under_if_drawn, mut under) = (0, Vec::new(), Vec::new());
+    for edid in world
+        .interior_edids()
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+    {
+        let Ok(scene) = world.interior(&edid) else {
+            continue;
+        };
+        let Some(w) = scene.water else {
+            continue;
+        };
+        flagged += 1;
+        let data = assemble_interior(&world, scene.id, WaterOptions::default()).expect("cell");
+        let eye = data.spawn.position.z + EYE;
+        if eye < w.height {
+            under_if_drawn.push(edid.clone());
+        }
+        if data.water.as_ref().is_some_and(|p| eye < p.height) {
+            under.push(edid);
+        }
+    }
+    println!(
+        "{flagged} flagged interiors; {} would spawn under a plane at XCLW: {:?}",
+        under_if_drawn.len(),
+        &under_if_drawn[..under_if_drawn.len().min(10)]
+    );
+    assert!(flagged > 100 && !under_if_drawn.is_empty());
+    assert!(under.is_empty(), "spawn under drawn water: {under:?}");
+}
+
 /// Prints placed references whose model contains `$FIND_MODEL`, in the
 /// 7x7 cells around `$PROBE` (default 5,-4), with their base type.
 #[test]

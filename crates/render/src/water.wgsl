@@ -100,7 +100,15 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let fog_near = water.shallow.w;
     let fog_far = water.deep.w;
     let fog_amount = water.reflection.w;
-    let fog = clamp((path - fog_near) / max(fog_far - fog_near, 1.0), 0.0, 1.0) * fog_amount;
+    var fog = clamp((path - fog_near) / max(fog_far - fog_near, 1.0), 0.0, 1.0) * fog_amount;
+    // From below the surface the above-water fog does not apply (the
+    // under-water view is not modelled yet): leave the surface clear rather
+    // than fogging what lies above it. Reflections are off there already,
+    // as the depth below the surface is 0.
+    if frame.eye.z < in.world.z {
+        fog = 0.0;
+        depth = 0.0;
+    }
     let shore = clamp(depth / SHORE_FADE, 0.0, 1.0);
 
     // Ripples calm down with distance to avoid shimmer.
