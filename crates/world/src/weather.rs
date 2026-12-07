@@ -11,7 +11,7 @@ use crate::exterior::normalize_texture_path;
 use crate::index::World;
 
 /// `WRLD` `PNAM` bit: the climate comes from the parent worldspace.
-pub const PARENT_USE_CLIMATE: u16 = 0x20;
+pub use crate::exterior::PARENT_USE_CLIMATE;
 
 /// One weather a climate can pick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

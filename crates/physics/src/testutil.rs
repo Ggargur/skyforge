@@ -210,6 +210,34 @@ impl NifWriter {
         self.block("bhkMoppBvTreeShape", w.0)
     }
 
+    /// A `bhkNiTriStripsShape` over the `NiTriStripsData` blocks `strips`.
+    pub fn tri_strips_shape(&mut self, strips: &[i32], scale: [f32; 3]) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).f32s(&[0.1]).zeros(20).u32(1);
+        w.f32s(&[scale[0], scale[1], scale[2], 0.0]);
+        w.refs(strips).u32(1).u8(1).u8(0).u16(0);
+        self.block("bhkNiTriStripsShape", w.0)
+    }
+
+    /// An `NiTriStripsData` with one strip over `verts`.
+    pub fn tri_strips_data(&mut self, verts: &[[f32; 3]]) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(0).u16(verts.len() as u16).u8(0).u8(0).u8(1);
+        for v in verts {
+            w.f32s(v);
+        }
+        w.u16(0).u32(0).u8(0); // vector flags, material crc, no normals
+        w.f32s(&[0.0, 0.0, 0.0, 0.0]); // centre, radius
+        w.u8(0); // no vertex colours
+        w.u16(0).i32(-1); // consistency flags, additional data
+        let n = verts.len() as u16;
+        w.u16(n.saturating_sub(2)).u16(1).u16(n).u8(1);
+        for i in 0..n {
+            w.u16(i);
+        }
+        self.block("NiTriStripsData", w.0)
+    }
+
     pub fn cms(&mut self, data: i32) -> i32 {
         self.cms_scaled(data, [1.0, 1.0, 1.0])
     }

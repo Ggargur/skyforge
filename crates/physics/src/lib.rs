@@ -49,9 +49,19 @@
 //! Simulated bodies are bounded softly: above [`world::MAX_ACTIVE_BODIES`]
 //! awake, the slow ones farthest from the player are put to sleep, but a
 //! body that moves is never frozen (it would hang in mid-air), so the count
-//! passes the bound while many bodies fall at load and comes back as they
-//! settle. Bodies farther than [`world::WAKE_RADIUS`] from the player start
-//! asleep. Bodies fall asleep when at rest (rapier's rule, and
+//! passes the bound while many bodies are knocked about and comes back as they
+//! settle. Placed bodies start fixed, at their placed pose, and become
+//! dynamic (wake) when something moves them: a push
+//! ([`world::CollisionWorld::push`], the character walking into one), an
+//! explicit [`world::CollisionWorld::activate`] (the call for an arrow, a
+//! spell or an activation by the player, which the game does not make
+//! yet), or an awake body that touches one. A moving body wakes what it
+//! is about to touch, and what rests on a body wakes when that body is
+//! awake and moving (one hop a step, so a pile wakes outward); items
+//! placed deep inside one another (more than [`world::WAKE_DEPTH`]) are
+//! not woken by that overlap. A body that falls [`world::FALL_LIMIT`]
+//! below its placed pose with nothing under it goes back there.
+//! Bodies fall asleep when at rest (rapier's rule, and
 //! [`world::SETTLE_STEPS`] for the ones that never quite stop). Fixed
 //! surfaces and bodies combine friction and restitution by product, as
 //! Havok does. Their poses go out with interpolation
@@ -99,8 +109,8 @@
 //!   (`sky_nif::CompressedMeshData::triangles`);
 //! - Havok's convex radius is added around boxes and hulls (as Havok
 //!   does), but not around triangle meshes;
-//! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the wake radius
-//!   ([`world::WAKE_RADIUS`]) and the character's mass for pushes
+//! - the active-body bound ([`world::MAX_ACTIVE_BODIES`]), the fall limit
+//!   ([`world::FALL_LIMIT`]) and the character's mass for pushes
 //!   ([`player::PlayerConfig::mass`]);
 //! - the settling rule ([`world::SETTLE_STEPS`], [`world::SETTLE_DISTANCE`]);
 //! - the friction and restitution of terrain (the vanilla defaults) and the
@@ -126,6 +136,6 @@ pub use loader::{ModelKey, ModelSource};
 pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};
 pub use units::HAVOK_SCALE;
 pub use world::{
-    ANONYMOUS, CollisionWorld, FixedStep, PLAYER, PoseUpdate, Promoted, STEP, TriggerEvent,
-    WorldStats,
+    ANONYMOUS, CollisionWorld, FixedStep, GroundHit, HitSurface, PLAYER, PoseUpdate, Promoted,
+    STEP, TriggerEvent, WorldStats,
 };

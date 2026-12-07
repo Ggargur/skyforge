@@ -328,6 +328,11 @@ fn fmt_times(t: (Duration, Duration, Duration)) -> String {
 fn the_mares_clutter_settles_and_stays_at_rest() {
     let Some(data) = data_dir() else { return };
     let (mut rig, mut scene, mut host, feet) = mare_with_clutter(&data);
+    // Placed clutter is fixed until pushed; knock all of it loose, the
+    // worst case. Some items start inside the floor trim or one another
+    // (a broom, a plate beside apples): they must neither explode nor
+    // fall through the world.
+    rig.world.activate_all();
     let idle = MoveInput::default();
     let mut latest: HashMap<u64, Vec3> = HashMap::new();
     let mut peak = 0;
@@ -383,10 +388,26 @@ fn the_mares_clutter_settles_and_stays_at_rest() {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
+fn the_mares_clutter_stays_as_placed_until_pushed() {
+    let Some(data) = data_dir() else { return };
+    let (mut rig, mut scene, _host, _) = mare_with_clutter(&data);
+    let idle = MoveInput::default();
+    for _ in 0..(10 * 60) {
+        rig.frame(&idle, STEP, true);
+        assert!(rig.sync(&mut scene).is_empty(), "something moved untouched");
+    }
+    assert!(rig.stats().bodies >= 10);
+    assert_eq!(rig.stats().active_bodies, 0);
+    assert!(scene.moving.is_empty());
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
 fn the_mares_clutter_comes_out_the_same_every_time() {
     let Some(data) = data_dir() else { return };
     let run = || {
         let (mut rig, mut scene, _host, _) = mare_with_clutter(&data);
+        rig.world.activate_all();
         let idle = MoveInput::default();
         let mut latest: std::collections::BTreeMap<u64, Vec3> = Default::default();
         for _ in 0..(12 * 60) {
