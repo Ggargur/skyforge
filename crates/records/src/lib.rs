@@ -12,6 +12,7 @@ pub mod armature;
 pub mod condition;
 pub mod error;
 pub mod field;
+pub mod grass;
 pub mod items;
 pub mod land;
 pub mod lists;
@@ -32,6 +33,8 @@ pub mod world;
 pub(crate) mod actor_tests;
 #[cfg(test)]
 mod condition_tests;
+#[cfg(test)]
+mod grass_tests;
 #[cfg(test)]
 mod head_tests;
 #[cfg(test)]
@@ -62,6 +65,7 @@ pub use armature::{Arma, Otft};
 pub use condition::Condition;
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
+pub use grass::Gras;
 pub use items::{
     Alch, Armo, Book, Glob, Gmst, Ingr, Kywd, Ligh, Misc, RecordView, Stat, Txst, Weap,
 };
@@ -135,6 +139,7 @@ typed! {
     Wrld(Wrld) = b"WRLD",
     Land(Land) = b"LAND",
     Ltex(Ltex) = b"LTEX",
+    Gras(Gras) = b"GRAS",
     Clmt(Clmt) = b"CLMT",
     Wthr(Wthr) = b"WTHR",
     Watr(Watr) = b"WATR",

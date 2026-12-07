@@ -37,6 +37,7 @@ pub mod actors;
 mod cells;
 mod error;
 mod exterior;
+pub mod grass;
 mod index;
 mod scene;
 pub mod settings;

@@ -253,3 +253,48 @@ fn climates_and_weathers_decode_and_round_trip() {
     assert_eq!((climates, weathers), (6, 84));
     assert!(full_tables >= 72);
 }
+
+#[test]
+#[ignore]
+fn grasses_decode_and_round_trip() {
+    use sky_records::Gras;
+
+    let dir = data_dir();
+    let plugin = Plugin::open(dir.join("Skyrim.esm")).expect("Skyrim.esm");
+    let mut n = 0;
+    for rec in plugin.records().filter_map(Result::ok) {
+        if rec.signature().to_string() != "GRAS" {
+            continue;
+        }
+        let body = RecordBody::new(&rec).expect("body");
+        let g = Gras::decode(&body, false).expect("GRAS");
+        assert_eq!(g.subrecords_raw(), body.data(), "{}", g.edid);
+        let d = g.data.expect("DATA");
+        assert!(d.density <= 100 && d.water_type <= 7, "{}: {d:?}", g.edid);
+        assert!(
+            g.model
+                .as_deref()
+                .is_some_and(|m| m.to_ascii_lowercase().ends_with(".nif")),
+            "{}",
+            g.edid
+        );
+        println!(
+            "{:32} dens {:3} slope {:2}..{:2} water {:4}/{} pos {:5.1} h {:4.2} c {:4.2} wave {:5.2} fl {:#x} {}",
+            g.edid,
+            d.density,
+            d.min_slope,
+            d.max_slope,
+            d.units_from_water,
+            d.water_type,
+            d.position_range,
+            d.height_range,
+            d.color_range,
+            d.wave_period,
+            d.flags,
+            g.model.as_deref().unwrap_or_default()
+        );
+        n += 1;
+    }
+    println!("{n} grasses");
+    assert!(n >= 20);
+}
