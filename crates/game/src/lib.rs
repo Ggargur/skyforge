@@ -16,6 +16,7 @@ pub mod names;
 pub mod physics;
 pub mod pick;
 pub mod routes;
+pub mod saves;
 pub mod scripts;
 pub mod setup;
 pub mod sink;

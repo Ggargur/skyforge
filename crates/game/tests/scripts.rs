@@ -691,3 +691,44 @@ fn a_simulated_reference_tells_the_runtime_where_it_is() {
         }
     }]);
 }
+
+#[test]
+fn loading_a_save_shows_the_saved_state_again() {
+    let (mut host, mut scene, log) = started();
+    let before = shown(&scene);
+    let count = scene.instances.len();
+    let (save, _) = sky_game::saves::capture(&mut host, None, "test").expect("running");
+    // After the save: the lever hides things and the physics pushes a body.
+    host.activate(Vec3::ZERO, Vec3::X, &scene).expect("lever");
+    settle(&mut host, &mut scene);
+    assert_ne!(shown(&scene), before);
+    let at = Vec3::new(10.0, 20.0, 30.0);
+    host.bodies_moved(&[PoseUpdate {
+        key: gid(WATCHED).0,
+        draw: gid(WATCHED).0,
+        model: "meshes/watched.nif".into(),
+        transform: glam::Mat4::from_translation(at),
+        position: at,
+        rotation: glam::Quat::IDENTITY,
+        asleep: true,
+    }]);
+    // Through the file format into a fresh runtime, as the viewer loads.
+    let w = world();
+    let bytes = sky_save::write(&save, w.load_order());
+    let (back, report) = sky_save::read(&bytes, w.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    let mut src = MemorySource::default();
+    for s in scripts() {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(w, src, log.clone());
+    rt.restore(&back.runtime);
+    assert!(host.load_runtime(rt, Some(back.info.game_days)).is_some());
+    settle(&mut host, &mut scene);
+    assert_eq!(shown(&scene), before, "the saved visibility is back");
+    assert_eq!(scene.instances.len(), count, "nothing duplicated or lost");
+    let rt = host.runtime().expect("runtime");
+    assert_eq!(rt.position(gid(WATCHED)), Some([1500.0, 0.0, 0.0]));
+    assert!(!rt.is_disabled(gid(TARGET)));
+    assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}

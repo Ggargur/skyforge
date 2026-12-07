@@ -31,21 +31,51 @@ fn quest_game() -> Runtime {
     rt.run_ops(1_000_000);
     assert!(rt.set_stage(gid(START_QUEST), 10));
     let quest = obj(START_QUEST, "Quest");
-    call(&mut rt, quest.clone(), "SetObjectiveCompleted", vec![Value::Int(10), Value::Bool(true)]);
+    call(
+        &mut rt,
+        quest.clone(),
+        "SetObjectiveCompleted",
+        vec![Value::Int(10), Value::Bool(true)],
+    );
     call(&mut rt, quest, "SetActive", vec![Value::Bool(true)]);
-    call(&mut rt, obj(GLOB, "GlobalVariable"), "SetValue", vec![Value::Float(7.5)]);
+    call(
+        &mut rt,
+        obj(GLOB, "GlobalVariable"),
+        "SetValue",
+        vec![Value::Float(7.5)],
+    );
     call(
         &mut rt,
         obj(LEVER, "ObjectReference"),
         "SetPosition",
         vec![Value::Float(1.0), Value::Float(2.0), Value::Float(3.0)],
     );
-    call(&mut rt, obj(BARE_LEVER, "ObjectReference"), "Disable", vec![Value::Bool(false)]);
+    call(
+        &mut rt,
+        obj(BARE_LEVER, "ObjectReference"),
+        "Disable",
+        vec![Value::Bool(false)],
+    );
     let lever = obj(LEVER, "LeverScript");
-    call(&mut rt, lever.clone(), "RegisterForUpdate", vec![Value::Float(1.0)]);
-    call(&mut rt, lever, "RegisterForSingleUpdateGameTime", vec![Value::Float(0.6)]);
+    call(
+        &mut rt,
+        lever.clone(),
+        "RegisterForUpdate",
+        vec![Value::Float(1.0)],
+    );
+    call(
+        &mut rt,
+        lever,
+        "RegisterForSingleUpdateGameTime",
+        vec![Value::Float(0.6)],
+    );
     call_static(&mut rt, "Debug", "OpenUserLog", vec![Value::from("mine")]);
-    call_static(&mut rt, "Utility", "RandomInt", vec![Value::Int(0), Value::Int(100)]);
+    call_static(
+        &mut rt,
+        "Utility",
+        "RandomInt",
+        vec![Value::Int(0), Value::Int(100)],
+    );
     rt.vm_mut()
         .call_static("Utility", "Wait", vec![Value::Float(2.0)])
         .expect("link");
@@ -65,30 +95,94 @@ fn social_game() -> Runtime {
     rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
     let guard = || obj(GUARD, "Actor");
-    call(&mut rt, guard(), "SetFactionRank", vec![val(FACT_B, "Faction"), Value::Int(3)]);
-    call(&mut rt, guard(), "RemoveFromFaction", vec![val(FACT_A, "Faction")]);
-    call(&mut rt, guard(), "AddSpell", vec![val(OTHER_SPELL, "Spell"), Value::Bool(false)]);
+    call(
+        &mut rt,
+        guard(),
+        "SetFactionRank",
+        vec![val(FACT_B, "Faction"), Value::Int(3)],
+    );
+    call(
+        &mut rt,
+        guard(),
+        "RemoveFromFaction",
+        vec![val(FACT_A, "Faction")],
+    );
+    call(
+        &mut rt,
+        guard(),
+        "AddSpell",
+        vec![val(OTHER_SPELL, "Spell"), Value::Bool(false)],
+    );
     call(&mut rt, guard(), "AddPerk", vec![val(PERK, "Perk")]);
-    call(&mut rt, guard(), "SetCrimeFaction", vec![val(FACT_C, "Faction")]);
+    call(
+        &mut rt,
+        guard(),
+        "SetCrimeFaction",
+        vec![val(FACT_C, "Faction")],
+    );
     call(&mut rt, guard(), "EvaluatePackage", vec![]);
     call(&mut rt, obj(PAL, "Actor"), "Kill", vec![Value::None]);
     call(
         &mut rt,
         obj(FACT_A, "Faction"),
         "SetEnemy",
-        vec![val(FACT_C, "Faction"), Value::Bool(false), Value::Bool(false)],
+        vec![
+            val(FACT_C, "Faction"),
+            Value::Bool(false),
+            Value::Bool(false),
+        ],
     );
-    call(&mut rt, obj(HERO_NPC, "ActorBase"), "SetEssential", vec![Value::Bool(false)]);
+    call(
+        &mut rt,
+        obj(HERO_NPC, "ActorBase"),
+        "SetEssential",
+        vec![Value::Bool(false)],
+    );
     rt.package_changed(gid(GUARD), None, Some(gid(SPELL)));
-    call(&mut rt, obj(LOCKED_DOOR, "ObjectReference"), "Lock", vec![Value::Bool(false)]);
-    call(&mut rt, obj(PLAIN_DOOR, "ObjectReference"), "SetOpen", vec![Value::Bool(true)]);
-    call(&mut rt, obj(STATIC_REF, "ObjectReference"), "SetDestroyed", vec![Value::Bool(true)]);
-    call(&mut rt, obj(CHEST, "ObjectReference"), "BlockActivation", vec![Value::Bool(true)]);
-    call(&mut rt, obj(CHEST, "ObjectReference"), "SetNoFavorAllowed", vec![Value::Bool(true)]);
-    call(&mut rt, guard(), "IgnoreFriendlyHits", vec![Value::Bool(true)]);
+    call(
+        &mut rt,
+        obj(LOCKED_DOOR, "ObjectReference"),
+        "Lock",
+        vec![Value::Bool(false)],
+    );
+    call(
+        &mut rt,
+        obj(PLAIN_DOOR, "ObjectReference"),
+        "SetOpen",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut rt,
+        obj(STATIC_REF, "ObjectReference"),
+        "SetDestroyed",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut rt,
+        obj(CHEST, "ObjectReference"),
+        "BlockActivation",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut rt,
+        obj(CHEST, "ObjectReference"),
+        "SetNoFavorAllowed",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut rt,
+        guard(),
+        "IgnoreFriendlyHits",
+        vec![Value::Bool(true)],
+    );
     rt.set_reference_placement(gid(STATIC_REF), [5.0, 6.0, 7.0], [0.1, 0.2, 0.3]);
     rt.set_player_placement([10.0, 20.0, 30.0], [0.0, 0.0, 1.5]);
-    call(&mut rt, obj(FLST, "FormList"), "AddForm", vec![val(SPELL, "Spell")]);
+    call(
+        &mut rt,
+        obj(FLST, "FormList"),
+        "AddForm",
+        vec![val(SPELL, "Spell")],
+    );
     call(
         &mut rt,
         obj(LVLI, "LeveledItem"),
@@ -103,7 +197,12 @@ fn social_game() -> Runtime {
     );
     let watched = obj(WATCHED, "WatchScript");
     call(&mut rt, watched.clone(), "RegisterForSleep", vec![]);
-    call(&mut rt, watched, "AddInventoryEventFilter", vec![val(SPELL, "Spell")]);
+    call(
+        &mut rt,
+        watched,
+        "AddInventoryEventFilter",
+        vec![val(SPELL, "Spell")],
+    );
     rt
 }
 
@@ -133,7 +232,10 @@ fn round_trip(mut rt: Runtime, world: Arc<World<'static>>) {
     let bytes = sky_save::write(&save, world.load_order());
     let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
     assert_eq!(report, sky_save::ReadReport::default());
-    assert_eq!(back.runtime, save.runtime, "runtime state survives the bytes");
+    assert_eq!(
+        back.runtime, save.runtime,
+        "runtime state survives the bytes"
+    );
     assert_eq!(back.player, save.player);
     assert_eq!(back.info.description, "test");
     assert_eq!(back.info.game_days, 3.25);
@@ -142,7 +244,10 @@ fn round_trip(mut rt: Runtime, world: Arc<World<'static>>) {
 
     let (mut copy, _) = runtime_over(world);
     let r = copy.restore(&back.runtime);
-    assert_eq!(r.vm.stacks_dropped + r.vm.instances_dropped + r.refs_dropped, 0);
+    assert_eq!(
+        r.vm.stacks_dropped + r.vm.instances_dropped + r.refs_dropped,
+        0
+    );
     assert_eq!(copy.snapshot(), save.runtime);
     rt.take_messages();
     for _ in 0..8 {
@@ -190,12 +295,24 @@ fn forms_follow_their_plugin_to_a_new_load_order_position() {
     let (back, report) = sky_save::read(&bytes, moved.load_order()).expect("read");
     assert!(report.missing_plugins.is_empty());
     let at = |local| GlobalFormId::new(1, local);
-    assert!(back.runtime.quests.iter().any(|(q, _)| *q == at(START_QUEST)));
-    assert_eq!(back.player.map(|p| p.space), Some(Space::Interior(at(0x900))));
+    assert!(
+        back.runtime
+            .quests
+            .iter()
+            .any(|(q, _)| *q == at(START_QUEST))
+    );
+    assert_eq!(
+        back.player.map(|p| p.space),
+        Some(Space::Interior(at(0x900)))
+    );
 
     let (mut copy, _) = runtime_over(moved);
     let r = copy.restore(&back.runtime);
-    assert_eq!(r.vm.stacks_dropped + r.refs_dropped + r.globals_dropped, 0, "{r:?}");
+    assert_eq!(
+        r.vm.stacks_dropped + r.refs_dropped + r.globals_dropped,
+        0,
+        "{r:?}"
+    );
     let q = copy.quest(at(START_QUEST)).expect("quest");
     assert!(q.running && q.stage == 10 && q.objectives[&10].completed);
     assert_eq!(copy.global(at(GLOB)), Some(7.5));
@@ -276,5 +393,8 @@ fn a_suspended_play_and_wait_returns_after_a_load() {
     // The sound does not play on after a load: the wait returns.
     copy.take_sound_requests();
     copy.run_ops(1000);
-    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::Bool(true))));
+    assert!(matches!(
+        copy.vm_mut().take_result(id),
+        Some(Value::Bool(true))
+    ));
 }

@@ -232,11 +232,7 @@ impl Runtime {
     /// Copy the game state and the VM out. See the module docs.
     pub fn snapshot(&mut self) -> RuntimeSnapshot {
         let vm = self.vm().snapshot();
-        let mut attached: Vec<_> = self
-            .attached
-            .iter()
-            .map(|(&h, v)| (h, v.clone()))
-            .collect();
+        let mut attached: Vec<_> = self.attached.iter().map(|(&h, v)| (h, v.clone())).collect();
         attached.sort_unstable_by_key(|a| a.0);
         let fragments = self.fragments.iter().map(|&(id, q)| (id.0, q)).collect();
         let teleports = self.teleports.iter().copied().collect();

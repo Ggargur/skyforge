@@ -35,7 +35,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::link::{CompiledFn, FnId, Operand, lower};
 use crate::value::{ArrayRef, Handle, ObjRef, PStr, Value};
-use crate::vm::{Dest, Frame, InstId, Instance, ObjectEntry, Stack, StackId, StackStatus, Target, Vm, WaitClock};
+use crate::vm::{
+    Dest, Frame, InstId, Instance, Stack, StackId, StackStatus, Target, Vm, WaitClock,
+};
 
 /// A value inside a snapshot. Arrays are indices into
 /// [`VmSnapshot::arrays`].
@@ -315,7 +317,11 @@ impl Vm {
     /// The id of a compiled function (frames hold the `Arc`).
     fn fn_id(&self, f: &CompiledFn) -> FnId {
         let base = self.fn_base[f.class];
-        let end = self.fn_base.get(f.class + 1).copied().unwrap_or(self.functions.len());
+        let end = self
+            .fn_base
+            .get(f.class + 1)
+            .copied()
+            .unwrap_or(self.functions.len());
         (base..end.max(base))
             .find(|&i| std::ptr::eq(&*self.functions[i], f))
             .unwrap_or(base)
@@ -422,7 +428,11 @@ impl Vm {
             .class_id(&f.class)
             .map_err(|e| format!("script {} does not link: {e}", f.class))?;
         let base = self.fn_base[c];
-        let end = self.fn_base.get(c + 1).copied().unwrap_or(self.functions.len());
+        let end = self
+            .fn_base
+            .get(c + 1)
+            .copied()
+            .unwrap_or(self.functions.len());
         let id = base + f.index as usize;
         if id >= end || id >= self.functions.len() {
             return Err(format!("{}.{} is gone", f.class, f.name));
@@ -531,7 +541,7 @@ impl Vm {
             if native.is_none() && instances.is_empty() {
                 continue;
             }
-            let e = self.objects.entry(so.handle).or_insert_with(ObjectEntry::default);
+            let e = self.objects.entry(so.handle).or_default();
             e.native = e.native.or(native);
             for i in instances {
                 if !e.instances.contains(&i) {

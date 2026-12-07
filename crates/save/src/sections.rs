@@ -97,13 +97,12 @@ fn this(w: &mut Writer<'_>, t: &Option<(Handle, sky_papyrus::PStr)>) {
 }
 
 fn read_this(r: &mut Reader<'_>) -> Result<Option<(Handle, sky_papyrus::PStr)>> {
-    Ok(r
-        .opt(|r| {
-            let h = r.handle()?;
-            let c = r.pstr()?;
-            Ok(h.map(|h| (h, c)))
-        })?
-        .flatten())
+    Ok(r.opt(|r| {
+        let h = r.handle()?;
+        let c = r.pstr()?;
+        Ok(h.map(|h| (h, c)))
+    })?
+    .flatten())
 }
 
 fn dest(w: &mut Writer<'_>, d: SnapDest) {
@@ -439,14 +438,12 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         vec3(w, r.position);
         vec3(w, r.angle);
         w.opt_form(r.cell);
-        w.u8(
-            u8::from(r.activation_blocked)
-                | u8::from(r.locked) << 1
-                | u8::from(r.destroyed) << 2
-                | u8::from(r.no_favor_allowed) << 3
-                | u8::from(r.ignores_friendly_hits) << 4
-                | u8::from(r.dead) << 5,
-        );
+        w.u8(u8::from(r.activation_blocked)
+            | u8::from(r.locked) << 1
+            | u8::from(r.destroyed) << 2
+            | u8::from(r.no_favor_allowed) << 3
+            | u8::from(r.ignores_friendly_hits) << 4
+            | u8::from(r.dead) << 5);
         w.u8(r.lock_level);
         w.i32(r.open_state);
         w.opt_form(r.crime_faction);

@@ -20,10 +20,7 @@ fn val(local: u32, class: &str) -> Value {
 
 /// Restores `rt`'s snapshot into a fresh runtime over `world`; checks the
 /// copy's snapshot is the same, and returns it with its log.
-fn reload(
-    rt: &mut Runtime,
-    world: Arc<World<'static>>,
-) -> (Runtime, MemoryLog, RuntimeSnapshot) {
+fn reload(rt: &mut Runtime, world: Arc<World<'static>>) -> (Runtime, MemoryLog, RuntimeSnapshot) {
     let snap = rt.snapshot();
     let (mut copy, log) = runtime_over(world);
     let report = copy.restore(&snap);
@@ -58,23 +55,53 @@ fn quests_globals_timers_and_waiting_stacks_survive() {
     // Quest work: a stage with a fragment, an objective, the active flag.
     assert!(a.set_stage(gid(START_QUEST), 10));
     let quest = obj(START_QUEST, "Quest");
-    call(&mut a, quest.clone(), "SetObjectiveCompleted", vec![Value::Int(10), Value::Bool(true)]);
+    call(
+        &mut a,
+        quest.clone(),
+        "SetObjectiveCompleted",
+        vec![Value::Int(10), Value::Bool(true)],
+    );
     call(&mut a, quest.clone(), "SetActive", vec![Value::Bool(true)]);
     // Globals, a reference moved and turned, one disabled.
-    call(&mut a, obj(GLOB, "GlobalVariable"), "SetValue", vec![Value::Float(7.5)]);
+    call(
+        &mut a,
+        obj(GLOB, "GlobalVariable"),
+        "SetValue",
+        vec![Value::Float(7.5)],
+    );
     call(
         &mut a,
         obj(LEVER, "ObjectReference"),
         "SetPosition",
         vec![Value::Float(1.0), Value::Float(2.0), Value::Float(3.0)],
     );
-    call(&mut a, obj(BARE_LEVER, "ObjectReference"), "Disable", vec![Value::Bool(false)]);
+    call(
+        &mut a,
+        obj(BARE_LEVER, "ObjectReference"),
+        "Disable",
+        vec![Value::Bool(false)],
+    );
     // Update registrations on both clocks, a single one, user logs, randomness.
     let lever = obj(LEVER, "LeverScript");
-    call(&mut a, lever.clone(), "RegisterForUpdate", vec![Value::Float(1.0)]);
-    call(&mut a, lever.clone(), "RegisterForSingleUpdateGameTime", vec![Value::Float(0.6)]);
+    call(
+        &mut a,
+        lever.clone(),
+        "RegisterForUpdate",
+        vec![Value::Float(1.0)],
+    );
+    call(
+        &mut a,
+        lever.clone(),
+        "RegisterForSingleUpdateGameTime",
+        vec![Value::Float(0.6)],
+    );
     call_static(&mut a, "Debug", "OpenUserLog", vec![Value::from("mine")]);
-    call_static(&mut a, "Utility", "RandomInt", vec![Value::Int(0), Value::Int(100)]);
+    call_static(
+        &mut a,
+        "Utility",
+        "RandomInt",
+        vec![Value::Int(0), Value::Int(100)],
+    );
     // Stacks in flight: real-time and game-time waits.
     let wait = a
         .vm_mut()
@@ -101,7 +128,10 @@ fn quests_globals_timers_and_waiting_stacks_survive() {
     assert_eq!(b.global(gid(GLOB)), Some(7.5));
     assert_eq!(b.position(gid(LEVER)), Some([1.0, 2.0, 3.0]));
     assert!(b.is_disabled(gid(BARE_LEVER)));
-    assert_eq!(b.alias_ref(gid(START_QUEST), 0), a.alias_ref(gid(START_QUEST), 0));
+    assert_eq!(
+        b.alias_ref(gid(START_QUEST), 0),
+        a.alias_ref(gid(START_QUEST), 0)
+    );
     // Every restored reference is reported to the host.
     let changed = b.take_changed_references();
     assert!(changed.contains(&gid(LEVER)) && changed.contains(&gid(BARE_LEVER)));
@@ -122,33 +152,97 @@ fn actors_references_and_form_data_survive() {
     a.run_ops(1_000_000);
     use common::social::*;
     let guard = || obj(GUARD, "Actor");
-    call(&mut a, guard(), "SetFactionRank", vec![val(FACT_B, "Faction"), Value::Int(3)]);
-    call(&mut a, guard(), "RemoveFromFaction", vec![val(FACT_A, "Faction")]);
-    call(&mut a, guard(), "AddSpell", vec![val(OTHER_SPELL, "Spell"), Value::Bool(false)]);
+    call(
+        &mut a,
+        guard(),
+        "SetFactionRank",
+        vec![val(FACT_B, "Faction"), Value::Int(3)],
+    );
+    call(
+        &mut a,
+        guard(),
+        "RemoveFromFaction",
+        vec![val(FACT_A, "Faction")],
+    );
+    call(
+        &mut a,
+        guard(),
+        "AddSpell",
+        vec![val(OTHER_SPELL, "Spell"), Value::Bool(false)],
+    );
     call(&mut a, guard(), "AddPerk", vec![val(PERK, "Perk")]);
-    call(&mut a, guard(), "SetCrimeFaction", vec![val(FACT_C, "Faction")]);
+    call(
+        &mut a,
+        guard(),
+        "SetCrimeFaction",
+        vec![val(FACT_C, "Faction")],
+    );
     call(&mut a, guard(), "EvaluatePackage", vec![]);
     call(&mut a, obj(PAL, "Actor"), "Kill", vec![Value::None]);
     call(
         &mut a,
         val(FACT_A, "Faction").as_obj(),
         "SetEnemy",
-        vec![val(FACT_C, "Faction"), Value::Bool(false), Value::Bool(false)],
+        vec![
+            val(FACT_C, "Faction"),
+            Value::Bool(false),
+            Value::Bool(false),
+        ],
     );
-    call(&mut a, obj(HERO_NPC, "ActorBase"), "SetEssential", vec![Value::Bool(false)]);
+    call(
+        &mut a,
+        obj(HERO_NPC, "ActorBase"),
+        "SetEssential",
+        vec![Value::Bool(false)],
+    );
     a.package_changed(gid(GUARD), None, Some(gid(SPELL)));
     // References: locks, doors, destruction, activation, favor.
-    call(&mut a, obj(LOCKED_DOOR, "ObjectReference"), "Lock", vec![Value::Bool(false)]);
-    call(&mut a, obj(PLAIN_DOOR, "ObjectReference"), "SetOpen", vec![Value::Bool(true)]);
-    call(&mut a, obj(STATIC_REF, "ObjectReference"), "SetDestroyed", vec![Value::Bool(true)]);
-    call(&mut a, obj(CHEST, "ObjectReference"), "BlockActivation", vec![Value::Bool(true)]);
-    call(&mut a, obj(CHEST, "ObjectReference"), "SetNoFavorAllowed", vec![Value::Bool(true)]);
-    call(&mut a, obj(GUARD, "Actor"), "IgnoreFriendlyHits", vec![Value::Bool(true)]);
+    call(
+        &mut a,
+        obj(LOCKED_DOOR, "ObjectReference"),
+        "Lock",
+        vec![Value::Bool(false)],
+    );
+    call(
+        &mut a,
+        obj(PLAIN_DOOR, "ObjectReference"),
+        "SetOpen",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut a,
+        obj(STATIC_REF, "ObjectReference"),
+        "SetDestroyed",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut a,
+        obj(CHEST, "ObjectReference"),
+        "BlockActivation",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut a,
+        obj(CHEST, "ObjectReference"),
+        "SetNoFavorAllowed",
+        vec![Value::Bool(true)],
+    );
+    call(
+        &mut a,
+        obj(GUARD, "Actor"),
+        "IgnoreFriendlyHits",
+        vec![Value::Bool(true)],
+    );
     // The host moved clutter (physics) and the player.
     assert!(a.set_reference_placement(gid(STATIC_REF), [5.0, 6.0, 7.0], [0.1, 0.2, 0.3]));
     a.set_player_placement([10.0, 20.0, 30.0], [0.0, 0.0, 1.5]);
     // Lists, location data, registrations.
-    call(&mut a, obj(FLST, "FormList"), "AddForm", vec![val(SPELL, "Spell")]);
+    call(
+        &mut a,
+        obj(FLST, "FormList"),
+        "AddForm",
+        vec![val(SPELL, "Spell")],
+    );
     call(
         &mut a,
         obj(LVLI, "LeveledItem"),
@@ -163,7 +257,12 @@ fn actors_references_and_form_data_survive() {
     );
     let watched = obj(WATCHED, "WatchScript");
     call(&mut a, watched.clone(), "RegisterForSleep", vec![]);
-    call(&mut a, watched.clone(), "AddInventoryEventFilter", vec![val(SPELL, "Spell")]);
+    call(
+        &mut a,
+        watched.clone(),
+        "AddInventoryEventFilter",
+        vec![val(SPELL, "Spell")],
+    );
 
     let (b, _, snap) = reload(&mut a, world);
     assert!(!snap.actors.is_empty() && !snap.reactions.is_empty());
@@ -176,7 +275,10 @@ fn actors_references_and_form_data_survive() {
     assert_eq!(b.faction_reaction(gid(FACT_A), gid(FACT_C)), Some(1));
     let info = b.reference_info(gid(LOCKED_DOOR)).expect("door");
     assert!(!info.locked);
-    assert_eq!(b.reference_info(gid(PLAIN_DOOR)).map(|i| i.open_state), Some(1));
+    assert_eq!(
+        b.reference_info(gid(PLAIN_DOOR)).map(|i| i.open_state),
+        Some(1)
+    );
     assert_eq!(
         b.placement(gid(STATIC_REF)).map(|p| p.position),
         Some([5.0, 6.0, 7.0])
@@ -187,7 +289,10 @@ fn actors_references_and_form_data_survive() {
     );
     assert!(b.is_registered(watched.handle, "WatchScript", EventKind::Sleep));
     assert_eq!(b.form_list(gid(FLST)), a.form_list(gid(FLST)));
-    assert_eq!(b.leveled_additions(gid(LVLI)), a.leveled_additions(gid(LVLI)));
+    assert_eq!(
+        b.leveled_additions(gid(LVLI)),
+        a.leveled_additions(gid(LVLI))
+    );
 }
 
 #[test]
@@ -225,7 +330,12 @@ fn loaded_references_wait_for_the_host_to_load_them_again() {
     a.run_ops(1_000_000);
     a.reference_loaded(gid(LEVER));
     a.run_ops(1_000_000);
-    call(&mut a, obj(LEVER, "LeverScript"), "RegisterForUpdate", vec![Value::Float(0.1)]);
+    call(
+        &mut a,
+        obj(LEVER, "LeverScript"),
+        "RegisterForUpdate",
+        vec![Value::Float(0.1)],
+    );
     let snap = a.snapshot();
     assert_eq!(snap.loaded, vec![gid(LEVER)]);
     let (mut b, _) = runtime();
@@ -234,7 +344,10 @@ fn loaded_references_wait_for_the_host_to_load_them_again() {
     b.advance_time(Duration::from_secs(1), false, 0.0);
     b.run_ops(100_000);
     let msgs = |rt: &mut Runtime| format!("{:?}", rt.take_messages());
-    assert!(!msgs(&mut b).contains("lever update"), "paused while unloaded");
+    assert!(
+        !msgs(&mut b).contains("lever update"),
+        "paused while unloaded"
+    );
     let loaded = b.reference_loaded(gid(LEVER));
     assert_eq!(loaded.newly_attached, 0, "scripts came with the save");
     b.run_ops(100_000);

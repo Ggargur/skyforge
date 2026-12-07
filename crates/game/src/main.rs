@@ -63,6 +63,7 @@ use sky_game::lod::{LodConfig, LodStream};
 use sky_game::names::{DEFAULT_LANGUAGE, Names};
 use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
 use sky_game::pick::{CollisionRays, NoCollision};
+use sky_game::saves::{self, Loaded, Written};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::CellSetup;
 use sky_game::sink::SceneSink;
@@ -181,6 +182,33 @@ struct Args {
     /// built without the `audio-device` feature).
     #[arg(long)]
     no_audio: bool,
+    /// Where quicksaves (F5/F9) and autosaves (on going through a load
+    /// door) are kept.
+    #[arg(long, default_value = "saves")]
+    save_dir: PathBuf,
+    /// Press F5 (quicksave) at this presented frame (for timing runs).
+    #[arg(long)]
+    quicksave_at: Option<u64>,
+    /// Press F9 (quickload) at this presented frame (for timing runs).
+    #[arg(long)]
+    quickload_at: Option<u64>,
+    /// Do not autosave when going through a load door.
+    #[arg(long)]
+    no_autosave: bool,
+}
+
+/// Saving and loading (see [`sky_game::saves`]).
+struct Saves {
+    dir: PathBuf,
+    autosave: bool,
+    /// A save being written on a worker.
+    writing: Option<Receiver<Result<Written, String>>>,
+    /// A save being loaded on a worker.
+    loading: Option<Receiver<Result<Loaded, String>>>,
+    /// The next arrival comes from a load: no autosave for it.
+    loaded_trip: bool,
+    save_at: Option<u64>,
+    load_at: Option<u64>,
 }
 
 /// The script runtime's side of the viewer.
@@ -488,6 +516,7 @@ struct App {
     /// Sound: ambience, music, footsteps and the scripts' sounds.
     audio: Option<GameAudio<Engine>>,
     audio_backend: Backend,
+    saves: Saves,
     error: Option<anyhow::Error>,
 }
 
@@ -758,6 +787,13 @@ impl App {
         );
         if let Some(t) = &mut self.trip {
             t.swapped = Some((Instant::now(), a.prefetched));
+        }
+        if std::mem::take(&mut self.saves.loaded_trip) {
+            return;
+        }
+        if self.saves.autosave {
+            let path = saves::autosave_path(&self.saves.dir);
+            self.save(path, "autosave");
         }
     }
 
@@ -1311,6 +1347,16 @@ impl App {
         self.update_ai(dt);
         self.update_audio(dt);
         self.go();
+        self.poll_saves();
+        if self.saves.save_at.is_some_and(|n| self.total_frames >= n) {
+            self.saves.save_at = None;
+            let path = saves::quicksave_path(&self.saves.dir);
+            self.save(path, "quicksave");
+        }
+        if self.saves.load_at.is_some_and(|n| self.total_frames >= n) {
+            self.saves.load_at = None;
+            self.quickload();
+        }
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
         }
@@ -1546,6 +1592,189 @@ impl App {
         }
     }
 
+    /// Where the player is, for a save.
+    fn player_state(&self) -> Option<sky_save::PlayerState> {
+        let space = match self.travel.as_ref()?.current() {
+            SpaceKey::Interior(c) => sky_save::Space::Interior(c),
+            SpaceKey::Exterior(ws) => sky_save::Space::Exterior(ws),
+        };
+        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        Some(sky_save::PlayerState {
+            space,
+            position: feet.to_array(),
+            yaw: self.camera.yaw,
+            pitch: self.camera.pitch,
+            flying: self.rig.as_ref().is_none_or(|r| r.mode() == Mode::Fly),
+        })
+    }
+
+    /// Snapshots the game now and writes it to `path` on a worker.
+    fn save(&mut self, path: PathBuf, what: &str) {
+        if self.saves.writing.is_some() {
+            eprintln!("save: still writing the last one");
+            return;
+        }
+        let player = self.player_state();
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            eprintln!("save: scripts are off; nothing to save");
+            return;
+        };
+        let Some((save, snapshot)) = saves::capture(&mut sc.host, player, what) else {
+            eprintln!("save: the scripts are still starting");
+            return;
+        };
+        self.saves.writing = Some(saves::spawn_write(save, world, path, snapshot));
+    }
+
+    /// Starts loading the quicksave on a worker.
+    fn quickload(&mut self) {
+        if self.saves.loading.is_some() {
+            eprintln!("load: already loading");
+            return;
+        }
+        let (Some(sc), Some(world), Some(vfs)) =
+            (self.scripts.as_ref(), self.world.clone(), self.vfs.clone())
+        else {
+            eprintln!("load: scripts are off; nothing to load into");
+            return;
+        };
+        let path = saves::quicksave_path(&self.saves.dir);
+        if !path.exists() {
+            eprintln!("load: no quicksave at {}", path.display());
+            return;
+        }
+        self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone()));
+    }
+
+    /// Takes finished saves and loads from their workers.
+    fn poll_saves(&mut self) {
+        if let Some(rx) = &self.saves.writing {
+            match rx.try_recv() {
+                Ok(Ok(w)) => {
+                    let t = w.times;
+                    eprintln!(
+                        "save: {} ({:.1} KiB): snapshot {:.2?} (frame), encode {:.2?}, write {:.2?}",
+                        w.path.display(),
+                        t.bytes as f64 / 1024.0,
+                        t.snapshot,
+                        t.encode,
+                        t.write
+                    );
+                    self.saves.writing = None;
+                }
+                Ok(Err(e)) => {
+                    eprintln!("save failed: {e}");
+                    self.saves.writing = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => {
+                    eprintln!("save failed: the writer thread died");
+                    self.saves.writing = None;
+                }
+            }
+        }
+        let Some(rx) = &self.saves.loading else {
+            return;
+        };
+        let loaded = match rx.try_recv() {
+            Ok(Ok(l)) => l,
+            Ok(Err(e)) => {
+                eprintln!("load failed: {e}");
+                self.saves.loading = None;
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => {
+                eprintln!("load failed: the loader thread died");
+                self.saves.loading = None;
+                return;
+            }
+        };
+        self.saves.loading = None;
+        self.apply_load(loaded);
+    }
+
+    /// Swaps in a loaded save: the runtime, the clock and the player.
+    fn apply_load(&mut self, l: Loaded) {
+        let t = Instant::now();
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        sc.host.load_runtime(l.runtime, Some(l.info.game_days));
+        let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;
+        self.clock.hour = hour;
+        if let Some(sky) = self.sky.as_mut() {
+            sky.clock.hour = hour;
+        }
+        let swap = t.elapsed();
+        let lt = l.times;
+        eprintln!(
+            "load: {} ({:.1} KiB, {}): read {:.2?}, decode {:.2?}, restore {:.2?} (worker), swap {:.2?} (frame)",
+            l.path.display(),
+            lt.bytes as f64 / 1024.0,
+            l.info.description,
+            lt.read,
+            lt.decode,
+            lt.restore,
+            swap
+        );
+        if !l.report.missing_plugins.is_empty() || l.report.dropped_forms > 0 {
+            eprintln!(
+                "load: plugins missing {:?}, {} form references dropped",
+                l.report.missing_plugins, l.report.dropped_forms
+            );
+        }
+        let r = &l.restore;
+        if r.vm.stacks_dropped + r.vm.instances_dropped + r.refs_dropped > 0 {
+            eprintln!(
+                "load: {} stacks and {} script instances could not be restored, {} references dropped: {:?}",
+                r.vm.stacks_dropped, r.vm.instances_dropped, r.refs_dropped, r.vm.notes
+            );
+        }
+        if let Some(p) = l.player {
+            self.place_player(p);
+        }
+    }
+
+    /// Moves the player to a saved place, through a trip when it is in
+    /// another space.
+    fn place_player(&mut self, p: sky_save::PlayerState) {
+        use sky_game::doors::Destination;
+        let dest = match p.space {
+            sky_save::Space::Interior(cell) => Destination::Interior { cell },
+            sky_save::Space::Exterior(world) => Destination::Exterior {
+                world,
+                at: Vec3::from(p.position),
+            },
+        };
+        let rotation = [0.0, 0.0, std::f32::consts::FRAC_PI_2 - p.yaw];
+        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
+            return;
+        };
+        let host = self.scripts.as_mut().map(|s| &mut s.host);
+        let mut sink = PhysicsSink {
+            scene,
+            world: self.rig.as_mut().map(|r| &mut r.world),
+        };
+        let trip = travel.travel_to(dest, p.position, rotation, &mut sink, host, Instant::now());
+        self.saves.loaded_trip = true;
+        match trip {
+            Trip::Arrived(a) => {
+                self.arrive(*a);
+                self.camera.pitch = p.pitch;
+            }
+            Trip::Waiting => eprintln!("load: going to {:?}, fading out", p.space),
+            Trip::Nowhere => {
+                self.saves.loaded_trip = false;
+                eprintln!("load: the saved space {:?} cannot be shown", p.space);
+            }
+            Trip::Busy => {
+                self.saves.loaded_trip = false;
+                eprintln!("load: busy going through a door; the player stays");
+            }
+        }
+    }
+
     fn key(&mut self, code: KeyCode, pressed: bool, repeat: bool, el: &ActiveEventLoop) {
         let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
         match apply_key(&mut self.input, code, pressed, repeat, walking) {
@@ -1554,6 +1783,11 @@ impl App {
             KeyAction::ToggleFly => self.toggle_fly(),
             KeyAction::ToggleTorch => self.torch = !self.torch,
             KeyAction::Activate => self.activate = Some(Instant::now()),
+            KeyAction::QuickSave => {
+                let path = saves::quicksave_path(&self.saves.dir);
+                self.save(path, "quicksave");
+            }
+            KeyAction::QuickLoad => self.quickload(),
             KeyAction::Exit => el.exit(),
         }
     }
@@ -1798,6 +2032,15 @@ fn main() -> Result<()> {
             Backend::Null
         } else {
             Backend::Device
+        },
+        saves: Saves {
+            dir: args.save_dir,
+            autosave: !args.no_autosave,
+            writing: None,
+            loading: None,
+            loaded_trip: false,
+            save_at: args.quicksave_at,
+            load_at: args.quickload_at,
         },
         error: None,
     };

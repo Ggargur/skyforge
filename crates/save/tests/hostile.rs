@@ -17,7 +17,9 @@ fn sample() -> Vec<u8> {
     rt.run_ops(1_000_000);
     rt.set_stage(gid(START_QUEST), 10);
     let lever = ObjRef::new(form_handle(gid(LEVER)), "LeverScript");
-    let id = rt.vm_mut().call_method(lever, "RegisterForUpdate", vec![Value::Float(1.0)]);
+    let id = rt
+        .vm_mut()
+        .call_method(lever, "RegisterForUpdate", vec![Value::Float(1.0)]);
     rt.run_ops(10_000);
     rt.vm_mut().take_result(id);
     rt.vm_mut()
@@ -95,7 +97,10 @@ fn the_sample_loads() {
 fn every_truncation_is_an_error() {
     let bytes = sample();
     for n in 0..bytes.len() {
-        assert!(sky_save::read(&bytes[..n], world().load_order()).is_err(), "{n}");
+        assert!(
+            sky_save::read(&bytes[..n], world().load_order()).is_err(),
+            "{n}"
+        );
     }
 }
 
@@ -109,14 +114,23 @@ fn wrong_magic_version_and_checksums_are_refused() {
     assert_eq!(sky_save::read(&b, order).unwrap_err(), Error::NotASave);
     let mut b = bytes.clone();
     b[8..12].copy_from_slice(&99u32.to_le_bytes());
-    assert!(matches!(sky_save::read(&b, order), Err(Error::TooNew { found: 99, .. })));
+    assert!(matches!(
+        sky_save::read(&b, order),
+        Err(Error::TooNew { found: 99, .. })
+    ));
     let mut b = bytes.clone();
     b[30] ^= 0x40;
-    assert_eq!(sky_save::read(&b, order).unwrap_err(), Error::Checksum("header"));
+    assert_eq!(
+        sky_save::read(&b, order).unwrap_err(),
+        Error::Checksum("header")
+    );
     let mut b = bytes.clone();
     let last = b.len() - 1;
     b[last] ^= 1;
-    assert_eq!(sky_save::read(&b, order).unwrap_err(), Error::Checksum("body"));
+    assert_eq!(
+        sky_save::read(&b, order).unwrap_err(),
+        Error::Checksum("body")
+    );
 }
 
 #[test]
@@ -127,12 +141,18 @@ fn huge_declared_sizes_are_refused_before_allocating() {
     // A header length of 4 GiB.
     let mut b = bytes.clone();
     b[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(matches!(sky_save::read(&b, w.load_order()), Err(Error::TooLarge { .. })));
+    assert!(matches!(
+        sky_save::read(&b, w.load_order()),
+        Err(Error::TooLarge { .. })
+    ));
     // A body claiming 2^60 bytes, compressed or not.
     let at = head.len();
     let mut b = bytes.clone();
     b[at..at + 8].copy_from_slice(&(1u64 << 60).to_le_bytes());
-    assert!(matches!(sky_save::read(&b, w.load_order()), Err(Error::TooLarge { .. })));
+    assert!(matches!(
+        sky_save::read(&b, w.load_order()),
+        Err(Error::TooLarge { .. })
+    ));
     // A tiny body claiming 400 MiB uncompressed: within the cap, but not
     // what LZ4 can make of so few bytes.
     let mut b = bytes.clone();

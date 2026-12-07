@@ -149,7 +149,10 @@ fn restored_vm_continues_exactly_like_the_original() {
     }
     assert_eq!(*notes_a.lock().unwrap(), ["3", "4", "5", "6"]);
     assert_eq!(*notes_a.lock().unwrap(), *notes_b.lock().unwrap());
-    let count = |vm: &Vm| vm.get_variable(Handle(5), "Ticker", "count").map(|v| v.to_int());
+    let count = |vm: &Vm| {
+        vm.get_variable(Handle(5), "Ticker", "count")
+            .map(|v| v.to_int())
+    };
     assert_eq!(count(&a), Some(6));
     assert_eq!(count(&b), Some(6));
     assert_eq!(a.snapshot(), b.snapshot());
@@ -185,7 +188,10 @@ fn changed_script_drops_its_stacks_but_keeps_variables_by_name() {
     let get = |v: &str| b.get_variable(Handle(5), "Ticker", v);
     assert!(matches!(get("count"), Some(Value::Int(2))));
     assert!(matches!(get("newcomer"), Some(Value::Float(f)) if f == 2.5));
-    let label = |vm: &Vm| vm.get_variable(Handle(5), "Ticker", "label").map(|v| v.to_pstring());
+    let label = |vm: &Vm| {
+        vm.get_variable(Handle(5), "Ticker", "label")
+            .map(|v| v.to_pstring())
+    };
     assert_eq!(label(&b), label(&a));
 }
 
@@ -311,7 +317,7 @@ fn mutate(s: &mut VmSnapshot, r: &mut Rng) {
         _ => {
             for i in &mut s.instances {
                 i.blocks.reverse();
-                i.freed = r.next() % 2 == 0;
+                i.freed = r.next().is_multiple_of(2);
                 i.handle = Handle(u64::from(n));
             }
         }
