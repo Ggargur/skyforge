@@ -473,8 +473,34 @@ impl ProcTree {
             if conds.iter().all(evaluable) {
                 return conds.is_empty() || pass(conds);
             }
-            let conds: Vec<Cond> = conds.iter().filter(|c| evaluable(c)).cloned().collect();
-            UNEVALUABLE_PASS && (conds.is_empty() || pass(&conds))
+            // OR binds tighter than AND (a term flagged OR joins the
+            // next): each OR group passes on any term that can be
+            // evaluated and passes; a group of none of those, as
+            // [`UNEVALUABLE_PASS`] says.
+            let mut start = 0;
+            while start < conds.len() {
+                let end = conds[start..]
+                    .iter()
+                    .position(|c| !c.or)
+                    .map_or(conds.len(), |k| start + k + 1);
+                let group = &conds[start..end];
+                let mut known = group.iter().filter(|c| evaluable(c)).peekable();
+                let passed = if known.peek().is_none() {
+                    UNEVALUABLE_PASS
+                } else {
+                    known.any(|c| {
+                        pass(&[Cond {
+                            or: false,
+                            ..c.clone()
+                        }])
+                    }) || (UNEVALUABLE_PASS && group.iter().any(|c| !evaluable(c)))
+                };
+                if !passed {
+                    return false;
+                }
+                start = end;
+            }
+            true
         };
         match self.nodes.get(node)? {
             TreeNode::Procedure { conditions, choice } => ok(conditions, pass).then_some(*choice),
@@ -760,6 +786,64 @@ mod tests {
             Procedure("Wait"),
         ];
         assert_eq!(timers(&two), [false, true, false]);
+    }
+
+    /// Branch conditions: a term on package data is not evaluated, but
+    /// the terms OR'd with it are; AND'd with it, the branch does not run.
+    #[test]
+    fn a_branch_runs_on_the_other_terms_of_an_or() {
+        use TreeBranch::{Composite, Procedure};
+        let choice = |k| Choice {
+            procedure: k,
+            location: None,
+            target: None,
+            allow: Allow::default(),
+        };
+        let data = Cond {
+            run_on: sky_records::condition::RunOn::PackageData,
+            ..cond()
+        };
+        let or = Cond { or: true, ..cond() };
+        let tree = |conds: Vec<Cond>| {
+            ProcTree::build(
+                &[
+                    (
+                        Composite {
+                            kind: "Stacked",
+                            children: 2,
+                        },
+                        Vec::new(),
+                    ),
+                    (Procedure("Sit"), conds),
+                    (Procedure("Sandbox"), Vec::new()),
+                ],
+                vec![choice(ProcedureKind::Sit), choice(ProcedureKind::Sandbox)],
+            )
+            .expect("tree")
+        };
+        let chosen = |t: &ProcTree, passes: bool| {
+            let mut pass = |c: &[Cond]| {
+                assert!(c.iter().all(evaluable), "asked about package data");
+                passes
+            };
+            t.choose(&mut pass, 0).map(|c| c.procedure.clone())
+        };
+        // A OR data: A decides.
+        let t = tree(vec![or.clone(), data.clone()]);
+        assert_eq!(chosen(&t, true), Some(ProcedureKind::Sit));
+        assert_eq!(chosen(&t, false), Some(ProcedureKind::Sandbox));
+        // data OR A: the same.
+        let t = tree(vec![
+            Cond {
+                or: true,
+                ..data.clone()
+            },
+            cond(),
+        ]);
+        assert_eq!(chosen(&t, true), Some(ProcedureKind::Sit));
+        // A AND data: data is not known, the branch does not run.
+        let t = tree(vec![cond(), data]);
+        assert_eq!(chosen(&t, true), Some(ProcedureKind::Sandbox));
     }
 
     #[test]

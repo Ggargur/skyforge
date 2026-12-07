@@ -349,6 +349,9 @@ pub struct Trip {
     speed: f32,
     /// When the runtime was last told where it is.
     told: f32,
+    /// Whether it is in a cell shown (it walks on through the shown
+    /// cells it started in; coming into one, it shows).
+    shown: bool,
 }
 
 impl Trip {
@@ -604,6 +607,11 @@ impl LiveAi {
     }
 
     /// Where an actor out of its record's space is.
+    /// Spaces whose load doors the AI knows.
+    pub fn doors_known(&self) -> usize {
+        self.graph.len()
+    }
+
     pub fn away(&self, actor: GlobalFormId) -> Option<Away> {
         self.away.get(&actor).copied().filter(|w| w.out)
     }
@@ -790,7 +798,15 @@ impl LiveAi {
     fn drop_cell(&mut self, cell: GlobalFormId) {
         self.active.remove(&cell);
         self.pending.remove(&cell);
-        self.held.retain(|c| c.0 != cell);
+        let (gone, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|c| c.0 == cell);
+        self.held = held;
+        for (_, read) in gone {
+            if let Some(c) = read {
+                self.keep_doors(c.doors);
+            }
+        }
         // Visitors keep where they got to (the runtime has it); actors at
         // home stay offstage, their package chosen offscreen.
         for a in self.driver.ai.actors() {
@@ -841,9 +857,21 @@ impl LiveAi {
     fn poll_reads(&mut self) {
         while let Ok((cell, read)) = self.results.try_recv() {
             if !self.pending.remove(&cell) || !self.active.contains_key(&cell) {
+                // The cell went: its doors are still worth knowing (the
+                // worker will not read those spaces again).
+                if let Some(c) = read {
+                    self.keep_doors(c.doors);
+                }
                 continue;
             }
             self.held.push((cell, read));
+        }
+    }
+
+    /// Adds the load doors a cell read brought.
+    fn keep_doors(&mut self, doors: Vec<(SpaceKey, Vec<crate::routes::Door>)>) {
+        for (space, d) in doors {
+            self.graph.add(space, d);
         }
     }
 
@@ -981,9 +1009,7 @@ impl LiveAi {
         self.cell_actors.insert(cell, ids);
         // Visitors may start in it now.
         self.dirty = true;
-        for (space, doors) in c.doors {
-            self.graph.add(space, doors);
-        }
+        self.keep_doors(c.doors);
         self.driver.add_cell(CellAi {
             cell,
             navmeshes: c.navmeshes,
@@ -1547,6 +1573,10 @@ impl LiveAi {
             },
         );
         let speed = self.cfg.capsule.movement.walk.forward.max(1.0);
+        let shown = self
+            .away
+            .get(&actor)
+            .is_some_and(|w| self.shown_cell(world, w).is_some());
         self.trips.insert(
             actor,
             Trip {
@@ -1554,6 +1584,7 @@ impl LiveAi {
                 at: from,
                 speed,
                 told: self.clock,
+                shown,
             },
         );
         self.dirty = true;
@@ -1604,9 +1635,13 @@ impl LiveAi {
             let here = self.here == Some(space);
             let shown = here && self.shown_cell(world, &w).is_some();
             let seen = self.in_view(w.at);
-            // Into the cells shown: through a door, or where unseen.
-            let arrive = shown && (crossed || !seen);
-            if !(arrive || done) || (done && shown && seen && !crossed) {
+            // Into the cells shown through a door, or where unseen; one
+            // that set out in a shown cell walks on through it (it left
+            // there for elsewhere) unless it ends there.
+            let entered = !trip.shown || done;
+            let arrive = shown && (crossed || (entered && !seen));
+            trip.shown = shown;
+            if !arrive {
                 if done && !shown {
                     // At its place offstage.
                     continue;

@@ -236,12 +236,16 @@ impl FurnitureSet {
 
     /// Sets the furniture of `cell` (replacing what it had).
     pub fn set_cell(&mut self, cell: GlobalFormId, items: Vec<Furniture>) {
-        self.remove_cell(cell);
+        // Read again: who sits on furniture still there keeps sitting.
+        for id in self.cells.remove(&cell).unwrap_or_default() {
+            self.items.remove(&id);
+        }
         let ids = items.iter().map(|f| f.reference).collect();
         for f in items {
             self.items.insert(f.reference, f);
         }
         self.cells.insert(cell, ids);
+        self.release_lost();
     }
 
     /// Drops `cell`'s furniture; its users let go.
@@ -249,6 +253,11 @@ impl FurnitureSet {
         for id in self.cells.remove(&cell).unwrap_or_default() {
             self.items.remove(&id);
         }
+        self.release_lost();
+    }
+
+    /// Users of markers no longer there let go.
+    fn release_lost(&mut self) {
         let gone: Vec<GlobalFormId> = self
             .seats
             .iter()
@@ -374,6 +383,35 @@ impl FurnitureSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cell read again keeps who sits where (on furniture still there).
+    #[test]
+    fn reading_a_cell_again_keeps_its_users() {
+        let place = |id: u32, x: f32| Furniture {
+            reference: GlobalFormId::new(0, id),
+            markers: vec![Marker::new(
+                Vec3::new(x, 0.0, 0.0),
+                0.0,
+                MarkerUse::Sit,
+                Side::Front,
+            )],
+            bedroll: false,
+            wait: 0.0,
+        };
+        let cell = GlobalFormId::new(0, 0x100);
+        let (a, b) = (GlobalFormId::new(0, 0x77), GlobalFormId::new(0, 0x78));
+        let mut set = FurnitureSet::new();
+        set.set_cell(cell, vec![place(1, 0.0), place(2, 100.0)]);
+        let seat = |f: u32| Seat {
+            furniture: GlobalFormId::new(0, f),
+            marker: 0,
+        };
+        assert!(set.reserve(seat(1), a));
+        assert!(set.reserve(seat(2), b));
+        set.set_cell(cell, vec![place(1, 0.0)]);
+        assert_eq!(set.user(seat(1)), Some(a));
+        assert_eq!(set.seat_of(b), None, "its chair is gone");
+    }
 
     fn gid(n: u32) -> GlobalFormId {
         GlobalFormId::new(0, n)

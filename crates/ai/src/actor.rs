@@ -474,6 +474,11 @@ impl Ai {
     /// stop such a walk). It ends on arrival, or when the walk fails.
     pub fn detour(&mut self, reference: GlobalFormId, goal: Option<Vec3>) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if a.detour != goal {
+                a.mover = None;
+                a.search = None;
+                a.status = MoveStatus::Idle;
+            }
             a.detour = goal;
         }
     }
@@ -739,7 +744,12 @@ fn tick_actor(
             place_ref: a.place_ref,
             gait,
             allow,
-            status: a.status,
+            // A detour's walk is not the procedure's.
+            status: if a.detour.is_some() {
+                MoveStatus::Idle
+            } else {
+                a.status
+            },
             nav: f.nav,
             furniture,
             links: &mut HostLinks { host },
@@ -834,7 +844,9 @@ fn tick_actor(
                                         expanded: 0,
                                     });
                                 } else {
-                                    m.path_failed();
+                                    // The navmesh does not change in the
+                                    // meantime: asking again is no use.
+                                    m.give_up();
                                 }
                             }
                         }
@@ -859,14 +871,15 @@ fn tick_actor(
                         want_gait = gait;
                         a.status = MoveStatus::Moving;
                     }
-                    Steer::Stop => {
-                        a.status = MoveStatus::Arrived;
+                    Steer::Stop | Steer::Failed if a.detour.is_some() => {
+                        // The detour is over; the procedure walks on.
                         a.detour = None;
+                        a.mover = None;
+                        a.search = None;
+                        a.status = MoveStatus::Idle;
                     }
-                    Steer::Failed => {
-                        a.status = MoveStatus::Failed;
-                        a.detour = None;
-                    }
+                    Steer::Stop => a.status = MoveStatus::Arrived,
+                    Steer::Failed => a.status = MoveStatus::Failed,
                     Steer::Repath => a.status = MoveStatus::Moving,
                 }
             }

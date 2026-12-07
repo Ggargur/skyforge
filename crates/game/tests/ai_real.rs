@@ -738,21 +738,37 @@ fn renders_npcs_on_furniture() {
         scene.update(&mut renderer, 0);
         let a = driver.ai.actor(who).expect("actor");
         let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
-        // In front and a little to the side, looking down at it.
-        let side = Vec3::new(-facing.y, facing.x, 0.0);
-        let off = (facing + side * 0.6).normalize();
-        let camera = FlyCamera {
-            position: a.feet() + off * 150.0 + Vec3::Z * 140.0,
-            yaw: (-off.y).atan2(-off.x),
-            pitch: -0.55,
-            ..FlyCamera::default()
+        let lying = a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep);
+        let camera = if lying {
+            // From above, the marker's heading pointing up the picture:
+            // the head lies toward the top or the bottom.
+            FlyCamera {
+                position: a.feet() - facing * 30.0 + Vec3::Z * 150.0,
+                yaw: a.yaw(),
+                pitch: -1.35,
+                ..FlyCamera::default()
+            }
+        } else {
+            // In front and a little to the side, looking down at it.
+            let side = Vec3::new(-facing.y, facing.x, 0.0);
+            let off = (facing + side * 0.6).normalize();
+            FlyCamera {
+                position: a.feet() + off * 150.0 + Vec3::Z * 140.0,
+                yaw: (-off.y).atan2(-off.x),
+                pitch: -0.55,
+                ..FlyCamera::default()
+            }
         };
+        // Brighter than the inn at night, to see the pose.
+        let mut lighting = setup.lighting.clone();
+        lighting.ambient_cube = None;
+        lighting.ambient = lighting.ambient.max(Vec3::splat(0.75));
         let plan = scene.frame_plan(camera.position);
         renderer.render(
             &target.view,
             SIZE,
             &camera,
-            &setup.lighting,
+            &lighting,
             &plan,
             wgpu::Color::BLACK,
         );

@@ -197,6 +197,36 @@ fn records_with_floor() -> CellReader {
     })
 }
 
+/// [`records`] whose inn read also brings the load doors around it, as
+/// [`LiveAi::for_world`]'s reader does (`delay`: the read takes that
+/// long).
+fn records_with_doors(delay: Duration) -> CellReader {
+    let world = doors_world().expect("door fixture");
+    world.prepare_lookups();
+    let world = std::sync::Mutex::new(world);
+    Arc::new(move |cell: GlobalFormId| {
+        let inn = cell == gid(fx::INN);
+        let doors = if inn {
+            std::thread::sleep(delay);
+            let w = world.lock().ok()?;
+            let spaces = [
+                SpaceKey::Interior(gid(fx::INN)),
+                SpaceKey::Exterior(gid(fx::TOWN)),
+            ];
+            sky_game::routes::explore(&w, &mut sky_game::routes::SpaceGraph::new(), spaces, 48)
+        } else {
+            Vec::new()
+        };
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: if inn { vec![innkeeper()] } else { Vec::new() },
+            doors,
+            furniture: Vec::new(),
+        })
+    })
+}
+
 fn live(reader: CellReader, patience: f32) -> LiveAi {
     LiveAi::new(
         LiveConfig {
@@ -852,4 +882,91 @@ fn out_of_patience_and_seen_she_walks_out_of_view_first() {
     // (`last` is a frame before she went: at the edge of the view.)
     assert!(last.x < 5.0, "she went in view: {last}");
     assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77 review: far from the player she leaves for her bed in town
+/// and walks there offstage (through the inn's door), without coming
+/// back to run in the inn on the way.
+#[test]
+fn far_from_the_player_she_walks_to_bed_offstage_without_flickering() {
+    let mut g = Game::with(21.99, records_with_doors(Duration::ZERO));
+    g.player = Vec3::new(9000.0, 0.0, 0.0);
+    g.until(|g| g.running());
+    g.until(|g| g.ai.doors_known() > 0);
+    g.until(|g| !g.running());
+    assert_ne!(g.position(), Some(BED), "she walks, she does not jump");
+    let mut back = 0;
+    for _ in 0..600 {
+        g.frame();
+        if g.running() {
+            back += 1;
+        }
+        if g.position() == Some(BED) {
+            break;
+        }
+    }
+    assert_eq!(back, 0, "ran again in the inn {back} frames");
+    assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77 review: no door she can reach, patience out and unseen,
+/// she goes, with the doors read, and gets to her bed.
+#[test]
+fn with_no_reachable_door_she_walks_to_bed_once_unseen() {
+    let mut g = Game::build(21.99, records_with_doors(Duration::ZERO), false, 1.0);
+    g.player = Vec3::new(0.0, -2000.0, 0.0);
+    g.view = -Vec3::Y;
+    g.until(|g| g.running());
+    g.until(|g| g.ai.doors_known() > 0);
+    g.until(|g| !g.running());
+    assert_ne!(g.position(), Some(BED), "she walks, she does not jump");
+    let mut back = 0;
+    for _ in 0..600 {
+        g.frame();
+        if g.running() {
+            back += 1;
+        }
+        if g.position() == Some(BED) {
+            break;
+        }
+    }
+    assert_eq!(back, 0, "ran again in the inn {back} frames");
+    assert_eq!(g.position(), Some(BED));
+}
+
+/// Issue #77 review: a cell read that arrives after the cell went still
+/// teaches the AI its doors.
+#[test]
+fn the_doors_of_a_read_dropped_on_arrival_are_kept() {
+    let mut g = Game::with(10.0, records_with_doors(Duration::from_millis(300)));
+    g.frame();
+    g.go_to_town();
+    g.until(|g| g.ai.doors_known() > 0);
+}
+
+/// Issue #77 review: a visitor in the shown town, far from the player,
+/// leaves for work in the inn and walks there offstage without coming
+/// back to run in town on the way.
+#[test]
+fn a_far_visitor_walks_home_offstage_without_flickering() {
+    let mut g = Game::with(5.9, records_with_doors(Duration::ZERO));
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.until(|g| g.ai.doors_known() > 0);
+    g.go_to_town();
+    g.player = IN_TOWN + Vec3::new(9000.0, 0.0, 0.0);
+    g.until(|g| g.running());
+    g.until(|g| !g.running());
+    assert_ne!(g.position(), Some(BAR), "she walks, she does not jump");
+    let mut back = 0;
+    for _ in 0..600 {
+        g.frame();
+        if g.running() {
+            back += 1;
+        }
+        if g.position() == Some(BAR) {
+            break;
+        }
+    }
+    assert_eq!(back, 0, "ran again in town {back} frames");
+    assert_eq!(g.position(), Some(BAR));
 }

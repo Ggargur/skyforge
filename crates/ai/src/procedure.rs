@@ -28,7 +28,13 @@
 //!   (the package's place); at an idle marker stand for its idle time
 //!   facing its heading. A chain that loops goes round; at the end of
 //!   one that does not, a repeatable patrol walks back along it, else the
-//!   actor stands at the end.
+//!   actor stands at the end. After [`SEAT_TRIES`] failed walks in a row
+//!   it stands.
+//!
+//! A walk to a marker that fails is tried again after a short wait, up
+//! to [`SEAT_TRIES`] in a row. A marker whose entry is off the navmesh
+//! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
+//! of its entry in plan view.
 //! - Escort: walk to the centre, waiting (facing the target) while the
 //!   target is farther than [`ESCORT_WAIT`] until it comes within
 //!   [`ESCORT_RESUME`].
@@ -69,6 +75,11 @@ pub const MIN_RADIUS: f32 = 128.0;
 pub const MIN_TOLERANCE: f32 = 48.0;
 /// How near a marker's entry point counts as there.
 pub const ENTRY_TOLERANCE: f32 = 24.0;
+/// A marker whose entry is off the navmesh (up on a cart's bench, say)
+/// is taken from this near its entry in plan view.
+pub const USE_REACH: f32 = 64.0;
+/// An entry this far above or below the navmesh under it is off it.
+pub const ENTRY_STEP: f32 = 48.0;
 /// Follow: start moving beyond this distance from the target.
 pub const FOLLOW_FAR: f32 = 384.0;
 /// Follow: run beyond this distance.
@@ -244,9 +255,11 @@ pub struct Procedure {
     patrol: Option<Patrol>,
     /// The marker it last held (a sandboxing actor moves on to another).
     last: Option<Seat>,
-    /// Markers it failed to reach (it stops trying after
-    /// [`SEAT_TRIES`]).
+    /// Walks that failed in a row (to markers, along a patrol); it stops
+    /// trying after [`SEAT_TRIES`].
     tries: u8,
+    /// A walk to a seat failed: look for one again after the wait.
+    seek_again: bool,
 }
 
 /// Failed walks to a marker before a procedure does without.
@@ -275,6 +288,7 @@ impl Procedure {
             patrol: None,
             last: None,
             tries: 0,
+            seek_again: false,
         }
     }
 
@@ -374,24 +388,13 @@ impl Procedure {
                         self.phase = Phase::Sleeping;
                         Order::Stand
                     }
-                    Then::Use { seat, hold } => {
-                        let kind = i.furniture.marker(seat).map(|m| m.kind);
-                        match kind {
-                            Some(kind) if !failed && i.furniture.reserve(seat, i.actor) => {
-                                self.phase = Phase::Using {
-                                    seat,
-                                    kind,
-                                    left: hold,
-                                };
-                                Order::Use(seat)
-                            }
-                            _ => {
-                                i.furniture.release(i.actor);
-                                // Try again after a while.
-                                self.tries = self.tries.saturating_add(1);
-                                self.idle(i.rng, (1.0, 3.0))
-                            }
-                        }
+                    Then::Use { seat, hold } if !failed => self.sit_down(i, seat, hold),
+                    Then::Use { .. } => {
+                        i.furniture.release(i.actor);
+                        // Try again after a while.
+                        self.tries = self.tries.saturating_add(1);
+                        self.seek_again = true;
+                        self.idle(i.rng, (1.0, 3.0))
                     }
                     Then::Patrolled(_) if failed => {
                         // Again from the start after a while, a few times.
@@ -402,15 +405,55 @@ impl Procedure {
                             self.idle(i.rng, (1.0, 3.0))
                         }
                     }
-                    Then::Patrolled(marker) => self.patrol_arrived(i, marker),
+                    Then::Patrolled(marker) => {
+                        self.tries = 0;
+                        self.patrol_arrived(i, marker)
+                    }
                     _ => self.stand(),
                 })
             }
-            _ => Some(Order::Go {
-                goal,
-                gait,
-                tolerance,
-            }),
+            _ => {
+                // A marker whose entry is off the navmesh is taken from
+                // beside it: the walk there ends short of it.
+                if let Then::Use { seat, hold } = then
+                    && let Some(m) = i.furniture.marker(seat)
+                {
+                    let off = (m.entry.z - goal.z).abs() > ENTRY_STEP
+                        || m.entry.truncate().distance(goal.truncate()) > ENTRY_TOLERANCE;
+                    if off && i.at.truncate().distance(m.entry.truncate()) <= USE_REACH {
+                        return Some(self.sit_down(i, seat, hold));
+                    }
+                }
+                Some(Order::Go {
+                    goal,
+                    gait,
+                    tolerance,
+                })
+            }
+        }
+    }
+
+    /// At a marker's entry: takes it (or, taken meanwhile, waits and
+    /// looks again).
+    fn sit_down(&mut self, i: &mut ProcInput<'_>, seat: Seat, hold: Option<f32>) -> Order {
+        let kind = i.furniture.marker(seat).map(|m| m.kind);
+        match kind {
+            Some(kind) if i.furniture.reserve(seat, i.actor) => {
+                self.tries = 0;
+                self.seek_again = false;
+                self.phase = Phase::Using {
+                    seat,
+                    kind,
+                    left: hold,
+                };
+                Order::Use(seat)
+            }
+            _ => {
+                i.furniture.release(i.actor);
+                self.tries = self.tries.saturating_add(1);
+                self.seek_again = true;
+                self.idle(i.rng, (1.0, 3.0))
+            }
         }
     }
 
@@ -558,6 +601,13 @@ impl Procedure {
     }
 
     fn eat(&mut self, i: &mut ProcInput<'_>) -> Order {
+        // After a failed walk to a seat, the wait over, look again.
+        if self.seek_again {
+            if let Some(o) = self.retry(i) {
+                return o;
+            }
+            self.seek_again = false;
+        }
         if self.seeking()
             && let Some(centre) = i.centre
         {
@@ -945,6 +995,11 @@ mod tests {
         place_ref: Option<GlobalFormId>,
         allow: Allow,
         area: f32,
+        /// Walks do not move it (it is against something).
+        frozen: bool,
+        /// Every this many walks fails (0: none do).
+        fail_every: u32,
+        walks: u32,
     }
 
     impl Sim {
@@ -961,6 +1016,9 @@ mod tests {
                 place_ref: None,
                 allow: Allow::default(),
                 area: 1024.0,
+                frozen: false,
+                fail_every: 0,
+                walks: 0,
             }
         }
 
@@ -999,9 +1057,17 @@ mod tests {
                 Order::Go {
                     goal, tolerance, ..
                 } => {
+                    if self.goal.is_none_or(|(g, _)| g.distance(goal) > 1.0) {
+                        self.walks += 1;
+                    }
                     self.goal = Some((goal, tolerance));
                     let to = goal - self.at;
-                    if to.truncate().length() <= tolerance {
+                    if self.fail_every > 0 && self.walks.is_multiple_of(self.fail_every) {
+                        self.status = MoveStatus::Failed;
+                        self.goal = None;
+                    } else if self.frozen {
+                        self.status = MoveStatus::Moving;
+                    } else if to.truncate().length() <= tolerance {
                         self.status = MoveStatus::Arrived;
                     } else {
                         self.at += to.normalize_or_zero() * to.length().min(10.0);
@@ -1233,6 +1299,87 @@ mod tests {
             ));
         }
         assert_eq!(p.activity(), Activity::Standing);
+    }
+
+    /// A seat up on a cart's bench: its entry is off the navmesh, and
+    /// the actor walking to it is stopped by the cart short of it. Close
+    /// to it in plan view, it takes the seat.
+    #[test]
+    fn a_seat_up_off_the_navmesh_is_taken_from_beside_it() {
+        let mut sim = Sim::new(Vec3::new(0.0, 0.0, 0.0));
+        let mut bench = chair(1, Vec3::new(112.0, 0.0, 138.0), MarkerUse::Sit);
+        bench.markers[0].entry = Vec3::new(48.0, 0.0, 138.0);
+        sim.furniture.set_cell(gid(0x100), vec![bench]);
+        sim.frozen = true;
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        let mut o = Order::Stand;
+        for _ in 0..20 {
+            o = sim.tick(&mut p, Some(Vec3::new(112.0, 0.0, 138.0)), 0.0, None);
+        }
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
+        // Far from it (in plan view), it walks on.
+        let mut sim = Sim::new(Vec3::new(-600.0, 0.0, 0.0));
+        let mut bench = chair(1, Vec3::new(112.0, 0.0, 138.0), MarkerUse::Sit);
+        bench.markers[0].entry = Vec3::new(48.0, 0.0, 138.0);
+        sim.furniture.set_cell(gid(0x100), vec![bench]);
+        sim.frozen = true;
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        for _ in 0..20 {
+            let o = sim.tick(&mut p, Some(Vec3::new(112.0, 0.0, 138.0)), 0.0, None);
+            assert!(matches!(o, Order::Go { .. }), "{o:?}");
+        }
+    }
+
+    /// A walk that fails now and then (crowds, doors) does not end a
+    /// patrol: only failures in a row do.
+    #[test]
+    fn a_patrol_keeps_going_past_occasional_failures() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let pts = [
+            Vec3::new(200.0, 0.0, 0.0),
+            Vec3::new(400.0, 0.0, 0.0),
+            Vec3::new(400.0, 300.0, 0.0),
+        ];
+        sim.links.0.insert(gid(10), (pts[0], Some(gid(11))));
+        sim.links.0.insert(gid(11), (pts[1], Some(gid(12))));
+        sim.links.0.insert(gid(12), (pts[2], Some(gid(10))));
+        sim.place_ref = Some(gid(10));
+        sim.fail_every = 10;
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        for _ in 0..30_000 {
+            sim.tick(&mut p, None, 0.0, None);
+        }
+        assert!(sim.walks > 100, "{} walks", sim.walks);
+        assert_ne!(p.activity(), Activity::Standing);
+    }
+
+    /// Eat looks for a seat again after a walk to one failed.
+    #[test]
+    fn eat_tries_a_seat_again_after_a_failed_walk() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![chair(1, Vec3::new(200.0, 100.0, 0.0), MarkerUse::Sit)],
+        );
+        sim.fail_every = 1;
+        let mut p = Procedure::new(ProcedureKind::Eat);
+        for _ in 0..5 {
+            sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+        }
+        sim.fail_every = 0;
+        let mut o = Order::Stand;
+        for _ in 0..2000 {
+            o = sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+            if matches!(o, Order::Use(_)) {
+                break;
+            }
+        }
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
+        // And holds it while the package runs (not a sandbox's while).
+        for _ in 0..1000 {
+            o = sim.tick(&mut p, Some(Vec3::ZERO), 300.0, None);
+        }
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
     }
 
     #[test]

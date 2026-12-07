@@ -586,3 +586,84 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
     assert_eq!(a.centre(), Some(CELL_DOOR));
     assert!(a.feet().distance(CELL_DOOR) < 64.0, "{:?}", a.feet());
 }
+
+/// A walk the game asks for ([`Ai::detour`]) ends without the procedure
+/// taking its arrival for its own: an actor bound for a chair far off
+/// does not sit down where the detour ends, it walks on to the chair.
+#[test]
+fn a_detour_s_arrival_is_not_the_procedure_s() {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let chair = Vec3::new(2400.0, 2400.0, 0.0);
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            wait: 0.0,
+        }],
+    );
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages = vec![Package {
+        id: gid(0x203),
+        edid: "SitAtTheBar".into(),
+        procedure: ProcedureKind::Sit,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(BAR)),
+            radius: 300.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+    }];
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), chair)]),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    for _ in 0..30 {
+        tick(&mut ai);
+    }
+    let aside = Vec3::new(1300.0, 1500.0, 0.0);
+    ai.detour(gid(0x50), Some(aside));
+    let mut ticks = 0;
+    while ai.on_detour(gid(0x50)) {
+        tick(&mut ai);
+        ticks += 1;
+        assert!(ticks < 60 * 20, "the detour never ended");
+    }
+    for _ in 0..5 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert!(a.using().is_none(), "sat down at the detour's end");
+    assert!(a.feet().distance(aside) < 200.0, "{:?}", a.feet());
+    for _ in 0..60 * 60 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert!(
+        a.using().is_some(),
+        "never reached the chair: {:?}",
+        a.feet()
+    );
+}
