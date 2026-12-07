@@ -1,0 +1,23 @@
+[package]
+name = "sky-audio"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Sound engine: WAV/XWM/FUZ decoding, a mixer with 3D attenuation, and null/device output"
+
+[dependencies]
+thiserror = { workspace = true }
+# WMA v2 decoding for xWMA (LGPL-2.1-or-later, compatible with this GPL-3.0
+# workspace); pure Rust, no dependencies.
+karbon-audio-lgpl = { version = "0.3.4", features = ["wma"] }
+
+# Output to the sound device (on Linux this needs ALSA's headers,
+# libasound2-dev). Without it the engine falls back to the null output.
+cpal = { version = "0.18.2", optional = true }
+
+[features]
+default = []
+device = ["dep:cpal"]
+
+[dev-dependencies]
+sky-bsa = { path = "../bsa" }
