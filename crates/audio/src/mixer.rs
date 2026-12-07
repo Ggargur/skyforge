@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::time::Instant;
 
 use crate::clip::Clip;
@@ -107,6 +107,8 @@ pub struct StreamSource {
     pub channels: usize,
     pub sample_rate: u32,
     buf: Vec<f32>,
+    /// Spent blocks go back to the decode thread for reuse.
+    recycle: Option<SyncSender<Vec<f32>>>,
     /// Frame index of `buf[0]` in the stream.
     base: usize,
     /// The frame before `buf[0]` (for interpolation across blocks).
@@ -121,10 +123,18 @@ impl StreamSource {
             channels: channels.clamp(1, 2),
             sample_rate,
             buf: Vec::new(),
+            recycle: None,
             base: 0,
             prev: [0.0; 2],
             ended: false,
         }
+    }
+
+    /// Sends spent blocks to `tx` (the decode thread's pool) instead of
+    /// freeing them on the output thread.
+    pub fn with_recycle(mut self, tx: SyncSender<Vec<f32>>) -> StreamSource {
+        self.recycle = Some(tx);
+        self
     }
 
     fn buf_frames(&self) -> usize {
@@ -145,7 +155,10 @@ impl StreamSource {
                         self.prev = frame_of(&self.buf, self.channels, n - 1);
                         self.base += n;
                     }
-                    self.buf = block;
+                    let spent = std::mem::replace(&mut self.buf, block);
+                    if let Some(r) = self.recycle.as_ref().filter(|_| spent.capacity() > 0) {
+                        let _ = r.try_send(spent);
+                    }
                 }
                 Err(TryRecvError::Empty) => return false,
                 Err(TryRecvError::Disconnected) => self.ended = true,
@@ -234,6 +247,9 @@ pub struct MixStats {
     pub max_nanos: AtomicU64,
     pub voices: AtomicU64,
     pub underruns: AtomicU64,
+    /// The sound device failed after it started; mixing goes on without
+    /// output.
+    pub device_lost: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -265,7 +281,15 @@ pub struct Mixer {
     rx: Receiver<Command>,
     events: Sender<MixEvent>,
     stats: Arc<MixStats>,
+    /// Where finished voices' sources go to be freed off this thread.
+    trash: Option<Sender<Source>>,
+    /// Per-block scratch, kept so rendering does not allocate.
+    gains_scratch: Vec<[f32; 2]>,
+    finished: Vec<VoiceId>,
 }
+
+/// Voices preallocated for (more grow the list once).
+const VOICES: usize = 256;
 
 impl Mixer {
     pub fn new(
@@ -276,12 +300,28 @@ impl Mixer {
     ) -> Mixer {
         Mixer {
             rate: rate.max(1),
-            voices: Vec::new(),
+            voices: Vec::with_capacity(VOICES),
             listener: Listener::default(),
             categories: HashMap::new(),
             rx,
             events,
             stats,
+            trash: None,
+            gains_scratch: Vec::with_capacity(VOICES),
+            finished: Vec::with_capacity(VOICES),
+        }
+    }
+
+    /// Sends the sources of finished voices to `tx` to be dropped there
+    /// (a last clip reference can free megabytes).
+    pub fn with_trash(mut self, tx: Sender<Source>) -> Mixer {
+        self.trash = Some(tx);
+        self
+    }
+
+    fn discard(&self, source: Source) {
+        if let Some(t) = &self.trash {
+            let _ = t.send(source);
         }
     }
 
@@ -340,8 +380,9 @@ impl Mixer {
                     .insert(category, Category { volume, paused });
             }
             Command::StopAll => {
-                for v in self.voices.drain(..) {
+                while let Some(v) = self.voices.pop() {
                     let _ = self.events.send(MixEvent::Finished(v.id));
+                    self.discard(v.source);
                 }
             }
         }
@@ -392,10 +433,13 @@ impl Mixer {
         }
         out.fill(0.0);
         let frames = out.len() / 2;
-        let mut finished = Vec::new();
+        let mut finished = std::mem::take(&mut self.finished);
+        finished.clear();
         let mut underruns = 0u64;
-        let gains: Vec<[f32; 2]> = self.voices.iter().map(|v| self.gains(v)).collect();
-        for (v, target) in self.voices.iter_mut().zip(gains) {
+        let mut gains = std::mem::take(&mut self.gains_scratch);
+        gains.clear();
+        gains.extend(self.voices.iter().map(|v| self.gains(v)));
+        for (v, &target) in self.voices.iter_mut().zip(&gains) {
             if self
                 .categories
                 .get(&v.params.category)
@@ -477,12 +521,20 @@ impl Mixer {
                 finished.push(v.id);
             }
         }
+        self.gains_scratch = gains;
         if !finished.is_empty() {
-            self.voices.retain(|v| !finished.contains(&v.id));
-            for id in finished {
-                let _ = self.events.send(MixEvent::Finished(id));
+            let mut i = 0;
+            while i < self.voices.len() {
+                if finished.contains(&self.voices[i].id) {
+                    let v = self.voices.swap_remove(i);
+                    let _ = self.events.send(MixEvent::Finished(v.id));
+                    self.discard(v.source);
+                } else {
+                    i += 1;
+                }
             }
         }
+        self.finished = finished;
         let ns = t0.elapsed().as_nanos() as u64;
         let s = &self.stats;
         s.blocks.fetch_add(1, Ordering::Relaxed);
@@ -561,6 +613,49 @@ mod tests {
         let out = render(&mut m, 20);
         assert!((out[0] - 0.25).abs() < 1e-6 && out[2 * 10] == 0.0);
         assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(7)));
+    }
+
+    #[test]
+    fn finished_sources_are_freed_off_the_output_thread() {
+        let (m, tx, ev) = mixer(100);
+        let (ttx, trash) = channel();
+        let mut m = m.with_trash(ttx);
+        let samples = Arc::new(Clip {
+            sample_rate: 100,
+            channels: 1,
+            samples: vec![0.5; 10],
+        });
+        tx.send(Command::Play {
+            id: 1,
+            source: Source::Clip(samples.clone()),
+            params: PlayParams::default(),
+        })
+        .unwrap();
+        drop(samples);
+        render(&mut m, 20);
+        assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(1)));
+        let Ok(Source::Clip(c)) = trash.try_recv() else {
+            panic!("the source goes to the trash")
+        };
+        assert_eq!(Arc::strong_count(&c), 1, "the last reference left");
+    }
+
+    #[test]
+    fn spent_stream_blocks_go_back_to_the_decoder() {
+        let (mut m, tx, _ev) = mixer(100);
+        let (btx, brx) = sync_channel(4);
+        let (back, pool) = sync_channel(4);
+        let s = StreamSource::new(brx, 1, 100).with_recycle(back);
+        btx.send(vec![0.5; 10]).unwrap();
+        btx.send(vec![0.5; 10]).unwrap();
+        tx.send(Command::Play {
+            id: 1,
+            source: Source::Stream(Box::new(s)),
+            params: PlayParams::default(),
+        })
+        .unwrap();
+        render(&mut m, 15);
+        assert_eq!(pool.try_recv().map(|b| b.len()), Ok(10));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use sky_audio::{PlayParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 
-use super::bank::{MUSIC_CATEGORY, MusicType, SoundBank, Track};
+use super::bank::{Lookup, MUSIC_CATEGORY, MusicType, SoundBank, Track};
 use super::{AudioOut, Rng};
 
 /// Linear gain of music.
@@ -103,24 +103,38 @@ impl Music {
             return;
         }
         let pick = if p.kind.in_order() {
-            let i = p.next % p.kind.tracks.len();
-            p.next = i + 1;
-            i
+            p.next % p.kind.tracks.len()
         } else {
             rng.below(p.kind.tracks.len())
         };
+        let mut track = p.kind.tracks[pick];
+        // The pick is spent once a track (or nothing) is chosen; a record
+        // still being read leaves it for the next frame.
+        p.next = pick + 1;
         p.played += 1;
-        let mut track = Some(p.kind.tracks[pick]);
         for _ in 0..PALETTE_DEPTH {
-            let Some(t) = track.and_then(|t| bank.track(t)) else {
-                p.wait = TRACK_GAP;
-                return;
+            let t = match bank.lookup_track(track) {
+                Lookup::Ready(t) => t,
+                // Read on the reader thread: try again next frame (the
+                // order index is not spent).
+                Lookup::Pending => {
+                    p.next = pick;
+                    p.played -= 1;
+                    return;
+                }
+                Lookup::Missing => {
+                    p.wait = TRACK_GAP;
+                    break;
+                }
             };
             match &*t {
                 Track::Palette { tracks } if !tracks.is_empty() => {
-                    track = Some(tracks[rng.below(tracks.len())]);
+                    track = tracks[rng.below(tracks.len())];
                 }
-                Track::Palette { .. } => break,
+                Track::Palette { .. } => {
+                    p.wait = TRACK_GAP;
+                    return;
+                }
                 Track::Silent { duration } => {
                     p.wait = duration.max(TRACK_GAP);
                     return;

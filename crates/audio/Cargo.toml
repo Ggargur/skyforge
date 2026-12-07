@@ -9,7 +9,7 @@ description = "Sound engine: WAV/XWM/FUZ decoding, a mixer with 3D attenuation, 
 thiserror = { workspace = true }
 # WMA v2 decoding for xWMA (LGPL-2.1-or-later, compatible with this GPL-3.0
 # workspace); pure Rust, no dependencies.
-karbon-audio-lgpl = { version = "0.3.4", features = ["wma"] }
+karbon-audio-lgpl = { version = "=0.3.4", features = ["wma"] }
 
 # Output to the sound device (on Linux this needs ALSA's headers,
 # libasound2-dev). Without it the engine falls back to the null output.

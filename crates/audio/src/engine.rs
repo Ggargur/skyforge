@@ -106,8 +106,21 @@ enum Loaded {
     Failed(String),
 }
 
-struct Job {
-    path: String,
+enum Job {
+    /// Read and decode (or probe for streaming) a file.
+    Load { path: String },
+    /// Open a stream's decoder and start its decode thread.
+    Stream {
+        id: VoiceId,
+        bytes: Arc<[u8]>,
+        looping: bool,
+    },
+}
+
+/// What a loader sends back.
+enum Done {
+    Loaded(String, Loaded),
+    Stream(VoiceId, Result<StreamSource, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,7 +145,12 @@ pub struct Engine {
     manual: Option<Mixer>,
     output: Option<Output>,
     jobs: Option<Sender<Job>>,
-    loaded: Receiver<(String, Loaded)>,
+    loaded: Receiver<Done>,
+    /// Voices whose stream a loader is opening.
+    opening: HashMap<VoiceId, Pending>,
+    /// Sources of finished voices, dropped here instead of on the output
+    /// thread.
+    trash: Receiver<Source>,
     loaders: Vec<JoinHandle<()>>,
     waiting: HashMap<String, Vec<Pending>>,
     voices: HashMap<VoiceId, State>,
@@ -164,6 +182,7 @@ impl Engine {
     pub fn new(config: EngineConfig, reader: Reader) -> Engine {
         let (mut tx, rx) = channel();
         let (etx, events) = channel();
+        let (trash_tx, trash) = channel();
         let mix_stats = Arc::new(MixStats::default());
         let mut backend = config.backend;
         let mut sample_rate = config.sample_rate;
@@ -171,7 +190,12 @@ impl Engine {
         let mut output = None;
         let mut rx = Some(rx);
         if backend == Backend::Device {
-            match device_output(rx.take().unwrap(), etx.clone(), mix_stats.clone()) {
+            match device_output(
+                rx.take().unwrap(),
+                etx.clone(),
+                mix_stats.clone(),
+                trash_tx.clone(),
+            ) {
                 Ok((o, rate)) => {
                     output = Some(o);
                     sample_rate = rate;
@@ -187,16 +211,15 @@ impl Engine {
         }
         match backend {
             Backend::Null => {
-                let m = Mixer::new(sample_rate, rx.take().unwrap(), etx, mix_stats.clone());
+                let m = Mixer::new(sample_rate, rx.take().unwrap(), etx, mix_stats.clone())
+                    .with_trash(trash_tx);
                 output = Some(null_output(m));
             }
             Backend::Manual => {
-                manual = Some(Mixer::new(
-                    sample_rate,
-                    rx.take().unwrap(),
-                    etx,
-                    mix_stats.clone(),
-                ));
+                manual = Some(
+                    Mixer::new(sample_rate, rx.take().unwrap(), etx, mix_stats.clone())
+                        .with_trash(trash_tx),
+                );
             }
             Backend::Device => {}
         }
@@ -231,6 +254,8 @@ impl Engine {
             output,
             jobs: Some(jobs_tx),
             loaded,
+            opening: HashMap::new(),
+            trash,
             loaders,
             waiting: HashMap::new(),
             voices: HashMap::new(),
@@ -242,9 +267,14 @@ impl Engine {
         }
     }
 
-    /// The backend in use (after any fallback).
+    /// The backend in use (after any fallback, also a device lost while
+    /// running).
     pub fn backend(&self) -> Backend {
-        self.backend
+        if self.mix_stats.device_lost.load(Ordering::Relaxed) {
+            Backend::Null
+        } else {
+            self.backend
+        }
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -273,7 +303,7 @@ impl Engine {
             .or_default()
             .push(Pending { id, params });
         if first && let Some(jobs) = &self.jobs {
-            let _ = jobs.send(Job { path: key });
+            let _ = jobs.send(Job::Load { path: key });
         }
         id
     }
@@ -288,6 +318,7 @@ impl Engine {
                 for list in self.waiting.values_mut() {
                     list.retain(|p| p.id != id);
                 }
+                self.opening.remove(&id);
                 self.voices.remove(&id);
                 self.stopped_early.push(id);
             }
@@ -314,6 +345,9 @@ impl Engine {
     fn pending_mut(&mut self, id: VoiceId) -> Option<&mut Pending> {
         if self.voices.get(&id) != Some(&State::Loading) {
             return None;
+        }
+        if self.opening.contains_key(&id) {
+            return self.opening.get_mut(&id);
         }
         self.waiting
             .values_mut()
@@ -345,7 +379,30 @@ impl Engine {
     /// Moves loaded sounds to the mixer and collects finished voices.
     pub fn update(&mut self) -> Vec<Event> {
         let mut out: Vec<Event> = self.stopped_early.drain(..).map(Event::Finished).collect();
-        while let Ok((key, loaded)) = self.loaded.try_recv() {
+        while self.trash.try_recv().is_ok() {}
+        while let Ok(done) = self.loaded.try_recv() {
+            let (key, loaded) = match done {
+                Done::Loaded(key, loaded) => (key, loaded),
+                Done::Stream(id, result) => {
+                    let Some(p) = self.opening.remove(&id) else {
+                        continue; // Stopped meanwhile: the stream ends.
+                    };
+                    match result {
+                        Ok(s) => {
+                            self.stats.streams += 1;
+                            let mut params = p.params;
+                            params.looping = false; // The stream thread loops.
+                            self.start(Pending { id, params }, Source::Stream(Box::new(s)));
+                        }
+                        Err(e) => {
+                            self.stats.failures += 1;
+                            self.voices.remove(&id);
+                            out.push(Event::Failed(id, e));
+                        }
+                    }
+                    continue;
+                }
+            };
             let waiting = self.waiting.remove(&key).unwrap_or_default();
             match loaded {
                 Loaded::Clip(clip, took) => {
@@ -361,22 +418,17 @@ impl Engine {
                     }
                 }
                 Loaded::Stream(bytes) => {
+                    // The decoder opens on a loader thread (a long WAV
+                    // decodes whole there).
                     for p in waiting {
-                        match spawn_stream(bytes.clone(), p.params.looping) {
-                            Ok(s) => {
-                                self.stats.streams += 1;
-                                let mut params = p.params;
-                                params.looping = false; // The stream thread loops.
-                                self.start(
-                                    Pending { id: p.id, params },
-                                    Source::Stream(Box::new(s)),
-                                );
-                            }
-                            Err(e) => {
-                                self.stats.failures += 1;
-                                self.voices.remove(&p.id);
-                                out.push(Event::Failed(p.id, e));
-                            }
+                        let job = Job::Stream {
+                            id: p.id,
+                            bytes: bytes.clone(),
+                            looping: p.params.looping,
+                        };
+                        self.opening.insert(p.id, p);
+                        if let Some(jobs) = &self.jobs {
+                            let _ = jobs.send(job);
                         }
                     }
                 }
@@ -441,7 +493,7 @@ impl Engine {
         let mut events = Vec::new();
         loop {
             events.extend(self.update());
-            if self.waiting.is_empty() || Instant::now() > end {
+            if (self.waiting.is_empty() && self.opening.is_empty()) || Instant::now() > end {
                 return events;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -476,7 +528,7 @@ impl Drop for Engine {
 
 fn loader(
     jobs: Arc<Mutex<Receiver<Job>>>,
-    done: Sender<(String, Loaded)>,
+    done: Sender<Done>,
     reader: Reader,
     stream_seconds: f64,
 ) {
@@ -486,21 +538,43 @@ fn loader(
             rx.recv()
         };
         let Ok(job) = job else { return };
-        let t = Instant::now();
-        let result = match reader(&job.path) {
-            None => Loaded::Failed("file not found".into()),
-            Some(bytes) => match probe(&bytes) {
-                Err(e) => Loaded::Failed(e.to_string()),
-                Ok(info) if info.seconds() > stream_seconds => Loaded::Stream(Arc::from(bytes)),
-                Ok(_) => match crate::clip::decode(&bytes) {
-                    Ok(c) => Loaded::Clip(Arc::new(c), t.elapsed()),
-                    Err(e) => Loaded::Failed(e.to_string()),
-                },
-            },
+        // A decoder (or reader) that panics on a bad file fails that file
+        // only; the loader goes on with the queue.
+        let result = match job {
+            Job::Load { path } => {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    load(&reader, &path, stream_seconds)
+                }))
+                .unwrap_or_else(|_| Loaded::Failed("the decoder panicked".into()));
+                Done::Loaded(path, r)
+            }
+            Job::Stream { id, bytes, looping } => {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    spawn_stream(bytes, looping)
+                }))
+                .unwrap_or_else(|_| Err("the decoder panicked".into()));
+                Done::Stream(id, r)
+            }
         };
-        if done.send((job.path, result)).is_err() {
+        if done.send(result).is_err() {
             return;
         }
+    }
+}
+
+/// Reads `path` and decodes it, or keeps its bytes for streaming.
+fn load(reader: &Reader, path: &str, stream_seconds: f64) -> Loaded {
+    let t = Instant::now();
+    match reader(path) {
+        None => Loaded::Failed("file not found".into()),
+        Some(bytes) => match probe(&bytes) {
+            Err(e) => Loaded::Failed(e.to_string()),
+            Ok(info) if info.seconds() > stream_seconds => Loaded::Stream(Arc::from(bytes)),
+            Ok(_) => match crate::clip::decode(&bytes) {
+                Ok(c) => Loaded::Clip(Arc::new(c), t.elapsed()),
+                Err(e) => Loaded::Failed(e.to_string()),
+            },
+        },
     }
 }
 
@@ -514,6 +588,15 @@ fn spawn_stream(bytes: Arc<[u8]>, looping: bool) -> Result<StreamSource, String>
     let mut dec = Decoder::open(bytes).map_err(|e| e.to_string())?;
     let (channels, rate) = (dec.channels(), dec.sample_rate());
     let (tx, rx) = sync_channel::<Vec<f32>>(STREAM_AHEAD);
+    // Blocks the mixer is done with come back here to be filled again.
+    let (back, pool) = sync_channel::<Vec<f32>>(STREAM_AHEAD + 2);
+    let fresh = move || match pool.try_recv() {
+        Ok(mut b) => {
+            b.clear();
+            b
+        }
+        Err(_) => Vec::with_capacity(STREAM_BLOCK * channels * 2),
+    };
     std::thread::Builder::new()
         .name("audio-stream".into())
         .spawn(move || {
@@ -526,10 +609,7 @@ fn spawn_stream(bytes: Arc<[u8]>, looping: bool) -> Result<StreamSource, String>
                     Ok(false) | Err(_) => break,
                 }
                 if block.len() >= STREAM_BLOCK * channels {
-                    let full = std::mem::replace(
-                        &mut block,
-                        Vec::with_capacity(STREAM_BLOCK * channels * 2),
-                    );
+                    let full = std::mem::replace(&mut block, fresh());
                     if tx.send(full).is_err() {
                         return;
                     }
@@ -540,7 +620,7 @@ fn spawn_stream(bytes: Arc<[u8]>, looping: bool) -> Result<StreamSource, String>
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(StreamSource::new(rx, channels, rate))
+    Ok(StreamSource::new(rx, channels, rate).with_recycle(back))
 }
 
 /// Block length of the null output.
@@ -552,23 +632,8 @@ fn null_output(mut mixer: Mixer) -> Output {
     let thread = std::thread::Builder::new()
         .name("audio-null".into())
         .spawn(move || {
-            let rate = f64::from(mixer.sample_rate());
-            let start = Instant::now();
-            let mut mixed = 0u64;
-            let mut buf = Vec::new();
-            while !flag.load(Ordering::Relaxed) {
-                let due = (start.elapsed().as_secs_f64() * rate) as u64;
-                // Catch up in blocks of at most 10 ms (after a stall, at
-                // most 100 ms is mixed; the rest is skipped).
-                let want = due.saturating_sub(mixed).min((rate * 0.1) as u64);
-                mixed = mixed.max(due - want);
-                if want > 0 {
-                    buf.resize(want as usize * 2, 0.0);
-                    mixer.render(&mut buf);
-                    mixed += want;
-                }
-                std::thread::sleep(NULL_BLOCK);
-            }
+            let rate = mixer.sample_rate();
+            run_realtime(rate, &flag, |buf| mixer.render(buf));
         })
         .expect("spawn audio null output");
     Output {
@@ -577,10 +642,38 @@ fn null_output(mut mixer: Mixer) -> Output {
     }
 }
 
+/// Calls `render` with stereo buffers in real time at `rate` until
+/// `stop`: the null output, and a device's after it failed.
+pub(crate) fn run_realtime(rate: u32, stop: &AtomicBool, mut render: impl FnMut(&mut [f32])) {
+    let rate = f64::from(rate.max(1));
+    let start = Instant::now();
+    let mut mixed = 0u64;
+    let most = (rate * 0.1) as u64;
+    // Room for the largest catch-up block, so mixing never allocates.
+    let mut buf = vec![0.0f32; most as usize * 2 + 2];
+    while !stop.load(Ordering::Relaxed) {
+        let due = (start.elapsed().as_secs_f64() * rate) as u64;
+        // Catch up in blocks of at most 10 ms (after a stall, at most
+        // 100 ms is mixed; the rest is skipped).
+        let want = due.saturating_sub(mixed).min(most);
+        mixed = mixed.max(due - want);
+        if want > 0 {
+            render(&mut buf[..want as usize * 2]);
+            mixed += want;
+        }
+        std::thread::sleep(NULL_BLOCK);
+    }
+}
+
 type DeviceResult = Result<(Output, u32), String>;
 
 #[cfg(not(feature = "device"))]
-fn device_output(_: Receiver<Command>, _: Sender<MixEvent>, _: Arc<MixStats>) -> DeviceResult {
+fn device_output(
+    _: Receiver<Command>,
+    _: Sender<MixEvent>,
+    _: Arc<MixStats>,
+    _: Sender<Source>,
+) -> DeviceResult {
     Err("built without the `device` feature".into())
 }
 
@@ -589,8 +682,9 @@ fn device_output(
     rx: Receiver<Command>,
     events: Sender<MixEvent>,
     stats: Arc<MixStats>,
+    trash: Sender<Source>,
 ) -> DeviceResult {
-    crate::device::open(rx, events, stats).map(|(stop, thread, rate)| {
+    crate::device::open(rx, events, stats, trash).map(|(stop, thread, rate)| {
         (
             Output {
                 stop,
@@ -675,6 +769,67 @@ mod tests {
                 .any(|x| matches!(x, Event::Failed(i, _) if *i == b))
         );
         assert_eq!(e.active_voices(), 0);
+    }
+
+    #[test]
+    fn a_panicking_load_fails_its_file_and_the_loader_goes_on() {
+        let reader: Reader = Arc::new(|p: &str| match p {
+            "sound/boom.wav" => panic!("hostile file"),
+            "sound/a.wav" => Some(wav(&[16384; 100], 100)),
+            _ => None,
+        });
+        let mut e = Engine::new(
+            EngineConfig {
+                backend: Backend::Manual,
+                sample_rate: 100,
+                loader_threads: 1,
+                ..Default::default()
+            },
+            reader,
+        );
+        let bad = e.play("sound/boom.wav", PlayParams::default());
+        let good = e.play("sound/a.wav", PlayParams::default());
+        let ev = e.wait_loaded(Duration::from_secs(5));
+        assert!(
+            ev.iter()
+                .any(|x| matches!(x, Event::Failed(i, m) if *i == bad && m.contains("panicked")))
+        );
+        assert!(e.is_active(good), "the next file still loads");
+        assert!(e.render(10).iter().any(|s| *s > 0.1));
+    }
+
+    #[test]
+    fn stream_decoders_open_on_the_loaders() {
+        // 2 minutes at 48 kHz: decoding it takes far longer than a frame.
+        let long = Arc::new(wav(&vec![8192; 48_000 * 120], 48_000));
+        let t = Instant::now();
+        crate::clip::decode(&long).unwrap();
+        let decode = t.elapsed();
+        let bytes = long.clone();
+        let mut e = Engine::new(
+            EngineConfig {
+                backend: Backend::Manual,
+                sample_rate: 48_000,
+                stream_seconds: 10.0,
+                ..Default::default()
+            },
+            Arc::new(move |_: &str| Some(bytes.to_vec())),
+        );
+        let id = e.play("sound/long.wav", PlayParams::default());
+        let mut in_update = Duration::ZERO;
+        let end = Instant::now() + Duration::from_secs(30);
+        while e.stats().streams == 0 && Instant::now() < end {
+            let t = Instant::now();
+            e.update();
+            in_update += t.elapsed();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(e.stats().streams, 1);
+        assert!(e.is_active(id));
+        assert!(
+            in_update * 4 < decode,
+            "{in_update:?} in update against {decode:?} to decode"
+        );
     }
 
     #[test]

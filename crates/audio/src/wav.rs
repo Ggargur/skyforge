@@ -274,6 +274,9 @@ fn ms_coefficients(f: &WaveFormat) -> Result<Vec<(i32, i32)>> {
     })
 }
 
+/// The largest MS ADPCM step (FFmpeg's `INT_MAX / 768`).
+const MS_DELTA_MAX: i32 = i32::MAX / 768;
+
 /// One MS ADPCM block: predictor indices for every channel, then the
 /// deltas, then sample 1s, then sample 2s (all `i16`); sample 2 is output
 /// first. Nibbles are high first, channels alternating per nibble.
@@ -312,7 +315,9 @@ fn ms_block(b: &[u8], ch: usize, coefs: &[(i32, i32)], out: &mut Vec<i16>) -> Re
             let new = (pred + signed * delta[c]).clamp(-32768, 32767);
             s2[c] = s1[c];
             s1[c] = new;
-            delta[c] = ((MS_ADAPT[usize::from(n)] * delta[c]) >> 8).max(16);
+            // FFmpeg's bounds: at least 16, at most `i32::MAX / 768` so
+            // the next adaptation cannot overflow.
+            delta[c] = ((MS_ADAPT[usize::from(n)] * delta[c]) >> 8).clamp(16, MS_DELTA_MAX);
             out.push(new as i16);
             c = (c + 1) % ch;
         }
@@ -324,6 +329,23 @@ fn ms_block(b: &[u8], ch: usize, coefs: &[(i32, i32)], out: &mut Vec<i16>) -> Re
 mod tests {
     use super::*;
     use crate::riff::riff;
+
+    #[test]
+    fn ms_adpcm_steps_stay_bounded_on_hostile_blocks() {
+        // Mono block: predictor 0, the largest delta, then nibbles that
+        // grow the step every time (adaptation 768/256).
+        let mut b = vec![0u8, 0xFF, 0x7F, 0, 0, 0, 0];
+        b.extend([0x77u8; 57]);
+        let mut out = Vec::new();
+        ms_block(&b, 1, &MS_DEFAULT_COEFS, &mut out).expect("decodes");
+        assert_eq!(out.len(), 2 + 57 * 2);
+        // Negative and stereo too.
+        let mut b = vec![0u8, 1, 0x00, 0x80, 0xFF, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0];
+        b.extend([0x88u8; 50]);
+        let mut out = Vec::new();
+        ms_block(&b, 2, &MS_DEFAULT_COEFS, &mut out).expect("decodes");
+        assert_eq!(out.len(), 4 + 100);
+    }
 
     fn fmt(tag: u16, ch: u16, rate: u32, align: u16, bits: u16, extra: &[u8]) -> Vec<u8> {
         let mut d = Vec::new();

@@ -14,6 +14,8 @@ use sky_records::{
 };
 use sky_world::{PartKind, World};
 
+use super::bank::{Answer, Ask, answer};
+
 /// Record header flags of references that are not there.
 const DELETED: u32 = 0x20;
 const INITIALLY_DISABLED: u32 = 0x800;
@@ -132,6 +134,9 @@ fn f32_at(d: &[u8], i: usize) -> Option<f32> {
 
 /// The `XPRM` primitive of a placed acoustic space: bounds (half
 /// extents, stored at half the size xEdit shows), colour, type.
+///
+/// PR #96 adds `Placed::primitive` for `XPRM`; whichever of the two PRs
+/// merges second switches this to it.
 fn primitive(d: &[u8]) -> Option<Volume> {
     let half = Vec3::new(f32_at(d, 0)?, f32_at(d, 4)?, f32_at(d, 8)?);
     let kind = d
@@ -149,8 +154,18 @@ fn primitive(d: &[u8]) -> Option<Volume> {
 
 /// The ambient loop of an `ASPC`.
 fn aspc_ambient(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
+    aspc(world, id).and_then(|a| a.0)
+}
+
+/// The ambient loop of an `ASPC` and the region whose sounds it uses
+/// (`RDAT`, "use sound from region", interiors only).
+fn aspc(
+    world: &World<'_>,
+    id: GlobalFormId,
+) -> Option<(Option<GlobalFormId>, Option<GlobalFormId>)> {
     with(world, id, b"ASPC", |b, l, r, _| {
-        Aspc::decode(b, l).ok()?.ambient.and_then(r)
+        let a = Aspc::decode(b, l).ok()?;
+        Some((a.ambient.and_then(r), a.region.and_then(r)))
     })
 }
 
@@ -176,10 +191,14 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
     let Some((space, music, regions)) = parts else {
         return out;
     };
-    out.ambient = space.and_then(|s| aspc_ambient(world, s));
+    let (ambient, space_region) = space.and_then(|s| aspc(world, s)).unwrap_or_default();
+    out.ambient = ambient;
     out.music = music;
     let mut region_music: Option<(u8, GlobalFormId)> = None;
-    for region in regions {
+    // An interior's acoustic space may take its sounds from a region.
+    let interior = matches!(world.cell_space(cell), Some(sky_world::CellSpace::Interior));
+    let space_region = space_region.filter(|_| interior);
+    for region in regions.into_iter().chain(space_region) {
         let Some(data) = with(world, region, b"REGN", |b, l, r, _| {
             let g = Regn::decode(b, l).ok()?;
             let d = g.sound()?;
@@ -400,12 +419,15 @@ pub enum Job {
     Cell(GlobalFormId),
     /// An actor's feet; `true` in an interior.
     Feet(GlobalFormId, bool),
+    /// A sound bank record.
+    Record(Ask),
 }
 
 #[derive(Debug, Clone)]
 pub enum Done {
     Cell(Arc<CellSounds>),
     Feet(GlobalFormId, Arc<FootSounds>),
+    Record(Answer),
 }
 
 /// Reads cells and actors on a worker thread.
@@ -425,6 +447,7 @@ impl Reader {
                 for job in rx {
                     let out = match job {
                         Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
+                        Job::Record(ask) => Done::Record(answer(&world, ask)),
                         Job::Feet(a, interior) => {
                             let sounds = match actor_footstep_set(&world, a) {
                                 Some(set) => sets
@@ -445,6 +468,11 @@ impl Reader {
             })
             .expect("spawn the audio read thread");
         Reader { jobs, done }
+    }
+
+    /// Where jobs go (for the sound bank).
+    pub fn sender(&self) -> Sender<Job> {
+        self.jobs.clone()
     }
 
     pub fn ask(&self, job: Job) {

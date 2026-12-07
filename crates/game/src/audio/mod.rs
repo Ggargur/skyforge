@@ -19,14 +19,13 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use sky_audio::{Backend, Engine, Event, Listener, PlayParams, VoiceId};
 use sky_loadorder::GlobalFormId;
-use sky_records::RecordView;
 use sky_runtime::{Runtime, SoundRequest};
 use sky_vfs::Vfs;
 use sky_world::World;
 
 use crate::ai::Footstep;
 use ambience::Ambience;
-use bank::{SoundBank, SoundDef};
+use bank::{Lookup, SoundBank, SoundDef};
 use music::Music;
 use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, Reader};
 
@@ -164,6 +163,11 @@ pub struct AudioStats {
     pub cells_read: u64,
 }
 
+/// A script request waiting on a record read.
+struct Deferred {
+    request: SoundRequest,
+}
+
 /// The game's audio (see the module docs).
 pub struct GameAudio<O: AudioOut> {
     pub out: O,
@@ -180,26 +184,35 @@ pub struct GameAudio<O: AudioOut> {
     script_instances: HashMap<VoiceId, i32>,
     /// Script instances that ended and were not told to the runtime yet.
     ended: Vec<i32>,
-    world_music: Option<(GlobalFormId, Option<GlobalFormId>)>,
+    /// Script plays whose sound is still being read.
+    deferred: Vec<Deferred>,
+    /// Where a deferred play's source was when asked, and volume changes
+    /// that came while it waited.
+    deferred_at: HashMap<i32, Option<[f32; 3]>>,
+    deferred_volume: HashMap<i32, f32>,
     rng: Rng,
     interior: bool,
     pub stats: AudioStats,
 }
 
 impl<O: AudioOut> GameAudio<O> {
+    /// Records are read on the reader thread, never in the frame.
     pub fn new(out: O, world: Arc<World<'static>>) -> GameAudio<O> {
+        let reader = Reader::spawn(Arc::clone(&world));
         GameAudio {
             out,
-            bank: SoundBank::new(Arc::clone(&world)),
+            bank: SoundBank::new(world).with_reads(reader.sender()),
             ambience: Ambience::default(),
             music: Music::default(),
-            reader: Reader::spawn(world),
+            reader,
             asked: HashSet::new(),
             feet: HashMap::new(),
             script_voices: HashMap::new(),
             script_instances: HashMap::new(),
             ended: Vec::new(),
-            world_music: None,
+            deferred: Vec::new(),
+            deferred_at: HashMap::new(),
+            deferred_volume: HashMap::new(),
             rng: Rng::new(0x5EED_A0D1_0000_0001),
             interior: false,
             stats: AudioStats::default(),
@@ -224,6 +237,7 @@ impl<O: AudioOut> GameAudio<O> {
             .filter(|c| !self.ambience.has_cell(**c))
             .count()
             + self.feet.values().filter(|f| f.is_none()).count()
+            + self.bank.pending()
     }
 
     fn take_read(&mut self, d: Done) {
@@ -237,6 +251,7 @@ impl<O: AudioOut> GameAudio<O> {
             Done::Feet(a, s) => {
                 self.feet.insert(a, Some(s));
             }
+            Done::Record(a) => self.bank.apply(a),
         }
     }
 
@@ -318,20 +333,7 @@ impl<O: AudioOut> GameAudio<O> {
         {
             return Some(m);
         }
-        let ws = worldspace?;
-        if self.world_music.is_none_or(|(w, _)| w != ws) {
-            let world = Arc::clone(self.bank.world());
-            let m = world
-                .with_record(ws, |info, body| {
-                    let w = sky_records::Wrld::decode(body, info.localized).ok()?;
-                    let r = w.music.filter(|m| !m.is_null())?;
-                    world.load_order().resolve(info.plugin, r.raw()).ok()
-                })
-                .and_then(Result::ok)
-                .flatten();
-            self.world_music = Some((ws, m));
-        }
-        self.world_music.and_then(|w| w.1)
+        self.bank.world_music(worldspace?)
     }
 
     /// Plays a foot event: the actor's footstep set's sound for the event
@@ -374,9 +376,15 @@ impl<O: AudioOut> GameAudio<O> {
 
     /// Carries out what scripts asked.
     fn scripts(&mut self, runtime: Option<&mut Runtime>) {
-        let Some(rt) = runtime else { return };
-        let requests = rt.take_sound_requests();
-        self.requests(requests, |s| rt.position(s));
+        match runtime {
+            Some(rt) => {
+                let requests = rt.take_sound_requests();
+                self.requests(requests, |s| rt.position(s));
+            }
+            // Plays still waiting on a read go on without the runtime.
+            None if !self.deferred.is_empty() => self.requests(Vec::new(), |_| None),
+            None => {}
+        }
     }
 
     /// Carries out script requests; `position` places a source reference.
@@ -385,25 +393,54 @@ impl<O: AudioOut> GameAudio<O> {
         requests: Vec<SoundRequest>,
         position: impl Fn(GlobalFormId) -> Option<[f32; 3]>,
     ) {
-        for r in requests {
+        // Plays waiting on a record read go first, in order.
+        let waiting: Vec<SoundRequest> = std::mem::take(&mut self.deferred)
+            .into_iter()
+            .map(|d| d.request)
+            .collect();
+        for r in waiting.into_iter().chain(requests) {
             match r {
                 SoundRequest::Play {
                     instance,
                     sound,
                     source,
                 } => {
-                    let at = source.and_then(&position).map(Vec3::from_array);
-                    let voice = self.bank.sound(sound).and_then(|def| {
+                    let def = match self.bank.lookup_sound(sound) {
+                        Lookup::Ready(d) => Some(d),
+                        Lookup::Missing => None,
+                        Lookup::Pending => {
+                            let at = source.and_then(&position);
+                            self.defer(
+                                SoundRequest::Play {
+                                    instance,
+                                    sound,
+                                    source,
+                                },
+                                at,
+                            );
+                            continue;
+                        }
+                    };
+                    let saved = self.deferred_at.remove(&instance).flatten();
+                    let at = source
+                        .and_then(|s| saved.or_else(|| position(s)))
+                        .map(Vec3::from_array);
+                    let voice = def.and_then(|def| {
                         play(&mut self.out, &mut self.bank, &mut self.rng, &def, at, 0.0)
                     });
                     match voice {
                         Some(v) => {
                             self.stats.script_plays += 1;
+                            if let Some(volume) = self.deferred_volume.remove(&instance) {
+                                self.out.set_volume(v, volume);
+                            }
                             if self.script_voices.len() >= MAX_SCRIPT_VOICES
                                 && let Some(old) = self.script_voices.keys().min().copied()
                                 && let Some(ov) = self.script_voices.remove(&old)
                             {
+                                // Forgotten: a script waiting on it goes on.
                                 self.script_instances.remove(&ov);
+                                self.ended.push(old);
                             }
                             self.script_voices.insert(instance, v);
                             self.script_instances.insert(v, instance);
@@ -414,6 +451,15 @@ impl<O: AudioOut> GameAudio<O> {
                             self.ended.push(instance);
                         }
                     }
+                }
+                SoundRequest::Stop { instance } if self.is_deferred(instance) => {
+                    self.deferred.retain(|d| !matches!(d.request, SoundRequest::Play { instance: i, .. } if i == instance));
+                    self.deferred_at.remove(&instance);
+                    self.deferred_volume.remove(&instance);
+                    self.ended.push(instance);
+                }
+                SoundRequest::SetVolume { instance, volume } if self.is_deferred(instance) => {
+                    self.deferred_volume.insert(instance, volume);
                 }
                 SoundRequest::Stop { instance } => {
                     if let Some(v) = self.script_voices.get(&instance) {
@@ -436,6 +482,33 @@ impl<O: AudioOut> GameAudio<O> {
                 } => self.bank.change_category(category, volume, muted, paused),
             }
         }
+    }
+
+    fn is_deferred(&self, instance: i32) -> bool {
+        self.deferred
+            .iter()
+            .any(|d| matches!(d.request, SoundRequest::Play { instance: i, .. } if i == instance))
+    }
+
+    /// Keeps a play until its sound is read; at most
+    /// [`MAX_SCRIPT_VOICES`] wait (the oldest then ends unplayed).
+    fn defer(&mut self, request: SoundRequest, at: Option<[f32; 3]>) {
+        if let SoundRequest::Play { instance, .. } = request {
+            // A retry without the runtime keeps where the source was.
+            let e = self.deferred_at.entry(instance).or_insert(None);
+            if at.is_some() {
+                *e = at;
+            }
+        }
+        if self.deferred.len() >= MAX_SCRIPT_VOICES {
+            let old = self.deferred.remove(0);
+            if let SoundRequest::Play { instance, .. } = old.request {
+                self.deferred_at.remove(&instance);
+                self.deferred_volume.remove(&instance);
+                self.ended.push(instance);
+            }
+        }
+        self.deferred.push(Deferred { request });
     }
 
     /// Stops the ambience (the player left the space).

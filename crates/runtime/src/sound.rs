@@ -60,13 +60,20 @@ pub(crate) struct Sounds {
     requests: VecDeque<SoundRequest>,
     /// `PlayAndWait` stacks by instance.
     waiting: HashMap<i32, StackId>,
+    /// Plays dropped at the cap before the host saw them: a
+    /// `PlayAndWait` on one returns at the next take.
+    dropped_plays: Vec<i32>,
     pub dropped: u64,
 }
 
 impl Sounds {
     fn push(&mut self, r: SoundRequest) {
         if self.requests.len() >= MAX_SOUND_REQUESTS {
-            self.requests.pop_front();
+            if let Some(SoundRequest::Play { instance, .. }) = self.requests.pop_front()
+                && self.waiting.contains_key(&instance)
+            {
+                self.dropped_plays.push(instance);
+            }
             self.dropped += 1;
         }
         self.requests.push_back(r);
@@ -79,6 +86,11 @@ impl Sounds {
 
     pub fn take(&mut self) -> Vec<SoundRequest> {
         self.requests.drain(..).collect()
+    }
+
+    /// Waited-on plays that were dropped (see [`Sounds::push`]).
+    pub fn take_dropped_plays(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.dropped_plays)
     }
 
     /// The stack waiting on `instance`, if any (forgotten).
@@ -182,7 +194,7 @@ category_fns! {
     category_pause: paused = |_| true;
     category_unpause: paused = |_| false;
     category_set_volume: volume = |c| float(c, 0, 1.0).clamp(0.0, 1.0);
-    category_set_frequency: frequency = |c| float(c, 0, 1.0).max(0.0);
+    category_set_frequency: frequency = |c| float(c, 0, 1.0).clamp(0.0, 1.0);
 }
 
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {

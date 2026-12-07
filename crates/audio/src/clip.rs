@@ -122,11 +122,51 @@ enum Inner {
     Xwm(Box<XwmDecoder<Tail>>),
 }
 
-/// Block-by-block decoder over shared file bytes, for streaming.
+/// Block-by-block decoder over shared file bytes, for streaming. Audio
+/// with more than two channels comes out downmixed to stereo.
 pub struct Decoder {
     inner: Inner,
+    /// Channels handed out (1 or 2).
     channels: usize,
+    /// Channels in the file.
+    source_channels: usize,
     sample_rate: u32,
+    /// Undownmixed samples of the last block (more than two channels).
+    scratch: Vec<f32>,
+}
+
+const DOWNMIX: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// Weights of channel `k` of `ch` (WAVE order: FL, FR, FC, LFE, then
+/// back and side pairs) into left and right.
+fn downmix_weights(k: usize, ch: usize) -> (f32, f32) {
+    match k {
+        0 => (1.0, 0.0),
+        1 => (0.0, 1.0),
+        2 => (DOWNMIX, DOWNMIX),
+        3 if ch >= 6 => (0.0, 0.0),
+        k if k % 2 == 0 => (DOWNMIX, 0.0),
+        _ => (0.0, DOWNMIX),
+    }
+}
+
+/// Appends `samples` (interleaved, `ch` > 2 channels) to `out` as stereo,
+/// each side scaled by the sum of its weights so it cannot clip.
+pub fn downmix(samples: &[f32], ch: usize, out: &mut Vec<f32>) {
+    let (wl, wr) = (0..ch).fold((0.0, 0.0), |(l, r), k| {
+        let (a, b) = downmix_weights(k, ch);
+        (l + a, r + b)
+    });
+    for frame in samples.chunks_exact(ch) {
+        let (mut l, mut r) = (0.0, 0.0);
+        for (k, s) in frame.iter().enumerate() {
+            let (a, b) = downmix_weights(k, ch);
+            l += s * a;
+            r += s * b;
+        }
+        out.push(l / wl);
+        out.push(r / wr);
+    }
 }
 
 /// Frames per block handed out for PCM.
@@ -143,21 +183,30 @@ impl Decoder {
         match sniff(tail.as_ref()) {
             Some(Kind::Wav) => {
                 let w = Wav::parse(tail.as_ref())?;
+                let ch = usize::from(w.format.channels).max(1);
+                let mut samples = w.decode()?;
+                if ch > 2 {
+                    let mut stereo = Vec::with_capacity(samples.len() / ch * 2);
+                    downmix(&samples, ch, &mut stereo);
+                    samples = stereo;
+                }
                 Ok(Decoder {
-                    channels: usize::from(w.format.channels),
+                    channels: ch.min(2),
+                    source_channels: ch.min(2),
                     sample_rate: w.format.sample_rate,
-                    inner: Inner::Pcm {
-                        samples: w.decode()?,
-                        at: 0,
-                    },
+                    inner: Inner::Pcm { samples, at: 0 },
+                    scratch: Vec::new(),
                 })
             }
             Some(Kind::Xwm) => {
                 let x = XwmDecoder::new(tail)?;
+                let ch = x.channels().max(1);
                 Ok(Decoder {
-                    channels: x.channels(),
+                    channels: ch.min(2),
+                    source_channels: ch,
                     sample_rate: x.sample_rate(),
                     inner: Inner::Xwm(Box::new(x)),
+                    scratch: Vec::new(),
                 })
             }
             _ => Err(AudioError::Format("FUZ without RIFF audio")),
@@ -181,6 +230,12 @@ impl Decoder {
                 *at += n;
                 Ok(n > 0)
             }
+            Inner::Xwm(x) if self.source_channels > 2 => {
+                self.scratch.clear();
+                let more = x.next_block(&mut self.scratch)?;
+                downmix(&self.scratch, self.source_channels, out);
+                Ok(more)
+            }
             Inner::Xwm(x) => x.next_block(out),
         }
     }
@@ -198,6 +253,35 @@ impl Decoder {
 mod tests {
     use super::*;
     use crate::riff::riff;
+
+    #[test]
+    fn surround_wavs_downmix_to_stereo() {
+        // 5.1, one frame: FL 0.5, FR -0.5, C 0.25, LFE 1, BL 0.5, BR -0.5.
+        let mut f = Vec::new();
+        f.extend(1u16.to_le_bytes());
+        f.extend(6u16.to_le_bytes());
+        f.extend(8000u32.to_le_bytes());
+        f.extend((8000u32 * 12).to_le_bytes());
+        f.extend(12u16.to_le_bytes());
+        f.extend(16u16.to_le_bytes());
+        let frame = [16384i16, -16384, 8192, 32767, 16384, -16384];
+        let d: Vec<u8> = frame
+            .iter()
+            .chain(&frame)
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let c = decode(&riff(b"WAVE", &[(b"fmt ", &f), (b"data", &d)])).unwrap();
+        assert_eq!((c.channels, c.frames()), (2, 2));
+        let w = 1.0 + 2.0 * DOWNMIX;
+        let l = (0.5 + 0.25 * DOWNMIX + 0.5 * DOWNMIX) / w;
+        assert!((c.samples[0] - l).abs() < 1e-3, "{:?}", c.samples);
+        assert!((c.samples[1] + (0.5 - 0.25 * DOWNMIX + 0.5 * DOWNMIX) / w).abs() < 1e-3);
+        // Three channels (L, R, C): no LFE.
+        let mut out = Vec::new();
+        downmix(&[1.0, 0.0, 1.0], 3, &mut out);
+        assert!((out[0] - 1.0).abs() < 1e-6);
+        assert!((out[1] - DOWNMIX / (1.0 + DOWNMIX)).abs() < 1e-6);
+    }
 
     fn wav(samples: &[i16]) -> Vec<u8> {
         let mut f = Vec::new();

@@ -76,6 +76,7 @@ const STEP: u32 = 0x121;
 const ROOM_LOOP: u32 = 0x122;
 const CAVE_LOOP: u32 = 0x123;
 const BIRDS: u32 = 0x124;
+const DRIPS: u32 = 0x125;
 const FIRE_SOUN: u32 = 0x130;
 const STEP_SOUN: u32 = 0x131;
 const ROOM_SPACE: u32 = 0x140;
@@ -95,6 +96,8 @@ const FOOT_LEFT: u32 = 0x175;
 const FOOT_LEFT_RUN: u32 = 0x176;
 const FSTS: u32 = 0x177;
 const REGION: u32 = 0x180;
+/// The region the room's acoustic space takes its sounds from.
+const ROOM_REGION: u32 = 0x181;
 const ROOM: u32 = 0x900;
 const FIELD: u32 = 0x901;
 const FIRE_REF: u32 = 0xA00;
@@ -211,6 +214,7 @@ fn plugin() -> Vec<u8> {
         sndr(ROOM_LOOP, "fx\\amb\\room_lp.wav", true, false, 0),
         sndr(CAVE_LOOP, "fx\\amb\\cave_lp.wav", true, false, 0),
         sndr(BIRDS, "fx\\amb\\birds.wav", false, true, 0),
+        sndr(DRIPS, "fx\\amb\\drips_lp.wav", true, false, 0),
     ]
     .concat();
     f.extend(group(*b"SNDR", 0, &sounds));
@@ -242,6 +246,7 @@ fn plugin() -> Vec<u8> {
             &[
                 sub(b"EDID", &zstr("Room")),
                 sub(b"SNAM", &u32s(&[ROOM_LOOP])),
+                sub(b"RDAT", &u32s(&[ROOM_REGION])),
             ]
             .concat(),
         ),
@@ -417,16 +422,36 @@ fn plugin() -> Vec<u8> {
         rdsa.extend(flags.to_le_bytes());
         rdsa.extend(chance.to_le_bytes());
     }
-    f.extend(rec(
-        b"REGN",
-        REGION,
-        "Field",
-        &[
-            sub(b"RDAT", &[7, 0, 0, 0, 0, 0x32, 0, 0]),
-            sub(b"RDMO", &u32s(&[DREAD])),
-            sub(b"RDSA", &rdsa),
-        ],
-    ));
+    let mut drips = DRIPS.to_le_bytes().to_vec();
+    drips.extend(1u32.to_le_bytes());
+    drips.extend(1f32.to_le_bytes());
+    let regions = [
+        record(
+            b"REGN",
+            0,
+            REGION,
+            &[
+                sub(b"EDID", &zstr("Field")),
+                sub(b"RDAT", &[7, 0, 0, 0, 0, 0x32, 0, 0]),
+                sub(b"RDMO", &u32s(&[DREAD])),
+                sub(b"RDSA", &rdsa),
+            ]
+            .concat(),
+        ),
+        record(
+            b"REGN",
+            0,
+            ROOM_REGION,
+            &[
+                sub(b"EDID", &zstr("RoomDrips")),
+                sub(b"RDAT", &[7, 0, 0, 0, 0, 0x32, 0, 0]),
+                sub(b"RDSA", &drips),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    f.extend(group(*b"REGN", 0, &regions));
     let mut xprm = f32s(&[200.0, 100.0, 100.0, 1.0, 1.0, 1.0, 1.0]);
     xprm.extend(u32s(&[1]));
     let room_refs = [
@@ -464,7 +489,15 @@ fn world() -> Arc<World<'static>> {
     world_of(vec![("Sounds.esm", plugin())]).expect("world")
 }
 
+/// Records read at once, so a frame sees them (see [`audio_threaded`]).
 fn audio() -> GameAudio<Fake> {
+    let mut a = GameAudio::new(Fake::default(), world());
+    a.bank = SoundBank::new(Arc::clone(a.bank.world()));
+    a
+}
+
+/// As the viewer runs it: records read on the reader thread.
+fn audio_threaded() -> GameAudio<Fake> {
     GameAudio::new(Fake::default(), world())
 }
 
@@ -594,6 +627,9 @@ fn cells_read_their_markers_spaces_regions_and_music() {
     assert_eq!(room.emitters[0].position, Vec3::new(1000.0, 0.0, 0.0));
     assert_eq!(room.ambient, Some(gid(ROOM_LOOP)));
     assert_eq!(room.music, Some(gid(EXPLORE)));
+    // The interior's acoustic space takes its sounds from a region.
+    let sounds: Vec<_> = room.region_sounds.iter().map(|s| s.sound).collect();
+    assert_eq!(sounds, vec![gid(DRIPS)]);
     let [cave] = room.spaces.as_slice() else {
         panic!("{:?}", room.spaces)
     };
@@ -836,6 +872,67 @@ fn script_sounds_play_stop_and_report_their_end() {
 }
 
 #[test]
+fn records_are_read_off_the_frame_and_used_once_read() {
+    let mut a = audio_threaded();
+    let cells = [gid(ROOM)];
+    // Script plays wait for their sound's record; changes made meanwhile
+    // apply when it plays, a stop ends it unplayed.
+    a.requests(
+        vec![
+            SoundRequest::Play {
+                instance: 1,
+                sound: gid(STEP_SOUN),
+                source: Some(gid(0xC00)),
+            },
+            SoundRequest::SetVolume {
+                instance: 1,
+                volume: 0.25,
+            },
+            SoundRequest::Play {
+                instance: 2,
+                sound: gid(FIRE_SOUN),
+                source: None,
+            },
+            SoundRequest::Stop { instance: 2 },
+        ],
+        |_| Some([5.0, 0.0, 0.0]),
+    );
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    assert!(a.out.played.is_empty(), "nothing is read in the frame");
+    assert_eq!(a.ended, vec![2]);
+    for _ in 0..4 {
+        a.settle(Duration::from_secs(5));
+        a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    }
+    assert_eq!(a.bank.pending(), 0);
+    let step = a.out.voice("sound/fx/step.wav").expect("the script's play");
+    assert_eq!(a.out.playing[&step].1.position, Some([5.0, 0.0, 0.0]));
+    assert_eq!(a.out.volumes, vec![(step, 0.25)]);
+    // The ambience, the room's music and its category came along.
+    assert!(a.out.voice("sound/fx/amb/fire_lp.wav").is_some());
+    assert!(a.out.voice("sound/fx/amb/room_lp.wav").is_some());
+    assert!(a.out.voice("sound/fx/amb/drips_lp.wav").is_some());
+    assert!(a.out.voice("music/explore/explore_a.wav").is_some());
+    let fx = a.bank.category(gid(CAT_FX)).unwrap().key;
+    assert!((a.out.categories[&fx].0 - 0.5).abs() < 1e-3);
+}
+
+#[test]
+fn forgotten_script_voices_end_their_instance() {
+    let mut a = audio();
+    let plays = (0..=MAX_SCRIPT_VOICES as i32)
+        .map(|i| SoundRequest::Play {
+            instance: i + 1,
+            sound: gid(STEP_SOUN),
+            source: None,
+        })
+        .collect();
+    a.requests(plays, |_| None);
+    // The oldest was forgotten: a PlayAndWait on it must not hang.
+    assert_eq!(a.ended, vec![1]);
+}
+
+#[test]
 fn the_listener_follows_the_frame() {
     let mut a = audio();
     a.update(frame(Vec3::new(1.0, 2.0, 3.0), &[], None));
@@ -871,6 +968,8 @@ fn engine_output_mixes_a_game_sound() {
         },
         Arc::new(move |p: &str| (p == "sound/fx/step.wav").then(|| wav(50))),
     );
+    // As the viewer runs: the record is read on the reader thread, the
+    // play waits for it.
     let mut a = GameAudio::new(engine, world());
     a.requests(
         vec![SoundRequest::Play {
@@ -880,6 +979,10 @@ fn engine_output_mixes_a_game_sound() {
         }],
         |_| None,
     );
+    assert_eq!(a.out.active_voices(), 0, "the SOUN is being read");
+    a.settle(Duration::from_secs(5));
+    a.update(frame(Vec3::ZERO, &[], None));
+    assert_eq!(a.out.active_voices(), 1);
     a.out.wait_loaded(Duration::from_secs(5));
     let mixed = a.out.render(100);
     assert!(mixed.iter().any(|s| s.abs() > 0.01));

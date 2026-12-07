@@ -165,6 +165,43 @@ fn music_types_and_categories() {
 }
 
 #[test]
+fn play_and_wait_returns_when_its_request_is_dropped_at_the_cap() {
+    let (mut rt, _log) = booted();
+    let id = rt
+        .vm_mut()
+        .call_method(obj(own(SOUND), "Sound"), "PlayAndWait", vec![marker()]);
+    rt.run_ops(1_000_000);
+    // The host is late: enough plays pile up to push the waited one out.
+    for _ in 0..sky_runtime::MAX_SOUND_REQUESTS {
+        call(&mut rt, obj(own(SOUND), "Sound"), "Play", vec![Value::None]);
+    }
+    let reqs = rt.take_sound_requests();
+    assert_eq!(reqs.len(), sky_runtime::MAX_SOUND_REQUESTS);
+    rt.run_ops(1_000_000);
+    assert!(matches!(
+        rt.vm_mut().take_result(id),
+        Some(Value::Bool(true))
+    ));
+}
+
+#[test]
+fn category_frequency_is_a_coefficient() {
+    let (mut rt, _log) = booted();
+    let c = || obj(own(CATEGORY), "SoundCategory");
+    call(&mut rt, c(), "SetFrequency", vec![Value::Float(3.0)]);
+    call(&mut rt, c(), "SetFrequency", vec![Value::Float(-1.0)]);
+    let f: Vec<_> = rt
+        .take_sound_requests()
+        .iter()
+        .map(|r| match r {
+            SoundRequest::Category { frequency, .. } => *frequency,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(f, vec![Some(1.0), Some(0.0)]);
+}
+
+#[test]
 fn natives_on_the_wrong_form_type_are_errors() {
     let (mut rt, log) = booted();
     // A music type called as a sound.

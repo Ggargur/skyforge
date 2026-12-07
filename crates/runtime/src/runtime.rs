@@ -1060,8 +1060,17 @@ impl Runtime {
 
     /// Take what scripts asked of the sound system since the last take
     /// (`Sound.Play`, `MusicType.Add`, `SoundCategory.Mute`, ...).
+    /// A `PlayAndWait` whose play was dropped at the request cap returns
+    /// here, so it never waits forever.
     pub fn take_sound_requests(&mut self) -> Vec<crate::SoundRequest> {
-        lock(&self.shared).sounds.take()
+        let (requests, dropped) = {
+            let mut st = lock(&self.shared);
+            (st.sounds.take(), st.sounds.take_dropped_plays())
+        };
+        for instance in dropped {
+            self.sound_finished(instance);
+        }
+        requests
     }
 
     /// The host finished (or could not play) a sound instance: a

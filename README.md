@@ -37,7 +37,16 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming, GPU skinning, actor idle animation |
 | `sky-physics` | Collision world on rapier3d: NIF Havok shapes and `LAND` terrain built on workers, the player's character controller at a fixed 60 Hz |
 | `sky-ai` | NPC AI: navmesh A* and funnel paths, package selection by schedule and conditions, Sandbox/Travel/Wait/Sleep procedures, capsule or navmesh locomotion, idle/walk/run blend weights |
+| `sky-audio` | Sound: WAV/xWMA/FUZ decoding, a mixer with 3D attenuation and categories, and an engine that decodes on loader threads and outputs to the sound device (cpal) or a null backend |
 | `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the script host that runs `sky-runtime` in the frame loop; the `skyforge-viewer` CLI |
+
+## Building
+
+On Linux the viewer's sound output (cpal) links ALSA, so install its
+headers first (`sudo apt-get install libasound2-dev` on Debian/Ubuntu,
+`alsa-lib` on Arch, `alsa-lib-devel` on Fedora). Without a device, or with
+`--no-audio`, the viewer mixes into a null backend; `cargo build -p sky-game
+--no-default-features` builds it without cpal at all.
 
 ## Renderer
 
