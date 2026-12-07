@@ -18,7 +18,7 @@ use sky_papyrus::{
     Handle, SnapBlock, SnapDest, SnapFrame, SnapFunc, SnapInstance, SnapObject, SnapStack,
     SnapStatus, SnapTarget, SnapValue, VmSnapshot, WaitClock,
 };
-use sky_runtime::actor_values::AvState;
+use sky_runtime::actor_values::{AvState, MAX_VALUES};
 use sky_runtime::quest::{ObjectiveState, QuestState};
 use sky_runtime::{
     ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, EventKind, LeveledAddition,
@@ -822,25 +822,37 @@ pub(crate) fn write_actor_values(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     });
 }
 
+/// A saved number that must be finite.
+fn finite(x: f32) -> Result<f32> {
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(Error::Corrupt(format!("actor value {x}")))
+    }
+}
+
 /// Reads `AVAL` into `s` (a save without it leaves them empty: values
 /// are made from the records again).
 pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
     s.actor_values = r.records_some(|r| {
         let id = r.form()?;
         let bleeding_out = r.bool()?;
-        let bleedout_default = r.f32()?;
+        let bleedout_default = finite(r.f32()?)?;
         let values = r.list(|r| {
             let name = r.string()?;
             Ok((
                 name,
                 AvState {
-                    base: r.f32()?,
-                    permanent: r.f32()?,
-                    temporary: r.f32()?,
-                    damage: r.f32()?,
+                    base: finite(r.f32()?)?,
+                    permanent: finite(r.f32()?)?,
+                    temporary: finite(r.f32()?)?,
+                    damage: finite(r.f32()?)?,
                 },
             ))
         })?;
+        if values.len() > MAX_VALUES {
+            return Err(Error::Corrupt(format!("{} actor values", values.len())));
+        }
         Ok(id.map(|id| ActorValuesSnapshot {
             id,
             values,

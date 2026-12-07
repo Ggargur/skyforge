@@ -1170,3 +1170,16 @@ fn leaving_mid_fight_ends_her_combat() {
     let rt = g.host.runtime().expect("runtime");
     assert_eq!(rt.combat_target(gid(ACTOR)), None);
 }
+
+/// Game settings are read when the game starts, never in a frame (a read
+/// walks every plugin's settings).
+#[test]
+fn no_game_settings_are_read_in_a_frame() {
+    let mut g = Game::with(10.0, records_armed());
+    let reads = g.world.settings_reads();
+    g.until(|g| g.running());
+    for _ in 0..40 {
+        g.frame();
+    }
+    assert_eq!(g.world.settings_reads(), reads);
+}

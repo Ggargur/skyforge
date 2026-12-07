@@ -577,14 +577,9 @@ impl State {
         }
     }
 
-    /// The game settings of the actor values, read on first use.
-    pub fn av_settings(&mut self) -> AvSettings {
-        if let Some(s) = self.actors.settings {
-            return s;
-        }
-        let s = AvSettings::from_world(&self.world);
-        self.actors.settings = Some(s);
-        s
+    /// The game settings of the actor values (read by `Runtime::new`).
+    pub fn av_settings(&self) -> AvSettings {
+        self.actors.settings
     }
 
     /// The combat target of `id`, if it is in combat.

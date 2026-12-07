@@ -54,6 +54,10 @@ struct Fight {
     /// sight, near enough for the actors to run every frame.
     player: Vec3,
     hour: f64,
+    /// The vanilla block settings, read here independently:
+    /// `fBlockWeaponBase`, `fBlockWeaponScaling`, `fBlockSkillMult`,
+    /// `fBlockPowerAttackMult`, `fBlockMax`.
+    block: [f32; 5],
 }
 
 /// Embershard Mine with one bandit, and a Falkreath guard placed near it.
@@ -118,8 +122,21 @@ fn fight(data: &Path) -> Fight {
     let mut driver = AiDriver::new(AiConfig::default());
     driver.combat.config = sky_game::combat::CombatConfig::from_world(&world);
     driver.add_cell(c);
-    // A level 1 bandit falls to two power attacks of the guard: tougher,
-    // it lasts long enough to fight back (as `ModActorValue` would).
+    let gmst = sky_world::settings::float_settings(
+        &world,
+        &[
+            "fBlockWeaponBase",
+            "fBlockWeaponScaling",
+            "fBlockSkillMult",
+            "fBlockPowerAttackMult",
+            "fBlockMax",
+        ],
+    );
+    let block = [0, 1, 2, 3, 4].map(|i| gmst[i].expect("GMST"));
+    // The player's level is fixed at 1 (#103), so the leveled bandit is
+    // level 1 with 35 health against a level 8 guard with 252: it falls to
+    // two power attacks before it can swing. Tougher (as `ModActorValue`
+    // makes it), it lasts long enough to fight back.
     let mut rt = rt;
     rt.vm_mut().call_method(
         ObjRef::new(form_handle(bandit.reference), "Actor"),
@@ -135,6 +152,7 @@ fn fight(data: &Path) -> Fight {
         guard,
         bandit,
         hour: 12.0,
+        block,
     }
 }
 
@@ -190,19 +208,7 @@ fn expected_damage(
     }
     let armor = ((rating * 0.12 + 3.0 * pieces) / 100.0).min(0.8);
     let block = if blocked {
-        // The vanilla block settings, read here independently.
-        let gmst = sky_world::settings::float_settings(
-            &f.setup.world,
-            &[
-                "fBlockWeaponBase",
-                "fBlockWeaponScaling",
-                "fBlockSkillMult",
-                "fBlockPowerAttackMult",
-                "fBlockMax",
-            ],
-        );
-        let [base, scaling, mult, power_mult, max] =
-            [0, 1, 2, 3, 4].map(|i| gmst[i].expect("GMST"));
+        let [base, scaling, mult, power_mult, max] = f.block;
         assert_eq!((base, scaling, mult, max), (0.3, 0.2, 2.0, 0.7));
         let b = f.rt.actor_value(target.reference, "Block").unwrap();
         // The blocker's weapon.
@@ -242,6 +248,8 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
     let mut blows = Vec::new();
     let mut times = Vec::new();
     let mut drawn = false;
+    // Game settings were read at boot: never in a frame.
+    let reads = f.setup.world.settings_reads();
     for _ in 0..(120.0 / DT) as usize {
         times.push(f.tick());
         drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1);
@@ -292,6 +300,11 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
         times.len() as f32 * DT,
         mean.as_secs_f64() * 1000.0,
         max.as_secs_f64() * 1000.0
+    );
+    assert_eq!(
+        f.setup.world.settings_reads(),
+        reads,
+        "settings read in a frame"
     );
     assert!(drawn, "nobody drew a weapon");
     assert!(blows.iter().any(|b| b.attacker == guard));

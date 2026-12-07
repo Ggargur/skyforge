@@ -157,7 +157,10 @@ impl Runtime {
         log: impl VmLog + 'static,
     ) -> Runtime {
         let mut vm = Vm::new(source, log);
-        let shared = Arc::new(Mutex::new(State::new(world)));
+        let mut state = State::new(world);
+        // Read once here: never in a frame.
+        state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
+        let shared = Arc::new(Mutex::new(state));
         natives::register(&mut vm, &shared);
         // The player has no record to read a type from; a missing `Actor`
         // script only matters to casts, so the error is ignored.
