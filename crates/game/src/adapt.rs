@@ -94,6 +94,12 @@ pub fn actor_key(reference: GlobalFormId) -> String {
     format!("actors/{:016x}", reference.0)
 }
 
+/// Whether `draw` is the actor `reference` (drawn under its
+/// [`actor_key`]).
+pub fn is_actor_draw(reference: GlobalFormId, draw: &Draw) -> bool {
+    draw.actor.is_some() || draw.model == actor_key(reference)
+}
+
 /// Model files behind a draw, for prefetching: an actor's parts (its
 /// `model` is only a key), else the model itself.
 pub fn model_files(model: &str, actor: Option<&ActorRecipe>) -> Vec<String> {

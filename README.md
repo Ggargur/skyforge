@@ -355,16 +355,21 @@ houses, and packages that lead to another cell need doors, which the AI does not
 With scripts on, the viewer runs the AI of the shown cells (`sky_game::live`; `--no-ai` turns
 it off): cells are read on a worker as they stream in, actors move in the scene each frame and
 their positions go back to the runtime (`GetPosition` follows; a script `MoveTo` moves the AI).
-An actor whose package place is in another space (an interior, another worldspace) moves there
-offscreen: at once when its cell loads or when it is far from the player, through the nearest
-shown load door toward that space when it is near. Away from its own cell it is hidden there and
-shows in the cell it is in when that cell is shown. Packages of actors away are chosen again
-every second. Moving is instant (no travel time); the crate docs list the unverified choices.
+The runtime owns where each actor is: a position and the cell holding it (`GetParentCell`;
+`MoveTo` into another space works). An actor whose package place is in another space (an
+interior, another worldspace) moves there offscreen: at once when its cell loads (its actors are
+held back until placed), through the shown load door toward that space when it reaches it, or at
+once when the player is far. Actors offstage (away, or at home in a cell no longer shown) have
+their package chosen again a few a frame, in turn; a script's move holds until the package
+changes. No actor appears or vanishes within 8192 units of the player: one arriving near comes
+out of a load door and walks, else it waits. Away from its own cell an actor is hidden there and
+shows in the cell it is in when that cell is shown. Moving is instant (no travel time); the crate
+docs list the unverified choices.
 
 At a new game (08:00) in Whiterun the 43 garrison actors staged behind Dragonsreach end at their
 posts or out of sight: the 12 Stormcloaks stay disabled, the night shift sleeps in the jail, the
 Dragonsreach and porch guards go to those spaces, the gate and exterior guards to Tamriel, the
-guardhouse pair to their chairs, and the market guard stands at his post
+guardhouse pair to their chairs, and the market guard stands at his post in his outfit
 (`SKYRIM_DATA=... cargo test -p sky-game --release --test live_real -- --ignored --nocapture`).
 The AI costs 0.1-0.3 ms a frame in the viewer (`--cell WhiterunBanneredMare` and `--worldspace
 Tamriel --at 4 -3`, 600 frames).

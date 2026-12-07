@@ -16,7 +16,8 @@
 //! `Travel` to the location, door handling and the main procedure, so
 //! [`ProcedureKind::from_procedures`] takes the last procedure that is
 //! not door or dialogue handling as the package's procedure (a `Wait`
-//! beside another procedure only times it: [`main_procedure`]), and the
+//! beside another procedure of a `Simultaneous` branch only times it:
+//! [`timers`], [`main_procedure`]), and the
 //! procedures travel to their location first themselves
 //! ([`crate::procedure`]). TODO(unverified): branch conditions and the
 //! other branches of a tree are not evaluated.
@@ -27,9 +28,10 @@
 //! index (`UNAM`); the instance's values override the template's. The
 //! main procedure's branch lists the inputs it reads (`PKC2`): the
 //! location is the first `Location` among them and the target the first
-//! `SingleRef`/`TargetSelector`; a procedure that reads a target but no
-//! location (a `Patrol`'s `PathStart`) goes to the target
-//! ([`Package::location_at`]). A branch that lists no input it can
+//! `SingleRef`/`TargetSelector` (index 255 is "no input"); a procedure
+//! whose target is its place ([`target_is_place`]: a `Patrol`'s
+//! `PathStart`, a `Sit`'s furniture) and that reads no location goes to
+//! the target ([`Package::location_at`]). A branch that lists no input it can
 //! find falls back to the first `Location` and target values of the
 //! instance (else of the template). TODO(unverified): branch conditions
 //! are not evaluated, and the other procedures of a `Simultaneous`
@@ -82,9 +84,14 @@ impl ProcedureKind {
     /// module docs).
     pub fn from_procedures<'a>(procs: impl IntoIterator<Item = &'a str>) -> ProcedureKind {
         let procs: Vec<&str> = procs.into_iter().collect();
-        let Some(main) = main_procedure(&procs).and_then(|i| procs.get(i)) else {
-            return ProcedureKind::Other(String::new());
-        };
+        match main_procedure(&procs, &[]).and_then(|i| procs.get(i)) {
+            Some(main) => ProcedureKind::named(main),
+            None => ProcedureKind::Other(String::new()),
+        }
+    }
+
+    /// The kind of one procedure.
+    pub fn named(main: &str) -> ProcedureKind {
         match main.to_ascii_lowercase().as_str() {
             "sandbox" | "wander" => ProcedureKind::Sandbox,
             "travel" | "patrol" | "escort" | "followto" => ProcedureKind::Travel,
@@ -93,7 +100,7 @@ impl ProcedureKind {
             "sit" | "useidlemarker" => ProcedureKind::Sit,
             "wait" | "holdposition" | "guard" | "keepaneyeon" => ProcedureKind::Wait,
             "follow" => ProcedureKind::Follow,
-            _ => ProcedureKind::Other((*main).to_owned()),
+            _ => ProcedureKind::Other(main.to_owned()),
         }
     }
 
@@ -115,18 +122,93 @@ impl ProcedureKind {
 /// what the package does.
 const AUXILIARY: [&str; 5] = ["UnlockDoors", "LockDoors", "Say", "ForceGreet", "Shout"];
 
+fn is_auxiliary(p: &str) -> bool {
+    AUXILIARY.iter().any(|a| a.eq_ignore_ascii_case(p))
+}
+
 /// Which of a tree's procedures (in order) says what the package does:
-/// the last one that is not door or dialogue handling nor a `Wait`
-/// beside another procedure (the sit template's timer), else the last
-/// that is not door or dialogue handling, else the last. None for an
-/// empty tree. See the module docs.
-pub fn main_procedure(procs: &[&str]) -> Option<usize> {
-    let auxiliary = |p: &&str| AUXILIARY.iter().any(|a| a.eq_ignore_ascii_case(p));
+/// the last one that is neither door or dialogue handling nor a timer
+/// (`timers[i]`, see [`timers`]; missing entries are not timers), else
+/// the last that is not door or dialogue handling, else the last. None
+/// for an empty tree. See the module docs.
+pub fn main_procedure(procs: &[&str], timers: &[bool]) -> Option<usize> {
+    let timer = |i: usize| timers.get(i).copied().unwrap_or(false);
+    (0..procs.len())
+        .rev()
+        .find(|&i| !is_auxiliary(procs[i]) && !timer(i))
+        .or_else(|| procs.iter().rposition(|p| !is_auxiliary(p)))
+        .or(procs.len().checked_sub(1))
+}
+
+/// One branch of a template's procedure tree, in record order (depth
+/// first): `ANAM` with its `PRCB` child count, or a procedure (`PNAM`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeBranch<'a> {
+    Composite { kind: &'a str, children: u32 },
+    Procedure(&'a str),
+}
+
+/// For each procedure of `tree`, in order, whether it only times another:
+/// a `Wait` whose parent is a `Simultaneous` branch with another child
+/// procedure that is neither a `Wait` nor door or dialogue handling (the
+/// sit template's `Simultaneous[Sit, Wait]`). A `Wait` that is a step of
+/// a `Sequence` is not a timer.
+pub fn timers(tree: &[TreeBranch<'_>]) -> Vec<bool> {
+    // (branch, children left) of the open composites.
+    let mut open: Vec<(usize, u32)> = Vec::new();
+    let mut parent: Vec<Option<usize>> = Vec::with_capacity(tree.len());
+    for (i, b) in tree.iter().enumerate() {
+        while open.last().is_some_and(|o| o.1 == 0) {
+            open.pop();
+        }
+        let p = open.last_mut().map(|o| {
+            o.1 -= 1;
+            o.0
+        });
+        parent.push(p);
+        if let TreeBranch::Composite { children, .. } = *b
+            && children > 0
+        {
+            open.push((i, children));
+        }
+    }
+    let procs: Vec<(usize, &str)> = tree
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| match *b {
+            TreeBranch::Procedure(name) => Some((i, name)),
+            TreeBranch::Composite { .. } => None,
+        })
+        .collect();
+    let simultaneous = |p: Option<usize>| {
+        p.and_then(|p| tree.get(p)).is_some_and(|b| {
+            matches!(b, TreeBranch::Composite { kind, .. } if kind.eq_ignore_ascii_case("Simultaneous"))
+        })
+    };
     procs
         .iter()
-        .rposition(|p| !auxiliary(p) && !p.eq_ignore_ascii_case("Wait"))
-        .or_else(|| procs.iter().rposition(|p| !auxiliary(p)))
-        .or(procs.len().checked_sub(1))
+        .map(|&(i, name)| {
+            name.eq_ignore_ascii_case("Wait")
+                && simultaneous(parent[i])
+                && procs.iter().any(|&(j, other)| {
+                    j != i
+                        && parent[j] == parent[i]
+                        && !other.eq_ignore_ascii_case("Wait")
+                        && !is_auxiliary(other)
+                })
+        })
+        .collect()
+}
+
+/// Procedures whose reference input is where they happen (a `Patrol`'s
+/// `PathStart`, the furniture of a `Sit` or `Sleep`): with no location
+/// input, the actor goes to the target. Others (`Follow`, `Escort`,
+/// `Activate`, `UseWeapon`...) only act on their target.
+/// TODO(unverified): the list.
+pub fn target_is_place(procedure: &str) -> bool {
+    ["Patrol", "Sit", "Sleep", "UseIdleMarker"]
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(procedure))
 }
 
 /// Where a package happens (`PLDT`).
@@ -367,6 +449,58 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_times_only_beside_another_procedure_of_a_simultaneous() {
+        use TreeBranch::{Composite, Procedure};
+        let seq = |children| Composite {
+            kind: "Sequence",
+            children,
+        };
+        let sim = |children| Composite {
+            kind: "Simultaneous",
+            children,
+        };
+        // The sit template: Sequence[Sit, Simultaneous[Sit, Wait]].
+        let sit = [
+            seq(2),
+            Procedure("Sit"),
+            sim(2),
+            Procedure("Sit"),
+            Procedure("Wait"),
+        ];
+        let t = timers(&sit);
+        assert_eq!(t, [false, false, true]);
+        assert_eq!(main_procedure(&["Sit", "Sit", "Wait"], &t), Some(1));
+        // A Wait that is a step of a Sequence (CarryAndKeepItem).
+        let carry = [seq(2), Procedure("Activate"), Procedure("Wait")];
+        let t = timers(&carry);
+        assert_eq!(t, [false, false]);
+        assert_eq!(main_procedure(&["Activate", "Wait"], &t), Some(1));
+        // Alone in a Simultaneous, or beside door handling: not a timer.
+        let t = timers(&[sim(2), Procedure("UnlockDoors"), Procedure("Wait")]);
+        assert_eq!(t, [false, false]);
+        // Siblings are direct children only: the Sit below is a niece.
+        let nested = [sim(2), Procedure("Wait"), seq(1), Procedure("Sit")];
+        assert_eq!(timers(&nested), [false, false]);
+        // A Simultaneous after a finished one: counts restart.
+        let two = [
+            seq(2),
+            sim(2),
+            Procedure("Travel"),
+            Procedure("Wait"),
+            Procedure("Wait"),
+        ];
+        assert_eq!(timers(&two), [false, true, false]);
+    }
+
+    #[test]
+    fn only_place_procedures_go_to_their_target() {
+        assert!(target_is_place("Patrol"));
+        assert!(target_is_place("sit"));
+        assert!(!target_is_place("Follow"));
+        assert!(!target_is_place("Activate"));
+    }
+
+    #[test]
     fn procedure_is_the_main_one_of_the_tree() {
         use ProcedureKind as K;
         assert_eq!(
@@ -379,8 +513,6 @@ mod tests {
         );
         assert_eq!(K::from_procedures(["Travel"]), K::Travel);
         assert_eq!(K::from_procedures(["HoldPosition"]), K::Wait);
-        // The sit template: Sit, then Sit beside a Wait (its timer).
-        assert_eq!(K::from_procedures(["Sit", "Sit", "Wait"]), K::Sit);
         assert_eq!(K::from_procedures(["Wait"]), K::Wait);
         assert_eq!(K::from_procedures(["UnlockDoors", "Wait"]), K::Wait);
         assert_eq!(

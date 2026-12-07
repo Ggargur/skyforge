@@ -855,6 +855,36 @@ impl Runtime {
         }
     }
 
+    /// [`Runtime::set_reference_placement`] into `cell` (an interior, or a
+    /// cell of a worldspace): the host moved the reference to another
+    /// space (an actor its AI sent there). `GetParentCell` and the
+    /// reference's space follow. Not a script change.
+    pub fn set_reference_location(
+        &mut self,
+        id: GlobalFormId,
+        position: [f32; 3],
+        angle: [f32; 3],
+        cell: GlobalFormId,
+    ) -> bool {
+        match lock(&self.shared).reference(id) {
+            Some(r) => {
+                r.position = position;
+                r.angle = angle;
+                r.cell = Some(cell);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The cell a reference is in: where `MoveTo` or
+    /// [`Runtime::set_reference_location`] took it, else its record's
+    /// cell (a persistent exterior reference's is the worldspace's
+    /// persistent cell). None for a form that is not a placed reference.
+    pub fn parent_cell(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).parent_cell(id)
+    }
+
     /// References whose open state changed (a script's `SetOpen`, the
     /// default processing of an activation) since the last call, with the
     /// state now (1 open, 3 closed), in FormID order. The host follows a

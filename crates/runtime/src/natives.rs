@@ -182,15 +182,20 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
         Some(r) => (r.position, r.angle),
         None => return Err(format!("{t:?} is not a reference")),
     };
+    // Into the target's cell (another interior or worldspace too).
+    let cell = st.parent_cell(t);
     let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
     let match_rotation = boolean(c, 4, true);
     let changed = st.reference(id).is_some_and(|r| {
-        let (old_p, old_a) = (r.position, r.angle);
+        let (old_p, old_a, old_c) = (r.position, r.angle, r.cell);
         r.position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
+        if cell.is_some() {
+            r.cell = cell;
+        }
         if match_rotation {
             r.angle = ta;
         }
-        (old_p, old_a) != (r.position, r.angle)
+        (old_p, old_a, old_c) != (r.position, r.angle, r.cell)
     });
     if changed {
         st.note_changed(id);
@@ -531,6 +536,7 @@ fn random_float(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "GetCurrentLocation"),
     ("ObjectReference", "GetLinkedRef"),
+    ("ObjectReference", "GetParentCell"),
     ("Actor", "GetCurrentPackage"),
     ("Actor", "EvaluatePackage"),
     ("Location", "IsChild"),

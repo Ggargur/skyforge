@@ -83,7 +83,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::{HeadPartType, TriKind, template_flags};
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
-use sky_records::lists::LVL_FROM_ALL_LEVELS;
+use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
     Arma, Armo, Clfm, FormRef, Hdpt, Lvli, Lvln, Npc, Otft, Race, RecordBody, RecordView, Txst,
 };
@@ -421,23 +421,44 @@ pub fn template_source(
     Ok((id, npc))
 }
 
-/// The armor an outfit item stands for (leveled items picked by `seed`).
-fn armor_of(db: &impl ActorRecords, id: GlobalFormId, seed: u64) -> Option<ArmorInfo> {
-    let mut id = id;
-    for _ in 0..MAX_CHAIN {
-        match db.form(id)? {
-            Form::Armor(a) => return Some(a),
-            Form::LeveledItem(l) => {
-                let roll = mix(seed ^ id.0.rotate_left(17));
-                if (roll % 100) < u64::from(l.chance_none) {
-                    return None;
-                }
-                id = pick_leveled(&l, seed ^ id.0)?;
-            }
-            _ => return None,
-        }
+/// The armors an outfit item stands for, in order: an armor itself; a
+/// leveled item that passes its chance none (rolled by `seed`) gives one
+/// entry picked by `seed`, or with "Use All" ([`LVL_USE_ALL`]) every entry
+/// at or below [`PICK_LEVEL`] (else the lowest level's), nested lists
+/// alike. TODO(unverified): the level filter of "Use All".
+fn armors_of(
+    db: &impl ActorRecords,
+    id: GlobalFormId,
+    seed: u64,
+    depth: usize,
+    out: &mut Vec<ArmorInfo>,
+) {
+    if depth >= MAX_CHAIN {
+        return;
     }
-    None
+    match db.form(id) {
+        Some(Form::Armor(a)) => out.push(a),
+        Some(Form::LeveledItem(l)) => {
+            let roll = mix(seed ^ id.0.rotate_left(17));
+            if (roll % 100) < u64::from(l.chance_none) {
+                return;
+            }
+            if l.flags & LVL_USE_ALL != 0 {
+                let Some(lowest) = l.entries.iter().map(|e| e.0).min() else {
+                    return;
+                };
+                let cap = PICK_LEVEL.max(lowest);
+                for &(level, entry) in &l.entries {
+                    if level <= cap {
+                        armors_of(db, entry, seed, depth + 1, out);
+                    }
+                }
+            } else if let Some(entry) = pick_leveled(&l, seed ^ id.0) {
+                armors_of(db, entry, seed, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The addons of `armor` that fit `race`, else those that fit its armor
@@ -528,10 +549,11 @@ pub fn resolve_appearance(
     };
     let mut worn: Vec<ArmorInfo> = Vec::new();
     let mut worn_slots = 0u32;
+    let mut armors = Vec::new();
     for item in items {
-        let Some(a) = armor_of(db, item, seed) else {
-            continue;
-        };
+        armors_of(db, item, seed, 0, &mut armors);
+    }
+    for a in armors {
         if a.slots & worn_slots != 0 {
             continue;
         }

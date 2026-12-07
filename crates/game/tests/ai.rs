@@ -154,6 +154,47 @@ fn sit_package() -> Vec<u8> {
     [record(b"PACK", 0, 0x942, &t), record(b"PACK", 0, 0x943, &i)].concat()
 }
 
+/// A one-procedure package reading a linked-reference target (and the
+/// "no input" index 255), as a `Follow` or `Activate` template; and a
+/// `Sequence[Activate, Wait]` (vanilla's `CarryAndKeepItem`).
+fn target_packages() -> Vec<u8> {
+    let one = |id: u32, procedure: &str| {
+        let mut b = sub(b"EDID", &zstr(procedure));
+        b.extend(sub(b"PKDT", &[0, 0, 0, 0, 19, 0, 2, 0, 0, 0, 0, 0]));
+        b.extend(sub(b"PKCU", &u32s(&[1, 0, 10])));
+        b.extend(sub(b"ANAM", &zstr("SingleRef")));
+        b.extend(sub(b"PTDA", &u32s(&[3, 0, 0])));
+        b.extend(sub(b"UNAM", &[16]));
+        b.extend(sub(b"XNAM", &[0x20]));
+        b.extend(sub(b"ANAM", &zstr("Procedure")));
+        b.extend(sub(b"CITC", &u32s(&[0])));
+        b.extend(sub(b"PNAM", &zstr(procedure)));
+        b.extend(sub(b"FNAM", &u32s(&[1])));
+        b.extend(sub(b"PKC2", &[16]));
+        b.extend(sub(b"PKC2", &[255]));
+        record(b"PACK", 0, id, &b)
+    };
+    let mut carry = sub(b"EDID", &zstr("CarryAndKeep"));
+    carry.extend(sub(b"PKDT", &[0, 0, 0, 0, 19, 0, 2, 0, 0, 0, 0, 0]));
+    carry.extend(sub(b"PKCU", &u32s(&[1, 0, 10])));
+    carry.extend(sub(b"XNAM", &[0x20]));
+    carry.extend(sub(b"ANAM", &zstr("Sequence")));
+    carry.extend(sub(b"CITC", &u32s(&[0])));
+    carry.extend(sub(b"PRCB", &u32s(&[2, 0])));
+    for name in ["Activate", "Wait"] {
+        carry.extend(sub(b"ANAM", &zstr("Procedure")));
+        carry.extend(sub(b"CITC", &u32s(&[0])));
+        carry.extend(sub(b"PNAM", &zstr(name)));
+        carry.extend(sub(b"FNAM", &u32s(&[1])));
+    }
+    [
+        one(0x944, "Follow"),
+        one(0x945, "Patrol"),
+        record(b"PACK", 0, 0x946, &carry),
+    ]
+    .concat()
+}
+
 /// A placed reference at `at`, linked to 0x911 without a keyword.
 fn reference(id: u32, at: [f32; 3]) -> Vec<u8> {
     let mut b = sub(b"NAME", &u32s(&[0x7]));
@@ -210,6 +251,7 @@ fn plugin() -> Vec<u8> {
             patrol_template(),
             patrol_instance(),
             sit_package(),
+            target_packages(),
         ]
         .concat(),
     ));
@@ -287,6 +329,25 @@ fn a_wait_beside_another_procedure_is_not_the_main_one() {
         p.location.map(|l| l.place),
         Some(Location::NearLinkedReference(None))
     );
+}
+
+/// A target is the place only of procedures that happen there: a
+/// `Follow` keeps its target and stays without a location; a `Patrol`
+/// starts at it. A `Wait` that is a step of a `Sequence` is the main one.
+#[test]
+fn only_place_procedures_go_to_their_target() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let follow = load_package(&w, gid(0x944)).expect("follow");
+    assert_eq!(follow.procedure, ProcedureKind::Follow);
+    assert_eq!(follow.target, Some(Target::LinkedReference(None)));
+    assert_eq!(follow.location, None);
+    let patrol = load_package(&w, gid(0x945)).expect("patrol");
+    assert_eq!(
+        patrol.location.map(|l| l.place),
+        Some(Location::NearLinkedReference(None))
+    );
+    let carry = load_package(&w, gid(0x946)).expect("carry");
+    assert_eq!(carry.procedure, ProcedureKind::Wait);
 }
 
 #[test]

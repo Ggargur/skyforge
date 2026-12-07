@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use sky_ai::package::TreeBranch;
 use sky_ai::{
     ActorSpec, Ai, AiConfig, AiEvent, AiHost, ClipBlend, Frame, GameTime, Location, NavMeshData,
     NavWorld, Package, ProcedureKind, TickStats,
@@ -46,6 +47,9 @@ const ANY_TIME: PackageSchedule = PackageSchedule {
     duration: 0,
 };
 
+/// A `PKC2` index that names no data input.
+const NO_INPUT: u8 = 255;
+
 /// One value of a `PACK`: the data input it fills, resolved.
 #[derive(Debug, Clone, Copy)]
 struct RawValue {
@@ -65,6 +69,8 @@ struct RawPackage {
     values: Vec<RawValue>,
     /// The tree's procedures with the data inputs (`PKC2`) each reads.
     procedures: Vec<(String, Vec<u8>)>,
+    /// Which procedures only time another ([`sky_ai::package::timers`]).
+    timers: Vec<bool>,
 }
 
 fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
@@ -98,7 +104,19 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                 })
                 .collect();
             let g = p.general;
+            let tree: Vec<TreeBranch<'_>> = p
+                .branches
+                .iter()
+                .map(|b| match b.procedure.as_deref() {
+                    Some(name) => TreeBranch::Procedure(name),
+                    None => TreeBranch::Composite {
+                        kind: &b.kind,
+                        children: b.root.map_or(0, |r| r.0),
+                    },
+                })
+                .collect();
             Some(RawPackage {
+                timers: sky_ai::package::timers(&tree),
                 edid: p.edid.to_string(),
                 flags: g.map_or(0, |g| g.flags),
                 preferred_speed: g.map_or(0, |g| g.preferred_speed),
@@ -127,6 +145,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
 /// values of the instance, then of the templates (`chain`, instance
 /// first).
 fn place_and_target(
+    main: Option<&str>,
     reads: &[u8],
     chain: &[&[RawValue]],
 ) -> (Option<sky_ai::PackageLocation>, Option<sky_ai::Target>) {
@@ -135,12 +154,17 @@ fn place_and_target(
             .iter()
             .find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
     };
-    let read: Vec<RawValue> = reads.iter().filter_map(|&i| by_index(i).copied()).collect();
+    let read: Vec<RawValue> = reads
+        .iter()
+        .filter(|&&i| i != NO_INPUT)
+        .filter_map(|&i| by_index(i).copied())
+        .collect();
     let location = read.iter().find_map(|v| v.location);
     let target = read.iter().find_map(|v| v.target);
     if location.is_some() || target.is_some() {
+        let at_target = main.is_some_and(sky_ai::package::target_is_place);
         return (
-            location.or_else(|| target.and_then(Package::location_at)),
+            location.or_else(|| target.filter(|_| at_target).and_then(Package::location_at)),
             target,
         );
     }
@@ -162,6 +186,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     let own = read_raw(world, id)?;
     let mut chain = vec![own.values.clone()];
     let mut procedures = own.procedures.clone();
+    let mut timers = own.timers.clone();
     let mut next = own.template;
     for _ in 0..MAX_TEMPLATE_DEPTH {
         let Some(t) = next.filter(|&t| t != id) else {
@@ -173,20 +198,22 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         chain.push(raw.values);
         if procedures.is_empty() {
             procedures = raw.procedures;
+            timers = raw.timers;
         }
         next = raw.template;
     }
     let names: Vec<&str> = procedures.iter().map(|(n, _)| n.as_str()).collect();
-    let main = sky_ai::package::main_procedure(&names);
+    let main = sky_ai::package::main_procedure(&names, &timers);
+    let main_name = main.and_then(|i| names.get(i)).copied();
     let reads = main
         .and_then(|i| procedures.get(i))
         .map_or(&[][..], |(_, r)| r.as_slice());
     let chain_refs: Vec<&[RawValue]> = chain.iter().map(Vec::as_slice).collect();
-    let (location, target) = place_and_target(reads, &chain_refs);
+    let (location, target) = place_and_target(main_name, reads, &chain_refs);
     Some(Package {
         id,
         edid: own.edid,
-        procedure: ProcedureKind::from_procedures(names.iter().copied()),
+        procedure: main_name.map_or(ProcedureKind::Other(String::new()), ProcedureKind::named),
         schedule: own.schedule.unwrap_or(ANY_TIME),
         conditions: own.conditions,
         location,
@@ -697,6 +724,8 @@ pub struct AiDriver {
     cells: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     /// Draw scale of each actor.
     scales: HashMap<GlobalFormId, f32>,
+    /// Each actor's draw key ([`actor_key`]), made once.
+    keys: HashMap<GlobalFormId, String>,
     /// Actors removed since the last tick, for the runtime to forget.
     departed: Vec<GlobalFormId>,
 }
@@ -709,6 +738,7 @@ impl AiDriver {
             refs: RefCache::default(),
             cells: HashMap::new(),
             scales: HashMap::new(),
+            keys: HashMap::new(),
             departed: Vec::new(),
         }
     }
@@ -737,6 +767,9 @@ impl AiDriver {
     /// capsule.
     pub fn add_actor(&mut self, spec: ActorSpec, scale: f32) {
         let old = self.scales.insert(spec.reference, scale);
+        self.keys
+            .entry(spec.reference)
+            .or_insert_with(|| actor_key(spec.reference));
         if self.ai.actor(spec.reference).is_none() {
             self.ai.add(spec);
         } else if old != Some(scale) {
@@ -749,6 +782,7 @@ impl AiDriver {
     pub fn remove_actor(&mut self, reference: GlobalFormId) {
         self.ai.remove(reference);
         self.scales.remove(&reference);
+        self.keys.remove(&reference);
     }
 
     /// Draw scale of a running actor.
@@ -787,6 +821,7 @@ impl AiDriver {
         });
         for r in &self.departed[start..] {
             self.scales.remove(r);
+            self.keys.remove(r);
             self.refs.forget(*r);
         }
     }
@@ -836,14 +871,14 @@ impl AiDriver {
 
     /// Each actor's draw key, transform and locomotion pose, for
     /// `Scene::set_actor_motion`.
-    pub fn motions(&self) -> impl Iterator<Item = (String, Mat4, LocomotionPose)> + '_ {
-        self.ai.actors().iter().map(|a| {
+    pub fn motions(&self) -> impl Iterator<Item = (&str, Mat4, LocomotionPose)> + '_ {
+        self.ai.actors().iter().filter_map(|a| {
             let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
-            (
-                actor_key(a.reference),
+            Some((
+                self.keys.get(&a.reference)?.as_str(),
                 actor_matrix(a.feet(), a.yaw(), scale),
                 locomotion_pose(&a.clips()),
-            )
+            ))
         })
     }
 }

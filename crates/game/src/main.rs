@@ -32,7 +32,7 @@
 //! Shading matches the original (gamma space) unless `--linear-lighting`
 //! opts into the non-default linear pipeline.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -197,6 +197,9 @@ impl ScriptState {
         self.boot = None;
     }
 }
+
+/// Frames whose game-side time is kept for the exit report.
+const TICK_TIMES: usize = 8192;
 
 /// What the AI cost over the run, for the exit report.
 #[derive(Default)]
@@ -437,7 +440,8 @@ struct App {
     ai: Option<LiveAi>,
     ai_perf: AiPerf,
     /// Wall time of each frame's game side (player, travel, scripts, AI).
-    tick_times: Vec<Duration>,
+    /// The last [`TICK_TIMES`] frames' game-side time.
+    tick_times: VecDeque<Duration>,
     /// The collision world and the walking player (cells and worldspaces).
     rig: Option<Rig>,
     /// Start flying (`--fly`).
@@ -547,6 +551,8 @@ impl App {
         self.camera.yaw = setup.spawn.yaw;
         self.camera.speed = 400.0;
         self.spawn = Some(setup.spawn);
+        // Before the cell loads: the host holds its actors for the AI.
+        self.start_ai(&setup.world, setup.physics);
         match self.scripts.as_mut() {
             Some(sc) => {
                 // The host shows the references and the lights.
@@ -558,7 +564,6 @@ impl App {
         }
         // The cell is shown above (by the host, or as instances when the
         // scene is created); travel takes it from here.
-        self.start_ai(&setup.world, setup.physics);
         self.travel = Some(Travel::in_interior(
             Arc::clone(&setup.world),
             self.travel_config(),
@@ -883,13 +888,22 @@ impl App {
         if !self.ai_on {
             return;
         }
-        self.ai = Some(LiveAi::for_world(
-            Arc::clone(world),
-            LiveConfig {
-                capsule: physics.player(),
-                ..LiveConfig::default()
-            },
-        ));
+        let cfg = LiveConfig {
+            capsule: physics.player(),
+            ..LiveConfig::default()
+        };
+        match LiveAi::for_world(Arc::clone(world), cfg) {
+            Ok(ai) => {
+                if let Some(sc) = self.scripts.as_mut() {
+                    ai.attach(&mut sc.host);
+                }
+                self.ai = Some(ai);
+            }
+            Err(e) => {
+                eprintln!("ai: worker failed to start ({e}); running without the AI");
+                self.ai_on = false;
+            }
+        }
     }
 
     /// One frame of the actors' AI: the shown cells' actors move in the
@@ -1099,7 +1113,10 @@ impl App {
         self.update_scripts(dt);
         self.update_ai(dt);
         self.go();
-        self.tick_times.push(work.elapsed());
+        if self.tick_times.len() == TICK_TIMES {
+            self.tick_times.pop_front();
+        }
+        self.tick_times.push_back(work.elapsed());
         let fade = self
             .travel
             .as_ref()
@@ -1555,7 +1572,7 @@ fn main() -> Result<()> {
         ai_on: scripts_on && !args.no_ai,
         ai: None,
         ai_perf: AiPerf::default(),
-        tick_times: Vec::new(),
+        tick_times: VecDeque::with_capacity(TICK_TIMES),
         rig: None,
         start_flying: args.fly,
         jump: false,
@@ -1580,7 +1597,7 @@ fn main() -> Result<()> {
         eprintln!("{}", app.ai_perf.report());
     }
     if !app.tick_times.is_empty() {
-        let mut t = std::mem::take(&mut app.tick_times);
+        let mut t: Vec<Duration> = std::mem::take(&mut app.tick_times).into();
         t.sort_unstable();
         let at = |q: f64| t[((t.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
         eprintln!(

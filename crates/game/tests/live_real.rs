@@ -136,7 +136,9 @@ impl<S: SceneSink> Town<S> {
                 capsule,
                 ..LiveConfig::default()
             },
-        );
+        )
+        .expect("ai worker");
+        ai.attach(&mut host);
         Some(Town {
             world,
             scene: make(&setup.vfs),
@@ -481,6 +483,21 @@ fn renders_the_market_with_live_npcs() {
             ..FlyCamera::default()
         },
         "market",
+    );
+    // Close up, to see his outfit (a Use All leveled list): helmet,
+    // cuirass and boots show; his hands are bare and no shield shows.
+    let eye = market + facing * 150.0 + Vec3::Z * 110.0;
+    let to = market + Vec3::Z * 80.0 - eye;
+    shoot(
+        &mut town,
+        seconds,
+        FlyCamera {
+            position: eye,
+            yaw: to.y.atan2(to.x),
+            pitch: (to.z / to.truncate().length()).atan(),
+            ..FlyCamera::default()
+        },
+        "market-guard",
     );
     let Some(walker) = walker else {
         eprintln!("nobody walking near the market");

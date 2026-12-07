@@ -614,7 +614,7 @@ fn renders_an_npc_mid_walk() {
             tick(&mut driver, &mut hour);
         }
         for (key, m, pose) in driver.motions() {
-            scene.set_actor_motion(&key, m, Some(pose));
+            scene.set_actor_motion(key, m, Some(pose));
         }
         scene.update(&mut renderer, 0);
         let a = driver.ai.actor(walker).expect("walker");

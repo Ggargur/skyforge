@@ -102,7 +102,7 @@ use sky_render::{Instance, PointLight};
 use sky_runtime::{DefaultAction, Placement, Runtime, Teleport};
 use sky_world::{DoorLink, Transform, World};
 
-use crate::adapt::{CellRef, Draw, angle_of, model_matrix};
+use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::names::Names;
 use crate::pick::{self, CollisionRays, NoCollision};
 use crate::sink::SceneSink;
@@ -296,6 +296,13 @@ struct Table {
     /// References the game took out of the cell their record places them
     /// in ([`ScriptHost::set_away`]).
     away: HashSet<GlobalFormId>,
+    /// Hold back the actors of cells that load, until released
+    /// ([`ScriptHost::set_hold_actors`]).
+    hold_actors: bool,
+    /// Actors held back: not shown until released.
+    held: HashSet<GlobalFormId>,
+    /// Bumped when the shown load doors change.
+    doors_version: u64,
 }
 
 impl Table {
@@ -305,7 +312,8 @@ impl Table {
         let Some(e) = self.entries.get_mut(&id) else {
             return false;
         };
-        let visible = visible && (e.visitor || !self.away.contains(&id));
+        let visible =
+            visible && (e.visitor || !self.away.contains(&id)) && !self.held.contains(&id);
         let mut changed = false;
         let moved = |draw: &Draw| match placement {
             Some(p) => Transform {
@@ -334,6 +342,9 @@ impl Table {
                 e.shown = want;
                 e.moved = None;
                 changed = true;
+                if e.teleport.is_some() {
+                    self.doors_version += 1;
+                }
             }
         }
         if let Some(base) = e.light {
@@ -371,6 +382,7 @@ impl Table {
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
             self.open_doors.remove(&id);
+            self.held.remove(&id);
             if let Some(p) = e.enable_parent
                 && let Some(kids) = self.children.get_mut(&p)
             {
@@ -467,6 +479,8 @@ pub struct ScriptHost {
     clock: ClockSync,
     stats: HostStats,
     times: VecDeque<Duration>,
+    /// What scripts changed in the last frame ([`ScriptHost::script_changes`]).
+    script_changes: Vec<GlobalFormId>,
 }
 
 impl ScriptHost {
@@ -481,6 +495,7 @@ impl ScriptHost {
             clock: ClockSync::default(),
             stats: HostStats::default(),
             times: VecDeque::new(),
+            script_changes: Vec::new(),
         }
     }
 
@@ -572,6 +587,9 @@ impl ScriptHost {
             if r.teleport.is_some() {
                 self.table.doors.insert(id);
             }
+            if self.table.hold_actors && r.draw.as_ref().is_some_and(|d| is_actor_draw(id, d)) {
+                self.table.held.insert(id);
+            }
             self.table.entries.insert(id, Entry::new(cell, r));
             ids.push(id);
         }
@@ -610,6 +628,10 @@ impl ScriptHost {
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
         self.table.open_doors.remove(&id);
+        self.table.held.remove(&id);
+        if e.shown.is_some() && e.teleport.is_some() {
+            self.table.doors_version += 1;
+        }
         if let Some(p) = e.enable_parent
             && let Some(kids) = self.table.children.get_mut(&p)
         {
@@ -656,6 +678,59 @@ impl ScriptHost {
         let c = &self.clock;
         c.last_game_seconds?;
         Some((f64::from(c.start_hour) + c.elapsed_hours) / 24.0)
+    }
+
+    /// Holds back the actors of the cells that load from now on (not
+    /// shown) until [`ScriptHost::release`]: the AI places them first
+    /// (it may move one elsewhere), so none shows at its record's spot
+    /// and then jumps.
+    pub fn set_hold_actors(&mut self, hold: bool) {
+        self.table.hold_actors = hold;
+    }
+
+    /// Shows a held actor ([`ScriptHost::set_hold_actors`]) as the
+    /// runtime says.
+    pub fn release(&mut self, id: GlobalFormId) {
+        if !self.table.held.remove(&id) {
+            return;
+        }
+        let (visible, placement) = self.wanted_state(id);
+        self.table.apply(id, visible, placement);
+    }
+
+    /// Releases every held actor of a loaded cell.
+    pub fn release_cell(&mut self, cell: CellKey) {
+        let ids: Vec<GlobalFormId> = self
+            .table
+            .cells
+            .get(&cell)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|id| self.table.held.contains(id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
+            self.release(id);
+        }
+    }
+
+    /// Whether `id` is held back ([`ScriptHost::set_hold_actors`]).
+    pub fn is_held(&self, id: GlobalFormId) -> bool {
+        self.table.held.contains(&id)
+    }
+
+    /// The references scripts enabled, disabled, moved or turned in the
+    /// last frame (the AI follows its actors with them).
+    pub fn script_changes(&self) -> &[GlobalFormId] {
+        &self.script_changes
+    }
+
+    /// Changes whenever the shown load doors change (what the AI's ways
+    /// out are rebuilt on).
+    pub fn doors_version(&self) -> u64 {
+        self.table.doors_version
     }
 
     /// Whether `id` is away from its cell ([`ScriptHost::set_away`]).
@@ -931,7 +1006,10 @@ impl ScriptHost {
             }
             self.table.door_calls.push((id.0, !open));
         }
-        let mut queue: VecDeque<GlobalFormId> = rt.take_changed_references().into();
+        let changed = rt.take_changed_references();
+        self.script_changes.clear();
+        self.script_changes.extend_from_slice(&changed);
+        let mut queue: VecDeque<GlobalFormId> = changed.into();
         let mut seen = HashSet::new();
         while let Some(id) = queue.pop_front() {
             if !seen.insert(id) {
@@ -1316,6 +1394,38 @@ mod tests {
         host.frame(&mut scene, &input());
         assert_eq!(scene.count("meshes/v.nif"), 0);
         assert!(!host.is_shown(id(1)));
+    }
+
+    #[test]
+    fn held_actors_show_once_released() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        let mut scene = RecordingScene::default();
+        host.set_hold_actors(true);
+        let actor = |n: u32, x: f32| {
+            let mut r = drawn(n, "", x);
+            if let Some(d) = r.draw.as_mut() {
+                d.model = crate::adapt::actor_key(id(n));
+            }
+            r
+        };
+        host.cell_loaded(
+            CellKey::Interior,
+            vec![drawn(1, "meshes/a.nif", 1.0), actor(2, 2.0), actor(3, 3.0)],
+        );
+        host.frame(&mut scene, &input());
+        assert!(host.is_shown(id(1)), "not an actor");
+        assert!(!host.is_shown(id(2)) && host.is_held(id(2)));
+        host.release(id(2));
+        host.frame(&mut scene, &input());
+        assert!(host.is_shown(id(2)));
+        assert!(!host.is_shown(id(3)));
+        host.release_cell(CellKey::Interior);
+        assert!(host.is_shown(id(3)) && !host.is_held(id(3)));
+        // Not held once the AI no longer asks.
+        host.cell_unloaded(CellKey::Interior);
+        host.set_hold_actors(false);
+        host.cell_loaded(CellKey::Interior, vec![actor(2, 2.0)]);
+        assert!(host.is_shown(id(2)));
     }
 
     #[test]

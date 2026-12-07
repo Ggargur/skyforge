@@ -14,7 +14,7 @@ use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, Place};
 use sky_game::boot::GameLog;
 use sky_game::exterior::load_cell_with_refs;
-use sky_game::live::{LiveAi, LiveConfig, LiveFrame};
+use sky_game::live::{CellReader, LiveAi, LiveConfig, LiveFrame};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::assemble_interior;
 use sky_game::sink::RecordingScene;
@@ -22,10 +22,11 @@ use sky_game::sky::SkyClock;
 use sky_game::travel::SpaceKey;
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::MemorySource;
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemorySource, ObjRef, Value};
 use sky_physics::{Gait, PlayerConfig};
 use sky_records::package::PackageSchedule;
-use sky_runtime::Runtime;
+use sky_runtime::{Runtime, form_handle};
 use sky_world::testutil::{self as fx, doors_world, gid};
 use sky_world::{Transform, World};
 
@@ -114,7 +115,21 @@ fn innkeeper() -> CellActor {
     }
 }
 
-fn live() -> LiveAi {
+fn records() -> CellReader {
+    Arc::new(|cell: GlobalFormId| {
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: if cell == gid(fx::INN) {
+                vec![innkeeper()]
+            } else {
+                Vec::new()
+            },
+        })
+    })
+}
+
+fn live(reader: CellReader) -> LiveAi {
     LiveAi::new(
         LiveConfig {
             ai: AiConfig {
@@ -123,24 +138,45 @@ fn live() -> LiveAi {
             },
             ..LiveConfig::default()
         },
-        Arc::new(|cell: GlobalFormId| {
-            Some(CellAi {
-                cell,
-                navmeshes: Vec::new(),
-                actors: if cell == gid(fx::INN) {
-                    vec![innkeeper()]
-                } else {
-                    Vec::new()
-                },
-            })
-        }),
+        reader,
     )
+    .expect("worker")
+}
+
+fn nat(ret: &str, params: &[(&str, &str)]) -> Func {
+    Func::new(ret).params(params).native()
+}
+
+/// The natives the tests' scripts call.
+fn scripts() -> MemorySource {
+    let b = ("b", "Bool");
+    let f = |n: &'static str| (n, "Float");
+    let mut src = MemorySource::default();
+    for s in [
+        Script::new("Form"),
+        Script::new("ObjectReference")
+            .extends("Form")
+            .func("", "Enable", nat("None", &[b]))
+            .func("", "Disable", nat("None", &[b]))
+            .func(
+                "",
+                "MoveTo",
+                nat(
+                    "None",
+                    &[("t", "ObjectReference"), f("x"), f("y"), f("z"), b],
+                ),
+            ),
+        Script::new("Actor").extends("ObjectReference"),
+    ] {
+        src.insert(s.name(), s.build());
+    }
+    src
 }
 
 fn host(world: &Arc<World<'static>>) -> ScriptHost {
     let mut rt = Runtime::new(
         Arc::clone(world),
-        MemorySource::default(),
+        scripts(),
         GameLog::new(None).expect("log"),
     );
     rt.start_new_game().expect("startup");
@@ -198,15 +234,21 @@ struct Game {
 
 impl Game {
     fn new(hour: f64) -> Game {
+        Game::with(hour, records())
+    }
+
+    fn with(hour: f64, reader: CellReader) -> Game {
         let world = doors_world().expect("door fixture");
         world.prepare_lookups();
         let mut host = host(&world);
+        let ai = live(reader);
+        ai.attach(&mut host);
         host.cell_loaded(CellKey::Interior, inn_refs(&world));
         Game {
             world,
             host,
             scene: RecordingScene::default(),
-            ai: live(),
+            ai,
             here: SpaceKey::Interior(gid(fx::INN)),
             player: Vec3::new(0.0, -100.0, 0.0),
             hour,
@@ -279,10 +321,61 @@ impl Game {
     }
 
     fn position(&self) -> Option<Vec3> {
+        self.at(ACTOR)
+    }
+
+    fn at(&self, id: u32) -> Option<Vec3> {
         self.host
             .runtime()
-            .and_then(|rt| rt.position(gid(ACTOR)))
+            .and_then(|rt| rt.position(gid(id)))
             .map(Vec3::from)
+    }
+
+    fn cell(&self) -> Option<GlobalFormId> {
+        self.host
+            .runtime()
+            .and_then(|rt| rt.parent_cell(gid(ACTOR)))
+    }
+
+    /// Runs `innkeeper.name(args)` in the script VM, then a frame (the
+    /// host applies what the script did).
+    fn script(&mut self, name: &str, args: Vec<Value>) {
+        let rt = self.host.runtime_mut().expect("runtime");
+        let me = ObjRef::new(form_handle(gid(ACTOR)), "Actor");
+        rt.vm_mut().call_method(me, name, args);
+        rt.run_ops(100_000);
+        self.frame();
+    }
+
+    /// A script's `MoveTo(target, dx, 0, 0)`.
+    fn move_to(&mut self, target: u32, dx: f32) {
+        let t = ObjRef::new(form_handle(gid(target)), "ObjectReference");
+        let z = Value::Float(0.0);
+        self.script(
+            "MoveTo",
+            vec![
+                Value::Object(t),
+                Value::Float(dx),
+                z.clone(),
+                z,
+                Value::Bool(true),
+            ],
+        );
+    }
+
+    fn running(&self) -> bool {
+        self.ai.driver.ai.actor(gid(ACTOR)).is_some()
+    }
+
+    fn shown(&self) -> bool {
+        self.host.is_shown(gid(ACTOR))
+    }
+
+    fn drawn(&self) -> Option<Vec3> {
+        self.scene
+            .motions
+            .get(&actor_key(gid(ACTOR)))
+            .map(|(m, _)| m.w_axis.truncate())
     }
 }
 
@@ -297,15 +390,12 @@ fn by_day_the_innkeeper_runs_in_the_inn_and_the_scene_and_runtime_follow_her() {
     let drawn = g.scene.motions.get(&key).map(|(m, _)| m.w_axis.truncate());
     assert_eq!(drawn, Some(BAR));
     assert_eq!(g.position(), Some(BAR), "GetPosition follows the AI");
-    // A script moves her: the AI follows.
-    let moved = Vec3::new(-150.0, 20.0, 0.0);
-    g.host
-        .runtime_mut()
-        .expect("runtime")
-        .set_reference_placement(gid(ACTOR), moved.to_array(), [0.0; 3]);
-    g.frame();
+    // A script moves her (in the inn): the AI follows.
+    g.move_to(fx::INN_FRONT_DOOR, -150.0);
+    let moved = Vec3::new(-150.0, 0.0, 0.0);
     let feet = g.ai.driver.ai.actor(gid(ACTOR)).map(|a| a.feet());
     assert_eq!(feet, Some(moved));
+    assert_eq!(g.cell(), Some(gid(fx::INN)));
 }
 
 #[test]
@@ -381,4 +471,149 @@ fn far_from_the_player_she_goes_at_once_and_comes_back_offscreen() {
             g.host.is_shown(gid(ACTOR))
         }
     );
+}
+
+/// The player stands at her bed in town when 22:00 comes: she does not
+/// appear there out of nothing but comes out of the inn's door and walks.
+#[test]
+fn arriving_near_the_player_she_comes_through_the_door() {
+    let mut g = Game::new(21.9);
+    g.until(|g| g.running());
+    g.go_to_town();
+    g.player = BED;
+    // She stays at work, offstage, her cell no longer shown.
+    g.until(|g| !g.running() && g.ai.offstage(gid(ACTOR)).is_some());
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+    assert!(!g.shown());
+    g.until(|g| g.running());
+    let door = g.at(fx::TOWN_INN_DOOR).expect("door");
+    let feet = g.ai.driver.ai.actor(gid(ACTOR)).map(|a| a.feet());
+    assert_eq!(feet, Some(door), "at the door, not at her bed");
+    assert!(g.ai.is_visiting(gid(ACTOR)));
+    assert_eq!(g.cell(), Some(gid(fx::TOWN_CELL)));
+    g.frame();
+    assert!(g.shown());
+    assert_eq!(g.drawn().map(|d| d.distance(door) < 10.0), Some(true));
+}
+
+/// A script moves a running actor into another space: she goes there
+/// (the runtime's cell is the target's), and stays while her package
+/// holds.
+#[test]
+fn a_script_moves_a_running_actor_to_another_space() {
+    let mut g = Game::new(10.0);
+    g.until(|g| g.running());
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    let there = Vec3::new(5500.0, 9000.0, 0.0);
+    assert!(!g.running());
+    let away = g.ai.away(gid(ACTOR)).expect("away");
+    assert_eq!(away.space, SpaceKey::Exterior(gid(fx::TOWN)));
+    assert_eq!((away.at, away.cell), (there, Some(gid(fx::TOWN_CELL))));
+    assert_eq!(g.cell(), Some(gid(fx::TOWN_CELL)));
+    g.frame();
+    assert!(!g.shown());
+    // Offscreen turns pass: the script's move holds.
+    for _ in 0..20 {
+        g.frame();
+    }
+    assert_eq!(g.position(), Some(there));
+    // In town she is where the script put her (and walks off to work).
+    g.go_to_town();
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    assert_eq!(g.drawn().map(|d| d.distance(there) < 10.0), Some(true));
+}
+
+/// A script moves an actor away: it wins over the AI until her package
+/// changes; moved into the shown cell, she runs there.
+#[test]
+fn a_script_moves_an_away_actor() {
+    let mut g = Game::new(23.0);
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    // Within the town, far from the player in the inn.
+    g.move_to(fx::TOWN_INN_DOOR, 2000.0);
+    let there = Vec3::new(7000.0, 9000.0, 0.0);
+    for _ in 0..20 {
+        g.frame();
+    }
+    assert_eq!(g.ai.away(gid(ACTOR)).map(|w| w.at), Some(there));
+    assert_eq!(g.position(), Some(there));
+    // Into the inn, where the player is.
+    g.move_to(fx::INN_FRONT_DOOR, -300.0);
+    g.until(|g| g.running());
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+    assert!(!g.host.is_away(gid(ACTOR)));
+    assert_eq!(g.cell(), Some(gid(fx::INN)));
+    g.frame();
+    assert!(g.shown());
+}
+
+/// A script moves an actor visiting the shown cell home: she leaves it.
+#[test]
+fn a_script_moves_a_visiting_actor_home() {
+    let mut g = Game::new(23.0);
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.go_to_town();
+    g.until(|g| g.ai.is_visiting(gid(ACTOR)));
+    g.frame();
+    assert!(g.shown());
+    g.move_to(fx::INN_FRONT_DOOR, -300.0);
+    g.frame();
+    assert!(!g.running());
+    assert!(!g.ai.is_visiting(gid(ACTOR)));
+    assert!(!g.shown());
+    assert!(g.ai.away(gid(ACTOR)).is_none());
+    assert_eq!(g.cell(), Some(gid(fx::INN)));
+    assert_eq!(g.position(), Some(Vec3::new(-300.0, 0.0, 0.0)));
+}
+
+/// Disabled while away, she does not show where she is; enabled, she
+/// does.
+#[test]
+fn disabled_while_away_she_stays_hidden_until_enabled() {
+    let mut g = Game::new(23.0);
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.script("Disable", vec![Value::Bool(false)]);
+    g.go_to_town();
+    for _ in 0..30 {
+        g.frame();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!g.running());
+    assert!(!g.shown());
+    g.script("Enable", vec![Value::Bool(false)]);
+    g.until(|g| g.running());
+    g.frame();
+    assert!(g.shown());
+    assert_eq!(g.drawn(), Some(BED));
+    // Disabled while visiting: she goes.
+    g.script("Disable", vec![Value::Bool(false)]);
+    assert!(!g.running());
+    g.frame();
+    assert!(!g.shown());
+}
+
+/// A cell whose read never comes: frames go on without waiting, and its
+/// actors stay hidden (never shown at their record's spot).
+#[test]
+fn a_read_that_never_comes_does_not_hold_the_frame() {
+    let (_keep, never) = std::sync::mpsc::channel::<()>();
+    let never = std::sync::Mutex::new(never);
+    let mut g = Game::with(
+        10.0,
+        Arc::new(move |_| {
+            let _ = never.lock().map(|rx| rx.recv());
+            None
+        }),
+    );
+    let t = std::time::Instant::now();
+    for _ in 0..50 {
+        g.frame();
+    }
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(g.ai.pending() > 0);
+    assert!(!g.running());
+    assert!(!g.shown());
+    assert!(g.host.is_held(gid(ACTOR)));
 }

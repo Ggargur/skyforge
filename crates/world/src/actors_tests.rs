@@ -357,6 +357,68 @@ fn broken_chains_and_missing_records_are_errors() {
     );
 }
 
+/// Vanilla `OutfitListGuardWhiterun`: one leveled list flagged "Use All"
+/// (`LVLF` 0x04) holding the whole uniform, one entry a nested list.
+#[test]
+fn a_use_all_leveled_list_wears_every_entry_nested_lists_too() {
+    let mut db = world();
+    for (n, s, name) in [
+        (0x200, 32, "cuirass"),
+        (0x210, 31, "helmet"),
+        (0x230, 33, "gauntlets"),
+        (0x240, 37, "boots"),
+    ] {
+        db.0.insert(
+            id(n),
+            Form::Armor(ArmorInfo {
+                slots: slot(s),
+                addons: vec![id(n + 1)],
+            }),
+        );
+        db.0.insert(id(n + 1), addon(slot(s), NORD, name));
+    }
+    // Boots from a nested list that picks one.
+    db.0.insert(
+        id(0x250),
+        Form::LeveledItem(LeveledInfo {
+            flags: 0,
+            chance_none: 0,
+            entries: vec![(1, id(0x240))],
+        }),
+    );
+    db.0.insert(
+        id(0x220),
+        Form::LeveledItem(LeveledInfo {
+            flags: LVL_USE_ALL,
+            chance_none: 0,
+            entries: vec![
+                (1, id(0x210)),
+                (1, id(0x200)),
+                (1, id(0x230)),
+                (1, id(0x250)),
+            ],
+        }),
+    );
+    db.0.insert(id(0x300), Form::Outfit(vec![id(0x220)]));
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        n.outfit = Some(id(0x300));
+    }
+    for seed in 0..8 {
+        let a = resolve_appearance(&db, id(0x100), seed).unwrap();
+        let m = models(&a);
+        for part in ["helmet", "cuirass", "gauntlets", "boots"] {
+            let model = format!("meshes/{part}_1.nif");
+            assert!(m.contains(&model.as_str()), "seed {seed}: {m:?}");
+        }
+    }
+    // A "Use All" list's own chance none drops the whole list.
+    if let Some(Form::LeveledItem(l)) = db.0.get_mut(&id(0x220)) {
+        l.chance_none = 100;
+    }
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert!(!models(&a).contains(&"meshes/helmet_1.nif"));
+}
+
 #[test]
 fn outfit_leveled_items_honour_chance_none_by_seed() {
     let mut db = world();
