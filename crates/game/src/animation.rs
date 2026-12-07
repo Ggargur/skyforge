@@ -1,0 +1,255 @@
+//! The AI's actors played through their behavior graphs
+//! ([`sky_hkx::graph`]): each actor runs an [`Animator`], which turns what
+//! the AI does (where it moves, how it turns, the furniture it uses) into
+//! the graph's variables and events, and hands the renderer the clips the
+//! graph plays ([`ClipMix`]).
+//!
+//! # Driving the human graph
+//!
+//! The variables and events are the ones the vanilla human graphs read
+//! (as the community's behavior editors list them):
+//!
+//! * `Speed` and `SpeedSampled`: horizontal speed in units per second.
+//!   The movement blends place each clip at its root speed (the walk at
+//!   about 82 units/s), so a clip plays where the actor's speed matches it
+//!   and the feet do not slide.
+//! * `Direction`: where the actor moves relative to where it faces, a
+//!   fraction of a turn clockwise (0 forward, 0.25 right, 0.5 back).
+//! * `TurnDelta`: the turn under way in degrees, negative to the right,
+//!   with `turnLeft` / `turnRight` / `turnStop` while standing.
+//! * `moveStart` / `moveStop` when the actor starts and stops moving.
+//! * `i1stPerson` is 0: the root behavior starts in first person.
+//! * Furniture: the enter event for the marker ([`furniture_events`]) when
+//!   the actor takes its pose, the exit event when it leaves. The enter
+//!   and exit clips then chain through their triggers (the project's
+//!   animation data).
+//!
+//! Unverified choices: the start and stop speeds ([`START_SPEED`],
+//! [`STOP_SPEED`]), the turn threshold ([`TURN_RATE`]), and sending the
+//! turn rate as `TurnDelta`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use glam::Vec3;
+use sky_ai::furniture::{MarkerUse, Side};
+use sky_hkx::graph::{ClipSample, Instance, Project};
+use sky_render::ClipMix;
+use sky_vfs::Vfs;
+
+/// A behavior project by path (`meshes/...`, normalised); `None` when it
+/// cannot be read.
+pub type ProjectSource = Arc<dyn Fn(&str) -> Option<Arc<Project>> + Send + Sync>;
+
+/// Projects read from `vfs`, kept once read (an actor project is a few
+/// megabytes and the game has a few dozen).
+pub fn vfs_projects(vfs: Arc<Vfs>) -> ProjectSource {
+    let cache: Mutex<HashMap<String, Option<Arc<Project>>>> = Mutex::new(HashMap::new());
+    Arc::new(move |path: &str| {
+        let key = sky_vfs::normalize_path(path);
+        if let Some(p) = cache.lock().ok()?.get(&key) {
+            return p.clone();
+        }
+        let read = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
+        let p = Project::load(&key, &read).ok().map(Arc::new);
+        if let Ok(mut c) = cache.lock() {
+            c.insert(key, p.clone());
+        }
+        p
+    })
+}
+
+/// Above this speed (units/s) a standing actor starts moving.
+pub const START_SPEED: f32 = 10.0;
+/// Below this speed a moving actor stops.
+pub const STOP_SPEED: f32 = 4.0;
+/// A standing actor turning faster than this (radians per second) plays
+/// its turn.
+pub const TURN_RATE: f32 = 0.6;
+
+/// The events that put an actor into the pose for a marker of `kind`
+/// entered from `side` (`bedroll`: the furniture is a bedroll) and take
+/// it out again; `None` for an idle marker (the actor stands).
+pub fn furniture_events(
+    kind: MarkerUse,
+    side: Side,
+    bedroll: bool,
+) -> Option<(&'static str, &'static str)> {
+    Some(match (kind, bedroll, side) {
+        (MarkerUse::Stand, ..) => return None,
+        (MarkerUse::Sit, _, Side::Left) => ("IdleChairLeftEnter", "idleChairLeftExit"),
+        (MarkerUse::Sit, _, Side::Right) => ("IdleChairRightEnter", "idleChairRightExit"),
+        (MarkerUse::Sit, ..) => ("IdleChairFrontEnter", "IdleChairFrontExit"),
+        (MarkerUse::Lean, ..) => ("IdleWallLeanStart", "IdleChairExitStart"),
+        (MarkerUse::Sleep, false, Side::Right) => ("IdleBedRightEnterStart", "IdleBedExitStart"),
+        (MarkerUse::Sleep, false, _) => ("IdleBedLeftEnterStart", "IdleBedExitStart"),
+        (MarkerUse::Sleep, true, Side::Right) => ("IdleBedRollRightEnterStart", "IdleBedExitStart"),
+        (MarkerUse::Sleep, true, Side::Left) => ("IdleBedRollLeftEnterStart", "IdleBedExitStart"),
+        (MarkerUse::Sleep, true, _) => ("IdleBedRollFrontEnterStart", "IdleBedExitStart"),
+    })
+}
+
+/// The pose an actor holds on a marker ([`sky_ai::AiActor::pose`]).
+pub type Pose = (MarkerUse, Side, bool);
+
+/// Variable ids of a project, looked up once.
+#[derive(Debug, Clone, Copy)]
+struct Vars {
+    speed: Option<u16>,
+    speed_sampled: Option<u16>,
+    direction: Option<u16>,
+    turn_delta: Option<u16>,
+}
+
+/// One actor's graph (see the module docs).
+#[derive(Debug, Clone)]
+pub struct Animator {
+    project: Arc<Project>,
+    instance: Instance,
+    vars: Vars,
+    moving: bool,
+    /// The turn being played: -1 right, 1 left, 0 none.
+    turning: i8,
+    pose: Option<Pose>,
+    /// Feet and yaw at the last update.
+    last: Option<(Vec3, f32)>,
+}
+
+impl Animator {
+    /// A standing actor; `phase` seconds into its idle so that actors side
+    /// by side do not move in step.
+    pub fn new(project: Arc<Project>, phase: f32) -> Animator {
+        let p = &*project;
+        let mut instance = Instance::new(p);
+        instance.set_named(p, "i1stPerson", 0.0);
+        let vars = Vars {
+            speed: p.variable("Speed"),
+            speed_sampled: p.variable("SpeedSampled"),
+            direction: p.variable("Direction"),
+            turn_delta: p.variable("TurnDelta"),
+        };
+        instance.update(p, 0.0);
+        if phase > 0.0 {
+            instance.update(p, phase);
+        }
+        Animator {
+            project,
+            instance,
+            vars,
+            moving: false,
+            turning: 0,
+            pose: None,
+            last: None,
+        }
+    }
+
+    pub fn project(&self) -> &Arc<Project> {
+        &self.project
+    }
+
+    /// Advances the graph `dt` seconds for an actor now at `feet` facing
+    /// `yaw` (radians counter-clockwise from +x), moving at `speed`
+    /// (units/s), holding `pose`.
+    pub fn update(&mut self, feet: Vec3, yaw: f32, speed: f32, pose: Option<Pose>, dt: f32) {
+        let p = &*self.project;
+        let (moved, turned) = match self.last {
+            Some((f, y)) => (feet - f, wrap_pi(yaw - y)),
+            None => (Vec3::ZERO, 0.0),
+        };
+        self.last = Some((feet, yaw));
+
+        // Furniture first: an actor taking a pose stops walking.
+        if pose != self.pose {
+            if let Some((_, exit)) = self.pose.and_then(|(k, s, b)| furniture_events(k, s, b)) {
+                self.instance.send_named(p, exit);
+            }
+            if let Some((enter, _)) = pose.and_then(|(k, s, b)| furniture_events(k, s, b)) {
+                self.instance.send_named(p, enter);
+                self.moving = false;
+                self.turning = 0;
+            }
+            self.pose = pose;
+        }
+        let posed = self.pose.is_some_and(|(k, ..)| k != MarkerUse::Stand);
+
+        let speed = if posed { 0.0 } else { speed };
+        for v in [self.vars.speed, self.vars.speed_sampled]
+            .into_iter()
+            .flatten()
+        {
+            self.instance.set(v, speed);
+        }
+        if !posed {
+            if !self.moving && speed > START_SPEED {
+                self.moving = true;
+                if self.turning != 0 {
+                    self.instance.send_named(p, "turnStop");
+                    self.turning = 0;
+                }
+                self.instance.send_named(p, "moveStart");
+            } else if self.moving && speed < STOP_SPEED {
+                self.moving = false;
+                self.instance.send_named(p, "moveStop");
+            }
+        }
+        if self.moving && moved.truncate().length_squared() > 1e-6 {
+            let heading = moved.y.atan2(moved.x);
+            // Clockwise from the facing, in turns.
+            let direction = (wrap_pi(yaw - heading) / std::f32::consts::TAU).rem_euclid(1.0);
+            if let Some(v) = self.vars.direction {
+                self.instance.set(v, direction);
+            }
+        }
+
+        // Turning in place.
+        let rate = if dt > 0.0 { turned / dt } else { 0.0 };
+        if !self.moving && !posed {
+            let want = if rate > TURN_RATE {
+                1
+            } else if rate < -TURN_RATE {
+                -1
+            } else {
+                0
+            };
+            if let Some(v) = self.vars.turn_delta {
+                self.instance.set(v, rate.to_degrees().clamp(-180.0, 180.0));
+            }
+            if want != self.turning {
+                let event = match want {
+                    1 => "turnLeft",
+                    -1 => "turnRight",
+                    _ => "turnStop",
+                };
+                self.instance.send_named(p, event);
+                self.turning = want;
+            }
+        }
+        self.instance.update(p, dt);
+    }
+
+    /// The clips the graph plays, heaviest first.
+    pub fn clips(&self) -> &[ClipSample] {
+        self.instance.clips()
+    }
+
+    /// The clips for the renderer.
+    pub fn mix(&self) -> ClipMix {
+        ClipMix::new(self.clips())
+    }
+
+    /// The graph's active states (for diagnostics).
+    pub fn states(&self) -> Vec<String> {
+        self.instance.active_states(&self.project)
+    }
+}
+
+/// `a` wrapped into `-π..=π`.
+fn wrap_pi(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let a = (a + PI).rem_euclid(TAU) - PI;
+    if a < -PI { a + TAU } else { a }
+}
+
+#[cfg(test)]
+#[path = "animation_tests.rs"]
+mod tests;

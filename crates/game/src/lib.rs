@@ -2,6 +2,7 @@
 
 pub mod adapt;
 pub mod ai;
+pub mod animation;
 pub mod boot;
 pub mod doors;
 pub mod exterior;

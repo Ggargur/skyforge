@@ -24,30 +24,64 @@
 //! (scene time plus phase), so an actor coming back in range resumes
 //! where the others are, without accumulated drift.
 //!
-//! # Locomotion
+//! # Behavior projects
+//!
+//! An actor's [`ActorAnimation`](crate::actor::ActorAnimation) names its
+//! behavior project; the scene loads it ([`RigProject`], with
+//! `sky_hkx::graph`) and from it the rig (the character's skeleton) and
+//! the idle (the clip the graph plays at rest, third person).
 //!
 //! An actor the AI drives ([`crate::Scene::set_actor_motion`]) is posed
-//! from up to three clips instead: idle, forward walk and forward run,
-//! each sampled at its own time (wrapped by its length) and blended by the
-//! weights of its [`LocomotionPose`] (see `sky_ai::locomotion` for how
-//! they follow the speed). Per bone the translations and scales are the
-//! weighted mean and the rotations the normalised weighted sum of the
-//! quaternions, each flipped into the first one's hemisphere (nlerp).
-//! TODO(unverified): the original blends in its behavior graphs (#69).
+//! from the clips its behavior graph plays ([`crate::actor::ClipMix`]:
+//! animations of the project at their times and weights) instead. Clips
+//! load as they are first asked for; until one is resident its weight
+//! goes to the others (to the idle when none is). Per bone the
+//! translations and scales are the weighted mean and the rotations the
+//! normalised weighted sum of the quaternions, each flipped into the
+//! first one's hemisphere (nlerp).
 //!
 //! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
-//! loads and varies them through the behavior graph), playing only the
-//! base idle (no idle variations, no behavior graph), and ignoring root
-//! motion and float tracks.
+//! loads), the plain weighted blend (the original's blends of partial and
+//! additive layers are not done), and ignoring root motion and float
+//! tracks.
 
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
+use sky_hkx::graph::{Instance, Project};
 use sky_hkx::{AnimationContainer, Binding, QsTransform};
 
-use crate::actor::LocomotionPose;
 use crate::skin::Skeleton;
+
+/// A behavior project loaded for posing: the project and its idle.
+#[derive(Debug, Clone)]
+pub struct RigProject {
+    pub project: Project,
+    /// The animation the graph plays at rest (third person), if any.
+    pub idle: Option<u32>,
+}
+
+impl RigProject {
+    /// Loads the project `path` with `read` (see `Project::load`).
+    pub fn load(path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<RigProject, String> {
+        let project = Project::load(path, read).map_err(|e| e.to_string())?;
+        let idle = rest_clip(&project);
+        Ok(RigProject { project, idle })
+    }
+
+    /// VFS path of the idle.
+    pub fn idle_path(&self) -> Option<String> {
+        self.project.animation_path(self.idle?)
+    }
+}
+
+/// The heaviest clip of a project's graph at rest, third person.
+pub fn rest_clip(p: &Project) -> Option<u32> {
+    let mut a = Instance::new(p);
+    a.set_named(p, "i1stPerson", 0.0);
+    a.update(p, 0.0).first().map(|c| c.animation)
+}
 
 /// `hkQsTransform` → matrix (translation · rotation · scale).
 pub fn qs_to_mat4(q: &QsTransform) -> Mat4 {
@@ -100,11 +134,6 @@ fn wrap(t: f64, duration: f32) -> f32 {
 pub struct Rig {
     skeleton: Arc<AnimationContainer>,
     idle: Arc<AnimationContainer>,
-    walk: Option<Arc<AnimationContainer>>,
-    run: Option<Arc<AnimationContainer>>,
-    /// Furniture poses ([`crate::actor::ActorAnimation::poses`]); `None`
-    /// for one not loaded.
-    poses: Vec<Option<Arc<AnimationContainer>>>,
     /// Havok bone → NIF node.
     bone_to_node: Vec<Option<usize>>,
     phase: f32,
@@ -133,46 +162,19 @@ impl Rig {
         Some(Rig {
             skeleton,
             idle,
-            walk: None,
-            run: None,
-            poses: Vec::new(),
             bone_to_node,
             phase,
         })
     }
 
-    /// The same rig with walk and run clips for [`Rig::pose_blend`].
-    pub fn with_locomotion(
-        mut self,
-        walk: Option<Arc<AnimationContainer>>,
-        run: Option<Arc<AnimationContainer>>,
-    ) -> Rig {
-        self.walk = walk.filter(|w| !w.animations.is_empty());
-        self.run = run.filter(|r| !r.animations.is_empty());
-        self
-    }
-
-    /// The same rig with furniture poses ([`LocomotionPose::pose`]).
-    pub fn with_poses(mut self, poses: Vec<Option<Arc<AnimationContainer>>>) -> Rig {
-        self.poses = poses
-            .into_iter()
-            .map(|p| p.filter(|c| !c.animations.is_empty()))
-            .collect();
-        self
-    }
-
-    /// Whether the rig has a walk clip.
-    pub fn has_locomotion(&self) -> bool {
-        self.walk.is_some()
-    }
-
-    /// Node → root transforms of `nif` posed with the clips of `m` (see
-    /// the module docs). A clip the rig lacks gives its weight to the
-    /// idle.
-    pub fn pose_blend(
+    /// Node → root transforms of `nif` posed with `layers`: clips (their
+    /// first animation) at a time in seconds (clamped to the clip) and a
+    /// weight (see the module docs). Without a usable layer, the rest
+    /// pose of the skeleton.
+    pub fn blend(
         &self,
         nif: &Skeleton,
-        m: &LocomotionPose,
+        layers: &[(&AnimationContainer, f32, f32)],
         scratch: &mut PoseScratch,
         world: &mut Vec<Mat4>,
     ) {
@@ -180,28 +182,6 @@ impl Rig {
             nif.world(&[], world);
             return;
         };
-        let mut layers: [(Option<&AnimationContainer>, f64, f32); 3] = [
-            (Some(&*self.idle), m.idle_time, m.weights[0]),
-            (self.walk.as_deref(), m.walk_time, m.weights[1]),
-            (self.run.as_deref(), m.run_time, m.weights[2]),
-        ];
-        // A furniture pose the rig has is played alone.
-        if let Some((k, t)) = m.pose
-            && let Some(Some(clip)) = self.poses.get(usize::from(k))
-        {
-            layers = [(Some(&**clip), t, 1.0), (None, 0.0, 0.0), (None, 0.0, 0.0)];
-        }
-        // Missing clips: their weight goes to the idle.
-        for k in 1..3 {
-            if layers[k].0.is_none() {
-                layers[0].2 += layers[k].2;
-                layers[k].2 = 0.0;
-            }
-        }
-        let total: f32 = layers.iter().map(|l| l.2.max(0.0)).sum();
-        if total <= 1e-6 {
-            layers[0].2 = 1.0;
-        }
         scratch.sum.clear();
         scratch.sum.resize(
             hk.bones.len(),
@@ -209,13 +189,11 @@ impl Rig {
         );
         let identity = Binding::default();
         let mut weight_sum = 0.0f32;
-        for (container, time, weight) in layers {
-            let (Some(c), w) = (container, weight.max(0.0)) else {
-                continue;
-            };
+        for &(c, time, weight) in layers {
             let Some(anim) = c.animations.first() else {
                 continue;
             };
+            let w = weight.max(0.0);
             if w <= 1e-4 {
                 continue;
             }
@@ -224,7 +202,7 @@ impl Rig {
             hk.pose(
                 anim,
                 binding,
-                wrap(time, anim.duration),
+                time.clamp(0.0, anim.duration.max(0.0)),
                 &mut scratch.tracks,
                 &mut scratch.bones,
             );
@@ -273,11 +251,7 @@ impl Rig {
         };
         let identity = Binding::default();
         let binding = self.idle.bindings.first().unwrap_or(&identity);
-        let at = if anim.duration > 0.0 {
-            ((t + f64::from(self.phase)).rem_euclid(f64::from(anim.duration))) as f32
-        } else {
-            0.0
-        };
+        let at = wrap(t + f64::from(self.phase), anim.duration);
         hk.pose(anim, binding, at, &mut scratch.tracks, &mut scratch.bones);
         scratch.local.clear();
         scratch.local.extend(nif.nodes.iter().map(|n| n.local));
@@ -404,80 +378,96 @@ mod tests {
     }
 
     #[test]
-    fn locomotion_blends_clips_by_weight() {
+    fn blends_clips_by_weight() {
         let (skel, idle) = files();
         let nif = nif();
-        // The idle file doubles as the walk clip, sampled at other times.
-        let mut rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor")
-            .unwrap()
-            .with_locomotion(Some(Arc::clone(&idle)), None);
+        let mut rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor").unwrap();
         rig.phase = 0.0;
-        assert!(rig.has_locomotion());
         let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
-        let pose = |idle_time, walk_time, weights| LocomotionPose {
-            idle_time,
-            walk_time,
-            run_time: 0.0,
-            weights,
-            pose: None,
-        };
-        // All walk: the walk clip at its own time (wrapped).
-        rig.pose_blend(
-            &nif,
-            &pose(0.0, 2.75, [0.0, 1.0, 0.0]),
-            &mut scratch,
-            &mut world,
-        );
+        // One clip at full weight: that clip at its time.
+        rig.blend(&nif, &[(&idle, 0.75, 1.0)], &mut scratch, &mut world);
         rig.pose(&nif, 0.75, &mut scratch, &mut want);
         assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
         // Half 22.5° and half 67.5°: 45°.
-        rig.pose_blend(
+        rig.blend(
             &nif,
-            &pose(0.25, 0.75, [0.5, 0.5, 0.0]),
+            &[(&idle, 0.25, 0.5), (&idle, 0.75, 0.5)],
             &mut scratch,
             &mut world,
         );
         let h = 4.0 * std::f32::consts::FRAC_1_SQRT_2;
         let hand = origin(world[3]);
         assert!((hand - Vec3::new(h, h, 110.0)).length() < 1e-2, "{hand}");
-        // No run clip: its weight goes to the idle.
-        rig.pose_blend(
-            &nif,
-            &pose(0.5, 0.0, [0.0, 0.0, 1.0]),
-            &mut scratch,
-            &mut world,
-        );
-        rig.pose(&nif, 0.5, &mut scratch, &mut want);
-        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+        // Weights need not sum to one; times past the end hold the end.
+        rig.blend(&nif, &[(&idle, 9.0, 3.0)], &mut scratch, &mut world);
+        rig.pose(&nif, 0.9999, &mut scratch, &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-2);
+        // Nothing to blend: the rest pose.
+        rig.blend(&nif, &[(&idle, 0.5, 0.0)], &mut scratch, &mut world);
+        nif.world(&[], &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-4);
     }
 
     #[test]
-    fn a_furniture_pose_plays_alone_when_the_rig_has_it() {
-        let (skel, idle) = files();
-        let nif = nif();
-        // The idle file doubles as the pose clip.
-        let mut rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor")
-            .unwrap()
-            .with_poses(vec![None, Some(Arc::clone(&idle))]);
-        rig.phase = 0.0;
-        let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
-        let pose = |pose| LocomotionPose {
-            idle_time: 0.0,
-            walk_time: 0.0,
-            run_time: 0.0,
-            weights: [1.0, 0.0, 0.0],
-            pose,
+    fn a_project_rests_on_its_idle() {
+        use sky_hkx::behavior::{
+            BehaviorGraph, CharacterData, Clip, ClipMode, Node, NodeKind, Variable, VariableType,
         };
-        // Pose 1 at 0.5 s, whatever the idle's time.
-        rig.pose_blend(&nif, &pose(Some((1, 0.5))), &mut scratch, &mut world);
-        rig.pose(&nif, 0.5, &mut scratch, &mut want);
-        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
-        // A pose not loaded (or not listed): the idle plays.
-        for missing in [0, 7] {
-            rig.pose_blend(&nif, &pose(Some((missing, 0.5))), &mut scratch, &mut world);
-            rig.pose(&nif, 0.0, &mut scratch, &mut want);
-            assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
-        }
+        let clip = |name: &str| Node {
+            class: "hkbClipGenerator".into(),
+            name: name.into(),
+            bindings: Vec::new(),
+            kind: NodeKind::Clip(Clip {
+                animation: format!("Animations\\{name}.hkx"),
+                mode: ClipMode::Looping,
+                playback_speed: 1.0,
+                crop_start: 0.0,
+                crop_end: 0.0,
+                start_time: 0.0,
+                enforced_duration: 0.0,
+                flags: 0,
+                triggers: Vec::new(),
+            }),
+        };
+        // A selector on i1stPerson: first person (1, its initial value)
+        // plays "First", third person "Idle".
+        let graph = BehaviorGraph {
+            name: "g".into(),
+            root: Some(0),
+            variables: vec![Variable {
+                name: "i1stPerson".into(),
+                kind: VariableType::Int32,
+                initial: 1.0,
+            }],
+            events: Vec::new(),
+            nodes: vec![
+                Node {
+                    class: "hkbManualSelectorGenerator".into(),
+                    name: "sel".into(),
+                    bindings: vec![sky_hkx::behavior::VariableBinding {
+                        member: "selectedGeneratorIndex".into(),
+                        variable: 0,
+                        bit: -1,
+                        property: false,
+                    }],
+                    kind: NodeKind::Selector {
+                        generators: vec![Some(1), Some(2)],
+                        selected: 0,
+                    },
+                },
+                clip("Idle"),
+                clip("First"),
+            ],
+        };
+        let character = CharacterData {
+            animations: vec![
+                "Animations\\First.hkx".into(),
+                "Animations\\Idle.hkx".into(),
+            ],
+            ..CharacterData::default()
+        };
+        let p = Project::new(character, vec![("b.hkx".into(), graph)]);
+        assert_eq!(rest_clip(&p), Some(1));
     }
 
     #[test]

@@ -25,6 +25,7 @@ sky-runtime = { path = "../runtime" }
 sky-physics = { path = "../physics" }
 sky-ai = { path = "../ai" }
 sky-nif = { path = "../nif" }
+sky-hkx = { path = "../hkx" }
 sky-conditions = { path = "../conditions" }
 wgpu = "30.0.2"
 winit = "0.30.13"

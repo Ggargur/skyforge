@@ -33,7 +33,11 @@
 //!   parameter (cyclic ones wrap between the cyclic bounds); others
 //!   blend children by weight. A synchronised blender plays its children
 //!   at one shared phase, advancing at the weighted mean of their cycle
-//!   lengths (a walk and a run blended keep their feet in step).
+//!   rates (a walk and a run blended keep their feet in step). The rate,
+//!   not the length, is averaged: the human speed blends place the same
+//!   walk at a tenth of its speed and playback rate for slow walking, so
+//!   that the pace follows the speed between the two (unverified against
+//!   the original; it is what makes the feet match the ground).
 //! * **Selectors** play the generator their (bound) index picks;
 //!   **references** play the other graph's root; **wrappers** their
 //!   generator (`BSCyclicBlendTransitionGenerator` passes its bound
@@ -68,7 +72,7 @@ const MIN_WEIGHT: f32 = 1e-3;
 const UNKNOWN_LENGTH: f32 = 1.0;
 
 /// A clip to blend: an animation of the character at a time and weight.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ClipSample {
     /// Index into [`CharacterData::animations`].
     pub animation: u32,
@@ -114,9 +118,9 @@ pub enum Op {
 }
 
 impl Expr {
-    /// Parses `text` (identifiers, numbers, `! - && || == != < <= > >=
-    /// + - * /` and parentheses), resolving names with `var`; `None` for
-    /// text that does not parse.
+    /// Parses `text` (identifiers, numbers, parentheses and the operators
+    /// `! - && || == != < <= > >= + - * /`), resolving names with `var`;
+    /// `None` for text that does not parse.
     pub fn parse(text: &str, var: &dyn Fn(&str) -> Option<u16>) -> Option<Expr> {
         let tokens = tokenize(text)?;
         let mut p = Parser {
@@ -1322,17 +1326,18 @@ impl Instance {
                 let x = self.param(p, graph, node, b, &ctx);
                 let mut w = Vec::new();
                 self.child_weights(p, graph, b, x, &mut w);
-                let (mut sum, mut total) = (0.0, 0.0);
+                // Weighted mean of the rates (1 / length).
+                let (mut rate, mut total) = (0.0, 0.0);
                 for (c, wi) in b.children.iter().zip(&w) {
                     if *wi > MIN_WEIGHT
                         && let Some(g) = c.generator
                     {
-                        sum += wi * self.cycle(p, graph, g, depth + 1, None);
+                        rate += wi / self.cycle(p, graph, g, depth + 1, None).max(1e-3);
                         total += wi;
                     }
                 }
-                if total > 0.0 {
-                    sum / total
+                if total > 0.0 && rate > 0.0 {
+                    total / rate
                 } else {
                     UNKNOWN_LENGTH
                 }

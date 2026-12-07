@@ -124,8 +124,9 @@ use crate::adapt::{CellRef, Draw, actor_key};
 use crate::ai::{
     AiDriver, AiFrame, CellAi, Place, WayOut, Ways, actor_matrix, space_of_cell, yaw_of,
 };
+use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
-use crate::furniture::{MarkerSource, cell_furniture};
+use crate::furniture::{MarkerSource, cell_furniture, vfs_markers};
 use crate::routes::{Leg, SpaceGraph, explore};
 use crate::scripts::{CellKey, ScriptHost};
 use crate::sink::SceneSink;
@@ -203,8 +204,40 @@ struct Known {
     spec: sky_ai::ActorSpec,
     scale: f32,
     recipe: Option<Arc<ActorRecipe>>,
+    project: Option<Arc<sky_hkx::graph::Project>>,
     places: Vec<Option<Place>>,
     home: Option<SpaceKey>,
+}
+
+/// What the cell reader reads besides records: furniture markers and the
+/// actors' behavior projects.
+#[derive(Clone)]
+pub struct AiAssets {
+    pub markers: MarkerSource,
+    pub projects: ProjectSource,
+}
+
+impl AiAssets {
+    /// Both read from `vfs`, cached.
+    pub fn from_vfs(vfs: Arc<sky_vfs::Vfs>) -> AiAssets {
+        AiAssets {
+            markers: vfs_markers(Arc::clone(&vfs)),
+            projects: vfs_projects(vfs),
+        }
+    }
+
+    /// Fills in the furniture of `c` (read from `scene`) and its actors'
+    /// behavior projects.
+    pub fn fill(&self, world: &World<'_>, scene: &sky_world::CellScene, c: &mut CellAi) {
+        c.furniture = cell_furniture(world, scene, &self.markers);
+        for actor in &mut c.actors {
+            actor.project = actor
+                .recipe
+                .as_ref()
+                .and_then(|r| r.animation.as_ref())
+                .and_then(|anim| (self.projects)(&anim.project));
+        }
+    }
 }
 
 /// Reads the AI of one cell (on the worker).
@@ -425,7 +458,7 @@ pub fn read_cell(
     world: &World<'_>,
     cell: GlobalFormId,
     capsule: PlayerConfig,
-    markers: Option<&MarkerSource>,
+    assets: Option<&AiAssets>,
 ) -> Option<CellAi> {
     let scene = match world.cell_space(cell)? {
         CellSpace::Interior => world.interior_cell(cell).ok()?,
@@ -436,8 +469,8 @@ pub fn read_cell(
         CellSpace::Exterior { grid: None, .. } => return None,
     };
     let mut c = CellAi::read(world, cell, &scene.actors, capsule);
-    if let Some(m) = markers {
-        c.furniture = cell_furniture(world, &scene, m);
+    if let Some(a) = assets {
+        a.fill(world, &scene, &mut c);
     }
     Some(c)
 }
@@ -519,7 +552,7 @@ impl LiveAi {
     /// thread cannot start (run without the AI then).
     pub fn for_world(
         world: Arc<World<'static>>,
-        markers: Option<MarkerSource>,
+        assets: Option<AiAssets>,
         cfg: LiveConfig,
     ) -> std::io::Result<LiveAi> {
         let capsule = cfg.capsule;
@@ -529,7 +562,7 @@ impl LiveAi {
             cfg,
             Arc::new(move |cell| {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut c = read_cell(&world, cell, capsule, markers.as_ref())?;
+                    let mut c = read_cell(&world, cell, capsule, assets.as_ref())?;
                     // The doors around the cell's space and its actors'
                     // places, read once.
                     let mut spaces: Vec<SpaceKey> = Vec::new();
@@ -699,7 +732,7 @@ impl LiveAi {
             self.bound_away();
         }
         for (key, m, pose) in self.driver.motions() {
-            scene.set_actor_motion(key, m, Some(pose));
+            scene.set_actor_motion(key, m, pose);
         }
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);
@@ -946,6 +979,7 @@ impl LiveAi {
                     spec: a.spec.clone(),
                     scale: a.scale,
                     recipe: a.recipe.clone(),
+                    project: a.project.clone(),
                     places: a.places.clone(),
                     home: a.home,
                 },
@@ -1252,6 +1286,7 @@ impl LiveAi {
             };
             let mut spec = k.spec.clone();
             let scale = k.scale;
+            let project = k.project.clone();
             if let Some(rt) = h.runtime_mut() {
                 rt.set_reference_location(id, w.at.to_array(), angle_of_yaw(w.yaw), cell);
             }
@@ -1261,7 +1296,7 @@ impl LiveAi {
             spec.feet = w.at;
             spec.yaw = w.yaw;
             spec.cell = Some(cell);
-            self.driver.add_actor(spec, scale);
+            self.driver.add_actor(spec, scale, project);
             self.visiting.insert(id);
             if let Some(a) = self.away.get_mut(&id) {
                 a.cell = Some(cell);
@@ -1760,11 +1795,11 @@ impl LiveAi {
                     spec.feet = Vec3::from(p.position);
                     spec.yaw = yaw_of(p.angle);
                 }
-                start.push((spec, k.scale));
+                start.push((spec, k.scale, k.project.clone()));
             }
         }
-        for (spec, scale) in start {
-            self.driver.add_actor(spec, scale);
+        for (spec, scale, project) in start {
+            self.driver.add_actor(spec, scale, project);
         }
     }
 

@@ -33,8 +33,8 @@ use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
-use crate::actor::LocomotionPose;
-use crate::anim::{PoseScratch, Rig};
+use crate::actor::ClipMix;
+use crate::anim::{PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
 };
@@ -51,6 +51,7 @@ use crate::skin::{
 };
 use crate::texture::TextureUpload;
 use sky_hkx::AnimationContainer;
+use sky_hkx::graph::MAX_CLIPS;
 
 #[path = "scene_lod.rs"]
 mod lod;
@@ -186,6 +187,10 @@ struct PosedActor {
     transform: Mat4,
     skeleton: Arc<Skeleton>,
     rig: Option<Rig>,
+    /// The behavior project of an animated actor, and the clips of it
+    /// resident so far (by animation index).
+    project: Option<Arc<RigProject>>,
+    clips: HashMap<u32, Arc<AnimationContainer>>,
     bones: Vec<PaletteBone>,
     /// Where the actor stands (for the animation distance).
     position: Vec3,
@@ -312,6 +317,13 @@ pub struct Scene {
     skeletons: AssetCache<Skeleton>,
     /// Havok skeletons and animations of the actors.
     hkx: AssetCache<AnimationContainer>,
+    /// Behavior projects of the actors.
+    projects: AssetCache<RigProject>,
+    /// Rigs and idles asked for (normalised): their arrival rebuilds the
+    /// actors. Other clips are picked up when posing.
+    rig_files: HashSet<String>,
+    /// Stand-in for missing and unused blend layers.
+    empty_clip: Arc<AnimationContainer>,
     /// Draws of the actors, rebuilt when an actor or one of its assets
     /// changes (see [`crate::actor`]).
     actor_skinned: Vec<SkinnedItem>,
@@ -330,7 +342,7 @@ pub struct Scene {
     anim_eye: Option<Vec3>,
     /// Actors the AI drives: transform and clips, by key
     /// ([`Scene::set_actor_motion`]).
-    motion: HashMap<String, (Mat4, Option<LocomotionPose>)>,
+    motion: HashMap<String, (Mat4, Option<ClipMix>)>,
     /// Key → index in `posed`.
     posed_index: HashMap<String, usize>,
     /// Model-space centre of each `actor_skinned` item, and local
@@ -368,6 +380,11 @@ impl Scene {
             let bytes = h.read(path).map_err(|e| e.to_string())?;
             AnimationContainer::parse(&bytes).map_err(|e| e.to_string())
         });
+        let b = Arc::clone(&vfs);
+        let projects = AssetCache::new(1, move |path: &str| {
+            let read = |p: &str| b.read(p).ok().map(|d| d.to_vec());
+            RigProject::load(path, &read)
+        });
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
             let dds = Dds::parse(&bytes).map_err(|e| e.to_string())?;
@@ -400,6 +417,9 @@ impl Scene {
             actors: Vec::new(),
             skeletons,
             hkx,
+            projects,
+            rig_files: HashSet::new(),
+            empty_clip: Arc::default(),
             actor_skinned: Vec::new(),
             actor_static: Vec::new(),
             actors_dirty: false,
@@ -469,11 +489,7 @@ impl Scene {
                 let recipe = Arc::new(recipe.normalized());
                 self.skeletons.request(&recipe.skeleton);
                 if let Some(a) = &recipe.animation {
-                    self.hkx.request(&a.skeleton);
-                    self.hkx.request(&a.idle);
-                    for clip in a.walk.iter().chain(&a.run).chain(&a.poses) {
-                        self.hkx.request(clip);
-                    }
+                    self.projects.request(&a.project);
                 }
                 for p in &recipe.parts {
                     self.models.request(&p.model);
@@ -502,10 +518,11 @@ impl Scene {
     }
 
     /// Moves the actor `key` to `transform` and, with `pose`, poses it
-    /// from its idle, walk and run clips (see [`crate::anim`]) instead of
+    /// from the clips of its behavior project that `pose` names (see
+    /// [`crate::anim`]; they load on first use) instead of
     /// its plain idle. Costs a few writes per draw of the actor; the
     /// palette is re-posed by the next [`Scene::update`].
-    pub fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<LocomotionPose>) {
+    pub fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         let key = normalize_path(key);
         if let Some(&i) = self.posed_index.get(&key)
             && let Some(a) = self.posed.get_mut(i)
@@ -552,28 +569,53 @@ impl Scene {
         self.anim_time = seconds;
     }
 
-    /// The rig of an actor whose animation files are resident.
-    fn rig(&self, key: &str, recipe: &ActorRecipe, skel: &Skeleton) -> Option<Rig> {
+    /// The behavior project of an actor, once loaded.
+    fn project(&self, recipe: &ActorRecipe) -> Option<Arc<RigProject>> {
         let a = recipe.animation.as_ref()?;
-        let skeleton = self.hkx.get(&a.skeleton).ready().cloned()?;
-        let idle = self.hkx.get(&a.idle).ready().cloned()?;
-        let clip = |p: &Option<String>| p.as_ref().and_then(|p| self.hkx.get(p).ready().cloned());
-        let poses = a
-            .poses
-            .iter()
-            .map(|p| self.hkx.get(p).ready().cloned())
-            .collect();
-        Some(
-            Rig::new(skel, skeleton, idle, key)?
-                .with_locomotion(clip(&a.walk), clip(&a.run))
-                .with_poses(poses),
-        )
+        self.projects.get(&a.project).ready().cloned()
+    }
+
+    /// The rig of an actor whose project, rig and idle are resident.
+    fn rig(&self, key: &str, project: Option<&RigProject>, skel: &Skeleton) -> Option<Rig> {
+        let p = project?;
+        let skeleton = self.hkx.get(&p.project.rig_path()).ready().cloned()?;
+        let idle = self.hkx.get(&p.idle_path()?).ready().cloned()?;
+        Rig::new(skel, skeleton, idle, key)
+    }
+
+    /// Havok files that finished loading: a rig or idle rebuilds the
+    /// actors; any other clip re-poses the actors that wait for it.
+    fn hkx_arrived(&mut self, paths: &[String]) {
+        if paths.iter().any(|p| self.rig_files.contains(p)) {
+            self.actors_dirty = true;
+        }
+        if !paths.is_empty() {
+            self.motion_dirty = true;
+        }
+    }
+
+    /// Asks for the rig and idle of every actor whose project is loaded.
+    fn request_rigs(&mut self) {
+        let mut want = Vec::new();
+        for (_, _, recipe) in &self.actors {
+            if let Some(p) = self.project(recipe) {
+                want.push(p.project.rig_path());
+                want.extend(p.idle_path());
+            }
+        }
+        for path in want {
+            let path = normalize_path(&path);
+            if self.rig_files.insert(path.clone()) {
+                self.hkx.request(&path);
+            }
+        }
     }
 
     /// Rebuilds the actors' draws and palette layout from what is
     /// resident (the palette itself is written by [`Scene::pose_actors`]).
     fn rebuild_actors(&mut self) {
         let t0 = Instant::now();
+        self.request_rigs();
         let mut base = 0u32;
         let mut skinned = Vec::new();
         let mut statics = Vec::new();
@@ -653,12 +695,22 @@ impl Scene {
             if !bones.is_empty() {
                 base += bones.len() as u32;
                 let start = base as usize - bones.len();
+                let project = self.project(recipe);
+                // Clips already resident for this actor carry over.
+                let clips = self
+                    .posed_index
+                    .get(key)
+                    .and_then(|&i| self.posed.get(i))
+                    .map(|p| p.clips.clone())
+                    .unwrap_or_default();
                 posed.push(PosedActor {
                     key: key.clone(),
                     skinned: skinned_start..skinned.len(),
                     statics: statics_start..statics.len(),
                     transform: *xf,
-                    rig: self.rig(key, recipe, &skel),
+                    rig: self.rig(key, project.as_deref(), &skel),
+                    project,
+                    clips,
                     skeleton: skel,
                     range: start..start + bones.len(),
                     position: xf.w_axis.truncate(),
@@ -704,14 +756,42 @@ impl Scene {
         }
         let mut posed = 0;
         let mut dirty: Option<std::ops::Range<usize>> = None;
-        for a in &self.posed {
+        // Clips a driven actor asked for that it does not hold yet.
+        let mut missing: Vec<(usize, u32)> = Vec::new();
+        for (index, a) in self.posed.iter().enumerate() {
             if !full && (a.rig.is_none() || !animated_at(a.position, self.anim_eye)) {
                 continue;
             }
             let motion = self.motion.get(&a.key).and_then(|m| m.1);
             match (&a.rig, motion) {
                 (Some(rig), Some(m)) => {
-                    rig.pose_blend(&a.skeleton, &m, &mut self.scratch, &mut self.world);
+                    let mut layers = [(&*self.empty_clip, 0.0, 0.0); MAX_CLIPS];
+                    let mut n = 0;
+                    for c in m.clips() {
+                        match a.clips.get(&c.animation) {
+                            Some(clip) => {
+                                layers[n] = (&**clip, c.time, c.weight);
+                                n += 1;
+                            }
+                            None => missing.push((index, c.animation)),
+                        }
+                    }
+                    if n == 0 {
+                        // Nothing resident yet: the idle stands in.
+                        rig.pose(
+                            &a.skeleton,
+                            self.anim_time,
+                            &mut self.scratch,
+                            &mut self.world,
+                        );
+                    } else {
+                        rig.blend(
+                            &a.skeleton,
+                            &layers[..n],
+                            &mut self.scratch,
+                            &mut self.world,
+                        );
+                    }
                 }
                 (Some(rig), None) => rig.pose(
                     &a.skeleton,
@@ -757,6 +837,29 @@ impl Scene {
         }
         self.posed_at = Some(self.anim_time);
         self.motion_dirty = false;
+        // Clips asked for: taken when resident (the actor is posed with
+        // them next time), else loaded.
+        for (index, animation) in missing {
+            let Some(path) = self.posed[index]
+                .project
+                .as_ref()
+                .and_then(|p| p.project.animation_path(animation))
+            else {
+                continue;
+            };
+            match self.hkx.request(&path) {
+                AssetState::Ready(clip) => {
+                    self.posed[index].clips.insert(animation, clip);
+                    self.motion_dirty = true;
+                }
+                AssetState::Failed(_) | AssetState::Consumed => {
+                    // Never resident: an empty clip blends nothing.
+                    let empty = Arc::clone(&self.empty_clip);
+                    self.posed[index].clips.insert(animation, empty);
+                }
+                AssetState::Unknown | AssetState::Pending => {}
+            }
+        }
         self.stats.actors_posed = posed;
         self.stats.pose_us = t0.elapsed().as_micros() as u64;
     }
@@ -792,9 +895,11 @@ impl Scene {
         self.frame += 1;
         self.ready_models.extend(self.models.poll());
         self.ready_textures.extend(self.textures.poll());
-        if !self.skeletons.poll().is_empty() | !self.hkx.poll().is_empty() {
+        if !self.skeletons.poll().is_empty() | !self.projects.poll().is_empty() {
             self.actors_dirty = true;
         }
+        let arrived = self.hkx.poll();
+        self.hkx_arrived(&arrived);
         let mut uploaded = 0;
         // Meshes are small: upload all that are ready.
         while let Some(key) = self.ready_models.pop_front() {
@@ -1207,6 +1312,7 @@ impl Scene {
                 && s.textures_pending == 0
                 && self.skeletons.pending() == 0
                 && self.hkx.pending() == 0
+                && self.projects.pending() == 0
             {
                 return true;
             }
@@ -1222,7 +1328,9 @@ impl Scene {
             if !self.skeletons.wait_idle(slice).0.is_empty() {
                 self.actors_dirty = true;
             }
-            if !self.hkx.wait_idle(slice).0.is_empty() {
+            let (h, _) = self.hkx.wait_idle(slice);
+            self.hkx_arrived(&h);
+            if !self.projects.wait_idle(slice).0.is_empty() {
                 self.actors_dirty = true;
             }
         }

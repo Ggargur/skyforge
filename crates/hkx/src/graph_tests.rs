@@ -434,10 +434,10 @@ fn speed_and_direction_pick_and_synchronise_the_clips() {
         "{c:?}"
     );
     // Synchronised: both at the same phase of their cycles (walk 1 s,
-    // run 0.5 s; the blend's cycle is their mean, 0.75 s).
+    // run 0.5 s; the blend's rate is their mean, 1.5 cycles a second).
     let before = time(&c, WALK);
     assert!(approx(before, time(&c, RUN) * 2.0));
-    a.update(&p, 0.375);
+    a.update(&p, 1.0 / 3.0);
     let after = time(a.clips(), WALK);
     assert!(
         approx((after - before).rem_euclid(1.0), 0.5),

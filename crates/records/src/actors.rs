@@ -258,6 +258,10 @@ pub struct Race<'a> {
     /// Skeleton models (`ANAM` after the `MNAM` and `FNAM` markers), male
     /// then female, as stored.
     pub skeletons: [Option<Cow<'a, str>>; 2],
+    /// Behavior projects (`MODL` after the `NAM3` marker and the
+    /// `MNAM` / `FNAM` markers that follow it), male then female, as
+    /// stored (e.g. `Actors\Character\DefaultMale.hkx`).
+    pub behaviors: [Option<Cow<'a, str>>; 2],
     /// Head data (after `NAM0`), male then female.
     pub head_data: [RaceHeadData; 2],
     /// `HCLF`: default hair colour (`CLFM`), male then female.
@@ -302,6 +306,16 @@ impl Race<'_> {
         }
     }
 
+    /// Behavior project for the sex, falling back to the male one.
+    pub fn behavior(&self, female: bool) -> Option<&str> {
+        let [m, f] = &self.behaviors;
+        if female {
+            f.as_deref().or(m.as_deref())
+        } else {
+            m.as_deref()
+        }
+    }
+
     /// Height multiplier of the sex (`DATA`), 1.0 without `DATA`.
     pub fn height(&self, female: bool) -> f32 {
         self.data.map_or(1.0, |d| {
@@ -327,6 +341,10 @@ impl<'a> RecordView<'a> for Race<'a> {
         // Set by the head data marker `NAM0`: `HEAD` entries after it
         // belong to the sex the last `MNAM`/`FNAM` named.
         let mut in_head = false;
+        // Set by the behavior graph marker `NAM3` (cleared by the next
+        // section marker): `MODL` after a sex marker is that sex's
+        // behavior project.
+        let mut in_behavior = false;
         decode_with!(Race, b"RACE", body, v, |sig, d| {
             if v.keywords.handle(sig, d)? {
                 return Ok(true);
@@ -342,8 +360,22 @@ impl<'a> RecordView<'a> for Race<'a> {
                 },
                 b"NAM0" if d.is_empty() => {
                     in_head = true;
+                    in_behavior = false;
                     return Ok(false);
                 }
+                b"NAM3" if d.is_empty() => {
+                    in_behavior = true;
+                    sex = None;
+                    return Ok(false);
+                }
+                b"NAM4" | b"NAM1" => {
+                    in_behavior = false;
+                    return Ok(false);
+                }
+                b"MODL" if in_behavior => match sex.and_then(|i| v.behaviors.get_mut(i)) {
+                    Some(slot @ None) => *slot = Some(text(d)),
+                    _ => return Ok(false),
+                },
                 b"HEAD" => {
                     let part = parse(d, |c| c.form())?;
                     match sex.filter(|_| in_head).and_then(|i| v.head_data.get_mut(i)) {

@@ -1,5 +1,5 @@
-//! Clean-room reader for Skyrim SE HKX packfiles: skeletons and
-//! spline-compressed animations.
+//! Clean-room reader for Skyrim SE HKX packfiles: skeletons,
+//! spline-compressed animations and behavior graphs.
 //!
 //! Skyrim SE stores skeletons (`skeleton.hkx`), animations and behavior
 //! graphs as binary Havok packfiles, `hk_2010.2.0-r1`, 64-bit little
@@ -12,9 +12,15 @@
 //! * `hkaSplineCompressedAnimation` with a full decode of its tracks
 //!   ([`spline`], [`quant`]) and `hkaInterleavedUncompressedAnimation`.
 //!
-//! Behavior graphs (`hkbBehaviorGraph` and friends), tagfiles, the 32-bit
-//! Skyrim LE layout, wavelet / delta compressed animations, float tracks
-//! and annotations are not read.
+//! * behavior projects, characters and graphs (`hkbProjectData`,
+//!   `hkbCharacterData`, `hkbBehaviorGraph`: state machines, clip
+//!   generators, blenders, selectors, references and the wrappers
+//!   between them) ([`behavior`]), with the project's animation data
+//!   text files ([`animdata`]: clip triggers and root motion), and a
+//!   runtime that plays a project's graphs ([`graph`]).
+//!
+//! Tagfiles, the 32-bit Skyrim LE layout, wavelet / delta compressed
+//! animations, float tracks and modifiers' settings are not read.
 //!
 //! # Safety on hostile input
 //!
@@ -35,6 +41,10 @@
 //! * class member lists of the Havok 2010.2 animation classes from the
 //!   class dumps published with those projects (the offsets here are
 //!   derived from them and the alignment rules, see [`classes`]);
+//! * the behavior classes' members from the same class dumps, and the
+//!   events, variables and animation data the community's behavior tools
+//!   document (hkxcmd, Nemesis and FNIS notes; see [`behavior`] and
+//!   [`animdata`]);
 //! * the spline-compression layout (track masks, B-spline channels,
 //!   quantized quaternion formats) from the public reverse-engineering
 //!   write-ups of `hkaSplineCompressedAnimation` (the format notes of the

@@ -249,8 +249,7 @@ fn bannered_mare_npcs_follow_their_packages() {
     let scene = world.interior_cell(cell).expect("cell");
     let t = Instant::now();
     let mut c = CellAi::read(&world, cell, &scene.actors, setup.physics.player());
-    let markers = sky_game::furniture::vfs_markers(Arc::clone(&setup.vfs));
-    c.furniture = sky_game::furniture::cell_furniture(&world, &scene, &markers);
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene, &mut c);
     let seats: usize = c.furniture.iter().map(|f| f.markers.len()).sum();
     eprintln!("{} furniture, {seats} markers", c.furniture.len());
     assert!(
@@ -556,6 +555,18 @@ fn save_png(path: &Path, px: &[u8]) {
     w.write_image_data(px).expect("png data");
 }
 
+/// Whether the heaviest clip of the actor's graph is a forward walk.
+fn walking(driver: &AiDriver, r: GlobalFormId) -> bool {
+    driver.animator(r).is_some_and(|a| {
+        a.clips().first().is_some_and(|c| {
+            c.weight > 0.6
+                && a.project()
+                    .animation_path(c.animation)
+                    .is_some_and(|p| p.ends_with("mt_walkforward.hkx"))
+        })
+    })
+}
+
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn renders_an_npc_mid_walk() {
@@ -567,12 +578,9 @@ fn renders_an_npc_mid_walk() {
     let cell = setup.interior.cell;
     let scene_records = world.interior_cell(cell).expect("cell");
     let mut driver = AiDriver::new(AiConfig::default());
-    driver.add_cell(CellAi::read(
-        &world,
-        cell,
-        &scene_records.actors,
-        setup.physics.player(),
-    ));
+    let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene_records, &mut c);
+    driver.add_cell(c);
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
@@ -613,8 +621,8 @@ fn renders_an_npc_mid_walk() {
             .actors()
             .iter()
             .filter(|a| {
-                a.clips().weights[1] > 0.9
-                    && a.speed() > 50.0
+                a.speed() > 50.0
+                    && walking(&driver, a.reference)
                     && a.path().is_some_and(|p| p.length(a.feet()) > 400.0)
             })
             .map(|a| a.reference)
@@ -638,11 +646,26 @@ fn renders_an_npc_mid_walk() {
             tick(&mut driver, &mut hour);
         }
         for (key, m, pose) in driver.motions() {
-            scene.set_actor_motion(key, m, Some(pose));
+            scene.set_actor_motion(key, m, pose);
         }
+        // The clips the graphs play load on first use.
+        scene.update(&mut renderer, 0);
+        assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
         scene.update(&mut renderer, 0);
         let a = driver.ai.actor(walker).expect("walker");
-        let clips = a.clips();
+        let anim = driver.animator(walker).expect("walker graph");
+        let clips: Vec<String> = anim
+            .clips()
+            .iter()
+            .map(|c| {
+                let path = anim
+                    .project()
+                    .animation_path(c.animation)
+                    .unwrap_or_default();
+                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                format!("{name} t {:.2} w {:.2}", c.time, c.weight)
+            })
+            .collect();
         // From either side, 150 units off, at chest height.
         let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
         for (label, side) in [
@@ -668,17 +691,31 @@ fn renders_an_npc_mid_walk() {
             let path = dir.join(format!("mare-walk-{frame}{label}.png"));
             save_png(&path, &px);
             eprintln!(
-                "{} {walker:?} at {:.0?} speed {:.0} weights {:?} walk t {:.2}: {}",
+                "{} {walker:?} at {:.0?} speed {:.0} clips {clips:?}: {}",
                 bases_name(&world, &scene_records, walker),
                 a.feet(),
                 a.speed(),
-                clips.weights,
-                clips.walk_time,
                 path.display()
             );
         }
     }
     assert!(scene.stats().actors_animated >= 5);
+    // Cost of posing the animated actors (graph clips blended), per actor.
+    let (mut us, mut posed) = (0u64, 0usize);
+    for i in 0..100 {
+        tick(&mut driver, &mut hour);
+        for (key, m, pose) in driver.motions() {
+            scene.set_actor_motion(key, m, pose);
+        }
+        scene.set_animation_time(f64::from(i) / 60.0);
+        scene.update(&mut renderer, 0);
+        us += scene.stats().pose_us;
+        posed += scene.stats().actors_posed;
+    }
+    eprintln!(
+        "posing: {:.1} us per actor ({posed} actor poses)",
+        us as f64 / posed.max(1) as f64
+    );
 }
 
 /// Issue #78: people at the Mare's furniture are drawn in its pose (the
@@ -696,19 +733,13 @@ fn renders_npcs_on_furniture() {
     let cell = setup.interior.cell;
     let scene_records = world.interior_cell(cell).expect("cell");
     let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
-    let markers = sky_game::furniture::vfs_markers(Arc::clone(&setup.vfs));
-    c.furniture = sky_game::furniture::cell_furniture(&world, &scene_records, &markers);
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene_records, &mut c);
     let fresh = || {
         let mut d = AiDriver::new(AiConfig::default());
         d.add_cell(c.clone());
         d
     };
-    for clip in sky_game::furniture::pose_clips(false)
-        .iter()
-        .chain(&sky_game::furniture::pose_clips(true))
-    {
-        assert!(setup.vfs.exists(clip), "{clip}");
-    }
+    assert!(c.actors.iter().any(|a| a.project.is_some()));
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
@@ -733,8 +764,11 @@ fn renders_npcs_on_furniture() {
     let dir = out_dir();
     let mut shot = |driver: &AiDriver, who: GlobalFormId, label: &str| {
         for (key, m, pose) in driver.motions() {
-            scene.set_actor_motion(key, m, Some(pose));
+            scene.set_actor_motion(key, m, pose);
         }
+        // The clips the graphs play load on first use.
+        scene.update(&mut renderer, 0);
+        assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
         scene.update(&mut renderer, 0);
         let a = driver.ai.actor(who).expect("actor");
         let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
@@ -776,16 +810,20 @@ fn renders_npcs_on_furniture() {
         let path = dir.join(format!("mare-{label}.png"));
         save_png(&path, &px);
         eprintln!(
-            "{} {who:?} {:?} at {:.0?}: {}",
+            "{} {who:?} {:?} at {:.0?} states {:?}: {}",
             bases_name(&world, &scene_records, who),
             a.pose(),
             a.feet(),
+            driver
+                .animator(who)
+                .map(|g| g.states().last().cloned())
+                .unwrap_or_default(),
             path.display()
         );
     };
     // From 10:00 for twelve hours, then from 23:00 for six (all starting
     // where the editor put them): each actor that holds a sit or sleep
-    // pose for a second is shot once.
+    // pose for eight seconds is shot once.
     let mut shots: Vec<(GlobalFormId, MarkerUse)> = Vec::new();
     for (from, hours) in [(10.0f64, 12), (23.0, 6)] {
         let mut driver = fresh();
@@ -804,7 +842,8 @@ fn renders_npcs_on_furniture() {
             for (r, kind) in posed {
                 let n = held.entry(r).or_default();
                 *n += 1;
-                if *n == 60 && !shots.contains(&(r, kind)) {
+                // Long enough for the enter clips to play out.
+                if *n == 60 * 8 && !shots.contains(&(r, kind)) {
                     let label = format!("{kind:?}{}", shots.len()).to_lowercase();
                     shot(&driver, r, &label);
                     shots.push((r, kind));

@@ -57,16 +57,12 @@
 //!   sex; weight (`NAM7`, 0..=100) becomes the 0..=1 morph between the
 //!   `_0` and `_1` meshes of addons with the weight slider enabled.
 //!
-//! * **Idle.** Actors on the human skeletons (`meshes/actors/character/`)
-//!   loop their behavior project's default idle ([`idle_animation`]); the
-//!   project is read from what the vanilla files name, not parsed: the
-//!   character files `characters/defaultmale.hkx` and `characters
-//!   female/defaultfemale.hkx` give the rigs `Character
-//!   Assets\skeleton.HKX` and `Character Assets Female\skeleton_female.hkx`,
-//!   `behaviors/mt_behavior.hkx` the idle clip `Animations\male\MT_Idle.HKX`,
-//!   and the female character file lists `Animations\female\MT_Idle.hkx`
-//!   in its place. Other skeletons (creatures) keep the rest pose until
-//!   behavior graphs are read.
+//! * **Behavior.** The race names a behavior project per sex (the `MODL`
+//!   after `NAM3` and `MNAM`/`FNAM`, e.g. `Actors\Character\DefaultMale.hkx`);
+//!   its graph picks the rig and the clips (`sky_hkx::graph`). Only actors
+//!   on the human skeletons (`meshes/actors/character/`, beast races
+//!   included) get one for now: creatures keep the rest pose until their
+//!   graphs are checked.
 //!
 //! Unverified choices (not checked against the original): the leveled pick
 //! (the original rolls at random), [`PICK_LEVEL`], the first-wins rule for
@@ -132,6 +128,9 @@ pub struct RaceInfo {
     /// Normalised skeleton paths, male then female (female falls back to
     /// male).
     pub skeletons: [Option<String>; 2],
+    /// Normalised behavior project paths, male then female (female falls
+    /// back to male).
+    pub behaviors: [Option<String>; 2],
     /// Height multipliers, male then female.
     pub height: [f32; 2],
     /// Default head parts (`HDPT`), male then female.
@@ -280,6 +279,9 @@ pub struct Appearance {
     pub female: bool,
     /// Normalised skeleton NIF path.
     pub skeleton: String,
+    /// Normalised behavior project path, when the actor is animated (see
+    /// the module docs).
+    pub behavior: Option<String>,
     /// Body morph, 0..=1 (`NAM7` / 100).
     pub weight: f32,
     /// Scale from height: `NAM6` times the race's height.
@@ -292,38 +294,6 @@ pub struct Appearance {
     pub hair_color: Option<[f32; 3]>,
     /// The NPC's face morph values (`NAM9`); only for head-part heads.
     pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
-}
-
-/// The Havok rig and idle of an actor (see the module docs).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IdleAnimation {
-    /// `skeleton.hkx` path.
-    pub skeleton: String,
-    pub idle: String,
-    /// Forward walk and run loops (`mt_walkforward`, `mt_runforward`),
-    /// blended with the idle by speed while the AI moves the actor.
-    pub walk: String,
-    pub run: String,
-}
-
-/// The rig and default idle for an actor on the skeleton NIF
-/// `skeleton` (normalised path); `None` for skeletons whose behavior
-/// project is not known yet.
-pub fn idle_animation(skeleton: &str, female: bool) -> Option<IdleAnimation> {
-    if !skeleton.starts_with("meshes/actors/character/") || skeleton.contains("/_1stperson/") {
-        return None;
-    }
-    let (rig, sex) = if female {
-        ("character assets female/skeleton_female.hkx", "female")
-    } else {
-        ("character assets/skeleton.hkx", "male")
-    };
-    Some(IdleAnimation {
-        skeleton: format!("meshes/actors/character/{rig}"),
-        idle: format!("meshes/actors/character/animations/{sex}/mt_idle.hkx"),
-        walk: format!("meshes/actors/character/animations/{sex}/mt_walkforward.hkx"),
-        run: format!("meshes/actors/character/animations/{sex}/mt_runforward.hkx"),
-    })
 }
 
 /// Why an actor has no appearance.
@@ -547,6 +517,14 @@ pub fn resolve_appearance(
         .clone()
         .or_else(|| race.skeletons[0].clone())
         .ok_or(AppearanceError::NoSkeleton(race_id))?;
+    let behavior = (skeleton.starts_with("meshes/actors/character/")
+        && !skeleton.contains("/_1stperson/"))
+    .then(|| {
+        race.behaviors[sex]
+            .clone()
+            .or_else(|| race.behaviors[0].clone())
+    })
+    .flatten();
 
     // Worn items, first come first served per slot.
     let items: Vec<GlobalFormId> = match stock.outfit.and_then(|o| db.form(o)) {
@@ -632,6 +610,7 @@ pub fn resolve_appearance(
         race: race_id,
         female: traits.female,
         skeleton,
+        behavior,
         weight: (traits.weight / 100.0).clamp(0.0, 1.0),
         height: traits.height * race.height[sex],
         parts,
@@ -879,6 +858,7 @@ impl World<'_> {
                         skin: r.skin.and_then(resolve),
                         armor_race: r.armor_race.and_then(resolve),
                         skeletons: [model(&r.skeletons[0]), model(&r.skeletons[1])],
+                        behaviors: [model(&r.behaviors[0]), model(&r.behaviors[1])],
                         height: [r.height(false), r.height(true)],
                         head_parts: [
                             resolve_all(r.head_parts(false)),

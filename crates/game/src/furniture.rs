@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use glam::Vec3;
-use sky_ai::furniture::{Furniture, MarkerUse, ModelMarker, Side};
+use sky_ai::furniture::{Furniture, ModelMarker};
 use sky_loadorder::GlobalFormId;
 use sky_records::{Achr, RecordView, Refr};
 use sky_vfs::Vfs;
@@ -23,55 +23,6 @@ pub type MarkerSource = Arc<dyn Fn(&str) -> Arc<Vec<ModelMarker>> + Send + Sync>
 
 /// Models whose markers are kept: past it the cache starts over.
 const MARKER_CACHE: usize = 1024;
-
-/// The furniture poses an actor's animation lists
-/// ([`sky_render::actor::ActorAnimation::poses`]), in [`PoseClip`] order:
-/// looping clips of `Skyrim - Animations.bsa` (the sit loop has male and
-/// female versions).
-pub fn pose_clips(female: bool) -> Vec<String> {
-    let dir = "meshes/actors/character/animations";
-    let sex = if female { "female" } else { "male" };
-    vec![
-        format!("{dir}/{sex}/chair_idlebasevar1.hkx"),
-        format!("{dir}/bed_leftsleep.hkx"),
-        format!("{dir}/bed_rightsleep.hkx"),
-        format!("{dir}/bedroll_leftsleep.hkx"),
-        format!("{dir}/bedroll_rightsleep.hkx"),
-        format!("{dir}/bedroll_frontsleep.hkx"),
-        format!("{dir}/wall_idlebackloop.hkx"),
-    ]
-}
-
-/// Indices into [`pose_clips`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum PoseClip {
-    Sit,
-    BedLeft,
-    BedRight,
-    BedrollLeft,
-    BedrollRight,
-    BedrollFront,
-    Lean,
-}
-
-impl PoseClip {
-    /// The clip for an actor using a marker of `kind` entered from
-    /// `side` (`bedroll`: the furniture is a bedroll). None for standing
-    /// at an idle marker (the idle plays).
-    pub fn of(kind: MarkerUse, side: Side, bedroll: bool) -> Option<PoseClip> {
-        Some(match (kind, bedroll, side) {
-            (MarkerUse::Sit, ..) => PoseClip::Sit,
-            (MarkerUse::Lean, ..) => PoseClip::Lean,
-            (MarkerUse::Stand, ..) => return None,
-            (MarkerUse::Sleep, false, Side::Right) => PoseClip::BedRight,
-            (MarkerUse::Sleep, false, _) => PoseClip::BedLeft,
-            (MarkerUse::Sleep, true, Side::Right) => PoseClip::BedrollRight,
-            (MarkerUse::Sleep, true, Side::Left) => PoseClip::BedrollLeft,
-            (MarkerUse::Sleep, true, _) => PoseClip::BedrollFront,
-        })
-    }
-}
 
 /// The furniture markers of a parsed NIF (every `BSFurnitureMarkerNode`).
 pub fn nif_markers(nif: &sky_nif::Nif) -> Vec<ModelMarker> {

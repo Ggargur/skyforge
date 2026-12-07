@@ -102,6 +102,7 @@ fn innkeeper() -> CellActor {
         spec,
         scale: 1.0,
         recipe: None,
+        project: None,
         places: vec![
             Some(Place {
                 space: SpaceKey::Exterior(gid(fx::TOWN)),

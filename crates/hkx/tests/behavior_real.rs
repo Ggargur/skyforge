@@ -161,6 +161,21 @@ fn the_human_project_walks_runs_turns_and_sits() {
         run(&p, &mut a, 1.0);
         println!("{sex} walking: {:?} {:?}", top(&p, &a), a.active_states(&p));
         assert_eq!(top(&p, &a), ("mt_walkforward.hkx".into(), 1.0));
+        // The walk plays at its own pace at its own speed, a little
+        // slower below it.
+        for (speed, rate) in [(82.45, 1.0), (75.0, 75.0 / 82.45)] {
+            a.set_named(&p, "Speed", speed);
+            a.set_named(&p, "SpeedSampled", speed);
+            run(&p, &mut a, 0.5);
+            let t0 = a.clips()[0].time;
+            a.update(&p, 0.1);
+            let advanced = (a.clips()[0].time - t0).rem_euclid(p.length(walk));
+            println!(
+                "{sex} walk at {speed}: {advanced:.3} s per 0.1 s, {:?}",
+                a.clips()
+            );
+            assert!((advanced - 0.1 * rate).abs() < 0.02, "{advanced}");
+        }
         a.set_named(&p, "SpeedSampled", 351.0);
         run(&p, &mut a, 0.5);
         assert_eq!(top(&p, &a).0, "mt_runforward.hkx");
