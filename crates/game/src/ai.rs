@@ -979,16 +979,23 @@ impl AiDriver {
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
         for a in c.actors {
-            self.combat.set_gear(a.spec.reference, a.gear);
-            self.add_actor(a.spec, a.scale, a.project);
+            self.add_actor(a.spec, a.scale, a.project, a.gear);
         }
     }
 
     /// Runs `spec` drawn at `scale`, played through `project` when it has
-    /// one ([`crate::animation`]); an actor already running keeps its
-    /// package, procedure, position and graph, and takes the new scale and
-    /// capsule.
-    pub fn add_actor(&mut self, spec: ActorSpec, scale: f32, project: Option<Arc<Project>>) {
+    /// one ([`crate::animation`]), fighting with `gear`
+    /// ([`crate::combat`]); an actor already running keeps its package,
+    /// procedure, position and graph, and takes the new scale, capsule and
+    /// gear.
+    pub fn add_actor(
+        &mut self,
+        spec: ActorSpec,
+        scale: f32,
+        project: Option<Arc<Project>>,
+        gear: crate::combat::Gear,
+    ) {
+        self.combat.set_gear(spec.reference, gear);
         let old = self.scales.insert(spec.reference, scale);
         let key = self
             .keys

@@ -78,6 +78,8 @@ pub(crate) struct ActorData {
     pub values: HashMap<GlobalFormId, crate::actor_values::ActorValues>,
     /// Who fights whom, and the scripts' combat requests.
     pub combat: crate::actor_values::CombatData,
+    /// Game settings the actor values follow, read on first use.
+    pub settings: Option<crate::actor_values::AvSettings>,
 }
 
 impl State {

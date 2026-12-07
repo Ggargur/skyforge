@@ -13,14 +13,17 @@
 //! lock, open state, dead, destroyed, activation block, favor and
 //! friendly-hit flags, crime faction) and every created reference,
 //! globals, actors (factions, spells, perks, essential overrides, current
-//! package, pending package evaluations), faction reactions, form list and
+//! package, pending package evaluations, actor values, bleeding out,
+//! combat targets), faction reactions, form list and
 //! leveled list contents, location keyword data, event registrations and
 //! inventory filters, update registrations and their clocks, the random
 //! generator, open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
 //! attached where, and `PlayAndWait` stacks.
 //!
-//! What is not: `Debug` messages and sound requests nobody took yet, the
+//! What is not: `Debug` messages and sound requests nobody took yet,
+//! `StartCombat`/`StopCombat` requests the game has not taken, `OnHit` and
+//! `OnCombatStateChanged` events not sent yet, the
 //! counters ([`crate::RuntimeStats`], enable flips, unknown condition
 //! functions) and caches rebuilt on demand.
 //!
@@ -39,6 +42,7 @@ use sky_papyrus::{Handle, RestoreReport, StackId, VmSnapshot};
 use sky_records::quest::AliasKind;
 
 use crate::activation::Teleport;
+use crate::actor_values::{ActorValues, AvState, CombatData};
 use crate::actors::ActorState;
 use crate::conditions::CREATED_PLUGIN;
 use crate::forms::{EventKind, LeveledAddition};
@@ -91,6 +95,17 @@ pub struct ActorSnapshot {
     pub factions: Vec<(GlobalFormId, i8)>,
     pub spells: Vec<GlobalFormId>,
     pub perks: Vec<GlobalFormId>,
+}
+
+/// An actor's values ([`crate::actor_values`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActorValuesSnapshot {
+    pub id: GlobalFormId,
+    /// By canonical name, sorted.
+    pub values: Vec<(String, AvState)>,
+    pub bleeding_out: bool,
+    /// The class's `Bleedout Default`.
+    pub bleedout_default: f32,
 }
 
 /// An update registration.
@@ -153,6 +168,10 @@ pub struct RuntimeSnapshot {
     pub clock_real: f64,
     pub clock_game: f64,
     pub actors: Vec<ActorSnapshot>,
+    /// Actor values of every actor that has them.
+    pub actor_values: Vec<ActorValuesSnapshot>,
+    /// Actor and its combat target.
+    pub combat_targets: Vec<(GlobalFormId, GlobalFormId)>,
     /// Faction, other faction, reaction.
     pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
     /// Bases whose essential flag scripts set.
@@ -362,7 +381,16 @@ impl Runtime {
             essential,
             packages,
             evaluate,
+            values,
+            combat,
+            // Read from the load order again.
+            settings: _,
         } = actors;
+        let crate::actor_values::CombatData {
+            targets,
+            // `StartCombat`/`StopCombat` the game has not taken yet.
+            requests: _,
+        } = combat;
         let crate::forms::FormData {
             form_lists,
             leveled,
@@ -395,21 +423,26 @@ impl Runtime {
         user_logs.sort_unstable();
         let commands = commands
             .iter()
-            .map(|c| match *c {
+            .filter_map(|c| match *c {
                 Command::QuestStarted { quest, reset } => {
-                    CommandSnapshot::QuestStarted { quest, reset }
+                    Some(CommandSnapshot::QuestStarted { quest, reset })
                 }
-                Command::Died { actor, killer } => CommandSnapshot::Died { actor, killer },
+                Command::Died { actor, killer } => Some(CommandSnapshot::Died { actor, killer }),
                 Command::Activate {
                     target,
                     activator,
                     default_only,
-                } => CommandSnapshot::Activate {
+                } => Some(CommandSnapshot::Activate {
                     target,
                     activator,
                     default_only,
-                },
-                Command::StageSet { quest, stage } => CommandSnapshot::StageSet { quest, stage },
+                }),
+                Command::StageSet { quest, stage } => {
+                    Some(CommandSnapshot::StageSet { quest, stage })
+                }
+                // Hit and combat events of the frame the save was made in
+                // are not replayed.
+                Command::Hit { .. } | Command::CombatState { .. } => None,
             })
             .collect();
         let mut sound_waiting: Vec<_> = waiting.iter().map(|(&i, s)| (i, s.0)).collect();
@@ -451,6 +484,25 @@ impl Runtime {
             })
             .collect();
         actors.sort_unstable_by_key(|a| a.id);
+        let mut actor_values: Vec<_> = values
+            .iter()
+            .map(|(&id, v)| {
+                let crate::actor_values::ActorValues {
+                    values,
+                    bleeding_out,
+                    bleedout_default,
+                } = v;
+                ActorValuesSnapshot {
+                    id,
+                    values: values.iter().map(|(n, s)| (n.clone(), *s)).collect(),
+                    bleeding_out: *bleeding_out,
+                    bleedout_default: *bleedout_default,
+                }
+            })
+            .collect();
+        actor_values.sort_unstable_by_key(|a| a.id);
+        let mut combat_targets: Vec<_> = targets.iter().map(|(&a, &t)| (a, t)).collect();
+        combat_targets.sort_unstable();
         let mut reactions: Vec<_> = reactions
             .iter()
             .flat_map(|(&f, row)| row.iter().map(move |(&o, &r)| (f, o, r)))
@@ -505,6 +557,8 @@ impl Runtime {
             clock_real: *clock_real,
             clock_game: *clock_game,
             actors,
+            actor_values,
+            combat_targets,
             reactions,
             essential,
             packages,
@@ -641,6 +695,24 @@ impl Runtime {
                 )
             })
             .collect();
+        st.actors.values = snap
+            .actor_values
+            .iter()
+            .map(|a| {
+                (
+                    a.id,
+                    ActorValues {
+                        values: a.values.iter().cloned().collect(),
+                        bleeding_out: a.bleeding_out,
+                        bleedout_default: a.bleedout_default,
+                    },
+                )
+            })
+            .collect();
+        st.actors.combat = CombatData {
+            targets: snap.combat_targets.iter().copied().collect(),
+            requests: Vec::new(),
+        };
         st.actors.reactions.clear();
         for &(f, o, r) in &snap.reactions {
             st.actors.reactions.entry(f).or_default().insert(o, r);

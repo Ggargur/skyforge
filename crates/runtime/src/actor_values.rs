@@ -21,18 +21,24 @@
 //! Damage that takes health to 0 or below kills the actor through the
 //! same path as `Kill` ([`State::kill`]): an essential actor, or a
 //! protected one hit by anyone but the player, does not die but bleeds
-//! out instead (health held at 0) until it has regenerated
-//! [`BLEEDOUT_RECOVERY`] of its maximum. TODO(unverified): the recovery
-//! point.
+//! out instead (health held at 0). Down, it gets back `fBleedoutRecover`
+//! of its maximum health a second (or its own rate when faster) and gets
+//! up at its class's `Bleedout Default` share of it, `fBleedoutDefault`
+//! when the class gives none. TODO(unverified): how those settings
+//! combine (and the `ACBS` bleedout override, unused) is inferred from
+//! their names and values.
 //!
 //! # Regeneration (UESP "Skyrim:Health", "Skyrim:Stamina",
 //! "Skyrim:Magicka")
 //!
-//! Per second: maximum × `HealRate` % × `HealRateMult` % (× 0.7,
-//! `CombatHealthRegenMult`, in combat); stamina and magicka alike with
-//! their rates, times [`COMBAT_STAMINA_REGEN`] and [`COMBAT_MAGICKA_REGEN`]
-//! in combat (UESP's 5% → 1.75% and 3% → 0.99%). Dead actors do not
-//! regenerate. Stamina waits after it was spent: TODO(unverified) not
+//! Per second: maximum × `HealRate` % × `HealRateMult` %; stamina and
+//! magicka alike with their rates. In combat an NPC's health regenerates
+//! × `fCombatHealthRegenRateMult` (0 in vanilla: not at all) and the
+//! player's × its `CombatHealthRegenMult` actor value (0.7); stamina and
+//! magicka × `fCombatStaminaRegenRateMult` and
+//! `fCombatMagickaRegenRateMult` (UESP's 5% → 1.75% and 3% → 0.99%). The
+//! settings are read from the load order ([`AvSettings`]). Dead actors do
+//! not regenerate. Stamina waits after it was spent: TODO(unverified) not
 //! modelled.
 
 use std::collections::{BTreeMap, HashMap};
@@ -95,16 +101,62 @@ pub const NAMES: [&str; 45] = [
 pub const HEALTH: &str = "health";
 pub const MAGICKA: &str = "magicka";
 pub const STAMINA: &str = "stamina";
-/// Fraction of maximum health a bleeding-out actor gets back before it
-/// stands up again.
-pub const BLEEDOUT_RECOVERY: f32 = 0.1;
-/// Health regeneration multiplier in combat (UESP: `CombatHealthRegenMult`
-/// 0.7).
+/// The player's health regeneration multiplier in combat (UESP:
+/// `CombatHealthRegenMult` 0.7).
 pub const COMBAT_HEALTH_REGEN: f32 = 0.7;
-/// Stamina regeneration multiplier in combat (UESP: 5% → 1.75%).
-pub const COMBAT_STAMINA_REGEN: f32 = 0.35;
-/// Magicka regeneration multiplier in combat (UESP: 3% → 0.99%).
-pub const COMBAT_MAGICKA_REGEN: f32 = 0.33;
+
+/// Game settings the actor values follow, from the load order (the
+/// vanilla values when it has none).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AvSettings {
+    /// `fCombatHealthRegenRateMult`: NPCs' health regeneration in combat.
+    pub combat_health_regen: f32,
+    /// `fCombatStaminaRegenRateMult`.
+    pub combat_stamina_regen: f32,
+    /// `fCombatMagickaRegenRateMult`.
+    pub combat_magicka_regen: f32,
+    /// `fBleedoutDefault`: health share to get up at, when the class has
+    /// none.
+    pub bleedout_default: f32,
+    /// `fBleedoutRecover`: health share regained a second while down.
+    pub bleedout_recover: f32,
+}
+
+impl Default for AvSettings {
+    fn default() -> Self {
+        AvSettings {
+            combat_health_regen: 0.0,
+            combat_stamina_regen: 0.35,
+            combat_magicka_regen: 0.33,
+            bleedout_default: 0.15,
+            bleedout_recover: 0.05,
+        }
+    }
+}
+
+impl AvSettings {
+    pub fn from_world(world: &sky_world::World<'_>) -> AvSettings {
+        let d = AvSettings::default();
+        let v = sky_world::settings::float_settings(
+            world,
+            &[
+                "fCombatHealthRegenRateMult",
+                "fCombatStaminaRegenRateMult",
+                "fCombatMagickaRegenRateMult",
+                "fBleedoutDefault",
+                "fBleedoutRecover",
+            ],
+        );
+        let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
+        AvSettings {
+            combat_health_regen: or(0, d.combat_health_regen),
+            combat_stamina_regen: or(1, d.combat_stamina_regen),
+            combat_magicka_regen: or(2, d.combat_magicka_regen),
+            bleedout_default: or(3, d.bleedout_default),
+            bleedout_recover: or(4, d.bleedout_recover),
+        }
+    }
+}
 /// Actor values one actor keeps at most (scripts can name any); past it
 /// new names are ignored.
 pub const MAX_VALUES: usize = 256;
@@ -165,6 +217,9 @@ pub struct ActorValues {
     pub values: BTreeMap<String, AvState>,
     /// Essential (or protected) at 0 health: down until it recovers.
     pub bleeding_out: bool,
+    /// The class's `Bleedout Default`: the health share it gets up at
+    /// (0: `fBleedoutDefault`).
+    pub bleedout_default: f32,
 }
 
 impl ActorValues {
@@ -181,6 +236,7 @@ impl ActorValues {
         put("magickarate", s.magicka_rate);
         put("staminarate", s.stamina_rate);
         put("unarmeddamage", s.unarmed_damage);
+        put("unarmedreach", s.unarmed_reach);
         put("aggression", f32::from(s.ai.aggression));
         put("confidence", f32::from(s.ai.confidence));
         put("energy", f32::from(s.ai.energy));
@@ -193,6 +249,7 @@ impl ActorValues {
         ActorValues {
             values: v,
             bleeding_out: false,
+            bleedout_default: s.bleedout_default,
         }
     }
 
@@ -454,6 +511,7 @@ impl State {
     /// Regenerates every actor whose values exist for `dt` seconds (see
     /// the module docs).
     pub fn regenerate(&mut self, dt: f32) {
+        let set = self.av_settings();
         let ids: Vec<GlobalFormId> = self
             .actors
             .values
@@ -470,31 +528,36 @@ impl State {
                 continue;
             }
             let fighting = self.actors.combat.targets.contains_key(&id);
+            let player = id == self.player;
             let Some(v) = self.actors.values.get_mut(&id) else {
                 continue;
             };
+            let health_combat = if player {
+                v.get("combathealthregenmult")
+            } else {
+                set.combat_health_regen
+            };
             for (name, rate, mult, combat) in [
-                (
-                    HEALTH,
-                    "healrate",
-                    "healratemult",
-                    v.get("combathealthregenmult"),
-                ),
+                (HEALTH, "healrate", "healratemult", health_combat),
                 (
                     STAMINA,
                     "staminarate",
                     "staminaratemult",
-                    COMBAT_STAMINA_REGEN,
+                    set.combat_stamina_regen,
                 ),
                 (
                     MAGICKA,
                     "magickarate",
                     "magickaratemult",
-                    COMBAT_MAGICKA_REGEN,
+                    set.combat_magicka_regen,
                 ),
             ] {
-                let per_second = v.get(rate) / 100.0 * v.get(mult) / 100.0;
-                let factor = if fighting { combat } else { 1.0 };
+                let mut per_second = v.get(rate) / 100.0 * v.get(mult) / 100.0;
+                let mut factor = if fighting { combat } else { 1.0 };
+                if name == HEALTH && v.bleeding_out {
+                    per_second = per_second.max(set.bleedout_recover);
+                    factor = 1.0;
+                }
                 let Some(s) = v.values.get_mut(name) else {
                     continue;
                 };
@@ -503,10 +566,25 @@ impl State {
                     s.damage = (s.damage + gain.max(0.0)).min(0.0);
                 }
             }
-            if v.bleeding_out && v.percentage(HEALTH) >= BLEEDOUT_RECOVERY {
+            let get_up = if v.bleedout_default > 0.0 {
+                v.bleedout_default
+            } else {
+                set.bleedout_default
+            };
+            if v.bleeding_out && v.percentage(HEALTH) >= get_up {
                 v.bleeding_out = false;
             }
         }
+    }
+
+    /// The game settings of the actor values, read on first use.
+    pub fn av_settings(&mut self) -> AvSettings {
+        if let Some(s) = self.actors.settings {
+            return s;
+        }
+        let s = AvSettings::from_world(&self.world);
+        self.actors.settings = Some(s);
+        s
     }
 
     /// The combat target of `id`, if it is in combat.

@@ -71,14 +71,17 @@ pub struct WeaponAttach {
 impl WeaponAttach {
     /// The vanilla skeleton's nodes for a `WEAP` animation type (1 sword,
     /// 2 dagger, 3 axe, 4 mace, 5 and 6 two-handed, 7 bow, 8 staff, 9
-    /// crossbow); None for anything else (hand to hand).
+    /// crossbow); None for anything else (hand to hand). TODO: vanilla
+    /// weapon models name their sheath node in a `Prn` extra data, which
+    /// would be the data-driven source.
     pub fn for_animation_type(animation_type: u8) -> Option<WeaponAttach> {
         let sheathed = match animation_type {
             1 => "weaponsword",
             2 => "weapondagger",
             3 => "weaponaxe",
             4 => "weaponmace",
-            5 | 6 | 8 => "weaponback",
+            5 | 6 => "weaponback",
+            8 => "weaponstaff",
             7 | 9 => "weaponbow",
             _ => return None,
         };

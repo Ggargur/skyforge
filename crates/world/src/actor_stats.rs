@@ -75,6 +75,8 @@ pub struct BaseStats {
     pub stamina_rate: f32,
     pub unarmed_damage: f32,
     pub unarmed_reach: f32,
+    /// The class's `Bleedout Default` (0: none).
+    pub bleedout_default: f32,
     pub ai: AiData,
     pub race: Option<GlobalFormId>,
     pub class: Option<GlobalFormId>,
@@ -203,6 +205,7 @@ pub fn base_stats(
         stamina_rate: rd.stamina_regen,
         unarmed_damage: rd.unarmed_damage,
         unarmed_reach: rd.unarmed_reach,
+        bleedout_default: class.map_or(0.0, |c| c.bleedout_default),
         ai: ai_npc.ai.unwrap_or_default(),
         race: traits.race,
         class: stats_npc.class,

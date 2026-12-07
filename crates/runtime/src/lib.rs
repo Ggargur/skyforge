@@ -363,8 +363,8 @@ pub use runtime::{
     RuntimeStats, StartupReport,
 };
 pub use snapshot::{
-    ActorSnapshot, AliasSnapshot, CommandSnapshot, RefSnapshot, RuntimeRestoreReport,
-    RuntimeSnapshot, TimerSnapshot,
+    ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, RefSnapshot,
+    RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
 };
 pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};

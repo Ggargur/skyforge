@@ -168,6 +168,13 @@ fn marker_flag_hides_markers_and_never_drops_bsx_meshes() {
             .into_iter()
             .map(|i| i.model)
             .collect();
+        // Trigger and collision boxes are never drawn.
+        assert!(
+            drawn
+                .iter()
+                .all(|m| !m.starts_with(sky_world::PRIMITIVE_PREFIX)),
+            "{edid}: a primitive drawn"
+        );
         for i in &scene.instances {
             let flagged = bsx
                 .entry(i.model.to_string())

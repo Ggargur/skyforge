@@ -212,6 +212,8 @@ struct Known {
     project: Option<Arc<sky_hkx::graph::Project>>,
     places: Vec<Option<Place>>,
     home: Option<SpaceKey>,
+    /// What it fights with ([`crate::combat`]).
+    gear: crate::combat::Gear,
 }
 
 /// What the cell reader reads besides records: furniture markers and the
@@ -993,6 +995,7 @@ impl LiveAi {
                     project: a.project.clone(),
                     places: a.places.clone(),
                     home: a.home,
+                    gear: a.gear.clone(),
                 },
             );
             // Without a runtime the placed dead never come back.
@@ -1303,6 +1306,7 @@ impl LiveAi {
             let mut spec = k.spec.clone();
             let scale = k.scale;
             let project = k.project.clone();
+            let gear = k.gear.clone();
             if let Some(rt) = h.runtime_mut() {
                 rt.set_reference_location(id, w.at.to_array(), angle_of_yaw(w.yaw), cell);
             }
@@ -1312,7 +1316,7 @@ impl LiveAi {
             spec.feet = w.at;
             spec.yaw = w.yaw;
             spec.cell = Some(cell);
-            self.driver.add_actor(spec, scale, project);
+            self.driver.add_actor(spec, scale, project, gear);
             self.visiting.insert(id);
             if let Some(a) = self.away.get_mut(&id) {
                 a.cell = Some(cell);
@@ -1809,11 +1813,11 @@ impl LiveAi {
                     spec.feet = Vec3::from(p.position);
                     spec.yaw = yaw_of(p.angle);
                 }
-                start.push((spec, k.scale, k.project.clone()));
+                start.push((spec, k.scale, k.project.clone(), k.gear.clone()));
             }
         }
-        for (spec, scale, project) in start {
-            self.driver.add_actor(spec, scale, project);
+        for (spec, scale, project, gear) in start {
+            self.driver.add_actor(spec, scale, project, gear);
         }
     }
 

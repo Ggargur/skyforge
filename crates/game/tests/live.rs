@@ -1084,3 +1084,89 @@ fn placed_dead_she_runs_once_resurrected() {
     g.script("Resurrect", vec![]);
     g.until(|g| g.running());
 }
+
+/// Her sword and armor.
+fn gear() -> sky_game::combat::Gear {
+    use sky_world::actors::{EquippedWeapon, WeaponInfo, WornArmor};
+    sky_game::combat::Gear {
+        weapon: Some(EquippedWeapon {
+            form: gid(0x9000),
+            info: WeaponInfo {
+                damage: 7,
+                animation_type: 1,
+                reach: 1.0,
+                ..WeaponInfo::default()
+            },
+        }),
+        armor: vec![WornArmor {
+            rating: 1000,
+            armor_type: 0,
+            slots: 4,
+        }],
+    }
+}
+
+fn records_armed() -> CellReader {
+    Arc::new(|cell: GlobalFormId| {
+        Some(CellAi {
+            cell,
+            navmeshes: Vec::new(),
+            actors: if cell == gid(fx::INN) {
+                vec![CellActor {
+                    gear: gear(),
+                    ..innkeeper()
+                }]
+            } else {
+                Vec::new()
+            },
+            doors: Vec::new(),
+            furniture: Vec::new(),
+        })
+    })
+}
+
+/// Visiting the town, she fights with what her record gives her.
+#[test]
+fn a_visitor_keeps_her_gear() {
+    let mut g = Game::with(23.0, records_armed());
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.go_to_town();
+    g.until(|g| g.ai.is_visiting(gid(ACTOR)));
+    assert!(g.running());
+    assert_eq!(g.ai.driver.combat.gear(gid(ACTOR)), Some(&gear()));
+}
+
+/// Back from away (her cell not shown), she still has her gear.
+#[test]
+fn back_from_away_she_keeps_her_gear() {
+    let mut g = Game::with(21.99, records_armed());
+    g.player = Vec3::new(9000.0, 0.0, 0.0);
+    g.until(|g| g.running());
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    assert_eq!(g.ai.driver.combat.gear(gid(ACTOR)), None, "forgotten away");
+    g.hour = 6.5;
+    g.until(|g| g.ai.away(gid(ACTOR)).is_none());
+    g.until(|g| g.running());
+    assert_eq!(g.ai.driver.combat.gear(gid(ACTOR)), Some(&gear()));
+}
+
+/// Moved away mid-fight, she is out of combat for the scripts.
+#[test]
+fn leaving_mid_fight_ends_her_combat() {
+    let mut g = Game::with(10.0, records_armed());
+    g.until(|g| g.running());
+    let player = g.host.runtime().expect("runtime").player();
+    // A loaded save (or anything outside the AI) has her fighting.
+    let rt = g.host.runtime_mut().expect("runtime");
+    rt.set_combat_target(gid(ACTOR), Some(player));
+    g.frame();
+    let fighter = g.ai.driver.combat.fighter(gid(ACTOR)).expect("fighter");
+    assert_eq!(fighter.target, Some(player), "the fight goes on");
+    let rt = g.host.runtime().expect("runtime");
+    assert_eq!(rt.combat_target(gid(ACTOR)), Some(player));
+    g.move_to(fx::TOWN_INN_DOOR, 500.0);
+    assert!(!g.running());
+    g.frame();
+    let rt = g.host.runtime().expect("runtime");
+    assert_eq!(rt.combat_target(gid(ACTOR)), None);
+}

@@ -39,6 +39,7 @@ mod error;
 mod exterior;
 mod index;
 mod scene;
+pub mod settings;
 pub mod sky;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;

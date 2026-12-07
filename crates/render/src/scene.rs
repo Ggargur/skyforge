@@ -1726,6 +1726,8 @@ mod tests {
         assert_eq!(a.node(true, true), "weaponsword", "scabbard");
         let back = WeaponAttach::for_animation_type(6).expect("warhammer");
         assert_eq!(back.sheathed, "weaponback");
+        let staff = WeaponAttach::for_animation_type(8).expect("staff");
+        assert_eq!(staff.sheathed, "weaponstaff");
         assert_eq!(WeaponAttach::for_animation_type(0), None);
         let mut skel = Skeleton::default();
         skel.index.insert("weapon".into(), 4);

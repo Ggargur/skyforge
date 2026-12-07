@@ -12,8 +12,9 @@ use sky_game::ai::{AiDriver, AiFrame, CellAi};
 use sky_game::boot::{GameLog, boot};
 use sky_game::combat::Phase;
 use sky_loadorder::GlobalFormId;
-use sky_runtime::Runtime;
+use sky_papyrus::{ObjRef, Value};
 use sky_runtime::actor_values::{HitOutcome, NAMES};
+use sky_runtime::{Runtime, form_handle};
 use sky_world::{ActorInstance, World};
 
 const DT: f32 = 1.0 / 60.0;
@@ -117,6 +118,15 @@ fn fight(data: &Path) -> Fight {
     let mut driver = AiDriver::new(AiConfig::default());
     driver.combat.config = sky_game::combat::CombatConfig::from_world(&world);
     driver.add_cell(c);
+    // A level 1 bandit falls to two power attacks of the guard: tougher,
+    // it lasts long enough to fight back (as `ModActorValue` would).
+    let mut rt = rt;
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(bandit.reference), "Actor"),
+        "ModActorValue",
+        vec![Value::from("Health"), Value::Float(150.0)],
+    );
+    rt.run_ops(100_000);
     Fight {
         player: at + Vec3::Z * 3000.0,
         setup,
@@ -180,11 +190,26 @@ fn expected_damage(
     }
     let armor = ((rating * 0.12 + 3.0 * pieces) / 100.0).min(0.8);
     let block = if blocked {
+        // The vanilla block settings, read here independently.
+        let gmst = sky_world::settings::float_settings(
+            &f.setup.world,
+            &[
+                "fBlockWeaponBase",
+                "fBlockWeaponScaling",
+                "fBlockSkillMult",
+                "fBlockPowerAttackMult",
+                "fBlockMax",
+            ],
+        );
+        let [base, scaling, mult, power_mult, max] =
+            [0, 1, 2, 3, 4].map(|i| gmst[i].expect("GMST"));
+        assert_eq!((base, scaling, mult, max), (0.3, 0.2, 2.0, 0.7));
         let b = f.rt.actor_value(target.reference, "Block").unwrap();
-        ((30.0 + 0.2 * f32::from(w.info.damage) * (1.0 + b * 1.5 / 100.0))
-            * if power { 0.66 } else { 1.0 }
-            / 100.0)
-            .min(0.85)
+        // The blocker's weapon.
+        let shield = target.appearance.weapon.as_ref().expect("armed");
+        ((base + scaling * f32::from(shield.info.damage) * (1.0 + b * mult / 100.0) / 100.0)
+            * if power { power_mult } else { 1.0 })
+        .min(max)
     } else {
         0.0
     };
@@ -322,6 +347,162 @@ fn the_player_punches_a_bandit_who_fights_back() {
     assert!(b.damage < b.raw, "the bandit's armor");
     f.tick();
     assert_eq!(f.rt.combat_target(bandit), Some(player));
+}
+
+/// Vanilla bandits are Very Aggressive (2) and neutral to the player: a
+/// bandit that sees the player close by attacks.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_attacks_the_player_on_sight() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    let player = f.rt.player();
+    assert_eq!(f.rt.actor_value(bandit, "Aggression"), Some(2.0));
+    assert_eq!(f.rt.actor_reaction(bandit, player), 0, "neutral");
+    // The player where the guard stood, a few steps from the bandit.
+    f.player = f.driver.ai.actor(guard).expect("guard").feet();
+    f.driver.remove_actor(guard);
+    let full = f.rt.actor_value(player, "Health").expect("player");
+    let mut hit = None;
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        if let Some(b) = f.driver.combat.take_blows().into_iter().next() {
+            hit = Some(b);
+            break;
+        }
+    }
+    let b = hit.expect("the bandit attacked");
+    eprintln!("bandit hits the player: {b:?}");
+    assert_eq!((b.attacker, b.target), (bandit, player));
+    assert_eq!(f.rt.combat_target(bandit), Some(player));
+    assert!(f.rt.actor_value(player, "Health").expect("player") < full);
+}
+
+/// Saved mid-fight and loaded into a fresh runtime, the fight goes on:
+/// the actor values and combat targets come back, nobody leaves combat on
+/// the first frames, and one of them still dies.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fight_saved_midway_goes_on_after_a_load() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.combat.start(guard, bandit);
+    let mut blows = 0;
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        blows += f.driver.combat.take_blows().len();
+        if blows >= 2 {
+            break;
+        }
+    }
+    assert!(blows >= 2, "the fight started");
+    assert!(!f.rt.is_dead(guard) && !f.rt.is_dead(bandit));
+    let world = Arc::clone(&f.setup.world);
+    let save = sky_save::SaveGame {
+        runtime: f.rt.snapshot(),
+        ..Default::default()
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    let log = GameLog::new(None).expect("log");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        sky_game::boot::VfsScripts(Arc::clone(&f.setup.vfs)),
+        log,
+    );
+    rt.restore(&back.runtime);
+    for (id, name) in [(guard, "Health"), (bandit, "Health"), (guard, "Stamina")] {
+        assert_eq!(
+            rt.actor_value(id, name),
+            f.rt.actor_value(id, name),
+            "{name}"
+        );
+    }
+    let targets = [f.rt.combat_target(guard), f.rt.combat_target(bandit)];
+    assert_eq!(targets, [Some(bandit), Some(guard)]);
+    assert_eq!([rt.combat_target(guard), rt.combat_target(bandit)], targets);
+    // The loaded game takes over (the AI keeps running, as the viewer's).
+    f.rt = rt;
+    for _ in 0..30 {
+        f.tick();
+        assert_eq!(
+            [f.rt.combat_target(guard), f.rt.combat_target(bandit)],
+            targets,
+            "still fighting"
+        );
+    }
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        if f.rt.is_dead(guard) || f.rt.is_dead(bandit) {
+            break;
+        }
+    }
+    assert!(f.rt.is_dead(guard) || f.rt.is_dead(bandit), "one died");
+}
+
+/// Every weapon type draws and sheathes in the vanilla graph, and the
+/// sheathe ends (the two-handed and bow unequip clips are Loop mode in
+/// vanilla; they must not keep playing).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_weapon_type_draws_and_sheathes_once() {
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let project = Arc::clone(
+        f.driver
+            .animator(f.guard.reference)
+            .expect("graph")
+            .project(),
+    );
+    let names = |a: &sky_game::animation::Animator| -> Vec<String> {
+        a.clips()
+            .iter()
+            .filter(|c| c.weight > 0.01)
+            .map(|c| {
+                let p = a.project().animation_path(c.animation).unwrap_or_default();
+                p.rsplit('/').next().unwrap_or_default().to_owned()
+            })
+            .collect()
+    };
+    for hand in [1u8, 2, 3, 4, 5, 6, 7, 8] {
+        let mut a = sky_game::animation::Animator::new(Arc::clone(&project), 0.0);
+        let run = |a: &mut sky_game::animation::Animator, secs: f32, event: &str| {
+            let mut at = None;
+            for i in 0..(secs / DT) as usize {
+                a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+                if at.is_none() && a.raised(event) {
+                    at = Some(i as f32 * DT);
+                }
+            }
+            at
+        };
+        a.set_variable("iRightHandType", f32::from(hand));
+        a.set_variable("iLeftHandType", 0.0);
+        a.set_variable("bAttached", 1.0);
+        a.set_variable("currentDefaultState", 10.0);
+        a.send_event("WeapEquip");
+        let drawn = run(&mut a, 3.0, "weaponDraw");
+        let held = names(&a);
+        a.set_variable("bAttached", 0.0);
+        a.send_event("Unequip");
+        let sheathed = run(&mut a, 3.0, "weaponSheathe");
+        let after = names(&a);
+        // Long after, nothing of the sheathe plays.
+        run(&mut a, 5.0, "weaponSheathe");
+        let later = names(&a);
+        eprintln!(
+            "type {hand}: draw at {drawn:?} -> {held:?}; sheathe at {sheathed:?} -> {after:?}; later {later:?}"
+        );
+        assert!(drawn.is_some(), "type {hand} draws");
+        assert!(sheathed.is_some(), "type {hand} sheathes");
+        assert!(
+            later.iter().all(|c| !c.contains("unequip")),
+            "type {hand} still sheathing: {later:?}"
+        );
+    }
 }
 
 const SIZE: (u32, u32) = (1280, 720);

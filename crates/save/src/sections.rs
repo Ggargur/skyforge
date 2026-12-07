@@ -1,4 +1,5 @@
-//! The `PVM_` (Papyrus VM) and `RUNT` (runtime) sections.
+//! The `PVM_` (Papyrus VM), `RUNT` (runtime) and `AVAL` (actor values and
+//! combat) sections.
 //!
 //! Fields are written in a fixed order. Each composite entry (an
 //! instance, a stack, a frame, a reference, an actor...) is a
@@ -17,10 +18,11 @@ use sky_papyrus::{
     Handle, SnapBlock, SnapDest, SnapFrame, SnapFunc, SnapInstance, SnapObject, SnapStack,
     SnapStatus, SnapTarget, SnapValue, VmSnapshot, WaitClock,
 };
+use sky_runtime::actor_values::AvState;
 use sky_runtime::quest::{ObjectiveState, QuestState};
 use sky_runtime::{
-    ActorSnapshot, AliasSnapshot, CommandSnapshot, EventKind, LeveledAddition, RefSnapshot,
-    RuntimeSnapshot, Teleport, TimerSnapshot,
+    ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, EventKind, LeveledAddition,
+    RefSnapshot, RuntimeSnapshot, Teleport, TimerSnapshot,
 };
 
 use crate::codec::{Reader, Writer};
@@ -779,6 +781,9 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         clock_real,
         clock_game,
         actors,
+        // In `AVAL` ([`read_actor_values`]).
+        actor_values: Vec::new(),
+        combat_targets: Vec::new(),
         reactions,
         essential,
         packages,
@@ -791,4 +796,62 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         loaded,
         paused,
     })
+}
+
+// ------------------------------------------------------- actor values
+
+/// The `AVAL` section: every actor's values (base, permanent, temporary
+/// and damage modifiers by name), whether it bleeds out, and who fights
+/// whom.
+pub(crate) fn write_actor_values(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    w.records(&s.actor_values, |w, a| {
+        w.form(a.id);
+        w.bool(a.bleeding_out);
+        w.f32(a.bleedout_default);
+        w.list(&a.values, |w, (name, v)| {
+            w.str(name);
+            w.f32(v.base);
+            w.f32(v.permanent);
+            w.f32(v.temporary);
+            w.f32(v.damage);
+        });
+    });
+    w.list(&s.combat_targets, |w, &(a, t)| {
+        w.form(a);
+        w.form(t);
+    });
+}
+
+/// Reads `AVAL` into `s` (a save without it leaves them empty: values
+/// are made from the records again).
+pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    s.actor_values = r.records_some(|r| {
+        let id = r.form()?;
+        let bleeding_out = r.bool()?;
+        let bleedout_default = r.f32()?;
+        let values = r.list(|r| {
+            let name = r.string()?;
+            Ok((
+                name,
+                AvState {
+                    base: r.f32()?,
+                    permanent: r.f32()?,
+                    temporary: r.f32()?,
+                    damage: r.f32()?,
+                },
+            ))
+        })?;
+        Ok(id.map(|id| ActorValuesSnapshot {
+            id,
+            values,
+            bleeding_out,
+            bleedout_default,
+        }))
+    })?;
+    s.combat_targets = r.list_some(|r| {
+        let a = r.form()?;
+        let t = r.form()?;
+        Ok(both(a, t))
+    })?;
+    Ok(())
 }

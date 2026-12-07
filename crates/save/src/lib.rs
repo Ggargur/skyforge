@@ -37,8 +37,9 @@
 //!
 //! - Header sections: `INFO` (description, game days passed, save time)
 //!   and `PLUG` (plugin names in load order at save time).
-//! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM) and `RUNT`
-//!   (the runtime).
+//! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
+//!   (the runtime) and `AVAL` (actor values and combat targets; a save
+//!   without it loads with every actor's values made from its records).
 //!
 //! # FormIDs
 //!
@@ -61,8 +62,7 @@
 //! appends fields to a record, an older reader skips them, and a newer
 //! reader of an older file sees the record end first and leaves the new
 //! fields at their defaults. State of a new kind goes in a new section
-//! (actor values, for one, are planned as `AVAL`), so older builds still
-//! load the rest.
+//! (as actor values went in `AVAL`), so older builds still load the rest.
 //!
 //! # Untrusted files
 //!
@@ -103,6 +103,7 @@ const PLUG_VERSION: u32 = 1;
 const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
+const AVAL_VERSION: u32 = 1;
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +192,9 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
         let mut w = Writer::new(strings);
         sections::write_runtime(&mut w, &save.runtime);
         section(out, b"RUNT", RUNT_VERSION, &w.buf);
+        let mut w = Writer::new(strings);
+        sections::write_actor_values(&mut w, &save.runtime);
+        section(out, b"AVAL", AVAL_VERSION, &w.buf);
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -238,6 +242,7 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut player_state = None;
     let mut vm = None;
     let mut runtime_bytes = None;
+    let mut aval_bytes = None;
     // One decoding budget for the whole body.
     let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
@@ -257,6 +262,11 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
                 runtime_bytes = Some(data);
                 continue;
             }
+            b"AVAL" => {
+                check_version(&tag, version, AVAL_VERSION)?;
+                aval_bytes = Some(data);
+                continue;
+            }
             _ => {
                 report
                     .unknown_sections
@@ -272,9 +282,17 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let data = runtime_bytes.ok_or(Error::Missing("RUNT"))?;
     let mut r = Reader::new(data, &strings, &plugins);
     r.budget = budget;
-    let runtime = sections::read_runtime(&mut r, vm)?;
+    let mut runtime = sections::read_runtime(&mut r, vm)?;
     report.dropped_forms += r.dropped;
     report.out_of_range_forms += r.out_of_range;
+    if let Some(data) = aval_bytes {
+        let budget = r.budget;
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_actor_values(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+    }
     Ok((
         SaveGame {
             info,

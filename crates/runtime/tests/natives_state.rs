@@ -1022,12 +1022,13 @@ fn health_at_zero_kills_or_downs_the_actor() {
     assert_eq!(rt.hit(hit(gid(PAL), 1000.0)), HitOutcome::BleedingOut);
     assert!(!rt.is_dead(gid(GUARD)));
     assert!(rt.is_bleeding_out(gid(GUARD)));
-    // It gets up once it has regenerated a tenth of its health.
-    av_call(&mut rt, GUARD, "SetActorValue", "HealRate", 1.0);
+    // Down, it gets back `fBleedoutRecover` (5%) of its health a second
+    // and stands at its class's bleedout default, here (no class) at
+    // `fBleedoutDefault` (15%).
     rt.regenerate(1.0);
-    assert!(rt.is_bleeding_out(gid(GUARD)), "1% back");
-    rt.regenerate(9.5);
-    assert!(!rt.is_bleeding_out(gid(GUARD)), "10.5% back");
+    assert!(rt.is_bleeding_out(gid(GUARD)), "5% back");
+    rt.regenerate(2.1);
+    assert!(!rt.is_bleeding_out(gid(GUARD)), "15.5% back");
     // The player's hits kill it.
     rt.restore_actor_value(gid(GUARD), "Health", 1000.0);
     let left = f32::from(GUARD_HEALTH) - 30.0;
@@ -1039,6 +1040,46 @@ fn health_at_zero_kills_or_downs_the_actor() {
     call(&mut rt, obj(GUARD, "Actor"), "Resurrect", vec![]);
     assert!(!rt.is_dead(gid(GUARD)));
     assert_eq!(av(&mut rt, GUARD, "Health"), f32::from(GUARD_HEALTH));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn in_combat_npcs_regenerate_no_health_and_less_stamina() {
+    let (mut rt, log) = booted();
+    let player = rt.player();
+    for who in [gid(GUARD), player] {
+        rt.damage_actor_value(who, "Health", 50.0);
+        rt.damage_actor_value(who, "Stamina", 50.0);
+    }
+    av_call(&mut rt, GUARD, "SetActorValue", "HealRate", 1.0);
+    av_call(&mut rt, GUARD, "SetActorValue", "StaminaRate", 10.0);
+    rt.set_combat_target(gid(GUARD), Some(player));
+    rt.set_combat_target(player, Some(gid(GUARD)));
+    let hp = rt.actor_value(gid(GUARD), "Health");
+    let player_hp = rt.actor_value(player, "Health").expect("player");
+    let st = rt.actor_value(gid(GUARD), "Stamina").expect("stamina");
+    rt.regenerate(1.0);
+    // `fCombatHealthRegenRateMult` is 0 in vanilla (and by default).
+    assert_eq!(rt.actor_value(gid(GUARD), "Health"), hp);
+    // `fCombatStaminaRegenRateMult` 0.35: 10% of the maximum × 0.35.
+    let max = rt.actor_value_max(gid(GUARD), "Stamina").expect("max");
+    let gained = rt.actor_value(gid(GUARD), "Stamina").expect("stamina") - st;
+    assert!((gained - max * 0.1 * 0.35).abs() < 1e-3, "{gained}");
+    // The player's own `CombatHealthRegenMult` (0.7) still lets it heal.
+    assert_eq!(
+        rt.actor_value(player, "Health"),
+        Some(player_hp),
+        "no rate yet"
+    );
+    call(
+        &mut rt,
+        ObjRef::new(form_handle(player), "Actor"),
+        "SetActorValue",
+        vec![Value::from("HealRate"), Value::Float(1.0)],
+    );
+    rt.regenerate(1.0);
+    let healed = rt.actor_value(player, "Health").expect("player") - player_hp;
+    assert!((healed - 100.0 * 0.01 * 0.7).abs() < 1e-3, "{healed}");
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 

@@ -10,9 +10,11 @@
 //! - Armor: each worn piece rates `CEILING[base × (1 + 1.5 × skill / 100)]`
 //!   for NPCs (`0.4` for the player); the damage reduction is
 //!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%.
-//! - Blocking with a weapon takes off `30 + 0.2 × attacker's base damage ×
-//!   (1 + Block × 1.5 / 100)` percent, ×0.66 against a power attack,
-//!   capped at 85%.
+//! - Blocking with a weapon takes off `fBlockWeaponBase` plus
+//!   `fBlockWeaponScaling` percent per point of the blocking weapon's base
+//!   damage × `(1 + Block × fBlockSkillMult / 100)`, ×
+//!   `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`
+//!   (vanilla: 30% + 0.2%, ×2.0, ×0.66, 70%; [`BlockSettings`]).
 //! - A power attack costs `40 + 2 × weight` stamina; without stamina it is
 //!   a normal attack.
 //!
@@ -21,9 +23,15 @@
 //! `fCombatDistance` × the attacker's scale, plus the target's radius) and
 //! inside [`HIT_CONE`] of the attacker's facing.
 //!
-//! The brain ([`Combat::think`]): an aggressive actor (`Aggression` ≥ 1)
-//! fights the nearest enemy (by faction reaction) within
-//! [`DETECT_RADIUS`]; anyone hit fights back. It draws its weapon (the
+//! The brain ([`Combat::think`]): an actor fights the nearest one within
+//! [`DETECT_RADIUS`] its `Aggression` attacks on sight (CK: aggressive,
+//! enemies; very aggressive, enemies and neutrals; frenzied, anyone but
+//! allies and friends: [`attacks_on_sight`]), else joins the fight of the
+//! nearest one its `Assistance` helps ([`helps`]); anyone hit fights
+//! back. Without a target a block, stagger or flight ends. The runtime's
+//! combat targets are the record of who fights whom: one changed from
+//! outside the brain (a loaded save) is taken over, and an actor that
+//! stops running leaves combat. It draws its weapon (the
 //! vanilla graph's `WeapEquip`), runs within reach, faces, swings, now and
 //! then blocks or power attacks, and flees once its health falls below
 //! what its `Confidence` stands ([`flee_below`]). Death goes through the
@@ -80,8 +88,7 @@ pub const FLEE_DISTANCE: f32 = 1500.0;
 pub const PLAYER_RADIUS: f32 = 24.0;
 /// `BOD2` armor type of clothing.
 const CLOTHING: u32 = 2;
-/// `GetCombatState`-style reaction code of enemies.
-const REACTION_ENEMY: u32 = 1;
+use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 /// The `Block` actor value.
 const BLOCK: &str = "block";
 
@@ -118,11 +125,65 @@ pub fn worn_reduction(armor: &[WornArmor], light: f32, heavy: f32) -> f32 {
     armor_reduction(rating, pieces)
 }
 
-/// Fraction a weapon block takes off a hit by a weapon of `base` damage.
-pub fn weapon_block(base: f32, block_skill: f32, power: bool) -> f32 {
-    let pct =
-        (30.0 + 0.2 * base * (1.0 + block_skill * 1.5 / 100.0)) * if power { 0.66 } else { 1.0 };
-    (pct / 100.0).clamp(0.0, 0.85)
+/// The game settings of a weapon block (`GMST`; the vanilla values by
+/// default).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockSettings {
+    /// `fBlockWeaponBase`: the share any block takes off.
+    pub base: f32,
+    /// `fBlockWeaponScaling`: percent more per point of the blocking
+    /// weapon's damage.
+    pub scaling: f32,
+    /// `fBlockSkillMult`: how much Block raises that.
+    pub skill_mult: f32,
+    /// `fBlockPowerAttackMult`: against a power attack.
+    pub power_mult: f32,
+    /// `fBlockMax`.
+    pub max: f32,
+}
+
+impl Default for BlockSettings {
+    fn default() -> Self {
+        BlockSettings {
+            base: 0.3,
+            scaling: 0.2,
+            skill_mult: 2.0,
+            power_mult: 0.66,
+            max: 0.7,
+        }
+    }
+}
+
+/// Fraction a weapon block takes off a hit: `fBlockWeaponBase` plus
+/// `fBlockWeaponScaling` percent per point of the blocking weapon's
+/// `base` damage, raised by Block (`1 + skill × fBlockSkillMult / 100`),
+/// × `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`.
+/// TODO(unverified): the scaling taken as percent per point.
+pub fn weapon_block(s: &BlockSettings, base: f32, block_skill: f32, power: bool) -> f32 {
+    let share = s.base + s.scaling * base * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
+    (share * if power { s.power_mult } else { 1.0 }).clamp(0.0, s.max.max(0.0))
+}
+
+/// Whether an actor of `aggression` attacks on sight one it regards with
+/// `reaction` (CK: 1 aggressive, enemies; 2 very aggressive, enemies and
+/// neutrals; 3 frenzied, anyone; here anyone but allies and friends).
+pub fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
+    match aggression as i32 {
+        i32::MIN..=0 => false,
+        1 => reaction == REACTION_ENEMY,
+        2 => matches!(reaction, REACTION_ENEMY | REACTION_NEUTRAL),
+        _ => !matches!(reaction, REACTION_ALLY | REACTION_FRIEND),
+    }
+}
+
+/// Whether an actor of `assistance` helps one it regards with `reaction`
+/// in a fight (CK: 0 helps nobody, 1 allies, 2 friends and allies).
+pub fn helps(assistance: f32, reaction: u32) -> bool {
+    match assistance as i32 {
+        i32::MIN..=0 => false,
+        1 => reaction == REACTION_ALLY,
+        _ => matches!(reaction, REACTION_ALLY | REACTION_FRIEND),
+    }
 }
 
 /// Stamina a power attack with a weapon of `weight` costs.
@@ -214,6 +275,11 @@ pub struct Fighter {
     calm: f32,
     /// A stagger to send its graph ([`Combat::send_pending`]).
     stagger_owed: bool,
+    /// A block to end in its graph (a stagger broke it).
+    block_stop_owed: bool,
+    /// The runtime's combat target as last seen or set: a runtime that
+    /// says otherwise was changed from outside (a loaded save).
+    synced: Option<GlobalFormId>,
 }
 
 impl Fighter {
@@ -227,12 +293,38 @@ impl Fighter {
             look_in,
             calm: 0.0,
             stagger_owed: false,
+            block_stop_owed: false,
+            synced: None,
         }
     }
 
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.timer = 0.0;
+    }
+
+    /// Staggered by a hit: a block it held ends.
+    fn stagger(&mut self) {
+        self.block_stop_owed |= self.phase == Phase::Blocking;
+        self.enter(Phase::Staggered);
+        self.stagger_owed = true;
+    }
+
+    /// With nothing to fight: a block, stagger or flight ends (the weapon
+    /// stays drawn until it is put away). Returns whether the graph owes a
+    /// `blockStop`.
+    fn stand_down(&mut self) -> bool {
+        let block = match self.phase {
+            Phase::Blocking => true,
+            Phase::Staggered | Phase::Fleeing => false,
+            _ => return false,
+        };
+        self.enter(if self.drawn {
+            Phase::Ready
+        } else {
+            Phase::Calm
+        });
+        block
     }
 }
 
@@ -254,22 +346,42 @@ pub struct Blow {
 pub struct CombatConfig {
     /// `fCombatDistance`.
     pub combat_distance: f32,
+    pub block: BlockSettings,
 }
 
 impl Default for CombatConfig {
     fn default() -> Self {
         CombatConfig {
             combat_distance: DEFAULT_COMBAT_DISTANCE,
+            block: BlockSettings::default(),
         }
     }
 }
 
 impl CombatConfig {
     pub fn from_world(world: &World<'_>) -> CombatConfig {
+        let d = CombatConfig::default();
+        let v = sky_world::settings::float_settings(
+            world,
+            &[
+                "fCombatDistance",
+                "fBlockWeaponBase",
+                "fBlockWeaponScaling",
+                "fBlockSkillMult",
+                "fBlockPowerAttackMult",
+                "fBlockMax",
+            ],
+        );
+        let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
         CombatConfig {
-            combat_distance: crate::physics::game_setting_f32(world, "fCombatDistance")
-                .filter(|d| *d > 0.0)
-                .unwrap_or(DEFAULT_COMBAT_DISTANCE),
+            combat_distance: v[0].filter(|d| *d > 0.0).unwrap_or(d.combat_distance),
+            block: BlockSettings {
+                base: or(1, d.block.base),
+                scaling: or(2, d.block.scaling),
+                skill_mult: or(3, d.block.skill_mult),
+                power_mult: or(4, d.block.power_mult),
+                max: or(5, d.block.max),
+            },
         }
     }
 }
@@ -292,6 +404,9 @@ pub struct Combat {
     /// Weapons drawn or put away since the last take: (actor, drawn).
     weapon_changes: Vec<(GlobalFormId, bool)>,
     blows: Vec<Blow>,
+    /// Actors that stopped running: the runtime ends their combat on the
+    /// next think.
+    left: Vec<GlobalFormId>,
     rng: Rng,
     /// Time the last think and resolve took.
     pub last_time: std::time::Duration,
@@ -302,6 +417,9 @@ impl Default for Combat {
         Combat::new(CombatConfig::default())
     }
 }
+
+/// Departed actors kept at most until the next think.
+const MAX_LEFT: usize = 4096;
 
 /// Blows kept at most until taken.
 const MAX_BLOWS: usize = 256;
@@ -314,6 +432,7 @@ impl Combat {
             fighters: HashMap::new(),
             weapon_changes: Vec::new(),
             blows: Vec::new(),
+            left: Vec::new(),
             rng: Rng::new(0xc0ba7),
             last_time: std::time::Duration::ZERO,
         }
@@ -328,10 +447,14 @@ impl Combat {
         self.gear.get(&actor)
     }
 
-    /// Forgets an actor that stopped running.
+    /// Forgets an actor that stopped running; its combat in the runtime
+    /// ends on the next [`Combat::think`] unless it runs again by then.
     pub fn forget(&mut self, actor: GlobalFormId) {
         self.gear.remove(&actor);
         self.fighters.remove(&actor);
+        if self.left.len() < MAX_LEFT {
+            self.left.push(actor);
+        }
     }
 
     pub fn fighter(&self, actor: GlobalFormId) -> Option<&Fighter> {
@@ -423,13 +546,35 @@ impl Combat {
             }
         }
         let ids: Vec<GlobalFormId> = ai.actors().iter().map(|a| a.reference).collect();
-        // Fighters that stopped running are dropped.
+        let running: std::collections::HashSet<GlobalFormId> = ids.iter().copied().collect();
+        // Fighters that stopped running are dropped, and their combat ends.
         if self.fighters.len() > ids.len() {
-            let running: std::collections::HashSet<GlobalFormId> = ids.iter().copied().collect();
-            self.fighters.retain(|id, _| running.contains(id));
+            let left = &mut self.left;
+            self.fighters.retain(|id, _| {
+                let keep = running.contains(id);
+                if !keep {
+                    left.push(*id);
+                }
+                keep
+            });
         }
+        for id in std::mem::take(&mut self.left) {
+            if !running.contains(&id) && rt.combat_target(id).is_some() {
+                rt.set_combat_target(id, None);
+            }
+        }
+        // Who fought whom last frame, for those who help.
+        let fights: Vec<(GlobalFormId, GlobalFormId)> = self
+            .fighters
+            .iter()
+            .filter_map(|(&id, f)| f.target.map(|t| (id, t)))
+            .collect();
         for &id in &ids {
             if rt.is_dead(id) || rt.is_disabled(id) {
+                if let Some(f) = self.fighters.get_mut(&id) {
+                    f.target = None;
+                    f.synced = None;
+                }
                 continue;
             }
             let Some(me) = Self::spot(ai, scales, id) else {
@@ -443,12 +588,24 @@ impl Combat {
             fighter.timer += dt;
             fighter.pause -= dt;
             fighter.look_in -= dt;
+            // A runtime changed from outside (a loaded save) says whom it
+            // fights.
+            let in_runtime = rt.combat_target(id);
+            if in_runtime != fighter.synced {
+                fighter.target = in_runtime;
+                fighter.synced = in_runtime;
+            }
             // Down: nothing until it gets up.
             if rt.is_bleeding_out(id) {
                 if fighter.phase != Phase::Down {
+                    let blocking = fighter.phase == Phase::Blocking;
                     fighter.enter(Phase::Down);
                     fighter.target = None;
+                    fighter.synced = None;
                     if let Some(a) = animators.get_mut(&id) {
+                        if blocking {
+                            a.set_variable("iWantBlock", 0.0);
+                        }
                         a.send_event("bleedOutStart");
                     }
                     rt.set_combat_target(id, None);
@@ -479,34 +636,32 @@ impl Combat {
             }
             if fighter.target.is_none() && fighter.look_in <= 0.0 {
                 fighter.look_in = DETECT_EVERY;
-                if rt.actor_value(id, "aggression").unwrap_or(0.0) >= 1.0 {
-                    let mut best: Option<(f32, GlobalFormId)> = None;
-                    let others = ids.iter().copied().chain(std::iter::once(player_id));
-                    for o in others {
-                        if o == id || rt.is_dead(o) || rt.is_disabled(o) || rt.is_bleeding_out(o) {
-                            continue;
-                        }
-                        let Some(s) = Self::spot_of(ai, scales, (player_id, player), o) else {
-                            continue;
-                        };
-                        let d = s.feet.distance(me.feet);
-                        if d > DETECT_RADIUS || best.is_some_and(|(b, _)| b <= d) {
-                            continue;
-                        }
-                        if rt.actor_reaction(id, o) == REACTION_ENEMY {
-                            best = Some((d, o));
-                        }
-                    }
-                    fighter.target = best.map(|(_, o)| o);
-                }
+                fighter.target = Self::look_for_foe(
+                    ai,
+                    scales,
+                    rt,
+                    (player_id, player),
+                    &ids,
+                    &fights,
+                    id,
+                    me.feet,
+                );
             }
-            if rt.combat_target(id) != fighter.target {
+            if in_runtime != fighter.target {
                 rt.set_combat_target(id, fighter.target);
             }
+            fighter.synced = fighter.target;
             let hand = self.gear.get(&id).map_or(0, Gear::hand_type);
-            let anim = animators.get_mut(&id);
+            let mut anim = animators.get_mut(&id);
             let Some(target) = fighter.target else {
-                // Peace: the weapon goes back after a while.
+                // Peace: a block, stagger or flight ends; the weapon goes
+                // back after a while.
+                if fighter.stand_down()
+                    && let Some(a) = anim.as_deref_mut()
+                {
+                    a.set_variable("iWantBlock", 0.0);
+                    a.send_event("blockStop");
+                }
                 fighter.calm += dt;
                 if ai.combat(id).is_some() {
                     ai.set_combat(id, None);
@@ -529,7 +684,7 @@ impl Combat {
             let facing = to.y.atan2(to.x);
             let health = rt.actor_value_percentage(id, "health").unwrap_or(1.0);
             let confidence = rt.actor_value(id, "confidence").unwrap_or(2.0);
-            if health < flee_below(confidence) || fighter.phase == Phase::Fleeing {
+            if health < flee_below(confidence) {
                 if fighter.phase != Phase::Fleeing {
                     fighter.enter(Phase::Fleeing);
                 }
@@ -593,7 +748,12 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
-                Phase::Ready | Phase::Fleeing | Phase::Down => {}
+                // Health back above what it stands: it fights again.
+                Phase::Fleeing => {
+                    fighter.stand_down();
+                    continue;
+                }
+                Phase::Ready | Phase::Down => {}
             }
             let reach = reach_of(&self.gear, &self.config, rt, id, me.scale) + foe.radius;
             let dist = to.truncate().length();
@@ -617,7 +777,9 @@ impl Combat {
                 .fighters
                 .get(&target)
                 .is_some_and(|f| matches!(f.phase, Phase::Attacking { hit: false, .. }));
-            let fighter = self.fighters.get_mut(&id).expect("inserted above");
+            let Some(fighter) = self.fighters.get_mut(&id) else {
+                continue;
+            };
             if foe_swings && self.rng.range(0.0, 1.0) < BLOCK_CHANCE {
                 fighter.enter(Phase::Blocking);
                 if let Some(a) = animators.get_mut(&id) {
@@ -648,6 +810,75 @@ impl Combat {
             }
         }
         self.last_time = t0.elapsed();
+    }
+
+    /// Whom `id` (its feet at `at`) takes on: the nearest one within
+    /// [`DETECT_RADIUS`] its `Aggression` attacks on sight
+    /// ([`attacks_on_sight`]), or else the foe of the nearest one in
+    /// `fights` its `Assistance` helps ([`helps`]).
+    #[allow(clippy::too_many_arguments)]
+    fn look_for_foe(
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        ids: &[GlobalFormId],
+        fights: &[(GlobalFormId, GlobalFormId)],
+        id: GlobalFormId,
+        at: Vec3,
+    ) -> Option<GlobalFormId> {
+        let fightable = |o: GlobalFormId| {
+            o != id && !rt.is_dead(o) && !rt.is_disabled(o) && !rt.is_bleeding_out(o)
+        };
+        let near = |o: GlobalFormId| {
+            Self::spot_of(ai, scales, player, o)
+                .map(|s| s.feet.distance(at))
+                .filter(|d| *d <= DETECT_RADIUS)
+        };
+        let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
+        if aggression >= 1.0 {
+            let mut best: Option<(f32, GlobalFormId)> = None;
+            for o in ids.iter().copied().chain(std::iter::once(player.0)) {
+                if !fightable(o) {
+                    continue;
+                }
+                let Some(d) = near(o) else {
+                    continue;
+                };
+                if best.is_some_and(|(b, _)| b <= d) {
+                    continue;
+                }
+                if attacks_on_sight(aggression, rt.actor_reaction(id, o)) {
+                    best = Some((d, o));
+                }
+            }
+            if best.is_some() {
+                return best.map(|(_, o)| o);
+            }
+        }
+        let assistance = rt.actor_value(id, "assistance").unwrap_or(0.0);
+        if assistance < 1.0 {
+            return None;
+        }
+        let mut best: Option<(f32, GlobalFormId)> = None;
+        for &(friend, foe) in fights {
+            if friend == id || foe == id || !fightable(foe) || rt.is_dead(friend) {
+                continue;
+            }
+            let Some(d) = near(friend) else {
+                continue;
+            };
+            if best.is_some_and(|(b, _)| b <= d) {
+                continue;
+            }
+            // Never against its own allies and friends.
+            if helps(assistance, rt.actor_reaction(id, friend))
+                && !helps(2.0, rt.actor_reaction(id, foe))
+            {
+                best = Some((d, foe));
+            }
+        }
+        best.map(|(_, foe)| foe)
     }
 
     /// The weapon in hand (`Some(true)`) or away once a draw or sheathe
@@ -741,17 +972,27 @@ impl Combat {
         if !in_reach(me.feet, me.yaw, foe.feet, reach) {
             return None;
         }
-        let toward_attacker = (me.feet - foe.feet).truncate();
-        let blocking = self.fighters.get(&target).is_some_and(|f| {
-            f.phase == Phase::Blocking
-                && angle_between(
-                    f_yaw(ai, target, foe.yaw),
-                    toward_attacker.y.atan2(toward_attacker.x),
-                )
-                .abs()
-                    <= HIT_CONE
-        });
+        let blocking = self.blocks(ai, scales, target, me.feet);
         self.land(rt, attacker, me.feet, target, power, blocking)
+    }
+
+    /// Whether `target` blocks a swing from `from`: it holds a block and
+    /// faces the swing.
+    fn blocks(
+        &self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        target: GlobalFormId,
+        from: Vec3,
+    ) -> bool {
+        let Some(me) = Self::spot(ai, scales, target) else {
+            return false;
+        };
+        let toward = (from - me.feet).truncate();
+        self.fighters.get(&target).is_some_and(|f| {
+            f.phase == Phase::Blocking
+                && angle_between(me.yaw, toward.y.atan2(toward.x)).abs() <= HIT_CONE
+        })
     }
 
     /// The player swings (fists, or `weapon`) facing `yaw` from `feet`:
@@ -774,11 +1015,7 @@ impl Combat {
             .filter(|a| in_reach(feet, yaw, a.feet(), reach + a.capsule().radius))
             .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))?
             .reference;
-        let _ = scales;
-        let blocking = self
-            .fighters
-            .get(&target)
-            .is_some_and(|f| f.phase == Phase::Blocking);
+        let blocking = self.blocks(ai, scales, target, feet);
         self.land(rt, player, feet, target, power, blocking)
     }
 
@@ -816,7 +1053,14 @@ impl Combat {
             None => 0.0,
         };
         let block = if blocking {
-            weapon_block(base, rt.actor_value(target, BLOCK).unwrap_or(0.0), power)
+            // The blocking weapon's damage (fists: the blocker's unarmed
+            // damage).
+            let blocker = match self.gear.get(&target).and_then(|g| g.weapon.as_ref()) {
+                Some(w) => f32::from(w.info.damage),
+                None => rt.actor_value(target, "unarmeddamage").unwrap_or(0.0),
+            };
+            let skill = rt.actor_value(target, BLOCK).unwrap_or(0.0);
+            weapon_block(&self.config.block, blocker, skill, power)
         } else {
             0.0
         };
@@ -841,8 +1085,7 @@ impl Combat {
                 f.target = Some(attacker);
             }
             if power && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
-                f.enter(Phase::Staggered);
-                f.stagger_owed = true;
+                f.stagger();
             }
         }
         let _ = from;
@@ -865,9 +1108,14 @@ impl Combat {
     /// resolving another's swing).
     pub fn send_pending(&mut self, animators: &mut HashMap<GlobalFormId, Animator>) {
         for (id, f) in &mut self.fighters {
-            if std::mem::take(&mut f.stagger_owed)
-                && let Some(a) = animators.get_mut(id)
-            {
+            let Some(a) = animators.get_mut(id) else {
+                continue;
+            };
+            if std::mem::take(&mut f.block_stop_owed) {
+                a.set_variable("iWantBlock", 0.0);
+                a.send_event("blockStop");
+            }
+            if std::mem::take(&mut f.stagger_owed) {
                 a.send_event("staggerStart");
             }
         }
@@ -884,18 +1132,13 @@ fn reach_of(
 ) -> f32 {
     let units = match gear.get(&actor).and_then(|g| g.weapon.as_ref()) {
         Some(w) => w.info.reach.max(0.1) * config.combat_distance,
-        // TODO(unverified): the race's unarmed reach is taken as units.
+        // The race's unarmed reach (`UnarmedReach`), in units.
         None => rt
             .actor_value(actor, "unarmedreach")
             .filter(|r| *r > 0.0)
             .unwrap_or(0.7 * config.combat_distance),
     };
     units * scale
-}
-
-/// The yaw of a running actor (`fallback` for the player).
-fn f_yaw(ai: &Ai, id: GlobalFormId, fallback: f32) -> f32 {
-    ai.actor(id).map_or(fallback, sky_ai::AiActor::yaw)
 }
 
 #[cfg(test)]
@@ -935,11 +1178,104 @@ mod tests {
     }
 
     #[test]
-    fn weapon_blocks_take_off_a_share_capped_at_85_percent() {
-        // 30 + 0.2 × 10 × (1 + 0.3) = 32.6%.
-        assert!((weapon_block(10.0, 20.0, false) - 0.326).abs() < 1e-5);
-        assert!((weapon_block(10.0, 20.0, true) - 0.326 * 0.66).abs() < 1e-5);
-        assert_eq!(weapon_block(1000.0, 100.0, false), 0.85);
+    fn weapon_blocks_take_off_a_share_set_by_the_game_settings() {
+        let b = BlockSettings::default();
+        // Vanilla: 30 + 0.2 × 10 × (1 + 20 × 2.0 / 100) = 32.8%.
+        assert!((weapon_block(&b, 10.0, 20.0, false) - 0.328).abs() < 1e-5);
+        assert!((weapon_block(&b, 10.0, 20.0, true) - 0.328 * 0.66).abs() < 1e-5);
+        // Capped at `fBlockMax`.
+        assert_eq!(weapon_block(&b, 1000.0, 100.0, false), 0.7);
+        let custom = BlockSettings {
+            base: 0.5,
+            scaling: 0.0,
+            max: 0.6,
+            ..b
+        };
+        assert_eq!(weapon_block(&custom, 10.0, 20.0, false), 0.5);
+        assert_eq!(
+            weapon_block(
+                &BlockSettings {
+                    base: 0.9,
+                    ..custom
+                },
+                0.0,
+                0.0,
+                false
+            ),
+            0.6
+        );
+    }
+
+    #[test]
+    fn aggression_picks_whom_an_actor_attacks_on_sight() {
+        use sky_records::social::{REACTION_ALLY, REACTION_FRIEND, REACTION_NEUTRAL};
+        let all = [
+            REACTION_NEUTRAL,
+            REACTION_ENEMY,
+            REACTION_ALLY,
+            REACTION_FRIEND,
+        ];
+        let attacked = |aggression| {
+            all.into_iter()
+                .filter(|&r| attacks_on_sight(aggression, r))
+                .collect::<Vec<_>>()
+        };
+        // Unaggressive: nobody.
+        assert!(attacked(0.0).is_empty());
+        // Aggressive: enemies.
+        assert_eq!(attacked(1.0), [REACTION_ENEMY]);
+        // Very aggressive (vanilla bandits): enemies and neutrals.
+        assert_eq!(attacked(2.0), [REACTION_NEUTRAL, REACTION_ENEMY]);
+        // Frenzied: anyone but allies and friends.
+        assert_eq!(attacked(3.0), [REACTION_NEUTRAL, REACTION_ENEMY]);
+    }
+
+    #[test]
+    fn assistance_picks_whom_an_actor_helps() {
+        use sky_records::social::{REACTION_ALLY, REACTION_FRIEND, REACTION_NEUTRAL};
+        // Helps nobody.
+        assert!(!helps(0.0, REACTION_ALLY));
+        // Helps allies.
+        assert!(helps(1.0, REACTION_ALLY));
+        assert!(!helps(1.0, REACTION_FRIEND));
+        // Helps friends and allies.
+        assert!(helps(2.0, REACTION_FRIEND));
+        assert!(helps(2.0, REACTION_ALLY));
+        assert!(!helps(2.0, REACTION_NEUTRAL));
+        assert!(!helps(2.0, REACTION_ENEMY));
+    }
+
+    #[test]
+    fn a_stagger_breaks_a_block() {
+        let mut f = Fighter::new(0.0);
+        f.enter(Phase::Blocking);
+        f.stagger();
+        assert_eq!(f.phase, Phase::Staggered);
+        assert!(f.stagger_owed && f.block_stop_owed);
+        let mut f = Fighter::new(0.0);
+        f.enter(Phase::Ready);
+        f.stagger();
+        assert!(f.stagger_owed && !f.block_stop_owed);
+    }
+
+    #[test]
+    fn without_a_target_a_fighter_stands_down() {
+        for phase in [Phase::Blocking, Phase::Staggered, Phase::Fleeing] {
+            let mut f = Fighter::new(0.0);
+            f.drawn = true;
+            f.enter(phase);
+            let block_stop = f.stand_down();
+            assert_eq!(f.phase, Phase::Ready, "{phase:?}");
+            assert_eq!(block_stop, phase == Phase::Blocking, "{phase:?}");
+        }
+        // A fighter whose weapon is away stays calm; one mid-draw or
+        // mid-swing finishes first.
+        for phase in [Phase::Calm, Phase::Drawing, Phase::Sheathing] {
+            let mut f = Fighter::new(0.0);
+            f.enter(phase);
+            assert!(!f.stand_down());
+            assert_eq!(f.phase, phase);
+        }
     }
 
     #[test]
