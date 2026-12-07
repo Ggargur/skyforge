@@ -28,7 +28,7 @@ use sky_vfs::normalize_path;
 use crate::material::texture_path;
 
 /// One skinned NIF of an actor.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActorPart {
     /// `meshes/...` path.
     pub model: String,

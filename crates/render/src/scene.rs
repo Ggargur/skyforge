@@ -102,6 +102,18 @@ struct ResidentShape {
 /// Where an unskinned shape of an actor hangs: the skeleton node its
 /// model's root is named after (a shield's `SHIELD`), else the actor's
 /// root.
+/// Whether any of `actors` wears the model `key` (normalised path).
+fn actors_wear<'a>(mut actors: impl Iterator<Item = &'a ActorRecipe>, key: &str) -> bool {
+    actors.any(|r| r.parts.iter().any(|p| p.model == key))
+}
+
+/// GPU bytes of a skinned shape's second vertex stream.
+fn skin_stream_bytes(skin: Option<&ShapeSkin>) -> u64 {
+    skin.map_or(0, |k| {
+        (k.vertices.len() * size_of::<crate::skin::SkinVertex>()) as u64
+    })
+}
+
 fn attached_node(root: Option<&str>, skeleton: &Skeleton) -> Option<usize> {
     skeleton.index.get(root?).copied()
 }
@@ -265,22 +277,58 @@ fn bound_textures(m: &Material) -> Vec<String> {
     .collect()
 }
 
-/// Reads the `_0`/`_1` sibling of a skinned model and attaches the weight
-/// morph (on the loading worker). A missing or mismatched sibling leaves
-/// the model unmorphed.
-fn attach_weight_sibling(vfs: &Vfs, path: &str, model: &mut Model, opts: ModelOptions) {
+/// Parsed halves of `_0`/`_1` weight pairs, kept for the other half's load
+/// so each file of a pair is parsed once when both are drawn. Bounded
+/// (oldest first out): a pair whose other half is never asked for costs
+/// a re-parse at worst.
+#[derive(Default)]
+struct WeightPairs(std::sync::Mutex<VecDeque<(String, Model)>>);
+
+impl WeightPairs {
+    const CAPACITY: usize = 8;
+
+    fn take(&self, path: &str) -> Option<Model> {
+        let mut q = self.0.lock().ok()?;
+        let i = q.iter().position(|(k, _)| k == path)?;
+        q.remove(i).map(|(_, m)| m)
+    }
+
+    fn put(&self, path: &str, model: Model) {
+        if let Ok(mut q) = self.0.lock() {
+            q.retain(|(k, _)| k != path);
+            while q.len() >= Self::CAPACITY {
+                q.pop_front();
+            }
+            q.push_back((path.to_owned(), model));
+        }
+    }
+}
+
+/// Parses the model at `path` and, when it is skinned and has a `_0`/`_1`
+/// sibling, attaches the weight morph toward it (on the loading worker).
+/// A missing or mismatched sibling leaves the model unmorphed.
+fn load_weighted(
+    pairs: &WeightPairs,
+    path: &str,
+    parse: impl Fn(&str) -> Result<Model, String>,
+) -> Result<Model, String> {
+    let mut model = match pairs.take(path) {
+        Some(m) => m,
+        None => parse(path)?,
+    };
     if !model.is_skinned() {
-        return;
+        return Ok(model);
     }
     let Some((other, heavy)) = weight_sibling(path) else {
-        return;
+        return Ok(model);
     };
-    let Ok(bytes) = vfs.read(&other) else {
-        return;
+    let Some(sibling) = pairs.take(&other).or_else(|| parse(&other).ok()) else {
+        return Ok(model);
     };
-    if let Ok(sibling) = Model::from_nif_bytes_with(&bytes, opts) {
-        model.set_weight_sibling(&sibling, heavy);
-    }
+    pairs.put(path, model.clone());
+    model.set_weight_sibling(&sibling, heavy);
+    pairs.put(&other, sibling);
+    Ok(model)
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -365,10 +413,13 @@ impl Scene {
     /// `draw_effects` debug switch).
     pub fn with_options(vfs: Arc<Vfs>, threads: usize, opts: ModelOptions) -> Scene {
         let v = Arc::clone(&vfs);
+        let pairs = WeightPairs::default();
         let models = AssetCache::new(threads, move |path: &str| {
-            let bytes = v.read(path).map_err(|e| e.to_string())?;
-            let mut model = Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())?;
-            attach_weight_sibling(&v, path, &mut model, opts);
+            let parse = |p: &str| {
+                let bytes = v.read(p).map_err(|e| e.to_string())?;
+                Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
+            };
+            let model = load_weighted(&pairs, path, parse)?;
             let pick = Arc::new(PickMesh::from_model(&model));
             Ok(LoadedModel { model, pick })
         });
@@ -510,12 +561,36 @@ impl Scene {
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
         self.instances.retain(|(k, m)| keep(k, m));
-        let before = self.actors.len();
-        self.actors.retain(|(k, m, _)| keep(k, m));
-        if self.actors.len() != before {
+        let mut gone = Vec::new();
+        self.actors.retain(|(k, m, recipe)| {
+            let kept = keep(k, m);
+            if !kept {
+                gone.push(Arc::clone(recipe));
+            }
+            kept
+        });
+        if !gone.is_empty() {
             self.actors_dirty = true;
             let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
             self.motion.retain(|k, _| live.contains(k.as_str()));
+            // Skeletons and behavior projects no actor uses any more are
+            // dropped (they reload if an actor comes back).
+            let used = |f: &dyn Fn(&ActorRecipe) -> Option<&str>, path: &str| {
+                self.actors.iter().any(|(_, _, r)| f(r) == Some(path))
+            };
+            for r in &gone {
+                if !used(&|r| Some(r.skeleton.as_str()), &r.skeleton) {
+                    self.skeletons.forget(&r.skeleton);
+                }
+                if let Some(a) = &r.animation
+                    && !used(
+                        &|r| r.animation.as_ref().map(|a| a.project.as_str()),
+                        &a.project,
+                    )
+                {
+                    self.projects.forget(&a.project);
+                }
+            }
         }
     }
 
@@ -916,7 +991,7 @@ impl Scene {
                 self.picks.insert(key.clone(), Arc::clone(&loaded.pick));
                 self.make_resident(r, &key, &loaded.model);
                 uploaded += 1;
-                self.actors_dirty |= !self.actors.is_empty();
+                self.actors_dirty |= self.is_actor_part(&key);
             } else if let AssetState::Failed(e) = self.models.get(&key) {
                 self.stats.models_failed += 1;
                 self.failures.push((key, e.to_string()));
@@ -1141,7 +1216,7 @@ impl Scene {
                         }
                     }
                     self.model_bounds.remove(&key);
-                    self.actors_dirty |= !self.actors.is_empty();
+                    self.actors_dirty |= self.is_actor_part(&key);
                     self.picks.remove(&key);
                     self.models.forget(&key);
                     self.stats.models_resident = self.stats.models_resident.saturating_sub(1);
@@ -1219,6 +1294,12 @@ impl Scene {
         }
     }
 
+    /// Whether a loaded actor wears the model `key` (its upload or eviction
+    /// changes that actor's draws).
+    fn is_actor_part(&self, key: &str) -> bool {
+        actors_wear(self.actors.iter().map(|(_, _, r)| r.as_ref()), key)
+    }
+
     fn make_resident(&mut self, r: &mut Renderer, key: &str, model: &Model) {
         let mut shapes = Vec::with_capacity(model.shapes.len());
         let mut bytes = 0u64;
@@ -1227,7 +1308,7 @@ impl Scene {
                 Some(skin) => r.upload_skinned_mesh(&s.mesh, &skin.vertices),
                 None => r.upload_mesh(&s.mesh),
             };
-            bytes += s.mesh.gpu_bytes();
+            bytes += s.mesh.gpu_bytes() + skin_stream_bytes(s.skin.as_ref());
             let (material, textures) = self.bind_material(r, &s.material);
             let center = s
                 .mesh
@@ -1351,6 +1432,78 @@ mod tests {
     use super::*;
 
     const T: Duration = Duration::from_secs(5);
+
+    /// Loading both halves of a weight pair parses each file once, and
+    /// both get the morph toward the other.
+    #[test]
+    fn weight_pairs_are_parsed_once() {
+        use crate::mesh::{Indices, PackedMesh};
+        let parsed = std::sync::Mutex::new(Vec::new());
+        let skinned = |x: f32| {
+            let mut m = Model::default();
+            let mesh = PackedMesh {
+                vertices: vec![crate::mesh::Vertex {
+                    position: [x, 0.0, 0.0],
+                    ..bytemuck::Zeroable::zeroed()
+                }],
+                indices: Indices::new([0, 0, 0], 1),
+                bounds: None,
+                transform: Mat4::IDENTITY,
+            };
+            m.shapes.push(crate::model::ModelShape {
+                mesh,
+                material: Default::default(),
+                name: None,
+                sky: None,
+                skin: Some(ShapeSkin {
+                    vertices: vec![bytemuck::Zeroable::zeroed()],
+                    ..ShapeSkin::default()
+                }),
+            });
+            m
+        };
+        let parse = |p: &str| {
+            parsed.lock().unwrap().push(p.to_owned());
+            Ok(skinned(if p.ends_with("_1.nif") { 2.0 } else { 0.0 }))
+        };
+        let pairs = WeightPairs::default();
+        let heavy = load_weighted(&pairs, "meshes/a_1.nif", parse).unwrap();
+        let thin = load_weighted(&pairs, "meshes/a_0.nif", parse).unwrap();
+        assert_eq!(
+            *parsed.lock().unwrap(),
+            ["meshes/a_1.nif", "meshes/a_0.nif"]
+        );
+        let morph = |m: &Model| m.shapes[0].skin.as_ref().unwrap().vertices[0].morph[0];
+        assert_eq!((morph(&heavy), heavy.weight_heavy), (-2.0, Some(true)));
+        assert_eq!((morph(&thin), thin.weight_heavy), (2.0, Some(false)));
+    }
+
+    /// Streaming a model only rebuilds the actors when one of them wears
+    /// it (clutter arriving leaves the palette alone).
+    #[test]
+    fn only_worn_models_touch_the_actors() {
+        let r = ActorRecipe {
+            parts: vec![crate::actor::ActorPart {
+                model: "meshes/armor/a_1.nif".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(actors_wear([&r].into_iter(), "meshes/armor/a_1.nif"));
+        assert!(!actors_wear([&r].into_iter(), "meshes/clutter/barrel.nif"));
+        assert!(!actors_wear(std::iter::empty(), "meshes/armor/a_1.nif"));
+    }
+
+    /// The residency budget counts the skin stream too.
+    #[test]
+    fn skinned_shapes_count_their_skin_stream() {
+        let skin = ShapeSkin {
+            vertices: vec![bytemuck::Zeroable::zeroed(); 10],
+            ..ShapeSkin::default()
+        };
+        assert_eq!(skin_stream_bytes(Some(&skin)), 440);
+        assert_eq!(skin_stream_bytes(None), 0);
+    }
 
     fn cache() -> AssetCache<u32> {
         AssetCache::new(1, |_: &str| Ok(7))
