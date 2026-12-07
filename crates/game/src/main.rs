@@ -131,14 +131,14 @@ struct Args {
     /// effect shader path they show as white or pink geometry.
     #[arg(long)]
     draw_effects: bool,
-    /// Draw a water plane in interiors with the has-water flag, at the
-    /// cell's XCLW height. Off by default: the rule is unverified (#36).
+    /// Debug: no water plane in interiors with the has-water flag (drawn
+    /// at the cell's XCLW height by default).
     #[arg(long)]
-    interior_water_planes: bool,
-    /// Draw BSWaterShaderProperty meshes (streams, pools, falls) with the
-    /// default water shading. Off by default: unverified (#36).
+    no_interior_water_planes: bool,
+    /// Debug: hide BSWaterShaderProperty meshes (streams, pools), drawn
+    /// with the default water type by default.
     #[arg(long)]
-    draw_nif_water: bool,
+    no_nif_water: bool,
     /// Loader threads per asset kind.
     #[arg(long, default_value_t = 4)]
     threads: usize,
@@ -1990,8 +1990,8 @@ fn main() -> Result<()> {
     }
     let stream_config = StreamConfig::from_grids_to_load(args.grids_to_load);
     let water_options = WaterOptions {
-        interior_planes: args.interior_water_planes,
-        nif_meshes: args.draw_nif_water,
+        interior_planes: !args.no_interior_water_planes,
+        nif_meshes: !args.no_nif_water,
     };
     let mut pending_exterior = None;
     let (vfs, pending) = if let Some(ws) = args.worldspace.clone() {
@@ -2066,7 +2066,7 @@ fn main() -> Result<()> {
         instances,
         water_plane: None,
         mesh_water: None,
-        draw_nif_water: args.draw_nif_water,
+        draw_nif_water: !args.no_nif_water,
         pending,
         lighting: Lighting::default(),
         selector: LightSelector::new(64.0),

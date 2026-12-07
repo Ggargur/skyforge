@@ -37,6 +37,20 @@ pub(super) fn water_depth_bias() -> wgpu::DepthBiasState {
     }
 }
 
+/// Blend of the water pass: premultiplied colour (the shader writes what
+/// the water adds and the share of the scene it hides as alpha); the
+/// target's alpha is left as it was.
+pub(super) fn water_blend() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: super::KEEP_TARGET_ALPHA,
+    }
+}
+
 /// Identifies an uploaded water plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WaterId(pub u32);
@@ -201,7 +215,7 @@ impl WaterPass {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: color,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: Some(water_blend()),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -409,6 +423,28 @@ mod tests {
     fn water_pipeline_biases_toward_the_camera() {
         let b = water_depth_bias();
         assert!(b.constant > 0 && b.slope_scale > 0.0);
+    }
+
+    #[test]
+    fn water_blends_premultiplied_and_keeps_the_target_alpha() {
+        let b = water_blend();
+        assert_eq!(b.color.src_factor, wgpu::BlendFactor::One);
+        assert_eq!(b.color.dst_factor, wgpu::BlendFactor::OneMinusSrcAlpha);
+        assert_eq!(
+            (b.alpha.src_factor, b.alpha.dst_factor),
+            (wgpu::BlendFactor::Zero, wgpu::BlendFactor::One)
+        );
+    }
+
+    #[test]
+    fn shader_constants_match_the_cpu_model() {
+        let src = water_shader_source();
+        assert!(src.contains(&format!(
+            "const SHORE_FADE: f32 = {:?};",
+            crate::water::SHORE_FADE
+        )));
+        assert!(src.contains("const NO_SCENE_PATH: f32 = 1.0e5;"));
+        assert_eq!(crate::water::NO_SCENE_PATH, 1.0e5);
     }
 
     #[test]

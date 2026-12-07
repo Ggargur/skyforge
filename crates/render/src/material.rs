@@ -605,6 +605,7 @@ impl Material {
             self.face_detail_texture().is_some(),
             material_flags::FACE_DETAIL,
         );
+        set(self.is_blended(), material_flags::BLENDED);
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -656,6 +657,9 @@ pub mod material_flags {
     pub const SKIN_TINT: u32 = 8192;
     /// Binding 6 is the face detail map, scaling the diffuse colour.
     pub const FACE_DETAIL: u32 = 16384;
+    /// Drawn blended: the fragment's alpha is the opacity. Without it the
+    /// alpha only feeds the alpha test, and the shader writes 1.
+    pub const BLENDED: u32 = 32768;
 }
 
 /// The constant value of the shipped `BlankDetailmap.dds`: face detail
@@ -1094,6 +1098,33 @@ mod tests {
                 "type {t}"
             );
         }
+    }
+
+    /// Landscape skirts (`rockcliff08.nif` `Dirt02` layer, f1 0x82400309,
+    /// f2 0x8021): `Vertex_Alpha` without an `NiAlphaProperty` is drawn
+    /// opaque, untested, and writes alpha 1. Vertex alpha only takes effect
+    /// through an alpha property: the skirt decals next to them (0x12EC,
+    /// `Decal | Dynamic_Decal | Vertex_Alpha`) are alpha tested on texture
+    /// alpha times vertex alpha.
+    #[test]
+    fn vertex_alpha_needs_an_alpha_property() {
+        let skirt = Material::from_lighting(&lighting(0x8240_0309, 0x8021), None, None);
+        assert!(skirt.vertex_alpha && skirt.vertex_colors);
+        assert!(!skirt.is_blended() && skirt.alpha.test.is_none());
+        let u = skirt.uniform(G);
+        assert_eq!(u.flags[0] & material_flags::BLENDED, 0);
+        assert_eq!(u.flags[1], AlphaCompare::Always as u32);
+
+        let decal = Material::from_lighting(
+            &lighting(0x8e40_0309, 0x8028),
+            None,
+            Some(&alpha(0x12ec, 35)),
+        );
+        assert!(decal.decal && decal.vertex_alpha && !decal.is_blended());
+        assert_eq!(decal.uniform(G).flags[1], AlphaCompare::Greater as u32);
+
+        let blended = Material::from_lighting(&lighting(0, 0), None, Some(&alpha(0x12ed, 0)));
+        assert_ne!(blended.uniform(G).flags[0] & material_flags::BLENDED, 0);
     }
 
     #[test]

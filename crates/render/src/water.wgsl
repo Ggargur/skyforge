@@ -1,9 +1,10 @@
-// Water shader (first pass). The `Frame` declaration, `apply_fog` and
-// `ambient_light` come from shader.wgsl (see `water_shader_source`).
+// Water shader. The `Frame` declaration, `apply_fog` and `ambient_light`
+// come from shader.wgsl (see `water_shader_source`).
 //
 // Drawn after everything opaque, with the depth buffer bound read-only so
-// the thickness of the water (surface minus scene below) can be measured.
-// See `water.rs` for the model.
+// the water in front of the scene can be measured, and blended
+// premultiplied. See `water.rs` for the model; `composite` there is the CPU
+// twin of the blend set up here.
 
 struct Water {
     inv_view_proj: mat4x4<f32>,
@@ -23,8 +24,13 @@ struct Water {
 @group(1) @binding(2) var t_noise: texture_2d<f32>;
 @group(1) @binding(3) var s_noise: sampler;
 
+// `SHORE_FADE` and `NO_SCENE_PATH` in water.rs.
+const SHORE_FADE: f32 = 8.0;
+const NO_SCENE_PATH: f32 = 1.0e5;
+
 struct WaterIn {
     @location(0) position: vec3<f32>,
+    @location(4) color: vec4<f32>,
     @location(5) m0: vec4<f32>,
     @location(6) m1: vec4<f32>,
     @location(7) m2: vec4<f32>,
@@ -34,6 +40,9 @@ struct WaterIn {
 struct WaterOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
+    // Vertex alpha: fades a water mesh out toward its edges (the loader
+    // sets it to 1 unless the shape has `Vertex_Alpha`); 1 on planes.
+    @location(1) fade: f32,
 };
 
 @vertex
@@ -43,11 +52,11 @@ fn vs_water(v: WaterIn) -> WaterOut {
     var o: WaterOut;
     o.clip = frame.view_proj * world;
     o.world = world.xyz;
+    o.fade = v.color.a;
     return o;
 }
 
-// World position of the opaque scene behind pixel `px`; `valid` is false
-// where nothing was drawn (reverse-Z depth 0).
+// World position of the opaque scene behind pixel `px` at depth `depth`.
 fn scene_position(px: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(
         px.x / water.screen.x * 2.0 - 1.0,
@@ -72,19 +81,28 @@ fn noise_normal(world: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
-    let px = in.clip.xy;
-    let d = textureLoad(t_depth, vec2<i32>(px), 0);
-    var thickness = 20000.0;
-    if d > 0.0 {
-        let scene = scene_position(px, d);
-        thickness = max(in.world.z - scene.z, 0.0);
-    }
-    let depth_range = max(water.shallow.w, 1.0);
-    let depth_t = 1.0 - exp(-thickness / depth_range);
-
     let to_eye = frame.eye.xyz - in.world;
     let dist = length(to_eye);
     let v = to_eye / max(dist, 1e-3);
+
+    // How much water lies in front of the scene: the path along the view
+    // ray (fog) and the vertical depth (colour, shore). Reverse-Z: 0 is
+    // the far plane, where nothing was drawn.
+    let px = in.clip.xy;
+    let d = textureLoad(t_depth, vec2<i32>(px), 0);
+    var path = NO_SCENE_PATH;
+    var depth = NO_SCENE_PATH;
+    if d > 0.0 {
+        let scene = scene_position(px, d);
+        path = max(distance(scene, in.world), 0.0);
+        depth = max(in.world.z - scene.z, 0.0);
+    }
+    let fog_near = water.shallow.w;
+    let fog_far = water.deep.w;
+    let fog_amount = water.reflection.w;
+    let fog = clamp((path - fog_near) / max(fog_far - fog_near, 1.0), 0.0, 1.0) * fog_amount;
+    let shore = clamp(depth / SHORE_FADE, 0.0, 1.0);
+
     // Ripples calm down with distance to avoid shimmer.
     var n = noise_normal(in.world);
     n = normalize(mix(n, vec3<f32>(0.0, 0.0, 1.0), clamp(dist / 12000.0, 0.0, 0.8)));
@@ -92,7 +110,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 
     // Body colour: shallow to deep, lit by the ambient and a share of the sun.
     let light = ambient_light(vec3<f32>(0.0, 0.0, 1.0)) + frame.sun_color.rgb * 0.5;
-    var body = mix(water.shallow.rgb, water.deep.rgb, depth_t) * light * 1.3;
+    let depth_t = clamp(depth / max(fog_far, 1.0), 0.0, 1.0);
+    let body = mix(water.shallow.rgb, water.deep.rgb, depth_t) * light;
 
     // Reflection: the sky toward the mirrored view ray, tinted by the
     // authored reflection colour (the colour alone indoors).
@@ -103,28 +122,23 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         let sky = mix(water.sky_horizon.rgb, water.sky_upper.rgb, up);
         reflected = sky * mix(vec3<f32>(1.0), water.reflection.rgb * 1.8, 0.5);
     }
-    let reflectivity = water.sky_horizon.w;
-    var f = 0.02 + 0.98 * pow(1.0 - c, 5.0);
-    f = clamp(f * reflectivity * 2.0 + water.reflection.w * 0.3, 0.0, 1.0);
-    var col = mix(body, reflected, f);
+    let f0 = water.params.x;
+    let f = clamp((f0 + (1.0 - f0) * pow(1.0 - c, 5.0)) * water.sky_horizon.w, 0.0, 1.0) * shore;
 
     // Sun specular on the ripples.
     let to_sun = frame.to_sun.xyz;
     let h = normalize(v + to_sun);
-    let spec = pow(max(dot(n, h), 0.0), max(water.sky_upper.w, 1.0));
+    let spec_power = max(water.sky_upper.w, 1.0);
     let sun_up = smoothstep(0.0, 0.15, to_sun.z);
-    col += frame.sun_color.rgb * spec * sun_up * 1.5;
+    let spec = frame.sun_color.rgb * pow(max(dot(n, h), 0.0), spec_power)
+        * water.params.y * sun_up * shore;
 
-    // Water fog: toward the scene fog colour with distance.
-    if frame.fog_params.z != 0.0 {
-        let span = max(water.params.y - water.params.x, 1.0);
-        let t = clamp((dist - water.params.x) / span, 0.0, 1.0) * water.deep.w;
-        col = mix(col, frame.fog_far.rgb, t);
-    }
-    col = apply_fog(col, in.world);
-
-    let shore = clamp(thickness / 24.0, 0.0, 1.0);
-    var alpha = mix(0.35, water.params.z, depth_t);
-    alpha = max(alpha, f) * shore;
-    return vec4<f32>(col, alpha);
+    // Premultiplied: the blend keeps (1 - alpha) of the scene behind.
+    let alpha = 1.0 - (1.0 - fog) * (1.0 - f);
+    let src = body * fog * (1.0 - f) + reflected * f + spec;
+    // Distance fog over what the water adds; the scene behind is fogged
+    // already, at about the same distance.
+    let fogged = apply_fog(src / max(alpha, 1e-4), in.world) * alpha;
+    let out = select(src, fogged, alpha > 1e-4);
+    return vec4<f32>(out, alpha) * clamp(in.fade, 0.0, 1.0);
 }

@@ -44,6 +44,9 @@ fn dnam(len: usize) -> Vec<u8> {
     put(&mut d, 16, 1021.0);
     put(&mut d, 20, 0.8);
     put(&mut d, 24, 0.1);
+    put(&mut d, 36, 1500.0);
+    put(&mut d, 132, 0.6);
+    put(&mut d, 172, 500.0);
     d[40..44].copy_from_slice(&[0x25, 0x34, 0x25, 0]);
     d[44..48].copy_from_slice(&[5, 0x10, 5, 0]);
     d[48..52].copy_from_slice(&[0x67, 0x7a, 0x75, 0]);
@@ -51,7 +54,7 @@ fn dnam(len: usize) -> Vec<u8> {
     put(&mut d, 112, 0.019);
     put(&mut d, 184, 0.7);
     if len == 232 {
-        d[228..].copy_from_slice(&1u32.to_le_bytes());
+        d[228..].copy_from_slice(&2.0f32.to_le_bytes());
     }
     d
 }
@@ -81,10 +84,13 @@ fn watr_decodes_both_sizes_and_round_trips() {
         assert_eq!(v.shallow_color, [0x25, 0x34, 0x25, 0]);
         assert_eq!(v.deep_color, [5, 0x10, 5, 0]);
         assert_eq!(v.reflection_color, [0x67, 0x7a, 0x75, 0]);
-        assert_eq!((v.sun_specular_power, v.fog_far), (90.0, 1021.0));
+        assert_eq!(v.unused[1], 90.0);
+        assert_eq!((v.sun_specular_power, v.reflectivity), (1021.0, 0.8));
+        assert_eq!((v.fresnel_amount, v.fog_far), (0.1, 1500.0));
+        assert_eq!((v.fog_amount(), v.uv_scale(0)), (0.6, 500.0));
         assert_eq!((v.wind_direction[0], v.wind_speed[0]), (270.0, 0.019));
         assert_eq!(v.amplitude_scale(0), 0.7);
-        assert_eq!(v.flags, (len == 232).then_some(1));
+        assert_eq!(v.flowmap_scale, (len == 232).then_some(2.0));
         assert_eq!(w.subrecords_raw(), body(&bytes).data());
         assert!(matches!(
             decode(body(&bytes), false).unwrap(),

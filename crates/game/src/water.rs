@@ -1,12 +1,12 @@
 //! Water glue: `WATR` records to the renderer's [`WaterStyle`] and cell
 //! water to planes.
 //!
-//! The conversion constants (UV scale per noise layer, scroll speed per
-//! `WATR` wind speed unit, depth range) are not documented anywhere public;
-//! they were tuned by eye against the original's look and are marked as
-//! such. The colours, wind directions and speeds, and the `DefaultWater`
-//! fallback are data. Everything else (fog far as depth range, opacity 0.9)
-//! is not faithful: see the unverified notes in `sky_records::water`.
+//! The colours, fog distances and amount, fresnel, reflectivity, sun
+//! specular, noise UV scales, wind directions and speeds, and the
+//! `DefaultWater` fallback are data (field names from xEdit, see
+//! `sky_records::water`). Two conversion constants are not documented
+//! anywhere public and were tuned by eye: the scroll speed per wind speed
+//! unit and the normal strength per amplitude unit.
 
 use std::sync::Arc;
 
@@ -14,18 +14,25 @@ use glam::{Vec2, Vec3};
 use sky_render::{WaterLayer, WaterPlane, WaterStyle};
 use sky_world::{CELL_SIZE, WaterType, World};
 
-/// Opt-in water features that are off by default because their semantics
-/// are unverified (see #36).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Water features that can be turned off (both on by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WaterOptions {
     /// Draw a plane for interiors with the has-water flag (at `XCLW`).
     pub interior_planes: bool,
-    /// Draw `BSWaterShaderProperty` meshes with the default water style.
+    /// Draw `BSWaterShaderProperty` meshes (streams, pools) with the
+    /// worldspace or default water type.
     pub nif_meshes: bool,
 }
 
-/// UV units per world unit of the three noise layers (tuned by eye).
-pub const LAYER_SCALES: [f32; 3] = [1.0 / 2048.0, 1.0 / 1024.0, 1.0 / 640.0];
+impl Default for WaterOptions {
+    fn default() -> Self {
+        WaterOptions {
+            interior_planes: true,
+            nif_meshes: true,
+        }
+    }
+}
+
 /// UV units per second per `WATR` wind speed unit (tuned by eye).
 pub const SCROLL_PER_WIND_SPEED: f32 = 0.35;
 /// Normal strength per layer amplitude (tuned by eye).
@@ -44,7 +51,8 @@ pub fn style(w: &WaterType) -> WaterStyle {
         let dir = Vec2::new(deg.sin(), deg.cos());
         WaterLayer {
             velocity: dir * v.wind_speed[i] * SCROLL_PER_WIND_SPEED,
-            scale: LAYER_SCALES[i],
+            // The noise UV scale is the world size of one texture repeat.
+            scale: 1.0 / v.uv_scale(i).max(1.0),
             amplitude: v.amplitude_scale(i) * AMPLITUDE_SCALE,
         }
     });
@@ -53,15 +61,13 @@ pub fn style(w: &WaterType) -> WaterStyle {
         shallow: rgb(v.shallow_color),
         deep: rgb(v.deep_color),
         reflection: rgb(v.reflection_color),
-        depth_range: (v.fog_far * 0.25).clamp(96.0, 512.0),
-        // Offset 28 reads 0 in every record: unverified, not used.
-        fog_near: 0.0,
-        fog_far: v.fog_far.max(1.0),
-        fog_amount: v.fog_amount.clamp(0.0, 1.0),
+        fog_near: v.fog_near,
+        fog_far: v.fog_far.max(v.fog_near + 1.0),
+        fog_amount: v.fog_amount().clamp(0.0, 1.0),
         fresnel_amount: v.fresnel_amount.clamp(0.0, 1.0),
         reflectivity: v.reflectivity.clamp(0.0, 1.0),
-        specular_power: v.sun_specular_power.max(1.0),
-        opacity: 0.9,
+        sun_specular_power: v.sun_specular_power.max(1.0),
+        sun_specular_magnitude: v.sun_specular_magnitude().max(0.0),
         layers,
         noise_texture: w.noise_textures.first().cloned(),
     }
@@ -125,6 +131,20 @@ mod tests {
     use sky_loadorder::GlobalFormId;
     use sky_records::water::WaterVisual;
 
+    /// DNAM offsets 124.. of Update.esm's `DefaultWater`: fog amount 0.7
+    /// (132), UV scales 1920, 6703, 488 (172..180), sun specular
+    /// magnitude 1 (204).
+    fn tail() -> Vec<f32> {
+        let mut t = vec![0.5; 26];
+        let mut put = |off: usize, v: f32| t[(off - 124) / 4] = v;
+        put(132, 0.7);
+        put(172, 1920.0);
+        put(176, 6703.0);
+        put(180, 488.0);
+        put(204, 1.0);
+        t
+    }
+
     fn water() -> WaterType {
         WaterType {
             id: GlobalFormId::new(0, 0x18),
@@ -136,21 +156,23 @@ mod tests {
                 shallow_color: [0x26, 0x27, 0x18, 0],
                 deep_color: [5, 0x0e, 0x12, 0],
                 reflection_color: [0x77, 0x8c, 0x9d, 0],
-                fog_far: 1021.0,
-                fog_amount: 0.8,
-                sun_specular_power: 90.0,
+                sun_specular_power: 1021.0,
+                reflectivity: 0.8,
+                fresnel_amount: 0.1,
+                fog_near: -10.0,
+                fog_far: 150.0,
                 wind_direction: [90.0, 0.0, 180.0],
                 wind_speed: [0.02, 0.01, 0.1],
-                tail: vec![0.5; 26],
+                tail: tail(),
                 ..WaterVisual::default()
             },
         }
     }
 
     #[test]
-    fn unverified_water_features_are_off_by_default() {
+    fn water_features_are_on_by_default() {
         let o = WaterOptions::default();
-        assert!(!o.interior_planes && !o.nif_meshes);
+        assert!(o.interior_planes && o.nif_meshes);
     }
 
     #[test]
@@ -167,7 +189,17 @@ mod tests {
         assert!(s.layers[0].velocity.x > 0.0 && s.layers[0].velocity.y.abs() < 1e-6);
         assert!(s.layers[1].velocity.y > 0.0 && s.layers[1].velocity.x.abs() < 1e-6);
         assert!(s.layers[2].velocity.y < 0.0);
-        assert!((s.depth_range - 255.25).abs() < 1e-3);
+        // Fog and reflection come straight from the record.
+        assert_eq!((s.fog_near, s.fog_far, s.fog_amount), (-10.0, 150.0, 0.7));
+        assert_eq!((s.fresnel_amount, s.reflectivity), (0.1, 0.8));
+        assert_eq!(
+            (s.sun_specular_power, s.sun_specular_magnitude),
+            (1021.0, 1.0)
+        );
+        // One noise repeat per UV scale world units.
+        assert!((1.0 / s.layers[0].scale - 1920.0).abs() < 1e-2);
+        assert!((1.0 / s.layers[1].scale - 6703.0).abs() < 1e-1);
+        assert!((1.0 / s.layers[2].scale - 488.0).abs() < 1e-2);
     }
 
     #[test]

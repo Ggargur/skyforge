@@ -87,7 +87,7 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
     if let Some(s) = setup
         .mesh_water
         .clone()
-        .filter(|_| std::env::var_os("DRAW_NIF_WATER").is_some())
+        .filter(|_| std::env::var_os("NO_NIF_WATER").is_none())
     {
         scene.set_water_mesh_style(s);
     }
@@ -212,7 +212,7 @@ fn renders_an_interior_with_water() {
     let gpu = gpu();
     let opts = sky_game::water::WaterOptions {
         interior_planes: true,
-        nif_meshes: std::env::var_os("DRAW_NIF_WATER").is_some(),
+        nif_meshes: std::env::var_os("NO_NIF_WATER").is_none(),
     };
     let setup =
         sky_game::setup::load_cell_with(&data_dir(), None, None, &cell, opts).expect("load cell");
@@ -230,7 +230,7 @@ fn renders_an_interior_with_water() {
     if let Some(s) = setup
         .mesh_water
         .clone()
-        .filter(|_| std::env::var_os("DRAW_NIF_WATER").is_some())
+        .filter(|_| std::env::var_os("NO_NIF_WATER").is_none())
     {
         scene.set_water_mesh_style(s);
     }
@@ -311,6 +311,45 @@ fn lists_interiors_with_water() {
         println!("  {} water z={} spawn z={}", f.0, f.1, f.2);
     }
     assert!(!found.is_empty());
+}
+
+/// Prints placed references whose model contains `$FIND_MODEL`, in the
+/// 7x7 cells around `$PROBE` (default 5,-4), with their base type.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn probe_models_near() {
+    use sky_world::World;
+    let names = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ];
+    let world = World::open(data_dir(), &names).expect("world");
+    let ws = world.worldspace_id("Tamriel").expect("Tamriel");
+    let needle = std::env::var("FIND_MODEL").unwrap_or_else(|_| "water".to_owned());
+    let probe = std::env::var("PROBE").unwrap_or_else(|_| "5,-4".to_owned());
+    let v: Vec<i32> = probe.split(',').filter_map(|s| s.parse().ok()).collect();
+    for y in v[1] - 3..=v[1] + 3 {
+        for x in v[0] - 3..=v[0] + 3 {
+            let Ok(Some(c)) = world.exterior(ws, x, y) else {
+                continue;
+            };
+            for i in c
+                .scene
+                .instances
+                .iter()
+                .filter(|i| i.model.contains(&needle))
+            {
+                let p = i.transform.position;
+                println!(
+                    "({x},{y}) {} {} at {:.0} {:.0} {:.0} scale {}",
+                    i.base_type, i.model, p[0], p[1], p[2], i.transform.scale
+                );
+            }
+        }
+    }
 }
 
 /// Prints the water of the grid cells around a point (`PROBE=cx,cy`).

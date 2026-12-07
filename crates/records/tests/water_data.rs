@@ -30,10 +30,29 @@ fn water_records_decode_and_round_trip() {
                     let v = w.visual.as_ref().expect("DNAM");
                     assert_eq!(w.noise_textures.len(), 3, "{}", w.edid);
                     assert_eq!(v.tail.len(), 26, "{}", w.edid);
+                    println!(
+                        "{name} {:<32} a{:>3} sunspec {:>6} refl {:.2} fres {:.2} fog {}..{} x{:.2} under {:?} refr {} spec {} uv {:?} amp {:?} depth {:?} flow {:?}",
+                        w.edid,
+                        w.opacity.unwrap_or(0),
+                        v.sun_specular_power,
+                        v.reflectivity,
+                        v.fresnel_amount,
+                        v.fog_near,
+                        v.fog_far,
+                        v.fog_amount(),
+                        v.under_fog(),
+                        v.refraction_magnitude(),
+                        v.specular_power(),
+                        [0, 1, 2].map(|i| v.uv_scale(i)),
+                        [0, 1, 2].map(|i| v.amplitude_scale(i)),
+                        v.depth_properties(),
+                        v.flowmap_scale,
+                    );
+                    assert_eq!(v.unused, [0.1, 90.0, 0.5, 1.0], "{}", w.edid);
                     if w.edid == "DefaultWater" && name == "Update.esm" {
                         assert_eq!(v.shallow_color, [0x26, 0x27, 0x18, 0]);
                         assert_eq!(v.deep_color[..3], [5, 0x0e, 0x12]);
-                        assert!(v.fog_far > 500.0);
+                        assert!(v.fog_far > v.fog_near);
                     }
                     waters += 1;
                 }
