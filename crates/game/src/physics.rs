@@ -903,11 +903,15 @@ mod tests {
         .add_references(vec![(key, inst.clone())]);
         assert!(scene.keyed.contains(&key));
         assert!(rig.world.settle(Duration::from_secs(5)));
-        // Promoted: the static instance leaves the scene, the pose
-        // overlay takes over.
+        // Placed bodies stay fixed and drawn as placed until pushed.
+        assert!(rig.sync(&mut scene).is_empty());
+        assert!(!scene.instances.is_empty());
+        // Pushed: the static instance leaves the scene, the pose overlay
+        // takes over.
+        assert!(rig.world.activate(key));
         let poses = rig.sync(&mut scene);
         assert!(scene.instances.is_empty());
-        assert!(poses.is_empty(), "nothing moved yet");
+        assert_eq!(poses.len(), 1);
         for _ in 0..30 {
             rig.frame(&MoveInput::default(), STEP, true);
         }
@@ -945,6 +949,7 @@ mod tests {
         }
         .add_references(refs);
         assert!(rig.world.settle(Duration::from_secs(5)));
+        rig.world.activate_all();
         rig.sync(&mut scene);
         assert!(scene.instances.is_empty());
         // Each call of the real scene walks every instance it has.
@@ -988,6 +993,7 @@ mod tests {
         }
         .add_instances(vec![inst, other]);
         assert!(rig.world.settle(Duration::from_secs(5)));
+        rig.world.activate_all();
         rig.sync(&mut scene);
         for _ in 0..10 {
             rig.frame(&MoveInput::default(), STEP, true);
