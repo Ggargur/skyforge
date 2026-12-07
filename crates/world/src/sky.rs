@@ -318,6 +318,103 @@ pub fn sky_state(weather: &Weather, timing: &Timing, hour: f32) -> SkyState {
     }
 }
 
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+}
+
+/// The sky `t` of the way (0..=1) through a transition from weather
+/// `from` to weather `to`, both resolved for the same hour: colours,
+/// light, ambient and fog blend linearly; a cloud layer both weathers
+/// draw with the same texture blends too, any other layer fades out of
+/// `from` or into `to` by its alpha (so a layer index can hold two
+/// textures mid-transition). The sun's place and the time-of-day weights
+/// are `to`'s. UNVERIFIED (the original's blend is not documented).
+pub fn blend_sky(from: &SkyState, to: &SkyState, t: f32) -> SkyState {
+    let t = t.clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return to.clone();
+    }
+    let rgb = |a: Rgb, b: Rgb| lerp_rgb(a, b, t);
+    let fog = match (&from.fog, &to.fog) {
+        (Some(a), Some(b)) => Some(FogState {
+            near: lerp(a.near, b.near, t),
+            far: lerp(a.far, b.far, t),
+            power: lerp(a.power, b.power, t),
+            max: lerp(a.max, b.max, t),
+            near_color: rgb(a.near_color, b.near_color),
+            far_color: rgb(a.far_color, b.far_color),
+        }),
+        // Fog appearing or going: its amount (`max`) fades.
+        (Some(a), None) => Some(FogState {
+            max: a.max * (1.0 - t),
+            ..*a
+        }),
+        (None, Some(b)) => Some(FogState {
+            max: b.max * t,
+            ..*b
+        }),
+        (None, None) => None,
+    };
+    let mut clouds: Vec<CloudState> = Vec::new();
+    for a in &from.clouds {
+        match to
+            .clouds
+            .iter()
+            .find(|b| b.layer == a.layer && b.texture == a.texture)
+        {
+            Some(b) => clouds.push(CloudState {
+                layer: a.layer,
+                texture: a.texture.clone(),
+                color: rgb(a.color, b.color),
+                alpha: lerp(a.alpha, b.alpha, t),
+                speed: [
+                    lerp(a.speed[0], b.speed[0], t),
+                    lerp(a.speed[1], b.speed[1], t),
+                ],
+            }),
+            None => clouds.push(CloudState {
+                alpha: a.alpha * (1.0 - t),
+                ..a.clone()
+            }),
+        }
+    }
+    for b in &to.clouds {
+        if !from
+            .clouds
+            .iter()
+            .any(|a| a.layer == b.layer && a.texture == b.texture)
+        {
+            clouds.push(CloudState {
+                alpha: b.alpha * t,
+                ..b.clone()
+            });
+        }
+    }
+    let mut ambient_cube = [[0.0; 3]; 6];
+    for (i, face) in ambient_cube.iter_mut().enumerate() {
+        *face = rgb(from.ambient_cube[i], to.ambient_cube[i]);
+    }
+    SkyState {
+        weights: to.weights,
+        sun: to.sun,
+        sky_upper: rgb(from.sky_upper, to.sky_upper),
+        sky_lower: rgb(from.sky_lower, to.sky_lower),
+        horizon: rgb(from.horizon, to.horizon),
+        sun_color: rgb(from.sun_color, to.sun_color),
+        sun_disc: rgb(from.sun_disc, to.sun_disc),
+        sun_glare: rgb(from.sun_glare, to.sun_glare),
+        stars: rgb(from.stars, to.stars),
+        sunlight: rgb(from.sunlight, to.sunlight),
+        ambient_cube,
+        fog,
+        clouds,
+    }
+}
+
 /// Cloud speed byte to UV units per second (127 is still).
 pub fn cloud_speed(byte: u8) -> f32 {
     (f32::from(byte) - 127.0) / 127.0 * CLOUD_SPEED_UV_PER_SECOND
@@ -357,6 +454,95 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-5
+    }
+
+    fn cloud(layer: u8, texture: &str, alpha: f32) -> CloudState {
+        CloudState {
+            layer,
+            texture: texture.into(),
+            color: [1.0; 3],
+            alpha,
+            speed: [0.0; 2],
+        }
+    }
+
+    fn flat_sky(v: f32, fog: Option<FogState>, clouds: Vec<CloudState>) -> SkyState {
+        let t = Timing::default();
+        SkyState {
+            weights: t.weights(12.0),
+            sun: t.sun(12.0),
+            sky_upper: [v; 3],
+            sky_lower: [v; 3],
+            horizon: [v; 3],
+            sun_color: [v; 3],
+            sun_disc: [v; 3],
+            sun_glare: [v; 3],
+            stars: [v; 3],
+            sunlight: [v, 0.0, 1.0],
+            ambient_cube: [[v; 3]; 6],
+            fog,
+            clouds,
+        }
+    }
+
+    #[test]
+    fn a_transition_blends_colours_light_and_fog() {
+        let fog = |near: f32, far: f32, max: f32| FogState {
+            near,
+            far,
+            power: 1.0,
+            max,
+            near_color: [0.0; 3],
+            far_color: [1.0; 3],
+        };
+        let a = flat_sky(0.0, Some(fog(0.0, 1000.0, 1.0)), Vec::new());
+        let b = flat_sky(1.0, Some(fog(100.0, 3000.0, 0.5)), Vec::new());
+        assert_eq!(blend_sky(&a, &b, 0.0).sky_upper, [0.0; 3]);
+        assert_eq!(blend_sky(&a, &b, 1.0), b);
+        assert_eq!(blend_sky(&a, &b, 7.0), b, "clamped");
+        let m = blend_sky(&a, &b, 0.25);
+        assert_eq!(m.sky_upper, [0.25; 3]);
+        assert_eq!(m.sunlight, [0.25, 0.0, 1.0]);
+        assert_eq!(m.ambient(), [0.25; 3]);
+        let f = m.fog.expect("fog");
+        assert!(close(f.near, 25.0) && close(f.far, 1500.0) && close(f.max, 0.875));
+        // Fog on one side only fades by its amount.
+        let none = flat_sky(1.0, None, Vec::new());
+        let f = blend_sky(&a, &none, 0.25).fog.expect("fading out");
+        assert!(close(f.max, 0.75) && f.far == 1000.0);
+        let f = blend_sky(&none, &b, 0.5).fog.expect("fading in");
+        assert!(close(f.max, 0.25) && f.far == 3000.0);
+        assert!(blend_sky(&none, &none, 0.5).fog.is_none());
+    }
+
+    #[test]
+    fn a_transition_cross_fades_the_cloud_layers() {
+        let a = flat_sky(
+            0.0,
+            None,
+            vec![cloud(0, "same", 1.0), cloud(1, "old", 0.8), cloud(2, "gone", 1.0)],
+        );
+        let b = flat_sky(1.0, None, vec![cloud(0, "same", 0.5), cloud(1, "new", 1.0)]);
+        let m = blend_sky(&a, &b, 0.25);
+        let alpha = |layer: u8, tex: &str| {
+            m.clouds
+                .iter()
+                .find(|c| c.layer == layer && c.texture == tex)
+                .map(|c| c.alpha)
+        };
+        assert_eq!(m.clouds.len(), 4);
+        assert!(close(alpha(0, "same").expect("shared"), 0.875));
+        assert!(close(alpha(1, "old").expect("old"), 0.6));
+        assert!(close(alpha(1, "new").expect("new"), 0.25));
+        assert!(close(alpha(2, "gone").expect("gone"), 0.75));
+        // The outgoing texture of a layer comes first: it is drawn under.
+        let order: Vec<&str> = m
+            .clouds
+            .iter()
+            .filter(|c| c.layer == 1)
+            .map(|c| c.texture.as_str())
+            .collect();
+        assert_eq!(order, ["old", "new"]);
     }
 
     fn sum(w: &TodWeights) -> f32 {

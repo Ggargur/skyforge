@@ -46,6 +46,7 @@ pub mod sky;
 pub mod testutil;
 pub mod water;
 pub mod weather;
+pub mod weather_state;
 
 pub use actors::{ActorInstance, Appearance, AppearanceError, AppearancePart, PartKind};
 pub use cells::CellSpace;

@@ -246,6 +246,17 @@ fn climates_and_weathers_decode_and_round_trip() {
                 }
                 weathers += 1;
             }
+            "SPGD" => {
+                let p = sky_records::Spgd::decode(&body, false).expect("SPGD");
+                assert_eq!(p.subrecords_raw(), body.data(), "{}", p.edid);
+                let d = p.data.expect("DATA");
+                assert!(d.kind <= 1, "{}: {d:?}", p.edid);
+                if p.edid == "RainParticles" {
+                    assert_eq!(d.gravity_velocity, 675.0);
+                    assert_eq!(d.box_size, Some(1300));
+                    assert!(p.texture.is_some());
+                }
+            }
             _ => {}
         }
     }
