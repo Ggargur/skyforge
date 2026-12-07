@@ -474,6 +474,36 @@ fn a_hopeless_search_over_45k_triangles_runs_in_bounded_slices() {
 }
 
 #[test]
+fn string_pulling_after_a_long_search_waits_for_the_next_slice() {
+    // A 100-cell corridor: the search and the pull each touch about 200
+    // triangles, more together than one slice may.
+    let w = world(vec![grid(1, Vec3::ZERO, 100, 1, 64.0, &[])]);
+    let from = Vec3::new(10.0, 32.0, 0.0);
+    let to = Vec3::new(6390.0, 32.0, 0.0);
+    let budget = 300;
+    let mut s = w.begin_path(from, to).expect("both ends on the mesh");
+    let mut slices = Vec::new();
+    let path = loop {
+        let before = s.work();
+        let r = w.continue_path(&mut s, PathLimits::default(), budget);
+        slices.push(s.work() - before);
+        if let Some(r) = r {
+            break r.expect("path");
+        }
+    };
+    assert_eq!(path.points, vec![to]);
+    assert!(path.triangles >= 200, "{} triangles", path.triangles);
+    assert_eq!(slices.len(), 2, "search, then the pull: {slices:?}");
+    assert!(slices.iter().all(|&n| n <= budget), "{slices:?}");
+    assert_eq!(s.work(), s.expanded() + path.triangles);
+    // In one go nothing waits.
+    assert_eq!(
+        w.find_path(from, to, PathLimits::default()).expect("path"),
+        path
+    );
+}
+
+#[test]
 fn a_search_begun_before_the_world_changed_starts_over() {
     let mut w = world(vec![grid(1, Vec3::ZERO, 10, 10, 100.0, &[])]);
     let from = Vec3::new(50.0, 50.0, 0.0);

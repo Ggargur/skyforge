@@ -20,7 +20,7 @@
 //!   0, which only make sense as "always");
 //! - a season is three months, the way the Tamrielic months follow the
 //!   Gregorian ones: spring First Seed to Second Seed, summer Midyear to
-//!   Last Seed, autumn Hearthfire to Sun's Dusk, winter Evening Star to
+//!   Last Seed, autumn Heartfire to Sun's Dusk, winter Evening Star to
 //!   Sun's Dawn;
 //! - a window that wraps past midnight is matched against the day, date
 //!   and month it started on, so a Loredas 22:00 window still runs at
@@ -181,7 +181,7 @@ mod tests {
         let t = GameTime::from_days_since_start(0.5);
         assert_eq!((t.month, t.date, t.weekday), (7, 17, 0));
         assert!((t.hour - 12.0).abs() < 1e-3);
-        // Last Seed has 31 days: 15 days on is the 1st of Hearthfire.
+        // Last Seed has 31 days: 15 days on is the 1st of Heartfire.
         let t = GameTime::from_days_since_start(15.0);
         assert_eq!((t.month, t.date, t.weekday), (8, 1, 1));
         let t = GameTime::from_days_since_start(365.0 + 2.25);

@@ -285,6 +285,11 @@ impl RefCache {
         self.refs.clear();
     }
 
+    /// Forgets one reference (read again when asked).
+    pub fn forget(&mut self, id: GlobalFormId) {
+        self.refs.remove(&id);
+    }
+
     fn get(&mut self, world: &World<'_>, id: GlobalFormId) -> Option<&Placed> {
         self.refs
             .entry(id)
@@ -422,43 +427,61 @@ impl AiDriver {
         }
     }
 
-    /// Adds a cell read by [`CellAi::read`] (again: replaces it).
+    /// Adds a cell read by [`CellAi::read`]. Adding a loaded cell again
+    /// replaces its navmeshes and drops its actors the new read leaves
+    /// out; the actors still in it keep running as they were (package,
+    /// procedure, position).
     pub fn add_cell(&mut self, c: CellAi) {
-        self.remove_cell(c.cell);
+        self.drop_navmeshes(c.cell);
         let ids = c.navmeshes.iter().map(|m| m.id).collect();
         for m in c.navmeshes {
             self.nav.add(m);
         }
         self.cells.insert(c.cell, ids);
+        let keep: std::collections::HashSet<GlobalFormId> =
+            c.actors.iter().map(|(s, _)| s.reference).collect();
+        self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
         for (spec, scale) in c.actors {
-            if self.ai.actor(spec.reference).is_some() {
-                continue;
-            }
             self.scales.insert(spec.reference, scale);
-            self.ai.add(spec);
+            if self.ai.actor(spec.reference).is_none() {
+                self.ai.add(spec);
+            }
         }
     }
 
-    /// Drops a cell's navmeshes and the actors in it, and the cached
-    /// references (the next tick reads the ones still asked for); the
-    /// runtime forgets the actors' packages on the next tick.
+    /// Drops a cell's navmeshes and the actors in it, with their cached
+    /// records; the runtime forgets the actors' packages on the next tick.
+    /// The cached references their packages named stay (record data that
+    /// does not change, bounded by the references packages name).
     pub fn remove_cell(&mut self, cell: GlobalFormId) {
+        self.drop_navmeshes(cell);
+        self.drop_actors(|a| a.cell == Some(cell));
+    }
+
+    fn drop_navmeshes(&mut self, cell: GlobalFormId) {
         if let Some(ids) = self.cells.remove(&cell) {
             for id in ids {
                 self.nav.remove(id);
             }
         }
+    }
+
+    /// Removes the actors `gone` names: their scales and cached records
+    /// go, and the runtime is told on the next tick.
+    fn drop_actors(&mut self, mut gone: impl FnMut(&sky_ai::AiActor) -> bool) {
+        let start = self.departed.len();
         let departed = &mut self.departed;
         self.ai.retain(|a| {
-            let keep = a.cell != Some(cell);
-            if !keep {
+            let drop = gone(a);
+            if drop {
                 departed.push(a.reference);
             }
-            keep
+            !drop
         });
-        let ai = &self.ai;
-        self.scales.retain(|r, _| ai.actor(*r).is_some());
-        self.refs.clear();
+        for r in &self.departed[start..] {
+            self.scales.remove(r);
+            self.refs.forget(*r);
+        }
     }
 
     /// References cached for the AI.
@@ -538,11 +561,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn removing_a_cell_forgets_its_actors_and_the_cached_references() {
-        let cell = GlobalFormId::new(0, 0x10);
-        let other = GlobalFormId::new(0, 0x11);
-        let spec = |r: u32, c| ActorSpec {
+    fn spec(r: u32, c: GlobalFormId) -> ActorSpec {
+        ActorSpec {
             reference: GlobalFormId::new(0, r),
             packages: Vec::new(),
             feet: Vec3::ZERO,
@@ -550,7 +570,21 @@ mod tests {
             editor_cell: Some(c),
             cell: Some(c),
             capsule: sky_physics::PlayerConfig::default(),
-        };
+        }
+    }
+
+    fn empty_mesh(id: u32) -> Arc<NavMeshData> {
+        Arc::new(NavMeshData {
+            id: GlobalFormId::new(0, id),
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn removing_a_cell_forgets_its_actors_and_only_their_cached_references() {
+        let cell = GlobalFormId::new(0, 0x10);
+        let other = GlobalFormId::new(0, 0x11);
         let mut d = AiDriver::new(AiConfig::default());
         for (c, r) in [(cell, 0x20), (other, 0x21)] {
             d.add_cell(CellAi {
@@ -559,13 +593,48 @@ mod tests {
                 actors: vec![(spec(r, c), 1.0)],
             });
         }
-        d.refs.refs.insert(GlobalFormId::new(0, 0x30), None);
+        // The departing actor, the other cell's actor and a marker.
+        for r in [0x20, 0x21, 0x30] {
+            d.refs.refs.insert(GlobalFormId::new(0, r), None);
+        }
         d.remove_cell(cell);
-        assert_eq!(d.cached_refs(), 0);
+        assert_eq!(d.cached_refs(), 2);
+        assert!(!d.refs.refs.contains_key(&GlobalFormId::new(0, 0x20)));
         assert_eq!(d.departed, [GlobalFormId::new(0, 0x20)]);
         assert!(d.ai.actor(GlobalFormId::new(0, 0x20)).is_none());
         assert!(d.ai.actor(GlobalFormId::new(0, 0x21)).is_some());
         assert_eq!(d.scales.len(), 1);
+    }
+
+    #[test]
+    fn adding_a_loaded_cell_again_keeps_the_actors_still_in_it() {
+        let cell = GlobalFormId::new(0, 0x10);
+        let mut d = AiDriver::new(AiConfig::default());
+        d.add_cell(CellAi {
+            cell,
+            navmeshes: vec![empty_mesh(0x40)],
+            actors: vec![(spec(0x20, cell), 1.0), (spec(0x21, cell), 1.0)],
+        });
+        // Moved off its editor spot: the actor (its package, procedure and
+        // position) must survive the reload.
+        let moved = Vec3::new(50.0, 0.0, 0.0);
+        d.ai.teleport(GlobalFormId::new(0, 0x20), moved);
+        // Read again: 0x21 is gone (disabled since), 0x22 is new, and the
+        // navmesh changed.
+        d.add_cell(CellAi {
+            cell,
+            navmeshes: vec![empty_mesh(0x41)],
+            actors: vec![(spec(0x20, cell), 2.0), (spec(0x22, cell), 1.0)],
+        });
+        let kept = d.ai.actor(GlobalFormId::new(0, 0x20)).map(|a| a.feet());
+        assert_eq!(kept, Some(moved), "the kept actor was not reset");
+        assert!(d.ai.actor(GlobalFormId::new(0, 0x21)).is_none());
+        assert!(d.ai.actor(GlobalFormId::new(0, 0x22)).is_some());
+        assert_eq!(d.departed, [GlobalFormId::new(0, 0x21)]);
+        assert!(!d.nav.contains(GlobalFormId::new(0, 0x40)));
+        assert!(d.nav.contains(GlobalFormId::new(0, 0x41)));
+        assert_eq!(d.scales.get(&GlobalFormId::new(0, 0x20)), Some(&2.0));
+        assert_eq!(d.scales.len(), 2);
     }
 
     #[test]
