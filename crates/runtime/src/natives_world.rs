@@ -605,6 +605,6 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("LeveledItem", "AddForm") => leveled_item_add,
         ("LeveledActor", "AddForm") => leveled_actor_add,
         ("LeveledSpell", "AddForm") => leveled_spell_add,
-        _ => return None,
+        _ => return crate::sound::function(class, name),
     })
 }

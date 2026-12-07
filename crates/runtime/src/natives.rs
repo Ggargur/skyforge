@@ -671,6 +671,18 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("LeveledItem", "AddForm"),
     ("LeveledActor", "AddForm"),
     ("LeveledSpell", "AddForm"),
+    ("Sound", "Play"),
+    ("Sound", "PlayAndWait"),
+    ("Sound", "StopInstance"),
+    ("Sound", "SetInstanceVolume"),
+    ("MusicType", "Add"),
+    ("MusicType", "Remove"),
+    ("SoundCategory", "Mute"),
+    ("SoundCategory", "UnMute"),
+    ("SoundCategory", "Pause"),
+    ("SoundCategory", "UnPause"),
+    ("SoundCategory", "SetVolume"),
+    ("SoundCategory", "SetFrequency"),
 ];
 
 fn function(class: &str, name: &str) -> Option<Native> {
@@ -743,4 +755,5 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
             bind(vm, shared, class, name, f);
         }
     }
+    crate::sound::register_latent(vm, shared);
 }

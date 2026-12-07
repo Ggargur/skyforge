@@ -1058,6 +1058,19 @@ impl Runtime {
         lock(&self.shared).inventory_filters(handle, script)
     }
 
+    /// Take what scripts asked of the sound system since the last take
+    /// (`Sound.Play`, `MusicType.Add`, `SoundCategory.Mute`, ...).
+    pub fn take_sound_requests(&mut self) -> Vec<crate::SoundRequest> {
+        lock(&self.shared).sounds.take()
+    }
+
+    /// The host finished (or could not play) a sound instance: a
+    /// `PlayAndWait` on it returns true. False when nothing waited.
+    pub fn sound_finished(&mut self, instance: i32) -> bool {
+        let stack = lock(&self.shared).sounds.finished(instance);
+        stack.is_some_and(|s| self.vm.resume(s, Value::Bool(true)))
+    }
+
     /// Take the `Debug` messages (traces, notifications, message boxes):
     /// the newest [`crate::MAX_MESSAGES`] since the last take.
     pub fn take_messages(&mut self) -> Vec<Message> {

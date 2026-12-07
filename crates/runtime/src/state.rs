@@ -217,6 +217,8 @@ pub(crate) struct State {
     /// Caches for conditions and alias fills (see `conditions.rs`).
     pub(crate) lookups: crate::conditions::Lookups,
     rng: u64,
+    /// Sound requests and `PlayAndWait` stacks (`sound.rs`).
+    pub(crate) sounds: crate::sound::Sounds,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
     pub player: GlobalFormId,
     pub player_base: GlobalFormId,
@@ -290,6 +292,7 @@ impl State {
             evaluator: Default::default(),
             lookups: Default::default(),
             rng: 0x9E37_79B9_7F4A_7C15,
+            sounds: Default::default(),
             player,
             player_base,
             legacy_prefixes: None,
