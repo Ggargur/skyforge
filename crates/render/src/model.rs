@@ -52,6 +52,18 @@ pub fn is_effect_material(material: &Material, shader_type: Option<&str>) -> boo
         || is_effect_shader(shader_type)
 }
 
+/// The water pass fades a water shape by its vertex alpha; only shapes
+/// whose shader has `Vertex_Alpha` (SLSF1 bit 3) mean it, so the alpha of
+/// the others is reset to opaque. Stream meshes (`tundrastreambend01waterb`)
+/// carry alpha 0 along their banks.
+fn water_vertex_alpha(mesh: &mut sky_nif::Mesh, shader: &BSWaterShaderProperty) {
+    if shader.shader_flags1 & crate::material::slsf1::VERTEX_ALPHA == 0 {
+        for c in &mut mesh.colors {
+            c[3] = 255;
+        }
+    }
+}
+
 /// Whether a shape is drawn: never under an `EditorMarker`; effect-shaded
 /// or particle shapes only with [`ModelOptions::draw_effects`].
 pub fn keep_shape(
@@ -298,7 +310,7 @@ impl Model {
         let mut parts = Vec::new();
         let mut meshes = nif.meshes().collect::<std::result::Result<Vec<_>, _>>()?;
         morph_meshes(&mut meshes, morphs);
-        for mesh in meshes {
+        for mut mesh in meshes {
             let hidden = nif
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
@@ -318,13 +330,11 @@ impl Model {
                 }
                 continue;
             }
-            if nif
-                .get_ref::<BSWaterShaderProperty>(mesh.shader_property)
-                .is_some()
-            {
-                // Water surfaces (streams, waterfalls): drawn by the water
-                // pass when the renderer has a style for them, else hidden.
+            if let Some(w) = nif.get_ref::<BSWaterShaderProperty>(mesh.shader_property) {
+                // Water surfaces (streams, pools): drawn by the water pass
+                // when the renderer has a style for them, else hidden.
                 if !marker {
+                    water_vertex_alpha(&mut mesh, w);
                     parts.push((mesh, Material::water(), None));
                 }
                 continue;
@@ -683,6 +693,31 @@ mod tests {
         assert!(is_particle_system("NiParticleSystem"));
         assert!(is_particle_system("BSStripParticleSystem"));
         assert!(!is_particle_system("BSTriShape"));
+    }
+
+    #[test]
+    fn water_shapes_keep_vertex_alpha_only_with_the_flag() {
+        let water = |f1: u32| BSWaterShaderProperty {
+            net: Default::default(),
+            shader_flags1: f1,
+            shader_flags2: 0x21,
+            uv_offset: [0.0; 2],
+            uv_scale: [1.0; 2],
+            water_flags: 0xc4,
+            water_direction: 1,
+            unknown: 0,
+        };
+        let mesh = || sky_nif::Mesh {
+            colors: vec![[10, 20, 30, 0], [10, 20, 30, 255]],
+            ..Default::default()
+        };
+        // tundrastreambend01waterb: Vertex_Alpha | ZBuffer_Test.
+        let mut m = mesh();
+        water_vertex_alpha(&mut m, &water(0x8000_0008));
+        assert_eq!(m.colors[0][3], 0);
+        let mut m = mesh();
+        water_vertex_alpha(&mut m, &water(0x8000_0000));
+        assert!(m.colors.iter().all(|c| c[3] == 255));
     }
 
     #[test]

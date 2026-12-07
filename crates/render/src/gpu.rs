@@ -214,6 +214,14 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
     }
 }
 
+/// Alpha blend of the blended passes: the colour target's alpha stays what
+/// the opaque surfaces wrote (1), so readbacks are opaque images.
+pub(crate) const KEEP_TARGET_ALPHA: wgpu::BlendComponent = wgpu::BlendComponent {
+    src_factor: wgpu::BlendFactor::Zero,
+    dst_factor: wgpu::BlendFactor::One,
+    operation: wgpu::BlendOperation::Add,
+};
+
 /// A lighting pipeline for `key` with vertex entry `entry` over `buffers`.
 fn create_pipeline(
     device: &wgpu::Device,
@@ -230,7 +238,10 @@ fn create_pipeline(
             dst_factor: b.dst.to_wgpu(),
             operation: wgpu::BlendOperation::Add,
         };
-        wgpu::BlendState { color: c, alpha: c }
+        wgpu::BlendState {
+            color: c,
+            alpha: KEEP_TARGET_ALPHA,
+        }
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("lighting"),

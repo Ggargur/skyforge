@@ -6,13 +6,11 @@
 //! `DNAM` is 228 bytes in most records and 232 in a few (a trailing `u32`
 //! flag word); only those two sizes exist in the vanilla data.
 //!
-//! What is verified against data: the colour block (offset 40) and the noise
-//! wind direction (degrees) and speed triples decode to sensible values in
-//! every record. Names of the other floats are best guesses from the CK
-//! dialog and from how the values vary between water types; they are marked
-//! "guess" (unverified: offset 28 reads 0 everywhere while offset 16 reads
-//! 1000..2700, so the fog near/far names may be misassigned; xEdit's order
-//! could not be checked offline) and kept in [`WaterVisual::tail`] as raw floats where unnamed.
+//! Field names and order follow xEdit's TES5 definition of `DNAM`
+//! (`wbDefinitionsTES5.pas`, record `WATR`). The first four floats are
+//! unused leftovers (wind velocity/direction, wave amplitude/frequency); the
+//! 232-byte SSE variant appends the flowmap scale. The colour block and the
+//! noise wind triples decode to sensible values in every vanilla record.
 
 use std::borrow::Cow;
 
@@ -23,49 +21,47 @@ use crate::field::*;
 use crate::items::{RecordView, decode_with, view_accessors};
 use crate::strings::{LString, StringTable};
 
-/// `WATR` `DNAM` (228 or 232 bytes).
+/// `WATR` `DNAM` (228 or 232 bytes), named after xEdit.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WaterVisual {
-    /// Offset 0 (0.1 in every vanilla record).
-    pub unknown0: f32,
-    /// Offset 4 (90 in every vanilla record); guess: sun specular power.
+    /// Offsets 0..16: unused wind velocity, wind direction, wave amplitude
+    /// and wave frequency (0.1, 90, 0.5, 1 in every vanilla record).
+    pub unused: [f32; 4],
+    /// Offset 16: specular properties, sun specular power.
     pub sun_specular_power: f32,
-    /// Offset 8 (0.5 in every vanilla record); guess: reflectivity amount.
+    /// Offset 20: water properties, reflectivity amount.
     pub reflectivity: f32,
-    /// Offset 12 (1.0 in every vanilla record).
-    pub unknown12: f32,
-    /// Offset 16, 1000..2700 in the vanilla data; guess: above-water fog far
-    /// distance, which also reads as the depth over which shallow turns deep.
-    pub fog_far: f32,
-    /// Offset 20, 0.5..1; guess: above-water fog amount.
-    pub fog_amount: f32,
-    /// Offset 24, 0.05..1; guess: fresnel amount.
+    /// Offset 24: water properties, fresnel amount.
     pub fresnel_amount: f32,
-    /// Offset 28 (0 in vanilla); guess: above-water fog near.
+    /// Offset 28: unnamed.
+    pub unknown28: f32,
+    /// Offsets 32, 36: above-water fog distance, near and far plane.
     pub fog_near: f32,
-    /// Offsets 32 and 36; guess: under-water fog near and far.
-    pub under_fog: [f32; 2],
+    pub fog_far: f32,
     /// Offsets 40, 44, 48: RGBA bytes (alpha unused, 0 in vanilla).
     pub shallow_color: [u8; 4],
     pub deep_color: [u8; 4],
     pub reflection_color: [u8; 4],
-    /// Offsets 56..76: rain simulator (force, velocity, falloff, dampener,
-    /// starting size); guess.
-    pub rain: [f32; 5],
-    /// Offsets 76..96: displacement simulator (force, velocity, falloff,
-    /// dampener, starting size); guess.
+    /// Offset 52 (then 3 unused bytes).
+    pub texture_blend: u8,
+    /// Offsets 56..72: unused rain simulator.
+    pub rain: [f32; 4],
+    /// Offsets 72..92: displacement simulator (starting size, force,
+    /// velocity, falloff, dampener).
     pub displacement: [f32; 5],
-    /// Offset 96; guess: noise falloff.
+    /// Offset 92: unnamed.
+    pub unknown92: f32,
+    /// Offset 96: noise falloff.
     pub noise_falloff: f32,
     /// Offsets 100, 104, 108: noise layer wind direction in degrees.
     pub wind_direction: [f32; 3],
     /// Offsets 112, 116, 120: noise layer wind speed.
     pub wind_speed: [f32; 3],
-    /// Offsets 124.. as raw floats (the remaining depth, amplitude and UV
-    /// scale values, whose layout is not verified).
+    /// Offsets 124..228 as raw floats; read them through the named
+    /// accessors below.
     pub tail: Vec<f32>,
-    /// The 232-byte variant's trailing flag word.
-    pub flags: Option<u32>,
+    /// Offset 228 of the 232-byte (SSE) variant: noise flowmap scale.
+    pub flowmap_scale: Option<f32>,
 }
 
 impl WaterVisual {
@@ -75,9 +71,59 @@ impl WaterVisual {
             .and_then(|o| self.tail.get(o / 4))
             .copied()
     }
-    /// Per-layer normal amplitude scale (offsets 184, 188, 192); guess.
+    /// Offset 132: above-water fog amount.
+    pub fn fog_amount(&self) -> f32 {
+        self.at(132).unwrap_or(1.0)
+    }
+    /// Offsets 140, 144, 148: under-water fog amount, near and far plane
+    /// (xEdit defaults 1, 0, 1000 when the `DNAM` is short).
+    pub fn under_fog(&self) -> [f32; 3] {
+        [(140, 1.0), (144, 0.0), (148, 1000.0)].map(|(o, d)| self.at(o).unwrap_or(d))
+    }
+    /// Offset 152: refraction magnitude.
+    pub fn refraction_magnitude(&self) -> f32 {
+        self.at(152).unwrap_or(0.0)
+    }
+    /// Offset 156: specular power.
+    pub fn specular_power(&self) -> f32 {
+        self.at(156).unwrap_or(100.0)
+    }
+    /// Offset 164: specular radius.
+    pub fn specular_radius(&self) -> f32 {
+        self.at(164).unwrap_or(10000.0)
+    }
+    /// Offset 168: specular brightness.
+    pub fn specular_brightness(&self) -> f32 {
+        self.at(168).unwrap_or(1.0)
+    }
+    /// Per-layer noise UV scale (offsets 172, 176, 180).
+    pub fn uv_scale(&self, layer: usize) -> f32 {
+        self.at(172 + 4 * layer.min(2)).unwrap_or(100.0)
+    }
+    /// Per-layer noise amplitude scale (offsets 184, 188, 192).
     pub fn amplitude_scale(&self, layer: usize) -> f32 {
         self.at(184 + 4 * layer.min(2)).unwrap_or(1.0)
+    }
+    /// Offset 196: reflection magnitude.
+    pub fn reflection_magnitude(&self) -> f32 {
+        self.at(196).unwrap_or(1.0)
+    }
+    /// Offset 200: sun sparkle magnitude.
+    pub fn sun_sparkle_magnitude(&self) -> f32 {
+        self.at(200).unwrap_or(1.0)
+    }
+    /// Offset 204: sun specular magnitude.
+    pub fn sun_specular_magnitude(&self) -> f32 {
+        self.at(204).unwrap_or(1.0)
+    }
+    /// Offsets 208..220: depth properties (reflections, refraction,
+    /// normals, specular lighting).
+    pub fn depth_properties(&self) -> [f32; 4] {
+        [208, 212, 216, 220].map(|o| self.at(o).unwrap_or(1.0))
+    }
+    /// Offset 224: sun sparkle power.
+    pub fn sun_sparkle_power(&self) -> f32 {
+        self.at(224).unwrap_or(1.0)
     }
 }
 
@@ -115,15 +161,13 @@ fn visual(d: &[u8]) -> Result<WaterVisual, crate::error::ErrorKind> {
         Ok([c.f32()?, c.f32()?, c.f32()?, c.f32()?, c.f32()?])
     };
     let mut v = WaterVisual {
-        unknown0: c.f32()?,
+        unused: [c.f32()?, c.f32()?, c.f32()?, c.f32()?],
         sun_specular_power: c.f32()?,
         reflectivity: c.f32()?,
-        unknown12: c.f32()?,
-        fog_far: c.f32()?,
-        fog_amount: c.f32()?,
         fresnel_amount: c.f32()?,
+        unknown28: c.f32()?,
         fog_near: c.f32()?,
-        under_fog: [c.f32()?, c.f32()?],
+        fog_far: c.f32()?,
         ..Default::default()
     };
     let col = |c: &mut Cursor| -> Result<[u8; 4], crate::error::ErrorKind> {
@@ -132,9 +176,11 @@ fn visual(d: &[u8]) -> Result<WaterVisual, crate::error::ErrorKind> {
     v.shallow_color = col(&mut c)?;
     v.deep_color = col(&mut c)?;
     v.reflection_color = col(&mut c)?;
-    c.skip(4)?;
-    v.rain = f5(&mut c)?;
+    v.texture_blend = c.u8()?;
+    c.skip(3)?;
+    v.rain = [c.f32()?, c.f32()?, c.f32()?, c.f32()?];
     v.displacement = f5(&mut c)?;
+    v.unknown92 = c.f32()?;
     v.noise_falloff = c.f32()?;
     v.wind_direction = [c.f32()?, c.f32()?, c.f32()?];
     v.wind_speed = [c.f32()?, c.f32()?, c.f32()?];
@@ -142,7 +188,7 @@ fn visual(d: &[u8]) -> Result<WaterVisual, crate::error::ErrorKind> {
         v.tail.push(c.f32()?);
     }
     if c.remaining() == 4 {
-        v.flags = Some(c.u32()?);
+        v.flowmap_scale = Some(c.f32()?);
     }
     Ok(v)
 }

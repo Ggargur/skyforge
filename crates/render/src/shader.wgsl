@@ -53,6 +53,7 @@ const SPEC_MAP: u32 = 2048u;
 const FACE_TINT: u32 = 4096u;
 const SKIN_TINT: u32 = 8192u;
 const FACE_DETAIL: u32 = 16384u;
+const BLENDED: u32 = 32768u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -330,9 +331,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if !alpha_passes(mat.flags.y, base.a, mat.params.z) {
         discard;
     }
+    // Opaque and alpha-tested surfaces cover what is behind them: the
+    // texture and vertex alpha only fed the test above.
+    let out_alpha = select(1.0, base.a, has(BLENDED));
 
     if has(UNLIT) {
-        return vec4<f32>(apply_fog(base.rgb * mat.emissive.rgb * mat.emissive.w, in.world), base.a);
+        return vec4<f32>(apply_fog(base.rgb * mat.emissive.rgb * mat.emissive.w, in.world), out_alpha);
     }
 
     var n = normalize(in.normal);
@@ -410,5 +414,5 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let color = base.rgb * max(light, vec3<f32>(0.0))
         + spec * mat.specular.rgb * mat.specular.w * spec_mask
         + emit;
-    return vec4<f32>(apply_fog(color, in.world), base.a);
+    return vec4<f32>(apply_fog(color, in.world), out_alpha);
 }

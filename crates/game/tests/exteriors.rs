@@ -75,6 +75,11 @@ fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
     println!("Tamriel opened in {:.2?}", setup.elapsed);
     let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
+    // Streams and pools (`BSWaterShaderProperty` meshes), as the viewer
+    // draws them.
+    if let Some(s) = setup.mesh_water.clone() {
+        scene.set_water_mesh_style(s);
+    }
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
     let mut stream = ExteriorStream::new(
         setup.world.clone(),
@@ -173,6 +178,24 @@ fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
                 camera.pitch = d[2].asin() - 0.1;
             }
             renderer.render(&target.view, SIZE, &camera, &lighting, &plan, clear);
+            // `SKY_BENCH=n`: n more frames of the same view, timed to the
+            // GPU finishing them.
+            if let Some(n) = std::env::var("SKY_BENCH")
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+            {
+                let t = Instant::now();
+                for _ in 0..n {
+                    renderer.render(&target.view, SIZE, &camera, &lighting, &plan, clear);
+                }
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("poll");
+                println!(
+                    "{name}: {:.3} ms per frame over {n} frames",
+                    t.elapsed().as_secs_f64() * 1e3 / f64::from(n.max(1))
+                );
+            }
             let px = target
                 .read_rgba8(&gpu.device, &gpu.queue)
                 .expect("readback");
