@@ -1,0 +1,791 @@
+//! The `PVM_` (Papyrus VM) and `RUNT` (runtime) sections.
+//!
+//! Fields are written in a fixed order; new fields are only ever appended
+//! (an older reader ignores the bytes it does not know, a newer reader
+//! gives defaults when they are missing). A form or handle whose plugin is
+//! not loaded any more drops the entry holding it, or reads as None where
+//! a None is meaningful (an object variable, a crime faction).
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{
+    Handle, SnapBlock, SnapDest, SnapFrame, SnapFunc, SnapInstance, SnapObject, SnapStack,
+    SnapStatus, SnapTarget, SnapValue, VmSnapshot, WaitClock,
+};
+use sky_runtime::quest::{ObjectiveState, QuestState};
+use sky_runtime::{
+    ActorSnapshot, AliasSnapshot, CommandSnapshot, EventKind, LeveledAddition, RefSnapshot,
+    RuntimeSnapshot, Teleport, TimerSnapshot,
+};
+
+use crate::codec::{Reader, Writer};
+use crate::error::{Error, Result};
+
+// ------------------------------------------------------------------ VM
+
+fn value(w: &mut Writer<'_>, v: &SnapValue) {
+    match v {
+        SnapValue::None => w.u8(0),
+        SnapValue::Int(i) => {
+            w.u8(1);
+            w.i32(*i);
+        }
+        SnapValue::Float(f) => {
+            w.u8(2);
+            w.f32(*f);
+        }
+        SnapValue::Bool(b) => {
+            w.u8(3);
+            w.bool(*b);
+        }
+        SnapValue::String(s) => {
+            w.u8(4);
+            w.pstr(s);
+        }
+        SnapValue::Object { handle, class } => {
+            w.u8(5);
+            w.handle(*handle);
+            w.pstr(class);
+        }
+        SnapValue::Array(i) => {
+            w.u8(6);
+            w.u32(*i);
+        }
+    }
+}
+
+fn read_value(r: &mut Reader<'_>) -> Result<SnapValue> {
+    Ok(match r.u8()? {
+        0 => SnapValue::None,
+        1 => SnapValue::Int(r.i32()?),
+        2 => SnapValue::Float(r.f32()?),
+        3 => SnapValue::Bool(r.bool()?),
+        4 => SnapValue::String(r.pstr()?),
+        5 => {
+            let handle = r.handle()?;
+            let class = r.pstr()?;
+            match handle {
+                Some(handle) => SnapValue::Object { handle, class },
+                None => SnapValue::None,
+            }
+        }
+        6 => SnapValue::Array(r.u32()?),
+        t => return Err(Error::Corrupt(format!("value tag {t}"))),
+    })
+}
+
+fn func(w: &mut Writer<'_>, f: &SnapFunc) {
+    w.pstr(&f.class);
+    w.u32(f.index);
+    w.pstr(&f.name);
+    w.u64(f.fingerprint);
+}
+
+fn read_func(r: &mut Reader<'_>) -> Result<SnapFunc> {
+    Ok(SnapFunc {
+        class: r.pstr()?,
+        index: r.u32()?,
+        name: r.pstr()?,
+        fingerprint: r.u64()?,
+    })
+}
+
+fn this(w: &mut Writer<'_>, t: &Option<(Handle, sky_papyrus::PStr)>) {
+    w.opt(t, |w, (h, c)| {
+        w.handle(*h);
+        w.pstr(c);
+    });
+}
+
+fn read_this(r: &mut Reader<'_>) -> Result<Option<(Handle, sky_papyrus::PStr)>> {
+    Ok(r
+        .opt(|r| {
+            let h = r.handle()?;
+            let c = r.pstr()?;
+            Ok(h.map(|h| (h, c)))
+        })?
+        .flatten())
+}
+
+fn dest(w: &mut Writer<'_>, d: SnapDest) {
+    match d {
+        SnapDest::Discard => w.u8(0),
+        SnapDest::StackResult => w.u8(1),
+        SnapDest::Local(i) => {
+            w.u8(2);
+            w.u32(u32::from(i));
+        }
+        SnapDest::Var(i) => {
+            w.u8(3);
+            w.u32(u32::from(i));
+        }
+        SnapDest::State => w.u8(4),
+        SnapDest::Unknown => w.u8(5),
+    }
+}
+
+fn read_dest(r: &mut Reader<'_>) -> Result<SnapDest> {
+    Ok(match r.u8()? {
+        0 => SnapDest::Discard,
+        1 => SnapDest::StackResult,
+        2 => SnapDest::Local(r.u16()?),
+        3 => SnapDest::Var(r.u16()?),
+        4 => SnapDest::State,
+        5 => SnapDest::Unknown,
+        t => return Err(Error::Corrupt(format!("destination tag {t}"))),
+    })
+}
+
+fn status(s: SnapStatus) -> u8 {
+    match s {
+        SnapStatus::Running => 0,
+        SnapStatus::Suspended => 1,
+        SnapStatus::Waiting => 2,
+        SnapStatus::Finished => 3,
+        SnapStatus::Aborted => 4,
+    }
+}
+
+fn read_status(r: &mut Reader<'_>) -> Result<SnapStatus> {
+    Ok(match r.u8()? {
+        0 => SnapStatus::Running,
+        1 => SnapStatus::Suspended,
+        2 => SnapStatus::Waiting,
+        3 => SnapStatus::Finished,
+        4 => SnapStatus::Aborted,
+        t => return Err(Error::Corrupt(format!("stack status {t}"))),
+    })
+}
+
+fn clock(c: WaitClock) -> u8 {
+    match c {
+        WaitClock::Unpaused => 0,
+        WaitClock::Real => 1,
+        WaitClock::GameHours => 2,
+    }
+}
+
+fn read_clock(r: &mut Reader<'_>) -> Result<WaitClock> {
+    Ok(match r.u8()? {
+        0 => WaitClock::Unpaused,
+        1 => WaitClock::Real,
+        2 => WaitClock::GameHours,
+        t => return Err(Error::Corrupt(format!("wait clock {t}"))),
+    })
+}
+
+pub(crate) fn write_vm(w: &mut Writer<'_>, s: &VmSnapshot) {
+    w.list(&s.arrays, |w, a| w.list(a, value));
+    w.list(&s.objects, |w, o| {
+        w.handle(o.handle);
+        w.opt(&o.native, |w, n| w.pstr(n));
+        w.list(&o.instances, |w, &i| w.u32(i));
+    });
+    w.list(&s.instances, |w, i| {
+        w.handle(i.handle);
+        w.pstr(&i.class);
+        w.bool(i.freed);
+        w.list(&i.blocks, |w, b| {
+            w.pstr(&b.class);
+            w.list(&b.vars, |w, (n, v)| {
+                w.pstr(n);
+                value(w, v);
+            });
+        });
+        w.pstr(&i.state);
+        w.opt(&i.lock, |w, &l| w.u64(l));
+    });
+    w.list(&s.stacks, |w, st| {
+        w.u64(st.id);
+        w.list(&st.frames, |w, f| {
+            func(w, &f.func);
+            w.opt(&f.inst, |w, &i| w.u32(i));
+            this(w, &f.this);
+            w.u32(f.ip);
+            w.list(&f.slots, value);
+            w.u32(f.block);
+            dest(w, f.dest);
+        });
+        w.opt(&st.start, |w, (t, args)| {
+            func(w, &t.func);
+            w.opt(&t.inst, |w, &i| w.u32(i));
+            this(w, &t.this);
+            w.list(args, value);
+        });
+        w.opt(&st.event, |w, e| w.pstr(e));
+        w.u8(status(st.status));
+        w.opt(&st.result, value);
+        w.opt(&st.pending, |w, &d| dest(w, d));
+        w.opt(&st.wake, |w, &(c, at)| {
+            w.u8(clock(c));
+            w.f64(at);
+        });
+        w.opt(&st.held, |w, &i| w.u32(i));
+        w.u64(st.ops_since_yield);
+        w.bool(st.keep_result);
+    });
+    w.list(&s.queue, |w, &q| w.u64(q));
+    w.u64(s.next_stack);
+    for c in s.clock {
+        w.f64(c);
+    }
+}
+
+pub(crate) fn read_vm(r: &mut Reader<'_>) -> Result<VmSnapshot> {
+    let arrays = r.list(|r| r.list(read_value))?;
+    let objects = r.list_some(|r| {
+        let handle = r.handle()?;
+        let native = r.opt(|r| r.pstr())?;
+        let instances = r.list(|r| r.u32())?;
+        Ok(handle.map(|handle| SnapObject {
+            handle,
+            native,
+            instances,
+        }))
+    })?;
+    let instances = r.list(|r| {
+        let handle = r.handle()?;
+        let class = r.pstr()?;
+        let freed = r.bool()?;
+        let blocks = r.list(|r| {
+            Ok(SnapBlock {
+                class: r.pstr()?,
+                vars: r.list(|r| Ok((r.pstr()?, read_value(r)?)))?,
+            })
+        })?;
+        let state = r.pstr()?;
+        let lock = r.opt(|r| r.u64())?;
+        // An instance on a form that is gone stays, detached, so the
+        // instance numbers hold; stacks inside it finish against nothing.
+        Ok(match handle {
+            Some(handle) => SnapInstance {
+                handle,
+                class,
+                freed,
+                blocks,
+                state,
+                lock,
+            },
+            None => SnapInstance {
+                handle: Handle(0),
+                class,
+                freed: true,
+                blocks: Vec::new(),
+                state: sky_papyrus::PStr::from(""),
+                lock: None,
+            },
+        })
+    })?;
+    let stacks = r.list(|r| {
+        let id = r.u64()?;
+        let frames = r.list(|r| {
+            Ok(SnapFrame {
+                func: read_func(r)?,
+                inst: r.opt(|r| r.u32())?,
+                this: read_this(r)?,
+                ip: r.u32()?,
+                slots: r.list(read_value)?,
+                block: r.u32()?,
+                dest: read_dest(r)?,
+            })
+        })?;
+        let start = r.opt(|r| {
+            let t = SnapTarget {
+                func: read_func(r)?,
+                inst: r.opt(|r| r.u32())?,
+                this: read_this(r)?,
+            };
+            Ok((t, r.list(read_value)?))
+        })?;
+        Ok(SnapStack {
+            id,
+            frames,
+            start,
+            event: r.opt(|r| r.pstr())?,
+            status: read_status(r)?,
+            result: r.opt(read_value)?,
+            pending: r.opt(read_dest)?,
+            wake: r.opt(|r| Ok((read_clock(r)?, r.f64()?)))?,
+            held: r.opt(|r| r.u32())?,
+            ops_since_yield: r.u64()?,
+            keep_result: r.bool()?,
+        })
+    })?;
+    let queue = r.list(|r| r.u64())?;
+    let next_stack = r.u64()?;
+    let clock = [r.f64()?, r.f64()?, r.f64()?];
+    Ok(VmSnapshot {
+        arrays,
+        objects,
+        instances,
+        stacks,
+        queue,
+        next_stack,
+        clock,
+    })
+}
+
+// ------------------------------------------------------------- runtime
+
+fn vec3(w: &mut Writer<'_>, v: [f32; 3]) {
+    for x in v {
+        w.f32(x);
+    }
+}
+
+fn read_vec3(r: &mut Reader<'_>) -> Result<[f32; 3]> {
+    Ok([r.f32()?, r.f32()?, r.f32()?])
+}
+
+fn quest_state(w: &mut Writer<'_>, q: &QuestState) {
+    w.bool(q.running);
+    w.i32(q.stage);
+    w.len(q.stages_done.len());
+    for &s in &q.stages_done {
+        w.u32(u32::from(s));
+    }
+    w.len(q.objectives.len());
+    for (&i, o) in &q.objectives {
+        w.u32(u32::from(i));
+        w.u8(u8::from(o.displayed) | u8::from(o.completed) << 1 | u8::from(o.failed) << 2);
+    }
+    w.bool(q.completed);
+    w.bool(q.failed);
+    w.bool(q.active);
+}
+
+fn read_quest_state(r: &mut Reader<'_>) -> Result<QuestState> {
+    let running = r.bool()?;
+    let stage = r.i32()?;
+    let stages_done = r.list(|r| r.u16())?.into_iter().collect();
+    let objectives = r
+        .list(|r| {
+            let i = r.u16()?;
+            let f = r.u8()?;
+            Ok((
+                i,
+                ObjectiveState {
+                    displayed: f & 1 != 0,
+                    completed: f & 2 != 0,
+                    failed: f & 4 != 0,
+                },
+            ))
+        })?
+        .into_iter()
+        .collect();
+    Ok(QuestState {
+        running,
+        stage,
+        stages_done,
+        objectives,
+        completed: r.bool()?,
+        failed: r.bool()?,
+        active: r.bool()?,
+    })
+}
+
+fn event_kind(k: EventKind) -> u8 {
+    match k {
+        EventKind::Sleep => 0,
+        EventKind::TrackedStats => 1,
+    }
+}
+
+fn read_event_kind(r: &mut Reader<'_>) -> Result<EventKind> {
+    Ok(match r.u8()? {
+        0 => EventKind::Sleep,
+        1 => EventKind::TrackedStats,
+        t => return Err(Error::Corrupt(format!("event kind {t}"))),
+    })
+}
+
+/// Two forms that must both still exist.
+fn both(a: Option<GlobalFormId>, b: Option<GlobalFormId>) -> Option<(GlobalFormId, GlobalFormId)> {
+    Some((a?, b?))
+}
+
+pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    w.list(&s.attached, |w, (h, scripts)| {
+        w.handle(*h);
+        w.list(scripts, |w, s| w.str(s));
+    });
+    w.list(&s.fragments, |w, &(id, q)| {
+        w.u64(id);
+        w.opt_form(q);
+    });
+    w.list(&s.teleports, |w, t| {
+        w.form(t.door);
+        w.form(t.destination);
+        vec3(w, t.position);
+        vec3(w, t.rotation);
+    });
+    w.list(&s.quests, |w, (id, q)| {
+        w.form(*id);
+        quest_state(w, q);
+    });
+    w.list(&s.started_once, |w, &id| w.form(id));
+    w.list(&s.aliases, |w, a| {
+        w.form(a.quest);
+        w.u32(a.id);
+        w.bool(a.location);
+        w.str(&a.name);
+        w.u32(a.flags);
+        w.opt_form(a.filled);
+    });
+    w.list(&s.refs, |w, r| {
+        w.form(r.id);
+        w.buf.extend(r.signature);
+        w.opt_form(r.base);
+        w.bool(r.disabled);
+        vec3(w, r.position);
+        vec3(w, r.angle);
+        w.opt_form(r.cell);
+        w.u8(
+            u8::from(r.activation_blocked)
+                | u8::from(r.locked) << 1
+                | u8::from(r.destroyed) << 2
+                | u8::from(r.no_favor_allowed) << 3
+                | u8::from(r.ignores_friendly_hits) << 4
+                | u8::from(r.dead) << 5,
+        );
+        w.u8(r.lock_level);
+        w.i32(r.open_state);
+        w.opt_form(r.crime_faction);
+    });
+    w.u32(s.created_refs);
+    w.list(&s.globals, |w, &(id, v)| {
+        w.form(id);
+        w.f32(v);
+    });
+    w.list(&s.user_logs, |w, l| w.str(l));
+    w.list(&s.commands, |w, c| match *c {
+        CommandSnapshot::QuestStarted { quest, reset } => {
+            w.u8(0);
+            w.form(quest);
+            w.bool(reset);
+        }
+        CommandSnapshot::Died { actor, killer } => {
+            w.u8(1);
+            w.form(actor);
+            w.opt_form(killer);
+        }
+        CommandSnapshot::Activate {
+            target,
+            activator,
+            default_only,
+        } => {
+            w.u8(2);
+            w.form(target);
+            w.opt_form(activator);
+            w.bool(default_only);
+        }
+        CommandSnapshot::StageSet { quest, stage } => {
+            w.u8(3);
+            w.form(quest);
+            w.u32(u32::from(stage));
+        }
+    });
+    w.list(&s.refused_quests, |w, &q| w.form(q));
+    w.u64(s.rng);
+    w.i32(s.next_sound_instance);
+    w.list(&s.sound_waiting, |w, &(i, st)| {
+        w.i32(i);
+        w.u64(st);
+    });
+    w.list(&s.timers, |w, t| {
+        w.handle(t.handle);
+        w.str(&t.script);
+        w.bool(t.game_time);
+        w.f64(t.due);
+        w.opt(&t.interval, |w, &i| w.f64(i));
+    });
+    w.f64(s.clock_real);
+    w.f64(s.clock_game);
+    w.list(&s.actors, |w, a| {
+        w.form(a.id);
+        w.list(&a.factions, |w, &(f, r)| {
+            w.form(f);
+            w.i32(i32::from(r));
+        });
+        w.list(&a.spells, |w, &f| w.form(f));
+        w.list(&a.perks, |w, &f| w.form(f));
+    });
+    w.list(&s.reactions, |w, &(a, b, r)| {
+        w.form(a);
+        w.form(b);
+        w.u32(r);
+    });
+    w.list(&s.essential, |w, &(b, e)| {
+        w.form(b);
+        w.bool(e);
+    });
+    w.list(&s.packages, |w, &(a, p)| {
+        w.form(a);
+        w.form(p);
+    });
+    w.list(&s.evaluate, |w, &a| w.form(a));
+    w.list(&s.form_lists, |w, (id, forms)| {
+        w.form(*id);
+        w.list(forms, |w, &f| w.form(f));
+    });
+    w.list(&s.leveled, |w, (id, adds)| {
+        w.form(*id);
+        w.list(adds, |w, a| {
+            w.form(a.form);
+            w.i32(a.level);
+            w.i32(a.count);
+        });
+    });
+    w.list(&s.keyword_data, |w, &(l, k, v)| {
+        w.form(l);
+        w.form(k);
+        w.f32(v);
+    });
+    w.list(&s.registrations, |w, (h, script, kind)| {
+        w.handle(*h);
+        w.str(script);
+        w.u8(event_kind(*kind));
+    });
+    w.list(&s.inventory_filters, |w, (h, script, forms)| {
+        w.handle(*h);
+        w.str(script);
+        w.list(forms, |w, &f| w.form(f));
+    });
+    w.list(&s.loaded, |w, &id| w.form(id));
+    w.list(&s.paused, |w, &h| w.handle(h));
+}
+
+pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<RuntimeSnapshot> {
+    let attached = r.list_some(|r| {
+        let h = r.handle()?;
+        let scripts = r.list(|r| r.string())?;
+        Ok(h.map(|h| (h, scripts)))
+    })?;
+    let fragments = r.list(|r| Ok((r.u64()?, r.opt_form()?)))?;
+    let teleports = r.list_some(|r| {
+        let door = r.form()?;
+        let destination = r.form()?;
+        let position = read_vec3(r)?;
+        let rotation = read_vec3(r)?;
+        Ok(both(door, destination).map(|(door, destination)| Teleport {
+            door,
+            destination,
+            position,
+            rotation,
+        }))
+    })?;
+    let quests = r.list_some(|r| {
+        let id = r.form()?;
+        let q = read_quest_state(r)?;
+        Ok(id.map(|id| (id, q)))
+    })?;
+    let started_once = r.list_some(|r| r.form())?;
+    let aliases = r.list(|r| {
+        let quest = r.form()?;
+        let id = r.u32()?;
+        let location = r.bool()?;
+        let name = r.string()?;
+        let flags = r.u32()?;
+        let filled = r.opt_form()?;
+        // A slot of a quest that is gone stays (alias handles index the
+        // table), empty.
+        Ok(AliasSnapshot {
+            quest: quest.unwrap_or(GlobalFormId::NULL),
+            id,
+            location,
+            name,
+            flags,
+            filled: quest.and(filled),
+        })
+    })?;
+    let refs = r.list_some(|r| {
+        let id = r.form()?;
+        let sig = r.bytes(4)?;
+        let signature = [sig[0], sig[1], sig[2], sig[3]];
+        let base = r.opt_form()?;
+        let disabled = r.bool()?;
+        let position = read_vec3(r)?;
+        let angle = read_vec3(r)?;
+        let cell = r.opt_form()?;
+        let flags = r.u8()?;
+        let lock_level = r.u8()?;
+        let open_state = r.i32()?;
+        let crime_faction = r.opt_form()?;
+        Ok(id.map(|id| RefSnapshot {
+            id,
+            signature,
+            base,
+            disabled,
+            position,
+            angle,
+            cell,
+            activation_blocked: flags & 1 != 0,
+            locked: flags & 2 != 0,
+            lock_level,
+            open_state,
+            destroyed: flags & 4 != 0,
+            no_favor_allowed: flags & 8 != 0,
+            ignores_friendly_hits: flags & 16 != 0,
+            crime_faction,
+            dead: flags & 32 != 0,
+        }))
+    })?;
+    let created_refs = r.u32()?;
+    let globals = r.list_some(|r| {
+        let id = r.form()?;
+        let v = r.f32()?;
+        Ok(id.map(|id| (id, v)))
+    })?;
+    let user_logs = r.list(|r| r.string())?;
+    let commands = r.list_some(|r| {
+        Ok(match r.u8()? {
+            0 => {
+                let quest = r.form()?;
+                let reset = r.bool()?;
+                quest.map(|quest| CommandSnapshot::QuestStarted { quest, reset })
+            }
+            1 => {
+                let actor = r.form()?;
+                let killer = r.opt_form()?;
+                actor.map(|actor| CommandSnapshot::Died { actor, killer })
+            }
+            2 => {
+                let target = r.form()?;
+                let activator = r.opt_form()?;
+                let default_only = r.bool()?;
+                target.map(|target| CommandSnapshot::Activate {
+                    target,
+                    activator,
+                    default_only,
+                })
+            }
+            3 => {
+                let quest = r.form()?;
+                let stage = r.u16()?;
+                quest.map(|quest| CommandSnapshot::StageSet { quest, stage })
+            }
+            t => return Err(Error::Corrupt(format!("command tag {t}"))),
+        })
+    })?;
+    let refused_quests = r.list_some(|r| r.form())?;
+    let rng = r.u64()?;
+    let next_sound_instance = r.i32()?;
+    let sound_waiting = r.list(|r| Ok((r.i32()?, r.u64()?)))?;
+    let timers = r.list_some(|r| {
+        let handle = r.handle()?;
+        let script = r.string()?;
+        let game_time = r.bool()?;
+        let due = r.f64()?;
+        let interval = r.opt(|r| r.f64())?;
+        Ok(handle.map(|handle| TimerSnapshot {
+            handle,
+            script,
+            game_time,
+            due,
+            interval,
+        }))
+    })?;
+    let clock_real = r.f64()?;
+    let clock_game = r.f64()?;
+    let actors = r.list_some(|r| {
+        let id = r.form()?;
+        let factions = r.list_some(|r| {
+            let f = r.form()?;
+            let rank = r.i32()?;
+            let rank = i8::try_from(rank).map_err(|_| Error::Corrupt("faction rank".into()))?;
+            Ok(f.map(|f| (f, rank)))
+        })?;
+        let spells = r.list_some(|r| r.form())?;
+        let perks = r.list_some(|r| r.form())?;
+        Ok(id.map(|id| ActorSnapshot {
+            id,
+            factions,
+            spells,
+            perks,
+        }))
+    })?;
+    let reactions = r.list_some(|r| {
+        let a = r.form()?;
+        let b = r.form()?;
+        let v = r.u32()?;
+        Ok(both(a, b).map(|(a, b)| (a, b, v)))
+    })?;
+    let essential = r.list_some(|r| {
+        let b = r.form()?;
+        let e = r.bool()?;
+        Ok(b.map(|b| (b, e)))
+    })?;
+    let packages = r.list_some(|r| {
+        let a = r.form()?;
+        let p = r.form()?;
+        Ok(both(a, p))
+    })?;
+    let evaluate = r.list_some(|r| r.form())?;
+    let form_lists = r.list_some(|r| {
+        let id = r.form()?;
+        let forms = r.list_some(|r| r.form())?;
+        Ok(id.map(|id| (id, forms)))
+    })?;
+    let leveled = r.list_some(|r| {
+        let id = r.form()?;
+        let adds = r.list_some(|r| {
+            let form = r.form()?;
+            let level = r.i32()?;
+            let count = r.i32()?;
+            Ok(form.map(|form| LeveledAddition { form, level, count }))
+        })?;
+        Ok(id.map(|id| (id, adds)))
+    })?;
+    let keyword_data = r.list_some(|r| {
+        let l = r.form()?;
+        let k = r.form()?;
+        let v = r.f32()?;
+        Ok(both(l, k).map(|(l, k)| (l, k, v)))
+    })?;
+    let registrations = r.list_some(|r| {
+        let h = r.handle()?;
+        let script = r.string()?;
+        let kind = read_event_kind(r)?;
+        Ok(h.map(|h| (h, script, kind)))
+    })?;
+    let inventory_filters = r.list_some(|r| {
+        let h = r.handle()?;
+        let script = r.string()?;
+        let forms = r.list_some(|r| r.form())?;
+        Ok(h.map(|h| (h, script, forms)))
+    })?;
+    let loaded = r.list_some(|r| r.form())?;
+    let paused = r.list_some(|r| r.handle())?;
+    Ok(RuntimeSnapshot {
+        vm,
+        attached,
+        fragments,
+        teleports,
+        quests,
+        started_once,
+        aliases,
+        refs,
+        created_refs,
+        globals,
+        user_logs,
+        commands,
+        refused_quests,
+        rng,
+        next_sound_instance,
+        sound_waiting,
+        timers,
+        clock_real,
+        clock_game,
+        actors,
+        reactions,
+        essential,
+        packages,
+        evaluate,
+        form_lists,
+        leveled,
+        keyword_data,
+        registrations,
+        inventory_filters,
+        loaded,
+        paused,
+    })
+}

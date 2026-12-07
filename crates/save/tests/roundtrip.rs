@@ -1,0 +1,280 @@
+//! Saves round-trip every piece of runtime state through bytes, survive
+//! load-order changes and resume exactly where they were made.
+
+#[path = "../../runtime/tests/common/mod.rs"]
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::*;
+use sky_esp::testutil::tes4;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, StackStatus, Value};
+use sky_runtime::{Runtime, form_handle};
+use sky_save::{PlayerState, SaveGame, SaveInfo, Space};
+use sky_world::World;
+
+fn obj(local: u32, class: &str) -> ObjRef {
+    ObjRef::new(form_handle(gid(local)), class)
+}
+
+fn val(local: u32, class: &str) -> Value {
+    Value::Object(obj(local, class))
+}
+
+/// The common plugin's game, a few frames in, with quest work, globals,
+/// moved references, timers and waiting stacks.
+fn quest_game() -> Runtime {
+    let (mut rt, _) = runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    assert!(rt.set_stage(gid(START_QUEST), 10));
+    let quest = obj(START_QUEST, "Quest");
+    call(&mut rt, quest.clone(), "SetObjectiveCompleted", vec![Value::Int(10), Value::Bool(true)]);
+    call(&mut rt, quest, "SetActive", vec![Value::Bool(true)]);
+    call(&mut rt, obj(GLOB, "GlobalVariable"), "SetValue", vec![Value::Float(7.5)]);
+    call(
+        &mut rt,
+        obj(LEVER, "ObjectReference"),
+        "SetPosition",
+        vec![Value::Float(1.0), Value::Float(2.0), Value::Float(3.0)],
+    );
+    call(&mut rt, obj(BARE_LEVER, "ObjectReference"), "Disable", vec![Value::Bool(false)]);
+    let lever = obj(LEVER, "LeverScript");
+    call(&mut rt, lever.clone(), "RegisterForUpdate", vec![Value::Float(1.0)]);
+    call(&mut rt, lever, "RegisterForSingleUpdateGameTime", vec![Value::Float(0.6)]);
+    call_static(&mut rt, "Debug", "OpenUserLog", vec![Value::from("mine")]);
+    call_static(&mut rt, "Utility", "RandomInt", vec![Value::Int(0), Value::Int(100)]);
+    rt.vm_mut()
+        .call_static("Utility", "Wait", vec![Value::Float(2.0)])
+        .expect("link");
+    rt.vm_mut()
+        .call_static("Utility", "WaitGameTime", vec![Value::Float(1.0)])
+        .expect("link");
+    rt.run_ops(1000);
+    rt.advance_time(Duration::from_millis(700), false, 0.1);
+    rt.run_ops(100_000);
+    rt
+}
+
+/// The social plugin's game with actor, reference and list changes.
+fn social_game() -> Runtime {
+    use common::social::*;
+    let (mut rt, _) = runtime_over(common::social::world());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let guard = || obj(GUARD, "Actor");
+    call(&mut rt, guard(), "SetFactionRank", vec![val(FACT_B, "Faction"), Value::Int(3)]);
+    call(&mut rt, guard(), "RemoveFromFaction", vec![val(FACT_A, "Faction")]);
+    call(&mut rt, guard(), "AddSpell", vec![val(OTHER_SPELL, "Spell"), Value::Bool(false)]);
+    call(&mut rt, guard(), "AddPerk", vec![val(PERK, "Perk")]);
+    call(&mut rt, guard(), "SetCrimeFaction", vec![val(FACT_C, "Faction")]);
+    call(&mut rt, guard(), "EvaluatePackage", vec![]);
+    call(&mut rt, obj(PAL, "Actor"), "Kill", vec![Value::None]);
+    call(
+        &mut rt,
+        obj(FACT_A, "Faction"),
+        "SetEnemy",
+        vec![val(FACT_C, "Faction"), Value::Bool(false), Value::Bool(false)],
+    );
+    call(&mut rt, obj(HERO_NPC, "ActorBase"), "SetEssential", vec![Value::Bool(false)]);
+    rt.package_changed(gid(GUARD), None, Some(gid(SPELL)));
+    call(&mut rt, obj(LOCKED_DOOR, "ObjectReference"), "Lock", vec![Value::Bool(false)]);
+    call(&mut rt, obj(PLAIN_DOOR, "ObjectReference"), "SetOpen", vec![Value::Bool(true)]);
+    call(&mut rt, obj(STATIC_REF, "ObjectReference"), "SetDestroyed", vec![Value::Bool(true)]);
+    call(&mut rt, obj(CHEST, "ObjectReference"), "BlockActivation", vec![Value::Bool(true)]);
+    call(&mut rt, obj(CHEST, "ObjectReference"), "SetNoFavorAllowed", vec![Value::Bool(true)]);
+    call(&mut rt, guard(), "IgnoreFriendlyHits", vec![Value::Bool(true)]);
+    rt.set_reference_placement(gid(STATIC_REF), [5.0, 6.0, 7.0], [0.1, 0.2, 0.3]);
+    rt.set_player_placement([10.0, 20.0, 30.0], [0.0, 0.0, 1.5]);
+    call(&mut rt, obj(FLST, "FormList"), "AddForm", vec![val(SPELL, "Spell")]);
+    call(
+        &mut rt,
+        obj(LVLI, "LeveledItem"),
+        "AddForm",
+        vec![val(SPELL, "Spell"), Value::Int(3), Value::Int(2)],
+    );
+    call(
+        &mut rt,
+        obj(LCTN, "Location"),
+        "SetKeywordData",
+        vec![val(KW, "Keyword"), Value::Float(4.0)],
+    );
+    let watched = obj(WATCHED, "WatchScript");
+    call(&mut rt, watched.clone(), "RegisterForSleep", vec![]);
+    call(&mut rt, watched, "AddInventoryEventFilter", vec![val(SPELL, "Spell")]);
+    rt
+}
+
+fn save_of(rt: &mut Runtime) -> SaveGame {
+    SaveGame {
+        info: SaveInfo {
+            description: "test".into(),
+            game_days: 3.25,
+            saved_at: 1_700_000_000,
+            plugins: Vec::new(),
+        },
+        player: Some(PlayerState {
+            space: Space::Interior(gid(0x900)),
+            position: [1.0, -2.0, 3.5],
+            yaw: 1.25,
+            pitch: -0.5,
+            flying: false,
+        }),
+        runtime: rt.snapshot(),
+    }
+}
+
+/// Writes, reads back, checks nothing was lost, restores into a fresh
+/// runtime over `world` and checks both go on alike.
+fn round_trip(mut rt: Runtime, world: Arc<World<'static>>) {
+    let save = save_of(&mut rt);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    assert_eq!(back.runtime, save.runtime, "runtime state survives the bytes");
+    assert_eq!(back.player, save.player);
+    assert_eq!(back.info.description, "test");
+    assert_eq!(back.info.game_days, 3.25);
+    assert_eq!(back.info.plugins.len(), world.load_order().len());
+    assert_eq!(sky_save::read_info(&bytes).expect("info").game_days, 3.25);
+
+    let (mut copy, _) = runtime_over(world);
+    let r = copy.restore(&back.runtime);
+    assert_eq!(r.vm.stacks_dropped + r.vm.instances_dropped + r.refs_dropped, 0);
+    assert_eq!(copy.snapshot(), save.runtime);
+    rt.take_messages();
+    for _ in 0..8 {
+        for x in [&mut rt, &mut copy] {
+            x.advance_time(Duration::from_millis(500), false, 0.25);
+            x.run_ops(100_000);
+        }
+        assert_eq!(rt.take_messages(), copy.take_messages());
+    }
+    assert_eq!(rt.snapshot(), copy.snapshot());
+}
+
+#[test]
+fn quests_globals_timers_and_stacks_round_trip() {
+    round_trip(quest_game(), world());
+}
+
+#[test]
+fn actors_references_and_lists_round_trip() {
+    round_trip(social_game(), common::social::world());
+}
+
+#[test]
+fn created_references_round_trip() {
+    let (mut rt, _) = runtime_over(common::fills::world());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let snap = rt.snapshot();
+    assert!(snap.created_refs > 0);
+    round_trip(rt, common::fills::world());
+}
+
+fn extra_plugin() -> Vec<u8> {
+    tes4(0x1, 0, &[], None)
+}
+
+#[test]
+fn forms_follow_their_plugin_to_a_new_load_order_position() {
+    let mut rt = quest_game();
+    let save = save_of(&mut rt);
+    let bytes = sky_save::write(&save, world().load_order());
+    // Now an unrelated master loads first: Test.esm moves to position 1.
+    let moved = world_of(vec![("Extra.esm", extra_plugin()), ("Test.esm", plugin())]);
+    assert_eq!(moved.load_order().index_of("Test.esm"), Some(1));
+    let (back, report) = sky_save::read(&bytes, moved.load_order()).expect("read");
+    assert!(report.missing_plugins.is_empty());
+    let at = |local| GlobalFormId::new(1, local);
+    assert!(back.runtime.quests.iter().any(|(q, _)| *q == at(START_QUEST)));
+    assert_eq!(back.player.map(|p| p.space), Some(Space::Interior(at(0x900))));
+
+    let (mut copy, _) = runtime_over(moved);
+    let r = copy.restore(&back.runtime);
+    assert_eq!(r.vm.stacks_dropped + r.refs_dropped + r.globals_dropped, 0, "{r:?}");
+    let q = copy.quest(at(START_QUEST)).expect("quest");
+    assert!(q.running && q.stage == 10 && q.objectives[&10].completed);
+    assert_eq!(copy.global(at(GLOB)), Some(7.5));
+    assert_eq!(copy.position(at(LEVER)), Some([1.0, 2.0, 3.0]));
+    assert!(copy.is_disabled(at(BARE_LEVER)));
+    // The scripts carry on in the new position: the lever's update fires.
+    copy.take_messages();
+    copy.advance_time(Duration::from_secs(2), false, 1.0);
+    copy.run_ops(100_000);
+    let msgs = format!("{:?}", copy.take_messages());
+    assert!(msgs.contains("lever update"), "{msgs}");
+    // The VM sees the lever under its new id.
+    assert!(
+        copy.vm()
+            .get_variable(form_handle(at(LEVER)), "LeverScript", "::Power_var")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_missing_plugin_drops_its_forms_without_failing() {
+    let mut rt = quest_game();
+    let save = save_of(&mut rt);
+    let mut plugins: Vec<&str> = vec!["Test.esm"];
+    plugins.push("Gone.esp");
+    // Pretend the save also used a plugin at position 1 that is gone,
+    // holding a reference the quest state points at.
+    let mut s = save.clone();
+    s.runtime.globals.push((GlobalFormId::new(1, 0x800), 1.0));
+    s.runtime.started_once.push(GlobalFormId::new(1, 0xD00));
+    let bytes = sky_save::write_with_plugins(&s, &plugins);
+    let (back, report) = sky_save::read(&bytes, world().load_order()).expect("read");
+    assert_eq!(report.missing_plugins, vec!["Gone.esp".to_owned()]);
+    assert_eq!(report.dropped_forms, 2);
+    assert_eq!(back.runtime, save.runtime);
+}
+
+#[test]
+fn a_save_without_its_master_loads_empty_but_safely() {
+    let mut rt = quest_game();
+    let bytes = sky_save::write(&save_of(&mut rt), world().load_order());
+    let other = world_of(vec![("Extra.esm", extra_plugin())]);
+    let (back, report) = sky_save::read(&bytes, other.load_order()).expect("read");
+    assert_eq!(report.missing_plugins, vec!["Test.esm".to_owned()]);
+    assert!(report.dropped_forms > 0);
+    assert!(back.player.is_none());
+    let (mut copy, _) = runtime_over(other);
+    copy.restore(&back.runtime);
+    copy.advance_time(Duration::from_secs(5), false, 2.0);
+    copy.run_ops(1_000_000);
+}
+
+fn sound_world() -> Arc<World<'static>> {
+    use sky_esp::testutil::{group, record, sub, zstr};
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    let soun = sub(b"EDID", &zstr("Chime"));
+    f.extend(group(*b"SOUN", 0, &record(b"SOUN", 0, 0x0100_0800, &soun)));
+    world_of(vec![("Test.esm", plugin()), ("Sounds.esp", f)])
+}
+
+#[test]
+fn a_suspended_play_and_wait_returns_after_a_load() {
+    let sounds = sound_world();
+    let (mut rt, _) = runtime_over(sounds.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let sound = ObjRef::new(form_handle(GlobalFormId::new(1, 0x800)), "Sound");
+    let marker = val(MARKER, "ObjectReference");
+    let id = rt.vm_mut().call_method(sound, "PlayAndWait", vec![marker]);
+    rt.run_ops(1000);
+    assert_eq!(rt.vm().stack_status(id), Some(StackStatus::Suspended));
+    let bytes = sky_save::write(&save_of(&mut rt), sounds.load_order());
+    let (back, _) = sky_save::read(&bytes, sounds.load_order()).expect("read");
+    assert_eq!(back.runtime.sound_waiting.len(), 1);
+    let (mut copy, _) = runtime_over(sounds);
+    copy.restore(&back.runtime);
+    assert_eq!(copy.vm().stack_status(id), Some(StackStatus::Suspended));
+    // The sound does not play on after a load: the wait returns.
+    copy.take_sound_requests();
+    copy.run_ops(1000);
+    assert!(matches!(copy.vm_mut().take_result(id), Some(Value::Bool(true))));
+}

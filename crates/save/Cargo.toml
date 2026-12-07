@@ -1,0 +1,22 @@
+[package]
+name = "sky-save"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Skyforge's own save game format: versioned, checksummed, load-order independent, safe to read from untrusted files"
+
+[dependencies]
+sky-loadorder = { path = "../loadorder" }
+sky-papyrus = { path = "../papyrus" }
+sky-runtime = { path = "../runtime" }
+flate2 = { workspace = true }
+lz4_flex = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+sky-records = { path = "../records" }
+sky-esp = { path = "../esp", features = ["testutil"] }
+sky-papyrus = { path = "../papyrus", features = ["testutil"] }
+sky-pex = { path = "../pex" }
+sky-vfs = { path = "../vfs" }
+sky-world = { path = "../world", features = ["testutil"] }

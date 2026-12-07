@@ -1,0 +1,192 @@
+//! Corrupt and hostile save files: errors, never panics or huge
+//! allocations, and whatever decodes restores safely.
+
+#[path = "../../runtime/tests/common/mod.rs"]
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
+use sky_save::{Error, SaveGame};
+
+fn sample() -> Vec<u8> {
+    let (mut rt, _) = runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt.set_stage(gid(START_QUEST), 10);
+    let lever = ObjRef::new(form_handle(gid(LEVER)), "LeverScript");
+    let id = rt.vm_mut().call_method(lever, "RegisterForUpdate", vec![Value::Float(1.0)]);
+    rt.run_ops(10_000);
+    rt.vm_mut().take_result(id);
+    rt.vm_mut()
+        .call_static("Utility", "Wait", vec![Value::Float(2.0)])
+        .expect("link");
+    rt.run_ops(10_000);
+    let save = SaveGame {
+        runtime: rt.snapshot(),
+        ..Default::default()
+    };
+    sky_save::write(&save, world().load_order())
+}
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c = flate2::Crc::new();
+    c.update(data);
+    c.sum()
+}
+
+/// The save's pieces: everything up to the body, and the raw body.
+fn parts(bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let h = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    let at = 24 + h;
+    let raw = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let body = lz4_flex::block::decompress(&bytes[at + 20..], raw).expect("body");
+    (bytes[..at].to_vec(), body)
+}
+
+/// Re-wraps a body uncompressed with a valid checksum, so mutations reach
+/// the section decoders.
+fn wrap(head: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = head.to_vec();
+    out[12..16].copy_from_slice(&0u32.to_le_bytes());
+    out.extend((body.len() as u64).to_le_bytes());
+    out.extend((body.len() as u64).to_le_bytes());
+    out.extend(crc(body).to_le_bytes());
+    out.extend(body);
+    out
+}
+
+/// Decodes `bytes` and, if that works, restores and runs the result.
+fn try_load(bytes: &[u8]) {
+    let w = world();
+    if let Ok((save, _)) = sky_save::read(bytes, w.load_order()) {
+        let (mut rt, _) = runtime_over(w);
+        rt.restore(&save.runtime);
+        rt.advance_time(Duration::from_secs(3), false, 1.0);
+        rt.run_ops(200_000);
+        let _ = rt.snapshot();
+    }
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+}
+
+#[test]
+fn the_sample_loads() {
+    let bytes = sample();
+    let (head, body) = parts(&bytes);
+    // Uncompressed bodies read too.
+    let plain = wrap(&head, &body);
+    let a = sky_save::read(&bytes, world().load_order()).expect("lz4");
+    let b = sky_save::read(&plain, world().load_order()).expect("plain");
+    assert_eq!(a.0, b.0);
+}
+
+#[test]
+fn every_truncation_is_an_error() {
+    let bytes = sample();
+    for n in 0..bytes.len() {
+        assert!(sky_save::read(&bytes[..n], world().load_order()).is_err(), "{n}");
+    }
+}
+
+#[test]
+fn wrong_magic_version_and_checksums_are_refused() {
+    let bytes = sample();
+    let w = world();
+    let order = w.load_order();
+    let mut b = bytes.clone();
+    b[0] = b'X';
+    assert_eq!(sky_save::read(&b, order).unwrap_err(), Error::NotASave);
+    let mut b = bytes.clone();
+    b[8..12].copy_from_slice(&99u32.to_le_bytes());
+    assert!(matches!(sky_save::read(&b, order), Err(Error::TooNew { found: 99, .. })));
+    let mut b = bytes.clone();
+    b[30] ^= 0x40;
+    assert_eq!(sky_save::read(&b, order).unwrap_err(), Error::Checksum("header"));
+    let mut b = bytes.clone();
+    let last = b.len() - 1;
+    b[last] ^= 1;
+    assert_eq!(sky_save::read(&b, order).unwrap_err(), Error::Checksum("body"));
+}
+
+#[test]
+fn huge_declared_sizes_are_refused_before_allocating() {
+    let bytes = sample();
+    let (head, body) = parts(&bytes);
+    let w = world();
+    // A header length of 4 GiB.
+    let mut b = bytes.clone();
+    b[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(sky_save::read(&b, w.load_order()), Err(Error::TooLarge { .. })));
+    // A body claiming 2^60 bytes, compressed or not.
+    let at = head.len();
+    let mut b = bytes.clone();
+    b[at..at + 8].copy_from_slice(&(1u64 << 60).to_le_bytes());
+    assert!(matches!(sky_save::read(&b, w.load_order()), Err(Error::TooLarge { .. })));
+    // A tiny body claiming 400 MiB uncompressed: within the cap, but not
+    // what LZ4 can make of so few bytes.
+    let mut b = bytes.clone();
+    b[at..at + 8].copy_from_slice(&(400u64 << 20).to_le_bytes());
+    assert!(sky_save::read(&b, w.load_order()).is_err());
+    // A list claiming 2^62 entries inside the body.
+    let mut evil = vec![0u8]; // no strings
+    evil.extend(b"RUNT");
+    evil.push(1);
+    let payload = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F];
+    evil.push(payload.len() as u8);
+    evil.extend(payload);
+    assert!(sky_save::read(&wrap(&head, &evil), w.load_order()).is_err());
+    let _ = body;
+}
+
+#[test]
+fn random_corruption_of_the_body_never_panics() {
+    let bytes = sample();
+    let (head, body) = parts(&bytes);
+    let mut r = Rng(0xDEAD_BEEF_1234_5678);
+    for round in 0..1500 {
+        let mut b = body.clone();
+        let flips = 1 + r.next() % 6;
+        for _ in 0..flips {
+            let i = (r.next() as usize) % b.len();
+            b[i] = match r.next() % 4 {
+                0 => b[i] ^ (1 << (r.next() % 8)),
+                1 => 0,
+                2 => 0xFF,
+                _ => r.next() as u8,
+            };
+        }
+        if round % 7 == 0 {
+            let cut = (r.next() as usize) % b.len();
+            b.truncate(cut);
+        }
+        try_load(&wrap(&head, &b));
+    }
+}
+
+#[test]
+fn random_corruption_of_the_compressed_file_never_panics() {
+    let bytes = sample();
+    let mut r = Rng(0x0BAD_CAFE_0000_0001);
+    let h = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    let body_at = 24 + h + 20;
+    for _ in 0..500 {
+        let mut b = bytes.clone();
+        let i = body_at + (r.next() as usize) % (b.len() - body_at);
+        b[i] ^= 1 << (r.next() % 8);
+        // Fix the checksum so the decompressor sees the damage.
+        let c = crc(&b[body_at..]);
+        b[body_at - 4..body_at].copy_from_slice(&c.to_le_bytes());
+        try_load(&b);
+    }
+}
