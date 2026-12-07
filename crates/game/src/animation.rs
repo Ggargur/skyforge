@@ -76,8 +76,9 @@ pub const TURN_RATE: f32 = 0.6;
 /// The event the human furniture exit clips raise at their end (an
 /// annotation of every vanilla exit clip, chairs, beds, bedrolls, walls).
 pub const EXIT_DONE: &str = "IdleFurnitureExit";
-/// Longest wait for [`EXIT_DONE`] (the longest vanilla exit, a bedroll's,
-/// raises it after about 8 s).
+/// Longest wait for [`EXIT_DONE`] once the exit event is taken (the
+/// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
+/// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
 
 /// The events that put an actor into the pose for a marker of `kind`
@@ -122,7 +123,14 @@ struct Vars {
 /// the graph has raised its exit-done event.
 #[derive(Debug, Clone, Copy)]
 struct Exit {
+    /// The exit event, until a state takes it (sent again each update:
+    /// one sent while the graph is still getting into the furniture finds
+    /// no state that takes it yet).
+    unsent: Option<u16>,
+    /// Seconds since a state took the exit event.
     elapsed: f32,
+    /// Seconds since the exit was asked for.
+    asked: f32,
     done: bool,
 }
 
@@ -230,11 +238,13 @@ impl Animator {
         // Furniture first: an actor taking a pose stops walking.
         if pose != self.pose {
             if let Some((_, exit)) = self.pose.and_then(|(k, s, b)| furniture_events(k, s, b))
-                && self.instance.send_named(p, exit)
+                && let Some(e) = p.event(exit)
                 && self.vars.exit_done.is_some()
             {
                 self.exit = Some(Exit {
+                    unsent: Some(e),
                     elapsed: 0.0,
+                    asked: 0.0,
                     done: false,
                 });
             }
@@ -312,6 +322,9 @@ impl Animator {
                 self.turning = want;
             }
         }
+        if let Some(e) = self.exit.and_then(|e| e.unsent) {
+            self.instance.send(e);
+        }
         self.instance.update(p, dt);
         if self
             .unsent
@@ -320,18 +333,41 @@ impl Animator {
             self.unsent = None;
         }
         if let Some(e) = &mut self.exit {
-            // The exit-done event was delivered in this update: the graph
-            // is back in its locomotion states.
-            if e.done || e.elapsed > EXIT_TIMEOUT {
+            if e.unsent.is_some_and(|x| self.instance.taken().contains(&x)) {
+                e.unsent = None;
+            }
+            if e.done {
+                // The exit-done event was delivered in this update: the
+                // graph is back in its locomotion states.
                 self.exit = None;
+            } else if e.elapsed > EXIT_TIMEOUT || e.asked > EXIT_TIMEOUT * 2.0 {
+                // The graph never got up: start it over, standing.
+                self.restart();
             } else {
-                e.elapsed += dt;
+                e.asked += dt;
+                if e.unsent.is_none() {
+                    e.elapsed += dt;
+                }
                 e.done = self
                     .vars
                     .exit_done
                     .is_some_and(|d| self.instance.raised().contains(&d));
             }
         }
+    }
+
+    /// The graph back in its start states (standing), keeping the
+    /// variables the game sets.
+    fn restart(&mut self) {
+        let p = &*self.project;
+        let mut fresh = Instance::new(p);
+        fresh.set_named(p, "i1stPerson", 0.0);
+        fresh.update(p, 0.0);
+        self.instance = fresh;
+        self.exit = None;
+        self.moving = false;
+        self.turning = 0;
+        self.unsent = None;
     }
 
     /// The clips the graph plays, heaviest first.

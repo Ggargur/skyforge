@@ -395,8 +395,8 @@ pub fn actor_matrix(feet: Vec3, yaw: f32, scale: f32) -> Mat4 {
 const IDLE_SPREAD: f32 = 4.0;
 
 /// Within this distance of the player the actors' graphs run every frame
-/// (the renderer's animation distance).
-const FULL_ANIMATE_DISTANCE: f32 = 4096.0;
+/// (the renderer animates actors this near).
+const FULL_ANIMATE_DISTANCE: f32 = sky_render::scene::ANIMATION_DISTANCE;
 /// Farther, every this many frames.
 const FAR_ANIMATE_EVERY: u64 = 4;
 
@@ -969,11 +969,16 @@ impl AiDriver {
                 self.animators.remove(&spec.reference);
             }
         }
-        if self.ai.actor(spec.reference).is_none() {
+        let reference = spec.reference;
+        if self.ai.actor(reference).is_none() {
             self.ai.add(spec);
         } else if old != Some(scale) {
-            self.ai.set_capsule(spec.reference, spec.capsule);
+            self.ai.set_capsule(reference, spec.capsule);
         }
+        // Held only while its animator gets it up: a new animator (or
+        // none) is not getting up from anything.
+        let busy = self.animators.get(&reference).is_some_and(Animator::busy);
+        self.ai.hold(reference, busy);
     }
 
     /// Stops running `reference` (it left for another space): unlike a

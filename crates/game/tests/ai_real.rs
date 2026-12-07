@@ -829,26 +829,39 @@ fn renders_npcs_on_furniture() {
         let mut driver = fresh();
         let mut hour = from;
         let mut held: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
-        // Ticks each actor has moved while its graph stood in its idle.
+        // Ticks each actor has moved with no walk or run playing
+        // (standing, sitting or lying down), and where its feet were.
         let mut gliding: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
+        let mut feet: BTreeMap<GlobalFormId, Vec3> = BTreeMap::new();
         for _ in 0..60 * 15 * hours {
             tick(&mut driver, &mut hour);
             for a in driver.ai.actors() {
-                let idle = driver.animator(a.reference).is_some_and(|g| {
-                    g.clips().first().is_some_and(|c| {
-                        g.project()
-                            .animation_path(c.animation)
-                            .is_some_and(|p| p.ends_with("/mt_idle.hkx"))
+                let moved = feet
+                    .insert(a.reference, a.feet())
+                    .map_or(0.0, |f| f.distance(a.feet()) / DT);
+                let striding = driver.animator(a.reference).is_none_or(|g| {
+                    g.clips().iter().any(|c| {
+                        g.project().animation_path(c.animation).is_some_and(|p| {
+                            p.rsplit('/').next().is_some_and(|name| {
+                                ["walk", "run", "sprint", "jog"]
+                                    .iter()
+                                    .any(|w| name.contains(w))
+                            })
+                        })
                     })
                 });
                 let n = gliding.entry(a.reference).or_default();
-                *n = if idle && a.speed() > 40.0 { *n + 1 } else { 0 };
+                *n = if !striding && moved > 40.0 { *n + 1 } else { 0 };
                 assert!(
                     *n < 60,
-                    "{} {:?} glides in its idle at {:.0} units/s: {:?}",
+                    "{} {:?} glides at {moved:.0} units/s playing {:?}: {:?}",
                     bases_name(&world, &scene_records, a.reference),
                     a.reference,
-                    a.speed(),
+                    driver.animator(a.reference).map(|g| g
+                        .clips()
+                        .iter()
+                        .filter_map(|c| g.project().animation_path(c.animation))
+                        .collect::<Vec<_>>()),
                     driver.animator(a.reference).map(|g| g.states())
                 );
             }

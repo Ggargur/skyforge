@@ -94,11 +94,22 @@ fn machine(name: &str, states: Vec<State>, wildcard: Vec<Transition>) -> Node {
 /// furniture states (sitting, then a one-second exit clip that raises
 /// `IdleFurnitureExit` as it ends, which fades back to the default).
 fn project() -> Arc<Project> {
+    project_where(true)
+}
+
+/// [`project`], with a seated state that takes the exit event or (like a
+/// bed's getting-in states) does not.
+fn project_where(seated_takes_exit: bool) -> Arc<Project> {
+    let seated = if seated_takes_exit {
+        vec![on("IdleChairFrontExit", 4)]
+    } else {
+        vec![]
+    };
     let root = machine(
         "Root",
         vec![
             state(0, 1, vec![]),
-            state(3, 5, vec![on("IdleChairFrontExit", 4)]),
+            state(3, 5, seated),
             state(
                 4,
                 6,
@@ -291,6 +302,32 @@ fn walking_off_after_getting_up_starts_the_walk() {
         // The exit (1 s) and the fade back (0.2 s), then the walk.
         assert!((10..=16).contains(&walked), "{walked}");
     }
+}
+
+#[test]
+fn a_graph_that_never_gets_up_starts_over_standing() {
+    let p = project_where(false);
+    let mut a = Animator::new(p, 0.0);
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), SIT);
+    let mut t = 0.0;
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    while a.busy() {
+        assert_eq!(top(&a), SIT);
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < EXIT_TIMEOUT * 3.0, "never let go: {:?}", a.states());
+    }
+    assert!(t > EXIT_TIMEOUT, "{t}");
+    // Standing again, and walking off.
+    assert_eq!(top(&a), IDLE);
+    let mut feet = Vec3::ZERO;
+    for _ in 0..5 {
+        feet.x += 80.0 * DT;
+        a.update(feet, 0.0, 80.0, None, DT);
+    }
+    assert_eq!(top(&a), WALK);
 }
 
 #[test]

@@ -104,3 +104,30 @@ fn actors_walk_off_after_getting_up_from_furniture() {
         assert_eq!(top(&a), "mt_idle.hkx", "{:?}", a.states());
     }
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_leaving_a_bed_while_getting_in_walk_off() {
+    let Some(fresh) = animator() else { return };
+    for pose in [
+        (MarkerUse::Sleep, Side::Left, false),
+        (MarkerUse::Sleep, Side::Right, true),
+        (MarkerUse::Sit, Side::Front, false),
+    ] {
+        for frames in [1, 5, 30, 90, 150, 300, 450] {
+            let mut a = fresh.clone();
+            hold(&mut a, pose, frames as f32 * DT);
+            let (walking, busy) = leave(&mut a, true);
+            println!(
+                "{pose:?} left after {frames} frames: up in {busy:.2} s, walking after {walking:?}"
+            );
+            let walking = walking.unwrap_or_else(|| {
+                panic!(
+                    "{pose:?} after {frames} frames: never walked: {:?}",
+                    a.states()
+                )
+            });
+            assert!(walking < 16.0, "{pose:?} after {frames} frames: {walking}");
+        }
+    }
+}
