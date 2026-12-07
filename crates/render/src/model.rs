@@ -6,7 +6,7 @@ use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Mesh, Nif};
 use crate::error::Result;
 use crate::material::{Material, Shading};
 use crate::mesh::{Aabb, PackedMesh, pack_mesh};
-use crate::skin::ShapeSkin;
+use crate::skin::{MorphVertex, ShapeSkin};
 
 /// Objects named `EditorMarker` are editor-only helpers inside otherwise
 /// visible models (catapult `fireweaponmarker.nif`, `impactmarker01.nif`
@@ -288,13 +288,17 @@ impl Model {
             let Some(skin) = s.skin.as_mut() else {
                 continue;
             };
-            let pos = |m: &PackedMesh| -> Vec<glam::Vec3> {
+            let morph = |m: &PackedMesh| -> Vec<MorphVertex> {
                 m.vertices
                     .iter()
-                    .map(|v| glam::Vec3::from(v.position))
+                    .map(|v| MorphVertex {
+                        position: v.position.into(),
+                        normal: v.normal.into(),
+                        tangent: glam::Vec3::from_slice(&v.tangent[..3]),
+                    })
                     .collect()
             };
-            if skin.set_morph(&pos(&s.mesh), &pos(&o.mesh)) {
+            if skin.set_morph(&morph(&s.mesh), &morph(&o.mesh)) {
                 n += 1;
             }
         }

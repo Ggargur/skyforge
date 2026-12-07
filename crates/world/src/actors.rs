@@ -17,10 +17,22 @@
 //!   such level; the lowest level when none qualifies), and the entry is
 //!   chosen by a hash of the placed reference's FormID, so a reference
 //!   always looks the same and two bandits of one list may differ. Chance
-//!   none is ignored for actors; for outfit items the same hash decides
-//!   (`hash % 100 < chance`).
-//! * **Outfit.** The default outfit's items are worn in list order; an
-//!   item whose biped slots overlap an earlier item's is not worn.
+//!   none is ignored for actors; for outfit and inventory items the same
+//!   hash decides (`hash % 100 < chance`).
+//! * **Worn items.** The candidates are the default outfit's armors and
+//!   the armors of the inventory (`CNTO`, count above 0, leveled items
+//!   resolved like the outfit's), both from the NPC the "Use Inventory"
+//!   template flag names. NPCs wear the best armor they carry (UESP,
+//!   "Followers": the highest armor rating, clothing by value): the
+//!   candidates are taken by `DNAM` armor rating, then `DATA` value, then
+//!   outfit before inventory and list order, and one whose biped slots
+//!   overlap an armor already taken is not worn. The pick is greedy per
+//!   item: a multi-slot armor competes with its whole rating, so a
+//!   three-slot set rated 35 is worn over a cuirass rated 30 and boots
+//!   rated 10 (no public source says how the original weighs multi-slot
+//!   items). Shields in the inventory are worn like any armor
+//!   (TODO(unverified): the original equips a shield only with a
+//!   one-handed weapon).
 //! * **Addons.** Per worn `ARMO`, every `ARMA` that fits the actor's race
 //!   (`RNAM` or an additional race); when none does, those that fit the
 //!   race's armor race (`RACE` `RNAM`). The skin `ARMO` (`NPC_` `WNAM`,
@@ -65,13 +77,16 @@
 //!   graphs are checked.
 //!
 //! Unverified choices (not checked against the original): the leveled pick
-//! (the original rolls at random), [`PICK_LEVEL`], the first-wins rule for
-//! conflicting outfit items, the armor-race fallback order, applying the
+//! (the original rolls at random), [`PICK_LEVEL`], the fallback to the
+//! lowest level when no entry is at or below it (the original may spawn
+//! nothing), ignoring `LVLD` chance none for leveled actors, the equip
+//! order (rating, value, outfit first; ties and multi-slot items are not
+//! documented), the armor-race fallback order, applying the
 //! race height on top of `NAM6`, and the partition-to-slot mapping (see the
 //! renderer's `actor` module), the head part defaults (which types the race
 //! supplies), the armor addon priority tie-break and the female to male
-//! model fallback of addons (see [`fitting_addons`]). Inventory armor beyond
-//! the outfit is not assembled yet.
+//! model fallback of addons (see [`fitting_addons`]). Weapons in the
+//! inventory are not drawn.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -118,6 +133,8 @@ pub struct NpcInfo {
     pub face_morphs: Option<[f32; sky_records::actors::FACE_MORPH_COUNT]>,
     /// `PKID` AI packages, in priority order.
     pub packages: Vec<GlobalFormId>,
+    /// `CNTO` inventory: item (an `ARMO`, `LVLI`, weapon, ...) and count.
+    pub inventory: Vec<(GlobalFormId, i32)>,
 }
 
 /// A `RACE`, reduced.
@@ -146,6 +163,10 @@ pub struct RaceInfo {
 pub struct ArmorInfo {
     pub slots: u32,
     pub addons: Vec<GlobalFormId>,
+    /// `DNAM` armor rating, times 100 (0 for clothing).
+    pub rating: i32,
+    /// `DATA` value in gold.
+    pub value: i32,
 }
 
 /// An `ARMA`, reduced.
@@ -437,6 +458,28 @@ fn armors_of(
     }
 }
 
+/// What an actor wears of `armors` (outfit items first, then inventory,
+/// each in list order): the highest armor rating first, then the highest
+/// value, then the earliest; an armor whose slots overlap one already
+/// worn is not worn. Returned in list order.
+fn equip(armors: Vec<ArmorInfo>) -> Vec<ArmorInfo> {
+    let mut order: Vec<usize> = (0..armors.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse((armors[i].rating, armors[i].value)));
+    let mut taken = vec![false; armors.len()];
+    let mut slots = 0u32;
+    for i in order {
+        if armors[i].slots & slots == 0 {
+            slots |= armors[i].slots;
+            taken[i] = true;
+        }
+    }
+    armors
+        .into_iter()
+        .zip(taken)
+        .filter_map(|(a, t)| t.then_some(a))
+        .collect()
+}
+
 /// The addons of `armor` that fit `race`, else those that fit its armor
 /// race. Of two fitting addons whose biped slots overlap, the one with the
 /// higher `DNAM` priority for the sex is kept (the first of equal ones):
@@ -526,24 +569,23 @@ pub fn resolve_appearance(
     })
     .flatten();
 
-    // Worn items, first come first served per slot.
+    // Worn items: the outfit's and the inventory's armor, the best per
+    // slot (see the module docs).
     let items: Vec<GlobalFormId> = match stock.outfit.and_then(|o| db.form(o)) {
         Some(Form::Outfit(items)) => items,
         _ => Vec::new(),
     };
-    let mut worn: Vec<ArmorInfo> = Vec::new();
-    let mut worn_slots = 0u32;
     let mut armors = Vec::new();
     for item in items {
         armors_of(db, item, seed, 0, &mut armors);
     }
-    for a in armors {
-        if a.slots & worn_slots != 0 {
-            continue;
+    for &(item, count) in &stock.inventory {
+        if count > 0 {
+            armors_of(db, item, seed, 0, &mut armors);
         }
-        worn_slots |= a.slots;
-        worn.push(a);
     }
+    let worn = equip(armors);
+    let worn_slots = worn.iter().fold(0, |s, a| s | a.slots);
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
@@ -816,6 +858,11 @@ impl World<'_> {
                         skin_tone: n.texture_lighting,
                         face_morphs: n.face_morphs,
                         packages: resolve_all(&n.packages),
+                        inventory: n
+                            .inventory
+                            .iter()
+                            .filter_map(|i| Some((resolve(i.item)?, i.count)))
+                            .collect(),
                     })
                 }
                 b"HDPT" => {
@@ -879,6 +926,8 @@ impl World<'_> {
                     Form::Armor(ArmorInfo {
                         slots: a.body.map_or(0, |b| b.slots),
                         addons: resolve_all(&a.addons),
+                        rating: a.armor_rating.unwrap_or(0),
+                        value: a.data.map_or(0, |d| d.value),
                     })
                 }
                 b"ARMA" => {

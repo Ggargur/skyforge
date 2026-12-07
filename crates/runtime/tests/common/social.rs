@@ -17,6 +17,7 @@ pub const GUARD_NPC: u32 = 0x820;
 pub const GHOST_NPC: u32 = 0x821;
 pub const SCALER_NPC: u32 = 0x822;
 pub const PAL_NPC: u32 = 0x823;
+pub const HERO_NPC: u32 = 0x824;
 pub const PLAYER_NPC: u32 = 0x7;
 pub const WATCH_BASE: u32 = 0x830;
 pub const SPELL: u32 = 0x840;
@@ -36,6 +37,7 @@ pub const GUARD: u32 = 0xA10;
 pub const GHOST: u32 = 0xA11;
 pub const SCALER: u32 = 0xA12;
 pub const PAL: u32 = 0xA13;
+pub const HERO: u32 = 0xA14;
 pub const LOCKED_DOOR: u32 = 0xA20;
 pub const PLAIN_DOOR: u32 = 0xA21;
 pub const STATIC_REF: u32 = 0xA22;
@@ -130,7 +132,8 @@ pub fn plugin() -> Vec<u8> {
         GUARD_NPC,
         &[
             edid("Guard"),
-            acbs(0, 7, 1, 0),
+            // Protected: only the player kills it.
+            acbs(0x800, 7, 1, 0),
             snam(FACT_A, 2),
             sub(b"SPLO", &u32s(&[SPELL])),
         ]
@@ -142,14 +145,21 @@ pub fn plugin() -> Vec<u8> {
         GHOST_NPC,
         &[edid("Ghost"), acbs(0x2000_0000, 1, 1, 0)].concat(),
     ));
-    // Level multiplier 2.5 (stored x1000), at least level 3.
+    // Essential; level multiplier 2.5 (stored x1000), at least level 3.
     npcs.extend(record(
         b"NPC_",
         0,
         SCALER_NPC,
-        &[edid("Scaler"), acbs(0x80, 2500, 3, 0)].concat(),
+        &[edid("Scaler"), acbs(0x82, 2500, 3, 0)].concat(),
     ));
     npcs.extend(record(b"NPC_", 0, PAL_NPC, &edid("Pal")));
+    // Essential and unique.
+    npcs.extend(record(
+        b"NPC_",
+        0,
+        HERO_NPC,
+        &[edid("Hero"), acbs(0x22, 5, 1, 0)].concat(),
+    ));
     npcs.extend(record(
         b"NPC_",
         0,
@@ -229,6 +239,7 @@ pub fn plugin() -> Vec<u8> {
         placed(b"ACHR", GHOST, p | STARTS_DEAD, GHOST_NPC, &[]),
         placed(b"ACHR", SCALER, p, SCALER_NPC, &[]),
         placed(b"ACHR", PAL, p, PAL_NPC, &[]),
+        placed(b"ACHR", HERO, p, HERO_NPC, &[]),
         placed(
             b"REFR",
             LOCKED_DOOR,

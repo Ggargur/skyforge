@@ -365,14 +365,20 @@ impl SkinnedPass {
     }
 
     fn set_palette(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bones: &[glam::Mat4]) {
+        let limit =
+            device.limits().max_storage_buffer_binding_size / size_of::<glam::Mat4>() as u64;
         let need = bones.len() as u64;
-        if need > self.palette_capacity {
-            self.palette_capacity = need.next_power_of_two();
+        let capacity = palette_capacity(self.palette_capacity, need, limit);
+        if capacity != self.palette_capacity {
+            self.palette_capacity = capacity;
             self.palette = Self::palette_buffer(device, self.palette_capacity);
             self.palette_group = Self::palette_group(device, &self.palette_layout, &self.palette);
         }
-        if need > 0 {
-            queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(bones));
+        // Bones past the binding limit are dropped (their draws read the
+        // last bones; robust access keeps it in bounds).
+        let n = need.min(self.palette_capacity) as usize;
+        if n > 0 {
+            queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(&bones[..n]));
         }
     }
 
@@ -1174,6 +1180,20 @@ impl Offscreen {
     }
 }
 
+/// Bone palette size (in matrices) for `need` bones: grows to the next
+/// power of two, shrinks once a quarter of it would do (never below the
+/// initial 256), and never passes the storage-binding `limit`.
+fn palette_capacity(current: u64, need: u64, limit: u64) -> u64 {
+    const MIN: u64 = 256;
+    let fit = need.next_power_of_two().max(MIN);
+    let want = if need > current || (current > MIN && need * 4 <= current) {
+        fit
+    } else {
+        current
+    };
+    want.min(limit.max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1230,5 +1250,21 @@ mod tests {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");
         }
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::palette_capacity;
+
+    #[test]
+    fn the_palette_grows_shrinks_and_stays_under_the_binding_limit() {
+        let big = u64::MAX;
+        assert_eq!(palette_capacity(256, 10, big), 256);
+        assert_eq!(palette_capacity(256, 300, big), 512);
+        assert_eq!(palette_capacity(4096, 2000, big), 4096, "no churn");
+        assert_eq!(palette_capacity(4096, 1000, big), 1024, "shrinks");
+        assert_eq!(palette_capacity(512, 0, big), 256);
+        assert_eq!(palette_capacity(256, 9000, 2048), 2048, "binding limit");
     }
 }

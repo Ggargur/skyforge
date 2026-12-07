@@ -94,6 +94,9 @@ pub(crate) struct RefState {
     pub crime_faction: Option<GlobalFormId>,
     /// An `ACHR` that starts dead.
     pub starts_dead: bool,
+    /// Dead now: it started dead, or a script killed it (`Kill`), and no
+    /// script brought it back (`Resurrect`).
+    pub dead: bool,
     /// `XLCN` else `XLRL`, each only when it is a location.
     pub editor_location: Option<GlobalFormId>,
     /// `XLRT`: location ref types.
@@ -134,6 +137,7 @@ impl RefState {
             ignores_friendly_hits: false,
             crime_faction: None,
             starts_dead: false,
+            dead: false,
             editor_location: None,
             ref_types: Vec::new(),
             linked: Vec::new(),
@@ -158,6 +162,12 @@ pub(crate) enum Command {
     /// The quest started: attach its alias scripts (and reset its own
     /// scripts when `reset`), then send `OnInit`.
     QuestStarted { quest: GlobalFormId, reset: bool },
+    /// An actor died (`Kill`, `KillSilent`): `OnDying` then `OnDeath`
+    /// to its scripts, with the killer.
+    Died {
+        actor: GlobalFormId,
+        killer: Option<GlobalFormId>,
+    },
     /// `Activate`: the default processing (ignoring `BlockActivation`
     /// when `default_only`), and unless `default_only` `OnActivate`
     /// to the target's scripts.
@@ -642,6 +652,7 @@ impl State {
                 ignores_friendly_hits: false,
                 crime_faction: None,
                 starts_dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
+                dead: info.signature.0 == *b"ACHR" && info.flags & FLAG_STARTS_DEAD != 0,
                 editor_location: None,
                 ref_types: p
                     .location_ref_types
@@ -694,6 +705,7 @@ impl State {
                 ignores_friendly_hits: false,
                 crime_faction: None,
                 starts_dead: false,
+                dead: false,
                 editor_location: None,
                 ref_types: Vec::new(),
                 linked: Vec::new(),

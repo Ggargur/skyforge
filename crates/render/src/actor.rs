@@ -10,6 +10,17 @@
 //! skeleton and a part are resident builds that part's bone palettes; the
 //! frame only copies the finished draws and, for animated actors, poses
 //! the skeleton and rewrites the palette ([`crate::Scene::set_animation_time`]).
+//!
+//! # Dead actors
+//!
+//! A dead actor ([`ActorRecipe::dead`]) lies on its back where it is
+//! placed: its draw is turned by [`dead_pose`] and posed once with the
+//! first frame of its idle (arms down; the rest pose without a rig), and
+//! never animated again. The original lies ragdolled: a corpse placed in
+//! the editor carries the pose its ragdoll settled in (`ACHR` `XRGD`, on
+//! 993 of the 1043 vanilla interior corpses), which is not read yet.
+//! TODO(unverified): lying on the back, centred on the placement, and the
+//! idle's first frame stand in for that pose.
 
 use sky_hkx::graph::{ClipSample, MAX_CLIPS};
 use sky_vfs::normalize_path;
@@ -17,7 +28,7 @@ use sky_vfs::normalize_path;
 use crate::material::texture_path;
 
 /// One skinned NIF of an actor.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActorPart {
     /// `meshes/...` path.
     pub model: String,
@@ -114,8 +125,24 @@ impl ClipMix {
     }
 }
 
+/// Height (model units, before the actor's scale) around which a dead
+/// actor is turned to lie down: about the pelvis, so the body lies
+/// centred on its placement.
+pub const DEAD_PIVOT: f32 = 64.0;
+/// How far a lying body's spine is raised off the floor (model units):
+/// about the depth of the back behind the spine.
+pub const DEAD_LIFT: f32 = 12.0;
+
+/// Model-space turn of a dead actor (see the module docs): the body, which
+/// stands along +z facing +y, lies along -y facing up, its pelvis over
+/// the placement and its back on the floor.
+pub fn dead_pose() -> glam::Mat4 {
+    glam::Mat4::from_translation(glam::Vec3::new(0.0, DEAD_PIVOT, DEAD_LIFT))
+        * glam::Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+}
+
 /// What an actor is made of.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActorRecipe {
     /// Skeleton NIF path.
     pub skeleton: String,
@@ -130,6 +157,9 @@ pub struct ActorRecipe {
     /// Hair colour for hair, beard and eyebrow shapes; `None` keeps the
     /// colour their NIF carries (FaceGen heads bake it in).
     pub hair_color: Option<[f32; 3]>,
+    /// The actor is dead: drawn lying down, not animated (see
+    /// [`dead_pose`]).
+    pub dead: bool,
 }
 
 impl ActorRecipe {
@@ -168,6 +198,7 @@ impl ActorRecipe {
             }),
             skin_tone: self.skin_tone,
             hair_color: self.hair_color,
+            dead: self.dead,
         }
     }
 }
@@ -175,6 +206,29 @@ impl ActorRecipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn a_dead_actor_lies_on_its_back_centred_on_its_placement() {
+        let m = dead_pose();
+        let feet = m.transform_point3(Vec3::ZERO);
+        let pelvis = m.transform_point3(Vec3::Z * DEAD_PIVOT);
+        let head = m.transform_point3(Vec3::Z * 120.0);
+        for p in [feet, pelvis, head] {
+            assert!((p.z - DEAD_LIFT).abs() < 1e-3, "flat: {p}");
+            assert!(p.x.abs() < 1e-3);
+        }
+        assert!(
+            pelvis.truncate().length() < 1e-3,
+            "pelvis over the placement"
+        );
+        assert!(feet.y > 0.0 && head.y < 0.0, "head where its back was");
+        // The face (+y) looks up; the back (-y, a hand deep) is on the floor.
+        let up = m.transform_vector3(Vec3::Y);
+        assert!((up - Vec3::Z).length() < 1e-5, "{up}");
+        let back = m.transform_point3(Vec3::new(0.0, -DEAD_LIFT, DEAD_PIVOT));
+        assert!(back.z.abs() < 1e-3, "{back}");
+    }
 
     #[test]
     fn normalized_lowercases_paths() {
@@ -193,6 +247,7 @@ mod tests {
             }),
             skin_tone: Some([0.5, 0.4, 0.3]),
             hair_color: None,
+            dead: true,
         };
         let n = r.normalized();
         let a = n.animation.as_ref().unwrap();

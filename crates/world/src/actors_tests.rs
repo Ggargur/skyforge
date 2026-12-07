@@ -79,6 +79,7 @@ fn world() -> Db {
         Form::Armor(ArmorInfo {
             slots: slot(32) | slot(33) | slot(37),
             addons: vec![BODY_AA, HANDS_AA, FEET_AA],
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(BODY_AA, addon(slot(32), DEFAULT_RACE, "body"));
@@ -139,6 +140,7 @@ fn worn_armor_masks_the_skin_and_hides_other_slots() {
         Form::Armor(ArmorInfo {
             slots: slot(32),
             addons: vec![id(0x201)],
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(id(0x201), addon(slot(32), NORD, "cuirass"));
@@ -147,6 +149,7 @@ fn worn_armor_masks_the_skin_and_hides_other_slots() {
         Form::Armor(ArmorInfo {
             slots: slot(31),
             addons: vec![id(0x211)],
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(id(0x211), addon(slot(31), NORD, "helmet"));
@@ -193,6 +196,7 @@ fn an_addons_alternate_textures_retexture_its_named_shapes() {
         Form::Armor(ArmorInfo {
             slots: slot(32),
             addons: vec![id(0x201)],
+            ..ArmorInfo::default()
         }),
     );
     let Form::Addon(mut aa) = addon(slot(32), NORD, "cuirass") else {
@@ -238,6 +242,7 @@ fn conflicting_outfit_items_first_one_wins() {
             Form::Armor(ArmorInfo {
                 slots: slot(32),
                 addons: vec![id(n + 1)],
+                ..ArmorInfo::default()
             }),
         );
         db.0.insert(id(n + 1), addon(slot(32), NORD, model));
@@ -257,6 +262,7 @@ fn addons_match_the_race_then_the_armor_race() {
     let boots = ArmorInfo {
         slots: slot(37),
         addons: vec![id(0x401), id(0x402)],
+        ..ArmorInfo::default()
     };
     db.0.insert(id(0x400), Form::Armor(boots.clone()));
     db.0.insert(id(0x401), addon(slot(37), DEFAULT_RACE, "boots_default"));
@@ -291,6 +297,7 @@ fn traits_and_inventory_come_from_their_templates() {
         Form::Armor(ArmorInfo {
             slots: slot(32),
             addons: vec![id(0x211)],
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(id(0x211), addon(slot(32), DEFAULT_RACE, "robe"));
@@ -424,6 +431,7 @@ fn a_use_all_leveled_list_wears_every_entry_nested_lists_too() {
             Form::Armor(ArmorInfo {
                 slots: slot(s),
                 addons: vec![id(n + 1)],
+                ..ArmorInfo::default()
             }),
         );
         db.0.insert(id(n + 1), addon(slot(s), NORD, name));
@@ -478,6 +486,7 @@ fn outfit_leveled_items_honour_chance_none_by_seed() {
         Form::Armor(ArmorInfo {
             slots: slot(31),
             addons: vec![id(0x211)],
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(id(0x211), addon(slot(31), NORD, "hood"));
@@ -777,6 +786,7 @@ fn head_parts_come_from_the_traits_source_and_hide_under_helmets() {
         Form::Armor(ArmorInfo {
             slots: slot(31),
             addons: vec![id(0x211)],
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(id(0x211), addon(slot(31), NORD, "helmet"));
@@ -825,6 +835,7 @@ fn overlapping_addons_of_one_armor_keep_the_higher_priority() {
     let armor = ArmorInfo {
         slots: slot(32),
         addons: vec![id(0x401), id(0x402), id(0x403)],
+        ..ArmorInfo::default()
     };
     db.0.insert(id(0x400), Form::Armor(armor.clone()));
     let mk = |slots, priority, model: &str| {
@@ -852,4 +863,129 @@ fn overlapping_addons_of_one_armor_keep_the_higher_priority() {
     // Equal priority: the first one stays.
     db.0.insert(id(0x402), mk(slot(32), [1, 9], "same"));
     assert_eq!(names(&db, 0), ["meshes/low.nif", "meshes/other_slot.nif"]);
+}
+
+/// An armor `n` for `slots` with one Nord addon `n + 1` drawing `model`.
+fn armor(db: &mut Db, n: u64, slots: u32, model: &str, rating: i32, value: i32) {
+    db.0.insert(
+        id(n),
+        Form::Armor(ArmorInfo {
+            slots,
+            addons: vec![id(n + 1)],
+            rating,
+            value,
+        }),
+    );
+    db.0.insert(id(n + 1), addon(slots, NORD, model));
+}
+
+fn set_npc(db: &mut Db, f: impl FnOnce(&mut NpcInfo)) {
+    if let Some(Form::Npc(n)) = db.0.get_mut(&id(0x100)) {
+        f(n);
+    }
+}
+
+#[test]
+fn inventory_armor_is_worn_without_an_outfit() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(32), "cuirass", 2500, 100);
+    armor(&mut db, 0x210, slot(31), "helmet", 1500, 60);
+    set_npc(&mut db, |n| {
+        n.inventory = vec![(id(0x200), 1), (id(0x210), 1)];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let m = models(&a);
+    assert!(m.contains(&"meshes/cuirass_1.nif"), "{m:?}");
+    assert!(m.contains(&"meshes/helmet_1.nif"), "{m:?}");
+    assert!(
+        !m.contains(&"meshes/body_1.nif"),
+        "the cuirass covers the body"
+    );
+}
+
+#[test]
+fn the_best_armor_per_slot_wins_over_outfit_clothes() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(32), "clothes", 0, 5);
+    armor(&mut db, 0x210, slot(37), "shoes", 0, 2);
+    armor(&mut db, 0x220, slot(32), "cuirass", 2500, 100);
+    armor(&mut db, 0x230, slot(32) | slot(37), "robe", 0, 500);
+    db.0.insert(id(0x300), Form::Outfit(vec![id(0x200), id(0x210)]));
+    set_npc(&mut db, |n| {
+        n.outfit = Some(id(0x300));
+        n.inventory = vec![(id(0x230), 1), (id(0x220), 1)];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let m = models(&a);
+    assert!(m.contains(&"meshes/cuirass_1.nif"), "rating wins: {m:?}");
+    assert!(
+        m.contains(&"meshes/shoes_1.nif"),
+        "the outfit keeps the rest"
+    );
+    assert!(!m.contains(&"meshes/clothes_1.nif"));
+    assert!(
+        !m.contains(&"meshes/robe_1.nif"),
+        "clothing never beats armor in a slot it shares"
+    );
+}
+
+#[test]
+fn clothing_ties_go_to_the_more_valuable_then_the_outfit() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(32), "rags", 0, 1);
+    armor(&mut db, 0x210, slot(32), "fine", 0, 100);
+    armor(&mut db, 0x220, slot(31), "hood", 0, 10);
+    armor(&mut db, 0x230, slot(31), "cap", 0, 10);
+    db.0.insert(id(0x300), Form::Outfit(vec![id(0x200), id(0x220)]));
+    set_npc(&mut db, |n| {
+        n.outfit = Some(id(0x300));
+        n.inventory = vec![(id(0x210), 1), (id(0x230), 1)];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let m = models(&a);
+    assert!(m.contains(&"meshes/fine_1.nif"), "{m:?}");
+    assert!(m.contains(&"meshes/hood_1.nif"), "equal: the outfit's");
+    assert!(!m.contains(&"meshes/rags_1.nif") && !m.contains(&"meshes/cap_1.nif"));
+}
+
+#[test]
+fn inventory_leveled_items_resolve_and_empty_stacks_are_skipped() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(32), "cuirass", 2000, 50);
+    armor(&mut db, 0x210, slot(31), "helmet", 1000, 50);
+    db.0.insert(
+        id(0x220),
+        Form::LeveledItem(LeveledInfo {
+            flags: 0,
+            chance_none: 0,
+            entries: vec![(1, id(0x200))],
+        }),
+    );
+    set_npc(&mut db, |n| {
+        n.inventory = vec![(id(0x220), 1), (id(0x210), 0)];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let m = models(&a);
+    assert!(m.contains(&"meshes/cuirass_1.nif"), "{m:?}");
+    assert!(
+        !m.contains(&"meshes/helmet_1.nif"),
+        "a count of 0 holds none"
+    );
+}
+
+#[test]
+fn inventory_comes_from_the_inventory_template() {
+    let mut db = world();
+    armor(&mut db, 0x200, slot(32), "cuirass", 2000, 50);
+    set_npc(&mut db, |n| n.inventory = vec![(id(0x200), 1)]);
+    let mut child = npc(NORD);
+    child.template = Some(id(0x100));
+    child.template_flags = template_flags::INVENTORY;
+    db.0.insert(id(0x500), Form::Npc(child.clone()));
+    let a = resolve_appearance(&db, id(0x500), 0).unwrap();
+    assert!(models(&a).contains(&"meshes/cuirass_1.nif"));
+    child.template_flags = 0;
+    db.0.insert(id(0x500), Form::Npc(child));
+    let a = resolve_appearance(&db, id(0x500), 0).unwrap();
+    assert!(!models(&a).contains(&"meshes/cuirass_1.nif"));
 }

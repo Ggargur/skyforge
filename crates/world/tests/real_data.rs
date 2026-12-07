@@ -489,3 +489,43 @@ fn actors_without_facegen_get_head_parts() {
         }
     }
 }
+
+/// Vanilla places corpses as `ACHR`s flagged "starts dead"; most carry
+/// their ragdoll's pose (`XRGD`).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn some_vanilla_actors_start_dead() {
+    let dir = data_dir();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let mut edids: Vec<&str> = world.interior_edids().collect();
+    edids.sort_unstable();
+    let (mut dead, mut with_pose) = (0usize, 0usize);
+    let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    for edid in &edids {
+        let Ok(scene) = world.interior(edid) else {
+            continue;
+        };
+        for a in scene.actors.iter().filter(|a| a.flags.starts_dead) {
+            dead += 1;
+            let Some(Ok(rec)) = world.record(a.reference) else {
+                continue;
+            };
+            let xrgd = rec
+                .subrecords()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .find(|s| &s.signature.0 == b"XRGD")
+                .map(|s| s.data.len());
+            if let Some(n) = xrgd {
+                with_pose += 1;
+                *sizes.entry(n).or_default() += 1;
+            }
+            if dead <= 10 {
+                println!("{edid}: {:?} base {:?} XRGD {xrgd:?}", a.reference, a.base);
+            }
+        }
+    }
+    println!("{dead} dead actors, {with_pose} with XRGD; sizes {sizes:?}");
+    assert!(dead > 50, "{dead}");
+}

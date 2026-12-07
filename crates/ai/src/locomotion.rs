@@ -62,6 +62,9 @@ pub struct Mover {
     window_start: f32,
     window: f32,
     repaths: u32,
+    /// The stuck rule fired in the last window and no window of progress
+    /// has passed since.
+    stuck: bool,
     arrived: bool,
 }
 
@@ -76,12 +79,20 @@ impl Mover {
             window_start: f32::MAX,
             window: 0.0,
             repaths: 0,
+            stuck: false,
             arrived: false,
         }
     }
 
     pub fn arrived(&self) -> bool {
         self.arrived
+    }
+
+    /// Whether the actor is stalled: the stuck rule fired and no
+    /// [`STUCK_TIME`] window of progress has passed since (it may then
+    /// squeeze past other actors).
+    pub fn was_stuck(&self) -> bool {
+        self.stuck
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -148,6 +159,8 @@ impl Mover {
             let progress = self.window_start - d;
             self.window = 0.0;
             self.window_start = d;
+            // A window of progress ends a stall.
+            self.stuck = progress < STUCK_PROGRESS;
             if progress < STUCK_PROGRESS {
                 self.path = None;
                 self.repaths += 1;
@@ -304,6 +317,34 @@ mod tests {
         assert_eq!(last, Steer::Stop);
         assert!(m.arrived());
         assert!(at.distance(goal) <= 16.0 + 2.0);
+    }
+
+    /// A stall marks the mover stuck until a window of progress passes.
+    #[test]
+    fn a_stall_ends_with_progress() {
+        let mut m = Mover::new(Vec3::new(2000.0, 0.0, 0.0), Gait::Walk, 16.0);
+        let p = path(&[[2000.0, 0.0, 0.0]]);
+        let dt = 1.0 / 60.0;
+        let mut at = Vec3::ZERO;
+        // Blocked until the stuck rule fires.
+        for _ in 0..(3.0 * STUCK_TIME / dt) as usize {
+            if m.steer(at, dt) == Steer::Repath {
+                m.set_path(p.clone());
+            }
+            if m.was_stuck() {
+                break;
+            }
+        }
+        assert!(m.was_stuck());
+        // Free again: walking on clears it within a window or two.
+        for _ in 0..(2.5 * STUCK_TIME / dt) as usize {
+            match m.steer(at, dt) {
+                Steer::Repath => m.set_path(p.clone()),
+                Steer::Go { direction, .. } => at += direction.extend(0.0) * 100.0 * dt,
+                s => panic!("{s:?}"),
+            }
+        }
+        assert!(!m.was_stuck(), "progress ends the stall");
     }
 
     #[test]

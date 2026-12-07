@@ -258,6 +258,8 @@ pub struct WorldStats {
     pub peak_active_bodies: usize,
     /// Trigger volumes.
     pub sensors: usize,
+    /// Character capsules ([`CollisionWorld::set_actor`]).
+    pub actors: usize,
     pub steps: u64,
     /// Step time percentiles over the recent steps.
     pub step_p50: Duration,
@@ -383,6 +385,17 @@ pub struct CollisionWorld {
     events: Vec<TriggerEvent>,
     /// Occupant to the triggers it is inside.
     inside: HashMap<u64, HashSet<u64>>,
+    /// Character capsules by key.
+    actors: HashMap<u64, ActorCapsule>,
+}
+
+/// A character's capsule (see [`CollisionWorld::set_actor`]).
+struct ActorCapsule {
+    handle: ColliderHandle,
+    /// Game units.
+    feet: Vec3,
+    radius: f32,
+    height: f32,
 }
 
 fn pose_of(xf: &Mat4) -> (Pose, f32, Vec3) {
@@ -410,6 +423,24 @@ fn drawn(a: &Pose, b: &Pose, alpha: f32, scale: f32) -> Mat4 {
 /// Set in the `user_data` of a landscape collider, whose low bits are the
 /// cell's key (instance colliders carry just their key).
 const TERRAIN_TAG: u128 = 1 << 64;
+/// Set in the `user_data` of a character capsule, whose low bits are the
+/// character's key.
+const ACTOR_TAG: u128 = 1 << 65;
+
+fn is_actor(c: &Collider) -> bool {
+    c.user_data & ACTOR_TAG != 0
+}
+
+/// The shape and centre (Havok units) of a capsule standing at `feet`.
+fn capsule(feet: Vec3, radius: f32, height: f32) -> (SharedShape, Pose) {
+    let r = to_havok(radius).max(0.01);
+    let half = (to_havok(height) * 0.5 - r).max(0.0);
+    let centre = havok_point(feet) + Vector::new(0.0, 0.0, to_havok(height) * 0.5);
+    (
+        SharedShape::capsule_z(half, r),
+        Pose::from_translation(centre),
+    )
+}
 
 fn solid(shape: SharedShape, friction: f32, restitution: f32) -> ColliderBuilder {
     ColliderBuilder::new(shape)
@@ -421,6 +452,15 @@ fn solid(shape: SharedShape, friction: f32, restitution: f32) -> ColliderBuilder
 
 fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled()
+}
+
+fn is_solid_world(_: ColliderHandle, c: &Collider) -> bool {
+    c.is_enabled() && !is_actor(c)
+}
+
+/// The world and the player's capsule (not other actors').
+fn is_world_or_player(_: ColliderHandle, c: &Collider) -> bool {
+    c.is_enabled() && (!is_actor(c) || c.user_data == ACTOR_TAG | u128::from(PLAYER))
 }
 
 impl CollisionWorld {
@@ -463,6 +503,7 @@ impl CollisionWorld {
             peak_active: 0,
             events: Vec::new(),
             inside: HashMap::new(),
+            actors: HashMap::new(),
         }
     }
 
@@ -1444,14 +1485,132 @@ impl CollisionWorld {
         Some(nearest.map(to_game))
     }
 
-    /// The scene queries for a character (sensors and disabled colliders
-    /// excluded).
+    /// The scene queries for the world itself: sensors, disabled colliders
+    /// and character capsules excluded (the ground under a character is
+    /// never another character).
     pub fn queries(&self) -> QueryPipeline<'_> {
         self.physics.query_pipeline_with_filter(
             QueryFilter::default()
                 .exclude_sensors()
-                .predicate(&is_enabled),
+                .predicate(&is_solid_world),
         )
+    }
+
+    /// The scene queries for moving the character `me`: the world and the
+    /// other characters' capsules (sensors, disabled colliders and `me`'s
+    /// own capsule excluded).
+    pub fn character_queries(&self, me: Option<u64>) -> QueryPipeline<'_> {
+        let mut filter = QueryFilter::default()
+            .exclude_sensors()
+            .predicate(&is_enabled);
+        if let Some(own) = me.and_then(|k| self.actors.get(&k)) {
+            filter = filter.exclude_collider(own.handle);
+        }
+        self.physics.query_pipeline_with_filter(filter)
+    }
+
+    /// [`CollisionWorld::character_queries`] for an actor squeezing past
+    /// others: the world and the player's capsule only.
+    pub fn squeeze_queries(&self) -> QueryPipeline<'_> {
+        self.physics.query_pipeline_with_filter(
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&is_world_or_player),
+        )
+    }
+
+    /// Places the capsule of the character `key` (an actor, the player)
+    /// with its feet at `feet` (game units): other characters do not walk
+    /// through it ([`CollisionWorld::character_queries`]). Adds it, or
+    /// moves and resizes the one there. The capsule takes no part in the
+    /// simulation: clutter and triggers ignore it, and so do
+    /// [`CollisionWorld::queries`].
+    pub fn set_actor(&mut self, key: u64, feet: Vec3, radius: f32, height: f32) {
+        let (shape, pose) = capsule(feet, radius, height);
+        let handle = match self.actors.get(&key) {
+            Some(a) if a.radius == radius && a.height == height => {
+                if let Some(c) = self.physics.colliders.get_mut(a.handle) {
+                    c.set_position(pose);
+                }
+                a.handle
+            }
+            other => {
+                if let Some(old) = other.map(|a| a.handle) {
+                    self.physics.remove_collider(old);
+                }
+                let c = ColliderBuilder::new(shape)
+                    .position(pose)
+                    // Nothing in the simulation touches it: only the
+                    // characters' queries find it.
+                    .collision_groups(InteractionGroups::none())
+                    .user_data(ACTOR_TAG | u128::from(key))
+                    .build();
+                self.physics.insert_collider(c, None)
+            }
+        };
+        self.refresh_aabb(handle);
+        self.actors.insert(
+            key,
+            ActorCapsule {
+                handle,
+                feet,
+                radius,
+                height,
+            },
+        );
+    }
+
+    /// Moves the capsule of `key` to `feet`; false (nothing done) when it
+    /// has none.
+    pub fn move_actor(&mut self, key: u64, feet: Vec3) -> bool {
+        let Some(a) = self.actors.get_mut(&key) else {
+            return false;
+        };
+        if a.feet == feet {
+            return true;
+        }
+        a.feet = feet;
+        let (_, pose) = capsule(feet, a.radius, a.height);
+        let handle = a.handle;
+        if let Some(c) = self.physics.colliders.get_mut(handle) {
+            c.set_position(pose);
+        }
+        self.refresh_aabb(handle);
+        true
+    }
+
+    /// Takes out the capsule of `key` (the actor left, died, or the player
+    /// took the free camera).
+    pub fn remove_actor(&mut self, key: u64) {
+        if let Some(a) = self.actors.remove(&key) {
+            self.physics.remove_collider(a.handle);
+        }
+    }
+
+    /// Where the capsule of `key` stands, if it has one.
+    pub fn actor_feet(&self, key: u64) -> Option<Vec3> {
+        self.actors.get(&key).map(|a| a.feet)
+    }
+
+    /// The radius (game units) of the capsule of `key`, if it has one.
+    pub fn actor_radius(&self, key: u64) -> Option<f32> {
+        self.actors.get(&key).map(|a| a.radius)
+    }
+
+    /// Puts a moved collider's bounds in the broad phase at once, so the
+    /// queries of this same step see it where it is (the step would only
+    /// do it on its next update).
+    fn refresh_aabb(&mut self, handle: ColliderHandle) {
+        let Some(aabb) = self
+            .physics
+            .colliders
+            .get(handle)
+            .map(Collider::compute_aabb)
+        else {
+            return;
+        };
+        let params = self.physics.integration_parameters;
+        self.physics.broad_phase.set_aabb(&params, handle, aabb);
     }
 
     /// Height (game units) of the first surface straight below `from`
@@ -1524,6 +1683,7 @@ impl CollisionWorld {
             active_bodies: self.active_now,
             peak_active_bodies: self.peak_active,
             sensors: self.entries.iter().filter(|e| e.sensor.is_some()).count(),
+            actors: self.actors.len(),
             steps: self.steps,
             step_p50: pct(0.5),
             step_p99: pct(0.99),

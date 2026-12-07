@@ -421,6 +421,51 @@ fn locks_open_state_destruction_and_editor_location() {
 }
 
 #[test]
+fn kill_and_resurrect_change_is_dead_and_report_the_actor() {
+    let (mut rt, log) = booted();
+    rt.take_changed_references();
+    let actor = |l| obj(l, "Actor");
+    let dead = |rt: &mut Runtime, l| flag(call(rt, actor(l), "IsDead", vec![]));
+    assert!(!dead(&mut rt, GUARD));
+    // Protected: others (or no one) cannot kill it, the player can.
+    call(&mut rt, actor(GUARD), "Kill", vec![val(SCALER, "Actor")]);
+    call(&mut rt, actor(GUARD), "KillSilent", vec![Value::None]);
+    assert!(!dead(&mut rt, GUARD));
+    let player = Value::Object(ObjRef::new(form_handle(rt.player()), "Actor"));
+    call(&mut rt, actor(GUARD), "Kill", vec![player]);
+    assert!(dead(&mut rt, GUARD));
+    assert!(rt.is_dead(gid(GUARD)));
+    assert_eq!(rt.take_changed_references(), vec![gid(GUARD)]);
+    // Killing the dead changes nothing.
+    call(&mut rt, actor(GUARD), "Kill", vec![Value::None]);
+    assert!(rt.take_changed_references().is_empty());
+    // An essential actor does not die of Kill. KillEssential (a script
+    // function in Actor.psc) clears the flag of a unique base only, for
+    // good, then kills.
+    call(&mut rt, actor(SCALER), "Kill", vec![val(GUARD, "Actor")]);
+    call(&mut rt, actor(SCALER), "KillEssential", vec![Value::None]);
+    assert!(!dead(&mut rt, SCALER), "essential, not unique");
+    call(&mut rt, actor(HERO), "Kill", vec![Value::None]);
+    assert!(!dead(&mut rt, HERO));
+    call(&mut rt, actor(HERO), "KillEssential", vec![Value::None]);
+    assert!(dead(&mut rt, HERO), "essential and unique");
+    call(&mut rt, actor(HERO), "Resurrect", vec![]);
+    call(&mut rt, actor(HERO), "Kill", vec![Value::None]);
+    assert!(dead(&mut rt, HERO), "no longer essential");
+    call(&mut rt, actor(PAL), "KillSilent", vec![Value::None]);
+    assert!(dead(&mut rt, PAL));
+    // A corpse placed dead comes back.
+    rt.take_changed_references();
+    call(&mut rt, actor(GHOST), "Resurrect", vec![]);
+    assert!(!dead(&mut rt, GHOST));
+    assert_eq!(rt.take_changed_references(), vec![gid(GHOST)]);
+    // Not an actor: nothing.
+    call(&mut rt, obj(STATIC_REF, "Actor"), "Kill", vec![Value::None]);
+    assert!(!rt.is_dead(gid(STATIC_REF)));
+    assert_eq!(errors(&log), 1, "Kill on a non-actor: {}", log.text());
+}
+
+#[test]
 fn actor_basics_dead_ghost_level_spells_perks_relationships() {
     let (mut rt, log) = booted();
     let actor = |l| obj(l, "Actor");
@@ -941,4 +986,29 @@ fn current_package_follows_the_ai_and_evaluate_package_is_queued() {
     ));
     assert_eq!(rt.take_package_evaluations(), [gid(PAL)]);
     assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+/// `KillEssential` is a script function of `Actor.psc`, not a native: the
+/// runtime does not bind it, and the test library declares its body.
+#[test]
+fn kill_essential_is_not_native() {
+    assert!(!IMPLEMENTED.contains(&("Actor", "KillEssential")));
+    assert!(IMPLEMENTED.contains(&("ActorBase", "IsUnique")));
+    assert!(IMPLEMENTED.contains(&("ActorBase", "SetEssential")));
+    let actor = library()
+        .into_iter()
+        .find(|s| s.name() == "Actor")
+        .expect("Actor");
+    let pex = sky_pex::Pex::parse(&actor.build()).expect("pex");
+    let f = pex
+        .objects
+        .iter()
+        .flat_map(|o| o.states.iter())
+        .flat_map(|st| st.functions.iter())
+        .find(|f| {
+            pex.string(f.name)
+                .is_some_and(|n| n.eq_ignore_ascii_case("KillEssential"))
+        })
+        .expect("declared");
+    assert!(!f.function.is_native());
 }

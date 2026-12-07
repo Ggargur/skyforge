@@ -31,13 +31,14 @@ use sky_world::World;
 
 const THREADS: usize = 4;
 const DT: f32 = 1.0 / 60.0;
-/// Of the 32 enabled Whiterun actors in range, those placed on the
+/// Of the 31 enabled living Whiterun actors in range (the skeleton corpse
+/// starts dead and runs no AI), those placed on the
 /// navmesh (within [`STAND_TOLERANCE`] of it) and those over one in plan
 /// view: most stand about 300 units above the only navmesh under them
 /// (checked against every `NAVM` of the worldspace), so they stay put. A
 /// lookup regression shows up as fewer.
-const ON_NAV: usize = 2;
-const OVER_NAV: usize = 17;
+const ON_NAV: usize = 1;
+const OVER_NAV: usize = 16;
 
 fn data_dir() -> Option<PathBuf> {
     let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
@@ -249,6 +250,8 @@ fn bannered_mare_npcs_follow_their_packages() {
     let scene = world.interior_cell(cell).expect("cell");
     let t = Instant::now();
     let mut c = CellAi::read(&world, cell, &scene.actors, setup.physics.player());
+    // No runtime: the placed dead do not run.
+    c.actors.retain(|a| !a.starts_dead);
     sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene, &mut c);
     let seats: usize = c.furniture.iter().map(|f| f.markers.len()).sum();
     eprintln!("{} furniture, {seats} markers", c.furniture.len());
@@ -358,6 +361,8 @@ fn whiterun_npcs_follow_their_packages() {
             };
             bases.extend(ext.scene.actors.iter().map(|a| (a.reference, a.base)));
             let mut c = CellAi::read(&world, id, &ext.scene.actors, capsule);
+            // No runtime: the placed dead do not run.
+            c.actors.retain(|a| !a.starts_dead);
             let before = c.actors.len();
             c.retain(|r| !runtime.is_disabled(r));
             disabled += before - c.actors.len();
@@ -579,6 +584,8 @@ fn renders_an_npc_mid_walk() {
     let scene_records = world.interior_cell(cell).expect("cell");
     let mut driver = AiDriver::new(AiConfig::default());
     let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
+    // No runtime: the placed dead do not run.
+    c.actors.retain(|a| !a.starts_dead);
     sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene_records, &mut c);
     driver.add_cell(c);
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
@@ -733,6 +740,8 @@ fn renders_npcs_on_furniture() {
     let cell = setup.interior.cell;
     let scene_records = world.interior_cell(cell).expect("cell");
     let mut c = CellAi::read(&world, cell, &scene_records.actors, setup.physics.player());
+    // No runtime: the placed dead do not run.
+    c.actors.retain(|a| !a.starts_dead);
     sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene_records, &mut c);
     let fresh = || {
         let mut d = AiDriver::new(AiConfig::default());

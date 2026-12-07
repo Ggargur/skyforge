@@ -76,6 +76,23 @@
 //! ([`world::CollisionWorld::set_collision_enabled`]): while it is open the
 //! closed collision is removed (the animated pose is not simulated).
 //!
+//! # Characters
+//!
+//! Every character (the walking player and each living actor in the loaded
+//! cells) owns a capsule in the world ([`world::CollisionWorld::set_actor`],
+//! keyed by its reference; the player by [`world::PLAYER`]). Capsules are
+//! not simulated (no collision groups) and the world's ground, step and
+//! trigger queries ignore them; only character controllers see them
+//! ([`world::CollisionWorld::character_queries`], which leaves out the
+//! mover's own), so characters slide round each other instead of walking
+//! through. A controller with [`player::Player::with_capsule`] carries its
+//! capsule along. Capsules do not push dynamic bodies (only the mover's
+//! controller does), and overlapping capsules are let apart rather than
+//! stuck. A controller set to squeeze ([`player::Player::set_squeeze`],
+//! an actor the AI found stuck) walks through other actors' capsules but
+//! not the player's ([`world::CollisionWorld::squeeze_queries`]). TODO(unverified): actor capsule size is the player's scaled by the
+//! reference scale (not the race's bound).
+//!
 //! # Triggers
 //!
 //! The player is sensed while walking. A trigger that goes away with the

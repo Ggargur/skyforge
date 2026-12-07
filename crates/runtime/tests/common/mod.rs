@@ -206,10 +206,15 @@ pub fn dnam(flags: u16) -> Vec<u8> {
 }
 
 pub fn alias(id: u32, name: &str, fill: &[u8; 4], target: u32) -> Vec<u8> {
+    alias_with(id, name, 0, fill, target)
+}
+
+/// [`alias`] with `FNAM` flags.
+pub fn alias_with(id: u32, name: &str, flags: u32, fill: &[u8; 4], target: u32) -> Vec<u8> {
     [
         sub(b"ALST", &u32s(id)),
         sub(b"ALID", &zstr(name)),
-        sub(b"FNAM", &u32s(0)),
+        sub(b"FNAM", &u32s(flags)),
         sub(fill, &u32s(target)),
         sub(b"ALED", &[]),
     ]
@@ -283,7 +288,14 @@ pub fn plugin() -> Vec<u8> {
         sub(b"QOBJ", &10u16.to_le_bytes()),
         sub(b"FNAM", &u32s(0)),
         alias(0, "Marker", b"ALFR", MARKER),
-        alias(1, "Boss", b"ALUA", BOSS_NPC),
+        // Essential while the quest holds it.
+        alias_with(
+            1,
+            "Boss",
+            sky_records::quest::ALIAS_ESSENTIAL,
+            b"ALUA",
+            BOSS_NPC,
+        ),
         alias(2, "Hero", b"ALUA", 0x7),
     ]
     .concat();
@@ -575,6 +587,10 @@ pub fn library() -> Vec<Script> {
             .func("", "SetDestroyed", nat("None", &[b]))
             .func("", "ClearDestruction", nat("None", &[]))
             .func("", "AddInventoryEventFilter", nat("None", &[("a", "Form")])),
+        Script::new("ActorBase")
+            .extends("Form")
+            .func("", "IsUnique", nat("Bool", &[]))
+            .func("", "SetEssential", nat("None", &[b])),
         Script::new("Actor")
             .extends("ObjectReference")
             .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
@@ -583,6 +599,29 @@ pub fn library() -> Vec<Script> {
             .func("", "AddToFaction", nat("None", &[("a", "Faction")]))
             .func("", "RemoveFromFaction", nat("None", &[("a", "Faction")]))
             .func("", "IsDead", nat("Bool", &[]))
+            .func("", "Kill", nat("None", &[("a", "Actor")]))
+            .func("", "KillSilent", nat("None", &[("a", "Actor")]))
+            // Not native: Actor.psc's body (unique bases lose their
+            // essential flag, then Kill).
+            .func(
+                "",
+                "KillEssential",
+                Func::new("None")
+                    .params(&[("akKiller", "Actor")])
+                    .locals(&[
+                        ("::NoneVar", "None"),
+                        ("f", "Form"),
+                        ("ab", "ActorBase"),
+                        ("u", "Bool"),
+                    ])
+                    .code(
+                        "CallMethod GetBaseObject self f\nCast ab f\n\
+                         CallMethod IsUnique ab u\nJmpF u 2\n\
+                         CallMethod SetEssential ab ::NoneVar false\n\
+                         CallMethod Kill self ::NoneVar akKiller",
+                    ),
+            )
+            .func("", "Resurrect", nat("None", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
             .func("", "IsInCombat", nat("Bool", &[]))
             .func("", "IsCommandedActor", nat("Bool", &[]))

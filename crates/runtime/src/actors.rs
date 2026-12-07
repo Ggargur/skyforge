@@ -9,6 +9,7 @@ use std::sync::Arc;
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::ActorBase;
+use sky_records::quest::{ALIAS_ESSENTIAL, ALIAS_PROTECTED, AliasKind};
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_records::{Fact, Npc, Race, RecordView, Rela};
 
@@ -19,6 +20,12 @@ use crate::state::State;
 const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
+/// `ACBS` flag: the actor is essential (it does not die, it bleeds out).
+const ACBS_ESSENTIAL: u32 = 0x2;
+/// `ACBS` flag: protected (only the player can kill it).
+const ACBS_PROTECTED: u32 = 0x800;
+/// `ACBS` flag: unique.
+const ACBS_UNIQUE: u32 = 0x20;
 /// `ACBS` flag: female.
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
@@ -59,6 +66,8 @@ pub(crate) struct ActorData {
     relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
     /// `RACE` `DATA` flags by race.
     race_flags: HashMap<GlobalFormId, u32>,
+    /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
+    essential: HashMap<GlobalFormId, bool>,
     /// The package each actor runs, as the AI last reported it.
     pub packages: HashMap<GlobalFormId, GlobalFormId>,
     /// Actors scripts asked to re-evaluate their package
@@ -400,11 +409,73 @@ impl State {
         flags & RACE_CHILD != 0
     }
 
-    /// `IsDead`: only the record's "starts dead" flag, as there is no
-    /// health or combat yet.
+    /// `IsDead`: started dead or killed by a script (there is no health
+    /// or combat yet).
     pub fn is_dead(&mut self, actor: GlobalFormId) -> Option<bool> {
         self.actor_base(actor)?;
-        Some(self.reference(actor).is_some_and(|r| r.starts_dead))
+        Some(self.reference(actor).is_some_and(|r| r.dead))
+    }
+
+    /// Whether an actor is essential: its base's flag (as scripts last set
+    /// it), or a reference alias holding it with the Essential flag.
+    pub fn is_essential(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let base = self.actor_base(actor)?;
+        let by_alias = self.base_or_alias_flag(actor, 0, ALIAS_ESSENTIAL)?;
+        let by_base = match self.actors.essential.get(&base) {
+            Some(&set) => set,
+            None => self.base_or_alias_flag(actor, ACBS_ESSENTIAL, 0)?,
+        };
+        Some(by_base || by_alias)
+    }
+
+    /// Whether an `NPC_` base has the unique flag.
+    pub fn is_unique_base(&mut self, base: GlobalFormId) -> bool {
+        self.npc_info(base)
+            .acbs
+            .is_some_and(|a| a.flags & ACBS_UNIQUE != 0)
+    }
+
+    /// Sets an `NPC_` base's essential flag for the rest of the game.
+    pub fn set_base_essential(&mut self, base: GlobalFormId, essential: bool) {
+        self.actors.essential.insert(base, essential);
+    }
+
+    /// Whether an actor is protected (only the player can kill it): its
+    /// base's flag, or a reference alias holding it with the Protected
+    /// flag.
+    pub fn is_protected(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.base_or_alias_flag(actor, ACBS_PROTECTED, ALIAS_PROTECTED)
+    }
+
+    fn base_or_alias_flag(&mut self, actor: GlobalFormId, acbs: u32, alias: u32) -> Option<bool> {
+        let base = self.actor_base(actor)?;
+        let on_base = self
+            .npc_info(base)
+            .acbs
+            .is_some_and(|a| a.flags & acbs != 0);
+        let by_alias = self.aliases_holding(actor).into_iter().any(|i| {
+            self.aliases[i].kind == AliasKind::Reference && self.aliases[i].flags & alias != 0
+        });
+        Some(on_base || by_alias)
+    }
+
+    /// Sets whether `actor` is dead; returns whether that changed it (the
+    /// change is noted for the game, which draws it dead or alive).
+    pub fn set_dead(&mut self, actor: GlobalFormId, dead: bool) -> bool {
+        if self.actor_base(actor).is_none() {
+            return false;
+        }
+        let changed = match self.reference(actor) {
+            Some(r) if r.dead != dead => {
+                r.dead = dead;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.note_changed(actor);
+        }
+        changed
     }
 
     // ---------------------------------------------------- relationships

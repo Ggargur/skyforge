@@ -35,9 +35,10 @@
 //!
 //! Addons with the weight slider ship `_0` (thin) and `_1` (heavy) NIFs
 //! with the same vertices; [`weight_sibling`] names the other one and the
-//! renderer morphs between them per actor ([`morph_factor`]). Only
-//! positions are morphed; normals and tangents are the loaded file's
-//! (unverified that the original blends them too).
+//! renderer morphs between them per actor ([`morph_factor`]): positions
+//! blend linearly, normals and tangents blend and are renormalised (the
+//! bitangent sign stays the loaded file's). TODO(unverified): that the
+//! original blends normals this way rather than recomputing them.
 //!
 //! # Drawing (viewer choices, unverified against the original)
 //!
@@ -82,15 +83,47 @@ pub struct SkinVertex {
     pub weights: [f32; 4],
     /// Offset to the weight sibling's position (zero without one).
     pub morph: [f32; 3],
+    /// Offsets to the sibling's normal and tangent, halved and packed as
+    /// snorm16 pairs: `(n.x, n.y)`, `(n.z, t.x)`, `(t.y, t.z)` (one vertex
+    /// attribute; the pipeline is at the 16-attribute limit).
+    pub morph_dirs: [u32; 3],
+}
+
+/// What a weight morph reads of one vertex.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphVertex {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub tangent: Vec3,
+}
+
+/// Two values in -2..=2 (a difference of unit vectors) as one snorm16 pair.
+fn pack_dirs(a: f32, b: f32) -> u32 {
+    let q = |x: f32| ((x * 0.5).clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32;
+    q(a) | (q(b) << 16)
+}
+
+fn unpack_dirs(p: u32) -> (f32, f32) {
+    let f = |x: u32| (x as u16 as i16 as f32 / 32767.0).max(-1.0) * 2.0;
+    (f(p & 0xffff), f(p >> 16))
 }
 
 impl SkinVertex {
-    /// Attributes at shader locations 9..=11.
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+    /// Attributes at shader locations 9..=11 and 15.
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
         9 => Uint8x4,
         10 => Float32x4,
         11 => Float32x3,
+        15 => Uint32x3,
     ];
+
+    /// The normal and tangent offsets toward the weight sibling.
+    pub fn morph_directions(&self) -> (Vec3, Vec3) {
+        let (nx, ny) = unpack_dirs(self.morph_dirs[0]);
+        let (nz, tx) = unpack_dirs(self.morph_dirs[1]);
+        let (ty, tz) = unpack_dirs(self.morph_dirs[2]);
+        (Vec3::new(nx, ny, nz), Vec3::new(tx, ty, tz))
+    }
 
     pub fn layout() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
@@ -177,12 +210,19 @@ impl ShapeSkin {
 
     /// Sets each vertex's morph to `other - this` when both have the same
     /// vertex count; returns whether it did.
-    pub fn set_morph(&mut self, this: &[Vec3], other: &[Vec3]) -> bool {
+    pub fn set_morph(&mut self, this: &[MorphVertex], other: &[MorphVertex]) -> bool {
         if this.len() != other.len() || this.len() != self.vertices.len() {
             return false;
         }
         for ((v, a), b) in self.vertices.iter_mut().zip(this).zip(other) {
-            v.morph = (*b - *a).to_array();
+            v.morph = (b.position - a.position).to_array();
+            let n = b.normal - a.normal;
+            let t = b.tangent - a.tangent;
+            v.morph_dirs = [
+                pack_dirs(n.x, n.y),
+                pack_dirs(n.z, t.x),
+                pack_dirs(t.y, t.z),
+            ];
         }
         true
     }
@@ -196,6 +236,7 @@ fn skin_vertex(bones: [u8; 4], weights: [f32; 4]) -> SkinVertex {
         bones,
         weights: if sum > 0.0 { w.map(|x| x / sum) } else { w },
         morph: [0.0; 3],
+        morph_dirs: [0; 3],
     }
 }
 
@@ -489,9 +530,9 @@ mod tests {
     }
 
     #[test]
-    fn skin_vertex_is_32_bytes_and_weights_normalise() {
-        assert_eq!(size_of::<SkinVertex>(), 32);
-        assert_eq!(SkinVertex::layout().array_stride, 32);
+    fn skin_vertex_is_44_bytes_and_weights_normalise() {
+        assert_eq!(size_of::<SkinVertex>(), 44);
+        assert_eq!(SkinVertex::layout().array_stride, 44);
         let s = v([0, 1, 0, 0], [2.0, 2.0, 0.0, f32::NAN]);
         assert_eq!(s.weights, [0.5, 0.5, 0.0, 0.0]);
     }
@@ -613,8 +654,20 @@ mod tests {
             vertices: vec![v([0; 4], [1.0, 0.0, 0.0, 0.0])],
             ..ShapeSkin::default()
         };
-        assert!(skin.set_morph(&[Vec3::ZERO], &[Vec3::new(2.0, 0.0, 0.0)]));
-        assert!(!skin.set_morph(&[Vec3::ZERO], &[]), "vertex counts differ");
+        let n = |x: f32, y: f32, z: f32| MorphVertex {
+            position: Vec3::ZERO,
+            normal: Vec3::new(x, y, z),
+            tangent: Vec3::new(y, z, x),
+        };
+        let at = |p: Vec3| MorphVertex {
+            position: p,
+            ..n(0.0, 0.0, 1.0)
+        };
+        assert!(skin.set_morph(&[at(Vec3::ZERO)], &[at(Vec3::new(2.0, 0.0, 0.0))]));
+        assert!(
+            !skin.set_morph(&[at(Vec3::ZERO)], &[]),
+            "vertex counts differ"
+        );
         let pal = [Mat4::IDENTITY];
         let half = skin_point(&pal, &skin.vertices[0], Vec3::ZERO, 0.5);
         assert_eq!(half, Vec3::new(1.0, 0.0, 0.0));
@@ -622,6 +675,30 @@ mod tests {
         assert_eq!(morph_factor(true, 0.25), 0.75);
         assert_eq!(morph_factor(false, 0.25), 0.25);
         assert_eq!(morph_factor(false, 7.0), 1.0);
+    }
+
+    #[test]
+    fn morph_turns_normals_and_tangents_toward_the_sibling() {
+        let mut skin = ShapeSkin {
+            vertices: vec![v([0; 4], [1.0, 0.0, 0.0, 0.0])],
+            ..ShapeSkin::default()
+        };
+        let this = MorphVertex {
+            position: Vec3::ZERO,
+            normal: Vec3::Z,
+            tangent: Vec3::X,
+        };
+        let other = MorphVertex {
+            position: Vec3::ZERO,
+            normal: Vec3::Y,
+            tangent: -Vec3::Z,
+        };
+        assert!(skin.set_morph(&[this], &[other]));
+        let (dn, dt) = skin.vertices[0].morph_directions();
+        assert!((dn - (Vec3::Y - Vec3::Z)).length() < 1e-3, "{dn}");
+        assert!((dt - (-Vec3::Z - Vec3::X)).length() < 1e-3, "{dt}");
+        let half = (Vec3::Z + dn * 0.5).normalize();
+        assert!((half - Vec3::new(0.0, 1.0, 1.0).normalize()).length() < 1e-3);
     }
 
     #[test]

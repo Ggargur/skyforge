@@ -516,6 +516,9 @@ pub struct CellActor {
     pub places: Vec<Option<Place>>,
     /// The space its record is in.
     pub home: Option<SpaceKey>,
+    /// Placed dead ("starts dead"): it runs only once the runtime has it
+    /// alive (a resurrection); without a runtime, never.
+    pub starts_dead: bool,
 }
 
 impl CellActor {
@@ -528,6 +531,7 @@ impl CellActor {
             project: None,
             recipe: None,
             home: None,
+            starts_dead: false,
         }
     }
 }
@@ -537,7 +541,7 @@ impl CellActor {
 pub struct CellAi {
     pub cell: GlobalFormId,
     pub navmeshes: Vec<Arc<NavMeshData>>,
-    /// The cell's enabled actors.
+    /// The cell's enabled actors, the dead marked.
     pub actors: Vec<CellActor>,
     /// Load doors of the spaces around the cell and its actors' places,
     /// newly read ([`crate::routes::explore`]). Filled by the caller (it
@@ -561,6 +565,7 @@ impl CellAi {
         let home = space_of_cell(world, cell);
         let actors = actors
             .iter()
+            // The dead are kept (marked): a resurrection brings them back.
             .filter(|a| is_visible(&a.flags))
             .map(|a| {
                 let scale = a.transform.scale * a.appearance.height;
@@ -584,6 +589,7 @@ impl CellAi {
                     project: None,
                     places,
                     home,
+                    starts_dead: a.flags.starts_dead,
                     spec,
                 }
             })

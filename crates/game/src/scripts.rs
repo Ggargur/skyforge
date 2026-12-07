@@ -293,6 +293,9 @@ struct Table {
     /// Instances to take out: key, model and the transform they were
     /// added with.
     remove: Vec<(u64, String, Mat4)>,
+    /// References whose draw changed (an actor died): their removal is
+    /// never cancelled by an addition at the same place.
+    redrawn: HashSet<u64>,
     lights_dirty: bool,
     /// Doors that are open (their collision is off).
     open_doors: HashSet<GlobalFormId>,
@@ -372,6 +375,27 @@ impl Table {
         changed
     }
 
+    /// Draws the actor `id` dead or alive (its recipe's
+    /// [`ActorRecipe::dead`](sky_render::ActorRecipe::dead)): when that
+    /// changes, a shown actor is taken out and the next
+    /// [`Table::apply`] adds it again.
+    fn set_dead(&mut self, id: GlobalFormId, dead: bool) {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return;
+        };
+        let Some(d) = e.draw.as_mut() else {
+            return;
+        };
+        let Some(recipe) = d.actor.as_mut().filter(|r| r.dead != dead) else {
+            return;
+        };
+        std::sync::Arc::make_mut(recipe).dead = dead;
+        if let Some(old) = e.shown.take() {
+            self.remove.push((id.0, d.model.clone(), old));
+            self.redrawn.insert(id.0);
+        }
+    }
+
     /// Forgets the cell's references, queueing the removal of what is
     /// shown. Returns the references the cell owned.
     fn remove_cell(&mut self, cell: CellKey) -> Vec<GlobalFormId> {
@@ -411,6 +435,7 @@ impl Table {
     fn flush(&mut self, scene: &mut dyn SceneSink) {
         let mut remove = std::mem::take(&mut self.remove);
         let mut add = std::mem::take(&mut self.add);
+        let redrawn = std::mem::take(&mut self.redrawn);
         if !remove.is_empty() && !add.is_empty() {
             let mut by_key: HashMap<u64, Vec<usize>> = HashMap::new();
             for (i, (k, _)) in add.iter().enumerate() {
@@ -418,6 +443,9 @@ impl Table {
             }
             let mut cancelled = vec![false; add.len()];
             remove.retain(|(k, model, xf)| {
+                if redrawn.contains(k) {
+                    return true;
+                }
                 let hit = by_key.get(k).and_then(|v| {
                     v.iter().copied().find(|&i| {
                         !cancelled[i] && add[i].1.model == *model && add[i].1.transform == *xf
@@ -608,6 +636,7 @@ impl ScriptHost {
             for &id in &ids {
                 if self.table.entries.get(&id).is_some_and(Entry::visual) {
                     let visible = !rt.is_disabled(id);
+                    self.table.set_dead(id, rt.is_dead(id));
                     self.table.apply(id, visible, rt.placement(id));
                 }
             }
@@ -1022,6 +1051,7 @@ impl ScriptHost {
             (Some(p), Some((pos, rot))) if p.position != pos || p.angle != rot
         );
         self.stats.load_corrections += usize::from(visible != static_visible || moved);
+        self.table.set_dead(id, rt.is_dead(id));
         self.table.apply(id, visible, placement);
     }
 
@@ -1076,6 +1106,7 @@ impl ScriptHost {
             {
                 let visible = !rt.is_disabled(id);
                 let placement = rt.placement(id);
+                self.table.set_dead(id, rt.is_dead(id));
                 if self.table.apply(id, visible, placement) {
                     self.stats.script_changes += 1;
                 }

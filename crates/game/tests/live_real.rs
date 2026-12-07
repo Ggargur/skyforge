@@ -304,6 +304,8 @@ fn whiterun_guards_after_an_hour_of_a_new_game() {
         let running = town.ai.driver.ai.actor(id);
         let state = if rt.is_disabled(id) {
             "disabled"
+        } else if rt.is_dead(id) {
+            "dead"
         } else if let Some(a) = town.ai.away(id) {
             if town.host.is_shown(id) {
                 "visiting"
@@ -335,9 +337,15 @@ fn whiterun_guards_after_an_hour_of_a_new_game() {
                 .map(|a| format!(" in {:?}", a.space))
                 .unwrap_or_default()
         );
-        // An actor with no package (the skeleton corpse) stays put.
+        // The dead (the skeleton corpse) and an actor with no package stay
+        // put.
         let has_package = running.is_none_or(|a| a.package().is_some());
-        if grid == STAGING && has_package && town.host.is_shown(id) && at.distance(editor) < 512.0 {
+        if grid == STAGING
+            && has_package
+            && !rt.is_dead(id)
+            && town.host.is_shown(id)
+            && at.distance(editor) < 512.0
+        {
             staged_shown.push(edid(&town.world, id));
         }
     }

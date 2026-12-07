@@ -343,6 +343,59 @@ fn is_dead(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.is_dead(id).unwrap_or(false)))
 }
 
+/// `Kill` and `KillSilent`. An essential actor survives (it would bleed
+/// out; there is no bleedout yet), and a protected one survives unless
+/// the player is the killer. Both send `OnDying` and `OnDeath` with the
+/// killer. `KillEssential` is not native: `Actor.psc` clears a unique
+/// base's essential flag ([`set_essential`]) and calls `Kill`.
+///
+/// `Actor.psc` documents `KillSilent` as "Kills this actor without a kill
+/// event with the killer being the guilty party". TODO(unverified): that
+/// reads as the Story Manager's kill event and kill credit (neither is
+/// modelled), not the script events, which go out as for `Kill`.
+fn kill(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let killer = form_arg(c, 0);
+    if st.is_essential(id).unwrap_or(false) {
+        return Ok(Value::None);
+    }
+    if st.is_protected(id).unwrap_or(false) && killer != Some(st.player) {
+        return Ok(Value::None);
+    }
+    if st.set_dead(id, true) {
+        st.commands.push_back(Command::Died { actor: id, killer });
+    }
+    Ok(Value::None)
+}
+
+/// The `NPC_` base an `ActorBase` call is on.
+fn this_npc(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String> {
+    let id = this_form(c)?;
+    if st.form_type(id) != "ActorBase" {
+        return Err(format!("{}.{} needs an ActorBase", c.class, c.name));
+    }
+    Ok(id)
+}
+
+fn is_unique(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    Ok(Value::Bool(st.is_unique_base(base)))
+}
+
+/// `ActorBase.SetEssential`: for every actor of the base, for good.
+fn set_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let on = boolean(c, 0, false);
+    st.set_base_essential(base, on);
+    Ok(Value::None)
+}
+
+fn resurrect(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    st.set_dead(id, false);
+    Ok(Value::None)
+}
+
 fn is_ghost(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     Ok(Value::Bool(st.is_ghost(id).unwrap_or(false)))
@@ -532,6 +585,10 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "DamageActorValue") => damage_actor_value,
         ("Actor", "SetCrimeFaction") => set_crime_faction,
         ("Actor", "IsDead") => is_dead,
+        ("Actor", "Kill" | "KillSilent") => kill,
+        ("ActorBase", "IsUnique") => is_unique,
+        ("ActorBase", "SetEssential") => set_essential,
+        ("Actor", "Resurrect") => resurrect,
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLevel") => get_level,
         ("Actor", "AddPerk") => add_perk,

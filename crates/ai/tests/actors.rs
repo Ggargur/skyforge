@@ -745,3 +745,168 @@ fn a_held_actor_stands_still_until_let_go() {
         a.feet()
     );
 }
+
+fn travel_to(place: u32) -> Vec<Package> {
+    vec![Package {
+        id: gid(0x204),
+        edid: "TravelThere".into(),
+        procedure: ProcedureKind::Travel,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(place)),
+            radius: 0.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+    }]
+}
+
+fn physics_floor() -> CollisionWorld {
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+    world.insert_shape(
+        rapier3d::prelude::SharedShape::cuboid(50.0, 50.0, 0.5),
+        Vec3::new(1500.0, 1500.0, -sky_physics::units::to_game(0.5)),
+    );
+    assert!(world.settle(std::time::Duration::from_secs(5)));
+    world
+}
+
+/// The player stands in the way of an actor walking to the bar: the actor
+/// goes round (its capsule never enters the player's) and gets there.
+/// Two actors walking past each other keep their capsules apart too.
+#[test]
+fn actors_walk_round_the_player_and_each_other() {
+    let nav = floor_nav();
+    let mut world = physics_floor();
+    let player = Vec3::new(1700.0, 2400.0, 0.0);
+    world.set_actor(sky_physics::PLAYER, player, 22.0, 128.0);
+    let mut ai = Ai::new(AiConfig::default());
+    let mut a = spec(Vec3::new(1000.0, 2400.0, 0.0));
+    a.packages = travel_to(BAR);
+    let mut b = spec(Vec3::new(2400.0, 2410.0, 0.0));
+    b.reference = gid(0x51);
+    b.packages = travel_to(BED);
+    for s in [&a, &b] {
+        world.set_actor(s.reference.0, s.feet, 22.0, 128.0);
+    }
+    ai.add(a);
+    ai.add(b);
+    let mut host = Host {
+        refs: HashMap::from([
+            (gid(BAR), Vec3::new(2400.0, 2400.0, 0.0)),
+            (gid(BED), Vec3::new(1000.0, 2400.0, 0.0)),
+        ]),
+    };
+    let ready = |_: Vec3| true;
+    let noon = GameTime::from_days_since_start(0.5);
+    let (mut near_player, mut near_other) = (f32::MAX, f32::MAX);
+    for _ in 0..60 * 40 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: Some(&mut world),
+                player,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        let feet: Vec<Vec3> = ai.actors().iter().map(|a| a.feet()).collect();
+        near_player = near_player.min((feet[0] - player).truncate().length());
+        near_other = near_other.min((feet[0] - feet[1]).truncate().length());
+        for (a, f) in ai.actors().iter().zip(&feet) {
+            let capsule = world.actor_feet(a.reference.0).expect("capsule");
+            assert!((capsule - *f).length() < 1.0, "the capsule follows");
+        }
+    }
+    assert!(
+        near_player > 2.0 * 22.0 - 2.0,
+        "into the player: {near_player}"
+    );
+    assert!(
+        near_other > 2.0 * 22.0 - 2.0,
+        "into each other: {near_other}"
+    );
+    let arrived = |i: usize, at: Vec3| (ai.actors()[i].feet() - at).truncate().length() < 64.0;
+    assert!(
+        arrived(0, Vec3::new(2400.0, 2400.0, 0.0)),
+        "{:?}",
+        ai.actors()[0].feet()
+    );
+    assert!(
+        arrived(1, Vec3::new(1000.0, 2400.0, 0.0)),
+        "{:?}",
+        ai.actors()[1].feet()
+    );
+}
+
+/// Two actors meeting head-on in a corridor too narrow to pass (60 units,
+/// two radii are 88) do not wedge for good: once stuck they squeeze past
+/// each other, and both get where they were going.
+#[test]
+fn actors_meeting_in_a_narrow_corridor_squeeze_past() {
+    let nav = floor_nav();
+    let mut world = physics_floor();
+    let thick = 0.2;
+    for side in [-1.0f32, 1.0] {
+        world.insert_shape(
+            rapier3d::prelude::SharedShape::cuboid(12.0, thick, 2.0),
+            Vec3::new(
+                1700.0,
+                2400.0 + side * (30.0 + sky_physics::units::to_game(thick)),
+                sky_physics::units::to_game(2.0),
+            ),
+        );
+    }
+    assert!(world.settle(std::time::Duration::from_secs(5)));
+    let mut ai = Ai::new(AiConfig::default());
+    let mut a = spec(Vec3::new(1300.0, 2400.0, 0.0));
+    a.packages = travel_to(BAR);
+    let mut b = spec(Vec3::new(2100.0, 2400.0, 0.0));
+    b.reference = gid(0x51);
+    b.packages = travel_to(BED);
+    for s in [&a, &b] {
+        world.set_actor(s.reference.0, s.feet, 22.0, 128.0);
+    }
+    ai.add(a);
+    ai.add(b);
+    let mut host = Host {
+        refs: HashMap::from([
+            (gid(BAR), Vec3::new(2300.0, 2400.0, 0.0)),
+            (gid(BED), Vec3::new(1100.0, 2400.0, 0.0)),
+        ]),
+    };
+    let ready = |_: Vec3| true;
+    let noon = GameTime::from_days_since_start(0.5);
+    // Near (actors near the player move through the collision world).
+    let player = Vec3::new(1700.0, 2000.0, 0.0);
+    for _ in 0..60 * 40 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: Some(&mut world),
+                player,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    }
+    let near = |i: usize, at: Vec3| (ai.actors()[i].feet() - at).truncate().length() < 64.0;
+    assert!(
+        near(0, Vec3::new(2300.0, 2400.0, 0.0)),
+        "{:?}",
+        ai.actors()[0].feet()
+    );
+    assert!(
+        near(1, Vec3::new(1100.0, 2400.0, 0.0)),
+        "{:?}",
+        ai.actors()[1].feet()
+    );
+}
