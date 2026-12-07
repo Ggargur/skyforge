@@ -489,3 +489,83 @@ fn actors_without_facegen_get_head_parts() {
         }
     }
 }
+
+/// Vanilla places corpses as `ACHR`s flagged "starts dead"; most carry
+/// their ragdoll's pose (`XRGD`).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn some_vanilla_actors_start_dead() {
+    let dir = data_dir();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let mut edids: Vec<&str> = world.interior_edids().collect();
+    edids.sort_unstable();
+    let (mut dead, mut with_pose) = (0usize, 0usize);
+    let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    for edid in &edids {
+        let Ok(scene) = world.interior(edid) else {
+            continue;
+        };
+        for a in scene.actors.iter().filter(|a| a.flags.starts_dead) {
+            dead += 1;
+            let Some(Ok(rec)) = world.record(a.reference) else {
+                continue;
+            };
+            let xrgd = rec
+                .subrecords()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .find(|s| &s.signature.0 == b"XRGD")
+                .map(|s| s.data.len());
+            if let Some(n) = xrgd {
+                with_pose += 1;
+                *sizes.entry(n).or_default() += 1;
+            }
+            if dead <= 10 {
+                println!("{edid}: {:?} base {:?} XRGD {xrgd:?}", a.reference, a.base);
+            }
+        }
+    }
+    println!("{dead} dead actors, {with_pose} with XRGD; sizes {sizes:?}");
+    assert!(dead > 50, "{dead}");
+}
+
+#[test]
+#[ignore = "probe"]
+fn probe_xrgd() {
+    let dir = data_dir();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let cell = std::env::var("PROBE_CELL").unwrap_or("AbandonedPrison01".into());
+    let scene = world.interior(&cell).expect("cell");
+    for a in scene.actors.iter().filter(|a| a.flags.starts_dead).take(2) {
+        println!(
+            "ref {:?} pos {:?} rot {:?} scale {} skel {}",
+            a.reference,
+            a.transform.position,
+            a.transform.rotation,
+            a.transform.scale,
+            a.appearance.skeleton
+        );
+        let rec = world.record(a.reference).unwrap().unwrap();
+        for s in rec.subrecords().into_iter().flatten().flatten() {
+            if &s.signature.0 != b"XRGD" {
+                println!("  {}", String::from_utf8_lossy(&s.signature.0));
+                continue;
+            }
+            for c in s.data.chunks(28) {
+                let f = |i: usize| f32::from_le_bytes(c[i..i + 4].try_into().unwrap());
+                println!(
+                    "  bone {:3} {:?} pos ({:8.2} {:8.2} {:8.2}) rot ({:6.3} {:6.3} {:6.3})",
+                    c[0],
+                    &c[1..4],
+                    f(4),
+                    f(8),
+                    f(12),
+                    f(16),
+                    f(20),
+                    f(24)
+                );
+            }
+        }
+    }
+}

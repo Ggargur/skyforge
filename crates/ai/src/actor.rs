@@ -34,18 +34,29 @@
 //! the rest keep their time for the next frame, so the frame never waits
 //! on the AI.
 //!
+//! # Capsules
+//!
+//! Each actor's body carries its capsule in the collision world (key: the
+//! reference's FormID, see [`sky_physics::CollisionWorld::set_actor`]),
+//! once the game has put one there for it: a capsule body moves it as it
+//! steps and never walks through another's or the player's, a navmesh
+//! body moves it along. Walking actors also steer around those near them
+//! and around the player ([`avoid`]), and one blocked for good gives up
+//! through its mover's stuck rule (a new path, then failure).
+//!
 //! # Unverified
 //!
 //! The evaluation interval, the radius, the far tick rate, the budget,
-//! the event order (end, change, start), capsules not colliding with each
-//! other or with the player, and facing-limited movement (an actor moves
-//! along where it faces, slowing while it turns: no strafing).
+//! the event order (end, change, start), the capsule sizes, navmesh-only
+//! (far) actors passing through one another, and facing-limited movement
+//! (an actor moves along where it faces, slowing while it turns: no
+//! strafing).
 
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
-use sky_physics::{CollisionWorld, MoveInput, Movement, Player, PlayerConfig, STEP};
+use sky_physics::{CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP};
 
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward};
@@ -468,7 +479,9 @@ impl Ai {
             a.capsule = capsule;
             if let Body::Physics(p) = &a.body {
                 let feet = p.feet();
-                a.body = Body::Physics(Box::new(Player::new(capsule, feet)));
+                a.body = Body::Physics(Box::new(
+                    Player::new(capsule, feet).with_capsule(reference.0),
+                ));
             }
         }
     }
@@ -540,12 +553,18 @@ impl Ai {
         let n = self.actors.len();
         // Where the actors near the player stand, for steering around one
         // another.
-        let crowd: Vec<(GlobalFormId, Vec2, f32)> = self
+        let mut crowd: Vec<(GlobalFormId, Vec2, f32)> = self
             .actors
             .iter()
             .filter(|a| a.feet().distance(f.player) <= self.config.full_radius)
             .map(|a| (a.reference, a.feet().truncate(), a.capsule.radius))
             .collect();
+        // The player, when it walks in the collision world.
+        if let Some(w) = f.collision.as_deref()
+            && let (Some(at), Some(r)) = (w.actor_feet(PLAYER), w.actor_radius(PLAYER))
+        {
+            crowd.push((GlobalFormId(u64::MAX), at.truncate(), r));
+        }
         // Start where the last frame stopped, so a spent budget does not
         // always starve the same actors.
         let first = (self.frame as usize).wrapping_mul(7) % n.max(1);
@@ -935,7 +954,9 @@ fn tick_actor(
             }
         }
         (body @ Body::Kinematic(_), true) => {
-            *body = Body::Physics(Box::new(Player::new(a.capsule, before)));
+            *body = Body::Physics(Box::new(
+                Player::new(a.capsule, before).with_capsule(a.reference.0),
+            ));
         }
         (body @ Body::Physics(_), false) => {
             *body = Body::Kinematic(before);
@@ -971,6 +992,11 @@ fn tick_actor(
             }
         }
     }
+    // A capsule moved on the navmesh goes along (one moved through the
+    // collision world carries its own).
+    if let (Body::Kinematic(at), Some(w)) = (&a.body, f.collision.as_deref_mut()) {
+        w.move_actor(a.reference.0, *at);
+    }
     // Never out of the world.
     let after = a.feet();
     if let Some((t, p)) = f.nav.locate(after + Vec3::Z * 32.0)
@@ -984,7 +1010,7 @@ fn tick_actor(
             let fixed = Vec3::new(after.x, after.y, z);
             a.body = match &a.body {
                 Body::Physics(_) => {
-                    let mut p = Player::new(a.capsule, fixed);
+                    let mut p = Player::new(a.capsule, fixed).with_capsule(a.reference.0);
                     p.teleport(fixed);
                     Body::Physics(Box::new(p))
                 }

@@ -158,6 +158,8 @@ pub struct Player {
     /// Vertical speed, Havok units per second (up is positive).
     vz: f32,
     grounded: bool,
+    /// The key of its capsule in the collision world, if it has one.
+    capsule_key: Option<u64>,
 }
 
 impl Player {
@@ -187,7 +189,22 @@ impl Player {
             prev_feet: feet,
             vz: 0.0,
             grounded: false,
+            capsule_key: None,
         }
+    }
+
+    /// The same character owning the capsule `key` of the collision world
+    /// ([`CollisionWorld::set_actor`]): its moves ignore that capsule and
+    /// carry it along. Whoever adds the capsule decides whether there is
+    /// one; a character whose capsule is missing moves without one.
+    pub fn with_capsule(mut self, key: u64) -> Player {
+        self.capsule_key = Some(key);
+        self
+    }
+
+    /// The key of the capsule this character carries.
+    pub fn capsule_key(&self) -> Option<u64> {
+        self.capsule_key
     }
 
     pub fn config(&self) -> &PlayerConfig {
@@ -277,7 +294,7 @@ impl Player {
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
         let mut touched: Vec<(ColliderHandle, Vector)> = Vec::new();
         let mv = {
-            let queries = world.queries();
+            let queries = world.character_queries(self.capsule_key);
             let pos = self.centre();
             self.kcc
                 .move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
@@ -286,6 +303,9 @@ impl Player {
                 })
         };
         self.feet = game_point(havok_point(self.feet) + mv.translation);
+        if let Some(key) = self.capsule_key {
+            world.move_actor(key, self.feet);
+        }
         self.grounded = mv.grounded;
         if self.grounded && self.vz < 0.0 {
             self.vz = 0.0;
@@ -643,5 +663,105 @@ mod tests {
             p.feet(),
             moved.position
         );
+    }
+
+    fn east(gait: Gait) -> MoveInput {
+        MoveInput {
+            wish: Vec2::X,
+            gait,
+            ..Default::default()
+        }
+    }
+
+    /// A floor and an actor's capsule standing at x = 200.
+    fn world_with_actor() -> CollisionWorld {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        w.set_actor(7, Vec3::new(200.0, 0.0, 0.0), 22.0, 128.0);
+        w
+    }
+
+    /// Steps `p` for `seconds` and returns how close (horizontally) its
+    /// feet came to `other`.
+    fn closest(p: &mut Player, w: &mut CollisionWorld, input: MoveInput, seconds: f32, other: Vec3) -> f32 {
+        let mut near = f32::MAX;
+        for _ in 0..(seconds / STEP).round() as usize {
+            p.step(w, &input, STEP);
+            near = near.min((p.feet() - other).truncate().length());
+        }
+        near
+    }
+
+    #[test]
+    fn the_player_does_not_walk_through_an_actor() {
+        let mut w = world_with_actor();
+        let actor = Vec3::new(200.0, 0.0, 0.0);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        let near = closest(&mut p, &mut w, east(Gait::Run), 2.0, actor);
+        // Two radii apart at least: it goes round, never through.
+        assert!(near > 2.0 * 22.0 - 2.0, "came within {near}");
+        assert!(p.feet().z.abs() < 2.0, "not on top of it: {}", p.feet());
+        // Once it goes, the way is free.
+        w.remove_actor(7);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        let near = closest(&mut p, &mut w, east(Gait::Run), 2.0, actor);
+        assert!(near < 5.0, "walks through where it stood: {near}");
+    }
+
+    #[test]
+    fn a_character_is_not_blocked_by_its_own_capsule_and_carries_it() {
+        let mut w = world_with_actor();
+        let mut p =
+            Player::new(PlayerConfig::default(), Vec3::new(200.0, 0.0, 1.0)).with_capsule(7);
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        run(&mut p, &mut w, east(Gait::Run), 1.0);
+        assert!(p.feet().x > 500.0, "{}", p.feet());
+        // Its capsule followed: another character keeps out of it.
+        let at = w.actor_feet(7).expect("capsule");
+        assert!((at - p.feet()).length() < 1.0, "{at} {}", p.feet());
+        let mut q = Player::new(PlayerConfig::default(), Vec3::new(300.0, 0.0, 1.0));
+        run(&mut q, &mut w, MoveInput::default(), 0.3);
+        let near = closest(&mut q, &mut w, east(Gait::Run), 1.5, at);
+        assert!(near > 2.0 * 22.0 - 2.0, "came within {near}");
+    }
+
+    #[test]
+    fn two_characters_walking_into_each_other_stop_and_slide() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        let cfg = PlayerConfig::default();
+        let mut a = Player::new(cfg, Vec3::new(0.0, 0.0, 1.0)).with_capsule(1);
+        let mut b = Player::new(cfg, Vec3::new(400.0, 10.0, 1.0)).with_capsule(2);
+        w.set_actor(1, a.feet(), cfg.radius, cfg.height);
+        w.set_actor(2, b.feet(), cfg.radius, cfg.height);
+        let west = MoveInput {
+            wish: -Vec2::X,
+            gait: Gait::Walk,
+            ..Default::default()
+        };
+        for _ in 0..(6.0 / STEP) as usize {
+            a.step(&mut w, &east(Gait::Walk), STEP);
+            b.step(&mut w, &west, STEP);
+        }
+        let gap = (a.feet() - b.feet()).truncate().length();
+        assert!(gap > 2.0 * cfg.radius - 2.0, "never overlap: {gap}");
+        // Off-centre, they slide past one another instead of sticking.
+        assert!(a.feet().x > b.feet().x, "{} {}", a.feet(), b.feet());
+    }
+
+    #[test]
+    fn ground_queries_and_triggers_ignore_actor_capsules() {
+        let mut w = world_with_actor();
+        let g = w.ground_below(Vec3::new(200.0, 0.0, 300.0), 600.0);
+        assert!(g.is_some_and(|z| z.abs() < 1.0), "{g:?}");
+        assert_eq!(w.stats().actors, 1);
+        w.set_actor(7, Vec3::new(500.0, 0.0, 0.0), 30.0, 100.0);
+        assert_eq!(w.stats().actors, 1, "moved, not added");
+        assert_eq!(w.actor_feet(7), Some(Vec3::new(500.0, 0.0, 0.0)));
+        assert!(!w.move_actor(8, Vec3::ZERO), "no capsule to move");
     }
 }

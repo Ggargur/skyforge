@@ -20,6 +20,9 @@ const FLAG_DELETED: u32 = 0x0000_0020;
 const FLAG_INITIALLY_DISABLED: u32 = 0x0000_0800;
 /// Record header flag: persistent reference.
 const FLAG_PERSISTENT: u32 = 0x0000_0400;
+/// Record header flag of an `ACHR`: the actor starts dead (UESP "Record
+/// flags", xEdit "Starts Dead").
+const FLAG_STARTS_DEAD: u32 = 0x0000_0200;
 /// `XESP` flag: set enable state to the opposite of the parent's.
 const XESP_OPPOSITE: u8 = 0x01;
 
@@ -80,6 +83,8 @@ pub struct RefFlags {
     pub initially_disabled: bool,
     pub persistent: bool,
     pub enable_parent: Option<EnableParent>,
+    /// An `ACHR` placed dead (a corpse); always false for other references.
+    pub starts_dead: bool,
 }
 
 /// A placed mesh.
@@ -547,7 +552,10 @@ impl World<'_> {
             scene.skip(reference, None, SkipReason::UnresolvedBase);
             return;
         };
-        let flags = self.ref_flags(scene, reference, base_id, plugin, record_flags, placed);
+        let flags = RefFlags {
+            starts_dead: record_flags & FLAG_STARTS_DEAD != 0,
+            ..self.ref_flags(scene, reference, base_id, plugin, record_flags, placed)
+        };
         match self.actor_appearance(base_id, reference) {
             Ok(a) => scene.actors.push(ActorInstance {
                 reference,
@@ -589,6 +597,7 @@ impl World<'_> {
             initially_disabled: record_flags & FLAG_INITIALLY_DISABLED != 0,
             persistent: record_flags & FLAG_PERSISTENT != 0,
             enable_parent,
+            starts_dead: false,
         }
     }
 
