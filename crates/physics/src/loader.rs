@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use rapier3d::prelude::SharedShape;
 
 use crate::build::{ModelShapes, model_shapes, terrain_shape};
-use crate::collision::{ModelCollision, model_collision};
+use crate::collision::{ModelCollision, PRIMITIVE_PREFIX, model_collision, primitive_collision};
 use crate::layers::Layers;
 
 /// Reads a model file (a `meshes/...` path) into memory.
@@ -79,6 +79,11 @@ fn load_model(
 ) -> Result<Arc<ModelCollision>, String> {
     if let Some(m) = cache.lock().ok().and_then(|c| c.get(path).cloned()) {
         return Ok(m);
+    }
+    if path.starts_with(PRIMITIVE_PREFIX) {
+        return primitive_collision(path)
+            .map(Arc::new)
+            .ok_or_else(|| format!("{path}: not a primitive"));
     }
     let bytes = source(path)?;
     let nif = sky_nif::Nif::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;

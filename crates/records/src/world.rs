@@ -240,6 +240,25 @@ pub struct LockData {
     pub flags: u8,
 }
 
+/// The shape of a primitive reference (`XPRM` type, UESP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimitiveKind {
+    Box,
+    Sphere,
+    PortalBox,
+    Other(u32),
+}
+
+/// `XPRM` (32 bytes, UESP): a volume the reference itself is, with no
+/// model: half extents (game units; for a sphere, the radius is the
+/// first), the editor colour, an unknown float and the type.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Primitive {
+    pub half_extents: [f32; 3],
+    pub color: [f32; 3],
+    pub kind: PrimitiveKind,
+}
+
 /// A placed reference (REFR or ACHR). The two share this layout; ACHR-only
 /// subrecords simply land in `unknown`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -263,6 +282,10 @@ pub struct Placed<'a> {
     pub linked_refs: Vec<(Option<FormRef>, FormRef)>,
     /// `XLRT`: location ref types.
     pub location_ref_types: Vec<FormRef>,
+    /// `XPRM`: the reference is a primitive volume (trigger boxes).
+    pub primitive: Option<Primitive>,
+    /// `XTRI`: the primitive's collision layer (as `COLL` `BNAM`).
+    pub collision_layer: Option<u32>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -320,6 +343,26 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
                 })?);
             }
             b"XLRT" => v.location_ref_types = decode_form_array(d)?,
+            b"XPRM" => {
+                check_size(d, &[32])?;
+                v.primitive = Some(parse(d, |c| {
+                    let half_extents = c.f32x3()?;
+                    let color = c.f32x3()?;
+                    c.f32()?;
+                    let kind = match c.u32()? {
+                        1 => PrimitiveKind::Box,
+                        2 => PrimitiveKind::Sphere,
+                        3 => PrimitiveKind::PortalBox,
+                        n => PrimitiveKind::Other(n),
+                    };
+                    Ok(Primitive {
+                        half_extents,
+                        color,
+                        kind,
+                    })
+                })?)
+            }
+            b"XTRI" => v.collision_layer = Some(parse(d, |c| c.u32())?),
             b"XTEL" => {
                 check_size(d, &[32, 36])?;
                 v.teleport = Some(parse(d, |c| {

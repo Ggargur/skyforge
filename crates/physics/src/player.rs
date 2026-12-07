@@ -304,7 +304,7 @@ impl Player {
         // Average of the speeds at both ends: exact for constant gravity.
         let dz = 0.5 * (vz0 + self.vz) * dt;
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
-        let mut touched: Vec<(ColliderHandle, Vector)> = Vec::new();
+        let mut touched: Vec<(ColliderHandle, Vector, Vector)> = Vec::new();
         let mv = {
             let queries = if self.squeeze {
                 world.squeeze_queries()
@@ -315,7 +315,7 @@ impl Player {
             self.kcc
                 .move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
                     // Pointing from the obstacle toward the character.
-                    touched.push((c.handle, c.hit.normal1));
+                    touched.push((c.handle, c.hit.normal1, c.hit.witness1));
                 })
         };
         self.feet = game_point(havok_point(self.feet) + mv.translation);
@@ -332,14 +332,14 @@ impl Player {
         }
         // Walking into a dynamic body pushes it, along the horizontal
         // part of the contact normal at the speed the player closes in.
-        for (handle, normal) in touched {
+        for (handle, normal, at) in touched {
             let dir = -Vector::new(normal.x, normal.y, 0.0);
             let Some(dir) = dir.try_normalize() else {
                 continue;
             };
             let into = wish.dot(Vec2::new(dir.x, dir.y));
             if into > 0.0 {
-                world.push(handle, dir, into, self.cfg.mass);
+                world.push(handle, dir, into, self.cfg.mass, Some(at));
             }
         }
     }

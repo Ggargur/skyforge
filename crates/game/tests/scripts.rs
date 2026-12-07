@@ -656,13 +656,21 @@ fn a_simulated_reference_tells_the_runtime_where_it_is() {
     let at = Vec3::new(10.0, 20.0, 30.0);
     let update = PoseUpdate {
         key: gid(TARGET).0,
+        draw: gid(TARGET).0,
         model: "meshes/target.nif".into(),
         transform: glam::Mat4::from_translation(at),
         position: at,
         rotation: glam::Quat::IDENTITY,
         asleep: true,
     };
-    host.bodies_moved(&[update]);
+    // Another part of a jointed instance (its rest, here) is not where the
+    // reference is.
+    let part = PoseUpdate {
+        draw: sky_physics::world::draw_id(gid(TARGET).0, sky_physics::world::REST_PART),
+        position: Vec3::ZERO,
+        ..update.clone()
+    };
+    host.bodies_moved(&[update, part]);
     let rt = host.runtime().expect("runtime");
     assert_eq!(rt.position(gid(TARGET)), Some([10.0, 20.0, 30.0]));
     // Not a script change: nothing is re-shown or moved in the scene.
@@ -674,6 +682,7 @@ fn a_simulated_reference_tells_the_runtime_where_it_is() {
         key: gid(0xFFF).0,
         ..PoseUpdate {
             key: 0,
+            draw: 0,
             model: "meshes/x.nif".into(),
             transform: glam::Mat4::IDENTITY,
             position: Vec3::ZERO,

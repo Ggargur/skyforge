@@ -54,6 +54,13 @@ impl LayerMask {
         33, 35, 38, 39, 40, 43, 44, 45, 46, 52, 54,
     ]);
 
+    /// Layers only characters collide with: `L_CHARCONTROLLER`,
+    /// `L_STAIRHELPER` and the character-only collision layers 38 and 39
+    /// (the clutter row of vanilla `COLL` leaves them out).
+    /// TODO(unverified): from the vanilla `COLL` rows, not read from them.
+    pub const CHARACTER_ONLY: LayerMask =
+        LayerMask::of(&[layer::CHAR_CONTROLLER, layer::STAIR_HELPER, 38, 39]);
+
     /// The mask of `layers`.
     pub const fn of(layers: &[u8]) -> LayerMask {
         let mut m = 0u64;
@@ -78,12 +85,15 @@ impl LayerMask {
 
     /// The trigger-volume layers of vanilla `Skyrim.esm` (`COLL` `GNAM`
     /// bit 0) the character controller collides with: `L_TRIGGER`,
-    /// `L_ACTORZONE`, `L_GASTRAP` and `L_TRAP_TRIGGER`.
+    /// `L_ACTORZONE`, `L_GASTRAP`, `L_TRAP_TRIGGER` and layer 52 (unnamed
+    /// in the built-in lists; its vanilla volumes are primitive boxes up
+    /// to 15,000 units across, which must never be solid).
     pub const TRIGGER_DEFAULT: LayerMask = LayerMask::of(&[
         layer::TRIGGER,
         layer::ACTOR_ZONE,
         layer::GAS_TRAP,
         layer::TRAP_TRIGGER,
+        52,
     ]);
 }
 
@@ -187,9 +197,14 @@ mod tests {
         );
         assert_eq!(l.role(&part(52, Motion::Fixed, false)), Role::Trigger);
         assert_eq!(l.role(&part(52, Motion::Fixed, true)), Role::Trigger);
-        // Not in the masks: a plain solid for the character that has it.
+        // Without the COLL records, layer 52 is still a trigger (its
+        // vanilla volumes are huge primitive boxes: never solid).
         let l = Layers::new(LayerMask::of(&[layer::STATIC, 52]));
-        assert_eq!(l.role(&part(52, Motion::Fixed, false)), Role::Static);
+        assert_eq!(l.role(&part(52, Motion::Fixed, false)), Role::Trigger);
+        assert_eq!(
+            Layers::default().role(&part(52, Motion::Fixed, false)),
+            Role::Trigger
+        );
     }
 
     #[test]

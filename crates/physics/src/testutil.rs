@@ -178,6 +178,26 @@ impl NifWriter {
         self.block("bhkBoxShape", w.0)
     }
 
+    /// A `bhkConvexVerticesShape` over `points` with convex radius
+    /// `radius` (no face planes).
+    pub fn convex_vertices(&mut self, points: &[[f32; 3]], radius: f32) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).f32s(&[radius]).zeros(24);
+        w.u32(points.len() as u32);
+        for p in points {
+            w.f32s(p).f32s(&[0.0]);
+        }
+        w.u32(0);
+        self.block("bhkConvexVerticesShape", w.0)
+    }
+
+    /// An empty `NiSkinInstance`: the model counts as skinned.
+    pub fn skin_instance(&mut self) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(-1).i32(-1).i32(-1).refs(&[]);
+        self.block("NiSkinInstance", w.0)
+    }
+
     pub fn sphere(&mut self, radius: f32) -> i32 {
         let mut w = Bytes::default();
         w.u32(0).f32s(&[radius]);
@@ -298,6 +318,111 @@ impl NifWriter {
         }
         w.u32(0).u32(0);
         self.block("bhkCompressedMeshShapeData", w.0)
+    }
+
+    /// `bhkConstraintCInfo` between the body blocks `a` and `b`.
+    fn constraint_cinfo(w: &mut Bytes, a: i32, b: i32) {
+        w.u32(2).i32(a).i32(b).u32(1);
+    }
+
+    /// A hinge frame (Havok 2010 order) around `axis` at `pivot`.
+    fn hinge_frame(w: &mut Bytes, axis: [f32; 3], perp: [f32; 3], pivot: [f32; 3]) {
+        let a = glam::Vec3::from(axis);
+        let p = glam::Vec3::from(perp);
+        let p2 = a.cross(p);
+        w.f32s(&axis).f32s(&[0.0]);
+        w.f32s(&perp).f32s(&[0.0]);
+        w.f32s(&p2.to_array()).f32s(&[0.0]);
+        w.f32s(&pivot).f32s(&[0.0]);
+    }
+
+    /// A `bhkBallAndSocketConstraint` (`b` -1: the world).
+    pub fn ball_and_socket(&mut self, a: i32, b: i32, pivot_a: [f32; 3], pivot_b: [f32; 3]) -> i32 {
+        let mut w = Bytes::default();
+        Self::constraint_cinfo(&mut w, a, b);
+        w.f32s(&pivot_a).f32s(&[0.0]).f32s(&pivot_b).f32s(&[0.0]);
+        self.block("bhkBallAndSocketConstraint", w.0)
+    }
+
+    /// A `bhkLimitedHingeConstraint` about `axis` (zero angle along
+    /// `perp`), pivots given in each body's space.
+    #[allow(clippy::too_many_arguments)]
+    pub fn limited_hinge(
+        &mut self,
+        a: i32,
+        b: i32,
+        axis: [f32; 3],
+        perp: [f32; 3],
+        pivot_a: [f32; 3],
+        pivot_b: [f32; 3],
+        limits: [f32; 2],
+        friction: f32,
+    ) -> i32 {
+        let mut w = Bytes::default();
+        Self::constraint_cinfo(&mut w, a, b);
+        Self::hinge_frame(&mut w, axis, perp, pivot_a);
+        Self::hinge_frame(&mut w, axis, perp, pivot_b);
+        w.f32s(&[limits[0], limits[1], friction]).u8(0);
+        self.block("bhkLimitedHingeConstraint", w.0)
+    }
+
+    /// A free `bhkHingeConstraint` wrapped in a `bhkBreakableConstraint`
+    /// that breaks past `threshold`.
+    pub fn breakable_hinge(
+        &mut self,
+        a: i32,
+        b: i32,
+        axis: [f32; 3],
+        perp: [f32; 3],
+        pivot: [f32; 3],
+        threshold: f32,
+    ) -> i32 {
+        let mut w = Bytes::default();
+        Self::constraint_cinfo(&mut w, a, b);
+        w.u32(1);
+        Self::constraint_cinfo(&mut w, a, b);
+        Self::hinge_frame(&mut w, axis, perp, pivot);
+        Self::hinge_frame(&mut w, axis, perp, pivot);
+        w.f32s(&[threshold]).u8(1);
+        self.block("bhkBreakableConstraint", w.0)
+    }
+
+    /// A `bhkRagdollConstraint` twisting about `twist` (plane `plane`).
+    pub fn ragdoll(
+        &mut self,
+        a: i32,
+        b: i32,
+        twist: [f32; 3],
+        plane: [f32; 3],
+        pivot: [f32; 3],
+        cone: f32,
+    ) -> i32 {
+        let mut w = Bytes::default();
+        Self::constraint_cinfo(&mut w, a, b);
+        for _ in 0..2 {
+            w.f32s(&twist).f32s(&[0.0]);
+            w.f32s(&plane).f32s(&[0.0]);
+            w.f32s(&[0.0; 4]);
+            w.f32s(&pivot).f32s(&[0.0]);
+        }
+        w.f32s(&[cone, -0.3, 0.3, -0.2, 0.2, 0.0]).u8(0);
+        self.block("bhkRagdollConstraint", w.0)
+    }
+
+    /// A `bhkStiffSpringConstraint`.
+    pub fn stiff_spring(
+        &mut self,
+        a: i32,
+        b: i32,
+        pivot_a: [f32; 3],
+        pivot_b: [f32; 3],
+        length: f32,
+    ) -> i32 {
+        let mut w = Bytes::default();
+        Self::constraint_cinfo(&mut w, a, b);
+        w.f32s(&pivot_a).f32s(&[0.0]).f32s(&pivot_b).f32s(&[0.0]);
+        w.f32s(&[length]);
+        self.block("bhkStiffSpringConstraint", w.0)
     }
 
     pub fn bytes(&self) -> Vec<u8> {

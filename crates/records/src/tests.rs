@@ -633,6 +633,35 @@ fn xtel_decodes_both_sizes_and_round_trips_byte_exact() {
 }
 
 #[test]
+fn xprm_and_xtri_decode_a_primitive() {
+    let mut xprm = Vec::new();
+    for x in [64.0f32, 32.0, 16.0, 0.5, 0.25, 1.0, 0.0] {
+        xprm.extend(f(x));
+    }
+    xprm.extend(1u32.to_le_bytes());
+    let bytes = rec(
+        b"REFR",
+        7,
+        &[
+            sub(b"NAME", &0x55u32.to_le_bytes()),
+            sub(b"XPRM", &xprm),
+            sub(b"XTRI", &15u32.to_le_bytes()),
+            sub(b"DATA", &[0; 24]),
+        ],
+    );
+    let b = body(&bytes);
+    let r = Refr::decode(&b, false).unwrap();
+    assert_eq!(r.subrecords_raw(), b.data(), "byte-exact round trip");
+    let p = r.0.primitive.expect("primitive");
+    assert_eq!(p.half_extents, [64.0, 32.0, 16.0]);
+    assert_eq!(p.kind, world::PrimitiveKind::Box);
+    assert_eq!(r.0.collision_layer, Some(15));
+    assert!(r.0.unknown.is_empty());
+    let bad = rec(b"REFR", 7, &[sub(b"XPRM", &[0; 28])]);
+    assert!(Refr::decode(&body(&bad), false).is_err());
+}
+
+#[test]
 fn every_type_round_trips() {
     let samples: Vec<(&[u8; 4], Vec<Vec<u8>>)> = vec![
         (

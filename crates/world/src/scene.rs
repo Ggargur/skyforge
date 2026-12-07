@@ -125,6 +125,17 @@ impl Instance {
     pub fn is_marker(&self) -> bool {
         self.base_flags & RECORD_IS_MARKER != 0
     }
+
+    /// Whether this is a primitive volume (`XPRM`, a trigger box) rather
+    /// than a model: it has collision, nothing to draw.
+    pub fn is_primitive(&self) -> bool {
+        is_primitive_model(&self.model)
+    }
+}
+
+/// Whether `model` is a primitive's model key (see [`Instance::is_primitive`]).
+pub fn is_primitive_model(model: &str) -> bool {
+    model.starts_with(PRIMITIVE_PREFIX)
 }
 
 /// A placed light source.
@@ -525,7 +536,20 @@ impl World<'_> {
                     None => scene.skip(reference, Some(base_id), SkipReason::NoLightData),
                 }
             }
-            Base::NoModel(sig) => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
+            Base::NoModel(sig) => match primitive_model(placed) {
+                // A trigger box: the reference is its own volume.
+                Some(model) => scene.instances.push(Instance {
+                    reference,
+                    base: base_id,
+                    base_type: *sig,
+                    model: model.into(),
+                    base_flags: 0,
+                    transform,
+                    flags,
+                    teleport,
+                }),
+                None => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
+            },
             Base::Unresolved => scene.skip(reference, Some(base_id), SkipReason::UnresolvedBase),
             Base::Failed(msg) => {
                 scene.skip(reference, Some(base_id), SkipReason::Decode(msg.clone()))
@@ -664,6 +688,26 @@ pub(crate) fn in_spans(spans: &[(u32, u32, u32)], loc: Loc) -> bool {
     i > 0 && {
         let (p, s, e) = spans[i - 1];
         p == loc.plugin && (s..e).contains(&loc.offset)
+    }
+}
+
+/// The model key prefix of a primitive instance ([`Instance::is_primitive`]).
+pub const PRIMITIVE_PREFIX: &str = "primitive:";
+
+/// The model key of a box or sphere primitive reference (`XPRM` type 1 or
+/// 2, with its `XTRI` layer): `primitive:box:hx,hy,hz:layer` or
+/// `primitive:sphere:r:layer`, sizes in game units (read by
+/// `sky_physics::collision::primitive_collision`). Portal boxes and other
+/// types, and primitives without a layer, have none.
+fn primitive_model(placed: &Placed<'_>) -> Option<String> {
+    use sky_records::world::PrimitiveKind;
+    let p = placed.primitive?;
+    let layer = placed.collision_layer?;
+    let [x, y, z] = p.half_extents;
+    match p.kind {
+        PrimitiveKind::Box => Some(format!("{PRIMITIVE_PREFIX}box:{x},{y},{z}:{layer}")),
+        PrimitiveKind::Sphere => Some(format!("{PRIMITIVE_PREFIX}sphere:{x}:{layer}")),
+        _ => None,
     }
 }
 

@@ -272,6 +272,18 @@ fn analyse(
         if models.contains_key(&d.model) {
             continue;
         }
+        if sky_world::is_primitive_model(&d.model) {
+            // Invisible by design; keyed by its layer in the report.
+            designs.insert(
+                d.model.clone(),
+                Design {
+                    bare: true,
+                    barriers: Vec::new(),
+                },
+            );
+            models.insert(d.model.clone(), None);
+            continue;
+        }
         let bytes = vfs.read(&d.model).ok();
         let model = bytes.as_deref().and_then(|b| Model::from_nif_bytes(b).ok());
         if let Some(b) = bytes.as_deref() {
@@ -369,7 +381,26 @@ fn scan_interior(cell: &str, step: f32) -> ScanReport {
     let mut cw = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 4, layers);
     let mut drawn = Vec::new();
     let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-    for i in setup.instances.iter().filter(|i| i.actor.is_none()) {
+    // Primitive volumes (`XPRM` collision boxes) are not drawn instances:
+    // they come from the references.
+    let primitives: Vec<sky_render::Instance> = setup
+        .refs
+        .iter()
+        .filter(|r| r.statically_visible())
+        .filter_map(|r| r.draw.as_ref())
+        .filter(|d| sky_world::is_primitive_model(&d.model))
+        .map(|d| sky_render::Instance {
+            actor: None,
+            model: d.model.clone(),
+            transform: adapt::model_matrix(&d.transform),
+        })
+        .collect();
+    for i in setup
+        .instances
+        .iter()
+        .filter(|i| i.actor.is_none())
+        .chain(&primitives)
+    {
         cw.add_reference(drawn.len() as u64, &i.model, i.transform);
         let p = i.transform.w_axis.truncate().truncate();
         lo = lo.min(p);
@@ -553,6 +584,8 @@ fn interiors_collide_where_they_draw() {
         "WhiterunBanneredMare",
         "WhiterunYsoldasHouse",
         "WhiterunWarmaidens",
+        // Collision boxes (`XPRM` on solid layers).
+        "FortGreenwall01",
     ] {
         let r = scan_interior(cell, 48.0);
         print_report(cell, &r);
@@ -561,5 +594,11 @@ fn interiors_collide_where_they_draw() {
             r.unexplained.is_empty(),
             "{cell}: collision with nothing drawn"
         );
+        if cell == "FortGreenwall01" {
+            assert!(
+                r.by_design.keys().any(|m| m.starts_with("primitive:")),
+                "the collision boxes are scanned"
+            );
+        }
     }
 }

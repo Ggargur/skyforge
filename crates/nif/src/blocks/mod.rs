@@ -1,6 +1,7 @@
 //! Block types and the per-type dispatcher.
 
 mod anim;
+mod constraint;
 mod extra;
 mod havok;
 mod keys;
@@ -19,6 +20,7 @@ pub use anim::{
     ControllerSequence, Interpolator, LagBone, Lightning, LookAtInterpolator, ObjectPalette,
     PathInterpolator, TimeController,
 };
+pub use constraint::{Breakable, Constraint, ConstraintKind, HingeFrame, RagdollFrame};
 pub use extra::{DecalVectorBlock, ExtraData, ExtraValue, FurniturePosition};
 pub use havok::{
     CmsBigTri, CmsChunk, CmsMaterial, CmsTransform, CollisionObject, CompressedMeshData,
@@ -123,14 +125,16 @@ pub enum Block {
     HavokShape(Box<HavokShape>),
     /// `bhkCompressedMeshShapeData` (SSE streams).
     CompressedMeshData(Box<CompressedMeshData>),
+    /// `bhk*Constraint` and `bhkBallSocketConstraintChain` (SSE streams).
+    Constraint(Box<Constraint>),
     /// `NiCollisionObject`, and Havok collision objects of older streams,
     /// kept raw.
     Collision {
         type_name: String,
         bytes: Vec<u8>,
     },
-    /// Other Havok (`bhk*`) blocks (constraints; everything of older
-    /// streams), kept raw.
+    /// Other Havok (`bhk*`) blocks (everything of older streams), kept
+    /// raw.
     Havok {
         type_name: String,
         bytes: Vec<u8>,
@@ -220,6 +224,7 @@ block_kind! {
     ShapePhantom => Phantom,
     HavokShape => HavokShape,
     CompressedMeshData => CompressedMeshData,
+    Constraint => Constraint,
 }
 
 /// Decodes one block from exactly its declared bytes.
@@ -259,6 +264,8 @@ pub(crate) fn parse_block(type_name: &str, data: &[u8], base: usize, ctx: &Ctx) 
         Block::Phantom(Box::new(havok::parse_phantom(&mut r)?))
     } else if sse && type_name == "bhkCompressedMeshShapeData" {
         Block::CompressedMeshData(Box::new(havok::parse_compressed_mesh_data(&mut r)?))
+    } else if sse && constraint::is_constraint(type_name) {
+        Block::Constraint(Box::new(constraint::parse_constraint(type_name, &mut r)?))
     } else {
         match type_name {
             "NiFloatData" | "NiBoolData" | "NiPosData" | "NiTransformData" => {

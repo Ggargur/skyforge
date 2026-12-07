@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use glam::{Mat3, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_records::sound::{REGION_SOUND_PLEASANT, RegionSound};
-use sky_records::world::rotation_matrix;
+use sky_records::world::{Primitive, PrimitiveKind, rotation_matrix};
 use sky_records::{
     Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, RecordBody, RecordView, Refr, Regn,
 };
@@ -19,10 +19,6 @@ use super::bank::{Answer, Ask, answer};
 /// Record header flags of references that are not there.
 const DELETED: u32 = 0x20;
 const INITIALLY_DISABLED: u32 = 0x800;
-
-/// `XPRM` primitive types.
-const PRIMITIVE_BOX: u32 = 1;
-const PRIMITIVE_SPHERE: u32 = 2;
 
 /// A placed sound marker (a reference to a `SOUN`).
 #[derive(Debug, Clone, PartialEq)]
@@ -128,23 +124,13 @@ fn with<T>(
         .ok()?
 }
 
-fn f32_at(d: &[u8], i: usize) -> Option<f32> {
-    Some(f32::from_le_bytes(d.get(i..i + 4)?.try_into().ok()?))
-}
-
-/// The `XPRM` primitive of a placed acoustic space: bounds (half
-/// extents, stored at half the size xEdit shows), colour, type.
-///
-/// PR #96 adds `Placed::primitive` for `XPRM`; whichever of the two PRs
-/// merges second switches this to it.
-fn primitive(d: &[u8]) -> Option<Volume> {
-    let half = Vec3::new(f32_at(d, 0)?, f32_at(d, 4)?, f32_at(d, 8)?);
-    let kind = d
-        .get(28..32)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap_or([0; 4])));
-    match kind {
-        Some(PRIMITIVE_SPHERE) => Some(Volume::Sphere { radius: half.x }),
-        Some(PRIMITIVE_BOX) | None => Some(Volume::Box {
+/// The volume of a placed acoustic space's primitive (`XPRM`): a box or
+/// a sphere (half extents, stored at half the size xEdit shows).
+fn primitive(p: &Primitive) -> Option<Volume> {
+    let half = Vec3::from_array(p.half_extents);
+    match p.kind {
+        PrimitiveKind::Sphere => Some(Volume::Sphere { radius: half.x }),
+        PrimitiveKind::Box => Some(Volume::Box {
             half,
             rotation: Mat3::IDENTITY,
         }),
@@ -238,11 +224,7 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
             let p = Refr::decode(b, l).ok()?.0;
             let base = p.base.and_then(r)?;
             let at = p.placement?;
-            let xprm = p
-                .subrecords
-                .iter()
-                .find(|s| &s.signature.0 == b"XPRM")
-                .and_then(|s| primitive(s.data));
+            let xprm = p.primitive.as_ref().and_then(primitive);
             Some((base, at, p.scale.unwrap_or(1.0), xprm))
         });
         let Some((base, at, scale, xprm)) = placed else {

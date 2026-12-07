@@ -116,6 +116,8 @@ fn assemble_every_vanilla_interior() {
     let mut problems: Vec<String> = Vec::new();
     let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut no_lighting = 0usize;
+    // `XPRM` boxes and spheres: trigger and collision volumes, no file.
+    let mut primitives = 0usize;
     for edid in &edids {
         let scene = match world.interior(edid) {
             Ok(s) => s,
@@ -133,7 +135,9 @@ fn assemble_every_vanilla_interior() {
             .count();
         no_lighting += usize::from(scene.lighting.is_none());
         for i in &scene.instances {
-            if !vfs.exists(&i.model) {
+            if i.is_primitive() {
+                primitives += 1;
+            } else if !vfs.exists(&i.model) {
                 missing
                     .entry(i.model.to_string())
                     .or_default()
@@ -152,7 +156,11 @@ fn assemble_every_vanilla_interior() {
         edids.len(),
         t.elapsed()
     );
-    println!("base records without a model, by type: {no_model:?}");
+    println!("base records without a model, by type: {no_model:?}; {primitives} primitive volumes");
+    assert!(
+        primitives > 1000,
+        "vanilla interiors have trigger boxes: {primitives}"
+    );
     println!("problems: {}", problems.len());
     for p in problems.iter().take(30) {
         println!("  {p}");

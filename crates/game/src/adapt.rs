@@ -75,7 +75,7 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
     scene
         .instances
         .iter()
-        .filter(|i| is_visible(&i.flags) && !i.is_marker())
+        .filter(|i| is_visible(&i.flags) && !i.is_marker() && !i.is_primitive())
         .map(|i| Instance {
             actor: None,
             model: i.model.to_string(),

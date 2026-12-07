@@ -27,11 +27,15 @@
 //!   - dynamic parts (mass, dynamic motion type) become one simulated body
 //!     per model: clutter the player can push, with the mass, friction,
 //!     restitution, damping, gravity factor and centre of mass of its
-//!     construction info. A dynamic body with constraints (hanging signs,
-//!     hanging game, impaled corpses, cart wheels: in vanilla about 1600
-//!     bodies) is a fixed collider at its rest pose instead, because
-//!     constraints are parsed but not simulated yet and a free body would
-//!     drop off its hook;
+//!     construction info;
+//!   - a model whose bodies have constraints (hanging signs, cart wheels,
+//!     chains) gets one simulated body per `bhkRigidBody` instead, held by
+//!     rapier joints built from the constraints ([`collision::Joint`]:
+//!     ball-and-socket, hinge and limited hinge, ragdoll, prismatic, stiff
+//!     spring and ball chains; malleable and breakable wrappers soften or
+//!     break them). Each body is drawn as its part of the model and what no
+//!     body moves as the fixed rest ([`world::part_model`]). In a skinned model
+//!     (hanging game, corpses) the constrained bodies stay fixed, as placed;
 //!   - parts on trigger layers (`COLL` `GNAM` bit 0) and phantoms become a
 //!     sensor volume that reports the player entering and leaving;
 //!   - parts flagged "no collision" (`0x40` of the filter flags; `0x80` is
@@ -39,6 +43,9 @@
 //!     ignores are left out.
 //! - Landscape: one triangle mesh per loaded exterior cell from `LAND`
 //!   heights, split like the drawn terrain.
+//! - Primitive references (`XPRM` boxes and spheres with an `XTRI` layer:
+//!   trigger boxes, collision boxes): one part on that layer, from the
+//!   model key [`collision::PRIMITIVE_PREFIX`] instead of a file.
 //!
 //! Every shape is built on worker threads ([`loader`]); the main thread
 //! only inserts finished shapes (instances and landscape alike), within a
@@ -52,17 +59,21 @@
 //! passes the bound while many bodies are knocked about and comes back as they
 //! settle. Placed bodies start fixed, at their placed pose, and become
 //! dynamic (wake) when something moves them: a push
-//! ([`world::CollisionWorld::push`], the character walking into one), an
-//! explicit [`world::CollisionWorld::activate`] (the call for an arrow, a
-//! spell or an activation by the player, which the game does not make
-//! yet), or an awake body that touches one. A moving body wakes what it
-//! is about to touch, and what rests on a body wakes when that body is
-//! awake and moving (one hop a step, so a pile wakes outward); items
+//! ([`world::CollisionWorld::push`], the character walking into one, at
+//! the point it touches, so an off-centre push spins it), an explicit
+//! [`world::CollisionWorld::activate`] (the call for an arrow, a spell or
+//! an activation by the player, which the game does not make yet;
+//! [`world::CollisionWorld::activate_all`] spreads a whole room over the
+//! next steps), or an awake body that touches one. A moving body wakes
+//! what its motion over the step reaches, and what rests on a body (or
+//! floats up to [`world::SUPPORT_REACH`] above it) wakes when that body
+//! is awake and moving (one hop a step, so a pile wakes outward); items
 //! placed deep inside one another (more than [`world::WAKE_DEPTH`]) are
 //! not woken by that overlap. A body that falls [`world::FALL_LIMIT`]
 //! below its placed pose with nothing under it goes back there.
 //! Bodies fall asleep when at rest (rapier's rule, and
-//! [`world::SETTLE_STEPS`] for the ones that never quite stop). Fixed
+//! [`world::SETTLE_STEPS`] in place for the ones that never quite stop; a
+//! slow slide goes on). Fixed
 //! surfaces and bodies combine friction and restitution by product, as
 //! Havok does. Their poses go out with interpolation
 //! ([`world::CollisionWorld::take_pose_updates`]) so the game can draw them
@@ -103,12 +114,11 @@
 //!
 //! # Not done yet
 //!
-//! - Constraints (hinges, ropes): bodies with them are fixed.
-//! - Primitive trigger references (`XPRM` boxes of a reference) are not
-//!   sensor volumes; only models' own trigger shapes are.
+//! - Skinned models with constraints (hanging game, ragdoll corpses) keep
+//!   their constrained bodies fixed: their bones are not simulated.
+//! - Constraint motors are not driven (only their friction holds).
 //! - Triggers sense the player only; dynamic bodies and actors do not
 //!   enter them.
-//! - Pushes do not spin bodies (the impulse acts at the centre of mass).
 //! - A dynamic body's triangle meshes are simulated as their convex hull.
 //!
 //! # Unverified
@@ -130,6 +140,12 @@
 //!   ([`world::FALL_LIMIT`]) and the character's mass for pushes
 //!   ([`player::PlayerConfig::mass`]);
 //! - the settling rule ([`world::SETTLE_STEPS`], [`world::SETTLE_DISTANCE`]);
+//! - the constraint mapping: limit angle signs, a ragdoll's cone as two
+//!   swing limits, friction as a velocity motor, malleable strength as
+//!   joint softness and a breakable threshold as a force
+//!   ([`world::CollisionWorld::step`]);
+//! - the bounds of [`world::SUPPORT_REACH`], [`world::ACTIVATIONS_PER_STEP`]
+//!   and [`world::AFTER_STEP_BUDGET`];
 //! - the friction and restitution of terrain (the vanilla defaults) and the
 //!   mean of a model's fixed parts for its fixed colliders;
 //! - the inertia of a body comes from its shape at uniform density, around
@@ -146,8 +162,14 @@ pub mod world;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;
 
+#[cfg(test)]
+mod stress;
+
+pub use build::JointShape;
 pub use build::Role;
-pub use collision::{BodyParams, ModelCollision, Motion, Part, Piece, model_collision};
+pub use collision::{
+    BodyParams, Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece, model_collision,
+};
 pub use layers::{LayerMask, Layers};
 pub use loader::{ModelKey, ModelSource};
 pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};

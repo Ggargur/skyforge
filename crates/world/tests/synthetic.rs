@@ -45,6 +45,8 @@ struct Refr {
     scale: Option<f32>,
     xesp: Option<(u32, u8)>,
     xrds: Option<f32>,
+    /// Raw subrecords added before `DATA`.
+    extra: Vec<u8>,
 }
 
 impl Refr {
@@ -58,6 +60,7 @@ impl Refr {
             scale: None,
             xesp: None,
             xrds: None,
+            extra: Vec::new(),
         }
     }
     fn bytes(&self) -> Vec<u8> {
@@ -73,6 +76,7 @@ impl Refr {
             d.extend([f, 0, 0, 0]);
             b.extend(sub(b"XESP", &d));
         }
+        b.extend(&self.extra);
         b.extend(sub(b"DATA", &f32s(&[self.pos, self.rot].concat())));
         record(b"REFR", self.flags, self.id, &b)
     }
@@ -237,6 +241,48 @@ fn assembles_instances_lights_and_flags() {
         ]
     );
     assert_eq!(s.problems().count(), 1);
+}
+
+/// `XPRM` + `XTRI` of a primitive reference.
+fn primitive(half: [f32; 3], kind: u32, layer: Option<u32>) -> Vec<u8> {
+    let mut d = f32s(&half);
+    d.extend(f32s(&[1.0, 0.0, 0.0, 0.0]));
+    d.extend(kind.to_le_bytes());
+    let mut b = sub(b"XPRM", &d);
+    if let Some(l) = layer {
+        b.extend(sub(b"XTRI", &l.to_le_bytes()));
+    }
+    b
+}
+
+#[test]
+fn primitive_references_without_a_model_become_primitive_instances() {
+    let mut f = tes4(1, 0, &[], None);
+    f.extend(group(*b"STAT", 0, &stat(0x803, "Trigger", None)));
+    let with = |id, extra| Refr {
+        extra,
+        ..Refr::new(id, 0x803)
+    };
+    let refs = [
+        with(0xA01, primitive([64.0, 32.0, 16.0], 1, Some(12))),
+        with(0xA02, primitive([50.0, 50.0, 50.0], 2, Some(15))),
+        // A portal box, a primitive with no layer, and none at all: skipped.
+        with(0xA03, primitive([64.0, 32.0, 16.0], 3, Some(12))),
+        with(0xA04, primitive([64.0, 32.0, 16.0], 1, None)),
+        with(0xA05, Vec::new()),
+    ];
+    f.extend(cell(0x900, "TestCell", false, &[], &refs));
+    let files = [("Base.esm", f)];
+    let w = build(&files);
+    let s = w.interior("TestCell").unwrap();
+    let models: Vec<&str> = s.instances.iter().map(|i| &*i.model).collect();
+    assert_eq!(
+        models,
+        ["primitive:box:64,32,16:12", "primitive:sphere:50:15"]
+    );
+    assert!(s.instances.iter().all(|i| i.is_primitive()));
+    assert_eq!(s.instances[0].reference, gid(0, 0xA01));
+    assert_eq!(s.skipped.len(), 3);
 }
 
 #[test]

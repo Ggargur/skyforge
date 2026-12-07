@@ -5,7 +5,8 @@
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{SharedShape, TriMeshFlags};
 
-use crate::collision::{BodyParams, ModelCollision, Part, Piece};
+use crate::collision::{BodyParams, Frame, Joint, JointKind, ModelCollision, Part, Piece};
+use crate::layers::LayerMask;
 use crate::units::to_havok;
 
 /// Vertices per landscape side (`LAND` heights are 33 × 33).
@@ -26,10 +27,14 @@ pub enum Role {
     Trigger,
 }
 
-/// The simulated body of a model: every dynamic part merged into one
-/// body at the model's origin.
+/// A simulated body of a model, in the model's frame (its pose is the
+/// model's at rest): every dynamic part merged, or, in a model whose
+/// bodies are jointed, one `bhkRigidBody`.
 #[derive(Clone)]
 pub struct BodyShape {
+    /// The block of the node the body moves (when drawn): the node of its
+    /// heaviest part.
+    pub node: u32,
     /// Pieces in model space (a compound when there are several).
     pub shape: SharedShape,
     /// Kilograms, summed over the merged parts.
@@ -75,8 +80,12 @@ pub struct ModelShapes {
     pub mesh: Option<SharedShape>,
     /// Every primitive of the static parts (one shape or a compound).
     pub convex: Option<SharedShape>,
-    /// The simulated body, when the model has dynamic parts.
-    pub body: Option<BodyShape>,
+    /// The simulated bodies: none, the dynamic parts merged into one, or
+    /// one per `bhkRigidBody` when they are jointed.
+    pub bodies: Vec<BodyShape>,
+    /// Joints between [`ModelShapes::bodies`] (or a body and the model's
+    /// fixed frame).
+    pub joints: Vec<JointShape>,
     /// The trigger volume, when the model has trigger parts.
     pub sensor: Option<SharedShape>,
     /// Friction and restitution of the fixed parts (their mean), for
@@ -84,6 +93,10 @@ pub struct ModelShapes {
     pub surface: Surface,
     pub triangles: usize,
     pub primitives: usize,
+    /// Every fixed part is on a layer only characters collide with (stair
+    /// helpers, character-only collision boxes): simulated bodies pass
+    /// through the fixed shapes.
+    pub character_only: bool,
 }
 
 impl std::fmt::Debug for ModelShapes {
@@ -91,7 +104,8 @@ impl std::fmt::Debug for ModelShapes {
         f.debug_struct("ModelShapes")
             .field("mesh", &self.mesh.is_some())
             .field("convex", &self.convex.is_some())
-            .field("body", &self.body)
+            .field("bodies", &self.bodies)
+            .field("joints", &self.joints.len())
             .field("sensor", &self.sensor.is_some())
             .field("triangles", &self.triangles)
             .field("primitives", &self.primitives)
@@ -101,7 +115,10 @@ impl std::fmt::Debug for ModelShapes {
 
 impl ModelShapes {
     pub fn is_empty(&self) -> bool {
-        self.mesh.is_none() && self.convex.is_none() && self.body.is_none() && self.sensor.is_none()
+        self.mesh.is_none()
+            && self.convex.is_none()
+            && self.bodies.is_empty()
+            && self.sensor.is_none()
     }
 
     /// The fixed shapes, each placed at the model's origin.
@@ -223,7 +240,12 @@ fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
             .sum::<f32>()
             / mass
     };
+    let node = parts
+        .iter()
+        .max_by(|a, b| a.mass.total_cmp(&b.mass))
+        .map_or(0, |p| p.node);
     Some(BodyShape {
+        node,
         shape,
         mass,
         params: BodyParams {
@@ -239,6 +261,101 @@ fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
             Vector::ZERO
         },
     })
+}
+
+/// A joint between two bodies of a model, or a body and the model's fixed
+/// frame, at the model's scale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JointShape {
+    /// Index in [`ModelShapes::bodies`].
+    pub a: usize,
+    /// Index in [`ModelShapes::bodies`]; `None`: the model's fixed frame
+    /// (a fixed or keyframed body, or the world).
+    pub b: Option<usize>,
+    /// The joint's frames in the model's frame (scaled), which is each
+    /// body's frame at rest.
+    pub frame_a: Pose,
+    pub frame_b: Pose,
+    pub kind: JointKind,
+    pub friction: f32,
+    pub strength: Option<f32>,
+    pub breaks_at: Option<f32>,
+}
+
+fn pose(f: &Frame, s: f32) -> Pose {
+    let r = f.rotation;
+    Pose::from_parts(v(f.pivot * s), Rotation::from_xyzw(r.x, r.y, r.z, r.w))
+}
+
+/// The simulated bodies of `dynamic` and the joints between them. A model
+/// without joints between its bodies, or with skinned geometry (whose
+/// bones the bodies would move, which is not drawn yet), merges them into
+/// one rigid body, joints dropped. Otherwise each `bhkRigidBody` is a body
+/// and each constraint with a dynamic entity a joint; the other entity,
+/// when it is not simulated (a fixed bracket), is the model's fixed frame.
+fn bodies_and_joints(
+    model: &ModelCollision,
+    dynamic: &[&Part],
+    s: f32,
+) -> (Vec<BodyShape>, Vec<JointShape>) {
+    let merged = || (body_shape(dynamic, s).into_iter().collect(), Vec::new());
+    let is_dynamic = |b: u32| dynamic.iter().any(|p| p.rigid_body == Some(b));
+    let usable: Vec<&Joint> = model
+        .joints
+        .iter()
+        .filter(|j| is_dynamic(j.a) || j.b.is_some_and(is_dynamic))
+        .collect();
+    if model.skinned || usable.is_empty() {
+        return merged();
+    }
+    let mut blocks: Vec<u32> = Vec::new();
+    let mut bodies = Vec::new();
+    for b in dynamic.iter().filter_map(|p| p.rigid_body) {
+        if blocks.contains(&b) {
+            continue;
+        }
+        let parts: Vec<&Part> = dynamic
+            .iter()
+            .copied()
+            .filter(|p| p.rigid_body == Some(b))
+            .collect();
+        if let Some(shape) = body_shape(&parts, s) {
+            blocks.push(b);
+            bodies.push(shape);
+        }
+    }
+    let index = |b: u32| blocks.iter().position(|&x| x == b);
+    let mut joints = Vec::new();
+    for j in usable {
+        let (a, b) = (index(j.a), j.b.and_then(index));
+        // A simulated entity first: the other is fixed (or simulated).
+        let (a, b, fa, fb) = match (a, b) {
+            (Some(a), b) => (a, b, &j.frame_a, &j.frame_b),
+            (None, Some(b)) => (b, None, &j.frame_b, &j.frame_a),
+            (None, None) => continue,
+        };
+        let kind = match j.kind {
+            JointKind::Rail { limits } => JointKind::Rail {
+                limits: limits.map(|l| l * s),
+            },
+            JointKind::Spring { length } => JointKind::Spring { length: length * s },
+            k => k,
+        };
+        joints.push(JointShape {
+            a,
+            b,
+            frame_a: pose(fa, s),
+            frame_b: pose(fb, s),
+            kind,
+            friction: j.friction,
+            strength: j.strength,
+            breaks_at: j.breaks_at,
+        });
+    }
+    if bodies.is_empty() {
+        return merged();
+    }
+    (bodies, joints)
 }
 
 /// The trigger volume of `parts` at scale `s`: primitives and meshes in
@@ -271,6 +388,7 @@ pub fn model_shapes(
     let mut dynamic: Vec<&Part> = Vec::new();
     let mut triggers: Vec<&Part> = Vec::new();
     let mut fixed = (0.0f32, 0.0f32, 0u32);
+    let mut character_only = true;
     for part in &model.parts {
         match role(part) {
             Role::Skip => continue,
@@ -283,6 +401,7 @@ pub fn model_shapes(
                 continue;
             }
             Role::Static => {
+                character_only &= LayerMask::CHARACTER_ONLY.contains(part.layer);
                 fixed = (
                     fixed.0 + part.body.friction,
                     fixed.1 + part.body.restitution,
@@ -320,10 +439,12 @@ pub fn model_shapes(
     };
     let primitives = prims.len();
     let convex = combine(prims);
+    let (bodies, joints) = bodies_and_joints(model, &dynamic, scale);
     ModelShapes {
         mesh,
         convex,
-        body: body_shape(&dynamic, scale),
+        bodies,
+        joints,
         sensor: sensor_shape(&triggers, scale),
         surface: if fixed.2 > 0 && fixed.0.is_finite() && fixed.1.is_finite() {
             Surface {
@@ -335,6 +456,7 @@ pub fn model_shapes(
         },
         triangles: tri_count,
         primitives,
+        character_only: character_only && fixed.2 > 0,
     }
 }
 
@@ -389,6 +511,7 @@ mod tests {
                 pieces,
                 ..Part::default()
             }],
+            ..Default::default()
         }
     }
 
@@ -505,6 +628,7 @@ mod tests {
                     ..Part::default()
                 },
             ],
+            ..Default::default()
         };
         let s = model_shapes(&model, 1.0, |p| match p.layer {
             4 => Role::Dynamic,
@@ -513,7 +637,7 @@ mod tests {
             _ => Role::Skip,
         });
         assert_eq!(s.primitives, 1, "one static ball");
-        assert!(s.body.is_some() && s.sensor.is_some() && s.convex.is_some());
+        assert!(!s.bodies.is_empty() && s.sensor.is_some() && s.convex.is_some());
         assert!(!s.is_empty());
         assert_eq!(s.shapes().count(), 1, "the body and sensor are not fixed");
         // Nothing but skipped parts: empty.
@@ -527,8 +651,13 @@ mod tests {
                 dynamic(1.0, 0.2, vec![ball(0.0)]),
                 dynamic(3.0, 0.6, vec![ball(2.0)]),
             ],
+            ..Default::default()
         };
-        let b = model_shapes(&model, 1.0, |_| Role::Dynamic).body.unwrap();
+        let b = model_shapes(&model, 1.0, |_| Role::Dynamic)
+            .bodies
+            .into_iter()
+            .next()
+            .unwrap();
         assert_eq!(b.mass, 4.0);
         // Friction weighted by mass: (0.2 + 3 * 0.6) / 4 = 0.5.
         assert!((b.params.friction - 0.5).abs() < 1e-6, "{:?}", b.params);
@@ -545,8 +674,13 @@ mod tests {
         };
         let model = ModelCollision {
             parts: vec![at(1.0, 0.0), at(3.0, 2.0)],
+            ..Default::default()
         };
-        let b = model_shapes(&model, 2.0, |_| Role::Dynamic).body.unwrap();
+        let b = model_shapes(&model, 2.0, |_| Role::Dynamic)
+            .bodies
+            .into_iter()
+            .next()
+            .unwrap();
         // (1 * 0 + 3 * 2) / 4 = 1.5, at scale 2.
         assert!(
             (b.centre_of_mass.x - 3.0).abs() < 1e-5,
@@ -571,6 +705,7 @@ mod tests {
         };
         let model = ModelCollision {
             parts: vec![solid(0.2, 0.0), solid(0.6, 0.5)],
+            ..Default::default()
         };
         let s = model_shapes(&model, 1.0, |_| Role::Static).surface;
         assert!((s.friction - 0.4).abs() < 1e-6 && (s.restitution - 0.25).abs() < 1e-6);
@@ -590,9 +725,10 @@ mod tests {
         };
         let model = ModelCollision {
             parts: vec![dynamic(2.0, 0.5, vec![mesh])],
+            ..Default::default()
         };
         let s = model_shapes(&model, 2.0, |_| Role::Dynamic);
-        let b = s.body.unwrap();
+        let b = s.bodies.into_iter().next().unwrap();
         assert!(s.mesh.is_none());
         // The hull of the unit cube at scale 2 has the volume of 8.
         let volume = b.shape.mass_properties(1.0).mass();
@@ -603,8 +739,13 @@ mod tests {
     fn a_dynamic_part_without_mass_has_no_body() {
         let model = ModelCollision {
             parts: vec![dynamic(0.0, 0.5, vec![ball(0.0)])],
+            ..Default::default()
         };
-        assert!(model_shapes(&model, 1.0, |_| Role::Dynamic).body.is_none());
+        assert!(
+            model_shapes(&model, 1.0, |_| Role::Dynamic)
+                .bodies
+                .is_empty()
+        );
     }
 
     #[test]
@@ -620,10 +761,11 @@ mod tests {
                 pieces: vec![ball(0.0), tri],
                 ..Part::default()
             }],
+            ..Default::default()
         };
         let s = model_shapes(&model, 1.0, |_| Role::Trigger);
         assert!(s.sensor.is_some());
-        assert!(s.body.is_none() && s.convex.is_none() && s.mesh.is_none());
+        assert!(s.bodies.is_empty() && s.convex.is_none() && s.mesh.is_none());
     }
 
     #[test]

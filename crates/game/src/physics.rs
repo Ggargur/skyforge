@@ -378,13 +378,18 @@ impl SceneSink for PhysicsSink<'_> {
                         }
                     }
                     None => {
-                        if w.add_reference(*key, &i.model, i.transform) {
-                            self.scene.remove_moving(*key);
+                        for id in w.add_reference(*key, &i.model, i.transform) {
+                            self.scene.remove_moving(id);
                         }
                     }
                 }
             }
         }
+        // A primitive (a trigger box) has collision, nothing to draw.
+        let refs = refs
+            .into_iter()
+            .filter(|(_, i)| !sky_world::is_primitive_model(&i.model))
+            .collect();
         self.scene.add_references(refs);
     }
 
@@ -678,7 +683,8 @@ impl Rig {
         }
         let updates = self.world.take_pose_updates(self.clock.alpha());
         for u in &updates {
-            scene.set_moving(u.key, &u.model, u.transform);
+            // A jointed instance is drawn by its parts.
+            scene.set_moving(u.draw, &u.model, u.transform);
         }
         updates
     }
@@ -1027,6 +1033,26 @@ mod tests {
     }
 
     #[test]
+    fn a_primitive_reference_has_a_trigger_volume_and_is_not_drawn() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        let (key, inst) = crate_at(200.0);
+        let prim = Instance {
+            model: "primitive:box:64,64,64:12".into(),
+            ..inst.clone()
+        };
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut rig.world),
+        }
+        .add_references(vec![(key + 1, prim), (key, inst)]);
+        assert!(rig.world.settle(Duration::from_secs(5)));
+        assert_eq!(rig.world.stats().sensors, 1);
+        assert!(scene.keyed.contains(&key));
+        assert!(!scene.keyed.contains(&(key + 1)));
+    }
+
+    #[test]
     fn the_bodies_promoted_in_a_frame_leave_the_scene_in_one_scan() {
         let mut rig = clutter_rig();
         let mut scene = RecordingScene::default();
@@ -1043,6 +1069,8 @@ mod tests {
         .add_references(refs);
         assert!(rig.world.settle(Duration::from_secs(5)));
         rig.world.activate_all();
+        // Spread over steps: these few wake in the first.
+        rig.world.step();
         rig.sync(&mut scene);
         assert!(scene.instances.is_empty());
         // Each call of the real scene walks every instance it has.
