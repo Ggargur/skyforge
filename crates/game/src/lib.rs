@@ -9,6 +9,7 @@ pub mod furniture;
 pub mod keys;
 pub mod live;
 pub mod load;
+pub mod lod;
 pub mod names;
 pub mod physics;
 pub mod pick;

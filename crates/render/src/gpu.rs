@@ -14,12 +14,15 @@ use crate::mesh::{PackedMesh, Vertex};
 use crate::skin::SkinVertex;
 use crate::texture::TextureUpload;
 
+#[path = "lod_gpu.rs"]
+mod lod_pass;
 #[path = "sky_gpu.rs"]
 mod sky_pass;
 #[path = "terrain_gpu.rs"]
 mod terrain;
 #[path = "water_gpu.rs"]
 mod water_pass;
+pub use lod_pass::{LodId, LodMaskUniform, lod_shader_source};
 pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
 pub use water_pass::{WaterId, water_shader_source};
@@ -148,6 +151,8 @@ pub struct Renderer {
     sky: sky_pass::SkyPass,
     /// Water planes and meshes, drawn after everything opaque.
     water: water_pass::WaterPass,
+    /// Distant LOD shapes, drawn after the landscape.
+    lod: lod_pass::LodPass,
 }
 
 fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
@@ -475,6 +480,7 @@ impl Renderer {
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
+        let lod = lod_pass::LodPass::new(&device, &frame_layout);
         let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
@@ -504,6 +510,7 @@ impl Renderer {
             terrain,
             sky,
             water,
+            lod,
         }
     }
 
@@ -953,6 +960,9 @@ impl Renderer {
         }
         self.skinned
             .write_instances(&self.device, &self.queue, &plan.skinned_instances);
+        if self.lod.live() {
+            self.lod.ensure_pipeline(&self.device, self.color_format);
+        }
         if self.terrain.live() {
             self.terrain
                 .ensure_pipeline(&self.device, self.color_format);
@@ -998,6 +1008,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.frame_group, &[]);
             self.sky.draw(&mut pass, self);
             self.terrain.draw(&mut pass);
+            self.lod.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             // Opaque and alpha-tested first, then skinned actors, then
             // blended far to near.

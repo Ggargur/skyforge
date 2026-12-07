@@ -58,13 +58,13 @@ pub fn normalize_texture_path(raw: &str) -> String {
 ///
 /// Honoured: land (the cells' `LAND` and the default land height; see
 /// [`World::exterior`]), water (the default water height, see
-/// [`World::worldspace`]) and climate (the weather lookup, see the
-/// `weather` module). Parsed but not honoured yet: LOD (#25), map, image
-/// space and sky cell. A child's own data wins over the parent's: a cell
-/// that has a `LAND` of its own keeps it, the parent's fills only the
-/// cells with none.
+/// [`World::worldspace`]), climate (the weather lookup, see the `weather`
+/// module) and LOD (whose files are drawn, see [`World::lod_worldspace`]).
+/// Parsed but not honoured yet: map, image space and sky cell. A child's
+/// own data wins over the parent's: a cell that has a `LAND` of its own
+/// keeps it, the parent's fills only the cells with none.
 pub const PARENT_USE_LAND: u16 = 0x01;
-/// See [`PARENT_USE_LAND`]. Not honoured (#25).
+/// See [`PARENT_USE_LAND`].
 pub const PARENT_USE_LOD: u16 = 0x02;
 /// See [`PARENT_USE_LAND`]. Not honoured.
 pub const PARENT_USE_MAP: u16 = 0x04;
@@ -98,6 +98,8 @@ pub struct Worldspace {
     /// [`PARENT_USE_LAND`] / [`PARENT_USE_WATER`].
     pub default_land_height: Option<f32>,
     pub default_water_height: Option<f32>,
+    /// `NAM3`: the water type of the LOD water.
+    pub lod_water: Option<GlobalFormId>,
 }
 
 /// A landscape texture resolved through `LTEX` → `TXST`.
@@ -209,7 +211,33 @@ impl World<'_> {
             bounds: w.bounds_min.zip(w.bounds_max),
             default_land_height: w.land_data.map(|d| d[0]),
             default_water_height: w.land_data.map(|d| d[1]),
+            lod_water: w
+                .lod_water
+                .and_then(|f| self.order.resolve(plugin, f.raw()).ok())
+                .filter(|g| *g != GlobalFormId::NULL),
         })
+    }
+
+    /// The worldspace whose distant LOD `id` draws: `id` itself, or the
+    /// parent (and so on up) while `PNAM` has [`PARENT_USE_LOD`]. A
+    /// missing parent or a loop ends the walk at the last worldspace read.
+    pub fn lod_worldspace(&self, id: GlobalFormId) -> Result<Worldspace> {
+        let mut ws = self.worldspace_own(id)?;
+        let mut seen = vec![id];
+        for _ in 0..MAX_PARENTS {
+            let Some(parent) = ws.parent.filter(|_| ws.parent_flags & PARENT_USE_LOD != 0) else {
+                break;
+            };
+            if seen.contains(&parent) {
+                break;
+            }
+            let Ok(p) = self.worldspace_own(parent) else {
+                break;
+            };
+            seen.push(parent);
+            ws = p;
+        }
+        Ok(ws)
     }
 
     /// Persistent references of `world`, by the grid cell their (winning)

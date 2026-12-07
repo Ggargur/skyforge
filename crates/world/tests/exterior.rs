@@ -505,3 +505,97 @@ fn a_parent_loop_or_a_dangling_parent_means_no_land_not_an_error() {
         assert!(w.worldspace(id).is_ok(), "{name}");
     }
 }
+
+#[test]
+fn a_child_with_the_lod_bit_draws_its_parents_lod() {
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Child.esm", child_esm(sky_world::PARENT_USE_LOD)),
+    ];
+    let w = build(&files);
+    let child = w.worldspace_id("Child").expect("child");
+    assert_eq!(w.lod_worldspace(child).unwrap().edid, "Tamriel");
+    let tamriel = w.worldspace_id("Tamriel").expect("tamriel");
+    assert_eq!(w.lod_worldspace(tamriel).unwrap().edid, "Tamriel");
+}
+
+#[test]
+fn without_the_lod_bit_a_child_keeps_its_own_lod() {
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Child.esm", child_esm(PARENT_USE_LAND | PARENT_USE_WATER)),
+    ];
+    let w = build(&files);
+    let child = w.worldspace_id("Child").expect("child");
+    assert_eq!(w.lod_worldspace(child).unwrap().edid, "Child");
+}
+
+#[test]
+fn lod_is_inherited_through_two_levels_and_stops_where_the_bit_is_off() {
+    let grand = |child_flags: u16| {
+        [
+            ("Base.esm", base_esm()),
+            ("Child.esm", child_esm(child_flags)),
+            (
+                "Grand.esm",
+                plugin_with_worlds(
+                    &["Base.esm", "Child.esm"],
+                    &[bare_world(
+                        0x0200_0040,
+                        "Grand",
+                        0x0100_003D,
+                        sky_world::PARENT_USE_LOD,
+                        0x0200_0930,
+                    )],
+                ),
+            ),
+        ]
+    };
+    let files = grand(sky_world::PARENT_USE_LOD);
+    let w = build(&files);
+    let g = w.worldspace_id("Grand").expect("grand");
+    assert_eq!(w.lod_worldspace(g).unwrap().edid, "Tamriel");
+    let files = grand(PARENT_USE_LAND);
+    let w = build(&files);
+    let g = w.worldspace_id("Grand").expect("grand");
+    assert_eq!(w.lod_worldspace(g).unwrap().edid, "Child");
+}
+
+#[test]
+fn a_lod_parent_loop_ends_at_a_worldspace_of_the_loop() {
+    let worlds = [
+        bare_world(
+            0x0100_0050,
+            "LoopP",
+            0x0100_0051,
+            sky_world::PARENT_USE_LOD,
+            0x0100_0940,
+        ),
+        bare_world(
+            0x0100_0051,
+            "LoopQ",
+            0x0100_0050,
+            sky_world::PARENT_USE_LOD,
+            0x0100_0941,
+        ),
+        bare_world(
+            0x0100_0052,
+            "Dangling",
+            0x0100_00FF,
+            sky_world::PARENT_USE_LOD,
+            0x0100_0942,
+        ),
+    ];
+    let files = [
+        ("Base.esm", base_esm()),
+        ("Loop.esm", plugin_with_worlds(&["Base.esm"], &worlds)),
+    ];
+    let w = build(&files);
+    for name in ["LoopP", "LoopQ"] {
+        let id = w.worldspace_id(name).expect(name);
+        let lod = w.lod_worldspace(id).expect(name).edid;
+        assert!(lod == "LoopP" || lod == "LoopQ", "{name}: {lod}");
+    }
+    let d = w.worldspace_id("Dangling").expect("dangling");
+    assert_eq!(w.lod_worldspace(d).unwrap().edid, "Dangling");
+}
