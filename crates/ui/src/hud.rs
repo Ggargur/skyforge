@@ -13,9 +13,14 @@
 //!   showCrosshair, weight, cost, fieldValue, fieldText)`.
 //! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
 
+use std::time::Duration;
+
 use crate::menu::{Menu, Value};
 
 const ROOT: &str = "_root.HUDMovieBaseInstance";
+
+/// How long the movie's opening animation runs.
+const STARTUP: Duration = Duration::from_millis(2500);
 
 /// What the crosshair is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +64,25 @@ fn percent(f: f32) -> f64 {
     (f64::from(f.clamp(0.0, 1.0)) * 1000.0).round() / 10.0
 }
 
+/// The `force` arguments of the `Set*MeterPercent` calls that take a
+/// meter from `before` (none at the start) to `now`, in order.
+///
+/// Seen through the bridge: unforced, the movie's meter takes the value
+/// as its target and fades in (only when the target moves), but its bar
+/// only follows while filling up; forced, the bar jumps straight to the
+/// value without showing the meter. So a fall is sent unforced (the
+/// meter shows) and then forced (the bar drops at once), a rise only
+/// unforced (the bar fills), and a full meter at the start only forced
+/// (it stays hidden, as in the game).
+fn meter_calls(before: Option<f64>, now: f64) -> &'static [bool] {
+    match before {
+        Some(b) if b == now => &[],
+        Some(b) if now > b => &[false],
+        None if now >= 100.0 => &[true],
+        _ => &[false, true],
+    }
+}
+
 /// The HUD menu and what was last sent to it.
 pub struct Hud {
     menu: Menu,
@@ -75,6 +99,14 @@ impl Hud {
             &[Value::String("All".into()), true.into()],
         );
         menu.invoke(&format!("{ROOT}.SetCrosshairEnabled"), &[true.into()]);
+        // The movie opens with a short animation by the compass (a gold
+        // emblem for about two seconds). The game loads the HUD behind
+        // its main menu, so the player never sees it: run it out here.
+        let frame = Duration::from_secs_f64(1.0 / menu.frame_rate().max(1.0));
+        let frames = (STARTUP.as_secs_f64() / frame.as_secs_f64()).ceil() as usize;
+        for _ in 0..frames {
+            menu.advance(frame);
+        }
         Hud { menu, sent: None }
     }
 
@@ -93,28 +125,28 @@ impl Hud {
     /// Sends what changed since the last update.
     pub fn update(&mut self, s: &HudState) {
         let old = self.sent.take();
-        let first = old.is_none();
-        let changed = |f: fn(&HudState) -> f64| old.as_ref().is_none_or(|o| f(o) != f(s));
-        for (function, value) in [
+        let meters = [
             (
                 "SetHealthMeterPercent",
-                changed(|s| percent(s.health)).then(|| percent(s.health)),
+                s.health,
+                old.as_ref().map(|o| o.health),
             ),
             (
                 "SetMagickaMeterPercent",
-                changed(|s| percent(s.magicka)).then(|| percent(s.magicka)),
+                s.magicka,
+                old.as_ref().map(|o| o.magicka),
             ),
             (
                 "SetStaminaMeterPercent",
-                changed(|s| percent(s.stamina)).then(|| percent(s.stamina)),
+                s.stamina,
+                old.as_ref().map(|o| o.stamina),
             ),
-        ] {
-            if let Some(p) = value {
-                // Unforced, the movie animates the bar to the value and
-                // fades the meter in; a full meter at the start is set
-                // forced, so it stays hidden as in the game.
-                let force = first && p >= 100.0;
-                self.call(function, &[p.into(), force.into()]);
+        ];
+        for (function, now, before) in meters {
+            let p = percent(now);
+            let before = before.map(percent);
+            for force in meter_calls(before, p) {
+                self.call(function, &[p.into(), (*force).into()]);
             }
         }
         let heading = f64::from(s.heading.rem_euclid(360.0));
@@ -176,6 +208,15 @@ mod tests {
         assert!((heading_from_yaw(0.0) - 90.0).abs() < 1e-3); // +X east
         assert!((heading_from_yaw(-FRAC_PI_2) - 180.0).abs() < 1e-3);
         assert!((heading_from_yaw(std::f32::consts::PI) - 270.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn meters_drop_forced_and_fill_unforced() {
+        assert_eq!(meter_calls(None, 100.0), [true]);
+        assert_eq!(meter_calls(None, 40.0), [false, true]);
+        assert_eq!(meter_calls(Some(100.0), 20.0), [false, true]);
+        assert_eq!(meter_calls(Some(20.0), 50.0), [false]);
+        assert_eq!(meter_calls(Some(50.0), 50.0), [] as [bool; 0]);
     }
 
     #[test]

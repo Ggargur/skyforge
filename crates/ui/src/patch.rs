@@ -13,6 +13,10 @@ use crate::UiError;
 pub const TAG_END: u16 = 0;
 pub const TAG_SHOW_FRAME: u16 = 1;
 pub const TAG_DO_ACTION: u16 = 12;
+pub const TAG_DO_INIT_ACTION: u16 = 59;
+/// Tags that must stay at the very start of a movie.
+const TAG_FILE_ATTRIBUTES: u16 = 69;
+const TAG_METADATA: u16 = 77;
 pub const TAG_IMPORT_ASSETS: u16 = 57;
 pub const TAG_IMPORT_ASSETS2: u16 = 71;
 
@@ -89,6 +93,27 @@ impl SwfFile {
         Ok(start)
     }
 
+    /// The stage's size in pixels, from the header's frame rectangle.
+    pub fn stage_size(&self) -> Result<(i32, i32), UiError> {
+        self.tags_start()?;
+        let b = &self.body;
+        let nbits = u32::from(b[0] >> 3);
+        // Bit `i` of the rectangle, counted from the first byte's top bit.
+        let bit = |i: u32| (b[(i / 8) as usize] >> (7 - i % 8)) & 1;
+        let field = |n: u32| -> i64 {
+            let start = 5 + n * nbits;
+            let raw = (0..nbits).fold(0i64, |v, i| (v << 1) | i64::from(bit(start + i)));
+            // Signed: sign-extend from `nbits`.
+            if nbits > 0 && raw >> (nbits - 1) & 1 == 1 {
+                raw - (1 << nbits)
+            } else {
+                raw
+            }
+        };
+        let px = |twips: i64| i32::try_from(twips / 20).unwrap_or(i32::MAX);
+        Ok((px(field(1) - field(0)), px(field(3) - field(2))))
+    }
+
     /// The main timeline's tags, up to and including `End`.
     pub fn tags(&self) -> Result<Vec<TagSpan>, UiError> {
         let mut pos = self.tags_start()?;
@@ -162,13 +187,14 @@ impl SwfFile {
         Ok(out)
     }
 
-    /// Inserts `tag` (a complete tag, header included) just before the
-    /// first `ShowFrame`, so it runs with frame 1's other actions.
-    pub fn insert_in_first_frame(&mut self, tag: &[u8]) -> Result<(), UiError> {
+    /// Inserts `tag` (a complete tag, header included) as the first tag
+    /// of frame 1, after only the file attributes and metadata, so the
+    /// player reads it before any of the movie's own tags.
+    pub fn insert_at_start(&mut self, tag: &[u8]) -> Result<(), UiError> {
         let tags = self.tags()?;
         let at = tags
             .iter()
-            .find(|t| t.code == TAG_SHOW_FRAME || t.code == TAG_END)
+            .find(|t| t.code != TAG_FILE_ATTRIBUTES && t.code != TAG_METADATA)
             .map(|t| t.start)
             .ok_or_else(|| UiError::Swf("no frame".into()))?;
         self.body.splice(at..at, tag.iter().copied());
@@ -272,19 +298,57 @@ mod tests {
     }
 
     #[test]
-    fn inserted_tag_lands_before_the_first_show_frame() {
-        let bytes = build_movie(10, 8, 8, &[tag(9, &[0, 0, 0])]);
+    fn inserted_tag_lands_first_after_the_file_attributes() {
+        let attrs = tag(TAG_FILE_ATTRIBUTES, &[0, 0, 0, 0]);
+        let bytes = build_movie(10, 8, 8, &[attrs, tag(9, &[0, 0, 0])]);
         let mut swf = SwfFile::parse(&bytes).unwrap();
-        swf.insert_in_first_frame(&tag(TAG_DO_ACTION, &[0]))
+        swf.insert_at_start(&tag(TAG_DO_INIT_ACTION, &[0, 0, 0]))
             .unwrap();
         let codes: Vec<u16> = swf.tags().unwrap().iter().map(|t| t.code).collect();
-        assert_eq!(codes, vec![9, TAG_DO_ACTION, TAG_SHOW_FRAME, TAG_END]);
+        assert_eq!(
+            codes,
+            vec![
+                TAG_FILE_ATTRIBUTES,
+                TAG_DO_INIT_ACTION,
+                9,
+                TAG_SHOW_FRAME,
+                TAG_END
+            ]
+        );
+        // With no attributes it is the very first tag.
+        let mut swf = SwfFile::parse(&build_movie(10, 8, 8, &[tag(9, &[0, 0, 0])])).unwrap();
+        swf.insert_at_start(&tag(TAG_DO_INIT_ACTION, &[0, 0, 0]))
+            .unwrap();
+        assert_eq!(swf.tags().unwrap()[0].code, TAG_DO_INIT_ACTION);
         // The header's length follows the new body.
         let out = swf.to_bytes();
         assert_eq!(
             u32::from_le_bytes(out[4..8].try_into().unwrap()) as usize,
             out.len()
         );
+    }
+
+    #[test]
+    fn reads_the_stage_size_from_the_header() {
+        let swf = SwfFile::parse(&build_movie(10, 1280, 720, &[])).unwrap();
+        assert_eq!(swf.stage_size().unwrap(), (1280, 720));
+        // 7-bit fields: x -20..20 twips (2 px), y 0..40 (2 px).
+        let bits = ["00111", "1101100", "0010100", "0000000", "0101000"].concat();
+        let mut body: Vec<u8> = bits
+            .as_bytes()
+            .chunks(8)
+            .map(|c| {
+                let byte = c.iter().fold(0u8, |v, &b| (v << 1) | (b - b'0'));
+                byte << (8 - c.len())
+            })
+            .collect();
+        body.extend_from_slice(&[0, 30, 1, 0]);
+        let swf = SwfFile {
+            signature: *b"FWS",
+            version: 10,
+            body,
+        };
+        assert_eq!(swf.stage_size().unwrap(), (2, 2));
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub struct MessageBox {
     queue: VecDeque<MessageRequest>,
     answers: Vec<MessageAnswer>,
     initialized: bool,
+    /// When the box was last drawn.
+    drawn: Option<std::time::Instant>,
 }
 
 impl MessageBox {
@@ -45,6 +47,7 @@ impl MessageBox {
             queue: VecDeque::new(),
             answers: Vec::new(),
             initialized: false,
+            drawn: None,
         }
     }
 
@@ -85,6 +88,8 @@ impl MessageBox {
         let Some(req) = self.queue.pop_front() else {
             return;
         };
+        // A new message is drawn on the next render.
+        self.drawn = None;
         if !self.initialized {
             self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
             self.initialized = true;
@@ -109,25 +114,33 @@ impl MessageBox {
             return;
         }
         self.menu.advance(dt);
-        for call in self.menu.take_calls() {
-            self.handle(call);
-        }
+        self.handle_calls();
     }
 
-    fn handle(&mut self, call: UiCall) {
-        if call.name != "buttonPress" {
-            return;
-        }
-        // GameDelegate.call sends (name, request id, args…).
-        let button = match call.args.get(1) {
-            Some(Value::Number(n)) if *n >= 0.0 => *n as usize,
-            _ => 0,
+    /// Answers the open message from the movie's calls; whether it did.
+    fn handle_calls(&mut self) -> bool {
+        let Some(button) = answer(&self.menu.take_calls()) else {
+            return false;
         };
         if let Some(request) = self.open.take() {
             self.answers.push(MessageAnswer { request, button });
             self.menu.set(&format!("{ROOT}._visible"), false.into());
             self.open_next();
         }
+        true
+    }
+
+    /// Runs the box on another movie of the menu (the base game's, when
+    /// a mod's misbehaves): the open message shows again on it, ahead of
+    /// the queued ones. Returns the old movie.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        self.initialized = false;
+        if let Some(open) = self.open.take() {
+            self.queue.push_front(open);
+            self.open_next();
+        }
+        old
     }
 
     /// Answers since the last take.
@@ -135,11 +148,19 @@ impl MessageBox {
         std::mem::take(&mut self.answers)
     }
 
-    /// Draws the open message (nothing when none is open).
+    /// Draws the open message (nothing when none is open), at most at
+    /// the movie's frame rate: its animations change no faster, and the
+    /// box covers the whole window's texture.
     pub fn render(&mut self) {
-        if self.open.is_some() {
-            self.menu.render();
+        if self.open.is_none() {
+            return;
         }
+        let interval = std::time::Duration::from_secs_f64(1.0 / self.menu.frame_rate().max(1.0));
+        if self.drawn.is_some_and(|t| t.elapsed() < interval) {
+            return;
+        }
+        self.drawn = Some(std::time::Instant::now());
+        self.menu.render();
     }
 
     /// A key while a message is open. The movie gets it first; Enter (the
@@ -150,16 +171,19 @@ impl MessageBox {
         let Some(open) = &self.open else { return };
         let count = open.buttons.len();
         self.menu.key(key, down);
-        if !down {
+        // A movie whose own keyboard handling works answered already.
+        if self.handle_calls() || !down {
             return;
         }
         let focused = self.focused().unwrap_or(0).min(count.saturating_sub(1));
         match key {
             UiKey::Enter | UiKey::Space => {
                 self.menu.click(&button(focused));
+                self.handle_calls();
             }
             UiKey::Escape => {
                 self.menu.click(&button(count.saturating_sub(1)));
+                self.handle_calls();
             }
             UiKey::Tab | UiKey::Right | UiKey::Down => self.focus((focused + 1) % count),
             UiKey::Left | UiKey::Up => self.focus((focused + count - 1) % count),
@@ -187,7 +211,49 @@ impl MessageBox {
     }
 }
 
+/// The button the first `buttonPress` among `calls` chose. Later ones in
+/// the same batch are for a message that is no longer open (one key can
+/// reach the movie's own handling and the click fallback), so they are
+/// not answers for the next message.
+fn answer(calls: &[UiCall]) -> Option<usize> {
+    let call = calls.iter().find(|c| c.name == "buttonPress")?;
+    // GameDelegate.call sends (name, request id, args…).
+    Some(match call.args.get(1) {
+        Some(Value::Number(n)) if *n >= 0.0 => *n as usize,
+        _ => 0,
+    })
+}
+
 /// The movie's clip for button `index`.
 fn button(index: usize) -> String {
     format!("{ROOT}.Buttons.Button{index}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(button: f64) -> UiCall {
+        UiCall {
+            name: "buttonPress".into(),
+            args: vec![Value::Number(0.0), Value::Number(button)],
+        }
+    }
+
+    #[test]
+    fn one_batch_of_calls_answers_one_message() {
+        let other = UiCall {
+            name: "PlaySound".into(),
+            args: Vec::new(),
+        };
+        assert_eq!(answer(std::slice::from_ref(&other)), None);
+        assert_eq!(answer(&[other, press(1.0), press(0.0)]), Some(1));
+        assert_eq!(
+            answer(&[UiCall {
+                name: "buttonPress".into(),
+                args: vec![Value::Number(0.0), Value::Number(-3.0)],
+            }]),
+            Some(0)
+        );
+    }
 }

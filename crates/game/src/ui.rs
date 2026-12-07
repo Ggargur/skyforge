@@ -2,6 +2,8 @@
 //! game, Papyrus `Debug` messages to the menus, and which keys a menu
 //! takes from the game.
 
+use std::collections::HashSet;
+
 use sky_runtime::{Message, Runtime};
 use sky_ui::{CrosshairTarget, HudState, UiKey, heading_from_yaw};
 use winit::keyboard::KeyCode;
@@ -78,13 +80,47 @@ pub enum KeyRoute {
     Dropped,
 }
 
-/// A menu that takes input (the message box) gets every key it knows and
-/// the game none; with no such menu open the game gets them all.
-pub fn route_key(menu_open: bool, code: KeyCode) -> KeyRoute {
-    if !menu_open {
-        return KeyRoute::Game;
+/// Where keys go while menus open and close.
+///
+/// A menu that takes input (the message box) gets the presses of the
+/// keys it knows and the game none. A key pressed for a menu belongs to
+/// it until released: its repeats and its release never reach the game,
+/// even once the menu has closed (holding Escape on the last box does not
+/// also quit), and repeats never reach the menu either (holding Enter
+/// answers one box, not every queued one).
+#[derive(Debug, Default)]
+pub struct KeyRouter {
+    held: HashSet<KeyCode>,
+}
+
+impl KeyRouter {
+    pub fn route(
+        &mut self,
+        menu_open: bool,
+        code: KeyCode,
+        pressed: bool,
+        repeat: bool,
+    ) -> KeyRoute {
+        if self.held.contains(&code) {
+            if pressed {
+                return KeyRoute::Dropped;
+            }
+            self.held.remove(&code);
+            return match ui_key(code) {
+                Some(k) if menu_open => KeyRoute::Menu(k),
+                _ => KeyRoute::Dropped,
+            };
+        }
+        if !menu_open {
+            return KeyRoute::Game;
+        }
+        if !pressed || repeat {
+            // Released or repeating keys pressed before the menu opened.
+            return KeyRoute::Dropped;
+        }
+        self.held.insert(code);
+        ui_key(code).map_or(KeyRoute::Dropped, KeyRoute::Menu)
     }
-    ui_key(code).map_or(KeyRoute::Dropped, KeyRoute::Menu)
 }
 
 #[cfg(test)]
@@ -117,16 +153,80 @@ mod tests {
 
     #[test]
     fn an_open_menu_takes_the_keys_from_the_game() {
-        assert_eq!(route_key(false, KeyCode::KeyW), KeyRoute::Game);
-        assert_eq!(route_key(false, KeyCode::Escape), KeyRoute::Game);
+        let mut r = KeyRouter::default();
+        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::Escape, true, false), KeyRoute::Game);
         assert_eq!(
-            route_key(true, KeyCode::Escape),
-            KeyRoute::Menu(UiKey::Escape)
+            r.route(false, KeyCode::Escape, false, false),
+            KeyRoute::Game
         );
         assert_eq!(
-            route_key(true, KeyCode::Enter),
+            r.route(true, KeyCode::Enter, true, false),
             KeyRoute::Menu(UiKey::Enter)
         );
-        assert_eq!(route_key(true, KeyCode::KeyW), KeyRoute::Dropped);
+        assert_eq!(
+            r.route(true, KeyCode::Enter, false, false),
+            KeyRoute::Menu(UiKey::Enter)
+        );
+        assert_eq!(r.route(true, KeyCode::KeyW, true, false), KeyRoute::Dropped);
+        assert_eq!(
+            r.route(true, KeyCode::KeyW, false, false),
+            KeyRoute::Dropped
+        );
+        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+    }
+
+    #[test]
+    fn held_enter_answers_one_box_not_every_queued_one() {
+        let mut r = KeyRouter::default();
+        assert_eq!(
+            r.route(true, KeyCode::Enter, true, false),
+            KeyRoute::Menu(UiKey::Enter)
+        );
+        for _ in 0..10 {
+            assert_eq!(r.route(true, KeyCode::Enter, true, true), KeyRoute::Dropped);
+        }
+        assert_eq!(
+            r.route(true, KeyCode::Enter, false, false),
+            KeyRoute::Menu(UiKey::Enter)
+        );
+        // The next press answers the next box.
+        assert_eq!(
+            r.route(true, KeyCode::Enter, true, false),
+            KeyRoute::Menu(UiKey::Enter)
+        );
+    }
+
+    #[test]
+    fn the_key_that_closed_the_last_box_stays_out_of_the_game_until_released() {
+        let mut r = KeyRouter::default();
+        assert_eq!(
+            r.route(true, KeyCode::Escape, true, false),
+            KeyRoute::Menu(UiKey::Escape)
+        );
+        // The box closed; Escape is still held and repeating.
+        for _ in 0..10 {
+            assert_eq!(
+                r.route(false, KeyCode::Escape, true, true),
+                KeyRoute::Dropped
+            );
+        }
+        assert_eq!(
+            r.route(false, KeyCode::Escape, false, false),
+            KeyRoute::Dropped
+        );
+        // A new press is the game's again (Escape quits the viewer).
+        assert_eq!(r.route(false, KeyCode::Escape, true, false), KeyRoute::Game);
+    }
+
+    #[test]
+    fn repeats_of_a_key_held_since_before_the_menu_are_dropped() {
+        let mut r = KeyRouter::default();
+        assert_eq!(r.route(false, KeyCode::Enter, true, false), KeyRoute::Game);
+        assert_eq!(r.route(true, KeyCode::Enter, true, true), KeyRoute::Dropped);
+        assert_eq!(
+            r.route(true, KeyCode::Enter, false, false),
+            KeyRoute::Dropped
+        );
     }
 }

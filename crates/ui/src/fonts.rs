@@ -11,7 +11,6 @@
 //! carry every alias, which the player loads whenever a movie imports
 //! from `gfxfontlib.swf`.
 
-use crate::UiError;
 use crate::patch::{SwfFile, build_movie, tag};
 
 const TAG_DEFINE_FONT2: u16 = 48;
@@ -127,6 +126,8 @@ pub struct FontLibrary {
     pub exports: Vec<(String, String)>,
     /// Aliases whose font no library has.
     pub missing: Vec<String>,
+    /// Libraries that are not readable SWFs (skipped).
+    pub broken: Vec<String>,
     /// Each font's tags (definition, align zones, name), by id.
     font_tags: Vec<(u16, Vec<u8>)>,
     /// `(id, alias)` of every export.
@@ -146,29 +147,46 @@ fn font_header(data: &[u8]) -> Option<(u16, bool, bool, String)> {
 }
 
 impl FontLibrary {
+    /// No fonts at all.
+    pub fn empty() -> FontLibrary {
+        FontLibrary::build(&FontConfig::default(), |_| None)
+    }
+
     /// Builds the library from `cfg` with `read` giving each library SWF.
-    pub fn build(
-        cfg: &FontConfig,
-        read: impl Fn(&str) -> Option<Vec<u8>>,
-    ) -> Result<FontLibrary, UiError> {
+    /// Libraries that are missing or not SWFs, and tags too short for
+    /// what they hold, are skipped (mods replace these files).
+    pub fn build(cfg: &FontConfig, read: impl Fn(&str) -> Option<Vec<u8>>) -> FontLibrary {
         let mut tags: Vec<(u16, Vec<u8>)> = Vec::new();
         let mut fonts: Vec<FoundFont> = Vec::new();
         let mut own_exports: Vec<(u16, String)> = Vec::new();
+        let mut broken = Vec::new();
         let mut next_id = 1u16;
         for lib in &cfg.libs {
             let Some(bytes) = read(lib) else { continue };
-            let swf = SwfFile::parse(&bytes)?;
+            let Ok((swf, lib_tags)) = SwfFile::parse(&bytes).and_then(|swf| {
+                let t = swf.tags()?;
+                Ok((swf, t))
+            }) else {
+                broken.push(lib.clone());
+                continue;
+            };
             // Font ids of this library → ids in ours.
             let mut remap = std::collections::HashMap::new();
-            for t in swf.tags()? {
+            for t in lib_tags {
                 let data = &swf.body[t.data..t.end];
                 match t.code {
                     TAG_DEFINE_FONT2 | TAG_DEFINE_FONT3 => {
                         let Some((id, bold, italic, name)) = font_header(data) else {
                             continue;
                         };
+                        let Some(tag) = retag(t.code, next_id, data) else {
+                            continue;
+                        };
                         let new = next_id;
-                        next_id += 1;
+                        let Some(after) = next_id.checked_add(1) else {
+                            break;
+                        };
+                        next_id = after;
                         remap.insert(id, new);
                         fonts.push(FoundFont {
                             id: new,
@@ -176,12 +194,16 @@ impl FontLibrary {
                             bold,
                             italic,
                         });
-                        tags.push((new, retag(t.code, new, data)));
+                        tags.push((new, tag));
                     }
                     TAG_DEFINE_FONT_ALIGN_ZONES | TAG_DEFINE_FONT_NAME => {
-                        let id = u16::from_le_bytes([data[0], data[1]]);
-                        if let Some(&new) = remap.get(&id) {
-                            tags.push((new, retag(t.code, new, data)));
+                        let Some(&[a, b]) = data.get(..2) else {
+                            continue;
+                        };
+                        if let Some(&new) = remap.get(&u16::from_le_bytes([a, b]))
+                            && let Some(tag) = retag(t.code, new, data)
+                        {
+                            tags.push((new, tag));
                         }
                     }
                     TAG_EXPORT_ASSETS => {
@@ -222,11 +244,12 @@ impl FontLibrary {
             swf: Vec::new(),
             exports: named,
             missing,
+            broken,
             font_tags: tags,
             export_ids: exports,
         };
         lib.swf = lib.movie(|_| true);
-        Ok(lib)
+        lib
     }
 
     /// A library with only the fonts exported as one of `names` (what a
@@ -255,11 +278,12 @@ impl FontLibrary {
     }
 }
 
-/// `tag` with its leading character id replaced.
-fn retag(code: u16, id: u16, data: &[u8]) -> Vec<u8> {
+/// `tag` with its leading character id replaced; none when it is too
+/// short to have one.
+fn retag(code: u16, id: u16, data: &[u8]) -> Option<Vec<u8>> {
     let mut d = data.to_vec();
-    d[..2].copy_from_slice(&id.to_le_bytes());
-    tag(code, &d)
+    d.get_mut(..2)?.copy_from_slice(&id.to_le_bytes());
+    Some(tag(code, &d))
 }
 
 fn parse_exports(data: &[u8]) -> Vec<(u16, String)> {
@@ -341,6 +365,61 @@ validNameChars "abc"
     }
 
     #[test]
+    fn short_and_truncated_font_tags_are_skipped_not_a_panic() {
+        // A modded library: font-name and align-zone tags too short for
+        // their character id, a header-only font, a cut export list, and
+        // one good font.
+        let mut cut_export = 3u16.to_le_bytes().to_vec();
+        cut_export.extend_from_slice(&1u16.to_le_bytes());
+        cut_export.extend_from_slice(b"$Cut");
+        let en = build_movie(
+            10,
+            1,
+            1,
+            &[
+                tag(TAG_DEFINE_FONT_NAME, &[1]),
+                tag(TAG_DEFINE_FONT_ALIGN_ZONES, &[]),
+                tag(TAG_DEFINE_FONT3, &[7]),
+                tag(TAG_DEFINE_FONT2, &[]),
+                font(1, "Futura Condensed", false),
+                tag(TAG_DEFINE_FONT_NAME, &[1]),
+                tag(TAG_DEFINE_FONT_ALIGN_ZONES, &[1]),
+                tag(TAG_EXPORT_ASSETS, &cut_export),
+                tag(TAG_EXPORT_ASSETS, &[]),
+            ],
+        );
+        let cfg =
+            FontConfig::parse("fontlib \"a.swf\"\nmap \"$M\" = \"Futura Condensed\" Normal\n");
+        let lib = FontLibrary::build(&cfg, |_| Some(en.clone()));
+        assert_eq!(lib.exports, vec![("$M".into(), "Futura Condensed".into())]);
+        assert!(SwfFile::parse(&lib.subset(&["$M".into()])).is_ok());
+    }
+
+    #[test]
+    fn a_broken_library_is_skipped_and_the_others_still_load() {
+        let good = build_movie(10, 1, 1, &[font(1, "Consolas", false)]);
+        let cfg = FontConfig::parse(
+            "fontlib \"bad.swf\"\nfontlib \"good.swf\"\nmap \"$C\" = \"Consolas\" Normal\n",
+        );
+        for bad in [
+            Vec::new(),
+            b"FWS".to_vec(),
+            b"CWS\x0a\xff\xff\xff\xffjunk".to_vec(),
+        ] {
+            let lib = FontLibrary::build(&cfg, |p| {
+                Some(if p == "bad.swf" {
+                    bad.clone()
+                } else {
+                    good.clone()
+                })
+            });
+            assert_eq!(lib.broken, vec!["bad.swf".to_string()]);
+            assert_eq!(lib.exports, vec![("$C".into(), "Consolas".into())]);
+        }
+        assert!(FontLibrary::empty().exports.is_empty());
+    }
+
+    #[test]
     fn library_exports_each_alias_by_name_and_weight() {
         let console = build_movie(10, 1, 1, &[font(1, "Consolas", false)]);
         let mut export = 1u16.to_le_bytes().to_vec();
@@ -361,8 +440,7 @@ validNameChars "abc"
             "interface/fonts_console.swf" => Some(console.clone()),
             "interface/fonts_en.swf" => Some(en.clone()),
             _ => None,
-        })
-        .unwrap();
+        });
         assert_eq!(
             lib.missing,
             vec![

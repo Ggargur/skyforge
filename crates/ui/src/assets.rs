@@ -11,6 +11,8 @@ type Reader = dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync;
 /// The `interface/` files and the font library built from them (once).
 pub struct UiAssets {
     read: Box<Reader>,
+    /// The base game's own files, when known.
+    vanilla: Option<Box<Reader>>,
     fonts: OnceLock<Arc<FontLibrary>>,
 }
 
@@ -19,6 +21,20 @@ impl UiAssets {
     pub fn new(read: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> Arc<UiAssets> {
         Arc::new(UiAssets {
             read: Box::new(read),
+            vanilla: None,
+            fonts: OnceLock::new(),
+        })
+    }
+
+    /// Files from `read` (mods included), with `vanilla` giving the base
+    /// game's own: a menu a mod replaces can then fall back to it.
+    pub fn with_vanilla(
+        read: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
+        vanilla: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
+    ) -> Arc<UiAssets> {
+        Arc::new(UiAssets {
+            read: Box::new(read),
+            vanilla: Some(Box::new(vanilla)),
             fonts: OnceLock::new(),
         })
     }
@@ -29,8 +45,31 @@ impl UiAssets {
         UiAssets::new(move |p| vfs.read(p).ok().map(|d| d.into_owned()))
     }
 
+    /// [`UiAssets::from_vfs`], with `vanilla` (the base game's
+    /// `Skyrim - Interface.bsa` alone) for falling back.
+    pub fn from_vfs_with_vanilla(vfs: Arc<Vfs>, vanilla: Arc<Vfs>) -> Arc<UiAssets> {
+        UiAssets::with_vanilla(
+            move |p| vfs.read(p).ok().map(|d| d.into_owned()),
+            move |p| vanilla.read(p).ok().map(|d| d.into_owned()),
+        )
+    }
+
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         (self.read)(path)
+    }
+
+    /// The base game's own `path`, when the vanilla files are known.
+    pub fn read_vanilla(&self, path: &str) -> Option<Vec<u8>> {
+        self.vanilla.as_ref().and_then(|v| v(path))
+    }
+
+    /// Whether a mod replaces the base game's `path` (its file differs
+    /// from the vanilla one). Unknown without the vanilla files: false.
+    pub fn is_modded(&self, path: &str) -> bool {
+        match self.read_vanilla(path) {
+            Some(vanilla) => self.read(path).is_some_and(|f| f != vanilla),
+            None => false,
+        }
     }
 
     /// `gfxfontlib.swf`'s stand-in from `interface/fontconfig.txt`; empty
@@ -41,10 +80,13 @@ impl UiAssets {
                 .read("interface/fontconfig.txt")
                 .map(|b| FontConfig::parse(&decode_text(&b)))
                 .unwrap_or_default();
-            let lib = FontLibrary::build(&cfg, |p| self.read(p)).unwrap_or_else(|e| {
-                eprintln!("ui: font library: {e}");
-                FontLibrary::build(&FontConfig::default(), |_| None).expect("empty library")
-            });
+            let lib = FontLibrary::build(&cfg, |p| self.read(p));
+            if !lib.broken.is_empty() {
+                eprintln!(
+                    "ui: font libraries skipped (not SWFs): {}",
+                    lib.broken.join(", ")
+                );
+            }
             if !lib.missing.is_empty() {
                 eprintln!("ui: fonts not found for {}", lib.missing.join(", "));
             }
@@ -72,6 +114,28 @@ pub fn decode_text(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_is_modded_when_it_differs_from_the_base_game() {
+        let a = UiAssets::with_vanilla(
+            |p| match p {
+                "interface/hudmenu.swf" => Some(b"mod".to_vec()),
+                "interface/messagebox.swf" => Some(b"base".to_vec()),
+                _ => None,
+            },
+            |p| (p != "interface/new.swf").then(|| b"base".to_vec()),
+        );
+        assert!(a.is_modded("interface/hudmenu.swf"));
+        assert!(!a.is_modded("interface/messagebox.swf"));
+        assert_eq!(
+            a.read_vanilla("interface/hudmenu.swf"),
+            Some(b"base".to_vec())
+        );
+        assert!(!a.is_modded("interface/new.swf"));
+        let plain = UiAssets::new(|_| Some(b"x".to_vec()));
+        assert!(!plain.is_modded("interface/hudmenu.swf"));
+        assert_eq!(plain.read_vanilla("interface/hudmenu.swf"), None);
+    }
 
     #[test]
     fn decodes_utf8_and_utf16_text() {

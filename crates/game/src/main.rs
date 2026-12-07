@@ -73,7 +73,7 @@ use sky_game::sky::{
 };
 use sky_game::stream::StreamConfig;
 use sky_game::travel::{Arrival, SpaceKey, Travel, TravelConfig, Trip};
-use sky_game::ui::{KeyRoute, hud_state, route_key, ui_messages};
+use sky_game::ui::{KeyRoute, KeyRouter, hud_state, ui_messages};
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
@@ -82,7 +82,7 @@ use sky_render::{
     Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
 use sky_runtime::{DefaultAction, Teleport};
-use sky_ui::{UiAssets, UiGpu, UiLayer, UiMouse};
+use sky_ui::{UiAssets, UiGpu, UiLayer, UiMouse, UiOptions};
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
@@ -206,6 +206,13 @@ struct Args {
     /// notifications or message boxes (they are logged instead).
     #[arg(long)]
     no_ui: bool,
+    /// Use the menus mods replace (`Interface/*.swf` from loose files or
+    /// mod archives). Off by default: some rely on Scaleform behaviour the
+    /// player lacks and can hang or exhaust memory, so the base game's
+    /// menus run instead. A mod's menu that fails to load or whose script
+    /// runs into the time limit falls back to the base game's.
+    #[arg(long)]
+    modded_menus: bool,
     /// Show a message box with this text once the menus are up (for smoke
     /// runs of the message box and its input).
     #[arg(long)]
@@ -533,6 +540,8 @@ struct App {
     framed: bool,
     input: MoveInput,
     looking: bool,
+    /// Which keys the menus have, until released.
+    keys: KeyRouter,
     torch: bool,
     last: Instant,
     /// When the window last got a `RedrawRequested`.
@@ -553,6 +562,10 @@ struct App {
     /// `--no-ui` or after they failed to load.
     ui: Option<UiLayer>,
     ui_on: bool,
+    ui_options: UiOptions,
+    /// The game's `Data` directory (the base game's menus are read from
+    /// its `Skyrim - Interface.bsa`).
+    data_dir: PathBuf,
     /// `--ui-message`, shown once the menus are up.
     ui_message: Option<String>,
     /// The mouse cursor in window pixels.
@@ -690,6 +703,7 @@ impl App {
         self.world = Some(setup.world);
         self.vfs = Some(setup.vfs);
         self.start_audio();
+        self.ensure_ui();
         self.water_plane = setup.water;
         self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
     }
@@ -938,6 +952,7 @@ impl App {
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.world = Some(Arc::clone(&setup.world));
         self.start_audio();
+        self.ensure_ui();
         self.start_ai(&setup.world, setup.physics);
         let scripted = self.scripts.is_some();
         if let Some(sc) = self.scripts.as_mut() {
@@ -1701,7 +1716,9 @@ impl App {
         }
     }
 
-    /// Starts the menus once the window and the game's files are there.
+    /// Starts the menus once the window and the game's files are there:
+    /// as the first cell is set up (its loading hitch covers theirs), or
+    /// on the first frame after that.
     fn ensure_ui(&mut self) {
         if self.ui.is_some() || !self.ui_on {
             return;
@@ -1713,20 +1730,29 @@ impl App {
         let ui_gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
         let size = (gfx.config.width, gfx.config.height);
         let t = Instant::now();
-        match UiLayer::new(
-            UiAssets::from_vfs(Arc::clone(vfs)),
+        // The base game's menus, for when a mod's are off or fail.
+        let vanilla = Vfs::builder()
+            .archive(self.data_dir.join("Skyrim - Interface.bsa"))
+            .build();
+        let assets = match vanilla {
+            Ok(v) => UiAssets::from_vfs_with_vanilla(Arc::clone(vfs), Arc::new(v)),
+            Err(e) => {
+                eprintln!("ui: no base game menus to fall back to ({e})");
+                UiAssets::from_vfs(Arc::clone(vfs))
+            }
+        };
+        let ui = UiLayer::new(
+            assets,
             Some((ui_gpu, gfx.view_format)),
             size,
-        ) {
-            Ok(ui) => {
-                eprintln!("ui: HUD and message box loaded in {:.2?}", t.elapsed());
-                self.ui = Some(ui);
-            }
-            Err(e) => {
-                eprintln!("ui: menus off: {e}");
-                self.ui_on = false;
-            }
-        }
+            self.ui_options,
+        );
+        let (hud, message_box) = ui.origins();
+        eprintln!(
+            "ui: menus loaded in {:.2?} (HUD {hud:?}, message box {message_box:?})",
+            t.elapsed()
+        );
+        self.ui = Some(ui);
     }
 
     /// The scripts' notifications and message boxes, to the menus (or the
@@ -1770,8 +1796,10 @@ impl App {
             );
         }
         if ui.wants_input() {
-            // Movement keys held when the menu opened are let go.
+            // Movement keys and a mouse button held when the menu
+            // opened are let go.
             self.input = MoveInput::default();
+            self.looking = false;
         }
     }
 
@@ -2002,7 +2030,7 @@ impl App {
 
     fn key(&mut self, code: KeyCode, pressed: bool, repeat: bool, el: &ActiveEventLoop) {
         let menu_open = self.ui.as_ref().is_some_and(UiLayer::wants_input);
-        match route_key(menu_open, code) {
+        match self.keys.route(menu_open, code, pressed, repeat) {
             KeyRoute::Game => {}
             KeyRoute::Menu(k) => {
                 if let Some(ui) = self.ui.as_mut() {
@@ -2273,6 +2301,7 @@ fn main() -> Result<()> {
         framed: false,
         input: MoveInput::default(),
         looking: false,
+        keys: KeyRouter::default(),
         torch: false,
         last: now,
         last_redraw: now,
@@ -2306,6 +2335,10 @@ fn main() -> Result<()> {
         },
         ui: None,
         ui_on: !args.no_ui,
+        ui_options: UiOptions {
+            modded_menus: args.modded_menus,
+        },
+        data_dir: args.data.clone(),
         ui_message: args.ui_message,
         cursor: (0.0, 0.0),
         screenshot: args.screenshot_at.zip(args.screenshot),

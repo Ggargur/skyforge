@@ -28,7 +28,7 @@ pub mod patch;
 pub use assets::UiAssets;
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
-pub use layer::{UiLayer, UiTimings};
+pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 
 pub use gpu::{UiCompositor, UiGpu, UiTexture};

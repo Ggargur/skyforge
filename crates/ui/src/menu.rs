@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::executor::{LocalPool, LocalSpawner};
 use futures::task::LocalSpawnExt;
@@ -40,6 +40,11 @@ const BASE_URL: &str = "file:///interface/";
 /// y of Scaleform's `Stage.safeRect`). The original reads its own from
 /// settings; this keeps the HUD off the very edge.
 const SAFE_INSET: (f64, f64) = (24.0, 18.0);
+
+/// The longest a movie's scripts may run in one go before the player
+/// stops them: a few frames, so a runaway script costs a hitch, not a
+/// hang.
+const MAX_SCRIPT_TIME: Duration = Duration::from_millis(50);
 
 /// A call from the movie to the game: `ExternalInterface.call(name, …)`
 /// (which `gfx.io.GameDelegate.call` uses) or `fscommand(name, args)`.
@@ -208,15 +213,24 @@ impl SuccessResponse for Response {
     }
 }
 
-/// `file:///interface/x.swf` (any case, `\` or `/`) → `interface/x.swf`.
+/// `file:///interface/x.swf` (any case, `\` or `/`) → `interface/x.swf`;
+/// a relative URL (`skyhud\x.swf`) is under `interface/`, where the
+/// movies are.
 pub fn url_to_path(url: &str) -> String {
-    let path = url.strip_prefix("file://").unwrap_or(url);
+    let (path, absolute) = match url.strip_prefix("file://") {
+        Some(p) => (p, true),
+        None => (url, url.starts_with(['/', '\\'])),
+    };
     let path = path.split(['?', '#']).next().unwrap_or("");
-    let decoded = percent_decode(path);
-    decoded
+    let decoded = percent_decode(path)
         .replace('\\', "/")
         .trim_start_matches('/')
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    if absolute || decoded.starts_with("interface/") {
+        decoded
+    } else {
+        format!("interface/{decoded}")
+    }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -224,10 +238,12 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
         if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let Some(&[h, l]) = b.get(i + 1..i + 3)
+            && let (Some(h), Some(l)) = (hex(h), hex(l))
         {
+            let v = (h * 16 + l) as u8;
             out.push(v);
             i += 3;
             continue;
@@ -305,6 +321,8 @@ pub struct Menu {
     size: (u32, u32),
     /// `Stage.visibleRect`: the stage area the window shows.
     visible: (f64, f64, f64, f64),
+    /// Whether a script ran into the time limit.
+    overran: bool,
 }
 
 impl Menu {
@@ -319,14 +337,27 @@ impl Menu {
         let bytes = assets
             .read(path)
             .ok_or_else(|| UiError::NotFound(path.to_string()))?;
-        let mut swf = SwfFile::parse(&bytes)?;
+        Menu::from_bytes(assets, path, &bytes, renderer, size)
+    }
+
+    /// [`Menu::load`] with the movie's bytes given (`path` still names it
+    /// and resolves what it loads).
+    pub fn from_bytes(
+        assets: Arc<UiAssets>,
+        path: &str,
+        bytes: &[u8],
+        renderer: Box<dyn RenderBackend>,
+        size: (u32, u32),
+    ) -> Result<Menu, UiError> {
+        let mut swf = SwfFile::parse(bytes)?;
         let fonts: Vec<String> = swf
             .imports()?
             .into_iter()
             .filter(|(url, _)| url.to_ascii_lowercase().ends_with("gfxfontlib.swf"))
             .flat_map(|(_, names)| names)
             .collect();
-        swf.insert_in_first_frame(&bridge::do_action_tag())?;
+        let safe = (SAFE_INSET.0 as i32, SAFE_INSET.1 as i32);
+        swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);
         let movie =
             SwfMovieData::from_data(&swf.to_bytes(), format!("{BASE_URL}{file}"), None, None)
@@ -349,7 +380,7 @@ impl Menu {
             .with_quality(StageQuality::High)
             .with_viewport_dimensions(size.0, size.1, 1.0)
             .with_autoplay(true)
-            .with_max_execution_duration(Duration::from_secs(5))
+            .with_max_execution_duration(MAX_SCRIPT_TIME)
             .with_movie(movie)
             .build();
         lock(&player).set_window_mode("transparent");
@@ -361,6 +392,7 @@ impl Menu {
             log,
             size,
             visible: (0.0, 0.0, f64::from(size.0), f64::from(size.1)),
+            overran: false,
         };
         // Frame 1 (with the bridge) runs and imports start loading.
         let frame = Duration::from_secs_f64(1.0 / menu.player().frame_rate().max(1.0));
@@ -378,7 +410,6 @@ impl Menu {
         for _ in 0..3 {
             menu.advance(frame);
         }
-        menu.set("_global.gfxExtensions", Value::Bool(true));
         menu.update_stage_rects();
         Ok(menu)
     }
@@ -417,8 +448,7 @@ impl Menu {
     /// in `_root` space, mapped through the visible rectangle).
     pub fn clip_center(&mut self, path: &str) -> Option<(f64, f64)> {
         let Value::Object(b) = self
-            .player()
-            .call_internal_interface(bridge::BOUNDS, [Value::String(path.to_string())])
+            .run(|p| p.call_internal_interface(bridge::BOUNDS, [Value::String(path.to_string())]))
         else {
             return None;
         };
@@ -451,6 +481,11 @@ impl Menu {
         matches!(self.get("Stage.width"), Value::Number(_))
     }
 
+    /// The movie's frame rate (frames per second).
+    pub fn frame_rate(&self) -> f64 {
+        self.player().frame_rate()
+    }
+
     /// `hudmenu`, `messagebox`, …
     pub fn name(&self) -> &str {
         &self.name
@@ -464,10 +499,28 @@ impl Menu {
         lock(&self.player)
     }
 
+    /// Runs `f` (which may run the movie's scripts) on the player, noting
+    /// when it took the scripts' whole time limit: the player stopped a
+    /// runaway script, which may have been in the middle of anything.
+    fn run<R>(&mut self, f: impl FnOnce(&mut Player) -> R) -> R {
+        let t = Instant::now();
+        let r = f(&mut lock(&self.player));
+        if t.elapsed() >= MAX_SCRIPT_TIME {
+            self.overran = true;
+        }
+        r
+    }
+
+    /// Whether one of the movie's scripts ran into the time limit (the
+    /// player stops it there, so the movie may be broken from then on).
+    pub fn overran(&self) -> bool {
+        self.overran
+    }
+
     /// Runs the movie for `dt` and finishes pending loads (font imports).
     pub fn advance(&mut self, dt: Duration) {
         self.pool.run_until_stalled();
-        self.player().tick(FloatDuration::from_std(dt));
+        self.run(|p| p.tick(FloatDuration::from_std(dt)));
         self.pool.run_until_stalled();
     }
 
@@ -495,33 +548,36 @@ impl Menu {
     /// as Scaleform's `Invoke` does. `Value::Undefined` when it is missing.
     pub fn invoke(&mut self, path: &str, args: &[Value]) -> Value {
         let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
-        self.player().call_internal_interface(
-            bridge::INVOKE,
-            [
-                Value::String(object.to_string()),
-                Value::String(method.to_string()),
-                Value::List(args.to_vec()),
-            ],
-        )
+        self.run(|p| {
+            p.call_internal_interface(
+                bridge::INVOKE,
+                [
+                    Value::String(object.to_string()),
+                    Value::String(method.to_string()),
+                    Value::List(args.to_vec()),
+                ],
+            )
+        })
     }
 
     /// The value at `path` (`_root.A.b`).
     pub fn get(&mut self, path: &str) -> Value {
-        self.player()
-            .call_internal_interface(bridge::GET, [Value::String(path.to_string())])
+        self.run(|p| p.call_internal_interface(bridge::GET, [Value::String(path.to_string())]))
     }
 
     /// Sets the variable at `path` (`_root.A.b`).
     pub fn set(&mut self, path: &str, value: Value) {
         let (object, member) = path.rsplit_once('.').unwrap_or(("_root", path));
-        self.player().call_internal_interface(
-            bridge::SET,
-            [
-                Value::String(object.to_string()),
-                Value::String(member.to_string()),
-                value,
-            ],
-        );
+        self.run(|p| {
+            p.call_internal_interface(
+                bridge::SET,
+                [
+                    Value::String(object.to_string()),
+                    Value::String(member.to_string()),
+                    value,
+                ],
+            )
+        });
     }
 
     /// Calls a function the movie registered with `GameDelegate.addCallBack`
@@ -529,7 +585,7 @@ impl Menu {
     pub fn delegate(&mut self, name: &str, args: &[Value]) -> Value {
         let mut all = vec![Value::String(name.to_string())];
         all.extend_from_slice(args);
-        self.player().call_internal_interface("call", all)
+        self.run(|p| p.call_internal_interface("call", all))
     }
 
     /// The movie's calls to the game since the last take.
@@ -549,7 +605,7 @@ impl Menu {
         } else {
             PlayerEvent::KeyUp { key }
         };
-        self.player().handle_event(event);
+        self.run(|p| p.handle_event(event));
     }
 
     pub fn mouse(&mut self, m: UiMouse) {
@@ -567,7 +623,7 @@ impl Menu {
                 button: MouseButton::Left,
             },
         };
-        self.player().handle_event(event);
+        self.run(|p| p.handle_event(event));
     }
 }
 
@@ -594,6 +650,60 @@ fn lock(p: &Arc<Mutex<Player>>) -> MutexGuard<'_, Player> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::{Asm, GET_MEMBER, SET_MEMBER};
+    use crate::patch::{TAG_DO_ACTION, build_movie, tag};
+
+    /// A 640×480 movie whose frame 1 runs `code` (AVM1, end flag added),
+    /// loaded headless as `interface/test.swf`.
+    fn synthetic(code: &Asm) -> Menu {
+        let mut action = code.0.clone();
+        action.push(0);
+        let movie = build_movie(10, 640, 480, &[tag(TAG_DO_ACTION, &action)]);
+        let assets = UiAssets::new(move |p| (p == "interface/test.swf").then(|| movie.clone()));
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: 640,
+            height: 480,
+            scale_factor: 1.0,
+        });
+        Menu::load(assets, "interface/test.swf", Box::new(renderer), (640, 480)).expect("load")
+    }
+
+    #[test]
+    fn the_bridge_runs_in_a_synthetic_movie() {
+        let mut m = synthetic(&Asm::default());
+        m.set("_root.probe", Value::Number(42.0));
+        assert_eq!(m.get("_root.probe"), Value::Number(42.0));
+        assert_eq!(
+            m.invoke("Math.max", &[Value::Number(3.0), Value::Number(7.0)]),
+            Value::Number(7.0)
+        );
+        assert_eq!(m.get("_root.nothing"), Value::Undefined);
+        assert!(!m.overran());
+    }
+
+    #[test]
+    fn frame_one_already_sees_the_scaleform_globals() {
+        // _root.sawGfx = _global.gfxExtensions;
+        // _root.sawWidth = Stage.visibleRect.width;
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("sawGfx")
+            .var("_global")
+            .push_str("gfxExtensions")
+            .op(GET_MEMBER)
+            .op(SET_MEMBER);
+        code.var("_root")
+            .push_str("sawWidth")
+            .var("Stage")
+            .push_str("visibleRect")
+            .op(GET_MEMBER)
+            .push_str("width")
+            .op(GET_MEMBER)
+            .op(SET_MEMBER);
+        let mut m = synthetic(&code);
+        assert_eq!(m.get("_root.sawGfx"), Value::Bool(true));
+        assert_eq!(m.get("_root.sawWidth"), Value::Number(640.0));
+    }
 
     #[test]
     fn visible_rect_follows_the_scale_mode() {
@@ -617,6 +727,14 @@ mod tests {
     }
 
     #[test]
+    fn percent_escapes_decode_without_slicing_into_characters() {
+        assert_eq!(percent_decode("a%20b%41"), "a bA");
+        assert_eq!(percent_decode("caf%C3%A9"), "café");
+        assert_eq!(percent_decode("%é%"), "%é%");
+        assert_eq!(percent_decode("%4"), "%4");
+    }
+
+    #[test]
     fn urls_map_to_vfs_paths() {
         assert_eq!(
             url_to_path("file:///interface/GFXFontLib.swf"),
@@ -626,5 +744,12 @@ mod tests {
             url_to_path("file:///interface/inventory%20components/itemcard.swf?x=1"),
             "interface/inventory components/itemcard.swf"
         );
+        // Relative, as a movie's loadMovie gives it (mods use `\`).
+        assert_eq!(
+            url_to_path("skyhud\\CompassMarkerArt.swf"),
+            "interface/skyhud/compassmarkerart.swf"
+        );
+        assert_eq!(url_to_path("/interface/a.swf"), "interface/a.swf");
+        assert_eq!(url_to_path("Interface\\a.swf"), "interface/a.swf");
     }
 }
