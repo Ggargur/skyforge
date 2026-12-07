@@ -1,0 +1,115 @@
+# Scripting
+
+Skyforge runs the game's own compiled Papyrus scripts (`.pex`). Three crates
+do it:
+
+| Crate | Job |
+|---|---|
+| `sky-pex` | Reads, writes and disassembles `.pex` files |
+| `sky-papyrus` | The VM: values and casts, all 36 opcodes, states, events, latent waits, a green-thread scheduler with a per-frame budget |
+| `sky-runtime` | Binds the VM to the load order: game state and the native functions |
+
+## New game
+
+A new game:
+
+1. Starts the start-game-enabled quests: fills their aliases, attaches their
+   scripts from `VMAD` with their properties, runs `OnInit` and the start-up
+   stage fragments.
+2. Attaches the scripts of the other quests and of persistent references.
+
+**Aliases** are filled by every fill type except "from event": find matching
+with its conditions, location alias reference, external, created reference,
+and so on. A quest whose non-optional alias cannot be filled refuses to
+start. Over the vanilla masters no quest is refused.
+
+**Stages** run the fragment of their first log entry whose conditions pass.
+
+**Conditions** are evaluated by `sky-conditions`. Functions it does not know
+pass, and are counted by name.
+
+**Properties.** A `VMAD` value for a function-backed property runs its setter.
+
+## Natives
+
+Bound natives cover quests, stages, objectives, aliases, references, locks and
+open state, factions, actors, actor values and combat state, kill and
+resurrect, form and leveled lists, locations, linked refs, globals, sound and
+music, `Debug`, and update registrations.
+
+A native that is not bound logs as unbound and is counted by name. The viewer
+prints the count on exit, which is the to-do list (#47).
+
+The semantics the public docs leave open are listed in the crate docs.
+
+## Scripts in the viewer
+
+With `--cell` or `--worldspace` the viewer runs scripts in the frame loop.
+`--no-scripts` turns them off.
+
+**Startup.** The runtime starts a new game on a worker thread, about 1.4 s
+over the vanilla masters. The window and the first frame never wait for it.
+Cells that stream in before it is ready show by their record flags and are
+reconciled when it arrives.
+
+**Per frame.** The VM gets at most 1.2 ms (`fUpdateBudgetMS`) and cell work at
+most 1 ms.
+
+**Cell events.** The scripts of non-persistent references attach when their
+cell loads:
+
+- `OnInit` once, then `OnCellAttach` and `OnLoad`. `OnLoad` is sent only to
+  enabled references, since it means the 3D is there.
+- `OnCellDetach` and `OnUnload` when the cell unloads. State and update
+  registrations are kept for the next load.
+
+**Effects on the scene.** What scripts enable, disable or move shows on the
+next frame, enable parents and lights included.
+
+**Clock.** The game clock is the sky's (`--hour`, `--time-scale`) and feeds
+`GameHour`, `GameDaysPassed` and `TimeScale`. The camera is the player.
+
+**Messages.** `Debug.Notification` and `Debug.MessageBox` go to the
+[menus](ui.md), or to the log with `--no-ui`.
+
+## Activation
+
+E activates the reference the crosshair ray hits first, up to 512 units.
+Statics stop the ray but are never picked.
+
+In order:
+
+1. The default processing runs:
+   - doors open and close and keep their state;
+   - locked doors refuse;
+   - [load doors](load-doors.md) move the player;
+   - containers, actors and items are logged.
+2. `OnActivate` is sent.
+3. `OnOpen` or `OnClose` is sent.
+
+`BlockActivation` skips step 1.
+
+The activate prompt ("Open The Bannered Mare", "Search Chest (Locked:
+Adept)") is shown on the HUD, with names from the plugins' string tables.
+
+## Exit summary
+
+On exit the viewer lists script time per frame (p50, p99, max), cells and
+references handled, Papyrus errors, and the unbound natives scripts called.
+`--papyrus-log <file>` writes every log entry to a file.
+
+## Tests
+
+```sh
+# Boot the five masters, run 600 frames, print errors and unbound natives:
+cargo test -p sky-runtime --release --test real_data -- --ignored --nocapture
+# Count the condition functions and alias fill types vanilla quests use:
+cargo test -p sky-conditions --release --test usage -- --ignored --nocapture
+# Headless run of Whiterun's exterior, then the Bannered Mare, no GPU:
+cargo test -p sky-game --release --test scripts_real -- --ignored --nocapture
+```
+
+## Not done
+
+Alias event forwarding in full, and `INFO`, `PACK` and `SCEN` fragments
+(#47); follow-ups from the viewer integration (#55) and the VM review (#45).

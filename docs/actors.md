@@ -1,0 +1,132 @@
+# Actors
+
+Placed NPCs (`ACHR`) are assembled from their records on the cell loader and
+drawn GPU-skinned.
+
+## Assembly
+
+For each placed NPC, `sky-world` resolves:
+
+1. The `TPLT` template chain, per template flag.
+2. The race's skeleton and skin (`WNAM`).
+3. What it wears:
+   - the default outfit, with leveled items picked deterministically per
+     reference;
+   - armor from its inventory (`CNTO`). The best armor per slot wins by armor
+     rating, then by value. Ties go to the outfit, then to list order (the
+     tie-breaks are unverified).
+4. The `ARMA` addons matching the race, sex and weight. `_0`/`_1` meshes are
+   morphed on the worker: positions, normals and tangents.
+5. Biped slot masking.
+6. The head: the FaceGen file if there is one, else a head built from head
+   parts.
+
+Drawing uses a bone palette storage buffer and one draw per visible skin
+partition. Disabled actors are hidden through the runtime's reference state.
+
+## Skin and hair
+
+- A FaceGen head uses its baked face tint map (texture slot 6).
+- Bodies, hands, feet and head parts use the NPC's skin tone (`QNAM`).
+- Both blend over the diffuse map with the overlay blend, in gamma space.
+- Hair takes the NPC's hair colour (`HCLF` / `CLFM`) or the FaceGen shader
+  colour.
+- Face shaders apply the detail map.
+
+Actors with different tints or head part textures share meshes and get their
+own material variants.
+
+## Heads built from head parts
+
+When an NPC has no FaceGen file, its head is built the way FaceGen builds it.
+
+**Parts.** The NPC's own `PNAM` parts all stay. Race defaults fill every type
+the NPC lacks.
+
+**Textures.** Every slot except diffuse and specular comes from `FTST`, else
+the race's default face texture set, else the part's own `TNAM`.
+
+**Morphs.** `sky-tri` reads the `.tri` files and the morphs run on the loading
+worker:
+
+| Tri file | Morphs applied |
+|---|---|
+| Race | The morph named after the race |
+| Chargen | Each `NAM9` slider; the `NAMA` nose, eyes and lip presets; `VampireMorph` for vampire races |
+| Base | `SkinnyMorph`, by weight (`NAM7`) |
+
+Checked against the 3157 vanilla human NPCs' FaceGen heads, the built heads
+are within 0.2 game units (about 3 mm) at the worst vertex.
+
+Not done: tint layers such as dirt and lip colour on built heads (#92).
+
+## Animation
+
+Actors on the human skeletons are animated through their race's behavior
+graph (`sky-hkx`). The graph picks the rig and the clips, the AI drives the
+graph's variables and events, and the renderer blends whatever clips the graph
+plays.
+
+- The AI sets `Speed`, `Direction` and `TurnDelta` and sends `moveStart`,
+  `moveStop` and the turn events.
+- Furniture use sends the enter and exit events per marker; the enter, loop
+  and exit clips chain through the graph's own triggers.
+- Combat sends the equip and attack events. See [Combat](combat.md).
+- Walk speed is matched to the clip's pace so feet stay on the ground.
+
+Havok bones drive the NIF nodes of the same name. Actors farther than 4096
+units from the camera keep their last pose, and only re-posed palette ranges
+are uploaded.
+
+Creatures keep their rest pose. Root motion, animation events to scripts, and
+graph modifiers are not done (#88).
+
+## Weapons
+
+The equipped weapon hangs from its sheath node (`WeaponSword`,
+`WeaponBack`, ...) and moves to the `WEAPON` node when drawn. The scabbard
+stays on the body.
+
+## Dead actors
+
+- `ACHR` flag 0x200 marks a reference as starting dead. Vanilla has 1043.
+- `Kill`, `KillSilent` and `Resurrect` are bound; `KillEssential` runs as the
+  vanilla script. Essential actors survive everything else. `OnDying` and
+  `OnDeath` go to the actor's scripts.
+- Dead actors leave the AI and lie on their back, unanimated.
+
+The real ragdoll pose (`XRGD`) is not decoded, so some corpses clip into
+walls (#90).
+
+## Collision
+
+The walking player and every living actor in the loaded cells have a capsule.
+The player cannot walk through NPCs, and NPCs walk round the player and each
+other.
+
+## Numbers
+
+On the vanilla data:
+
+| Measure | Value |
+|---|---|
+| `.hkx` files in `Skyrim - Animations.bsa` | 7699, all parse |
+| Behavior graphs | 428, all read, in 0.25 s |
+| One animation file decode | 17 µs average |
+| One behavior graph update | 0.94 µs |
+| Actors in vanilla interiors | 5839 in 759 cells, assembled in 334 ms |
+| Posing and palette upload, Bannered Mare (6 actors) | 24 µs per frame |
+| Posing and palette upload, 150 actors | 0.54 ms per frame |
+
+## Tests
+
+```sh
+cargo test -p sky-game --release --test actors_real -- --ignored --nocapture
+cargo test -p sky-game --release --test faces_real -- --ignored --nocapture
+cargo test -p sky-game --release --test animation_real -- --ignored --nocapture
+cargo test -p sky-hkx --release --test real_data -- --ignored --nocapture
+cargo test -p sky-hkx --release --test behavior_real -- --ignored --nocapture
+```
+
+Unverified choices are listed in the docs of `sky_world::actors`,
+`sky_render::skin` and `sky_render::anim`.

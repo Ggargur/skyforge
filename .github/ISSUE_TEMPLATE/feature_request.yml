@@ -1,0 +1,25 @@
+name: Missing feature
+description: Something the original game does that Skyforge does not do yet
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/Ggargur/skyforge/blob/main/docs/roadmap.md) first; it may already be tracked.
+  - type: textarea
+    id: what
+    attributes:
+      label: What is missing
+      description: What the original game does, and where you can see it.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Public sources
+      description: Links that document the format or behaviour (UESP, xEdit, CK wiki, nifxml...). Nothing derived from disassembling the game.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything else, such as records, files or scripts involved.
