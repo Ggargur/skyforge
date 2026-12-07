@@ -185,6 +185,50 @@ fn gamma_is_default_and_linear_is_opt_in() {
     assert_ne!(g, l, "linear shading should change the look");
 }
 
+/// Issue #105: nirnroot's leaves are `Own_Emit` with a bright pale-blue
+/// emissive colour and no glow map. The emission tints the diffuse, so the
+/// plant keeps its texture and stays green rather than drawn flat white.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn own_emit_without_a_glow_map_keeps_the_texture() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let (px, coverage) = render(
+        &gpu,
+        vec![Instance {
+            actor: None,
+            model: "meshes/plants/nirnroot01.nif".into(),
+            transform: Mat4::IDENTITY,
+        }],
+        256,
+        "nirnroot01",
+        ShadingSpace::default(),
+    );
+    // Thin leaves, seen edge-on.
+    assert!(coverage > 0.005, "only {:.2}% covered", coverage * 100.0);
+    let bg = [px[0], px[1], px[2]];
+    let plant: Vec<&[u8; 4]> = px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3].iter().zip(&bg).any(|(a, b)| a.abs_diff(*b) > 2))
+        .collect();
+    let white = plant
+        .iter()
+        .filter(|p| p[..3].iter().all(|&c| c > 235))
+        .count();
+    let greenish = plant.iter().filter(|p| p[1] > p[0] && p[1] > p[2]).count();
+    println!(
+        "{} plant pixels: {white} white, {greenish} greener than red and blue",
+        plant.len()
+    );
+    assert!(white * 10 < plant.len(), "{white} of {} white", plant.len());
+    assert!(
+        greenish * 2 > plant.len(),
+        "{greenish} of {} green",
+        plant.len()
+    );
+}
+
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn renders_instanced_and_alpha_tested_meshes() {

@@ -394,11 +394,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         }
     }
 
+    // Emission: the glow map's colour, else the surface's own colour
+    // (Own_Emit tints the diffuse, it does not paint the emissive colour
+    // over it: glowing windows keep their mullions, nirnroot its leaves).
     var emit = vec3<f32>(0.0);
     if has(GLOW_MAP) {
         emit = glow.rgb * mat.emissive.rgb * mat.emissive.w;
     } else if has(OWN_EMIT) {
-        emit = mat.emissive.rgb * mat.emissive.w;
+        emit = base.rgb * mat.emissive.rgb * mat.emissive.w;
     }
 
     let color = base.rgb * max(light, vec3<f32>(0.0))
