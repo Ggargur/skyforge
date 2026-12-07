@@ -114,6 +114,24 @@ struct Args {
     /// `uGridsToLoad` (odd; 5 loads a 5×5 grid).
     #[arg(long, default_value_t = 5)]
     grids_to_load: u32,
+    /// Do not draw landscape grass.
+    #[arg(long)]
+    no_grass: bool,
+    /// Camera yaw and pitch in degrees at the start of `--worldspace` (yaw
+    /// 0 looks east, 90 north), for screenshots.
+    #[arg(long, num_args = 2, value_names = ["YAW", "PITCH"], allow_negative_numbers = true)]
+    look: Option<Vec<f32>>,
+    /// Present without waiting for the display (for timing runs).
+    #[arg(long)]
+    no_vsync: bool,
+    /// Distance where grass starts to fade out, as the original's
+    /// `fGrassStartFadeDistance`.
+    #[arg(long, default_value_t = sky_render::grass::DEFAULT_GRASS_FADE_START)]
+    grass_fade_distance: f32,
+    /// Grid spacing of the grass, as the original's `iMinGrassSize`
+    /// (larger: thinner grass).
+    #[arg(long, default_value_t = sky_world::grass::DEFAULT_MIN_GRASS_SIZE)]
+    grass_size: f32,
     /// `plugins.txt` listing extra plugins for `--cell`/`--worldspace` (`*Name` is active).
     #[arg(long)]
     plugins: Option<PathBuf>,
@@ -225,6 +243,9 @@ struct Args {
     #[arg(long)]
     screenshot: Option<PathBuf>,
 }
+
+/// Frames whose times `--max-frames` runs report.
+const FRAME_TIMES: usize = 300;
 
 /// Saving and loading (see [`sky_game::saves`]).
 struct Saves {
@@ -485,6 +506,16 @@ struct App {
     attack: Option<bool>,
     total_frames: u64,
     max_frames: Option<u64>,
+    /// Milliseconds between the last redraws.
+    frame_times: VecDeque<f32>,
+    /// Milliseconds the last frames took to draw (`--no-vsync` only).
+    render_times: VecDeque<f32>,
+    /// `--no-vsync` off.
+    vsync: bool,
+    /// `--grass-fade-distance`.
+    grass_fade: f32,
+    /// `--look`, radians applied when the worldspace opens.
+    look: Option<(f32, f32)>,
     first_frame: bool,
     all_resident: bool,
     cell: Option<String>,
@@ -627,7 +658,11 @@ impl App {
         if view_format != format {
             config.view_formats.push(view_format);
         }
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.present_mode = if self.vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
         // For `--screenshot`.
         if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
@@ -944,6 +979,10 @@ impl App {
         );
         self.camera.position = setup.spawn.position;
         self.camera.yaw = setup.spawn.yaw;
+        if let Some((yaw, pitch)) = self.look {
+            self.camera.yaw = yaw.to_radians();
+            self.camera.pitch = pitch.to_radians();
+        }
         self.camera.speed = 800.0;
         self.spawn = Some(setup.spawn);
         self.physics = Some(setup.physics);
@@ -1395,9 +1434,50 @@ impl App {
     }
 
     fn redraw(&mut self) {
-        self.last_redraw = Instant::now();
+        let now = Instant::now();
+        if self.frame_times.len() == FRAME_TIMES {
+            self.frame_times.pop_front();
+        }
+        self.frame_times
+            .push_back((now - self.last_redraw).as_secs_f32() * 1000.0);
+        self.last_redraw = now;
         if let Some((dt, fade)) = self.tick() {
             self.draw(dt, fade);
+        }
+    }
+
+    /// Logs the time of the last frames and what the grass pass drew (at
+    /// the end of a `--max-frames` run).
+    fn log_frame_times(&self) {
+        let mut t: Vec<f32> = self.frame_times.iter().copied().collect();
+        if t.is_empty() {
+            return;
+        }
+        t.sort_by(f32::total_cmp);
+        let mean = t.iter().sum::<f32>() / t.len() as f32;
+        let p95 = t[(t.len() * 95 / 100).min(t.len() - 1)];
+        eprintln!(
+            "frame time over the last {} frames: mean {mean:.2} ms, median {:.2} ms, p95 {p95:.2} ms",
+            t.len(),
+            t[t.len() / 2]
+        );
+        let mut r: Vec<f32> = self.render_times.iter().copied().collect();
+        if !r.is_empty() {
+            r.sort_by(f32::total_cmp);
+            eprintln!(
+                "render time (record, submit, GPU done) over the last {} frames: mean {:.2} ms, median {:.2} ms, p95 {:.2} ms",
+                r.len(),
+                r.iter().sum::<f32>() / r.len() as f32,
+                r[r.len() / 2],
+                r[(r.len() * 95 / 100).min(r.len() - 1)]
+            );
+        }
+        if let Some(gfx) = &self.gfx {
+            let g = gfx.renderer.grass_stats();
+            eprintln!(
+                "grass: {} instances in {} batches uploaded, {} in {} drawn last frame",
+                g.instances, g.batches, g.drawn, g.batches_drawn
+            );
         }
     }
 
@@ -1572,6 +1652,12 @@ impl App {
 
         gfx.renderer
             .set_water_time(self.started.elapsed().as_secs_f32());
+        gfx.renderer.set_grass_frame(sky_render::GrassFrame {
+            time: self.started.elapsed().as_secs_f32(),
+            fade_start: self.grass_fade,
+            wind: self.sky.as_ref().map_or(1.0, Sky::grass_wind),
+            ..Default::default()
+        });
         // Never blocks: uploads whatever finished loading since last frame.
         scene.set_animation_view(Some(self.camera.position));
         scene.set_animation_time(self.anim_clock);
@@ -1626,6 +1712,7 @@ impl App {
             format: Some(gfx.view_format),
             ..wgpu::TextureViewDescriptor::default()
         });
+        let render_started = Instant::now();
         gfx.renderer.render(
             &view,
             (gfx.config.width, gfx.config.height),
@@ -1638,6 +1725,16 @@ impl App {
                 faded_color(self.clear, fade)
             },
         );
+        if !self.vsync {
+            // Timing run: wait for the GPU, so the time covers recording
+            // the frame and drawing it.
+            let _ = gfx.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            if self.render_times.len() == FRAME_TIMES {
+                self.render_times.pop_front();
+            }
+            self.render_times
+                .push_back(render_started.elapsed().as_secs_f32() * 1000.0);
+        }
         if let Some(ui) = self.ui.as_mut() {
             ui.render(&view);
         }
@@ -2118,6 +2215,7 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.redraw();
                 if self.max_frames.is_some_and(|n| self.total_frames >= n) {
+                    self.log_frame_times();
                     el.exit();
                 }
             }
@@ -2168,7 +2266,13 @@ fn main() -> Result<()> {
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         instances.extend(parse_instances(&text)?);
     }
-    let stream_config = StreamConfig::from_grids_to_load(args.grids_to_load);
+    let stream_config = StreamConfig {
+        grass: (!args.no_grass).then(|| sky_world::grass::GrassSettings {
+            spacing: args.grass_size.max(1.0),
+            ..Default::default()
+        }),
+        ..StreamConfig::from_grids_to_load(args.grids_to_load)
+    };
     let water_options = WaterOptions {
         interior_planes: args.interior_water_planes,
         nif_meshes: !args.no_nif_water,
@@ -2264,6 +2368,14 @@ fn main() -> Result<()> {
         attack: None,
         total_frames: 0,
         max_frames: args.max_frames,
+        frame_times: VecDeque::new(),
+        render_times: VecDeque::new(),
+        vsync: !args.no_vsync,
+        grass_fade: args.grass_fade_distance,
+        look: args
+            .look
+            .as_deref()
+            .and_then(|l| Some((*l.first()?, *l.get(1)?))),
         first_frame: false,
         all_resident: false,
         cell: args.cell,

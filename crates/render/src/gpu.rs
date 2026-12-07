@@ -14,6 +14,8 @@ use crate::mesh::{PackedMesh, Vertex};
 use crate::skin::SkinVertex;
 use crate::texture::TextureUpload;
 
+#[path = "grass_gpu.rs"]
+mod grass_pass;
 #[path = "lod_gpu.rs"]
 mod lod_pass;
 #[path = "sky_gpu.rs"]
@@ -22,6 +24,7 @@ mod sky_pass;
 mod terrain;
 #[path = "water_gpu.rs"]
 mod water_pass;
+pub use grass_pass::{GrassId, GrassStats, grass_shader_source};
 pub use lod_pass::{LodId, LodMaskUniform, lod_shader_source};
 pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
@@ -162,6 +165,8 @@ pub struct Renderer {
     water: water_pass::WaterPass,
     /// Distant LOD shapes, drawn after the landscape.
     lod: lod_pass::LodPass,
+    /// Landscape grass, drawn after the opaque meshes.
+    grass: grass_pass::GrassPass,
 }
 
 fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
@@ -509,6 +514,7 @@ impl Renderer {
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
         let lod = lod_pass::LodPass::new(&device, &frame_layout);
+        let grass = grass_pass::GrassPass::new(&device, &frame_layout);
         let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
@@ -539,6 +545,7 @@ impl Renderer {
             sky,
             water,
             lod,
+            grass,
         }
     }
 
@@ -1005,6 +1012,12 @@ impl Renderer {
             self.terrain
                 .ensure_pipeline(&self.device, self.color_format);
         }
+        self.grass.prepare(
+            &self.device,
+            self.color_format,
+            &camera.view_projection(aspect),
+            camera.position,
+        );
         self.prepare_sky();
         let water_frame = water_pass::WaterFrame {
             view_proj: camera.view_projection(aspect),
@@ -1077,8 +1090,9 @@ impl Renderer {
                         pass.draw_indexed(r, 0, b.instance..b.instance + 1);
                     }
                 }
-                pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             }
+            self.grass.draw(&mut pass);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             self.draw_batches(&mut pass, &plan.blended);
         }
         if water_on {

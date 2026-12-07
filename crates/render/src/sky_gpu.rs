@@ -46,6 +46,8 @@ struct SkyPart {
     scale: f32,
     model: Mat4,
     uniform: wgpu::Buffer,
+    /// For the second texture of a cloud layer (weather transitions).
+    uniform_alt: wgpu::Buffer,
 }
 
 struct SkyDraw {
@@ -261,6 +263,7 @@ impl Renderer {
                 scale,
                 model: s.mesh.transform,
                 uniform: uniform_buffer(&self.device, "sky part"),
+                uniform_alt: uniform_buffer(&self.device, "sky part"),
             });
         }
     }
@@ -351,22 +354,33 @@ impl Renderer {
             });
             u.model = p.model.to_cols_array_2d();
             u.params[2] = p.scale;
+            if p.kind == SkyKind::Clouds {
+                // During a weather transition a layer shows the outgoing
+                // weather's texture and the incoming one's, each by its
+                // share of the alpha.
+                let layers = frame.clouds.iter().filter(|c| c.layer == p.cloud_index);
+                for (c, buffer) in layers.zip([&p.uniform, &p.uniform_alt]) {
+                    u.c0 = color4(space, c.color);
+                    u.params[1] = c.alpha;
+                    u.uv[0] = c.uv_offset[0];
+                    u.uv[1] = c.uv_offset[1];
+                    if let Some(group) = self.sky_group(buffer, Some(c.texture.as_str()), false) {
+                        self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&u));
+                        cloud_draws.push(SkyDraw {
+                            pipe: Pipe::Alpha,
+                            group,
+                            mesh: Some(p.mesh),
+                        });
+                    }
+                }
+                continue;
+            }
             let (pipe, texture) = match p.kind {
                 SkyKind::Atmosphere => {
                     u.c0 = color4(space, frame.upper);
                     u.c1 = color4(space, frame.lower);
                     u.c2 = color4(space, frame.horizon);
                     (Pipe::Alpha, None)
-                }
-                SkyKind::Clouds => {
-                    let Some(c) = frame.clouds.iter().find(|c| c.layer == p.cloud_index) else {
-                        continue;
-                    };
-                    u.c0 = color4(space, c.color);
-                    u.params[1] = c.alpha;
-                    u.uv[0] = c.uv_offset[0];
-                    u.uv[1] = c.uv_offset[1];
-                    (Pipe::Alpha, Some(c.texture.as_str()))
                 }
                 _ => {
                     u.c0 = color4(space, frame.stars);
@@ -376,16 +390,11 @@ impl Renderer {
             if let Some(group) = self.sky_group(&p.uniform, texture, false) {
                 self.queue
                     .write_buffer(&p.uniform, 0, bytemuck::bytes_of(&u));
-                let d = SkyDraw {
+                draws.push(SkyDraw {
                     pipe,
                     group,
                     mesh: Some(p.mesh),
-                };
-                if p.kind == SkyKind::Clouds {
-                    cloud_draws.push(d);
-                } else {
-                    draws.push(d);
-                }
+                });
             }
         }
         if let Some(sun) = &frame.sun {

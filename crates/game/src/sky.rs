@@ -292,6 +292,13 @@ impl Sky {
         }
     }
 
+    /// Sway amplitude of the grass under this weather (1 at the wind speed
+    /// of the clear weathers, 25). UNVERIFIED mapping.
+    pub fn grass_wind(&self) -> f32 {
+        let wind = self.data.weather.data.map_or(25, |d| d.wind_speed);
+        (0.4 + f32::from(wind) / 25.0 * 0.6).min(4.0)
+    }
+
     /// The resolved sky at the current hour.
     pub fn state(&self) -> SkyState {
         sky_state(&self.data.weather, &self.data.timing, self.clock.hour)

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{Aabb, ClipMix, Instance, PickMesh, Scene, WaterPlane};
+use sky_render::{Aabb, ClipMix, GrassMesh, Instance, PickMesh, Scene, WaterPlane};
 
 /// Instances, landscape and water of the world being shown.
 pub trait SceneSink {
@@ -19,6 +19,10 @@ pub trait SceneSink {
     fn remove_terrain(&mut self, key: u64);
     fn add_water(&mut self, key: u64, plane: WaterPlane);
     fn remove_water(&mut self, key: u64);
+    /// Draws a cell's landscape grass under `key`. Nothing by default.
+    fn add_grass(&mut self, _key: u64, _grass: GrassMesh) {}
+    /// Stops drawing the grass under `key`.
+    fn remove_grass(&mut self, _key: u64) {}
     /// Local bounds of a model, once known.
     fn model_bounds(&self, model: &str) -> Option<Aabb>;
     /// Where the ray `origin + t * dir` first crosses a triangle of `model`
@@ -120,6 +124,14 @@ impl SceneSink for Scene {
         Scene::remove_water(self, key);
     }
 
+    fn add_grass(&mut self, key: u64, grass: GrassMesh) {
+        Scene::add_grass(self, key, grass);
+    }
+
+    fn remove_grass(&mut self, key: u64) {
+        Scene::remove_grass(self, key);
+    }
+
     fn model_bounds(&self, model: &str) -> Option<Aabb> {
         self.model_aabb(model)
     }
@@ -163,6 +175,8 @@ pub struct RecordingScene {
     pub instances: Vec<Instance>,
     pub terrain: HashSet<u64>,
     pub water: HashSet<u64>,
+    /// Grass instances per key.
+    pub grass: HashMap<u64, usize>,
     /// Bounds reported for every model (none by default).
     pub bounds: Option<Aabb>,
     /// Triangles of models, for [`SceneSink::ray_hit`] (none by default:
@@ -225,6 +239,14 @@ impl SceneSink for RecordingScene {
 
     fn remove_water(&mut self, key: u64) {
         self.water.remove(&key);
+    }
+
+    fn add_grass(&mut self, key: u64, grass: GrassMesh) {
+        self.grass.insert(key, grass.instance_count());
+    }
+
+    fn remove_grass(&mut self, key: u64) {
+        self.grass.remove(&key);
     }
 
     fn model_bounds(&self, _: &str) -> Option<Aabb> {

@@ -53,12 +53,15 @@ use crate::texture::TextureUpload;
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::MAX_CLIPS;
 
+#[path = "scene_grass.rs"]
+mod grass;
 #[path = "scene_lod.rs"]
 mod lod;
 #[path = "scene_terrain.rs"]
 mod terrain;
 #[path = "scene_water.rs"]
 mod water;
+pub use grass::GRASS_UPLOADS_PER_UPDATE;
 pub use lod::LOD_UPLOADS_PER_UPDATE;
 
 /// Animated actors farther than this from the camera (game units, about
@@ -448,6 +451,7 @@ pub struct Scene {
     terrain: terrain::TerrainState,
     water: water::WaterState,
     lod: lod::LodState,
+    grass: grass::GrassState,
     picks: HashMap<String, Arc<PickMesh>>,
     prefetch_models: HashSet<String>,
     prefetch_textures: HashSet<String>,
@@ -544,6 +548,7 @@ impl Scene {
             let read = |p: &str| b.read(p).ok().map(|d| d.to_vec());
             RigProject::load(path, &read)
         });
+        let grass = grass::GrassState::new(Arc::clone(&vfs));
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
             let dds = Dds::parse(&bytes).map_err(|e| e.to_string())?;
@@ -569,6 +574,7 @@ impl Scene {
             terrain: terrain::TerrainState::default(),
             water: water::WaterState::default(),
             lod: lod::LodState::default(),
+            grass,
             picks: HashMap::new(),
             prefetch_models: HashSet::new(),
             prefetch_textures: HashSet::new(),
@@ -1189,6 +1195,7 @@ impl Scene {
         self.update_terrain(r);
         self.update_water(r);
         self.update_lod(r);
+        self.update_grass(r);
         self.touch_and_restream(r);
         self.evict(r);
         if self.actors_dirty {
