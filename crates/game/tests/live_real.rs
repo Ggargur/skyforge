@@ -333,9 +333,9 @@ fn whiterun_guards_after_an_hour_of_a_new_game() {
     );
 
     // No running actor floats: its feet are within FLOAT of the floor
-    // under them, the collision or the navmesh (the porch of Dragonsreach
-    // has a navmesh but no collision in WhiterunWorld: the guards posted
-    // there stand on the navmesh, 375 units above the nearest collision).
+    // under them, the collision or the navmesh (before #80 the steps of
+    // Dragonsreach had a navmesh but no collision: the guards posted
+    // there stood on the navmesh, 375 units above the nearest collision).
     let mut floating = Vec::new();
     let mut over_navmesh_only = Vec::new();
     for a in town.ai.driver.ai.actors() {
