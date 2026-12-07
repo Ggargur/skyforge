@@ -69,6 +69,8 @@ struct PluginIndex {
     exteriors: Vec<(GlobalFormId, i32, i32, GlobalFormId)>,
     /// (worldspace, persistent cell).
     persistent: Vec<(GlobalFormId, GlobalFormId)>,
+    /// (topic, its `INFO` records in group order).
+    topics: Vec<(GlobalFormId, Vec<GlobalFormId>)>,
 }
 
 /// Counts reported by [`World::stats`].
@@ -124,6 +126,9 @@ pub struct World<'a> {
     pub(crate) asset_probe: Option<AssetProbe>,
     /// Game setting reads ([`crate::settings::float_settings`]).
     pub(crate) settings_reads: AtomicUsize,
+    /// Topic (`DIAL`) to its `INFO` records, merged over the load order
+    /// (see [`World::topic_infos`]).
+    pub(crate) topics: IdMap<Vec<GlobalFormId>>,
 }
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
@@ -188,6 +193,7 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
         weathers: Vec::new(),
         exteriors: Vec::new(),
         persistent: Vec::new(),
+        topics: Vec::new(),
     };
     for rec in plugin.records() {
         let rec = rec?;
@@ -199,6 +205,9 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
     }
     if let Some(top) = plugin.top_group(Signature(*b"WRLD"))? {
         walk_worlds(order, idx, top.entries(), &mut out)?;
+    }
+    if let Some(top) = plugin.top_group(Signature(*b"DIAL"))? {
+        walk_topics(order, idx, top.entries(), &mut out)?;
     }
     if let Some(top) = plugin.top_group(Signature(*b"WTHR"))? {
         for entry in top.entries() {
@@ -213,6 +222,51 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
         }
     }
     Ok(out)
+}
+
+/// Walks the `DIAL` top group: each topic-children group gives its
+/// topic's `INFO` records in file order.
+fn walk_topics(
+    order: &LoadOrder,
+    idx: usize,
+    entries: Entries<'_>,
+    out: &mut PluginIndex,
+) -> Result<()> {
+    for entry in entries {
+        let Entry::Group(g) = entry? else { continue };
+        if g.header.group_type != GroupType::TopicChildren {
+            continue;
+        }
+        let GroupLabel::Parent(raw) = g.header.label() else {
+            continue;
+        };
+        let topic = order.resolve(idx, raw)?;
+        let mut infos = Vec::new();
+        for e in g.entries() {
+            if let Entry::Record(r) = e?
+                && r.signature() == Signature(*b"INFO")
+            {
+                infos.push(order.resolve(idx, r.form_id())?);
+            }
+        }
+        out.topics.push((topic, infos));
+    }
+    Ok(())
+}
+
+/// Merges one plugin's `INFO` order for a topic into `list` (see
+/// [`World::topic_infos`]).
+pub(crate) fn merge_topic_infos(list: &mut Vec<GlobalFormId>, infos: &[GlobalFormId]) {
+    let mut prev: Option<GlobalFormId> = None;
+    for &info in infos {
+        if !list.contains(&info) {
+            let at = prev
+                .and_then(|p| list.iter().position(|&x| x == p))
+                .map_or(0, |i| i + 1);
+            list.insert(at, info);
+        }
+        prev = Some(info);
+    }
 }
 
 fn offset32(off: usize, name: &str) -> Result<u32> {
@@ -396,6 +450,7 @@ impl<'a> World<'a> {
         let mut weathers = HashMap::new();
         let mut exteriors = HashMap::new();
         let mut persistent: IdMap<PersistentCells> = IdMap::default();
+        let mut topics: IdMap<Vec<GlobalFormId>> = IdMap::default();
         for (plugin, idx) in per_plugin.into_iter().zip(0u32..) {
             let p = plugin?;
             for (id, offset) in p.records {
@@ -425,6 +480,9 @@ impl<'a> World<'a> {
                     cells.push(cell);
                 }
             }
+            for (topic, infos) in p.topics {
+                merge_topic_infos(topics.entry(topic).or_default(), &infos);
+            }
             for (cell, kind, offset) in p.children {
                 children.entry(cell).or_default().push(ChildGroup {
                     loc: Loc {
@@ -446,6 +504,7 @@ impl<'a> World<'a> {
             weathers,
             exteriors,
             persistent,
+            topics,
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
             settings_reads: AtomicUsize::new(0),
@@ -588,6 +647,25 @@ impl<'a> World<'a> {
         self.records.get(&id).map(|l| l.plugin as usize)
     }
 
+    /// The `INFO` records of a topic, top to bottom. Each plugin's
+    /// topic-children group lists them in order; a later plugin keeps the
+    /// place of an `INFO` already listed and puts a new one right after
+    /// the `INFO` before it in its own group (at the top when it is first
+    /// there). The CK also writes `PNAM` (previous `INFO`), which this
+    /// order agrees with in plugins it wrote; reading the group order
+    /// instead of `PNAM` is an unverified choice.
+    pub fn topic_infos(&self, topic: GlobalFormId) -> &[GlobalFormId] {
+        self.topics
+            .get(&topic)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Every topic with at least one `INFO`, unsorted.
+    pub fn topics_with_infos(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
+        self.topics.keys().copied()
+    }
+
     /// The persistent and temporary child groups of an interior cell, as
     /// `(plugin position, kind)` in load order. Overriding plugins add their
     /// own groups.
@@ -654,5 +732,21 @@ impl World<'static> {
             .filter_map(|p| by_name.remove(&p.name.to_ascii_lowercase()))
             .collect();
         World::build(order, plugins)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_plugins_infos_keep_their_place_or_follow_their_neighbour() {
+        let g = |n: u32| GlobalFormId::new(0, n);
+        let mut list = Vec::new();
+        merge_topic_infos(&mut list, &[g(1), g(2), g(3)]);
+        assert_eq!(list, [g(1), g(2), g(3)]);
+        // 2 is overridden in place; 9 follows it; 8 comes first.
+        merge_topic_infos(&mut list, &[g(8), g(2), g(9)]);
+        assert_eq!(list, [g(8), g(1), g(2), g(9), g(3)]);
     }
 }

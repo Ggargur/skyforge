@@ -335,6 +335,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 mod conditions;
+pub mod dialogue;
 mod error;
 mod forms;
 mod handle;
@@ -351,6 +352,7 @@ mod summary;
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
+pub use dialogue::{DialogueLine, DialogueText, SpokenResponse, TopicChoice};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
 pub use handle::{

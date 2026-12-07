@@ -127,6 +127,54 @@ impl StateQueries<'_> {
     }
 }
 
+/// The name of the actor value with index `value` (condition parameters
+/// carry the index).
+fn actor_value_name(value: i32) -> Option<&'static str> {
+    /// Indices 45 to 77, after [`crate::actor_values::NAMES`] (xEdit's
+    /// actor value enumeration).
+    const MORE: [&str; 33] = [
+        "diseaseresist",
+        "perceptioncondition",
+        "endurancecondition",
+        "leftattackcondition",
+        "rightattackcondition",
+        "leftmobilitycondition",
+        "rightmobilitycondition",
+        "braincondition",
+        "paralysis",
+        "invisibility",
+        "nighteye",
+        "detectliferange",
+        "waterbreathing",
+        "waterwalking",
+        "ignorecrippledlimbs",
+        "fame",
+        "infamy",
+        "jumpingbonus",
+        "wardpower",
+        "rightitemcharge",
+        "armorperks",
+        "shieldperks",
+        "warddeflection",
+        "variable01",
+        "variable02",
+        "variable03",
+        "variable04",
+        "variable05",
+        "variable06",
+        "variable07",
+        "variable08",
+        "variable09",
+        "variable10",
+    ];
+    let i = usize::try_from(value).ok()?;
+    let names = &crate::actor_values::NAMES;
+    names
+        .get(i)
+        .or_else(|| MORE.get(i.checked_sub(names.len())?))
+        .copied()
+}
+
 impl Queries for StateQueries<'_> {
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         self.st.global(global)
@@ -228,6 +276,66 @@ impl Queries for StateQueries<'_> {
     }
     fn random_percent(&mut self) -> i32 {
         (self.st.next_random() % 100) as i32
+    }
+    fn combat_target(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.combat_target(actor)
+    }
+    fn player(&mut self) -> Option<GlobalFormId> {
+        Some(self.st.player)
+    }
+    fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
+        self.st.reference(reference).map(|r| r.position)
+    }
+    fn talked_to_player(&mut self, actor: GlobalFormId) -> bool {
+        self.st.dialogue.talked.contains(&actor)
+    }
+    fn current_package(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.actors.packages.get(&actor).copied()
+    }
+    fn in_dialogue_with_player(&mut self, actor: GlobalFormId) -> bool {
+        self.st.dialogue.with == Some(actor)
+    }
+    fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        self.st.has_spell(actor, spell).unwrap_or(false)
+    }
+    fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        self.st.actor_perks(actor).contains(&perk)
+    }
+    fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        let name = actor_value_name(value)?;
+        self.st.av_get(actor, name)
+    }
+    fn base_actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        let name = actor_value_name(value)?;
+        self.st.av_base(actor, name)
+    }
+    fn is_in_interior(&mut self, reference: GlobalFormId) -> bool {
+        self.st.parent_cell(reference).is_some_and(|c| {
+            matches!(
+                self.st.world.cell_space(c),
+                Some(sky_world::CellSpace::Interior)
+            )
+        })
+    }
+    fn form_list(&mut self, list: GlobalFormId) -> Option<Vec<GlobalFormId>> {
+        self.st.form_list(list)
+    }
+    fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
+        self.st.relationship_rank(a, b).unwrap_or(0)
+    }
+    fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.voice_type(actor)
+    }
+    fn keyword_data(&mut self, location: GlobalFormId, keyword: GlobalFormId) -> f32 {
+        self.st.keyword_data(location, keyword)
+    }
+    fn is_bleeding_out(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_bleeding_out(actor)
+    }
+    fn is_unique(&mut self, actor: GlobalFormId) -> bool {
+        self.st
+            .actor_base(actor)
+            .is_some_and(|b| self.st.is_unique_base(b))
     }
 }
 
@@ -426,6 +534,34 @@ impl State {
                 vm,
             },
         );
+        self.evaluator = ev;
+        ok
+    }
+
+    /// Like [`State::evaluate`] with a target, for dialogue: a condition
+    /// whose function is not evaluated fails.
+    pub(crate) fn evaluate_strict(
+        &mut self,
+        quest: GlobalFormId,
+        conditions: &[Cond],
+        who: Subjects,
+        vm: Option<&Vm>,
+    ) -> bool {
+        if conditions.is_empty() {
+            return true;
+        }
+        let mut ev = std::mem::take(&mut self.evaluator);
+        ev.set_strict(true);
+        let ok = ev.evaluate(
+            conditions,
+            who,
+            &mut StateQueries {
+                st: self,
+                quest,
+                vm,
+            },
+        );
+        ev.set_strict(false);
         self.evaluator = ev;
         ok
     }

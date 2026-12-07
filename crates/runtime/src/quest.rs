@@ -79,6 +79,8 @@ pub struct AliasDef {
     pub fill: AliasFill,
     /// `ALFI`: the alias the filling reference is also forced into.
     pub force_into: Option<i32>,
+    /// `ALFC`: factions the alias's reference is in while it holds it.
+    pub factions: Vec<GlobalFormId>,
     /// Match conditions.
     pub conditions: Vec<Cond>,
 }
@@ -122,6 +124,8 @@ pub struct QuestDef {
     pub id: GlobalFormId,
     pub edid: String,
     pub data: QuestData,
+    /// The quest's dialogue conditions (run on the speaker).
+    pub dialogue_conditions: Vec<Cond>,
     pub stages: Vec<StageDef>,
     pub objectives: Vec<u16>,
     pub aliases: Vec<AliasDef>,
@@ -193,6 +197,7 @@ impl QuestDef {
                         AliasFillType::FindMatching => AliasFill::FindMatching { near_alias: None },
                     },
                     force_into: a.force_into,
+                    factions: a.factions.iter().filter_map(|f| res(*f)).collect(),
                     conditions: conds(&a.conditions),
                 })
                 .collect();
@@ -231,6 +236,7 @@ impl QuestDef {
                 id,
                 edid: q.edid.to_string(),
                 data: q.data.unwrap_or_default(),
+                dialogue_conditions: conds(&q.dialogue_conditions),
                 stages: q
                     .stages
                     .iter()

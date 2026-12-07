@@ -38,8 +38,10 @@
 //! - Header sections: `INFO` (description, game days passed, save time)
 //!   and `PLUG` (plugin names in load order at save time).
 //! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
-//!   (the runtime) and `AVAL` (actor values and combat targets; a save
-//!   without it loads with every actor's values made from its records).
+//!   (the runtime), `AVAL` (actor values and combat targets; a save
+//!   without it loads with every actor's values made from its records)
+//!   and `DLOG` (dialogue: responses said, topics added, actors talked
+//!   with; a save without it loads with nothing said).
 //!
 //! # FormIDs
 //!
@@ -104,6 +106,7 @@ const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
 const AVAL_VERSION: u32 = 1;
+const DLOG_VERSION: u32 = 1;
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +198,9 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
         let mut w = Writer::new(strings);
         sections::write_actor_values(&mut w, &save.runtime);
         section(out, b"AVAL", AVAL_VERSION, &w.buf);
+        let mut w = Writer::new(strings);
+        sections::write_dialogue(&mut w, &save.runtime);
+        section(out, b"DLOG", DLOG_VERSION, &w.buf);
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -243,6 +249,7 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut vm = None;
     let mut runtime_bytes = None;
     let mut aval_bytes = None;
+    let mut dlog_bytes = None;
     // One decoding budget for the whole body.
     let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
@@ -265,6 +272,11 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
             b"AVAL" => {
                 check_version(&tag, version, AVAL_VERSION)?;
                 aval_bytes = Some(data);
+                continue;
+            }
+            b"DLOG" => {
+                check_version(&tag, version, DLOG_VERSION)?;
+                dlog_bytes = Some(data);
                 continue;
             }
             _ => {
@@ -290,6 +302,14 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_actor_values(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+    }
+    if let Some(data) = dlog_bytes {
+        let budget = r.budget;
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_dialogue(&mut r, &mut runtime)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
     }

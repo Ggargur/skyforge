@@ -1,0 +1,779 @@
+//! Dialogue selection over a synthetic plugin: greetings, the topic list,
+//! say-once and random responses, links, fragments and the natives.
+mod common;
+
+use common::*;
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::testutil::Script;
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_records::dialogue::{
+    BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, INFO_GOODBYE, INFO_INVISIBLE_CONTINUE,
+    INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE,
+};
+use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
+use std::time::Duration;
+
+const VOICE: u32 = 0x0100_0810;
+const KEEPER_NPC: u32 = 0x0100_0820;
+const GUARD_NPC: u32 = 0x0100_0821;
+const KEEPER: u32 = 0x0100_0A20;
+const GUARD: u32 = 0x0100_0A21;
+
+const Q_GENERIC: u32 = 0x0100_0D10;
+const Q_TOWN: u32 = 0x0100_0D11;
+const Q_STOPPED: u32 = 0x0100_0D12;
+const Q_GUARDS: u32 = 0x0100_0D13;
+
+const Q_STAFF: u32 = 0x0100_0D14;
+const STAFF_FACTION: u32 = 0x0100_0830;
+const T_HELLO_STAFF: u32 = 0x0100_1010;
+
+const T_HELLO: u32 = 0x0100_1000;
+const T_HELLO_TOWN: u32 = 0x0100_1001;
+const T_HELLO_STOPPED: u32 = 0x0100_1002;
+const T_HELLO_GUARDS: u32 = 0x0100_1003;
+const T_BYE: u32 = 0x0100_1004;
+const T_ROOM: u32 = 0x0100_1005;
+const T_YES: u32 = 0x0100_1006;
+const T_NO: u32 = 0x0100_1007;
+const T_RUMOUR: u32 = 0x0100_1008;
+const T_HIDDEN: u32 = 0x0100_1009;
+const T_BLOCK: u32 = 0x0100_100A;
+const T_ONLY: u32 = 0x0100_100B;
+const T_MORE: u32 = 0x0100_100C;
+const T_MORE2: u32 = 0x0100_100D;
+const T_SHARED: u32 = 0x0100_100E;
+const T_NO_TEXT: u32 = 0x0100_100F;
+
+const I_ROOM_FIRST: u32 = 0x0100_2000;
+const I_ROOM_AGAIN: u32 = 0x0100_2001;
+const I_YES: u32 = 0x0100_2002;
+const I_SHARED: u32 = 0x0100_2003;
+const I_BYE: u32 = 0x0100_2004;
+const I_RANDOM: [u32; 3] = [0x0100_2010, 0x0100_2011, 0x0100_2012];
+const I_AFTER_RANDOM: u32 = 0x0100_2013;
+
+const EQ: u8 = 0;
+const GET_IS_ID: u16 = 72;
+const GET_STAGE_DONE: u16 = 59;
+
+fn own(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local & 0xFF_FFFF)
+}
+
+fn u32b(x: u32) -> Vec<u8> {
+    x.to_le_bytes().to_vec()
+}
+
+fn w(s: &str) -> Vec<u8> {
+    let mut v = (s.len() as u16).to_le_bytes().to_vec();
+    v.extend(s.as_bytes());
+    v
+}
+
+/// `INFO` VMAD: script `name` with a begin and an end fragment.
+fn info_vmad(name: &str) -> Vec<u8> {
+    let mut d = vmad(&[(name, vec![])]);
+    d.push(2);
+    d.push(3);
+    d.extend(w(name));
+    for f in ["Fragment_0", "Fragment_1"] {
+        d.push(0);
+        d.extend(w(name));
+        d.extend(w(f));
+    }
+    d
+}
+
+#[derive(Default)]
+struct I {
+    id: u32,
+    flags: u16,
+    reset: u16,
+    lines: Vec<&'static str>,
+    conds: Vec<Vec<u8>>,
+    links: Vec<u32>,
+    shared: Option<u32>,
+    prompt: Option<&'static str>,
+    script: Option<&'static str>,
+}
+
+fn info(id: u32, line: &'static str) -> I {
+    I {
+        id,
+        lines: vec![line],
+        ..Default::default()
+    }
+}
+
+impl I {
+    fn flags(mut self, f: u16) -> I {
+        self.flags = f;
+        self
+    }
+    fn cond(mut self, c: Vec<u8>) -> I {
+        self.conds.push(c);
+        self
+    }
+    fn links(mut self, l: &[u32]) -> I {
+        self.links = l.to_vec();
+        self
+    }
+    fn build(&self) -> Vec<u8> {
+        let mut b = Vec::new();
+        if let Some(s) = self.script {
+            b.extend(sub(b"VMAD", &info_vmad(s)));
+        }
+        let mut enam = self.flags.to_le_bytes().to_vec();
+        enam.extend(self.reset.to_le_bytes());
+        b.extend(sub(b"ENAM", &enam));
+        for l in &self.links {
+            b.extend(sub(b"TCLT", &u32b(*l)));
+        }
+        if let Some(s) = self.shared {
+            b.extend(sub(b"DNAM", &u32b(s)));
+        }
+        for (n, line) in self.lines.iter().enumerate() {
+            let mut t = vec![0u8; 24];
+            t[12] = n as u8 + 1;
+            b.extend(sub(b"TRDT", &t));
+            b.extend(sub(b"NAM1", &zstr(line)));
+        }
+        for c in &self.conds {
+            b.extend(c.clone());
+        }
+        if let Some(p) = self.prompt {
+            b.extend(sub(b"RNAM", &zstr(p)));
+        }
+        record(b"INFO", 0, self.id, &b)
+    }
+}
+
+/// A `DIAL` and its children group.
+fn topic(
+    id: u32,
+    edid: &str,
+    text: Option<&str>,
+    quest: u32,
+    subtype: &[u8; 4],
+    priority: f32,
+    infos: &[I],
+) -> Vec<u8> {
+    let mut b = Vec::new();
+    if !edid.is_empty() {
+        b.extend(sub(b"EDID", &zstr(edid)));
+    }
+    if let Some(t) = text {
+        b.extend(sub(b"FULL", &zstr(t)));
+    }
+    b.extend(sub(b"PNAM", &priority.to_le_bytes()));
+    b.extend(sub(b"QNAM", &u32b(quest)));
+    b.extend(sub(b"DATA", &[0, 0, 0, 0]));
+    b.extend(sub(b"SNAM", subtype));
+    b.extend(sub(b"TIFC", &u32b(infos.len() as u32)));
+    let mut out = record(b"DIAL", 0, id, &b);
+    let children: Vec<u8> = infos.iter().flat_map(I::build).collect();
+    out.extend(group(id.to_le_bytes(), 7, &children));
+    out
+}
+
+fn branch(id: u32, quest: u32, flags: u32, start: u32) -> Vec<u8> {
+    let b = [
+        sub(b"QNAM", &u32b(quest)),
+        sub(b"TNAM", &u32b(0)),
+        sub(b"DNAM", &u32b(flags)),
+        sub(b"SNAM", &u32b(start)),
+    ]
+    .concat();
+    record(b"DLBR", 0, id, &b)
+}
+
+fn quest(id: u32, edid: &str, flags: u16, priority: u8, conds: &[Vec<u8>]) -> Vec<u8> {
+    let mut d = flags.to_le_bytes().to_vec();
+    d.extend([priority, 0]);
+    d.extend([0u8; 8]);
+    let mut b = sub(b"EDID", &zstr(edid));
+    b.extend(sub(b"DNAM", &d));
+    for c in conds {
+        b.extend(c.clone());
+    }
+    b.extend(sub(b"NEXT", &[]));
+    // A stage, so `SetStage` works.
+    for stage in [10u16, 20] {
+        let mut i = stage.to_le_bytes().to_vec();
+        i.extend([0, 0]);
+        b.extend(sub(b"INDX", &i));
+    }
+    record(b"QUST", 0, id, &b)
+}
+
+fn talk_plugin() -> Vec<u8> {
+    let sge = sky_records::quest::QUEST_START_GAME_ENABLED;
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    f.extend(group(
+        *b"VTYP",
+        0,
+        &record(b"VTYP", 0, VOICE, &sub(b"EDID", &zstr("FemaleNord"))),
+    ));
+    let keeper = [sub(b"EDID", &zstr("Keeper")), sub(b"VTCK", &u32b(VOICE))].concat();
+    let mut npcs = record(b"NPC_", 0, KEEPER_NPC, &keeper);
+    npcs.extend(record(b"NPC_", 0, GUARD_NPC, &sub(b"EDID", &zstr("Guard"))));
+    f.extend(group(*b"NPC_", 0, &npcs));
+
+    let mut quests = quest(Q_GENERIC, "DialogueGeneric", sge, 0, &[]);
+    quests.extend(quest(Q_TOWN, "DialogueTown", sge, 30, &[]));
+    quests.extend(quest(Q_STOPPED, "Stopped", 0, 90, &[]));
+    quests.extend(quest(
+        Q_GUARDS,
+        "Guards",
+        sge,
+        50,
+        &[ctda(EQ, 1.0, GET_IS_ID, GUARD_NPC, 0)],
+    ));
+    // Not started with the game: its alias holds the keeper and puts
+    // it in the staff faction.
+    let staff = [
+        sub(b"EDID", &zstr("Staff")),
+        sub(b"DNAM", &[0, 0, 95, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        sub(b"NEXT", &[]),
+        sub(b"ALST", &u32b(0)),
+        sub(b"ALID", &zstr("Keeper")),
+        sub(b"FNAM", &u32b(0)),
+        sub(b"ALFR", &u32b(KEEPER)),
+        sub(b"ALFC", &u32b(STAFF_FACTION)),
+        sub(b"ALED", &[]),
+    ]
+    .concat();
+    quests.extend(record(b"QUST", 0, Q_STAFF, &staff));
+    f.extend(group(*b"QUST", 0, &quests));
+    f.extend(group(
+        *b"FACT",
+        0,
+        &record(b"FACT", 0, STAFF_FACTION, &sub(b"EDID", &zstr("Staff"))),
+    ));
+
+    let top = BRANCH_TOP_LEVEL;
+    let mut branches = branch(0x0100_3000, Q_GENERIC, top, T_ROOM);
+    branches.extend(branch(0x0100_3001, Q_TOWN, top, T_RUMOUR));
+    branches.extend(branch(0x0100_3002, Q_GENERIC, 0, T_HIDDEN));
+    branches.extend(branch(
+        0x0100_3003,
+        Q_GENERIC,
+        top | BRANCH_BLOCKING,
+        T_BLOCK,
+    ));
+    branches.extend(branch(
+        0x0100_3004,
+        Q_GENERIC,
+        top | BRANCH_EXCLUSIVE,
+        T_ONLY,
+    ));
+    branches.extend(branch(0x0100_3005, Q_GUARDS, top, T_MORE));
+    branches.extend(branch(0x0100_3006, Q_GENERIC, top, T_NO_TEXT));
+    f.extend(group(*b"DLBR", 0, &branches));
+
+    let is_keeper = || ctda(EQ, 1.0, GET_IS_ID, KEEPER_NPC, 0);
+    let mut room_first = info(I_ROOM_FIRST, "First time.")
+        .flags(INFO_SAY_ONCE)
+        .links(&[T_YES, T_NO]);
+    // Two game hours.
+    room_first.reset = 5460;
+    let mut yes = info(I_YES, "Good.");
+    yes.script = Some("TIF_Yes");
+    yes.prompt = Some("Yes, please.");
+    let mut bye = info(I_BYE, "unused");
+    bye.flags = INFO_GOODBYE;
+    bye.shared = Some(I_SHARED);
+    let mut shared = info(I_SHARED, "Shared line.");
+    shared.lines.push("And a second.");
+    let r = INFO_RANDOM;
+    let topics = [
+        topic(
+            T_HELLO,
+            "Hello",
+            None,
+            Q_GENERIC,
+            b"HELO",
+            50.0,
+            &[info(0x0100_2100, "Hello.")],
+        ),
+        topic(
+            T_HELLO_TOWN,
+            "",
+            None,
+            Q_TOWN,
+            b"HELO",
+            50.0,
+            &[
+                info(0x0100_2101, "Not for you.").cond(ctda(EQ, 1.0, GET_IS_ID, 0x0100_0999, 0)),
+                info(0x0100_2102, "Welcome to the inn.").cond(is_keeper()),
+            ],
+        ),
+        topic(
+            T_HELLO_STOPPED,
+            "",
+            None,
+            Q_STOPPED,
+            b"HELO",
+            50.0,
+            &[info(0x0100_2103, "Never said.")],
+        ),
+        topic(
+            T_HELLO_GUARDS,
+            "",
+            None,
+            Q_GUARDS,
+            b"HELO",
+            50.0,
+            &[info(0x0100_2104, "Move along.")],
+        ),
+        topic(
+            T_HELLO_STAFF,
+            "",
+            None,
+            Q_STAFF,
+            b"HELO",
+            50.0,
+            &[info(0x0100_210D, "Staff only.").cond(ctda(EQ, 1.0, 71, STAFF_FACTION, 0))],
+        ),
+        topic(T_BYE, "Bye", None, Q_GENERIC, b"GBYE", 50.0, &[bye]),
+        topic(
+            T_ROOM,
+            "RoomTopic",
+            Some("A room?"),
+            Q_GENERIC,
+            b"CUST",
+            50.0,
+            &[room_first, info(I_ROOM_AGAIN, "Again.")],
+        ),
+        topic(T_YES, "Yes", Some("Yes."), Q_GENERIC, b"CUST", 50.0, &[yes]),
+        topic(
+            T_NO,
+            "No",
+            Some("No."),
+            Q_GENERIC,
+            b"CUST",
+            50.0,
+            &[info(0x0100_2105, "Fine.").flags(INFO_GOODBYE)],
+        ),
+        topic(
+            T_RUMOUR,
+            "Rumour",
+            Some("Rumours?"),
+            Q_TOWN,
+            b"CUST",
+            50.0,
+            &[
+                info(0x0100_2106, "Guards hear other things.")
+                    .cond(ctda(EQ, 1.0, GET_IS_ID, GUARD_NPC, 0)),
+                info(I_RANDOM[0], "One.").flags(r),
+                info(I_RANDOM[1], "Two.").flags(r),
+                info(I_RANDOM[2], "Three.").flags(r | INFO_RANDOM_END),
+                info(I_AFTER_RANDOM, "After the group."),
+            ],
+        ),
+        topic(
+            T_HIDDEN,
+            "Hidden",
+            Some("A secret."),
+            Q_GENERIC,
+            b"CUST",
+            50.0,
+            &[info(0x0100_2107, "Shh.")],
+        ),
+        topic(
+            T_BLOCK,
+            "Block",
+            None,
+            Q_GENERIC,
+            b"CUST",
+            50.0,
+            &[info(0x0100_2108, "Halt!").cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 10))],
+        ),
+        topic(
+            T_ONLY,
+            "Only",
+            Some("Only this."),
+            Q_GENERIC,
+            b"CUST",
+            50.0,
+            &[info(0x0100_2109, "Nothing else.").cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 20))],
+        ),
+        topic(
+            T_MORE,
+            "More",
+            Some("Tell me."),
+            Q_GUARDS,
+            b"CUST",
+            50.0,
+            &[info(0x0100_210A, "First part.")
+                .flags(INFO_INVISIBLE_CONTINUE)
+                .links(&[T_MORE2])],
+        ),
+        topic(
+            T_MORE2,
+            "More2",
+            None,
+            Q_GUARDS,
+            b"CUST",
+            50.0,
+            &[info(0x0100_210B, "Second part.")],
+        ),
+        topic(
+            T_SHARED,
+            "SharedInfo",
+            None,
+            Q_GENERIC,
+            b"IDAT",
+            50.0,
+            &[shared],
+        ),
+        topic(
+            T_NO_TEXT,
+            "NoText",
+            None,
+            Q_GENERIC,
+            b"CUST",
+            50.0,
+            &[info(0x0100_210C, "Nobody asks.")],
+        ),
+    ]
+    .concat();
+    f.extend(group(*b"DIAL", 0, &topics));
+
+    let refs = [
+        placed(b"ACHR", KEEPER, 0x400, KEEPER_NPC, [0.0; 3], None, None),
+        placed(
+            b"ACHR",
+            GUARD,
+            0x400,
+            GUARD_NPC,
+            [50.0, 0.0, 0.0],
+            None,
+            None,
+        ),
+    ]
+    .concat();
+    let label = 0x0100_0900u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x0100_0900, &sub(b"EDID", &zstr("Inn")));
+    contents.extend(group(label, 6, &group(label, 8, &refs)));
+    let subblock = group(0i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    f
+}
+
+fn fresh() -> (Runtime, MemoryLog) {
+    let world = world_of(vec![("Test.esm", plugin()), ("Talk.esp", talk_plugin())]);
+    let mut src = MemorySource::default();
+    let tif = Script::new("TIF_Yes")
+        .extends("TopicInfo")
+        .func(
+            "",
+            "Fragment_0",
+            event(&trace("begin")).params(&[("akSpeakerRef", "ObjectReference")]),
+        )
+        .func(
+            "",
+            "Fragment_1",
+            event(&trace("end")).params(&[("akSpeakerRef", "ObjectReference")]),
+        );
+    for s in library().iter().chain(game_scripts().iter()).chain([&tif]) {
+        src.insert(s.name(), s.build());
+    }
+    let log = MemoryLog::default();
+    (Runtime::new(world, src, log.clone()), log)
+}
+
+fn booted() -> (Runtime, MemoryLog) {
+    let (mut rt, log) = fresh();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    (rt, log)
+}
+
+fn texts(lines: &[DialogueLine]) -> Vec<String> {
+    lines
+        .iter()
+        .flat_map(|l| &l.responses)
+        .map(|r| match &r.text {
+            Some(DialogueText::Inline(s)) => s.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+fn list(rt: &mut Runtime, speaker: u32) -> Vec<String> {
+    rt.dialogue_topics(own(speaker))
+        .iter()
+        .map(|c| match &c.text {
+            Some(DialogueText::Inline(s)) => s.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+fn traces(rt: &mut Runtime) -> Vec<String> {
+    rt.take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            sky_runtime::Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_greeting_comes_from_the_running_quest_of_highest_priority_that_has_one() {
+    let (mut rt, _) = booted();
+    // The town's quest (30) before the generic one (0); the guards' quest
+    // (50) fails its dialogue conditions for the keeper and the stopped
+    // one (90) is not used at all.
+    let hello = rt.dialogue_start(own(KEEPER));
+    assert_eq!(texts(&hello), ["Welcome to the inn."]);
+    assert_eq!(hello[0].speaker, own(KEEPER));
+    assert_eq!(rt.dialogue_with(), Some(own(KEEPER)));
+    rt.dialogue_end(own(KEEPER));
+    assert_eq!(rt.dialogue_with(), None);
+    assert_eq!(texts(&rt.dialogue_start(own(GUARD))), ["Move along."]);
+}
+
+#[test]
+fn an_alias_puts_its_reference_in_the_alias_factions_while_the_quest_runs() {
+    let (mut rt, _) = booted();
+    assert_eq!(
+        texts(&rt.dialogue_start(own(KEEPER))),
+        ["Welcome to the inn."]
+    );
+    assert!(rt.start_quest(own(Q_STAFF)));
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.alias_ref(own(Q_STAFF), 0), Some(own(KEEPER)));
+    // The staff quest's hello needs the faction its alias gives.
+    assert_eq!(texts(&rt.dialogue_start(own(KEEPER))), ["Staff only."]);
+    assert_eq!(texts(&rt.dialogue_start(own(GUARD))), ["Move along."]);
+}
+
+#[test]
+fn the_list_holds_top_level_topics_with_a_valid_response_by_priority() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    // The town's topic first; the normal branch, the blocking one, the
+    // one whose response fails and the one without text are left out.
+    assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?"]);
+    assert_eq!(
+        list(&mut rt, GUARD),
+        ["Tell me.", "Rumours?", "A room?"],
+        "the guards' quest passes its conditions for the guard"
+    );
+}
+
+#[test]
+fn say_once_links_and_reset_hours() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    let first = rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    assert_eq!(texts(&first), ["First time."]);
+    assert_eq!(first[0].info, own(I_ROOM_FIRST));
+    assert!(rt.dialogue_said(own(I_ROOM_FIRST)));
+    // Its links replace the list; a response's prompt wins over the
+    // topic's text.
+    assert_eq!(list(&mut rt, KEEPER), ["Yes, please.", "No."]);
+    let yes = rt.dialogue_choose(own(KEEPER), own(T_YES));
+    assert_eq!(texts(&yes), ["Good."]);
+    // No links: back to the top level, the chosen topic marked.
+    let top = rt.dialogue_topics(own(KEEPER));
+    assert_eq!(top.len(), 2);
+    assert!(!top[0].said && top[1].said);
+    // Said once: the next response down.
+    assert_eq!(
+        texts(&rt.dialogue_choose(own(KEEPER), own(T_ROOM))),
+        ["Again."]
+    );
+    rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    // After its two reset hours it is said again.
+    rt.advance_time(Duration::from_secs(1), false, 1.0);
+    assert_eq!(
+        texts(&rt.dialogue_choose(own(KEEPER), own(T_ROOM))),
+        ["Again."]
+    );
+    rt.advance_time(Duration::from_secs(1), false, 1.5);
+    assert_eq!(
+        texts(&rt.dialogue_choose(own(KEEPER), own(T_ROOM))),
+        ["First time."]
+    );
+}
+
+#[test]
+fn a_goodbye_response_and_the_goodbye_topic_end_the_conversation() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    let no = rt.dialogue_choose(own(KEEPER), own(T_NO));
+    assert_eq!(texts(&no), ["Fine."]);
+    assert!(no[0].goodbye);
+    // The goodbye topic's response shares another's lines and voice
+    // files.
+    let bye = rt.dialogue_end(own(KEEPER));
+    assert_eq!(texts(&bye), ["Shared line.", "And a second."]);
+    assert!(bye[0].goodbye);
+    assert_eq!(bye[0].info, own(I_BYE));
+    let voices: Vec<_> = bye[0].responses.iter().map(|r| r.voice.clone()).collect();
+    assert_eq!(
+        voices,
+        [
+            Some(
+                "sound/voice/talk.esp/femalenord/dialoguegeneric_sharedinfo_00002003_1.fuz".into()
+            ),
+            Some(
+                "sound/voice/talk.esp/femalenord/dialoguegeneric_sharedinfo_00002003_2.fuz".into()
+            ),
+        ]
+    );
+    // An actor without a voice type has no voice file.
+    let hello = rt.dialogue_start(own(GUARD));
+    assert_eq!(hello[0].responses[0].voice, None);
+}
+
+#[test]
+fn a_random_group_says_each_of_its_responses_before_repeating() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    let mut round = Vec::new();
+    for _ in 0..3 {
+        let l = rt.dialogue_choose(own(KEEPER), own(T_RUMOUR));
+        round.push(l[0].info);
+    }
+    round.sort();
+    assert_eq!(round, I_RANDOM.map(own));
+    // The group still wins over the response after it.
+    for _ in 0..6 {
+        let l = rt.dialogue_choose(own(KEEPER), own(T_RUMOUR));
+        assert!(I_RANDOM.map(own).contains(&l[0].info));
+        assert_ne!(l[0].info, own(I_AFTER_RANDOM));
+    }
+    // A response above the group wins when its conditions pass.
+    rt.dialogue_start(own(GUARD));
+    assert_eq!(
+        texts(&rt.dialogue_choose(own(GUARD), own(T_RUMOUR))),
+        ["Guards hear other things."]
+    );
+}
+
+#[test]
+fn blocking_and_exclusive_branches() {
+    let (mut rt, _) = booted();
+    assert!(rt.set_stage(own(Q_TOWN), 10));
+    rt.run_ops(1_000_000);
+    // A valid blocking branch is said in place of the greeting.
+    assert_eq!(texts(&rt.dialogue_start(own(KEEPER))), ["Halt!"]);
+    assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?"]);
+    assert!(rt.set_stage(own(Q_TOWN), 20));
+    rt.run_ops(1_000_000);
+    assert_eq!(list(&mut rt, KEEPER), ["Only this."]);
+}
+
+#[test]
+fn an_invisible_continue_response_is_followed_by_its_link() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(GUARD));
+    let lines = rt.dialogue_choose(own(GUARD), own(T_MORE));
+    assert_eq!(texts(&lines), ["First part.", "Second part."]);
+    assert_eq!(lines[1].topic, own(T_MORE2));
+}
+
+#[test]
+fn begin_and_end_fragments_run_with_the_speaker() {
+    let (mut rt, log) = booted();
+    rt.dialogue_start(own(KEEPER));
+    rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    let yes = rt.dialogue_choose(own(KEEPER), own(T_YES));
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["begin"]);
+    rt.dialogue_line_ended(&yes[0]);
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["end"]);
+    // A response without fragments runs nothing.
+    let again = rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    rt.dialogue_line_ended(&again[0]);
+    rt.run_ops(1_000_000);
+    assert!(traces(&mut rt).is_empty());
+    assert_eq!(sky_runtime::summarize_log(&log.entries()).errors, 0);
+}
+
+#[test]
+fn topic_add_say_and_is_in_dialogue_with_player() {
+    let (mut rt, log) = booted();
+    let actor = |id: u32| ObjRef::new(form_handle(own(id)), "Actor");
+    let talking = |rt: &mut Runtime, id: u32| {
+        matches!(
+            call(rt, actor(id), "IsInDialogueWithPlayer", vec![]),
+            Value::Bool(true)
+        )
+    };
+    assert!(!talking(&mut rt, KEEPER));
+    rt.dialogue_start(own(KEEPER));
+    assert!(talking(&mut rt, KEEPER) && !talking(&mut rt, GUARD));
+
+    // Topic.Add: a topic of a normal branch joins the list.
+    let hidden = ObjRef::new(form_handle(own(T_HIDDEN)), "Topic");
+    call(&mut rt, hidden.clone(), "Add", vec![]);
+    assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?", "A secret."]);
+
+    // Say: the host gets the response the actor gives for the topic.
+    call(
+        &mut rt,
+        actor(GUARD),
+        "Say",
+        vec![Value::Object(hidden), Value::None, Value::Bool(false)],
+    );
+    let said = rt.take_say_requests();
+    assert_eq!(texts(&said), ["Shh."]);
+    assert_eq!(said[0].speaker, own(GUARD));
+    assert!(rt.take_say_requests().is_empty());
+    // A scripted line leaves the player's list alone.
+    assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?", "A secret."]);
+    rt.dialogue_end(own(KEEPER));
+    assert!(!talking(&mut rt, KEEPER));
+    assert_eq!(sky_runtime::summarize_log(&log.entries()).errors, 0);
+}
+
+#[test]
+fn what_was_said_survives_a_snapshot() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    let hidden = ObjRef::new(form_handle(own(T_HIDDEN)), "Topic");
+    call(&mut rt, hidden, "Add", vec![]);
+    let snap = rt.snapshot();
+    assert_eq!(snap.dialogue_said.len(), 2, "the greeting and the room");
+    assert_eq!(snap.dialogue_added, [own(T_HIDDEN)]);
+    assert_eq!(snap.dialogue_talked, [own(KEEPER)]);
+
+    let (mut copy, _) = fresh();
+    copy.restore(&snap);
+    assert_eq!(copy.snapshot(), snap);
+    // A load ends the conversation; what was said stays said.
+    assert_eq!(copy.dialogue_with(), None);
+    assert!(copy.dialogue_said(own(I_ROOM_FIRST)));
+    copy.dialogue_start(own(KEEPER));
+    assert_eq!(
+        texts(&copy.dialogue_choose(own(KEEPER), own(T_ROOM))),
+        ["Again."]
+    );
+    assert_eq!(
+        list(&mut copy, KEEPER),
+        ["Rumours?", "A room?", "A secret."]
+    );
+}
+
+#[test]
+fn global_tags_in_text_are_replaced() {
+    let (mut rt, _) = booted();
+    assert_eq!(
+        rt.expand_text("Rent (<Global=TestGlobal> gold) <Global=Nope> <Alias=X>"),
+        "Rent (1.50 gold) <Global=Nope> <Alias=X>"
+    );
+    assert!(rt.set_global(gid(GLOB), 10.0));
+    assert_eq!(rt.expand_text("<Global=testglobal>"), "10");
+}

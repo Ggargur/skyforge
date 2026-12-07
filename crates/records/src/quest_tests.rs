@@ -336,3 +336,33 @@ fn simple_fills_keep_their_types() {
         AliasFillType::UniqueActor(FormRef(0x5678))
     );
 }
+
+#[test]
+fn dialogue_conditions_end_at_next_and_aliases_list_their_factions() {
+    let mut first = [0u8; 32];
+    first[8..10].copy_from_slice(&72u16.to_le_bytes());
+    let mut event = [0u8; 32];
+    event[8..10].copy_from_slice(&58u16.to_le_bytes());
+    let bytes = rec(
+        b"QUST",
+        0x0D70,
+        &[
+            sub(b"EDID", &zs("Talky")),
+            sub(b"CTDA", &first),
+            sub(b"NEXT", &[]),
+            sub(b"CTDA", &event),
+            sub(b"ALST", &u32s(0)),
+            sub(b"ALID", &zs("Innkeeper")),
+            sub(b"ALFC", &u32s(0x0AAA)),
+            sub(b"ALFC", &u32s(0x0BBB)),
+            sub(b"ALED", &[]),
+        ],
+    );
+    let b = body(&bytes);
+    let q = Qust::decode(b, false).unwrap();
+    // The conditions after `NEXT` are the story manager's.
+    assert_eq!(q.dialogue_conditions.len(), 1);
+    assert_eq!(q.dialogue_conditions[0].function, 72);
+    assert_eq!(q.aliases[0].factions, [FormRef(0x0AAA), FormRef(0x0BBB)]);
+    assert_eq!(emit_subrecords(&q.subrecords), b.data());
+}

@@ -350,6 +350,28 @@ fn actor_values_and_combat_round_trip() {
     round_trip(rt, common::social::world());
 }
 
+/// What was said in dialogue survives a save: say-once responses with
+/// their hour, added topics and the actors talked with.
+#[test]
+fn dialogue_state_round_trips() {
+    let mut rt = social_game();
+    let world = common::social::world();
+    let mut save = save_of(&mut rt);
+    save.runtime.dialogue_said = vec![(gid(MARKER), 0.0), (gid(LEVER), 26.5)];
+    save.runtime.dialogue_added = vec![gid(MARKER)];
+    save.runtime.dialogue_talked = vec![gid(common::social::GUARD)];
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert!(report.unknown_sections.is_empty(), "{report:?}");
+    assert_eq!(back.runtime.dialogue_said, save.runtime.dialogue_said);
+    assert_eq!(back.runtime.dialogue_added, save.runtime.dialogue_added);
+    assert_eq!(back.runtime.dialogue_talked, save.runtime.dialogue_talked);
+    let (mut copy, _) = runtime_over(world);
+    copy.restore(&back.runtime);
+    assert!(copy.dialogue_said(gid(LEVER)));
+    assert_eq!(copy.snapshot().dialogue_said, save.runtime.dialogue_said);
+}
+
 /// A save without `AVAL` (an older build's) loads; the actor values are
 /// made from the records again.
 #[test]

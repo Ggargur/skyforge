@@ -795,6 +795,10 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         inventory_filters,
         loaded,
         paused,
+        // In `DLOG` ([`read_dialogue`]).
+        dialogue_said: Vec::new(),
+        dialogue_added: Vec::new(),
+        dialogue_talked: Vec::new(),
     })
 }
 
@@ -865,5 +869,35 @@ pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> 
         let t = r.form()?;
         Ok(both(a, t))
     })?;
+    Ok(())
+}
+
+// ----------------------------------------------------------- dialogue
+
+/// The `DLOG` section: the dialogue responses said (with the game hour
+/// of the last time, for say-once and its reset), the topics scripts
+/// added to the player's list and the actors the player talked with.
+pub(crate) fn write_dialogue(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    w.list(&s.dialogue_said, |w, &(info, at)| {
+        w.form(info);
+        w.f64(at);
+    });
+    w.list(&s.dialogue_added, |w, &t| w.form(t));
+    w.list(&s.dialogue_talked, |w, &a| w.form(a));
+}
+
+/// Reads `DLOG` into `s` (a save without it leaves them empty: nothing
+/// was said yet).
+pub(crate) fn read_dialogue(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    s.dialogue_said = r.list_some(|r| {
+        let info = r.form()?;
+        let at = r.f64()?;
+        if !at.is_finite() {
+            return Err(Error::Corrupt(format!("dialogue hour {at}")));
+        }
+        Ok(info.map(|i| (i, at)))
+    })?;
+    s.dialogue_added = r.list_some(|r| r.form())?;
+    s.dialogue_talked = r.list_some(|r| r.form())?;
     Ok(())
 }

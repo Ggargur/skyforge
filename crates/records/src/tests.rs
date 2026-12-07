@@ -561,7 +561,7 @@ fn race_cell_refr_stat_ligh() {
 fn dispatch_by_signature() {
     let b = rec(b"STAT", 1, &[]);
     assert!(matches!(decode(&body(&b), false), Ok(Some(Typed::Stat(_)))));
-    let b = rec(b"DIAL", 1, &[]);
+    let b = rec(b"SMBN", 1, &[]);
     assert!(matches!(decode(&body(&b), false), Ok(None)));
 }
 

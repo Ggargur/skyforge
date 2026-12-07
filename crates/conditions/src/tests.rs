@@ -129,6 +129,21 @@ struct Mock {
     parents: HashMap<GlobalFormId, GlobalFormId>,
     linked: HashMap<(GlobalFormId, Option<GlobalFormId>), GlobalFormId>,
     random: i32,
+    player: Option<GlobalFormId>,
+    positions: HashMap<GlobalFormId, [f32; 3]>,
+    talked: HashSet<GlobalFormId>,
+    packages: HashMap<GlobalFormId, GlobalFormId>,
+    talking: Option<GlobalFormId>,
+    spells: HashSet<(GlobalFormId, GlobalFormId)>,
+    perks: HashSet<(GlobalFormId, GlobalFormId)>,
+    base_values: HashMap<(GlobalFormId, i32), f32>,
+    fighting: HashSet<GlobalFormId>,
+    interiors: HashSet<GlobalFormId>,
+    lists: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    relations: HashMap<(GlobalFormId, GlobalFormId), i32>,
+    voices: HashMap<GlobalFormId, GlobalFormId>,
+    keyword_data: HashMap<(GlobalFormId, GlobalFormId), f32>,
+    unique: HashSet<GlobalFormId>,
 }
 
 impl Queries for Mock {
@@ -208,6 +223,51 @@ impl Queries for Mock {
     }
     fn random_percent(&mut self) -> i32 {
         self.random
+    }
+    fn player(&mut self) -> Option<GlobalFormId> {
+        self.player
+    }
+    fn position(&mut self, r: GlobalFormId) -> Option<[f32; 3]> {
+        self.positions.get(&r).copied()
+    }
+    fn talked_to_player(&mut self, a: GlobalFormId) -> bool {
+        self.talked.contains(&a)
+    }
+    fn current_package(&mut self, a: GlobalFormId) -> Option<GlobalFormId> {
+        self.packages.get(&a).copied()
+    }
+    fn in_dialogue_with_player(&mut self, a: GlobalFormId) -> bool {
+        self.talking == Some(a)
+    }
+    fn has_spell(&mut self, a: GlobalFormId, s: GlobalFormId) -> bool {
+        self.spells.contains(&(a, s))
+    }
+    fn has_perk(&mut self, a: GlobalFormId, p: GlobalFormId) -> bool {
+        self.perks.contains(&(a, p))
+    }
+    fn base_actor_value(&mut self, a: GlobalFormId, v: i32) -> Option<f32> {
+        self.base_values.get(&(a, v)).copied()
+    }
+    fn in_combat(&mut self, a: GlobalFormId) -> bool {
+        self.fighting.contains(&a)
+    }
+    fn is_in_interior(&mut self, r: GlobalFormId) -> bool {
+        self.interiors.contains(&r)
+    }
+    fn form_list(&mut self, l: GlobalFormId) -> Option<Vec<GlobalFormId>> {
+        self.lists.get(&l).cloned()
+    }
+    fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
+        self.relations.get(&(a, b)).copied().unwrap_or(0)
+    }
+    fn voice_type(&mut self, a: GlobalFormId) -> Option<GlobalFormId> {
+        self.voices.get(&a).copied()
+    }
+    fn keyword_data(&mut self, l: GlobalFormId, k: GlobalFormId) -> f32 {
+        self.keyword_data.get(&(l, k)).copied().unwrap_or(0.0)
+    }
+    fn is_unique(&mut self, a: GlobalFormId) -> bool {
+        self.unique.contains(&a)
     }
 }
 
@@ -508,4 +568,78 @@ fn unknown_functions_pass_and_are_counted() {
     for f in IMPLEMENTED {
         assert!(sky_records::condition::function_name(*f).is_some(), "{f}");
     }
+}
+
+const PLAYER: u32 = 0x14;
+
+#[test]
+fn dialogue_functions() {
+    let (voice, other_voice, list) = (g(0x10), g(0x11), g(0x12));
+    let (spell, perk, package, race) = (g(0x20), g(0x21), g(0x22), g(0x23));
+    let (location, keyword) = (g(0x30), g(0x31));
+    let mut m = Mock {
+        player: Some(g(PLAYER)),
+        ..Default::default()
+    };
+    m.voices.insert(g(ACTOR), voice);
+    m.lists.insert(list, vec![other_voice, voice]);
+    m.lists.insert(g(0x13), vec![g(0xB00)]);
+    m.bases.insert(g(ACTOR), g(0xB00));
+    m.positions.insert(g(ACTOR), [0.0, 0.0, 0.0]);
+    m.positions.insert(g(PLAYER), [3.0, 4.0, 0.0]);
+    m.talked.insert(g(ACTOR));
+    m.packages.insert(g(ACTOR), package);
+    m.talking = Some(g(ACTOR));
+    m.spells.insert((g(ACTOR), spell));
+    m.perks.insert((g(ACTOR), perk));
+    m.base_values.insert((g(ACTOR), 24), 80.0);
+    m.fighting.insert(g(ACTOR));
+    m.interiors.insert(g(ACTOR));
+    m.relations.insert((g(ACTOR), g(PLAYER)), 3);
+    m.races.insert(g(PLAYER), race);
+    m.female.insert(g(PLAYER));
+    m.keyword_data.insert((location, keyword), 2.0);
+    m.unique.insert(g(ACTOR));
+    let a = Some(ACTOR);
+    // GetIsVoiceType: the voice type itself or a form list holding it.
+    assert!(eval(&mut m, a, &[c(426, EQ, 1.0).p1(0x10)]));
+    assert!(eval(&mut m, a, &[c(426, EQ, 1.0).p1(0x12)]));
+    assert!(eval(&mut m, a, &[c(426, EQ, 0.0).p1(0x11)]));
+    // IsInList: the subject or its base.
+    assert!(eval(&mut m, a, &[c(372, EQ, 1.0).p1(0x13)]));
+    assert!(eval(&mut m, a, &[c(372, EQ, 0.0).p1(0x12)]));
+    // GetDistance to a reference.
+    assert!(eval(&mut m, a, &[c(1, EQ, 5.0).p1(PLAYER)]));
+    assert!(eval(&mut m, a, &[c(50, EQ, 1.0)]));
+    assert!(eval(&mut m, a, &[c(161, EQ, 1.0).p1(0x22)]));
+    assert!(eval(&mut m, a, &[c(161, EQ, 0.0).p1(0x21)]));
+    assert!(eval(&mut m, a, &[c(249, EQ, 1.0)]));
+    assert!(eval(&mut m, a, &[c(264, EQ, 1.0).p1(0x20)]));
+    assert!(eval(&mut m, a, &[c(448, EQ, 1.0).p1(0x21)]));
+    assert!(eval(&mut m, a, &[c(277, GE, 80.0).p1(24)]));
+    assert!(eval(&mut m, a, &[c(289, EQ, 1.0)]));
+    assert!(eval(&mut m, a, &[c(300, EQ, 1.0)]));
+    assert!(eval(&mut m, a, &[c(403, EQ, 3.0).p1(PLAYER)]));
+    assert!(eval(&mut m, a, &[c(641, EQ, 1.0)]));
+    // The player's race and sex, whoever the subject is.
+    assert!(eval(&mut m, a, &[c(130, EQ, 1.0).p1(0x23)]));
+    assert!(eval(&mut m, a, &[c(131, EQ, 1.0).p1(1)]));
+    assert!(eval(&mut m, a, &[c(131, EQ, 0.0).p1(0)]));
+    assert!(eval(&mut m, a, &[c(606, EQ, 2.0).p1(0x30).p2(0x31)]));
+    // Nothing follows, owes a bounty, plays a scene or is summoned yet.
+    for f in [453, 459, 590, 700] {
+        assert!(eval(&mut m, a, &[c(f, EQ, 0.0)]), "{f}");
+    }
+}
+
+#[test]
+fn strict_evaluation_fails_unknown_functions() {
+    let mut m = Mock::default();
+    let mut e = Evaluator::new();
+    let conds = [c(0, EQ, 5.0).build()];
+    e.set_strict(true);
+    assert!(!e.evaluate(&conds, Subjects::default(), &mut m));
+    assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&1));
+    e.set_strict(false);
+    assert!(e.evaluate(&conds, Subjects::default(), &mut m));
 }

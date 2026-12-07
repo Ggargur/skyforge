@@ -122,6 +122,74 @@ pub trait Queries {
     fn random_percent(&mut self) -> i32 {
         0
     }
+    /// The player's reference.
+    fn player(&mut self) -> Option<GlobalFormId> {
+        None
+    }
+    fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
+        let _ = reference;
+        None
+    }
+    /// `GetTalkedToPC`: the actor and the player have talked.
+    fn talked_to_player(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
+        false
+    }
+    fn current_package(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let _ = actor;
+        None
+    }
+    fn in_dialogue_with_player(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
+        false
+    }
+    fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        let _ = (actor, spell);
+        false
+    }
+    fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        let _ = (actor, perk);
+        false
+    }
+    /// `GetBaseActorValue`; None while actor values are not modelled.
+    fn base_actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        let _ = (actor, value);
+        None
+    }
+    fn in_combat(&mut self, actor: GlobalFormId) -> bool {
+        self.combat_target(actor).is_some()
+    }
+    fn is_in_interior(&mut self, reference: GlobalFormId) -> bool {
+        let _ = reference;
+        false
+    }
+    /// The forms of a form list; None when `list` is not one.
+    fn form_list(&mut self, list: GlobalFormId) -> Option<Vec<GlobalFormId>> {
+        let _ = list;
+        None
+    }
+    /// `GetRelationshipRank`: 4 lover to -4 archnemesis, 0 acquaintance.
+    fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
+        let _ = (a, b);
+        0
+    }
+    fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let _ = actor;
+        None
+    }
+    /// `GetKeywordDataForLocation`.
+    fn keyword_data(&mut self, location: GlobalFormId, keyword: GlobalFormId) -> f32 {
+        let _ = (location, keyword);
+        0.0
+    }
+    fn is_bleeding_out(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
+        false
+    }
+    fn is_unique(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
+        false
+    }
 }
 
 /// The subject and target of an evaluation.
@@ -142,19 +210,28 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    14, 35, 46, 47, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 136, 359, 360, 365, 543,
-    560, 561, 562, 563, 565, 566, 567, 605, 610, 629,
+    1, 14, 35, 46, 47, 50, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 130, 131, 136, 161,
+    249, 264, 277, 289, 300, 359, 360, 365, 372, 403, 426, 448, 453, 459, 543, 560, 561, 562, 563,
+    565, 566, 567, 580, 590, 605, 606, 610, 629, 641, 700,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
 #[derive(Debug, Clone, Default)]
 pub struct Evaluator {
     unknown: BTreeMap<String, usize>,
+    strict: bool,
 }
 
 impl Evaluator {
     pub fn new() -> Evaluator {
         Evaluator::default()
+    }
+
+    /// Strict: a condition whose function is not evaluated fails instead
+    /// of passing (it is counted either way). Dialogue uses it: a line
+    /// nobody should say is worse than a missing one.
+    pub fn set_strict(&mut self, strict: bool) {
+        self.strict = strict;
     }
 
     /// Unknown functions met, by name, with how often each was evaluated.
@@ -205,7 +282,7 @@ impl Evaluator {
         };
         let Some(value) = function(c, on, q) else {
             *self.unknown.entry(c.function_name()).or_default() += 1;
-            return true;
+            return !self.strict;
         };
         let against = match c.against {
             Against::Float(f) => f,
@@ -269,6 +346,13 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
     Some(match c.function {
         // GetActorValue: stubbed until actor values exist (the default
         // query gives None, so it passes and is counted as unknown).
+        1 => match (on, reference(p1, q)) {
+            (Some(s), Some(r)) => {
+                let (a, b) = (q.position(s)?, q.position(r)?);
+                (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+            }
+            _ => 0.0,
+        },
         14 => match on {
             Some(s) => q.actor_value(s, number(p1))?,
             None => 0.0,
@@ -279,6 +363,7 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
             Some(item) => on_ref(q, &|q, s| q.item_count(s, item) as f32),
             None => 0.0,
         },
+        50 => on_ref(q, &|q, s| b(q.talked_to_player(s))),
         56 => b(form(p1).is_some_and(|quest| q.quest_running(quest))),
         58 => form(p1).map_or(0.0, |quest| q.quest_stage(quest) as f32),
         59 => b(form(p1).is_some_and(|quest| q.quest_stage_done(quest, number(p2)))),
@@ -311,6 +396,55 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         77 => q.random_percent() as f32,
         80 => on_ref(q, &|q, s| q.level(s).unwrap_or(0) as f32),
         84 => form(p1).map_or(0.0, |base| q.dead_count(base) as f32),
+        130 => b(match (q.player(), form(p1)) {
+            (Some(p), Some(race)) => q.race(p) == Some(race),
+            _ => false,
+        }),
+        131 => b(q
+            .player()
+            .and_then(|p| q.is_female(p))
+            .is_some_and(|f| i32::from(f) == number(p1))),
+        161 => b(match (on, form(p1)) {
+            (Some(s), Some(p)) => q.current_package(s) == Some(p),
+            _ => false,
+        }),
+        249 => on_ref(q, &|q, s| b(q.in_dialogue_with_player(s))),
+        264 => match form(p1) {
+            Some(spell) => on_ref(q, &|q, s| b(q.has_spell(s, spell))),
+            None => 0.0,
+        },
+        277 => match on {
+            Some(s) => q.base_actor_value(s, number(p1))?,
+            None => 0.0,
+        },
+        289 => on_ref(q, &|q, s| b(q.in_combat(s))),
+        300 => on_ref(q, &|q, s| b(q.is_in_interior(s))),
+        372 => b(match (on, form(p1).and_then(|l| q.form_list(l))) {
+            (Some(s), Some(list)) => {
+                list.contains(&s) || q.base_object(s).is_some_and(|b| list.contains(&b))
+            }
+            _ => false,
+        }),
+        403 => match (on, reference(p1, q)) {
+            (Some(s), Some(r)) => q.relationship_rank(s, r) as f32,
+            _ => 0.0,
+        },
+        426 => b(match (on.and_then(|s| q.voice_type(s)), form(p1)) {
+            (Some(v), Some(f)) => v == f || q.form_list(f).is_some_and(|l| l.contains(&v)),
+            _ => false,
+        }),
+        448 => match form(p1) {
+            Some(perk) => on_ref(q, &|q, s| b(q.has_perk(s, perk))),
+            None => 0.0,
+        },
+        // No followers, bounties, scenes or summons yet.
+        453 | 459 | 590 | 700 => 0.0,
+        580 => on_ref(q, &|q, s| b(q.is_bleeding_out(s))),
+        606 => match (form(p1), form(p2)) {
+            (Some(l), Some(k)) => q.keyword_data(l, k),
+            _ => 0.0,
+        },
+        641 => on_ref(q, &|q, s| b(q.is_unique(s))),
         136 => {
             let r = reference(p1, q);
             b(r.is_some() && on == r)

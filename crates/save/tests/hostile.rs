@@ -321,3 +321,19 @@ fn hostile_actor_values_are_refused() {
         );
     }
 }
+
+/// A hostile `DLOG` with an hour that is not finite is refused.
+#[test]
+fn hostile_dialogue_hours_are_refused() {
+    let order = world();
+    let with = |at: f64| {
+        let mut save = SaveGame::default();
+        save.runtime.dialogue_said = vec![(gid(LEVER), at)];
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    assert!(with(12.5).is_ok());
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{bad}");
+    }
+}

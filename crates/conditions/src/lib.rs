@@ -37,6 +37,8 @@
 //! - A function this crate does not evaluate makes its condition pass,
 //!   and is counted by name ([`Evaluator::unknown_functions`]). Passing
 //!   keeps quests and log entries usable until the function exists.
+//!   Dialogue evaluates strictly instead ([`Evaluator::set_strict`]):
+//!   such a condition fails.
 //! - Evaluation stops as soon as the result is known (a group that passed
 //!   skips its remaining members; a failed group ends the list), so
 //!   `GetRandomPercent` is not rolled for skipped conditions and unknown
@@ -52,6 +54,12 @@
 //!   counts deaths since startup (0 until actors can die).
 //!   `GetActorValue` is a stub: while [`Queries::actor_value`] gives None
 //!   (its default) the condition passes and is counted as unknown.
+//! - `GetPlayerTeammate`, `GetCrimeGold`, `IsInScene` and
+//!   `IsCommandedActor` are 0: nothing follows the player, owes a
+//!   bounty, plays a scene or is summoned yet.
+//! - `GetIsVoiceType` and `IsInList` take the form itself or a form list
+//!   holding it; `IsInList` also matches the subject's base object.
+//! - `GetDistance` is unknown (see above) while either position is.
 //! - `LocationHasKeyword` checks the subject's keywords (the subject is a
 //!   location when location aliases are matched).
 //! - Run on a linked reference: parameter 3 is the link keyword (0 or
