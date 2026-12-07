@@ -618,6 +618,11 @@ fn a_project_loads_from_its_files() {
     );
     let read = |p: &str| files.get(p).cloned();
     let p = Project::load("Meshes\\Actors\\Man\\MAN.hkx", &read).unwrap();
+    // Shared: a second load while the first is held is the same project.
+    let a = Project::load_shared("meshes/actors/man/man.hkx", &read).unwrap();
+    let b = Project::load_shared("Meshes\\Actors\\Man\\MAN.hkx", &read).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+    assert_eq!(a.graphs.len(), p.graphs.len());
     assert_eq!(p.graphs.len(), 1);
     assert_eq!(p.rig_path(), "meshes/actors/man/rig/skeleton.hkx");
     assert_eq!(
@@ -642,4 +647,213 @@ fn a_project_loads_from_its_files() {
     let p = Project::load("meshes/actors/man/man.hkx", &read).unwrap();
     assert_eq!(p.length(WALK), 0.0);
     assert!(Project::load("meshes/actors/nobody.hkx", &read).is_err());
+}
+
+/// A one-graph project of `nodes` (node 0 the root).
+fn bare(nodes: Vec<Node>, variables: Vec<Variable>, events: Vec<String>) -> Project {
+    let g = BehaviorGraph {
+        name: "Root.hkb".into(),
+        root: Some(0),
+        variables,
+        events,
+        nodes,
+    };
+    let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    for i in 0..7 {
+        p.set_length(i, 1.0);
+    }
+    p
+}
+
+fn sync_blender(children: Vec<BlenderChild>) -> Node {
+    node(
+        "hkbBlenderGenerator",
+        "Loop",
+        NodeKind::Blender(Blender {
+            blend_parameter: 0.0,
+            min_cyclic: 0.0,
+            max_cyclic: 1.0,
+            sync_master: -1,
+            flags: blender_flags::SYNC,
+            children,
+        }),
+    )
+}
+
+#[test]
+fn a_blender_cycle_through_itself_costs_a_bounded_update() {
+    // A synchronised blender whose children are itself (and a clip):
+    // measuring its cycle must not recurse k^depth times.
+    let children = (0..6)
+        .map(|_| child(0, 1.0))
+        .chain([child(1, 1.0)])
+        .collect();
+    let p = bare(
+        vec![
+            sync_blender(children),
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        a.update(&p, 0.1);
+    }
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn a_clip_reached_twice_in_an_update_advances_once() {
+    // A non-synchronised blender with the same clip twice.
+    let p = bare(
+        vec![
+            node(
+                "hkbBlenderGenerator",
+                "Twice",
+                NodeKind::Blender(Blender {
+                    blend_parameter: 0.0,
+                    min_cyclic: 0.0,
+                    max_cyclic: 1.0,
+                    sync_master: -1,
+                    flags: 0,
+                    children: vec![child(1, 1.0), child(1, 1.0)],
+                }),
+            ),
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    a.update(&p, 0.25);
+    assert!(approx(time(a.clips(), IDLE), 0.25), "{:?}", a.clips());
+    assert!(approx(weight(a.clips(), IDLE), 1.0));
+}
+
+#[test]
+fn triggers_of_a_synchronised_loop_fire_when_it_wraps() {
+    // A synchronised blender over a 1 s loop with a trigger at 0.9 s that
+    // moves the root machine on.
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![ClipTrigger {
+            local_time: 0.9,
+            event: 0,
+            relative_to_end: false,
+        }],
+    );
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "Walk", 1, vec![on(0, 1)]),
+                state(1, "Idle", 3, vec![]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let p = bare(
+        vec![
+            root,
+            sync_blender(vec![child(2, 1.0)]),
+            walk,
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        vec!["step".into()],
+    );
+    let mut a = Instance::new(&p);
+    // Short of the trigger, then over it into the next lap (0.5 to 0.2).
+    a.update(&p, 0.0);
+    a.update(&p, 0.5);
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Walk"]);
+    a.update(&p, 0.7);
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Idle"], "{:?}", a.clips());
+}
+
+#[test]
+fn variable_and_event_ids_never_wrap() {
+    let variables: Vec<Variable> = (0..70_000)
+        .map(|i| Variable {
+            name: format!("v{i}"),
+            kind: VariableType::Real,
+            initial: 0.0,
+        })
+        .collect();
+    let events: Vec<String> = (0..70_000).map(|i| format!("e{i}")).collect();
+    let p = bare(
+        vec![clip(
+            "Idle",
+            "Animations\\male\\Idle.hkx",
+            ClipMode::Looping,
+            vec![],
+        )],
+        variables,
+        events,
+    );
+    assert!(p.variables.len() < 65_536 && p.events.len() < 65_536);
+    // Past the limit, names are not found rather than aliasing others.
+    assert_eq!(p.variable("v0"), Some(0));
+    assert_eq!(p.variable("v69999"), None);
+    assert_eq!(p.event("e69999"), None);
+    let mut a = Instance::new(&p);
+    a.set_named(&p, "v69999", 5.0);
+    assert_eq!(a.get(0), 0.0);
+}
+
+#[test]
+fn a_fade_into_a_nested_state_takes_it() {
+    // The wildcard into the sitting machine fades in over half a second:
+    // its nested enter state is taken all the same, and events reach the
+    // machine faded to.
+    let mut g = graph();
+    if let NodeKind::StateMachine(sm) = &mut g.nodes[0].kind {
+        sm.wildcard[0].blend = Some(0.5);
+    }
+    let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
+    for (i, l) in [4.0, 1.0, 0.5, 1.0, 2.0, 3.0, 1.0].into_iter().enumerate() {
+        p.set_length(i, l);
+    }
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    a.send_named(&p, "sitEnter");
+    a.update(&p, 0.1);
+    a.update(&p, 0.1);
+    assert_eq!(a.active_states(&p), ["Sit", "SitEnter"]);
+    a.send_named(&p, "sitIdle");
+    a.update(&p, 0.1);
+    assert!(a.taken().contains(&p.event("sitIdle").unwrap()));
+    assert_eq!(a.active_states(&p), ["Sit", "SitLoop"]);
+    // An event no state takes is not taken.
+    a.send_named(&p, "moveStop");
+    a.update(&p, 0.1);
+    assert!(a.taken().is_empty());
 }

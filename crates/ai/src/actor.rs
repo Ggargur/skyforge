@@ -264,6 +264,8 @@ pub struct AiActor {
     evaluate_in: f32,
     /// Seconds accumulated for a far actor.
     pending: f32,
+    /// Held by the game ([`Ai::hold`]): not ticked.
+    held: bool,
     pub stats: ActorStats,
 }
 
@@ -430,6 +432,7 @@ impl Ai {
             // The first evaluation happens on the first tick.
             evaluate_in: -evaluate_in,
             pending: 0.0,
+            held: false,
             stats: ActorStats::default(),
         });
     }
@@ -488,6 +491,21 @@ impl Ai {
         self.actor(reference).is_some_and(|a| a.detour.is_some())
     }
 
+    /// Holds `reference` where it is (`held`) or lets it go on: a held
+    /// actor is not ticked, so it neither moves nor changes what it does
+    /// (the game holds an actor while it plays an animation that must
+    /// end first, such as getting up from a chair).
+    pub fn hold(&mut self, reference: GlobalFormId, held: bool) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.held = held;
+        }
+    }
+
+    /// Whether the game holds `reference` ([`Ai::hold`]).
+    pub fn is_held(&self, reference: GlobalFormId) -> bool {
+        self.actor(reference).is_some_and(|a| a.held)
+    }
+
     /// Moves an actor (a script `MoveTo`, a teleport).
     pub fn teleport(&mut self, reference: GlobalFormId, feet: Vec3) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
@@ -537,6 +555,10 @@ impl Ai {
             let Some(a) = self.actors.get_mut(idx) else {
                 continue;
             };
+            if a.held {
+                a.pending = 0.0;
+                continue;
+            }
             a.pending += f.dt;
             let near = a.feet().distance(f.player) <= cfg.full_radius;
             let due =

@@ -22,7 +22,13 @@
 //! * Furniture: the enter event for the marker ([`furniture_events`]) when
 //!   the actor takes its pose, the exit event when it leaves. The enter
 //!   and exit clips then chain through their triggers (the project's
-//!   animation data).
+//!   animation data). Getting up, the actor is [`Animator::busy`] until
+//!   the exit clip raises `IdleFurnitureExit`: the AI holds it there (it
+//!   does not walk off in the exit clip).
+//! * `moveStart` and `moveStop` are sent again each update until a state
+//!   takes them: one that arrives while the graph is still fading back
+//!   into its locomotion machine would otherwise be lost, and the actor
+//!   would glide in its idle.
 //!
 //! Unverified choices: the start and stop speeds ([`START_SPEED`],
 //! [`STOP_SPEED`]), the turn threshold ([`TURN_RATE`]), and sending the
@@ -42,7 +48,8 @@ use sky_vfs::Vfs;
 pub type ProjectSource = Arc<dyn Fn(&str) -> Option<Arc<Project>> + Send + Sync>;
 
 /// Projects read from `vfs`, kept once read (an actor project is a few
-/// megabytes and the game has a few dozen).
+/// megabytes and the game has a few dozen), and shared with the renderer
+/// ([`Project::load_shared`]).
 pub fn vfs_projects(vfs: Arc<Vfs>) -> ProjectSource {
     let cache: Mutex<HashMap<String, Option<Arc<Project>>>> = Mutex::new(HashMap::new());
     Arc::new(move |path: &str| {
@@ -51,7 +58,7 @@ pub fn vfs_projects(vfs: Arc<Vfs>) -> ProjectSource {
             return p.clone();
         }
         let read = |p: &str| vfs.read(p).ok().map(|b| b.to_vec());
-        let p = Project::load(&key, &read).ok().map(Arc::new);
+        let p = Project::load_shared(&key, &read).ok();
         if let Ok(mut c) = cache.lock() {
             c.insert(key, p.clone());
         }
@@ -66,6 +73,12 @@ pub const STOP_SPEED: f32 = 4.0;
 /// A standing actor turning faster than this (radians per second) plays
 /// its turn.
 pub const TURN_RATE: f32 = 0.6;
+/// The event the human furniture exit clips raise at their end (an
+/// annotation of every vanilla exit clip, chairs, beds, bedrolls, walls).
+pub const EXIT_DONE: &str = "IdleFurnitureExit";
+/// Longest wait for [`EXIT_DONE`] (the longest vanilla exit, a bedroll's,
+/// raises it after about 8 s).
+pub const EXIT_TIMEOUT: f32 = 12.0;
 
 /// The events that put an actor into the pose for a marker of `kind`
 /// entered from `side` (`bedroll`: the furniture is a bedroll) and take
@@ -99,6 +112,18 @@ struct Vars {
     speed_sampled: Option<u16>,
     direction: Option<u16>,
     turn_delta: Option<u16>,
+    /// The event the furniture exit clips raise as they end.
+    exit_done: Option<u16>,
+    move_start: Option<u16>,
+    move_stop: Option<u16>,
+}
+
+/// Getting up from furniture: seconds since the exit event, and whether
+/// the graph has raised its exit-done event.
+#[derive(Debug, Clone, Copy)]
+struct Exit {
+    elapsed: f32,
+    done: bool,
 }
 
 /// One actor's graph (see the module docs).
@@ -113,6 +138,13 @@ pub struct Animator {
     pose: Option<Pose>,
     /// Feet and yaw at the last update.
     last: Option<(Vec3, f32)>,
+    /// Getting up from furniture (see [`Animator::busy`]).
+    exit: Option<Exit>,
+    /// A move start or stop no state took yet: sent again while it still
+    /// holds.
+    unsent: Option<u16>,
+    /// Seconds not yet played ([`Animator::advance`]).
+    owed: f32,
 }
 
 impl Animator {
@@ -127,6 +159,9 @@ impl Animator {
             speed_sampled: p.variable("SpeedSampled"),
             direction: p.variable("Direction"),
             turn_delta: p.variable("TurnDelta"),
+            exit_done: p.event(EXIT_DONE),
+            move_start: p.event("moveStart"),
+            move_stop: p.event("moveStop"),
         };
         instance.update(p, 0.0);
         if phase > 0.0 {
@@ -140,11 +175,45 @@ impl Animator {
             turning: 0,
             pose: None,
             last: None,
+            exit: None,
+            unsent: None,
+            owed: 0.0,
         }
+    }
+
+    /// Whether the actor is getting up from furniture: its exit clip
+    /// plays and it should not be moved until it ends (the graph raises
+    /// [`EXIT_DONE`], or after [`EXIT_TIMEOUT`]).
+    pub fn busy(&self) -> bool {
+        self.exit.is_some()
     }
 
     pub fn project(&self) -> &Arc<Project> {
         &self.project
+    }
+
+    /// [`Animator::update`] when `due`, with the seconds of the updates
+    /// skipped since; else only counts `dt` (a far actor's graph runs
+    /// every few frames).
+    pub fn advance(
+        &mut self,
+        feet: Vec3,
+        yaw: f32,
+        speed: f32,
+        pose: Option<Pose>,
+        dt: f32,
+        due: bool,
+    ) {
+        self.owed += dt;
+        if due {
+            let dt = std::mem::take(&mut self.owed);
+            self.update(feet, yaw, speed, pose, dt);
+        }
+    }
+
+    /// Whether the graph holds a furniture pose (as last updated).
+    pub fn posed(&self) -> bool {
+        self.pose.is_some()
     }
 
     /// Advances the graph `dt` seconds for an actor now at `feet` facing
@@ -160,17 +229,30 @@ impl Animator {
 
         // Furniture first: an actor taking a pose stops walking.
         if pose != self.pose {
-            if let Some((_, exit)) = self.pose.and_then(|(k, s, b)| furniture_events(k, s, b)) {
-                self.instance.send_named(p, exit);
+            if let Some((_, exit)) = self.pose.and_then(|(k, s, b)| furniture_events(k, s, b))
+                && self.instance.send_named(p, exit)
+                && self.vars.exit_done.is_some()
+            {
+                self.exit = Some(Exit {
+                    elapsed: 0.0,
+                    done: false,
+                });
             }
             if let Some((enter, _)) = pose.and_then(|(k, s, b)| furniture_events(k, s, b)) {
                 self.instance.send_named(p, enter);
-                self.moving = false;
-                self.turning = 0;
+                self.exit = None;
             }
             self.pose = pose;
         }
-        let posed = self.pose.is_some_and(|(k, ..)| k != MarkerUse::Stand);
+        // Seated, lying, or getting up: the graph is in its furniture
+        // states, which take no locomotion events (a `moveStart` sent
+        // then would be lost).
+        let posed = self.pose.is_some_and(|(k, ..)| k != MarkerUse::Stand) || self.exit.is_some();
+        if posed {
+            self.moving = false;
+            self.turning = 0;
+            self.unsent = None;
+        }
 
         let speed = if posed { 0.0 } else { speed };
         for v in [self.vars.speed, self.vars.speed_sampled]
@@ -186,10 +268,16 @@ impl Animator {
                     self.instance.send_named(p, "turnStop");
                     self.turning = 0;
                 }
-                self.instance.send_named(p, "moveStart");
+                self.unsent = self.vars.move_start;
             } else if self.moving && speed < STOP_SPEED {
                 self.moving = false;
-                self.instance.send_named(p, "moveStop");
+                self.unsent = self.vars.move_stop;
+            }
+            // Until a state takes it: one sent while the graph fades from
+            // other states (getting up, say) into its locomotion machine
+            // finds no state that takes it yet.
+            if let Some(e) = self.unsent {
+                self.instance.send(e);
             }
         }
         if self.moving && moved.truncate().length_squared() > 1e-6 {
@@ -225,6 +313,25 @@ impl Animator {
             }
         }
         self.instance.update(p, dt);
+        if self
+            .unsent
+            .is_some_and(|e| self.instance.taken().contains(&e))
+        {
+            self.unsent = None;
+        }
+        if let Some(e) = &mut self.exit {
+            // The exit-done event was delivered in this update: the graph
+            // is back in its locomotion states.
+            if e.done || e.elapsed > EXIT_TIMEOUT {
+                self.exit = None;
+            } else {
+                e.elapsed += dt;
+                e.done = self
+                    .vars
+                    .exit_done
+                    .is_some_and(|d| self.instance.raised().contains(&d));
+            }
+        }
     }
 
     /// The clips the graph plays, heaviest first.

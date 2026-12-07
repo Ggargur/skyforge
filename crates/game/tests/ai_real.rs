@@ -829,8 +829,29 @@ fn renders_npcs_on_furniture() {
         let mut driver = fresh();
         let mut hour = from;
         let mut held: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
+        // Ticks each actor has moved while its graph stood in its idle.
+        let mut gliding: BTreeMap<GlobalFormId, usize> = BTreeMap::new();
         for _ in 0..60 * 15 * hours {
             tick(&mut driver, &mut hour);
+            for a in driver.ai.actors() {
+                let idle = driver.animator(a.reference).is_some_and(|g| {
+                    g.clips().first().is_some_and(|c| {
+                        g.project()
+                            .animation_path(c.animation)
+                            .is_some_and(|p| p.ends_with("/mt_idle.hkx"))
+                    })
+                });
+                let n = gliding.entry(a.reference).or_default();
+                *n = if idle && a.speed() > 40.0 { *n + 1 } else { 0 };
+                assert!(
+                    *n < 60,
+                    "{} {:?} glides in its idle at {:.0} units/s: {:?}",
+                    bases_name(&world, &scene_records, a.reference),
+                    a.reference,
+                    a.speed(),
+                    driver.animator(a.reference).map(|g| g.states())
+                );
+            }
             let posed: Vec<(GlobalFormId, MarkerUse)> = driver
                 .ai
                 .actors()

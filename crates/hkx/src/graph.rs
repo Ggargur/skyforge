@@ -70,6 +70,8 @@ const MAX_DEPTH: usize = 96;
 const MIN_WEIGHT: f32 = 1e-3;
 /// Length assumed for a clip whose length is unknown (seconds).
 const UNKNOWN_LENGTH: f32 = 1.0;
+/// Nodes one synchronised blender may look at to measure its cycle.
+const MAX_CYCLE_VISITS: usize = 256;
 
 /// A clip to blend: an animation of the character at a time and weight.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -355,6 +357,9 @@ pub struct Project {
 
 /// Behavior graphs a project may load at most.
 const MAX_GRAPHS: usize = 64;
+/// Variable and event ids run below this; it stands for "none" past the
+/// limit.
+const NO_ID: u16 = u16::MAX;
 
 /// A VFS path: lowercase, forward slashes.
 fn vfs_path(p: &str) -> String {
@@ -394,23 +399,35 @@ impl Project {
             let mut d = GraphData::default();
             for v in &g.variables {
                 let key = v.name.to_ascii_lowercase();
-                let next = p.variables.len() as u16;
-                let id = *p.var_index.entry(key).or_insert_with(|| {
-                    p.variables.push(ProjectVariable {
-                        name: v.name.clone(),
-                        initial: v.initial,
-                    });
-                    next
-                });
+                let id = match p.var_index.get(&key) {
+                    Some(&id) => id,
+                    None if p.variables.len() < usize::from(NO_ID) => {
+                        let id = p.variables.len() as u16;
+                        p.variables.push(ProjectVariable {
+                            name: v.name.clone(),
+                            initial: v.initial,
+                        });
+                        p.var_index.insert(key, id);
+                        id
+                    }
+                    // Past the limit: a variable no instance holds.
+                    None => NO_ID,
+                };
                 d.vars.push(id);
             }
             for e in &g.events {
                 let key = e.to_ascii_lowercase();
-                let next = p.events.len() as u16;
-                let id = *p.event_index.entry(key).or_insert_with(|| {
-                    p.events.push(e.clone());
-                    next
-                });
+                let id = match p.event_index.get(&key) {
+                    Some(&id) => id,
+                    None if p.events.len() < usize::from(NO_ID) => {
+                        let id = p.events.len() as u16;
+                        p.events.push(e.clone());
+                        p.event_index.insert(key, id);
+                        id
+                    }
+                    // Past the limit: an event never sent.
+                    None => NO_ID,
+                };
                 d.events.push(id);
             }
             data.push(d);
@@ -469,6 +486,25 @@ impl Project {
     /// project's animation data ([`crate::animdata`];
     /// `meshes/animationdata/<project>.txt` and
     /// `boundanims/anims_<project>.txt`, optional).
+    /// [`Project::load`], shared: while any holder keeps the project of
+    /// `path` (normalised) alive, loading it again hands out the same
+    /// one (the AI and the renderer each want every actor's project).
+    pub fn load_shared(path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Arc<Project>> {
+        use std::sync::{Mutex, OnceLock, Weak};
+        static LOADED: OnceLock<Mutex<HashMap<String, Weak<Project>>>> = OnceLock::new();
+        let key = normalize(path);
+        let loaded = LOADED.get_or_init(Default::default);
+        // Held while loading: a second asker waits for the first load.
+        let mut map = loaded.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = map.get(&key).and_then(Weak::upgrade) {
+            return Ok(p);
+        }
+        let p = Arc::new(Project::load(path, read)?);
+        map.retain(|_, w| w.strong_count() > 0);
+        map.insert(key, Arc::downgrade(&p));
+        Ok(p)
+    }
+
     pub fn load(path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Project> {
         let path = vfs_path(path);
         let folder = path
@@ -659,6 +695,8 @@ pub struct Instance {
     pending: Vec<u16>,
     /// Events of this update.
     events: Vec<u16>,
+    /// Events of this update that made a state machine change state.
+    taken: Vec<u16>,
     /// Nested states asked for by transitions: state machine → state.
     nested: HashMap<u64, i32>,
     tick: u32,
@@ -715,6 +753,20 @@ impl Instance {
         p.event(name).map(|e| self.send(e)).is_some()
     }
 
+    /// Events the graph raised itself in the last update (clip triggers,
+    /// annotations, enter and exit events), as the game sees them: they
+    /// are delivered to the graph on the next update.
+    pub fn raised(&self) -> &[u16] {
+        &self.pending
+    }
+
+    /// Events of the last update that made a state machine change state
+    /// (an event no active state takes is dropped: the sender may want to
+    /// send it again).
+    pub fn taken(&self) -> &[u16] {
+        &self.taken
+    }
+
     /// The clips of the last update.
     pub fn clips(&self) -> &[ClipSample] {
         &self.out
@@ -748,6 +800,7 @@ impl Instance {
     pub fn update(&mut self, p: &Project, dt: f32) -> &[ClipSample] {
         self.tick = self.tick.wrapping_add(1);
         self.events.clear();
+        self.taken.clear();
         std::mem::swap(&mut self.events, &mut self.pending);
         self.out.clear();
         self.visits = 0;
@@ -948,6 +1001,12 @@ impl Instance {
         }
         if active {
             if let Some(t) = self.pick_transition(p, graph, id, sm, current) {
+                if let Some(&e) = usize::try_from(t.event)
+                    .ok()
+                    .and_then(|e| p.data.get(usize::from(graph))?.events.get(e))
+                {
+                    self.taken.push(e);
+                }
                 let from = current;
                 current = t.to_state;
                 fade = t.blend.filter(|d| *d > 0.0).map(|duration| Fade {
@@ -994,12 +1053,15 @@ impl Instance {
             );
         }
         if let Some(g) = gen_of(current) {
+            // The state faded to is active from the transition on (its
+            // machines take their nested start states and events now),
+            // though it has no weight yet.
             self.walk(
                 p,
                 graph,
                 g,
                 Ctx {
-                    weight: ctx.weight * new_weight,
+                    weight: ctx.weight * new_weight.max(MIN_WEIGHT),
                     param: None,
                     ..ctx
                 },
@@ -1134,6 +1196,24 @@ impl Instance {
         };
         let len = Self::clip_length(p, graph, id, node);
         let start = c.start_time.clamp(0.0, len);
+        // Reached again this update (two parents): it plays at the time it
+        // has already, without advancing or triggering again.
+        if let Some(Slot {
+            rt: Rt::Clip { time },
+            seen,
+        }) = self.slots.get(&key(graph, id))
+            && *seen == self.tick
+        {
+            let time = *time;
+            if let Some(animation) = p.clip_animation(graph, id) {
+                self.out.push(ClipSample {
+                    animation,
+                    time: c.crop_start.max(0.0) + time,
+                    weight: ctx.weight,
+                });
+            }
+            return;
+        }
         let (slot, active) = self.slot(key(graph, id), Rt::Clip { time: start });
         let Rt::Clip { time: before } = slot.rt else {
             return;
@@ -1168,8 +1248,14 @@ impl Instance {
             .map_or(&[][..], Vec::as_slice);
         if !c.triggers.is_empty() || !notes.is_empty() {
             let from = if active { before } else { start - 1e-4 };
-            let to = raw;
-            let looping = !matches!(c.mode, ClipMode::SinglePlay) && ctx.sync.is_none();
+            let looping = !matches!(c.mode, ClipMode::SinglePlay);
+            // A synchronised loop is placed by phase: going back means it
+            // wrapped into its next lap.
+            let to = if looping && ctx.sync.is_some() && active && raw < before {
+                raw + len
+            } else {
+                raw
+            };
             let passed = |at: f32| {
                 if looping && len > 0.0 {
                     // Unwrapped times: any lap's copy of the trigger.
@@ -1304,13 +1390,24 @@ impl Instance {
     }
 
     /// Cycle length (seconds) of a generator at its playback speed.
-    fn cycle(&self, p: &Project, graph: u16, id: NodeId, depth: usize, param: Option<f32>) -> f32 {
+    /// Each node looked at costs one of `budget` (a graph that loops back
+    /// on itself must not cost more than a bounded walk).
+    fn cycle(
+        &self,
+        p: &Project,
+        graph: u16,
+        id: NodeId,
+        depth: usize,
+        param: Option<f32>,
+        budget: &mut usize,
+    ) -> f32 {
+        if *budget == 0 || depth > 16 {
+            return UNKNOWN_LENGTH;
+        }
+        *budget -= 1;
         let Some(node) = p.node(graph, id) else {
             return UNKNOWN_LENGTH;
         };
-        if depth > 16 {
-            return UNKNOWN_LENGTH;
-        }
         match &node.kind {
             NodeKind::Clip(c) => {
                 Self::clip_length(p, graph, id, node) / c.playback_speed.abs().max(1e-3)
@@ -1332,7 +1429,7 @@ impl Instance {
                     if *wi > MIN_WEIGHT
                         && let Some(g) = c.generator
                     {
-                        rate += wi / self.cycle(p, graph, g, depth + 1, None).max(1e-3);
+                        rate += wi / self.cycle(p, graph, g, depth + 1, None, budget).max(1e-3);
                         total += wi;
                     }
                 }
@@ -1344,7 +1441,7 @@ impl Instance {
             }
             NodeKind::Wrapper { generator: Some(g) } => {
                 let param = self.bound(p, graph, node, "fBlendParameter").or(param);
-                self.cycle(p, graph, *g, depth + 1, param)
+                self.cycle(p, graph, *g, depth + 1, param, budget)
             }
             _ => UNKNOWN_LENGTH,
         }
@@ -1362,7 +1459,13 @@ impl Instance {
         let phase = match ctx.sync {
             Some(ph) => ph,
             None if sync => {
-                let cycle = self.cycle(p, graph, id, 0, ctx.param).max(1e-3);
+                // Counted against the update's visits.
+                let mut budget = MAX_CYCLE_VISITS.min(MAX_VISITS.saturating_sub(self.visits));
+                let allowed = budget;
+                let cycle = self
+                    .cycle(p, graph, id, 0, ctx.param, &mut budget)
+                    .max(1e-3);
+                self.visits += allowed - budget;
                 if active {
                     (before + ctx.dt / cycle).rem_euclid(1.0)
                 } else {

@@ -2,16 +2,17 @@
 
 use super::*;
 use sky_hkx::behavior::{
-    BehaviorGraph, CharacterData, Clip, ClipMode, Node, NodeKind, State, StateMachine, Transition,
-    Variable, VariableType, transition_flags,
+    BehaviorGraph, CharacterData, Clip, ClipMode, ClipTrigger, Node, NodeKind, State, StateMachine,
+    Transition, Variable, VariableType, transition_flags,
 };
 
 const IDLE: u32 = 0;
 const WALK: u32 = 1;
 const TURN: u32 = 2;
 const SIT: u32 = 3;
+const EXIT: u32 = 4;
 
-const EVENTS: [&str; 8] = [
+const EVENTS: [&str; 9] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -20,29 +21,34 @@ const EVENTS: [&str; 8] = [
     "IdleChairFrontEnter",
     "IdleChairFrontExit",
     "IdleBedLeftEnterStart",
+    "IdleFurnitureExit",
 ];
 
 fn event(name: &str) -> i32 {
     EVENTS.iter().position(|e| *e == name).unwrap() as i32
 }
 
-fn clip(animation: &str) -> Node {
+fn clip(animation: &str, mode: ClipMode, triggers: Vec<ClipTrigger>) -> Node {
     Node {
         class: "hkbClipGenerator".into(),
         name: animation.into(),
         bindings: Vec::new(),
         kind: NodeKind::Clip(Clip {
             animation: animation.into(),
-            mode: ClipMode::Looping,
+            mode,
             playback_speed: 1.0,
             crop_start: 0.0,
             crop_end: 0.0,
             start_time: 0.0,
             enforced_duration: 0.0,
             flags: 0,
-            triggers: Vec::new(),
+            triggers,
         }),
     }
+}
+
+fn looping(animation: &str) -> Node {
+    clip(animation, ClipMode::Looping, Vec::new())
 }
 
 fn on(name: &str, to_state: i32) -> Transition {
@@ -70,28 +76,53 @@ fn state(id: i32, generator: u32, transitions: Vec<Transition>) -> State {
     }
 }
 
-/// Standing, moving, turning and sitting states with the human graph's
-/// events and variables.
-fn project() -> Arc<Project> {
-    let root = Node {
+fn machine(name: &str, states: Vec<State>, wildcard: Vec<Transition>) -> Node {
+    Node {
         class: "hkbStateMachine".into(),
-        name: "Root".into(),
+        name: name.into(),
         bindings: Vec::new(),
         kind: NodeKind::StateMachine(StateMachine {
             start_state: 0,
-            states: vec![
-                state(
-                    0,
-                    1,
-                    vec![on("moveStart", 1), on("turnLeft", 2), on("turnRight", 2)],
-                ),
-                state(1, 2, vec![on("moveStop", 0)]),
-                state(2, 3, vec![on("turnStop", 0), on("moveStart", 1)]),
-                state(3, 4, vec![on("IdleChairFrontExit", 0)]),
-            ],
-            wildcard: vec![on("IdleChairFrontEnter", 3)],
+            states,
+            wildcard,
         }),
-    };
+    }
+}
+
+/// Shaped like the human graph: a root machine with the locomotion
+/// machine (standing, moving, turning) as its default state, and the
+/// furniture states (sitting, then a one-second exit clip that raises
+/// `IdleFurnitureExit` as it ends, which fades back to the default).
+fn project() -> Arc<Project> {
+    let root = machine(
+        "Root",
+        vec![
+            state(0, 1, vec![]),
+            state(3, 5, vec![on("IdleChairFrontExit", 4)]),
+            state(
+                4,
+                6,
+                vec![Transition {
+                    blend: Some(0.2),
+                    ..on("IdleFurnitureExit", 0)
+                }],
+            ),
+        ],
+        vec![on("IdleChairFrontEnter", 3)],
+    );
+    let locomotion = machine(
+        "Locomotion",
+        vec![
+            state(
+                0,
+                2,
+                vec![on("moveStart", 1), on("turnLeft", 2), on("turnRight", 2)],
+            ),
+            state(1, 3, vec![on("moveStop", 0)]),
+            state(2, 4, vec![on("turnStop", 0), on("moveStart", 1)]),
+        ],
+        vec![],
+    );
     let real = |name: &str, initial| Variable {
         name: name.into(),
         kind: VariableType::Real,
@@ -110,23 +141,33 @@ fn project() -> Arc<Project> {
         events: EVENTS.map(String::from).to_vec(),
         nodes: vec![
             root,
-            clip("Animations\\male\\Idle.hkx"),
-            clip("Animations\\male\\Walk.hkx"),
-            clip("Animations\\male\\Turn.hkx"),
-            clip("Animations\\male\\Sit.hkx"),
+            locomotion,
+            looping("Animations\\male\\Idle.hkx"),
+            looping("Animations\\male\\Walk.hkx"),
+            looping("Animations\\male\\Turn.hkx"),
+            looping("Animations\\male\\Sit.hkx"),
+            clip(
+                "Animations\\male\\Exit.hkx",
+                ClipMode::SinglePlay,
+                vec![ClipTrigger {
+                    local_time: 0.0,
+                    event: event("IdleFurnitureExit"),
+                    relative_to_end: true,
+                }],
+            ),
         ],
     };
     let character = CharacterData {
         name: "Man".into(),
         rig: "Rig\\skeleton.hkx".into(),
         behavior: "Behaviors\\Root.hkx".into(),
-        animations: ["Idle", "Walk", "Turn", "Sit"]
+        animations: ["Idle", "Walk", "Turn", "Sit", "Exit"]
             .map(|n| format!("Animations\\male\\{n}.hkx"))
             .to_vec(),
         scale: 1.0,
     };
     let mut p = Project::new(character, vec![("Behaviors\\Root.hkx".into(), graph)]);
-    for i in 0..4 {
+    for i in 0..5 {
         p.set_length(i, 1.0);
     }
     Arc::new(p)
@@ -198,7 +239,22 @@ fn furniture_poses_send_enter_and_exit() {
     // Held: no movement starts while seated, whatever the speed says.
     a.update(Vec3::ZERO, 0.0, 50.0, chair, DT);
     assert_eq!(top(&a), SIT);
+    assert!(!a.busy());
+    // Getting up: the exit clip plays, and the actor is busy until it
+    // ends.
     a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert_eq!(top(&a), EXIT);
+    assert!(a.busy());
+    let mut t = 0.0;
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 3.0, "never got up: {:?}", a.states());
+    }
+    assert!(t > 0.8, "{t}");
+    for _ in 0..3 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
     assert_eq!(top(&a), IDLE);
     // An idle marker has no events.
     assert_eq!(furniture_events(MarkerUse::Stand, Side::Front, false), None);
@@ -206,6 +262,35 @@ fn furniture_poses_send_enter_and_exit() {
         furniture_events(MarkerUse::Sleep, Side::Right, true),
         Some(("IdleBedRollRightEnterStart", "IdleBedExitStart"))
     );
+}
+
+#[test]
+fn walking_off_after_getting_up_starts_the_walk() {
+    // The AI moves the actor on from the moment it is up (and even
+    // before, when it does not wait): the move start reaches the
+    // locomotion machine once it runs again, though the first one comes
+    // while the graph still fades back to it.
+    for wait in [true, false] {
+        let p = project();
+        let mut a = Animator::new(p, 0.0);
+        let chair = Some((MarkerUse::Sit, Side::Front, false));
+        a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+        a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+        let mut feet = Vec3::ZERO;
+        let mut walked = None;
+        for i in 0..40 {
+            let speed = if wait && a.busy() { 0.0 } else { 80.0 };
+            feet.x += speed * DT;
+            a.update(feet, 0.0, speed, None, DT);
+            if top(&a) == WALK {
+                walked = Some(i);
+                break;
+            }
+        }
+        let walked = walked.unwrap_or_else(|| panic!("never walked: {:?}", a.states()));
+        // The exit (1 s) and the fade back (0.2 s), then the walk.
+        assert!((10..=16).contains(&walked), "{walked}");
+    }
 }
 
 #[test]
@@ -223,4 +308,20 @@ fn angles_wrap() {
     assert!((wrap_pi(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-5);
     assert!((wrap_pi(-3.0 * PI / 2.0) - PI / 2.0).abs() < 1e-5);
     assert!(wrap_pi(0.1) - 0.1 < 1e-6);
+}
+
+#[test]
+fn a_far_actor_plays_the_skipped_seconds_when_due() {
+    let p = project();
+    let mut near = Animator::new(Arc::clone(&p), 0.0);
+    let mut far = Animator::new(p, 0.0);
+    for i in 0..8 {
+        near.advance(Vec3::ZERO, 0.0, 0.0, None, DT, true);
+        far.advance(Vec3::ZERO, 0.0, 0.0, None, DT, i % 4 == 3);
+    }
+    assert!((near.clips()[0].time - far.clips()[0].time).abs() < 1e-4);
+    // Skipped updates leave the clips where they were.
+    let before = far.clips()[0].time;
+    far.advance(Vec3::ZERO, 0.0, 0.0, None, DT, false);
+    assert_eq!(far.clips()[0].time, before);
 }

@@ -57,15 +57,16 @@ use crate::skin::Skeleton;
 /// A behavior project loaded for posing: the project and its idle.
 #[derive(Debug, Clone)]
 pub struct RigProject {
-    pub project: Project,
+    /// Shared with the AI's graphs ([`Project::load_shared`]).
+    pub project: Arc<Project>,
     /// The animation the graph plays at rest (third person), if any.
     pub idle: Option<u32>,
 }
 
 impl RigProject {
-    /// Loads the project `path` with `read` (see `Project::load`).
+    /// Loads the project `path` with `read` (see `Project::load_shared`).
     pub fn load(path: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<RigProject, String> {
-        let project = Project::load(path, read).map_err(|e| e.to_string())?;
+        let project = Project::load_shared(path, read).map_err(|e| e.to_string())?;
         let idle = rest_clip(&project);
         Ok(RigProject { project, idle })
     }

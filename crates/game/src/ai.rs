@@ -394,6 +394,12 @@ pub fn actor_matrix(feet: Vec3, yaw: f32, scale: f32) -> Mat4 {
 /// [`Animator::new`]).
 const IDLE_SPREAD: f32 = 4.0;
 
+/// Within this distance of the player the actors' graphs run every frame
+/// (the renderer's animation distance).
+const FULL_ANIMATE_DISTANCE: f32 = 4096.0;
+/// Farther, every this many frames.
+const FAR_ANIMATE_EVERY: u64 = 4;
+
 /// The space a cell is in: itself for an interior, its worldspace for
 /// an exterior cell (grid or persistent). None for a form that is not a
 /// cell.
@@ -896,6 +902,8 @@ pub struct AiDriver {
     keys: HashMap<GlobalFormId, String>,
     /// The behavior graphs of the actors that have one.
     animators: HashMap<GlobalFormId, Animator>,
+    /// Frames animated, for spreading the far actors' updates.
+    animate_frame: u64,
     /// Actors removed since the last tick, for the runtime to forget.
     departed: Vec<GlobalFormId>,
 }
@@ -910,6 +918,7 @@ impl AiDriver {
             scales: HashMap::new(),
             keys: HashMap::new(),
             animators: HashMap::new(),
+            animate_frame: 0,
             departed: Vec::new(),
         }
     }
@@ -1060,16 +1069,33 @@ impl AiDriver {
         if let Some(rt) = runtime {
             send_package_events(rt, &events);
         }
-        self.animate(f.dt);
+        self.animate(f.dt, f.player);
         (events, stats)
     }
 
-    /// Advances every actor's graph `dt` seconds from what the AI did.
-    fn animate(&mut self, dt: f32) {
-        for a in self.ai.actors() {
-            if let Some(anim) = self.animators.get_mut(&a.reference) {
-                anim.update(a.feet(), a.yaw(), a.speed(), a.pose(), dt);
+    /// Advances the actors' graphs `dt` seconds from what the AI did:
+    /// every frame near `player`, every [`FAR_ANIMATE_EVERY`] frames
+    /// farther than [`FULL_ANIMATE_DISTANCE`] (the renderer keeps those
+    /// actors' last pose anyway). An actor getting up from furniture is
+    /// held by the AI until it is up ([`Animator::busy`]).
+    fn animate(&mut self, dt: f32, player: Vec3) {
+        self.animate_frame = self.animate_frame.wrapping_add(1);
+        let mut held = Vec::new();
+        for (i, a) in self.ai.actors().iter().enumerate() {
+            let Some(anim) = self.animators.get_mut(&a.reference) else {
+                continue;
+            };
+            let near = a.feet().distance(player) <= FULL_ANIMATE_DISTANCE;
+            let due = near
+                || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
+                || a.pose().is_some() != anim.posed();
+            anim.advance(a.feet(), a.yaw(), a.speed(), a.pose(), dt, due);
+            if anim.busy() != self.ai.is_held(a.reference) {
+                held.push((a.reference, anim.busy()));
             }
+        }
+        for (r, h) in held {
+            self.ai.hold(r, h);
         }
     }
 
