@@ -668,6 +668,62 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
     );
 }
 
+/// A combat order replaces the procedure: the actor runs at its foe,
+/// faces it, and goes back to its package once combat ends.
+#[test]
+fn combat_orders_override_the_procedure() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    ai.add(spec(start));
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: start,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    let foe = Vec3::new(2000.0, 1500.0, 0.0);
+    ai.set_combat(
+        gid(0x50),
+        Some(Order::Go {
+            goal: foe,
+            gait: Gait::Run,
+            tolerance: 100.0,
+        }),
+    );
+    assert!(ai.combat(gid(0x50)).is_some());
+    for _ in 0..60 * 5 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert!(a.feet().distance(foe) < 160.0, "{:?}", a.feet());
+    // Facing: turns in place toward the foe behind it.
+    let behind = std::f32::consts::PI;
+    ai.set_combat(gid(0x50), Some(Order::Face(behind)));
+    let at = ai.actors()[0].feet();
+    for _ in 0..60 * 3 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert!(a.feet().distance(at) < 1.0, "stood still");
+    assert!((a.yaw().abs() - behind).abs() < 0.05, "{}", a.yaw());
+    ai.set_combat(gid(0x50), None);
+    assert!(ai.combat(gid(0x50)).is_none());
+}
+
 /// An actor the game holds (getting up from a chair, say) stays where it
 /// is, and goes on with its procedure once let go.
 #[test]

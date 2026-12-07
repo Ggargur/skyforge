@@ -5,6 +5,7 @@ pub mod ai;
 pub mod animation;
 pub mod audio;
 pub mod boot;
+pub mod combat;
 pub mod doors;
 pub mod exterior;
 pub mod furniture;

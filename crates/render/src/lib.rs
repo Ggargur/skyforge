@@ -19,7 +19,9 @@ pub mod terrain;
 pub mod texture;
 pub mod water;
 
-pub use actor::{ActorAnimation, ActorPart, ActorRecipe, ClipMix, PartMorph, dead_pose};
+pub use actor::{
+    ActorAnimation, ActorPart, ActorRecipe, ClipMix, PartMorph, WeaponAttach, dead_pose,
+};
 pub use batch::{ActorTint, Instance, SkinnedItem, plan_frame};
 pub use cache::{AssetCache, AssetState};
 pub use camera::{FlyCamera, MoveInput};

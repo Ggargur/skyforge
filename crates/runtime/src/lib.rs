@@ -236,10 +236,17 @@
 //! - `GetRelationshipRank` reads `RELA` in either direction (parent and
 //!   child are not told apart): rank code 0 lover is 4 down to code 8
 //!   archnemesis at -4; unrelated actors give 0. It is not changed at
-//!   runtime. `GetActorValuePercentage` is 1.0 until actor values exist.
-//! - Stubs, until combat, commands and actor values exist: `IsInCombat`
-//!   and `IsCommandedActor` are always false, `DamageActorValue` does
-//!   nothing. `SetCrimeFaction` is stored per actor
+//!   runtime.
+//! - Actor values (`GetActorValue`, `DamageActorValue`, `ModActorValue`
+//!   and the rest) live in [`actor_values`]: plain data per actor, made
+//!   from the NPC, race and class records on first use. Health at 0
+//!   kills through the `Kill` path (essential and protected actors bleed
+//!   out). `IsInCombat`, `GetCombatState` and `GetCombatTarget` follow
+//!   what the game's AI reports ([`Runtime::set_combat_target`]);
+//!   `StartCombat`/`StopCombat` are queued for it
+//!   ([`Runtime::take_combat_requests`]).
+//! - A stub, until commands exist: `IsCommandedActor` is always false.
+//!   `SetCrimeFaction` is stored per actor
 //!   ([`RefInfo::crime_faction`]; `None` clears it, a non-faction is
 //!   ignored; the base's own crime faction is not read).
 //!
@@ -325,6 +332,7 @@
 //!   global variable; quest text display globals are not modelled.
 
 mod activation;
+pub mod actor_values;
 mod actors;
 mod conditions;
 mod error;
@@ -355,8 +363,8 @@ pub use runtime::{
     RuntimeStats, StartupReport,
 };
 pub use snapshot::{
-    ActorSnapshot, AliasSnapshot, CommandSnapshot, RefSnapshot, RuntimeRestoreReport,
-    RuntimeSnapshot, TimerSnapshot,
+    ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, RefSnapshot,
+    RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
 };
 pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};

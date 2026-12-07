@@ -54,6 +54,51 @@ pub struct ActorPart {
     /// out by [`ActorRecipe::normalized`] so the scene does not rebuild it
     /// every frame.
     pub variant: Option<String>,
+    /// A weapon: the skeleton nodes it hangs from sheathed and drawn
+    /// (its scabbard stays sheathed; see [`crate::Scene::set_actor_weapon_drawn`]).
+    pub attach: Option<WeaponAttach>,
+}
+
+/// Where a weapon hangs: lowercase skeleton node names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WeaponAttach {
+    /// On the body (`WeaponSword`, `WeaponBack`, ...).
+    pub sheathed: String,
+    /// In the hand (`WEAPON`).
+    pub drawn: String,
+}
+
+impl WeaponAttach {
+    /// The vanilla skeleton's nodes for a `WEAP` animation type (1 sword,
+    /// 2 dagger, 3 axe, 4 mace, 5 and 6 two-handed, 7 bow, 8 staff, 9
+    /// crossbow); None for anything else (hand to hand). TODO: vanilla
+    /// weapon models name their sheath node in a `Prn` extra data, which
+    /// would be the data-driven source.
+    pub fn for_animation_type(animation_type: u8) -> Option<WeaponAttach> {
+        let sheathed = match animation_type {
+            1 => "weaponsword",
+            2 => "weapondagger",
+            3 => "weaponaxe",
+            4 => "weaponmace",
+            5 | 6 => "weaponback",
+            8 => "weaponstaff",
+            7 | 9 => "weaponbow",
+            _ => return None,
+        };
+        Some(WeaponAttach {
+            sheathed: sheathed.to_owned(),
+            drawn: "weapon".to_owned(),
+        })
+    }
+
+    /// The node a shape of the weapon hangs from.
+    pub fn node(&self, scabbard: bool, drawn: bool) -> &str {
+        if drawn && !scabbard {
+            &self.drawn
+        } else {
+            &self.sheathed
+        }
+    }
 }
 
 /// Named morphs of one `.tri` file at their weights.

@@ -128,7 +128,8 @@ fn simulate(
             ground_ready: &ready,
             ways: None,
         });
-        r.ticks.push(s.time);
+        // The sky_ai tick and the combat brain (#100).
+        r.ticks.push(s.time + driver.combat.last_time);
         r.path_time += s.path_time;
         r.max_path_tick = r.max_path_tick.max(s.path_time);
         r.paths += s.paths;
@@ -299,6 +300,8 @@ fn bannered_mare_npcs_follow_their_packages() {
         240.0,
     );
     print_report("Bannered Mare", &world, &driver, &r, &bases);
+    // Nobody here is anyone's enemy (#100).
+    assert_eq!(driver.combat.fighting(), 0);
     check(&driver, &r);
     let hulda = driver
         .ai

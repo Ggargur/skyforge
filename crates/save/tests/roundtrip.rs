@@ -270,6 +270,107 @@ fn actors_references_and_lists_round_trip() {
     round_trip(social_game(), common::social::world());
 }
 
+/// Actor values, a downed actor and who fights whom survive a save; the
+/// scripts' combat requests and the factions they changed are not redone.
+#[test]
+fn actor_values_and_combat_round_trip() {
+    use common::social::*;
+    let mut rt = social_game();
+    let player = rt.player();
+    rt.damage_actor_value(gid(GUARD), "Health", 25.0);
+    rt.damage_actor_value(gid(GUARD), "Stamina", 10.0);
+    call(
+        &mut rt,
+        obj(GUARD, "Actor"),
+        "ModActorValue",
+        vec![Value::from("OneHanded"), Value::Float(5.0)],
+    );
+    rt.set_combat_target(gid(GUARD), Some(player));
+    // Hero is essential: at 0 health it is down.
+    rt.damage_actor_value(gid(HERO), "Health", 10_000.0);
+    call(
+        &mut rt,
+        obj(GUARD, "Actor"),
+        "StartCombat",
+        vec![val(HERO, "Actor")],
+    );
+    let snap = rt.snapshot();
+    let guard = snap
+        .actor_values
+        .iter()
+        .find(|a| a.id == gid(GUARD))
+        .expect("the guard's values");
+    assert!(
+        guard
+            .values
+            .iter()
+            .any(|(n, s)| n == "health" && s.damage == -25.0)
+    );
+    assert!(
+        guard
+            .values
+            .iter()
+            .any(|(n, s)| n == "onehanded" && s.permanent == 5.0)
+    );
+    assert_eq!(snap.combat_targets, [(gid(GUARD), player)]);
+    let hero_down = rt.is_bleeding_out(gid(HERO));
+
+    let world = common::social::world();
+    let save = save_of(&mut rt);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(back.runtime.actor_values, save.runtime.actor_values);
+    assert_eq!(back.runtime.combat_targets, save.runtime.combat_targets);
+    let (mut copy, _) = runtime_over(world);
+    copy.restore(&back.runtime);
+    for name in ["Health", "Stamina", "OneHanded"] {
+        assert_eq!(
+            copy.actor_value(gid(GUARD), name),
+            rt.actor_value(gid(GUARD), name),
+            "{name}"
+        );
+    }
+    assert_eq!(copy.combat_target(gid(GUARD)), Some(player));
+    assert_eq!(copy.is_bleeding_out(gid(HERO)), hero_down);
+    assert!(
+        copy.take_combat_requests().is_empty(),
+        "requests are not saved"
+    );
+    // The faction the script took away stays away (not seeded again).
+    assert_eq!(
+        copy.actor_factions(gid(GUARD)),
+        rt.actor_factions(gid(GUARD))
+    );
+    assert!(
+        !copy
+            .actor_factions(gid(GUARD))
+            .iter()
+            .any(|f| f.0 == gid(FACT_A))
+    );
+    round_trip(rt, common::social::world());
+}
+
+/// A save without `AVAL` (an older build's) loads; the actor values are
+/// made from the records again.
+#[test]
+fn a_save_without_actor_values_loads() {
+    let mut rt = social_game();
+    rt.damage_actor_value(gid(common::social::GUARD), "Health", 25.0);
+    let mut save = save_of(&mut rt);
+    save.runtime.actor_values.clear();
+    save.runtime.combat_targets.clear();
+    let world = common::social::world();
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert!(back.runtime.actor_values.is_empty());
+    let (mut copy, _) = runtime_over(world);
+    copy.restore(&back.runtime);
+    assert_eq!(
+        copy.actor_value(gid(common::social::GUARD), "Health"),
+        Some(f32::from(common::social::GUARD_HEALTH))
+    );
+}
+
 #[test]
 fn created_references_round_trip() {
     let (mut rt, _) = runtime_over(common::fills::world());

@@ -1,0 +1,663 @@
+//! Melee combat over the real data (#100): a Falkreath guard brought into
+//! Embershard Mine fights a bandit there; every hit matches the UESP formula,
+//! and the loser dies. Needs `SKYRIM_DATA` (and a GPU for the pictures).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_ai::{AiConfig, GameTime};
+use sky_game::ai::{AiDriver, AiFrame, CellAi};
+use sky_game::boot::{GameLog, boot};
+use sky_game::combat::Phase;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::actor_values::{HitOutcome, NAMES};
+use sky_runtime::{Runtime, form_handle};
+use sky_world::{ActorInstance, World};
+
+const DT: f32 = 1.0 / 60.0;
+
+fn data_dir() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+/// The first `EDID` of a record.
+fn edid(world: &World<'_>, id: GlobalFormId) -> String {
+    world
+        .with_record(id, |_, body| {
+            let d = body.data();
+            if d.len() >= 6 && &d[..4] == b"EDID" {
+                let n = u16::from_le_bytes([d[4], d[5]]) as usize;
+                let s = d.get(6..6 + n).unwrap_or_default();
+                String::from_utf8_lossy(s).trim_end_matches('\0').to_owned()
+            } else {
+                format!("{id:?}")
+            }
+        })
+        .and_then(Result::ok)
+        .unwrap_or_else(|| format!("{id:?}"))
+}
+
+struct Fight {
+    setup: sky_game::setup::CellSetup,
+    driver: AiDriver,
+    rt: Runtime,
+    guard: ActorInstance,
+    bandit: ActorInstance,
+    /// Where the player stands: above the fight, out of the bandit's
+    /// sight, near enough for the actors to run every frame.
+    player: Vec3,
+    hour: f64,
+    /// The vanilla block settings, read here independently:
+    /// `fBlockWeaponBase`, `fBlockWeaponScaling`, `fBlockSkillMult`,
+    /// `fBlockPowerAttackMult`, `fBlockMax`.
+    block: [f32; 5],
+}
+
+/// Embershard Mine with one bandit, and a Falkreath guard placed near it.
+fn fight(data: &Path) -> Fight {
+    let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
+    let world = Arc::clone(&setup.world);
+    let t = Instant::now();
+    let log = GameLog::new(None).expect("log");
+    let rt = boot(Arc::clone(&world), Arc::clone(&setup.vfs), log)
+        .expect("script startup")
+        .runtime;
+    eprintln!("scripts started in {:.2?}", t.elapsed());
+    let cell = setup.interior.cell;
+    let scene = world.interior_cell(cell).expect("cell");
+    let bandit = scene
+        .actors
+        .iter()
+        .find(|a| {
+            edid(&world, a.base) == "LvlBanditMeleeEvenTonedM"
+                && !rt.is_disabled(a.reference)
+                && !rt.is_dead(a.reference)
+        })
+        .expect("a bandit with a sword")
+        .clone();
+    let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
+    let mut guard = world
+        .persistent_cells(tamriel)
+        .into_iter()
+        .filter_map(|c| world.interior_cell(c).ok())
+        .flat_map(|s| s.actors)
+        .find(|a| {
+            edid(&world, a.base).starts_with("LvlFalkreathHoldGuardImperial")
+                && !rt.is_disabled(a.reference)
+                && !rt.is_dead(a.reference)
+        })
+        .expect("a Falkreath guard");
+    let capsule = setup.physics.player();
+    let mut c = CellAi::read(&world, cell, std::slice::from_ref(&bandit), capsule);
+    // The guard, on the navmesh a few steps from the bandit.
+    let mut nav = sky_ai::NavWorld::new();
+    for m in &c.navmeshes {
+        nav.add(Arc::clone(m));
+    }
+    let at = Vec3::from(bandit.transform.position);
+    let spot = (0..16)
+        .find_map(|k| {
+            let a = k as f32 * std::f32::consts::TAU / 16.0;
+            let p = at + Vec3::new(a.cos(), a.sin(), 0.0) * 300.0;
+            nav.locate(p + Vec3::Z * 32.0)
+                .map(|(_, q)| q)
+                .filter(|q| q.truncate().distance(p.truncate()) < 2.0 && (q.z - at.z).abs() < 64.0)
+        })
+        .expect("room beside the bandit");
+    guard.transform.position = spot.to_array();
+    let g = CellAi::read(&world, cell, std::slice::from_ref(&guard), capsule);
+    c.actors.extend(g.actors);
+    sky_game::live::AiAssets::from_vfs(Arc::clone(&setup.vfs)).fill(&world, &scene, &mut c);
+    assert!(
+        c.actors.iter().all(|a| a.project.is_some()),
+        "behavior graphs"
+    );
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.combat.config = sky_game::combat::CombatConfig::from_world(&world);
+    driver.add_cell(c);
+    let gmst = sky_world::settings::float_settings(
+        &world,
+        &[
+            "fBlockWeaponBase",
+            "fBlockWeaponScaling",
+            "fBlockSkillMult",
+            "fBlockPowerAttackMult",
+            "fBlockMax",
+        ],
+    );
+    let block = [0, 1, 2, 3, 4].map(|i| gmst[i].expect("GMST"));
+    // The player's level is fixed at 1 (#103), so the leveled bandit is
+    // level 1 with 35 health against a level 8 guard with 252: it falls to
+    // two power attacks before it can swing. Tougher (as `ModActorValue`
+    // makes it), it lasts long enough to fight back.
+    let mut rt = rt;
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(bandit.reference), "Actor"),
+        "ModActorValue",
+        vec![Value::from("Health"), Value::Float(150.0)],
+    );
+    rt.run_ops(100_000);
+    Fight {
+        player: at + Vec3::Z * 3000.0,
+        setup,
+        driver,
+        rt,
+        guard,
+        bandit,
+        hour: 12.0,
+        block,
+    }
+}
+
+impl Fight {
+    fn tick(&mut self) -> Duration {
+        self.hour += f64::from(DT) / 3600.0;
+        let ready = |_: Vec3| true;
+        let t = Instant::now();
+        self.driver.tick(AiFrame {
+            world: &self.setup.world,
+            runtime: Some(&mut self.rt),
+            collision: None,
+            player: self.player,
+            dt: DT,
+            time: GameTime::from_days_since_start(self.hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+        t.elapsed()
+    }
+
+    fn name(&self, id: GlobalFormId) -> &'static str {
+        if id == self.guard.reference {
+            "guard"
+        } else {
+            "bandit"
+        }
+    }
+}
+
+/// The UESP damage of a hit, worked out here from the records and the
+/// actor values (not with `sky_game::combat`).
+fn expected_damage(
+    f: &Fight,
+    attacker: &ActorInstance,
+    target: &ActorInstance,
+    power: bool,
+    blocked: bool,
+) -> f32 {
+    let w = attacker.appearance.weapon.as_ref().expect("armed");
+    let skill =
+        f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
+            .expect("skill");
+    let raw = f32::from(w.info.damage) * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 };
+    let light = f.rt.actor_value(target.reference, "LightArmor").unwrap();
+    let heavy = f.rt.actor_value(target.reference, "HeavyArmor").unwrap();
+    let mut rating = 0.0;
+    let mut pieces = 0.0;
+    for a in target.appearance.armor.iter().filter(|a| a.armor_type != 2) {
+        let skill = if a.armor_type == 1 { heavy } else { light };
+        rating += (a.rating as f32 / 100.0 * (1.0 + 1.5 * skill / 100.0)).ceil();
+        pieces += 1.0;
+    }
+    let armor = ((rating * 0.12 + 3.0 * pieces) / 100.0).min(0.8);
+    let block = if blocked {
+        let [base, scaling, mult, power_mult, max] = f.block;
+        assert_eq!((base, scaling, mult, max), (0.3, 0.2, 2.0, 0.7));
+        let b = f.rt.actor_value(target.reference, "Block").unwrap();
+        // The blocker's weapon.
+        let shield = target.appearance.weapon.as_ref().expect("armed");
+        ((base + scaling * f32::from(shield.info.damage) * (1.0 + b * mult / 100.0) / 100.0)
+            * if power { power_mult } else { 1.0 })
+        .min(max)
+    } else {
+        0.0
+    };
+    raw * (1.0 - armor) * (1.0 - block)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guard_and_a_bandit_fight_until_one_dies() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    eprintln!(
+        "guard {} ({:?}) {:?} health {:?}; bandit {} health {:?}; reaction {}",
+        edid(&f.setup.world, f.guard.base),
+        guard,
+        f.guard.appearance.weapon.as_ref().map(|w| w.info.damage),
+        f.rt.actor_value(guard, "Health"),
+        edid(&f.setup.world, f.bandit.base),
+        f.rt.actor_value(bandit, "Health"),
+        f.rt.actor_reaction(guard, bandit),
+    );
+    // The guard goes for the bandit (as `StartCombat` would); the bandit
+    // fights back.
+    f.driver.combat.start(guard, bandit);
+    let mut health = [
+        f.rt.actor_value(guard, "Health").unwrap(),
+        f.rt.actor_value(bandit, "Health").unwrap(),
+    ];
+    let mut blows = Vec::new();
+    let mut times = Vec::new();
+    let mut drawn = false;
+    // Game settings were read at boot: never in a frame.
+    let reads = f.setup.world.settings_reads();
+    for _ in 0..(120.0 / DT) as usize {
+        times.push(f.tick());
+        drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1);
+        for b in f.driver.combat.take_blows() {
+            let (attacker, target) = if b.attacker == guard {
+                (&f.guard, &f.bandit)
+            } else {
+                (&f.bandit, &f.guard)
+            };
+            let want = expected_damage(&f, attacker, target, b.power, b.blocked);
+            eprintln!(
+                "{} hits {}: raw {:.2} damage {:.2} (want {:.2}) power {} blocked {} -> {:?}",
+                f.name(b.attacker),
+                f.name(b.target),
+                b.raw,
+                b.damage,
+                want,
+                b.power,
+                b.blocked,
+                b.outcome
+            );
+            assert!((b.damage - want).abs() < 1e-3, "{b:?} want {want}");
+            let i = usize::from(b.target == bandit);
+            let now = f.rt.actor_value(b.target, "Health").unwrap();
+            assert!(
+                (health[i] - b.damage).max(0.0) - now < 1e-3,
+                "health {} - {} != {now}",
+                health[i],
+                b.damage
+            );
+            health[i] = now;
+            blows.push(b);
+        }
+        // Regeneration between hits.
+        health = [
+            f.rt.actor_value(guard, "Health").unwrap(),
+            f.rt.actor_value(bandit, "Health").unwrap(),
+        ];
+        if f.rt.is_dead(guard) || f.rt.is_dead(bandit) {
+            break;
+        }
+    }
+    let mean = times.iter().sum::<Duration>() / times.len().max(1) as u32;
+    let max = times.iter().max().copied().unwrap_or_default();
+    eprintln!(
+        "{} blows in {:.1} s; AI tick with combat: mean {:.3} ms, max {:.3} ms",
+        blows.len(),
+        times.len() as f32 * DT,
+        mean.as_secs_f64() * 1000.0,
+        max.as_secs_f64() * 1000.0
+    );
+    assert_eq!(
+        f.setup.world.settings_reads(),
+        reads,
+        "settings read in a frame"
+    );
+    assert!(drawn, "nobody drew a weapon");
+    assert!(blows.iter().any(|b| b.attacker == guard));
+    assert!(
+        blows.iter().any(|b| b.attacker == bandit),
+        "the bandit fought back"
+    );
+    let dead = [guard, bandit]
+        .into_iter()
+        .filter(|&a| f.rt.is_dead(a))
+        .count();
+    assert_eq!(dead, 1, "one of them died");
+    let last = blows.last().expect("blows");
+    assert_eq!(last.outcome, HitOutcome::Killed);
+    assert!(f.rt.is_dead(last.target));
+    assert_eq!(f.rt.actor_value(last.target, "Health"), Some(0.0));
+    // The winner leaves combat once its foe is dead.
+    for _ in 0..30 {
+        f.tick();
+    }
+    assert_eq!(f.rt.combat_target(last.attacker), None);
+}
+
+/// The viewer's attack key: the player punches the bandit in front of it
+/// (the race's unarmed damage, less the bandit's armor), and the bandit
+/// turns on the player.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_punches_a_bandit_who_fights_back() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let bandit = f.bandit.reference;
+    let at = f.driver.ai.actor(bandit).expect("bandit").feet();
+    let feet = at - Vec3::X * 60.0;
+    f.player = feet;
+    let player = f.rt.player();
+    assert!(
+        f.driver
+            .player_attack(&mut f.rt, feet, std::f32::consts::PI, false)
+            .is_none(),
+        "facing away"
+    );
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, feet, 0.0, false)
+        .expect("in reach");
+    assert_eq!(b.target, bandit);
+    let fists = f.rt.actor_value(player, "UnarmedDamage").expect("player");
+    eprintln!("punch: {b:?}; player unarmed damage {fists}");
+    assert!(fists > 0.0);
+    assert_eq!(b.raw, fists);
+    assert!(matches!(b.outcome, HitOutcome::Damaged(_)), "{b:?}");
+    assert!(b.damage < b.raw, "the bandit's armor");
+    f.tick();
+    assert_eq!(f.rt.combat_target(bandit), Some(player));
+}
+
+/// Vanilla bandits are Very Aggressive (2) and neutral to the player: a
+/// bandit that sees the player close by attacks.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_attacks_the_player_on_sight() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    let player = f.rt.player();
+    assert_eq!(f.rt.actor_value(bandit, "Aggression"), Some(2.0));
+    assert_eq!(f.rt.actor_reaction(bandit, player), 0, "neutral");
+    // The player where the guard stood, a few steps from the bandit.
+    f.player = f.driver.ai.actor(guard).expect("guard").feet();
+    f.driver.remove_actor(guard);
+    let full = f.rt.actor_value(player, "Health").expect("player");
+    let mut hit = None;
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        if let Some(b) = f.driver.combat.take_blows().into_iter().next() {
+            hit = Some(b);
+            break;
+        }
+    }
+    let b = hit.expect("the bandit attacked");
+    eprintln!("bandit hits the player: {b:?}");
+    assert_eq!((b.attacker, b.target), (bandit, player));
+    assert_eq!(f.rt.combat_target(bandit), Some(player));
+    assert!(f.rt.actor_value(player, "Health").expect("player") < full);
+}
+
+/// Saved mid-fight and loaded into a fresh runtime, the fight goes on:
+/// the actor values and combat targets come back, nobody leaves combat on
+/// the first frames, and one of them still dies.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fight_saved_midway_goes_on_after_a_load() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.combat.start(guard, bandit);
+    let mut blows = 0;
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        blows += f.driver.combat.take_blows().len();
+        if blows >= 2 {
+            break;
+        }
+    }
+    assert!(blows >= 2, "the fight started");
+    assert!(!f.rt.is_dead(guard) && !f.rt.is_dead(bandit));
+    let world = Arc::clone(&f.setup.world);
+    let save = sky_save::SaveGame {
+        runtime: f.rt.snapshot(),
+        ..Default::default()
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    let log = GameLog::new(None).expect("log");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        sky_game::boot::VfsScripts(Arc::clone(&f.setup.vfs)),
+        log,
+    );
+    rt.restore(&back.runtime);
+    for (id, name) in [(guard, "Health"), (bandit, "Health"), (guard, "Stamina")] {
+        assert_eq!(
+            rt.actor_value(id, name),
+            f.rt.actor_value(id, name),
+            "{name}"
+        );
+    }
+    let targets = [f.rt.combat_target(guard), f.rt.combat_target(bandit)];
+    assert_eq!(targets, [Some(bandit), Some(guard)]);
+    assert_eq!([rt.combat_target(guard), rt.combat_target(bandit)], targets);
+    // The loaded game takes over (the AI keeps running, as the viewer's).
+    f.rt = rt;
+    for _ in 0..30 {
+        f.tick();
+        assert_eq!(
+            [f.rt.combat_target(guard), f.rt.combat_target(bandit)],
+            targets,
+            "still fighting"
+        );
+    }
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        if f.rt.is_dead(guard) || f.rt.is_dead(bandit) {
+            break;
+        }
+    }
+    assert!(f.rt.is_dead(guard) || f.rt.is_dead(bandit), "one died");
+}
+
+/// Every weapon type draws and sheathes in the vanilla graph, and the
+/// sheathe ends (the two-handed and bow unequip clips are Loop mode in
+/// vanilla; they must not keep playing).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_weapon_type_draws_and_sheathes_once() {
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let project = Arc::clone(
+        f.driver
+            .animator(f.guard.reference)
+            .expect("graph")
+            .project(),
+    );
+    let names = |a: &sky_game::animation::Animator| -> Vec<String> {
+        a.clips()
+            .iter()
+            .filter(|c| c.weight > 0.01)
+            .map(|c| {
+                let p = a.project().animation_path(c.animation).unwrap_or_default();
+                p.rsplit('/').next().unwrap_or_default().to_owned()
+            })
+            .collect()
+    };
+    for hand in [1u8, 2, 3, 4, 5, 6, 7, 8] {
+        let mut a = sky_game::animation::Animator::new(Arc::clone(&project), 0.0);
+        let run = |a: &mut sky_game::animation::Animator, secs: f32, event: &str| {
+            let mut at = None;
+            for i in 0..(secs / DT) as usize {
+                a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+                if at.is_none() && a.raised(event) {
+                    at = Some(i as f32 * DT);
+                }
+            }
+            at
+        };
+        a.set_variable("iRightHandType", f32::from(hand));
+        a.set_variable("iLeftHandType", 0.0);
+        a.set_variable("bAttached", 1.0);
+        a.set_variable("currentDefaultState", 10.0);
+        a.send_event("WeapEquip");
+        let drawn = run(&mut a, 3.0, "weaponDraw");
+        let held = names(&a);
+        a.set_variable("bAttached", 0.0);
+        a.send_event("Unequip");
+        let sheathed = run(&mut a, 3.0, "weaponSheathe");
+        let after = names(&a);
+        // Long after, nothing of the sheathe plays.
+        run(&mut a, 5.0, "weaponSheathe");
+        let later = names(&a);
+        eprintln!(
+            "type {hand}: draw at {drawn:?} -> {held:?}; sheathe at {sheathed:?} -> {after:?}; later {later:?}"
+        );
+        assert!(drawn.is_some(), "type {hand} draws");
+        assert!(sheathed.is_some(), "type {hand} sheathes");
+        assert!(
+            later.iter().all(|c| !c.contains("unequip")),
+            "type {hand} still sheathing: {later:?}"
+        );
+    }
+}
+
+const SIZE: (u32, u32) = (1280, 720);
+
+fn out_dir() -> PathBuf {
+    let d = std::env::var_os("SKY_RENDER_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("sky-render-out"));
+    std::fs::create_dir_all(&d).expect("create output dir");
+    d
+}
+
+fn save_png(path: &Path, px: &[u8]) {
+    let file = std::fs::File::create(path).expect("png file");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("png header");
+    w.write_image_data(px).expect("png data");
+}
+
+/// Pictures of the guard with its weapon sheathed, drawn, and mid-swing,
+/// to look at.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_a_drawn_weapon_and_a_swing() {
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut scene = Scene::new(f.setup.vfs.clone(), 4);
+    // The cell without its other bandits (they would stand in the way).
+    let bandit_key = sky_game::adapt::actor_key(f.bandit.reference);
+    scene.add_instances(
+        f.setup
+            .instances
+            .iter()
+            .filter(|i| i.actor.is_none() || i.model == bandit_key)
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    scene.add_instances(vec![sky_game::adapt::actor_instance(&f.guard)]);
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    let guard = f.guard.reference;
+    let dir = out_dir();
+    let mut shoot = |f: &mut Fight, scene: &mut Scene, label: &str| {
+        for (key, m, pose) in f.driver.motions() {
+            scene.set_actor_motion(key, m, pose);
+        }
+        for (key, drawn) in f.driver.take_weapon_changes() {
+            scene.set_actor_weapon_drawn(key, drawn);
+        }
+        scene.update(&mut renderer, 0);
+        assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
+        scene.update(&mut renderer, 0);
+        let a = f.driver.ai.actor(guard).expect("guard");
+        let foe = f
+            .driver
+            .ai
+            .actor(f.bandit.reference)
+            .map_or(a.feet() + Vec3::X, |b| b.feet());
+        // From the side away from the bandit, a little behind the guard
+        // (the sheath hangs at its left hip, the sword in its right hand).
+        let away = (a.feet() - foe).with_z(0.0).normalize_or(Vec3::X);
+        let left = Vec3::new(-away.y, away.x, 0.0);
+        let side = (away * 0.8 + left * 0.6).normalize();
+        let camera = FlyCamera {
+            position: a.feet() + side * 160.0 + Vec3::Z * 100.0,
+            yaw: (-side.y).atan2(-side.x),
+            pitch: -0.2,
+            ..FlyCamera::default()
+        };
+        let plan = scene.frame_plan(camera.position);
+        renderer.render(
+            &target.view,
+            SIZE,
+            &camera,
+            &f.setup.lighting,
+            &plan,
+            wgpu::Color::BLACK,
+        );
+        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+        let path = dir.join(format!("combat-{label}.png"));
+        save_png(&path, &px);
+        let clips: Vec<String> = f
+            .driver
+            .animator(guard)
+            .map(|anim| {
+                anim.clips()
+                    .iter()
+                    .map(|c| {
+                        let p = anim
+                            .project()
+                            .animation_path(c.animation)
+                            .unwrap_or_default();
+                        format!(
+                            "{} t {:.2} w {:.2}",
+                            p.rsplit('/').next().unwrap_or_default(),
+                            c.time,
+                            c.weight
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        eprintln!("{label}: {clips:?} -> {}", path.display());
+    };
+    for _ in 0..30 {
+        f.tick();
+    }
+    shoot(&mut f, &mut scene, "sheathed");
+    f.driver.combat.start(guard, f.bandit.reference);
+    let mut drawn = false;
+    let mut swung = false;
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        let phase = f.driver.combat.fighter(guard).map(|x| x.phase);
+        if !drawn && phase == Some(Phase::Ready) && f.driver.combat.fighter(guard).unwrap().drawn {
+            // Let the draw settle into the ready idle.
+            for _ in 0..20 {
+                f.tick();
+            }
+            shoot(&mut f, &mut scene, "drawn");
+            drawn = true;
+        }
+        if drawn
+            && let Some(Phase::Attacking { .. }) = phase
+            && f.driver.animator(guard).is_some_and(|a| {
+                a.clips().first().is_some_and(|c| {
+                    c.time > 0.25
+                        && a.project()
+                            .animation_path(c.animation)
+                            .is_some_and(|p| p.to_ascii_lowercase().contains("attack"))
+                })
+            })
+        {
+            shoot(&mut f, &mut scene, "swing");
+            swung = true;
+            break;
+        }
+    }
+    assert!(drawn && swung, "drawn {drawn} swung {swung}");
+}

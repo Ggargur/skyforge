@@ -1100,6 +1100,7 @@ fn armor(db: &mut Db, n: u64, slots: u32, model: &str, rating: i32, value: i32) 
             addons: vec![id(n + 1)],
             rating,
             value,
+            armor_type: 0,
         }),
     );
     db.0.insert(id(n + 1), addon(slots, NORD, model));
@@ -1214,4 +1215,134 @@ fn inventory_comes_from_the_inventory_template() {
     db.0.insert(id(0x500), Form::Npc(child));
     let a = resolve_appearance(&db, id(0x500), 0).unwrap();
     assert!(!models(&a).contains(&"meshes/cuirass_1.nif"));
+}
+
+fn weapon(db: &mut Db, n: u64, animation_type: u8, damage: u16, value: u32) {
+    db.0.insert(
+        id(n),
+        Form::Weapon(WeaponInfo {
+            model: Some(format!("meshes/weapon{n:x}.nif")),
+            damage,
+            value,
+            animation_type,
+            reach: 1.0,
+            speed: 1.0,
+            ..WeaponInfo::default()
+        }),
+    );
+}
+
+#[test]
+fn the_best_melee_weapon_is_equipped_and_worn_armor_is_listed() {
+    let mut db = world();
+    weapon(&mut db, 0x500, 1, 7, 25); // iron sword
+    weapon(&mut db, 0x510, 3, 8, 30); // steel war axe
+    weapon(&mut db, 0x520, 7, 19, 200); // a bow: not for melee
+    weapon(&mut db, 0x530, 8, 0, 900); // a staff
+    armor(&mut db, 0x200, slot(32), "cuirass", 2500, 100);
+    db.0.insert(
+        id(0x600),
+        Form::LeveledItem(LeveledInfo {
+            flags: 0,
+            chance_none: 0,
+            entries: vec![(1, id(0x510))],
+        }),
+    );
+    set_npc(&mut db, |n| {
+        n.inventory = vec![
+            (id(0x500), 1),
+            (id(0x600), 1),
+            (id(0x520), 1),
+            (id(0x530), 1),
+            (id(0x200), 1),
+        ];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let w = a.weapon.expect("a weapon");
+    assert_eq!(w.form, id(0x510), "the axe hits harder");
+    assert_eq!(w.info.damage, 8);
+    assert_eq!(a.armor.len(), 1);
+    assert_eq!(a.armor[0].rating, 2500);
+    // Nothing to fight with: no weapon.
+    set_npc(&mut db, |n| n.inventory = vec![(id(0x520), 1)]);
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert!(a.weapon.is_none());
+}
+
+#[test]
+fn base_stats_auto_calculate_from_race_class_and_level() {
+    use crate::actor_stats::base_stats;
+    use sky_records::actors::{ActorBase, AiData, ClassData, RaceData};
+    let mut db = world();
+    let mut rd = RaceData {
+        starting_health: 50.0,
+        starting_magicka: 50.0,
+        starting_stamina: 50.0,
+        health_regen: 0.7,
+        magicka_regen: 3.0,
+        stamina_regen: 5.0,
+        unarmed_damage: 4.0,
+        unarmed_reach: 96.0,
+        ..RaceData::default()
+    };
+    // Nord: two-handed +10, one-handed +5.
+    rd.skill_boosts[0] = (7, 10);
+    rd.skill_boosts[1] = (6, 5);
+    if let Some(Form::Race(r)) = db.0.get_mut(&NORD) {
+        r.data = Some(rd);
+    }
+    let mut weights = [0u8; 18];
+    weights[0] = 2;
+    weights[3] = 1;
+    weights[5] = 1;
+    db.0.insert(
+        id(0x700),
+        Form::Class(ClassData {
+            skill_weights: weights,
+            attribute_weights: [1, 1, 1],
+            ..ClassData::default()
+        }),
+    );
+    set_npc(&mut db, |n| {
+        n.class = Some(id(0x700));
+        n.acbs = Some(ActorBase {
+            flags: crate::actor_stats::ACBS_AUTO_CALC,
+            level: 8,
+            health_offset: 10,
+            ..ActorBase::default()
+        });
+        n.ai = Some(AiData {
+            aggression: 1,
+            confidence: 3,
+            ..AiData::default()
+        });
+    });
+    let s = base_stats(&db, id(0x100), 0, 1).unwrap();
+    assert_eq!(s.level, 8);
+    // 50 + 10 offset + 23 attribute points + 35 per level.
+    assert_eq!(s.health, 118.0);
+    assert_eq!((s.magicka, s.stamina), (73.0, 74.0));
+    // 56 skill points: one-handed 28, block 14, heavy armor 14.
+    assert_eq!(s.skills[0], 15.0 + 5.0 + 28.0);
+    assert_eq!(s.skills[1], 25.0);
+    assert_eq!(s.skills[3], 29.0);
+    assert_eq!(s.skills[2], 15.0);
+    assert_eq!((s.health_rate, s.stamina_rate), (0.7, 5.0));
+    assert_eq!(s.ai.confidence, 3);
+    // Not auto-calculated: the DNAM values.
+    set_npc(&mut db, |n| {
+        n.acbs = Some(ActorBase {
+            level: 8,
+            health_offset: 10,
+            ..ActorBase::default()
+        });
+        n.stats = Some(sky_records::actors::NpcStats {
+            health: 200,
+            skill_values: [40; 18],
+            ..Default::default()
+        });
+    });
+    let s = base_stats(&db, id(0x100), 0, 1).unwrap();
+    assert_eq!(s.health, 210.0);
+    assert_eq!(s.skills[0], 40.0);
 }

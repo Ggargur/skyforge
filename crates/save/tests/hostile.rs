@@ -281,3 +281,43 @@ fn random_corruption_of_the_compressed_file_never_panics() {
         try_load(&b);
     }
 }
+
+/// Actor values a hostile `AVAL` gives: more names than an actor keeps,
+/// or numbers that are not finite, are refused.
+#[test]
+fn hostile_actor_values_are_refused() {
+    use sky_runtime::ActorValuesSnapshot;
+    use sky_runtime::actor_values::{AvState, MAX_VALUES};
+    let order = world();
+    let with = |values: Vec<(String, AvState)>, bleedout_default: f32| {
+        let mut save = SaveGame::default();
+        save.runtime.actor_values = vec![ActorValuesSnapshot {
+            id: gid(LEVER),
+            values,
+            bleeding_out: false,
+            bleedout_default,
+        }];
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let ok = vec![("health".to_owned(), AvState::of(50.0))];
+    assert!(with(ok.clone(), 0.1).is_ok());
+    let many = (0..=MAX_VALUES)
+        .map(|i| (format!("v{i}"), AvState::of(1.0)))
+        .collect();
+    assert!(matches!(with(many, 0.0), Err(Error::Corrupt(_))));
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let v = vec![(
+            "health".to_owned(),
+            AvState {
+                damage: bad,
+                ..AvState::of(50.0)
+            },
+        )];
+        assert!(matches!(with(v, 0.0), Err(Error::Corrupt(_))), "{bad}");
+        assert!(
+            matches!(with(ok.clone(), bad), Err(Error::Corrupt(_))),
+            "{bad}"
+        );
+    }
+}

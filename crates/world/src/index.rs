@@ -122,6 +122,8 @@ pub struct World<'a> {
     /// Whether an asset (a normalised path) exists in the mounted
     /// archives; set by [`World::with_asset_probe`].
     pub(crate) asset_probe: Option<AssetProbe>,
+    /// Game setting reads ([`crate::settings::float_settings`]).
+    pub(crate) settings_reads: AtomicUsize,
 }
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
@@ -446,6 +448,7 @@ impl<'a> World<'a> {
             persistent,
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
+            settings_reads: AtomicUsize::new(0),
         })
     }
 

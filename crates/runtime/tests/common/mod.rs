@@ -638,7 +638,18 @@ pub fn library() -> Vec<Script> {
                 "",
                 "GetActorValuePercentage",
                 nat("Float", &[("s", "String")]),
-            ),
+            )
+            .func("", "GetActorValue", nat("Float", &[("s", "String")]))
+            .func("", "GetBaseActorValue", nat("Float", &[("s", "String")]))
+            .func("", "SetActorValue", nat("None", &[("s", "String"), f]))
+            .func("", "ModActorValue", nat("None", &[("s", "String"), f]))
+            .func("", "ForceActorValue", nat("None", &[("s", "String"), f]))
+            .func("", "RestoreActorValue", nat("None", &[("s", "String"), f]))
+            .func("", "IsBleedingOut", nat("Bool", &[]))
+            .func("", "GetCombatState", nat("Int", &[]))
+            .func("", "GetCombatTarget", nat("Actor", &[]))
+            .func("", "StartCombat", nat("None", &[("a", "Actor")]))
+            .func("", "StopCombat", nat("None", &[])),
         Script::new("Quest")
             .extends("Form")
             .func("", "GetCurrentStageID", nat("Int", &[]))

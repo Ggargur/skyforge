@@ -800,6 +800,133 @@ fn triggers_of_a_synchronised_loop_fire_when_it_wraps() {
 }
 
 #[test]
+fn a_synchronised_single_play_clip_holds_its_end_and_fires_end_triggers() {
+    // The human attacks: a single-play clip in a synchronised (direction)
+    // blender, with "attackStop" just before its end. Updates that step
+    // over the end must not wrap the clip into a second swing.
+    let swing = clip(
+        "Swing",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::SinglePlay,
+        vec![ClipTrigger {
+            local_time: -0.013,
+            event: 0,
+            relative_to_end: true,
+        }],
+    );
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "Swing", 1, vec![on(0, 1)]),
+                state(1, "Idle", 3, vec![]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let p = bare(
+        vec![
+            root,
+            sync_blender(vec![child(2, 1.0)]),
+            swing,
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        vec!["attackStop".into()],
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    for _ in 0..19 {
+        a.update(&p, 0.05);
+    }
+    // 0.95 s in: still swinging.
+    assert_eq!(a.active_states(&p), ["Swing"]);
+    assert!(time(a.clips(), WALK) > 0.9, "{:?}", a.clips());
+    // 1.03 s: over the end (no update landed in the last 13 ms).
+    a.update(&p, 0.08);
+    assert!(approx(time(a.clips(), WALK), 1.0), "{:?}", a.clips());
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Idle"], "{:?}", a.clips());
+}
+
+#[test]
+fn a_single_play_clip_behind_a_selector_holds_its_end_too() {
+    // The unequip: a state machine (standing or sneaking) of a selector
+    // (by weapon type) of single-play clips, in a synchronised blender;
+    // "Unequip_Out" at the clip's end.
+    let unequip = clip(
+        "Unequip",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::SinglePlay,
+        vec![ClipTrigger {
+            local_time: 0.0,
+            event: 0,
+            relative_to_end: true,
+        }],
+    );
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "Unequip", 1, vec![on(0, 1)]),
+                state(1, "Idle", 5, vec![]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let standing = node(
+        "hkbStateMachine",
+        "Standing",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![state(0, "Standing", 3, vec![])],
+            wildcard: vec![],
+        }),
+    );
+    let selector = node(
+        "hkbManualSelectorGenerator",
+        "Pick",
+        NodeKind::Selector {
+            generators: vec![Some(4), Some(4)],
+            selected: 0,
+        },
+    );
+    let p = bare(
+        vec![
+            root,
+            sync_blender(vec![child(2, 1.0)]),
+            standing,
+            selector,
+            unequip,
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        vec!["Unequip_Out".into()],
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    for _ in 0..21 {
+        a.update(&p, 0.05);
+    }
+    a.update(&p, 0.0);
+    assert_eq!(a.active_states(&p), ["Idle"], "{:?}", a.clips());
+}
+
+#[test]
 fn variable_and_event_ids_never_wrap() {
     let variables: Vec<Variable> = (0..70_000)
         .map(|i| Variable {

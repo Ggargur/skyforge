@@ -32,12 +32,14 @@
 //! [`Transform::rotation_matrix`] / [`rotation_matrix`] do exactly that. The
 //! Z sign is checked against vanilla door teleports in the real-data tests.
 
+pub mod actor_stats;
 pub mod actors;
 mod cells;
 mod error;
 mod exterior;
 mod index;
 mod scene;
+pub mod settings;
 pub mod sky;
 #[cfg(any(test, feature = "testutil"))]
 pub mod testutil;

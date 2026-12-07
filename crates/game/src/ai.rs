@@ -540,6 +540,8 @@ pub struct CellActor {
     /// Placed dead ("starts dead"): it runs only once the runtime has it
     /// alive (a resurrection); without a runtime, never.
     pub starts_dead: bool,
+    /// What it fights with and wears ([`crate::combat`]).
+    pub gear: crate::combat::Gear,
 }
 
 impl CellActor {
@@ -553,6 +555,7 @@ impl CellActor {
             recipe: None,
             home: None,
             starts_dead: false,
+            gear: crate::combat::Gear::default(),
         }
     }
 }
@@ -611,6 +614,10 @@ impl CellAi {
                     places,
                     home,
                     starts_dead: a.flags.starts_dead,
+                    gear: crate::combat::Gear {
+                        weapon: a.appearance.weapon.clone(),
+                        armor: a.appearance.armor.clone(),
+                    },
                     spec,
                 }
             })
@@ -935,6 +942,8 @@ pub struct AiDriver {
     departed: Vec<GlobalFormId>,
     /// Foot events of the actors near the player, until taken.
     footsteps: Vec<Footstep>,
+    /// The fights ([`crate::combat`]); they run when a runtime is given.
+    pub combat: crate::combat::Combat,
 }
 
 impl AiDriver {
@@ -950,6 +959,7 @@ impl AiDriver {
             animate_frame: 0,
             departed: Vec::new(),
             footsteps: Vec::new(),
+            combat: crate::combat::Combat::default(),
         }
     }
 
@@ -969,15 +979,23 @@ impl AiDriver {
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
         for a in c.actors {
-            self.add_actor(a.spec, a.scale, a.project);
+            self.add_actor(a.spec, a.scale, a.project, a.gear);
         }
     }
 
     /// Runs `spec` drawn at `scale`, played through `project` when it has
-    /// one ([`crate::animation`]); an actor already running keeps its
-    /// package, procedure, position and graph, and takes the new scale and
-    /// capsule.
-    pub fn add_actor(&mut self, spec: ActorSpec, scale: f32, project: Option<Arc<Project>>) {
+    /// one ([`crate::animation`]), fighting with `gear`
+    /// ([`crate::combat`]); an actor already running keeps its package,
+    /// procedure, position and graph, and takes the new scale, capsule and
+    /// gear.
+    pub fn add_actor(
+        &mut self,
+        spec: ActorSpec,
+        scale: f32,
+        project: Option<Arc<Project>>,
+        gear: crate::combat::Gear,
+    ) {
+        self.combat.set_gear(spec.reference, gear);
         let old = self.scales.insert(spec.reference, scale);
         let key = self
             .keys
@@ -1018,6 +1036,7 @@ impl AiDriver {
         self.scales.remove(&reference);
         self.keys.remove(&reference);
         self.animators.remove(&reference);
+        self.combat.forget(reference);
     }
 
     /// Draw scale of a running actor.
@@ -1059,6 +1078,7 @@ impl AiDriver {
             self.scales.remove(r);
             self.keys.remove(r);
             self.animators.remove(r);
+            self.combat.forget(*r);
             self.refs.forget(*r);
         }
     }
@@ -1082,6 +1102,14 @@ impl AiDriver {
             for a in rt.take_package_evaluations() {
                 self.ai.evaluate_package(a);
             }
+            self.combat.think(
+                &mut self.ai,
+                &mut self.animators,
+                &self.scales,
+                rt,
+                f.player,
+                f.dt,
+            );
         }
         let mut host = GameHost {
             world: f.world,
@@ -1101,10 +1129,13 @@ impl AiDriver {
             },
             &mut host,
         );
+        self.animate(f.dt, f.player);
         if let Some(rt) = runtime {
             send_package_events(rt, &events);
+            self.combat
+                .resolve(&self.ai, &self.animators, &self.scales, rt, f.player);
+            self.combat.send_pending(&mut self.animators);
         }
-        self.animate(f.dt, f.player);
         (events, stats)
     }
 
@@ -1158,6 +1189,31 @@ impl AiDriver {
     /// The graph of a running actor.
     pub fn animator(&self, reference: GlobalFormId) -> Option<&Animator> {
         self.animators.get(&reference)
+    }
+
+    /// Weapons drawn or put away since the last call, by draw key.
+    pub fn take_weapon_changes(&mut self) -> Vec<(&str, bool)> {
+        let changes = self.combat.take_weapon_changes();
+        changes
+            .into_iter()
+            .filter_map(|(r, drawn)| Some((self.keys.get(&r)?.as_str(), drawn)))
+            .collect()
+    }
+
+    /// The player swings at whoever stands in front of it (see
+    /// [`crate::combat::Combat::player_attack`]).
+    pub fn player_attack(
+        &mut self,
+        rt: &mut Runtime,
+        feet: Vec3,
+        yaw: f32,
+        power: bool,
+    ) -> Option<crate::combat::Blow> {
+        let blow = self
+            .combat
+            .player_attack(&self.ai, &self.scales, rt, feet, yaw, power);
+        self.combat.send_pending(&mut self.animators);
+        blow
     }
 
     /// Each actor's draw key, transform and the clips its graph plays

@@ -97,6 +97,8 @@ struct ResidentShape {
     name: Option<Arc<str>>,
     /// Its model's root node name ([`crate::Model::root`]).
     root: Option<Arc<str>>,
+    /// A weapon's scabbard ([`crate::model::ModelShape::scabbard`]).
+    scabbard: bool,
 }
 
 /// Whether any of `actors` wears the model `key` (normalised path).
@@ -118,6 +120,18 @@ fn attached_node(root: Option<&str>, skeleton: &Skeleton) -> Option<usize> {
     skeleton.index.get(root?).copied()
 }
 
+/// A skeleton node by lowercase name and its rest node-to-root
+/// transform (identity when the skeleton lacks it).
+fn rest_node(name: Option<&str>, skeleton: &Skeleton) -> (Option<usize>, Mat4) {
+    let node = attached_node(name, skeleton);
+    let xf = name
+        .filter(|_| node.is_some())
+        .and_then(|n| skeleton.bones.get(n))
+        .copied()
+        .unwrap_or(Mat4::IDENTITY);
+    (node, xf)
+}
+
 /// An unskinned actor draw: its shape's local transform and model-space
 /// centre, the skeleton node it hangs from and that node's last
 /// node-to-root transform.
@@ -127,6 +141,8 @@ struct StaticLocal {
     center: Vec3,
     node: Option<usize>,
     node_xf: Mat4,
+    /// A weapon blade: its node and rest transform sheathed and drawn.
+    weapon: Option<[(Option<usize>, Mat4); 2]>,
 }
 
 impl StaticLocal {
@@ -480,6 +496,8 @@ pub struct Scene {
     static_local: Vec<StaticLocal>,
     /// A driven actor moved or changed clips since the last posing.
     motion_dirty: bool,
+    /// Actors (by key) whose weapon is in hand.
+    weapons_drawn: HashSet<String>,
 }
 
 impl Scene {
@@ -578,6 +596,7 @@ impl Scene {
             skinned_local: Vec::new(),
             static_local: Vec::new(),
             motion_dirty: false,
+            weapons_drawn: HashSet::new(),
         }
     }
 
@@ -662,6 +681,7 @@ impl Scene {
             self.actors_dirty = true;
             let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
             self.motion.retain(|k, _| live.contains(k.as_str()));
+            self.weapons_drawn.retain(|k| live.contains(k.as_str()));
             // Their skeletons and behavior projects are dropped at the next
             // update if no actor uses them by then (a death is a remove and
             // an add in one frame: the rig stays).
@@ -725,6 +745,39 @@ impl Scene {
         }
         self.motion.insert(key, (transform, pose));
         self.motion_dirty = true;
+    }
+
+    /// Moves the weapon of the actor `key` between its sheath and its hand
+    /// (see [`crate::WeaponAttach`]); the scabbard stays. Costs a write
+    /// per weapon draw; the next posing places it on the animated node.
+    pub fn set_actor_weapon_drawn(&mut self, key: &str, drawn: bool) {
+        let key = normalize_path(key);
+        let changed = if drawn {
+            self.weapons_drawn.insert(key.clone())
+        } else {
+            self.weapons_drawn.remove(&key)
+        };
+        if !changed {
+            return;
+        }
+        let Some(a) = self.posed_index.get(&key).and_then(|&i| self.posed.get(i)) else {
+            return;
+        };
+        for k in a.statics.clone() {
+            if let (Some(item), Some(l)) =
+                (self.actor_static.get_mut(k), self.static_local.get_mut(k))
+                && let Some(w) = l.weapon
+            {
+                (l.node, l.node_xf) = w[usize::from(drawn)];
+                l.place(item, a.transform);
+            }
+        }
+        self.motion_dirty = true;
+    }
+
+    /// Whether the actor `key` holds its weapon drawn.
+    pub fn actor_weapon_drawn(&self, key: &str) -> bool {
+        self.weapons_drawn.contains(&normalize_path(key))
     }
 
     /// Skinned draws of the actors (see [`crate::actor`]).
@@ -824,19 +877,26 @@ impl Scene {
                 for s in shapes {
                     let center = xf.transform_point3(s.center);
                     let Some(skin) = &s.skin else {
-                        // Hung from its skeleton node, at rest until posed.
-                        let node = attached_node(s.root.as_deref(), &skel);
+                        // Hung from its skeleton node, at rest until posed;
+                        // a weapon from its sheath or hand node.
+                        let drawn = self.weapons_drawn.contains(key);
+                        let weapon = part.attach.as_ref().filter(|_| !s.scabbard).map(|a| {
+                            [
+                                rest_node(Some(&a.sheathed), &skel),
+                                rest_node(Some(&a.drawn), &skel),
+                            ]
+                        });
+                        let (node, node_xf) = match (&part.attach, weapon) {
+                            (_, Some(w)) => w[usize::from(drawn)],
+                            (Some(a), None) => rest_node(Some(&a.sheathed), &skel),
+                            (None, None) => rest_node(s.root.as_deref(), &skel),
+                        };
                         let l = StaticLocal {
                             local: s.local,
                             center: s.center,
                             node,
-                            node_xf: s
-                                .root
-                                .as_deref()
-                                .filter(|_| node.is_some())
-                                .and_then(|r| skel.bones.get(r))
-                                .copied()
-                                .unwrap_or(Mat4::IDENTITY),
+                            node_xf,
+                            weapon,
                         };
                         let mut item = DrawItem {
                             mesh: s.mesh,
@@ -1442,6 +1502,7 @@ impl Scene {
                 source: Arc::new(s.material.clone()),
                 name: s.name.as_deref().map(Arc::from),
                 root: model.root.as_deref().map(Arc::from),
+                scabbard: s.scabbard,
             });
         }
         if let Some(b) = model.bounds {
@@ -1564,6 +1625,7 @@ mod tests {
                 material: Default::default(),
                 name: None,
                 sky: None,
+                scabbard: false,
                 skin: Some(ShapeSkin {
                     vertices: vec![bytemuck::Zeroable::zeroed()],
                     ..ShapeSkin::default()
@@ -1632,6 +1694,7 @@ mod tests {
             center: Vec3::ZERO,
             node: Some(3),
             node_xf: Mat4::from_translation(Vec3::new(0.0, 10.0, 100.0)),
+            weapon: None,
         };
         let mut item = DrawItem {
             mesh: MeshId(0),
@@ -1650,6 +1713,34 @@ mod tests {
             Vec3::new(501.0, 10.0, 100.0)
         );
         assert_eq!(item.center, Vec3::new(500.0, 10.0, 100.0));
+    }
+
+    /// A weapon hangs from its sheath node until drawn, then from the
+    /// hand; its scabbard stays on the body.
+    #[test]
+    fn weapons_hang_sheathed_or_in_hand() {
+        use crate::actor::WeaponAttach;
+        let a = WeaponAttach::for_animation_type(1).expect("sword");
+        assert_eq!(a.node(false, false), "weaponsword");
+        assert_eq!(a.node(false, true), "weapon");
+        assert_eq!(a.node(true, true), "weaponsword", "scabbard");
+        let back = WeaponAttach::for_animation_type(6).expect("warhammer");
+        assert_eq!(back.sheathed, "weaponback");
+        let staff = WeaponAttach::for_animation_type(8).expect("staff");
+        assert_eq!(staff.sheathed, "weaponstaff");
+        assert_eq!(WeaponAttach::for_animation_type(0), None);
+        let mut skel = Skeleton::default();
+        skel.index.insert("weapon".into(), 4);
+        skel.bones
+            .insert("weapon".into(), Mat4::from_translation(Vec3::Z));
+        assert_eq!(
+            rest_node(Some("weapon"), &skel),
+            (Some(4), Mat4::from_translation(Vec3::Z))
+        );
+        assert_eq!(
+            rest_node(Some("weaponsword"), &skel),
+            (None, Mat4::IDENTITY)
+        );
     }
 
     #[test]

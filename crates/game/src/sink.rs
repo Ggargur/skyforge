@@ -60,6 +60,10 @@ pub trait SceneSink {
     /// Draws the actor `key` ([`crate::adapt::actor_key`]) at `transform`,
     /// posed by `pose` (the AI moving it). Nothing by default.
     fn set_actor_motion(&mut self, _key: &str, _transform: Mat4, _pose: Option<ClipMix>) {}
+
+    /// Puts the weapon of the actor `key` in its hand (`drawn`) or back in
+    /// its sheath. Nothing by default.
+    fn set_actor_weapon_drawn(&mut self, _key: &str, _drawn: bool) {}
 }
 
 /// Removes from `scene` one instance per entry of `refs` with that model
@@ -147,6 +151,10 @@ impl SceneSink for Scene {
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         Scene::set_actor_motion(self, key, transform, pose);
     }
+
+    fn set_actor_weapon_drawn(&mut self, key: &str, drawn: bool) {
+        Scene::set_actor_weapon_drawn(self, key, drawn);
+    }
 }
 
 /// A scene that only remembers what it was given.
@@ -178,6 +186,8 @@ pub struct RecordingScene {
     /// Calls of [`SceneSink::remove_references`] (each may scan the whole
     /// scene in the real one).
     pub removal_calls: usize,
+    /// Actors whose weapon is drawn ([`SceneSink::set_actor_weapon_drawn`]).
+    pub weapons_drawn: HashSet<String>,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
 }
@@ -268,5 +278,13 @@ impl SceneSink for RecordingScene {
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         self.motions.insert(key.to_owned(), (transform, pose));
+    }
+
+    fn set_actor_weapon_drawn(&mut self, key: &str, drawn: bool) {
+        if drawn {
+            self.weapons_drawn.insert(key.to_owned());
+        } else {
+            self.weapons_drawn.remove(key);
+        }
     }
 }

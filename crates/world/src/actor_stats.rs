@@ -1,0 +1,297 @@
+//! What an NPC fights with: its base actor values (health, magicka,
+//! stamina, skills, regeneration) and the weapon it equips, from its
+//! `NPC_` (through the template chain), `RACE` and `CLAS`.
+//!
+//! # Rules (UESP "Skyrim:Classes", "Skyrim:Health", "Skyrim:Stamina")
+//!
+//! * **Templates.** Level, attributes, skills and class come from the NPC
+//!   the "Use Stats" template flag names; aggression and confidence from
+//!   "Use AI Data"; factions from "Use Factions"; the weapon from "Use
+//!   Inventory" (like the worn armor, [`crate::actors`]).
+//! * **Auto-calculated NPCs** (`ACBS` flag 0x10):
+//!   * attributes: the race's starting value plus the `ACBS` offset, plus
+//!     `10 × (level − 1)` points shared by the class's attribute weights
+//!     ([`attribute_points`], UESP's procedure), plus `5 × (level − 1)`
+//!     health;
+//!   * skills: 15, plus the race's skill boost, plus `round((level − 1) ×
+//!     8 × weight / sum of weights)`, at most 100 ([`skill_points`]).
+//! * **Other NPCs**: the `DNAM` skills, and the `DNAM` attribute plus the
+//!   `ACBS` offset. TODO(unverified): whether `DNAM` already holds the
+//!   race's starting value (it is taken to).
+//! * **Regeneration**: the race's `DATA` rates (`HealRate` 0.7,
+//!   `StaminaRate` 5 and `MagickaRate` 3 for the playable races).
+//! * **Weapon** (TODO(unverified): the original's choice is not
+//!   documented): of the melee weapons in the outfit and the inventory
+//!   (leveled items rolled like armor), the one with the highest base
+//!   damage, then value, then the first. Bows, crossbows and staffs are
+//!   left for archery and magic.
+//! * **DNAM skill offsets** are added to auto-calculated skills.
+//!   TODO(unverified).
+
+use sky_loadorder::GlobalFormId;
+use sky_records::actors::template_flags;
+use sky_records::actors::{ActorBase, AiData, SKILL_COUNT};
+
+use crate::actors::{
+    ActorRecords, AppearanceError, EquippedWeapon, Form, NpcInfo, WeaponInfo, items_of,
+    template_source,
+};
+
+/// A skill's value at level 1 before racial boosts (UESP "Skyrim:Classes").
+pub const SKILL_BASE: f32 = 15.0;
+/// Skills never go past this.
+pub const SKILL_MAX: f32 = 100.0;
+/// Health an NPC gains per level besides its attribute points.
+pub const HEALTH_PER_LEVEL: u32 = 5;
+/// Attribute points per level shared by the class weights.
+pub const ATTRIBUTE_POINTS_PER_LEVEL: u32 = 10;
+/// Skill points per level shared by the class weights.
+pub const SKILL_POINTS_PER_LEVEL: u32 = 8;
+/// `ACBS` flag: the stats are auto-calculated from the class.
+pub const ACBS_AUTO_CALC: u32 = 0x10;
+/// `ACBS` flag: the level is a multiplier (times 1000) of the player's.
+pub const ACBS_PC_LEVEL_MULT: u32 = 0x80;
+/// The first skill's actor value index (One-handed).
+pub const FIRST_SKILL_AV: u32 = 6;
+
+/// Weapon animation types an NPC fights with in melee (see
+/// [`WeaponInfo::animation_type`]).
+pub fn is_melee(animation_type: u8) -> bool {
+    animation_type <= 6
+}
+
+/// An NPC's base actor values.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BaseStats {
+    pub level: u16,
+    pub health: f32,
+    pub magicka: f32,
+    pub stamina: f32,
+    /// In the `DNAM` / [`SKILL_COUNT`] order.
+    pub skills: [f32; SKILL_COUNT],
+    /// Percent of the maximum regenerated per second.
+    pub health_rate: f32,
+    pub magicka_rate: f32,
+    pub stamina_rate: f32,
+    pub unarmed_damage: f32,
+    pub unarmed_reach: f32,
+    /// The class's `Bleedout Default` (0: none).
+    pub bleedout_default: f32,
+    pub ai: AiData,
+    pub race: Option<GlobalFormId>,
+    pub class: Option<GlobalFormId>,
+    pub combat_style: Option<GlobalFormId>,
+    /// Faction and rank.
+    pub factions: Vec<(GlobalFormId, i8)>,
+    /// `ACBS` flags of the stats NPC.
+    pub flags: u32,
+}
+
+/// An `ACBS` level: the level field, or with [`ACBS_PC_LEVEL_MULT`] the
+/// multiplier (thousandths) times `player_level`, at least the minimum,
+/// at most the maximum when there is one, and at least 1.
+pub fn level_of(acbs: &ActorBase, player_level: u16) -> u16 {
+    if acbs.flags & ACBS_PC_LEVEL_MULT == 0 {
+        return acbs.level.max(1);
+    }
+    let scaled = (u32::from(player_level) * u32::from(acbs.level) / 1000) as u16;
+    let mut level = scaled.max(acbs.calc_min_level);
+    if acbs.calc_max_level > 0 {
+        level = level.min(acbs.calc_max_level);
+    }
+    level.max(1)
+}
+
+/// Health, magicka and stamina points from `10 × (level − 1)` shared by
+/// `weights` (UESP "Skyrim:Classes"): the attribute of the highest weight
+/// first (ties: health, then magicka, then stamina) takes its share of
+/// the total rounded down, the next its share of what is left among the
+/// two remaining, the last the rest. No weights: no points.
+pub fn attribute_points(level: u16, weights: [u8; 3]) -> [u32; 3] {
+    let mut total = ATTRIBUTE_POINTS_PER_LEVEL * u32::from(level.saturating_sub(1));
+    let mut order = [0usize, 1, 2];
+    order.sort_by_key(|&i| std::cmp::Reverse(weights[i]));
+    let mut out = [0u32; 3];
+    if weights.iter().all(|&w| w == 0) {
+        return out;
+    }
+    for (k, &i) in order.iter().enumerate() {
+        let rest: u32 = order[k..].iter().map(|&j| u32::from(weights[j])).sum();
+        let share = if k == 2 || rest == 0 {
+            total
+        } else {
+            total * u32::from(weights[i]) / rest
+        };
+        out[i] = share;
+        total -= share;
+    }
+    out
+}
+
+/// Skill points of a level from the class's skill weights: `round((level
+/// − 1) × 8 × weight / sum)` each (UESP "Skyrim:Classes").
+pub fn skill_points(level: u16, weights: &[u8; SKILL_COUNT]) -> [f32; SKILL_COUNT] {
+    let total = (SKILL_POINTS_PER_LEVEL * u32::from(level.saturating_sub(1))) as f32;
+    let sum: u32 = weights.iter().map(|&w| u32::from(w)).sum();
+    let mut out = [0.0; SKILL_COUNT];
+    if sum == 0 {
+        return out;
+    }
+    for (o, &w) in out.iter_mut().zip(weights) {
+        *o = (total * f32::from(w) / sum as f32).round();
+    }
+    out
+}
+
+/// The base actor values of the actor with base `base` placed as `seed`
+/// (leveled lists picked like its appearance), at `player_level`.
+pub fn base_stats(
+    db: &impl ActorRecords,
+    base: GlobalFormId,
+    seed: u64,
+    player_level: u16,
+) -> Result<BaseStats, AppearanceError> {
+    let (_, stats_npc) = template_source(db, base, template_flags::STATS, seed)?;
+    let (_, traits) = template_source(db, base, template_flags::TRAITS, seed)?;
+    let (_, ai_npc) = template_source(db, base, template_flags::AI_DATA, seed)?;
+    let (_, faction_npc) = template_source(db, base, template_flags::FACTIONS, seed)?;
+    let race_data = traits.race.and_then(|r| match db.form(r) {
+        Some(Form::Race(r)) => r.data,
+        _ => None,
+    });
+    let class = stats_npc.class.and_then(|c| match db.form(c) {
+        Some(Form::Class(c)) => Some(c),
+        _ => None,
+    });
+    let acbs = stats_npc.acbs.unwrap_or_default();
+    let level = level_of(&acbs, player_level);
+    let rd = race_data.unwrap_or_default();
+    let dnam = stats_npc.stats.unwrap_or_default();
+    let mut skills = [0.0f32; SKILL_COUNT];
+    let (health, magicka, stamina);
+    if acbs.flags & ACBS_AUTO_CALC != 0 {
+        let attr = class.map_or([0; 3], |c| attribute_points(level, c.attribute_weights));
+        let points = class.map_or([0.0; SKILL_COUNT], |c| {
+            skill_points(level, &c.skill_weights)
+        });
+        for (i, s) in skills.iter_mut().enumerate() {
+            let boost = rd
+                .skill_boosts
+                .iter()
+                .find(|(av, _)| u32::from(*av) == FIRST_SKILL_AV + i as u32)
+                .map_or(0.0, |b| f32::from(b.1));
+            *s = (SKILL_BASE + boost + points[i] + f32::from(dnam.skill_offsets[i])).min(SKILL_MAX);
+        }
+        let per_level = (HEALTH_PER_LEVEL * u32::from(level.saturating_sub(1))) as f32;
+        health = rd.starting_health + f32::from(acbs.health_offset) + attr[0] as f32 + per_level;
+        magicka = rd.starting_magicka + f32::from(acbs.magicka_offset) + attr[1] as f32;
+        stamina = rd.starting_stamina + f32::from(acbs.stamina_offset) + attr[2] as f32;
+    } else {
+        for (s, &v) in skills.iter_mut().zip(&dnam.skill_values) {
+            *s = f32::from(v);
+        }
+        health = f32::from(dnam.health) + f32::from(acbs.health_offset);
+        magicka = f32::from(dnam.magicka) + f32::from(acbs.magicka_offset);
+        stamina = f32::from(dnam.stamina) + f32::from(acbs.stamina_offset);
+    }
+    Ok(BaseStats {
+        level,
+        health: health.max(1.0),
+        magicka: magicka.max(0.0),
+        stamina: stamina.max(0.0),
+        skills,
+        health_rate: rd.health_regen,
+        magicka_rate: rd.magicka_regen,
+        stamina_rate: rd.stamina_regen,
+        unarmed_damage: rd.unarmed_damage,
+        unarmed_reach: rd.unarmed_reach,
+        bleedout_default: class.map_or(0.0, |c| c.bleedout_default),
+        ai: ai_npc.ai.unwrap_or_default(),
+        race: traits.race,
+        class: stats_npc.class,
+        combat_style: stats_npc.combat_style,
+        factions: faction_npc.factions,
+        flags: acbs.flags,
+    })
+}
+
+/// The melee weapon an NPC whose inventory comes from `stock` equips
+/// (see the module docs).
+pub fn pick_weapon(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Option<EquippedWeapon> {
+    let mut items = Vec::new();
+    if let Some(Form::Outfit(list)) = stock.outfit.and_then(|o| db.form(o)) {
+        for item in list {
+            items_of(db, item, seed, 0, &mut items);
+        }
+    }
+    for &(item, count) in &stock.inventory {
+        if count > 0 {
+            items_of(db, item, seed, 0, &mut items);
+        }
+    }
+    let mut best: Option<(GlobalFormId, WeaponInfo)> = None;
+    for (id, f) in items {
+        let Form::Weapon(w) = f else {
+            continue;
+        };
+        if !is_melee(w.animation_type) || w.animation_type == 0 {
+            continue;
+        }
+        let better = best
+            .as_ref()
+            .is_none_or(|(_, b)| (w.damage, w.value) > (b.damage, b.value));
+        if better {
+            best = Some((id, w));
+        }
+    }
+    best.map(|(form, info)| EquippedWeapon { form, info })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attribute_points_follow_uesps_beggar() {
+        // Level 8, weights 1/1/1: health 23, magicka 23, stamina 24.
+        assert_eq!(attribute_points(8, [1, 1, 1]), [23, 23, 24]);
+        // The highest weight goes first; stamina takes the rest.
+        assert_eq!(attribute_points(11, [1, 0, 2]), [34, 0, 66]);
+        assert_eq!(attribute_points(1, [3, 2, 1]), [0, 0, 0]);
+        assert_eq!(attribute_points(9, [0, 0, 0]), [0, 0, 0]);
+        // Ties: health before magicka before stamina.
+        assert_eq!(attribute_points(4, [2, 1, 2]), [12, 6, 12]);
+    }
+
+    #[test]
+    fn skill_points_round_each_share() {
+        let mut w = [0u8; SKILL_COUNT];
+        w[0] = 3;
+        w[3] = 1;
+        w[5] = 2;
+        // Level 10: 72 points; 36, 12, 24.
+        let p = skill_points(10, &w);
+        assert_eq!((p[0], p[3], p[5]), (36.0, 12.0, 24.0));
+        assert_eq!(p.iter().sum::<f32>(), 72.0);
+        assert_eq!(skill_points(10, &[0; SKILL_COUNT]), [0.0; SKILL_COUNT]);
+    }
+
+    #[test]
+    fn levels_scale_with_the_player_between_bounds() {
+        let fixed = ActorBase {
+            level: 6,
+            ..ActorBase::default()
+        };
+        assert_eq!(level_of(&fixed, 30), 6);
+        let scaled = ActorBase {
+            flags: ACBS_PC_LEVEL_MULT,
+            level: 1500,
+            calc_min_level: 3,
+            calc_max_level: 20,
+            ..ActorBase::default()
+        };
+        assert_eq!(level_of(&scaled, 1), 3);
+        assert_eq!(level_of(&scaled, 10), 15);
+        assert_eq!(level_of(&scaled, 40), 20);
+    }
+}

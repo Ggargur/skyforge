@@ -69,6 +69,22 @@ fn acbs(flags: u32, level: u16, calc_min: u16, calc_max: u16) -> Vec<u8> {
     sub(b"ACBS", &d)
 }
 
+/// The guard's `DNAM` health (it is not auto-calculated).
+pub const GUARD_HEALTH: u16 = 120;
+
+/// `DNAM`: skills 20, `health`, magicka and stamina 50.
+fn dnam(health: u16) -> Vec<u8> {
+    let mut d = vec![20u8; 18];
+    d.extend([0u8; 18]);
+    for v in [health, 50, 50] {
+        d.extend(v.to_le_bytes());
+    }
+    d.extend([0u8; 2]);
+    d.extend(0f32.to_le_bytes());
+    d.extend([0u8; 4]);
+    sub(b"DNAM", &d)
+}
+
 fn snam(faction: u32, rank: i8) -> Vec<u8> {
     let mut d = faction.to_le_bytes().to_vec();
     d.extend([rank as u8, 0, 0, 0]);
@@ -134,6 +150,7 @@ pub fn plugin() -> Vec<u8> {
             edid("Guard"),
             // Protected: only the player kills it.
             acbs(0x800, 7, 1, 0),
+            dnam(GUARD_HEALTH),
             snam(FACT_A, 2),
             sub(b"SPLO", &u32s(&[SPELL])),
         ]

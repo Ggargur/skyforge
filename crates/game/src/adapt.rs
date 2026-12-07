@@ -134,7 +134,9 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                     })
                     .collect(),
                 variant: None,
+                attach: None,
             })
+            .chain(weapon_part(a))
             .collect(),
         skin_tone: a.skin_tone,
         hair_color: a.hair_color,
@@ -142,6 +144,19 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         animation: a.behavior.clone().map(|project| ActorAnimation { project }),
         dead: false,
     }
+}
+
+/// The equipped weapon as a part hung from its sheath node (see
+/// [`sky_render::WeaponAttach`]); None without a weapon model.
+fn weapon_part(a: &Appearance) -> Option<ActorPart> {
+    let w = a.weapon.as_ref()?;
+    Some(ActorPart {
+        model: w.info.model.clone()?,
+        attach: Some(sky_render::WeaponAttach::for_animation_type(
+            w.info.animation_type,
+        )?),
+        ..ActorPart::default()
+    })
 }
 
 /// Placement of an actor: the reference's, scaled by the actor's height.
@@ -507,8 +522,24 @@ mod tests {
             skin_tone: Some([0.4, 0.3, 0.2]),
             hair_color: Some([0.9, 0.8, 0.1]),
             face_morphs: None,
+            weapon: Some(sky_world::actors::EquippedWeapon {
+                form: GlobalFormId(9),
+                info: sky_world::actors::WeaponInfo {
+                    model: Some("meshes/weapons/iron/longsword.nif".into()),
+                    animation_type: 1,
+                    ..Default::default()
+                },
+            }),
+            armor: Vec::new(),
         };
         let r = actor_recipe(&ap);
+        // The weapon hangs from its sheath.
+        let sword = r.parts.last().expect("weapon part");
+        assert_eq!(sword.model, "meshes/weapons/iron/longsword.nif");
+        assert_eq!(
+            sword.attach.as_ref().map(|a| a.sheathed.as_str()),
+            Some("weaponsword")
+        );
         assert_eq!(r.skin_tone, Some([0.4, 0.3, 0.2]));
         assert_eq!(r.hair_color, Some([0.9, 0.8, 0.1]));
         assert_eq!(r.parts[0].textures, [(0, "textures/eye.dds".to_owned())]);

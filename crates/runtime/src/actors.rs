@@ -73,6 +73,13 @@ pub(crate) struct ActorData {
     /// Actors scripts asked to re-evaluate their package
     /// (`EvaluatePackage`), oldest first, without repeats.
     pub evaluate: Vec<GlobalFormId>,
+    /// Actor values by actor (the player included), made on first use
+    /// (`actor_values.rs`).
+    pub values: HashMap<GlobalFormId, crate::actor_values::ActorValues>,
+    /// Who fights whom, and the scripts' combat requests.
+    pub combat: crate::actor_values::CombatData,
+    /// Game settings the actor values follow, read by `Runtime::new`.
+    pub settings: crate::actor_values::AvSettings,
 }
 
 impl State {
@@ -142,12 +149,23 @@ impl State {
     /// The mutable state of actor `id`; None when it is not an actor.
     fn actor_state(&mut self, id: GlobalFormId) -> Option<&mut ActorState> {
         if !self.actors.states.contains_key(&id) {
-            let base = self.actor_base(id)?;
+            let base = if id == self.player {
+                self.player_base
+            } else {
+                self.actor_base(id)?
+            };
             let npc = self.npc_info(base);
+            // Factions through the "Use Factions" template chain (leveled
+            // lists picked as for the actor's appearance).
+            let world = self.world.clone();
+            let factions = match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
+                Ok(s) => s.factions,
+                Err(_) => npc.factions.clone(),
+            };
             self.actors.states.insert(
                 id,
                 ActorState {
-                    factions: npc.factions.iter().copied().collect(),
+                    factions: factions.into_iter().collect(),
                     spells: npc.spells.iter().copied().collect(),
                     perks: Vec::new(),
                 },
@@ -166,6 +184,46 @@ impl State {
     }
 
     // --------------------------------------------------------- factions
+
+    /// The factions `actor` (the player or a placed actor) is a member
+    /// of, with ranks.
+    pub fn actor_factions(&mut self, actor: GlobalFormId) -> Vec<(GlobalFormId, i8)> {
+        self.actor_state(actor)
+            .map(|a| {
+                a.factions
+                    .iter()
+                    .filter(|(_, r)| **r >= 0)
+                    .map(|(f, r)| (*f, *r))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// How `a` regards `b` by their factions: enemy when a faction of `a`
+    /// holds a faction of `b` as an enemy, else ally or friend when one
+    /// holds it so, else neutral; also friend when they share a faction.
+    /// TODO(unverified): how the original weighs mixed reactions.
+    pub fn actor_reaction(&mut self, a: GlobalFormId, b: GlobalFormId) -> u32 {
+        let fa = self.actor_factions(a);
+        let fb = self.actor_factions(b);
+        let mut best = REACTION_NEUTRAL;
+        for &(x, _) in &fa {
+            for &(y, _) in &fb {
+                let r = if x == y {
+                    REACTION_FRIEND
+                } else {
+                    self.faction_reaction(x, y).unwrap_or(REACTION_NEUTRAL)
+                };
+                if r == REACTION_ENEMY {
+                    return REACTION_ENEMY;
+                }
+                if r != REACTION_NEUTRAL {
+                    best = r;
+                }
+            }
+        }
+        best
+    }
 
     /// The actor's rank in `faction`; -1 when it is not a member.
     pub fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
@@ -457,6 +515,33 @@ impl State {
             self.aliases[i].kind == AliasKind::Reference && self.aliases[i].flags & alias != 0
         });
         Some(on_base || by_alias)
+    }
+
+    /// `Kill`: an essential actor survives (it bleeds out), and a
+    /// protected one unless the player is the killer. Returns whether the
+    /// actor died now; `OnDying` and `OnDeath` follow with the killer. A
+    /// dead actor leaves combat.
+    pub fn kill(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
+        if self.is_essential(actor).unwrap_or(false) {
+            return false;
+        }
+        if self.is_protected(actor).unwrap_or(false) && killer != Some(self.player) {
+            return false;
+        }
+        if !self.set_dead(actor, true) {
+            return false;
+        }
+        self.commands
+            .push_back(crate::state::Command::Died { actor, killer });
+        self.set_combat_target(actor, None);
+        // Health follows: a killed actor has none left.
+        if let Some(s) = self
+            .actor_values(actor)
+            .and_then(|v| v.entry(crate::actor_values::HEALTH))
+        {
+            s.damage = -s.maximum().max(0.0);
+        }
+        true
     }
 
     /// Sets whether `actor` is dead; returns whether that changed it (the

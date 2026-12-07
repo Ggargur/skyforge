@@ -371,3 +371,104 @@ fn hostile_actor_fields() {
     let l = rec(b"LVLN", 1, &[sub(b"LVLD", &[])]);
     assert!(Lvln::decode(body(&l), false).is_err(), "empty LVLD");
 }
+
+#[test]
+fn npc_stats_ai_data_and_combat_style() {
+    let mut dnam: Vec<u8> = (0..18).map(|i| 15 + i).collect();
+    dnam.extend((0..18).map(|i| i % 3));
+    for v in [50u16, 25, 75] {
+        dnam.extend(v.to_le_bytes());
+    }
+    dnam.extend([0, 0]);
+    dnam.extend(f(4096.0));
+    dnam.extend([1, 0, 0, 0]);
+    let mut aidt = vec![1u8, 3, 50, 0, 2, 1, 1, 0];
+    for v in [100u32, 200, 300] {
+        aidt.extend(v.to_le_bytes());
+    }
+    let n = rec(
+        b"NPC_",
+        0x1000,
+        &[
+            sub(b"DNAM", &dnam),
+            sub(b"AIDT", &aidt),
+            sub(b"ZNAM", &id(0x55)),
+        ],
+    );
+    let n = Npc::decode(body(&n), false).unwrap();
+    let s = n.stats.unwrap();
+    assert_eq!(s.skill_values[0], 15);
+    assert_eq!(s.skill_values[17], 32);
+    assert_eq!(s.skill_offsets[4], 1);
+    assert_eq!((s.health, s.magicka, s.stamina), (50, 25, 75));
+    assert_eq!(s.far_away_distance, 4096.0);
+    assert_eq!(s.geared_up_weapons, 1);
+    let a = n.ai_data.unwrap();
+    assert_eq!((a.aggression, a.confidence, a.energy), (1, 3, 50));
+    assert_eq!((a.mood, a.assistance), (2, 1));
+    assert!(a.aggro_radius_behavior);
+    assert_eq!((a.warn, a.warn_attack, a.attack), (100, 200, 300));
+    assert_eq!(n.combat_style, Some(FormRef(0x55)));
+    // Wrong sizes are errors.
+    let short = rec(b"NPC_", 1, &[sub(b"DNAM", &[0; 51])]);
+    assert!(Npc::decode(body(&short), false).is_err());
+    let short = rec(b"NPC_", 1, &[sub(b"AIDT", &[0; 19])]);
+    assert!(Npc::decode(body(&short), false).is_err());
+}
+
+#[test]
+fn class_weights() {
+    let mut data = vec![0u8; 4];
+    data.push(0xFF); // teaches nothing
+    data.push(50);
+    data.extend((0..18).map(|i| i as u8));
+    data.extend(f(0.1));
+    data.extend(3u32.to_le_bytes());
+    data.extend([2, 1, 3, 0]);
+    let c = rec(
+        b"CLAS",
+        0x77,
+        &[sub(b"EDID", &zs("CombatWarrior1H")), sub(b"DATA", &data)],
+    );
+    let c = Clas::decode(body(&c), false).unwrap();
+    assert_eq!(c.edid, "CombatWarrior1H");
+    let d = c.data.unwrap();
+    assert_eq!((d.teaches, d.max_training_level), (-1, 50));
+    assert_eq!(d.skill_weights[3], 3);
+    assert_eq!(d.bleedout_default, 0.1);
+    assert_eq!(d.voice_points, 3);
+    assert_eq!(d.attribute_weights, [2, 1, 3]);
+    let bad = rec(b"CLAS", 1, &[sub(b"DATA", &[0; 35])]);
+    assert!(Clas::decode(body(&bad), false).is_err());
+}
+
+#[test]
+fn race_regeneration_and_unarmed_fields() {
+    let mut data = vec![0u8; 16];
+    for v in [1.0f32, 1.0, 50.0, 50.0] {
+        data.extend(f(v));
+    }
+    data.extend(0u32.to_le_bytes());
+    for v in [50.0f32, 50.0, 50.0, 300.0, 1.0, 1.0, 1.0] {
+        data.extend(f(v));
+    }
+    data.extend(1u32.to_le_bytes()); // size
+    data.extend((-1i32).to_le_bytes());
+    data.extend((-1i32).to_le_bytes());
+    data.extend(f(0.25)); // injured
+    data.extend((-1i32).to_le_bytes());
+    for v in [0.7f32, 3.0, 5.0, 4.0, 96.0] {
+        data.extend(f(v));
+    }
+    data.resize(128, 0);
+    let r = rec(b"RACE", 1, &[sub(b"DATA", &data)]);
+    let d = Race::decode(body(&r), false).unwrap().data.unwrap();
+    assert_eq!(d.starting_health, 50.0);
+    assert_eq!(d.size, 1);
+    assert_eq!(d.injured_health_pct, 0.25);
+    assert_eq!(
+        (d.health_regen, d.magicka_regen, d.stamina_regen),
+        (0.7, 3.0, 5.0)
+    );
+    assert_eq!((d.unarmed_damage, d.unarmed_reach), (4.0, 96.0));
+}

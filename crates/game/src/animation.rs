@@ -228,6 +228,29 @@ impl Animator {
             .filter_map(|&e| self.project.events.get(usize::from(e)).map(String::as_str))
     }
 
+    /// Sends a graph event by name (combat: `WeapEquip`, `attackStart`,
+    /// `blockStart`...), taken in the next update; false when the graph
+    /// has no such event.
+    pub fn send_event(&mut self, name: &str) -> bool {
+        let p = &*self.project;
+        if p.event(name).is_none() {
+            return false;
+        }
+        self.instance.send_named(p, name);
+        true
+    }
+
+    /// Sets a graph variable by name (`iRightHandType`, `bAttached`...).
+    pub fn set_variable(&mut self, name: &str, value: f32) {
+        let p = &*self.project;
+        self.instance.set_named(p, name, value);
+    }
+
+    /// Whether the graph raised `name` in its last update.
+    pub fn raised(&self, name: &str) -> bool {
+        self.raised_events().any(|e| e.eq_ignore_ascii_case(name))
+    }
+
     /// Whether the graph holds a furniture pose (as last updated).
     pub fn posed(&self) -> bool {
         self.pose.is_some()

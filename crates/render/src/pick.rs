@@ -198,6 +198,7 @@ mod tests {
         };
         let model = Model {
             shapes: vec![ModelShape {
+                scabbard: false,
                 name: None,
                 mesh,
                 material: Material::water(),

@@ -1,0 +1,93 @@
+//! Game settings (`GMST`): the float ones, read by name.
+//!
+//! A read walks only the `GMST` top group of each plugin (a few thousand
+//! small records), in load order so later plugins win. It is still work:
+//! callers read the names they need together, once (at boot), and keep
+//! the values; [`World::settings_reads`] counts the reads.
+
+use std::sync::atomic::Ordering;
+
+use sky_esp::{Entry, Signature};
+
+use crate::World;
+
+/// The float settings `names` (editor ids, case-insensitive), in order;
+/// None for a name the load order does not set.
+pub fn float_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<f32>> {
+    world.settings_reads.fetch_add(1, Ordering::Relaxed);
+    let mut out = vec![None; names.len()];
+    for plugin in &world.plugins {
+        let Ok(Some(top)) = plugin.top_group(Signature(*b"GMST")) else {
+            continue;
+        };
+        for entry in top.entries() {
+            let Ok(Entry::Record(rec)) = entry else {
+                continue;
+            };
+            let Ok(data) = rec.data() else {
+                continue;
+            };
+            let mut at = None;
+            let mut value = None;
+            for s in sky_esp::Subrecords::new(&data).flatten() {
+                match &s.signature.0 {
+                    b"EDID" => {
+                        let edid = s.data.split(|&c| c == 0).next().unwrap_or_default();
+                        at = names
+                            .iter()
+                            .position(|n| n.as_bytes().eq_ignore_ascii_case(edid));
+                        if at.is_none() {
+                            break;
+                        }
+                    }
+                    b"DATA" => {
+                        value = s.data.get(..4).and_then(|b| <[u8; 4]>::try_from(b).ok());
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(i), Some(d)) = (at, value) {
+                out[i] = Some(f32::from_le_bytes(d));
+            }
+        }
+    }
+    out
+}
+
+impl World<'_> {
+    /// How many times [`float_settings`] read the settings.
+    pub fn settings_reads(&self) -> usize {
+        self.settings_reads.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_esp::testutil::{group, record, sub, tes4, zstr};
+
+    use super::*;
+    use crate::testutil::world_of;
+
+    fn gmst(id: u32, name: &str, v: f32) -> Vec<u8> {
+        let mut body = sub(b"EDID", &zstr(name));
+        body.extend(sub(b"DATA", &v.to_le_bytes()));
+        record(b"GMST", 0, id, &body)
+    }
+
+    #[test]
+    fn reads_float_settings_by_name_later_plugins_winning() {
+        let mut f = tes4(1, 2, &[], None);
+        let mut g = gmst(0x800, "fBlockMax", 0.7);
+        g.extend(gmst(0x801, "fBleedoutDefault", 0.15));
+        f.extend(group(*b"GMST", 0, &g));
+        let mut patch = tes4(0, 1, &["Test.esm"], None);
+        patch.extend(group(*b"GMST", 0, &gmst(0x800, "fBlockMax", 0.5)));
+        let world = world_of(vec![("Test.esm", f), ("Patch.esp", patch)]).expect("world");
+        assert_eq!(world.settings_reads(), 0);
+        assert_eq!(
+            float_settings(&world, &["fbleedoutdefault", "fBlockMax", "fNone"]),
+            [Some(0.15), Some(0.5), None]
+        );
+        assert_eq!(world.settings_reads(), 1);
+    }
+}

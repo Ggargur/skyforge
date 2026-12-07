@@ -1,0 +1,620 @@
+//! Actor values (health, magicka, stamina, skills, AI attributes and the
+//! rest) and combat state, per actor, as plain data.
+//!
+//! # Model (CK wiki `Actor.psc` docs, UESP)
+//!
+//! An actor value has a **base**, a **permanent** modifier
+//! (`ModActorValue`, `ForceActorValue`), a **temporary** modifier (magic
+//! effects; nothing sets it yet) and a **damage** modifier, never above 0
+//! (`DamageActorValue`, `RestoreActorValue`, hits). The current value
+//! (`GetActorValue`) is their sum; the maximum is the sum without the
+//! damage, and `GetActorValuePercentage` is current over maximum.
+//!
+//! Values are made on first use: an NPC's from its records
+//! ([`sky_world::actor_stats::base_stats`]: race, class, level, `DNAM`,
+//! `AIDT`), the player's from its base with health, magicka and stamina
+//! 100 (UESP "Skyrim:Attributes"). Names are case-insensitive; a name
+//! nobody set reads its default ([`default_value`]), 0 for most.
+//!
+//! # Health and death
+//!
+//! Damage that takes health to 0 or below kills the actor through the
+//! same path as `Kill` ([`State::kill`]): an essential actor, or a
+//! protected one hit by anyone but the player, does not die but bleeds
+//! out instead (health held at 0). Down, it gets back `fBleedoutRecover`
+//! of its maximum health a second (or its own rate when faster) and gets
+//! up at its class's `Bleedout Default` share of it, `fBleedoutDefault`
+//! when the class gives none. TODO(unverified): how those settings
+//! combine (and the `ACBS` bleedout override, unused) is inferred from
+//! their names and values.
+//!
+//! # Regeneration (UESP "Skyrim:Health", "Skyrim:Stamina",
+//! "Skyrim:Magicka")
+//!
+//! Per second: maximum × `HealRate` % × `HealRateMult` %; stamina and
+//! magicka alike with their rates. In combat an NPC's health regenerates
+//! × `fCombatHealthRegenRateMult` (0 in vanilla: not at all) and the
+//! player's × its `CombatHealthRegenMult` actor value (0.7); stamina and
+//! magicka × `fCombatStaminaRegenRateMult` and
+//! `fCombatMagickaRegenRateMult` (UESP's 5% → 1.75% and 3% → 0.99%). The
+//! settings are read from the load order ([`AvSettings`]). Dead actors do
+//! not regenerate. Stamina waits after it was spent: TODO(unverified) not
+//! modelled.
+
+use std::collections::{BTreeMap, HashMap};
+
+use sky_loadorder::GlobalFormId;
+use sky_world::actor_stats::{BaseStats, FIRST_SKILL_AV};
+
+use crate::state::{Command, State};
+
+/// Names of the actor values by index (the CK's actor value list, as
+/// Papyrus names them), lowercase. Index 6 to 23 are the skills.
+pub const NAMES: [&str; 45] = [
+    "aggression",
+    "confidence",
+    "energy",
+    "morality",
+    "mood",
+    "assistance",
+    "onehanded",
+    "twohanded",
+    "marksman",
+    "block",
+    "smithing",
+    "heavyarmor",
+    "lightarmor",
+    "pickpocket",
+    "lockpicking",
+    "sneak",
+    "alchemy",
+    "speechcraft",
+    "alteration",
+    "conjuration",
+    "destruction",
+    "illusion",
+    "restoration",
+    "enchanting",
+    "health",
+    "magicka",
+    "stamina",
+    "healrate",
+    "magickarate",
+    "staminarate",
+    "speedmult",
+    "inventoryweight",
+    "carryweight",
+    "critchance",
+    "meleedamage",
+    "unarmeddamage",
+    "mass",
+    "voicepoints",
+    "voicerate",
+    "damageresist",
+    "poisonresist",
+    "fireresist",
+    "electricresist",
+    "frostresist",
+    "magicresist",
+];
+
+pub const HEALTH: &str = "health";
+pub const MAGICKA: &str = "magicka";
+pub const STAMINA: &str = "stamina";
+/// The player's health regeneration multiplier in combat (UESP:
+/// `CombatHealthRegenMult` 0.7).
+pub const COMBAT_HEALTH_REGEN: f32 = 0.7;
+
+/// Game settings the actor values follow, from the load order (the
+/// vanilla values when it has none).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AvSettings {
+    /// `fCombatHealthRegenRateMult`: NPCs' health regeneration in combat.
+    pub combat_health_regen: f32,
+    /// `fCombatStaminaRegenRateMult`.
+    pub combat_stamina_regen: f32,
+    /// `fCombatMagickaRegenRateMult`.
+    pub combat_magicka_regen: f32,
+    /// `fBleedoutDefault`: health share to get up at, when the class has
+    /// none.
+    pub bleedout_default: f32,
+    /// `fBleedoutRecover`: health share regained a second while down.
+    pub bleedout_recover: f32,
+}
+
+impl Default for AvSettings {
+    fn default() -> Self {
+        AvSettings {
+            combat_health_regen: 0.0,
+            combat_stamina_regen: 0.35,
+            combat_magicka_regen: 0.33,
+            bleedout_default: 0.15,
+            bleedout_recover: 0.05,
+        }
+    }
+}
+
+impl AvSettings {
+    pub fn from_world(world: &sky_world::World<'_>) -> AvSettings {
+        let d = AvSettings::default();
+        let v = sky_world::settings::float_settings(
+            world,
+            &[
+                "fCombatHealthRegenRateMult",
+                "fCombatStaminaRegenRateMult",
+                "fCombatMagickaRegenRateMult",
+                "fBleedoutDefault",
+                "fBleedoutRecover",
+            ],
+        );
+        let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
+        AvSettings {
+            combat_health_regen: or(0, d.combat_health_regen),
+            combat_stamina_regen: or(1, d.combat_stamina_regen),
+            combat_magicka_regen: or(2, d.combat_magicka_regen),
+            bleedout_default: or(3, d.bleedout_default),
+            bleedout_recover: or(4, d.bleedout_recover),
+        }
+    }
+}
+/// Actor values one actor keeps at most (scripts can name any); past it
+/// new names are ignored.
+pub const MAX_VALUES: usize = 256;
+
+/// The canonical (lowercase) name of an actor value; `Archery` and
+/// `Speech` are the menu names of `Marksman` and `Speechcraft`.
+pub fn canonical(name: &str) -> String {
+    let n = name.trim().to_ascii_lowercase();
+    match n.as_str() {
+        "archery" => "marksman".to_owned(),
+        "speech" => "speechcraft".to_owned(),
+        _ => n,
+    }
+}
+
+/// What a name nobody set reads. TODO(unverified): the defaults besides
+/// the multipliers UESP gives (100%) and `CombatHealthRegenMult` (0.7).
+pub fn default_value(name: &str) -> f32 {
+    match name {
+        "speedmult" | "healratemult" | "magickaratemult" | "staminaratemult" => 100.0,
+        "combathealthregenmult" => COMBAT_HEALTH_REGEN,
+        "attackdamagemult" | "weaponspeedmult" => 1.0,
+        _ => 0.0,
+    }
+}
+
+/// One actor value.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AvState {
+    pub base: f32,
+    pub permanent: f32,
+    pub temporary: f32,
+    /// At most 0.
+    pub damage: f32,
+}
+
+impl AvState {
+    pub fn of(base: f32) -> AvState {
+        AvState {
+            base,
+            ..AvState::default()
+        }
+    }
+
+    pub fn current(&self) -> f32 {
+        self.base + self.permanent + self.temporary + self.damage
+    }
+
+    pub fn maximum(&self) -> f32 {
+        self.base + self.permanent + self.temporary
+    }
+}
+
+/// An actor's values: plain data, kept per reference.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActorValues {
+    /// By canonical name.
+    pub values: BTreeMap<String, AvState>,
+    /// Essential (or protected) at 0 health: down until it recovers.
+    pub bleeding_out: bool,
+    /// The class's `Bleedout Default`: the health share it gets up at
+    /// (0: `fBleedoutDefault`).
+    pub bleedout_default: f32,
+}
+
+impl ActorValues {
+    /// Values from an NPC's records.
+    pub fn from_stats(s: &BaseStats) -> ActorValues {
+        let mut v = BTreeMap::new();
+        let mut put = |n: &str, x: f32| {
+            v.insert(n.to_owned(), AvState::of(x));
+        };
+        put(HEALTH, s.health);
+        put(MAGICKA, s.magicka);
+        put(STAMINA, s.stamina);
+        put("healrate", s.health_rate);
+        put("magickarate", s.magicka_rate);
+        put("staminarate", s.stamina_rate);
+        put("unarmeddamage", s.unarmed_damage);
+        put("unarmedreach", s.unarmed_reach);
+        put("aggression", f32::from(s.ai.aggression));
+        put("confidence", f32::from(s.ai.confidence));
+        put("energy", f32::from(s.ai.energy));
+        put("morality", f32::from(s.ai.morality));
+        put("mood", f32::from(s.ai.mood));
+        put("assistance", f32::from(s.ai.assistance));
+        for (i, &x) in s.skills.iter().enumerate() {
+            put(NAMES[FIRST_SKILL_AV as usize + i], x);
+        }
+        ActorValues {
+            values: v,
+            bleeding_out: false,
+            bleedout_default: s.bleedout_default,
+        }
+    }
+
+    pub fn get(&self, name: &str) -> f32 {
+        self.values
+            .get(name)
+            .map_or_else(|| default_value(name), AvState::current)
+    }
+
+    pub fn state(&self, name: &str) -> AvState {
+        self.values
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| AvState::of(default_value(name)))
+    }
+
+    /// The value to change, made from its default; None past
+    /// [`MAX_VALUES`].
+    pub fn entry(&mut self, name: &str) -> Option<&mut AvState> {
+        if !self.values.contains_key(name) {
+            if self.values.len() >= MAX_VALUES {
+                return None;
+            }
+            self.values
+                .insert(name.to_owned(), AvState::of(default_value(name)));
+        }
+        self.values.get_mut(name)
+    }
+
+    /// Current over maximum (1 when the maximum is not positive).
+    pub fn percentage(&self, name: &str) -> f32 {
+        let s = self.state(name);
+        let max = s.maximum();
+        if max > 0.0 {
+            (s.current() / max).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+}
+
+/// Combat state as `GetCombatState` reports it: 0 not in combat, 1 in
+/// combat, 2 searching.
+pub const COMBAT_NONE: i32 = 0;
+pub const COMBAT_ACTIVE: i32 = 1;
+
+/// What a hit did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HitOutcome {
+    /// Health left.
+    Damaged(f32),
+    /// Down, bleeding out (essential or protected).
+    BleedingOut,
+    Killed,
+    /// Not a living actor (dead already, or no values).
+    Ignored,
+}
+
+/// A melee hit, for [`State::hit`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    pub target: GlobalFormId,
+    pub attacker: Option<GlobalFormId>,
+    /// The weapon (`WEAP`), None for fists.
+    pub source: Option<GlobalFormId>,
+    /// Health to take, after armor and blocking.
+    pub damage: f32,
+    pub power: bool,
+    pub blocked: bool,
+}
+
+/// Combat state of the actors (as the game's AI reports it) and the
+/// requests scripts make.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CombatData {
+    /// Actor to its combat target.
+    pub targets: HashMap<GlobalFormId, GlobalFormId>,
+    /// `StartCombat` (Some target) and `StopCombat` (None), oldest first.
+    pub requests: Vec<(GlobalFormId, Option<GlobalFormId>)>,
+}
+
+/// Requests kept at most; older ones are dropped.
+pub const MAX_COMBAT_REQUESTS: usize = 256;
+
+impl State {
+    /// Whether `id` is the player or a placed actor.
+    pub fn is_living_kind(&mut self, id: GlobalFormId) -> bool {
+        id == self.player || self.is_actor(id)
+    }
+
+    /// The actor values of `id` (the player or a placed actor), made on
+    /// first use; None for anything else.
+    pub fn actor_values(&mut self, id: GlobalFormId) -> Option<&mut ActorValues> {
+        if !self.actors.values.contains_key(&id) {
+            let v = self.initial_values(id)?;
+            self.actors.values.insert(id, v);
+        }
+        self.actors.values.get_mut(&id)
+    }
+
+    fn initial_values(&mut self, id: GlobalFormId) -> Option<ActorValues> {
+        let (base, player) = if id == self.player {
+            (self.player_base, true)
+        } else {
+            (self.actor_base(id)?, false)
+        };
+        let world = self.world.clone();
+        let stats = match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
+            Ok(s) => s,
+            Err(e) => {
+                self.data_errors.push(format!("{id:?} actor values: {e}"));
+                BaseStats {
+                    health: 1.0,
+                    ..BaseStats::default()
+                }
+            }
+        };
+        let mut v = ActorValues::from_stats(&stats);
+        if player {
+            for n in [HEALTH, MAGICKA, STAMINA] {
+                v.values.insert(n.to_owned(), AvState::of(100.0));
+            }
+        }
+        Some(v)
+    }
+
+    /// `GetActorValue`.
+    pub fn av_get(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
+        let n = canonical(name);
+        Some(self.actor_values(id)?.get(&n))
+    }
+
+    /// `GetBaseActorValue`.
+    pub fn av_base(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
+        let n = canonical(name);
+        Some(self.actor_values(id)?.state(&n).base)
+    }
+
+    /// `GetActorValuePercentage`.
+    pub fn av_percentage(&mut self, id: GlobalFormId, name: &str) -> Option<f32> {
+        let n = canonical(name);
+        Some(self.actor_values(id)?.percentage(&n))
+    }
+
+    /// `SetActorValue`: the base.
+    pub fn av_set_base(&mut self, id: GlobalFormId, name: &str, value: f32) {
+        let n = canonical(name);
+        if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
+            s.base = value;
+        }
+        self.after_change(id, &n);
+    }
+
+    /// `ModActorValue`: the permanent modifier.
+    pub fn av_mod(&mut self, id: GlobalFormId, name: &str, amount: f32) {
+        let n = canonical(name);
+        if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
+            s.permanent += amount;
+        }
+        self.after_change(id, &n);
+    }
+
+    /// `ForceActorValue`: the permanent modifier set so that the current
+    /// value is `value`.
+    pub fn av_force(&mut self, id: GlobalFormId, name: &str, value: f32) {
+        let n = canonical(name);
+        if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
+            s.permanent = value - s.base - s.temporary - s.damage;
+        }
+        self.after_change(id, &n);
+    }
+
+    /// `RestoreActorValue`: takes back damage, never above the maximum.
+    pub fn av_restore(&mut self, id: GlobalFormId, name: &str, amount: f32) {
+        let n = canonical(name);
+        if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
+            s.damage = (s.damage + amount.max(0.0)).min(0.0);
+        }
+        self.after_change(id, &n);
+    }
+
+    /// `DamageActorValue` by a script (no attacker); health at 0 kills.
+    pub fn av_damage(&mut self, id: GlobalFormId, name: &str, amount: f32) -> HitOutcome {
+        let n = canonical(name);
+        if n == HEALTH {
+            return self.damage_health(id, None, amount);
+        }
+        if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
+            s.damage -= amount.max(0.0);
+            return HitOutcome::Damaged(s.current());
+        }
+        HitOutcome::Ignored
+    }
+
+    /// Health 0 or below after a change kills (or downs) the actor.
+    fn after_change(&mut self, id: GlobalFormId, name: &str) {
+        if name == HEALTH && self.av_get(id, HEALTH).is_some_and(|h| h <= 0.0) {
+            self.damage_health(id, None, 0.0);
+        }
+    }
+
+    /// Takes `amount` health; at 0 the actor dies by `attacker` or bleeds
+    /// out (see the module docs).
+    pub fn damage_health(
+        &mut self,
+        id: GlobalFormId,
+        attacker: Option<GlobalFormId>,
+        amount: f32,
+    ) -> HitOutcome {
+        if self.reference(id).is_some_and(|r| r.dead) {
+            return HitOutcome::Ignored;
+        }
+        let Some(v) = self.actor_values(id) else {
+            return HitOutcome::Ignored;
+        };
+        let Some(s) = v.entry(HEALTH) else {
+            return HitOutcome::Ignored;
+        };
+        s.damage -= amount.max(0.0);
+        // Health never goes below 0.
+        let floor = -s.maximum();
+        s.damage = s.damage.max(floor.min(0.0));
+        let left = s.current();
+        if left > 0.0 {
+            return HitOutcome::Damaged(left);
+        }
+        if self.kill(id, attacker) {
+            HitOutcome::Killed
+        } else if id == self.player || self.is_living_kind(id) {
+            if let Some(v) = self.actor_values(id) {
+                v.bleeding_out = true;
+            }
+            HitOutcome::BleedingOut
+        } else {
+            HitOutcome::Ignored
+        }
+    }
+
+    /// A melee hit: `OnHit` to the target's scripts, then the damage.
+    pub fn hit(&mut self, h: Hit) -> HitOutcome {
+        if self.reference(h.target).is_some_and(|r| r.dead) {
+            return HitOutcome::Ignored;
+        }
+        self.commands.push_back(Command::Hit {
+            target: h.target,
+            attacker: h.attacker,
+            source: h.source,
+            power: h.power,
+            blocked: h.blocked,
+        });
+        self.damage_health(h.target, h.attacker, h.damage)
+    }
+
+    /// Whether `id` is down, bleeding out.
+    pub fn is_bleeding_out(&self, id: GlobalFormId) -> bool {
+        self.actors.values.get(&id).is_some_and(|v| v.bleeding_out)
+    }
+
+    /// Regenerates every actor whose values exist for `dt` seconds (see
+    /// the module docs).
+    pub fn regenerate(&mut self, dt: f32) {
+        let set = self.av_settings();
+        let ids: Vec<GlobalFormId> = self
+            .actors
+            .values
+            .iter()
+            .filter(|(_, v)| {
+                [HEALTH, MAGICKA, STAMINA]
+                    .iter()
+                    .any(|n| v.values.get(*n).is_some_and(|s| s.damage < 0.0))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if self.reference(id).is_some_and(|r| r.dead) {
+                continue;
+            }
+            let fighting = self.actors.combat.targets.contains_key(&id);
+            let player = id == self.player;
+            let Some(v) = self.actors.values.get_mut(&id) else {
+                continue;
+            };
+            let health_combat = if player {
+                v.get("combathealthregenmult")
+            } else {
+                set.combat_health_regen
+            };
+            for (name, rate, mult, combat) in [
+                (HEALTH, "healrate", "healratemult", health_combat),
+                (
+                    STAMINA,
+                    "staminarate",
+                    "staminaratemult",
+                    set.combat_stamina_regen,
+                ),
+                (
+                    MAGICKA,
+                    "magickarate",
+                    "magickaratemult",
+                    set.combat_magicka_regen,
+                ),
+            ] {
+                let mut per_second = v.get(rate) / 100.0 * v.get(mult) / 100.0;
+                let mut factor = if fighting { combat } else { 1.0 };
+                if name == HEALTH && v.bleeding_out {
+                    per_second = per_second.max(set.bleedout_recover);
+                    factor = 1.0;
+                }
+                let Some(s) = v.values.get_mut(name) else {
+                    continue;
+                };
+                if s.damage < 0.0 {
+                    let gain = s.maximum().max(0.0) * per_second * factor * dt;
+                    s.damage = (s.damage + gain.max(0.0)).min(0.0);
+                }
+            }
+            let get_up = if v.bleedout_default > 0.0 {
+                v.bleedout_default
+            } else {
+                set.bleedout_default
+            };
+            if v.bleeding_out && v.percentage(HEALTH) >= get_up {
+                v.bleeding_out = false;
+            }
+        }
+    }
+
+    /// The game settings of the actor values (read by `Runtime::new`).
+    pub fn av_settings(&self) -> AvSettings {
+        self.actors.settings
+    }
+
+    /// The combat target of `id`, if it is in combat.
+    pub fn combat_target(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        self.actors.combat.targets.get(&id).copied()
+    }
+
+    /// Sets (Some) or ends (None) the combat of `id`; a change sends
+    /// `OnCombatStateChanged` to its scripts. Returns whether it changed.
+    pub fn set_combat_target(&mut self, id: GlobalFormId, target: Option<GlobalFormId>) -> bool {
+        let old = match target {
+            Some(t) => self.actors.combat.targets.insert(id, t),
+            None => self.actors.combat.targets.remove(&id),
+        };
+        if old == target {
+            return false;
+        }
+        self.commands.push_back(Command::CombatState {
+            actor: id,
+            target,
+            state: if target.is_some() {
+                COMBAT_ACTIVE
+            } else {
+                COMBAT_NONE
+            },
+        });
+        true
+    }
+
+    /// Queues a script's `StartCombat` / `StopCombat` for the game.
+    pub fn request_combat(&mut self, id: GlobalFormId, target: Option<GlobalFormId>) {
+        let r = &mut self.actors.combat.requests;
+        if r.len() >= MAX_COMBAT_REQUESTS {
+            r.remove(0);
+        }
+        r.push((id, target));
+    }
+}

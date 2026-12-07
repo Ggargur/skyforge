@@ -895,28 +895,12 @@ fn form_list_get_at_and_has_form_read_the_merged_contents() {
 }
 
 #[test]
-fn combat_command_crime_faction_and_damage_stubs() {
+fn crime_faction_and_commanded_actor() {
     let (mut rt, log) = booted();
     let guard = || obj(GUARD, "Actor");
     let crime = |rt: &Runtime| rt.reference_info(gid(GUARD)).expect("ref").crime_faction;
-    // Nothing starts combat and nothing commands actors.
-    assert!(!flag(call(&mut rt, guard(), "IsInCombat", vec![])));
+    // Nothing commands actors.
     assert!(!flag(call(&mut rt, guard(), "IsCommandedActor", vec![])));
-    // No actor values yet: damage changes nothing (and the percentage
-    // stays 1.0).
-    call(
-        &mut rt,
-        guard(),
-        "DamageActorValue",
-        vec![Value::from("Health"), Value::Float(50.0)],
-    );
-    let pct = call(
-        &mut rt,
-        guard(),
-        "GetActorValuePercentage",
-        vec![Value::from("Health")],
-    );
-    assert_eq!(float(pct), 1.0);
     // The crime faction is stored per actor.
     assert_eq!(crime(&rt), None);
     call(
@@ -940,6 +924,190 @@ fn combat_command_crime_faction_and_damage_stubs() {
     // A static is not an actor.
     call(&mut rt, obj(STATIC_REF, "Actor"), "IsInCombat", vec![]);
     assert_eq!(errors(&log), 1, "{}", log.text());
+}
+
+fn av(rt: &mut Runtime, who: u32, name: &str) -> f32 {
+    float(call(
+        rt,
+        obj(who, "Actor"),
+        "GetActorValue",
+        vec![Value::from(name)],
+    ))
+}
+
+fn av_call(rt: &mut Runtime, who: u32, f: &str, name: &str, x: f32) {
+    call(
+        rt,
+        obj(who, "Actor"),
+        f,
+        vec![Value::from(name), Value::Float(x)],
+    );
+}
+
+#[test]
+fn actor_values_damage_restore_modify_and_force() {
+    let (mut rt, log) = booted();
+    let health = f32::from(GUARD_HEALTH);
+    // Not auto-calculated: the DNAM health and skills.
+    assert_eq!(av(&mut rt, GUARD, "Health"), health);
+    assert_eq!(av(&mut rt, GUARD, "health"), health, "names ignore case");
+    assert_eq!(av(&mut rt, GUARD, "OneHanded"), 20.0);
+    assert_eq!(av(&mut rt, GUARD, "Archery"), 20.0, "the menu name");
+    // Damage and restore move the current value, never past the maximum.
+    av_call(&mut rt, GUARD, "DamageActorValue", "Health", 50.0);
+    assert_eq!(av(&mut rt, GUARD, "Health"), health - 50.0);
+    let pct = |rt: &mut Runtime| {
+        float(call(
+            rt,
+            obj(GUARD, "Actor"),
+            "GetActorValuePercentage",
+            vec![Value::from("Health")],
+        ))
+    };
+    assert!((pct(&mut rt) - (health - 50.0) / health).abs() < 1e-6);
+    av_call(&mut rt, GUARD, "RestoreActorValue", "Health", 500.0);
+    assert_eq!(av(&mut rt, GUARD, "Health"), health);
+    assert_eq!(pct(&mut rt), 1.0);
+    // Mod raises the maximum; the base stays.
+    av_call(&mut rt, GUARD, "ModActorValue", "Health", 30.0);
+    assert_eq!(av(&mut rt, GUARD, "Health"), health + 30.0);
+    let base = call(
+        &mut rt,
+        obj(GUARD, "Actor"),
+        "GetBaseActorValue",
+        vec![Value::from("Health")],
+    );
+    assert_eq!(float(base), health);
+    // Force sets the current value.
+    av_call(&mut rt, GUARD, "ForceActorValue", "Stamina", 10.0);
+    assert_eq!(av(&mut rt, GUARD, "Stamina"), 10.0);
+    // Values nobody set have their defaults; script variables work.
+    assert_eq!(av(&mut rt, GUARD, "SpeedMult"), 100.0);
+    assert_eq!(av(&mut rt, GUARD, "Variable01"), 0.0);
+    av_call(&mut rt, GUARD, "SetActorValue", "Variable01", 5.0);
+    assert_eq!(av(&mut rt, GUARD, "Variable01"), 5.0);
+    // The player has 100 of each attribute.
+    let player = ObjRef::new(form_handle(rt.player()), "Actor");
+    let hp = call(
+        &mut rt,
+        player,
+        "GetActorValue",
+        vec![Value::from("Health")],
+    );
+    assert_eq!(float(hp), 100.0);
+    assert_eq!(rt.actor_value(gid(GUARD), "Health"), Some(health + 30.0));
+    assert_eq!(rt.actor_value(gid(STATIC_REF), "Health"), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn health_at_zero_kills_or_downs_the_actor() {
+    use sky_runtime::actor_values::{Hit, HitOutcome};
+    let (mut rt, log) = booted();
+    // Pal is neither essential nor protected: damage to 0 kills.
+    assert!(!rt.is_dead(gid(PAL)));
+    av_call(&mut rt, PAL, "DamageActorValue", "Health", 1000.0);
+    assert!(rt.is_dead(gid(PAL)));
+    assert_eq!(av(&mut rt, PAL, "Health"), 0.0, "never below 0");
+    // The guard is protected: only the player kills it.
+    let player = rt.player();
+    let hit = |attacker, damage| Hit {
+        target: gid(GUARD),
+        attacker: Some(attacker),
+        source: None,
+        damage,
+        power: false,
+        blocked: false,
+    };
+    assert_eq!(rt.hit(hit(gid(PAL), 1000.0)), HitOutcome::BleedingOut);
+    assert!(!rt.is_dead(gid(GUARD)));
+    assert!(rt.is_bleeding_out(gid(GUARD)));
+    // Down, it gets back `fBleedoutRecover` (5%) of its health a second
+    // and stands at its class's bleedout default, here (no class) at
+    // `fBleedoutDefault` (15%).
+    rt.regenerate(1.0);
+    assert!(rt.is_bleeding_out(gid(GUARD)), "5% back");
+    rt.regenerate(2.1);
+    assert!(!rt.is_bleeding_out(gid(GUARD)), "15.5% back");
+    // The player's hits kill it.
+    rt.restore_actor_value(gid(GUARD), "Health", 1000.0);
+    let left = f32::from(GUARD_HEALTH) - 30.0;
+    assert_eq!(rt.hit(hit(player, 30.0)), HitOutcome::Damaged(left));
+    assert_eq!(rt.hit(hit(player, 1000.0)), HitOutcome::Killed);
+    assert!(rt.is_dead(gid(GUARD)));
+    assert_eq!(rt.hit(hit(player, 1.0)), HitOutcome::Ignored);
+    // Resurrect brings it back at full health.
+    call(&mut rt, obj(GUARD, "Actor"), "Resurrect", vec![]);
+    assert!(!rt.is_dead(gid(GUARD)));
+    assert_eq!(av(&mut rt, GUARD, "Health"), f32::from(GUARD_HEALTH));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn in_combat_npcs_regenerate_no_health_and_less_stamina() {
+    let (mut rt, log) = booted();
+    let player = rt.player();
+    for who in [gid(GUARD), player] {
+        rt.damage_actor_value(who, "Health", 50.0);
+        rt.damage_actor_value(who, "Stamina", 50.0);
+    }
+    av_call(&mut rt, GUARD, "SetActorValue", "HealRate", 1.0);
+    av_call(&mut rt, GUARD, "SetActorValue", "StaminaRate", 10.0);
+    rt.set_combat_target(gid(GUARD), Some(player));
+    rt.set_combat_target(player, Some(gid(GUARD)));
+    let hp = rt.actor_value(gid(GUARD), "Health");
+    let player_hp = rt.actor_value(player, "Health").expect("player");
+    let st = rt.actor_value(gid(GUARD), "Stamina").expect("stamina");
+    rt.regenerate(1.0);
+    // `fCombatHealthRegenRateMult` is 0 in vanilla (and by default).
+    assert_eq!(rt.actor_value(gid(GUARD), "Health"), hp);
+    // `fCombatStaminaRegenRateMult` 0.35: 10% of the maximum × 0.35.
+    let max = rt.actor_value_max(gid(GUARD), "Stamina").expect("max");
+    let gained = rt.actor_value(gid(GUARD), "Stamina").expect("stamina") - st;
+    assert!((gained - max * 0.1 * 0.35).abs() < 1e-3, "{gained}");
+    // The player's own `CombatHealthRegenMult` (0.7) still lets it heal.
+    assert_eq!(
+        rt.actor_value(player, "Health"),
+        Some(player_hp),
+        "no rate yet"
+    );
+    call(
+        &mut rt,
+        ObjRef::new(form_handle(player), "Actor"),
+        "SetActorValue",
+        vec![Value::from("HealRate"), Value::Float(1.0)],
+    );
+    rt.regenerate(1.0);
+    let healed = rt.actor_value(player, "Health").expect("player") - player_hp;
+    assert!((healed - 100.0 * 0.01 * 0.7).abs() < 1e-3, "{healed}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn combat_state_follows_the_ai_and_scripts_request_combat() {
+    let (mut rt, log) = booted();
+    let guard = || obj(GUARD, "Actor");
+    assert!(!flag(call(&mut rt, guard(), "IsInCombat", vec![])));
+    assert_eq!(int(call(&mut rt, guard(), "GetCombatState", vec![])), 0);
+    call(&mut rt, guard(), "StartCombat", vec![val(PAL, "Actor")]);
+    call(&mut rt, guard(), "StopCombat", vec![]);
+    assert_eq!(
+        rt.take_combat_requests(),
+        [(gid(GUARD), Some(gid(PAL))), (gid(GUARD), None)]
+    );
+    assert!(rt.take_combat_requests().is_empty());
+    // The AI says who fights whom.
+    assert!(rt.set_combat_target(gid(GUARD), Some(gid(PAL))));
+    assert!(!rt.set_combat_target(gid(GUARD), Some(gid(PAL))));
+    assert!(flag(call(&mut rt, guard(), "IsInCombat", vec![])));
+    assert_eq!(int(call(&mut rt, guard(), "GetCombatState", vec![])), 1);
+    let t = call(&mut rt, guard(), "GetCombatTarget", vec![]);
+    assert!(matches!(t, Value::Object(o) if o.handle == form_handle(gid(PAL))));
+    // Dying ends combat.
+    let player = rt.player();
+    assert!(rt.kill(gid(GUARD), Some(player)));
+    assert_eq!(rt.combat_target(gid(GUARD)), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
 #[test]
