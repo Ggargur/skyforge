@@ -476,7 +476,13 @@ fn fresh() -> (Runtime, MemoryLog) {
         .func(
             "",
             "Fragment_1",
-            event(&trace("end")).params(&[("akSpeakerRef", "ObjectReference")]),
+            // The body of most vanilla fragments.
+            event(&format!(
+                "{}\nCallMethod GetOwningQuest self q\nCallMethod SetStage q r 20",
+                trace("end")
+            ))
+            .params(&[("akSpeakerRef", "ObjectReference")])
+            .locals(&[("::NoneVar", "None"), ("q", "Quest"), ("r", "Bool")]),
         );
     for s in library().iter().chain(game_scripts().iter()).chain([&tif]) {
         src.insert(s.name(), s.build());
@@ -685,14 +691,24 @@ fn an_invisible_continue_response_is_followed_by_its_link() {
 #[test]
 fn begin_and_end_fragments_run_with_the_speaker() {
     let (mut rt, log) = booted();
+    let stage = |rt: &mut Runtime| {
+        let q = ObjRef::new(form_handle(own(Q_GENERIC)), "Quest");
+        match call(rt, q, "GetCurrentStageID", vec![]) {
+            Value::Int(s) => s,
+            _ => -1,
+        }
+    };
     rt.dialogue_start(own(KEEPER));
     rt.dialogue_choose(own(KEEPER), own(T_ROOM));
     let yes = rt.dialogue_choose(own(KEEPER), own(T_YES));
     rt.run_ops(1_000_000);
     assert_eq!(traces(&mut rt), ["begin"]);
+    assert_eq!(stage(&mut rt), 0);
     rt.dialogue_line_ended(&yes[0]);
     rt.run_ops(1_000_000);
     assert_eq!(traces(&mut rt), ["end"]);
+    // `GetOwningQuest().SetStage(20)`: the quest of the response's topic.
+    assert_eq!(stage(&mut rt), 20);
     // A response without fragments runs nothing.
     let again = rt.dialogue_choose(own(KEEPER), own(T_ROOM));
     rt.dialogue_line_ended(&again[0]);
@@ -736,6 +752,19 @@ fn topic_add_say_and_is_in_dialogue_with_player() {
     rt.dialogue_end(own(KEEPER));
     assert!(!talking(&mut rt, KEEPER));
     assert_eq!(sky_runtime::summarize_log(&log.entries()).errors, 0);
+}
+
+#[test]
+fn closing_a_conversation_says_no_goodbye() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    rt.dialogue_close(own(KEEPER));
+    assert_eq!(rt.dialogue_with(), None);
+    assert!(!rt.dialogue_said(own(I_BYE)));
+    // Closing a conversation that is not on changes nothing.
+    rt.dialogue_start(own(GUARD));
+    rt.dialogue_close(own(KEEPER));
+    assert_eq!(rt.dialogue_with(), Some(own(GUARD)));
 }
 
 #[test]

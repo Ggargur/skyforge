@@ -110,12 +110,11 @@ impl DialogueMenu {
         self.menu.set(&format!("{ROOT}._visible"), true.into());
         self.menu
             .set(&format!("{ROOT}._alpha"), Value::Number(100.0));
-        // The movie's label is the translation key `$Exit`; translation
-        // files are not read yet.
-        self.menu.set(
-            &format!("{ROOT}.ExitButton.label"),
-            Value::String("Exit".into()),
-        );
+        // The exit button needs its button art and the translation of
+        // its `$Exit` label, neither of which is there yet: hidden (Tab
+        // and Escape leave).
+        self.menu
+            .set(&format!("{ROOT}.ExitButton._visible"), false.into());
         self.call("SetSpeakerName", &[Value::String(speaker.to_string())]);
         self.call("HideDialogueText", &[]);
         self.call("PopulateDialogueLists", &[Value::Number(-1.0)]);

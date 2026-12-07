@@ -127,6 +127,12 @@ impl Conversation {
         self.listening
     }
 
+    /// The player left or the speaker said goodbye: the menu closes once
+    /// nothing is left to say, and leaving again changes nothing.
+    pub fn is_leaving(&self) -> bool {
+        self.leaving
+    }
+
     /// The menu was told to close.
     pub fn is_closed(&self) -> bool {
         self.closed
@@ -145,8 +151,12 @@ impl Conversation {
     }
 
     /// The player leaves: `lines` (the goodbye) are said, then the menu
-    /// closes.
+    /// closes. Ignored when already leaving: the goodbye being said is
+    /// not started over.
     pub fn leave(&mut self, lines: Vec<Spoken>) {
+        if self.leaving {
+            return;
+        }
         self.say(lines);
         self.leaving = true;
     }
@@ -441,6 +451,28 @@ mod tests {
         );
         assert!(c.is_closed());
         assert_eq!(c.update(1.0), vec![]);
+    }
+
+    #[test]
+    fn leaving_again_does_not_restart_the_goodbye() {
+        let mut c = Conversation::new(gid(0x14), Vec::new());
+        c.update(0.0);
+        assert!(!c.is_leaving());
+        c.leave(vec![spoken(3, false, &[("Bye.", None)])]);
+        assert!(c.is_leaving());
+        assert_eq!(c.update(0.0), vec![say("Bye.", None)]);
+        c.leave(vec![spoken(4, false, &[("Bye again.", None)])]);
+        assert_eq!(c.update(1.0), vec![]);
+        assert_eq!(
+            c.update(2.0),
+            vec![Step::Silence, Step::Ended(line(3, false)), Step::Close]
+        );
+        // A goodbye response leaves too.
+        let mut c = Conversation::new(gid(0x14), vec![spoken(5, true, &[("Go.", None)])]);
+        c.update(0.0);
+        c.skip();
+        c.update(0.0);
+        assert!(c.is_leaving());
     }
 
     #[test]

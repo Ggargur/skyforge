@@ -163,6 +163,16 @@ pub trait Queries {
         let _ = reference;
         false
     }
+    /// The cell a reference is in; None while unknown.
+    fn parent_cell(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        let _ = reference;
+        None
+    }
+    /// The worldspace a reference is in; None inside or while unknown.
+    fn worldspace(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        let _ = reference;
+        None
+    }
     /// The forms of a form list; None when `list` is not one.
     fn form_list(&mut self, list: GlobalFormId) -> Option<Vec<GlobalFormId>> {
         let _ = list;
@@ -210,9 +220,9 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 35, 46, 47, 50, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 130, 131, 136, 161,
-    249, 264, 277, 289, 300, 359, 360, 365, 372, 403, 426, 448, 453, 459, 543, 560, 561, 562, 563,
-    565, 566, 567, 580, 590, 605, 606, 610, 629, 641, 700,
+    1, 14, 32, 35, 46, 47, 50, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 130, 131, 136,
+    161, 249, 263, 264, 277, 286, 289, 300, 310, 359, 360, 365, 372, 403, 426, 448, 453, 459, 543,
+    560, 561, 562, 563, 565, 566, 567, 580, 590, 605, 606, 610, 629, 641, 700,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -353,6 +363,13 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
             }
             _ => 0.0,
         },
+        32 => b(match (on, reference(p1, q)) {
+            (Some(s), Some(r)) => {
+                let cell = q.parent_cell(s);
+                cell.is_some() && cell == q.parent_cell(r)
+            }
+            _ => false,
+        }),
         14 => match on {
             Some(s) => q.actor_value(s, number(p1))?,
             None => 0.0,
@@ -417,8 +434,16 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
             Some(s) => q.base_actor_value(s, number(p1))?,
             None => 0.0,
         },
+        // Drawing a weapon is not modelled apart from fighting.
+        263 => on_ref(q, &|q, s| b(q.in_combat(s))),
+        // Nobody sneaks yet.
+        286 => 0.0,
         289 => on_ref(q, &|q, s| b(q.in_combat(s))),
         300 => on_ref(q, &|q, s| b(q.is_in_interior(s))),
+        310 => b(match (on.and_then(|s| q.worldspace(s)), form(p1)) {
+            (Some(w), Some(f)) => f == w || q.form_list(f).is_some_and(|l| l.contains(&w)),
+            _ => false,
+        }),
         372 => b(match (on, form(p1).and_then(|l| q.form_list(l))) {
             (Some(s), Some(list)) => {
                 list.contains(&s) || q.base_object(s).is_some_and(|b| list.contains(&b))

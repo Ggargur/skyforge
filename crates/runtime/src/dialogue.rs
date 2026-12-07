@@ -416,6 +416,14 @@ impl State {
         i
     }
 
+    /// Builds what the first conversation would otherwise build in its
+    /// frame: the index of every topic and branch, and the globals by
+    /// EditorID for text tags (about 0.15 s on the full game).
+    pub(crate) fn warm_dialogue(&mut self) {
+        self.dialogue_index();
+        self.global_by_edid("");
+    }
+
     pub(crate) fn info_def(&mut self, id: GlobalFormId) -> Option<Arc<InfoDef>> {
         if let Some(d) = self.dialogue.infos.get(&id) {
             return d.clone();
@@ -620,7 +628,9 @@ impl State {
                 .iter()
                 .map(age)
                 .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))?;
-            let pool: Vec<_> = group.into_iter().filter(|g| age(g) == oldest).collect();
+            let pool: Vec<_> = group.iter().copied().filter(|g| age(g) == oldest).collect();
+            // A hour that is not a number equals nothing, itself included.
+            let pool = if pool.is_empty() { group } else { pool };
             let pick = (self.next_random() % pool.len() as u64) as usize;
             return Some(pool[pick]);
         }
@@ -920,6 +930,17 @@ impl crate::Runtime {
         lines
     }
 
+    /// The conversation with `speaker` is over without a goodbye (the
+    /// speaker ended it itself, or the menu went away): nothing is
+    /// picked, marked said or run.
+    pub fn dialogue_close(&mut self, speaker: GlobalFormId) {
+        let mut st = lock(&self.shared);
+        if st.dialogue.with == Some(speaker) {
+            st.clear_links();
+            st.dialogue.with = None;
+        }
+    }
+
     /// Why `speaker` has (or lacks) a response for `topic`, for debugging:
     /// the quest's state, then each response with the first condition
     /// that fails.
@@ -1136,6 +1157,21 @@ pub(crate) fn topic_add(st: &mut State, c: &NativeCall<'_>) -> Result<Value, Str
         st.dialogue.added.insert(id);
     }
     Ok(Value::None)
+}
+
+/// `TopicInfo.GetOwningQuest()`: the quest of the response's topic.
+pub(crate) fn info_owning_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let index = st.dialogue_index();
+    let quest = index
+        .info_topic
+        .get(&id)
+        .and_then(|t| index.topics.get(t))
+        .and_then(|t| t.quest);
+    Ok(match quest {
+        Some(q) => st.form_value(q),
+        None => Value::None,
+    })
 }
 
 /// `ObjectReference.Say(topic, speakAs, inPlayersHead)`: queued for the

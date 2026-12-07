@@ -609,6 +609,8 @@ impl Runtime {
             &snap.dialogue_added,
             &snap.dialogue_talked,
         );
+        // Off the frame, as on a new game.
+        st.warm_dialogue();
         st.quests = snap.quests.iter().cloned().collect();
         st.started_once = snap.started_once.iter().copied().collect();
         st.aliases.clear();

@@ -139,6 +139,7 @@ struct Mock {
     base_values: HashMap<(GlobalFormId, i32), f32>,
     fighting: HashSet<GlobalFormId>,
     interiors: HashSet<GlobalFormId>,
+    worldspaces: HashMap<GlobalFormId, GlobalFormId>,
     lists: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     relations: HashMap<(GlobalFormId, GlobalFormId), i32>,
     voices: HashMap<GlobalFormId, GlobalFormId>,
@@ -253,6 +254,12 @@ impl Queries for Mock {
     }
     fn is_in_interior(&mut self, r: GlobalFormId) -> bool {
         self.interiors.contains(&r)
+    }
+    fn parent_cell(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+        self.cells.get(&r).copied()
+    }
+    fn worldspace(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
+        self.worldspaces.get(&r).copied()
     }
     fn form_list(&mut self, l: GlobalFormId) -> Option<Vec<GlobalFormId>> {
         self.lists.get(&l).cloned()
@@ -630,6 +637,51 @@ fn dialogue_functions() {
     for f in [453, 459, 590, 700] {
         assert!(eval(&mut m, a, &[c(f, EQ, 0.0)]), "{f}");
     }
+}
+
+#[test]
+fn where_the_subject_is_and_what_it_does() {
+    let (cell, tamriel, sovngarde, spaces) = (g(0x40), g(0x41), g(0x42), g(0x43));
+    let mut m = Mock {
+        player: Some(g(PLAYER)),
+        ..Default::default()
+    };
+    let a = Some(ACTOR);
+    // GetInSameCell: false while either cell is unknown.
+    assert!(eval(&mut m, a, &[c(32, EQ, 0.0).p1(PLAYER)]));
+    m.cells.insert(g(ACTOR), cell);
+    assert!(eval(&mut m, a, &[c(32, EQ, 0.0).p1(PLAYER)]));
+    m.cells.insert(g(PLAYER), cell);
+    assert!(eval(&mut m, a, &[c(32, EQ, 1.0).p1(PLAYER)]));
+    m.cells.insert(g(PLAYER), g(0x44));
+    assert!(eval(&mut m, a, &[c(32, EQ, 0.0).p1(PLAYER)]));
+    // GetInWorldspace: the worldspace or a form list of them; never
+    // inside.
+    assert!(eval(&mut m, a, &[c(310, EQ, 0.0).p1(0x41)]));
+    m.worldspaces.insert(g(ACTOR), tamriel);
+    m.lists.insert(spaces, vec![sovngarde, tamriel]);
+    assert!(eval(&mut m, a, &[c(310, EQ, 1.0).p1(0x41)]));
+    assert!(eval(&mut m, a, &[c(310, EQ, 0.0).p1(0x42)]));
+    assert!(eval(&mut m, a, &[c(310, EQ, 1.0).p1(0x43)]));
+    // IsWeaponOut: drawn while fighting. IsSneaking: nobody sneaks yet.
+    assert!(eval(&mut m, a, &[c(263, EQ, 0.0), c(286, EQ, 0.0)]));
+    m.fighting.insert(g(ACTOR));
+    assert!(eval(&mut m, a, &[c(263, EQ, 1.0), c(286, EQ, 0.0)]));
+    // They are known to the strict evaluation.
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    let conds = [
+        c(32, EQ, 0.0).p1(PLAYER).build(),
+        c(310, EQ, 1.0).p1(0x41).build(),
+        c(263, EQ, 1.0).build(),
+        c(286, EQ, 0.0).build(),
+    ];
+    let subjects = Subjects {
+        subject: Some(g(ACTOR)),
+        ..Default::default()
+    };
+    assert!(e.evaluate(&conds, subjects, &mut m));
+    assert!(e.unknown_functions().is_empty());
 }
 
 #[test]

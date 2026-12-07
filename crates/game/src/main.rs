@@ -1900,12 +1900,13 @@ impl App {
         let speaker = talk.conversation.speaker();
         let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) else {
             // The menus went away under the conversation.
-            rt.dialogue_end(speaker);
+            rt.dialogue_close(speaker);
             self.talk = None;
             return;
         };
         for e in menu.take_events() {
             match e {
+                DialogueEvent::Topic(_) if talk.conversation.is_leaving() => {}
                 DialogueEvent::Topic(i) => {
                     let Some(choice) = talk.choices.get(i) else {
                         continue;
@@ -1920,6 +1921,8 @@ impl App {
                     menu.set_topics(&[]);
                     talk.conversation.say(dialogue::spoken(rt, names, lines));
                 }
+                // Leaving again does not pick another goodbye.
+                DialogueEvent::Leave if talk.conversation.is_leaving() => {}
                 DialogueEvent::Leave => {
                     let lines = rt.dialogue_end(speaker);
                     talk.choices.clear();
@@ -1987,9 +1990,9 @@ impl App {
                     }
                 }
                 Step::Close => {
-                    if rt.dialogue_with() == Some(speaker) {
-                        rt.dialogue_end(speaker);
-                    }
+                    // After a response flagged goodbye the conversation
+                    // is still on in the runtime; no goodbye is picked.
+                    rt.dialogue_close(speaker);
                     menu.close();
                     eprintln!("dialogue: over");
                 }

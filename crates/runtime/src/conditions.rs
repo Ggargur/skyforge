@@ -317,6 +317,16 @@ impl Queries for StateQueries<'_> {
             )
         })
     }
+    fn parent_cell(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.parent_cell(reference)
+    }
+    fn worldspace(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        let cell = self.st.parent_cell(reference)?;
+        match self.st.world.cell_space(cell)? {
+            sky_world::CellSpace::Exterior { world, .. } => Some(world),
+            sky_world::CellSpace::Interior => None,
+        }
+    }
     fn form_list(&mut self, list: GlobalFormId) -> Option<Vec<GlobalFormId>> {
         self.st.form_list(list)
     }

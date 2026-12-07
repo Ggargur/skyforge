@@ -534,7 +534,9 @@ pub fn library() -> Vec<Script> {
         Script::new("Topic")
             .extends("Form")
             .func("", "Add", nat("None", &[])),
-        Script::new("TopicInfo").extends("Form"),
+        Script::new("TopicInfo")
+            .extends("Form")
+            .func("", "GetOwningQuest", nat("Quest", &[])),
         Script::new("ObjectReference")
             .extends("Form")
             .func(

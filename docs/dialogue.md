@@ -1,7 +1,7 @@
 # Dialogue
 
 `sky-runtime` picks what actors say from the `DIAL`/`INFO`/`DLBR` records (UESP "Mod File
-Format", CK wiki "Topic Info"): a topic's responses are tried top down behind their quest's
+Format", CK wiki "Topic Info"): a topic's responses (merged over the plugins, each after the `INFO` its `PNAM` names) are tried top down behind their quest's
 state and dialogue conditions and their own, random groups prefer what was said longest
 ago, say-once responses are remembered (and saved, section `DLOG`), and the player's list is
 the top-level topics of the running quests' branches with a valid response, by quest and

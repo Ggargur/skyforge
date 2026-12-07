@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{MemoryLog, ScriptSource};
+use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
 use sky_records::StringTables;
-use sky_runtime::{DialogueLine, DialogueText, Runtime};
+use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -306,4 +306,46 @@ fn voice_file_names_match_the_archive() {
         "{} misses",
         misses.len()
     );
+}
+
+/// Most vanilla response fragments are `GetOwningQuest().SetStage(n)`:
+/// saying such a response moves its quest.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_vanilla_end_fragment_sets_its_quests_stage() {
+    let Some(mut g) = new_game() else { return };
+    let info = GlobalFormId::new(0, 0x0001_3629);
+    let topic = g
+        .world
+        .topics_with_infos()
+        .into_iter()
+        .find(|t| g.world.topic_infos(*t).contains(&info))
+        .expect("topic");
+    let quest = g.rt.dialogue_topic_quest(topic).expect("quest");
+    let stage = |g: &mut Game| {
+        let q = ObjRef::new(form_handle(quest), "Quest");
+        let id = g.rt.vm_mut().call_method(q, "GetCurrentStageID", vec![]);
+        g.rt.run_ops(1_000_000);
+        match g.rt.vm_mut().take_result(id) {
+            Some(Value::Int(s)) => s,
+            _ => -1,
+        }
+    };
+    let before = stage(&mut g);
+    let line = DialogueLine {
+        info,
+        topic,
+        speaker: g.actor("Hulda"),
+        responses: Vec::new(),
+        goodbye: false,
+    };
+    g.rt.dialogue_line_ended(&line);
+    g.rt.run_ops(1_000_000);
+    let after = stage(&mut g);
+    eprintln!(
+        "{} ({}): stage {before} -> {after}",
+        g.edid(quest),
+        g.edid(topic)
+    );
+    assert!(after > before, "the end fragment set no stage");
 }

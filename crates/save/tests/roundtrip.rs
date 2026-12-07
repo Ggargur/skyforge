@@ -372,6 +372,38 @@ fn dialogue_state_round_trips() {
     assert_eq!(copy.snapshot().dialogue_said, save.runtime.dialogue_said);
 }
 
+/// A save without `DLOG` (an older build's) loads: nothing was said,
+/// and the rest of the save is there.
+#[test]
+fn a_save_without_dialogue_loads() {
+    let mut rt = social_game();
+    let world = common::social::world();
+    let mut save = save_of(&mut rt);
+    save.runtime.dialogue_said = vec![(gid(LEVER), 26.5)];
+    save.runtime.dialogue_talked = vec![gid(common::social::GUARD)];
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let full = sky_save::write_without(&save, &names, &[]);
+    assert_eq!(full, sky_save::write(&save, world.load_order()));
+    let bytes = sky_save::write_without(&save, &names, &[*b"DLOG"]);
+    assert!(bytes.len() < full.len());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert!(report.unknown_sections.is_empty(), "{report:?}");
+    assert!(back.runtime.dialogue_said.is_empty());
+    assert!(back.runtime.dialogue_talked.is_empty());
+    let mut expected = save.runtime.clone();
+    expected.dialogue_said.clear();
+    expected.dialogue_talked.clear();
+    assert_eq!(back.runtime, expected);
+    let (mut copy, _) = runtime_over(world);
+    copy.restore(&back.runtime);
+    assert!(!copy.dialogue_said(gid(LEVER)));
+}
+
 /// A save without `AVAL` (an older build's) loads; the actor values are
 /// made from the records again.
 #[test]

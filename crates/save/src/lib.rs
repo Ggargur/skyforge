@@ -173,6 +173,14 @@ pub fn write(save: &SaveGame, order: &LoadOrder) -> Vec<u8> {
 
 /// [`write`] with the load order given as plugin names.
 pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
+    write_without(save, plugins, &[])
+}
+
+/// [`write_with_plugins`] leaving out the optional sections in `skip`
+/// (`AVAL`, `DLOG`): what a build from before they existed wrote. For
+/// tests of reading such saves.
+#[doc(hidden)]
+pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec<u8> {
     let header = blob(|strings, out| {
         let mut w = Writer::new(strings);
         w.str(&save.info.description);
@@ -195,12 +203,16 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
         let mut w = Writer::new(strings);
         sections::write_runtime(&mut w, &save.runtime);
         section(out, b"RUNT", RUNT_VERSION, &w.buf);
-        let mut w = Writer::new(strings);
-        sections::write_actor_values(&mut w, &save.runtime);
-        section(out, b"AVAL", AVAL_VERSION, &w.buf);
-        let mut w = Writer::new(strings);
-        sections::write_dialogue(&mut w, &save.runtime);
-        section(out, b"DLOG", DLOG_VERSION, &w.buf);
+        if !skip.contains(b"AVAL") {
+            let mut w = Writer::new(strings);
+            sections::write_actor_values(&mut w, &save.runtime);
+            section(out, b"AVAL", AVAL_VERSION, &w.buf);
+        }
+        if !skip.contains(b"DLOG") {
+            let mut w = Writer::new(strings);
+            sections::write_dialogue(&mut w, &save.runtime);
+            section(out, b"DLOG", DLOG_VERSION, &w.buf);
+        }
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -297,16 +309,18 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut runtime = sections::read_runtime(&mut r, vm)?;
     report.dropped_forms += r.dropped;
     report.out_of_range_forms += r.out_of_range;
+    // One decode budget for the whole body: each section starts from
+    // what the one before left.
+    let mut budget = r.budget;
     if let Some(data) = aval_bytes {
-        let budget = r.budget;
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_actor_values(&mut r, &mut runtime)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
     }
     if let Some(data) = dlog_bytes {
-        let budget = r.budget;
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_dialogue(&mut r, &mut runtime)?;
