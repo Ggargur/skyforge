@@ -246,3 +246,56 @@ fn renders_bannered_mare_npcs() {
         with.skinned.len()
     );
 }
+
+/// A corpse placed "starts dead" (Abandoned Prison) lies on its back where
+/// it was placed, unanimated; the living are not in the cell's first view.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_a_corpse_lying_down() {
+    let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
+    let setup = load_cell(&data, None, None, "AbandonedPrison01").expect("load cell");
+    let records = setup.world.interior("AbandonedPrison01").expect("assemble");
+    let corpse = records
+        .actors
+        .iter()
+        .find(|a| a.flags.starts_dead && adapt::is_visible(&a.flags))
+        .expect("a corpse");
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let mut scene = Scene::new(setup.vfs.clone(), 4);
+    scene.add_instances(setup.instances.clone());
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    let stats = scene.stats();
+    assert!(stats.actors_drawn >= 1, "{stats:?}");
+    assert!(
+        stats.actors_animated < stats.actors,
+        "the dead are not animated: {stats:?}"
+    );
+    // From the side and above, looking down at the body.
+    let feet = Vec3::from(corpse.transform.position);
+    let eye = feet + Vec3::new(-160.0, -160.0, 170.0);
+    let to = feet + Vec3::Z * 10.0 - eye;
+    let camera = FlyCamera {
+        position: eye,
+        yaw: to.y.atan2(to.x),
+        pitch: (to.z / to.truncate().length()).atan(),
+        ..FlyCamera::default()
+    };
+    let mut lighting = setup.lighting.clone();
+    lighting.ambient = Vec3::splat(0.5);
+    lighting.ambient_cube = None;
+    let plan = scene.frame_plan(camera.position);
+    renderer.render(
+        &target.view,
+        SIZE,
+        &camera,
+        &lighting,
+        &plan,
+        wgpu::Color::BLACK,
+    );
+    let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+    let path = out_dir().join("prison-corpse.png");
+    save_png(&path, &px);
+    println!("corpse {:?}: {}", corpse.reference, path.display());
+}
