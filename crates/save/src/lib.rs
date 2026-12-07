@@ -54,18 +54,28 @@
 //!
 //! The format version changes only when old readers cannot read the file
 //! at all; [`read`] refuses a newer one. Each section has its own version,
-//! bumped when its layout changes incompatibly; unknown sections are
-//! skipped. Fields are only appended to a section, so an older reader
-//! ignores trailing bytes it does not know.
+//! bumped when its layout changes incompatibly, and a newer section
+//! version is refused; unknown sections are skipped. Sections and each
+//! composite entry inside them (an instance, a stack, a frame, a
+//! reference, an actor...) are length-prefixed records: a newer build
+//! appends fields to a record, an older reader skips them, and a newer
+//! reader of an older file sees the record end first and leaves the new
+//! fields at their defaults. State of a new kind goes in a new section
+//! (actor values, for one, are planned as `AVAL`), so older builds still
+//! load the rest.
 //!
 //! # Untrusted files
 //!
-//! Reading never panics and never allocates more than the input implies:
-//! the total size is capped ([`MAX_BODY`]), the body is checked against
-//! its CRC before it is decompressed into a buffer of the declared size,
-//! every count is checked against the bytes left, every index (strings,
-//! plugins, arrays, instances, stacks) is checked, and the VM validates
-//! what it restores ([`sky_papyrus::Vm::restore`]).
+//! Reading never panics and its memory is bounded: the body is capped
+//! ([`MAX_BODY`]) and checked against its CRC before it is decompressed
+//! into a buffer of the declared size, every count is checked against the
+//! bytes left, the memory the decoded elements take is charged to a budget
+//! before anything is reserved ([`MAX_DECODED`]: a count of large
+//! elements in a small, highly compressible file is refused), every index
+//! (strings, plugins, arrays, instances, stacks) is checked, and the VM
+//! validates what it restores ([`sky_papyrus::Vm::restore`]). A local id
+//! that cannot exist in its plugin (a light plugin's above 0xFFF) is
+//! dropped and reported.
 
 mod codec;
 mod error;
@@ -75,7 +85,8 @@ use sky_loadorder::{GlobalFormId, LoadOrder};
 use sky_papyrus::PStr;
 use sky_runtime::RuntimeSnapshot;
 
-use codec::{MAX_STRING, Reader, Strings, Writer};
+pub use codec::MAX_DECODED;
+use codec::{MAX_STRING, Reader, Slot, Strings, Writer};
 pub use error::{Error, Result};
 
 /// Current file format.
@@ -83,7 +94,7 @@ pub const FORMAT_VERSION: u32 = 1;
 const MAGIC: &[u8; 8] = b"SKYFSAVE";
 const FLAG_LZ4: u32 = 1;
 /// Largest body this build reads, uncompressed or stored.
-pub const MAX_BODY: u64 = 512 << 20;
+pub const MAX_BODY: u64 = 128 << 20;
 /// Largest header.
 const MAX_HEADER: u32 = 16 << 20;
 
@@ -143,6 +154,9 @@ pub struct ReadReport {
     pub missing_plugins: Vec<String>,
     /// Form references dropped because their plugin is missing.
     pub dropped_forms: usize,
+    /// Form references dropped because their local id cannot exist in
+    /// their plugin (its light flag changed since the save).
+    pub out_of_range_forms: usize,
     /// Sections skipped because this build does not know them.
     pub unknown_sections: Vec<String>,
 }
@@ -202,11 +216,17 @@ pub fn read_info(bytes: &[u8]) -> Result<SaveInfo> {
 pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let (info, body_at, flags) = split(bytes)?;
     let mut report = ReadReport::default();
-    let plugins: Vec<Option<u32>> = info
+    let plugins: Vec<Option<Slot>> = info
         .plugins
         .iter()
         .map(|name| {
-            let at = order.index_of(name).and_then(|i| u32::try_from(i).ok());
+            let at = order.index_of(name).and_then(|i| {
+                let light = order.get(i)?.is_light;
+                Some(Slot {
+                    index: u32::try_from(i).ok()?,
+                    max_local: if light { 0xFFF } else { 0x00FF_FFFF },
+                })
+            });
             if at.is_none() {
                 report.missing_plugins.push(name.clone());
             }
@@ -218,8 +238,11 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut player_state = None;
     let mut vm = None;
     let mut runtime_bytes = None;
+    // One decoding budget for the whole body.
+    let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
         let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
         match &tag {
             b"PLYR" => {
                 check_version(&tag, version, PLYR_VERSION)?;
@@ -242,12 +265,16 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
             }
         }
         report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
     }
     let vm = vm.ok_or(Error::Missing("PVM_"))?;
     let data = runtime_bytes.ok_or(Error::Missing("RUNT"))?;
     let mut r = Reader::new(data, &strings, &plugins);
+    r.budget = budget;
     let runtime = sections::read_runtime(&mut r, vm)?;
     report.dropped_forms += r.dropped;
+    report.out_of_range_forms += r.out_of_range;
     Ok((
         SaveGame {
             info,
@@ -350,17 +377,15 @@ type Sections<'a> = Vec<([u8; 4], u32, &'a [u8])>;
 
 fn parse_blob(data: &[u8]) -> Result<(Vec<PStr>, Sections<'_>)> {
     let mut r = Reader::new(data, &[], &[]);
-    let n = r.len()?;
-    let mut strings = Vec::with_capacity(n);
-    for _ in 0..n {
+    let strings = r.list(|r| {
         let len = r.len()?;
         if len > MAX_STRING {
             return Err(Error::Corrupt(format!("string of {len} bytes")));
         }
         let b = r.bytes(len)?;
         let s = std::str::from_utf8(b).map_err(|_| Error::Corrupt("string not UTF-8".into()))?;
-        strings.push(PStr::from(s));
-    }
+        Ok(PStr::from(s))
+    })?;
     let mut secs = Vec::new();
     while !r.at_end() {
         let t = r.bytes(4)?;

@@ -333,6 +333,45 @@ fn forms_follow_their_plugin_to_a_new_load_order_position() {
 }
 
 #[test]
+fn light_plugin_forms_follow_their_plugin_and_impossible_ids_are_reported() {
+    let world = || world_of(vec![("Test.esm", plugin()), ("Light.esp", light_plugin())]);
+    let light_quest = GlobalFormId::new(1, 0x800);
+    let (mut rt, _) = runtime_over(world());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    assert!(rt.start_quest(light_quest));
+    rt.run_ops(1_000_000);
+    let mut save = save_of(&mut rt);
+    round_trip(rt, world());
+    // Another light plugin now loads first: Light.esp moves to 2.
+    let other = world_of(vec![
+        ("Test.esm", plugin()),
+        ("Other.esp", tes4(0x200, 0, &[], None)),
+        ("Light.esp", light_plugin()),
+    ]);
+    let bytes = sky_save::write(&save, world().load_order());
+    let (back, report) = sky_save::read(&bytes, other.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    let moved = GlobalFormId::new(2, 0x800);
+    assert!(back.runtime.quests.iter().any(|(q, _)| *q == moved));
+    let (mut copy, _) = runtime_over(other);
+    copy.restore(&back.runtime);
+    assert!(copy.quest(moved).expect("quest").running);
+    // A form id a light plugin cannot have (it was a full plugin when
+    // saved) is dropped and reported, not looked up.
+    save.runtime.started_once.push(GlobalFormId::new(1, 0x1000));
+    let bytes = sky_save::write(&save, world().load_order());
+    let (back, report) = sky_save::read(&bytes, world().load_order()).expect("read");
+    assert_eq!(report.out_of_range_forms, 1);
+    assert!(
+        !back
+            .runtime
+            .started_once
+            .contains(&GlobalFormId::new(1, 0x1000))
+    );
+}
+
+#[test]
 fn a_missing_plugin_drops_its_forms_without_failing() {
     let mut rt = quest_game();
     let save = save_of(&mut rt);

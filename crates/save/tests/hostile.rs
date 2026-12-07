@@ -169,6 +169,77 @@ fn huge_declared_sizes_are_refused_before_allocating() {
     let _ = body;
 }
 
+/// A valid body (string table, then sections) holding only `vm` as the
+/// `PVM_` section, LZ4-compressed under `head`.
+fn evil_vm(head: &[u8], vm: &[u8]) -> Vec<u8> {
+    fn leb(out: &mut Vec<u8>, mut v: u64) {
+        loop {
+            let b = (v & 0x7F) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                return;
+            }
+            out.push(b | 0x80);
+        }
+    }
+    let mut body = vec![0u8]; // no strings
+    body.extend(b"PVM_");
+    leb(&mut body, 1);
+    leb(&mut body, vm.len() as u64);
+    body.extend(vm);
+    let stored = lz4_flex::block::compress(&body);
+    let mut out = head.to_vec();
+    out.extend((body.len() as u64).to_le_bytes());
+    out.extend((stored.len() as u64).to_le_bytes());
+    out.extend(crc(&stored).to_le_bytes());
+    out.extend(stored);
+    out
+}
+
+/// LEB128 of `n` followed by `filler` zero bytes.
+fn count_then_zeros(prefix: &[u8], n: u64, filler: usize) -> Vec<u8> {
+    let mut v = prefix.to_vec();
+    let mut n = n;
+    loop {
+        let b = (n & 0x7F) as u8;
+        n >>= 7;
+        if n == 0 {
+            v.push(b);
+            break;
+        }
+        v.push(b | 0x80);
+    }
+    v.resize(v.len() + filler, 0);
+    v
+}
+
+#[test]
+fn counts_of_large_elements_never_reserve_more_than_the_budget() {
+    // The reviewer's file: no arrays, objects or instances, then a stack
+    // count equal to the bytes left, which are zeros LZ4 squeezes 255x.
+    // Each stack is hundreds of bytes in memory: reserving them all
+    // aborted the process.
+    let (head, _) = parts(&sample());
+    let filler = 96 << 20;
+    let vm = count_then_zeros(&[0, 0, 0], filler as u64, filler);
+    let file = evil_vm(&head, &vm);
+    assert!(file.len() < 1 << 20, "{}", file.len());
+    let err = sky_save::read(&file, world().load_order()).unwrap_err();
+    assert!(matches!(err, Error::TooLarge { .. }), "{err:?}");
+    // One array of 96 Mi one-byte values: small on disk, gigabytes decoded.
+    let vm = count_then_zeros(&[1], filler as u64, filler);
+    let err = sky_save::read(&evil_vm(&head, &vm), world().load_order()).unwrap_err();
+    assert!(matches!(err, Error::TooLarge { .. }), "{err:?}");
+}
+
+#[test]
+fn the_body_cap_is_far_above_a_real_save_but_bounded() {
+    // A vanilla body is under 3 MiB raw.
+    const { assert!(sky_save::MAX_BODY <= 128 << 20) };
+    const { assert!(sky_save::MAX_BODY >= 32 << 20) };
+}
+
 #[test]
 fn random_corruption_of_the_body_never_panics() {
     let bytes = sample();

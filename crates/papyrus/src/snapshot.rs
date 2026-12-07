@@ -31,6 +31,7 @@
 //! instruction pointers), so a snapshot decoded from a hostile file cannot
 //! make the VM panic later.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::link::{CompiledFn, FnId, Operand, lower};
@@ -199,6 +200,13 @@ pub(crate) fn fingerprint(f: &CompiledFn) -> u64 {
         eat(format!("{t:?}").to_ascii_lowercase().as_bytes());
         eat(b";");
     }
+    // The instructions themselves (opcodes and operands): an edit that
+    // keeps the length must not resume at the old pointer in new code.
+    // Names are case-insensitive in Papyrus.
+    for ins in &f.code {
+        eat(format!("{ins:?}").to_ascii_lowercase().as_bytes());
+        eat(b";");
+    }
     h
 }
 
@@ -304,13 +312,19 @@ impl Rebuilt {
 }
 
 impl Vm {
-    fn snap_func(&self, id: FnId) -> SnapFunc {
+    /// `prints` caches fingerprints over one snapshot: thousands of
+    /// stacks share a few functions.
+    fn snap_func(&self, id: FnId, prints: &RefCell<HashMap<FnId, u64>>) -> SnapFunc {
         let f = &self.functions[id];
+        let fingerprint = *prints
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| fingerprint(f));
         SnapFunc {
             class: self.classes[f.class].name.clone(),
             index: (id - self.fn_base[f.class]) as u32,
             name: f.name.clone(),
-            fingerprint: fingerprint(f),
+            fingerprint,
         }
     }
 
@@ -334,6 +348,7 @@ impl Vm {
     /// Copy the VM's mutable state out. See the module docs.
     pub fn snapshot(&self) -> VmSnapshot {
         let mut arrays = Arrays::default();
+        let prints = RefCell::new(HashMap::new());
         let instances = self
             .instances
             .iter()
@@ -381,7 +396,7 @@ impl Vm {
                     .frames
                     .iter()
                     .map(|f| SnapFrame {
-                        func: self.snap_func(self.fn_id(&f.func)),
+                        func: self.snap_func(self.fn_id(&f.func), &prints),
                         inst: f.inst.map(|i| i as u32),
                         this: Self::snap_this(&f.this),
                         ip: f.ip as u32,
@@ -393,7 +408,7 @@ impl Vm {
                 start: st.start.as_ref().map(|(t, args)| {
                     (
                         SnapTarget {
-                            func: self.snap_func(t.func),
+                            func: self.snap_func(t.func, &prints),
                             inst: t.inst.map(|i| i as u32),
                             this: Self::snap_this(&t.this),
                         },

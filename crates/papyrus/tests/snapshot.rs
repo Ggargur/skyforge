@@ -35,7 +35,7 @@ fn recorder() -> Script {
 /// `OnInit` loops six times: bumps `count`, writes it through a local
 /// alias of the shared array, notes what the variable's array holds, and
 /// waits a second. `Run` asks a latent native, then adds one.
-fn ticker(extra_var: bool, longer: bool) -> Script {
+fn ticker(extra_var: bool, longer: bool, step: i32) -> Script {
     let mut s = Script::new("Ticker").auto_state("Busy");
     if extra_var {
         s = s.var("newcomer", "Float", "2.5");
@@ -61,7 +61,7 @@ fn ticker(extra_var: bool, longer: bool) -> Script {
                      Assign i 0
                      CmpLt c i 6
                      JmpF c 9
-                     IAdd count count 1
+                     IAdd count count {step}
                      ArraySetElement arr 0 count
                      ArrayGetElement x shared 0
                      CallStatic Rec Note ::NoneVar x
@@ -83,7 +83,7 @@ fn ticker(extra_var: bool, longer: bool) -> Script {
 }
 
 fn scripts(changed: bool) -> Vec<Script> {
-    vec![utility(), recorder(), ticker(changed, changed)]
+    vec![utility(), recorder(), ticker(changed, changed, 1)]
 }
 
 fn bind(vm: &mut Vm) -> Arc<Mutex<Vec<String>>> {
@@ -193,6 +193,18 @@ fn changed_script_drops_its_stacks_but_keeps_variables_by_name() {
             .map(|v| v.to_pstring())
     };
     assert_eq!(label(&b), label(&a));
+}
+
+#[test]
+fn an_edit_that_keeps_the_length_still_drops_the_stack() {
+    let (a, _, _) = started();
+    let snap = a.snapshot();
+    // Same instructions, count and locals; one operand differs.
+    let (mut b, _) = vm_with(&[utility(), recorder(), ticker(false, false, 2)]);
+    bind(&mut b);
+    let report = b.restore(&snap);
+    assert_eq!(report.stacks_dropped, 1, "{report:?}");
+    assert!(report.notes.iter().any(|n| n.contains("OnInit changed")));
 }
 
 #[test]

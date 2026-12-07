@@ -101,11 +101,11 @@ fn merge_versions<T: Copy + PartialEq>(
 #[derive(Default)]
 pub(crate) struct Lookups {
     /// Persistent, non-deleted `REFR`/`ACHR`, in FormID order.
-    persistent: Option<Arc<Vec<GlobalFormId>>>,
+    pub(crate) persistent: Option<Arc<Vec<GlobalFormId>>>,
     /// Every `LCTN`, in FormID order.
-    all_locations: Option<Arc<Vec<GlobalFormId>>>,
-    locations: HashMap<GlobalFormId, Arc<LocationLists>>,
-    cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
+    pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
+    pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
+    pub(crate) cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
     /// References created so far.
     pub(crate) created: u32,
 }

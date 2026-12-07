@@ -555,9 +555,22 @@ impl ScriptHost {
     /// has it), and gets its load events again a few per frame (the
     /// restored runtime has nothing loaded). `GameDaysPassed` continues
     /// from `game_days` when given.
-    pub fn load_runtime(&mut self, runtime: Runtime, game_days: Option<f64>) -> Option<Runtime> {
+    ///
+    /// `reload_cells` false: the save is of another space, which the
+    /// player is about to travel to. The cells shown now get no load
+    /// events (their scripts must not run in the loaded game); they stay
+    /// on screen until the arrival unloads them, and the arrival's cells
+    /// load as usual.
+    pub fn load_runtime(
+        &mut self,
+        runtime: Runtime,
+        game_days: Option<f64>,
+        reload_cells: bool,
+    ) -> Option<Runtime> {
         let old = self.runtime.replace(runtime);
-        self.jobs.retain(|j| !matches!(j, Job::Load { .. }));
+        // Work queued for the old runtime: loads are redone below (or not
+        // at all), unloads concern references the new one never loaded.
+        self.jobs.clear();
         if let Some(days) = game_days.filter(|d| d.is_finite()) {
             let c = &mut self.clock;
             c.elapsed_hours = days * 24.0 - f64::from(c.start_hour);
@@ -602,10 +615,12 @@ impl ScriptHost {
             rt.take_changed_references();
             rt.take_open_changes();
         }
-        let mut cells: Vec<CellKey> = self.table.cells.keys().copied().collect();
-        cells.sort_unstable();
-        for cell in cells {
-            self.jobs.push_back(Job::Load { cell, next: 0 });
+        if reload_cells {
+            let mut cells: Vec<CellKey> = self.table.cells.keys().copied().collect();
+            cells.sort_unstable();
+            for cell in cells {
+                self.jobs.push_back(Job::Load { cell, next: 0 });
+            }
         }
         old
     }
@@ -629,6 +644,14 @@ impl ScriptHost {
     /// Cell work (references to load or unload in the runtime) waiting.
     pub fn jobs_pending(&self) -> usize {
         self.jobs.len()
+    }
+
+    /// Every reference of the loaded cells, in id order: what
+    /// [`ScriptHost::load_runtime`] asks the new runtime about.
+    pub fn reference_ids(&self) -> Vec<GlobalFormId> {
+        let mut ids: Vec<GlobalFormId> = self.table.entries.keys().copied().collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Whether the scene currently shows an instance for `id`.

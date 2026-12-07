@@ -1,8 +1,14 @@
 //! The `PVM_` (Papyrus VM) and `RUNT` (runtime) sections.
 //!
-//! Fields are written in a fixed order; new fields are only ever appended
-//! (an older reader ignores the bytes it does not know, a newer reader
-//! gives defaults when they are missing). A form or handle whose plugin is
+//! Fields are written in a fixed order. Each composite entry (an
+//! instance, a stack, a frame, a reference, an actor...) is a
+//! length-prefixed record, and so is each section: a newer build appends
+//! fields at the end of a record or section, an older reader skips them.
+//! A newer reader reading an older file sees the record end
+//! ([`Reader::at_end`]) before the appended fields and leaves them at
+//! their defaults. A layout change that cannot be expressed that way bumps
+//! the section's version; state of a new kind (actor values, say) goes in
+//! a new section, which older builds skip. A form or handle whose plugin is
 //! not loaded any more drops the entry holding it, or reads as None where
 //! a None is meaningful (an object variable, a crime faction).
 
@@ -174,16 +180,16 @@ fn read_clock(r: &mut Reader<'_>) -> Result<WaitClock> {
 
 pub(crate) fn write_vm(w: &mut Writer<'_>, s: &VmSnapshot) {
     w.list(&s.arrays, |w, a| w.list(a, value));
-    w.list(&s.objects, |w, o| {
+    w.records(&s.objects, |w, o| {
         w.handle(o.handle);
         w.opt(&o.native, |w, n| w.pstr(n));
         w.list(&o.instances, |w, &i| w.u32(i));
     });
-    w.list(&s.instances, |w, i| {
+    w.records(&s.instances, |w, i| {
         w.handle(i.handle);
         w.pstr(&i.class);
         w.bool(i.freed);
-        w.list(&i.blocks, |w, b| {
+        w.records(&i.blocks, |w, b| {
             w.pstr(&b.class);
             w.list(&b.vars, |w, (n, v)| {
                 w.pstr(n);
@@ -193,9 +199,9 @@ pub(crate) fn write_vm(w: &mut Writer<'_>, s: &VmSnapshot) {
         w.pstr(&i.state);
         w.opt(&i.lock, |w, &l| w.u64(l));
     });
-    w.list(&s.stacks, |w, st| {
+    w.records(&s.stacks, |w, st| {
         w.u64(st.id);
-        w.list(&st.frames, |w, f| {
+        w.records(&st.frames, |w, f| {
             func(w, &f.func);
             w.opt(&f.inst, |w, &i| w.u32(i));
             this(w, &f.this);
@@ -231,7 +237,7 @@ pub(crate) fn write_vm(w: &mut Writer<'_>, s: &VmSnapshot) {
 
 pub(crate) fn read_vm(r: &mut Reader<'_>) -> Result<VmSnapshot> {
     let arrays = r.list(|r| r.list(read_value))?;
-    let objects = r.list_some(|r| {
+    let objects = r.records_some(|r| {
         let handle = r.handle()?;
         let native = r.opt(|r| r.pstr())?;
         let instances = r.list(|r| r.u32())?;
@@ -241,11 +247,11 @@ pub(crate) fn read_vm(r: &mut Reader<'_>) -> Result<VmSnapshot> {
             instances,
         }))
     })?;
-    let instances = r.list(|r| {
+    let instances = r.records(|r| {
         let handle = r.handle()?;
         let class = r.pstr()?;
         let freed = r.bool()?;
-        let blocks = r.list(|r| {
+        let blocks = r.records(|r| {
             Ok(SnapBlock {
                 class: r.pstr()?,
                 vars: r.list(|r| Ok((r.pstr()?, read_value(r)?)))?,
@@ -274,9 +280,9 @@ pub(crate) fn read_vm(r: &mut Reader<'_>) -> Result<VmSnapshot> {
             },
         })
     })?;
-    let stacks = r.list(|r| {
+    let stacks = r.records(|r| {
         let id = r.u64()?;
-        let frames = r.list(|r| {
+        let frames = r.records(|r| {
             Ok(SnapFrame {
                 func: read_func(r)?,
                 inst: r.opt(|r| r.u32())?,
@@ -411,18 +417,18 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         w.u64(id);
         w.opt_form(q);
     });
-    w.list(&s.teleports, |w, t| {
+    w.records(&s.teleports, |w, t| {
         w.form(t.door);
         w.form(t.destination);
         vec3(w, t.position);
         vec3(w, t.rotation);
     });
-    w.list(&s.quests, |w, (id, q)| {
+    w.records(&s.quests, |w, (id, q)| {
         w.form(*id);
         quest_state(w, q);
     });
     w.list(&s.started_once, |w, &id| w.form(id));
-    w.list(&s.aliases, |w, a| {
+    w.records(&s.aliases, |w, a| {
         w.form(a.quest);
         w.u32(a.id);
         w.bool(a.location);
@@ -430,7 +436,7 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         w.u32(a.flags);
         w.opt_form(a.filled);
     });
-    w.list(&s.refs, |w, r| {
+    w.records(&s.refs, |w, r| {
         w.form(r.id);
         w.buf.extend(r.signature);
         w.opt_form(r.base);
@@ -454,7 +460,7 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         w.f32(v);
     });
     w.list(&s.user_logs, |w, l| w.str(l));
-    w.list(&s.commands, |w, c| match *c {
+    w.records(&s.commands, |w, c| match *c {
         CommandSnapshot::QuestStarted { quest, reset } => {
             w.u8(0);
             w.form(quest);
@@ -488,7 +494,7 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         w.i32(i);
         w.u64(st);
     });
-    w.list(&s.timers, |w, t| {
+    w.records(&s.timers, |w, t| {
         w.handle(t.handle);
         w.str(&t.script);
         w.bool(t.game_time);
@@ -497,7 +503,7 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     });
     w.f64(s.clock_real);
     w.f64(s.clock_game);
-    w.list(&s.actors, |w, a| {
+    w.records(&s.actors, |w, a| {
         w.form(a.id);
         w.list(&a.factions, |w, &(f, r)| {
             w.form(f);
@@ -558,7 +564,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         Ok(h.map(|h| (h, scripts)))
     })?;
     let fragments = r.list(|r| Ok((r.u64()?, r.opt_form()?)))?;
-    let teleports = r.list_some(|r| {
+    let teleports = r.records_some(|r| {
         let door = r.form()?;
         let destination = r.form()?;
         let position = read_vec3(r)?;
@@ -570,13 +576,13 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
             rotation,
         }))
     })?;
-    let quests = r.list_some(|r| {
+    let quests = r.records_some(|r| {
         let id = r.form()?;
         let q = read_quest_state(r)?;
         Ok(id.map(|id| (id, q)))
     })?;
     let started_once = r.list_some(|r| r.form())?;
-    let aliases = r.list(|r| {
+    let aliases = r.records(|r| {
         let quest = r.form()?;
         let id = r.u32()?;
         let location = r.bool()?;
@@ -594,7 +600,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
             filled: quest.and(filled),
         })
     })?;
-    let refs = r.list_some(|r| {
+    let refs = r.records_some(|r| {
         let id = r.form()?;
         let sig = r.bytes(4)?;
         let signature = [sig[0], sig[1], sig[2], sig[3]];
@@ -633,7 +639,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         Ok(id.map(|id| (id, v)))
     })?;
     let user_logs = r.list(|r| r.string())?;
-    let commands = r.list_some(|r| {
+    let commands = r.records_some(|r| {
         Ok(match r.u8()? {
             0 => {
                 let quest = r.form()?;
@@ -667,7 +673,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
     let rng = r.u64()?;
     let next_sound_instance = r.i32()?;
     let sound_waiting = r.list(|r| Ok((r.i32()?, r.u64()?)))?;
-    let timers = r.list_some(|r| {
+    let timers = r.records_some(|r| {
         let handle = r.handle()?;
         let script = r.string()?;
         let game_time = r.bool()?;
@@ -683,7 +689,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
     })?;
     let clock_real = r.f64()?;
     let clock_game = r.f64()?;
-    let actors = r.list_some(|r| {
+    let actors = r.records_some(|r| {
         let id = r.form()?;
         let factions = r.list_some(|r| {
             let f = r.form()?;

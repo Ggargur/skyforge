@@ -195,6 +195,10 @@ struct Args {
     /// Do not autosave when going through a load door.
     #[arg(long)]
     no_autosave: bool,
+    /// Go through the load door nearest the player at this presented
+    /// frame, as if activated (for smoke runs of doors and autosaves).
+    #[arg(long)]
+    door_at: Option<u64>,
 }
 
 /// Saving and loading (see [`sky_game::saves`]).
@@ -205,10 +209,19 @@ struct Saves {
     writing: Option<Receiver<Result<Written, String>>>,
     /// A save being loaded on a worker.
     loading: Option<Receiver<Result<Loaded, String>>>,
-    /// The next arrival comes from a load: no autosave for it.
-    loaded_trip: bool,
+    /// What may run when (see [`saves::Flow`]).
+    flow: saves::Flow<PendingSave, Loaded>,
     save_at: Option<u64>,
     load_at: Option<u64>,
+    /// `--door-at`.
+    door_at: Option<u64>,
+}
+
+/// A save captured while another was being written.
+struct PendingSave {
+    save: sky_save::SaveGame,
+    path: PathBuf,
+    snapshot: Duration,
 }
 
 /// The script runtime's side of the viewer.
@@ -750,6 +763,7 @@ impl App {
     /// colour switch to the destination's (a door within the space only
     /// moves the camera).
     fn arrive(&mut self, a: Arrival) {
+        let autosave = self.saves.flow.arrived();
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
         if let Some(rig) = self.rig.as_mut()
@@ -788,13 +802,41 @@ impl App {
         if let Some(t) = &mut self.trip {
             t.swapped = Some((Instant::now(), a.prefetched));
         }
-        if std::mem::take(&mut self.saves.loaded_trip) {
-            return;
-        }
-        if self.saves.autosave {
+        if autosave && self.saves.autosave {
             let path = saves::autosave_path(&self.saves.dir);
             self.save(path, "autosave");
         }
+    }
+
+    /// Activates the load door nearest the player (`--door-at`).
+    fn nearest_door(&mut self) {
+        let Some(sc) = self.scripts.as_ref() else {
+            eprintln!("door: scripts are off; no doors known");
+            return;
+        };
+        let at = self.camera.position;
+        let Some((id, pos, link)) = sc
+            .host
+            .load_doors()
+            .into_iter()
+            .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
+        else {
+            eprintln!("door: no load door shown");
+            return;
+        };
+        eprintln!(
+            "door: going through {:08x}, {:.0} units away",
+            id.0,
+            pos.distance(at)
+        );
+        let t = sky_runtime::Teleport {
+            door: id,
+            destination: link.door,
+            position: link.position,
+            rotation: link.rotation,
+        };
+        self.teleport = Some((t, Instant::now()));
+        self.go();
     }
 
     /// Goes through the load door in `self.teleport`, if any.
@@ -1357,6 +1399,10 @@ impl App {
             self.saves.load_at = None;
             self.quickload();
         }
+        if self.saves.door_at.is_some_and(|n| self.total_frames >= n) {
+            self.saves.door_at = None;
+            self.nearest_door();
+        }
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
         }
@@ -1610,8 +1656,9 @@ impl App {
 
     /// Snapshots the game now and writes it to `path` on a worker.
     fn save(&mut self, path: PathBuf, what: &str) {
-        if self.saves.writing.is_some() {
-            eprintln!("save: still writing the last one");
+        let check = self.saves.flow.check_save();
+        if let saves::SaveCheck::Refuse(why) = check {
+            eprintln!("save: no {what}: {why}");
             return;
         }
         let player = self.player_state();
@@ -1623,12 +1670,27 @@ impl App {
             eprintln!("save: the scripts are still starting");
             return;
         };
-        self.saves.writing = Some(saves::spawn_write(save, world, path, snapshot));
+        let pending = PendingSave {
+            save,
+            path,
+            snapshot,
+        };
+        if check == saves::SaveCheck::Queue {
+            eprintln!("save: {what} waits for the save being written");
+            self.saves.flow.queue(pending);
+            return;
+        }
+        self.write_save(pending, world);
+    }
+
+    fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
+        self.saves.writing = Some(saves::spawn_write(p.save, world, p.path, p.snapshot));
+        self.saves.flow.writing_started();
     }
 
     /// Starts loading the quicksave on a worker.
     fn quickload(&mut self) {
-        if self.saves.loading.is_some() {
+        if self.saves.flow.is_loading() {
             eprintln!("load: already loading");
             return;
         }
@@ -1643,7 +1705,11 @@ impl App {
             eprintln!("load: no quicksave at {}", path.display());
             return;
         }
-        self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone()));
+        if !self.saves.flow.start_load() {
+            return;
+        }
+        let warm = sc.host.reference_ids();
+        self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
     }
 
     /// Takes finished saves and loads from their workers.
@@ -1672,35 +1738,59 @@ impl App {
                     self.saves.writing = None;
                 }
             }
+            if self.saves.writing.is_none()
+                && let Some(next) = self.saves.flow.writing_done()
+            {
+                match self.world.clone() {
+                    Some(world) => self.write_save(next, world),
+                    None => while self.saves.flow.writing_done().is_some() {},
+                }
+            }
+        }
+        let travelling = self.travel.as_ref().is_some_and(Travel::is_waiting);
+        if let Some(l) = self.saves.flow.ready(travelling) {
+            self.apply_load(l);
+            return;
         }
         let Some(rx) = &self.saves.loading else {
             return;
         };
         let loaded = match rx.try_recv() {
-            Ok(Ok(l)) => l,
+            Ok(Ok(l)) => Some(l),
             Ok(Err(e)) => {
                 eprintln!("load failed: {e}");
-                self.saves.loading = None;
-                return;
+                None
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(_) => {
                 eprintln!("load failed: the loader thread died");
-                self.saves.loading = None;
-                return;
+                None
             }
         };
         self.saves.loading = None;
-        self.apply_load(loaded);
+        let ok = loaded.is_some();
+        match self.saves.flow.load_done(loaded, travelling) {
+            Some(l) => self.apply_load(l),
+            None if ok => eprintln!("load: ready; swapping in when the door trip ends"),
+            None => {}
+        }
     }
 
     /// Swaps in a loaded save: the runtime, the clock and the player.
     fn apply_load(&mut self, l: Loaded) {
         let t = Instant::now();
+        // A save of another space: the cells shown now are left behind,
+        // so they must not load into the restored game.
+        let here = self.player_state().map(|p| p.space);
+        let same_space = match (l.player.map(|p| p.space), here) {
+            (Some(saved), Some(now)) => saved == now,
+            _ => true,
+        };
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
-        sc.host.load_runtime(l.runtime, Some(l.info.game_days));
+        sc.host
+            .load_runtime(l.runtime, Some(l.info.game_days), same_space);
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;
         self.clock.hour = hour;
         if let Some(sky) = self.sky.as_mut() {
@@ -1757,21 +1847,19 @@ impl App {
             world: self.rig.as_mut().map(|r| &mut r.world),
         };
         let trip = travel.travel_to(dest, p.position, rotation, &mut sink, host, Instant::now());
-        self.saves.loaded_trip = true;
         match trip {
             Trip::Arrived(a) => {
+                self.saves.flow.load_trip_started();
                 self.arrive(*a);
                 self.camera.pitch = p.pitch;
             }
-            Trip::Waiting => eprintln!("load: going to {:?}, fading out", p.space),
-            Trip::Nowhere => {
-                self.saves.loaded_trip = false;
-                eprintln!("load: the saved space {:?} cannot be shown", p.space);
+            Trip::Waiting => {
+                self.saves.flow.load_trip_started();
+                eprintln!("load: going to {:?}, fading out", p.space);
             }
-            Trip::Busy => {
-                self.saves.loaded_trip = false;
-                eprintln!("load: busy going through a door; the player stays");
-            }
+            Trip::Nowhere => eprintln!("load: the saved space {:?} cannot be shown", p.space),
+            // Loads wait for trips to end (`Flow`), so this is not expected.
+            Trip::Busy => eprintln!("load: busy going through a door; the player stays"),
         }
     }
 
@@ -2038,9 +2126,10 @@ fn main() -> Result<()> {
             autosave: !args.no_autosave,
             writing: None,
             loading: None,
-            loaded_trip: false,
+            flow: saves::Flow::default(),
             save_at: args.quicksave_at,
             load_at: args.quickload_at,
+            door_at: args.door_at,
         },
         error: None,
     };

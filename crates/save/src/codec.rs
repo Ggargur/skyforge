@@ -3,7 +3,12 @@
 //!
 //! Reading never trusts a length: a count of elements is refused when the
 //! bytes left could not hold that many (every element takes at least one
-//! byte), so no allocation is larger than the input.
+//! byte), and the memory the elements take once decoded is charged to a
+//! budget ([`MAX_DECODED`]) before anything is reserved, so a small file
+//! cannot ask for gigabytes.
+//!
+//! A record ([`Writer::record`]) is length-prefixed: a newer build may
+//! append fields to it, which an older reader skips.
 
 use std::collections::HashMap;
 
@@ -15,6 +20,13 @@ use crate::error::{Error, Result};
 
 /// Longest string in a save (a Papyrus string is capped at 1 MiB too).
 pub const MAX_STRING: usize = 1 << 20;
+
+/// Most memory the decoded elements of a save may take. A vanilla save
+/// takes a few megabytes.
+pub const MAX_DECODED: usize = 256 << 20;
+
+/// Elements reserved ahead at most; lists grow past it as they decode.
+const PREALLOC: usize = 4096;
 
 /// Builds a section's bytes; strings go to a shared table.
 pub(crate) struct Writer<'s> {
@@ -108,6 +120,25 @@ impl<'s> Writer<'s> {
             f(self, x);
         }
     }
+    /// A length-prefixed record: fields appended to it later are skipped
+    /// by older readers.
+    pub fn record(&mut self, f: impl FnOnce(&mut Writer<'_>)) {
+        let mut sub = Writer {
+            buf: Vec::new(),
+            strings: &mut *self.strings,
+        };
+        f(&mut sub);
+        let buf = sub.buf;
+        self.len(buf.len());
+        self.buf.extend(buf);
+    }
+    /// A list of records.
+    pub fn records<T>(&mut self, v: &[T], mut f: impl FnMut(&mut Writer<'_>, &T)) {
+        self.len(v.len());
+        for x in v {
+            self.record(|w| f(w, x));
+        }
+    }
     /// A form id: 0 the null form, 1 a created reference, else the plugin
     /// position in the save's table plus 2; then the local id.
     pub fn form(&mut self, id: GlobalFormId) {
@@ -139,6 +170,14 @@ impl<'s> Writer<'s> {
     }
 }
 
+/// Where a saved plugin is in the current load order.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Slot {
+    pub index: u32,
+    /// Highest local id the plugin can have: 0xFFF for a light plugin.
+    pub max_local: u32,
+}
+
 /// Reads a section. Form ids are mapped through `plugins` (the save's
 /// plugin positions to the current ones); a form of a plugin that is gone
 /// reads as None and is counted.
@@ -146,19 +185,73 @@ pub(crate) struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
     strings: &'a [PStr],
-    plugins: &'a [Option<u32>],
+    plugins: &'a [Option<Slot>],
     pub dropped: usize,
+    /// Forms dropped because their local id cannot exist in their plugin
+    /// (its light flag changed since the save).
+    pub out_of_range: usize,
+    /// Bytes of decoded elements still allowed ([`MAX_DECODED`]).
+    pub budget: usize,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(data: &'a [u8], strings: &'a [PStr], plugins: &'a [Option<u32>]) -> Self {
+    pub fn new(data: &'a [u8], strings: &'a [PStr], plugins: &'a [Option<Slot>]) -> Self {
         Reader {
             data,
             pos: 0,
             strings,
             plugins,
             dropped: 0,
+            out_of_range: 0,
+            budget: MAX_DECODED,
         }
+    }
+
+    /// Charges `n` elements of `T` to the budget and reserves a few.
+    fn reserve<T>(&mut self, n: usize) -> Result<Vec<T>> {
+        let bytes = n.saturating_mul(std::mem::size_of::<T>().max(1));
+        if bytes > self.budget {
+            return Err(Error::TooLarge {
+                limit: MAX_DECODED as u64,
+            });
+        }
+        self.budget -= bytes;
+        Ok(Vec::with_capacity(n.min(PREALLOC)))
+    }
+
+    /// A record written by [`Writer::record`]; bytes `f` does not read
+    /// (fields of a newer build) are skipped.
+    pub fn record<T>(&mut self, f: impl FnOnce(&mut Reader<'a>) -> Result<T>) -> Result<T> {
+        let n = self.len()?;
+        let data = self.bytes(n)?;
+        let mut sub = Reader {
+            data,
+            pos: 0,
+            strings: self.strings,
+            plugins: self.plugins,
+            dropped: 0,
+            out_of_range: 0,
+            budget: self.budget,
+        };
+        let v = f(&mut sub);
+        self.dropped += sub.dropped;
+        self.out_of_range += sub.out_of_range;
+        self.budget = sub.budget;
+        v
+    }
+    /// A list of records.
+    pub fn records<T>(
+        &mut self,
+        mut f: impl FnMut(&mut Reader<'a>) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.list(|r| r.record(&mut f))
+    }
+    /// A list of records whose entries may vanish.
+    pub fn records_some<T>(
+        &mut self,
+        mut f: impl FnMut(&mut Reader<'a>) -> Result<Option<T>>,
+    ) -> Result<Vec<T>> {
+        self.list_some(|r| r.record(&mut f))
     }
 
     pub fn remaining(&self) -> usize {
@@ -247,7 +340,7 @@ impl<'a> Reader<'a> {
     }
     pub fn list<T>(&mut self, mut f: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
         let n = self.len()?;
-        let mut v = Vec::with_capacity(n);
+        let mut v = self.reserve(n)?;
         for _ in 0..n {
             v.push(f(self)?);
         }
@@ -259,7 +352,7 @@ impl<'a> Reader<'a> {
         mut f: impl FnMut(&mut Self) -> Result<Option<T>>,
     ) -> Result<Vec<T>> {
         let n = self.len()?;
-        let mut v = Vec::with_capacity(n);
+        let mut v = self.reserve(n)?;
         for _ in 0..n {
             if let Some(x) = f(self)? {
                 v.push(x);
@@ -283,7 +376,11 @@ impl<'a> Reader<'a> {
             return Err(Error::Corrupt(format!("plugin {saved} not in the table")));
         };
         match slot {
-            Some(p) => Ok(Some(GlobalFormId::new(*p, local))),
+            Some(p) if local > p.max_local => {
+                self.out_of_range += 1;
+                Ok(None)
+            }
+            Some(p) => Ok(Some(GlobalFormId::new(p.index, local))),
             None => {
                 self.dropped += 1;
                 Ok(None)
@@ -308,5 +405,52 @@ impl<'a> Reader<'a> {
             }
             b => Err(Error::Corrupt(format!("handle tag {b}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_reader_skips_fields_appended_to_a_record() {
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        // A newer build wrote a third field into each record.
+        w.records(&[(1u32, 2u32, 99u32), (3, 4, 98)], |w, &(a, b, c)| {
+            w.u32(a);
+            w.u32(b);
+            w.u32(c);
+        });
+        w.u32(7);
+        let buf = w.buf;
+        let mut r = Reader::new(&buf, &[], &[]);
+        let old = r.records(|r| Ok((r.u32()?, r.u32()?))).expect("read");
+        assert_eq!(old, [(1, 2), (3, 4)]);
+        assert_eq!(r.u32().expect("after"), 7);
+        // A newer reader sees an older record end and defaults the rest.
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        w.record(|w| w.u32(5));
+        let buf = w.buf;
+        let mut r = Reader::new(&buf, &[], &[]);
+        let got = r
+            .record(|r| {
+                let a = r.u32()?;
+                let b = if r.at_end() { 0 } else { r.u32()? };
+                Ok((a, b))
+            })
+            .expect("read");
+        assert_eq!(got, (5, 0));
+    }
+
+    #[test]
+    fn a_record_cannot_reach_past_its_length() {
+        let buf = [1u8, 5, 6];
+        let mut r = Reader::new(&buf, &[], &[]);
+        assert_eq!(
+            r.record(|r| Ok((r.u8()?, r.u8()?))).unwrap_err(),
+            Error::Truncated
+        );
     }
 }

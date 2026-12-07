@@ -57,7 +57,7 @@ pub enum SoundRequest {
 #[derive(Debug, Default)]
 pub(crate) struct Sounds {
     pub(crate) next_instance: i32,
-    requests: VecDeque<SoundRequest>,
+    pub(crate) requests: VecDeque<SoundRequest>,
     /// `PlayAndWait` stacks by instance.
     pub(crate) waiting: HashMap<i32, StackId>,
     /// Plays dropped at the cap before the host saw them: a

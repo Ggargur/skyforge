@@ -184,19 +184,22 @@ pub(crate) enum Command {
 
 pub(crate) struct State {
     pub world: Arc<World<'static>>,
-    defs: HashMap<GlobalFormId, Option<Arc<QuestDef>>>,
+    pub(crate) defs: HashMap<GlobalFormId, Option<Arc<QuestDef>>>,
     pub quests: HashMap<GlobalFormId, QuestState>,
     /// Quests that have run at least once (for the run-once flag).
     pub(crate) started_once: std::collections::HashSet<GlobalFormId>,
     pub aliases: Vec<AliasSlot>,
     pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
     pub(crate) refs: HashMap<GlobalFormId, Option<RefState>>,
+    /// Each cached reference as its record has it, so a save can tell what
+    /// changed without decoding the record again.
+    pub(crate) ref_baseline: HashMap<GlobalFormId, RefState>,
     pub(crate) globals: HashMap<GlobalFormId, Option<f32>>,
     pub(crate) types: HashMap<GlobalFormId, &'static str>,
     /// Unique actor base to its placed reference, built on first use.
-    unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
+    pub(crate) unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
     /// The newest [`MAX_MESSAGES`] messages.
-    messages: VecDeque<Message>,
+    pub(crate) messages: VecDeque<Message>,
     /// Messages dropped because the buffer was full.
     pub messages_dropped: u64,
     /// Open user logs (`Debug.OpenUserLog`), lowercase; at most
@@ -224,8 +227,8 @@ pub(crate) struct State {
     pub player_base: GlobalFormId,
     /// Vanilla FormID prefix (load-order byte, or 0xFE + light index) to
     /// plugin position, built on first use.
-    legacy_prefixes: Option<HashMap<u32, usize>>,
-    keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    pub(crate) legacy_prefixes: Option<HashMap<u32, usize>>,
+    pub(crate) keywords: HashMap<GlobalFormId, Vec<GlobalFormId>>,
     pub(crate) timers: Vec<Timer>,
     /// Unpaused real seconds and game hours since startup.
     pub(crate) clock_real: f64,
@@ -243,7 +246,7 @@ pub(crate) struct State {
     /// Enable/Disable calls that flipped a reference's state, and the
     /// distinct references they flipped.
     pub(crate) enable_flips: usize,
-    enable_flipped: HashSet<GlobalFormId>,
+    pub(crate) enable_flipped: HashSet<GlobalFormId>,
     /// References whose cell is loaded (see `Runtime::reference_loaded`).
     pub(crate) loaded_refs: HashSet<GlobalFormId>,
     /// Objects whose cell unloaded: their update registrations wait.
@@ -278,6 +281,7 @@ impl State {
             aliases: Vec::new(),
             alias_index: HashMap::new(),
             refs: HashMap::new(),
+            ref_baseline: HashMap::new(),
             globals: HashMap::new(),
             types: HashMap::new(),
             unique_refs: None,
@@ -608,6 +612,9 @@ impl State {
     pub fn reference(&mut self, id: GlobalFormId) -> Option<&mut RefState> {
         if !self.refs.contains_key(&id) {
             let r = self.load_ref(id);
+            if let Some(r) = &r {
+                self.ref_baseline.insert(id, r.clone());
+            }
             self.refs.insert(id, r);
         }
         self.refs.get_mut(&id)?.as_mut()

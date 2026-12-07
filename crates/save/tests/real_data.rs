@@ -89,6 +89,95 @@ fn vanilla_new_game_saves_loads_and_runs_on_identically() {
     }
 }
 
+/// The references of the interior `edid`, as the viewer loads them.
+fn cell_refs(world: &World<'static>, edid: &str) -> Vec<sky_loadorder::GlobalFormId> {
+    let scene = world.interior(edid).expect("cell");
+    let mut ids: Vec<_> = scene
+        .instances
+        .iter()
+        .map(|i| i.reference)
+        .chain(scene.lights.iter().map(|l| l.reference))
+        .chain(scene.actors.iter().map(|a| a.reference))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// A save made with a cell loaded: the loaded references wait, paused,
+/// until the cell loads again after the restore; then they are live and
+/// their scripts run without errors.
+#[test]
+#[ignore]
+fn vanilla_save_with_a_cell_loaded_reloads_it() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let ids = cell_refs(&world, "WhiterunBanneredMare");
+    let log_a = MemoryLog::default();
+    let mut a = Runtime::new(world.clone(), VfsScripts(vfs(&dir)), log_a.clone());
+    a.start_new_game().expect("startup");
+    for &id in &ids {
+        a.reference_loaded(id);
+    }
+    for _ in 0..frames_for(5.0) {
+        frame(&mut a);
+    }
+    let loaded = ids.iter().filter(|&&id| a.is_reference_loaded(id)).count();
+    assert!(loaded > 100, "{loaded} references loaded");
+    let save = SaveGame {
+        runtime: a.snapshot(),
+        ..Default::default()
+    };
+    assert_eq!(save.runtime.loaded.len(), loaded);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    let log_b = MemoryLog::default();
+    let mut b = Runtime::new(world.clone(), VfsScripts(vfs(&dir)), log_b.clone());
+    b.restore(&back.runtime);
+    // Restored: what was loaded waits, paused, for its cell.
+    let mut waiting = save.runtime.clone();
+    waiting
+        .paused
+        .extend(waiting.loaded.drain(..).map(sky_runtime::form_handle));
+    waiting.paused.sort_unstable();
+    waiting.paused.dedup();
+    same(&b.snapshot(), &waiting);
+    // Nothing is live until the cell loads again.
+    assert!(ids.iter().all(|&id| !b.is_reference_loaded(id)));
+    let t = Instant::now();
+    for &id in &ids {
+        b.reference_loaded(id);
+    }
+    eprintln!("{} references reloaded in {:?}", ids.len(), t.elapsed());
+    for &id in &ids {
+        assert_eq!(
+            a.is_reference_loaded(id),
+            b.is_reference_loaded(id),
+            "{id:?}"
+        );
+    }
+    let snap = b.snapshot();
+    assert_eq!(snap.loaded, save.runtime.loaded);
+    assert_eq!(snap.paused, save.runtime.paused);
+    // Both run on with the cell loaded; the reloaded one's scripts run
+    // without errors the original did not have.
+    let errors = |l: &MemoryLog| l.entries().len();
+    let before_a = errors(&log_a);
+    for _ in 0..frames_for(5.0) {
+        frame(&mut a);
+        frame(&mut b);
+    }
+    assert_eq!(a.snapshot().quests, b.snapshot().quests);
+    assert!(
+        errors(&log_b) <= errors(&log_a) - before_a + 50,
+        "{}",
+        log_b.text()
+    );
+}
+
 fn save_load_and_compare(dir: &Path, world: &Arc<World<'static>>, n: usize, minutes: f64) {
     let minutes_run = n as f64 * FRAME * TIME_SCALE / 60.0;
     eprintln!("--- saving after {n} frames ({minutes_run:.2} game minutes)");
@@ -191,4 +280,60 @@ fn save_load_and_compare(dir: &Path, world: &Arc<World<'static>>, n: usize, minu
         "ran both {more} more frames ({minutes} game minutes) in {:?}: identical",
         t.elapsed()
     );
+}
+
+/// Equal snapshots; on a difference, names the fields that differ and
+/// the first differing entry of each.
+fn same(a: &sky_runtime::RuntimeSnapshot, b: &sky_runtime::RuntimeSnapshot) {
+    if a == b {
+        return;
+    }
+    fn first<T: PartialEq + std::fmt::Debug>(name: &str, x: &[T], y: &[T], out: &mut Vec<String>) {
+        if x == y {
+            return;
+        }
+        let i = x.iter().zip(y).position(|(p, q)| p != q);
+        let show = |v: &[T], i: Option<usize>| {
+            i.and_then(|i| v.get(i))
+                .map(|e| format!("{e:?}"))
+                .unwrap_or_default()
+        };
+        out.push(format!(
+            "{name}: {} vs {} entries; first difference at {i:?}: {} | {}",
+            x.len(),
+            y.len(),
+            show(x, i),
+            show(y, i)
+        ));
+    }
+    let mut out = Vec::new();
+    first("vm.arrays", &a.vm.arrays, &b.vm.arrays, &mut out);
+    first("vm.objects", &a.vm.objects, &b.vm.objects, &mut out);
+    first("vm.instances", &a.vm.instances, &b.vm.instances, &mut out);
+    first("vm.stacks", &a.vm.stacks, &b.vm.stacks, &mut out);
+    first("vm.queue", &a.vm.queue, &b.vm.queue, &mut out);
+    if a.vm.next_stack != b.vm.next_stack || a.vm.clock != b.vm.clock {
+        out.push(format!(
+            "vm.next_stack/clock {} {:?} vs {} {:?}",
+            a.vm.next_stack, a.vm.clock, b.vm.next_stack, b.vm.clock
+        ));
+    }
+    first("attached", &a.attached, &b.attached, &mut out);
+    first("quests", &a.quests, &b.quests, &mut out);
+    first("aliases", &a.aliases, &b.aliases, &mut out);
+    first("refs", &a.refs, &b.refs, &mut out);
+    first("globals", &a.globals, &b.globals, &mut out);
+    first("commands", &a.commands, &b.commands, &mut out);
+    first("timers", &a.timers, &b.timers, &mut out);
+    first("actors", &a.actors, &b.actors, &mut out);
+    first("packages", &a.packages, &b.packages, &mut out);
+    first(
+        "registrations",
+        &a.registrations,
+        &b.registrations,
+        &mut out,
+    );
+    first("loaded", &a.loaded, &b.loaded, &mut out);
+    first("paused", &a.paused, &b.paused, &mut out);
+    panic!("snapshots differ:\n{}", out.join("\n"));
 }

@@ -46,7 +46,7 @@ use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::quest::QuestState;
 use crate::runtime::Runtime;
-use crate::state::{AliasSlot, Command, RefState, Timer};
+use crate::state::{AliasSlot, Command, RefState, State, Timer};
 
 /// A reference's state.
 #[derive(Debug, Clone, PartialEq)]
@@ -228,23 +228,154 @@ impl RefSnapshot {
     }
 }
 
+/// References whose state differs from their record, the player and
+/// every created one, in id order. Compared with the record as first
+/// decoded (`State::ref_baseline`), so nothing is decoded again.
+fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
+    let mut ids: Vec<GlobalFormId> = st
+        .refs
+        .iter()
+        .filter(|(_, r)| r.is_some())
+        .map(|(&k, _)| k)
+        .collect();
+    ids.sort_unstable();
+    let mut out = Vec::new();
+    for id in ids {
+        let always = id == st.player || id.plugin_index() == CREATED_PLUGIN;
+        let differs = always
+            || match st.ref_baseline.get(&id) {
+                Some(base) => st.refs.get(&id).is_some_and(|r| r.as_ref() != Some(base)),
+                None => {
+                    let fresh = st.load_ref(id);
+                    st.refs
+                        .get(&id)
+                        .is_some_and(|r| fresh.as_ref() != r.as_ref())
+                }
+            };
+        if differs && let Some(Some(r)) = st.refs.get(&id) {
+            out.push(RefSnapshot::of(id, r));
+        }
+    }
+    out
+}
+
 impl Runtime {
     /// Copy the game state and the VM out. See the module docs.
+    ///
+    /// Every field of the runtime and its state is named here: a field
+    /// added later fails to compile until it is saved or marked as not
+    /// needing it.
     pub fn snapshot(&mut self) -> RuntimeSnapshot {
-        let vm = self.vm().snapshot();
-        let mut attached: Vec<_> = self.attached.iter().map(|(&h, v)| (h, v.clone())).collect();
+        let Runtime {
+            vm,
+            shared,
+            attached,
+            fragments,
+            // Built from the records again on demand.
+            base_scripts: _,
+            // Counters for the host, not game state.
+            stats: _,
+            // Only during start_new_game, which a save never interrupts
+            // (the host saves between frames).
+            deferred: _,
+            scriptless: _,
+            teleports,
+        } = self;
+        let vm = vm.snapshot();
+        let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
         attached.sort_unstable_by_key(|a| a.0);
-        let fragments = self.fragments.iter().map(|&(id, q)| (id.0, q)).collect();
-        let teleports = self.teleports.iter().copied().collect();
-        let mut st = lock(&self.shared);
-        let st = &mut *st;
+        let fragments = fragments.iter().map(|&(id, q)| (id.0, q)).collect();
+        let teleports = teleports.iter().copied().collect();
+        let mut guard = lock(shared);
+        let refs = changed_refs(&mut guard);
+        let State {
+            // Caches of records, rebuilt on demand.
+            world: _,
+            defs: _,
+            types: _,
+            unique_refs: _,
+            legacy_prefixes: _,
+            keywords: _,
+            evaluator: _,
+            ref_baseline: _,
+            quests,
+            started_once,
+            aliases,
+            // Rebuilt from `aliases` on restore.
+            alias_index: _,
+            // Saved above (`changed_refs`).
+            refs: _,
+            globals,
+            // Debug output and diagnostics, not game state.
+            messages: _,
+            messages_dropped: _,
+            data_errors: _,
+            unfilled_aliases: _,
+            unfilled_by_fill: _,
+            user_logs,
+            commands,
+            refused_quests,
+            lookups,
+            rng,
+            sounds,
+            // The player's ids come from Skyrim.esm.
+            player: _,
+            player_base: _,
+            timers,
+            clock_real,
+            clock_game,
+            actors,
+            forms,
+            // Change journals for the host: a load re-shows everything.
+            changed: _,
+            open_changed: _,
+            enable_flips: _,
+            enable_flipped: _,
+            // Pending OnLoad/OnUnload checks run within the frame that
+            // flipped them; 3D is rebuilt when the host reloads the cells.
+            flipped: _,
+            three_d: _,
+            loaded_refs,
+            paused,
+        } = &mut *guard;
+        let crate::conditions::Lookups {
+            persistent: _,
+            all_locations: _,
+            locations: _,
+            cells: _,
+            created,
+        } = lookups;
+        let crate::sound::Sounds {
+            next_instance,
+            // Requests the host has not taken yet are not replayed.
+            requests: _,
+            waiting,
+            dropped_plays: _,
+            dropped: _,
+        } = sounds;
+        let crate::actors::ActorData {
+            npcs: _,
+            states,
+            reactions,
+            relationships: _,
+            race_flags: _,
+            essential,
+            packages,
+            evaluate,
+        } = actors;
+        let crate::forms::FormData {
+            form_lists,
+            leveled,
+            keyword_data,
+            registrations,
+            inventory_filters,
+        } = forms;
 
-        let mut quests: Vec<_> = st.quests.iter().map(|(&k, v)| (k, v.clone())).collect();
+        let mut quests: Vec<_> = quests.iter().map(|(&k, v)| (k, v.clone())).collect();
         quests.sort_unstable_by_key(|q| q.0);
-        let mut started_once: Vec<_> = st.started_once.iter().copied().collect();
+        let mut started_once: Vec<_> = started_once.iter().copied().collect();
         started_once.sort_unstable();
-        let aliases = st
-            .aliases
+        let aliases = aliases
             .iter()
             .map(|a| AliasSnapshot {
                 quest: a.quest,
@@ -255,39 +386,14 @@ impl Runtime {
                 filled: a.filled,
             })
             .collect();
-
-        // References: those whose state differs from a fresh load of
-        // their record, the player and every created one.
-        let mut ids: Vec<GlobalFormId> = st
-            .refs
-            .iter()
-            .filter(|(_, r)| r.is_some())
-            .map(|(&k, _)| k)
-            .collect();
-        ids.sort_unstable();
-        let mut refs = Vec::new();
-        for id in ids {
-            let Some(Some(r)) = st.refs.get(&id).cloned() else {
-                continue;
-            };
-            let keep = id == st.player
-                || id.plugin_index() == CREATED_PLUGIN
-                || st.load_ref(id).is_none_or(|fresh| fresh != r);
-            if keep {
-                refs.push(RefSnapshot::of(id, &r));
-            }
-        }
-
-        let mut globals: Vec<_> = st
-            .globals
+        let mut globals: Vec<_> = globals
             .iter()
             .filter_map(|(&k, v)| v.map(|v| (k, v)))
             .collect();
         globals.sort_unstable_by_key(|g| g.0);
-        let mut user_logs: Vec<_> = st.user_logs.iter().cloned().collect();
+        let mut user_logs: Vec<_> = user_logs.iter().cloned().collect();
         user_logs.sort_unstable();
-        let commands = st
-            .commands
+        let commands = commands
             .iter()
             .map(|c| match *c {
                 Command::QuestStarted { quest, reset } => {
@@ -306,79 +412,76 @@ impl Runtime {
                 Command::StageSet { quest, stage } => CommandSnapshot::StageSet { quest, stage },
             })
             .collect();
-        let mut sound_waiting: Vec<_> = st.sounds.waiting.iter().map(|(&i, s)| (i, s.0)).collect();
+        let mut sound_waiting: Vec<_> = waiting.iter().map(|(&i, s)| (i, s.0)).collect();
         sound_waiting.sort_unstable();
-        let timers = st
-            .timers
+        let timers = timers
             .iter()
-            .map(|t| TimerSnapshot {
-                handle: t.handle,
-                script: t.script.clone(),
-                game_time: t.game_time,
-                due: t.due,
-                interval: t.interval,
+            .map(|t| {
+                let Timer {
+                    handle,
+                    script,
+                    game_time,
+                    due,
+                    interval,
+                } = t;
+                TimerSnapshot {
+                    handle: *handle,
+                    script: script.clone(),
+                    game_time: *game_time,
+                    due: *due,
+                    interval: *interval,
+                }
             })
             .collect();
 
-        let mut actors: Vec<_> = st
-            .actors
-            .states
+        let mut actors: Vec<_> = states
             .iter()
-            .map(|(&id, a)| ActorSnapshot {
-                id,
-                factions: a.factions.iter().map(|(&f, &r)| (f, r)).collect(),
-                spells: a.spells.iter().copied().collect(),
-                perks: a.perks.clone(),
+            .map(|(&id, a)| {
+                let ActorState {
+                    factions,
+                    spells,
+                    perks,
+                } = a;
+                ActorSnapshot {
+                    id,
+                    factions: factions.iter().map(|(&f, &r)| (f, r)).collect(),
+                    spells: spells.iter().copied().collect(),
+                    perks: perks.clone(),
+                }
             })
             .collect();
         actors.sort_unstable_by_key(|a| a.id);
-        let mut reactions: Vec<_> = st
-            .actors
-            .reactions
+        let mut reactions: Vec<_> = reactions
             .iter()
             .flat_map(|(&f, row)| row.iter().map(move |(&o, &r)| (f, o, r)))
             .collect();
         reactions.sort_unstable_by_key(|r| (r.0, r.1));
-        let mut essential: Vec<_> = st.actors.essential.iter().map(|(&k, &v)| (k, v)).collect();
+        let mut essential: Vec<_> = essential.iter().map(|(&k, &v)| (k, v)).collect();
         essential.sort_unstable();
-        let mut packages: Vec<_> = st.actors.packages.iter().map(|(&k, &v)| (k, v)).collect();
+        let mut packages: Vec<_> = packages.iter().map(|(&k, &v)| (k, v)).collect();
         packages.sort_unstable();
 
-        let mut form_lists: Vec<_> = st
-            .forms
-            .form_lists
+        let mut form_lists: Vec<_> = form_lists
             .iter()
             .filter_map(|(&k, v)| v.clone().map(|v| (k, v)))
             .collect();
         form_lists.sort_unstable_by_key(|l| l.0);
-        let mut leveled: Vec<_> = st
-            .forms
-            .leveled
-            .iter()
-            .map(|(&k, v)| (k, v.clone()))
-            .collect();
+        let mut leveled: Vec<_> = leveled.iter().map(|(&k, v)| (k, v.clone())).collect();
         leveled.sort_unstable_by_key(|l| l.0);
-        let mut keyword_data: Vec<_> = st
-            .forms
-            .keyword_data
-            .iter()
-            .map(|(&(l, k), &v)| (l, k, v))
-            .collect();
+        let mut keyword_data: Vec<_> = keyword_data.iter().map(|(&(l, k), &v)| (l, k, v)).collect();
         keyword_data.sort_unstable_by_key(|k| (k.0, k.1));
-        let mut registrations: Vec<_> = st.forms.registrations.iter().cloned().collect();
+        let mut registrations: Vec<_> = registrations.iter().cloned().collect();
         registrations.sort_unstable_by(|a, b| {
             (a.0, &a.1, kind_order(a.2)).cmp(&(b.0, &b.1, kind_order(b.2)))
         });
-        let mut inventory_filters: Vec<_> = st
-            .forms
-            .inventory_filters
+        let mut inventory_filters: Vec<_> = inventory_filters
             .iter()
             .map(|((h, s), v)| (*h, s.clone(), v.clone()))
             .collect();
         inventory_filters.sort_unstable_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        let mut loaded: Vec<_> = st.loaded_refs.iter().copied().collect();
+        let mut loaded: Vec<_> = loaded_refs.iter().copied().collect();
         loaded.sort_unstable();
-        let mut paused: Vec<_> = st.paused.iter().copied().collect();
+        let mut paused: Vec<_> = paused.iter().copied().collect();
         paused.sort_unstable();
 
         RuntimeSnapshot {
@@ -390,22 +493,22 @@ impl Runtime {
             started_once,
             aliases,
             refs,
-            created_refs: st.lookups.created,
+            created_refs: *created,
             globals,
             user_logs,
             commands,
-            refused_quests: st.refused_quests.clone(),
-            rng: st.rng,
-            next_sound_instance: st.sounds.next_instance,
+            refused_quests: refused_quests.clone(),
+            rng: *rng,
+            next_sound_instance: *next_instance,
             sound_waiting,
             timers,
-            clock_real: st.clock_real,
-            clock_game: st.clock_game,
+            clock_real: *clock_real,
+            clock_game: *clock_game,
             actors,
             reactions,
             essential,
             packages,
-            evaluate: st.actors.evaluate.clone(),
+            evaluate: evaluate.clone(),
             form_lists,
             leveled,
             keyword_data,
