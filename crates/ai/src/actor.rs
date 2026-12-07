@@ -11,8 +11,8 @@
 //!    changes;
 //! 2. runs the procedure, finds paths for movers that need one: at most
 //!    [`AiConfig::paths_per_tick`] new searches a frame and
-//!    [`AiConfig::path_nodes_per_tick`] triangle expansions between all of
-//!    them; a search that needs more carries on next frame (its actor
+//!    [`AiConfig::path_nodes_per_tick`] triangle expansions and
+//!    string-pulling steps between all of them; a search that needs more carries on next frame (its actor
 //!    standing), and gives up at [`AiConfig::path_limits`];
 //! 3. moves the body.
 //!
@@ -67,8 +67,8 @@ pub struct AiConfig {
     pub far_every: u32,
     pub evaluate_every: f32,
     pub paths_per_tick: usize,
-    /// Triangles all path searches together expand a frame; a search
-    /// that needs more carries on next frame.
+    /// Triangles all path searches together expand or string-pull a
+    /// frame; a search that needs more carries on next frame.
     pub path_nodes_per_tick: usize,
     pub path_limits: PathLimits,
     pub budget: Duration,
@@ -449,9 +449,9 @@ fn run_search(
         }
     }
     let s = search.as_mut()?;
-    let before = s.expanded();
+    let before = s.work();
     let r = nav.continue_path(s, cfg.path_limits, budget.nodes);
-    let spent = s.expanded().saturating_sub(before);
+    let spent = s.work().saturating_sub(before);
     budget.nodes = budget.nodes.saturating_sub(spent.max(1));
     stats.path_nodes += spent;
     if r.is_some() {

@@ -441,6 +441,70 @@ fn whiterun_npcs_follow_their_packages() {
     assert!(walkers >= 1, "{walkers} actors walked");
 }
 
+/// The `XESP` parent of a placed reference.
+fn enable_parent(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
+    use sky_records::RecordView;
+    world
+        .with_record(id, |info, body| {
+            let p = match &info.signature.0 {
+                b"REFR" => sky_records::Refr::decode(body, false).ok()?.0,
+                b"ACHR" => sky_records::Achr::decode(body, false).ok()?.0,
+                _ => return None,
+            };
+            let e = p.enable_parent?;
+            world.load_order().resolve(info.plugin, e.parent.raw()).ok()
+        })
+        .and_then(Result::ok)
+        .flatten()
+}
+
+/// Issue #81: the 43 actors behind Dragonsreach in WhiterunWorld (6,0)
+/// are Whiterun's two civil war garrisons, staged off the walkable city
+/// (their packages send them to posts at the gate, in the market and
+/// inside Dragonsreach). At a new game Whiterun is held by the Empire:
+/// the Imperial garrison's enable markers start enabled and the
+/// Stormcloak one's start disabled (0x800), and the runtime follows them.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_garrison_follows_the_civil_war_enable_markers() {
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let ext = world.exterior(ws, 6, 0).expect("read").expect("cell (6,0)");
+    let runtime = start_runtime(&world, &setup.vfs);
+    let mut by_marker: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut others = Vec::new();
+    for a in &ext.scene.actors {
+        let Some(parent) = enable_parent(&world, a.reference) else {
+            others.push(edid(&world, a.reference));
+            continue;
+        };
+        let e = by_marker.entry(edid(&world, parent)).or_default();
+        if runtime.is_disabled(a.reference) {
+            e.1 += 1;
+        } else {
+            e.0 += 1;
+        }
+        // Never deeper: each marker is the root of its chain.
+        assert_eq!(enable_parent(&world, parent), None);
+    }
+    eprintln!("(enabled, disabled) by enable parent: {by_marker:?}; no parent: {others:?}");
+    let count = |m: &str| by_marker.get(m).copied().unwrap_or_default();
+    assert_eq!(ext.scene.actors.len(), 43);
+    assert_eq!(count("CWGarrisonEnableMarkerImperialWhiterun"), (23, 0));
+    assert_eq!(
+        count("CWGarrisonEnableMarkerImperialWhiterunExterior"),
+        (6, 0)
+    );
+    assert_eq!(count("CWGarrisonEnableMarkerSonsWhiterun"), (0, 8));
+    assert_eq!(count("CWGarrisonEnableMarkerSonsWhiterunExterior"), (0, 4));
+    // The Imperial field commander (persistent, no parent) and a
+    // skeleton corpse.
+    assert_eq!(others.len(), 2, "{others:?}");
+}
+
 const SIZE: (u32, u32) = (1280, 720);
 
 fn out_dir() -> PathBuf {

@@ -22,7 +22,10 @@
 //! which bounds its cost per request. [`NavWorld::begin_path`] and
 //! [`NavWorld::continue_path`] run it a slice of expansions at a time, so
 //! a caller can spread a long search over frames; [`NavWorld::find_path`]
-//! runs it in one go.
+//! runs it in one go. String pulling costs about one step per triangle
+//! crossed, so a slice whose search ends too late to also pull within its
+//! budget leaves the pull to the next slice ([`PathSearch::work`] counts
+//! both).
 //!
 //! Unverified (no public source describes the original's search): the
 //! midpoint metric, no extra cost for water or non-preferred triangles,
@@ -242,6 +245,10 @@ pub struct PathSearch {
     open: BinaryHeap<Reverse<(u32, TriRef)>>,
     closed: std::collections::HashSet<TriRef>,
     expanded: usize,
+    /// Triangles crossed by the path pulled (0 until then).
+    pulled: usize,
+    /// The triangles found by a finished search, waiting to be pulled.
+    found: Option<Vec<TriRef>>,
     generation: u64,
 }
 
@@ -249,6 +256,11 @@ impl PathSearch {
     /// Triangles expanded so far.
     pub fn expanded(&self) -> usize {
         self.expanded
+    }
+
+    /// Work done so far: triangles expanded plus triangles string-pulled.
+    pub fn work(&self) -> usize {
+        self.expanded + self.pulled
     }
 
     /// The located goal point.
@@ -573,14 +585,19 @@ impl NavWorld {
             open,
             closed: std::collections::HashSet::new(),
             expanded: 0,
+            pulled: 0,
+            found: None,
             generation: self.generation,
         })
     }
 
-    /// Runs `s` for at most `budget` more expansions: `None` while it is
-    /// still going, else the path or why there is none. A search begun
-    /// before a mesh was added or removed starts over (from its located
-    /// start and goal).
+    /// Runs `s` for at most `budget` more steps of work (expansions, then
+    /// string pulling): `None` while it is still going, else the path or
+    /// why there is none. A search that ends with too little of `budget`
+    /// left to pull its path pulls it on the next call (a pull is not
+    /// split, so that call may spend more than `budget` on a path longer
+    /// than it). A search begun before a mesh was added or removed starts
+    /// over (from its located start and goal).
     pub fn continue_path(
         &self,
         s: &mut PathSearch,
@@ -593,10 +610,23 @@ impl NavWorld {
                 Err(e) => return Some(Err(e)),
             }
         }
-        let tris = match self.search(s, limits, budget)? {
-            Ok(t) => t,
-            Err(e) => return Some(Err(e)),
+        let tris = match s.found.take() {
+            Some(t) => t,
+            None => {
+                let before = s.expanded;
+                let tris = match self.search(s, limits, budget)? {
+                    Ok(t) => t,
+                    Err(e) => return Some(Err(e)),
+                };
+                let used = s.expanded - before;
+                if used > 0 && used.saturating_add(tris.len()) > budget {
+                    s.found = Some(tris);
+                    return None;
+                }
+                tris
+            }
         };
+        s.pulled = tris.len();
         Some(self.pull(s.from, s.to, &tris, s.expanded))
     }
 
