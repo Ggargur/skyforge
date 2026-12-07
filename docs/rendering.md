@@ -41,7 +41,16 @@ Landscape is drawn from `LAND`: heights, normals, vertex colours, and the base
 and alpha texture layers per quadrant through `LTEX` → `TXST`. Quadrants
 without a base texture use `dirt02`.
 
-Grass is not drawn yet (#28).
+Grass grows where the landscape textures say (`LTEX` `GNAM` → `GRAS`):
+density, slope and water limits, height and colour range, fit to slope. A
+cell's grass is placed with the cell on the loader threads, the same every
+time (a hash of the cell and grid point), and drawn instanced: one buffer per
+cell and model, culled per cell, fading out from `--grass-fade-distance`
+(`fGrassStartFadeDistance`). Blades sway with the weather's wind.
+`--no-grass` turns it off and `--grass-size` is `iMinGrassSize`.
+
+The record fields are documented; the placement rule, sway and fade are
+not, and are marked unverified in `sky_world::grass` (#122).
 
 ## Which references show
 
@@ -61,8 +70,23 @@ The clear colour is the far fog colour. The formula is documented on
 
 ## Sky and weather
 
-The worldspace's climate (`WRLD` `CNAM` → `CLMT`) picks a weather (`WTHR`):
-the first one by chance, or the one named by `--weather <EditorID>`.
+The weather (`WTHR`) comes from the place: the weather list of the region
+the camera's cell is in (`XCLR` → `REGN` weather data, highest priority),
+else the worldspace's climate (`WRLD` `CNAM` → `CLMT`). One is picked by
+chance on arrival and again every few game hours, or when the camera walks
+into a region that does not list the current one. `--weather <EditorID>`
+holds one weather instead.
+
+A change is a transition: colours, light, ambient and fog blend from the
+outgoing weather to the new one, and cloud layers cross-fade, over the
+weather's transition time (about 32 s for vanilla weathers). The new
+weather's records and cloud textures are read on a worker, and the
+transition waits for them. Scripts steer the same state (`Weather.SetActive`,
+`ForceActive`, `ReleaseOverride`, ...), and saves keep the current and
+outgoing weather, the transition and the override.
+
+Rain and snow are the weather's `SPGD` particles in a box around the camera,
+fading in and out with the transition.
 
 The weather's colours per time of day drive:
 
@@ -76,8 +100,11 @@ The time-of-day model is `sky_world::sky`. Its module docs list the parts
 that are unverified: the blend shape, sun arc, star visibility, cloud speed
 and sun size.
 
-Not done: weather transitions (#31), moons, precipitation, lightning and
-aurora (#32).
+The state machine is `sky_world::weather_state`. The transition speed, the
+blend, when the weather changes and the look of the particles are unverified
+(#123).
+
+Not done: moons, lightning and aurora (#32); weather sounds (#98).
 
 ## Water
 

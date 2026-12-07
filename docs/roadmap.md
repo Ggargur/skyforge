@@ -31,9 +31,9 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 
 | Done | Open |
 |---|---|
-| Interior and exterior cells, streaming | Grass (#28) |
+| Interior and exterior cells, streaming, grass | Grass placement checks (#122) |
 | Terrain | Skirt and decal blending (#107, #111) |
-| Sky and weather | Weather transitions (#31); moons, rain, snow, aurora (#32) |
+| Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
 | Water | Reflections and refraction (#35); issues #110, #115, #116 |
 | Distant LOD | Tree LOD, fades (#86) |
 | Fog | Edge cases (#23) |

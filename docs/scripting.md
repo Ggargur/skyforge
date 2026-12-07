@@ -35,7 +35,7 @@ pass, and are counted by name.
 Bound natives cover quests, stages, objectives, aliases, references, locks and
 open state, factions, actors, actor values and combat state, kill and
 resurrect, form and leveled lists, locations, linked refs, globals, sound and
-music, `Debug`, and update registrations.
+music, weather, `Debug`, and update registrations.
 
 A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
