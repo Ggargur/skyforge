@@ -436,7 +436,10 @@ fn capsule(feet: Vec3, radius: f32, height: f32) -> (SharedShape, Pose) {
     let r = to_havok(radius).max(0.01);
     let half = (to_havok(height) * 0.5 - r).max(0.0);
     let centre = havok_point(feet) + Vector::new(0.0, 0.0, to_havok(height) * 0.5);
-    (SharedShape::capsule_z(half, r), Pose::from_translation(centre))
+    (
+        SharedShape::capsule_z(half, r),
+        Pose::from_translation(centre),
+    )
 }
 
 fn solid(shape: SharedShape, friction: f32, restitution: f32) -> ColliderBuilder {
@@ -1583,7 +1586,12 @@ impl CollisionWorld {
     /// queries of this same step see it where it is (the step would only
     /// do it on its next update).
     fn refresh_aabb(&mut self, handle: ColliderHandle) {
-        let Some(aabb) = self.physics.colliders.get(handle).map(Collider::compute_aabb) else {
+        let Some(aabb) = self
+            .physics
+            .colliders
+            .get(handle)
+            .map(Collider::compute_aabb)
+        else {
             return;
         };
         let params = self.physics.integration_parameters;

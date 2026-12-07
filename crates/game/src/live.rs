@@ -1787,9 +1787,7 @@ impl LiveAi {
                 if self.away.contains_key(&id) || self.driver.ai.actor(id).is_some() {
                     continue;
                 }
-                if runtime.is_some_and(|rt| still(rt, id))
-                    || host.is_some_and(|h| h.is_held(id))
-                {
+                if runtime.is_some_and(|rt| still(rt, id)) || host.is_some_and(|h| h.is_held(id)) {
                     continue;
                 }
                 let Some(k) = self.known.get(&id) else {

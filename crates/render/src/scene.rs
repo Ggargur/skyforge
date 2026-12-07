@@ -725,10 +725,7 @@ impl Scene {
         }
         self.stats.actors = self.actors.len();
         self.stats.actors_drawn = drawn;
-        self.stats.actors_animated = posed
-            .iter()
-            .filter(|p| p.rig.is_some() && !p.dead)
-            .count();
+        self.stats.actors_animated = posed.iter().filter(|p| p.rig.is_some() && !p.dead).count();
         self.stats.palette_bones = base as usize;
         self.stats.palette_build_us = t0.elapsed().as_micros() as u64;
         self.actor_skinned = skinned;

@@ -684,7 +684,13 @@ mod tests {
 
     /// Steps `p` for `seconds` and returns how close (horizontally) its
     /// feet came to `other`.
-    fn closest(p: &mut Player, w: &mut CollisionWorld, input: MoveInput, seconds: f32, other: Vec3) -> f32 {
+    fn closest(
+        p: &mut Player,
+        w: &mut CollisionWorld,
+        input: MoveInput,
+        seconds: f32,
+        other: Vec3,
+    ) -> f32 {
         let mut near = f32::MAX;
         for _ in 0..(seconds / STEP).round() as usize {
             p.step(w, &input, STEP);

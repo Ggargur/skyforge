@@ -897,7 +897,10 @@ fn inventory_armor_is_worn_without_an_outfit() {
     let m = models(&a);
     assert!(m.contains(&"meshes/cuirass_1.nif"), "{m:?}");
     assert!(m.contains(&"meshes/helmet_1.nif"), "{m:?}");
-    assert!(!m.contains(&"meshes/body_1.nif"), "the cuirass covers the body");
+    assert!(
+        !m.contains(&"meshes/body_1.nif"),
+        "the cuirass covers the body"
+    );
 }
 
 #[test]
@@ -915,7 +918,10 @@ fn the_best_armor_per_slot_wins_over_outfit_clothes() {
     let a = resolve_appearance(&db, id(0x100), 0).unwrap();
     let m = models(&a);
     assert!(m.contains(&"meshes/cuirass_1.nif"), "rating wins: {m:?}");
-    assert!(m.contains(&"meshes/shoes_1.nif"), "the outfit keeps the rest");
+    assert!(
+        m.contains(&"meshes/shoes_1.nif"),
+        "the outfit keeps the rest"
+    );
     assert!(!m.contains(&"meshes/clothes_1.nif"));
     assert!(
         !m.contains(&"meshes/robe_1.nif"),
@@ -961,7 +967,10 @@ fn inventory_leveled_items_resolve_and_empty_stacks_are_skipped() {
     let a = resolve_appearance(&db, id(0x100), 0).unwrap();
     let m = models(&a);
     assert!(m.contains(&"meshes/cuirass_1.nif"), "{m:?}");
-    assert!(!m.contains(&"meshes/helmet_1.nif"), "a count of 0 holds none");
+    assert!(
+        !m.contains(&"meshes/helmet_1.nif"),
+        "a count of 0 holds none"
+    );
 }
 
 #[test]

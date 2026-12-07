@@ -947,7 +947,10 @@ mod tests {
             world: Some(&mut rig.world),
         }
         .add_references(vec![(0x10, alive.clone()), (0x11, dead)]);
-        assert_eq!(rig.world.actor_feet(0x10), Some(Vec3::new(100.0, 0.0, 10.0)));
+        assert_eq!(
+            rig.world.actor_feet(0x10),
+            Some(Vec3::new(100.0, 0.0, 10.0))
+        );
         let r = rig.world.actor_radius(0x10).expect("radius");
         assert!((r - 22.0 * 1.5).abs() < 1e-3, "scaled: {r}");
         assert_eq!(rig.world.actor_feet(0x11), None, "a corpse is walked over");
@@ -963,13 +966,22 @@ mod tests {
     #[test]
     fn the_walking_player_has_a_capsule_the_free_camera_none() {
         let mut rig = clutter_rig();
-        assert_eq!(rig.world.actor_feet(PLAYER), Some(Vec3::new(5000.0, 0.0, 0.0)));
+        assert_eq!(
+            rig.world.actor_feet(PLAYER),
+            Some(Vec3::new(5000.0, 0.0, 0.0))
+        );
         rig.set_mode(Mode::Fly, Vec3::ZERO);
         assert_eq!(rig.world.actor_feet(PLAYER), None);
         rig.set_mode(Mode::Walk, Vec3::new(10.0, 0.0, 5.0));
-        assert_eq!(rig.world.actor_feet(PLAYER), Some(Vec3::new(10.0, 0.0, 5.0)));
+        assert_eq!(
+            rig.world.actor_feet(PLAYER),
+            Some(Vec3::new(10.0, 0.0, 5.0))
+        );
         rig.teleport(Vec3::new(20.0, 0.0, 5.0));
-        assert_eq!(rig.world.actor_feet(PLAYER), Some(Vec3::new(20.0, 0.0, 5.0)));
+        assert_eq!(
+            rig.world.actor_feet(PLAYER),
+            Some(Vec3::new(20.0, 0.0, 5.0))
+        );
     }
 
     #[test]

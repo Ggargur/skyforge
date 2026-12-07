@@ -170,6 +170,9 @@ struct VsSkinnedIn {
     @location(13) morph_factor: f32,
     // Packed skin tone and hair colour.
     @location(14) tints: vec2<u32>,
+    // Normal and tangent offsets toward the weight sibling, halved, as
+    // snorm16 pairs: (n.x, n.y), (n.z, t.x), (t.y, t.z).
+    @location(15) morph_dirs: vec3<u32>,
 };
 
 @vertex
@@ -188,7 +191,19 @@ fn vs_skinned(v: VsSkinnedIn) -> VsOut {
     }
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * skin;
     let position = v.position + v.morph * v.morph_factor;
-    return shade_vertex(model, position, v.normal, v.tangent, v.uv, v.color, v.tints.x, v.tints.y);
+    var normal = v.normal;
+    var tangent = v.tangent;
+    if v.morph_factor != 0.0 {
+        let a = unpack2x16snorm(v.morph_dirs.x) * 2.0;
+        let b = unpack2x16snorm(v.morph_dirs.y) * 2.0;
+        let c = unpack2x16snorm(v.morph_dirs.z) * 2.0;
+        let n = v.normal + vec3<f32>(a.x, a.y, b.x) * v.morph_factor;
+        let t = v.tangent.xyz + vec3<f32>(b.y, c.x, c.y) * v.morph_factor;
+        // Opposite directions blend to nothing: keep the file's own then.
+        normal = select(v.normal, normalize(n), dot(n, n) > 1e-8);
+        tangent = vec4<f32>(select(v.tangent.xyz, normalize(t), dot(t, t) > 1e-8), v.tangent.w);
+    }
+    return shade_vertex(model, position, normal, tangent, v.uv, v.color, v.tints.x, v.tints.y);
 }
 
 fn alpha_passes(func: u32, a: f32, t: f32) -> bool {

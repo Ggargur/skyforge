@@ -218,7 +218,10 @@ mod tests {
             assert!((p.z - DEAD_LIFT).abs() < 1e-3, "flat: {p}");
             assert!(p.x.abs() < 1e-3);
         }
-        assert!(pelvis.truncate().length() < 1e-3, "pelvis over the placement");
+        assert!(
+            pelvis.truncate().length() < 1e-3,
+            "pelvis over the placement"
+        );
         assert!(feet.y > 0.0 && head.y < 0.0, "head where its back was");
         // The face (+y) looks up; the back (-y, a hand deep) is on the floor.
         let up = m.transform_vector3(Vec3::Y);
