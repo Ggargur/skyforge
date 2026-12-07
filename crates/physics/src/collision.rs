@@ -411,9 +411,11 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
             }
         }
         HavokShape::NiTriStrips { strips, scale, .. } => {
-            // TODO(unverified): vertices taken as Havok units times the
-            // shape's scale (27 vanilla files, levers and the like).
-            let k = Affine3A::from_scale(Vec3::new(scale[0], scale[1], scale[2]));
+            // The strips' vertices are in game units, not Havok's metres
+            // (a lever is 30 wide, a cave ceiling 2048): taken as Havok
+            // units they made 27 vanilla models 70 times too large, e.g.
+            // the uprooted pine whose collision spanned 170000 units.
+            let k = Affine3A::from_scale(Vec3::new(scale[0], scale[1], scale[2]) / HAVOK_SCALE);
             for r in strips {
                 if let Some(d) = nif.get_ref::<sky_nif::NiTriGeometryData>(*r) {
                     let tris = d
@@ -450,10 +452,12 @@ mod tests {
     #[test]
     fn box_on_a_translated_node_is_placed_in_havok_units() {
         let mut w = NifWriter::new();
-        // 0: root node at (70, 0, 0) game units = (1.000.., 0, 0) m.
-        w.node(&[], 1, [HAVOK_SCALE, 0.0, 0.0], 1.0);
-        w.collision_object(0, 2);
-        w.block("bhkRigidBody", rigid_body(3, 1, [9.0; 3], 0.0, 7));
+        // 1: a child node at (70, 0, 0) game units = (1.000.., 0, 0) m (the
+        // root's own transform is the placement's, not the model's).
+        w.node(&[1], -1, [0.0; 3], 1.0);
+        w.node(&[], 2, [HAVOK_SCALE, 0.0, 0.0], 1.0);
+        w.collision_object(1, 3);
+        w.block("bhkRigidBody", rigid_body(4, 1, [9.0; 3], 0.0, 7));
         w.box_shape([1.0, 2.0, 0.5], 0.01);
         let m = model_collision(&w.parse());
         assert_eq!(m.parts.len(), 1);
@@ -478,9 +482,10 @@ mod tests {
     fn rigid_body_t_and_transform_shapes_compose() {
         let mut w = NifWriter::new();
         // Node scaled 2x: shapes double too.
-        w.node(&[], 1, [0.0; 3], 2.0);
-        w.collision_object(0, 2);
-        w.block("bhkRigidBodyT", rigid_body(3, 4, [0.0, 0.0, 1.0], 5.0, 3));
+        w.node(&[1], -1, [0.0; 3], 1.0);
+        w.node(&[], 2, [0.0; 3], 2.0);
+        w.collision_object(1, 3);
+        w.block("bhkRigidBodyT", rigid_body(4, 4, [0.0, 0.0, 1.0], 5.0, 3));
         // Transform shape: +1 m along x, around a sphere of 0.5 m.
         let mut m = [0.0f32; 16];
         m[0] = 1.0;
@@ -488,7 +493,7 @@ mod tests {
         m[10] = 1.0;
         m[15] = 1.0;
         m[12] = 1.0;
-        w.transform_shape(4, m);
+        w.transform_shape(5, m);
         w.sphere(0.5);
         let p = &model_collision(&w.parse()).parts[0];
         assert_eq!(p.motion, Motion::Dynamic);
@@ -676,6 +681,42 @@ mod tests {
         };
         let max = vertices.iter().fold(Vec3::ZERO, |a, v| a.max(*v));
         assert!(approx(max, Vec3::new(1.0, 1.0, 0.0)), "{max}");
+    }
+
+    /// `bhkNiTriStripsShape` geometry is authored in game units (levers,
+    /// coffins, cave ceilings and the uprooted pine are all as large as
+    /// they look), unlike every other Havok shape.
+    #[test]
+    fn nitristrips_vertices_are_game_units() {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+        w.tri_strips_shape(&[4], [1.0, 1.0, 1.0]);
+        w.tri_strips_data(&[
+            [0.0, 0.0, 0.0],
+            [HAVOK_SCALE, 0.0, 0.0],
+            [0.0, 2.0 * HAVOK_SCALE, 0.0],
+        ]);
+        let m = model_collision(&w.parse());
+        let Piece::Mesh {
+            vertices,
+            triangles,
+        } = &m.parts[0].pieces[0]
+        else {
+            panic!("not a mesh: {:?}", m.parts[0].pieces[0]);
+        };
+        assert_eq!(triangles.len(), 1);
+        assert!(
+            approx(vertices[1], Vec3::new(1.0, 0.0, 0.0)),
+            "{}",
+            vertices[1]
+        );
+        assert!(
+            approx(vertices[2], Vec3::new(0.0, 2.0, 0.0)),
+            "{}",
+            vertices[2]
+        );
     }
 
     #[test]

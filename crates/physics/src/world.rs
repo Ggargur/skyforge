@@ -223,6 +223,20 @@ pub struct WorldStats {
     pub build_time: Duration,
 }
 
+/// What a ray hit: the landscape cell with this key, or a placed instance.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HitSurface {
+    Terrain(u64),
+    Instance { key: u64, model: Arc<str> },
+}
+
+/// The first surface under a point: its height (game units) and its owner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundHit {
+    pub z: f32,
+    pub surface: HitSurface,
+}
+
 /// Fixed-step accumulator: how many [`STEP`]s a frame of `dt` runs and
 /// how far between the last two states to draw.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1213,6 +1227,30 @@ impl CollisionWorld {
         Some(from.z - to_game(toi))
     }
 
+    /// Like [`CollisionWorld::ground_below`], also saying what was hit.
+    pub fn ground_hit_below(&self, from: Vec3, max: f32) -> Option<GroundHit> {
+        let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
+        let (handle, toi) = self.queries().cast_ray(&ray, to_havok(max), true)?;
+        Some(GroundHit {
+            z: from.z - to_game(toi),
+            surface: self.surface_of(handle)?,
+        })
+    }
+
+    /// The landscape cell or placed instance a collider belongs to.
+    fn surface_of(&self, handle: ColliderHandle) -> Option<HitSurface> {
+        if let Some((&key, _)) = self.terrain.iter().find(|(_, t)| t.handle == Some(handle)) {
+            return Some(HitSurface::Terrain(key));
+        }
+        self.entries
+            .iter()
+            .find(|e| e.handles.contains(&handle) || e.body_collider == Some(handle))
+            .map(|e| HitSurface::Instance {
+                key: e.key,
+                model: Arc::clone(&e.model),
+            })
+    }
+
     pub fn stats(&self) -> WorldStats {
         let mut times: Vec<Duration> = self.step_times.iter().copied().collect();
         times.sort_unstable();
@@ -1398,6 +1436,31 @@ mod tests {
         assert!(
             (top - (100.0 + 2.0 * crate::HAVOK_SCALE)).abs() < 0.2,
             "{top}"
+        );
+    }
+
+    #[test]
+    fn a_ground_hit_names_the_terrain_cell_or_the_instance_under_the_ray() {
+        let mut w = world();
+        w.add_terrain(7, Vec2::new(0.0, 0.0), vec![-200.0; 33 * 33]);
+        w.add_instance("meshes/box.nif", at(1000.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let hit = w
+            .ground_hit_below(Vec3::new(100.0, 100.0, 500.0), 2000.0)
+            .unwrap();
+        assert_eq!(hit.surface, HitSurface::Terrain(7));
+        assert!((hit.z + 200.0).abs() < 0.1, "{}", hit.z);
+        let hit = w
+            .ground_hit_below(Vec3::new(1000.0, 0.0, 500.0), 2000.0)
+            .unwrap();
+        match hit.surface {
+            HitSurface::Instance { model, .. } => assert_eq!(&*model, "meshes/box.nif"),
+            other => panic!("{other:?}"),
+        }
+        assert!((hit.z - crate::HAVOK_SCALE).abs() < 0.1, "{}", hit.z);
+        assert!(
+            w.ground_hit_below(Vec3::new(5000.0, 5000.0, 500.0), 2000.0)
+                .is_none()
         );
     }
 
