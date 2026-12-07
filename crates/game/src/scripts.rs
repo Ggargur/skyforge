@@ -1221,9 +1221,11 @@ impl ScriptHost {
 
     /// The physics moved simulated references: the runtime learns where
     /// they are (`GetPosition`; not a script change) and the crosshair
-    /// follows them. References not in the table are ignored.
+    /// follows them. References not in the table are ignored, and so are
+    /// the other parts of a jointed reference (its first body stands for
+    /// it).
     pub fn bodies_moved(&mut self, updates: &[PoseUpdate]) {
-        for u in updates {
+        for u in updates.iter().filter(|u| u.draw == u.key) {
             let id = GlobalFormId(u.key);
             let Some(e) = self.table.entries.get_mut(&id) else {
                 continue;

@@ -499,9 +499,14 @@ impl Scene {
                 let bytes = v.read(p).map_err(|e| e.to_string())?;
                 Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
             };
-            let model = match crate::actor::parse_morph_key(path) {
-                Some((base, morphs)) => load_morphed(&v, &tris, &base, &morphs, opts)?,
-                None => load_weighted(&pairs, path, parse)?,
+            let model = if let Some((base, morphs)) = crate::actor::parse_morph_key(path) {
+                load_morphed(&v, &tris, &base, &morphs, opts)?
+            } else if let Some((base, node, nodes)) = crate::model::parse_part_key(path) {
+                // One part of a jointed model, drawn by its body's pose.
+                let bytes = v.read(base).map_err(|e| e.to_string())?;
+                Model::from_nif_bytes_part(&bytes, opts, node, &nodes).map_err(|e| e.to_string())?
+            } else {
+                load_weighted(&pairs, path, parse)?
             };
             let pick = Arc::new(PickMesh::from_model(&model));
             Ok(LoadedModel { model, pick })

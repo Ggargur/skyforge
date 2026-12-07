@@ -8,8 +8,13 @@
 //! the way down. A plain `bhkRigidBody`'s translation and rotation are
 //! ignored, as nif.xml documents and NifSkope does.
 
+use std::collections::HashMap;
+
 use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
-use sky_nif::{Block, CompressedMeshData, HavokFilter, HavokShape, Nif, Ref, RigidBody, motion};
+use sky_nif::{
+    Block, CompressedMeshData, Constraint, ConstraintKind, HavokFilter, HavokShape, Nif, Ref,
+    RigidBody, motion,
+};
 
 use crate::units::HAVOK_SCALE;
 
@@ -106,25 +111,85 @@ pub struct Part {
     /// The body's authored centre of mass in model space (Havok units).
     pub centre_of_mass: Vec3,
     pub pieces: Vec<Piece>,
+    /// The block of the node the body hangs off (what it moves when
+    /// drawn).
+    pub node: u32,
+    /// The block of the `bhkRigidBody` (`None` for phantoms): what
+    /// constraints name.
+    pub rigid_body: Option<u32>,
+}
+
+/// A joint's frame in model space (Havok units): its pivot, and a
+/// rotation whose X axis is the joint's main axis (a hinge's axis, a
+/// ragdoll's twist, a rail's direction) and Y its zero-angle direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub pivot: Vec3,
+    pub rotation: Quat,
+}
+
+/// What a joint lets its bodies do. Angles in radians, lengths in Havok
+/// units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JointKind {
+    /// The pivots stay together (`bhkBallAndSocketConstraint`, the links
+    /// of `bhkBallSocketConstraintChain`).
+    Ball,
+    /// Turns about X only, within `limits` when there are any
+    /// (`bhkHingeConstraint`, `bhkLimitedHingeConstraint`).
+    Hinge { limits: Option<[f32; 2]> },
+    /// A cone of `cone` around X (as swing about Y), `plane` about Z and
+    /// `twist` about X (`bhkRagdollConstraint`).
+    Ragdoll {
+        cone: f32,
+        plane: [f32; 2],
+        twist: [f32; 2],
+    },
+    /// Slides along X within `limits` (`bhkPrismaticConstraint`).
+    Rail { limits: [f32; 2] },
+    /// The pivots stay `length` apart (`bhkStiffSpringConstraint`).
+    Spring { length: f32 },
+}
+
+/// A constraint between two bodies of a model, in model space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Joint {
+    /// The `bhkRigidBody` blocks of the two entities; `b` is `None` when
+    /// the constraint holds A to the world.
+    pub a: u32,
+    pub b: Option<u32>,
+    pub frame_a: Frame,
+    pub frame_b: Frame,
+    pub kind: JointKind,
+    /// Friction (Havok's `Max Friction`) against turning, 0 for none.
+    pub friction: f32,
+    /// `bhkMalleableConstraint`: below 1 the joint gives.
+    pub strength: Option<f32>,
+    /// `bhkBreakableConstraint`: the threshold past which it breaks.
+    pub breaks_at: Option<f32>,
 }
 
 /// Everything collidable in one model.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelCollision {
     pub parts: Vec<Part>,
+    /// Constraints between the model's bodies.
+    pub joints: Vec<Joint>,
+    /// The model has skinned geometry (whose bones its bodies may move).
+    pub skinned: bool,
 }
 
 /// Deepest shape nesting followed (vanilla stays under 5).
 const MAX_DEPTH: usize = 16;
 
-/// How a body moves. A dynamic body with constraints (hanging signs,
-/// hanging game, impaled corpses, cart wheels) is `Fixed`: constraints are parsed
-/// but not simulated yet, and a free body would drop off its hook.
+/// How a body moves. Constrained dynamic bodies (hanging signs, hanging
+/// game, cart wheels) are dynamic too: their constraints become joints
+/// ([`ModelCollision::joints`]).
 fn motion_of(rb: &RigidBody) -> Motion {
     match rb.motion_system {
         motion::KEYFRAMED => Motion::Keyframed,
         motion::FIXED | motion::CHARACTER => Motion::Fixed,
-        _ if rb.mass > 0.0 && rb.constraints.iter().all(Option::is_none) => Motion::Dynamic,
+        _ if rb.mass > 0.0 => Motion::Dynamic,
         _ => Motion::Fixed,
     }
 }
@@ -158,12 +223,54 @@ fn rotation_of(xf: &Affine3A) -> Quat {
     Quat::from_mat3(&(Mat3::from(xf.matrix3) / s)).normalize()
 }
 
+/// The model key prefix of a primitive reference (`XPRM`): a box or a
+/// sphere the reference itself is, with no model file.
+/// `primitive:box:hx,hy,hz:layer` (half extents in game units, the `XTRI`
+/// layer) or `primitive:sphere:r:layer`; `sky_world` writes them.
+pub const PRIMITIVE_PREFIX: &str = "primitive:";
+
+/// The collision of a primitive model key ([`PRIMITIVE_PREFIX`]): one
+/// fixed part on its layer, centred on the reference. `None` for any other
+/// key, or a malformed one.
+pub fn primitive_collision(key: &str) -> Option<ModelCollision> {
+    let mut it = key.strip_prefix(PRIMITIVE_PREFIX)?.split(':');
+    let (kind, size, layer) = (it.next()?, it.next()?, it.next()?);
+    let size = size
+        .split(',')
+        .map(|v| v.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0))
+        .collect::<Option<Vec<f32>>>()?;
+    let layer: u8 = layer.parse().ok()?;
+    let piece = match (kind, size.as_slice()) {
+        ("box", &[x, y, z]) => Piece::Cuboid {
+            rotation: Quat::IDENTITY,
+            center: Vec3::ZERO,
+            half_extents: Vec3::new(x, y, z) / HAVOK_SCALE,
+            border: 0.0,
+        },
+        ("sphere", &[r]) => Piece::Ball {
+            center: Vec3::ZERO,
+            radius: r / HAVOK_SCALE,
+        },
+        _ => return None,
+    };
+    Some(ModelCollision {
+        parts: vec![Part {
+            layer,
+            pieces: vec![piece],
+            ..Part::default()
+        }],
+        ..ModelCollision::default()
+    })
+}
+
 /// Reads every rigid body and phantom of `nif`. Bodies the file does not
 /// resolve (dangling references, unknown shapes) are skipped; a model
 /// without Havok blocks gives an empty [`ModelCollision`].
 pub fn model_collision(nif: &Nif) -> ModelCollision {
     let mut parts = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    // Body block to the body's frame in model space.
+    let mut frames: HashMap<u32, Affine3A> = HashMap::new();
     for v in nif.walk() {
         let Some(av) = v.block.av_object() else {
             continue;
@@ -187,9 +294,14 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                 } else {
                     node
                 };
+                if let Some(b) = co.body {
+                    frames.insert(b, xf);
+                }
                 let mut pieces = Vec::new();
                 shape_pieces(nif, rb.shape, xf, 0, &mut pieces);
                 let base = Part {
+                    node: v.index,
+                    rigid_body: co.body,
                     layer: rb.filter.layer,
                     motion: motion_of(rb),
                     mass: rb.mass,
@@ -219,6 +331,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                 let mut pieces = Vec::new();
                 shape_pieces(nif, p.shape, xf, 0, &mut pieces);
                 let base = Part {
+                    node: v.index,
                     layer: p.filter.layer,
                     phantom: true,
                     no_collision: p.filter.no_collision(),
@@ -229,7 +342,199 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
             _ => {}
         }
     }
-    ModelCollision { parts }
+    let joints = nif
+        .blocks()
+        .iter()
+        .filter_map(|b| match b {
+            Block::Constraint(c) => Some(joints_of(c, &frames)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let skinned = nif
+        .blocks()
+        .iter()
+        .any(|b| matches!(b, Block::SkinInstance(_)));
+    ModelCollision {
+        parts,
+        joints,
+        skinned,
+    }
+}
+
+fn v3(v: [f32; 4]) -> Vec3 {
+    Vec3::new(v[0], v[1], v[2])
+}
+
+/// A frame in body space (pivot, main axis, zero-angle axis) taken to
+/// model space by the body's transform `xf`. `None` when the axes are
+/// degenerate.
+fn frame(xf: &Affine3A, pivot: [f32; 4], x: [f32; 4], y: [f32; 4]) -> Option<Frame> {
+    let x = xf.transform_vector3(v3(x)).try_normalize()?;
+    let y = xf.transform_vector3(v3(y));
+    let y = (y - x * y.dot(x)).try_normalize()?;
+    let z = x.cross(y);
+    let pivot = xf.transform_point3(v3(pivot));
+    pivot.is_finite().then(|| Frame {
+        pivot,
+        rotation: Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize(),
+    })
+}
+
+/// The frame of a joint with no axes of its own (ball joints, springs):
+/// the pivot.
+fn point_frame(xf: &Affine3A, pivot: [f32; 4]) -> Option<Frame> {
+    let pivot = xf.transform_point3(v3(pivot));
+    pivot.is_finite().then_some(Frame {
+        pivot,
+        rotation: Quat::IDENTITY,
+    })
+}
+
+/// `[min, max]` when both are numbers and in order.
+fn angle_range(min: f32, max: f32) -> Option<[f32; 2]> {
+    (min.is_finite() && max.is_finite() && min <= max).then_some([min, max])
+}
+
+/// The joints of a constraint block between bodies in `frames` (body
+/// block to its model-space transform): one, or one per link of a chain.
+/// A constraint on a body the model does not place, or with degenerate
+/// frames, gives none. Entity B missing means the world, whose frame is
+/// model space.
+fn joints_of(c: &Constraint, frames: &HashMap<u32, Affine3A>) -> Vec<Joint> {
+    if let ConstraintKind::Chain {
+        entities, pivots, ..
+    } = &c.kind
+    {
+        let mut out = Vec::new();
+        for (pair, (pa, pb)) in entities.windows(2).zip(pivots) {
+            let (Some(a), Some(b)) = (pair[0], pair[1]) else {
+                continue;
+            };
+            let (Some(xa), Some(xb)) = (frames.get(&a), frames.get(&b)) else {
+                continue;
+            };
+            if let (Some(frame_a), Some(frame_b)) = (point_frame(xa, *pa), point_frame(xb, *pb)) {
+                out.push(Joint {
+                    a,
+                    b: Some(b),
+                    frame_a,
+                    frame_b,
+                    kind: JointKind::Ball,
+                    friction: 0.0,
+                    strength: None,
+                    breaks_at: None,
+                });
+            }
+        }
+        return out;
+    }
+    let Some((a, xa)) = c.entity_a.and_then(|i| frames.get(&i).map(|xf| (i, *xf))) else {
+        return Vec::new();
+    };
+    let b = c.entity_b;
+    if b.is_some_and(|i| !frames.contains_key(&i)) {
+        return Vec::new();
+    }
+    let xb = b
+        .and_then(|i| frames.get(&i))
+        .copied()
+        .unwrap_or(Affine3A::IDENTITY);
+    let hinge = |f: &sky_nif::HingeFrame, xf: &Affine3A| frame(xf, f.pivot, f.axis, f.perp1);
+    let (kind, fa, fb, friction) = match &c.kind {
+        ConstraintKind::BallAndSocket { pivot_a, pivot_b } => (
+            JointKind::Ball,
+            point_frame(&xa, *pivot_a),
+            point_frame(&xb, *pivot_b),
+            0.0,
+        ),
+        ConstraintKind::Hinge { a: ha, b: hb } => (
+            JointKind::Hinge { limits: None },
+            hinge(ha, &xa),
+            hinge(hb, &xb),
+            0.0,
+        ),
+        ConstraintKind::LimitedHinge {
+            a: ha,
+            b: hb,
+            min_angle,
+            max_angle,
+            max_friction,
+            ..
+        } => (
+            JointKind::Hinge {
+                limits: angle_range(*min_angle, *max_angle),
+            },
+            hinge(ha, &xa),
+            hinge(hb, &xb),
+            *max_friction,
+        ),
+        ConstraintKind::Ragdoll {
+            a: ra,
+            b: rb,
+            cone_max_angle,
+            plane_min_angle,
+            plane_max_angle,
+            twist_min_angle,
+            twist_max_angle,
+            max_friction,
+            ..
+        } => (
+            JointKind::Ragdoll {
+                cone: cone_max_angle.abs(),
+                plane: angle_range(*plane_min_angle, *plane_max_angle).unwrap_or([0.0; 2]),
+                twist: angle_range(*twist_min_angle, *twist_max_angle).unwrap_or([0.0; 2]),
+            },
+            frame(&xa, ra.pivot, ra.twist, ra.plane),
+            frame(&xb, rb.pivot, rb.twist, rb.plane),
+            *max_friction,
+        ),
+        ConstraintKind::Prismatic {
+            a: pa,
+            b: pb,
+            min_distance,
+            max_distance,
+            friction,
+            ..
+        } => (
+            JointKind::Rail {
+                limits: [*min_distance, max_distance.max(*min_distance)],
+            },
+            frame(&xa, pa[3], pa[0], pa[2]),
+            frame(&xb, pb[3], pb[0], pb[2]),
+            *friction,
+        ),
+        ConstraintKind::StiffSpring {
+            pivot_a,
+            pivot_b,
+            length,
+        } => (
+            JointKind::Spring {
+                length: length.abs(),
+            },
+            point_frame(&xa, *pivot_a),
+            point_frame(&xb, *pivot_b),
+            0.0,
+        ),
+        ConstraintKind::Chain { .. } => return Vec::new(),
+    };
+    let (Some(frame_a), Some(frame_b)) = (fa, fb) else {
+        return Vec::new();
+    };
+    vec![Joint {
+        a,
+        b,
+        frame_a,
+        frame_b,
+        kind,
+        friction: if friction.is_finite() {
+            friction.max(0.0)
+        } else {
+            0.0
+        },
+        strength: c.strength.filter(|s| s.is_finite()),
+        breaks_at: c.breakable.map(|b| b.threshold).filter(|t| t.is_finite()),
+    }]
 }
 
 /// A piece with the filter that overrides its body's, when the shape
@@ -256,6 +561,7 @@ fn split_by_filter(base: Part, pieces: Vec<Tagged>) -> Vec<Part> {
                 layer: k.0,
                 no_collision: k.1,
                 phantom: base.phantom,
+                node: base.node,
                 ..Part::default()
             }
         };
@@ -601,22 +907,106 @@ mod tests {
         assert_eq!(p.motion, Motion::Dynamic);
     }
 
+    /// A sign: a fixed bracket on the root (block 2) and a dynamic board
+    /// on a child node 1 m along x (block 6), hinged about x at the
+    /// bracket.
+    fn sign() -> Nif {
+        let mut w = NifWriter::new();
+        w.node(&[4], 1, [0.0; 3], 1.0); // 0
+        w.collision_object(0, 2); // 1
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7)); // 2
+        w.box_shape([0.1, 0.1, 0.1], 0.0); // 3
+        w.node(&[], 5, [HAVOK_SCALE, 0.0, 0.0], 1.0); // 4
+        w.collision_object(4, 6); // 5
+        let board = Body {
+            constrained: true,
+            ..Body::new(7, 4, 5.0, 1)
+        };
+        w.block("bhkRigidBody", board.bytes()); // 6
+        w.box_shape([0.5, 0.05, 0.3], 0.0); // 7
+        // Pivot: the board's origin (1 m along x in model space) and the
+        // same point in the bracket's space.
+        w.limited_hinge(
+            6,
+            2,
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 0.5],
+            [1.0, 0.0, 0.5],
+            [-1.0, 1.0],
+            2.0,
+        ); // 8
+        w.parse()
+    }
+
     #[test]
-    fn a_dynamic_body_with_constraints_stays_where_it_hangs() {
-        // Constraints are not simulated yet: a free body would drop off its
-        // hook, so it is a fixed collider at its rest pose.
+    fn constrained_dynamic_bodies_are_dynamic_and_their_constraints_joints() {
+        let m = model_collision(&sign());
+        assert_eq!(m.parts.len(), 2);
+        let board = m.parts.iter().find(|p| p.rigid_body == Some(6)).unwrap();
+        assert_eq!((board.motion, board.node), (Motion::Dynamic, 4));
+        let bracket = m.parts.iter().find(|p| p.rigid_body == Some(2)).unwrap();
+        assert_eq!((bracket.motion, bracket.node), (Motion::Fixed, 0));
+        assert_eq!(m.joints.len(), 1);
+        let j = &m.joints[0];
+        assert_eq!((j.a, j.b), (6, Some(2)));
+        assert_eq!(
+            j.kind,
+            JointKind::Hinge {
+                limits: Some([-1.0, 1.0])
+            }
+        );
+        assert_eq!(j.friction, 2.0);
+        // Both pivots land on the same model-space point.
+        assert!(
+            approx(j.frame_a.pivot, Vec3::new(1.0, 0.0, 0.5)),
+            "{:?}",
+            j.frame_a
+        );
+        assert!(
+            approx(j.frame_b.pivot, Vec3::new(1.0, 0.0, 0.5)),
+            "{:?}",
+            j.frame_b
+        );
+        // X is the axis, Y the zero angle.
+        assert!(approx(j.frame_a.rotation * Vec3::X, Vec3::X));
+        assert!(approx(j.frame_a.rotation * Vec3::Y, Vec3::NEG_Z));
+        assert!(!m.skinned);
+    }
+
+    #[test]
+    fn constraints_on_bodies_the_model_does_not_place_are_dropped() {
         let mut w = NifWriter::new();
         w.node(&[], 1, [0.0; 3], 1.0);
         w.collision_object(0, 2);
-        let body = Body {
-            constrained: true,
-            ..Body::new(3, 4, 5.0, 3)
-        };
-        w.block("bhkRigidBody", body.bytes());
+        w.block("bhkRigidBody", Body::new(3, 4, 5.0, 1).bytes());
         w.sphere(0.5);
-        let p = &model_collision(&w.parse()).parts[0];
-        assert_eq!(p.motion, Motion::Fixed);
-        assert_eq!(p.layer, 4);
+        // B is a block that is no body: dropped. B -1: the world.
+        w.ball_and_socket(2, 3, [0.0; 3], [0.0; 3]);
+        w.stiff_spring(2, -1, [0.0, 0.0, 0.5], [0.0, 0.0, 2.0], 1.5);
+        let m = model_collision(&w.parse());
+        assert_eq!(m.joints.len(), 1);
+        assert_eq!((m.joints[0].a, m.joints[0].b), (2, None));
+        assert_eq!(m.joints[0].kind, JointKind::Spring { length: 1.5 });
+    }
+
+    #[test]
+    fn breakable_and_ragdoll_constraints() {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", Body::new(3, 4, 5.0, 1).bytes());
+        w.sphere(0.5);
+        w.breakable_hinge(2, -1, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0; 3], 30.0);
+        w.ragdoll(2, -1, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0; 3], 0.6);
+        let m = model_collision(&w.parse());
+        assert_eq!(m.joints.len(), 2);
+        assert_eq!(m.joints[0].breaks_at, Some(30.0));
+        assert_eq!(m.joints[0].kind, JointKind::Hinge { limits: None });
+        assert!(matches!(
+            m.joints[1].kind,
+            JointKind::Ragdoll { cone, twist, .. } if cone == 0.6 && twist == [-0.2, 0.2]
+        ));
     }
 
     #[test]

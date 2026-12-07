@@ -23,6 +23,17 @@
 //! colliders; one simulated body (all its dynamic parts merged); one
 //! sensor volume (its trigger parts).
 //!
+//! # Joints
+//!
+//! A model whose bodies have constraints (an unskinned one) gets one body
+//! per `bhkRigidBody`, joined by rapier impulse joints; a constraint to a
+//! fixed body or to the world holds to a fixed anchor at the instance's
+//! pose. Parts of one instance never collide with each other. Each body
+//! is drawn by its own id ([`draw_id`]) as its part of the model
+//! ([`part_model`]); the fixed rest is handed out once, asleep, with the
+//! id of [`REST_PART`]. A breakable joint goes once the force it holds
+//! passes its threshold.
+//!
 //! # Clutter
 //!
 //! A simulated body is a rapier dynamic body with the mass, friction,
@@ -43,8 +54,9 @@
 //!     spell, the player picking it up or a script (none of them exist in
 //!     the game yet);
 //!   - touching an awake body: every step, a placed body that an awake
-//!     one is about to touch (its shape moved by its velocity for the
-//!     step, within [`WAKE_MARGIN`]) wakes, so a pushed bowl pushes the
+//!     one is about to touch (its shape swept along its velocity for the
+//!     step, within [`WAKE_MARGIN`], however fast it goes; or resting on
+//!     it within [`SUPPORT_REACH`]) wakes, so a pushed bowl pushes the
 //!     apples it runs into, and the plate on it falls when it is pushed
 //!     away. The wake is one hop per step, outward from the awake body,
 //!     and passes through a pile only while something in it is awake. A
@@ -81,14 +93,17 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rapier3d::geometry::BoundingVolume;
 use rapier3d::math::{Pose, Rotation, Vector};
-use rapier3d::parry::query::contact;
+use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, contact};
 use rapier3d::prelude::{
-    CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, InteractionGroups,
-    PhysicsWorld, QueryFilter, QueryFilterFlags, QueryPipeline, Ray, RigidBodyBuilder,
-    RigidBodyHandle, RigidBodyType, SharedShape,
+    ActiveHooks, CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, GenericJoint,
+    GenericJointBuilder, ImpulseJointHandle, InteractionGroups, JointAxesMask, JointAxis,
+    PairFilterContext, PhysicsHooks, PhysicsWorld, QueryFilter, QueryFilterFlags, QueryPipeline,
+    Ray, RigidBodyBuilder, RigidBodyHandle, RigidBodyType, SharedShape, SolverFlags,
+    SpringCoefficients,
 };
 
-use crate::build::{BodyShape, ModelShapes, Surface};
+use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
+use crate::collision::JointKind;
 use crate::layers::{LayerMask, Layers};
 use crate::loader::{Done, Job, Loader, ModelKey, ModelSource};
 use crate::units::{game_point, havok_point, to_game, to_havok};
@@ -121,10 +136,66 @@ pub const FALL_LIMIT: f32 = 2048.0;
 /// An awake body touching a placed one wakes it only when they overlap by
 /// less than this (game units): deeper is how the plugin placed them
 /// (see [`CollisionWorld::step`]), not a collision.
+///
+/// A container whose collision is one convex hull (`basket01.nif`, open
+/// crates) holds its contents inside that hull: they overlap it by more
+/// than this, so moving the container does not wake them through the
+/// overlap. They stay as placed until the container has moved about this
+/// far (and the overlap is shallow), or something else wakes them; then
+/// the hull pushes them out instead of carrying them. (A hull has no
+/// inside to hold anything.)
 pub const WAKE_DEPTH: f32 = 7.0;
 /// How close (game units) a placed body has to be to an awake one for it
 /// to wake: in contact, or about to be within the step.
 pub const WAKE_MARGIN: f32 = 1.5;
+/// How far (game units) above an awake, moving body a placed one may float
+/// and still wake when that body moves: what rests on a body is not
+/// always placed touching it (plugins leave plates a few units above the
+/// table). Farther than this it stays in the air, as placed.
+/// TODO(unverified): a bound of this port.
+pub const SUPPORT_REACH: f32 = 8.0;
+/// Placed bodies [`CollisionWorld::activate_all`] wakes per step at most,
+/// nearest the focus first: a whole room knocked loose at once would
+/// otherwise cost its first steps all together. TODO(unverified): a
+/// bound of this port.
+pub const ACTIVATIONS_PER_STEP: usize = 16;
+/// Of a step, the time the bookkeeping after it ([`CollisionWorld::step`]:
+/// poses, settling, the cap, fallen bodies) may take before the rest of
+/// that work waits for the next step. Poses and the fall check of moving
+/// bodies are never skipped (they are what is drawn); only the settling
+/// rule and the cap wait. TODO(unverified): a bound of this port.
+pub const AFTER_STEP_BUDGET: Duration = Duration::from_micros(1500);
+/// Bits of a [`PoseUpdate::draw`] id (and of a body's `user_data`) that
+/// number the part of a jointed instance; 0 for the instance's first body.
+pub const PART_SHIFT: u32 = 56;
+const PART_MASK: u64 = 0x7f << PART_SHIFT;
+/// The part number of the fixed rest of a jointed instance (what no body
+/// moves), drawn where the instance was placed.
+pub const REST_PART: u64 = 0x7f;
+
+/// The id a part of the instance `key` is drawn by (`key` itself for
+/// part 0).
+pub fn draw_id(key: u64, part: u64) -> u64 {
+    (key & !PART_MASK) | ((part & 0x7f) << PART_SHIFT)
+}
+
+/// The instance a draw id (or a collider's `user_data`) belongs to.
+pub fn instance_of(id: u64) -> u64 {
+    id & !PART_MASK
+}
+
+/// The model key a part of a jointed model is drawn with: the shapes of
+/// `model` whose nearest ancestor among `nodes` (block indices of the
+/// nodes bodies move) is `node`, or with no such ancestor for `None` (the
+/// fixed rest). `model|node|n1,n2,...` (`-` for the rest), read back by
+/// the renderer.
+pub fn part_model(model: &str, node: Option<u32>, nodes: &[u32]) -> String {
+    let list: Vec<String> = nodes.iter().map(u32::to_string).collect();
+    match node {
+        Some(n) => format!("{model}|{n}|{}", list.join(",")),
+        None => format!("{model}|-|{}", list.join(",")),
+    }
+}
 /// A body awake and slower than [`SETTLE_LINEAR`] and [`SETTLE_ANGULAR`]
 /// for this long is put to sleep, even if rapier would keep it awake
 /// (items piled on each other keep nudging one another forever, and one
@@ -191,9 +262,17 @@ struct Entry {
     /// Fixed colliders.
     handles: Vec<ColliderHandle>,
     sensor: Option<ColliderHandle>,
-    body: Option<RigidBodyHandle>,
-    /// The collider of `body`.
-    body_collider: Option<ColliderHandle>,
+    /// The simulated bodies (part `i` is drawn by `draw_id(key, i)`).
+    bodies: Vec<RigidBodyHandle>,
+    /// The colliders of `bodies`.
+    body_colliders: Vec<ColliderHandle>,
+    /// Joints between the bodies, and the fixed body that holds the ones
+    /// to the model's fixed frame.
+    joints: Vec<ImpulseJointHandle>,
+    anchor: Option<RigidBodyHandle>,
+    /// The bodies are jointed: each is drawn as its part of the model,
+    /// and the fixed rest (what no body moves) by this model key.
+    rest: Option<Arc<str>>,
     /// Whether the fixed colliders and the sensor take part (a door's
     /// collision goes while it is open).
     enabled: bool,
@@ -209,6 +288,11 @@ struct Terrain {
 /// A simulated body's last two step poses, for interpolation.
 struct DynBody {
     handle: RigidBodyHandle,
+    /// The instance's key.
+    key: u64,
+    /// What it is drawn as: the instance's model, or one part of a
+    /// jointed one ([`part_model`]).
+    drawn_model: Arc<str>,
     prev: Pose,
     curr: Pose,
     scale: f32,
@@ -316,6 +400,12 @@ impl FixedStep {
 pub struct PoseUpdate {
     /// The instance's key.
     pub key: u64,
+    /// What to draw it by: `key` for a body that moves the whole model
+    /// (and for the first body of a jointed one, which stands for the
+    /// instance), [`draw_id`] for the other parts.
+    pub draw: u64,
+    /// The model to draw: the instance's, or one part of a jointed one
+    /// ([`part_model`]).
     pub model: Arc<str>,
     /// Model to world (scale included) between the last two steps, to
     /// draw.
@@ -387,6 +477,13 @@ pub struct CollisionWorld {
     inside: HashMap<u64, HashSet<u64>>,
     /// Character capsules by key.
     actors: HashMap<u64, ActorCapsule>,
+    /// Placed bodies [`CollisionWorld::activate_all`] still has to wake,
+    /// nearest the focus first.
+    activations: VecDeque<RigidBodyHandle>,
+    /// Fixed rests of jointed instances to hand out with the next poses.
+    rests: Vec<PoseUpdate>,
+    /// Breakable joints and the force (newtons) past which they break.
+    breakers: Vec<(ImpulseJointHandle, f32)>,
 }
 
 /// A character's capsule (see [`CollisionWorld::set_actor`]).
@@ -450,6 +547,99 @@ fn solid(shape: SharedShape, friction: f32, restitution: f32) -> ColliderBuilder
         .restitution_combine_rule(CoefficientCombineRule::Multiply)
 }
 
+/// Widest angular limit kept (radians): rapier's limits on two swing
+/// axes at once are unstable near a right angle.
+const MAX_SWING: f32 = std::f32::consts::FRAC_PI_2 - 0.05;
+
+/// The rapier joint for `j` (frames in each body's frame, which is the
+/// model's at rest). Havok's ragdoll cone (around X, cut by the plane
+/// cones) is approximated by limits on the two swing axes: Y within the
+/// cone, Z within the cone and the plane range. A joint's friction is a
+/// motor that holds its free axes still with at most that torque (or
+/// force, on a rail). TODO(unverified): Havok's sign convention for hinge
+/// angles, and its cone shape.
+fn joint(j: &JointShape) -> GenericJoint {
+    use rapier3d::prelude::MotorModel;
+    let clamp = |l: [f32; 2]| [l[0].max(-MAX_SWING), l[1].min(MAX_SWING)];
+    let mut b = match j.kind {
+        JointKind::Ball => GenericJointBuilder::new(JointAxesMask::LOCKED_SPHERICAL_AXES),
+        JointKind::Hinge { limits } => {
+            let b = GenericJointBuilder::new(JointAxesMask::LOCKED_REVOLUTE_AXES);
+            match limits {
+                Some(l) => b.limits(JointAxis::AngX, l),
+                None => b,
+            }
+        }
+        JointKind::Ragdoll { cone, plane, twist } => {
+            let cone = cone.min(MAX_SWING);
+            let plane = [plane[0].max(-cone), plane[1].min(cone)];
+            let plane = if plane[0] <= plane[1] {
+                plane
+            } else {
+                [0.0; 2]
+            };
+            GenericJointBuilder::new(JointAxesMask::LOCKED_SPHERICAL_AXES)
+                .limits(JointAxis::AngX, twist)
+                .limits(JointAxis::AngY, clamp([-cone, cone]))
+                .limits(JointAxis::AngZ, plane)
+        }
+        JointKind::Rail { limits } => {
+            GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES)
+                .limits(JointAxis::LinX, limits)
+        }
+        JointKind::Spring { length } => GenericJointBuilder::new(JointAxesMask::empty())
+            .coupled_axes(JointAxesMask::LIN_AXES)
+            .limits(JointAxis::LinX, [length, length]),
+    };
+    b = b
+        .local_frame1(j.frame_a)
+        .local_frame2(j.frame_b)
+        .contacts_enabled(false);
+    let free: &[JointAxis] = match j.kind {
+        JointKind::Hinge { .. } => &[JointAxis::AngX],
+        JointKind::Ragdoll { .. } | JointKind::Ball => {
+            &[JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ]
+        }
+        JointKind::Rail { .. } => &[JointAxis::LinX],
+        JointKind::Spring { .. } => &[],
+    };
+    if j.friction > 0.0 {
+        for &axis in free {
+            b = b
+                .motor_model(axis, MotorModel::ForceBased)
+                .motor_velocity(axis, 0.0, 1.0e3)
+                .motor_max_force(axis, j.friction);
+        }
+    }
+    if let Some(s) = j.strength.filter(|s| *s < 1.0) {
+        let d = SpringCoefficients::<f32>::joint_defaults();
+        b = b.softness(SpringCoefficients {
+            natural_frequency: d.natural_frequency * s.max(1.0e-3),
+            damping_ratio: d.damping_ratio,
+        });
+    }
+    b.build()
+}
+
+/// Keeps the parts of a jointed instance (its bodies and its fixed
+/// colliders, which carry the hook) from colliding with one another.
+struct Hooks;
+
+impl PhysicsHooks for Hooks {
+    fn filter_contact_pair(&self, ctx: &PairFilterContext) -> Option<SolverFlags> {
+        let owner = |h| {
+            ctx.colliders
+                .get(h)
+                .and_then(|c| u64::try_from(c.user_data).ok())
+                .map(instance_of)
+        };
+        match (owner(ctx.collider1), owner(ctx.collider2)) {
+            (Some(a), Some(b)) if a == b => None,
+            _ => Some(SolverFlags::default()),
+        }
+    }
+}
+
 fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled()
 }
@@ -504,6 +694,9 @@ impl CollisionWorld {
             events: Vec::new(),
             inside: HashMap::new(),
             actors: HashMap::new(),
+            activations: VecDeque::new(),
+            rests: Vec::new(),
+            breakers: Vec::new(),
         }
     }
 
@@ -523,12 +716,12 @@ impl CollisionWorld {
     }
 
     /// Mirrors the instance `key` (below [`ANONYMOUS`]) of `model`, which
-    /// replaces any instance with that key. Returns whether the instance
-    /// it replaced was a simulated body (whose drawing the caller has to
-    /// drop).
-    pub fn add_reference(&mut self, key: u64, model: &str, xf: Mat4) -> bool {
-        let key = key & !ANONYMOUS;
-        let replaced = !self.remove_references(&[key]).is_empty();
+    /// replaces any instance with that key. Returns the draw ids of the
+    /// instance it replaced when that was a simulated body (whose drawing
+    /// the caller has to drop).
+    pub fn add_reference(&mut self, key: u64, model: &str, xf: Mat4) -> Vec<u64> {
+        let key = instance_of(key & !ANONYMOUS);
+        let replaced = self.remove_references(&[key]);
         self.insert_instance(key, model, xf);
         replaced
     }
@@ -559,8 +752,11 @@ impl CollisionWorld {
             },
             handles: Vec::new(),
             sensor: None,
-            body: None,
-            body_collider: None,
+            bodies: Vec::new(),
+            body_colliders: Vec::new(),
+            joints: Vec::new(),
+            anchor: None,
+            rest: None,
             enabled: true,
         });
         self.by_key.insert(key, i);
@@ -578,11 +774,21 @@ impl CollisionWorld {
         if let Some(h) = e.sensor.take() {
             self.physics.remove_collider(h);
         }
-        if let Some(h) = e.body.take() {
-            self.physics.remove_body(h);
-            self.bodies.remove(&e.key);
-            self.dirty.remove(&e.key);
+        for j in e.joints.drain(..) {
+            self.physics.remove_impulse_joint(j);
+            self.breakers.retain(|b| b.0 != j);
         }
+        if let Some(h) = e.anchor.take() {
+            self.physics.remove_body(h);
+        }
+        e.body_colliders.clear();
+        for (i, h) in e.bodies.drain(..).enumerate() {
+            self.physics.remove_body(h);
+            let id = draw_id(e.key, i as u64);
+            self.bodies.remove(&id);
+            self.dirty.remove(&id);
+        }
+        self.rests.retain(|r| r.key != e.key);
         // Whoever was inside a trigger that goes away leaves it.
         let mut occupants: Vec<u64> = self.inside.keys().copied().collect();
         occupants.sort_unstable();
@@ -599,6 +805,27 @@ impl CollisionWorld {
                 });
             }
         }
+    }
+
+    /// The draw ids of the simulated bodies of `e` the caller was told
+    /// about (a jointed instance's fixed rest included), which it has to
+    /// stop drawing when `e` goes. A body nobody was told about has
+    /// nothing drawn for it.
+    fn drawn_ids(&mut self, e: &Entry) -> Vec<u64> {
+        if !self.bodies.get(&e.key).is_some_and(|d| d.announced) {
+            return Vec::new();
+        }
+        if let Some(i) = self.promoted.iter().position(|p| p.key == e.key) {
+            self.promoted.swap_remove(i);
+            return Vec::new();
+        }
+        let mut ids: Vec<u64> = (0..e.bodies.len() as u64)
+            .map(|i| draw_id(e.key, i))
+            .collect();
+        if e.rest.is_some() {
+            ids.push(draw_id(e.key, REST_PART));
+        }
+        ids
     }
 
     /// After entries were removed: their indices shifted.
@@ -629,18 +856,10 @@ impl CollisionWorld {
         let mut entries = std::mem::take(&mut self.entries);
         let mut bodies = Vec::new();
         entries.retain_mut(|e| {
-            if !is_anonymous(e.key) || keep(&e.model, &e.xf, e.body.is_some()) {
+            if !is_anonymous(e.key) || keep(&e.model, &e.xf, !e.bodies.is_empty()) {
                 return true;
             }
-            if e.body.is_some() && self.bodies.get(&e.key).is_some_and(|d| d.announced) {
-                // A body nobody was told about has nothing drawn for it.
-                match self.promoted.iter().position(|p| p.key == e.key) {
-                    Some(i) => {
-                        self.promoted.swap_remove(i);
-                    }
-                    None => bodies.push(e.key),
-                }
-            }
+            bodies.extend(self.drawn_ids(e));
             self.remove_physics(e);
             false
         });
@@ -663,15 +882,7 @@ impl CollisionWorld {
             if !keys.contains(&e.key) {
                 return true;
             }
-            if e.body.is_some() && self.bodies.get(&e.key).is_some_and(|d| d.announced) {
-                // A body nobody was told about has nothing drawn for it.
-                match self.promoted.iter().position(|p| p.key == e.key) {
-                    Some(i) => {
-                        self.promoted.swap_remove(i);
-                    }
-                    None => bodies.push(e.key),
-                }
-            }
+            bodies.extend(self.drawn_ids(e));
             self.remove_physics(e);
             false
         });
@@ -767,15 +978,21 @@ impl CollisionWorld {
         self.max_active = n;
     }
 
-    fn insert_body(&mut self, i: usize, b: &BodyShape) {
-        let Some(e) = self.entries.get(i) else {
-            return;
-        };
+    /// Inserts body `b` of entry `i` as its next part, drawn as `drawn`.
+    /// Returns its handle (`None` for a body with no volume).
+    fn insert_body(
+        &mut self,
+        i: usize,
+        b: &BodyShape,
+        drawn: Arc<str>,
+        hooks: ActiveHooks,
+    ) -> Option<RigidBodyHandle> {
+        let e = self.entries.get(i)?;
         let volume = b.shape.mass_properties(1.0).mass();
         if !(volume.is_finite() && volume > 1e-9) {
-            return;
+            return None;
         }
-        let key = e.key;
+        let key = draw_id(e.key, e.bodies.len() as u64);
         // Fixed until something pushes it (see `CollisionWorld::activate`):
         // like the engine's placed clutter, an item placed inside other
         // geometry stays where it is instead of being thrown out of it (or
@@ -788,7 +1005,7 @@ impl CollisionWorld {
             .ccd_enabled(true)
             .user_data(u128::from(key));
         let (pose, scale, model) = (e.pose, e.scale, Arc::clone(&e.model));
-        let original = e.xf;
+        let (original, instance) = (e.xf, e.key);
         let body = self.physics.insert_body(rb);
         // The density that gives the body its authored mass, and the
         // authored centre of mass (the inertia stays that of the shape).
@@ -798,6 +1015,7 @@ impl CollisionWorld {
         }
         let c = solid(b.shape.clone(), b.params.friction, b.params.restitution)
             .mass_properties(mass)
+            .active_hooks(hooks)
             .user_data(u128::from(key))
             .build();
         let collider = self.physics.insert_collider(c, Some(body));
@@ -805,6 +1023,8 @@ impl CollisionWorld {
             key,
             DynBody {
                 handle: body,
+                key: instance,
+                drawn_model: drawn,
                 prev: pose,
                 curr: pose,
                 scale,
@@ -818,8 +1038,50 @@ impl CollisionWorld {
             },
         );
         if let Some(e) = self.entries.get_mut(i) {
-            e.body = Some(body);
-            e.body_collider = Some(collider);
+            e.bodies.push(body);
+            e.body_colliders.push(collider);
+        }
+        Some(body)
+    }
+
+    /// The joints of entry `i` between its `bodies` (by the model's body
+    /// index), and to a fixed anchor at the instance's pose for the ones
+    /// to the model's fixed frame.
+    fn insert_joints(
+        &mut self,
+        i: usize,
+        joints: &[JointShape],
+        bodies: &[Option<RigidBodyHandle>],
+    ) {
+        let Some(e) = self.entries.get(i) else {
+            return;
+        };
+        let pose = e.pose;
+        let mut anchor = None;
+        let mut handles = Vec::new();
+        for j in joints {
+            let Some(Some(a)) = bodies.get(j.a).copied() else {
+                continue;
+            };
+            let b = match j.b {
+                Some(b) => match bodies.get(b).copied().flatten() {
+                    Some(h) => h,
+                    None => continue,
+                },
+                None => *anchor.get_or_insert_with(|| {
+                    self.physics
+                        .insert_body(RigidBodyBuilder::fixed().pose(pose))
+                }),
+            };
+            let h = self.physics.insert_impulse_joint(a, b, joint(j));
+            if let Some(t) = j.breaks_at.filter(|t| *t > 0.0) {
+                self.breakers.push((h, t));
+            }
+            handles.push(h);
+        }
+        if let Some(e) = self.entries.get_mut(i) {
+            e.joints = handles;
+            e.anchor = anchor;
         }
     }
 
@@ -835,6 +1097,15 @@ impl CollisionWorld {
             return;
         }
         let (pose, enabled, key) = (e.pose, e.enabled, e.key);
+        // A jointed model's parts do not collide with one another (a sign
+        // with its bracket, a wheel with its axle), as Havok's jointed
+        // bodies do not.
+        let split = !shapes.joints.is_empty();
+        let hooks = if split {
+            ActiveHooks::FILTER_CONTACT_PAIRS
+        } else {
+            ActiveHooks::empty()
+        };
         let mut handles = Vec::new();
         for s in shapes.shapes() {
             let c = solid(
@@ -843,6 +1114,7 @@ impl CollisionWorld {
                 shapes.surface.restitution,
             )
             .position(pose)
+            .active_hooks(hooks)
             .enabled(enabled)
             .user_data(u128::from(key))
             .build();
@@ -864,8 +1136,20 @@ impl CollisionWorld {
             e.sensor = sensor;
             e.state = EntryState::Inserted;
         }
-        if let Some(b) = &shapes.body {
-            self.insert_body(i, b);
+        let model = Arc::clone(&self.entries[i].model);
+        let nodes: Vec<u32> = shapes.bodies.iter().map(|b| b.node).collect();
+        let mut bodies = Vec::new();
+        for b in &shapes.bodies {
+            let drawn = if split {
+                Arc::from(part_model(&model, Some(b.node), &nodes))
+            } else {
+                Arc::clone(&model)
+            };
+            bodies.push(self.insert_body(i, b, drawn, hooks));
+        }
+        if split {
+            self.entries[i].rest = Some(Arc::from(part_model(&model, None, &nodes)));
+            self.insert_joints(i, &shapes.joints, &bodies);
         }
     }
 
@@ -1076,8 +1360,10 @@ impl CollisionWorld {
     /// Runs one fixed step of [`STEP`] seconds.
     pub fn step(&mut self) {
         let t = Instant::now();
+        self.activate_queued();
         self.wake_ahead();
-        self.physics.step();
+        self.physics.step_with_events(&Hooks, &());
+        self.break_joints();
         self.after_step();
         let took = t.elapsed();
         self.steps += 1;
@@ -1087,15 +1373,60 @@ impl CollisionWorld {
         self.step_times.push_back(took);
     }
 
+    /// Wakes up to [`ACTIVATIONS_PER_STEP`] of the bodies
+    /// [`CollisionWorld::activate_all`] queued.
+    fn activate_queued(&mut self) {
+        for _ in 0..ACTIVATIONS_PER_STEP {
+            let Some(h) = self.activations.pop_front() else {
+                break;
+            };
+            self.activate_handle(h);
+        }
+    }
+
+    /// Breakable joints pulled harder than their threshold in the last
+    /// step break (go away). TODO(unverified): Havok's threshold is taken
+    /// as a force in newtons, compared with the joint's linear impulse
+    /// over the step.
+    fn break_joints(&mut self) {
+        if self.breakers.is_empty() {
+            return;
+        }
+        let mut broken = Vec::new();
+        for &(h, threshold) in &self.breakers {
+            let Some(j) = self.physics.impulse_joints.get(h) else {
+                broken.push(h);
+                continue;
+            };
+            let i = j.impulses;
+            let force = (i[0] * i[0] + i[1] * i[1] + i[2] * i[2]).sqrt() / STEP;
+            if force > threshold {
+                broken.push(h);
+            }
+        }
+        for h in broken {
+            self.breakers.retain(|b| b.0 != h);
+            self.physics.remove_impulse_joint(h);
+            for e in &mut self.entries {
+                e.joints.retain(|j| *j != h);
+            }
+        }
+    }
+
     /// Wakes the placed bodies that the awake ones are about to touch: the
     /// Havok rule that a moving body wakes what it runs into, and that what
     /// rests on a body wakes when that body moves (the bowl the plate sits
-    /// on is pushed away). It looks one step ahead, at each awake body
-    /// moved by its velocity, so the body it reaches is awake for the step
-    /// the touch happens in (waking it afterwards would let the mover
-    /// bounce off it as if it were fixed). One hop per step: a pile wakes
-    /// from the touched body outward, a layer a step, for as long as
-    /// something in it is awake.
+    /// on is pushed away). It looks along each awake body's motion over the
+    /// step (its shape swept by its velocity), so the body it reaches is
+    /// awake for the step the touch happens in (waking it afterwards would
+    /// let the mover bounce off it as if it were fixed), however fast it
+    /// goes. One hop per step: a pile wakes from the touched body outward,
+    /// a layer a step, for as long as something in it moves. Only the
+    /// awake bodies are looked at, and only those faster than the settling
+    /// speeds ([`SETTLE_LINEAR`], [`SETTLE_ANGULAR`]) wake anything.
+    ///
+    /// A placed body resting on a moving one wakes even when it floats a
+    /// little above it (up to [`SUPPORT_REACH`]).
     ///
     /// A pair that overlaps deeper than [`WAKE_DEPTH`] does not wake: that
     /// is items placed inside one another (a broom through a plate), which
@@ -1106,18 +1437,32 @@ impl CollisionWorld {
     fn wake_ahead(&mut self) {
         let depth = to_havok(WAKE_DEPTH);
         let margin = to_havok(WAKE_MARGIN);
+        let reach = to_havok(SUPPORT_REACH);
         let mut wake: Vec<(u64, RigidBodyHandle)> = Vec::new();
-        for d in self.bodies.values() {
-            let Some(body) = self.physics.bodies.get(d.handle) else {
+        for (h, body) in self.physics.active_bodies() {
+            if !body.is_dynamic() {
                 continue;
-            };
-            if !body.is_dynamic() || body.is_sleeping() {
+            }
+            let tracked = u64::try_from(body.user_data)
+                .ok()
+                .is_some_and(|id| self.bodies.get(&id).is_some_and(|d| d.handle == h));
+            if !tracked {
                 continue;
             }
             let ahead = body.linvel() * STEP;
-            let filter = QueryFilter::default()
+            let moving =
+                body.linvel().length() >= SETTLE_LINEAR || body.angvel().length() >= SETTLE_ANGULAR;
+            // A body creeping slower than the settling speeds is settling,
+            // not running into anything: it wakes nothing (in a settling
+            // heap, most of the awake bodies).
+            if !moving {
+                continue;
+            }
+            // Only fixed bodies can be woken: in a heap of awake bodies
+            // the query finds next to nothing.
+            let filter = QueryFilter::from(QueryFilterFlags::ONLY_FIXED)
                 .exclude_sensors()
-                .exclude_rigid_body(d.handle)
+                .exclude_rigid_body(h)
                 .predicate(&is_enabled);
             for &c in body.colliders() {
                 let Some(mine) = self.physics.colliders.get(c) else {
@@ -1126,10 +1471,16 @@ impl CollisionWorld {
                 if mine.is_sensor() {
                     continue;
                 }
-                let mut pose = *mine.position();
-                pose.translation += ahead;
-                let reach = mine.shape().compute_aabb(&pose).loosened(margin);
-                for (_, other) in self.physics.intersect_aabb_conservative(reach, filter) {
+                let pose = *mine.position();
+                let mut end = pose;
+                end.translation += ahead;
+                let mut aabb = mine
+                    .shape()
+                    .compute_aabb(&pose)
+                    .merged(&mine.shape().compute_aabb(&end))
+                    .loosened(margin);
+                aabb.maxs.z += reach;
+                for (_, other) in self.physics.intersect_aabb_conservative(aabb, filter) {
                     let Some(parent) = other.parent() else {
                         continue;
                     };
@@ -1150,9 +1501,35 @@ impl CollisionWorld {
                     {
                         continue;
                     }
-                    let near =
-                        contact(&pose, mine.shape(), other.position(), other.shape(), margin);
-                    if matches!(near, Ok(Some(ct)) if ct.dist >= -depth) {
+                    let probe = reach.max(margin);
+                    let now = contact(&pose, mine.shape(), other.position(), other.shape(), probe);
+                    let touching = match now {
+                        // Placed inside one another: not a collision.
+                        Ok(Some(ct)) if ct.dist < -depth => continue,
+                        Ok(Some(ct)) => ct.dist <= margin || ct.normal1.z > 0.7,
+                        _ => false,
+                    };
+                    let swept = || {
+                        let opts = ShapeCastOptions {
+                            max_time_of_impact: 1.0,
+                            target_distance: margin,
+                            stop_at_penetration: true,
+                            compute_impact_geometry_on_penetration: false,
+                        };
+                        matches!(
+                            cast_shapes(
+                                &pose,
+                                ahead,
+                                mine.shape(),
+                                other.position(),
+                                Vector::ZERO,
+                                other.shape(),
+                                opts,
+                            ),
+                            Ok(Some(_))
+                        )
+                    };
+                    if touching || swept() {
                         wake.push((key, parent));
                     }
                 }
@@ -1165,85 +1542,87 @@ impl CollisionWorld {
         }
     }
 
-    /// Records the poses of the bodies that moved, and keeps the awake
-    /// ones within [`MAX_ACTIVE_BODIES`].
+    /// Records the poses of the bodies that moved, puts the settled ones
+    /// to sleep and keeps the awake ones within [`MAX_ACTIVE_BODIES`].
+    /// Past [`AFTER_STEP_BUDGET`] only poses and falls are seen to; the
+    /// settling and the cap wait for a later step (nothing is frozen for
+    /// lack of time).
     fn after_step(&mut self) {
+        let t = Instant::now();
         // (distance to the focus squared, handle, may sleep under the cap)
         let mut active: Vec<(f32, RigidBodyHandle, bool)> = Vec::new();
         let mut settled: Vec<RigidBodyHandle> = Vec::new();
         let mut fallen: Vec<(u64, RigidBodyHandle, Pose)> = Vec::new();
+        let mut over = false;
         let focus = havok_point(self.focus);
-        for (h, b) in self.physics.active_bodies() {
+        for (n, (h, b)) in self.physics.active_bodies().enumerate() {
             if !b.is_dynamic() {
                 continue;
             }
-            let Ok(key) = u64::try_from(b.user_data) else {
+            let Ok(id) = u64::try_from(b.user_data) else {
                 continue;
             };
-            if let Some(d) = self.bodies.get_mut(&key) {
-                let t = b.translation();
-                if !t.is_finite() || t.z < d.placed.translation.z - to_havok(FALL_LIMIT) {
-                    fallen.push((key, h, *b.position()));
-                    continue;
-                }
-                d.prev = d.curr;
-                d.curr = *b.position();
-                self.dirty.insert(key);
-                let slow =
-                    b.linvel().length() < SETTLE_LINEAR && b.angvel().length() < SETTLE_ANGULAR;
-                d.slow_steps = if slow { d.slow_steps + 1 } else { 0 };
-                let moved = (d.curr.translation - d.anchor.translation).length();
-                let turned = quat_of(&d.curr.rotation).angle_between(quat_of(&d.anchor.rotation));
-                if moved < SETTLE_DISTANCE && turned < SETTLE_TURN {
-                    d.still_steps += 1;
-                } else {
-                    d.anchor = d.curr;
-                    d.still_steps = 0;
-                }
-                if d.resting() >= SETTLE_STEPS {
-                    settled.push(h);
-                    continue;
-                }
+            let Some(d) = self.bodies.get_mut(&id) else {
+                continue;
+            };
+            if d.handle != h {
+                continue;
             }
-            let idle = self
-                .bodies
-                .get(&key)
-                .is_some_and(|d| d.resting() >= CAP_SLOW_STEPS);
-            active.push(((b.translation() - focus).length_squared(), h, idle));
+            let at = b.translation();
+            if !at.is_finite() || at.z < d.placed.translation.z - to_havok(FALL_LIMIT) {
+                fallen.push((id, h, *b.position()));
+                continue;
+            }
+            d.prev = d.curr;
+            d.curr = *b.position();
+            self.dirty.insert(id);
+            if n % 32 == 31 && !over {
+                over = t.elapsed() > AFTER_STEP_BUDGET;
+            }
+            if over {
+                continue;
+            }
+            let slow = b.linvel().length() < SETTLE_LINEAR && b.angvel().length() < SETTLE_ANGULAR;
+            d.slow_steps = if slow { d.slow_steps + 1 } else { 0 };
+            let moved = (d.curr.translation - d.anchor.translation).length();
+            let turned = quat_of(&d.curr.rotation).angle_between(quat_of(&d.anchor.rotation));
+            if moved < SETTLE_DISTANCE && turned < SETTLE_TURN {
+                d.still_steps += 1;
+            } else {
+                d.anchor = d.curr;
+                d.still_steps = 0;
+            }
+            // Settled by place, not by speed: a slow slide (an item
+            // creeping down a slope near its friction angle) goes on.
+            if d.still_steps >= SETTLE_STEPS {
+                settled.push(h);
+                continue;
+            }
+            let idle = d.resting() >= CAP_SLOW_STEPS;
+            active.push(((at - focus).length_squared(), h, idle));
         }
         for h in settled {
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.sleep();
             }
         }
-        for (key, h, at) in fallen {
+        for (id, h, at) in fallen {
             // Past the limit with ground below it is a long fall, not a
             // body through the world: it goes on and lands.
             if at.translation.is_finite() && self.ground_under(h, at.translation) {
-                if let Some(d) = self.bodies.get_mut(&key) {
+                if let Some(d) = self.bodies.get_mut(&id) {
                     d.prev = d.curr;
                     d.curr = at;
-                    self.dirty.insert(key);
+                    self.dirty.insert(id);
                 }
                 continue;
             }
-            let Some(d) = self.bodies.get_mut(&key) else {
-                continue;
-            };
-            d.prev = d.placed;
-            d.curr = d.placed;
-            d.anchor = d.placed;
-            d.slow_steps = 0;
-            d.still_steps = 0;
-            if let Some(b) = self.physics.bodies.get_mut(h) {
-                // Fixed again, as placed: it can be pushed anew, and the
-                // contacts of the pose it was placed in do not wake it.
-                b.set_linvel(Vector::ZERO, false);
-                b.set_angvel(Vector::ZERO, false);
-                b.set_body_type(RigidBodyType::Fixed, false);
-                b.set_position(d.placed, false);
-            }
-            self.dirty.insert(key);
+            self.put_back(instance_of(id));
+        }
+        if over {
+            // The cap waits for a step with time to spare.
+            self.active_now = self.active_now.max(active.len());
+            return;
         }
         let mut awake = active.len();
         self.peak_active = self.peak_active.max(awake);
@@ -1261,6 +1640,33 @@ impl CollisionWorld {
             }
         }
         self.active_now = awake;
+    }
+
+    /// Puts every body of the instance `key` back where it was placed,
+    /// fixed again: it can be pushed anew, and the contacts of the pose it
+    /// was placed in do not wake it.
+    fn put_back(&mut self, key: u64) {
+        let Some(e) = self.by_key.get(&key).and_then(|&i| self.entries.get(i)) else {
+            return;
+        };
+        for (part, &h) in e.bodies.iter().enumerate() {
+            let id = draw_id(key, part as u64);
+            let Some(d) = self.bodies.get_mut(&id) else {
+                continue;
+            };
+            d.prev = d.placed;
+            d.curr = d.placed;
+            d.anchor = d.placed;
+            d.slow_steps = 0;
+            d.still_steps = 0;
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                b.set_linvel(Vector::ZERO, false);
+                b.set_angvel(Vector::ZERO, false);
+                b.set_body_type(RigidBodyType::Fixed, false);
+                b.set_position(d.placed, false);
+            }
+            self.dirty.insert(id);
+        }
     }
 
     /// Whether anything solid is below `from`, other than the body `h`.
@@ -1283,14 +1689,15 @@ impl CollisionWorld {
 
     /// The poses of the simulated bodies that are awake, or fell asleep
     /// since the last call, drawn `alpha` (0..1) of the way from the
-    /// previous step to the last one.
+    /// previous step to the last one; and the fixed rest of each jointed
+    /// instance that became simulated since (asleep, where it was placed).
     pub fn take_pose_updates(&mut self, alpha: f32) -> Vec<PoseUpdate> {
         let alpha = alpha.clamp(0.0, 1.0);
-        let mut out = Vec::with_capacity(self.dirty.len());
+        let mut out = std::mem::take(&mut self.rests);
         let mut settled = Vec::new();
-        for &key in &self.dirty {
-            let Some(d) = self.bodies.get(&key) else {
-                settled.push(key);
+        for &id in &self.dirty {
+            let Some(d) = self.bodies.get(&id) else {
+                settled.push(id);
                 continue;
             };
             let asleep = self
@@ -1301,26 +1708,28 @@ impl CollisionWorld {
             // A body that fell asleep is drawn exactly where it rests.
             let a = if asleep { 1.0 } else { alpha };
             out.push(PoseUpdate {
-                key,
-                model: Arc::clone(&d.model),
+                key: d.key,
+                draw: id,
+                model: Arc::clone(&d.drawn_model),
                 transform: drawn(&d.prev, &d.curr, a, d.scale),
                 position: game_point(d.curr.translation),
                 rotation: quat_of(&d.curr.rotation),
                 asleep,
             });
             if asleep {
-                settled.push(key);
+                settled.push(id);
             }
         }
         for k in settled {
             self.dirty.remove(&k);
         }
-        out.sort_by_key(|u| u.key);
+        out.sort_by_key(|u| u.draw);
         out
     }
 
     /// Makes the placed body of reference `key` dynamic (and awake), so it
-    /// falls and reacts from now on. Returns whether there is such a body.
+    /// falls and reacts from now on; every body of a jointed instance
+    /// together. Returns whether there is such a body.
     pub fn activate(&mut self, key: u64) -> bool {
         match self.bodies.get(&key).map(|d| d.handle) {
             Some(h) => {
@@ -1331,19 +1740,25 @@ impl CollisionWorld {
         }
     }
 
-    /// [`CollisionWorld::activate`] for every placed body.
+    /// [`CollisionWorld::activate`] for every placed body, spread over the
+    /// next steps ([`ACTIVATIONS_PER_STEP`] a step, nearest the focus
+    /// first) so that a whole room knocked loose does not land on one
+    /// step.
     pub fn activate_all(&mut self) {
-        // In key order: the result does not depend on the hash map.
-        let mut keyed: Vec<(u64, RigidBodyHandle)> =
-            self.bodies.iter().map(|(&k, d)| (k, d.handle)).collect();
-        keyed.sort_unstable_by_key(|&(k, _)| k);
-        for (_, h) in keyed {
-            self.activate_handle(h);
-        }
+        let focus = havok_point(self.focus);
+        // By distance, then key: the result does not depend on the hash
+        // map.
+        let mut keyed: Vec<(f32, u64, RigidBodyHandle)> = self
+            .bodies
+            .iter()
+            .map(|(&k, d)| ((d.placed.translation - focus).length_squared(), k, d.handle))
+            .collect();
+        keyed.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        self.activations = keyed.into_iter().map(|(_, _, h)| h).collect();
     }
 
     fn activate_handle(&mut self, h: RigidBodyHandle) {
-        let Some(b) = self.physics.bodies.get_mut(h) else {
+        let Some(b) = self.physics.bodies.get(h) else {
             return;
         };
         if !b.is_fixed() {
@@ -1351,38 +1766,68 @@ impl CollisionWorld {
         }
         // Only a placed body ever becomes dynamic: the landscape and the
         // static instances are fixed for good.
-        let Some((key, d)) = u64::try_from(b.user_data)
+        let Some(key) = u64::try_from(b.user_data)
             .ok()
-            .and_then(|k| self.bodies.get_mut(&k).map(|d| (k, d)))
+            .and_then(|id| self.bodies.get(&id).filter(|d| d.handle == h))
+            .map(|d| d.key)
         else {
             return;
         };
-        if d.handle != h {
+        let Some(e) = self.by_key.get(&key).and_then(|&i| self.entries.get(i)) else {
             return;
+        };
+        let (handles, rest) = (e.bodies.clone(), e.rest.clone());
+        let mut announce = false;
+        for (part, h) in handles.into_iter().enumerate() {
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                b.set_body_type(RigidBodyType::Dynamic, true);
+            }
+            let id = draw_id(key, part as u64);
+            if let Some(d) = self.bodies.get_mut(&id) {
+                announce |= !d.announced;
+                d.announced = true;
+            }
+            self.dirty.insert(id);
         }
-        b.set_body_type(RigidBodyType::Dynamic, true);
-        if !d.announced {
-            d.announced = true;
+        let Some(d) = self.bodies.get(&key) else {
+            return;
+        };
+        if announce {
             self.promoted.push(Promoted {
                 key,
                 model: Arc::clone(&d.model),
                 original: d.original,
             });
+            if let Some(rest) = rest {
+                let (_, r, t) = d.original.to_scale_rotation_translation();
+                self.rests.push(PoseUpdate {
+                    key,
+                    draw: draw_id(key, REST_PART),
+                    model: rest,
+                    transform: d.original,
+                    position: t,
+                    rotation: r,
+                    asleep: true,
+                });
+            }
         }
-        self.dirty.insert(key);
     }
 
     /// Pushes the simulated body that owns `collider` the way a character
     /// walking into it would: `direction` (unit, Havok axes) is where the
     /// character moves into it at `speed` (Havok units per second); the
     /// body gains speed along it up to `speed`, by the reduced mass of the
-    /// two. Does nothing for fixed colliders.
+    /// two. The push acts at `at` (Havok units, world), where the
+    /// character touches the body, so a push off the centre of mass turns
+    /// the body too; `None` pushes through the centre of mass. Does
+    /// nothing for fixed colliders.
     pub fn push(
         &mut self,
         collider: ColliderHandle,
         direction: Vector,
         speed: f32,
         pusher_mass: f32,
+        at: Option<Vector>,
     ) {
         let Some(parent) = self
             .physics
@@ -1406,7 +1851,11 @@ impl CollisionWorld {
         let gain = (speed - b.linvel().dot(dir)).max(0.0);
         let m = b.mass();
         let reduced = m * pusher_mass / (m + pusher_mass).max(f32::EPSILON);
-        b.apply_impulse(dir * gain * reduced, true);
+        let impulse = dir * gain * reduced;
+        match at.filter(|p| p.is_finite()) {
+            Some(p) => b.apply_impulse_at_point(impulse, p, true),
+            None => b.apply_impulse(impulse, true),
+        }
     }
 
     /// Reports which trigger volumes the shape `shape` (Havok units,
@@ -1476,7 +1925,12 @@ impl CollisionWorld {
         let dir = dir.try_normalize()?;
         let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
         let max = to_havok(max);
-        let mut handles = e.handles.iter().copied().chain(e.body_collider).peekable();
+        let mut handles = e
+            .handles
+            .iter()
+            .copied()
+            .chain(e.body_colliders.iter().copied())
+            .peekable();
         handles.peek()?;
         let nearest = handles
             .filter_map(|h| self.physics.colliders.get(h))
@@ -1759,7 +2213,7 @@ mod tests {
             "meshes/trigger.nif" => Ok(trigger_model()),
             "meshes/clutter.nif" => Ok(clutter_model()),
             "meshes/drifter.nif" => Ok(drifter_model()),
-            _ => Err(format!("{p}: not found")),
+            _ => jointed_model(p).ok_or_else(|| format!("{p}: not found")),
         });
         CollisionWorld::new(source, 2, LayerMask::CHARACTER_DEFAULT)
     }
@@ -1777,8 +2231,12 @@ mod tests {
     }
 
     /// Activates every placed body (they start fixed, as placed).
+    /// Wakes every placed body now (not spread over steps).
     fn wake_all(w: &mut CollisionWorld) {
         w.activate_all();
+        while !w.activations.is_empty() {
+            w.activate_queued();
+        }
     }
 
     fn steps(w: &mut CollisionWorld, n: usize) {
@@ -2058,7 +2516,7 @@ mod tests {
             .collect();
         let push = |w: &mut CollisionWorld, key: u64, v: f32| {
             let h = handles.iter().find(|(k, _)| *k == key).unwrap().1;
-            w.push(h, Vector::new(1.0, 0.0, 0.0), v / 0.94, 80.0);
+            w.push(h, Vector::new(1.0, 0.0, 0.0), v / 0.94, 80.0, None);
         };
         // Four creep, the farthest one flies.
         for k in 0..4 {
@@ -2120,7 +2578,7 @@ mod tests {
             .find(|(_, c)| c.user_data == 1)
             .map(|(h, _)| h)
             .unwrap();
-        w.push(h, Vector::new(1.0, 0.0, 0.0), 1.0, 80.0);
+        w.push(h, Vector::new(1.0, 0.0, 0.0), 1.0, 80.0, None);
         steps(&mut w, 30);
         let ups = w.take_pose_updates(1.0);
         assert_eq!(ups.len(), 1, "{ups:?}");
@@ -2137,7 +2595,7 @@ mod tests {
             .find(|(_, c)| c.user_data == u128::from(key))
             .map(|(h, _)| h)
             .unwrap();
-        w.push(h, dir, speed, 80.0);
+        w.push(h, dir, speed, 80.0, None);
     }
 
     #[test]
@@ -2277,7 +2735,7 @@ mod tests {
         // never holds still by speed, yet it goes nowhere.
         for i in 0..(6 * 60) {
             let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
-            w.push(h, Vector::new(dir, 0.0, 0.0), 0.4 / 0.94, 80.0);
+            w.push(h, Vector::new(dir, 0.0, 0.0), 0.4 / 0.94, 80.0, None);
             steps(&mut w, 1);
         }
         assert_eq!(w.stats().active_bodies, 0);
@@ -2381,11 +2839,12 @@ mod tests {
     }
 
     #[test]
-    fn a_body_that_stays_slow_is_put_to_sleep_but_a_fast_one_is_not() {
+    fn a_slow_slide_goes_on_but_a_body_that_stays_in_place_sleeps() {
         let mut w = world();
         // No gravity, no damping: nothing slows them but the settling rule.
         w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
         w.add_reference(2, "meshes/drifter.nif", at(0.0, 1000.0, 500.0));
+        w.add_reference(3, "meshes/drifter.nif", at(0.0, 2000.0, 500.0));
         assert!(w.settle(Duration::from_secs(5)));
         let handles: Vec<(u64, ColliderHandle)> = w
             .physics
@@ -2396,19 +2855,29 @@ mod tests {
         let at_speed = |w: &mut CollisionWorld, key: u64, v: f32| {
             let h = handles.iter().find(|(k, _)| *k == key).unwrap().1;
             // Gain up to `v` (the 5 kg body against the 80 kg pusher).
-            w.push(h, Vector::new(1.0, 0.0, 0.0), v / 0.94, 80.0);
+            w.push(h, Vector::new(1.0, 0.0, 0.0), v / 0.94, 80.0, None);
         };
+        // A slow slide (slower than the settling speed, but going
+        // somewhere), a fast one, and a creep that stays within
+        // SETTLE_DISTANCE for SETTLE_STEPS.
         at_speed(&mut w, 1, 0.2);
         at_speed(&mut w, 2, 2.0);
-        // Both alive after 3 s, the slow one gone to sleep after 5.
+        at_speed(&mut w, 3, 0.005);
         steps(&mut w, 3 * 60);
-        assert_eq!(w.stats().active_bodies, 2);
+        assert_eq!(
+            w.stats().active_bodies,
+            2,
+            "the creep sleeps, the slides go on"
+        );
         steps(&mut w, 2 * 60);
-        assert_eq!(w.stats().active_bodies, 1);
+        assert_eq!(w.stats().active_bodies, 2);
         let ups = w.take_pose_updates(1.0);
         let asleep = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.asleep);
-        assert_eq!(asleep(1), Some(true));
+        assert_eq!(asleep(1), Some(false), "a slow slide is not frozen");
         assert_eq!(asleep(2), Some(false));
+        assert_eq!(asleep(3), Some(true));
+        let slid = ups.iter().find(|u| u.key == 1).unwrap().position.x;
+        assert!(slid > to_game(0.2 * 4.5), "{slid}");
     }
 
     #[test]
@@ -2454,7 +2923,7 @@ mod tests {
             .unwrap();
         // Walking speed of the player, 80 units/s, in Havok units.
         let speed = to_havok(80.0);
-        w.push(collider, Vector::new(1.0, 0.0, 0.0), speed, 80.0);
+        w.push(collider, Vector::new(1.0, 0.0, 0.0), speed, 80.0, None);
         steps(&mut w, 2);
         let v = w
             .physics
@@ -2465,10 +2934,41 @@ mod tests {
             .unwrap();
         assert!(v > 0.0 && v <= speed + 1e-3, "{v}");
         // Pushing a body already moving that fast adds nothing.
-        w.push(collider, Vector::new(1.0, 0.0, 0.0), 0.0, 80.0);
+        w.push(collider, Vector::new(1.0, 0.0, 0.0), 0.0, 80.0, None);
         // A fixed collider cannot be pushed.
         let fixed = w.insert_shape(SharedShape::ball(0.5), Vec3::new(500.0, 0.0, 0.0));
-        w.push(fixed, Vector::new(1.0, 0.0, 0.0), speed, 80.0);
+        w.push(fixed, Vector::new(1.0, 0.0, 0.0), speed, 80.0, None);
+    }
+
+    #[test]
+    fn a_primitive_trigger_box_senses_without_a_model_file() {
+        let mut w = world();
+        // A 400 x 200 x 100 unit box on the trigger layer, rotated a
+        // quarter turn: its long side runs along y.
+        let xf = Mat4::from_rotation_translation(
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(0.0, 0.0, 50.0),
+        );
+        w.add_reference(5, "primitive:box:200,100,50:12", xf);
+        w.add_reference(6, "primitive:sphere:50:12", at(5000.0, 0.0, 0.0));
+        // Not a trigger layer, or malformed: nothing.
+        w.add_reference(7, "primitive:box:200,100,50:1", at(9000.0, 0.0, 0.0));
+        w.add_reference(8, "primitive:cone:1:12", at(9000.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert_eq!(w.stats().sensors, 2);
+        let ball = SharedShape::ball(0.1);
+        let entered = |w: &mut CollisionWorld| -> Vec<u64> {
+            let e = w.take_trigger_events();
+            e.iter().filter(|e| e.entered).map(|e| e.trigger).collect()
+        };
+        w.sense(PLAYER, &ball, Vec3::new(0.0, 180.0, 50.0));
+        assert_eq!(entered(&mut w), vec![5]);
+        w.sense(PLAYER, &ball, Vec3::new(5000.0, 0.0, 20.0));
+        assert_eq!(entered(&mut w), vec![6]);
+        // Outside the box's short side.
+        w.sense(PLAYER, &ball, Vec3::new(180.0, 0.0, 50.0));
+        assert!(entered(&mut w).is_empty());
+        assert!(w.ground_below(Vec3::new(0.0, 0.0, 500.0), 1000.0).is_none());
     }
 
     #[test]
@@ -2619,5 +3119,316 @@ mod tests {
         assert!(w.settle(Duration::from_secs(5)));
         w.sense(PLAYER, &SharedShape::ball(0.3), Vec3::new(0.0, 0.0, 30.0));
         assert!(w.take_trigger_events().is_empty());
+    }
+
+    // --- Constraints ---
+
+    /// A fixed 0.1 m bracket at the model origin and, hanging from it, a
+    /// 5 kg board (a capsule from 0.1 m to 0.6 m below the origin), joined
+    /// by what `constraint` writes (block 8, the board is block 6, the
+    /// bracket block 2). With `free`, a 2 kg box with no constraint as
+    /// well, 1 m to the side.
+    fn jointed(constraint: impl FnOnce(&mut NifWriter), free: bool) -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(if free { &[4, 9] } else { &[4] }, 1, [0.0; 3], 1.0); // 0
+        w.collision_object(0, 2); // 1
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7)); // 2
+        w.box_shape([0.05, 0.05, 0.05], 0.0); // 3
+        w.node(&[], 5, [0.0; 3], 1.0); // 4
+        w.collision_object(4, 6); // 5
+        let board = Body {
+            constrained: true,
+            center: [0.0, 0.0, -0.35],
+            ..Body::new(7, 4, 5.0, 1)
+        };
+        w.block("bhkRigidBody", board.bytes()); // 6
+        w.capsule([0.0, 0.0, -0.1], [0.0, 0.0, -0.6], 0.05); // 7
+        constraint(&mut w); // 8
+        if free {
+            w.node(&[], 10, [crate::HAVOK_SCALE, 0.0, 0.0], 1.0); // 9
+            w.collision_object(9, 11); // 10
+            w.block("bhkRigidBody", Body::new(12, 4, 2.0, 1).bytes()); // 11
+            w.box_shape([0.1, 0.1, 0.1], 0.0); // 12
+        }
+        w.bytes()
+    }
+
+    const X: [f32; 3] = [1.0, 0.0, 0.0];
+    const DOWN: [f32; 3] = [0.0, 0.0, -1.0];
+    const O: [f32; 3] = [0.0; 3];
+
+    fn jointed_model(name: &str) -> Option<Vec<u8>> {
+        let hinge = |w: &mut NifWriter| {
+            w.limited_hinge(6, 2, X, DOWN, O, O, [-1.0, 1.0], 0.0);
+        };
+        Some(match name {
+            "meshes/hinge.nif" => jointed(hinge, false),
+            "meshes/mixed.nif" => jointed(hinge, true),
+            "meshes/ball.nif" => jointed(
+                |w| {
+                    w.ball_and_socket(6, 2, O, O);
+                },
+                false,
+            ),
+            "meshes/ragdoll.nif" => jointed(
+                |w| {
+                    w.ragdoll(6, 2, DOWN, X, O, 0.5);
+                },
+                false,
+            ),
+            "meshes/spring.nif" => jointed(
+                |w| {
+                    w.stiff_spring(6, 2, [0.0, 0.0, -0.1], [0.0, 0.0, 0.2], 0.3);
+                },
+                false,
+            ),
+            "meshes/breaks.nif" => jointed(
+                |w| {
+                    w.breakable_hinge(6, 2, X, DOWN, O, 1.0);
+                },
+                false,
+            ),
+            "meshes/holds.nif" => jointed(
+                |w| {
+                    w.breakable_hinge(6, 2, X, DOWN, O, 1e6);
+                },
+                false,
+            ),
+            _ => return None,
+        })
+    }
+
+    /// A jointed model placed at game z 500, woken, its board kicked.
+    fn hung(model: &str, kick: Vector) -> CollisionWorld {
+        let mut w = world();
+        w.add_reference(1, model, at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.activate(1));
+        let h = w.bodies[&1].handle;
+        w.physics.bodies.get_mut(h).unwrap().set_linvel(kick, true);
+        w
+    }
+
+    /// Where the board's point `local` (Havok, model space at rest) is.
+    fn board_point(w: &CollisionWorld, local: Vec3) -> Vec3 {
+        let b = &w.physics.bodies[w.bodies[&1].handle];
+        let t = b.translation();
+        Vec3::new(t.x, t.y, t.z) + quat_of(b.rotation()) * local
+    }
+
+    fn board_turn(w: &CollisionWorld) -> Quat {
+        quat_of(w.physics.bodies[w.bodies[&1].handle].rotation())
+    }
+
+    /// The hinge (the model origin) in the world, Havok units.
+    fn hook() -> Vec3 {
+        Vec3::new(0.0, 0.0, to_havok(500.0))
+    }
+
+    #[test]
+    fn a_hanging_sign_swings_on_its_hinge_within_its_limits_and_stays_on() {
+        let mut w = hung("meshes/hinge.nif", Vector::new(0.0, 6.0, 0.0));
+        let (mut most, mut drift) = (0.0f32, 0.0f32);
+        for _ in 0..240 {
+            w.step();
+            let (axis, angle) = board_turn(&w).to_axis_angle();
+            most = most.max(angle);
+            if angle > 0.05 {
+                assert!(axis.x.abs() > 0.95, "turns about the hinge only: {axis:?}");
+            }
+            drift = drift.max(board_point(&w, Vec3::ZERO).distance(hook()));
+        }
+        assert!(most > 0.3, "it swings: {most}");
+        assert!(most < 1.15, "within its limits: {most}");
+        assert!(drift < 0.03, "stays on its hook: {drift}");
+        // The bracket never moves and is drawn as the fixed rest.
+        let ups = w.take_pose_updates(1.0);
+        let rest = ups
+            .iter()
+            .find(|u| u.draw == draw_id(1, REST_PART))
+            .unwrap();
+        assert!(rest.asleep && rest.key == 1);
+        assert_eq!(&*rest.model, "meshes/hinge.nif|-|4");
+        let board = ups.iter().find(|u| u.draw == 1).unwrap();
+        assert_eq!(&*board.model, "meshes/hinge.nif|4|4");
+        assert_eq!(w.take_promoted().len(), 1);
+    }
+
+    #[test]
+    fn a_ball_joint_swings_every_way_and_holds_its_pivot() {
+        let mut w = hung("meshes/ball.nif", Vector::new(2.0, 3.0, 0.0));
+        let mut drift = 0.0f32;
+        for _ in 0..120 {
+            w.step();
+            drift = drift.max(board_point(&w, Vec3::ZERO).distance(hook()));
+        }
+        let tip = board_point(&w, Vec3::new(0.0, 0.0, -0.6)) - hook();
+        assert!(drift < 0.03, "{drift}");
+        assert!(tip.x.abs() > 0.01 && tip.y.abs() > 0.01, "{tip:?}");
+    }
+
+    #[test]
+    fn a_ragdoll_joint_keeps_within_its_cone() {
+        let mut w = hung("meshes/ragdoll.nif", Vector::new(0.0, 8.0, 0.0));
+        let mut most = 0.0f32;
+        for _ in 0..180 {
+            w.step();
+            let down = board_turn(&w) * Vec3::NEG_Z;
+            most = most.max(down.angle_between(Vec3::NEG_Z));
+        }
+        assert!(most > 0.2, "it swings: {most}");
+        assert!(most < 0.65, "within the 0.5 rad cone: {most}");
+        assert!(board_point(&w, Vec3::ZERO).distance(hook()) < 0.03);
+    }
+
+    #[test]
+    fn a_stiff_spring_keeps_its_length() {
+        let mut w = hung("meshes/spring.nif", Vector::new(3.0, 0.0, 0.0));
+        let top = hook() + Vec3::new(0.0, 0.0, 0.2);
+        for _ in 0..180 {
+            w.step();
+            let d = board_point(&w, Vec3::new(0.0, 0.0, -0.1)).distance(top);
+            assert!((d - 0.3).abs() < 0.03, "{d}");
+        }
+    }
+
+    #[test]
+    fn a_breakable_joint_breaks_past_its_threshold_only() {
+        let mut w = hung("meshes/breaks.nif", Vector::ZERO);
+        steps(&mut w, 60);
+        assert!(board_point(&w, Vec3::ZERO).z < hook().z - 1.0, "fell off");
+        assert!(w.breakers.is_empty() && w.entries[0].joints.is_empty());
+
+        let mut w = hung("meshes/holds.nif", Vector::ZERO);
+        steps(&mut w, 60);
+        assert!(board_point(&w, Vec3::ZERO).distance(hook()) < 0.03);
+        assert_eq!(w.breakers.len(), 1);
+        // Removing the instance removes its joints.
+        w.remove_references(&[1]);
+        assert!(w.breakers.is_empty());
+        assert_eq!(w.physics.impulse_joints.len(), 0);
+    }
+
+    #[test]
+    fn a_model_with_jointed_and_free_bodies_has_no_fixed_ghost_of_them() {
+        let mut w = world();
+        w.add_reference(1, "meshes/mixed.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let mine = w
+            .physics
+            .colliders
+            .iter()
+            .filter(|(_, c)| u64::try_from(c.user_data).is_ok_and(|k| instance_of(k) == 1))
+            .count();
+        // The bracket, the board, the free box: one collider each.
+        assert_eq!(mine, 3);
+        assert_eq!(w.entries[0].bodies.len(), 2);
+        assert_eq!(w.entries[0].handles.len(), 1, "only the bracket is fixed");
+        wake_all(&mut w);
+        steps(&mut w, 60);
+        // The free box falls; the board stays on its hook.
+        let free = &w.physics.bodies[w.bodies[&draw_id(1, 1)].handle];
+        assert!(free.translation().z < to_havok(500.0) - 1.0);
+        assert!(board_point(&w, Vec3::ZERO).distance(hook()) < 0.03);
+    }
+
+    // --- Waking ---
+
+    #[test]
+    fn a_fast_drop_onto_a_placed_body_wakes_it() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 400.0));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 17.5));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.activate(1));
+        // 15 m/s: about 17.5 units a step, past WAKE_DEPTH + WAKE_MARGIN.
+        let h = w.bodies[&1].handle;
+        w.physics
+            .bodies
+            .get_mut(h)
+            .unwrap()
+            .set_linvel(Vector::new(0.0, 0.0, -15.0), true);
+        // It must be awake for the step the two first touch in (waking it a
+        // step later is the fixed body the mover already bounced off).
+        let (mut woke, mut touched) = (None, None);
+        for n in 0..60 {
+            w.step();
+            if woke.is_none() && w.physics.bodies[w.bodies[&2].handle].is_dynamic() {
+                woke = Some(n);
+            }
+            let a = w.physics.bodies[w.bodies[&1].handle].translation().z;
+            let b = w.physics.bodies[w.bodies[&2].handle].translation().z;
+            assert!(a > b, "fell through it");
+            if touched.is_none() && a - b < 0.5 + 0.02 {
+                touched = Some(n);
+            }
+        }
+        let (woke, touched) = (woke.unwrap(), touched.unwrap());
+        assert!(woke <= touched, "woke at {woke}, touched at {touched}");
+    }
+
+    #[test]
+    fn a_body_floating_a_little_above_a_moving_one_falls() {
+        let mut w = world();
+        floor(&mut w);
+        // The lower cube rests on the floor (top at 35); the upper one was
+        // placed 5 units above it.
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 17.5));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 57.5));
+        assert!(w.settle(Duration::from_secs(5)));
+        push_key(&mut w, 1, Vector::new(1.0, 0.0, 0.0), 2.0);
+        steps(&mut w, 30);
+        assert!(w.physics.bodies[w.bodies[&2].handle].is_dynamic());
+    }
+
+    #[test]
+    fn activate_all_is_spread_over_steps_nearest_first() {
+        let mut w = world();
+        for i in 0..40u64 {
+            w.add_reference(
+                i + 1,
+                "meshes/drifter.nif",
+                at(100.0 * i as f32, 0.0, 500.0),
+            );
+        }
+        assert!(w.settle(Duration::from_secs(5)));
+        w.set_focus(Vec3::new(3900.0, 0.0, 500.0));
+        w.activate_all();
+        let dynamic = |w: &CollisionWorld| {
+            (1..=40u64)
+                .filter(|k| w.physics.bodies[w.bodies[k].handle].is_dynamic())
+                .collect::<Vec<_>>()
+        };
+        assert!(dynamic(&w).is_empty());
+        w.step();
+        let first = dynamic(&w);
+        assert_eq!(first.len(), ACTIVATIONS_PER_STEP);
+        assert!(
+            first.iter().all(|&k| k > 40 - ACTIVATIONS_PER_STEP as u64),
+            "{first:?}"
+        );
+        steps(&mut w, 2);
+        assert_eq!(dynamic(&w).len(), 40);
+    }
+
+    #[test]
+    fn a_push_off_the_centre_spins_the_body() {
+        let mut w = world();
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/drifter.nif", at(0.0, 1000.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let collider = |w: &CollisionWorld, k: u64| w.entries[w.by_key[&k]].body_colliders[0];
+        let (c1, c2) = (collider(&w, 1), collider(&w, 2));
+        let centre1 = havok_point(Vec3::new(0.0, 0.0, 500.0));
+        let centre2 = havok_point(Vec3::new(0.0, 1000.0, 500.0));
+        // On the -x face, near its top edge.
+        let edge = centre1 + Vector::new(-0.25, 0.0, 0.2);
+        w.push(c1, Vector::new(1.0, 0.0, 0.0), 1.0, 80.0, Some(edge));
+        w.push(c2, Vector::new(1.0, 0.0, 0.0), 1.0, 80.0, Some(centre2));
+        w.step();
+        let spin = |k: u64| w.physics.bodies[w.bodies[&k].handle].angvel().length();
+        assert!(spin(1) > 0.5, "{}", spin(1));
+        assert!(spin(2) < 1e-3, "{}", spin(2));
     }
 }

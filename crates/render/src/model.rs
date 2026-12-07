@@ -230,7 +230,7 @@ impl Model {
     /// [`from_nif`](Self::from_nif) with explicit options: `EditorMarker`
     /// subtrees are always culled, effect shapes unless `draw_effects`.
     pub fn from_nif_with(nif: &Nif, opts: ModelOptions) -> Result<Model> {
-        Model::from_nif_edited(nif, opts, &[])
+        Model::from_nif_edited(nif, opts, &[], &|_| true)
     }
 
     /// [`from_nif_bytes_with`](Self::from_nif_bytes_with) with `morphs`
@@ -242,13 +242,30 @@ impl Model {
         morphs: &[(&sky_tri::Tri, &[(String, f32)])],
     ) -> Result<Model> {
         let nif = Nif::parse(bytes)?;
-        Model::from_nif_edited(&nif, opts, morphs)
+        Model::from_nif_edited(&nif, opts, morphs, &|_| true)
+    }
+
+    /// One part of a jointed model (see [`parse_part_key`]): the shapes
+    /// whose nearest ancestor among `nodes` is `node` (`None`: the shapes
+    /// under none of them, the model's fixed rest).
+    pub fn from_nif_bytes_part(
+        bytes: &[u8],
+        opts: ModelOptions,
+        node: Option<u32>,
+        nodes: &[u32],
+    ) -> Result<Model> {
+        let nif = Nif::parse(bytes)?;
+        let parents = parents(&nif);
+        Model::from_nif_edited(&nif, opts, &[], &|block| {
+            part_of(&parents, block, nodes) == node
+        })
     }
 
     fn from_nif_edited(
         nif: &Nif,
         opts: ModelOptions,
         morphs: &[(&sky_tri::Tri, &[(String, f32)])],
+        keep: &dyn Fn(u32) -> bool,
     ) -> Result<Model> {
         let flags = cull_flags(nif);
         let mut parts = Vec::new();
@@ -259,7 +276,7 @@ impl Model {
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
                 .is_some_and(|av| av.flags & 1 != 0);
-            if hidden {
+            if hidden || !keep(mesh.block) {
                 continue;
             }
             let (marker, particles) = flags
@@ -373,12 +390,84 @@ pub fn morph_meshes(meshes: &mut [Mesh], morphs: &[(&sky_tri::Tri, &[(String, f3
         .count()
 }
 
+/// Reads a part key of a jointed model, `model|node|n1,n2,...` (`node` is
+/// `-` for the fixed rest; the physics writes them,
+/// `sky_physics::world::part_model`): the model, the part's node and the
+/// nodes the model's bodies move. `None` for any other key.
+pub fn parse_part_key(key: &str) -> Option<(&str, Option<u32>, Vec<u32>)> {
+    let mut it = key.rsplitn(3, '|');
+    let (list, node, model) = (it.next()?, it.next()?, it.next()?);
+    let node = match node {
+        "-" => None,
+        n => Some(n.parse().ok()?),
+    };
+    let nodes = list
+        .split(',')
+        .map(|n| n.parse().ok())
+        .collect::<Option<Vec<u32>>>()?;
+    Some((model, node, nodes))
+}
+
+/// The parent of each block of `nif` (the first node listing it as a
+/// child).
+fn parents(nif: &Nif) -> Vec<Option<u32>> {
+    let n = nif.blocks().len();
+    let mut out = vec![None; n];
+    for i in 0..n as u32 {
+        for &c in nif.children(i).iter().flatten() {
+            if let Some(slot @ None) = out.get_mut(c as usize) {
+                *slot = Some(i);
+            }
+        }
+    }
+    out
+}
+
+/// The nearest of `nodes` among `block` and its ancestors.
+fn part_of(parents: &[Option<u32>], block: u32, nodes: &[u32]) -> Option<u32> {
+    let mut at = Some(block);
+    // Bounded: a malformed file may loop.
+    for _ in 0..=parents.len() {
+        let b = at?;
+        if nodes.contains(&b) {
+            return Some(b);
+        }
+        at = parents.get(b as usize).copied().flatten();
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::material::TextureSlots;
     use glam::Vec3;
     use sky_nif::Transform;
+
+    #[test]
+    fn part_keys_name_the_model_the_part_and_the_moving_nodes() {
+        assert_eq!(
+            parse_part_key("meshes/sign.nif|4|4,9"),
+            Some(("meshes/sign.nif", Some(4), vec![4, 9]))
+        );
+        assert_eq!(
+            parse_part_key("meshes/sign.nif|-|4"),
+            Some(("meshes/sign.nif", None, vec![4]))
+        );
+        assert_eq!(parse_part_key("meshes/sign.nif"), None);
+        assert_eq!(parse_part_key("a|b|c"), None);
+    }
+
+    #[test]
+    fn a_shape_belongs_to_its_nearest_moving_ancestor() {
+        // 0 root -> 1 (moves) -> 2 (moves) -> 3 shape; 0 -> 4 shape.
+        let parents = [None, Some(0), Some(1), Some(2), Some(0)];
+        assert_eq!(part_of(&parents, 3, &[1, 2]), Some(2));
+        assert_eq!(part_of(&parents, 3, &[1]), Some(1));
+        assert_eq!(part_of(&parents, 4, &[1, 2]), None);
+        // A loop ends.
+        assert_eq!(part_of(&[Some(1), Some(0)], 0, &[5]), None);
+    }
 
     fn tri(offset: f32) -> Mesh {
         Mesh {

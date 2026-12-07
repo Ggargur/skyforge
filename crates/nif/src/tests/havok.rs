@@ -2,8 +2,8 @@
 
 use crate::testutil::{NifBuilder, W};
 use crate::{
-    Block, CmsMaterial, CollisionObject, CompressedMeshData, HavokFilter, HavokShape, Nif,
-    RigidBody, ShapePhantom,
+    Block, Breakable, CmsMaterial, CollisionObject, CompressedMeshData, Constraint, ConstraintKind,
+    HavokFilter, HavokShape, Nif, RigidBody, ShapePhantom,
 };
 
 fn single(type_name: &str, body: Vec<u8>) -> Nif {
@@ -376,4 +376,160 @@ fn only_bit_six_of_the_filter_flags_means_no_collision() {
     assert!(!f(0x80).no_collision());
     assert!(!f(0x86).no_collision());
     assert!(!f(0x20).no_collision());
+}
+
+/// `bhkConstraintCInfo` of a constraint between blocks `a` and `b`.
+fn constraint_cinfo(w: &mut W, a: i32, b: i32) {
+    w.u32(2).i32(a).i32(b).u32(1);
+}
+
+fn hinge_frame(w: &mut W, pivot: [f32; 3]) {
+    w.f32s(&[1.0, 0.0, 0.0, 0.0]);
+    w.f32s(&[0.0, 1.0, 0.0, 0.0]);
+    w.f32s(&[0.0, 0.0, 1.0, 0.0]);
+    w.f32s(&pivot).f32(0.0);
+}
+
+fn constraint(type_name: &str, body: Vec<u8>) -> Constraint {
+    single(type_name, body)
+        .get::<Constraint>(0)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn ball_and_socket_and_stiff_spring_constraints() {
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 3, 4);
+    w.f32s(&[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0]);
+    let c = constraint("bhkBallAndSocketConstraint", w.take());
+    assert_eq!((c.entity_a, c.entity_b, c.priority), (Some(3), Some(4), 1));
+    assert_eq!(
+        c.kind,
+        ConstraintKind::BallAndSocket {
+            pivot_a: [0.0, 0.0, 1.0, 0.0],
+            pivot_b: [0.0, 0.0, -1.0, 0.0]
+        }
+    );
+    assert_eq!((c.strength, c.breakable), (None, None));
+
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 1, -1);
+    w.f32s(&[0.0; 8]).f32(0.75);
+    let c = constraint("bhkStiffSpringConstraint", w.take());
+    assert_eq!(c.entity_b, None);
+    assert!(matches!(c.kind, ConstraintKind::StiffSpring { length, .. } if length == 0.75));
+}
+
+#[test]
+fn limited_hinge_with_a_motor() {
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 1, 2);
+    hinge_frame(&mut w, [0.5, 0.0, 0.0]);
+    hinge_frame(&mut w, [0.0, 0.0, 0.25]);
+    w.f32s(&[-1.0, 1.5, 10.0]);
+    // A position motor: 25 bytes.
+    w.u8(1).f32s(&[0.0; 6]).u8(0);
+    let c = constraint("bhkLimitedHingeConstraint", w.take());
+    let ConstraintKind::LimitedHinge {
+        a,
+        b,
+        min_angle,
+        max_angle,
+        max_friction,
+        motor,
+    } = c.kind
+    else {
+        panic!("{:?}", c.kind);
+    };
+    assert_eq!(a.pivot, [0.5, 0.0, 0.0, 0.0]);
+    assert_eq!(b.pivot, [0.0, 0.0, 0.25, 0.0]);
+    assert_eq!(a.axis, [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        (min_angle, max_angle, max_friction, motor),
+        (-1.0, 1.5, 10.0, 1)
+    );
+}
+
+#[test]
+fn ragdoll_constraint() {
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 1, 2);
+    w.f32s(&[0.0; 32]);
+    w.f32s(&[0.5, -0.2, 0.3, -0.4, 0.6, 2.0]);
+    w.u8(0);
+    let c = constraint("bhkRagdollConstraint", w.take());
+    assert!(matches!(
+        c.kind,
+        ConstraintKind::Ragdoll { cone_max_angle, twist_max_angle, max_friction, motor: 0, .. }
+            if cone_max_angle == 0.5 && twist_max_angle == 0.6 && max_friction == 2.0
+    ));
+}
+
+#[test]
+fn malleable_and_breakable_wrap_another_constraint() {
+    // Malleable: type, its own cinfo, a plain hinge, strength.
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 1, 2);
+    w.u32(1);
+    constraint_cinfo(&mut w, 1, 2);
+    hinge_frame(&mut w, [0.0; 3]);
+    hinge_frame(&mut w, [0.0; 3]);
+    w.f32(0.5);
+    let c = constraint("bhkMalleableConstraint", w.take());
+    assert!(matches!(c.kind, ConstraintKind::Hinge { .. }));
+    assert_eq!(c.strength, Some(0.5));
+
+    // Breakable around a malleable ball and socket.
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 5, 6);
+    w.u32(13);
+    constraint_cinfo(&mut w, 5, 6);
+    w.u32(0);
+    constraint_cinfo(&mut w, 5, 6);
+    w.f32s(&[0.0; 8]).f32(0.25);
+    w.f32(40.0).u8(1);
+    let c = constraint("bhkBreakableConstraint", w.take());
+    assert!(matches!(c.kind, ConstraintKind::BallAndSocket { .. }));
+    assert_eq!(c.strength, Some(0.25));
+    assert_eq!(
+        c.breakable,
+        Some(Breakable {
+            threshold: 40.0,
+            remove_when_broken: true
+        })
+    );
+    assert_eq!((c.entity_a, c.entity_b), (Some(5), Some(6)));
+}
+
+#[test]
+fn ball_socket_chain() {
+    let mut w = W::new();
+    w.u32(4); // two pairs
+    w.f32s(&[0.0; 16]);
+    w.f32s(&[1.0, 0.6, 1e-8, 0.1]);
+    w.refs(&[1, 2, 3]);
+    constraint_cinfo(&mut w, 1, 2);
+    let c = constraint("bhkBallSocketConstraintChain", w.take());
+    let ConstraintKind::Chain {
+        entities, pivots, ..
+    } = &c.kind
+    else {
+        panic!("{:?}", c.kind);
+    };
+    assert_eq!(entities, &[Some(1), Some(2), Some(3)]);
+    assert_eq!(pivots.len(), 2);
+}
+
+#[test]
+fn an_unknown_wrapped_constraint_type_is_an_error() {
+    let mut w = W::new();
+    constraint_cinfo(&mut w, 1, 2);
+    w.u32(42);
+    constraint_cinfo(&mut w, 1, 2);
+    w.f32(1.0).u8(0);
+    let mut b = NifBuilder::new();
+    b.block("bhkBreakableConstraint", w.take());
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert!(!nif.warnings().is_empty());
 }

@@ -438,25 +438,11 @@ fn the_player_pushes_a_bucket() {
     let (mut rig, _scene, _host, feet) = mare_with_clutter(&data);
     let key = 0xB0C0_0001u64;
     let idle = MoveInput::default();
-    let mut tried = Vec::new();
-    for i in 0..8 {
-        let heading = i as f32 * std::f32::consts::FRAC_PI_4;
-        let dir = Vec3::new(heading.cos(), heading.sin(), 0.0);
-        // Put the player back, and a bucket 120 units ahead on the floor.
-        rig.world.remove_references(&[key]);
+    // Walks 3 s along `dir` from `feet`; returns how far the player got
+    // along it and where the bucket ended up.
+    let walk_from = |rig: &mut Rig, dir: Vec3, start: Vec3| {
         rig.teleport(feet);
-        let at = feet + dir * 120.0;
-        let Some(floor) = rig.world.ground_below(at + Vec3::Z * 60.0, 200.0) else {
-            continue;
-        };
-        let start = Vec3::new(at.x, at.y, floor + 2.0);
-        rig.world.add_reference(
-            key,
-            "meshes/clutter/bucket01.nif",
-            glam::Mat4::from_translation(start),
-        );
-        assert!(rig.world.settle(Duration::from_secs(10)));
-        for _ in 0..120 {
+        for _ in 0..30 {
             rig.frame(&idle, STEP, true);
         }
         let _ = rig.world.take_pose_updates(1.0);
@@ -474,21 +460,54 @@ fn the_player_pushes_a_bucket() {
                 }
             }
         }
+        let along = (rig.player().feet() - feet).truncate().dot(dir.truncate());
+        (along, last)
+    };
+    let (mut clear, mut tried) = (0, Vec::new());
+    for i in 0..8 {
+        let heading = i as f32 * std::f32::consts::FRAC_PI_4;
+        let dir = Vec3::new(heading.cos(), heading.sin(), 0.0);
+        rig.world.remove_references(&[key]);
+        // Only a heading the player can walk freely for the bucket's
+        // distance and the push after it says anything.
+        let (free, _) = walk_from(&mut rig, dir, Vec3::ZERO);
+        let at = feet + dir * 120.0;
+        let floor = rig.world.ground_below(at + Vec3::Z * 60.0, 200.0);
+        let Some(floor) = floor.filter(|_| free > 220.0) else {
+            eprintln!("heading {heading:.2}: blocked after {free:.0} units");
+            continue;
+        };
+        clear += 1;
+        // A bucket 120 units ahead on the floor.
+        let start = Vec3::new(at.x, at.y, floor + 2.0);
+        rig.world.add_reference(
+            key,
+            "meshes/clutter/bucket01.nif",
+            glam::Mat4::from_translation(start),
+        );
+        assert!(rig.world.settle(Duration::from_secs(10)));
+        for _ in 0..120 {
+            rig.frame(&idle, STEP, true);
+        }
+        let (along, last) = walk_from(&mut rig, dir, start);
         let pushed = (last - start).truncate().dot(dir.truncate());
         eprintln!(
-            "heading {heading:.2}: bucket moved {pushed:.0} units along it, player at {:?}",
-            rig.player().feet()
+            "heading {heading:.2}: bucket moved {pushed:.0} units along it, player {along:.0}"
         );
-        tried.push(pushed);
-        if pushed > 50.0 {
-            // The player stayed behind the bucket.
-            let along = (rig.player().feet() - start).truncate().dot(dir.truncate());
-            assert!(along < pushed + 5.0, "player {along}, bucket {pushed}");
-            eprintln!("step {}", fmt_times(rig.step_times()));
-            return;
-        }
+        tried.push((heading, pushed));
+        // The player stayed behind the bucket.
+        assert!(
+            along < 120.0 + pushed + 5.0,
+            "player {along}, bucket {pushed}"
+        );
     }
-    panic!("no heading pushed the bucket: {tried:?}");
+    eprintln!("step {}", fmt_times(rig.step_times()));
+    assert!(clear >= 2, "too few clear headings: {clear}");
+    let stuck: Vec<_> = tried.iter().filter(|t| t.1 < 50.0).collect();
+    assert!(
+        stuck.is_empty(),
+        "clear headings that did not push: {stuck:?}"
+    );
 }
 
 #[test]
