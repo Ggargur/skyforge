@@ -691,17 +691,18 @@ fn every_jointed_vanilla_model_keeps_all_its_parts() {
     assert!(lost.is_empty(), "{lost:#?}");
 }
 
-#[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn the_bannered_mare_sign_swings_and_settles() {
-    let Some(data) = data_dir() else { return };
+/// Hangs the sign `name` (a vanilla model), kicks its board by `kick`
+/// (game units per second) and steps two minutes: how far it swung, the
+/// step it went to sleep at and how far from its rest it is then.
+fn kick_sign(name: &str, kick: Vec3) -> (f32, Option<usize>, f32) {
+    let data = data_dir().expect("SKYRIM_DATA");
     let (setup, _, _) = mare_and_door(&data);
     let layers = collision_layers(&setup.world).unwrap_or_default();
     let path = setup
         .vfs
         .list("meshes/")
-        .find(|p| p.ends_with("/signwrbanneredmare01.nif"))
-        .expect("the Bannered Mare sign")
+        .find(|p| p.ends_with(name))
+        .unwrap_or_else(|| panic!("{name}"))
         .to_owned();
     let mut w = CollisionWorld::with_layers(vfs_source(Arc::clone(&setup.vfs)), 2, layers);
     let at = Vec3::new(0.0, 0.0, 5000.0);
@@ -714,11 +715,9 @@ fn the_bannered_mare_sign_swings_and_settles() {
     let (p0, r0) = (rest.position, rest.rotation);
     let (mut most, mut last) = (0.0f32, r0);
     let mut asleep_at = None;
-    // A minute: the board's damping is low, it swings a while.
-    for n in 0..(60 * 60) {
+    for n in 0..(120 * 60) {
         if n == 1 {
-            // A gust: the board is pushed sideways.
-            assert!(w.kick(1, Vec3::new(150.0, 150.0, 0.0)));
+            assert!(w.kick(1, kick));
         }
         w.step();
         for u in w.take_pose_updates(1.0).iter().filter(|u| u.draw == 1) {
@@ -733,12 +732,47 @@ fn the_bannered_mare_sign_swings_and_settles() {
                 asleep_at = Some(n);
             }
         }
+        if asleep_at.is_some() {
+            break;
+        }
     }
-    eprintln!("swung {most:.2} rad, asleep after {asleep_at:?} steps");
-    assert!(most > 0.1, "it swings: {most}");
+    let off = last.angle_between(r0);
+    eprintln!(
+        "{name}: swung {most:.3} rad, asleep after {asleep_at:?} steps, {off:.4} rad from rest"
+    );
+    (most, asleep_at, off)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_bannered_mare_sign_swings_and_settles() {
+    if data_dir().is_none() {
+        return;
+    }
+    // A gust and a gentle push: either way it goes to sleep hanging back
+    // down, not tilted mid-swing.
+    for (kick, swings) in [
+        (Vec3::new(150.0, 150.0, 0.0), 0.1),
+        (Vec3::new(15.0, 15.0, 0.0), 0.01),
+    ] {
+        let (most, asleep_at, off) = kick_sign("/signwrbanneredmare01.nif", kick);
+        assert!(most > swings, "it swings: {most}");
+        assert!(asleep_at.is_some(), "it settles");
+        assert!(off < 0.03, "asleep {off} rad from rest");
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_winking_skeever_sign_settles_back_at_rest() {
+    if data_dir().is_none() {
+        return;
+    }
+    let (most, asleep_at, off) =
+        kick_sign("/signswinkingskeever.nif", Vec3::new(100.0, 100.0, 0.0));
+    assert!(most > 0.05, "it swings: {most}");
     assert!(asleep_at.is_some(), "it settles");
-    let hangs = last.angle_between(r0);
-    assert!(hangs < 0.2, "hangs back down: {hangs}");
+    assert!(off < 0.03, "asleep {off} rad from rest");
 }
 
 #[test]

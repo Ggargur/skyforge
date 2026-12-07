@@ -227,6 +227,28 @@ pub const SETTLE_LINEAR: f32 = 0.3;
 /// Angular speed (radians per second) under which a body counts as
 /// settling.
 pub const SETTLE_ANGULAR: f32 = 2.0;
+/// A jointed body (a hanging sign) settles only when it has all but
+/// stopped: slower than this (radians per second) for [`JOINT_SLOW_STEPS`],
+/// or within [`JOINT_SETTLE_TURN`] of where it was for [`SETTLE_STEPS`].
+/// The loose rules of free bodies froze a sign mid-swing, visibly tilted.
+/// TODO(unverified): a bound of this port.
+pub const JOINT_SETTLE_ANGULAR: f32 = 0.05;
+/// See [`JOINT_SETTLE_ANGULAR`] (a second).
+pub const JOINT_SLOW_STEPS: u32 = 60;
+/// A jointed body calm ([`SETTLE_LINEAR`], [`SETTLE_ANGULAR`]) this long is
+/// damped by at least [`JOINT_CALM_DAMPING`] until it moves fast again: a
+/// sign's authored damping is low, and its last small swing died out over
+/// minutes. With it the swing dies out in seconds, back at the joint's
+/// rest, and the sign sleeps there. TODO(unverified): a bound of this port.
+pub const JOINT_CALM_STEPS: u32 = 60;
+/// See [`JOINT_CALM_STEPS`] (linear and angular damping).
+pub const JOINT_CALM_DAMPING: f32 = 1.5;
+/// See [`JOINT_SETTLE_ANGULAR`] (radians).
+pub const JOINT_SETTLE_TURN: f32 = 0.02;
+/// A jointed body still restless after this long (a minute) settles by the
+/// rules of free bodies: contacts that jitter it forever (a chain lying on
+/// a table) must not keep it, and what it touches, awake.
+pub const JOINT_RESTLESS_STEPS: u32 = 60 * 60;
 /// Instances and landscape cells inserted per [`CollisionWorld::update`]
 /// even when the budget is spent, so that work always advances.
 pub const MIN_INSERTS: usize = 4;
@@ -293,6 +315,29 @@ struct Terrain {
     handle: Option<ColliderHandle>,
 }
 
+/// The lists of one [`CollisionWorld::after_step`].
+#[derive(Default)]
+struct AfterStepScratch {
+    /// The awake bodies, in the order they are seen to.
+    order: Vec<RigidBodyHandle>,
+    /// (distance to the focus squared, handle, may sleep under the cap)
+    active: Vec<(f32, RigidBodyHandle, bool)>,
+    settled: Vec<RigidBodyHandle>,
+    /// (handle, calmed, authored damping)
+    damp: Vec<(RigidBodyHandle, bool, (f32, f32))>,
+    fallen: Vec<(u64, RigidBodyHandle, Pose)>,
+}
+
+impl AfterStepScratch {
+    fn clear(&mut self) {
+        self.order.clear();
+        self.active.clear();
+        self.settled.clear();
+        self.damp.clear();
+        self.fallen.clear();
+    }
+}
+
 /// A simulated body's last two step poses, for interpolation.
 struct DynBody {
     handle: RigidBodyHandle,
@@ -320,6 +365,19 @@ struct DynBody {
     /// Steps in a row the body has stayed near `anchor` (a body that
     /// jitters in place is fast every other step but goes nowhere).
     still_steps: u32,
+    /// Part of a jointed instance (settled by [`JOINT_SETTLE_ANGULAR`]).
+    jointed: bool,
+    /// Steps in a row a jointed body has been slower than
+    /// [`JOINT_SETTLE_ANGULAR`].
+    joint_slow_steps: u32,
+    /// The authored (linear, angular) damping, and whether
+    /// [`JOINT_CALM_DAMPING`] is in force instead.
+    damping: (f32, f32),
+    calmed: bool,
+    /// The step the body last woke at, and the last step it was seen
+    /// awake at.
+    woke: u64,
+    seen: u64,
 }
 
 impl DynBody {
@@ -494,6 +552,9 @@ pub struct CollisionWorld {
     breakers: Vec<(ImpulseJointHandle, f32)>,
     /// [`AFTER_STEP_BUDGET`] (tests shrink it).
     after_step_budget: Duration,
+    /// Lists [`CollisionWorld::after_step`] fills every step, kept so as
+    /// not to allocate them anew.
+    after_step_scratch: AfterStepScratch,
 }
 
 /// A character's capsule (see [`CollisionWorld::set_actor`]).
@@ -737,6 +798,7 @@ impl CollisionWorld {
             rests: Vec::new(),
             breakers: Vec::new(),
             after_step_budget: AFTER_STEP_BUDGET,
+            after_step_scratch: AfterStepScratch::default(),
         }
     }
 
@@ -1026,6 +1088,7 @@ impl CollisionWorld {
         b: &BodyShape,
         drawn: Arc<str>,
         hooks: ActiveHooks,
+        jointed: bool,
     ) -> Option<RigidBodyHandle> {
         let e = self.entries.get(i)?;
         let mut mass = body_mass(&b.shape, b.mass)?;
@@ -1043,6 +1106,10 @@ impl CollisionWorld {
             .angular_damping(b.params.angular_damping)
             .gravity_scale(b.params.gravity_factor)
             .ccd_enabled(true)
+            // Rapier's own rule put a swinging sign to sleep tilted at a
+            // turn of its swing: a jointed body sleeps by this world's
+            // rules only (see `JOINT_SETTLE_ANGULAR`).
+            .can_sleep(!jointed)
             .user_data(u128::from(key));
         let (pose, scale, model) = (e.pose, e.scale, Arc::clone(&e.model));
         let (original, instance) = (e.xf, e.key);
@@ -1069,6 +1136,12 @@ impl CollisionWorld {
                 slow_steps: 0,
                 anchor: pose,
                 still_steps: 0,
+                jointed,
+                joint_slow_steps: 0,
+                damping: (b.params.linear_damping, b.params.angular_damping),
+                calmed: false,
+                woke: 0,
+                seen: 0,
             },
         );
         if let Some(e) = self.entries.get_mut(i) {
@@ -1205,7 +1278,7 @@ impl CollisionWorld {
             } else {
                 Arc::clone(&model)
             };
-            bodies.push(self.insert_body(i, b, drawn, hooks));
+            bodies.push(self.insert_body(i, b, drawn, hooks, split));
         }
         if split {
             if let Some(e) = self.entries.get_mut(i) {
@@ -1621,19 +1694,23 @@ impl CollisionWorld {
     /// always seen to (nothing is frozen for lack of time).
     fn after_step(&mut self) {
         let t = Instant::now();
-        // (distance to the focus squared, handle, may sleep under the cap)
-        let mut active: Vec<(f32, RigidBodyHandle, bool)> = Vec::new();
-        let mut settled: Vec<RigidBodyHandle> = Vec::new();
-        let mut fallen: Vec<(u64, RigidBodyHandle, Pose)> = Vec::new();
+        let mut scratch = std::mem::take(&mut self.after_step_scratch);
+        scratch.clear();
+        let AfterStepScratch {
+            order,
+            active,
+            settled,
+            damp,
+            fallen,
+        } = &mut scratch;
         let mut over = false;
         let focus = havok_point(self.focus);
-        let mut order: Vec<RigidBodyHandle> =
-            self.physics.active_bodies().map(|(h, _)| h).collect();
+        order.extend(self.physics.active_bodies().map(|(h, _)| h));
         if !order.is_empty() {
             let start = (self.steps % order.len() as u64) as usize;
             order.rotate_left(start);
         }
-        for (n, h) in order.into_iter().enumerate() {
+        for (n, &h) in order.iter().enumerate() {
             let Some(b) = self.physics.bodies.get(h) else {
                 continue;
             };
@@ -1657,6 +1734,10 @@ impl CollisionWorld {
             d.prev = d.curr;
             d.curr = *b.position();
             self.dirty.insert(id);
+            if d.seen + 1 < self.steps {
+                d.woke = self.steps;
+            }
+            d.seen = self.steps;
             if n % 32 == 31 && !over {
                 over = t.elapsed() > self.after_step_budget;
             }
@@ -1665,11 +1746,27 @@ impl CollisionWorld {
                 active.push(((at - focus).length_squared(), h, idle));
                 continue;
             }
-            let slow = b.linvel().length() < SETTLE_LINEAR && b.angvel().length() < SETTLE_ANGULAR;
+            let (linvel, angvel) = (b.linvel().length(), b.angvel().length());
+            let slow = linvel < SETTLE_LINEAR && angvel < SETTLE_ANGULAR;
             d.slow_steps = if slow { d.slow_steps + 1 } else { 0 };
+            // A jointed body settles by tight rules until it has been awake
+            // a minute (see `JOINT_SETTLE_ANGULAR`).
+            let tight = d.jointed && self.steps - d.woke < u64::from(JOINT_RESTLESS_STEPS);
+            let stopped = linvel < SETTLE_LINEAR && angvel < JOINT_SETTLE_ANGULAR;
+            d.joint_slow_steps = if stopped { d.joint_slow_steps + 1 } else { 0 };
+            let calm = d.jointed && d.slow_steps >= JOINT_CALM_STEPS;
+            if calm != d.calmed {
+                d.calmed = calm;
+                damp.push((h, calm, d.damping));
+            }
+            let turn = if tight {
+                JOINT_SETTLE_TURN
+            } else {
+                SETTLE_TURN
+            };
             let moved = (d.curr.translation - d.anchor.translation).length();
             let turned = quat_of(&d.curr.rotation).angle_between(quat_of(&d.anchor.rotation));
-            if moved < SETTLE_DISTANCE && turned < SETTLE_TURN {
+            if moved < SETTLE_DISTANCE && turned < turn {
                 d.still_steps += 1;
             } else {
                 d.anchor = d.curr;
@@ -1677,19 +1774,31 @@ impl CollisionWorld {
             }
             // Settled by place, or slow for a long while: a slow slide (an
             // item creeping down a slope near its friction angle) goes on.
-            if d.still_steps >= SETTLE_STEPS || d.slow_steps >= SLOW_SETTLE_STEPS {
+            let settles = if tight {
+                d.still_steps >= SETTLE_STEPS || d.joint_slow_steps >= JOINT_SLOW_STEPS
+            } else {
+                d.still_steps >= SETTLE_STEPS || d.slow_steps >= SLOW_SETTLE_STEPS
+            };
+            if settles {
                 settled.push(h);
                 continue;
             }
             let idle = d.resting() >= CAP_SLOW_STEPS;
             active.push(((at - focus).length_squared(), h, idle));
         }
-        for h in settled {
+        for &(h, calm, (linear, angular)) in damp.iter() {
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                let least = if calm { JOINT_CALM_DAMPING } else { 0.0 };
+                b.set_linear_damping(linear.max(least));
+                b.set_angular_damping(angular.max(least));
+            }
+        }
+        for &h in settled.iter() {
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.sleep();
             }
         }
-        for (id, h, at) in fallen {
+        for &(id, h, at) in fallen.iter() {
             // Past the limit with ground below it is a long fall, not a
             // body through the world: it goes on and lands.
             if at.translation.is_finite() && self.ground_under(h, at.translation) {
@@ -1707,17 +1816,17 @@ impl CollisionWorld {
         if awake > self.max_active {
             // The slow ones farthest from the focus sleep; a moving body
             // is never frozen.
-            let mut idle: Vec<&(f32, RigidBodyHandle, bool)> =
-                active.iter().filter(|a| a.2).collect();
-            idle.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, h, _) in idle.into_iter().take(awake - self.max_active) {
-                if let Some(b) = self.physics.bodies.get_mut(*h) {
+            active.retain(|a| a.2);
+            active.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for &(_, h, _) in active.iter().take(awake - self.max_active) {
+                if let Some(b) = self.physics.bodies.get_mut(h) {
                     b.sleep();
                     awake -= 1;
                 }
             }
         }
         self.active_now = awake;
+        self.after_step_scratch = scratch;
     }
 
     /// Puts every body of the instance `key` back where it was placed,
@@ -1737,7 +1846,11 @@ impl CollisionWorld {
             d.anchor = d.placed;
             d.slow_steps = 0;
             d.still_steps = 0;
+            d.joint_slow_steps = 0;
+            d.calmed = false;
             if let Some(b) = self.physics.bodies.get_mut(h) {
+                b.set_linear_damping(d.damping.0);
+                b.set_angular_damping(d.damping.1);
                 b.set_linvel(Vector::ZERO, false);
                 b.set_angvel(Vector::ZERO, false);
                 b.set_body_type(RigidBodyType::Fixed, false);
@@ -3453,6 +3566,39 @@ mod tests {
         }
         assert!(most > 0.2, "it swings: {most}");
         assert!(board_point(&w, Vec3::ZERO).distance(hook()) < 0.03);
+    }
+
+    /// Steps the kicked sign `w` until its board sleeps (at most `secs`):
+    /// how far it swung and how far from its rest it went to sleep.
+    fn swing_to_sleep(w: &mut CollisionWorld, secs: u32) -> (f32, Option<f32>) {
+        let h = w.bodies[&1].handle;
+        let mut most = 0.0f32;
+        for _ in 0..secs * 60 {
+            w.step();
+            most = most.max(board_turn(w).to_axis_angle().1);
+            if w.physics.bodies[h].is_sleeping() {
+                return (most, Some(board_turn(w).to_axis_angle().1));
+            }
+        }
+        (most, None)
+    }
+
+    #[test]
+    fn a_gently_swinging_sign_sleeps_only_back_at_rest() {
+        let mut w = hung("meshes/hinge.nif", Vector::new(0.0, 0.3, 0.0));
+        let (most, asleep) = swing_to_sleep(&mut w, 180);
+        assert!(most > 0.05, "it swings: {most}");
+        let off = asleep.expect("it settles");
+        assert!(off < 0.03, "asleep mid-swing, {off} rad from rest");
+    }
+
+    #[test]
+    fn a_hard_swinging_sign_sleeps_only_back_at_rest() {
+        let mut w = hung("meshes/hinge.nif", Vector::new(0.0, 6.0, 0.0));
+        let (most, asleep) = swing_to_sleep(&mut w, 180);
+        assert!(most > 0.3, "it swings: {most}");
+        let off = asleep.expect("it settles");
+        assert!(off < 0.03, "asleep mid-swing, {off} rad from rest");
     }
 
     #[test]
