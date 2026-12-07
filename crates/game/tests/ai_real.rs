@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sky_ai::actor::RESCUE_DEPTH;
+use sky_ai::furniture::MarkerUse;
 use sky_ai::navmesh::STAND_TOLERANCE;
 use sky_ai::{AiConfig, GameTime};
 use sky_game::ai::{AiDriver, AiFrame, CellAi};
@@ -317,7 +318,9 @@ fn bannered_mare_npcs_follow_their_packages() {
         hulda.package().map(|p| p.edid.as_str()),
         Some("WhiterunInnkeeperPackage")
     );
-    assert!(hulda.has_capsule());
+    // A capsule exactly when she holds no furniture pose (the body leaves
+    // the collision world while seated).
+    assert_ne!(hulda.has_capsule(), hulda.pose().is_some());
     // Issue #78: people sit at the Mare's chairs and benches by day.
     let sat = r.users.get("Sit").map_or(0, |u| u.len());
     assert!(sat >= 2, "{sat} actors sat");
@@ -734,11 +737,43 @@ fn renders_an_npc_mid_walk() {
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn renders_npcs_on_furniture() {
-    use sky_ai::furniture::MarkerUse;
+    let Some((shots, animated)) = render_furniture_users("WhiterunBanneredMare") else {
+        return;
+    };
+    assert!(
+        shots.iter().any(|s| s.1 == MarkerUse::Sit),
+        "nobody sat: {shots:?}"
+    );
+    assert!(animated >= 5);
+}
+
+/// Issue #105: a bar stool's marker stands 15 above a chair's, and its
+/// user sits that much higher (checked in [`render_furniture_users`]),
+/// on the stool rather than sunk into it. Frabbi takes one at the
+/// Silver-Blood Inn's bar in the afternoon.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_npcs_on_bar_stools() {
+    let Some((shots, _)) = render_furniture_users("MarkarthSilverBloodInn") else {
+        return;
+    };
+    assert!(
+        shots.iter().any(|s| s.2.contains("woodenbarstool")),
+        "nobody sat on a bar stool: {shots:?}"
+    );
+}
+
+/// Runs the AI of interior `cell` from 10:00 for twelve hours and from
+/// 23:00 for six, shooting each actor that holds a sit or sleep pose for
+/// eight seconds (once per actor and use, and once per furniture model;
+/// to `<cell>-<use><n>-<model>.png` and a level side view). Returns the
+/// shots (actor, use, furniture model) and how many actors animated.
+#[allow(clippy::type_complexity)]
+fn render_furniture_users(cell: &str) -> Option<(Vec<(GlobalFormId, MarkerUse, String)>, usize)> {
     use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
-    let Some(data) = data_dir() else { return };
-    let setup =
-        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let data = data_dir()?;
+    let cell_name = cell;
+    let setup = sky_game::setup::load_cell(&data, None, None, cell).expect("load");
     let world = Arc::clone(&setup.world);
     let cell = setup.interior.cell;
     let scene_records = world.interior_cell(cell).expect("cell");
@@ -785,7 +820,8 @@ fn renders_npcs_on_furniture() {
         let a = driver.ai.actor(who).expect("actor");
         let facing = Vec3::new(a.yaw().cos(), a.yaw().sin(), 0.0);
         let lying = a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep);
-        let camera = if lying {
+        let side = Vec3::new(-facing.y, facing.x, 0.0);
+        let first = if lying {
             // From above, the marker's heading pointing up the picture:
             // the head lies toward the top or the bottom.
             FlyCamera {
@@ -796,7 +832,6 @@ fn renders_npcs_on_furniture() {
             }
         } else {
             // In front and a little to the side, looking down at it.
-            let side = Vec3::new(-facing.y, facing.x, 0.0);
             let off = (facing + side * 0.6).normalize();
             FlyCamera {
                 position: a.feet() + off * 150.0 + Vec3::Z * 140.0,
@@ -805,22 +840,35 @@ fn renders_npcs_on_furniture() {
                 ..FlyCamera::default()
             }
         };
+        // Level from the side, to see the body on its seat or mattress
+        // (issue #105).
+        let level = FlyCamera {
+            position: a.feet() + side * 160.0 + Vec3::Z * 50.0,
+            yaw: (-side.y).atan2(-side.x),
+            pitch: 0.0,
+            ..FlyCamera::default()
+        };
         // Brighter than the inn at night, to see the pose.
         let mut lighting = setup.lighting.clone();
         lighting.ambient_cube = None;
         lighting.ambient = lighting.ambient.max(Vec3::splat(0.75));
-        let plan = scene.frame_plan(camera.position);
-        renderer.render(
-            &target.view,
-            SIZE,
-            &camera,
-            &lighting,
-            &plan,
-            wgpu::Color::BLACK,
-        );
-        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
-        let path = dir.join(format!("mare-{label}.png"));
-        save_png(&path, &px);
+        let path = dir.join(format!("{cell_name}-{label}.png"));
+        for (camera, path) in [
+            (first, path.clone()),
+            (level, dir.join(format!("{cell_name}-{label}-side.png"))),
+        ] {
+            let plan = scene.frame_plan(camera.position);
+            renderer.render(
+                &target.view,
+                SIZE,
+                &camera,
+                &lighting,
+                &plan,
+                wgpu::Color::BLACK,
+            );
+            let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+            save_png(&path, &px);
+        }
         eprintln!(
             "{} {who:?} {:?} at {:.0?} states {:?}: {}",
             bases_name(&world, &scene_records, who),
@@ -836,7 +884,7 @@ fn renders_npcs_on_furniture() {
     // From 10:00 for twelve hours, then from 23:00 for six (all starting
     // where the editor put them): each actor that holds a sit or sleep
     // pose for eight seconds is shot once.
-    let mut shots: Vec<(GlobalFormId, MarkerUse)> = Vec::new();
+    let mut shots: Vec<(GlobalFormId, MarkerUse, String)> = Vec::new();
     for (from, hours) in [(10.0f64, 12), (23.0, 6)] {
         let mut driver = fresh();
         let mut hour = from;
@@ -877,31 +925,51 @@ fn renders_npcs_on_furniture() {
                     driver.animator(a.reference).map(|g| g.states())
                 );
             }
-            let posed: Vec<(GlobalFormId, MarkerUse)> = driver
+            let posed: Vec<(GlobalFormId, MarkerUse, GlobalFormId)> = driver
                 .ai
                 .actors()
                 .iter()
-                .filter_map(|a| Some((a.reference, a.pose()?.0)))
-                .filter(|(_, k)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
+                .filter_map(|a| Some((a.reference, a.pose()?.0, a.using()?.furniture)))
+                .filter(|(_, k, _)| matches!(k, MarkerUse::Sit | MarkerUse::Sleep))
                 .collect();
             held.retain(|r, _| posed.iter().any(|p| p.0 == *r));
-            for (r, kind) in posed {
+            for (r, kind, furniture) in posed {
                 let n = held.entry(r).or_default();
                 *n += 1;
-                // Long enough for the enter clips to play out.
-                if *n == 60 * 8 && !shots.contains(&(r, kind)) {
-                    let label = format!("{kind:?}{}", shots.len()).to_lowercase();
+                let Some(f) = scene_records
+                    .instances
+                    .iter()
+                    .find(|i| i.reference == furniture)
+                else {
+                    continue;
+                };
+                let model = f.model.to_ascii_lowercase();
+                // Long enough for the enter clips to play out; once per
+                // actor and use, and once per furniture model.
+                if *n == 60 * 8
+                    && (!shots.iter().any(|s| s.0 == r && s.1 == kind)
+                        || !shots.iter().any(|s| s.2 == model))
+                {
+                    let stem = model.rsplit(['\\', '/']).next().unwrap_or(&model);
+                    let stem = stem.trim_end_matches(".nif");
+                    let label = format!("{kind:?}{}-{stem}", shots.len()).to_lowercase();
                     shot(&driver, r, &label);
-                    shots.push((r, kind));
+                    // Issue #105: the root rises by what the marker stands
+                    // above the standard seat (a bar stool's 49.4 against a
+                    // chair's 34), so the body sits on the stool.
+                    let rise =
+                        driver.ai.actor(r).expect("actor").feet().z - f.transform.position[2];
+                    eprintln!("  {stem}: root {rise:.1} above the reference");
+                    if model.contains("woodenbarstool") {
+                        let want = 49.39 * f.transform.scale - 34.0;
+                        assert!((rise - want).abs() < 0.5, "{stem}: {rise} not {want}");
+                    }
+                    shots.push((r, kind, model));
                 }
             }
         }
     }
-    assert!(
-        shots.iter().any(|s| s.1 == MarkerUse::Sit),
-        "nobody sat: {shots:?}"
-    );
-    assert!(scene.stats().actors_animated >= 5);
+    Some((shots, scene.stats().actors_animated))
 }
 
 fn bases_name(world: &World<'_>, scene: &sky_world::CellScene, r: GlobalFormId) -> String {

@@ -415,6 +415,19 @@ impl World<'_> {
         }))
     }
 
+    /// Only the landscape of grid cell `(x, y)`, as [`World::exterior`]
+    /// assembles it (inherited from a parent worldspace when the cell has
+    /// none), without placing references.
+    pub fn exterior_land(&self, world: GlobalFormId, x: i32, y: i32) -> Result<Option<Landscape>> {
+        let Some(cell_id) = self.exterior_id(world, x, y) else {
+            return Ok(None);
+        };
+        match self.landscape(cell_id)? {
+            Some(l) => Ok(Some(l)),
+            None => self.inherited_landscape(world, x, y),
+        }
+    }
+
     /// The landscape of grid cell `(x, y)` from the nearest ancestor of
     /// `world` that has one, as long as every step up inherits land.
     fn inherited_landscape(

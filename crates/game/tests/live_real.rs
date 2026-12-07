@@ -100,12 +100,22 @@ impl<S: SceneSink> Town<S> {
     /// Whiterun at a new game (08:00), the player outside the Mare,
     /// shown in the scene `make` gives (with the data's files).
     fn new(make: impl FnOnce(&Arc<sky_vfs::Vfs>) -> S) -> Option<Town<S>> {
+        Town::in_space(make, "WhiterunWorld", mare_door_outside)
+    }
+
+    /// Worldspace `space` at a new game (08:00), the player where `place`
+    /// says, shown in the scene `make` gives.
+    fn in_space(
+        make: impl FnOnce(&Arc<sky_vfs::Vfs>) -> S,
+        space: &str,
+        place: impl FnOnce(&World<'_>, &sky_game::setup::CellSetup) -> Vec3,
+    ) -> Option<Town<S>> {
         let data = data_dir()?;
         let setup =
             sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
         let world = Arc::clone(&setup.world);
-        let ws = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
-        let player = mare_door_outside(&world, &setup);
+        let ws = world.worldspace_id(space).expect("worldspace");
+        let player = place(&world, &setup);
         let t = Instant::now();
         let b = boot(
             Arc::clone(&world),
@@ -557,4 +567,119 @@ fn renders_the_market_with_live_npcs() {
         );
     }
     assert!(town.scene.stats().actors_animated >= 1);
+}
+
+/// Issue #105: the Whiterun stables' carriage driver sits on his cart's bench.
+/// The cart stands on the ground with its driver's marker 132 up on the
+/// bench; the sit clips hold the body 34 above the root, so the root goes
+/// 98 above the cart. Renders him from the side and in front, to look at.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn the_carriage_driver_sits_on_his_bench() {
+    use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let mut cart: Option<(GlobalFormId, Vec3, f32)> = None;
+    let Some(mut town) = Town::in_space(
+        |vfs| Scene::new(Arc::clone(vfs), THREADS),
+        "Tamriel",
+        |world, _| {
+            let ws = world.worldspace_id("Tamriel").expect("Tamriel");
+            let ext = world.exterior(ws, 4, -4).expect("cell").expect("(4, -4)");
+            let i = ext
+                .scene
+                .instances
+                .iter()
+                .find(|i| i.model.to_ascii_lowercase().contains("cartfurndriver01"))
+                .expect("the stables' cart");
+            let at = Vec3::from(i.transform.position);
+            cart = Some((i.reference, at, i.transform.scale));
+            at
+        },
+    ) else {
+        return;
+    };
+    let (cart, at, scale) = cart.expect("cart");
+    town.settle();
+    town.read_ai();
+    // Until someone has held the driver's seat for eight seconds (the enter
+    // clip played out), within a game hour.
+    let mut seconds = 0.0f64;
+    let mut held = 0;
+    let mut driver = None;
+    for _ in 0..(3600.0 / TIME_SCALE / DT) as usize {
+        town.frame(true);
+        seconds += f64::from(DT);
+        let on = town
+            .ai
+            .driver
+            .ai
+            .actors()
+            .iter()
+            .find(|a| a.using().is_some_and(|s| s.furniture == cart))
+            .map(|a| a.reference);
+        held = if on.is_some() && on == driver {
+            held + 1
+        } else {
+            0
+        };
+        driver = on;
+        if held as f32 * DT > 8.0 {
+            break;
+        }
+    }
+    let driver = driver.expect("nobody took the driver's seat");
+    let a = town.ai.driver.ai.actor(driver).expect("driver");
+    let (feet, yaw) = (a.feet(), a.yaw());
+    let rise = feet.z - at.z;
+    eprintln!(
+        "{} on the cart at {at:.0?}: feet {feet:.0?}, {rise:.1} above it",
+        edid(&town.world, driver)
+    );
+    let want = 132.35 * scale - 34.0;
+    assert!((rise - want).abs() < 0.5, "{rise} not {want}");
+
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
+    let lighting = ExteriorStream::default_lighting();
+    let dir = out_dir();
+    let facing = Vec3::new(yaw.cos(), yaw.sin(), 0.0);
+    let side = Vec3::new(-facing.y, facing.x, 0.0);
+    // Level with the bench from the side, then from in front and above.
+    let seat = feet + Vec3::Z * 40.0;
+    for (name, eye) in [
+        ("cart-driver-side", seat + side * 260.0),
+        ("cart-driver-front", seat + facing * 220.0 + Vec3::Z * 80.0),
+    ] {
+        let to = seat - eye;
+        let camera = FlyCamera {
+            position: eye,
+            yaw: to.y.atan2(to.x),
+            pitch: (to.z / to.truncate().length()).atan(),
+            ..FlyCamera::default()
+        };
+        town.scene.set_animation_view(Some(camera.position));
+        town.scene.set_animation_time(seconds);
+        assert!(
+            town.scene
+                .wait_idle(&mut renderer, Duration::from_secs(180))
+        );
+        let plan = town.scene.frame_plan(camera.position);
+        renderer.render(
+            &target.view,
+            SIZE,
+            &camera,
+            &lighting,
+            &plan,
+            wgpu::Color {
+                r: 0.55,
+                g: 0.65,
+                b: 0.8,
+                a: 1.0,
+            },
+        );
+        let px = target.read_rgba8(&gpu.device, &gpu.queue).expect("read");
+        let path = dir.join(format!("{name}.png"));
+        save_png(&path, &px);
+        eprintln!("{}", path.display());
+    }
 }

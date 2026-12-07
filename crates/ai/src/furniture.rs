@@ -53,6 +53,22 @@ impl MarkerUse {
             _ => None,
         }
     }
+
+    /// How high above the root the furniture clips of this use hold the
+    /// body's seat: a marker that high needs no lift. These are the
+    /// standard marker heights of vanilla furniture (chairs and benches 34,
+    /// beds 37.1; leans and workbenches at the floor), which the chair and
+    /// bed clips fit with no vertical root motion and the seated pelvis
+    /// 39-46 above the root. Read from the data, not checked against the
+    /// original engine; a bedroll (marker at 7-9.5) clamps to the floor
+    /// like its own clips expect.
+    pub fn standard_height(self) -> f32 {
+        match self {
+            MarkerUse::Sit => 34.0,
+            MarkerUse::Sleep => 37.1,
+            MarkerUse::Lean | MarkerUse::Stand => 0.0,
+        }
+    }
 }
 
 /// The side a marker is entered from.
@@ -85,7 +101,11 @@ impl Side {
 /// One marker in world space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Marker {
-    /// Where the user's feet go.
+    /// Where the user's feet (the skeleton's root) go. For furniture: the
+    /// reference's height, raised by however far the marker stands above
+    /// its use's [`MarkerUse::standard_height`] (the clips carry that
+    /// much): a chair's or bed's user stays on the floor, a cart driver
+    /// goes up onto the bench.
     pub at: Vec3,
     /// The user's heading (radians counter-clockwise from +x).
     pub yaw: f32,
@@ -165,12 +185,18 @@ impl Furniture {
                 let kind = MarkerUse::from_animation_type(m.animation_type)?;
                 let heading = rz + m.heading;
                 let yaw = std::f32::consts::FRAC_PI_2 - heading;
-                Some(Marker::new(
-                    to_world(m.offset),
-                    yaw,
-                    kind,
-                    Side::from_entry_bits(m.entry_bits),
-                ))
+                // The marker stands at the seat or mattress, but the
+                // furniture clips already hold the body at a standard
+                // height above the root: the root rises only by what the
+                // marker stands above that height (a bar stool, a cart's
+                // bench, a wall alcove), never below the floor (workbench
+                // markers at 0, bedrolls).
+                let mut at = to_world(m.offset);
+                at.z = position.z + (m.offset.z * scale - kind.standard_height()).max(0.0);
+                let mut marker = Marker::new(at, yaw, kind, Side::from_entry_bits(m.entry_bits));
+                // The user walks up to it on the floor.
+                marker.entry.z = position.z;
+                Some(marker)
             })
             .collect();
         Furniture {
@@ -482,6 +508,49 @@ mod tests {
             }],
         );
         assert!(none.markers.is_empty());
+    }
+
+    /// Issue #105: the furniture clips hold the body at a standard seat or
+    /// mattress height above the root, so the root goes only as far above
+    /// the reference as the marker stands above that height.
+    #[test]
+    fn the_root_rises_by_the_marker_height_above_the_standard_seat() {
+        let root = |z: f32, kind: u16, scale: f32| {
+            let f = Furniture::place(
+                gid(1),
+                Vec3::new(0.0, 0.0, 100.0),
+                [0.0; 3],
+                scale,
+                &[ModelMarker {
+                    offset: Vec3::new(0.0, -10.0, z),
+                    heading: 0.0,
+                    animation_type: kind,
+                    entry_bits: 1,
+                }],
+            );
+            let m = f.markers[0];
+            // The entry point stays on the floor.
+            assert!((m.entry.z - 100.0).abs() < 1e-3, "{}", m.entry);
+            m.at.z - 100.0
+        };
+        let cases = [
+            ("chair", 34.003, 1, 1.0, 0.0),
+            ("bench", 33.84, 1, 1.0, 0.0),
+            ("workbench", 0.0, 1, 1.0, 0.0),
+            ("bar stool", 49.39, 1, 1.0, 15.39),
+            ("cart passenger", 59.4, 1, 1.0, 25.4),
+            ("cart driver", 132.35, 1, 1.0, 98.35),
+            ("chair at twice the size", 34.0, 1, 2.0, 34.0),
+            ("bed", 37.093, 2, 1.0, 0.0),
+            ("bedroll", 9.483, 2, 1.0, 0.0),
+            ("ground bedroll", 0.0, 2, 1.0, 0.0),
+            ("wall alcove", 114.0, 2, 1.0, 76.9),
+            ("rail lean", 0.0, 4, 1.0, 0.0),
+        ];
+        for (name, z, kind, scale, want) in cases {
+            let got = root(z, kind, scale);
+            assert!((got - want).abs() < 0.01, "{name}: {got} not {want}");
+        }
     }
 
     #[test]
