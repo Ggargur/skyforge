@@ -227,6 +227,54 @@ fn the_perk_natives() {
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
+/// A save holds the changes against an actor's own perks (its `PRKR`),
+/// which a load reads from the records again: a save from before they
+/// were kept with the actor loses none of them.
+#[test]
+fn a_save_keeps_the_changes_to_an_actors_own_perks() {
+    let (mut rt, _) = booted();
+    let pal = gid(PAL);
+    assert_eq!(rt.actor_perks(pal), vec![gid(PERK)]);
+    assert!(rt.add_perk(pal, pk(px::ARMSMAN)));
+    let snap = rt.snapshot();
+    let entry = |s: &sky_runtime::RuntimeSnapshot| {
+        s.actors
+            .iter()
+            .find(|a| a.id == pal)
+            .cloned()
+            .expect("Pal's entry")
+    };
+    let a = entry(&snap);
+    assert_eq!(a.perks, vec![pk(px::ARMSMAN)]);
+    assert!(a.removed_perks.is_empty());
+    let (mut fresh, _) = booted();
+    fresh.restore(&snap);
+    assert_eq!(fresh.actor_perks(pal), vec![gid(PERK), pk(px::ARMSMAN)]);
+
+    // An older save: the entry has the perks scripts added, not the
+    // actor's own.
+    let mut old = snap.clone();
+    for a in &mut old.actors {
+        a.perks.clear();
+        a.removed_perks.clear();
+    }
+    let (mut fresh, _) = booted();
+    fresh.restore(&old);
+    assert_eq!(fresh.actor_perks(pal), vec![gid(PERK)]);
+
+    // A perk of its own removed stays removed.
+    assert!(rt.remove_perk(pal, gid(PERK)));
+    let snap = rt.snapshot();
+    let a = entry(&snap);
+    assert_eq!(
+        (a.perks, a.removed_perks),
+        (vec![pk(px::ARMSMAN)], vec![gid(PERK)])
+    );
+    let (mut fresh, _) = booted();
+    fresh.restore(&snap);
+    assert_eq!(fresh.actor_perks(pal), vec![pk(px::ARMSMAN)]);
+}
+
 #[test]
 fn perks_survive_a_snapshot() {
     let (mut rt, _) = booted();

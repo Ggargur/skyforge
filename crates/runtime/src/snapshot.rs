@@ -43,7 +43,7 @@
 //! `PlayAndWait` returns true at the next [`Runtime::take_sound_requests`]
 //! (the sound does not play on after a load).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, RestoreReport, StackId, VmSnapshot};
@@ -102,7 +102,10 @@ pub struct ActorSnapshot {
     /// Faction and rank (negative: left the faction).
     pub factions: Vec<(GlobalFormId, i8)>,
     pub spells: Vec<GlobalFormId>,
+    /// Perks it has besides those of its records.
     pub perks: Vec<GlobalFormId>,
+    /// Perks of its records it lost.
+    pub removed_perks: Vec<GlobalFormId>,
 }
 
 /// An actor's values ([`crate::actor_values`]).
@@ -343,6 +346,13 @@ impl Runtime {
         let teleports = teleports.iter().copied().collect();
         let mut guard = lock(shared);
         let refs = changed_refs(&mut guard);
+        // The perks each actor has from its records: only the changes
+        // against them are saved.
+        let ids: Vec<GlobalFormId> = guard.actors.states.keys().copied().collect();
+        let base_perks: HashMap<GlobalFormId, Vec<GlobalFormId>> = ids
+            .into_iter()
+            .map(|id| (id, guard.base_perks(id)))
+            .collect();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -547,11 +557,21 @@ impl Runtime {
                     spells,
                     perks,
                 } = a;
+                let base = base_perks.get(&id).map_or(&[][..], Vec::as_slice);
                 ActorSnapshot {
                     id,
                     factions: factions.iter().map(|(&f, &r)| (f, r)).collect(),
                     spells: spells.iter().copied().collect(),
-                    perks: perks.clone(),
+                    perks: perks
+                        .iter()
+                        .filter(|p| !base.contains(p))
+                        .copied()
+                        .collect(),
+                    removed_perks: base
+                        .iter()
+                        .filter(|p| !perks.contains(p))
+                        .copied()
+                        .collect(),
                 }
             })
             .collect();
@@ -783,20 +803,35 @@ impl Runtime {
         }
         st.weather.state = weather;
 
-        st.actors.states = snap
+        // An actor's perks: those of its records (read again: a save
+        // holds the changes only, and one from before perks came from the
+        // records holds none of them), less those removed, then those
+        // added.
+        let states: HashMap<_, _> = snap
             .actors
             .iter()
             .map(|a| {
+                let mut perks: Vec<GlobalFormId> = st
+                    .base_perks(a.id)
+                    .into_iter()
+                    .filter(|p| !a.removed_perks.contains(p))
+                    .collect();
+                for &p in &a.perks {
+                    if !perks.contains(&p) && perks.len() < crate::actors::MAX_ENTRIES {
+                        perks.push(p);
+                    }
+                }
                 (
                     a.id,
                     ActorState {
                         factions: a.factions.iter().copied().collect(),
                         spells: a.spells.iter().copied().collect::<BTreeSet<_>>(),
-                        perks: a.perks.clone(),
+                        perks,
                     },
                 )
             })
             .collect();
+        st.actors.states = states;
         st.actors.values = snap
             .actor_values
             .iter()

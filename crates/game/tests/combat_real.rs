@@ -979,6 +979,47 @@ fn the_player_fights_a_bandit_with_sword_and_shield() {
     eprintln!("bashed bandit plays {:?}", clips(&f, bandit));
 }
 
+/// Fighting Stance: a one-handed power attack costs a quarter less
+/// stamina. The perk checks the weapon's type on its tab 1.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn fighting_stance_makes_a_one_handed_power_attack_cheaper() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    f.driver.remove_actor(bandit);
+    let me = f.rt.player();
+    outfit(&mut f, &[("IronSword", 1)]);
+    let weight = f
+        .driver
+        .combat
+        .gear(me)
+        .and_then(|g| g.weapon.as_ref())
+        .map(|w| w.info.weight)
+        .expect("the sword");
+    let full = sky_game::combat::power_attack_cost(weight);
+    let spent = |f: &mut Fight| {
+        f.rt.restore_actor_value(me, "Stamina", 1000.0);
+        let before = f.rt.actor_value(me, "Stamina").unwrap();
+        let feet = f.player;
+        f.driver.player_attack(&mut f.rt, feet, 0.0, true);
+        f.driver.combat.take_blows();
+        before - f.rt.actor_value(me, "Stamina").unwrap()
+    };
+    let unperked = spent(&mut f);
+    assert!((unperked - full).abs() < 1e-3, "{unperked} want {full}");
+    let perk = f.rt.find_perk("FightingStance").expect("FightingStance");
+    assert!(f.rt.add_perk(me, perk));
+    let perked = spent(&mut f);
+    eprintln!("power attack with an iron sword: {unperked} stamina, {perked} with Fighting Stance");
+    assert!(
+        (perked - full * 0.75).abs() < 1e-3,
+        "{perked} want {}",
+        full * 0.75
+    );
+}
+
 /// The player shoots the bandit with a hunting bow and iron arrows: the
 /// draw, the arrow's flight by its `PROJ`, the damage, the arrow spent.
 #[test]

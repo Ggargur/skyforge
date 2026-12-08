@@ -188,6 +188,28 @@ impl State {
         self.actors.states.get_mut(&id)
     }
 
+    /// The perks actor `id` has from its records (`PRKR`, through the
+    /// "Use Spell List" template flag), once each, in order. Saves hold
+    /// only the changes against these.
+    pub(crate) fn base_perks(&mut self, id: GlobalFormId) -> Vec<GlobalFormId> {
+        let base = if id == self.player {
+            self.player_base
+        } else {
+            match self.actor_base(id) {
+                Some(b) => b,
+                None => return Vec::new(),
+            }
+        };
+        let world = self.world.clone();
+        let mut seen = HashSet::new();
+        sky_world::actor_stats::base_stats(&*world, base, id.0, 1)
+            .map(|s| s.perks)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| seen.insert(*p))
+            .collect()
+    }
+
     /// Whether `id` is a placed actor.
     pub fn is_actor(&mut self, id: GlobalFormId) -> bool {
         self.actor_base(id).is_some()

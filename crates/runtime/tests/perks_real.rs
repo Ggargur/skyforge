@@ -26,6 +26,7 @@ const IRON_GREATSWORD: u32 = 0x1359D;
 const LONG_BOW: u32 = 0x3B562;
 const IRON_ARMOR: u32 = 0x12E49;
 const HIDE_ARMOR: u32 = 0x13911;
+const IRON_SHIELD: u32 = 0x12EB6;
 
 fn runtime() -> Option<Runtime> {
     let dir = std::env::var_os("SKYRIM_DATA").map(PathBuf::from)?;
@@ -194,11 +195,12 @@ fn the_holds_crime_factions() {
     assert_eq!(rt.data_errors(), Vec::<String>::new());
 }
 
-/// Trespass by the cells' records: an inn is a public area, a house is
-/// its owner's.
+/// Trespass by the cells' records and the doors' locks: an inn is a
+/// public area, a house is its owner's, and walking into it through its
+/// door is a trespass only when the door is locked.
 #[test]
 #[ignore]
-fn a_house_is_a_trespass_and_an_inn_is_not() {
+fn a_house_through_a_locked_door_is_a_trespass_and_an_inn_is_not() {
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
@@ -210,13 +212,113 @@ fn a_house_is_a_trespass_and_an_inn_is_not() {
         MemoryLog::default(),
     );
     let cell = |name: &str| world.interior_id(name).unwrap_or_else(|| panic!("{name}"));
-    assert!(!rt.trespass_in(cell("WhiterunBanneredMare")));
-    assert!(!rt.trespass_in(cell("EmbershardMine01")));
-    assert!(rt.trespass_in(cell("WhiterunCarlottaValentiasHouse")));
+    assert!(!rt.private_cell(cell("WhiterunBanneredMare")));
+    assert!(!rt.private_cell(cell("EmbershardMine01")));
+    let house = cell("WhiterunCarlottaValentiasHouse");
+    assert!(rt.private_cell(house));
     // Asked again, the answer is the one kept.
     let t = Instant::now();
     for _ in 0..1000 {
-        assert!(rt.trespass_in(cell("WhiterunCarlottaValentiasHouse")));
+        assert!(rt.private_cell(house));
     }
-    eprintln!("trespass_in, kept: {:?} each", t.elapsed() / 1000);
+    eprintln!("private_cell, kept: {:?} each", t.elapsed() / 1000);
+    // The doors outside that lead into a cell, by its doors' `XTEL`.
+    let ways_in = |c: GlobalFormId| -> Vec<GlobalFormId> {
+        world
+            .interior_cell(c)
+            .expect("cell")
+            .instances
+            .iter()
+            .filter_map(|i| i.teleport.map(|t| t.door))
+            .collect()
+    };
+    let locked = |d: GlobalFormId| rt.reference_info(d).is_some_and(|r| r.locked);
+    // Carlotta's front door is open: walking in is no trespass.
+    let doors = ways_in(house);
+    eprintln!(
+        "Carlotta's house: {:?}",
+        doors
+            .iter()
+            .map(|&d| (d.local_id(), locked(d)))
+            .collect::<Vec<_>>()
+    );
+    assert!(!doors.is_empty());
+    for &d in &doors {
+        assert!(!locked(d), "{d:?}");
+        assert!(!rt.trespass_in(house, Some(d)));
+    }
+    assert!(!rt.trespass_in(house, None));
+    // A Whiterun home behind a locked door is a trespass through it.
+    let mut found = None;
+    for id in world.ids_with_signature(*b"CELL") {
+        let Ok(c) = world.interior_cell(id) else {
+            continue;
+        };
+        if !c.edid.starts_with("Whiterun") || !rt.private_cell(id) {
+            continue;
+        }
+        if let Some(d) = ways_in(id).into_iter().find(|&d| locked(d)) {
+            found = Some((c.edid, id, d));
+            break;
+        }
+    }
+    let (edid, id, door) = found.expect("a locked Whiterun home");
+    eprintln!("locked: {edid} through {:08x}", door.local_id());
+    assert!(rt.trespass_in(id, Some(door)));
+    // An inn through any of its doors is none.
+    let inn = cell("WhiterunBanneredMare");
+    for d in ways_in(inn) {
+        assert!(!rt.trespass_in(inn, Some(d)));
+    }
+}
+
+/// Elemental Protection (Block 50): blocking with a shield halves the
+/// fire, frost and shock spells that hit. Its tab 1 checks the spell's
+/// keywords (`HasKeyword MagicDamageFire` and the others).
+#[test]
+#[ignore]
+fn elemental_protection_halves_an_elemental_spell_on_a_shield_block() {
+    use sky_runtime::magic::Cast;
+    let Some(mut rt) = runtime() else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let player = rt.player();
+    // Lydia casts.
+    let lydia = sk(0xA2C94);
+    let shield = sk(IRON_SHIELD);
+    assert_eq!(rt.add_item(player, shield, 1), 1);
+    assert!(rt.set_equipped(player, shield, true));
+    rt.set_blocking(player, true);
+    let hit = |rt: &mut Runtime, edid: &str| {
+        let item = rt.find_magic_item(edid).unwrap_or_else(|| panic!("{edid}"));
+        rt.set_actor_value(player, "Health", 10_000.0);
+        rt.apply_magic(Cast {
+            item: &item,
+            target: player,
+            caster: Some(lydia),
+            seconds: Some(1.0),
+            splash: false,
+        })
+        .damage
+    };
+    let fire = hit(&mut rt, "Firebolt");
+    let frost = hit(&mut rt, "IceSpike");
+    let shock = hit(&mut rt, "LightningBolt");
+    eprintln!("unperked: fire {fire}, frost {frost}, shock {shock}");
+    assert!(fire > 0.0 && frost > 0.0 && shock > 0.0);
+    give(&mut rt, "ElementalProtection");
+    let got = (
+        hit(&mut rt, "Firebolt"),
+        hit(&mut rt, "IceSpike"),
+        hit(&mut rt, "LightningBolt"),
+    );
+    eprintln!("Elemental Protection: {got:?}");
+    assert!(near(got.0, fire * 0.5), "{got:?}");
+    assert!(near(got.1, frost * 0.5), "{got:?}");
+    assert!(near(got.2, shock * 0.5), "{got:?}");
+    // Not blocking: the full damage.
+    rt.set_blocking(player, false);
+    assert!(near(hit(&mut rt, "Firebolt"), fire));
+    assert_eq!(rt.data_errors(), Vec::<String>::new());
 }

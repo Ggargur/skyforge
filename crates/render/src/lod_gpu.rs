@@ -322,8 +322,8 @@ impl Renderer {
         (group, complete)
     }
 
-    /// Uploads one LOD shape, not drawn until [`set_lod_ranges`]
-    /// (Self::set_lod_ranges) gives it something to draw.
+    /// Uploads one LOD shape, not drawn until [`Self::set_lod_ranges`]
+    /// gives it something to draw.
     pub fn upload_lod(&mut self, shape: &LodShape) -> LodId {
         let vertices = self
             .device

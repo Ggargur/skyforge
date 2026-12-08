@@ -19,7 +19,7 @@
 //! # Health and death
 //!
 //! Damage that takes health to 0 or below kills the actor through the
-//! same path as `Kill` ([`State::kill`]): an essential actor, or a
+//! same path as `Kill` ([`Runtime::kill`](crate::Runtime::kill)): an essential actor, or a
 //! protected one hit by anyone but the player, does not die but bleeds
 //! out instead (health held at 0). Down, it gets back `fBleedoutRecover`
 //! of its maximum health a second (or its own rate when faster) and gets
@@ -308,7 +308,7 @@ pub enum HitOutcome {
     Ignored,
 }
 
-/// A melee hit, for [`State::hit`].
+/// A melee hit, for [`Runtime::hit`](crate::Runtime::hit).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit {
     pub target: GlobalFormId,

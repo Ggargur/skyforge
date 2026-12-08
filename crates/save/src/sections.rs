@@ -513,6 +513,7 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         });
         w.list(&a.spells, |w, &f| w.form(f));
         w.list(&a.perks, |w, &f| w.form(f));
+        w.list(&a.removed_perks, |w, &f| w.form(f));
     });
     w.list(&s.reactions, |w, &(a, b, r)| {
         w.form(a);
@@ -701,11 +702,18 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         })?;
         let spells = r.list_some(|r| r.form())?;
         let perks = r.list_some(|r| r.form())?;
+        // Appended: an older save lost none of its records' perks.
+        let removed_perks = if r.at_end() {
+            Vec::new()
+        } else {
+            r.list_some(|r| r.form())?
+        };
         Ok(id.map(|id| ActorSnapshot {
             id,
             factions,
             spells,
             perks,
+            removed_perks,
         }))
     })?;
     let reactions = r.list_some(|r| {

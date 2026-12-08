@@ -16,13 +16,13 @@
 //!
 //! A crime against an actor whose crime faction tracks crime adds its
 //! gold to the player's bounty with that faction, when someone saw it:
-//! the game says who ([`State::commit_crime`]). The bounty is kept apart
+//! the game says who ([`Runtime::commit_crime`](crate::Runtime::commit_crime)). The bounty is kept apart
 //! for violent crimes (assault, murder) and the others, as the script
 //! functions read it. A crime is remembered with its witnesses: when the
 //! last of them dies, its gold comes off again ("Last witness killed").
 //!
-//! Paying ([`State::pay_crime_gold`]) takes the gold from the player and
-//! clears the bounty; jail ([`State::send_player_to_jail`]) clears it and
+//! Paying ([`Runtime::pay_crime_gold`](crate::Runtime::pay_crime_gold)) takes the gold from the player and
+//! clears the bounty; jail ([`Runtime::send_player_to_jail`](crate::Runtime::send_player_to_jail)) clears it and
 //! puts the player at the faction's jail marker. Both are what the
 //! guards' dialogue calls through `Faction.PlayerPayCrimeGold` and
 //! `Faction.SendPlayerToJail`.
@@ -34,7 +34,7 @@
 //! `CLAS` record has no such field in Skyrim; the page's talk section
 //! reports that membership of the faction `IsGuardFaction` is what the
 //! editor's own guards share. That faction (by editor id) is what
-//! [`State::is_guard`] checks.
+//! [`Runtime::is_guard`](crate::Runtime::is_guard) checks.
 //!
 //! TODO(unverified): the default crime gold values (40 assault, 1000
 //! murder, 5 trespass, 25 pickpocket, 100 escape, half an item's value
@@ -545,10 +545,24 @@ impl State {
         })
     }
 
-    /// Whether the player has no business in interior `cell`: someone
-    /// owns it (`XOWN`), it is no public area, and the owner is neither
-    /// the player nor a faction it is in. Read once a cell.
-    pub fn trespass_in(&mut self, cell: GlobalFormId) -> bool {
+    /// Whether entering interior `cell` through `door` (None: not
+    /// through a door, as on a load or a jail) is a trespass: the cell is
+    /// private ([`Runtime::private_cell`](crate::Runtime::private_cell)) and the door is locked. Walking
+    /// into a house through its open door by day is no crime.
+    /// TODO(unverified): UESP "Crime" has trespass in a place entered
+    /// through a locked door, one that is off limits, or a shop after its
+    /// hours, or where the player stays after being told to leave. Only
+    /// the locked door is had here: the door's lock as it is when the
+    /// player arrives (there is no lockpicking yet, which would count a
+    /// picked lock), and no cell flag or hours.
+    pub fn trespass_in(&mut self, cell: GlobalFormId, door: Option<GlobalFormId>) -> bool {
+        door.is_some_and(|d| self.reference(d).is_some_and(|r| r.locked)) && self.private_cell(cell)
+    }
+
+    /// Whether interior `cell` is private to the player: someone owns it
+    /// (`XOWN`), it is no public area, and the owner is neither the
+    /// player nor a faction it is in. Read once a cell.
+    pub fn private_cell(&mut self, cell: GlobalFormId) -> bool {
         if let Some(t) = self.crime.cells.get(&cell) {
             return *t;
         }
@@ -599,6 +613,20 @@ impl State {
     /// Every bounty the player ever had with `faction` (`GetInfamy`).
     pub fn infamy(&self, faction: GlobalFormId) -> Bounty {
         self.crime.infamy.get(&faction).copied().unwrap_or_default()
+    }
+
+    /// The factions the player has a bounty with and whether it resists
+    /// their arrest, into `out` (as it was, with what it held cleared):
+    /// for a frame, without allocating.
+    pub fn wanted_into(&self, out: &mut Vec<(GlobalFormId, bool)>) {
+        out.clear();
+        out.extend(
+            self.crime
+                .bounties
+                .iter()
+                .filter(|(_, b)| b.total() > 0)
+                .map(|(&f, _)| (f, self.crime.resisting.contains(&f))),
+        );
     }
 
     /// The factions the player has a bounty with, and the bounty.
@@ -675,7 +703,7 @@ impl State {
         self.commit_crime_with(kind, faction, Some(victim), witnesses)
     }
 
-    /// Like [`State::commit_crime`], against `faction` itself (trespass
+    /// Like [`Runtime::commit_crime`](crate::Runtime::commit_crime), against `faction` itself (trespass
     /// in a place it owns).
     pub fn commit_crime_with(
         &mut self,

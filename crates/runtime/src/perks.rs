@@ -4,7 +4,7 @@
 //!
 //! A [`PerkDef`] is a `PERK` reduced to its effects (UESP "Skyrim
 //! Mod:Mod File Format/PERK", the xEdit definitions). It is decoded once
-//! and kept ([`State::perk`]). An actor has the perks of its `NPC_`
+//! and kept ([`Runtime::perk`](crate::Runtime::perk)). An actor has the perks of its `NPC_`
 //! (`PRKR`, through the "Use Spell List" template flag: the Creation Kit
 //! lists perks on the spell list's tab) and those scripts and the game
 //! gave it; the list is saved with the actor.
@@ -17,7 +17,7 @@
 //! - **Entry point**: the game asks for a value at a fixed place (the
 //!   damage of an attack, the rating of an armor piece, the cost of a
 //!   spell) and every perk effect on that entry point whose conditions
-//!   hold changes it ([`State::perk_value`]), lowest priority first.
+//!   hold changes it ([`Runtime::perk_value`](crate::Runtime::perk_value)), lowest priority first.
 //!
 //! An entry point effect has conditions in tabs. Tab 0 runs on the perk's
 //! owner; what tabs 1 and 2 run on depends on the entry point (the
@@ -30,7 +30,7 @@
 //! add a random number of a range; add, set to, multiply by and multiply
 //! by one plus an actor value of the owner times a factor; absolute and
 //! negative absolute value. "Select spell" effects are read with
-//! [`State::perk_spells`].
+//! [`Runtime::perk_spells`](crate::Runtime::perk_spells).
 //!
 //! TODO(unverified): perk ranks. Vanilla perks with several ranks are
 //! separate `PERK` records chained by `NNAM`, each with a `HasPerk`
@@ -127,10 +127,48 @@ impl PerkData {
     }
 }
 
-/// What the tabs past the owner's run on, for [`State::perk_value`]: the
+/// What the tabs past the owner's run on, for [`Runtime::perk_value`](crate::Runtime::perk_value): the
 /// weapon and the target of an attack, the spell of a cast, the armor
 /// piece being rated, as the entry point has them.
+///
+/// The tabs of the entry points the game applies (Creation Kit wiki
+/// "Perk Entry Point"; the tab counts are the records' `DATA`):
+///
+/// | Entry point | Tab 1 | Tab 2 |
+/// |---|---|---|
+/// | Calculate Weapon Damage, Critical Hit Chance and Damage, Mod Attack Damage, Mod Power Attack Damage, Mod Bashing Damage, Mod Sneak Attack Mult, Mod Target Stagger, Mod Target Damage Resistance, Apply Combat Hit and Bashing Spell | weapon | target |
+/// | Mod Incoming Damage, Mod Incoming Stagger | attacker | attacker's weapon |
+/// | Mod Spell Magnitude, Mod Spell Duration | spell | target |
+/// | Mod Spell Cost, Mod Incoming Spell Magnitude and Duration | spell | |
+/// | Mod Power Attack Stamina | weapon | |
+/// | Mod Armor Rating, Mod Armor Weight | armor piece | |
+/// | Mod Percent Blocked, the detection entry points | | |
 pub type PerkTabs = [Option<GlobalFormId>; 2];
+
+/// Which of [`PerkTabs`] holds the other actor of `entry_point` (the
+/// target of an attack, the attacker of a hit taken): the target of the
+/// conditions on the owner's tab. None when the entry point has no
+/// other actor.
+fn other_actor_tab(entry_point: u8) -> Option<usize> {
+    use sky_records::perk::entry_point as ep;
+    match entry_point {
+        ep::CALCULATE_WEAPON_DAMAGE
+        | ep::CALCULATE_MY_CRITICAL_HIT_CHANCE
+        | ep::CALCULATE_MY_CRITICAL_HIT_DAMAGE
+        | ep::MOD_SNEAK_ATTACK_MULT
+        | ep::MOD_BASHING_DAMAGE
+        | ep::MOD_POWER_ATTACK_DAMAGE
+        | ep::MOD_TARGET_STAGGER
+        | ep::MOD_ATTACK_DAMAGE
+        | ep::MOD_TARGET_DAMAGE_RESISTANCE
+        | ep::APPLY_COMBAT_HIT_SPELL
+        | ep::APPLY_BASHING_SPELL
+        | ep::MOD_SPELL_MAGNITUDE
+        | ep::MOD_SPELL_DURATION => Some(1),
+        ep::MOD_INCOMING_DAMAGE | ep::MOD_INCOMING_STAGGER => Some(0),
+        _ => None,
+    }
+}
 
 impl State {
     /// The `PERK` `id`, reduced; None for anything else.
@@ -384,6 +422,7 @@ impl State {
     fn perk_tabs_pass(
         &mut self,
         owner: GlobalFormId,
+        entry_point: u8,
         conds: &[(u8, Vec<Cond>)],
         tabs: PerkTabs,
     ) -> bool {
@@ -401,10 +440,10 @@ impl State {
                 return false;
             };
             // The other actor of the entry point is the conditions'
-            // target: the one attacked for the owner's tab, the owner
-            // for the others.
+            // target on the owner's tab (by the entry point's tab roles);
+            // the owner is the target on the others.
             let target = if *tab == 0 {
-                tabs[1].or(tabs[0])
+                other_actor_tab(entry_point).and_then(|i| tabs[i])
             } else {
                 Some(owner)
             };
@@ -446,7 +485,7 @@ impl State {
             else {
                 continue;
             };
-            if !self.perk_tabs_pass(owner, conds, tabs) {
+            if !self.perk_tabs_pass(owner, entry_point, conds, tabs) {
                 continue;
             }
             let av = |st: &mut State, index: f32| {
@@ -499,7 +538,7 @@ impl State {
                 tabs: conds,
                 ..
             } = &e.perk.effects[e.effect]
-                && self.perk_tabs_pass(owner, conds, tabs)
+                && self.perk_tabs_pass(owner, entry_point, conds, tabs)
             {
                 out.push(*spell);
             }

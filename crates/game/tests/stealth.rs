@@ -9,7 +9,10 @@ use glam::{Vec2, Vec3};
 use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
-use sky_game::combat::{Blow, BlowKind, Gear, LOSE_SIGHT_TIME, armor_reduction, weapon_damage};
+use sky_game::combat::{
+    ARREST_EVERY, Blow, BlowKind, Gear, LOSE_SIGHT_TIME, armor_reduction, weapon_damage,
+};
+use sky_game::crime::{ARREST_WAIT, Law, LawEvent};
 use sky_game::inventory::equip;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
@@ -607,4 +610,109 @@ fn a_guard_comes_to_arrest_and_fights_one_who_resists() {
     a.run(1.5);
     assert!(!a.fights_player());
     assert!(a.driver.combat.take_arrests().is_empty());
+}
+
+/// A guard near the player, who owes its faction a bounty.
+fn guard_arena() -> (Arena, GlobalFormId) {
+    let mut a = arena(Vec3::new(450.0, 0.0, 0.0), PI);
+    a.collision = Some(ground(false));
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    assert!(a.rt.add_to_faction(a.npc, id(px::GUARD_FACTION)));
+    assert!(a.rt.mod_crime_gold(faction, 40, true));
+    (a, faction)
+}
+
+/// Runs the arena and the law for up to `seconds` in `cell`; the guards
+/// that asked for the arrest. With `first`, stops at the first.
+fn run_law(
+    a: &mut Arena,
+    law: &mut Law,
+    cell: Option<GlobalFormId>,
+    seconds: f32,
+    first: bool,
+) -> Vec<GlobalFormId> {
+    let mut asked = Vec::new();
+    for _ in 0..(seconds / DT).round() as usize {
+        a.tick();
+        for e in law.update(&mut a.rt, &mut a.driver.combat, cell, DT) {
+            if let LawEvent::Arrest { guard, .. } = e {
+                asked.push(guard);
+            }
+        }
+        if first && !asked.is_empty() {
+            break;
+        }
+    }
+    asked
+}
+
+#[test]
+fn an_arrest_whose_dialogue_never_begins_is_given_up_and_asked_again() {
+    let (mut a, _) = guard_arena();
+    let mut law = Law::default();
+    assert_eq!(run_law(&mut a, &mut law, None, 8.0, true), vec![a.npc]);
+    assert_eq!(
+        (law.arresting(), a.rt.arresting()),
+        (Some(a.npc), Some(a.npc))
+    );
+    // The host never starts the dialogue (refused, or the guard gone
+    // from view): the arrest is given up, and the guard is calm again.
+    assert!(run_law(&mut a, &mut law, None, ARREST_WAIT + 0.1, false).is_empty());
+    assert_eq!((law.arresting(), a.rt.arresting()), (None, None));
+    // It asks again.
+    assert_eq!(
+        run_law(&mut a, &mut law, None, ARREST_EVERY + 1.0, true),
+        vec![a.npc]
+    );
+}
+
+#[test]
+fn an_arrest_ends_when_the_player_dies_or_a_save_is_loaded() {
+    let (mut a, _) = guard_arena();
+    let mut law = Law::default();
+    assert_eq!(run_law(&mut a, &mut law, None, 8.0, true), vec![a.npc]);
+    // A load: the arrest of the game left behind is over.
+    law.loaded(&mut a.rt);
+    assert_eq!((law.arresting(), a.rt.arresting()), (None, None));
+    assert_eq!(
+        run_law(&mut a, &mut law, None, ARREST_EVERY + 1.0, true),
+        vec![a.npc]
+    );
+    // The player dies before the dialogue begins.
+    let p = a.rt.player();
+    assert!(a.rt.kill(p, None));
+    run_law(&mut a, &mut law, None, DT, false);
+    assert_eq!((law.arresting(), a.rt.arresting()), (None, None));
+}
+
+/// Trespass is coming into a private room through a locked door: the
+/// innkeeper's cellar through its locked door, not through an open one,
+/// and never the inn.
+#[test]
+fn trespass_needs_a_locked_door_into_a_private_room() {
+    let (inn, cellar) = (fx::gid(fx::INN), fx::gid(fx::CELLAR));
+    let (locked, open) = (fx::gid(fx::INN_CELLAR_DOOR), fx::gid(fx::INN_FRONT_DOOR));
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), PI);
+    assert!(a.rt.private_cell(cellar) && !a.rt.private_cell(inn));
+    assert!(a.rt.reference_info(locked).is_some_and(|r| r.locked));
+    assert!(a.rt.reference_info(open).is_some_and(|r| !r.locked));
+    let mut law = Law::default();
+    let enter = |a: &mut Arena, law: &mut Law, door: Option<GlobalFormId>, cell| {
+        run_law(a, law, None, DT, false);
+        if let Some(d) = door {
+            law.entered_by(d);
+        }
+        run_law(a, law, Some(cell), DT, false);
+        (law.trespassing(), a.rt.is_trespassing(a.rt.player()))
+    };
+    assert_eq!(enter(&mut a, &mut law, Some(open), cellar), (false, false));
+    assert_eq!(enter(&mut a, &mut law, None, cellar), (false, false));
+    assert_eq!(enter(&mut a, &mut law, Some(locked), inn), (false, false));
+    assert_eq!(enter(&mut a, &mut law, Some(locked), cellar), (true, true));
+    // A load: the trespass is over, here and in the runtime.
+    law.loaded(&mut a.rt);
+    assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
+    run_law(&mut a, &mut law, Some(cellar), DT, false);
+    assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
 }

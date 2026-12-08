@@ -247,7 +247,18 @@ impl Queries for StateQueries<'_> {
         self.st.actor_level(actor)
     }
     fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
-        self.st.keywords(form).contains(&keyword)
+        if self.st.keywords(form).contains(&keyword) {
+            return true;
+        }
+        // A spell (or scroll, enchantment, potion) has the keywords of its
+        // effects: Elemental Protection checks `HasKeyword
+        // MagicDamageFire` on the spell that hits.
+        // TODO(unverified): any effect of the item counts, not only the
+        // one being applied.
+        matches!(
+            self.st.form_type(form),
+            "Spell" | "Scroll" | "Enchantment" | "Potion" | "Ingredient"
+        ) && self.spell_has_keyword(form, keyword)
     }
     fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
         self.st

@@ -2,18 +2,23 @@
 //! ([`sky_runtime::crime`]) and the window: trespass, alarms scripts
 //! raise, and what an arrest comes to.
 //!
-//! - Trespass: the player in an interior someone owns that is no public
-//!   area ([`Runtime::trespass_in`]). Once someone of a crime faction has
-//!   had it detected there for [`TRESPASS_WARNING`] seconds on end, the
-//!   faction's trespass bounty is added, once a visit.
+//! - Trespass: the player came through a locked door into an interior
+//!   someone owns that is no public area ([`Runtime::trespass_in`]; the
+//!   host says which door, [`Law::entered_by`]). Once someone of a crime
+//!   faction has had it detected there for [`TRESPASS_WARNING`] seconds
+//!   on end, the faction's trespass bounty is added, once a visit.
 //!   TODO(unverified): the original has the owner ask the player to
-//!   leave first, and counts picked locks; the warning time stands in
-//!   for the asking.
+//!   leave first; the warning time stands in for the asking. Trespass is
+//!   not saved: after a load the player trespasses again only once it
+//!   comes through a locked door.
 //! - `SendAssaultAlarm` and `SendTrespassAlarm` become crimes with the
 //!   witnesses the fight knows.
 //! - A guard that reached the player asks for the arrest
 //!   ([`LawEvent::Arrest`]: the host starts its dialogue, whose scripts
-//!   pay, go to jail or resist). Paid or served, the faction's actors
+//!   pay, go to jail or resist). An arrest whose dialogue has not begun
+//!   after [`ARREST_WAIT`] seconds is given up, as is one whose guard or
+//!   the player dies or whose guard is disabled; a load ends it
+//!   ([`Law::loaded`]). The guard asks again later. Paid or served, the faction's actors
 //!   stop fighting the player; jail puts it at the faction's jail marker
 //!   ([`LawEvent::Jail`]).
 //!   TODO(unverified): jail takes no time, no skill progress and no
@@ -28,6 +33,9 @@ use crate::combat::Combat;
 /// Seconds a witness has the trespassing player detected before it is
 /// reported.
 pub const TRESPASS_WARNING: f32 = 10.0;
+
+/// Seconds an arrest waits for its dialogue to begin.
+pub const ARREST_WAIT: f32 = 5.0;
 
 /// What the host is to do or say.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,14 +63,45 @@ pub struct Law {
     /// Seconds a witness has seen it there.
     seen: f32,
     reported: bool,
-    /// The guard whose arrest is on, and whether its dialogue began.
-    arrest: Option<(GlobalFormId, bool)>,
+    /// The door the player is going through, for the next cell.
+    door: Option<GlobalFormId>,
+    /// The arrest that is on.
+    arrest: Option<Arrest>,
+}
+
+/// An arrest under way.
+#[derive(Debug, Clone, Copy)]
+struct Arrest {
+    guard: GlobalFormId,
+    /// Whether its dialogue began.
+    begun: bool,
+    /// Seconds since it was asked for.
+    waited: f32,
 }
 
 impl Law {
     /// Whether the player is where it may not be.
     pub fn trespassing(&self) -> bool {
         self.trespassing
+    }
+
+    /// The guard whose arrest is on.
+    pub fn arresting(&self) -> Option<GlobalFormId> {
+        self.arrest.map(|a| a.guard)
+    }
+
+    /// The player goes through load door `door`: whether the cell it
+    /// leads to is a trespass depends on its lock.
+    pub fn entered_by(&mut self, door: GlobalFormId) {
+        self.door = Some(door);
+    }
+
+    /// A save was loaded: the arrest and the trespass of the game left
+    /// behind are over, here and in the runtime.
+    pub fn loaded(&mut self, rt: &mut Runtime) {
+        *self = Law::default();
+        rt.set_arresting(None);
+        rt.set_trespassing(false);
     }
 
     /// One frame: `cell` is the interior the player is in (none
@@ -75,12 +114,19 @@ impl Law {
         dt: f32,
     ) -> Vec<LawEvent> {
         let mut out = Vec::new();
-        // The arrest is on until its dialogue is over.
-        if let Some((guard, begun)) = &mut self.arrest {
-            let talking = rt.dialogue_with() == Some(*guard);
+        // The arrest is on until its dialogue is over, or until it is
+        // given up: its dialogue did not begin, or someone in it is gone.
+        if let Some(a) = &mut self.arrest {
+            a.waited += dt;
+            let talking = rt.dialogue_with() == Some(a.guard);
             if talking {
-                *begun = true;
-            } else if *begun || rt.is_dead(*guard) {
+                a.begun = true;
+            } else if a.begun
+                || a.waited >= ARREST_WAIT
+                || rt.is_dead(a.guard)
+                || rt.is_disabled(a.guard)
+                || rt.is_dead(rt.player())
+            {
                 self.arrest = None;
                 rt.set_arresting(None);
             }
@@ -89,7 +135,8 @@ impl Law {
             self.cell = cell;
             self.seen = 0.0;
             self.reported = false;
-            let on = cell.is_some_and(|c| rt.trespass_in(c));
+            let door = self.door.take();
+            let on = cell.is_some_and(|c| rt.trespass_in(c, door));
             if on != self.trespassing {
                 self.trespassing = on;
                 rt.set_trespassing(on);
@@ -99,13 +146,12 @@ impl Law {
             }
         }
         if self.trespassing && !self.reported {
-            let witnesses = combat.witnesses(rt);
-            let faction = witnesses.iter().find_map(|&w| rt.actor_crime_faction(w));
-            match faction {
+            match combat.witness_faction(rt) {
                 Some(f) => {
                     self.seen += dt;
                     if self.seen >= TRESPASS_WARNING {
                         self.reported = true;
+                        let witnesses = combat.witnesses(rt);
                         rt.commit_crime_with(CrimeKind::Trespass, f, None, &witnesses);
                     }
                 }
@@ -152,7 +198,11 @@ impl Law {
         }
         for (guard, faction) in combat.take_arrests() {
             if self.arrest.is_none() && rt.dialogue_with().is_none() {
-                self.arrest = Some((guard, false));
+                self.arrest = Some(Arrest {
+                    guard,
+                    begun: false,
+                    waited: 0.0,
+                });
                 rt.set_arresting(Some(guard));
                 out.push(LawEvent::Arrest { guard, faction });
             }

@@ -5,8 +5,8 @@
 //!
 //! A [`MagicItem`] is a `SPEL`, `ENCH`, `SCRL` or `ALCH` reduced to how
 //! it is cast and its effects; an [`EffectDef`] is an `MGEF`. Both are
-//! decoded once and kept ([`State::magic_item`], [`State::magic_effect`]);
-//! [`State::warm_magic`] reads every one of them ahead of time, off the
+//! decoded once and kept ([`Runtime::magic_item`](crate::Runtime::magic_item), [`Runtime::magic_effect`](crate::Runtime::magic_effect));
+//! [`Runtime::warm_magic`](crate::Runtime::warm_magic) reads every one of them ahead of time, off the
 //! frame, so the first cast decodes nothing.
 //!
 //! # Cost (UESP "Skyrim:Magic", the game settings)
@@ -26,7 +26,7 @@
 //!
 //! # Effects on actors
 //!
-//! [`State::apply_magic`] puts an item's effects on a target. Each effect
+//! [`Runtime::apply_magic`](crate::Runtime::apply_magic) puts an item's effects on a target. Each effect
 //! is checked first: its own conditions and its `MGEF`'s (run on the
 //! target, with the caster as the condition's target; a function the
 //! evaluator does not know passes), the level cap of calm, fear, frenzy
@@ -56,7 +56,7 @@
 //!   on one value only the largest counts.
 //! - **Paralysis**, **Calm**, **Demoralize** (fear), **Frenzy**,
 //!   **Light**, **Cloak**, **Summon Creature**: the game reads them from
-//!   [`State::magic_flags`], [`State::cloaks`] and the events.
+//!   [`Runtime::magic_flags`](crate::Runtime::magic_flags), [`Runtime::cloaks`](crate::Runtime::cloaks) and the events.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
 //!
@@ -434,7 +434,7 @@ pub struct CastRequest {
     pub target: Option<GlobalFormId>,
 }
 
-/// An application of an item to a target ([`State::apply_magic`]).
+/// An application of an item to a target ([`Runtime::apply_magic`](crate::Runtime::apply_magic)).
 #[derive(Debug, Clone, Copy)]
 pub struct Cast<'a> {
     pub item: &'a MagicItem,
@@ -525,7 +525,7 @@ pub(crate) struct MagicData {
     /// What the difficulty does to health the player takes from and
     /// loses to magic.
     difficulty: (f32, f32),
-    /// Every item and effect was read ([`State::warm_magic`]).
+    /// Every item and effect was read ([`Runtime::warm_magic`](crate::Runtime::warm_magic)).
     warm: bool,
 }
 
@@ -698,7 +698,7 @@ impl State {
 }
 
 /// The spells a script or a save can put in one actor's hands: an index
-/// into [`MagicData::hands`].
+/// into the actor's two hands.
 pub const HAND_LEFT: usize = 0;
 pub const HAND_RIGHT: usize = 1;
 
@@ -1350,9 +1350,8 @@ impl State {
     /// what its spells do ("Mod Spell Magnitude", "Mod Spell Duration")
     /// and the target's on what reaches it ("Mod Incoming Spell
     /// Magnitude", "Mod Incoming Spell Duration"). Abilities and what is
-    /// not a spell are left alone.
-    /// TODO(unverified): the tabs of the incoming entry points are taken
-    /// as the caster and the spell.
+    /// not a spell are left alone. The incoming entry points have two
+    /// tabs in the records: the target, then the spell.
     fn perked_effect(
         &mut self,
         c: &Cast<'_>,
@@ -1371,7 +1370,9 @@ impl State {
             m = self.perk_value(caster, ep::MOD_SPELL_MAGNITUDE, m, tabs);
             d = self.perk_value(caster, ep::MOD_SPELL_DURATION, d, tabs);
         }
-        let tabs = [c.caster, spell];
+        // The target's perks: the spell is on tab 1 (Elemental
+        // Protection's `HasKeyword MagicDamageFire`).
+        let tabs = [spell, None];
         m = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_MAGNITUDE, m, tabs);
         d = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_DURATION, d, tabs);
         (m.max(0.0), d.max(0.0))

@@ -75,7 +75,7 @@
 //!     `RACE` `NAM8` race's `EDID` (vampires name their living race, the
 //!     Dremora the Dark Elf), else the race's own, at weight 1;
 //!   * the chargen file (`NAM0` 2): the `NAM9` sliders, each moving toward
-//!     one of a pair of morphs by its absolute value ([`SLIDERS`], negative
+//!     one of a pair of morphs by its absolute value (`SLIDERS`, negative
 //!     first; the 19th value is unused); the `NAMA` presets `NoseType<n>`,
 //!     `EyesType<n>` and `LipType<n>` at weight 1 (the second preset has no
 //!     morphs); `VampireMorph` at weight 1 for races with the `Vampire`
@@ -110,7 +110,7 @@
 //! documented), the armor-race fallback order, applying the
 //! race height on top of `NAM6`, and the partition-to-slot mapping (see the
 //! renderer's `actor` module), the armor addon priority tie-break and the
-//! female to male model fallback of addons (see [`fitting_addons`]).
+//! female to male model fallback of addons (see `fitting_addons`).
 //! Weapons in the inventory are not drawn.
 
 use std::collections::HashSet;

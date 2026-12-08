@@ -7,7 +7,7 @@
 //!
 //! # Usage
 //!
-//! [`write`] encodes a save against the load order it was made with;
+//! [`write()`] encodes a save against the load order it was made with;
 //! [`read`] decodes it against the load order of the game loading it.
 //! [`read_info`] reads only the header (description, game time, plugins),
 //! for a save list.
@@ -51,7 +51,9 @@
 //!   on anyone) and `CRIM` (the player's bounty with each faction, the
 //!   crimes behind it with their witnesses, whose arrest it resists and
 //!   whom it attacked first; a save without it has no bounty). An
-//!   actor's perks are part of its entry in `RUNT`.
+//!   actor's perks are part of its entry in `RUNT`, as the changes
+//!   against its records' perks: those added, then (appended, so a
+//!   save without them lost none) those removed.
 //!
 //! # FormIDs
 //!
@@ -153,7 +155,7 @@ pub struct SaveInfo {
     /// Seconds since the Unix epoch when it was saved (0: unknown).
     pub saved_at: u64,
     /// Plugins in load order when it was saved (filled by [`read`]; ignored
-    /// by [`write`], which takes the load order).
+    /// by [`write()`], which takes the load order).
     pub plugins: Vec<String>,
 }
 
@@ -185,7 +187,7 @@ pub fn write(save: &SaveGame, order: &LoadOrder) -> Vec<u8> {
     write_with_plugins(save, &names)
 }
 
-/// [`write`] with the load order given as plugin names.
+/// [`write()`] with the load order given as plugin names.
 pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
     write_with_section_copies(save, plugins, &[])
 }

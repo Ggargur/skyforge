@@ -1003,6 +1003,10 @@ struct Stealth {
     sneaker: detection::Sneaker,
     /// Rays left this frame.
     rays: usize,
+    /// Where in the running actors the rays are handed out from: the
+    /// first one that went without last frame, so later actors are not
+    /// always last.
+    ray_start: usize,
     /// The most anyone notices of the player, as a meter.
     meter: f32,
     /// What the runtime was last told.
@@ -1099,6 +1103,9 @@ pub struct Combat {
     stealth: Stealth,
     /// Guards that reached the player to arrest it, with their faction.
     arrests: Vec<(GlobalFormId, GlobalFormId)>,
+    /// The factions the player owes a bounty, and whether it resists
+    /// their arrest: kept between frames, so as not to allocate.
+    wanted: Vec<(GlobalFormId, bool)>,
     /// Actors that stopped running: the runtime ends their combat on the
     /// next think.
     left: Vec<GlobalFormId>,
@@ -1132,6 +1139,7 @@ impl Combat {
             player: PlayerFight::default(),
             stealth: Stealth::default(),
             arrests: Vec::new(),
+            wanted: Vec::new(),
             left: Vec::new(),
             rng: Rng::new(0xc0ba7),
             last_time: std::time::Duration::ZERO,
@@ -1226,6 +1234,17 @@ impl Combat {
             .collect();
         out.sort_unstable();
         out
+    }
+
+    /// The crime faction of the first witness ([`Combat::witnesses`])
+    /// that has one, without listing them.
+    pub fn witness_faction(&self, rt: &Runtime) -> Option<GlobalFormId> {
+        self.fighters
+            .iter()
+            .filter(|(id, f)| f.detects_player && !rt.is_dead(**id))
+            .filter_map(|(&id, _)| Some((id, rt.actor_crime_faction(id)?)))
+            .min_by_key(|&(id, _)| id)
+            .map(|(_, f)| f)
     }
 
     /// The player starts or stops sneaking (not while dead). Returns
@@ -1388,15 +1407,11 @@ impl Combat {
         self.sense_player(rt, player, dt);
         // The factions the player owes a bounty, and whether it resists
         // their arrest (nobody, nearly always).
-        let wanted: Vec<(GlobalFormId, bool)> = if player_dead {
-            Vec::new()
-        } else {
-            rt.bounties()
-                .into_iter()
-                .filter(|(_, b)| b.total() > 0)
-                .map(|(f, _)| (f, rt.resists_arrest(f)))
-                .collect()
-        };
+        let mut wanted = std::mem::take(&mut self.wanted);
+        wanted.clear();
+        if !player_dead {
+            rt.wanted_into(&mut wanted);
+        }
         for (actor, target) in rt.take_combat_requests() {
             match target {
                 Some(t) => self.start(actor, t),
@@ -1441,7 +1456,15 @@ impl Combat {
             .filter(|(_, f)| matches!(f.phase, Phase::Attacking { hit: false, .. }))
             .map(|(&id, _)| id)
             .collect();
-        for &id in &ids {
+        // Rays go first to the first actor that went without last frame.
+        let start = if ids.is_empty() {
+            0
+        } else {
+            self.stealth.ray_start % ids.len()
+        };
+        let mut starved = None;
+        for k in 0..ids.len() {
+            let id = ids[(start + k) % ids.len()];
             if rt.is_dead(id) || rt.is_disabled(id) {
                 if let Some(f) = self.fighters.get_mut(&id) {
                     f.target = None;
@@ -1478,7 +1501,10 @@ impl Combat {
                 } else {
                     let line = match collision {
                         None => Some(true),
-                        Some(_) if self.stealth.rays == 0 => None,
+                        Some(_) if self.stealth.rays == 0 => {
+                            starved = starved.or(Some(k));
+                            None
+                        }
                         Some(c) => {
                             self.stealth.rays -= 1;
                             let eye = me.feet + Vec3::Z * me.height * EYES;
@@ -1917,6 +1943,9 @@ impl Combat {
                     continue;
                 }
                 // Something in the way of the shot: it comes closer.
+                if collision.is_some() && fighter.aim_in <= 0.0 && self.stealth.rays == 0 {
+                    starved = starved.or(Some(k));
+                }
                 if let Some(c) = collision
                     && fighter.aim_in <= 0.0
                     && self.stealth.rays > 0
@@ -1993,15 +2022,15 @@ impl Combat {
                 fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
                 continue;
             }
-            let weight = self
-                .gear
-                .get(&id)
-                .and_then(|g| g.weapon.as_ref())
-                .map_or(0.0, |w| w.info.weight);
+            let weapon = self.gear.get(&id).and_then(|g| g.weapon.as_ref());
+            let (weapon, weight) = (
+                weapon.map(|w| w.form),
+                weapon.map_or(0.0, |w| w.info.weight),
+            );
             let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
             let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < POWER_CHANCE;
             if power {
-                let cost = power_cost(rt, id, weight);
+                let cost = power_cost(rt, id, weapon, weight);
                 rt.damage_actor_value(id, "stamina", cost);
             }
             fighter.enter(Phase::Attacking { power, hit: false });
@@ -2021,6 +2050,8 @@ impl Combat {
             .values()
             .map(|f| detection::meter(set, f.level))
             .fold(0.0, f32::max);
+        self.stealth.ray_start = starved.map_or(0, |k| start + k);
+        self.wanted = wanted;
         self.last_time = t0.elapsed();
     }
 
@@ -2559,12 +2590,12 @@ impl Combat {
         }
         let power = power && rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
         if power {
-            let weight = self
-                .gear
-                .get(&player)
-                .and_then(|g| g.weapon.as_ref())
-                .map_or(0.0, |w| w.info.weight);
-            let cost = power_cost(rt, player, weight);
+            let weapon = self.gear.get(&player).and_then(|g| g.weapon.as_ref());
+            let (weapon, weight) = (
+                weapon.map(|w| w.form),
+                weapon.map_or(0.0, |w| w.info.weight),
+            );
+            let cost = power_cost(rt, player, weapon, weight);
             rt.damage_actor_value(player, "stamina", cost);
         }
         let reach = self.reach(rt, player, 1.0);
@@ -2949,14 +2980,15 @@ impl Combat {
     }
 }
 
-/// What a power attack with a weapon of `weight` costs `actor`, after
-/// its perks ("Mod Power Attack Stamina").
-fn power_cost(rt: &Runtime, actor: GlobalFormId, weight: f32) -> f32 {
+/// What a power attack with `weapon` (None: fists) of `weight` costs
+/// `actor`, after its perks ("Mod Power Attack Stamina", whose tab 1 is
+/// the weapon: Fighting Stance checks its type).
+fn power_cost(rt: &Runtime, actor: GlobalFormId, weapon: Option<GlobalFormId>, weight: f32) -> f32 {
     rt.perk_value(
         actor,
         sky_records::perk::entry_point::MOD_POWER_ATTACK_STAMINA,
         power_attack_cost(weight),
-        [None, None],
+        [weapon, None],
     )
     .max(0.0)
 }

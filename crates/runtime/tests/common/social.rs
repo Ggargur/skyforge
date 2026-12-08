@@ -169,7 +169,17 @@ pub fn plugin() -> Vec<u8> {
         SCALER_NPC,
         &[edid("Scaler"), acbs(0x82, 2500, 3, 0)].concat(),
     ));
-    npcs.extend(record(b"NPC_", 0, PAL_NPC, &edid("Pal")));
+    // A perk of its own (`PRKR`: the perk, its rank, three unused bytes).
+    npcs.extend(record(
+        b"NPC_",
+        0,
+        PAL_NPC,
+        &[
+            edid("Pal"),
+            sub(b"PRKR", &[PERK.to_le_bytes(), [0; 4]].concat()),
+        ]
+        .concat(),
+    ));
     // Essential and unique.
     npcs.extend(record(
         b"NPC_",

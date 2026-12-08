@@ -1435,10 +1435,16 @@ impl Runtime {
         lock(&self.shared).forget_detection(actor)
     }
 
-    /// Whether being in interior `cell` is a trespass for the player:
-    /// it is owned, not public, and not the player's or its faction's.
-    pub fn trespass_in(&self, cell: GlobalFormId) -> bool {
-        lock(&self.shared).trespass_in(cell)
+    /// Whether interior `cell` is private to the player: it is owned,
+    /// not public, and not the player's or its faction's.
+    pub fn private_cell(&self, cell: GlobalFormId) -> bool {
+        lock(&self.shared).private_cell(cell)
+    }
+
+    /// Whether entering interior `cell` through `door` is a trespass: a
+    /// private cell entered through a locked door.
+    pub fn trespass_in(&self, cell: GlobalFormId, door: Option<GlobalFormId>) -> bool {
+        lock(&self.shared).trespass_in(cell, door)
     }
 
     /// Shows the player a line (as `Debug.Notification`).
@@ -1461,6 +1467,11 @@ impl Runtime {
     /// Whether the player is where it may not be.
     pub fn set_trespassing(&mut self, on: bool) {
         lock(&self.shared).set_trespassing(on)
+    }
+
+    /// `IsTrespassing`: whether `actor` is the player and trespasses.
+    pub fn is_trespassing(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_trespassing(actor)
     }
 
     /// A crime faction's data ([`crate::crime`]).
@@ -1502,6 +1513,12 @@ impl Runtime {
     /// Every bounty the player has, sorted by faction.
     pub fn bounties(&self) -> Vec<(GlobalFormId, crate::crime::Bounty)> {
         lock(&self.shared).bounties()
+    }
+
+    /// The factions the player owes a bounty and whether it resists their
+    /// arrest, into `out` (cleared first).
+    pub fn wanted_into(&self, out: &mut Vec<(GlobalFormId, bool)>) {
+        lock(&self.shared).wanted_into(out)
     }
 
     pub fn mod_crime_gold(&mut self, faction: GlobalFormId, amount: i32, violent: bool) -> bool {

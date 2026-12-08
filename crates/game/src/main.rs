@@ -1103,6 +1103,8 @@ impl App {
             return;
         }
         let now = Instant::now();
+        // Whether the cell it leads to is a trespass: the door's lock.
+        self.law.entered_by(t.door);
         self.trip = Some(TripLog {
             pressed,
             swapped: None,
@@ -3111,6 +3113,11 @@ impl App {
         };
         sc.host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);
+        // An arrest or a trespass under way belongs to the game left
+        // behind.
+        if let Some(rt) = sc.host.runtime_mut() {
+            self.law.loaded(rt);
+        }
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;

@@ -636,7 +636,7 @@ impl<'a> World<'a> {
     /// Every FormID whose winning record has signature `sig`, sorted.
     ///
     /// The first call for any signature but the bulky ones
-    /// ([`UNLISTED_SIGNATURES`]) reads the header tag of every record
+    /// (`UNLISTED_SIGNATURES`) reads the header tag of every record
     /// once and keeps the ids of each signature (about 0.1 s on the full
     /// game); later calls copy a list. The bulky ones scan every time.
     pub fn ids_with_signature(&self, sig: [u8; 4]) -> Vec<GlobalFormId> {

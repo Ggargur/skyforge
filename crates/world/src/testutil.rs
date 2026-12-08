@@ -144,12 +144,20 @@ fn bad_cell() -> Vec<u8> {
 }
 
 fn interior(id: u32, edid: &str, full: &str, refs: &[u8]) -> Vec<u8> {
-    let body = [
+    interior_owned(id, edid, full, None, refs)
+}
+
+/// An interior cell, owned by `owner` (`XOWN`) when given.
+fn interior_owned(id: u32, edid: &str, full: &str, owner: Option<u32>, refs: &[u8]) -> Vec<u8> {
+    let mut body = [
         sub(b"EDID", &zstr(edid)),
         sub(b"FULL", &zstr(full)),
         sub(b"DATA", &[1, 0]),
     ]
     .concat();
+    if let Some(o) = owner {
+        body.extend(sub(b"XOWN", &o.to_le_bytes()));
+    }
     let mut v = record(b"CELL", 0, id, &body);
     let label = id.to_le_bytes();
     v.extend(group(label, 6, &group(label, 9, refs)));
@@ -284,7 +292,14 @@ pub fn doors_plugin() -> Vec<u8> {
     gone[8..12].copy_from_slice(&DELETED.to_le_bytes());
     let cells = [
         interior(INN, "Inn", "The Inn", &inn_refs),
-        interior(CELLAR, "InnCellar", "Cellar", &cellar_refs),
+        // The innkeeper's own: private to the player.
+        interior_owned(
+            CELLAR,
+            "InnCellar",
+            "Cellar",
+            Some(INNKEEPER_BASE),
+            &cellar_refs,
+        ),
         gone,
         bad_cell(),
     ]

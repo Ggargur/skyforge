@@ -1,6 +1,6 @@
 //! Exterior worldspaces: per-cell loading on worker threads (instances,
 //! lights, landscape mesh) and the glue that streams them into a
-//! [`Scene`] around the camera.
+//! [`Scene`](sky_render::Scene) around the camera.
 //!
 //! A stream can be *detached*: it keeps streaming cells around a point on
 //! its workers but hands nothing to the scene or the script host. That is
@@ -289,7 +289,7 @@ pub fn open_worldspace(
     })
 }
 
-/// Key of a cell's landscape in the [`Scene`].
+/// Key of a cell's landscape in the [`Scene`](sky_render::Scene).
 pub fn terrain_key(g: Grid) -> u64 {
     (u64::from(g.0 as u32) << 32) | u64::from(g.1 as u32)
 }
