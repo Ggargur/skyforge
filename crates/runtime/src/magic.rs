@@ -481,6 +481,8 @@ pub(crate) struct EffectObject {
 pub(crate) struct MagicData {
     effects: HashMap<GlobalFormId, Option<Arc<EffectDef>>>,
     items: HashMap<GlobalFormId, Option<Arc<MagicItem>>>,
+    /// The projectiles spells fly as (`PROJ`).
+    projectiles: HashMap<GlobalFormId, Option<Arc<sky_world::actors::ProjectileInfo>>>,
     /// Effects by target.
     pub(crate) active: HashMap<GlobalFormId, Vec<ActiveEffect>>,
     pub(crate) next_id: u32,
@@ -546,6 +548,7 @@ impl MagicData {
             // Records, read again on demand.
             effects: _,
             items: _,
+            projectiles: _,
             active,
             next_id,
             abilities,
@@ -928,7 +931,9 @@ impl State {
             for sig in [*b"MGEF", *b"SPEL", *b"ENCH", *b"SCRL", *b"ALCH"] {
                 for id in world.ids_with_signature(sig) {
                     if sig == *b"MGEF" {
-                        self.magic_effect(id);
+                        if let Some(p) = self.magic_effect(id).and_then(|e| e.projectile) {
+                            self.spell_projectile(p);
+                        }
                     } else {
                         self.magic_item(id);
                     }
@@ -936,6 +941,41 @@ impl State {
             }
         }
         self.magic.items.values().flatten().count()
+    }
+
+    /// How the projectile `id` (a `PROJ`) flies; None for anything else.
+    pub fn spell_projectile(
+        &mut self,
+        id: GlobalFormId,
+    ) -> Option<Arc<sky_world::actors::ProjectileInfo>> {
+        use sky_world::actors::{ActorRecords, Form};
+        if let Some(p) = self.magic.projectiles.get(&id) {
+            return p.clone();
+        }
+        let p = match self.world.form(id) {
+            Some(Form::Projectile(p)) => Some(Arc::new(p)),
+            _ => None,
+        };
+        self.magic.projectiles.insert(id, p.clone());
+        p
+    }
+
+    /// The general numbers of `actor`'s combat style (`CSTY`): how much
+    /// it likes melee, magic, bows. None without one.
+    pub fn combat_style(
+        &mut self,
+        actor: GlobalFormId,
+    ) -> Option<sky_records::magic::CombatStyleGeneral> {
+        use sky_world::actors::{ActorRecords, Form};
+        let base = self.npc_base(actor)?;
+        let world = self.world.clone();
+        let style = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
+            .ok()?
+            .combat_style?;
+        match world.form(style) {
+            Some(Form::CombatStyle(s)) => Some(s),
+            _ => None,
+        }
     }
 
     /// The first spell, scroll, enchantment or potion with this editor
@@ -1519,7 +1559,7 @@ impl State {
                 continue;
             };
             let x = amount * weight;
-            if !(x > 0.0) {
+            if x.is_nan() || x <= 0.0 {
                 continue;
             }
             if !def.detrimental() {
@@ -1669,7 +1709,7 @@ impl State {
     /// restore their share, those that ran out end, and the dead lose
     /// theirs.
     pub fn tick_magic(&mut self, dt: f32) {
-        if !(dt > 0.0) {
+        if dt.is_nan() || dt <= 0.0 {
             return;
         }
         self.magic.regen_wait.retain(|_, t| {

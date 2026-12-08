@@ -41,6 +41,7 @@ struct Fx {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
+#[allow(clippy::type_complexity)]
 fn the_magic_records_of_the_masters_decode_strictly() {
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");

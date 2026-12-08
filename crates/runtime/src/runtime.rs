@@ -1224,6 +1224,22 @@ impl Runtime {
         lock(&self.shared).find_magic_item(edid)
     }
 
+    /// How a spell's projectile (`PROJ`) flies.
+    pub fn spell_projectile(
+        &self,
+        id: GlobalFormId,
+    ) -> Option<Arc<sky_world::actors::ProjectileInfo>> {
+        lock(&self.shared).spell_projectile(id)
+    }
+
+    /// The general numbers of `actor`'s combat style.
+    pub fn combat_style(
+        &self,
+        actor: GlobalFormId,
+    ) -> Option<sky_records::magic::CombatStyleGeneral> {
+        lock(&self.shared).combat_style(actor)
+    }
+
     /// Reads every magic record ahead of time; returns how many items.
     pub fn warm_magic(&mut self) -> usize {
         lock(&self.shared).warm_magic()
