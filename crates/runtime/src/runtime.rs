@@ -1435,6 +1435,29 @@ impl Runtime {
         lock(&self.shared).forget_detection(actor)
     }
 
+    /// Whether being in interior `cell` is a trespass for the player:
+    /// it is owned, not public, and not the player's or its faction's.
+    pub fn trespass_in(&self, cell: GlobalFormId) -> bool {
+        lock(&self.shared).trespass_in(cell)
+    }
+
+    /// Shows the player a line (as `Debug.Notification`).
+    pub fn notify(&mut self, text: String) {
+        lock(&self.shared).push_message(crate::state::Message::Notification(text))
+    }
+
+    /// Which guard asks for the player's arrest (none once it is over):
+    /// `GetAlarmed` holds for it, and it starts talking with its
+    /// force-greet topic.
+    pub fn set_arresting(&mut self, guard: Option<GlobalFormId>) {
+        lock(&self.shared).set_arresting(guard)
+    }
+
+    /// The guard that asks for the player's arrest.
+    pub fn arresting(&self) -> Option<GlobalFormId> {
+        lock(&self.shared).arresting()
+    }
+
     /// Whether the player is where it may not be.
     pub fn set_trespassing(&mut self, on: bool) {
         lock(&self.shared).set_trespassing(on)

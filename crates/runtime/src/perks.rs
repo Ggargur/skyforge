@@ -307,11 +307,8 @@ impl State {
                 if let PerkEffectDef::Ability(spell) = *e {
                     // Another perk of the actor may give the same one.
                     let still = self.actor_perks(actor).into_iter().any(|p| {
-                        self.perk(p).is_some_and(|d| {
-                            d.effects
-                                .iter()
-                                .any(|e| *e == PerkEffectDef::Ability(spell))
-                        })
+                        self.perk(p)
+                            .is_some_and(|d| d.effects.contains(&PerkEffectDef::Ability(spell)))
                     });
                     if !still {
                         self.remove_spell(actor, spell);

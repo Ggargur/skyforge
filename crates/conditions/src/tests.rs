@@ -158,6 +158,8 @@ struct Mock {
     bounties: HashMap<GlobalFormId, (f32, f32)>,
     crime_factions: HashMap<GlobalFormId, GlobalFormId>,
     trespassing: HashSet<GlobalFormId>,
+    alarmed: HashSet<GlobalFormId>,
+    can_pay: HashSet<GlobalFormId>,
 }
 
 impl Queries for Mock {
@@ -305,6 +307,12 @@ impl Queries for Mock {
     }
     fn is_trespassing(&mut self, a: GlobalFormId) -> bool {
         self.trespassing.contains(&a)
+    }
+    fn is_alarmed(&mut self, a: GlobalFormId) -> bool {
+        self.alarmed.contains(&a)
+    }
+    fn can_pay_crime_gold(&mut self, a: GlobalFormId) -> bool {
+        self.can_pay.contains(&a)
     }
     fn base_actor_value(&mut self, a: GlobalFormId, v: i32) -> Option<f32> {
         self.base_values.get(&(a, v)).copied()
@@ -710,8 +718,13 @@ fn perk_sneak_and_crime_functions() {
     };
     let a = Some(ACTOR);
     // Nobody sneaks, blocks, guards or trespasses until told so.
-    for f in [286, 569, 125, 145] {
+    for f in [286, 569, 125, 145, 61, 497] {
         assert!(eval(&mut m, a, &[c(f, EQ, 0.0)]), "{f}");
+    }
+    m.alarmed.insert(g(ACTOR));
+    m.can_pay.insert(g(ACTOR));
+    for f in [61, 497] {
+        assert!(eval(&mut m, a, &[c(f, EQ, 1.0)]), "{f}");
     }
     m.sneaking.insert(g(ACTOR));
     m.blocking.insert(g(ACTOR));
@@ -756,6 +769,9 @@ fn perk_sneak_and_crime_functions() {
     assert!(eval(&mut m, None, &[c(459, GT, 0.0).p1(0x50)]));
     m.crime_factions.insert(g(ACTOR), faction);
     assert!(eval(&mut m, a, &[c(152, EQ, 1.0).p1(0x50)]));
+    // No faction named: the subject's own crime faction.
+    assert!(eval(&mut m, a, &[c(459, EQ, 45.0)]));
+    assert!(eval(&mut m, None, &[c(459, EQ, 0.0)]));
     assert!(eval(&mut m, a, &[c(152, EQ, 0.0).p1(0x51)]));
     let _ = other;
 }

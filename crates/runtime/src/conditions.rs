@@ -357,6 +357,16 @@ impl Queries for StateQueries<'_> {
     fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_trespassing(actor)
     }
+    fn is_alarmed(&mut self, actor: GlobalFormId) -> bool {
+        // TODO(unverified): an alarmed actor is any that knows of a
+        // crime; here the guard that is arresting the player.
+        self.st.arresting() == Some(actor)
+    }
+    fn can_pay_crime_gold(&mut self, actor: GlobalFormId) -> bool {
+        self.st
+            .actor_crime_faction(actor)
+            .is_some_and(|f| self.st.can_pay_crime_gold(f))
+    }
     fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
         let name = actor_value_name(value)?;
         self.st.av_get(actor, name)

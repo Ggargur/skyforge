@@ -1101,6 +1101,7 @@ fn armor(db: &mut Db, n: u64, slots: u32, model: &str, rating: i32, value: i32) 
             rating,
             value,
             armor_type: 0,
+            ..ArmorInfo::default()
         }),
     );
     db.0.insert(id(n + 1), addon(slots, NORD, model));

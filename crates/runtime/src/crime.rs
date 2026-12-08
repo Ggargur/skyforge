@@ -311,6 +311,10 @@ pub(crate) struct CrimeData {
     detects: HashSet<(GlobalFormId, GlobalFormId)>,
     /// The player is where it may not be.
     trespassing: bool,
+    /// The guard that asks for the player's arrest now.
+    arresting: Option<GlobalFormId>,
+    /// Whether being in a cell is a trespass, as its record says.
+    cells: HashMap<GlobalFormId, bool>,
 }
 
 impl CrimeData {
@@ -343,6 +347,9 @@ impl CrimeData {
             blocking: _,
             detects: _,
             trespassing: _,
+            arresting: _,
+            // Records again; the player's factions may have changed.
+            cells: _,
         } = self;
         let rows = |m: &BTreeMap<GlobalFormId, Bounty>| {
             m.iter()
@@ -376,6 +383,8 @@ impl State {
         c.blocking.clear();
         c.detects.clear();
         c.trespassing = false;
+        c.arresting = None;
+        c.cells.clear();
         let bounty = |v: u32, n: u32| Bounty {
             violent: v.min(MAX_BOUNTY),
             nonviolent: n.min(MAX_BOUNTY),
@@ -534,6 +543,46 @@ impl State {
                 })
                 .is_some_and(|r| r.unwrap_or(false))
         })
+    }
+
+    /// Whether the player has no business in interior `cell`: someone
+    /// owns it (`XOWN`), it is no public area, and the owner is neither
+    /// the player nor a faction it is in. Read once a cell.
+    pub fn trespass_in(&mut self, cell: GlobalFormId) -> bool {
+        if let Some(t) = self.crime.cells.get(&cell) {
+            return *t;
+        }
+        let world = self.world.clone();
+        let order = world.load_order();
+        let owner = world
+            .with_record(cell, |info, body| {
+                if info.signature.0 != *b"CELL" {
+                    return None;
+                }
+                let c = sky_records::Cell::decode(body, info.localized).ok()?;
+                let flags = c.flags.unwrap_or(0);
+                if flags & sky_records::world::CELL_INTERIOR == 0
+                    || flags & sky_records::world::CELL_PUBLIC_AREA != 0
+                {
+                    return None;
+                }
+                c.owner?.resolve(order, info.plugin).ok()
+            })
+            .and_then(Result::ok)
+            .flatten();
+        let player = self.player;
+        let trespass = match owner {
+            None => false,
+            Some(o) if o == self.player_base => false,
+            Some(o) if self.form_type(o) == "Faction" => {
+                self.faction_rank(player, o).is_none_or(|r| r < 0)
+            }
+            Some(_) => true,
+        };
+        if self.crime.cells.len() < MAX_DETECTIONS {
+            self.crime.cells.insert(cell, trespass);
+        }
+        trespass
     }
 
     // ----------------------------------------------------------- bounty
@@ -835,6 +884,17 @@ impl State {
             .retain(|&(d, t)| d != actor && t != actor);
         self.crime.sneaking.remove(&actor);
         self.crime.blocking.remove(&actor);
+    }
+
+    /// The game says which guard asks for the player's arrest (none once
+    /// it is over).
+    pub fn set_arresting(&mut self, guard: Option<GlobalFormId>) {
+        self.crime.arresting = guard;
+    }
+
+    /// The guard that asks for the player's arrest.
+    pub fn arresting(&self) -> Option<GlobalFormId> {
+        self.crime.arresting
     }
 
     /// The game says whether the player is where it may not be.

@@ -228,6 +228,11 @@ pub struct ArmorInfo {
     pub value: i32,
     /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
     pub armor_type: u32,
+    /// `DATA` weight.
+    pub weight: f32,
+    /// The record itself, when it was read from the load order (perk
+    /// conditions look at its keywords).
+    pub form: Option<GlobalFormId>,
 }
 
 /// An `ARMA`, reduced.
@@ -532,6 +537,10 @@ pub struct WornArmor {
     /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
     pub armor_type: u32,
     pub slots: u32,
+    /// Its weight (what moving in it sounds like).
+    pub weight: f32,
+    /// The `ARMO`, when known (perk conditions look at its keywords).
+    pub form: Option<GlobalFormId>,
 }
 
 /// Biped slot 39 (`BOD2` bit 9): a shield.
@@ -835,6 +844,8 @@ pub fn resolve_appearance(
             rating: a.rating,
             armor_type: a.armor_type,
             slots: a.slots,
+            weight: a.weight,
+            form: a.form,
         })
         .collect();
     let weapon = crate::actor_stats::pick_weapon(db, &stock, seed);
@@ -1364,6 +1375,12 @@ impl World<'_> {
                         rating: a.armor_rating.unwrap_or(0),
                         value: a.data.map_or(0, |d| d.value),
                         armor_type: a.body.map_or(0, |b| b.armor_type),
+                        weight: a
+                            .data
+                            .map(|d| d.weight)
+                            .filter(|w| w.is_finite() && *w > 0.0)
+                            .unwrap_or(0.0),
+                        form: Some(id),
                     })
                 }
                 b"ARMA" => {

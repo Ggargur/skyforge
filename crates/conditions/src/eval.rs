@@ -249,6 +249,15 @@ pub trait Queries {
     fn crime_faction(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
+    /// `GetAlarmed`: `actor` is after someone for a crime.
+    fn is_alarmed(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// `CanPayCrimeGold`: the player has the gold of its bounty with
+    /// `actor`'s crime faction.
+    fn can_pay_crime_gold(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
     fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
         false
     }
@@ -526,14 +535,24 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         },
         125 => on_ref(q, &|q, s| b(q.is_guard(s))),
         145 => on_ref(q, &|q, s| b(q.is_trespassing(s))),
+        61 => on_ref(q, &|q, s| b(q.is_alarmed(s))),
+        497 => on_ref(q, &|q, s| b(q.can_pay_crime_gold(s))),
         152 => {
             let faction = form(p1);
             b(faction.is_some() && on.and_then(|s| q.crime_faction(s)) == faction)
         }
-        // The player's bounty with a faction, whoever the subject is.
-        459 => form(p1).map_or(0.0, |f| q.crime_gold(f, 0)),
-        375 => form(p1).map_or(0.0, |f| q.crime_gold(f, 1)),
-        376 => form(p1).map_or(0.0, |f| q.crime_gold(f, 2)),
+        // The player's bounty with a faction; with none named, with the
+        // subject's crime faction (the guards' arrest dialogue).
+        459 | 375 | 376 => {
+            let kind = match c.function {
+                459 => 0,
+                375 => 1,
+                _ => 2,
+            };
+            form(p1)
+                .or_else(|| on.and_then(|s| q.crime_faction(s)))
+                .map_or(0.0, |f| q.crime_gold(f, kind))
+        }
         289 => on_ref(q, &|q, s| b(q.in_combat(s))),
         300 => on_ref(q, &|q, s| b(q.is_in_interior(s))),
         310 => b(match (on.and_then(|s| q.worldspace(s)), form(p1)) {

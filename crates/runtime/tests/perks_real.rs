@@ -193,3 +193,30 @@ fn the_holds_crime_factions() {
     assert_eq!(rt.crime_gold(whiterun).total(), 40);
     assert_eq!(rt.data_errors(), Vec::<String>::new());
 }
+
+/// Trespass by the cells' records: an inn is a public area, a house is
+/// its owner's.
+#[test]
+#[ignore]
+fn a_house_is_a_trespass_and_an_inn_is_not() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        MemoryLog::default(),
+    );
+    let cell = |name: &str| world.interior_id(name).unwrap_or_else(|| panic!("{name}"));
+    assert!(!rt.trespass_in(cell("WhiterunBanneredMare")));
+    assert!(!rt.trespass_in(cell("EmbershardMine01")));
+    assert!(rt.trespass_in(cell("WhiterunCarlottaValentiasHouse")));
+    // Asked again, the answer is the one kept.
+    let t = Instant::now();
+    for _ in 0..1000 {
+        assert!(rt.trespass_in(cell("WhiterunCarlottaValentiasHouse")));
+    }
+    eprintln!("trespass_in, kept: {:?} each", t.elapsed() / 1000);
+}
