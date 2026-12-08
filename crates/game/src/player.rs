@@ -53,6 +53,11 @@ pub enum Act {
     ReleaseLeft,
     /// Put the next spell known in the right hand.
     Spell,
+    /// Start or stop sneaking.
+    Sneak,
+    /// Put the player behind the nearest living armed actor, looking at
+    /// its back (smoke runs of sneak attacks).
+    Behind,
 }
 
 impl std::str::FromStr for Act {
@@ -76,10 +81,13 @@ impl std::str::FromStr for Act {
             "castleft" => Act::CastLeft,
             "releaseleft" => Act::ReleaseLeft,
             "spell" => Act::Spell,
+            "sneak" => Act::Sneak,
+            "behind" => Act::Behind,
             _ => {
                 return Err(format!(
                     "`{s}`: not one of attack, power, block, unblock, draw, loose, weapon, face, \
-                     provoke, meet, torch, cast, release, castleft, releaseleft, spell"
+                     provoke, meet, torch, cast, release, castleft, releaseleft, spell, sneak, \
+                     behind"
                 ));
             }
         })
@@ -96,6 +104,22 @@ pub fn parse_act(s: &str) -> Result<(u64, Act), String> {
         .parse()
         .map_err(|_| format!("`{frame}`: not a frame number"))?;
     Ok((frame, act.trim().parse()?))
+}
+
+/// `FACTION:GOLD` of `--bounty`: a faction's editor id and the gold.
+pub fn parse_bounty(s: &str) -> Result<(String, u32), String> {
+    let (name, gold) = s
+        .rsplit_once(':')
+        .ok_or_else(|| format!("`{s}`: expected FACTION:GOLD"))?;
+    let gold = gold
+        .trim()
+        .parse()
+        .map_err(|_| format!("`{gold}`: not an amount of gold"))?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(format!("`{s}`: no faction"));
+    }
+    Ok((name.to_owned(), gold))
 }
 
 /// `EDID[:COUNT]` of `--give`: an editor id and how many (1 by default,
@@ -118,29 +142,31 @@ pub fn parse_give(s: &str) -> Result<(String, u32), String> {
     Ok((name.to_owned(), count))
 }
 
-/// The weapon, armor or ammunition with this editor id
+/// The weapon, armor, ammunition or other item (`MISC`) with this editor id
 /// (case-insensitive). Reads the records of those types: for the start
 /// of a run, not a frame.
 pub fn find_item(world: &World<'_>, edid: &str) -> Option<GlobalFormId> {
-    [*b"WEAP", *b"ARMO", *b"AMMO"].into_iter().find_map(|sig| {
-        world.ids_with_signature(sig).into_iter().find(|&id| {
-            world
-                .with_record(id, |_, body| {
-                    // The editor id is a record's first field.
-                    let d = body.data();
-                    d.len() >= 6 && &d[..4] == b"EDID" && {
-                        let n = usize::from(u16::from_le_bytes([d[4], d[5]]));
-                        d.get(6..6 + n).is_some_and(|name| {
-                            name.strip_suffix(&[0])
-                                .unwrap_or(name)
-                                .eq_ignore_ascii_case(edid.as_bytes())
-                        })
-                    }
-                })
-                .and_then(Result::ok)
-                .unwrap_or(false)
+    [*b"WEAP", *b"ARMO", *b"AMMO", *b"MISC"]
+        .into_iter()
+        .find_map(|sig| {
+            world.ids_with_signature(sig).into_iter().find(|&id| {
+                world
+                    .with_record(id, |_, body| {
+                        // The editor id is a record's first field.
+                        let d = body.data();
+                        d.len() >= 6 && &d[..4] == b"EDID" && {
+                            let n = usize::from(u16::from_le_bytes([d[4], d[5]]));
+                            d.get(6..6 + n).is_some_and(|name| {
+                                name.strip_suffix(&[0])
+                                    .unwrap_or(name)
+                                    .eq_ignore_ascii_case(edid.as_bytes())
+                            })
+                        }
+                    })
+                    .and_then(Result::ok)
+                    .unwrap_or(false)
+            })
         })
-    })
 }
 
 /// The weapon to change to from the one equipped: the next weapon
@@ -326,6 +352,8 @@ mod tests {
             ("castleft", Act::CastLeft),
             ("releaseleft", Act::ReleaseLeft),
             ("spell", Act::Spell),
+            ("sneak", Act::Sneak),
+            ("behind", Act::Behind),
         ] {
             assert_eq!(parse_act(&format!("7:{name}")), Ok((7, act)));
         }
@@ -333,6 +361,13 @@ mod tests {
         assert!(parse_act("x:attack").is_err());
         assert!(parse_act("-1:attack").is_err());
         assert!(parse_act("3:dance").is_err());
+        assert_eq!(
+            parse_bounty("CrimeFactionWhiterun: 40"),
+            Ok(("CrimeFactionWhiterun".to_owned(), 40))
+        );
+        assert!(parse_bounty("CrimeFactionWhiterun").is_err());
+        assert!(parse_bounty(":40").is_err());
+        assert!(parse_bounty("X:-1").is_err());
         assert_eq!(parse_give("IronSword"), Ok(("IronSword".into(), 1)));
         assert_eq!(parse_give("IronArrow:40"), Ok(("IronArrow".into(), 40)));
         assert!(parse_give("IronArrow:0").is_err());
