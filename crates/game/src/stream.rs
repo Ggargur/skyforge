@@ -43,6 +43,9 @@ pub struct StreamConfig {
     pub min_speed: f32,
     /// Loads queued on the workers at once.
     pub max_in_flight: usize,
+    /// Place landscape grass in the cells loaded (none by default: headless
+    /// runs and tests do not need it).
+    pub grass: Option<sky_world::grass::GrassSettings>,
 }
 
 impl StreamConfig {
@@ -65,6 +68,7 @@ impl Default for StreamConfig {
             unload_distance: 4,
             min_speed: 50.0,
             max_in_flight: 8,
+            grass: None,
         }
     }
 }

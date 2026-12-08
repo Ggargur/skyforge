@@ -270,6 +270,8 @@ pub(crate) struct State {
     /// References flipped by Enable/Disable that the runtime has not yet
     /// looked at for `OnLoad`/`OnUnload`.
     pub(crate) flipped: Vec<GlobalFormId>,
+    /// The sky's weather (`weather.rs`).
+    pub(crate) weather: crate::weather::WeatherData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -328,6 +330,7 @@ impl State {
             paused: HashSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),
+            weather: Default::default(),
         }
     }
 

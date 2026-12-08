@@ -20,8 +20,11 @@ use sky_loadorder::GlobalFormId;
 use sky_render::terrain::{
     TerrainInput, TerrainLayer, TerrainMesh, TerrainQuadInput, TerrainTexture, build_terrain,
 };
-use sky_render::{Instance, Lighting, PointLight, WaterPlane};
+use sky_render::{
+    GrassBatch, GrassInstance, GrassMesh, Instance, Lighting, PointLight, WaterPlane,
+};
 use sky_vfs::Vfs;
+use sky_world::grass::{GrassCell, GrassSettings};
 use sky_world::{LandTexture, Landscape, World};
 
 use crate::adapt::{self, CellRef};
@@ -66,6 +69,57 @@ pub fn terrain_input(land: &Landscape, grid: Grid) -> Option<TerrainInput> {
     })
 }
 
+/// Sway speed (radians per second) of a grass with `GRAS` wave period
+/// `period`. The period's unit is not documented; reading it as frames at
+/// 60 per second gives vanilla grass a cycle of 1 to 10 seconds.
+/// UNVERIFIED.
+pub fn grass_wave_rate(period: f32) -> f32 {
+    if period > 0.0 {
+        std::f32::consts::TAU * 60.0 / period
+    } else {
+        0.0
+    }
+}
+
+/// A cell's placed grass as the renderer's instances, one batch per model
+/// (grasses sharing a model share a batch). `None` without grass.
+pub fn grass_mesh(cell: &GrassCell) -> Option<GrassMesh> {
+    let mut batches: Vec<GrassBatch> = Vec::new();
+    // Grass type to batch.
+    let slots: Vec<usize> = cell
+        .types
+        .iter()
+        .map(|t| {
+            batches
+                .iter()
+                .position(|b| b.model == t.model)
+                .unwrap_or_else(|| {
+                    batches.push(GrassBatch {
+                        model: t.model.clone(),
+                        instances: Vec::new(),
+                    });
+                    batches.len() - 1
+                })
+        })
+        .collect();
+    for i in &cell.instances {
+        let t = usize::from(i.grass);
+        let (Some(&slot), Some(ty)) = (slots.get(t), cell.types.get(t)) else {
+            continue;
+        };
+        batches[slot].instances.push(GrassInstance::new(
+            i.position,
+            i.yaw,
+            [i.scale[0], i.scale[2]],
+            grass_wave_rate(ty.data.wave_period),
+            i.up,
+            i.phase - std::f32::consts::PI,
+            i.color,
+        ));
+    }
+    GrassMesh::new(batches)
+}
+
 /// One exterior cell ready for the renderer.
 #[derive(Debug, Clone, Default)]
 pub struct LoadedCell {
@@ -73,6 +127,8 @@ pub struct LoadedCell {
     pub instances: Vec<Instance>,
     pub lights: Vec<PointLight>,
     pub terrain: Option<TerrainMesh>,
+    /// The landscape's grass, when the load placed it.
+    pub grass: Option<GrassMesh>,
     /// The cell's water plane, when it has water that can show.
     pub water: Option<WaterPlane>,
     /// Highest landscape point, for placing the camera.
@@ -97,9 +153,28 @@ pub fn load_cell_with_refs(
     y: i32,
     with_refs: bool,
 ) -> Result<LoadedCell> {
+    load_cell_full(world, ws, x, y, with_refs, None)
+}
+
+/// [`load_cell_with_refs`], placing the landscape's grass too when
+/// `grass` is set.
+pub fn load_cell_full(
+    world: &World<'_>,
+    ws: GlobalFormId,
+    x: i32,
+    y: i32,
+    with_refs: bool,
+    grass: Option<&GrassSettings>,
+) -> Result<LoadedCell> {
     let Some(cell) = world.exterior(ws, x, y)? else {
         return Ok(LoadedCell::default());
     };
+    // A worldspace flagged "No Grass" (walled cities) grows none.
+    let grass = grass.filter(|_| !world.worldspace_no_grass(ws));
+    let grass = grass.zip(cell.land.as_ref()).and_then(|(settings, land)| {
+        let water = cell.scene.water.map(|w| w.height);
+        grass_mesh(&world.cell_grass(land, (x, y), water, settings))
+    });
     let terrain = cell
         .land
         .as_ref()
@@ -145,6 +220,7 @@ pub fn load_cell_with_refs(
         instances,
         lights,
         terrain,
+        grass,
         max_height,
         refs,
     })
@@ -289,7 +365,8 @@ impl ExteriorStream {
     ) -> ExteriorStream {
         let streamer = CellStreamer::new(cfg, threads, move |x, y| {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                load_cell_with_refs(&world, ws, x, y, scripted).map_err(|e| format!("{e:#}"))
+                load_cell_full(&world, ws, x, y, scripted, cfg.grass.as_ref())
+                    .map_err(|e| format!("{e:#}"))
             }))
             .unwrap_or_else(|_| Err("cell loader panicked".to_owned()));
             ((x, y), r)
@@ -468,6 +545,9 @@ impl ExteriorStream {
         if let Some(w) = &c.water {
             scene.add_water(terrain_key(g), w.clone());
         }
+        if let Some(grass) = &c.grass {
+            scene.add_grass(terrain_key(g), grass.clone());
+        }
         match host {
             Some(h) => h.cell_loaded(CellKey::Grid(g), c.refs.clone()),
             None => scene.add_instances(c.instances.clone()),
@@ -542,6 +622,7 @@ impl ExteriorStream {
     ) {
         scene.remove_terrain(terrain_key(g));
         scene.remove_water(terrain_key(g));
+        scene.remove_grass(terrain_key(g));
         if let Some(h) = host {
             h.cell_unloaded(CellKey::Grid(g));
             if forget {

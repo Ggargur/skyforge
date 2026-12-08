@@ -347,6 +347,7 @@ mod snapshot;
 mod sound;
 mod state;
 mod summary;
+mod weather;
 
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
@@ -369,6 +370,9 @@ pub use snapshot::{
 pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
+pub use weather::{
+    SKY_MODE_DOME_ONLY, SKY_MODE_FULL, SKY_MODE_INTERIOR, SKY_MODE_NONE, WeatherState,
+};
 
 /// Instructions the runtime lets the VM run between passes over its
 /// command queue.

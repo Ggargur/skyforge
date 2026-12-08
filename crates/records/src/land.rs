@@ -227,6 +227,8 @@ impl<'a> RecordView<'a> for Ltex<'a> {
 
 /// `WRLD` `DATA` flag: the worldspace has no landscape.
 pub const WRLD_NO_LANDSCAPE: u8 = 0x10;
+/// `WRLD` `DATA` flag "No Grass" (UESP): the worldspace grows no grass.
+pub const WRLD_NO_GRASS: u8 = 0x80;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Wrld<'a> {

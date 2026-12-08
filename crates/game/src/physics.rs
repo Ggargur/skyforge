@@ -459,6 +459,14 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.remove_water(key);
     }
 
+    fn add_grass(&mut self, key: u64, grass: sky_render::GrassMesh) {
+        self.scene.add_grass(key, grass);
+    }
+
+    fn remove_grass(&mut self, key: u64) {
+        self.scene.remove_grass(key);
+    }
+
     fn model_bounds(&self, model: &str) -> Option<Aabb> {
         self.scene.model_bounds(model)
     }

@@ -1,4 +1,5 @@
-//! Typed views for climates (`CLMT`) and weathers (`WTHR`).
+//! Typed views for climates (`CLMT`), weathers (`WTHR`) and precipitation
+//! (`SPGD`).
 //!
 //! Layouts follow the public UESP pages (`Skyrim Mod:Mod File Format/CLMT`
 //! and `/WTHR`) and xEdit's definitions; the sizes handled are the ones the
@@ -393,6 +394,80 @@ impl<'a> RecordView<'a> for Wthr<'a> {
                 b"LNAM" => v.max_cloud_layers = Some(parse(d, |c| c.u32())?),
                 b"NAM1" => v.disabled_cloud_layers = Some(parse(d, |c| c.u32())?),
                 b"SNAM" => v.sounds.push(parse(d, |c| Ok((c.form()?, c.u32()?)))?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `SPGD` `DATA` type: rain (streaks falling straight) or snow (flakes
+/// that drift and spin).
+pub const PRECIPITATION_RAIN: u32 = 0;
+pub const PRECIPITATION_SNOW: u32 = 1;
+
+/// `SPGD` `DATA` (xEdit's "Shader Particle Geometry"): 40 bytes in the
+/// oldest records, 48 with the box size and density.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ParticleData {
+    /// Fall speed, units per second.
+    pub gravity_velocity: f32,
+    pub rotation_velocity: f32,
+    pub particle_size: [f32; 2],
+    pub center_offset_min: f32,
+    pub center_offset_max: f32,
+    /// Degrees.
+    pub initial_rotation_range: f32,
+    /// Sub-images of the texture, across and down.
+    pub subtextures: [u32; 2],
+    /// [`PRECIPITATION_RAIN`] or [`PRECIPITATION_SNOW`].
+    pub kind: u32,
+    /// Side of the box around the camera the particles fill.
+    pub box_size: Option<u32>,
+    pub particle_density: Option<f32>,
+}
+
+/// `SPGD`: the particles of a weather's precipitation (`WTHR` `MNAM`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Spgd<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub data: Option<ParticleData>,
+    /// `ICON`: the particle texture.
+    pub texture: Option<Cow<'a, str>>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Spgd<'a> {
+    const SIGNATURE: [u8; 4] = *b"SPGD";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Spgd, b"SPGD", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"ICON" => v.texture = Some(text(d)),
+                b"DATA" => {
+                    check_size(d, &[40, 48])?;
+                    v.data = Some(parse(d, |c| {
+                        let mut p = ParticleData {
+                            gravity_velocity: c.f32()?,
+                            rotation_velocity: c.f32()?,
+                            particle_size: [c.f32()?, c.f32()?],
+                            center_offset_min: c.f32()?,
+                            center_offset_max: c.f32()?,
+                            initial_rotation_range: c.f32()?,
+                            subtextures: [c.u32()?, c.u32()?],
+                            kind: c.u32()?,
+                            ..ParticleData::default()
+                        };
+                        if c.remaining() > 0 {
+                            p.box_size = Some(c.u32()?);
+                            p.particle_density = Some(c.f32()?);
+                        }
+                        Ok(p)
+                    })?);
+                }
                 _ => return Ok(false),
             }
             Ok(true)
