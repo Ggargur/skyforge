@@ -178,6 +178,8 @@ pub struct NpcInfo {
     pub factions: Vec<(GlobalFormId, i8)>,
     /// `ZNAM` combat style.
     pub combat_style: Option<GlobalFormId>,
+    /// `SPLO`: the spells, powers and abilities it has.
+    pub spells: Vec<GlobalFormId>,
 }
 
 /// A `RACE`, reduced.
@@ -207,6 +209,8 @@ pub struct RaceInfo {
     /// `DATA`: starting attributes, regeneration, skill boosts, unarmed
     /// damage and reach.
     pub data: Option<sky_records::actors::RaceData>,
+    /// `SPLO`: the abilities and powers of the race.
+    pub spells: Vec<GlobalFormId>,
 }
 
 /// An `ARMO`, reduced.
@@ -273,6 +277,8 @@ pub enum Form {
     Weapon(WeaponInfo),
     Ammo(AmmoInfo),
     Projectile(ProjectileInfo),
+    /// A `CSTY`'s general data.
+    CombatStyle(sky_records::magic::CombatStyleGeneral),
 }
 
 /// A `WEAP`, reduced to what equipping and fighting with it need.
@@ -302,7 +308,14 @@ pub struct WeaponInfo {
     /// weapon.
     pub range_min: f32,
     pub range_max: f32,
+    /// `EITM`: its enchantment (`ENCH`).
+    pub enchantment: Option<GlobalFormId>,
+    /// `EAMT`: the charge it holds.
+    pub charge: u16,
 }
+
+/// `WEAP` animation type of a staff.
+pub const ANIM_STAFF: u8 = 8;
 
 /// `WEAP` animation type of a bow.
 pub const ANIM_BOW: u8 = 7;
@@ -1214,6 +1227,15 @@ impl World<'_> {
                         .collect(),
                 }
             };
+            // `SPLO` entries, which the views leave raw.
+            let spells = || -> Vec<GlobalFormId> {
+                sky_esp::Subrecords::new(body.data())
+                    .filter_map(std::result::Result::ok)
+                    .filter(|s| s.signature.0 == *b"SPLO")
+                    .filter_map(|s| <[u8; 4]>::try_from(s.data).ok())
+                    .filter_map(|b| resolve(FormRef(u32::from_le_bytes(b))))
+                    .collect()
+            };
             let model = |m: &Option<std::borrow::Cow<'_, str>>| {
                 m.as_deref()
                     .filter(|p| !p.trim().is_empty())
@@ -1254,6 +1276,7 @@ impl World<'_> {
                             .filter_map(|m| Some((resolve(m.faction)?, m.rank)))
                             .collect(),
                         combat_style: n.combat_style.and_then(resolve),
+                        spells: spells(),
                     })
                 }
                 b"HDPT" => {
@@ -1320,6 +1343,7 @@ impl World<'_> {
                             resolve(k).and_then(|k| self.edid_of(k)).as_deref() == Some("Vampire")
                         }),
                         data: r.data,
+                        spells: spells(),
                     })
                 }
                 b"ARMO" => {
@@ -1373,6 +1397,8 @@ impl World<'_> {
                         crit_damage: w.crit.map_or(0, |c| c.damage),
                         range_min: st.range_min,
                         range_max: st.range_max,
+                        enchantment: w.enchantment.and_then(resolve),
+                        charge: w.enchantment_amount.unwrap_or(0),
                     })
                 }
                 b"AMMO" => {
@@ -1400,6 +1426,11 @@ impl World<'_> {
                         lifetime: d.lifetime,
                     })
                 }
+                b"CSTY" => Form::CombatStyle(
+                    decode::<sky_records::Csty>(body)?
+                        .general
+                        .unwrap_or_default(),
+                ),
                 _ => return None,
             })
         })?
