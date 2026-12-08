@@ -1314,7 +1314,12 @@ mod tests {
         let world = sky_world::testutil::doors_world().expect("world");
         let cell = GlobalFormId::new(0, 0x10);
         let id = |n| GlobalFormId::new(0, n);
-        let mut d = AiDriver::new(AiConfig::default());
+        // No time budget: a slow machine must not defer the one tick this
+        // test looks at.
+        let mut d = AiDriver::new(AiConfig {
+            budget: std::time::Duration::from_secs(3600),
+            ..AiConfig::default()
+        });
         let wait = Package {
             id: id(0x50),
             edid: "Wait".into(),
