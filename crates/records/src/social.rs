@@ -26,6 +26,41 @@ pub struct FactionRelation {
     pub reaction: u32,
 }
 
+/// `FACT` `DATA` flags (UESP "Skyrim Mod:Mod File Format/FACT").
+pub const FACT_HIDDEN_FROM_PC: u32 = 0x1;
+pub const FACT_SPECIAL_COMBAT: u32 = 0x2;
+/// The faction keeps a bounty on the player.
+pub const FACT_TRACK_CRIME: u32 = 0x40;
+pub const FACT_IGNORE_MURDER: u32 = 0x80;
+pub const FACT_IGNORE_ASSAULT: u32 = 0x100;
+pub const FACT_IGNORE_STEALING: u32 = 0x200;
+pub const FACT_IGNORE_TRESPASS: u32 = 0x400;
+/// Crimes against its members are not reported.
+pub const FACT_DO_NOT_REPORT: u32 = 0x800;
+/// The crime gold values are the game settings', not `CRVA`'s.
+pub const FACT_CRIME_GOLD_DEFAULTS: u32 = 0x1000;
+pub const FACT_IGNORE_PICKPOCKET: u32 = 0x2000;
+pub const FACT_VENDOR: u32 = 0x4000;
+pub const FACT_CAN_BE_OWNER: u32 = 0x8000;
+pub const FACT_IGNORE_WEREWOLF: u32 = 0x1_0000;
+
+/// `FACT` `CRVA`: what its guards do and what each crime costs. 12
+/// bytes in old records, 16 with the steal multiplier, 20 with the
+/// escape and werewolf values (UESP).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CrimeValues {
+    pub arrest: bool,
+    pub attack_on_sight: bool,
+    pub murder: u16,
+    pub assault: u16,
+    pub trespass: u16,
+    pub pickpocket: u16,
+    /// Share of a stolen item's value.
+    pub steal_multiplier: Option<f32>,
+    pub escape: Option<u16>,
+    pub werewolf: Option<u16>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Fact<'a> {
     pub form_id: u32,
@@ -33,6 +68,21 @@ pub struct Fact<'a> {
     /// `DATA` flags (4 bytes in SSE).
     pub flags: Option<u32>,
     pub relations: Vec<FactionRelation>,
+    /// `CRVA`.
+    pub crime: Option<CrimeValues>,
+    /// `JAIL`: the marker the player is put at when released from jail
+    /// (outside it, in vanilla).
+    pub jail_marker: Option<FormRef>,
+    /// `WAIT`: where followers wait.
+    pub wait_marker: Option<FormRef>,
+    /// `STOL`: the container stolen goods go to.
+    pub stolen_goods: Option<FormRef>,
+    /// `PLCN`: the container the player's things go to in jail.
+    pub player_inventory: Option<FormRef>,
+    /// `CRGR`: a list of factions that share the crime faction.
+    pub crime_group: Option<FormRef>,
+    /// `JOUT`: what a prisoner wears.
+    pub jail_outfit: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -52,6 +102,35 @@ impl<'a> RecordView<'a> for Fact<'a> {
                         reaction: c.u32()?,
                     })
                 })?),
+                b"CRVA" => {
+                    check_size(d, &[12, 16, 20])?;
+                    v.crime = Some(parse(d, |c| {
+                        let mut cv = CrimeValues {
+                            arrest: c.u8()? != 0,
+                            attack_on_sight: c.u8()? != 0,
+                            murder: c.u16()?,
+                            assault: c.u16()?,
+                            trespass: c.u16()?,
+                            pickpocket: c.u16()?,
+                            ..CrimeValues::default()
+                        };
+                        c.skip(2)?;
+                        if c.remaining() >= 4 {
+                            cv.steal_multiplier = Some(c.f32()?);
+                        }
+                        if c.remaining() >= 4 {
+                            cv.escape = Some(c.u16()?);
+                            cv.werewolf = Some(c.u16()?);
+                        }
+                        Ok(cv)
+                    })?);
+                }
+                b"JAIL" => v.jail_marker = Some(parse(d, |c| c.form())?),
+                b"WAIT" => v.wait_marker = Some(parse(d, |c| c.form())?),
+                b"STOL" => v.stolen_goods = Some(parse(d, |c| c.form())?),
+                b"PLCN" => v.player_inventory = Some(parse(d, |c| c.form())?),
+                b"CRGR" => v.crime_group = Some(parse(d, |c| c.form())?),
+                b"JOUT" => v.jail_outfit = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)

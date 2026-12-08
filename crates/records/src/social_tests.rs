@@ -59,7 +59,7 @@ fn fact_relations_and_flags_round_trip() {
             xnam(0x200, -5, 1),
             xnam(0x201, 0, 2),
             sub(b"DATA", &u32s(&[0x4])),
-            sub(b"CRVA", &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+            sub(b"CRVA", &[1, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
         ],
     );
     let b = body(&bytes);
@@ -71,9 +71,70 @@ fn fact_relations_and_flags_round_trip() {
     assert_eq!(f.relations[0].modifier, -5);
     assert_eq!(f.relations[0].reaction, REACTION_ENEMY);
     assert_eq!(f.relations[1].reaction, REACTION_ALLY);
-    assert_eq!(f.unknown.len(), 2, "FULL and CRVA stay raw");
+    assert_eq!(f.unknown.len(), 1, "FULL stays raw");
+    // The 12-byte form: no steal multiplier, escape or werewolf value.
+    let c = f.crime.expect("crime values");
+    assert!(c.arrest && !c.attack_on_sight);
+    assert_eq!(
+        (c.murder, c.assault, c.trespass, c.pickpocket),
+        (0x0403, 0x0605, 0x0807, 0x0a09)
+    );
+    assert_eq!(
+        (c.steal_multiplier, c.escape, c.werewolf),
+        (None, None, None)
+    );
     assert_eq!(f.subrecords_raw(), b.data());
     assert!(matches!(decode(b, false), Ok(Some(Typed::Fact(_)))));
+}
+
+/// A crime faction as the holds have them: the flags, the 20-byte crime
+/// values and the markers.
+#[test]
+fn fact_crime_values_and_markers() {
+    use crate::social::{FACT_CAN_BE_OWNER, FACT_TRACK_CRIME};
+    let mut crva = vec![1u8, 1];
+    for v in [1000u16, 40, 5, 25, 0] {
+        crva.extend(v.to_le_bytes());
+    }
+    crva.extend(0.5f32.to_le_bytes());
+    crva.extend(100u16.to_le_bytes());
+    crva.extend(1000u16.to_le_bytes());
+    let bytes = rec(
+        b"FACT",
+        0x100,
+        &[
+            sub(b"EDID", &zs("CrimeFactionWhiterun")),
+            sub(b"DATA", &u32s(&[FACT_TRACK_CRIME | FACT_CAN_BE_OWNER])),
+            sub(b"JAIL", &u32s(&[0x500])),
+            sub(b"WAIT", &u32s(&[0x501])),
+            sub(b"STOL", &u32s(&[0x502])),
+            sub(b"PLCN", &u32s(&[0x503])),
+            sub(b"CRGR", &u32s(&[0x504])),
+            sub(b"JOUT", &u32s(&[0x505])),
+            sub(b"CRVA", &crva),
+        ],
+    );
+    let b = body(&bytes);
+    let f = Fact::decode(b, false).expect("fact");
+    let c = f.crime.expect("crime values");
+    assert!(c.arrest && c.attack_on_sight);
+    assert_eq!(
+        (c.murder, c.assault, c.trespass, c.pickpocket),
+        (1000, 40, 5, 25)
+    );
+    assert_eq!(c.steal_multiplier, Some(0.5));
+    assert_eq!((c.escape, c.werewolf), (Some(100), Some(1000)));
+    assert_eq!(f.jail_marker, Some(FormRef(0x500)));
+    assert_eq!(f.wait_marker, Some(FormRef(0x501)));
+    assert_eq!(f.stolen_goods, Some(FormRef(0x502)));
+    assert_eq!(f.player_inventory, Some(FormRef(0x503)));
+    assert_eq!(f.crime_group, Some(FormRef(0x504)));
+    assert_eq!(f.jail_outfit, Some(FormRef(0x505)));
+    assert!(f.unknown.is_empty());
+    assert_eq!(f.subrecords_raw(), b.data());
+    // A size nobody documents is an error, not a guess.
+    let bad = rec(b"FACT", 1, &[sub(b"CRVA", &[0; 14])]);
+    assert!(Fact::decode(body(&bad), false).is_err());
 }
 
 #[test]

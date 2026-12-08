@@ -60,6 +60,8 @@ pub const CELL_INTERIOR: u16 = 0x0001;
 /// or else the worldspace default height).
 pub const CELL_HAS_WATER: u16 = 0x0002;
 pub const CELL_NO_LOD_WATER: u16 = 0x0008;
+/// Anyone may be in the cell: being there is no trespass.
+pub const CELL_PUBLIC_AREA: u16 = 0x0020;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Cell<'a> {
@@ -80,6 +82,8 @@ pub struct Cell<'a> {
     pub acoustic_space: Option<FormRef>,
     /// `XCMO`: music type (`MUSC`).
     pub music: Option<FormRef>,
+    /// `XOWN`: who owns the cell (an `NPC_` or a `FACT`).
+    pub owner: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -115,6 +119,7 @@ impl<'a> RecordView<'a> for Cell<'a> {
                     })?);
                 }
                 b"XCLW" => v.water_height = Some(parse(d, |c| c.f32())?),
+                b"XOWN" => v.owner = Some(parse(d, |c| c.form())?),
                 b"XCWT" => v.water_type = Some(parse(d, |c| c.form())?),
                 b"XCLR" => v.regions = decode_form_array(d)?,
                 b"XCAS" => v.acoustic_space = Some(parse(d, |c| c.form())?),
