@@ -204,6 +204,24 @@ fn text_field_extensions(a: &mut Asm) {
         .op(POP);
 }
 
+/// Scaleform's per-controller focus groups on `Selection`, as one
+/// controller in group 0. `gfx.managers.FocusHandler` routes a key to the
+/// focused clip's `handleInput` through the group of the controller that
+/// pressed it; without these it finds no focus and drops every key.
+fn selection_extensions(a: &mut Asm) {
+    for (name, value) in [
+        ("getControllerFocusGroup", 0),
+        ("getControllerMaskByFocusGroup", 1),
+    ] {
+        let mut body = Asm::default();
+        body.push_int(value).op(RETURN);
+        a.var("Selection")
+            .push_str(name)
+            .function(&[], &body.0)
+            .op(SET_MEMBER);
+    }
+}
+
 /// `Stage.<name> = {x, y, width, height}`.
 fn stage_rect(a: &mut Asm, name: &str, r: (i32, i32, i32, i32)) {
     a.var("Stage").push_str(name);
@@ -233,6 +251,7 @@ pub fn init_action_tag(movie: (i32, i32), safe: (i32, i32)) -> Vec<u8> {
     a.function(&["objPath", "member", "value"], &set_body())
         .add_callback(SET);
     text_field_extensions(&mut a);
+    selection_extensions(&mut a);
     a.0.push(0); // ActionEndFlag
     // The sprite id an init action is for: none in particular.
     let mut data = 0u16.to_le_bytes().to_vec();

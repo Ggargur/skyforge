@@ -258,6 +258,42 @@ impl FontLibrary {
         self.movie(|alias| names.iter().any(|n| n == alias))
     }
 
+    /// The tags defining the fonts exported as `assets`' names, each under
+    /// the id given with it and exported under that name (text formats
+    /// name the alias, `$EverywhereBoldFont`): what a movie importing
+    /// them from `gfxfontlib.swf` gets in place of the import. Names no
+    /// font has are left out.
+    pub fn inline(&self, assets: &[(u16, String)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut exported: Vec<(u16, &str)> = Vec::new();
+        for (id, name) in assets {
+            let Some((font, _)) = self.export_ids.iter().find(|(_, a)| a == name) else {
+                continue;
+            };
+            exported.push((*id, name));
+            for (_, t) in self.font_tags.iter().filter(|(f, _)| f == font) {
+                // `t` is a whole tag (long header): code and data.
+                let Some(&[a, b]) = t.get(..2) else { continue };
+                let code = u16::from_le_bytes([a, b]) >> 6;
+                if let Some(data) = t.get(6..)
+                    && let Some(retagged) = retag(code, *id, data)
+                {
+                    out.extend_from_slice(&retagged);
+                }
+            }
+        }
+        if !exported.is_empty() {
+            let mut export = (exported.len() as u16).to_le_bytes().to_vec();
+            for (id, name) in exported {
+                export.extend_from_slice(&id.to_le_bytes());
+                export.extend_from_slice(name.as_bytes());
+                export.push(0);
+            }
+            out.extend_from_slice(&tag(TAG_EXPORT_ASSETS, &export));
+        }
+        out
+    }
+
     fn movie(&self, wanted: impl Fn(&str) -> bool) -> Vec<u8> {
         let exports: Vec<&(u16, String)> =
             self.export_ids.iter().filter(|(_, a)| wanted(a)).collect();
