@@ -221,6 +221,7 @@ fn expected_damage(
             };
             base * (0.05 + b / 100.0 * 0.2)
         }
+        BlowKind::Spell => unreachable!("no one casts here"),
         BlowKind::Shot => {
             let (bow, ammo) = attacker.appearance.ranged.as_ref().expect("a bow");
             let skill = f.rt.actor_value(attacker.reference, "Marksman").unwrap();
@@ -1295,4 +1296,128 @@ fn the_skeleton_has_the_nodes_weapons_hang_from() {
             );
         }
     }
+}
+
+/// Firebolt over the real records: the player charges and casts it, it
+/// flies as its `PROJ` and burns the bandit for the spell's 25 points;
+/// the bandit, taught the spell, casts it back.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_and_a_bandit_cast_firebolt() {
+    use sky_game::combat::{BlowKind, NoCast};
+    use sky_runtime::magic::HAND_RIGHT;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    let t = Instant::now();
+    let item = f.rt.find_magic_item("Firebolt").expect("Firebolt");
+    eprintln!(
+        "Firebolt found in {:.2?} (the lookups were read at startup)",
+        t.elapsed()
+    );
+    assert!(t.elapsed() < Duration::from_millis(5));
+    let proj =
+        f.rt.spell_projectile(item.projectile().expect("a projectile"))
+            .expect("PROJ");
+    let cost = f.rt.spell_cost(me, &item);
+    let magnitude = item.effects[0].magnitude;
+    eprintln!(
+        "Firebolt: {magnitude} fire, {cost:.1} magicka for the player ({:.1} base), charge {:.2} s, \
+         projectile {:.0} units/s gravity {}",
+        item.base_cost(),
+        item.charge_time,
+        proj.speed,
+        proj.gravity
+    );
+    assert_eq!(magnitude, 25.0);
+    assert!(
+        f.driver
+            .combat
+            .player_equip_spell(&mut f.rt, HAND_RIGHT, item.id)
+    );
+    f.tick();
+    let before = f.rt.actor_value(me, "Magicka").unwrap();
+    assert!(before >= cost, "{before} magicka");
+    let eye = f.player + Vec3::Z * 96.0;
+    let chest = |f: &Fight| f.driver.ai.actor(bandit).expect("bandit").feet() + Vec3::Z * 90.0;
+    assert_eq!(f.driver.combat.player_cast(&f.rt, HAND_RIGHT), Ok(item.id));
+    f.tick();
+    let release = |f: &mut Fight| {
+        let dir = chest(f) - eye;
+        f.driver
+            .player_cast_release(&mut f.rt, None, f.player, eye, dir, HAND_RIGHT)
+    };
+    if item.charge_time > 2.0 * DT {
+        assert_eq!(release(&mut f), Err(NoCast::TooSoon));
+        assert_eq!(f.driver.combat.player_cast(&f.rt, HAND_RIGHT), Ok(item.id));
+    }
+    for _ in 0..((item.charge_time + 0.05) / DT) as usize {
+        f.tick();
+    }
+    let health = f.rt.actor_value(bandit, "Health").unwrap();
+    let report = release(&mut f).expect("it goes");
+    assert!((report.cost - cost).abs() < 1e-3);
+    let after = f.rt.actor_value(me, "Magicka").unwrap();
+    assert!((before - after - cost).abs() < 0.5, "{before} -> {after}");
+    let distance = (chest(&f) - eye).length();
+    let mut flown = 0;
+    let mut hit = None;
+    for _ in 0..(8.0 / DT) as usize {
+        f.tick();
+        flown += 1;
+        if let Some(b) = f.driver.combat.take_blows().into_iter().next() {
+            hit = Some(b);
+            break;
+        }
+    }
+    let b = hit.expect("the bolt hit the bandit");
+    let resist = f.rt.actor_value(bandit, "FireResist").unwrap_or(0.0)
+        + f.rt.actor_value(bandit, "MagicResist").unwrap_or(0.0);
+    eprintln!(
+        "bolt: {distance:.0} units in {:.2} s; {b:?}; the bandit resists {resist}",
+        flown as f32 * DT
+    );
+    assert_eq!(
+        (b.attacker, b.target, b.kind),
+        (me, bandit, BlowKind::Spell)
+    );
+    assert_eq!(resist, 0.0, "a bandit without resistances");
+    assert!((b.damage - 25.0).abs() < 1e-3);
+    // The burning that follows is the same effect's, if it has a duration.
+    let lost = health - f.rt.actor_value(bandit, "Health").unwrap();
+    assert!((lost - 25.0).abs() < 1.0, "{lost}");
+    let want = distance / proj.speed;
+    assert!((flown as f32 * DT - want).abs() < 0.1, "flight {want} s");
+    f.tick();
+    assert_eq!(f.rt.combat_target(bandit), Some(me));
+
+    // The bandit learns it and has the magicka: it casts it back.
+    assert!(f.rt.add_spell(bandit, item.id));
+    f.rt.set_actor_value(bandit, "Magicka", 200.0);
+    f.driver.combat.loaded();
+    f.driver.combat.start(bandit, me);
+    f.rt.set_actor_value(me, "Health", 1000.0);
+    let health = f.rt.actor_value(me, "Health").unwrap();
+    let mut hit = None;
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        if let Some(b) = f
+            .driver
+            .combat
+            .take_blows()
+            .into_iter()
+            .find(|b| b.target == me)
+        {
+            hit = Some(b);
+            break;
+        }
+    }
+    let b = hit.expect("the bandit's bolt hit the player");
+    eprintln!("the bandit's bolt: {b:?}");
+    assert_eq!((b.attacker, b.kind), (bandit, BlowKind::Spell));
+    assert!((b.damage - 25.0).abs() < 1e-3, "adept: as written");
+    assert!((health - f.rt.actor_value(me, "Health").unwrap() - 25.0).abs() < 1.0);
+    assert!(f.rt.actor_value(bandit, "Magicka").unwrap() < 200.0);
 }

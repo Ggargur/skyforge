@@ -1,0 +1,836 @@
+//! Casting in the game: the player's and the NPCs' spells, how they
+//! reach their targets, weapon enchantments, staves and poisons, and what
+//! paralysis, calm and fear do to a fight. Synthetic records
+//! ([`sky_world::magic_fixture`]).
+
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_ai::{ActorSpec, AiConfig, GameTime};
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_game::ai::{AiDriver, AiFrame};
+use sky_game::boot::GameLog;
+use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
+use sky_game::inventory::equip;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::MemorySource;
+use sky_physics::PlayerConfig;
+use sky_runtime::Runtime;
+use sky_runtime::magic::{Cast, FEET, HAND_LEFT, HAND_RIGHT};
+use sky_world::World;
+use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
+use sky_world::magic_fixture as mx;
+use sky_world::testutil::{self as fx, doors_plugin, world_of};
+
+const DT: f32 = 1.0 / 60.0;
+
+const SWORD: u32 = 0x800;
+/// A sword with [`mx::FIRE_ENCHANTMENT`] and 35 charge.
+const FIRE_SWORD: u32 = 0x801;
+/// A staff of [`mx::STAFF_ENCHANTMENT`] with 50 charge.
+const STAFF: u32 = 0x802;
+/// Target location: 30 fire damage within 10 feet of where it lands, as
+/// far as its effect's projectile reaches.
+const BLAST: u32 = 0x1900;
+const BLAST_RANGE: f32 = mx::FLAME_RANGE;
+
+/// A form of `Magic.esp`, the second plugin.
+fn id(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local)
+}
+
+fn weap(id: u32, edid: &str, anim: u8, damage: u16, enchantment: Option<(u32, u16)>) -> Vec<u8> {
+    let mut data = 25u32.to_le_bytes().to_vec();
+    data.extend(9.0f32.to_le_bytes());
+    data.extend(damage.to_le_bytes());
+    let mut dnam = vec![0u8; 100];
+    dnam[0] = anim;
+    dnam[4..8].copy_from_slice(&1.0f32.to_le_bytes());
+    dnam[8..12].copy_from_slice(&1.0f32.to_le_bytes());
+    dnam[76..80].copy_from_slice(&6u32.to_le_bytes());
+    let mut body = [
+        sub(b"EDID", &zstr(edid)),
+        sub(b"DATA", &data),
+        sub(b"DNAM", &dnam),
+    ]
+    .concat();
+    if let Some((e, charge)) = enchantment {
+        body.extend(sub(b"EITM", &e.to_le_bytes()));
+        body.extend(sub(b"EAMT", &charge.to_le_bytes()));
+    }
+    record(b"WEAP", 0, id, &body)
+}
+
+fn plugin() -> Vec<u8> {
+    let mut f = tes4(0, 0, &[], None);
+    f.extend(mx::magic_groups(None));
+    f.extend(group(
+        *b"WEAP",
+        0,
+        &[
+            weap(SWORD, "IronSword", 1, 7, None),
+            weap(
+                FIRE_SWORD,
+                "FireSword",
+                1,
+                7,
+                Some((mx::FIRE_ENCHANTMENT, 35)),
+            ),
+            weap(STAFF, "Staff", 8, 0, Some((mx::STAFF_ENCHANTMENT, 50))),
+        ]
+        .concat(),
+    ));
+    f.extend(group(
+        *b"SPEL",
+        0,
+        &mx::spel(
+            BLAST,
+            "Blast",
+            mx::Spit {
+                casting: 1,
+                delivery: 4,
+                range: BLAST_RANGE,
+                ..Default::default()
+            },
+            &[mx::effect(mx::FIRE_EFFECT, 30.0, 10, 0, &[])],
+        ),
+    ));
+    f
+}
+
+struct Arena {
+    world: Arc<World<'static>>,
+    rt: Runtime,
+    driver: AiDriver,
+    player: Vec3,
+    npc: GlobalFormId,
+    hour: f64,
+}
+
+/// The innkeeper with `gear` at `at`, the player at the origin facing +x
+/// with 200 magicka.
+fn arena(gear: impl FnOnce(&World<'_>) -> Gear, at: Vec3) -> Arena {
+    let world =
+        world_of(vec![("Doors.esm", doors_plugin()), ("Magic.esp", plugin())]).expect("world");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let npc = fx::gid(fx::INNKEEPER);
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_actor(
+        ActorSpec {
+            reference: npc,
+            packages: Vec::new(),
+            feet: at,
+            yaw: std::f32::consts::PI,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+        },
+        1.0,
+        None,
+        gear(&world),
+    );
+    for (name, v) in [
+        ("Health", 500.0),
+        ("Stamina", 100.0),
+        ("Magicka", 0.0),
+        ("OneHanded", 30.0),
+        ("Confidence", 4.0),
+    ] {
+        rt.set_actor_value(npc, name, v);
+    }
+    let player = rt.player();
+    for (name, v) in [
+        ("Health", 10_000.0),
+        ("Magicka", 200.0),
+        ("OneHanded", 20.0),
+    ] {
+        rt.set_actor_value(player, name, v);
+    }
+    Arena {
+        world,
+        rt,
+        driver,
+        player: Vec3::ZERO,
+        npc,
+        hour: 12.0,
+    }
+}
+
+fn bare(_: &World<'_>) -> Gear {
+    Gear::default()
+}
+
+fn weapon(world: &World<'_>, item: u32) -> EquippedWeapon {
+    match world.form(id(item)) {
+        Some(Form::Weapon(info)) => EquippedWeapon {
+            form: id(item),
+            info,
+        },
+        other => panic!("{item:x}: {other:?}"),
+    }
+}
+
+impl Arena {
+    fn tick(&mut self) {
+        self.hour += f64::from(DT) / 3600.0;
+        let ready = |_: Vec3| true;
+        self.driver.tick(AiFrame {
+            world: &self.world,
+            runtime: Some(&mut self.rt),
+            collision: None,
+            player: self.player,
+            dt: DT,
+            time: GameTime::from_days_since_start(self.hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+    }
+
+    fn run(&mut self, seconds: f32, mut done: impl FnMut(&Arena, &[Blow]) -> bool) -> Vec<Blow> {
+        let mut blows = Vec::new();
+        for _ in 0..(seconds / DT).round() as usize {
+            self.tick();
+            blows.extend(self.driver.combat.take_blows());
+            if done(self, &blows) {
+                break;
+            }
+        }
+        blows
+    }
+
+    fn av(&self, who: GlobalFormId, name: &str) -> f32 {
+        self.rt.actor_value(who, name).expect(name)
+    }
+
+    /// Makes `who`'s current `name` be `v` (not its base).
+    fn have(&mut self, who: GlobalFormId, name: &str, v: f32) {
+        let now = self.av(who, name);
+        if v > now {
+            self.rt.restore_actor_value(who, name, v - now);
+        } else {
+            self.rt.damage_actor_value(who, name, now - v);
+        }
+        close(self.av(who, name), v);
+    }
+
+    fn spell(&mut self, hand: usize, spell: u32) {
+        assert!(
+            self.driver
+                .combat
+                .player_equip_spell(&mut self.rt, hand, id(spell))
+        );
+    }
+
+    /// Lets go of `hand`'s spell from chest height along +x.
+    fn release(&mut self, hand: usize) -> Result<sky_game::combat::CastReport, NoCast> {
+        self.driver.player_cast_release(
+            &mut self.rt,
+            None,
+            self.player,
+            self.player + Vec3::Z * 90.0,
+            Vec3::X,
+            hand,
+        )
+    }
+
+    fn give_and_equip(&mut self, item: u32) {
+        let p = self.rt.player();
+        assert_eq!(self.rt.add_item(p, id(item), 1), 1);
+        equip(&*self.world, &mut self.rt, p, id(item)).expect("equips");
+        self.tick();
+    }
+}
+
+fn close(a: f32, b: f32) {
+    assert!((a - b).abs() < 0.05, "{a} != {b}");
+}
+
+fn spells(blows: &[Blow]) -> Vec<&Blow> {
+    blows.iter().filter(|b| b.kind == BlowKind::Spell).collect()
+}
+
+#[test]
+fn the_player_charges_a_firebolt_and_it_flies_to_its_target() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    assert_eq!(
+        a.driver.combat.player_cast(&a.rt, HAND_RIGHT),
+        Err(NoCast::NoSpell)
+    );
+    assert!(!a.driver.combat.player_casts(&a.rt));
+    // A weapon is not a spell.
+    assert!(
+        !a.driver
+            .combat
+            .player_equip_spell(&mut a.rt, HAND_RIGHT, id(SWORD))
+    );
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    assert!(a.rt.actor_spells(player).contains(&id(mx::FIREBOLT)));
+    assert!(a.driver.combat.player_casts(&a.rt));
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let cost = a.rt.spell_cost(player, &item);
+    assert!(cost > 0.0 && cost <= 41.0, "{cost}");
+
+    // Let go before it is charged: nothing goes, nothing is paid.
+    assert_eq!(
+        a.driver.combat.player_cast(&a.rt, HAND_RIGHT),
+        Ok(id(mx::FIREBOLT))
+    );
+    a.run(0.2, |_, _| false);
+    assert_eq!(
+        a.driver.combat.player_casting(HAND_RIGHT),
+        Some(id(mx::FIREBOLT))
+    );
+    assert_eq!(a.release(HAND_RIGHT), Err(NoCast::TooSoon));
+    assert_eq!(a.release(HAND_RIGHT), Err(NoCast::NotCasting));
+    close(a.av(player, "Magicka"), 200.0);
+
+    // Charged for its half second, it goes and is paid for.
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.55, |_, _| false);
+    let report = a.release(HAND_RIGHT).expect("goes");
+    assert_eq!(report.item, id(mx::FIREBOLT));
+    close(report.cost, cost);
+    assert_eq!(report.stream, None);
+    close(a.av(player, "Magicka"), 200.0 - cost);
+    let bolt = a.driver.combat.arrows().first().expect("a bolt").clone();
+    assert!(bolt.spell.is_some());
+    assert_eq!(bolt.shooter, player);
+    close(bolt.velocity.length(), mx::BOLT_SPEED);
+    assert_eq!(a.av(a.npc, "Health"), 500.0, "not there yet");
+
+    // 1200 units at 2400 a second, without gravity.
+    let mut frames = 0;
+    let blows = a.run(2.0, |_, b| {
+        frames += 1;
+        !b.is_empty()
+    });
+    assert!(
+        (25..=32).contains(&frames),
+        "{frames} frames for half a second"
+    );
+    let b = blows.first().expect("it hit");
+    assert_eq!(
+        (b.kind, b.attacker, b.target),
+        (BlowKind::Spell, player, a.npc)
+    );
+    close(b.damage, 25.0);
+    close(a.av(a.npc, "Health"), 475.0);
+    assert!(
+        a.driver.combat.arrows().is_empty(),
+        "a spell does not stick"
+    );
+    // The one it hit fights back.
+    let f = a.driver.combat.fighter(a.npc).expect("a fighter");
+    assert_eq!(f.target, Some(player));
+
+    // Without the magicka there is no cast.
+    a.have(player, "Magicka", cost - 1.0);
+    assert_eq!(
+        a.driver.combat.player_cast(&a.rt, HAND_RIGHT),
+        Err(NoCast::NoMagicka)
+    );
+    // Spent while it charged: none at release either.
+    a.have(player, "Magicka", cost + 1.0);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.55, |_, _| false);
+    a.have(player, "Magicka", 1.0);
+    assert_eq!(a.release(HAND_RIGHT), Err(NoCast::NoMagicka));
+    assert!(a.driver.combat.arrows().is_empty());
+}
+
+#[test]
+fn a_bolt_that_misses_flies_on_and_is_gone() {
+    let mut a = arena(bare, Vec3::new(0.0, 1200.0, 0.0));
+    a.tick();
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.55, |_, _| false);
+    a.release(HAND_RIGHT).expect("goes");
+    assert_eq!(a.driver.combat.arrows().len(), 1);
+    let blows = a.run(30.0, |a, _| a.driver.combat.arrows().is_empty());
+    assert!(blows.is_empty());
+    assert!(
+        a.driver.combat.arrows().is_empty(),
+        "it does not fly forever"
+    );
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+}
+
+#[test]
+fn a_stream_burns_while_it_is_held_within_its_reach() {
+    // Flames' projectile reaches 600 units.
+    let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_LEFT, mx::FLAMES);
+    let item = a.rt.magic_item(id(mx::FLAMES)).expect("flames");
+    let cost = a.rt.spell_cost(player, &item);
+    assert_eq!(
+        a.driver.combat.player_cast(&a.rt, HAND_LEFT),
+        Ok(id(mx::FLAMES))
+    );
+    let blows = a.run(1.0, |_, _| false);
+    // 8 a second to health, the magicka by the second.
+    close(a.av(a.npc, "Health"), 500.0 - 8.0);
+    close(a.av(player, "Magicka"), 200.0 - cost);
+    assert!(spells(&blows).len() >= 50, "a blow a frame");
+    let report = a.release(HAND_LEFT).expect("ends");
+    close(report.cost, cost);
+    close(report.stream.expect("a stream"), 1.0);
+    // Let go, it stops.
+    a.run(0.5, |_, _| false);
+    let health = a.av(a.npc, "Health");
+    assert!(health >= 500.0 - 8.0 - 8.0 * 0.3, "{health}");
+    let magicka = a.av(player, "Magicka");
+
+    // Out of reach it burns no one, and costs all the same.
+    a.player = Vec3::new(-400.0, 0.0, 0.0);
+    a.have(a.npc, "Health", 500.0);
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("cast");
+    a.run(1.0, |_, _| false);
+    assert!(a.av(a.npc, "Health") >= 499.9);
+    assert!(a.av(player, "Magicka") < magicka - cost * 0.8);
+
+    // It goes on until the magicka is gone, then ends by itself.
+    a.rt.set_actor_value(player, "MagickaRate", 0.0);
+    a.have(player, "Magicka", cost * 0.5);
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None);
+    assert_eq!(a.release(HAND_LEFT), Err(NoCast::NotCasting));
+}
+
+#[test]
+fn a_spell_on_oneself_and_a_touch() {
+    let mut a = arena(bare, Vec3::new(120.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.rt.damage_actor_value(player, "Health", 100.0);
+    let hurt = a.av(player, "Health");
+    a.spell(HAND_LEFT, mx::FAST_HEALING);
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("cast");
+    a.tick();
+    a.release(HAND_LEFT).expect("heals");
+    close(a.av(player, "Health"), hurt + 50.0);
+    assert!(a.driver.combat.take_blows().is_empty(), "no blow in a heal");
+    assert!(
+        a.driver
+            .combat
+            .fighter(a.npc)
+            .is_none_or(|f| f.target.is_none())
+    );
+
+    // Burning hands: 5 a second for 4 seconds on the one in reach.
+    a.spell(HAND_RIGHT, mx::BURNING);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.tick();
+    a.release(HAND_RIGHT).expect("touches");
+    a.run(5.0, |_, _| false);
+    close(a.av(a.npc, "Health"), 480.0);
+    // Out of reach it touches no one.
+    a.player = Vec3::new(-600.0, 0.0, 0.0);
+    a.have(a.npc, "Health", 500.0);
+    a.tick();
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.tick();
+    a.release(HAND_RIGHT).expect("cast into the air");
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+}
+
+#[test]
+fn an_area_reaches_those_near_where_the_spell_lands_but_not_its_caster() {
+    // It lands 600 units ahead; the area is 10 feet.
+    let near = BLAST_RANGE + 8.0 * FEET;
+    let mut a = arena(bare, Vec3::new(near, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, BLAST);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.tick();
+    a.release(HAND_RIGHT).expect("goes");
+    let blows = a.driver.combat.take_blows();
+    assert_eq!(spells(&blows).len(), 1);
+    close(a.av(a.npc, "Health"), 470.0);
+    assert_eq!(a.av(player, "Health"), 10_000.0);
+
+    // Farther than its area: no one.
+    let mut a = arena(bare, Vec3::new(BLAST_RANGE + 14.0 * FEET, 0.0, 0.0));
+    a.tick();
+    a.spell(HAND_RIGHT, BLAST);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.tick();
+    a.release(HAND_RIGHT).expect("goes");
+    assert!(a.driver.combat.take_blows().is_empty());
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+
+    // At the caster's feet, the caster is spared.
+    let mut a = arena(bare, Vec3::new(0.0, 3000.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, BLAST);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.tick();
+    a.driver
+        .player_cast_release(
+            &mut a.rt,
+            None,
+            a.player,
+            Vec3::Z * 90.0,
+            Vec3::new(0.01, 0.0, -1.0),
+            HAND_RIGHT,
+        )
+        .expect("goes");
+    assert_eq!(a.av(player, "Health"), 10_000.0);
+}
+
+#[test]
+fn an_enchanted_weapon_burns_on_a_hit_while_it_has_charge() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(FIRE_SWORD);
+    assert!(!a.driver.combat.player_casts(&a.rt), "a sword swings");
+    // 35 charge at 10 a hit: three hits burn, the fourth does not.
+    for hit in 0..5 {
+        let before = a.av(a.npc, "Health");
+        let blow = a
+            .driver
+            .player_attack(&mut a.rt, a.player, 0.0, false)
+            .expect("in reach");
+        let blows = a.driver.combat.take_blows();
+        let burns = spells(&blows);
+        let charge = a.rt.weapon_charge(player, id(FIRE_SWORD), 35.0);
+        if hit < 3 {
+            assert_eq!(burns.len(), 1, "hit {hit}");
+            close(burns[0].damage, 10.0);
+            close(before - a.av(a.npc, "Health"), blow.damage + 10.0);
+            close(charge, 35.0 - 10.0 * (hit + 1) as f32);
+        } else {
+            assert!(burns.is_empty(), "hit {hit}");
+            close(before - a.av(a.npc, "Health"), blow.damage);
+            close(charge, 5.0);
+        }
+        // Until the next swing can go.
+        a.run(2.0, |_, _| false);
+        a.driver.combat.take_blows();
+    }
+
+    // An NPC's enchanted weapon does not run out.
+    let mut a = arena(
+        |w| Gear {
+            weapon: Some(weapon(w, FIRE_SWORD)),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    let mut swings = 0;
+    let blows = a.run(60.0, |_, b| {
+        swings = b.iter().filter(|b| b.kind == BlowKind::Melee).count();
+        swings >= 6
+    });
+    assert!(swings >= 6, "{swings} swings");
+    let landed = blows
+        .iter()
+        .filter(|b| b.kind == BlowKind::Melee && b.damage > 0.0)
+        .count();
+    assert_eq!(spells(&blows).len(), landed);
+}
+
+#[test]
+fn a_poisoned_weapon_poisons_once() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(SWORD);
+    assert!(a.rt.poison_weapon(player, id(mx::PARALYSIS_POISON)));
+    a.driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert!(a.rt.magic_flags(a.npc).paralyzed);
+    // Held for its five seconds: it does not strike back.
+    let blows = a.run(4.5, |_, _| false);
+    assert!(blows.iter().all(|b| b.attacker != a.npc), "{blows:?}");
+    assert_eq!(
+        a.driver.combat.fighter(a.npc).expect("fighter").phase,
+        Phase::Paralyzed
+    );
+    let blows = a.run(20.0, |a, b| b.iter().any(|b| b.attacker == a.npc));
+    assert!(blows.iter().any(|b| b.attacker == a.npc), "it fights again");
+    assert!(!a.rt.magic_flags(a.npc).paralyzed);
+    // The poison is used up.
+    a.driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert!(!a.rt.magic_flags(a.npc).paralyzed);
+}
+
+#[test]
+fn a_staff_casts_from_its_charge() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(STAFF);
+    assert!(a.driver.combat.player_casts(&a.rt));
+    // 50 charge at 20 a cast: two casts.
+    for cast in 0..2 {
+        assert_eq!(
+            a.driver.combat.player_cast(&a.rt, HAND_RIGHT),
+            Ok(id(mx::STAFF_ENCHANTMENT))
+        );
+        a.tick();
+        let report = a.release(HAND_RIGHT).expect("goes");
+        close(report.cost, 20.0);
+        let blows = a.run(2.0, |_, b| !b.is_empty());
+        close(spells(&blows)[0].damage, 25.0);
+        close(
+            a.rt.weapon_charge(player, id(STAFF), 50.0),
+            50.0 - 20.0 * (cast + 1) as f32,
+        );
+    }
+    close(a.av(player, "Magicka"), 200.0);
+    assert_eq!(
+        a.driver.combat.player_cast(&a.rt, HAND_RIGHT),
+        Err(NoCast::NoCharge)
+    );
+}
+
+#[test]
+fn a_weapon_in_hand_puts_the_right_hands_spell_away() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.spell(HAND_LEFT, mx::FLAMES);
+    a.give_and_equip(SWORD);
+    assert_eq!(a.rt.equipped_spell(player, HAND_RIGHT), None);
+    assert_eq!(a.rt.equipped_spell(player, HAND_LEFT), Some(id(mx::FLAMES)));
+    assert!(!a.driver.combat.player_casts(&a.rt));
+    // And a spell in the right hand puts the weapon away.
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.tick();
+    assert!(
+        !a.driver.combat.player_casts(&a.rt) || a.rt.equipped_spell(player, HAND_RIGHT).is_some()
+    );
+    assert_eq!(
+        a.rt.equipped_spell(player, HAND_RIGHT),
+        Some(id(mx::FIREBOLT))
+    );
+    // The key that cycles goes through the spells it knows that can be
+    // cast, and around.
+    let first = a.driver.combat.player_next_spell(&mut a.rt).expect("one");
+    let second = a.driver.combat.player_next_spell(&mut a.rt).expect("one");
+    assert_ne!(first, second);
+    assert_eq!(a.rt.equipped_spell(player, HAND_RIGHT), Some(second));
+}
+
+#[test]
+fn an_npc_mage_casts_from_afar_while_it_has_the_magicka() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.rt.set_actor_value(a.npc, "MagickaRate", 0.0);
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let cost = a.rt.spell_cost(a.npc, &item);
+    a.driver.combat.start(a.npc, player);
+    let mut cast_frames = 0usize;
+    let blows = a.run(20.0, |a, b| {
+        let f = a.driver.combat.fighter(a.npc).expect("fighter");
+        if f.phase == Phase::Casting && spells(b).is_empty() {
+            cast_frames += 1;
+            assert_eq!(a.driver.combat.casting(a.npc), Some(id(mx::FIREBOLT)));
+        }
+        !b.is_empty()
+    });
+    let b = blows.first().expect("its bolt hit");
+    assert_eq!(
+        (b.kind, b.attacker, b.target),
+        (BlowKind::Spell, a.npc, player)
+    );
+    close(b.damage, 25.0);
+    close(a.av(a.npc, "Magicka"), 100.0 - cost);
+    // It charged it for the spell's half second.
+    assert!(cast_frames as f32 * DT >= 0.5 - 2.0 * DT, "{cast_frames}");
+    // It cast from where it stood.
+    let at = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(at.distance(Vec3::new(1200.0, 0.0, 0.0)) < 1.0);
+
+    // It casts until it cannot pay.
+    let blows = a.run(60.0, |_, _| false);
+    let casts = spells(&blows).len() + 1;
+    assert_eq!(casts, (100.0 / cost).floor() as usize);
+    assert!(a.av(a.npc, "Magicka") < cost);
+    assert_eq!(a.driver.combat.casting(a.npc), None);
+    // Then it is its fists, once the player is in their reach.
+    a.player = Vec3::new(1120.0, 0.0, 0.0);
+    let blows = a.run(30.0, |_, b| !b.is_empty());
+    assert_eq!(blows.first().map(|b| b.kind), Some(BlowKind::Melee));
+}
+
+#[test]
+fn an_npc_heals_itself_when_it_is_low() {
+    let mut a = arena(
+        |w| Gear {
+            weapon: Some(weapon(w, SWORD)),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FAST_HEALING)));
+    a.rt.set_actor_value(a.npc, "Magicka", 300.0);
+    a.rt.set_actor_value(a.npc, "HealRate", 0.0);
+    a.driver.combat.start(a.npc, player);
+    // Above half its health it fights.
+    let blows = a.run(20.0, |_, b| !b.is_empty());
+    assert_eq!(blows.first().map(|b| b.kind), Some(BlowKind::Melee));
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+    // Below, it heals: 50 a cast.
+    a.rt.damage_actor_value(a.npc, "Health", 300.0);
+    let mut healing = false;
+    a.run(20.0, |a, _| {
+        healing |= a.driver.combat.casting(a.npc) == Some(id(mx::FAST_HEALING));
+        a.av(a.npc, "Health") >= 250.0
+    });
+    assert!(healing);
+    let health = a.av(a.npc, "Health");
+    assert!((250.0..=300.0).contains(&health), "{health}");
+    assert!(a.av(a.npc, "Magicka") < 300.0);
+    // Healed over half, it stops.
+    a.run(10.0, |_, _| false);
+    assert!(a.av(a.npc, "Health") <= 300.0);
+}
+
+#[test]
+fn the_calmed_stop_fighting_and_the_afraid_flee() {
+    let mut a = arena(
+        |w| Gear {
+            weapon: Some(weapon(w, SWORD)),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.rt.set_actor_value(a.npc, "Aggression", 0.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(20.0, |_, b| !b.is_empty());
+    let calm = a.rt.magic_item(id(mx::CALM)).expect("calm");
+    a.rt.apply_magic(Cast {
+        item: &calm,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    assert!(a.rt.magic_flags(a.npc).calmed);
+    a.run(1.0, |_, _| false);
+    a.driver.combat.take_blows();
+    let blows = a.run(10.0, |_, _| false);
+    assert!(blows.is_empty(), "{blows:?}");
+    assert_eq!(a.driver.combat.fighter(a.npc).and_then(|f| f.target), None);
+
+    // Fear: it runs, whatever its confidence.
+    assert!(a.rt.dispel_spell(a.npc, id(mx::CALM)));
+    a.driver.combat.start(a.npc, player);
+    a.run(20.0, |_, b| !b.is_empty());
+    let fear = a.rt.magic_item(id(mx::FEAR)).expect("fear");
+    a.rt.apply_magic(Cast {
+        item: &fear,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    assert!(a.rt.magic_flags(a.npc).afraid);
+    a.run(3.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.fighter(a.npc).expect("fighter").phase,
+        Phase::Fleeing
+    );
+}
+
+#[test]
+fn a_paralysed_player_neither_swings_nor_casts() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    let paralyze = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+    a.rt.apply_magic(Cast {
+        item: &paralyze,
+        target: player,
+        caster: Some(a.npc),
+        seconds: None,
+        splash: false,
+    });
+    a.tick();
+    assert_eq!(a.driver.combat.player_casting(HAND_RIGHT), None);
+    assert_eq!(
+        a.driver.combat.player_cast(&a.rt, HAND_RIGHT),
+        Err(NoCast::Paralyzed)
+    );
+    assert!(
+        a.driver
+            .player_attack(&mut a.rt, a.player, 0.0, false)
+            .is_none()
+    );
+    a.run(10.5, |_, _| false);
+    assert!(a.driver.combat.player_cast(&a.rt, HAND_RIGHT).is_ok());
+}
+
+#[test]
+fn a_loaded_game_casts_nothing() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FLAMES)));
+    a.tick();
+    a.spell(HAND_LEFT, mx::FLAMES);
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("cast");
+    a.tick();
+    let snapshot = a.rt.snapshot();
+    a.rt.restore(&snapshot);
+    a.driver.combat.loaded();
+    assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None);
+    // What is in the hand came back with the game.
+    assert_eq!(a.rt.equipped_spell(player, HAND_LEFT), Some(id(mx::FLAMES)));
+    let magicka = a.av(player, "Magicka");
+    a.run(0.5, |_, _| false);
+    assert!(a.av(player, "Magicka") >= magicka);
+}
