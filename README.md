@@ -57,6 +57,7 @@ every flag and every key.
 | [Load doors](docs/load-doors.md) | Travelling between spaces without loading screens |
 | [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
 | [Combat](docs/combat.md) | Actor values, weapons, shields, bows, damage, the combat brain |
+| [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
 | [Audio](docs/audio.md) | Decoders, mixer, ambience, music, footsteps |
 | [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |

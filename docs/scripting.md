@@ -37,6 +37,15 @@ open state, factions, actors, actor values and combat state, kill and
 resurrect, form and leveled lists, locations, linked refs, globals, sound and
 music, weather, `Debug`, and update registrations.
 
+Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
+`AddSpell`, `RemoveSpell`, `HasSpell`, `DispelSpell`, `DispelAllSpells`,
+`HasMagicEffect`, `HasMagicEffectWithKeyword`, `DoCombatSpellApply`,
+`EquipSpell`, `UnequipSpell` and `GetEquippedSpell`, and on
+`ActiveMagicEffect` `Dispel`, `GetBaseObject`, `GetTargetActor`,
+`GetCasterActor` and the update registrations. A magic effect's scripts get
+`OnEffectStart` and `OnEffectFinish`; the target gets `OnMagicEffectApply`.
+See [Magic](magic.md#scripts).
+
 A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
 
