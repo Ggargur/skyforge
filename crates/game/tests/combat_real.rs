@@ -191,12 +191,34 @@ fn expected_damage(
     target: &ActorInstance,
     power: bool,
     blocked: bool,
+    kind: sky_game::combat::BlowKind,
 ) -> f32 {
-    let w = attacker.appearance.weapon.as_ref().expect("armed");
-    let skill =
-        f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
-            .expect("skill");
-    let raw = f32::from(w.info.damage) * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 };
+    use sky_game::combat::BlowKind;
+    let shield_of = |a: &ActorInstance| a.appearance.armor.iter().find(|a| a.is_shield()).copied();
+    let raw = match kind {
+        BlowKind::Melee => {
+            let w = attacker.appearance.weapon.as_ref().expect("armed");
+            let skill =
+                f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
+                    .expect("skill");
+            f32::from(w.info.damage) * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 }
+        }
+        // An NPC's bash: half the shield's rating (or the weapon's damage)
+        // x (0.05 + Block / 100 x (0.25 - 0.05)); not armor-reduced.
+        BlowKind::Bash => {
+            let b = f.rt.actor_value(attacker.reference, "Block").unwrap();
+            let base = match shield_of(attacker) {
+                Some(s) => s.rating as f32 / 100.0 * 0.5,
+                None => f32::from(attacker.appearance.weapon.as_ref().expect("armed").info.damage),
+            };
+            return base * (0.05 + b / 100.0 * 0.2);
+        }
+        BlowKind::Shot => {
+            let (bow, ammo) = attacker.appearance.ranged.as_ref().expect("a bow");
+            let skill = f.rt.actor_value(attacker.reference, "Marksman").unwrap();
+            (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + skill / 200.0)
+        }
+    };
     let light = f.rt.actor_value(target.reference, "LightArmor").unwrap();
     let heavy = f.rt.actor_value(target.reference, "HeavyArmor").unwrap();
     let mut rating = 0.0;
@@ -211,9 +233,15 @@ fn expected_damage(
         let [base, scaling, mult, power_mult, max] = f.block;
         assert_eq!((base, scaling, mult, max), (0.3, 0.2, 2.0, 0.7));
         let b = f.rt.actor_value(target.reference, "Block").unwrap();
-        // The blocker's weapon.
-        let shield = target.appearance.weapon.as_ref().expect("armed");
-        ((base + scaling * f32::from(shield.info.damage) * (1.0 + b * mult / 100.0) / 100.0)
+        // The blocker's shield (45% and its base rating), or its weapon.
+        let (base, with) = match shield_of(target) {
+            Some(s) => (0.45, s.rating as f32 / 100.0),
+            None => {
+                let w = target.appearance.weapon.as_ref().expect("armed");
+                (base, f32::from(w.info.damage))
+            }
+        };
+        ((base + scaling * with * (1.0 + b * mult / 100.0) / 100.0)
             * if power { power_mult } else { 1.0 })
         .min(max)
     } else {
@@ -252,14 +280,14 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
     let reads = f.setup.world.settings_reads();
     for _ in 0..(120.0 / DT) as usize {
         times.push(f.tick());
-        drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1);
+        drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1.is_some());
         for b in f.driver.combat.take_blows() {
             let (attacker, target) = if b.attacker == guard {
                 (&f.guard, &f.bandit)
             } else {
                 (&f.bandit, &f.guard)
             };
-            let want = expected_damage(&f, attacker, target, b.power, b.blocked);
+            let want = expected_damage(&f, attacker, target, b.power, b.blocked, b.kind);
             eprintln!(
                 "{} hits {}: raw {:.2} damage {:.2} (want {:.2}) power {} blocked {} -> {:?}",
                 f.name(b.attacker),

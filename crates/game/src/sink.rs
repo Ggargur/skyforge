@@ -65,9 +65,10 @@ pub trait SceneSink {
     /// posed by `pose` (the AI moving it). Nothing by default.
     fn set_actor_motion(&mut self, _key: &str, _transform: Mat4, _pose: Option<ClipMix>) {}
 
-    /// Puts the weapon of the actor `key` in its hand (`drawn`) or back in
-    /// its sheath. Nothing by default.
-    fn set_actor_weapon_drawn(&mut self, _key: &str, _drawn: bool) {}
+    /// Puts the weapon `hand` of the actor `key` (0 melee, 1 ranged) in
+    /// its hand and its others in their sheaths; None sheathes them all.
+    /// Nothing by default.
+    fn set_actor_weapon_drawn(&mut self, _key: &str, _hand: Option<u8>) {}
 }
 
 /// Removes from `scene` one instance per entry of `refs` with that model
@@ -164,8 +165,8 @@ impl SceneSink for Scene {
         Scene::set_actor_motion(self, key, transform, pose);
     }
 
-    fn set_actor_weapon_drawn(&mut self, key: &str, drawn: bool) {
-        Scene::set_actor_weapon_drawn(self, key, drawn);
+    fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {
+        Scene::set_actor_weapon_drawn(self, key, hand);
     }
 }
 
@@ -200,8 +201,9 @@ pub struct RecordingScene {
     /// Calls of [`SceneSink::remove_references`] (each may scan the whole
     /// scene in the real one).
     pub removal_calls: usize,
-    /// Actors whose weapon is drawn ([`SceneSink::set_actor_weapon_drawn`]).
-    pub weapons_drawn: HashSet<String>,
+    /// Actors holding a weapon, and which
+    /// ([`SceneSink::set_actor_weapon_drawn`]).
+    pub weapons_drawn: HashMap<String, u8>,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
 }
@@ -302,11 +304,10 @@ impl SceneSink for RecordingScene {
         self.motions.insert(key.to_owned(), (transform, pose));
     }
 
-    fn set_actor_weapon_drawn(&mut self, key: &str, drawn: bool) {
-        if drawn {
-            self.weapons_drawn.insert(key.to_owned());
-        } else {
-            self.weapons_drawn.remove(key);
-        }
+    fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {
+        match hand {
+            Some(h) => self.weapons_drawn.insert(key.to_owned(), h),
+            None => self.weapons_drawn.remove(key),
+        };
     }
 }

@@ -1098,6 +1098,11 @@ impl Runtime {
         lock(&self.shared).av_damage(id, name, amount)
     }
 
+    /// `SetActorValue`: the base of an actor value.
+    pub fn set_actor_value(&mut self, id: GlobalFormId, name: &str, value: f32) {
+        lock(&self.shared).av_set_base(id, name, value)
+    }
+
     /// `RestoreActorValue`.
     pub fn restore_actor_value(&mut self, id: GlobalFormId, name: &str, amount: f32) {
         lock(&self.shared).av_restore(id, name, amount)

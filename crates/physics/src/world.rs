@@ -2291,6 +2291,16 @@ impl CollisionWorld {
         self.physics.broad_phase.set_aabb(&params, handle, aabb);
     }
 
+    /// How far along the ray `origin + t * dir` the solid world is first
+    /// met within `max` units (characters, sensors and disabled colliders
+    /// excluded): what stops an arrow.
+    pub fn world_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let (_, toi) = self.queries().cast_ray(&ray, to_havok(max), true)?;
+        Some(to_game(toi))
+    }
+
     /// Height (game units) of the first surface straight below `from`
     /// within `max` units; `None` when nothing is there.
     pub fn ground_below(&self, from: Vec3, max: f32) -> Option<f32> {

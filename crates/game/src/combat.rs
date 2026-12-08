@@ -1,22 +1,42 @@
-//! Melee combat: who fights whom, the swings, the hits and the damage.
+//! Combat: who fights whom, the swings, blocks, bashes and shots, the
+//! hits and the damage. Archery's own formulas are in [`crate::archery`].
 //!
-//! The formulas follow UESP (Skyrim:Combat, Armor, Block, One-handed):
+//! The formulas follow UESP (Skyrim:Combat, Armor, Block, One-handed,
+//! Difficulty):
 //!
 //! - Weapon damage: `base × (1 + skill / 200)`, ×2 for a power attack
 //!   (single weapon); fists use the `UnarmedDamage` actor value (the
-//!   race's) the same way. Smithing, perks and difficulty are left out
-//!   (difficulty is 1.0 at Adept, and only hits involving the player use
-//!   it).
+//!   race's) the same way. Smithing and perks are left out.
 //! - Armor: each worn piece rates `CEILING[base × (1 + 1.5 × skill / 100)]`
 //!   for NPCs (`0.4` for the player); the damage reduction is
-//!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%.
+//!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%. A shield
+//!   is a piece.
 //! - Blocking with a weapon takes off `fBlockWeaponBase` plus
 //!   `fBlockWeaponScaling` percent per point of the blocking weapon's base
 //!   damage × `(1 + Block × fBlockSkillMult / 100)`, ×
 //!   `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`
 //!   (vanilla: 30% + 0.2%, ×2.0, ×0.66, 70%; [`BlockSettings`]).
+//! - Blocking with a shield does the same from `fShieldBaseFactor` and
+//!   `fShieldScalingFactor` per point of the shield's base armor rating
+//!   (vanilla: 45% + 0.2%; [`shield_block`]). A shield is raised beside a
+//!   one-handed weapon or nothing; never beside a bow or a weapon held in
+//!   both hands.
+//! - A bash ([`bash_damage`]) costs `fStaminaBashBase` stamina (35),
+//!   staggers whoever it reaches within `fCombatBashReach`, and does
+//!   `base × (min + Block / 100 × (max − min))`, where `base` is half the
+//!   shield's armor rating or the weapon's damage, and `min`..`max` is
+//!   0.05..0.25 for NPCs and 0.1..0.25 for the player ([`BashSettings`]).
+//!   Power bashes need a perk and are not done.
 //! - A power attack costs `40 + 2 × weight` stamina; without stamina it is
 //!   a normal attack.
+//! - Difficulty ([`Difficulty`], Adept by default) multiplies the health
+//!   damage the player deals (`fDiffMultHPByPC*`) and takes
+//!   (`fDiffMultHPToPC*`): ×2 and ×0.5 at Novice down to ×0.25 and ×3 at
+//!   Legendary. Fights between NPCs do not use it.
+//!
+//! The player ([`PlayerFight`]) fights with what it has equipped
+//! ([`crate::inventory`]): it swings, blocks, bashes, draws and looses.
+//! At 0 health it dies (the `Kill` path), and everyone stops fighting it.
 //!
 //! A swing hits on its clip's `HitFrame` (or after [`SWING_HIT`] without a
 //! graph): the target must be within the weapon's reach (`WEAP` reach ×
@@ -37,9 +57,26 @@
 //! what its `Confidence` stands ([`flee_below`]). Death goes through the
 //! runtime's `Kill` path; essential and protected actors bleed out.
 //!
+//! An actor that carries a bow or crossbow with ammunition for it
+//! ([`Gear::can_shoot`]) shoots from afar and takes its melee weapon when
+//! the foe comes within [`MELEE_SWITCH`] (and the bow again past
+//! [`RANGED_SWITCH`]): it puts one away and draws the other. Shooting, it
+//! comes within the weapon's `DNAM` range, draws for the bow's full draw
+//! time, and looses at the foe's chest allowing for the drop, off by up
+//! to `fBowNPCSpreadAngle` (4°). NPCs do not use up their ammunition
+//! (UESP). Arrows ([`archery::Arrow`]) hit the first living actor or wall
+//! on their way; one that hits an actor goes to its inventory
+//! `iArrowInventoryChance` percent of the time (33), to be taken back
+//! from the body; one that hits the world stays there for
+//! `fAttachedArrowAgeMax` seconds (10).
+//!
 //! TODO(unverified): the detection radius, the hit cone, the flee
 //! thresholds, the attack and block rhythm, and the stagger rule (a power
 //! attack, or one breaking a block, staggers) are not documented.
+//! TODO(unverified): when an NPC bashes ([`BASH_CHANCE`] of the times it
+//! would block), the distances it changes weapon at, how long it holds a
+//! drawn bow, that a block takes off an arrow's damage as it does a
+//! swing's, and that a bash is not reduced by a block.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -51,9 +88,11 @@ use sky_physics::Gait;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
 use sky_world::World;
-use sky_world::actors::{EquippedWeapon, WornArmor};
+use sky_physics::CollisionWorld;
+use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 
 use crate::animation::Animator;
+use crate::archery::{self, Arrow, Flight};
 
 /// `fCombatDistance` when the load order has none: units per point of
 /// `WEAP` reach.
@@ -86,6 +125,28 @@ pub const CALM_TIME: f32 = 4.0;
 pub const FLEE_DISTANCE: f32 = 1500.0;
 /// The player's radius for reach.
 pub const PLAYER_RADIUS: f32 = 24.0;
+/// The player's height (feet to head) for arrows.
+pub const PLAYER_HEIGHT: f32 = 128.0;
+/// Of the times an NPC would block a swing, how often it bashes instead.
+pub const BASH_CHANCE: f32 = 0.25;
+/// Seconds into a bash it hits, and how long it lasts.
+pub const BASH_HIT: f32 = 0.3;
+pub const BASH_TIME: f32 = 0.9;
+/// An actor with a bow takes its melee weapon when the foe is this near,
+/// and the bow again when it is farther than [`RANGED_SWITCH`].
+pub const MELEE_SWITCH: f32 = 384.0;
+pub const RANGED_SWITCH: f32 = 768.0;
+/// How far an NPC shoots when its weapon's record gives no range.
+pub const DEFAULT_RANGED_RANGE: f32 = 2000.0;
+/// Seconds an NPC holds a full draw before loosing.
+pub const AIM_HOLD: (f32, f32) = (0.0, 0.6);
+/// Share of an actor's height its chest is at: where shots leave from
+/// and are aimed at.
+pub const CHEST: f32 = 0.75;
+/// Arrows in flight or stuck at most; the oldest go first.
+pub const MAX_ARROWS: usize = 256;
+/// The tag of an arrow's draw id (reference keys are below it).
+pub const ARROW_ID: u64 = 1 << 62;
 /// `BOD2` armor type of clothing.
 const CLOTHING: u32 = 2;
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
@@ -103,6 +164,12 @@ pub fn npc_armor_rating(rating_x100: i32, skill: f32) -> f32 {
     (rating_x100.max(0) as f32 / 100.0 * (1.0 + 1.5 * skill / 100.0)).ceil()
 }
 
+/// The player's rating of one armor piece: its skill counts for less
+/// (`0.4` per point against an NPC's `1.5`).
+pub fn player_armor_rating(rating_x100: i32, skill: f32) -> f32 {
+    (rating_x100.max(0) as f32 / 100.0 * (1.0 + 0.4 * skill / 100.0)).ceil()
+}
+
 /// Fraction of physical damage the armor takes off: `rating × 0.12% + 3%`
 /// per piece that is not clothing, at most 80%.
 pub fn armor_reduction(rating: f32, pieces: usize) -> f32 {
@@ -112,6 +179,12 @@ pub fn armor_reduction(rating: f32, pieces: usize) -> f32 {
 /// What an NPC's worn armor takes off, with its light and heavy armor
 /// skills.
 pub fn worn_reduction(armor: &[WornArmor], light: f32, heavy: f32) -> f32 {
+    worn_reduction_of(armor, light, heavy, false)
+}
+
+/// What worn armor takes off, for an NPC or the player
+/// ([`npc_armor_rating`], [`player_armor_rating`]).
+pub fn worn_reduction_of(armor: &[WornArmor], light: f32, heavy: f32, player: bool) -> f32 {
     let mut rating = 0.0;
     let mut pieces = 0;
     for a in armor {
@@ -119,7 +192,11 @@ pub fn worn_reduction(armor: &[WornArmor], light: f32, heavy: f32) -> f32 {
             continue;
         }
         let skill = if a.armor_type == 1 { heavy } else { light };
-        rating += npc_armor_rating(a.rating, skill);
+        rating += if player {
+            player_armor_rating(a.rating, skill)
+        } else {
+            npc_armor_rating(a.rating, skill)
+        };
         pieces += 1;
     }
     armor_reduction(rating, pieces)
@@ -140,6 +217,11 @@ pub struct BlockSettings {
     pub power_mult: f32,
     /// `fBlockMax`.
     pub max: f32,
+    /// `fShieldBaseFactor`: the share any shield block takes off.
+    pub shield_base: f32,
+    /// `fShieldScalingFactor`: percent more per point of the shield's
+    /// base armor rating.
+    pub shield_scaling: f32,
 }
 
 impl Default for BlockSettings {
@@ -150,6 +232,8 @@ impl Default for BlockSettings {
             skill_mult: 2.0,
             power_mult: 0.66,
             max: 0.7,
+            shield_base: 0.45,
+            shield_scaling: 0.2,
         }
     }
 }
@@ -162,6 +246,157 @@ impl Default for BlockSettings {
 pub fn weapon_block(s: &BlockSettings, base: f32, block_skill: f32, power: bool) -> f32 {
     let share = s.base + s.scaling * base * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
     (share * if power { s.power_mult } else { 1.0 }).clamp(0.0, s.max.max(0.0))
+}
+
+/// Fraction a shield block takes off a hit: `fShieldBaseFactor` plus
+/// `fShieldScalingFactor` percent per point of the shield's base armor
+/// `rating`, raised by Block as a weapon block's is, ×
+/// `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`.
+/// TODO(unverified): the skill term taken as [`weapon_block`]'s.
+pub fn shield_block(s: &BlockSettings, rating: f32, block_skill: f32, power: bool) -> f32 {
+    let share = s.shield_base
+        + s.shield_scaling * rating.max(0.0) * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
+    (share * if power { s.power_mult } else { 1.0 }).clamp(0.0, s.max.max(0.0))
+}
+
+/// The game settings of a bash (`GMST`; the vanilla values by default,
+/// which the vanilla files leave to the engine).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BashSettings {
+    /// `fStaminaBashBase`: what a bash costs.
+    pub stamina: f32,
+    /// `fCombatBashReach`, in units.
+    pub reach: f32,
+    /// `fShieldBashMin`..`fShieldBashMax`: an NPC's shield bash.
+    pub shield: (f32, f32),
+    /// `fShieldBashPCMin`..`fShieldBashPCMax`: the player's.
+    pub shield_pc: (f32, f32),
+    /// `fWeaponBashMin`..`fWeaponBashMax`: an NPC's weapon bash.
+    pub weapon: (f32, f32),
+    /// `fWeaponBashPCMin`..`fWeaponBashPCMax`: the player's.
+    pub weapon_pc: (f32, f32),
+}
+
+impl Default for BashSettings {
+    fn default() -> Self {
+        BashSettings {
+            stamina: 35.0,
+            reach: 141.0,
+            shield: (0.05, 0.25),
+            shield_pc: (0.1, 0.25),
+            weapon: (0.05, 0.25),
+            weapon_pc: (0.1, 0.25),
+        }
+    }
+}
+
+/// Damage of a bash before armor: `base × (min + Block / 100 × (max −
+/// min))`; `base` is half the shield's base armor rating, or the weapon's
+/// base damage.
+pub fn bash_damage(base: f32, block_skill: f32, (min, max): (f32, f32)) -> f32 {
+    base.max(0.0) * (min + (block_skill / 100.0).clamp(0.0, 1.0) * (max - min))
+}
+
+/// How hard the game is: what the player's hits do and what the hits it
+/// takes do (UESP Skyrim:Difficulty).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Difficulty {
+    Novice,
+    Apprentice,
+    /// The vanilla default.
+    #[default]
+    Adept,
+    Expert,
+    Master,
+    Legendary,
+}
+
+impl Difficulty {
+    pub const ALL: [Difficulty; 6] = [
+        Difficulty::Novice,
+        Difficulty::Apprentice,
+        Difficulty::Adept,
+        Difficulty::Expert,
+        Difficulty::Master,
+        Difficulty::Legendary,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Difficulty::Novice => "novice",
+            Difficulty::Apprentice => "apprentice",
+            Difficulty::Adept => "adept",
+            Difficulty::Expert => "expert",
+            Difficulty::Master => "master",
+            Difficulty::Legendary => "legendary",
+        }
+    }
+
+    /// The ending of its game settings (`fDiffMultHPByPC` + this): very
+    /// easy, easy, normal, hard, very hard, legendary.
+    pub fn setting_suffix(self) -> &'static str {
+        ["VE", "E", "N", "H", "VH", "L"][self.index()]
+    }
+
+    /// By name (any case) or by number, 0 novice to 5 legendary.
+    pub fn parse(s: &str) -> Option<Difficulty> {
+        let s = s.trim();
+        Difficulty::ALL
+            .into_iter()
+            .find(|d| d.name().eq_ignore_ascii_case(s) || s.parse() == Ok(d.index()))
+    }
+}
+
+impl std::str::FromStr for Difficulty {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Difficulty::parse(s).ok_or_else(|| {
+            format!("unknown difficulty {s:?}: novice, apprentice, adept, expert, master, legendary")
+        })
+    }
+}
+
+/// The difficulty multipliers on health damage, by [`Difficulty::index`]
+/// (`GMST`; the vanilla values by default, which the vanilla files leave
+/// to the engine).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DifficultySettings {
+    /// `fDiffMultHPByPC*`: on what the player deals.
+    pub by_player: [f32; 6],
+    /// `fDiffMultHPToPC*`: on what the player takes.
+    pub to_player: [f32; 6],
+}
+
+impl Default for DifficultySettings {
+    fn default() -> Self {
+        DifficultySettings {
+            by_player: [2.0, 1.5, 1.0, 0.75, 0.5, 0.25],
+            to_player: [0.5, 0.75, 1.0, 1.5, 2.0, 3.0],
+        }
+    }
+}
+
+/// Whether an actor that `can_shoot` and may have a melee weapon fights
+/// with its bow at `dist` from its foe: nothing in hand yet, the bow
+/// unless the foe is within [`MELEE_SWITCH`]; with the bow in hand, until
+/// then; with the melee weapon, only past [`RANGED_SWITCH`]. Without a
+/// melee weapon it keeps to the bow.
+pub fn shoots_at(can_shoot: bool, has_melee: bool, in_hand: Option<bool>, dist: f32) -> bool {
+    if !can_shoot {
+        return false;
+    }
+    if !has_melee {
+        return true;
+    }
+    match in_hand {
+        Some(false) => dist > RANGED_SWITCH,
+        _ => dist > MELEE_SWITCH,
+    }
 }
 
 /// Whether an actor of `aggression` attacks on sight one it regards with
@@ -229,14 +464,65 @@ fn angle_between(a: f32, b: f32) -> f32 {
 /// What an actor fights with and wears.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Gear {
+    /// Its melee weapon (fists without one).
     pub weapon: Option<EquippedWeapon>,
+    /// Its bow or crossbow.
+    pub ranged: Option<EquippedWeapon>,
+    /// The arrows or bolts it shoots.
+    pub ammo: Option<EquippedAmmo>,
+    /// Worn armor, the shield included.
     pub armor: Vec<WornArmor>,
 }
 
+/// The graph's `iLeftHandType` of a shield.
+const HAND_SHIELD: f32 = 10.0;
+
 impl Gear {
+    /// The gear of an actor's appearance.
+    pub fn of(a: &sky_world::Appearance) -> Gear {
+        let (ranged, ammo) = a.ranged.clone().unzip();
+        Gear {
+            weapon: a.weapon.clone(),
+            ranged,
+            ammo,
+            armor: a.armor.clone(),
+        }
+    }
+
+    /// The weapon in hand when it shoots (`ranged`) or not.
+    fn in_hand(&self, ranged: bool) -> Option<&EquippedWeapon> {
+        if ranged {
+            self.ranged.as_ref()
+        } else {
+            self.weapon.as_ref()
+        }
+    }
+
     /// The `WEAP` animation type the graph plays (0: fists).
-    fn hand_type(&self) -> u8 {
-        self.weapon.as_ref().map_or(0, |w| w.info.animation_type)
+    fn hand_type(&self, ranged: bool) -> u8 {
+        self.in_hand(ranged).map_or(0, |w| w.info.animation_type)
+    }
+
+    /// The shield it wears.
+    pub fn shield(&self) -> Option<&WornArmor> {
+        self.armor.iter().find(|a| a.is_shield())
+    }
+
+    /// The shield it can raise: none beside a bow or a weapon held in
+    /// both hands.
+    fn raised_shield(&self, ranged: bool) -> Option<&WornArmor> {
+        if ranged || self.weapon.as_ref().is_some_and(|w| w.info.two_handed()) {
+            return None;
+        }
+        self.shield()
+    }
+
+    /// Whether it has a bow or crossbow and ammunition that fits it.
+    pub fn can_shoot(&self) -> bool {
+        match (&self.ranged, &self.ammo) {
+            (Some(w), Some(a)) => w.info.shoots(&a.info),
+            _ => false,
+        }
     }
 }
 
@@ -252,6 +538,12 @@ pub enum Phase {
         hit: bool,
     },
     Blocking,
+    /// A bash with the shield or weapon.
+    Bashing {
+        hit: bool,
+    },
+    /// Drawing a bow, or holding it drawn.
+    Aiming,
     Staggered,
     Fleeing,
     Down,
@@ -280,6 +572,14 @@ pub struct Fighter {
     /// The runtime's combat target as last seen or set: a runtime that
     /// says otherwise was changed from outside (a loaded save).
     synced: Option<GlobalFormId>,
+    /// It fights with its bow (the one drawn, or to draw).
+    pub ranged: bool,
+    /// The weapon it wants in hand; differing from `ranged`, it swaps.
+    wants_ranged: bool,
+    /// Putting one weapon away to draw the other.
+    swapping: bool,
+    /// Seconds it holds its draw before loosing.
+    hold: f32,
 }
 
 impl Fighter {
@@ -295,6 +595,10 @@ impl Fighter {
             stagger_owed: false,
             block_stop_owed: false,
             synced: None,
+            ranged: false,
+            wants_ranged: false,
+            swapping: false,
+            hold: 0.0,
         }
     }
 
@@ -316,7 +620,7 @@ impl Fighter {
     fn stand_down(&mut self) -> bool {
         let block = match self.phase {
             Phase::Blocking => true,
-            Phase::Staggered | Phase::Fleeing => false,
+            Phase::Staggered | Phase::Fleeing | Phase::Aiming => false,
             _ => return false,
         };
         self.enter(if self.drawn {
@@ -328,17 +632,55 @@ impl Fighter {
     }
 }
 
+/// How a hit was dealt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlowKind {
+    /// A swing (or a punch).
+    Melee,
+    Bash,
+    /// An arrow or bolt.
+    Shot,
+}
+
 /// A hit that landed, for reports and tests.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Blow {
     pub attacker: GlobalFormId,
     pub target: GlobalFormId,
-    /// Before armor and blocking.
+    /// Before armor, blocking and difficulty.
     pub raw: f32,
     pub damage: f32,
     pub power: bool,
     pub blocked: bool,
+    pub kind: BlowKind,
     pub outcome: HitOutcome,
+}
+
+/// A shot the player loosed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shot {
+    /// The draw, [`archery::MIN_DRAW_POWER`]..=1.
+    pub power: f32,
+    /// Its damage before armor.
+    pub raw: f32,
+    /// Units a second.
+    pub speed: f32,
+    /// Ammunition left.
+    pub left: u32,
+}
+
+/// Why the player did not shoot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoShot {
+    Dead,
+    /// No bow or crossbow in hand.
+    NoBow,
+    /// No ammunition equipped that fits it (none left, too).
+    NoAmmo,
+    /// Not drawing.
+    NotDrawn,
+    /// Loosed before the arrow was nocked.
+    TooSoon,
 }
 
 /// Tuning read from the load order.
@@ -347,6 +689,16 @@ pub struct CombatConfig {
     /// `fCombatDistance`.
     pub combat_distance: f32,
     pub block: BlockSettings,
+    pub bash: BashSettings,
+    pub difficulty: Difficulty,
+    pub difficulty_settings: DifficultySettings,
+    /// `fBowNPCSpreadAngle`, in radians: how far off an NPC's shot goes.
+    pub npc_spread: f32,
+    /// `iArrowInventoryChance` as a share: how often an arrow that hit
+    /// an actor can be taken back from it.
+    pub arrow_recovery: f32,
+    /// `fAttachedArrowAgeMax`: seconds an arrow stays where it stuck.
+    pub stuck_time: f32,
 }
 
 impl Default for CombatConfig {
@@ -354,6 +706,12 @@ impl Default for CombatConfig {
         CombatConfig {
             combat_distance: DEFAULT_COMBAT_DISTANCE,
             block: BlockSettings::default(),
+            bash: BashSettings::default(),
+            difficulty: Difficulty::default(),
+            difficulty_settings: DifficultySettings::default(),
+            npc_spread: 4f32.to_radians(),
+            arrow_recovery: 0.33,
+            stuck_time: 10.0,
         }
     }
 }
@@ -361,7 +719,7 @@ impl Default for CombatConfig {
 impl CombatConfig {
     pub fn from_world(world: &World<'_>) -> CombatConfig {
         let d = CombatConfig::default();
-        let v = sky_world::settings::float_settings(
+        let raw = sky_world::settings::raw_settings(
             world,
             &[
                 "fCombatDistance",
@@ -370,9 +728,43 @@ impl CombatConfig {
                 "fBlockSkillMult",
                 "fBlockPowerAttackMult",
                 "fBlockMax",
+                "fShieldBaseFactor",
+                "fShieldScalingFactor",
+                "fStaminaBashBase",
+                "fCombatBashReach",
+                "fShieldBashMin",
+                "fShieldBashMax",
+                "fShieldBashPCMin",
+                "fShieldBashPCMax",
+                "fWeaponBashMin",
+                "fWeaponBashMax",
+                "fWeaponBashPCMin",
+                "fWeaponBashPCMax",
+                "fBowNPCSpreadAngle",
+                "fAttachedArrowAgeMax",
+                "fDiffMultHPByPCVE",
+                "fDiffMultHPByPCE",
+                "fDiffMultHPByPCN",
+                "fDiffMultHPByPCH",
+                "fDiffMultHPByPCVH",
+                "fDiffMultHPByPCL",
+                "fDiffMultHPToPCVE",
+                "fDiffMultHPToPCE",
+                "fDiffMultHPToPCN",
+                "fDiffMultHPToPCH",
+                "fDiffMultHPToPCVH",
+                "fDiffMultHPToPCL",
+                "iArrowInventoryChance",
             ],
         );
+        let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
+        let pair = |i: usize, (min, max): (f32, f32)| (or(i, min), or(i + 1, max));
+        let ds = d.difficulty_settings;
+        // The chance is an integer setting.
+        let chance = raw[32].map(i32::from_le_bytes).map_or(d.arrow_recovery, |c| {
+            (c as f32 / 100.0).clamp(0.0, 1.0)
+        });
         CombatConfig {
             combat_distance: v[0].filter(|d| *d > 0.0).unwrap_or(d.combat_distance),
             block: BlockSettings {
@@ -381,7 +773,25 @@ impl CombatConfig {
                 skill_mult: or(3, d.block.skill_mult),
                 power_mult: or(4, d.block.power_mult),
                 max: or(5, d.block.max),
+                shield_base: or(6, d.block.shield_base),
+                shield_scaling: or(7, d.block.shield_scaling),
             },
+            bash: BashSettings {
+                stamina: or(8, d.bash.stamina),
+                reach: v[9].filter(|r| *r > 0.0).unwrap_or(d.bash.reach),
+                shield: pair(10, d.bash.shield),
+                shield_pc: pair(12, d.bash.shield_pc),
+                weapon: pair(14, d.bash.weapon),
+                weapon_pc: pair(16, d.bash.weapon_pc),
+            },
+            difficulty: d.difficulty,
+            difficulty_settings: DifficultySettings {
+                by_player: std::array::from_fn(|i| or(20 + i, ds.by_player[i])),
+                to_player: std::array::from_fn(|i| or(26 + i, ds.to_player[i])),
+            },
+            npc_spread: or(18, d.npc_spread.to_degrees()).min(90.0).to_radians(),
+            arrow_recovery: chance,
+            stuck_time: or(19, d.stuck_time).min(600.0),
         }
     }
 }
@@ -392,7 +802,100 @@ struct Spot {
     feet: Vec3,
     yaw: f32,
     radius: f32,
+    /// Feet to head.
+    height: f32,
     scale: f32,
+}
+
+impl Spot {
+    fn chest(&self) -> Vec3 {
+        self.feet + Vec3::Z * self.height * CHEST
+    }
+}
+
+/// The player's side of a fight: the host says where it looks and what
+/// keys it holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlayerFight {
+    /// Where it faces (radians, as an actor's yaw).
+    pub yaw: f32,
+    /// It holds its block up.
+    pub blocking: bool,
+    /// Seconds it has been drawing its bow.
+    pub draw: Option<f32>,
+    /// The runtime's inventory revision its gear was made from.
+    revision: Option<u64>,
+}
+
+/// The arrows in flight and stuck in the world.
+#[derive(Debug, Default)]
+struct Arrows {
+    list: Vec<Arrow>,
+    /// Draw ids of those gone since the last take.
+    gone: Vec<u64>,
+    /// Arrows loosed so far.
+    count: u64,
+}
+
+impl Arrows {
+    /// Looses `ammo` from `weapon` at `from` along `dir` with `power` of
+    /// the draw; returns its speed.
+    #[allow(clippy::too_many_arguments)]
+    fn launch(
+        &mut self,
+        shooter: GlobalFormId,
+        weapon: &EquippedWeapon,
+        ammo: &EquippedAmmo,
+        from: Vec3,
+        dir: Vec3,
+        power: f32,
+        raw: f32,
+    ) -> f32 {
+        let flight = Flight::of(ammo.projectile.as_ref());
+        let speed = flight.speed * power.clamp(0.0, 1.0);
+        if self.list.len() >= MAX_ARROWS {
+            let old = self.list.remove(0);
+            self.drop_id(old.id);
+        }
+        self.count += 1;
+        self.list.push(Arrow {
+            id: ARROW_ID | (self.count & (ARROW_ID - 1)),
+            shooter,
+            weapon: Some(weapon.form),
+            ammo: ammo.form,
+            model: ammo
+                .projectile
+                .as_ref()
+                .and_then(|p| p.model.clone())
+                .unwrap_or_else(|| archery::DEFAULT_ARROW_MODEL.to_owned()),
+            position: from,
+            velocity: dir.normalize_or(Vec3::X) * speed,
+            flight,
+            raw,
+            age: 0.0,
+            flown: 0.0,
+            stuck: None,
+        });
+        speed
+    }
+
+    fn drop_id(&mut self, id: u64) {
+        if self.gone.len() < MAX_ARROWS * 4 {
+            self.gone.push(id);
+        }
+    }
+}
+
+/// A hit to apply ([`Combat::apply`]).
+struct Strike {
+    attacker: GlobalFormId,
+    target: GlobalFormId,
+    /// The weapon (`WEAP`).
+    source: Option<GlobalFormId>,
+    raw: f32,
+    power: bool,
+    blocking: bool,
+    kind: BlowKind,
 }
 
 /// The fights of the running actors. See the module docs.
@@ -401,9 +904,12 @@ pub struct Combat {
     pub config: CombatConfig,
     gear: HashMap<GlobalFormId, Gear>,
     fighters: HashMap<GlobalFormId, Fighter>,
-    /// Weapons drawn or put away since the last take: (actor, drawn).
-    weapon_changes: Vec<(GlobalFormId, bool)>,
+    /// Weapons drawn or put away since the last take: the actor and the
+    /// weapon now in its hand (0 melee, 1 ranged).
+    weapon_changes: Vec<(GlobalFormId, Option<u8>)>,
     blows: Vec<Blow>,
+    arrows: Arrows,
+    pub player: PlayerFight,
     /// Actors that stopped running: the runtime ends their combat on the
     /// next think.
     left: Vec<GlobalFormId>,
@@ -432,6 +938,8 @@ impl Combat {
             fighters: HashMap::new(),
             weapon_changes: Vec::new(),
             blows: Vec::new(),
+            arrows: Arrows::default(),
+            player: PlayerFight::default(),
             left: Vec::new(),
             rng: Rng::new(0xc0ba7),
             last_time: std::time::Duration::ZERO,
@@ -469,10 +977,21 @@ impl Combat {
             .count()
     }
 
-    /// Weapons drawn (true) or sheathed since the last call, for the
-    /// renderer.
-    pub fn take_weapon_changes(&mut self) -> Vec<(GlobalFormId, bool)> {
+    /// Weapons drawn or sheathed since the last call, for the renderer:
+    /// the actor and the weapon now in its hand (0 melee, 1 ranged; None
+    /// when both are away).
+    pub fn take_weapon_changes(&mut self) -> Vec<(GlobalFormId, Option<u8>)> {
         std::mem::take(&mut self.weapon_changes)
+    }
+
+    /// The arrows in flight and stuck in the world.
+    pub fn arrows(&self) -> &[Arrow] {
+        &self.arrows.list
+    }
+
+    /// Draw ids of the arrows that are gone since the last call.
+    pub fn take_arrows_gone(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.arrows.gone)
     }
 
     /// Hits landed since the last call.
@@ -494,6 +1013,7 @@ impl Combat {
             feet: a.feet(),
             yaw: a.yaw(),
             radius: a.capsule().radius,
+            height: a.capsule().height,
             scale: scales.get(&id).copied().unwrap_or(1.0),
         })
     }
@@ -509,10 +1029,39 @@ impl Combat {
                 feet: player.1,
                 yaw: 0.0,
                 radius: PLAYER_RADIUS,
+                height: PLAYER_HEIGHT,
                 scale: 1.0,
             });
         }
         Self::spot(ai, scales, id)
+    }
+
+    /// Whether `id` fights with its bow now: an NPC by its fighter, the
+    /// player whenever it has one equipped.
+    fn shooting(&self, id: GlobalFormId) -> bool {
+        match self.fighters.get(&id) {
+            Some(f) => f.ranged,
+            None => self.gear.get(&id).is_some_and(|g| g.ranged.is_some()),
+        }
+    }
+
+    /// Makes the player's gear from what it has equipped, when its
+    /// inventory changed (a load included).
+    pub fn sync_player(&mut self, db: &impl ActorRecords, rt: &Runtime) {
+        let rev = rt.inventory_revision();
+        if self.player.revision == Some(rev) {
+            return;
+        }
+        self.player.revision = Some(rev);
+        let player = rt.player();
+        let gear = crate::inventory::gear_of(db, &rt.inventory(player));
+        if !gear.can_shoot() {
+            self.player.draw = None;
+        }
+        if gear.ranged.is_some() {
+            self.player.blocking = false;
+        }
+        self.gear.insert(player, gear);
     }
 
     fn reach(&self, rt: &Runtime, actor: GlobalFormId, scale: f32) -> f32 {
@@ -535,6 +1084,12 @@ impl Combat {
         let t0 = Instant::now();
         let player_id = rt.player();
         rt.regenerate(dt);
+        if rt.is_dead(player_id) {
+            self.player.blocking = false;
+            self.player.draw = None;
+        } else if let Some(held) = &mut self.player.draw {
+            *held += dt;
+        }
         for (actor, target) in rt.take_combat_requests() {
             match target {
                 Some(t) => self.start(actor, t),
@@ -568,6 +1123,13 @@ impl Combat {
             .fighters
             .iter()
             .filter_map(|(&id, f)| f.target.map(|t| (id, t)))
+            .collect();
+        // Who was mid-swing last frame, for those who block or bash.
+        let swinging: std::collections::HashSet<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(_, f)| matches!(f.phase, Phase::Attacking { hit: false, .. }))
+            .map(|(&id, _)| id)
             .collect();
         for &id in &ids {
             if rt.is_dead(id) || rt.is_disabled(id) {
@@ -651,17 +1213,22 @@ impl Combat {
                 rt.set_combat_target(id, fighter.target);
             }
             fighter.synced = fighter.target;
-            let hand = self.gear.get(&id).map_or(0, Gear::hand_type);
+            let gear = self.gear.get(&id);
             let mut anim = animators.get_mut(&id);
             let Some(target) = fighter.target else {
-                // Peace: a block, stagger or flight ends; the weapon goes
-                // back after a while.
+                // Peace: a block, draw, stagger or flight ends; the weapon
+                // goes back after a while.
+                let aiming = fighter.phase == Phase::Aiming;
                 if fighter.stand_down()
                     && let Some(a) = anim.as_deref_mut()
                 {
                     a.set_variable("iWantBlock", 0.0);
                     a.send_event("blockStop");
                 }
+                if aiming && let Some(a) = anim.as_deref_mut() {
+                    a.send_event("attackStop");
+                }
+                fighter.swapping = false;
                 fighter.calm += dt;
                 if ai.combat(id).is_some() {
                     ai.set_combat(id, None);
@@ -699,20 +1266,47 @@ impl Combat {
                 );
                 continue;
             }
+            // The bow from afar, the blade up close.
+            let dist = to.truncate().length();
+            if matches!(fighter.phase, Phase::Calm | Phase::Ready) {
+                fighter.wants_ranged = shoots_at(
+                    gear.is_some_and(Gear::can_shoot),
+                    gear.is_some_and(|g| g.weapon.is_some()),
+                    fighter.drawn.then_some(fighter.ranged),
+                    dist,
+                );
+            }
             match fighter.phase {
+                // Putting one weapon away to draw the other.
+                Phase::Sheathing if fighter.swapping => {
+                    if fighter.timer > DRAW_MAX || anim.is_none() {
+                        Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(false));
+                    }
+                    ai.set_combat(id, Some(Order::Face(facing)));
+                    continue;
+                }
                 Phase::Calm | Phase::Sheathing => {
+                    if fighter.phase == Phase::Calm {
+                        fighter.ranged = fighter.wants_ranged;
+                    }
+                    fighter.swapping = false;
                     fighter.enter(Phase::Drawing);
+                    let hand = gear.map_or(0, |g| g.hand_type(fighter.ranged));
+                    let shield = gear.is_some_and(|g| g.raised_shield(fighter.ranged).is_some());
                     match anim {
                         Some(a) => {
                             a.set_variable("iRightHandType", f32::from(hand));
-                            a.set_variable("iLeftHandType", 0.0);
+                            // TODO(unverified): the left hand's type
+                            // beside a bow or a two-handed weapon.
+                            a.set_variable("iLeftHandType", if shield { HAND_SHIELD } else { 0.0 });
                             a.set_variable("bAttached", 1.0);
                             a.set_variable("currentDefaultState", 10.0);
                             a.send_event("WeapEquip");
                         }
                         None => {
                             fighter.drawn = true;
-                            self.weapon_changes.push((id, true));
+                            self.weapon_changes
+                                .push((id, Some(u8::from(fighter.ranged))));
                         }
                     }
                     ai.set_combat(id, Some(Order::Face(facing)));
@@ -733,8 +1327,41 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Stand));
                     continue;
                 }
-                Phase::Attacking { .. } => {
+                Phase::Attacking { .. } | Phase::Bashing { .. } => {
                     ai.set_combat(id, Some(Order::Face(facing)));
+                    continue;
+                }
+                // The draw held long enough: loose.
+                Phase::Aiming => {
+                    ai.set_combat(id, Some(Order::Face(facing)));
+                    if fighter.timer < fighter.hold {
+                        continue;
+                    }
+                    fighter.enter(Phase::Ready);
+                    fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
+                    if let Some(a) = anim {
+                        a.send_event("attackRelease");
+                    }
+                    if let Some(g) = gear
+                        && let (Some(w), Some(ammo)) = (&g.ranged, &g.ammo)
+                    {
+                        let skill = NAMES
+                            .get(w.info.skill as usize)
+                            .and_then(|n| rt.actor_value(id, n))
+                            .unwrap_or(0.0);
+                        let raw =
+                            archery::shot_damage(f32::from(w.info.damage), ammo.info.damage, skill, 1.0);
+                        let flight = Flight::of(ammo.projectile.as_ref());
+                        let from = me.chest();
+                        let dir = archery::spread(
+                            archery::aim(from, foe.chest(), flight.speed, flight.gravity),
+                            self.config.npc_spread,
+                            self.rng.range(0.0, 1.0),
+                            self.rng.range(0.0, 1.0),
+                        );
+                        // NPCs do not use up their ammunition.
+                        self.arrows.launch(id, w, ammo, from, dir, 1.0, raw);
+                    }
                     continue;
                 }
                 Phase::Blocking => {
@@ -755,8 +1382,53 @@ impl Combat {
                 }
                 Phase::Ready | Phase::Down => {}
             }
+            // The other weapon: this one goes away first.
+            if fighter.drawn && fighter.wants_ranged != fighter.ranged {
+                fighter.swapping = true;
+                fighter.enter(Phase::Sheathing);
+                match anim {
+                    Some(a) => {
+                        a.set_variable("bAttached", 0.0);
+                        a.send_event("Unequip");
+                    }
+                    None => Self::finish_draw(fighter, id, &mut self.weapon_changes, Some(false)),
+                }
+                ai.set_combat(id, Some(Order::Face(facing)));
+                continue;
+            }
+            if fighter.ranged {
+                // Within the weapon's range, it stands, draws and looses.
+                let bow = gear.and_then(|g| g.ranged.as_ref());
+                let range = bow
+                    .map(|w| w.info.range_max)
+                    .filter(|r| r.is_finite() && *r > 0.0)
+                    .unwrap_or(DEFAULT_RANGED_RANGE)
+                    .min(DETECT_RADIUS);
+                if dist > range {
+                    ai.set_combat(
+                        id,
+                        Some(Order::Go {
+                            goal: foe.feet,
+                            gait: Gait::Run,
+                            tolerance: (range * 0.8).max(64.0),
+                        }),
+                    );
+                    continue;
+                }
+                ai.set_combat(id, Some(Order::Face(facing)));
+                if fighter.pause > 0.0 || angle_between(me.yaw, facing).abs() > HIT_CONE * 0.8 {
+                    continue;
+                }
+                let speed = bow.map_or(1.0, |w| w.info.speed);
+                fighter.hold =
+                    archery::full_draw_time(speed) + self.rng.range(AIM_HOLD.0, AIM_HOLD.1);
+                fighter.enter(Phase::Aiming);
+                if let Some(a) = anim {
+                    a.send_event("attackStart");
+                }
+                continue;
+            }
             let reach = reach_of(&self.gear, &self.config, rt, id, me.scale) + foe.radius;
-            let dist = to.truncate().length();
             if dist > reach * 0.9 {
                 ai.set_combat(
                     id,
@@ -772,19 +1444,24 @@ impl Combat {
             if fighter.pause > 0.0 || angle_between(me.yaw, facing).abs() > HIT_CONE * 0.8 {
                 continue;
             }
-            // The foe swinging at it: block now and then.
-            let foe_swings = self
-                .fighters
-                .get(&target)
-                .is_some_and(|f| matches!(f.phase, Phase::Attacking { hit: false, .. }));
-            let Some(fighter) = self.fighters.get_mut(&id) else {
-                continue;
-            };
-            if foe_swings && self.rng.range(0.0, 1.0) < BLOCK_CHANCE {
-                fighter.enter(Phase::Blocking);
-                if let Some(a) = animators.get_mut(&id) {
-                    a.set_variable("iWantBlock", 1.0);
-                    a.send_event("blockStart");
+            // The foe swinging at it: block now and then, or bash.
+            if swinging.contains(&target) && self.rng.range(0.0, 1.0) < BLOCK_CHANCE {
+                let cost = self.config.bash.stamina;
+                let bash = dist <= self.config.bash.reach * me.scale + foe.radius
+                    && rt.actor_value(id, "stamina").unwrap_or(0.0) >= cost
+                    && self.rng.range(0.0, 1.0) < BASH_CHANCE;
+                if bash {
+                    rt.damage_actor_value(id, "stamina", cost);
+                    fighter.enter(Phase::Bashing { hit: false });
+                    if let Some(a) = anim {
+                        a.send_event("bashStart");
+                    }
+                } else {
+                    fighter.enter(Phase::Blocking);
+                    if let Some(a) = anim {
+                        a.set_variable("iWantBlock", 1.0);
+                        a.send_event("blockStart");
+                    }
                 }
                 fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
                 continue;
@@ -801,7 +1478,7 @@ impl Combat {
             }
             fighter.enter(Phase::Attacking { power, hit: false });
             fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
-            if let Some(a) = animators.get_mut(&id) {
+            if let Some(a) = anim {
                 a.send_event(if power {
                     "attackPowerStartInPlace"
                 } else {
@@ -886,7 +1563,7 @@ impl Combat {
     fn finish_draw(
         fighter: &mut Fighter,
         id: GlobalFormId,
-        changes: &mut Vec<(GlobalFormId, bool)>,
+        changes: &mut Vec<(GlobalFormId, Option<u8>)>,
         force: Option<bool>,
     ) {
         let want = match (force, fighter.phase) {
@@ -896,15 +1573,18 @@ impl Combat {
         };
         if fighter.drawn != want {
             fighter.drawn = want;
-            changes.push((id, want));
+            changes.push((id, want.then_some(u8::from(fighter.ranged))));
         }
         if !want {
             fighter.enter(Phase::Calm);
         }
     }
 
-    /// After the graphs advanced: draws and sheathes land, swings that
-    /// reached their hit frame hit, swings that ended free the fighter.
+    /// After the graphs advanced: draws and sheathes land, swings and
+    /// bashes that reached their hit frame hit, those that ended free the
+    /// fighter, and the arrows fly `dt` seconds (stopped by `collision`,
+    /// the world's, when given).
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve(
         &mut self,
         ai: &Ai,
@@ -912,6 +1592,8 @@ impl Combat {
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         player: Vec3,
+        collision: Option<&CollisionWorld>,
+        dt: f32,
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
@@ -930,28 +1612,141 @@ impl Combat {
                     Self::finish_draw(f, id, &mut self.weapon_changes, Some(false));
                 }
             }
-            let Phase::Attacking { power, hit } = f.phase else {
-                continue;
-            };
-            let at_hit = match anim {
-                Some(a) => a.raised("HitFrame") || f.timer > SWING_MAX * 0.5,
-                None => f.timer >= SWING_HIT,
-            };
-            let over = match anim {
-                Some(a) => a.raised("attackStop") || f.timer > SWING_MAX,
-                None => f.timer >= SWING_HIT * 2.5,
-            };
-            if !hit && at_hit {
-                f.phase = Phase::Attacking { power, hit: true };
-                if let Some(target) = f.target {
-                    self.strike(ai, scales, rt, (player_id, player), id, target, power);
+            match f.phase {
+                Phase::Attacking { power, hit } => {
+                    let at_hit = match anim {
+                        Some(a) => a.raised("HitFrame") || f.timer > SWING_MAX * 0.5,
+                        None => f.timer >= SWING_HIT,
+                    };
+                    let over = match anim {
+                        Some(a) => a.raised("attackStop") || f.timer > SWING_MAX,
+                        None => f.timer >= SWING_HIT * 2.5,
+                    };
+                    if !hit && at_hit {
+                        f.phase = Phase::Attacking { power, hit: true };
+                        if let Some(target) = f.target {
+                            self.strike(ai, scales, rt, (player_id, player), id, target, power);
+                        }
+                    }
+                    if over && let Some(f) = self.fighters.get_mut(&id) {
+                        f.enter(Phase::Ready);
+                    }
                 }
-            }
-            if over && let Some(f) = self.fighters.get_mut(&id) {
-                f.enter(Phase::Ready);
+                Phase::Bashing { hit } => {
+                    let at_hit = f.timer >= BASH_HIT;
+                    let over = f.timer >= BASH_TIME || anim.is_some_and(|a| a.raised("bashStop"));
+                    if !hit && at_hit {
+                        f.phase = Phase::Bashing { hit: true };
+                        if let Some(target) = f.target {
+                            self.bash(ai, scales, rt, (player_id, player), id, target);
+                        }
+                    }
+                    if over && let Some(f) = self.fighters.get_mut(&id) {
+                        f.enter(Phase::Ready);
+                    }
+                }
+                _ => {}
             }
         }
+        self.fly(ai, scales, rt, (player_id, player), collision, dt);
         self.last_time += t0.elapsed();
+    }
+
+    /// Flies the arrows `dt` seconds: one hits the first living actor on
+    /// its way (never its shooter) unless the world is nearer, where it
+    /// sticks for a while.
+    fn fly(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        player: (GlobalFormId, Vec3),
+        collision: Option<&CollisionWorld>,
+        dt: f32,
+    ) {
+        if self.arrows.list.is_empty() {
+            return;
+        }
+        let list = std::mem::take(&mut self.arrows.list);
+        let mut keep = Vec::with_capacity(list.len());
+        let player_alive = !rt.is_dead(player.0);
+        for mut a in list {
+            if let Some(stuck) = &mut a.stuck {
+                *stuck += dt;
+                if *stuck < self.config.stuck_time {
+                    keep.push(a);
+                } else {
+                    self.arrows.drop_id(a.id);
+                }
+                continue;
+            }
+            let (from, to) = a.step(dt);
+            let seg = to - from;
+            let len = seg.length();
+            let wall = collision
+                .and_then(|c| c.world_ray(from, seg, len))
+                .map(|d| (d / len.max(1e-6)).clamp(0.0, 1.0));
+            let mut best: Option<(f32, GlobalFormId)> = None;
+            let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
+                let t = archery::segment_hits_cylinder(
+                    from,
+                    to,
+                    feet,
+                    radius + a.flight.radius,
+                    height,
+                );
+                if let Some(t) = t
+                    && best.is_none_or(|(b, _)| t < b)
+                {
+                    best = Some((t, id));
+                }
+            };
+            for actor in ai.actors() {
+                let id = actor.reference;
+                if id == a.shooter || rt.is_dead(id) || rt.is_disabled(id) {
+                    continue;
+                }
+                let c = actor.capsule();
+                consider(id, actor.feet(), c.radius, c.height);
+            }
+            if a.shooter != player.0 && player_alive {
+                consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
+            }
+            match (best, wall) {
+                (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {
+                    let blocking = self.blocks(ai, scales, player, target, from);
+                    let blow = self.apply(
+                        rt,
+                        Strike {
+                            attacker: a.shooter,
+                            target,
+                            source: a.weapon,
+                            raw: a.raw,
+                            power: false,
+                            blocking,
+                            kind: BlowKind::Shot,
+                        },
+                    );
+                    // Now and then the arrow can be taken back from it.
+                    if blow.outcome != HitOutcome::Ignored
+                        && self.rng.range(0.0, 1.0) < self.config.arrow_recovery
+                    {
+                        rt.add_item(target, a.ammo, 1);
+                    }
+                    self.arrows.drop_id(a.id);
+                }
+                (_, Some(w)) => {
+                    a.position = from + seg * w;
+                    a.stuck = Some(0.0);
+                    keep.push(a);
+                }
+                _ if a.spent() => self.arrows.drop_id(a.id),
+                _ => keep.push(a),
+            }
+        }
+        // Arrows loosed meanwhile (none today) stay.
+        keep.append(&mut self.arrows.list);
+        self.arrows.list = keep;
     }
 
     /// A swing of `attacker` at `target`: lands when within reach.
@@ -972,65 +1767,87 @@ impl Combat {
         if !in_reach(me.feet, me.yaw, foe.feet, reach) {
             return None;
         }
-        let blocking = self.blocks(ai, scales, target, me.feet);
-        self.land(rt, attacker, me.feet, target, power, blocking)
+        let blocking = self.blocks(ai, scales, player, target, me.feet);
+        let (raw, source) = self.swing(rt, attacker, power);
+        Some(self.apply(
+            rt,
+            Strike {
+                attacker,
+                target,
+                source,
+                raw,
+                power,
+                blocking,
+                kind: BlowKind::Melee,
+            },
+        ))
     }
 
-    /// Whether `target` blocks a swing from `from`: it holds a block and
-    /// faces the swing.
+    /// A bash of `attacker` at `target`: lands within the bash reach.
+    fn bash(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        player: (GlobalFormId, Vec3),
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+    ) -> Option<Blow> {
+        let me = Self::spot(ai, scales, attacker)?;
+        let foe = Self::spot_of(ai, scales, player, target)?;
+        let reach = self.config.bash.reach * me.scale + foe.radius;
+        if !in_reach(me.feet, me.yaw, foe.feet, reach) {
+            return None;
+        }
+        let (raw, source) = self.bash_raw(rt, attacker);
+        Some(self.apply(
+            rt,
+            Strike {
+                attacker,
+                target,
+                source,
+                raw,
+                power: false,
+                blocking: false,
+                kind: BlowKind::Bash,
+            },
+        ))
+    }
+
+    /// Whether `target` blocks a hit coming from `from`: it holds a block
+    /// and faces it.
     fn blocks(
         &self,
         ai: &Ai,
         scales: &HashMap<GlobalFormId, f32>,
+        player: (GlobalFormId, Vec3),
         target: GlobalFormId,
         from: Vec3,
     ) -> bool {
+        let facing = |feet: Vec3, yaw: f32| {
+            let toward = (from - feet).truncate();
+            angle_between(yaw, toward.y.atan2(toward.x)).abs() <= HIT_CONE
+        };
+        if target == player.0 {
+            return self.player.blocking && facing(player.1, self.player.yaw);
+        }
         let Some(me) = Self::spot(ai, scales, target) else {
             return false;
         };
-        let toward = (from - me.feet).truncate();
-        self.fighters.get(&target).is_some_and(|f| {
-            f.phase == Phase::Blocking
-                && angle_between(me.yaw, toward.y.atan2(toward.x)).abs() <= HIT_CONE
-        })
+        self.fighters
+            .get(&target)
+            .is_some_and(|f| f.phase == Phase::Blocking && facing(me.feet, me.yaw))
     }
 
-    /// The player swings (fists, or `weapon`) facing `yaw` from `feet`:
-    /// the nearest running actor in reach takes the hit, and fights back.
-    pub fn player_attack(
-        &mut self,
-        ai: &Ai,
-        scales: &HashMap<GlobalFormId, f32>,
-        rt: &mut Runtime,
-        feet: Vec3,
-        yaw: f32,
-        power: bool,
-    ) -> Option<Blow> {
-        let player = rt.player();
-        let reach = self.reach(rt, player, 1.0);
-        let target = ai
-            .actors()
-            .iter()
-            .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
-            .filter(|a| in_reach(feet, yaw, a.feet(), reach + a.capsule().radius))
-            .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))?
-            .reference;
-        let blocking = self.blocks(ai, scales, target, feet);
-        self.land(rt, player, feet, target, power, blocking)
-    }
-
-    /// Damage, the hit, and what it does to the target's fight.
-    fn land(
-        &mut self,
-        rt: &mut Runtime,
+    /// Damage of `attacker`'s swing before armor, and the weapon.
+    fn swing(
+        &self,
+        rt: &Runtime,
         attacker: GlobalFormId,
-        from: Vec3,
-        target: GlobalFormId,
         power: bool,
-        blocking: bool,
-    ) -> Option<Blow> {
-        let weapon = self.gear.get(&attacker).and_then(|g| g.weapon.clone());
-        let (base, skill) = match &weapon {
+    ) -> (f32, Option<GlobalFormId>) {
+        let weapon = self.gear.get(&attacker).and_then(|g| g.weapon.as_ref());
+        let (base, skill) = match weapon {
             Some(w) => (
                 f32::from(w.info.damage),
                 NAMES
@@ -1043,65 +1860,303 @@ impl Combat {
                 0.0,
             ),
         };
-        let raw = weapon_damage(base, skill, power);
-        let armor = match self.gear.get(&target) {
-            Some(g) => worn_reduction(
+        (weapon_damage(base, skill, power), weapon.map(|w| w.form))
+    }
+
+    /// Damage of `attacker`'s bash before armor, and the weapon when it
+    /// bashes with one: with the shield it can raise, else with what it
+    /// holds.
+    fn bash_raw(&self, rt: &Runtime, attacker: GlobalFormId) -> (f32, Option<GlobalFormId>) {
+        let player = attacker == rt.player();
+        let skill = rt.actor_value(attacker, BLOCK).unwrap_or(0.0);
+        let ranged = self.shooting(attacker);
+        let gear = self.gear.get(&attacker);
+        let b = &self.config.bash;
+        if let Some(shield) = gear.and_then(|g| g.raised_shield(ranged)) {
+            let base = shield.rating.max(0) as f32 / 100.0 * 0.5;
+            let range = if player { b.shield_pc } else { b.shield };
+            return (bash_damage(base, skill, range), None);
+        }
+        let weapon = gear.and_then(|g| g.in_hand(ranged));
+        let base = match weapon {
+            Some(w) => f32::from(w.info.damage),
+            None => rt.actor_value(attacker, "unarmeddamage").unwrap_or(0.0),
+        };
+        let range = if player { b.weapon_pc } else { b.weapon };
+        (bash_damage(base, skill, range), weapon.map(|w| w.form))
+    }
+
+    /// The share `target`'s block takes off a hit: its shield's when it
+    /// can raise one, else its weapon's (fists: its unarmed damage).
+    fn block_share(&self, rt: &Runtime, target: GlobalFormId, power: bool) -> f32 {
+        let skill = rt.actor_value(target, BLOCK).unwrap_or(0.0);
+        let gear = self.gear.get(&target);
+        if let Some(shield) = gear.and_then(|g| g.raised_shield(self.shooting(target))) {
+            let rating = shield.rating.max(0) as f32 / 100.0;
+            return shield_block(&self.config.block, rating, skill, power);
+        }
+        let blocker = match gear.and_then(|g| g.weapon.as_ref()) {
+            Some(w) => f32::from(w.info.damage),
+            None => rt.actor_value(target, "unarmeddamage").unwrap_or(0.0),
+        };
+        weapon_block(&self.config.block, blocker, skill, power)
+    }
+
+    /// The difficulty's multiplier on a hit by `attacker` on `target`.
+    fn difficulty_mult(&self, player: GlobalFormId, attacker: GlobalFormId, target: GlobalFormId) -> f32 {
+        let i = self.config.difficulty.index();
+        let d = &self.config.difficulty_settings;
+        if attacker == player {
+            d.by_player[i]
+        } else if target == player {
+            d.to_player[i]
+        } else {
+            1.0
+        }
+    }
+
+    /// The player raises (or lowers) its block: with a shield or a melee
+    /// weapon, never with a bow in hand or bare fists. Returns whether it
+    /// blocks now.
+    pub fn player_block(&mut self, rt: &Runtime, on: bool) -> bool {
+        let player = rt.player();
+        let can = self.gear.get(&player).is_some_and(|g| {
+            g.ranged.is_none() && (g.weapon.is_some() || g.raised_shield(false).is_some())
+        });
+        self.player.blocking = on && can && !rt.is_dead(player);
+        self.player.blocking
+    }
+
+    /// The player swings (fists, or its melee weapon) facing `yaw` from
+    /// `feet`: the nearest running actor in reach takes the hit, and
+    /// fights back. Holding its block, it bashes instead
+    /// ([`Combat::player_bash`]). A power attack costs stamina and is a
+    /// normal one without any. Nothing with a bow in hand (see
+    /// [`Combat::player_draw`]) or when dead.
+    pub fn player_attack(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        feet: Vec3,
+        yaw: f32,
+        power: bool,
+    ) -> Option<Blow> {
+        let player = rt.player();
+        if rt.is_dead(player) || self.shooting(player) {
+            return None;
+        }
+        if self.player.blocking {
+            return self.player_bash(ai, scales, rt, feet, yaw);
+        }
+        let power = power && rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
+        if power {
+            let weight = self
+                .gear
+                .get(&player)
+                .and_then(|g| g.weapon.as_ref())
+                .map_or(0.0, |w| w.info.weight);
+            rt.damage_actor_value(player, "stamina", power_attack_cost(weight));
+        }
+        let reach = self.reach(rt, player, 1.0);
+        let target = Self::player_target(ai, rt, feet, yaw, reach)?;
+        let blocking = self.blocks(ai, scales, (player, feet), target, feet);
+        let (raw, source) = self.swing(rt, player, power);
+        Some(self.apply(
+            rt,
+            Strike {
+                attacker: player,
+                target,
+                source,
+                raw,
+                power,
+                blocking,
+                kind: BlowKind::Melee,
+            },
+        ))
+    }
+
+    /// The nearest living running actor within `reach` in front of the
+    /// player.
+    fn player_target(ai: &Ai, rt: &Runtime, feet: Vec3, yaw: f32, reach: f32) -> Option<GlobalFormId> {
+        ai.actors()
+            .iter()
+            .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+            .filter(|a| in_reach(feet, yaw, a.feet(), reach + a.capsule().radius))
+            .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))
+            .map(|a| a.reference)
+    }
+
+    /// The player bashes with its shield or weapon: it costs
+    /// `fStaminaBashBase` stamina (nothing happens without it), and the
+    /// nearest actor within the bash reach is hit and staggered.
+    pub fn player_bash(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        feet: Vec3,
+        yaw: f32,
+    ) -> Option<Blow> {
+        let _ = scales;
+        let player = rt.player();
+        let cost = self.config.bash.stamina;
+        if rt.is_dead(player)
+            || self.shooting(player)
+            || rt.actor_value(player, "stamina").unwrap_or(0.0) < cost
+        {
+            return None;
+        }
+        rt.damage_actor_value(player, "stamina", cost);
+        let target = Self::player_target(ai, rt, feet, yaw, self.config.bash.reach)?;
+        let (raw, source) = self.bash_raw(rt, player);
+        Some(self.apply(
+            rt,
+            Strike {
+                attacker: player,
+                target,
+                source,
+                raw,
+                power: false,
+                blocking: false,
+                kind: BlowKind::Bash,
+            },
+        ))
+    }
+
+    /// The player starts drawing its bow (or loading its crossbow); the
+    /// draw goes on until [`Combat::player_loose`].
+    pub fn player_draw(&mut self, rt: &Runtime) -> Result<(), NoShot> {
+        let player = rt.player();
+        if rt.is_dead(player) {
+            return Err(NoShot::Dead);
+        }
+        let gear = self.gear.get(&player).ok_or(NoShot::NoBow)?;
+        if gear.ranged.is_none() {
+            return Err(NoShot::NoBow);
+        }
+        let ammo = gear.ammo.as_ref().filter(|_| gear.can_shoot());
+        if ammo.is_none_or(|a| rt.item_count(player, a.form) == 0) {
+            return Err(NoShot::NoAmmo);
+        }
+        self.player.draw.get_or_insert(0.0);
+        Ok(())
+    }
+
+    /// The player looses from `from` along `dir`: one arrow leaves its
+    /// inventory and flies with the power of the draw. A bow loosed
+    /// before the arrow is nocked, or a crossbow before it is loaded
+    /// (TODO(unverified): taken as a bow's full draw time), does not
+    /// shoot.
+    pub fn player_loose(&mut self, rt: &mut Runtime, from: Vec3, dir: Vec3) -> Result<Shot, NoShot> {
+        let player = rt.player();
+        let held = self.player.draw.take().ok_or(NoShot::NotDrawn)?;
+        if rt.is_dead(player) {
+            return Err(NoShot::Dead);
+        }
+        let gear = self.gear.get(&player).ok_or(NoShot::NoBow)?;
+        let bow = gear.ranged.as_ref().ok_or(NoShot::NoBow)?;
+        let ammo = gear
+            .ammo
+            .as_ref()
+            .filter(|_| gear.can_shoot())
+            .ok_or(NoShot::NoAmmo)?;
+        let speed = bow.info.speed;
+        let power = if bow.info.animation_type == sky_world::actors::ANIM_CROSSBOW {
+            if held < archery::full_draw_time(speed) {
+                return Err(NoShot::TooSoon);
+            }
+            1.0
+        } else {
+            archery::draw_power(held, speed).ok_or(NoShot::TooSoon)?
+        };
+        if rt.remove_item(player, ammo.form, 1) == 0 {
+            return Err(NoShot::NoAmmo);
+        }
+        let skill = NAMES
+            .get(bow.info.skill as usize)
+            .and_then(|n| rt.actor_value(player, n))
+            .unwrap_or(0.0);
+        let raw = archery::shot_damage(f32::from(bow.info.damage), ammo.info.damage, skill, power);
+        let left = rt.item_count(player, ammo.form);
+        let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
+        Ok(Shot {
+            power,
+            raw,
+            speed,
+            left,
+        })
+    }
+
+    /// Armor, block and difficulty on a hit, the damage, and what it does
+    /// to the target's fight.
+    fn apply(&mut self, rt: &mut Runtime, s: Strike) -> Blow {
+        let player = rt.player();
+        let armor = match self.gear.get(&s.target) {
+            Some(g) => worn_reduction_of(
                 &g.armor,
-                rt.actor_value(target, "lightarmor").unwrap_or(0.0),
-                rt.actor_value(target, "heavyarmor").unwrap_or(0.0),
+                rt.actor_value(s.target, "lightarmor").unwrap_or(0.0),
+                rt.actor_value(s.target, "heavyarmor").unwrap_or(0.0),
+                s.target == player,
             ),
             None => 0.0,
         };
-        let block = if blocking {
-            // The blocking weapon's damage (fists: the blocker's unarmed
-            // damage).
-            let blocker = match self.gear.get(&target).and_then(|g| g.weapon.as_ref()) {
-                Some(w) => f32::from(w.info.damage),
-                None => rt.actor_value(target, "unarmeddamage").unwrap_or(0.0),
-            };
-            let skill = rt.actor_value(target, BLOCK).unwrap_or(0.0);
-            weapon_block(&self.config.block, blocker, skill, power)
+        let block = if s.blocking {
+            self.block_share(rt, s.target, s.power)
         } else {
             0.0
         };
-        let damage = raw * (1.0 - armor) * (1.0 - block);
+        let damage = s.raw
+            * (1.0 - armor)
+            * (1.0 - block)
+            * self.difficulty_mult(player, s.attacker, s.target);
         let outcome = rt.hit(Hit {
-            target,
-            attacker: Some(attacker),
-            source: weapon.as_ref().map(|w| w.form),
+            target: s.target,
+            attacker: Some(s.attacker),
+            source: s.source,
             damage,
-            power,
-            blocked: blocking,
+            power: s.power,
+            blocked: s.blocking,
         });
-        // The target fights back, and a power attack staggers it.
-        let player = rt.player();
-        if target != player && matches!(outcome, HitOutcome::Damaged(_)) {
+        if s.target == player {
+            // Dead (or down): its block and draw end.
+            if !matches!(outcome, HitOutcome::Damaged(_)) {
+                self.player.blocking = false;
+                self.player.draw = None;
+            }
+        } else if matches!(outcome, HitOutcome::Damaged(_)) {
+            // The target fights back; a power attack or a bash staggers it.
             let look = self.rng.range(0.0, DETECT_EVERY);
             let f = self
                 .fighters
-                .entry(target)
+                .entry(s.target)
                 .or_insert_with(|| Fighter::new(look));
             if f.target.is_none() {
-                f.target = Some(attacker);
+                f.target = Some(s.attacker);
             }
-            if power && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
+            let staggers = match s.kind {
+                BlowKind::Melee => s.power,
+                BlowKind::Bash => true,
+                BlowKind::Shot => false,
+            };
+            if staggers && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
                 f.stagger();
             }
         }
-        let _ = from;
         let blow = Blow {
-            attacker,
-            target,
-            raw,
+            attacker: s.attacker,
+            target: s.target,
+            raw: s.raw,
             damage,
-            power,
-            blocked: blocking,
+            power: s.power,
+            blocked: s.blocking,
+            kind: s.kind,
             outcome,
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);
         }
-        Some(blow)
+        blow
     }
 
     /// Sends the graph events fighters owe (a stagger decided while

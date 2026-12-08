@@ -1,0 +1,874 @@
+//! Combat part 2a (#103) over a synthetic world: the player's gear from
+//! its inventory, its swings, blocks, bashes and shots, difficulty, its
+//! death, and an NPC with a bow. Every number is worked out here from the
+//! records and the actor values, not with `sky_game::combat`'s formulas.
+
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_ai::{ActorSpec, AiConfig, GameTime};
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_game::ai::{AiDriver, AiFrame};
+use sky_game::boot::GameLog;
+use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase};
+use sky_game::inventory::{EquipError, equip, unequip};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::MemorySource;
+use sky_physics::PlayerConfig;
+use sky_runtime::Runtime;
+use sky_runtime::actor_values::HitOutcome;
+use sky_world::World;
+use sky_world::actors::{
+    ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor,
+};
+use sky_world::testutil::{self as fx, doors_plugin, world_of};
+
+const DT: f32 = 1.0 / 60.0;
+
+const SWORD: u32 = 0x800;
+const GREATSWORD: u32 = 0x801;
+const BOW: u32 = 0x802;
+const CROSSBOW: u32 = 0x803;
+const SHIELD: u32 = 0x810;
+const CUIRASS: u32 = 0x811;
+const ARROW: u32 = 0x820;
+const BOLT: u32 = 0x821;
+const PROJ: u32 = 0x830;
+const GOLD: u32 = 0x840;
+
+/// A form of `Gear.esp`, the second plugin.
+fn gear_id(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local)
+}
+
+fn weap(id: u32, edid: &str, anim: u8, damage: u16, weight: f32, speed: f32, skill: u32) -> Vec<u8> {
+    let mut data = 25u32.to_le_bytes().to_vec();
+    data.extend(weight.to_le_bytes());
+    data.extend(damage.to_le_bytes());
+    let mut dnam = vec![0u8; 100];
+    dnam[0] = anim;
+    dnam[4..8].copy_from_slice(&speed.to_le_bytes());
+    dnam[8..12].copy_from_slice(&1.0f32.to_le_bytes());
+    dnam[32..36].copy_from_slice(&2000.0f32.to_le_bytes());
+    dnam[76..80].copy_from_slice(&skill.to_le_bytes());
+    let body = [
+        sub(b"EDID", &zstr(edid)),
+        sub(b"DATA", &data),
+        sub(b"DNAM", &dnam),
+    ]
+    .concat();
+    record(b"WEAP", 0, id, &body)
+}
+
+fn armo(id: u32, edid: &str, slots: u32, armor_type: u32, rating_x100: i32) -> Vec<u8> {
+    let mut bod2 = slots.to_le_bytes().to_vec();
+    bod2.extend(armor_type.to_le_bytes());
+    let mut data = 10i32.to_le_bytes().to_vec();
+    data.extend(4.0f32.to_le_bytes());
+    let body = [
+        sub(b"EDID", &zstr(edid)),
+        sub(b"BOD2", &bod2),
+        sub(b"DATA", &data),
+        sub(b"DNAM", &rating_x100.to_le_bytes()),
+    ]
+    .concat();
+    record(b"ARMO", 0, id, &body)
+}
+
+fn ammo(id: u32, edid: &str, bolt: bool, damage: f32) -> Vec<u8> {
+    let mut data = PROJ.to_le_bytes().to_vec();
+    data.extend(if bolt { 0u32 } else { 4u32 }.to_le_bytes());
+    data.extend(damage.to_le_bytes());
+    data.extend(1u32.to_le_bytes());
+    record(
+        b"AMMO",
+        0,
+        id,
+        &[sub(b"EDID", &zstr(edid)), sub(b"DATA", &data)].concat(),
+    )
+}
+
+const ARROW_SPEED: f32 = 3600.0;
+const ARROW_GRAVITY: f32 = 0.35;
+
+fn gear_plugin() -> Vec<u8> {
+    let mut proj = vec![0u8; 92];
+    proj[2..4].copy_from_slice(&0x40u16.to_le_bytes());
+    proj[4..8].copy_from_slice(&ARROW_GRAVITY.to_le_bytes());
+    proj[8..12].copy_from_slice(&ARROW_SPEED.to_le_bytes());
+    proj[12..16].copy_from_slice(&120_000f32.to_le_bytes());
+    let proj = record(
+        b"PROJ",
+        0,
+        PROJ,
+        &[
+            sub(b"EDID", &zstr("ArrowProjectile")),
+            sub(b"MODL", &zstr("Weapons\\Iron\\IronArrowFlight.nif")),
+            sub(b"DATA", &proj),
+        ]
+        .concat(),
+    );
+    let mut f = tes4(0, 0, &[], None);
+    f.extend(group(
+        *b"WEAP",
+        0,
+        &[
+            weap(SWORD, "IronSword", 1, 7, 9.0, 1.0, 6),
+            weap(GREATSWORD, "IronGreatsword", 5, 15, 16.0, 0.75, 7),
+            weap(BOW, "LongBow", 7, 6, 5.0, 1.0, 8),
+            weap(CROSSBOW, "Crossbow", 9, 19, 14.0, 1.0, 8),
+        ]
+        .concat(),
+    ));
+    f.extend(group(
+        *b"ARMO",
+        0,
+        &[
+            armo(SHIELD, "IronShield", SHIELD_SLOT, 1, 2000),
+            armo(CUIRASS, "IronCuirass", 1 << 2, 1, 2500),
+        ]
+        .concat(),
+    ));
+    f.extend(group(
+        *b"AMMO",
+        0,
+        &[
+            ammo(ARROW, "IronArrow", false, 8.0),
+            ammo(BOLT, "SteelBolt", true, 10.0),
+        ]
+        .concat(),
+    ));
+    f.extend(group(*b"PROJ", 0, &proj));
+    f.extend(group(
+        *b"MISC",
+        0,
+        &record(b"MISC", 0, GOLD, &sub(b"EDID", &zstr("Gold001"))),
+    ));
+    f
+}
+
+struct Arena {
+    world: Arc<World<'static>>,
+    rt: Runtime,
+    driver: AiDriver,
+    /// The player's feet.
+    player: Vec3,
+    npc: GlobalFormId,
+    hour: f64,
+}
+
+/// The innkeeper with `gear` at `at`, the player at the origin facing +x.
+fn arena(gear: Gear, at: Vec3) -> Arena {
+    let world = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Gear.esp", gear_plugin()),
+    ])
+    .expect("world");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let npc = fx::gid(fx::INNKEEPER);
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_actor(
+        ActorSpec {
+            reference: npc,
+            packages: Vec::new(),
+            feet: at,
+            // Facing the player.
+            yaw: std::f32::consts::PI,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+        },
+        1.0,
+        None,
+        gear,
+    );
+    for (name, v) in [
+        ("Health", 500.0),
+        ("Stamina", 100.0),
+        ("OneHanded", 30.0),
+        ("Marksman", 40.0),
+        ("Block", 25.0),
+        ("HeavyArmor", 20.0),
+        ("Confidence", 4.0),
+    ] {
+        rt.set_actor_value(npc, name, v);
+    }
+    let player = rt.player();
+    for (name, v) in [
+        ("OneHanded", 20.0),
+        ("TwoHanded", 15.0),
+        ("Marksman", 50.0),
+        ("Block", 40.0),
+        ("HeavyArmor", 35.0),
+    ] {
+        rt.set_actor_value(player, name, v);
+    }
+    Arena {
+        world,
+        rt,
+        driver,
+        player: Vec3::ZERO,
+        npc,
+        hour: 12.0,
+    }
+}
+
+impl Arena {
+    fn tick(&mut self) {
+        self.hour += f64::from(DT) / 3600.0;
+        let ready = |_: Vec3| true;
+        self.driver.tick(AiFrame {
+            world: &self.world,
+            runtime: Some(&mut self.rt),
+            collision: None,
+            player: self.player,
+            dt: DT,
+            time: GameTime::from_days_since_start(self.hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+    }
+
+    /// Ticks until `done` or `seconds` pass; returns the blows landed.
+    fn run(&mut self, seconds: f32, mut done: impl FnMut(&Arena, &[Blow]) -> bool) -> Vec<Blow> {
+        let mut blows = Vec::new();
+        for _ in 0..(seconds / DT) as usize {
+            self.tick();
+            blows.extend(self.driver.combat.take_blows());
+            if done(self, &blows) {
+                break;
+            }
+        }
+        blows
+    }
+
+    fn give(&mut self, item: u32, count: u32) {
+        let p = self.rt.player();
+        assert_eq!(self.rt.add_item(p, gear_id(item), count), count);
+    }
+
+    fn equip(&mut self, item: u32) -> Result<Vec<GlobalFormId>, EquipError> {
+        let p = self.rt.player();
+        let r = equip(&*self.world, &mut self.rt, p, gear_id(item));
+        // The gear follows at the next tick.
+        self.tick();
+        r
+    }
+
+    fn av(&self, who: GlobalFormId, name: &str) -> f32 {
+        self.rt.actor_value(who, name).expect(name)
+    }
+
+    fn swing(&mut self, power: bool) -> Option<Blow> {
+        let b = self.driver.player_attack(&mut self.rt, self.player, 0.0, power);
+        self.driver.combat.take_blows();
+        b
+    }
+}
+
+fn weapon(world: &World<'_>, item: u32) -> EquippedWeapon {
+    match world.form(gear_id(item)) {
+        Some(Form::Weapon(info)) => EquippedWeapon {
+            form: gear_id(item),
+            info,
+        },
+        other => panic!("{item:x}: {other:?}"),
+    }
+}
+
+fn arrows(world: &World<'_>, item: u32) -> EquippedAmmo {
+    match world.form(gear_id(item)) {
+        Some(Form::Ammo(info)) => {
+            let projectile = match info.projectile.and_then(|p| world.form(p)) {
+                Some(Form::Projectile(p)) => Some(p),
+                _ => None,
+            };
+            EquippedAmmo {
+                form: gear_id(item),
+                info,
+                projectile,
+            }
+        }
+        other => panic!("{item:x}: {other:?}"),
+    }
+}
+
+fn world() -> Arc<World<'static>> {
+    world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Gear.esp", gear_plugin()),
+    ])
+    .expect("world")
+}
+
+const CUIRASS_WORN: WornArmor = WornArmor {
+    rating: 2500,
+    armor_type: 1,
+    slots: 1 << 2,
+};
+const SHIELD_WORN: WornArmor = WornArmor {
+    rating: 2000,
+    armor_type: 1,
+    slots: SHIELD_SLOT,
+};
+
+/// UESP armor: `ceil(base × (1 + k × skill / 100))` a piece (k 1.5 for an
+/// NPC, 0.4 for the player), 0.12% a point plus 3% a piece, at most 80%.
+fn armor_share(pieces: &[WornArmor], skill: f32, player: bool) -> f32 {
+    let k = if player { 0.4 } else { 1.5 };
+    let rating: f32 = pieces
+        .iter()
+        .map(|a| (a.rating as f32 / 100.0 * (1.0 + k * skill / 100.0)).ceil())
+        .sum();
+    ((rating * 0.12 + 3.0 * pieces.len() as f32) / 100.0).min(0.8)
+}
+
+fn close(a: f32, b: f32) {
+    assert!((a - b).abs() < 1e-3, "{a} != {b}");
+}
+
+#[test]
+fn the_player_fights_with_what_it_equips() {
+    let mut a = arena(
+        Gear {
+            armor: vec![CUIRASS_WORN],
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.tick();
+    // Bare fists: the unarmed damage (the race's; none in this world).
+    let fist = a.swing(false).expect("in reach");
+    close(fist.raw, a.av(player, "UnarmedDamage"));
+    // Nothing to equip that it does not carry, and gold is not worn.
+    assert_eq!(a.equip(SWORD), Err(EquipError::NotCarried));
+    a.give(GOLD, 5);
+    assert_eq!(a.equip(GOLD), Err(EquipError::NotEquippable));
+    a.give(SWORD, 1);
+    a.give(GREATSWORD, 1);
+    a.give(SHIELD, 1);
+    assert_eq!(a.equip(SWORD), Ok(vec![]));
+    assert_eq!(a.equip(SHIELD), Ok(vec![]));
+    let gear = a.driver.combat.gear(player).expect("gear").clone();
+    assert_eq!(gear.weapon.as_ref().map(|w| w.form), Some(gear_id(SWORD)));
+    assert!(gear.shield().is_some());
+    // Iron sword 7 at One-handed 20: 7 × 1.1, less the cuirass.
+    let armor = armor_share(&[CUIRASS_WORN], a.av(a.npc, "HeavyArmor"), false);
+    let b = a.swing(false).expect("in reach");
+    close(b.raw, 7.0 * 1.1);
+    close(b.damage, 7.0 * 1.1 * (1.0 - armor));
+    assert_eq!((b.kind, b.blocked, b.power), (BlowKind::Melee, false, false));
+    // A power attack doubles it and costs 40 + 2 × 9 stamina.
+    let stamina = a.av(player, "Stamina");
+    let b = a.swing(true).expect("in reach");
+    close(b.raw, 2.0 * 7.0 * 1.1);
+    close(a.av(player, "Stamina"), stamina - 58.0);
+    // Without stamina it is a normal attack.
+    a.rt.damage_actor_value(player, "Stamina", 1000.0);
+    let b = a.swing(true).expect("in reach");
+    assert!(!b.power);
+    close(b.raw, 7.0 * 1.1);
+    // The greatsword takes both hands: the sword and the shield come off.
+    let mut off = a.equip(GREATSWORD).expect("carried");
+    off.sort_unstable();
+    assert_eq!(off, vec![gear_id(SWORD), gear_id(SHIELD)]);
+    let b = a.swing(false).expect("in reach");
+    close(b.raw, 15.0 * (1.0 + 15.0 / 200.0));
+    // Unequipped: fists again.
+    assert!(unequip(&mut a.rt, player, gear_id(GREATSWORD)));
+    assert!(!unequip(&mut a.rt, player, gear_id(GREATSWORD)));
+    a.tick();
+    assert!(a.driver.combat.gear(player).expect("gear").weapon.is_none());
+    // The hit target fights back.
+    assert_eq!(a.rt.combat_target(a.npc), Some(player));
+}
+
+#[test]
+fn the_players_armor_counts_its_skill_for_less() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.give(CUIRASS, 1);
+    a.give(SHIELD, 1);
+    a.equip(CUIRASS).expect("carried");
+    a.equip(SHIELD).expect("carried");
+    a.driver.combat.start(a.npc, player);
+    let blows = a.run(30.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("the innkeeper hit");
+    // Iron sword 7 at the innkeeper's One-handed 30.
+    let raw = 7.0 * (1.0 + 30.0 / 200.0) * if b.power { 2.0 } else { 1.0 };
+    close(b.raw, raw);
+    let armor = armor_share(&[CUIRASS_WORN, SHIELD_WORN], 35.0, true);
+    // ceil(25 × 1.14) + ceil(20 × 1.14) = 29 + 23 points and two pieces.
+    close(armor, (52.0 * 0.12 + 6.0) / 100.0);
+    close(b.damage, raw * (1.0 - armor));
+    close(a.av(player, "Health"), 100.0 - b.damage);
+}
+
+#[test]
+fn difficulty_scales_what_the_player_deals_and_takes_and_nothing_else() {
+    use sky_game::combat::DifficultySettings;
+    // The vanilla table (UESP Skyrim:Difficulty).
+    let table = [
+        (Difficulty::Novice, 2.0, 0.5),
+        (Difficulty::Apprentice, 1.5, 0.75),
+        (Difficulty::Adept, 1.0, 1.0),
+        (Difficulty::Expert, 0.75, 1.5),
+        (Difficulty::Master, 0.5, 2.0),
+        (Difficulty::Legendary, 0.25, 3.0),
+    ];
+    let d = DifficultySettings::default();
+    for (level, by, to) in table {
+        assert_eq!((d.by_player[level.index()], d.to_player[level.index()]), (by, to));
+        assert_eq!(Difficulty::parse(level.name()), Some(level));
+    }
+    assert_eq!(Difficulty::default(), Difficulty::Adept);
+    assert_eq!(Difficulty::parse("LEGENDARY"), Some(Difficulty::Legendary));
+    assert_eq!(Difficulty::parse("3"), Some(Difficulty::Expert));
+    assert_eq!(Difficulty::parse("godlike"), None);
+    assert!("hard".parse::<Difficulty>().is_err());
+
+    for (level, by, to) in table {
+        let sword = weapon(&world(), SWORD);
+        let mut a = arena(
+            Gear {
+                weapon: Some(sword),
+                ..Gear::default()
+            },
+            Vec3::new(100.0, 0.0, 0.0),
+        );
+        a.driver.combat.config.difficulty = level;
+        let player = a.rt.player();
+        a.rt.set_actor_value(player, "Health", 10_000.0);
+        a.give(SWORD, 1);
+        a.equip(SWORD).expect("carried");
+        let dealt = a.swing(false).expect("in reach");
+        close(dealt.raw, 7.0 * 1.1);
+        close(dealt.damage, 7.0 * 1.1 * by);
+        close(a.av(a.npc, "Health"), 500.0 - 7.7 * by);
+        let blows = a.run(30.0, |_, b| !b.is_empty());
+        let taken = blows.first().expect("the innkeeper hit back");
+        let raw = 7.0 * 1.15 * if taken.power { 2.0 } else { 1.0 };
+        close(taken.raw, raw);
+        close(taken.damage, raw * to);
+    }
+}
+
+#[test]
+fn a_raised_shield_takes_its_share_from_the_front_only() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    // Fists do not block.
+    a.tick();
+    assert!(!a.driver.combat.player_block(&a.rt, true));
+    a.give(SWORD, 1);
+    a.give(SHIELD, 1);
+    a.equip(SHIELD).expect("carried");
+    assert!(a.driver.combat.player_block(&a.rt, true));
+    a.driver.combat.start(a.npc, player);
+    // Shield 20 at Block 40: 45% + 0.2% × 20 × (1 + 40 × 2 / 100) = 52.2%;
+    // against a power attack × 0.66.
+    let armor = armor_share(&[SHIELD_WORN], 35.0, true);
+    let blows = a.run(40.0, |_, b| b.len() >= 3);
+    assert!(blows.len() >= 3);
+    for b in &blows {
+        assert!(b.blocked, "{b:?}");
+        let raw = 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 };
+        let share = 0.522 * if b.power { 0.66 } else { 1.0 };
+        close(b.raw, raw);
+        close(b.damage, raw * (1.0 - armor) * (1.0 - share));
+    }
+    // With the sword alone: 30% + 0.2% × 7 × 1.8 = 32.52%.
+    assert!(unequip(&mut a.rt, player, gear_id(SHIELD)));
+    a.equip(SWORD).expect("carried");
+    assert!(a.driver.combat.player.blocking, "still held");
+    let blows = a.run(40.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("a hit");
+    let raw = 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 };
+    let share = 0.3252 * if b.power { 0.66 } else { 1.0 };
+    assert!(b.blocked);
+    close(b.damage, raw * (1.0 - share));
+    // Facing away, the block is no use.
+    a.driver.combat.player.yaw = std::f32::consts::PI;
+    let blows = a.run(40.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("a hit");
+    assert!(!b.blocked);
+    close(b.damage, b.raw);
+    // Lowered.
+    assert!(!a.driver.combat.player_block(&a.rt, false));
+}
+
+#[test]
+fn a_bash_costs_stamina_staggers_and_hurts_a_little() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.give(SWORD, 1);
+    a.give(SHIELD, 1);
+    a.equip(SWORD).expect("carried");
+    a.equip(SHIELD).expect("carried");
+    a.driver.combat.start(a.npc, player);
+    a.run(3.0, |a, _| {
+        a.driver
+            .combat
+            .fighter(a.npc)
+            .is_some_and(|f| f.phase == Phase::Ready)
+    });
+    // Attacking while blocking is a bash.
+    assert!(a.driver.combat.player_block(&a.rt, true));
+    let b = a.swing(false).expect("in bash reach");
+    assert_eq!(b.kind, BlowKind::Bash);
+    // The player's shield bash: half the shield's 20 rating ×
+    // (0.1 + Block 40 / 100 × (0.25 − 0.1)) = 10 × 0.16.
+    close(b.raw, 1.6);
+    close(b.damage, 1.6);
+    close(a.av(player, "Stamina"), 100.0 - 35.0);
+    let f = a.driver.combat.fighter(a.npc).expect("fighter");
+    assert_eq!(f.phase, Phase::Staggered);
+    // A weapon bash (no shield): 7 × 0.16.
+    assert!(unequip(&mut a.rt, player, gear_id(SHIELD)));
+    a.tick();
+    let b = a.swing(false).expect("in bash reach");
+    close(b.raw, 7.0 * 0.16);
+    // Out of stamina, nothing happens (65 − 35 = 30 is left).
+    assert!(a.swing(false).is_none());
+    close(a.av(player, "Stamina"), a.av(player, "Stamina").min(35.0));
+    // Out of reach it still costs.
+    a.rt.restore_actor_value(player, "Stamina", 1000.0);
+    a.player = Vec3::new(-400.0, 0.0, 0.0);
+    assert!(a.swing(false).is_none());
+    assert!(a.av(player, "Stamina") < 100.0 - 34.0);
+}
+
+#[test]
+fn the_player_draws_looses_and_runs_out_of_arrows() {
+    let at = Vec3::new(1200.0, 0.0, 0.0);
+    let mut a = arena(
+        Gear {
+            armor: vec![CUIRASS_WORN],
+            ..Gear::default()
+        },
+        at,
+    );
+    a.driver.combat.config.arrow_recovery = 1.0;
+    let player = a.rt.player();
+    a.tick();
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::NoBow));
+    a.give(BOW, 1);
+    a.give(BOLT, 3);
+    a.give(ARROW, 2);
+    a.equip(BOW).expect("carried");
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::NoAmmo));
+    a.equip(BOLT).expect("carried");
+    assert_eq!(
+        a.driver.combat.player_draw(&a.rt),
+        Err(NoShot::NoAmmo),
+        "bolts do not fit a bow"
+    );
+    a.equip(ARROW).expect("carried");
+    // A bow in hand neither swings nor blocks.
+    assert!(a.swing(false).is_none());
+    assert!(!a.driver.combat.player_block(&a.rt, true));
+    let eye = Vec3::Z * 96.0;
+    let aim = (at + Vec3::Z * 96.0 - eye).normalize();
+    assert_eq!(
+        a.driver.combat.player_loose(&mut a.rt, eye, aim),
+        Err(NoShot::NotDrawn)
+    );
+    // Loosed before the arrow is nocked (0.4 s): no shot, no arrow lost.
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(0.2, |_, _| false);
+    assert_eq!(
+        a.driver.combat.player_loose(&mut a.rt, eye, aim),
+        Err(NoShot::TooSoon)
+    );
+    assert_eq!(a.rt.item_count(player, gear_id(ARROW)), 2);
+    // A full draw (0.4 + 1.66 / 1.0 s) and then some.
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    let shot = a
+        .driver
+        .combat
+        .player_loose(&mut a.rt, eye, aim)
+        .expect("a shot");
+    // Long bow 6 + iron arrow 8 at Archery 50: 14 × 1.25.
+    assert_eq!(shot.power, 1.0);
+    close(shot.raw, 14.0 * 1.25);
+    close(shot.speed, ARROW_SPEED);
+    assert_eq!(shot.left, 1);
+    assert_eq!(a.rt.item_count(player, gear_id(ARROW)), 1);
+    assert_eq!(a.driver.combat.arrows().len(), 1);
+    // It flies as its PROJ says: 1200 units at 3600 a second is a third
+    // of a second, less the innkeeper's radius.
+    let mut frames = 0;
+    let blows = a.run(2.0, |_, b| {
+        frames += 1;
+        !b.is_empty()
+    });
+    let b = blows.first().expect("the arrow hit");
+    assert_eq!((b.kind, b.attacker, b.target), (BlowKind::Shot, player, a.npc));
+    let flight = frames as f32 * DT;
+    assert!((flight - 1178.0 / ARROW_SPEED).abs() <= DT + 1e-4, "{flight}");
+    let armor = armor_share(&[CUIRASS_WORN], 20.0, false);
+    close(b.damage, 17.5 * (1.0 - armor));
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(a.driver.combat.take_arrows_gone().len(), 1);
+    // The arrow can be taken back from the one it hit.
+    assert_eq!(a.rt.item_count(a.npc, gear_id(ARROW)), 1);
+    // Half a pull: 0.35 + 0.65 / 2 of the damage and of the speed.
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(0.4 + 0.83, |_, _| false);
+    let shot = a
+        .driver
+        .combat
+        .player_loose(&mut a.rt, eye, aim)
+        .expect("a shot");
+    assert!((shot.power - 0.675).abs() < 0.02, "{}", shot.power);
+    close(shot.raw, 17.5 * shot.power);
+    close(shot.speed, ARROW_SPEED * shot.power);
+    // The last arrow gone: nothing to draw, and none equipped.
+    assert_eq!(shot.left, 0);
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::NoAmmo));
+    assert!(!a.rt.inventory(player).equipped.contains(&gear_id(ARROW)));
+    a.tick();
+    assert!(a.driver.combat.gear(player).expect("gear").ammo.is_none());
+}
+
+#[test]
+fn a_crossbow_shoots_bolts_at_full_power_once_loaded() {
+    let at = Vec3::new(600.0, 0.0, 0.0);
+    let mut a = arena(Gear::default(), at);
+    a.driver.combat.config.arrow_recovery = 0.0;
+    a.give(CROSSBOW, 1);
+    a.give(BOLT, 2);
+    a.give(ARROW, 2);
+    a.equip(CROSSBOW).expect("carried");
+    a.equip(ARROW).expect("carried");
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::NoAmmo));
+    a.equip(BOLT).expect("carried");
+    let eye = Vec3::Z * 96.0;
+    let aim = Vec3::X;
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(1.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.player_loose(&mut a.rt, eye, aim),
+        Err(NoShot::TooSoon)
+    );
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.1, |_, _| false);
+    let shot = a
+        .driver
+        .combat
+        .player_loose(&mut a.rt, eye, aim)
+        .expect("a shot");
+    // Crossbow 19 + bolt 10 at Archery 50.
+    assert_eq!(shot.power, 1.0);
+    close(shot.raw, 29.0 * 1.25);
+    let blows = a.run(2.0, |_, b| !b.is_empty());
+    assert_eq!(blows.first().map(|b| b.kind), Some(BlowKind::Shot));
+    // Recovery off: the bolt is lost.
+    assert_eq!(a.rt.item_count(a.npc, gear_id(BOLT)), 0);
+}
+
+#[test]
+fn an_arrow_that_misses_flies_on_and_falls() {
+    let mut a = arena(Gear::default(), Vec3::new(0.0, 3000.0, 0.0));
+    a.give(BOW, 1);
+    a.give(ARROW, 1);
+    a.equip(BOW).expect("carried");
+    a.equip(ARROW).expect("carried");
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    let eye = Vec3::Z * 96.0;
+    a.driver
+        .combat
+        .player_loose(&mut a.rt, eye, Vec3::X)
+        .expect("a shot");
+    let id = a.driver.combat.arrows()[0].id;
+    a.run(1.0, |_, _| false);
+    // A second on: 3600 units out, and 0.35 × 9.8 m/s² × 69.99125 units/m
+    // ÷ 2 down.
+    let arrow = &a.driver.combat.arrows()[0];
+    let seconds = (1.0f32 / DT).floor() * DT;
+    assert!((arrow.position.x - ARROW_SPEED * seconds).abs() < 1.0);
+    let drop = 0.5 * ARROW_GRAVITY * 9.8 * 69.99125 * seconds * seconds;
+    assert!((96.0 - arrow.position.z - drop).abs() < 1.0, "{}", arrow.position.z);
+    assert!(arrow.direction().z < 0.0, "it points where it flies");
+    // It does not fly forever.
+    let blows = a.run(12.0, |a, _| a.driver.combat.arrows().is_empty());
+    assert!(blows.is_empty());
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(a.driver.combat.take_arrows_gone(), vec![id]);
+}
+
+#[test]
+fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ranged: Some(weapon(&w, BOW)),
+        ammo: Some(arrows(&w, ARROW)),
+        armor: Vec::new(),
+    };
+    assert!(gear.can_shoot());
+    let mut a = arena(gear, Vec3::new(1500.0, 0.0, 0.0));
+    a.driver.combat.config.npc_spread = 0.0;
+    a.driver.combat.config.arrow_recovery = 1.0;
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    let mut hands = Vec::new();
+    let mut aimed = 0usize;
+    let blows = a.run(20.0, |a, b| {
+        let f = a.driver.combat.fighter(a.npc).expect("fighter");
+        aimed += usize::from(f.phase == Phase::Aiming);
+        !b.is_empty()
+    });
+    hands.extend(a.driver.combat.take_weapon_changes());
+    assert_eq!(hands, [(a.npc, Some(1))], "the bow in hand");
+    let b = blows.first().expect("its arrow hit");
+    assert_eq!((b.kind, b.attacker, b.target), (BlowKind::Shot, a.npc, player));
+    // Long bow 6 + iron arrow 8 at its Archery 40, at full draw.
+    close(b.raw, 14.0 * 1.2);
+    close(b.damage, 14.0 * 1.2);
+    // It drew for the bow's full draw time (2.06 s) at least.
+    assert!(aimed as f32 * DT >= 2.06 - 2.0 * DT, "{aimed} frames");
+    // The arrow that hit the player is in its inventory.
+    assert_eq!(a.rt.item_count(player, gear_id(ARROW)), 1);
+    // It never left the spot: it shoots from where it stands.
+    let at = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(at.distance(Vec3::new(1500.0, 0.0, 0.0)) < 1.0);
+
+    // The player comes close: the bow goes away, the sword comes out.
+    a.player = Vec3::new(1400.0, 0.0, 0.0);
+    let blows = a.run(30.0, |_, b| b.iter().any(|b| b.kind == BlowKind::Melee));
+    let hands = a.driver.combat.take_weapon_changes();
+    assert_eq!(hands, [(a.npc, None), (a.npc, Some(0))]);
+    let b = blows.iter().find(|b| b.kind == BlowKind::Melee).expect("a swing");
+    close(b.raw, 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 });
+    assert!(!a.driver.combat.fighter(a.npc).expect("fighter").ranged);
+    // And far again: the bow.
+    a.player = Vec3::new(0.0, 0.0, 0.0);
+    a.run(30.0, |a, _| {
+        let f = a.driver.combat.fighter(a.npc).expect("fighter");
+        f.ranged && f.drawn
+    });
+    let hands = a.driver.combat.take_weapon_changes();
+    assert_eq!(hands, [(a.npc, None), (a.npc, Some(1))]);
+}
+
+#[test]
+fn an_npc_without_arrows_or_with_the_wrong_ones_does_not_shoot() {
+    let w = world();
+    for ammo in [None, Some(arrows(&w, BOLT))] {
+        let gear = Gear {
+            weapon: Some(weapon(&w, SWORD)),
+            ranged: Some(weapon(&w, BOW)),
+            ammo,
+            armor: Vec::new(),
+        };
+        assert!(!gear.can_shoot());
+        let mut a = arena(gear, Vec3::new(100.0, 0.0, 0.0));
+        let player = a.rt.player();
+        a.rt.set_actor_value(player, "Health", 10_000.0);
+        a.driver.combat.start(a.npc, player);
+        let blows = a.run(30.0, |_, b| !b.is_empty());
+        assert_eq!(blows.first().map(|b| b.kind), Some(BlowKind::Melee));
+        assert!(a.driver.combat.arrows().is_empty());
+    }
+}
+
+#[test]
+fn the_player_dies_and_the_fight_is_over() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.give(SWORD, 1);
+    a.give(BOW, 1);
+    a.give(ARROW, 5);
+    a.equip(SWORD).expect("carried");
+    a.rt.damage_actor_value(player, "Health", 95.0);
+    assert!(a.driver.combat.player_block(&a.rt, true));
+    a.driver.combat.player.yaw = std::f32::consts::PI;
+    a.driver.combat.start(a.npc, player);
+    let blows = a.run(40.0, |a, _| a.rt.is_dead(player));
+    let last = blows.last().expect("a blow");
+    assert_eq!(last.outcome, HitOutcome::Killed);
+    assert!(a.rt.is_dead(player));
+    assert!(!a.rt.is_bleeding_out(player));
+    assert_eq!(a.rt.actor_value(player, "Health"), Some(0.0));
+    // Its block is down, and it can do nothing more.
+    assert!(!a.driver.combat.player.blocking);
+    assert!(!a.driver.combat.player_block(&a.rt, true));
+    assert!(a.swing(false).is_none());
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::Dead));
+    // The winner stops fighting, and nothing hits the body.
+    let blows = a.run(8.0, |_, _| false);
+    assert!(blows.is_empty(), "{blows:?}");
+    assert_eq!(a.rt.combat_target(a.npc), None);
+    let f = a.driver.combat.fighter(a.npc).expect("fighter");
+    assert_eq!(f.target, None);
+    assert!(!f.drawn, "the sword is away again");
+    // A save made now and loaded keeps the gear and the body.
+    let snap = a.rt.snapshot();
+    assert!(snap.inventories.iter().any(|i| {
+        i.holder == player && i.equipped == [gear_id(SWORD)] && i.items.len() == 3
+    }));
+}
+
+#[test]
+fn the_equipped_gear_comes_back_with_a_loaded_game() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.give(SWORD, 1);
+    a.give(SHIELD, 1);
+    a.give(ARROW, 7);
+    a.equip(SWORD).expect("carried");
+    a.equip(SHIELD).expect("carried");
+    let before = a.driver.combat.gear(player).expect("gear").clone();
+    let snap = a.rt.snapshot();
+    // The game goes on: everything is dropped.
+    for item in [SWORD, SHIELD, ARROW] {
+        a.rt.remove_item(player, gear_id(item), 99);
+    }
+    a.tick();
+    assert_eq!(a.driver.combat.gear(player), Some(&Gear::default()));
+    // The save is loaded into a fresh runtime, swapped in.
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    a.tick();
+    assert_eq!(a.driver.combat.gear(player), Some(&before));
+    assert_eq!(a.rt.item_count(player, gear_id(ARROW)), 7);
+    let b = a.swing(false).expect("in reach");
+    close(b.raw, 7.0 * 1.1);
+}
