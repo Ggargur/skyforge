@@ -1181,6 +1181,12 @@ fn the_player_dies_to_a_bandit_on_legendary() {
     eprintln!("difficulty settings: {d:?}");
     assert_eq!(d.to_player, [0.5, 0.75, 1.0, 1.5, 2.0, 3.0]);
     assert_eq!(d.by_player, [2.0, 1.5, 1.0, 0.75, 0.5, 0.25]);
+    // `fArmorRatingMax` 2.5 and `fArmorRatingPCMax` 1.4, from the files.
+    let (npc, pc) = f.driver.combat.config.armor_skill;
+    assert!(
+        (npc - 1.5).abs() < 1e-6 && (pc - 0.4).abs() < 1e-6,
+        "{npc} {pc}"
+    );
     let mut blows = Vec::new();
     for _ in 0..(120.0 / DT) as usize {
         f.tick();

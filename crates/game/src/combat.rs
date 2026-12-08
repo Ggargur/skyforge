@@ -159,15 +159,27 @@ pub fn weapon_damage(base: f32, skill: f32, power: bool) -> f32 {
     base * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 }
 }
 
-/// An NPC's rating of one armor piece (`DNAM` rating ×100, its skill).
-pub fn npc_armor_rating(rating_x100: i32, skill: f32) -> f32 {
-    (rating_x100.max(0) as f32 / 100.0 * (1.0 + 1.5 * skill / 100.0)).ceil()
+/// `fArmorRatingMax` − 1: how much an NPC's skill at 100 adds to a
+/// piece's rating.
+pub const NPC_ARMOR_SKILL: f32 = 1.5;
+/// `fArmorRatingPCMax` − 1: the same for the player.
+pub const PLAYER_ARMOR_SKILL: f32 = 0.4;
+
+/// The rating of one armor piece (`DNAM` rating ×100) worn with `skill`,
+/// which at 100 adds `factor` times the rating.
+pub fn armor_rating(rating_x100: i32, skill: f32, factor: f32) -> f32 {
+    (rating_x100.max(0) as f32 / 100.0 * (1.0 + factor * skill / 100.0)).ceil()
 }
 
-/// The player's rating of one armor piece: its skill counts for less
-/// (`0.4` per point against an NPC's `1.5`).
+/// An NPC's rating of one armor piece, by the vanilla settings.
+pub fn npc_armor_rating(rating_x100: i32, skill: f32) -> f32 {
+    armor_rating(rating_x100, skill, NPC_ARMOR_SKILL)
+}
+
+/// The player's rating of one armor piece, by the vanilla settings: its
+/// skill counts for less (`0.4` per point against an NPC's `1.5`).
 pub fn player_armor_rating(rating_x100: i32, skill: f32) -> f32 {
-    (rating_x100.max(0) as f32 / 100.0 * (1.0 + 0.4 * skill / 100.0)).ceil()
+    armor_rating(rating_x100, skill, PLAYER_ARMOR_SKILL)
 }
 
 /// Fraction of physical damage the armor takes off: `rating × 0.12% + 3%`
@@ -185,6 +197,17 @@ pub fn worn_reduction(armor: &[WornArmor], light: f32, heavy: f32) -> f32 {
 /// What worn armor takes off, for an NPC or the player
 /// ([`npc_armor_rating`], [`player_armor_rating`]).
 pub fn worn_reduction_of(armor: &[WornArmor], light: f32, heavy: f32, player: bool) -> f32 {
+    let factor = if player {
+        PLAYER_ARMOR_SKILL
+    } else {
+        NPC_ARMOR_SKILL
+    };
+    worn_reduction_with(armor, light, heavy, factor)
+}
+
+/// What worn armor takes off when skill at 100 adds `factor` times a
+/// piece's rating ([`armor_rating`]).
+pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: f32) -> f32 {
     let mut rating = 0.0;
     let mut pieces = 0;
     for a in armor {
@@ -192,11 +215,7 @@ pub fn worn_reduction_of(armor: &[WornArmor], light: f32, heavy: f32, player: bo
             continue;
         }
         let skill = if a.armor_type == 1 { heavy } else { light };
-        rating += if player {
-            player_armor_rating(a.rating, skill)
-        } else {
-            npc_armor_rating(a.rating, skill)
-        };
+        rating += armor_rating(a.rating, skill, factor);
         pieces += 1;
     }
     armor_reduction(rating, pieces)
@@ -586,6 +605,8 @@ pub struct Fighter {
     stagger_owed: bool,
     /// A block to end in its graph (a stagger broke it).
     block_stop_owed: bool,
+    /// A bow's draw to end in its graph (it was broken off).
+    attack_stop_owed: bool,
     /// The runtime's combat target as last seen or set: a runtime that
     /// says otherwise was changed from outside (a loaded save).
     synced: Option<GlobalFormId>,
@@ -614,6 +635,7 @@ impl Fighter {
             calm: 0.0,
             stagger_owed: false,
             block_stop_owed: false,
+            attack_stop_owed: false,
             synced: None,
             ranged: false,
             wants_ranged: false,
@@ -624,6 +646,10 @@ impl Fighter {
     }
 
     fn enter(&mut self, phase: Phase) {
+        // A draw broken off (a stagger, a flight, the foe gone): the
+        // graph is told, or it would keep the drawn pose. The one who
+        // looses takes this back.
+        self.attack_stop_owed |= self.phase == Phase::Aiming && phase != Phase::Aiming;
         self.phase = phase;
         self.timer = 0.0;
     }
@@ -720,6 +746,9 @@ pub struct CombatConfig {
     pub arrow_recovery: f32,
     /// `fAttachedArrowAgeMax`: seconds an arrow stays where it stuck.
     pub stuck_time: f32,
+    /// `fArmorRatingMax` − 1 and `fArmorRatingPCMax` − 1: what skill at
+    /// 100 adds to an armor piece's rating, for an NPC and for the player.
+    pub armor_skill: (f32, f32),
 }
 
 impl Default for CombatConfig {
@@ -733,6 +762,7 @@ impl Default for CombatConfig {
             npc_spread: 4f32.to_radians(),
             arrow_recovery: 0.33,
             stuck_time: 10.0,
+            armor_skill: (NPC_ARMOR_SKILL, PLAYER_ARMOR_SKILL),
         }
     }
 }
@@ -776,6 +806,8 @@ impl CombatConfig {
                 "fDiffMultHPToPCVH",
                 "fDiffMultHPToPCL",
                 "iArrowInventoryChance",
+                "fArmorRatingMax",
+                "fArmorRatingPCMax",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -813,6 +845,10 @@ impl CombatConfig {
             npc_spread: or(18, d.npc_spread.to_degrees()).min(90.0).to_radians(),
             arrow_recovery: chance,
             stuck_time: or(19, d.stuck_time).min(600.0),
+            armor_skill: (
+                (or(33, d.armor_skill.0 + 1.0) - 1.0).max(0.0),
+                (or(34, d.armor_skill.1 + 1.0) - 1.0).max(0.0),
+            ),
         }
     }
 }
@@ -1076,6 +1112,19 @@ impl Combat {
             Some(f) => f.ranged,
             None => self.gear.get(&id).is_some_and(|g| g.ranged.is_some()),
         }
+    }
+
+    /// A saved game was loaded: arrows in the air or stuck belong to the
+    /// game left behind, and so do the player's raised block and its
+    /// draw. Its gear is made again at the next [`Combat::sync_player`].
+    /// The arrows are reported gone ([`Combat::take_arrows_gone`]).
+    pub fn loaded(&mut self) {
+        for a in std::mem::take(&mut self.arrows.list) {
+            self.arrows.drop_id(a.id);
+        }
+        self.player.blocking = false;
+        self.player.draw = None;
+        self.player.revision = None;
     }
 
     /// Makes the player's gear from what it has equipped, when its
@@ -1396,6 +1445,7 @@ impl Combat {
                         continue;
                     }
                     fighter.enter(Phase::Ready);
+                    fighter.attack_stop_owed = false;
                     fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
                     if let Some(a) = anim {
                         a.send_event("attackRelease");
@@ -2175,11 +2225,15 @@ impl Combat {
     fn apply(&mut self, rt: &mut Runtime, s: Strike) -> Blow {
         let player = rt.player();
         let armor = match self.gear.get(&s.target) {
-            Some(g) => worn_reduction_of(
+            Some(g) => worn_reduction_with(
                 &g.armor,
                 rt.actor_value(s.target, "lightarmor").unwrap_or(0.0),
                 rt.actor_value(s.target, "heavyarmor").unwrap_or(0.0),
-                s.target == player,
+                if s.target == player {
+                    self.config.armor_skill.1
+                } else {
+                    self.config.armor_skill.0
+                },
             ),
             None => 0.0,
         };
@@ -2207,13 +2261,25 @@ impl Combat {
                 self.player.draw = None;
             }
         } else if matches!(outcome, HitOutcome::Damaged(_)) {
+            // An arrow meant for someone else that hits a friend or an
+            // ally of the shooter starts no fight between them.
+            // TODO(unverified): what the original does about stray shots.
+            let stray = s.kind == BlowKind::Shot
+                && self
+                    .fighters
+                    .get(&s.attacker)
+                    .is_some_and(|f| f.target.is_some() && f.target != Some(s.target))
+                && matches!(
+                    rt.actor_reaction(s.target, s.attacker),
+                    REACTION_ALLY | REACTION_FRIEND
+                );
             // The target fights back; a power attack or a bash staggers it.
             let look = self.rng.range(0.0, DETECT_EVERY);
             let f = self
                 .fighters
                 .entry(s.target)
                 .or_insert_with(|| Fighter::new(look));
-            if f.target.is_none() {
+            if f.target.is_none() && !stray {
                 f.target = Some(s.attacker);
             }
             let staggers = match s.kind {
@@ -2251,6 +2317,9 @@ impl Combat {
             if std::mem::take(&mut f.block_stop_owed) {
                 a.set_variable("iWantBlock", 0.0);
                 a.send_event("blockStop");
+            }
+            if std::mem::take(&mut f.attack_stop_owed) {
+                a.send_event("attackStop");
             }
             if std::mem::take(&mut f.stagger_owed) {
                 a.send_event("staggerStart");

@@ -1492,7 +1492,11 @@ impl App {
         match self.death.step(rt.is_dead(me), dt, reload) {
             DeathStep::Alive => {}
             DeathStep::Died => {
-                eprintln!("the player died; its last save loads in {reload:.1} s");
+                if self.death.reloads() {
+                    eprintln!("the player died; its last save loads in {reload:.1} s");
+                } else {
+                    eprintln!("the player is dead in the loaded save; it stays dead");
+                }
                 self.input = MoveInput::default();
                 self.acts.clear();
             }
@@ -1510,8 +1514,15 @@ impl App {
                 .combat
                 .gear(me)
                 .is_some_and(|g| g.ranged.is_some());
+            // With a bow the attack key draws, in this same frame: a tap
+            // (pressed and let go within it) looses too soon and leaves
+            // nothing drawn.
+            let act = if act == Act::Attack && bow {
+                Act::Draw
+            } else {
+                act
+            };
             match act {
-                Act::Attack if bow => self.acts.push(Act::Draw),
                 Act::Attack | Act::Power => {
                     match ai.driver.player_attack(rt, player, yaw, act == Act::Power) {
                         Some(b) => eprintln!(
@@ -1711,6 +1722,7 @@ impl App {
         let mut talk_to = None;
         if let Some(pressed) = self.activate.take()
             && !waiting
+            && !self.death.is_dead()
         {
             match sc.host.activate_with(
                 self.camera.position,
@@ -1887,6 +1899,12 @@ impl App {
         self.update_ui_messages();
         self.update_dialogue(dt);
         self.update_ai(dt);
+        if self.death.is_dead() {
+            // The dead neither talk nor start to.
+            self.end_talk();
+            self.talk_request = None;
+            self.activate = None;
+        }
         if std::mem::take(&mut self.reload_after_death) {
             self.load_last_save();
         }
@@ -2705,6 +2723,22 @@ impl App {
     }
 
     /// Swaps in a loaded save: the runtime, the clock and the player.
+    /// Ends the conversation the player is in, if any: closed in the
+    /// runtime and in the menu (the player died, or a save loads).
+    fn end_talk(&mut self) {
+        let Some(talk) = self.talk.take() else {
+            return;
+        };
+        let speaker = talk.conversation.speaker();
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            rt.dialogue_close(speaker);
+        }
+        if let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) {
+            menu.close();
+        }
+        eprintln!("dialogue: over");
+    }
+
     fn apply_load(&mut self, l: Loaded) {
         let t = Instant::now();
         // A save of another space: the cells shown now are left behind,
@@ -2714,6 +2748,15 @@ impl App {
             (Some(saved), Some(now)) => saved == now,
             _ => true,
         };
+        // The conversation, the arrows in the air and the player's block
+        // and draw belong to the game left behind.
+        self.end_talk();
+        self.talk_request = None;
+        self.acts.clear();
+        self.death.loaded();
+        if let Some(ai) = self.ai.as_mut() {
+            ai.driver.combat.loaded();
+        }
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };

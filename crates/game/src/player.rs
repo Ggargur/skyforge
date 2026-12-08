@@ -200,6 +200,8 @@ pub enum DeathStep {
 pub struct Death {
     /// Seconds dead, and whether the reload was asked for.
     since: Option<(f32, bool)>,
+    /// A save was loaded and the player has not been seen alive since.
+    loaded: bool,
 }
 
 impl Death {
@@ -208,12 +210,16 @@ impl Death {
     pub fn step(&mut self, dead: bool, dt: f32, reload_time: f32) -> DeathStep {
         if !dead {
             self.since = None;
+            self.loaded = false;
             return DeathStep::Alive;
         }
         let Some((t, asked)) = &mut self.since else {
-            self.since = Some((0.0, false));
+            // Dead in the save just loaded (a crafted one; none is
+            // written while dead): loading it again would not help.
+            self.since = Some((0.0, self.loaded));
             return DeathStep::Died;
         };
+        *asked |= self.loaded;
         *t += dt.max(0.0);
         // A setting that is not a number does not wait forever.
         if !*asked && (*t >= reload_time || reload_time.is_nan()) {
@@ -225,6 +231,19 @@ impl Death {
 
     pub fn is_dead(&self) -> bool {
         self.since.is_some()
+    }
+
+    /// Whether this death leads to a load (not one found in the save
+    /// just loaded).
+    pub fn reloads(&self) -> bool {
+        !self.loaded
+    }
+
+    /// A save was loaded: no load is asked for again until the player
+    /// was alive.
+    pub fn loaded(&mut self) {
+        self.since = None;
+        self.loaded = true;
     }
 }
 
@@ -372,6 +391,23 @@ mod tests {
         assert_eq!(d.step(false, 0.1, 5.0), DeathStep::Alive);
         assert_eq!(d.step(true, 0.1, 5.0), DeathStep::Died);
         assert_eq!(d.step(true, 0.1, 5.0), DeathStep::Dead);
+        // A save with a dead player (hand-made) is not loaded over and
+        // over.
+        let mut d = Death::default();
+        assert_eq!(d.step(true, 0.1, 5.0), DeathStep::Died);
+        for _ in 0..60 {
+            d.step(true, 0.1, 5.0);
+        }
+        d.loaded();
+        assert_eq!(d.step(true, 0.1, 5.0), DeathStep::Died);
+        for _ in 0..200 {
+            assert_eq!(d.step(true, 0.1, 5.0), DeathStep::Dead);
+        }
+        // Alive after a load, a later death loads again.
+        d.loaded();
+        assert_eq!(d.step(false, 0.1, 5.0), DeathStep::Alive);
+        assert_eq!(d.step(true, 0.1, 5.0), DeathStep::Died);
+        assert_eq!(d.step(true, 6.0, 5.0), DeathStep::Reload);
         // Hostile settings do not hang or panic.
         for t in [f32::NAN, -1.0, 0.0] {
             let mut d = Death::default();

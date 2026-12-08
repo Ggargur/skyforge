@@ -904,3 +904,108 @@ fn the_equipped_gear_comes_back_with_a_loaded_game() {
     let b = a.swing(false).expect("in reach");
     close(b.raw, 7.0 * 1.1);
 }
+
+/// A load right after a load: the gear is the second save's, though both
+/// fresh runtimes changed their inventories equally often.
+#[test]
+fn a_load_after_a_load_brings_the_second_saves_gear() {
+    let fresh = |a: &Arena| {
+        Runtime::new(
+            Arc::clone(&a.world),
+            MemorySource::default(),
+            GameLog::new(None).expect("log"),
+        )
+    };
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.give(SWORD, 1);
+    a.give(GREATSWORD, 1);
+    a.equip(SWORD).expect("carried");
+    let with_sword = a.rt.snapshot();
+    a.equip(GREATSWORD).expect("carried");
+    let with_greatsword = a.rt.snapshot();
+    for snap in [&with_sword, &with_greatsword, &with_sword] {
+        let mut loaded = fresh(&a);
+        loaded.restore(snap);
+        a.rt = loaded;
+        a.tick();
+        let equipped = a.rt.inventory(player).equipped;
+        let held = a.driver.combat.gear(player).expect("gear").weapon.as_ref();
+        assert_eq!(held.map(|w| w.form), equipped.first().copied());
+    }
+    assert_eq!(
+        a.driver
+            .combat
+            .gear(player)
+            .and_then(|g| g.weapon.as_ref())
+            .map(|w| w.form),
+        Some(gear_id(SWORD))
+    );
+}
+
+/// A loaded game has none of the arrows, the block or the draw of the
+/// game left behind.
+#[test]
+fn a_load_leaves_the_arrows_and_the_players_stance_behind() {
+    let mut a = arena(Gear::default(), Vec3::new(0.0, 3000.0, 0.0));
+    a.give(BOW, 1);
+    a.give(ARROW, 5);
+    a.give(SWORD, 1);
+    a.equip(BOW).expect("carried");
+    a.equip(ARROW).expect("carried");
+    let snap = a.rt.snapshot();
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    a.driver
+        .combat
+        .player_loose(&mut a.rt, Vec3::Z * 96.0, Vec3::X)
+        .expect("a shot");
+    let id = a.driver.combat.arrows()[0].id;
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(a.driver.combat.take_arrows_gone(), vec![id]);
+    assert_eq!(a.driver.combat.player.draw, None);
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    a.tick();
+    let eye = Vec3::Z * 96.0;
+    assert_eq!(
+        a.driver.combat.player_loose(&mut a.rt, eye, Vec3::X),
+        Err(NoShot::NotDrawn)
+    );
+    assert_eq!(a.rt.item_count(a.rt.player(), gear_id(ARROW)), 5);
+    // The block too.
+    a.equip(SWORD).expect("carried");
+    assert!(a.driver.combat.player_block(&a.rt, true));
+    a.driver.combat.loaded();
+    assert!(!a.driver.combat.player.blocking);
+}
+
+/// What skill adds to armor is the load order's setting
+/// (`fArmorRatingMax`, `fArmorRatingPCMax`), not a fixed number.
+#[test]
+fn the_armor_skill_factors_are_settings() {
+    let mut a = arena(
+        Gear {
+            armor: vec![CUIRASS_WORN],
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    assert_eq!(a.driver.combat.config.armor_skill, (1.5, 0.4));
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    // The innkeeper's Heavy Armor is 20: ceil(25 x 1.3) = 33 points.
+    let b = a.swing(false).expect("in reach");
+    close(b.damage, 7.7 * (1.0 - (33.0 * 0.12 + 3.0) / 100.0));
+    // A load order where skill adds nothing: 25 points.
+    a.driver.combat.config.armor_skill.0 = 0.0;
+    let b = a.swing(false).expect("in reach");
+    close(b.damage, 7.7 * (1.0 - (25.0 * 0.12 + 3.0) / 100.0));
+}

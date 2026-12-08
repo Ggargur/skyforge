@@ -757,8 +757,11 @@ impl LiveAi {
         for id in self.driver.combat.take_arrows_gone() {
             scene.remove_moving(id);
         }
+        // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
-            scene.set_moving(a.id, &a.model, arrow_transform(a));
+            if a.stuck.is_none_or(|t| t <= 0.0) {
+                scene.set_moving(a.id, &a.model, arrow_transform(a));
+            }
         }
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);

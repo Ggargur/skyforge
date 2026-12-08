@@ -87,10 +87,14 @@ not bound to it yet.
 | Bash stamina | 35 |
 | Difficulty | damage the player deals ×2, 1.5, 1, 0.75, 0.5, 0.25 and takes ×0.5, 0.75, 1, 1.5, 2, 3 from Novice to Legendary |
 
-The numbers are the game settings (`fBlockWeaponBase`, `fShieldBaseFactor`,
-`fBlockMax`, `fStaminaBashBase`, `fDiffMultHPByPC*`, `fDiffMultHPToPC*`, ...);
+The numbers are the game settings (`fArmorRatingMax`, `fArmorRatingPCMax`,
+`fBlockWeaponBase`, `fShieldBaseFactor`, `fBlockMax`, `fStaminaBashBase`, `fDiffMultHPByPC*`, `fDiffMultHPToPC*`, ...);
 a load order that changes them changes the result. The bash range is 5% to
 25% for NPCs and 10% to 25% for the player.
+
+The shield block's Block term is a guess: it is taken as the weapon block's
+(`fBlockSkillMult`, 0.02 a point). Tests reported on UESP's Block talk page
+suggest 0.015 a point and a cap of 85% instead of `fBlockMax` (#127).
 
 A swing lands on the behavior graph's `HitFrame`, if the target is within the
 weapon's reach × `fCombatDistance` and inside a cone in front. A block only
@@ -143,7 +147,11 @@ left hand.
 The player is not essential: at 0 health it dies. It can no longer move, act
 or save, the actors fighting it stop, and after `fPlayerDeathReloadTime` (5 s)
 the newer of the quicksave and the autosave loads. Without a save the player
-stays dead.
+stays dead. A dead player cannot activate anything, and a conversation it was
+in ends.
+
+A load ends the conversation, the player's block and draw, and removes the
+arrows in the air.
 
 ## Checked against real data
 

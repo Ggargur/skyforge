@@ -1130,6 +1130,14 @@ impl Scene {
     /// as clutter that physics pushes around): there is at most one per
     /// id, and moving it costs a map write, not a scan of the scene.
     pub fn set_moving(&mut self, id: u64, model: &str, transform: Mat4) {
+        // The usual call moves what is there, under the name it was
+        // placed by: nothing to normalise or allocate.
+        if let Some((k, m)) = self.moving.get_mut(&id)
+            && k == model
+        {
+            *m = transform;
+            return;
+        }
         let key = normalize_path(model);
         match self.moving.get_mut(&id) {
             Some((k, m)) if *k == key => *m = transform,

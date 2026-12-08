@@ -836,7 +836,7 @@ impl Runtime {
             })
             .filter(|(_, inv)| !inv.items.is_empty())
             .collect();
-        st.inventories.revision += 1;
+        st.inventories.revision = crate::inventory::next_revision();
 
         st.loaded_refs.clear();
         st.three_d.clear();

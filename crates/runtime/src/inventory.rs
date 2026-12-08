@@ -64,12 +64,21 @@ impl Inventory {
     }
 }
 
-/// Every inventory, and a counter that changes whenever one does.
+/// Every inventory, and a number that changes whenever one does.
 #[derive(Debug, Default)]
 pub(crate) struct Inventories {
     pub(crate) by_holder: HashMap<GlobalFormId, Inventory>,
-    /// Bumped by every change (and a restore); not game state.
+    /// A new number after every change (and a restore), never one any
+    /// runtime of this process had before: a runtime swapped in by a load
+    /// is told from the one it replaces. Not game state.
     pub(crate) revision: u64,
+}
+
+/// A revision no inventory of this process has had (never 0, a fresh
+/// runtime's).
+pub(crate) fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl State {
@@ -92,7 +101,7 @@ impl State {
         *c = c.saturating_add(count).min(MAX_COUNT);
         let added = *c - before;
         if added > 0 {
-            all.revision += 1;
+            all.revision = next_revision();
         }
         added
     }
@@ -117,7 +126,7 @@ impl State {
             all.by_holder.remove(&holder);
         }
         if taken > 0 {
-            all.revision += 1;
+            all.revision = next_revision();
         }
         taken
     }
@@ -147,7 +156,7 @@ impl State {
             inv.equipped.remove(&form)
         };
         if changed {
-            all.revision += 1;
+            all.revision = next_revision();
         }
         true
     }
