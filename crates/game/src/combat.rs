@@ -94,6 +94,12 @@ use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 use crate::animation::Animator;
 use crate::archery::{self, Arrow, Flight};
 
+mod magic;
+pub use magic::{
+    CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, MAX_SPELL_RANGE,
+    NPC_CAST_TIME, NPC_STREAM, NoCast, STREAM_RADIUS, SpellBook, TOUCH_REACH,
+};
+
 /// `fCombatDistance` when the load order has none: units per point of
 /// `WEAP` reach.
 pub const DEFAULT_COMBAT_DISTANCE: f32 = 141.0;
@@ -584,6 +590,10 @@ pub enum Phase {
     Fleeing,
     Down,
     Sheathing,
+    /// Charging a spell, or keeping a concentration spell up.
+    Casting,
+    /// Held by a paralysis effect.
+    Paralyzed,
 }
 
 /// One actor in (or just out of) combat.
@@ -667,7 +677,7 @@ impl Fighter {
     fn stand_down(&mut self) -> bool {
         let block = match self.phase {
             Phase::Blocking => true,
-            Phase::Staggered | Phase::Fleeing | Phase::Aiming => false,
+            Phase::Staggered | Phase::Fleeing | Phase::Aiming | Phase::Casting => false,
             _ => return false,
         };
         self.enter(if self.drawn {
@@ -687,6 +697,8 @@ pub enum BlowKind {
     Bash,
     /// An arrow or bolt.
     Shot,
+    /// A spell, an enchantment or a poison.
+    Spell,
 }
 
 /// A hit that landed, for reports and tests.
@@ -880,6 +892,10 @@ pub struct PlayerFight {
     pub blocking: bool,
     /// Seconds it has been drawing its bow.
     pub draw: Option<f32>,
+    /// Where its spells leave from, and the direction it aims them
+    /// along (without them: its chest, along `yaw`).
+    pub eye: Option<Vec3>,
+    pub aim: Option<Vec3>,
     /// The runtime's inventory revision its gear was made from.
     revision: Option<u64>,
 }
@@ -932,6 +948,7 @@ impl Arrows {
             age: 0.0,
             flown: 0.0,
             stuck: None,
+            spell: None,
         });
         speed
     }
@@ -966,6 +983,8 @@ pub struct Combat {
     weapon_changes: Vec<(GlobalFormId, Option<u8>)>,
     blows: Vec<Blow>,
     arrows: Arrows,
+    /// Who casts what ([`magic`]).
+    spells: magic::Spells,
     pub player: PlayerFight,
     /// Actors that stopped running: the runtime ends their combat on the
     /// next think.
@@ -996,6 +1015,7 @@ impl Combat {
             weapon_changes: Vec::new(),
             blows: Vec::new(),
             arrows: Arrows::default(),
+            spells: Default::default(),
             player: PlayerFight::default(),
             left: Vec::new(),
             rng: Rng::new(0xc0ba7),
@@ -1017,6 +1037,7 @@ impl Combat {
     pub fn forget(&mut self, actor: GlobalFormId) {
         self.gear.remove(&actor);
         self.fighters.remove(&actor);
+        self.spells.forget(actor);
         if self.left.len() < MAX_LEFT {
             self.left.push(actor);
         }
@@ -1125,11 +1146,18 @@ impl Combat {
         self.player.blocking = false;
         self.player.draw = None;
         self.player.revision = None;
+        self.spells.clear();
+        // Whoever was casting starts over: its cast is not saved.
+        for f in self.fighters.values_mut() {
+            if f.phase == Phase::Casting {
+                f.enter(Phase::Ready);
+            }
+        }
     }
 
     /// Makes the player's gear from what it has equipped, when its
     /// inventory changed (a load included).
-    pub fn sync_player(&mut self, db: &impl ActorRecords, rt: &Runtime) {
+    pub fn sync_player(&mut self, db: &impl ActorRecords, rt: &mut Runtime) {
         let rev = rt.inventory_revision();
         if self.player.revision == Some(rev) {
             return;
@@ -1142,6 +1170,14 @@ impl Combat {
         }
         if gear.ranged.is_some() {
             self.player.blocking = false;
+        }
+        // A weapon taken in hand puts the right hand's spell away.
+        if (gear.weapon.is_some() || gear.ranged.is_some())
+            && rt
+                .equipped_spell(player, sky_runtime::magic::HAND_RIGHT)
+                .is_some()
+        {
+            rt.equip_spell(player, sky_runtime::magic::HAND_RIGHT, None);
         }
         self.gear.insert(player, gear);
     }
@@ -1267,6 +1303,33 @@ impl Combat {
                     a.send_event("bleedOutStop");
                 }
             }
+            // Held by magic: the paralysed do nothing, the calmed do not
+            // fight.
+            let spellbound = rt.magic_flags(id);
+            if spellbound.paralyzed {
+                if fighter.phase != Phase::Paralyzed {
+                    let blocking = fighter.phase == Phase::Blocking;
+                    fighter.enter(Phase::Paralyzed);
+                    self.spells.cancel(id);
+                    if blocking && let Some(a) = animators.get_mut(&id) {
+                        a.set_variable("iWantBlock", 0.0);
+                        a.send_event("blockStop");
+                    }
+                }
+                ai.set_combat(id, Some(Order::Stand));
+                continue;
+            }
+            if fighter.phase == Phase::Paralyzed {
+                fighter.enter(if fighter.drawn {
+                    Phase::Ready
+                } else {
+                    Phase::Calm
+                });
+            }
+            if spellbound.calmed {
+                fighter.target = None;
+                fighter.look_in = DETECT_EVERY;
+            }
             // The target: kept while it can be fought, else looked for.
             if let Some(t) = fighter.target {
                 let gone = rt.is_dead(t)
@@ -1289,6 +1352,7 @@ impl Combat {
                     &fights,
                     id,
                     me.feet,
+                    spellbound.frenzied,
                 );
             }
             if in_runtime != fighter.target {
@@ -1312,6 +1376,7 @@ impl Combat {
                 }
                 fighter.swapping = false;
                 fighter.calm += dt;
+                self.spells.forget(id);
                 if ai.combat(id).is_some() {
                     ai.set_combat(id, None);
                 }
@@ -1333,7 +1398,7 @@ impl Combat {
             let facing = to.y.atan2(to.x);
             let health = rt.actor_value_percentage(id, "health").unwrap_or(1.0);
             let confidence = rt.actor_value(id, "confidence").unwrap_or(2.0);
-            if health < flee_below(confidence) {
+            if health < flee_below(confidence) || spellbound.afraid {
                 if fighter.phase != Phase::Fleeing {
                     fighter.enter(Phase::Fleeing);
                 }
@@ -1409,7 +1474,7 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Stand));
                     continue;
                 }
-                Phase::Attacking { .. } | Phase::Bashing { .. } => {
+                Phase::Attacking { .. } | Phase::Bashing { .. } | Phase::Casting => {
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
@@ -1492,7 +1557,25 @@ impl Combat {
                     fighter.stand_down();
                     continue;
                 }
-                Phase::Ready | Phase::Down => {}
+                Phase::Ready | Phase::Down | Phase::Paralyzed => {}
+            }
+            // A spell, when it knows one that helps now.
+            if fighter.pause <= 0.0 {
+                let weapon_reach =
+                    reach_of(&self.gear, &self.config, rt, id, me.scale) + foe.radius;
+                if self.spells.starts_cast(
+                    &self.gear,
+                    &mut self.rng,
+                    rt,
+                    id,
+                    dist,
+                    weapon_reach,
+                    health,
+                ) {
+                    fighter.enter(Phase::Casting);
+                    ai.set_combat(id, Some(Order::Face(facing)));
+                    continue;
+                }
             }
             // The other weapon: this one goes away first.
             if fighter.drawn && fighter.wants_ranged != fighter.ranged {
@@ -1619,6 +1702,7 @@ impl Combat {
         fights: &[(GlobalFormId, GlobalFormId)],
         id: GlobalFormId,
         at: Vec3,
+        frenzied: bool,
     ) -> Option<GlobalFormId> {
         let fightable = |o: GlobalFormId| {
             o != id && !rt.is_dead(o) && !rt.is_disabled(o) && !rt.is_bleeding_out(o)
@@ -1629,7 +1713,7 @@ impl Combat {
                 .filter(|d| *d <= DETECT_RADIUS)
         };
         let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
-        if aggression >= 1.0 {
+        if aggression >= 1.0 || frenzied {
             let mut best: Option<(f32, GlobalFormId)> = None;
             for o in ids.iter().copied().chain(std::iter::once(player.0)) {
                 if !fightable(o) {
@@ -1641,7 +1725,7 @@ impl Combat {
                 if best.is_some_and(|(b, _)| b <= d) {
                     continue;
                 }
-                if attacks_on_sight(aggression, rt.actor_reaction(id, o)) {
+                if frenzied || attacks_on_sight(aggression, rt.actor_reaction(id, o)) {
                     best = Some((d, o));
                 }
             }
@@ -1764,6 +1848,7 @@ impl Combat {
                 _ => {}
             }
         }
+        self.magic(ai, scales, rt, (player_id, player), collision, dt);
         self.fly(ai, scales, rt, (player_id, player), collision, dt);
         self.last_time += t0.elapsed();
     }
@@ -1830,6 +1915,12 @@ impl Combat {
             }
             match (best, wall) {
                 (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {
+                    if let Some(item) = a.spell.clone() {
+                        let at = from + seg * t;
+                        self.missile_lands(ai, rt, player, a.shooter, &item, Some(target), at);
+                        self.arrows.drop_id(a.id);
+                        continue;
+                    }
                     let blocking = self.blocks(ai, scales, player, target, from);
                     let blow = self.apply(
                         rt,
@@ -1848,6 +1939,13 @@ impl Combat {
                         && self.rng.range(0.0, 1.0) < self.config.arrow_recovery
                     {
                         rt.add_item(target, a.ammo, 1);
+                    }
+                    self.arrows.drop_id(a.id);
+                }
+                (_, Some(w)) if a.spell.is_some() => {
+                    // A spell does not stick: it bursts where it lands.
+                    if let Some(item) = a.spell.clone() {
+                        self.missile_lands(ai, rt, player, a.shooter, &item, None, from + seg * w);
                     }
                     self.arrows.drop_id(a.id);
                 }
@@ -2064,7 +2162,7 @@ impl Combat {
         power: bool,
     ) -> Option<Blow> {
         let player = rt.player();
-        if rt.is_dead(player) || self.shooting(player) {
+        if rt.is_dead(player) || self.shooting(player) || rt.magic_flags(player).paralyzed {
             return None;
         }
         if self.player.blocking {
@@ -2155,7 +2253,7 @@ impl Combat {
     /// draw goes on until [`Combat::player_loose`].
     pub fn player_draw(&mut self, rt: &Runtime) -> Result<(), NoShot> {
         let player = rt.player();
-        if rt.is_dead(player) {
+        if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
             return Err(NoShot::Dead);
         }
         let gear = self.gear.get(&player).ok_or(NoShot::NoBow)?;
@@ -2274,21 +2372,15 @@ impl Combat {
                     REACTION_ALLY | REACTION_FRIEND
                 );
             // The target fights back; a power attack or a bash staggers it.
-            let look = self.rng.range(0.0, DETECT_EVERY);
-            let f = self
-                .fighters
-                .entry(s.target)
-                .or_insert_with(|| Fighter::new(look));
-            if f.target.is_none() && !stray {
-                f.target = Some(s.attacker);
-            }
+            let f = self.provoke_unless(s.attacker, s.target, stray);
             let staggers = match s.kind {
                 BlowKind::Melee => s.power,
                 BlowKind::Bash => true,
-                BlowKind::Shot => false,
+                BlowKind::Shot | BlowKind::Spell => false,
             };
             if staggers && !matches!(f.phase, Phase::Fleeing | Phase::Drawing) {
                 f.stagger();
+                self.spells.cancel(s.target);
             }
         }
         let blow = Blow {
@@ -2304,7 +2396,42 @@ impl Combat {
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);
         }
+        // What the weapon carries: its enchantment, a poison.
+        if outcome != HitOutcome::Ignored && matches!(s.kind, BlowKind::Melee | BlowKind::Shot) {
+            self.weapon_magic(rt, s.attacker, s.target, s.source);
+        }
         blow
+    }
+
+    /// `target` was attacked by `attacker`: it fights back unless it
+    /// fights someone already (or the hit was `stray`).
+    fn provoke_unless(
+        &mut self,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+        stray: bool,
+    ) -> &mut Fighter {
+        let look = self.rng.range(0.0, DETECT_EVERY);
+        let f = self
+            .fighters
+            .entry(target)
+            .or_insert_with(|| Fighter::new(look));
+        if f.target.is_none() && !stray {
+            f.target = Some(attacker);
+        }
+        f
+    }
+
+    /// A hostile spell of `attacker` reached `target`: it fights back. A
+    /// spell's area that catches a friend or an ally of the caster starts
+    /// no fight between them.
+    fn provoke(&mut self, rt: &Runtime, attacker: GlobalFormId, target: GlobalFormId, area: bool) {
+        let stray = area
+            && matches!(
+                rt.actor_reaction(target, attacker),
+                REACTION_ALLY | REACTION_FRIEND
+            );
+        self.provoke_unless(attacker, target, stray);
     }
 
     /// Sends the graph events fighters owe (a stagger decided while

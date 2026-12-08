@@ -392,6 +392,7 @@ fn resurrect(st: &mut State, c: &NativeCall<'_>) -> Res {
             s.damage = 0.0;
         }
     }
+    st.abilities_after_resurrect(id);
     Ok(Value::None)
 }
 
@@ -414,15 +415,160 @@ fn add_perk(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 fn add_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
-    let id = this_actor(st, c)?;
+    let id = this_living(st, c)?;
     let added = form_arg(c, 0).is_some_and(|s| st.add_spell(id, s));
     Ok(Value::Bool(added))
 }
 
 fn has_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
-    let id = this_actor(st, c)?;
+    let id = this_living(st, c)?;
     let has = form_arg(c, 0).and_then(|s| st.has_spell(id, s));
     Ok(Value::Bool(has.unwrap_or(false)))
+}
+
+fn obj(st: &mut State, form: Option<GlobalFormId>) -> Value {
+    form.map_or(Value::None, |f| st.form_value(f))
+}
+
+fn remove_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    let had = form_arg(c, 0).is_some_and(|s| st.remove_spell(id, s));
+    Ok(Value::Bool(had))
+}
+
+fn dispel_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    let had = form_arg(c, 0).is_some_and(|s| st.dispel_spell(id, s));
+    Ok(Value::Bool(had))
+}
+
+fn dispel_all_spells(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.dispel_all(id);
+    Ok(Value::None)
+}
+
+fn has_magic_effect(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.ensure_abilities(id);
+    let has = form_arg(c, 0).is_some_and(|e| st.has_magic_effect(id, e));
+    Ok(Value::Bool(has))
+}
+
+fn has_magic_effect_with_keyword(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.ensure_abilities(id);
+    let has = form_arg(c, 0).is_some_and(|k| st.has_magic_effect_keyword(id, k));
+    Ok(Value::Bool(has))
+}
+
+/// `DoCombatSpellApply(akSpell, akTarget)`: the spell's effects go on the
+/// target as if this actor's hit carried them.
+fn do_combat_spell_apply(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let (Some(spell), Some(target)) = (form_arg(c, 0), form_arg(c, 1))
+        && let Some(item) = st.magic_item(spell)
+    {
+        st.apply_magic(crate::magic::Cast {
+            item: &item,
+            target,
+            caster: Some(id),
+            seconds: None,
+            splash: false,
+        });
+    }
+    Ok(Value::None)
+}
+
+/// `EquipSpell(akSpell, aiSource)`: 0 the left hand, 1 the right.
+fn equip_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let (Some(spell), Ok(hand)) = (form_arg(c, 0), usize::try_from(int(c, 1, 1))) {
+        st.equip_spell(id, hand, Some(spell));
+    }
+    Ok(Value::None)
+}
+
+fn unequip_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let (Some(spell), Ok(hand)) = (form_arg(c, 0), usize::try_from(int(c, 1, 1)))
+        && st.equipped_spell(id, hand) == Some(spell)
+    {
+        st.equip_spell(id, hand, None);
+    }
+    Ok(Value::None)
+}
+
+fn get_equipped_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    let spell = usize::try_from(int(c, 0, 1))
+        .ok()
+        .and_then(|hand| st.equipped_spell(id, hand));
+    Ok(obj(st, spell))
+}
+
+/// `Spell.Cast(akSource, akTarget)` and `Scroll.Cast`: the source is
+/// blamed when it is an actor.
+fn spell_cast(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let spell = this_form(c)?;
+    if let Some(source) = form_arg(c, 0) {
+        let caster = st.is_living_kind(source).then_some(source);
+        st.script_cast(spell, source, caster, form_arg(c, 1));
+    }
+    Ok(Value::None)
+}
+
+/// `Spell.RemoteCast(akSource, akBlameActor, akTarget)`.
+fn spell_remote_cast(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let spell = this_form(c)?;
+    if let Some(source) = form_arg(c, 0) {
+        st.script_cast(spell, source, form_arg(c, 1), form_arg(c, 2));
+    }
+    Ok(Value::None)
+}
+
+fn spell_is_hostile(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let spell = this_form(c)?;
+    Ok(Value::Bool(
+        st.magic_item(spell).is_some_and(|i| i.hostile()),
+    ))
+}
+
+/// The effect a script on an `ActiveMagicEffect` runs for; None once it
+/// is gone.
+fn this_effect(st: &State, c: &NativeCall<'_>) -> Option<(u32, crate::magic::EffectObject)> {
+    match c
+        .this
+        .as_ref()
+        .map(|o| crate::handle::handle_target(o.handle))
+    {
+        Some(crate::handle::Target::Effect(id)) => {
+            st.magic.objects.get(&id).map(|o| (id, o.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn effect_dispel(st: &mut State, c: &NativeCall<'_>) -> Res {
+    if let Some((id, _)) = this_effect(st, c) {
+        st.dispel_effect(id);
+    }
+    Ok(Value::None)
+}
+
+fn effect_base_object(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let form = this_effect(st, c).map(|(_, o)| o.effect);
+    Ok(obj(st, form))
+}
+
+fn effect_target(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let form = this_effect(st, c).map(|(_, o)| o.target);
+    Ok(obj(st, form))
+}
+
+fn effect_caster(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let form = this_effect(st, c).and_then(|(_, o)| o.caster);
+    Ok(obj(st, form))
 }
 
 fn get_relationship_rank(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -484,6 +630,8 @@ fn av_name(c: &NativeCall<'_>) -> String {
 
 fn get_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
+    // What its abilities add counts from the first time it is asked.
+    st.ensure_abilities(id);
     Ok(Value::Float(st.av_get(id, &av_name(c)).unwrap_or(0.0)))
 }
 
@@ -679,6 +827,22 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "AddPerk") => add_perk,
         ("Actor", "AddSpell") => add_spell,
         ("Actor", "HasSpell") => has_spell,
+        ("Actor", "RemoveSpell") => remove_spell,
+        ("Actor", "DispelSpell") => dispel_spell,
+        ("Actor", "DispelAllSpells") => dispel_all_spells,
+        ("Actor", "HasMagicEffect") => has_magic_effect,
+        ("Actor", "HasMagicEffectWithKeyword") => has_magic_effect_with_keyword,
+        ("Actor", "DoCombatSpellApply") => do_combat_spell_apply,
+        ("Actor", "EquipSpell") => equip_spell,
+        ("Actor", "UnequipSpell") => unequip_spell,
+        ("Actor", "GetEquippedSpell") => get_equipped_spell,
+        ("Spell" | "Scroll", "Cast") => spell_cast,
+        ("Spell", "RemoteCast") => spell_remote_cast,
+        ("Spell", "IsHostile") => spell_is_hostile,
+        ("ActiveMagicEffect", "Dispel") => effect_dispel,
+        ("ActiveMagicEffect", "GetBaseObject") => effect_base_object,
+        ("ActiveMagicEffect", "GetTargetActor") => effect_target,
+        ("ActiveMagicEffect", "GetCasterActor") => effect_caster,
         ("Actor", "GetRelationshipRank") => get_relationship_rank,
         ("Actor", "GetActorValuePercentage") => get_actor_value_percentage,
         ("Actor", "GetActorValue") => get_actor_value,

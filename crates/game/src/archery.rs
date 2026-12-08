@@ -132,6 +132,9 @@ pub struct Arrow {
     pub flown: f32,
     /// Seconds it has been stuck in the world; None in flight.
     pub stuck: Option<f32>,
+    /// The spell it carries: not an arrow but a spell's missile (`ammo`
+    /// is then the spell).
+    pub spell: Option<std::sync::Arc<sky_runtime::magic::MagicItem>>,
 }
 
 impl Arrow {
@@ -292,6 +295,7 @@ mod tests {
             age: 0.0,
             flown: 0.0,
             stuck: None,
+            spell: None,
         }
     }
 

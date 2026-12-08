@@ -194,6 +194,13 @@ pub(crate) enum Command {
     /// variables, so the runtime does it), apply the entry's flags and run
     /// its fragment.
     StageSet { quest: GlobalFormId, stage: u16 },
+    /// A magic effect was put on an actor: `OnMagicEffectApply` to its
+    /// scripts.
+    MagicApplied {
+        target: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        effect: GlobalFormId,
+    },
 }
 
 pub(crate) struct State {
@@ -277,6 +284,8 @@ pub(crate) struct State {
     /// What the player carries and wears, and what the game gave other
     /// references (`inventory.rs`).
     pub(crate) inventories: crate::inventory::Inventories,
+    /// Spells and the effects on actors (`magic.rs`).
+    pub(crate) magic: crate::magic::MagicData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -337,6 +346,7 @@ impl State {
             three_d: HashSet::new(),
             flipped: Vec::new(),
             inventories: Default::default(),
+            magic: Default::default(),
             weather: Default::default(),
         }
     }
@@ -919,6 +929,16 @@ impl State {
     ) {
         self.unregister_update(handle, script, game_time);
         if repeat && (after.is_nan() || after <= 0.0) {
+            return;
+        }
+        // An effect that ended gets no more updates.
+        if let crate::handle::Target::Effect(id) = crate::handle::handle_target(handle)
+            && self
+                .magic
+                .objects
+                .get(&id)
+                .is_none_or(|o| o.ended.is_some())
+        {
             return;
         }
         let after = if after > 0.0 { after } else { 0.0 };

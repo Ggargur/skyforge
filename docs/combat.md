@@ -2,7 +2,8 @@
 
 Combat so far: actor values, weapons and armor, melee, blocking with weapon
 or shield, bashes, bows and crossbows, the player's gear and death, difficulty
-and a simple brain. Magic, perks, sneak attacks and crime are not done (#103).
+and a simple brain. Spells, enchantments and staves are in [Magic](magic.md).
+Perks, sneak attacks and crime are not done (#103).
 
 Sources: UESP (Combat, Armor, Block, Archery, Difficulty, Health, Stamina,
 Magicka, Classes, Leveling), the xEdit record definitions, the Papyrus `.psc`
@@ -16,6 +17,7 @@ files and the game settings in the load order (`GMST`).
 | T | Power attack |
 | Q (hold) | Block. R while blocking is a bash |
 | X | Change to the next weapon carried, then bare hands |
+| Z | Put the next spell known in the right hand. See [Magic](magic.md) |
 | E on a body | Take back the arrows stuck in it |
 
 There is no inventory menu yet. `--give EDID[:N]` and `--equip EDID` put gear

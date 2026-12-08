@@ -1238,6 +1238,29 @@ impl AiDriver {
         blow
     }
 
+    /// The player lets go of the spell in `hand` (see
+    /// [`crate::combat::Combat::player_cast_release`]).
+    pub fn player_cast_release(
+        &mut self,
+        rt: &mut Runtime,
+        collision: Option<&CollisionWorld>,
+        feet: Vec3,
+        from: Vec3,
+        dir: Vec3,
+        hand: usize,
+    ) -> Result<crate::combat::CastReport, crate::combat::NoCast> {
+        self.combat.player_cast_release(
+            &self.ai,
+            &self.scales,
+            rt,
+            collision,
+            feet,
+            from,
+            dir,
+            hand,
+        )
+    }
+
     /// Each actor's draw key, transform and the clips its graph plays
     /// (`None` without a graph), for `Scene::set_actor_motion`.
     pub fn motions(&self) -> impl Iterator<Item = (&str, Mat4, Option<ClipMix>)> + '_ {

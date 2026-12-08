@@ -214,6 +214,8 @@ pub struct RuntimeSnapshot {
     /// What the player carries and wears, and what the game gave other
     /// references, by holder.
     pub inventories: Vec<InventorySnapshot>,
+    /// The effects on actors, spells in hands, weapon charges.
+    pub magic: crate::magic::MagicSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -310,6 +312,9 @@ impl Runtime {
     /// added later fails to compile until it is saved or marked as not
     /// needing it.
     pub fn snapshot(&mut self) -> RuntimeSnapshot {
+        // Effects that started or ended since the scripts last ran: their
+        // events go to the VM now, so that the save has them.
+        self.sync_effects();
         let Runtime {
             vm,
             shared,
@@ -384,7 +389,9 @@ impl Runtime {
             paused,
             weather,
             inventories,
+            magic,
         } = &mut *guard;
+        let magic = magic.snapshot();
         let crate::inventory::Inventories {
             by_holder,
             // A counter for the host, not game state.
@@ -494,7 +501,9 @@ impl Runtime {
                 }
                 // Hit and combat events of the frame the save was made in
                 // are not replayed.
-                Command::Hit { .. } | Command::CombatState { .. } => None,
+                Command::Hit { .. }
+                | Command::CombatState { .. }
+                | Command::MagicApplied { .. } => None,
             })
             .collect();
         let mut sound_waiting: Vec<_> = waiting.iter().map(|(&i, s)| (i, s.0)).collect();
@@ -627,6 +636,7 @@ impl Runtime {
             dialogue_talked,
             weather: *weather,
             inventories,
+            magic,
         }
     }
 
@@ -837,6 +847,25 @@ impl Runtime {
             .filter(|(_, inv)| !inv.items.is_empty())
             .collect();
         st.inventories.revision = crate::inventory::next_revision();
+
+        st.restore_magic(&snap.magic);
+        // Off the frame, as on a new game.
+        st.warm_magic();
+        // Script objects of effects that are gone are dropped after the
+        // usual while.
+        let now = st.clock_real;
+        let mut gone: Vec<u32> = self
+            .attached
+            .keys()
+            .filter_map(|&h| match crate::handle::handle_target(h) {
+                crate::handle::Target::Effect(id) if !st.magic.objects.contains_key(&id) => {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect();
+        gone.sort_unstable();
+        st.magic.ended.extend(gone.into_iter().map(|id| (id, now)));
 
         st.loaded_refs.clear();
         st.three_d.clear();

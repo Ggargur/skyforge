@@ -20,7 +20,9 @@
 //! sprints (flying: fast), hold a mouse button to look, E activates the reference under the crosshair (doors open and
 //! close, load doors take the camera to their destination, `OnActivate`
 //! goes to its scripts), L toggles a torch light at the camera, R punches
-//! the actor in front (T: a power attack; it fights back), Esc quits.
+//! the actor in front (T: a power attack; it fights back), Z puts the
+//! next spell known in the right hand (R then casts it, Q the left
+//! hand's), Esc quits.
 //! The crosshair's activate prompt ("Open Whiterun") is logged and shown
 //! in the window title.
 //!
@@ -83,6 +85,7 @@ use sky_render::{
     FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
     Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_runtime::{DefaultAction, Runtime, Teleport};
 use sky_ui::{DialogueEvent, UiAssets, UiGpu, UiLayer, UiMouse, UiOptions};
 use sky_vfs::Vfs;
@@ -270,12 +273,22 @@ struct Args {
     /// not carried.
     #[arg(long)]
     equip: Vec<String>,
+    /// Put a spell in the player's right hand at the start, by editor id
+    /// (`--spell Firebolt`); it learns it if it has to. R (or `--act
+    /// N:cast` and `N:release`) casts it.
+    #[arg(long)]
+    spell: Option<String>,
+    /// The same for the left hand (Q, or `castleft` and `releaseleft`).
+    #[arg(long)]
+    spell_left: Option<String>,
     /// Have the player act at a presented frame, `FRAME:ACT` (repeatable;
     /// for smoke runs of fights): attack, power, block, unblock, draw,
     /// loose, weapon (the next one carried), face (turn to the nearest
     /// actor fighting the player), provoke (the nearest armed actor
     /// attacks the player), meet (the player is put `--meet-distance`
-    /// from it) or torch (the L key).
+    /// from it), torch (the L key), cast and release (the right hand's
+    /// spell or the staff), castleft and releaseleft, or spell (the next
+    /// one known).
     #[arg(long, value_parser = sky_game::player::parse_act)]
     act: Vec<(u64, sky_game::player::Act)>,
     /// How far from the actor `--act N:meet` puts the player, in units.
@@ -290,11 +303,20 @@ struct Args {
     screenshot: Option<PathBuf>,
 }
 
-/// `--give` and `--equip`.
+/// `--give`, `--equip`, `--spell` and `--spell-left`.
 struct Gifts {
     give: Vec<(String, u32)>,
     equip: Vec<String>,
+    /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
+    spells: [Option<String>; 2],
 }
+
+/// The light of a spell in flight or held, and of a light spell.
+const SPELL_LIGHT: (Vec3, f32) = (Vec3::new(1.0, 0.6, 0.3), 350.0);
+const MAGELIGHT: (Vec3, f32) = (Vec3::new(0.8, 0.9, 1.0), 900.0);
+/// Damage of small spell blows (a stream's, by the frame) summed before
+/// a line is logged.
+const STREAM_LOG: f32 = 10.0;
 
 /// Frames whose times `--max-frames` runs report.
 const FRAME_TIMES: usize = 300;
@@ -585,6 +607,10 @@ struct App {
     meet_distance: f32,
     /// `--give` and `--equip`, until the scripts run.
     gifts: Option<Gifts>,
+    /// Lights of spells this frame.
+    spell_lights: Vec<PointLight>,
+    /// Stream damage dealt and taken, not logged yet.
+    stream_damage: [f32; 2],
     /// `--difficulty`.
     difficulty: sky_game::combat::Difficulty,
     /// The player's death and the load after it.
@@ -1410,6 +1436,8 @@ impl App {
         ai.driver.combat.config.difficulty = self.difficulty;
         let forward = self.camera.forward();
         ai.driver.combat.player.yaw = forward.y.atan2(forward.x);
+        ai.driver.combat.player.eye = Some(self.camera.position);
+        ai.driver.combat.player.aim = Some(forward);
         let stats = ai.update(LiveFrame {
             world,
             host: Some(&mut sc.host),
@@ -1437,7 +1465,12 @@ impl App {
             return;
         };
         let me = rt.player();
-        if let Some(Gifts { give, equip }) = self.gifts.take() {
+        if let Some(Gifts {
+            give,
+            equip,
+            spells,
+        }) = self.gifts.take()
+        {
             for (name, count) in give {
                 match sky_game::player::find_item(world, &name) {
                     Some(item) => {
@@ -1461,9 +1494,80 @@ impl App {
                 }
             }
             ai.driver.combat.sync_player(&**world, rt);
+            for (hand, name) in spells.into_iter().enumerate() {
+                let Some(name) = name else { continue };
+                match rt.find_magic_item(&name) {
+                    Some(item) if ai.driver.combat.player_equip_spell(rt, hand, item.id) => {
+                        eprintln!(
+                            "spell: {name} ({:08x}) in the {} hand, {:.1} magicka{}",
+                            item.id.local_id(),
+                            if hand == HAND_RIGHT { "right" } else { "left" },
+                            rt.spell_cost(me, &item),
+                            if item.concentration() {
+                                " a second"
+                            } else {
+                                ""
+                            },
+                        );
+                    }
+                    _ => eprintln!("spell: no spell named {name}"),
+                }
+            }
+        }
+        // The lights of spells: bolts in flight, a stream held, a light
+        // spell on the player.
+        self.spell_lights.clear();
+        let light = |position: Vec3, (color, radius): (Vec3, f32)| PointLight {
+            position,
+            color,
+            radius,
+            falloff: 1.0,
+        };
+        for a in ai.driver.combat.arrows() {
+            if a.spell.is_some() && a.stuck.is_none() && self.spell_lights.len() < 8 {
+                self.spell_lights.push(light(a.position, SPELL_LIGHT));
+            }
+        }
+        if [HAND_LEFT, HAND_RIGHT]
+            .iter()
+            .any(|&h| ai.driver.combat.player_casting(h).is_some())
+        {
+            self.spell_lights.push(light(
+                self.camera.position + self.camera.forward() * 120.0,
+                SPELL_LIGHT,
+            ));
+        }
+        let spellbound = rt.magic_flags(me);
+        if spellbound.light {
+            self.spell_lights
+                .push(light(self.camera.position + Vec3::Z * 40.0, MAGELIGHT));
+        }
+        if spellbound.paralyzed {
+            self.input = MoveInput::default();
+            self.acts.clear();
         }
         // Blows on the player, for the log.
         for b in ai.driver.combat.take_blows() {
+            // A stream lands a little every frame: by the ten points.
+            if b.kind == sky_game::combat::BlowKind::Spell
+                && b.damage < 2.0
+                && matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Damaged(_))
+                && (b.target == me || b.attacker == me)
+            {
+                let i = usize::from(b.target == me);
+                self.stream_damage[i] += b.damage;
+                if self.stream_damage[i] >= STREAM_LOG {
+                    eprintln!(
+                        "spell: {:.1} damage {} {:08x} -> {:?}",
+                        self.stream_damage[i],
+                        if i == 1 { "from" } else { "to" },
+                        if i == 1 { b.attacker } else { b.target }.local_id(),
+                        b.outcome
+                    );
+                    self.stream_damage[i] = 0.0;
+                }
+                continue;
+            }
             if b.target == me {
                 eprintln!(
                     "hit by {:08x} ({:?}): {:.1} damage ({:.1} before armor and block{}) -> {:?}",
@@ -1521,6 +1625,16 @@ impl App {
                 Act::Draw
             } else {
                 act
+            };
+            // With a spell in the hand (or a staff) the hand's key casts.
+            let casting =
+                [HAND_LEFT, HAND_RIGHT].map(|h| ai.driver.combat.player_casting(h).is_some());
+            let act = match act {
+                Act::Attack if ai.driver.combat.player_casts(rt) => Act::Cast,
+                Act::Loose if casting[HAND_RIGHT] => Act::Release,
+                Act::Block if rt.equipped_spell(me, HAND_LEFT).is_some() => Act::CastLeft,
+                Act::Unblock if casting[HAND_LEFT] => Act::ReleaseLeft,
+                act => act,
             };
             match act {
                 Act::Attack | Act::Power => {
@@ -1617,8 +1731,30 @@ impl App {
                             let Some(at) = ai.driver.ai.actor(id).map(|a| a.feet()) else {
                                 continue;
                             };
-                            let away = (player - at).truncate().normalize_or(glam::Vec2::X);
-                            let feet = at + away.extend(0.0) * self.meet_distance.min(d);
+                            let toward = (player - at).truncate().normalize_or(glam::Vec2::X);
+                            let reach = self.meet_distance.min(d);
+                            // The first of eight sides from which the
+                            // actor's chest is in plain sight.
+                            let chest = at + Vec3::Z * 90.0;
+                            let world = self.rig.as_ref().map(|r| &r.world);
+                            let clear = (0..8)
+                                .map(|k| {
+                                    let turn = k as f32 * std::f32::consts::TAU / 8.0;
+                                    glam::Vec2::from_angle(turn).rotate(toward)
+                                })
+                                .find(|side| {
+                                    let eye = at
+                                        + side.extend(0.0) * reach
+                                        + Vec3::Z * (EYE_HEIGHT + 8.0);
+                                    let to = chest - eye;
+                                    world
+                                        .is_none_or(|w| w.world_ray(eye, to, to.length()).is_none())
+                                });
+                            if clear.is_none() {
+                                eprintln!("meet: no clear line of sight from {reach:.0} units");
+                            }
+                            let away = clear.unwrap_or(toward);
+                            let feet = at + away.extend(0.0) * reach;
                             if let Some(rig) = self.rig.as_mut() {
                                 rig.teleport(feet + Vec3::Z * 8.0);
                             }
@@ -1642,6 +1778,54 @@ impl App {
                     }
                 }
                 Act::Torch => self.torch = !self.torch,
+                Act::Cast | Act::CastLeft => {
+                    let hand = if act == Act::Cast {
+                        HAND_RIGHT
+                    } else {
+                        HAND_LEFT
+                    };
+                    match ai.driver.combat.player_cast(rt, hand) {
+                        Ok(spell) => eprintln!("cast: {:08x}", spell.local_id()),
+                        Err(e) => eprintln!("cast: {e:?}"),
+                    }
+                }
+                Act::Release | Act::ReleaseLeft => {
+                    let hand = if act == Act::Release {
+                        HAND_RIGHT
+                    } else {
+                        HAND_LEFT
+                    };
+                    let r = ai.driver.player_cast_release(
+                        rt,
+                        self.rig.as_ref().map(|r| &r.world),
+                        player,
+                        self.camera.position,
+                        forward,
+                        hand,
+                    );
+                    match r {
+                        Ok(c) => match c.stream {
+                            Some(s) => eprintln!(
+                                "cast: {:08x} held {s:.2} s for {:.1} magicka ({:.1} damage \
+                                 not logged yet)",
+                                c.item.local_id(),
+                                c.cost,
+                                std::mem::take(&mut self.stream_damage[0])
+                            ),
+                            None => eprintln!(
+                                "cast: {:08x} goes for {:.1} magicka, {:.1} left",
+                                c.item.local_id(),
+                                c.cost,
+                                rt.actor_value(me, "magicka").unwrap_or(0.0)
+                            ),
+                        },
+                        Err(e) => eprintln!("cast: {e:?}"),
+                    }
+                }
+                Act::Spell => match ai.driver.combat.player_next_spell(rt) {
+                    Some(s) => eprintln!("spell: {:08x} in the right hand", s.local_id()),
+                    None => eprintln!("spell: none known"),
+                },
                 Act::Face => {
                     let eye = self.camera.position;
                     let nearest = ai
@@ -2138,6 +2322,7 @@ impl App {
         lighting.points = self
             .selector
             .select(&self.lighting.points, self.camera.position);
+        lighting.points.extend(self.spell_lights.iter().cloned());
         if self.torch {
             lighting.points.push(PointLight {
                 position: self.camera.position,
@@ -2866,6 +3051,7 @@ impl App {
             KeyAction::AttackRelease => self.acts.push(Act::Loose),
             KeyAction::Block(on) => self.acts.push(if on { Act::Block } else { Act::Unblock }),
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
+            KeyAction::NextSpell => self.acts.push(Act::Spell),
             KeyAction::Exit => el.exit(),
         }
     }
@@ -3087,7 +3273,10 @@ fn main() -> Result<()> {
         gifts: Some(Gifts {
             give: args.give,
             equip: args.equip,
+            spells: [args.spell_left, args.spell],
         }),
+        spell_lights: Vec::new(),
+        stream_damage: [0.0; 2],
         difficulty: args.difficulty,
         death: sky_game::player::Death::default(),
         death_reload: None,

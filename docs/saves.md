@@ -37,6 +37,9 @@ dropped and reported.
 - actor values;
 - inventories: what the player carries and has equipped, and the arrows
   stuck in actors (section `INVT`);
+- magic: the effects on actors and their time left, abilities applied, the
+  spells in hands, weapon charge used and poisons on weapons (section
+  `MAGI`);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;

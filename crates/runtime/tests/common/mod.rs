@@ -513,7 +513,49 @@ pub fn library() -> Vec<Script> {
                 nat("None", &[("o", "Faction"), b, ("c", "Bool")]),
             )
             .func("", "GetReaction", nat("Int", &[("o", "Faction")])),
-        Script::new("Spell").extends("Form"),
+        Script::new("Spell")
+            .extends("Form")
+            .func(
+                "",
+                "Cast",
+                nat(
+                    "None",
+                    &[("s", "ObjectReference"), ("t", "ObjectReference")],
+                ),
+            )
+            .func(
+                "",
+                "RemoteCast",
+                nat(
+                    "None",
+                    &[
+                        ("s", "ObjectReference"),
+                        ("a", "Actor"),
+                        ("t", "ObjectReference"),
+                    ],
+                ),
+            )
+            .func("", "IsHostile", nat("Bool", &[])),
+        Script::new("Scroll").extends("Form").func(
+            "",
+            "Cast",
+            nat(
+                "None",
+                &[("s", "ObjectReference"), ("t", "ObjectReference")],
+            ),
+        ),
+        Script::new("MagicEffect").extends("Form"),
+        Script::new("ActiveMagicEffect")
+            .func("", "RegisterForUpdate", nat("None", &[f]))
+            .func("", "RegisterForSingleUpdate", nat("None", &[f]))
+            .func("", "UnregisterForUpdate", nat("None", &[]))
+            .func("", "RegisterForUpdateGameTime", nat("None", &[f]))
+            .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
+            .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
+            .func("", "Dispel", nat("None", &[]))
+            .func("", "GetBaseObject", nat("MagicEffect", &[]))
+            .func("", "GetTargetActor", nat("Actor", &[]))
+            .func("", "GetCasterActor", nat("Actor", &[])),
         Script::new("Perk").extends("Form"),
         Script::new("FormList")
             .extends("Form")
@@ -643,6 +685,23 @@ pub fn library() -> Vec<Script> {
             .func("", "AddPerk", nat("None", &[("a", "Perk")]))
             .func("", "AddSpell", nat("Bool", &[("a", "Spell"), b]))
             .func("", "HasSpell", nat("Bool", &[("a", "Form")]))
+            .func("", "RemoveSpell", nat("Bool", &[("a", "Spell")]))
+            .func("", "DispelSpell", nat("Bool", &[("a", "Spell")]))
+            .func("", "DispelAllSpells", nat("None", &[]))
+            .func("", "HasMagicEffect", nat("Bool", &[("a", "MagicEffect")]))
+            .func(
+                "",
+                "HasMagicEffectWithKeyword",
+                nat("Bool", &[("a", "Keyword")]),
+            )
+            .func(
+                "",
+                "DoCombatSpellApply",
+                nat("None", &[("a", "Spell"), ("t", "ObjectReference")]),
+            )
+            .func("", "EquipSpell", nat("None", &[("a", "Spell"), i]))
+            .func("", "UnequipSpell", nat("None", &[("a", "Spell"), i]))
+            .func("", "GetEquippedSpell", nat("Spell", &[i]))
             .func("", "GetRelationshipRank", nat("Int", &[("a", "Actor")]))
             .func("", "GetCurrentPackage", nat("Package", &[]))
             .func("", "EvaluatePackage", nat("None", &[]))

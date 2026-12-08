@@ -72,6 +72,7 @@ active, as in the game's own file.
 | T | Power attack |
 | Q (hold) | Block. R while blocking is a bash |
 | X | Change to the next weapon carried (then bare hands) |
+| Z | Put the next spell known in the right hand; R then casts it (hold to charge, let go to cast) |
 | L | Toggle a torch light |
 | F5 | Quicksave |
 | F9 | Quickload |
@@ -139,9 +140,11 @@ the mouse.
 | `--difficulty <LEVEL>` | `adept` | `novice`, `apprentice`, `adept`, `expert`, `master` or `legendary` |
 | `--give <EDID[:N]>` | none | Put a weapon, armor or ammunition in the inventory (repeatable), e.g. `--give IronArrow:40` |
 | `--equip <EDID>` | none | Equip it at the start (repeatable). Given first when not carried |
+| `--spell <EDID>` | none | Put a spell in the right hand at the start, e.g. `--spell Firebolt`. Learned first when not known |
+| `--spell-left <EDID>` | none | The same for the left hand |
 
-There is no inventory menu yet: `--give`, `--equip` and X are how the player
-gets and changes gear. E on a body takes back the arrows stuck in it.
+There is no inventory menu yet: `--give`, `--equip`, `--spell`, X and Z are how
+the player gets and changes gear and spells. See [Magic](magic.md). E on a body takes back the arrows stuck in it.
 
 ### Saves
 
@@ -161,7 +164,7 @@ gets and changes gear. E on a body takes back the arrows stuck in it.
 | `--ui-message <TEXT>` | Show a message box once the menus are up |
 | `--talk-to <FORM ID>` | Talk to this actor reference (hex, as the log's `activate` lines show it) once scripts and menus are up |
 | `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor) or `torch` (the L key) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, or `spell` (the next spell known) |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 

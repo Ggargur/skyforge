@@ -39,6 +39,8 @@ mod error;
 mod exterior;
 pub mod grass;
 mod index;
+#[cfg(any(test, feature = "testutil"))]
+pub mod magic_fixture;
 mod scene;
 pub mod settings;
 pub mod sky;

@@ -242,6 +242,10 @@ pub struct Weap<'a> {
     pub data: Option<WeaponData>,
     pub stats: Option<WeaponStats>,
     pub crit: Option<WeaponCrit>,
+    /// `EITM`: its enchantment (`ENCH`).
+    pub enchantment: Option<FormRef>,
+    /// `EAMT`: the charge it holds.
+    pub enchantment_amount: Option<u16>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -260,6 +264,8 @@ impl<'a> RecordView<'a> for Weap<'a> {
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"MODL" => v.model = Some(text(d)),
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
+                b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(WeaponData {

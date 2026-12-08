@@ -18,6 +18,7 @@ pub mod items;
 pub mod land;
 pub mod lists;
 pub mod location;
+pub mod magic;
 pub mod model;
 pub mod navmesh;
 pub mod package;
@@ -43,6 +44,8 @@ mod grass_tests;
 mod head_tests;
 #[cfg(test)]
 mod location_tests;
+#[cfg(test)]
+mod magic_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
@@ -79,6 +82,7 @@ pub use items::{
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Flst, Lvli, Lvln};
 pub use location::Lctn;
+pub use magic::{Csty, EffectItem, Ench, Mgef, Scrl, Spel};
 pub use model::world_model;
 pub use navmesh::{Navi, Navm};
 pub use package::Pack;
@@ -180,4 +184,9 @@ typed! {
     Info(Info) = b"INFO",
     Dlbr(Dlbr) = b"DLBR",
     Vtyp(Vtyp) = b"VTYP",
+    Mgef(Mgef) = b"MGEF",
+    Spel(Spel) = b"SPEL",
+    Ench(Ench) = b"ENCH",
+    Scrl(Scrl) = b"SCRL",
+    Csty(Csty) = b"CSTY",
 }

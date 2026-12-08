@@ -759,7 +759,7 @@ impl LiveAi {
         }
         // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
-            if a.stuck.is_none_or(|t| t <= 0.0) {
+            if a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
                 scene.set_moving(a.id, &a.model, arrow_transform(a));
             }
         }

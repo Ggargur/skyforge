@@ -85,6 +85,9 @@ pub struct BaseStats {
     pub factions: Vec<(GlobalFormId, i8)>,
     /// `ACBS` flags of the stats NPC.
     pub flags: u32,
+    /// The spells, powers and abilities it has: its own (`SPLO` of the
+    /// NPC the "Use Spell List" template flag names), then its race's.
+    pub spells: Vec<GlobalFormId>,
 }
 
 /// An `ACBS` level: the level field, or with [`ACBS_PC_LEVEL_MULT`] the
@@ -155,6 +158,15 @@ pub fn base_stats(
     let (_, traits) = template_source(db, base, template_flags::TRAITS, seed)?;
     let (_, ai_npc) = template_source(db, base, template_flags::AI_DATA, seed)?;
     let (_, faction_npc) = template_source(db, base, template_flags::FACTIONS, seed)?;
+    let (_, spell_npc) = template_source(db, base, template_flags::SPELL_LIST, seed)?;
+    let mut spells = spell_npc.spells;
+    if let Some(Form::Race(r)) = traits.race.and_then(|r| db.form(r)) {
+        for s in r.spells {
+            if !spells.contains(&s) {
+                spells.push(s);
+            }
+        }
+    }
     let race_data = traits.race.and_then(|r| match db.form(r) {
         Some(Form::Race(r)) => r.data,
         _ => None,
@@ -212,6 +224,7 @@ pub fn base_stats(
         combat_style: stats_npc.combat_style,
         factions: faction_npc.factions,
         flags: acbs.flags,
+        spells,
     })
 }
 
