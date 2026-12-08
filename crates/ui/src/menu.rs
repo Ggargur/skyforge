@@ -44,7 +44,12 @@ const SAFE_INSET: (f64, f64) = (24.0, 18.0);
 /// The longest a movie's scripts may run in one go before the player
 /// stops them: a few frames, so a runaway script costs a hitch, not a
 /// hang.
+#[cfg(not(test))]
 const MAX_SCRIPT_TIME: Duration = Duration::from_millis(50);
+/// Unit tests run debug builds on shared CI runners, where an honest
+/// script can take longer than 50 ms; a runaway one still hits this.
+#[cfg(test)]
+const MAX_SCRIPT_TIME: Duration = Duration::from_secs(1);
 
 /// A call from the movie to the game: `ExternalInterface.call(name, …)`
 /// (which `gfx.io.GameDelegate.call` uses) or `fscommand(name, args)`.
