@@ -57,6 +57,7 @@ every flag and every key.
 | [Load doors](docs/load-doors.md) | Travelling between spaces without loading screens |
 | [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
 | [Combat](docs/combat.md) | Actor values, weapons, melee damage, the combat brain |
+| [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
 | [Audio](docs/audio.md) | Decoders, mixer, ambience, music, footsteps |
 | [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |
 | [UI](docs/ui.md) | The vanilla Scaleform menus through Ruffle |

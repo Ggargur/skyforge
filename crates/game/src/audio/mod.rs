@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
-use sky_audio::{Backend, Engine, Event, Listener, PlayParams, VoiceId};
+use sky_audio::{Attenuation, Backend, Engine, Event, Listener, PlayParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::{Runtime, SoundRequest};
 use sky_vfs::Vfs;
@@ -134,6 +134,17 @@ const RUN_SPEED: f32 = 250.0;
 /// Script sound instances kept at most (oldest forgotten).
 const MAX_SCRIPT_VOICES: usize = 256;
 
+/// How a spoken line falls off: full within talking distance. The
+/// game's own curve comes from the voice type's sound output model,
+/// which is not read yet.
+const SPEECH_ATTENUATION: Attenuation = Attenuation {
+    min: 250.0,
+    max: 3000.0,
+    curve: [1.0, 0.5, 0.25, 0.1, 0.0],
+};
+/// Seconds a cut-off line fades out over.
+const SPEECH_CUT_FADE: f32 = 0.08;
+
 /// One frame of input for [`GameAudio::update`].
 pub struct AudioFrame<'a> {
     /// The camera.
@@ -190,6 +201,10 @@ pub struct GameAudio<O: AudioOut> {
     /// that came while it waited.
     deferred_at: HashMap<i32, Option<[f32; 3]>>,
     deferred_volume: HashMap<i32, f32>,
+    /// Spoken lines playing, and those that ended (`false`: the file
+    /// could not be played) and were not taken yet.
+    speech: HashSet<VoiceId>,
+    speech_ended: Vec<(VoiceId, bool)>,
     rng: Rng,
     interior: bool,
     pub stats: AudioStats,
@@ -218,6 +233,8 @@ impl<O: AudioOut> GameAudio<O> {
             deferred: Vec::new(),
             deferred_at: HashMap::new(),
             deferred_volume: HashMap::new(),
+            speech: HashSet::new(),
+            speech_ended: Vec::new(),
             rng: Rng::new(0x5EED_A0D1_0000_0001),
             interior: false,
             stats: AudioStats::default(),
@@ -302,9 +319,16 @@ impl<O: AudioOut> GameAudio<O> {
             self.out.set_category(key, volume, paused);
         }
         for e in self.out.update() {
-            let id = match e {
-                Event::Finished(id) | Event::Failed(id, _) => id,
+            let (id, played) = match e {
+                Event::Finished(id) => (id, true),
+                Event::Failed(id, _) => (id, false),
             };
+            if self.speech.remove(&id) {
+                self.speech_ended.push((id, played));
+                if self.speech_ended.len() > MAX_SCRIPT_VOICES {
+                    self.speech_ended.remove(0);
+                }
+            }
             if let Some(i) = self.script_instances.remove(&id) {
                 self.script_voices.remove(&i);
                 self.ended.push(i);
@@ -323,6 +347,33 @@ impl<O: AudioOut> GameAudio<O> {
         self.stats.frames += 1;
         self.stats.update_time += took;
         self.stats.update_max = self.stats.update_max.max(took);
+    }
+
+    /// Plays the voice file `path` (a dialogue line) at `position`.
+    pub fn speak(&mut self, path: &str, position: [f32; 3]) -> VoiceId {
+        let id = self.out.play(
+            path,
+            PlayParams {
+                position: Some(position),
+                attenuation: SPEECH_ATTENUATION,
+                ..PlayParams::default()
+            },
+        );
+        self.speech.insert(id);
+        id
+    }
+
+    /// Cuts a spoken line off; its end is not reported.
+    pub fn stop_speech(&mut self, id: VoiceId) {
+        if self.speech.remove(&id) {
+            self.out.stop(id, SPEECH_CUT_FADE);
+        }
+    }
+
+    /// Spoken lines that ended since the last call (`false`: the file
+    /// could not be played).
+    pub fn take_speech_ended(&mut self) -> Vec<(VoiceId, bool)> {
+        std::mem::take(&mut self.speech_ended)
     }
 
     /// The location's music: the cell's or its region's, else the

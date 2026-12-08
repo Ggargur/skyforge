@@ -69,6 +69,8 @@ struct PluginIndex {
     exteriors: Vec<(GlobalFormId, i32, i32, GlobalFormId)>,
     /// (worldspace, persistent cell).
     persistent: Vec<(GlobalFormId, GlobalFormId)>,
+    /// (topic, its `INFO` records in group order, each with its `PNAM`).
+    topics: Vec<(GlobalFormId, TopicInfos)>,
 }
 
 /// Counts reported by [`World::stats`].
@@ -124,6 +126,12 @@ pub struct World<'a> {
     pub(crate) asset_probe: Option<AssetProbe>,
     /// Game setting reads ([`crate::settings::float_settings`]).
     pub(crate) settings_reads: AtomicUsize,
+    /// Topic (`DIAL`) to its `INFO` records, merged over the load order
+    /// (see [`World::topic_infos`]).
+    pub(crate) topics: IdMap<Vec<GlobalFormId>>,
+    /// Ids by signature, built on first use (see
+    /// [`World::ids_with_signature`]).
+    pub(crate) by_signature: std::sync::OnceLock<HashMap<[u8; 4], Vec<GlobalFormId>>>,
 }
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
@@ -188,6 +196,7 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
         weathers: Vec::new(),
         exteriors: Vec::new(),
         persistent: Vec::new(),
+        topics: Vec::new(),
     };
     for rec in plugin.records() {
         let rec = rec?;
@@ -199,6 +208,9 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
     }
     if let Some(top) = plugin.top_group(Signature(*b"WRLD"))? {
         walk_worlds(order, idx, top.entries(), &mut out)?;
+    }
+    if let Some(top) = plugin.top_group(Signature(*b"DIAL"))? {
+        walk_topics(order, idx, top.entries(), &mut out)?;
     }
     if let Some(top) = plugin.top_group(Signature(*b"WTHR"))? {
         for entry in top.entries() {
@@ -213,6 +225,99 @@ fn index_plugin(order: &LoadOrder, idx: usize, plugin: &Plugin<'_>) -> Result<Pl
         }
     }
     Ok(out)
+}
+
+/// Signatures [`World::ids_with_signature`] keeps no list of: placed
+/// references, navmeshes and terrain are most of the records and are
+/// reached through their cells instead.
+pub const UNLISTED_SIGNATURES: [[u8; 4]; 4] = [*b"REFR", *b"ACHR", *b"NAVM", *b"LAND"];
+
+/// The `INFO`s of a topic in one plugin, each with its `PNAM`.
+type TopicInfos = Vec<(GlobalFormId, Option<GlobalFormId>)>;
+
+/// Walks the `DIAL` top group: each topic-children group gives its
+/// topic's `INFO` records in file order.
+fn walk_topics(
+    order: &LoadOrder,
+    idx: usize,
+    entries: Entries<'_>,
+    out: &mut PluginIndex,
+) -> Result<()> {
+    for entry in entries {
+        let Entry::Group(g) = entry? else { continue };
+        if g.header.group_type != GroupType::TopicChildren {
+            continue;
+        }
+        let GroupLabel::Parent(raw) = g.header.label() else {
+            continue;
+        };
+        let topic = order.resolve(idx, raw)?;
+        let mut infos = Vec::new();
+        for e in g.entries() {
+            if let Entry::Record(r) = e?
+                && r.signature() == Signature(*b"INFO")
+            {
+                infos.push((
+                    order.resolve(idx, r.form_id())?,
+                    record_previous(order, idx, &r)?,
+                ));
+            }
+        }
+        out.topics.push((topic, infos));
+    }
+    Ok(())
+}
+
+/// Merges one plugin's `INFO`s of a topic (each with its `PNAM`, the
+/// `INFO` before it) into `list` (see [`World::topic_infos`]).
+pub(crate) fn merge_topic_infos(
+    list: &mut Vec<GlobalFormId>,
+    infos: &[(GlobalFormId, Option<GlobalFormId>)],
+) {
+    let mut prev: Option<GlobalFormId> = None;
+    for &(info, pnam) in infos {
+        let at = list.iter().position(|&x| x == info);
+        let after = pnam
+            .filter(|p| *p != info)
+            .and_then(|p| list.iter().position(|&x| x == p));
+        match (at, after) {
+            // Listed where its `PNAM` says, or without one to follow.
+            (Some(at), Some(p)) if at == p + 1 => {}
+            (Some(_), None) => {}
+            (Some(at), Some(_)) => {
+                list.remove(at);
+                let p = pnam
+                    .and_then(|p| list.iter().position(|&x| x == p))
+                    .unwrap_or(0);
+                list.insert(p + 1, info);
+            }
+            (None, Some(p)) => list.insert(p + 1, info),
+            (None, None) => {
+                let at = prev
+                    .and_then(|p| list.iter().position(|&x| x == p))
+                    .map_or(0, |i| i + 1);
+                list.insert(at, info);
+            }
+        }
+        prev = Some(info);
+    }
+}
+
+/// `PNAM` (the previous `INFO`) of an `INFO` record, if it names one.
+fn record_previous(order: &LoadOrder, idx: usize, r: &Record<'_>) -> Result<Option<GlobalFormId>> {
+    let data = r.data()?;
+    for s in sky_esp::Subrecords::new(&data) {
+        let s = s?;
+        if s.signature == Signature(*b"PNAM") {
+            let Some(raw) = s.data.get(0..4) else {
+                return Ok(None);
+            };
+            let raw = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+            // A null or unresolvable `PNAM` places nothing.
+            return Ok((raw != 0).then(|| order.resolve(idx, raw).ok()).flatten());
+        }
+    }
+    Ok(None)
 }
 
 fn offset32(off: usize, name: &str) -> Result<u32> {
@@ -396,6 +501,8 @@ impl<'a> World<'a> {
         let mut weathers = HashMap::new();
         let mut exteriors = HashMap::new();
         let mut persistent: IdMap<PersistentCells> = IdMap::default();
+        let mut topics: IdMap<Vec<GlobalFormId>> = IdMap::default();
+        let mut info_topic: IdMap<GlobalFormId> = IdMap::default();
         for (plugin, idx) in per_plugin.into_iter().zip(0u32..) {
             let p = plugin?;
             for (id, offset) in p.records {
@@ -425,6 +532,18 @@ impl<'a> World<'a> {
                     cells.push(cell);
                 }
             }
+            for (topic, infos) in p.topics {
+                // A plugin may move an `INFO` to another topic.
+                for &(info, _) in &infos {
+                    if let Some(old) = info_topic.insert(info, topic)
+                        && old != topic
+                        && let Some(list) = topics.get_mut(&old)
+                    {
+                        list.retain(|x| *x != info);
+                    }
+                }
+                merge_topic_infos(topics.entry(topic).or_default(), &infos);
+            }
             for (cell, kind, offset) in p.children {
                 children.entry(cell).or_default().push(ChildGroup {
                     loc: Loc {
@@ -446,6 +565,8 @@ impl<'a> World<'a> {
             weathers,
             exteriors,
             persistent,
+            topics,
+            by_signature: std::sync::OnceLock::new(),
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
             settings_reads: AtomicUsize::new(0),
@@ -513,21 +634,52 @@ impl<'a> World<'a> {
     }
 
     /// Every FormID whose winning record has signature `sig`, sorted.
-    /// Only the 4-byte header tag is read, so this is cheap even for refs.
+    ///
+    /// The first call for any signature but the bulky ones
+    /// ([`UNLISTED_SIGNATURES`]) reads the header tag of every record
+    /// once and keeps the ids of each signature (about 0.1 s on the full
+    /// game); later calls copy a list. The bulky ones scan every time.
     pub fn ids_with_signature(&self, sig: [u8; 4]) -> Vec<GlobalFormId> {
-        let mut ids: Vec<GlobalFormId> = self
-            .records
-            .iter()
-            .filter(|(_, l)| {
-                self.plugins.get(l.plugin as usize).is_some_and(|p| {
-                    let at = l.offset as usize;
-                    p.bytes().get(at..at + 4) == Some(&sig[..])
-                })
+        if UNLISTED_SIGNATURES.contains(&sig) {
+            let mut ids: Vec<GlobalFormId> = self
+                .records
+                .iter()
+                .filter(|(_, l)| self.signature_at(**l) == Some(sig))
+                .map(|(&id, _)| id)
+                .collect();
+            ids.sort_unstable();
+            return ids;
+        }
+        self.by_signature
+            .get_or_init(|| {
+                let mut map: HashMap<[u8; 4], Vec<GlobalFormId>> = HashMap::new();
+                for (&id, &l) in &self.records {
+                    if let Some(s) = self.signature_at(l)
+                        && !UNLISTED_SIGNATURES.contains(&s)
+                    {
+                        map.entry(s).or_default().push(id);
+                    }
+                }
+                for ids in map.values_mut() {
+                    ids.sort_unstable();
+                    ids.shrink_to_fit();
+                }
+                map
             })
-            .map(|(&id, _)| id)
-            .collect();
-        ids.sort_unstable();
-        ids
+            .get(&sig)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The header tag of the record at `l`.
+    fn signature_at(&self, l: Loc) -> Option<[u8; 4]> {
+        let at = l.offset as usize;
+        self.plugins
+            .get(l.plugin as usize)?
+            .bytes()
+            .get(at..at + 4)?
+            .try_into()
+            .ok()
     }
 
     /// Runs `f` on the winning record of `id` (header facts and the
@@ -586,6 +738,30 @@ impl<'a> World<'a> {
     /// Plugin position (load order) of the winning definition of `id`.
     pub fn winner(&self, id: GlobalFormId) -> Option<usize> {
         self.records.get(&id).map(|l| l.plugin as usize)
+    }
+
+    /// The `INFO` records of a topic, top to bottom, merged over the
+    /// load order. An `INFO` with a `PNAM` (the `INFO` before it, which
+    /// the CK writes) that is listed goes right after it, also when a
+    /// later plugin's override changes it: this is how a plugin puts a
+    /// response into a master's topic. Without a usable `PNAM` an `INFO`
+    /// already listed keeps its place and a new one follows the `INFO`
+    /// before it in its plugin's topic-children group (at the top when
+    /// it is first there). An `INFO` a later plugin lists under another
+    /// topic leaves the old one. That `PNAM` wins over the group order
+    /// where they disagree is an unverified choice (the official DLC
+    /// disagree in 21 topics, where the `PNAM` chain is the consistent
+    /// one).
+    pub fn topic_infos(&self, topic: GlobalFormId) -> &[GlobalFormId] {
+        self.topics
+            .get(&topic)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Every topic with at least one `INFO`, unsorted.
+    pub fn topics_with_infos(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
+        self.topics.keys().copied()
     }
 
     /// The persistent and temporary child groups of an interior cell, as
@@ -654,5 +830,110 @@ impl World<'static> {
             .filter_map(|p| by_name.remove(&p.name.to_ascii_lowercase()))
             .collect();
         World::build(order, plugins)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_plugins_infos_keep_their_place_or_follow_their_neighbour() {
+        let g = |n: u32| GlobalFormId::new(0, n);
+        let plain = |ids: &[u32]| ids.iter().map(|&n| (g(n), None)).collect::<Vec<_>>();
+        let mut list = Vec::new();
+        merge_topic_infos(&mut list, &plain(&[1, 2, 3]));
+        assert_eq!(list, [g(1), g(2), g(3)]);
+        // Without `PNAM`: 2 is overridden in place; 9 follows it; 8
+        // comes first.
+        merge_topic_infos(&mut list, &plain(&[8, 2, 9]));
+        assert_eq!(list, [g(8), g(1), g(2), g(9), g(3)]);
+    }
+
+    #[test]
+    fn pnam_places_an_info_whatever_its_place_in_the_group() {
+        let g = |n: u32| GlobalFormId::new(0, n);
+        let mut list = vec![g(1), g(2), g(3)];
+        // 7 is new and first in its group, but follows 2; 3 is
+        // overridden to follow 7.
+        merge_topic_infos(&mut list, &[(g(7), Some(g(2))), (g(3), Some(g(7)))]);
+        assert_eq!(list, [g(1), g(2), g(7), g(3)]);
+        // An override whose `PNAM` changed moves.
+        merge_topic_infos(&mut list, &[(g(1), Some(g(3)))]);
+        assert_eq!(list, [g(2), g(7), g(3), g(1)]);
+        // A `PNAM` naming an `INFO` that is not listed, or itself, is
+        // not followed.
+        merge_topic_infos(&mut list, &[(g(9), Some(g(99))), (g(2), Some(g(2)))]);
+        assert_eq!(list, [g(9), g(2), g(7), g(3), g(1)]);
+    }
+
+    /// A topic and its `INFO`s (`(id, PNAM)`), as the CK writes them.
+    fn topic(id: u32, infos: &[(u32, Option<u32>)]) -> Vec<u8> {
+        use sky_esp::testutil::{group, record, sub};
+        let mut out = record(b"DIAL", 0, id, &[]);
+        let mut children = Vec::new();
+        for &(info, pnam) in infos {
+            let body = pnam.map_or(Vec::new(), |p| sub(b"PNAM", &p.to_le_bytes()));
+            children.extend(record(b"INFO", 0, info, &body));
+        }
+        out.extend(group(id.to_le_bytes(), 7, &children));
+        out
+    }
+
+    #[test]
+    fn a_dlc_info_follows_the_master_info_its_pnam_names() {
+        use sky_esp::testutil::{group, tes4};
+        let mut master = tes4(1, 0, &[], None);
+        master.extend(group(
+            *b"DIAL",
+            0,
+            &topic(
+                0x100,
+                &[
+                    (0x201, None),
+                    (0x202, Some(0x201)),
+                    (0x203, Some(0x202)),
+                    (0x204, Some(0x203)),
+                ],
+            ),
+        ));
+        // The DLC lists its new response first in the group, after 202
+        // by `PNAM`, re-chains 203 behind it, and moves 204 to a topic
+        // of its own.
+        let mut dlc = tes4(1, 0, &["Master.esm"], None);
+        let mut topics = topic(
+            0x100,
+            &[(0x0100_0801, Some(0x202)), (0x203, Some(0x0100_0801))],
+        );
+        topics.extend(topic(0x0100_0900, &[(0x204, None)]));
+        dlc.extend(group(*b"DIAL", 0, &topics));
+        let w = crate::testutil::world_of(vec![("Master.esm", master), ("Dlc.esm", dlc)])
+            .expect("world");
+        let g = GlobalFormId::new;
+        assert_eq!(
+            w.topic_infos(g(0, 0x100)),
+            [g(0, 0x201), g(0, 0x202), g(1, 0x801), g(0, 0x203)]
+        );
+        assert_eq!(w.topic_infos(g(1, 0x900)), [g(0, 0x204)]);
+    }
+
+    #[test]
+    fn ids_by_signature_come_from_one_pass_and_agree_with_a_scan() {
+        let w = crate::testutil::doors_world().expect("world");
+        for sig in [*b"DOOR", *b"CELL", *b"REFR", *b"XXXX"] {
+            let mut scan: Vec<GlobalFormId> = w
+                .records
+                .iter()
+                .filter(|(_, l)| w.signature_at(**l) == Some(sig))
+                .map(|(&id, _)| id)
+                .collect();
+            scan.sort_unstable();
+            assert_eq!(w.ids_with_signature(sig), scan, "{sig:?}");
+        }
+        assert!(!w.ids_with_signature(*b"DOOR").is_empty());
+        assert!(!w.ids_with_signature(*b"REFR").is_empty());
+        // The lists exist now and hold no placed references.
+        let lists = w.by_signature.get().expect("built");
+        assert!(lists.contains_key(b"DOOR") && !lists.contains_key(b"REFR"));
     }
 }

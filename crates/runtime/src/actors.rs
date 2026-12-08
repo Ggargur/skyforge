@@ -93,6 +93,15 @@ impl State {
         r.base
     }
 
+    /// The base `NPC_` of an actor, the player included.
+    pub(crate) fn npc_base(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        if id == self.player {
+            Some(self.player_base)
+        } else {
+            self.actor_base(id)
+        }
+    }
+
     fn npc_info(&mut self, base: GlobalFormId) -> Arc<NpcInfo> {
         if let Some(Some(n)) = self.actors.npcs.get(&base) {
             return n.clone();
@@ -225,13 +234,30 @@ impl State {
         best
     }
 
-    /// The actor's rank in `faction`; -1 when it is not a member.
+    /// The actor's rank in `faction`; -1 when it is not a member. An
+    /// actor held by a quest alias is also in the alias's factions
+    /// (`ALFC`), at rank 0, while the quest runs.
     pub fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
         let a = self.actor_state(actor)?;
-        Some(match a.factions.get(&faction) {
-            Some(&r) if r >= 0 => i32::from(r),
-            _ => -1,
-        })
+        match a.factions.get(&faction) {
+            Some(&r) if r >= 0 => return Some(i32::from(r)),
+            _ => {}
+        }
+        for slot in self.aliases_holding(actor) {
+            let (quest, id) = (self.aliases[slot].quest, self.aliases[slot].id);
+            if !self.quests.get(&quest).is_some_and(|q| q.running) {
+                continue;
+            }
+            let member = self.quest_def(quest).is_some_and(|d| {
+                d.aliases
+                    .iter()
+                    .any(|a| a.id == id && a.factions.contains(&faction))
+            });
+            if member {
+                return Some(0);
+            }
+        }
+        Some(-1)
     }
 
     /// `AddToFaction`: joins at rank 0; a member keeps its rank. False when
@@ -427,13 +453,13 @@ impl State {
 
     /// The race of an actor (its base's `RNAM`).
     pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
-        let base = self.actor_base(actor)?;
+        let base = self.npc_base(actor)?;
         self.npc_info(base).race
     }
 
     /// Whether an actor is female (the base's `ACBS` flag).
     pub fn actor_is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
-        let base = self.actor_base(actor)?;
+        let base = self.npc_base(actor)?;
         Some(
             self.npc_info(base)
                 .acbs
@@ -569,7 +595,7 @@ impl State {
     /// 3 ally, 2 confidant, 1 friend, 0 acquaintance (also when no record
     /// relates them), -1 rival, -2 foe, -3 enemy, -4 archnemesis.
     pub fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<i32> {
-        let (ba, bb) = (self.actor_base(a)?, self.actor_base(b)?);
+        let (ba, bb) = (self.npc_base(a)?, self.npc_base(b)?);
         self.ensure_relationships();
         let map = self.actors.relationships.as_ref()?;
         let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));

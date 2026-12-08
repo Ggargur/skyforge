@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod armature;
 pub mod condition;
+pub mod dialogue;
 pub mod error;
 pub mod field;
 pub mod grass;
@@ -33,6 +34,8 @@ pub mod world;
 pub(crate) mod actor_tests;
 #[cfg(test)]
 mod condition_tests;
+#[cfg(test)]
+mod dialogue_tests;
 #[cfg(test)]
 mod grass_tests;
 #[cfg(test)]
@@ -63,6 +66,7 @@ mod weather_tests;
 pub use actors::{Clas, Clfm, Hdpt, Npc, Race};
 pub use armature::{Arma, Otft};
 pub use condition::Condition;
+pub use dialogue::{Dial, Dlbr, Info, Vtyp};
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
@@ -168,4 +172,8 @@ typed! {
     Fstp(Fstp) = b"FSTP",
     Ipds(Ipds) = b"IPDS",
     Ipct(Ipct) = b"IPCT",
+    Dial(Dial) = b"DIAL",
+    Info(Info) = b"INFO",
+    Dlbr(Dlbr) = b"DLBR",
+    Vtyp(Vtyp) = b"VTYP",
 }

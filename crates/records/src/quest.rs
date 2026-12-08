@@ -165,6 +165,8 @@ pub struct QuestAlias<'a> {
     /// `ALFE`/`ALFD`: find matching from a story manager event.
     pub from_event: Option<u32>,
     pub event_data: Option<u32>,
+    /// `ALFC`: factions a reference is in while the alias holds it.
+    pub factions: Vec<FormRef>,
     /// Match conditions.
     pub conditions: Vec<Condition<'a>>,
 }
@@ -282,6 +284,9 @@ pub struct Qust<'a> {
     pub full: Option<LString<'a>>,
     pub vmad: Option<Vmad<'a>>,
     pub data: Option<QuestData>,
+    /// The quest's dialogue conditions: the header `CTDA`s before `NEXT`
+    /// (the ones after it are the story manager's event conditions).
+    pub dialogue_conditions: Vec<Condition<'a>>,
     pub stages: Vec<QuestStage<'a>>,
     pub objectives: Vec<QuestObjective<'a>>,
     pub aliases: Vec<QuestAlias<'a>>,
@@ -339,6 +344,7 @@ fn alias_field<'a>(a: &mut QuestAlias<'a>, sig: &[u8; 4], d: &'a [u8]) -> Result
         b"ALNT" => a.near_type = Some(parse(d, |c| c.u32())?),
         b"ALFE" => a.from_event = Some(parse(d, |c| c.u32())?),
         b"ALFD" => a.event_data = Some(parse(d, |c| c.u32())?),
+        b"ALFC" => a.factions.push(parse(d, |c| c.form())?),
         _ => return condition_field(&mut a.conditions, sig, d),
     }
     Ok(true)
@@ -349,6 +355,7 @@ impl<'a> RecordView<'a> for Qust<'a> {
     view_accessors!();
     fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
         let mut sec = Section::Header;
+        let mut after_next = false;
         decode_with!(Qust, b"QUST", body, v, |sig, d| {
             match (sig, sec) {
                 (b"EDID", _) => v.edid = text(d),
@@ -357,6 +364,13 @@ impl<'a> RecordView<'a> for Qust<'a> {
                     v.full = Some(decode_lstring(d, loc, StringTable::Strings)?)
                 }
                 (b"DNAM", Section::Header) => v.data = Some(quest_data(d)?),
+                (b"CTDA" | b"CIS1" | b"CIS2", Section::Header) if !after_next => {
+                    return condition_field(&mut v.dialogue_conditions, sig, d);
+                }
+                (b"NEXT", Section::Header) => {
+                    after_next = true;
+                    return Ok(false);
+                }
                 (b"INDX", _) => {
                     sec = Section::Stage;
                     v.stages.push(parse(d, |c| {

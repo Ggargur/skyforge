@@ -1,5 +1,5 @@
-//! The menus a game frame shows: the HUD under the message box, their
-//! input, drawing and timing.
+//! The menus a game frame shows: the HUD under the dialogue menu under
+//! the message box, their input, drawing and timing.
 //!
 //! Each menu loads on its own, so one that fails leaves the others up.
 //! Mods replace menu movies routinely, and a replacement may rely on
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use ruffle_render::backend::RenderBackend;
 
+use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
 use crate::menu::{Menu, UiKey, UiMouse};
@@ -23,6 +24,7 @@ use crate::{UiAssets, UiError};
 
 const HUD: &str = "interface/hudmenu.swf";
 const MESSAGE_BOX: &str = "interface/messagebox.swf";
+const DIALOGUE: &str = "interface/dialoguemenu.swf";
 
 /// Wall time spent in the UI per frame (advance and render, CPU side,
 /// including submitting Ruffle's GPU work), over the last frames.
@@ -71,6 +73,7 @@ pub struct UiLayer {
     size: (u32, u32),
     hud: Option<Slot<Hud>>,
     message: Option<Slot<MessageBox>>,
+    dialogue: Option<Slot<DialogueMenu>>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -95,6 +98,7 @@ impl UiLayer {
             size,
             hud: None,
             message: None,
+            dialogue: None,
             gpu,
             times: Default::default(),
         };
@@ -110,7 +114,33 @@ impl UiLayer {
             origin,
             warned: false,
         });
+        layer.dialogue = layer.open(DIALOGUE).map(|(menu, texture, origin)| Slot {
+            item: DialogueMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
         layer
+    }
+
+    /// The dialogue menu, when it loaded.
+    pub fn dialogue(&mut self) -> Option<&mut DialogueMenu> {
+        self.dialogue.as_mut().map(|s| &mut s.item)
+    }
+
+    /// What the player did in the dialogue menu since the last take.
+    pub fn take_dialogue_events(&mut self) -> Vec<DialogueEvent> {
+        self.dialogue()
+            .map(DialogueMenu::take_events)
+            .unwrap_or_default()
+    }
+
+    fn dialogue_open(&self) -> bool {
+        self.dialogue.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    fn message_open(&self) -> bool {
+        self.message.as_ref().is_some_and(|s| s.item.is_open())
     }
 
     /// The HUD, when it loaded.
@@ -133,7 +163,7 @@ impl UiLayer {
 
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
-        self.message.as_ref().is_some_and(|s| s.item.is_open())
+        self.message_open() || self.dialogue_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -160,17 +190,26 @@ impl UiLayer {
             .unwrap_or_default()
     }
 
-    /// A key, for the open menu (the HUD takes none).
+    /// A key, for the open menu (the HUD takes none): the message box
+    /// when one is up, else the dialogue menu.
     pub fn key(&mut self, key: UiKey, down: bool) {
-        if let Some(m) = self.message_box() {
-            m.key(key, down);
+        if self.message_open() {
+            if let Some(m) = self.message_box() {
+                m.key(key, down);
+            }
+        } else if let Some(d) = self.dialogue() {
+            d.key(key, down);
         }
         self.check_overruns();
     }
 
     pub fn mouse(&mut self, m: UiMouse) {
-        if let Some(b) = self.message_box() {
-            b.mouse(m);
+        if self.message_open() {
+            if let Some(b) = self.message_box() {
+                b.mouse(m);
+            }
+        } else if let Some(d) = self.dialogue() {
+            d.mouse(m);
         }
         self.check_overruns();
     }
@@ -182,6 +221,9 @@ impl UiLayer {
         }
         if let Some(m) = self.message_box() {
             m.menu_mut().resize(width, height);
+        }
+        if let Some(d) = self.dialogue() {
+            d.menu_mut().resize(width, height);
         }
     }
 
@@ -195,6 +237,9 @@ impl UiLayer {
         if let Some(m) = self.message_box() {
             m.update(dt);
         }
+        if let Some(d) = self.dialogue() {
+            d.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -205,13 +250,20 @@ impl UiLayer {
         if let Some(h) = self.hud() {
             h.menu_mut().render();
         }
-        let open = self.wants_input();
+        let open = self.message_open();
+        let talking = self.dialogue_open();
         if let Some(m) = self.message_box() {
             m.render();
+        }
+        if let Some(d) = self.dialogue() {
+            d.render();
         }
         if let Some((g, c)) = &self.gpu {
             let mut menus: Vec<&UiTexture> = Vec::new();
             if let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
+                menus.push(t);
+            }
+            if talking && let Some(t) = self.dialogue.as_ref().and_then(|s| s.texture.as_ref()) {
                 menus.push(t);
             }
             if open && let Some(t) = self.message.as_ref().and_then(|s| s.texture.as_ref()) {
@@ -320,6 +372,23 @@ impl UiLayer {
             slot.texture = texture;
             slot.origin = origin;
         }
+        self.check_dialogue_overrun();
+    }
+
+    fn check_dialogue_overrun(&mut self) {
+        let swap = self
+            .dialogue
+            .as_mut()
+            .and_then(|s| overran(DIALOGUE, s.item.menu(), s.origin, &mut s.warned))
+            == Some(true);
+        if swap
+            && let Some((menu, texture, origin)) = self.open_base(DIALOGUE)
+            && let Some(slot) = self.dialogue.as_mut()
+        {
+            slot.item.replace_menu(menu);
+            slot.texture = texture;
+            slot.origin = origin;
+        }
     }
 
     fn open_base(&self, path: &str) -> Option<(Menu, Option<UiTexture>, MenuOrigin)> {
@@ -412,7 +481,7 @@ mod tests {
 
     /// The base game's movies for both menus; `mods` replaces some.
     fn assets(mods: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> Arc<UiAssets> {
-        let base = |p: &str| (p == HUD || p == MESSAGE_BOX).then(empty_movie);
+        let base = |p: &str| (p == HUD || p == MESSAGE_BOX || p == DIALOGUE).then(empty_movie);
         UiAssets::with_vanilla(move |p| mods(p).or_else(|| base(p)), base)
     }
 
@@ -466,5 +535,25 @@ mod tests {
         let m = l.message_box().unwrap();
         assert_eq!(m.current().unwrap().text, "First");
         assert!(!m.menu().overran());
+    }
+
+    #[test]
+    fn an_open_dialogue_menu_takes_the_input_under_the_message_box() {
+        let mut l = layer(assets(|_| None), false);
+        assert!(!l.wants_input());
+        l.dialogue().expect("dialogue menu").open("Hulda");
+        assert!(l.wants_input());
+        // Tab goes to the dialogue menu.
+        l.key(UiKey::Tab, true);
+        assert_eq!(l.take_dialogue_events(), [DialogueEvent::Leave]);
+        // A message box over it takes the keys instead.
+        l.message("Wait", &[]);
+        l.key(UiKey::Tab, true);
+        assert!(l.take_dialogue_events().is_empty());
+        // A layer without the movie has no dialogue menu.
+        let only_box = UiAssets::new(|p| (p == MESSAGE_BOX).then(empty_movie));
+        let mut l = layer(only_box, false);
+        assert!(l.dialogue().is_none());
+        assert!(l.take_dialogue_events().is_empty());
     }
 }

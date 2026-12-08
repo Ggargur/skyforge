@@ -531,8 +531,19 @@ pub fn library() -> Vec<Script> {
             "AddForm",
             nat("None", &[("a", "Actor"), i]),
         ),
+        Script::new("Topic")
+            .extends("Form")
+            .func("", "Add", nat("None", &[])),
+        Script::new("TopicInfo")
+            .extends("Form")
+            .func("", "GetOwningQuest", nat("Quest", &[])),
         Script::new("ObjectReference")
             .extends("Form")
+            .func(
+                "",
+                "Say",
+                nat("None", &[("t", "Topic"), ("a", "Actor"), ("h", "Bool")]),
+            )
             .func("", "Enable", nat("None", &[b]))
             .func("", "Disable", nat("None", &[b]))
             .func("", "IsDisabled", nat("Bool", &[]))
@@ -593,6 +604,7 @@ pub fn library() -> Vec<Script> {
             .func("", "SetEssential", nat("None", &[b])),
         Script::new("Actor")
             .extends("ObjectReference")
+            .func("", "IsInDialogueWithPlayer", nat("Bool", &[]))
             .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
             .func("", "GetFactionRank", nat("Int", &[("a", "Faction")]))
             .func("", "SetFactionRank", nat("None", &[("a", "Faction"), i]))

@@ -56,6 +56,7 @@ use sky_audio::{Backend, Engine, EngineConfig, Listener};
 use sky_game::adapt::{EYE_HEIGHT, Spawn};
 use sky_game::audio::{AudioFrame, GameAudio, vfs_reader};
 use sky_game::boot::{Booted, GameLog, spawn_boot};
+use sky_game::dialogue::{self, Conversation, Step};
 use sky_game::doors::faded;
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::keys::{KeyAction, apply_key};
@@ -81,8 +82,8 @@ use sky_render::{
     FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
     Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
 };
-use sky_runtime::{DefaultAction, Teleport};
-use sky_ui::{UiAssets, UiGpu, UiLayer, UiMouse, UiOptions};
+use sky_runtime::{DefaultAction, Runtime, Teleport};
+use sky_ui::{DialogueEvent, UiAssets, UiGpu, UiLayer, UiMouse, UiOptions};
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
@@ -245,6 +246,15 @@ struct Args {
     /// runs of the message box and its input).
     #[arg(long)]
     ui_message: Option<String>,
+    /// Start talking to this actor once the scripts and menus are up:
+    /// its reference's form id in hex, load-order byte first, as the
+    /// log's `activate` lines show it (for smoke runs of dialogue).
+    #[arg(long, value_parser = parse_hex)]
+    talk_to: Option<u32>,
+    /// With `--talk-to`: choose the topic at this position of the list
+    /// (from 0) the first time it shows.
+    #[arg(long, requires = "talk_to")]
+    talk_topic: Option<usize>,
     /// Write the presented frames with these numbers to `--screenshot`
     /// (with more than one, the frame number goes into the file name).
     #[arg(long, requires = "screenshot", num_args = 1..)]
@@ -465,7 +475,7 @@ fn describe(action: &DefaultAction) -> String {
         DefaultAction::Closed => "closed".into(),
         DefaultAction::Teleport(t) => format!("load door to {:?}", t.destination),
         DefaultAction::Container => "container (no inventory menu yet)".into(),
-        DefaultAction::Talk => "talk (no dialogue yet)".into(),
+        DefaultAction::Talk => "talk".into(),
         DefaultAction::PickUp => "pick up (no inventory yet)".into(),
         DefaultAction::Read => "read (no book menu yet)".into(),
         DefaultAction::UseFurniture => "furniture (not used yet)".into(),
@@ -637,11 +647,35 @@ struct App {
     data_dir: PathBuf,
     /// `--ui-message`, shown once the menus are up.
     ui_message: Option<String>,
+    /// The conversation the player is in.
+    talk: Option<Talk>,
+    /// `--talk-to` and `--talk-topic`, until done.
+    talk_to: Option<GlobalFormId>,
+    talk_topic: Option<usize>,
+    /// The actor the player activated this frame, to talk to.
+    talk_request: Option<GlobalFormId>,
     /// The mouse cursor in window pixels.
     cursor: (f64, f64),
     /// `--screenshot-at` and `--screenshot`.
     screenshot: Option<(Vec<u64>, PathBuf)>,
     error: Option<anyhow::Error>,
+}
+
+/// A conversation and what the menu shows of it.
+struct Talk {
+    conversation: Conversation,
+    /// The topics listed, in the menu's order.
+    choices: Vec<sky_runtime::TopicChoice>,
+    /// The voice of the line being said.
+    voice: Option<sky_audio::VoiceId>,
+}
+
+/// Height of a speaker's mouth over its feet, for where its voice comes
+/// from (the head node's own position is not used yet).
+const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
+
+fn parse_hex(s: &str) -> Result<u32, String> {
+    u32::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
 }
 
 /// The viewer's distant LOD: the stream of the worldspace the camera is
@@ -1414,6 +1448,7 @@ impl App {
             None => &no_collision,
         };
         let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
+        let mut talk_to = None;
         if let Some(pressed) = self.activate.take()
             && !waiting
         {
@@ -1431,8 +1466,10 @@ impl App {
                         a.handlers,
                         describe(&a.action)
                     );
-                    if let DefaultAction::Teleport(t) = a.action {
-                        self.teleport = Some((t, pressed));
+                    match a.action {
+                        DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
+                        DefaultAction::Talk => talk_to = Some(a.target),
+                        _ => {}
                     }
                 }
                 None => eprintln!("activate: nothing in reach"),
@@ -1442,6 +1479,7 @@ impl App {
         if let Some(t) = sc.host.take_player_teleport() {
             self.teleport = Some((t, Instant::now()));
         }
+        self.talk_request = self.talk_request.or(talk_to);
         // The crosshair's prompt: picked again only when the view changed
         // (or every PROMPT_REFRESH, for state such as a lock changing).
         let view = (self.camera.position, self.camera.yaw, self.camera.pitch);
@@ -1573,6 +1611,7 @@ impl App {
         self.update_lod();
         self.update_scripts(dt);
         self.update_ui_messages();
+        self.update_dialogue(dt);
         self.update_ai(dt);
         self.update_audio(dt);
         self.go();
@@ -2001,6 +2040,193 @@ impl App {
                 Some(ui) => ui.message(text, &[]),
                 None => eprintln!("message box: {text}"),
             }
+        }
+    }
+
+    /// The player starts talking to `speaker`: its greeting, then the
+    /// topics. Without the dialogue menu there is no conversation.
+    fn start_dialogue(&mut self, speaker: GlobalFormId) {
+        let (Some(sc), Some(ui)) = (self.scripts.as_mut(), self.ui.as_mut()) else {
+            return;
+        };
+        if self.talk.is_some() {
+            return;
+        }
+        let name = match (&self.world, &self.names, sc.host.base_of(speaker)) {
+            (Some(w), Some(n), Some(base)) => n.full(w, base),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let (Some(rt), Some(menu)) = (sc.host.runtime_mut(), ui.dialogue()) else {
+            eprintln!("dialogue: no dialogue menu; {name:?} stays silent");
+            return;
+        };
+        let lines = rt.dialogue_start(speaker);
+        let lines = dialogue::spoken(rt, self.names.as_ref(), lines);
+        eprintln!(
+            "dialogue: talking to {name:?} ({:08x}), {} greeting responses",
+            speaker.local_id(),
+            lines.len()
+        );
+        menu.open(&name);
+        self.talk = Some(Talk {
+            conversation: Conversation::new(speaker, lines),
+            choices: Vec::new(),
+            voice: None,
+        });
+    }
+
+    /// The conversation goes on: the speaker's lines are shown and
+    /// voiced, the player's choices answered. Lines scripts make actors
+    /// say (`Say`) are voiced where they stand.
+    fn update_dialogue(&mut self, dt: f32) {
+        if let Some(speaker) = self.talk_to
+            && self.names.is_some()
+            && self.ui.as_mut().is_some_and(|u| u.dialogue().is_some())
+            && self
+                .scripts
+                .as_ref()
+                .is_some_and(|s| s.host.runtime().is_some() && s.host.base_of(speaker).is_some())
+        {
+            self.talk_to = None;
+            self.start_dialogue(speaker);
+        }
+        if let Some(speaker) = self.talk_request.take() {
+            self.start_dialogue(speaker);
+        }
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let names = self.names.as_ref();
+        let mouth = |rt: &Runtime, speaker| {
+            rt.position(speaker)
+                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT])
+        };
+        // Lines said outside a conversation: voiced, their fragments run
+        // at once (nothing waits on them yet), subtitles to the log.
+        for line in rt.take_say_requests() {
+            let said = dialogue::spoken(rt, names, vec![line]);
+            for s in said {
+                for l in &s.said {
+                    eprintln!("say {:08x}: {:?}", s.line.speaker.local_id(), l.text);
+                }
+                if let (Some(audio), Some(at), Some(l)) = (
+                    self.audio.as_mut(),
+                    mouth(rt, s.line.speaker),
+                    s.said.first(),
+                ) && let Some(v) = &l.voice
+                {
+                    audio.speak(v, at);
+                }
+                rt.dialogue_line_ended(&s.line);
+            }
+        }
+        let Some(talk) = self.talk.as_mut() else {
+            return;
+        };
+        let speaker = talk.conversation.speaker();
+        let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) else {
+            // The menus went away under the conversation.
+            rt.dialogue_close(speaker);
+            self.talk = None;
+            return;
+        };
+        for e in menu.take_events() {
+            match e {
+                DialogueEvent::Topic(_) if talk.conversation.is_leaving() => {}
+                DialogueEvent::Topic(i) => {
+                    let Some(choice) = talk.choices.get(i) else {
+                        continue;
+                    };
+                    let lines = rt.dialogue_choose(speaker, choice.topic);
+                    eprintln!(
+                        "dialogue: topic {i} ({:08x}), {} responses",
+                        choice.topic.local_id(),
+                        lines.len()
+                    );
+                    talk.choices.clear();
+                    menu.set_topics(&[]);
+                    talk.conversation.say(dialogue::spoken(rt, names, lines));
+                }
+                // Leaving again does not pick another goodbye.
+                DialogueEvent::Leave if talk.conversation.is_leaving() => {}
+                DialogueEvent::Leave => {
+                    let lines = rt.dialogue_end(speaker);
+                    talk.choices.clear();
+                    menu.set_topics(&[]);
+                    talk.conversation.leave(dialogue::spoken(rt, names, lines));
+                }
+                DialogueEvent::Skip => talk.conversation.skip(),
+            }
+        }
+        if let Some(audio) = self.audio.as_mut() {
+            for (id, played) in audio.take_speech_ended() {
+                if talk.voice == Some(id) {
+                    talk.voice = None;
+                    if played {
+                        talk.conversation.voice_ended();
+                    } else {
+                        talk.conversation.voice_failed();
+                    }
+                }
+            }
+        }
+        for step in talk.conversation.update(dt) {
+            match step {
+                Step::Say {
+                    speaker,
+                    text,
+                    voice,
+                } => {
+                    eprintln!(
+                        "dialogue: {text:?} ({})",
+                        voice.as_deref().unwrap_or("no voice")
+                    );
+                    menu.subtitle(&text);
+                    talk.voice = match (self.audio.as_mut(), voice, mouth(rt, speaker)) {
+                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(&v, at)),
+                        _ => None,
+                    };
+                    if talk.voice.is_none() {
+                        talk.conversation.voice_failed();
+                    }
+                }
+                Step::Silence => {
+                    menu.subtitle("");
+                    if let (Some(audio), Some(v)) = (self.audio.as_mut(), talk.voice.take()) {
+                        audio.stop_speech(v);
+                    }
+                }
+                Step::Ended(line) => rt.dialogue_line_ended(&line),
+                Step::Topics => {
+                    talk.choices = rt.dialogue_topics(speaker);
+                    let topics = dialogue::menu_topics(rt, names, &talk.choices);
+                    eprintln!(
+                        "dialogue: topics {:?}",
+                        topics.iter().map(|t| t.text.as_str()).collect::<Vec<_>>()
+                    );
+                    if topics.is_empty() {
+                        // Nothing to ask: the conversation is over.
+                        let lines = rt.dialogue_end(speaker);
+                        talk.conversation.leave(dialogue::spoken(rt, names, lines));
+                    } else {
+                        menu.set_topics(&topics);
+                        if let Some(i) = self.talk_topic.take() {
+                            menu.choose(i.min(topics.len() - 1));
+                        }
+                    }
+                }
+                Step::Close => {
+                    // After a response flagged goodbye the conversation
+                    // is still on in the runtime; no goodbye is picked.
+                    rt.dialogue_close(speaker);
+                    menu.close();
+                    eprintln!("dialogue: over");
+                }
+            }
+        }
+        if talk.conversation.is_closed() {
+            self.talk = None;
         }
     }
 
@@ -2587,6 +2813,12 @@ fn main() -> Result<()> {
         },
         data_dir: args.data.clone(),
         ui_message: args.ui_message,
+        talk: None,
+        talk_to: args
+            .talk_to
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        talk_topic: args.talk_topic,
+        talk_request: None,
         cursor: (0.0, 0.0),
         screenshot: args
             .screenshot

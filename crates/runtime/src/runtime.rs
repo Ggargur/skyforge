@@ -261,6 +261,7 @@ impl Runtime {
         // Build the lazy indexes now, on the caller's startup thread, so no
         // frame of the game loop pays for them.
         st.ensure_relationships();
+        st.warm_dialogue();
         report.unfilled_aliases = st.unfilled_aliases;
         report.data_errors = st.data_errors.len();
         Ok(report)

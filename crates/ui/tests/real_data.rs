@@ -485,3 +485,111 @@ fn a_modded_hud_runs_when_modded_menus_are_on() {
     let log = hud.take_log();
     assert!(!log.iter().any(|l| l.contains("load failed")), "{log:?}");
 }
+
+fn dialogue_menu() -> sky_ui::DialogueMenu {
+    let menu = Menu::load(
+        assets(),
+        "interface/dialoguemenu.swf",
+        null((1280, 720)),
+        (1280, 720),
+    )
+    .expect("dialoguemenu");
+    sky_ui::DialogueMenu::new(menu)
+}
+
+fn hulda_topics() -> Vec<sky_ui::DialogueTopic> {
+    [
+        ("Where can I learn more about magic?", true),
+        ("Give me the latest gossip.", false),
+        ("I'd like to rent a room. (10 gold)", true),
+    ]
+    .iter()
+    .map(|(t, new)| sky_ui::DialogueTopic {
+        text: t.to_string(),
+        new: *new,
+    })
+    .collect()
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_dialogue_menu_lists_topics_and_reports_the_one_chosen() {
+    use sky_ui::{DialogueEvent, UiKey};
+    const ROOT: &str = "_root.DialogueMenu_mc";
+    let mut d = dialogue_menu();
+    let run = |d: &mut sky_ui::DialogueMenu, frames: usize| {
+        for _ in 0..frames {
+            d.update(Duration::from_millis(33));
+        }
+    };
+    assert!(!d.is_open());
+    d.open("Hulda");
+    d.subtitle("If it's work you need, how about chopping up some wood?");
+    run(&mut d, 5);
+    assert!(d.is_open());
+    let get = |d: &mut sky_ui::DialogueMenu, p: &str| d.menu_mut().get(&format!("{ROOT}.{p}"));
+    assert_eq!(
+        get(&mut d, "SpeakerName.text"),
+        Value::String("Hulda".into())
+    );
+    assert_eq!(
+        get(&mut d, "SubtitleText.text"),
+        Value::String("If it's work you need, how about chopping up some wood?".into())
+    );
+    d.set_topics(&hulda_topics());
+    run(&mut d, 30);
+    assert_eq!(num(&get(&mut d, "TopicList.entryList.length")), 3.0);
+    assert_eq!(
+        get(&mut d, "TopicList.entryList.2.text"),
+        Value::String("I'd like to rent a room. (10 gold)".into())
+    );
+    assert_eq!(
+        get(&mut d, "TopicList.entryList.1.topicIsNew"),
+        Value::Bool(false)
+    );
+    // Down twice and Enter: the third topic.
+    for key in [UiKey::Down, UiKey::Down, UiKey::Enter] {
+        d.key(key, true);
+        d.key(key, false);
+        run(&mut d, 2);
+    }
+    assert_eq!(
+        d.take_events(),
+        [DialogueEvent::Topic(2)],
+        "log: {:?}",
+        d.menu_mut().take_log()
+    );
+    assert!(d.topics().is_empty(), "the list waits for the answer");
+    // The answer, then the list again, from its top; Up stays there.
+    d.subtitle("What does this look like, the Temple of Mara?");
+    run(&mut d, 10);
+    d.set_topics(&hulda_topics());
+    run(&mut d, 30);
+    for key in [UiKey::Down, UiKey::Up, UiKey::Up, UiKey::Letter('e')] {
+        d.key(key, true);
+        d.key(key, false);
+        run(&mut d, 2);
+    }
+    assert_eq!(d.take_events(), [DialogueEvent::Topic(0)]);
+    // Tab asks to leave; the menu closes once it has faded out.
+    d.key(UiKey::Tab, true);
+    assert_eq!(d.take_events(), [DialogueEvent::Leave]);
+    d.close();
+    assert!(d.is_open());
+    run(&mut d, 60);
+    assert!(!d.is_open());
+    // And opens again for the next conversation.
+    d.open("Saadia");
+    d.set_topics(&hulda_topics()[..1]);
+    run(&mut d, 30);
+    assert!(d.is_open());
+    assert_eq!(
+        get(&mut d, "SpeakerName.text"),
+        Value::String("Saadia".into())
+    );
+    d.key(UiKey::Enter, true);
+    run(&mut d, 2);
+    assert_eq!(d.take_events(), [DialogueEvent::Topic(0)]);
+    let log = d.menu_mut().take_log();
+    assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
+}

@@ -20,11 +20,13 @@
 //! generator, the sky's weather (current, outgoing, transition, override,
 //! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
-//! attached where, and `PlayAndWait` stacks.
+//! attached where, `PlayAndWait` stacks, and dialogue (the responses
+//! said and when, topics scripts added).
 //!
 //! What is not: `Debug` messages and sound requests nobody took yet,
 //! `StartCombat`/`StopCombat` requests the game has not taken, `OnHit` and
-//! `OnCombatStateChanged` events not sent yet, the
+//! `OnCombatStateChanged` events not sent yet, the conversation the
+//! player is in (a load ends it), `Say` requests nobody took, the
 //! counters ([`crate::RuntimeStats`], enable flips, unknown condition
 //! functions) and caches rebuilt on demand.
 //!
@@ -190,6 +192,12 @@ pub struct RuntimeSnapshot {
     pub loaded: Vec<GlobalFormId>,
     /// Objects whose update registrations wait for a reload.
     pub paused: Vec<Handle>,
+    /// Dialogue responses said, with the game hour of the last time.
+    pub dialogue_said: Vec<(GlobalFormId, f64)>,
+    /// Topics scripts added to the player's list (`Topic.Add`).
+    pub dialogue_added: Vec<GlobalFormId>,
+    /// Actors the player talked with.
+    pub dialogue_talked: Vec<GlobalFormId>,
     /// The sky's weather: current, outgoing, transition, override.
     pub weather: crate::weather::WeatherState,
 }
@@ -340,6 +348,7 @@ impl Runtime {
             lookups,
             rng,
             sounds,
+            dialogue,
             // The player's ids come from Skyrim.esm.
             player: _,
             player_base: _,
@@ -382,6 +391,7 @@ impl Runtime {
             dropped_plays: _,
             dropped: _,
         } = sounds;
+        let (dialogue_said, dialogue_added, dialogue_talked) = dialogue.snapshot();
         let crate::actors::ActorData {
             npcs: _,
             states,
@@ -580,6 +590,9 @@ impl Runtime {
             inventory_filters,
             loaded,
             paused,
+            dialogue_said,
+            dialogue_added,
+            dialogue_talked,
             weather: *weather,
         }
     }
@@ -602,6 +615,13 @@ impl Runtime {
         let mut st = lock(&self.shared);
         let st = &mut *st;
 
+        st.dialogue.restore(
+            &snap.dialogue_said,
+            &snap.dialogue_added,
+            &snap.dialogue_talked,
+        );
+        // Off the frame, as on a new game.
+        st.warm_dialogue();
         st.quests = snap.quests.iter().cloned().collect();
         st.started_once = snap.started_once.iter().copied().collect();
         st.aliases.clear();

@@ -537,3 +537,70 @@ fn some_vanilla_actors_start_dead() {
     println!("{dead} dead actors, {with_pose} with XRGD; sizes {sizes:?}");
     assert!(dead > 50, "{dead}");
 }
+
+/// The merged `INFO` order of every topic agrees with the winning
+/// records' `PNAM` (the `INFO` before), and the per-signature lists are
+/// quick.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn topic_infos_follow_pnam_over_the_official_masters() {
+    let world = World::open(data_dir(), &MASTERS).expect("world");
+    let t = std::time::Instant::now();
+    let topics = world.ids_with_signature(*b"DIAL");
+    let first = t.elapsed();
+    let t = std::time::Instant::now();
+    let globals = world.ids_with_signature(*b"GLOB");
+    let later = t.elapsed();
+    eprintln!(
+        "{} topics in {first:?} (builds the lists), {} globals in {later:?}",
+        topics.len(),
+        globals.len()
+    );
+    assert!(later < std::time::Duration::from_millis(5), "{later:?}");
+    let (mut infos, mut chained, mut wrong) = (0, 0, Vec::new());
+    for topic in world.topics_with_infos() {
+        let list = world.topic_infos(topic);
+        for (i, &info) in list.iter().enumerate() {
+            infos += 1;
+            let previous = world
+                .with_record(info, |r, body| {
+                    sky_esp::Subrecords::new(body.data())
+                        .filter_map(Result::ok)
+                        .find(|s| s.signature.0 == *b"PNAM")
+                        .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+                        .map(u32::from_le_bytes)
+                        .filter(|raw| *raw != 0)
+                        .and_then(|raw| {
+                            sky_records::FormRef(raw)
+                                .resolve(world.load_order(), r.plugin)
+                                .ok()
+                        })
+                })
+                .and_then(Result::ok)
+                .flatten();
+            let Some(p) = previous.filter(|p| list.contains(p)) else {
+                continue;
+            };
+            chained += 1;
+            // Right after its `PNAM`, or behind the responses later
+            // plugins put after the same one (two DLC do that twice).
+            let at = list.iter().position(|x| *x == p).expect("listed");
+            let between = list.get(at + 1..i).unwrap_or(&[]);
+            if at >= i || between.iter().any(|x| x.0 >> 32 <= info.0 >> 32) {
+                wrong.push((topic, info, p));
+            }
+        }
+    }
+    eprintln!(
+        "{infos} INFOs, {chained} with a PNAM in their topic, {} out of place",
+        wrong.len()
+    );
+    for &(topic, info, p) in &wrong {
+        eprintln!(
+            "  {topic:x?}: {info:x?} should follow {p:x?} in {:x?}",
+            world.topic_infos(topic)
+        );
+    }
+    assert!(infos > 40_000 && chained > 5_000);
+    assert!(wrong.is_empty());
+}

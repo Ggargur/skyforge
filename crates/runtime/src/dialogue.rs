@@ -1,0 +1,1230 @@
+//! Dialogue: which response (`INFO`) an actor says for a topic (`DIAL`),
+//! the player's topic list, and what was said so far.
+//!
+//! # Selection
+//!
+//! As the CK wiki ("Topic", "Topic Info", "Dialogue Branch") and UESP
+//! describe it:
+//!
+//! - A topic belongs to a quest. It is only used while the quest runs and
+//!   the quest's dialogue conditions pass for the speaker.
+//! - The responses of a topic are tried top to bottom; the first whose
+//!   conditions pass is said. Conditions run on the speaker (subject) with
+//!   the player as target.
+//! - Consecutive responses flagged Random form a group, closed by the one
+//!   flagged Random End (or by the first response without Random). One of
+//!   the group's passing responses is said, picked at random.
+//! - A Say Once response is skipped once said, until its reset hours (when
+//!   it has any) have gone by.
+//! - Topics of several quests are tried by quest priority, highest first,
+//!   then by topic priority.
+//! - The greeting is the first valid response among the `HELO` topics, the
+//!   goodbye among the `GBYE` ones.
+//! - The player's list holds the starting topics of the top-level
+//!   branches (`DLBR`) that have a valid response; after a response with
+//!   links (`TCLT`), the linked topics with a valid response instead.
+//!   The line shown is the response's prompt (`RNAM`), else the topic's
+//!   text.
+//!
+//! # Unverified choices
+//!
+//! - A blocking branch with a valid response is said in place of the
+//!   greeting, and an exclusive branch in the list hides the others.
+//! - Among a random group, responses not said yet are preferred (then the
+//!   ones said longest ago), which is also how "do all before repeating"
+//!   is met.
+//! - An invisible-continue response is followed at once by the first
+//!   linked topic with a valid response.
+//! - A topic without a quest is never said; a quest's dialogue conditions
+//!   see no aliases other than its own.
+//! - A condition function the evaluator does not know fails the response
+//!   (elsewhere such a condition passes): a line nobody should say is
+//!   worse than a missing one.
+//! - Rumours: the top-level `RUMO` topics of every quest make one line
+//!   of the list. The valid one of highest priority answers; the line's
+//!   text is that of the first valid one that has any (quest rumours
+//!   have none, an innkeeper's own has "Heard any rumors lately?").
+//! - A top-level topic without text is left out of the list.
+//!
+//! # Voice files
+//!
+//! `sound/voice/<plugin>/<voice type>/<quest>_<topic>_<FormID>_<n>.fuz`:
+//! the EditorIDs of the topic's quest and of the topic, the FormID of the
+//! `INFO` that owns the responses (the shared one with `DNAM`) without
+//! its load-order byte, and the response number. When the two EditorIDs
+//! together are longer than 25 characters the quest's is cut to 10 and
+//! the topic's to what is left. Worked out from the file names in the
+//! voice archive (`tests/dialogue_real.rs` checks every one of a voice
+//! type).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+use sky_conditions::{Cond, Subjects};
+use sky_esp::Subrecords;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{NativeCall, ObjRef, Value, Vm};
+use sky_records::dialogue::{
+    BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, CATEGORY_PLAYER, INFO_GOODBYE,
+    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, SUBTYPE_GOODBYE,
+    SUBTYPE_HELLO, SUBTYPE_RUMORS,
+};
+use sky_records::vmad::Fragments;
+use sky_records::{Dial, Dlbr, Info, LString, RecordView, StringTable};
+
+use crate::handle::form_handle;
+use crate::natives::{form_arg, lock, this_form};
+use crate::state::State;
+
+/// Follow-ups (invisible continue) chained after one response, at most.
+const MAX_CHAIN: usize = 8;
+/// Voice file names: the quest and topic EditorIDs together, at most.
+const VOICE_NAME_LEN: usize = 25;
+/// What a quest's EditorID is cut to when the two are longer.
+const VOICE_QUEST_LEN: usize = 10;
+/// `Say` calls kept until the host takes them, at most.
+pub const MAX_SAY_REQUESTS: usize = 256;
+
+/// Text of a topic or response: inline, or an id into the string tables
+/// of the plugin at load-order position `plugin`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogueText {
+    Inline(String),
+    Table {
+        plugin: usize,
+        id: u32,
+        table: StringTable,
+    },
+}
+
+impl DialogueText {
+    fn new(s: &LString<'_>, plugin: usize) -> DialogueText {
+        match s {
+            LString::Inline(t) => DialogueText::Inline(t.to_string()),
+            LString::Id { id, table } => DialogueText::Table {
+                plugin,
+                id: *id,
+                table: *table,
+            },
+        }
+    }
+}
+
+/// One response line of an `INFO`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResponseDef {
+    /// The response number in the voice file name.
+    pub number: u8,
+    pub text: Option<DialogueText>,
+    pub emotion_type: u32,
+    pub emotion_value: u32,
+}
+
+/// An `INFO`, FormIDs resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InfoDef {
+    pub flags: u16,
+    pub reset_hours: f32,
+    pub conditions: Vec<Cond>,
+    pub responses: Vec<ResponseDef>,
+    pub links: Vec<GlobalFormId>,
+    pub shared: Option<GlobalFormId>,
+    pub prompt: Option<DialogueText>,
+    /// Begin and end fragments as (script, function).
+    pub begin: Option<(String, String)>,
+    pub end: Option<(String, String)>,
+}
+
+impl InfoDef {
+    fn has(&self, flag: u16) -> bool {
+        self.flags & flag != 0
+    }
+}
+
+/// A `DIAL`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TopicDef {
+    pub edid: String,
+    pub text: Option<DialogueText>,
+    pub priority: f32,
+    pub quest: Option<GlobalFormId>,
+    pub subtype: [u8; 4],
+    pub category: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BranchDef {
+    flags: u32,
+    start: GlobalFormId,
+}
+
+/// Every topic and branch of the load order, read once.
+#[derive(Debug, Default)]
+pub(crate) struct DialogueIndex {
+    topics: HashMap<GlobalFormId, TopicDef>,
+    /// Topics by subtype (`HELO`, `GBYE`, ...), in FormID order.
+    by_subtype: HashMap<[u8; 4], Vec<GlobalFormId>>,
+    /// Top-level player branches, in FormID order.
+    top_level: Vec<BranchDef>,
+    /// The topic of each `INFO`.
+    info_topic: HashMap<GlobalFormId, GlobalFormId>,
+}
+
+/// The dialogue state.
+#[derive(Default)]
+pub(crate) struct Dialogue {
+    index: Option<Arc<DialogueIndex>>,
+    infos: HashMap<GlobalFormId, Option<Arc<InfoDef>>>,
+    /// Voice type by actor base.
+    voices: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    /// Globals by lowercase EditorID, for text tags.
+    globals: Option<HashMap<String, GlobalFormId>>,
+    /// Responses said, with the game hour of the last time.
+    pub said: BTreeMap<GlobalFormId, f64>,
+    /// Actors the player talked with (`GetTalkedToPC`).
+    pub talked: BTreeSet<GlobalFormId>,
+    /// Topics scripts added (`Topic.Add`).
+    pub added: BTreeSet<GlobalFormId>,
+    /// The actor the player talks with.
+    pub with: Option<GlobalFormId>,
+    /// The topics the last response linked to.
+    links: Vec<GlobalFormId>,
+    /// `Say` calls the host has not taken yet.
+    pub say_requests: Vec<(GlobalFormId, GlobalFormId)>,
+}
+
+impl Dialogue {
+    /// What a save keeps: the responses said (sorted) and added topics.
+    pub(crate) fn snapshot(
+        &self,
+    ) -> (
+        Vec<(GlobalFormId, f64)>,
+        Vec<GlobalFormId>,
+        Vec<GlobalFormId>,
+    ) {
+        let Dialogue {
+            // Read from the records again.
+            index: _,
+            infos: _,
+            voices: _,
+            globals: _,
+            said,
+            talked,
+            added,
+            // A load ends the conversation.
+            with: _,
+            links: _,
+            say_requests: _,
+        } = self;
+        (
+            said.iter().map(|(&i, &t)| (i, t)).collect(),
+            added.iter().copied().collect(),
+            talked.iter().copied().collect(),
+        )
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        said: &[(GlobalFormId, f64)],
+        added: &[GlobalFormId],
+        talked: &[GlobalFormId],
+    ) {
+        self.talked = talked.iter().copied().collect();
+        self.said = said.iter().copied().collect();
+        self.added = added.iter().copied().collect();
+        self.with = None;
+        self.links.clear();
+        self.say_requests.clear();
+    }
+}
+
+/// A response an actor says: its lines, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DialogueLine {
+    pub info: GlobalFormId,
+    pub topic: GlobalFormId,
+    pub speaker: GlobalFormId,
+    pub responses: Vec<SpokenResponse>,
+    /// The conversation ends after this response.
+    pub goodbye: bool,
+}
+
+/// One line of a [`DialogueLine`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpokenResponse {
+    pub text: Option<DialogueText>,
+    /// The voice file (lowercase, forward slashes); None when the
+    /// speaker has no voice type.
+    pub voice: Option<String>,
+    pub emotion_type: u32,
+    pub emotion_value: u32,
+}
+
+/// A line of the player's topic list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TopicChoice {
+    pub topic: GlobalFormId,
+    /// The response the speaker would give now.
+    pub info: GlobalFormId,
+    pub text: Option<DialogueText>,
+    /// The player chose this topic before (the menu greys it).
+    pub said: bool,
+}
+
+/// The file name part of a voice file (see the module docs).
+pub fn voice_file_name(quest: &str, topic: &str, info_local_id: u32, number: u8) -> String {
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let (mut q, mut t) = (quest.to_owned(), topic.to_owned());
+    if q.chars().count() + t.chars().count() > VOICE_NAME_LEN {
+        q = cut(&q, VOICE_QUEST_LEN);
+        t = cut(&t, VOICE_NAME_LEN - q.chars().count());
+    }
+    format!("{q}_{t}_{:08x}_{number}.fuz", info_local_id & 0x00FF_FFFF).to_ascii_lowercase()
+}
+
+impl DialogueIndex {
+    fn build(st: &mut State) -> DialogueIndex {
+        let world = st.world.clone();
+        let order = world.load_order();
+        let mut out = DialogueIndex::default();
+        let mut ids = world.ids_with_signature(*b"DIAL");
+        ids.sort();
+        for id in ids {
+            let def = world.with_record(id, |info, body| {
+                let d = Dial::decode(body, info.localized)?;
+                Ok::<_, sky_records::DecodeError>(TopicDef {
+                    edid: d.edid.to_string(),
+                    text: d.full.as_ref().map(|t| DialogueText::new(t, info.plugin)),
+                    priority: d.priority(),
+                    quest: d
+                        .quest
+                        .and_then(|q| q.resolve(order, info.plugin).ok())
+                        .filter(|q| *q != GlobalFormId::NULL),
+                    subtype: d.subtype(),
+                    category: d.category(),
+                })
+            });
+            match def {
+                Some(Ok(Ok(t))) => {
+                    out.by_subtype.entry(t.subtype).or_default().push(id);
+                    out.topics.insert(id, t);
+                }
+                Some(Ok(Err(e))) => st.data_errors.push(format!("{id:?}: {e}")),
+                Some(Err(e)) => st.data_errors.push(format!("{id:?}: {e}")),
+                None => {}
+            }
+            for &info in world.topic_infos(id) {
+                out.info_topic.insert(info, id);
+            }
+        }
+        let mut ids = world.ids_with_signature(*b"DLBR");
+        ids.sort();
+        for id in ids {
+            let b = world.with_record(id, |info, body| {
+                let b = Dlbr::decode(body, info.localized).ok()?;
+                let start = b.start?.resolve(order, info.plugin).ok()?;
+                // `TNAM` 0: the player's branches (1: favors).
+                (b.category.unwrap_or(0) == 0).then_some(BranchDef {
+                    flags: b.flags,
+                    start,
+                })
+            });
+            if let Some(Ok(Some(b))) = b
+                && b.flags & BRANCH_TOP_LEVEL != 0
+            {
+                out.top_level.push(b);
+            }
+        }
+        out
+    }
+}
+
+fn load_info(st: &mut State, id: GlobalFormId) -> Option<InfoDef> {
+    let world = st.world.clone();
+    let order = world.load_order();
+    let def = world.with_record(id, |info, body| {
+        if info.signature.0 != *b"INFO" {
+            return Ok(None);
+        }
+        let i = Info::decode(body, info.localized)?;
+        let res = |f: sky_records::FormRef| {
+            f.resolve(order, info.plugin)
+                .ok()
+                .filter(|g| *g != GlobalFormId::NULL)
+        };
+        let (mut begin, mut end) = (None, None);
+        if let Some(v) = &i.vmad
+            && let Some(Fragments::Info(f)) = &v.fragments
+        {
+            // Flag bit 0: a begin fragment; bit 1: an end fragment. The
+            // fragments follow in that order.
+            let mut list = f.fragments.iter().map(|g| {
+                (
+                    g.script.as_str().into_owned(),
+                    g.fragment.as_str().into_owned(),
+                )
+            });
+            if f.flags & 1 != 0 {
+                begin = list.next();
+            }
+            if f.flags & 2 != 0 {
+                end = list.next();
+            }
+        }
+        Ok::<_, sky_records::DecodeError>(Some(InfoDef {
+            flags: i.flags,
+            reset_hours: i.reset_hours(),
+            conditions: i.conditions.iter().map(|c| Cond::resolve(c, res)).collect(),
+            responses: i
+                .responses
+                .iter()
+                .map(|r| ResponseDef {
+                    number: r.number,
+                    text: r.text.as_ref().map(|t| DialogueText::new(t, info.plugin)),
+                    emotion_type: r.emotion_type,
+                    emotion_value: r.emotion_value,
+                })
+                .collect(),
+            links: i.links.iter().filter_map(|l| res(*l)).collect(),
+            shared: i.shared.and_then(res),
+            prompt: i.prompt.as_ref().map(|t| DialogueText::new(t, info.plugin)),
+            begin,
+            end,
+        }))
+    });
+    match def {
+        Some(Ok(Ok(d))) => d,
+        Some(Ok(Err(e))) => {
+            st.data_errors.push(format!("{id:?}: {e}"));
+            None
+        }
+        Some(Err(e)) => {
+            st.data_errors.push(format!("{id:?}: {e}"));
+            None
+        }
+        None => None,
+    }
+}
+
+impl State {
+    pub(crate) fn dialogue_index(&mut self) -> Arc<DialogueIndex> {
+        if let Some(i) = &self.dialogue.index {
+            return i.clone();
+        }
+        let i = Arc::new(DialogueIndex::build(self));
+        self.dialogue.index = Some(i.clone());
+        i
+    }
+
+    /// Builds what the first conversation would otherwise build in its
+    /// frame: the index of every topic and branch, and the globals by
+    /// EditorID for text tags (about 0.15 s on the full game).
+    pub(crate) fn warm_dialogue(&mut self) {
+        self.dialogue_index();
+        self.global_by_edid("");
+    }
+
+    pub(crate) fn info_def(&mut self, id: GlobalFormId) -> Option<Arc<InfoDef>> {
+        if let Some(d) = self.dialogue.infos.get(&id) {
+            return d.clone();
+        }
+        let d = load_info(self, id).map(Arc::new);
+        self.dialogue.infos.insert(id, d.clone());
+        d
+    }
+
+    /// The voice type of an actor: its base's `VTCK`, else its race's for
+    /// its sex.
+    pub fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        let base = self.npc_base(actor)?;
+        if let Some(v) = self.dialogue.voices.get(&base) {
+            return *v;
+        }
+        let world = self.world.clone();
+        let order = world.load_order();
+        let form = |id: GlobalFormId, nth: usize| {
+            world
+                .with_record(id, |info, body| {
+                    let d = Subrecords::new(body.data())
+                        .filter_map(Result::ok)
+                        .find(|s| s.signature.0 == *b"VTCK")?
+                        .data;
+                    let raw = d.get(nth * 4..nth * 4 + 4)?;
+                    let raw = u32::from_le_bytes(raw.try_into().ok()?);
+                    sky_records::FormRef(raw)
+                        .resolve(order, info.plugin)
+                        .ok()
+                        .filter(|g| *g != GlobalFormId::NULL)
+                })
+                .and_then(Result::ok)
+                .flatten()
+        };
+        let voice = form(base, 0).or_else(|| {
+            let race = self.actor_race(actor)?;
+            let female = self.actor_is_female(actor).unwrap_or(false);
+            form(race, usize::from(female))
+        });
+        self.dialogue.voices.insert(base, voice);
+        voice
+    }
+
+    /// The global with EditorID `name` (case-insensitive).
+    fn global_by_edid(&mut self, name: &str) -> Option<GlobalFormId> {
+        if self.dialogue.globals.is_none() {
+            let map = self
+                .world
+                .ids_with_signature(*b"GLOB")
+                .into_iter()
+                .filter_map(|id| Some((self.edid(id)?.to_ascii_lowercase(), id)))
+                .collect();
+            self.dialogue.globals = Some(map);
+        }
+        self.dialogue
+            .globals
+            .as_ref()?
+            .get(&name.to_ascii_lowercase())
+            .copied()
+    }
+
+    fn edid(&self, id: GlobalFormId) -> Option<String> {
+        self.world
+            .with_record(id, |_, body| {
+                Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find(|s| s.signature.0 == *b"EDID")
+                    .map(|s| sky_records::field::text(s.data).into_owned())
+            })
+            .and_then(Result::ok)
+            .flatten()
+    }
+
+    /// The voice file of response `number` of `info` said by `speaker`.
+    pub fn voice_file(
+        &mut self,
+        info: GlobalFormId,
+        number: u8,
+        speaker: GlobalFormId,
+    ) -> Option<String> {
+        let index = self.dialogue_index();
+        let topic = index.info_topic.get(&info)?;
+        let t = index.topics.get(topic)?;
+        let quest = t.quest.and_then(|q| self.quest_def(q))?;
+        let voice = self.voice_type(speaker)?;
+        let voice = self.edid(voice)?;
+        let plugin = self
+            .world
+            .load_order()
+            .get(info.plugin_index() as usize)?
+            .name
+            .clone();
+        Some(
+            format!(
+                "sound/voice/{plugin}/{voice}/{}",
+                voice_file_name(&quest.edid, &t.edid, info.local_id(), number)
+            )
+            .to_ascii_lowercase(),
+        )
+    }
+
+    /// Whether `topic`'s quest runs and its dialogue conditions pass.
+    fn topic_open(&mut self, t: &TopicDef, speaker: GlobalFormId, vm: Option<&Vm>) -> bool {
+        let Some(quest) = t.quest else {
+            return false;
+        };
+        if !self.quests.get(&quest).is_some_and(|q| q.running) {
+            return false;
+        }
+        let Some(def) = self.quest_def(quest) else {
+            return false;
+        };
+        self.evaluate_dialogue(quest, &def.dialogue_conditions, speaker, vm)
+    }
+
+    fn evaluate_dialogue(
+        &mut self,
+        quest: GlobalFormId,
+        conditions: &[Cond],
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> bool {
+        let who = Subjects {
+            subject: Some(speaker),
+            target: Some(self.player),
+        };
+        self.evaluate_strict(quest, conditions, who, vm)
+    }
+
+    /// Whether a say-once response is used up.
+    fn spent(&self, id: GlobalFormId, info: &InfoDef) -> bool {
+        if !info.has(INFO_SAY_ONCE) {
+            return false;
+        }
+        match self.dialogue.said.get(&id) {
+            None => false,
+            Some(_) if info.reset_hours <= 0.0 => true,
+            Some(at) => self.clock_game - at < f64::from(info.reset_hours),
+        }
+    }
+
+    /// The response `speaker` gives for `topic` now (see the module docs).
+    pub fn valid_info(
+        &mut self,
+        topic: GlobalFormId,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Option<GlobalFormId> {
+        let index = self.dialogue_index();
+        let t = index.topics.get(&topic)?;
+        if !self.topic_open(t, speaker, vm) {
+            return None;
+        }
+        let quest = t.quest?;
+        let world = self.world.clone();
+        let infos = world.topic_infos(topic);
+        let mut i = 0;
+        while i < infos.len() {
+            let id = infos[i];
+            let Some(def) = self.info_def(id) else {
+                i += 1;
+                continue;
+            };
+            if !def.has(INFO_RANDOM) {
+                if !self.spent(id, &def)
+                    && self.evaluate_dialogue(quest, &def.conditions, speaker, vm)
+                {
+                    return Some(id);
+                }
+                i += 1;
+                continue;
+            }
+            // A random group: up to the response flagged Random End, or
+            // the last Random one.
+            let mut group = Vec::new();
+            while i < infos.len() {
+                let id = infos[i];
+                let Some(def) = self.info_def(id) else {
+                    i += 1;
+                    continue;
+                };
+                if !def.has(INFO_RANDOM) {
+                    break;
+                }
+                i += 1;
+                if !self.spent(id, &def)
+                    && self.evaluate_dialogue(quest, &def.conditions, speaker, vm)
+                {
+                    group.push(id);
+                }
+                if def.has(INFO_RANDOM_END) {
+                    break;
+                }
+            }
+            if group.is_empty() {
+                continue;
+            }
+            // Those not said yet first, then the ones said longest ago.
+            let age = |id: &GlobalFormId| self.dialogue.said.get(id).copied();
+            let oldest = group
+                .iter()
+                .map(age)
+                .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))?;
+            let pool: Vec<_> = group.iter().copied().filter(|g| age(g) == oldest).collect();
+            // A hour that is not a number equals nothing, itself included.
+            let pool = if pool.is_empty() { group } else { pool };
+            let pick = (self.next_random() % pool.len() as u64) as usize;
+            return Some(pool[pick]);
+        }
+        None
+    }
+
+    /// `topics` by quest priority, then topic priority (highest first),
+    /// then FormID.
+    fn by_priority(&mut self, topics: &mut [GlobalFormId]) {
+        let index = self.dialogue_index();
+        let mut key = |id: &GlobalFormId| {
+            let t = index.topics.get(id);
+            let quest = t
+                .and_then(|t| t.quest)
+                .and_then(|q| self.quest_def(q))
+                .map_or(0, |q| q.data.priority);
+            (quest, t.map_or(0.0, |t| t.priority))
+        };
+        let keys: HashMap<GlobalFormId, (u8, f32)> = topics.iter().map(|t| (*t, key(t))).collect();
+        topics.sort_by(|a, b| {
+            let (ka, kb) = (keys[a], keys[b]);
+            kb.0.cmp(&ka.0)
+                .then(kb.1.partial_cmp(&ka.1).unwrap_or(std::cmp::Ordering::Equal))
+                .then(a.cmp(b))
+        });
+    }
+
+    /// The first valid response among the topics of `subtype`.
+    pub fn subtype_info(
+        &mut self,
+        subtype: [u8; 4],
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Option<(GlobalFormId, GlobalFormId)> {
+        let index = self.dialogue_index();
+        let mut topics = index.by_subtype.get(&subtype).cloned().unwrap_or_default();
+        topics.retain(|t| {
+            index.topics.get(t).is_some_and(|t| {
+                t.quest
+                    .is_some_and(|q| self.quests.get(&q).is_some_and(|q| q.running))
+            })
+        });
+        self.by_priority(&mut topics);
+        topics
+            .into_iter()
+            .find_map(|t| self.valid_info(t, speaker, vm).map(|i| (t, i)))
+    }
+
+    /// The top-level branches with a valid response for `speaker`, as
+    /// (flags, topic, response), by priority.
+    fn top_level(
+        &mut self,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Vec<(u32, GlobalFormId, GlobalFormId)> {
+        let index = self.dialogue_index();
+        let mut flags: HashMap<GlobalFormId, u32> = HashMap::new();
+        for b in &index.top_level {
+            if index.topics.get(&b.start).is_some_and(|t| {
+                t.category == CATEGORY_PLAYER
+                    && t.quest
+                        .is_some_and(|q| self.quests.get(&q).is_some_and(|q| q.running))
+            }) {
+                flags.insert(b.start, b.flags);
+            }
+        }
+        for t in &self.dialogue.added {
+            flags.entry(*t).or_insert(BRANCH_TOP_LEVEL);
+        }
+        let mut topics: Vec<_> = flags.keys().copied().collect();
+        self.by_priority(&mut topics);
+        topics
+            .into_iter()
+            .filter_map(|t| self.valid_info(t, speaker, vm).map(|i| (flags[&t], t, i)))
+            .collect()
+    }
+
+    fn choice(&mut self, topic: GlobalFormId, info: GlobalFormId) -> TopicChoice {
+        let index = self.dialogue_index();
+        let text = self
+            .info_def(info)
+            .and_then(|i| i.prompt.clone())
+            .or_else(|| index.topics.get(&topic).and_then(|t| t.text.clone()));
+        let said = self
+            .world
+            .topic_infos(topic)
+            .iter()
+            .any(|i| self.dialogue.said.contains_key(i));
+        TopicChoice {
+            topic,
+            info,
+            text,
+            said,
+        }
+    }
+
+    /// The player's topic list with `speaker`.
+    pub fn dialogue_topics(&mut self, speaker: GlobalFormId, vm: Option<&Vm>) -> Vec<TopicChoice> {
+        let links = self.dialogue.links.clone();
+        let linked: Vec<_> = links
+            .into_iter()
+            .filter_map(|t| self.valid_info(t, speaker, vm).map(|i| (t, i)))
+            .collect();
+        if !linked.is_empty() {
+            return linked.into_iter().map(|(t, i)| self.choice(t, i)).collect();
+        }
+        let mut top = self.top_level(speaker, vm);
+        top.retain(|(f, ..)| f & BRANCH_BLOCKING == 0);
+        if top.iter().any(|(f, ..)| f & BRANCH_EXCLUSIVE != 0) {
+            top.retain(|(f, ..)| f & BRANCH_EXCLUSIVE != 0);
+        }
+        let index = self.dialogue_index();
+        let mut out: Vec<TopicChoice> = Vec::new();
+        // The rumours line, once it has a response and once it has text.
+        let mut rumours: Option<usize> = None;
+        for (_, t, i) in top {
+            let c = self.choice(t, i);
+            let rumour = index
+                .topics
+                .get(&t)
+                .is_some_and(|t| t.subtype == SUBTYPE_RUMORS);
+            match (rumour, rumours) {
+                (true, Some(at)) => {
+                    if out[at].text.is_none() {
+                        out[at].text = c.text;
+                    }
+                }
+                (true, None) => {
+                    rumours = Some(out.len());
+                    out.push(c);
+                }
+                (false, _) => out.push(c),
+            }
+        }
+        out.retain(|c| c.text.is_some());
+        out
+    }
+
+    /// Marks `info` said by `speaker` and gives its lines.
+    fn speak(
+        &mut self,
+        topic: GlobalFormId,
+        info: GlobalFormId,
+        speaker: GlobalFormId,
+    ) -> Option<DialogueLine> {
+        let def = self.info_def(info)?;
+        self.dialogue.said.insert(info, self.clock_game);
+        // A shared response's lines (and voice files) are the other's.
+        let (owner, lines) = match def.shared.and_then(|s| Some((s, self.info_def(s)?))) {
+            Some((s, d)) => (s, d),
+            None => (info, def.clone()),
+        };
+        let responses = lines
+            .responses
+            .iter()
+            .map(|r| SpokenResponse {
+                text: r.text.clone(),
+                voice: self.voice_file(owner, r.number, speaker),
+                emotion_type: r.emotion_type,
+                emotion_value: r.emotion_value,
+            })
+            .collect();
+        Some(DialogueLine {
+            info,
+            topic,
+            speaker,
+            responses,
+            goodbye: def.has(INFO_GOODBYE),
+        })
+    }
+
+    /// `speaker` says `info` of `topic`, and what follows it without the
+    /// player choosing (invisible continue). The links of the last
+    /// response become the player's list.
+    pub fn say_info(
+        &mut self,
+        mut topic: GlobalFormId,
+        mut info: GlobalFormId,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Vec<DialogueLine> {
+        let mut out = Vec::new();
+        for _ in 0..MAX_CHAIN {
+            let Some(line) = self.speak(topic, info, speaker) else {
+                break;
+            };
+            out.push(line);
+            let Some(def) = self.info_def(info) else {
+                break;
+            };
+            self.dialogue.links = def.links.clone();
+            if !def.has(INFO_INVISIBLE_CONTINUE) || def.has(INFO_GOODBYE) {
+                break;
+            }
+            let next = def
+                .links
+                .iter()
+                .find_map(|t| self.valid_info(*t, speaker, vm).map(|i| (*t, i)));
+            match next {
+                Some((t, i)) => (topic, info) = (t, i),
+                None => break,
+            }
+        }
+        out
+    }
+
+    /// What `speaker` says when the player starts talking: a blocking
+    /// branch's response, else the greeting.
+    pub fn greeting(
+        &mut self,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Option<(GlobalFormId, GlobalFormId)> {
+        let blocking = self
+            .top_level(speaker, vm)
+            .into_iter()
+            .find(|(f, ..)| f & BRANCH_BLOCKING != 0)
+            .map(|(_, t, i)| (t, i));
+        blocking.or_else(|| self.subtype_info(SUBTYPE_HELLO, speaker, vm))
+    }
+
+    pub fn goodbye(
+        &mut self,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Option<(GlobalFormId, GlobalFormId)> {
+        self.subtype_info(SUBTYPE_GOODBYE, speaker, vm)
+    }
+
+    pub(crate) fn clear_links(&mut self) {
+        self.dialogue.links.clear();
+    }
+}
+
+// ------------------------------------------------------------- runtime
+
+impl crate::Runtime {
+    /// The player starts talking with `speaker`: what it says first (a
+    /// blocking branch's response, else its greeting; nothing when no
+    /// response is valid). [`crate::Runtime::dialogue_with`] is the
+    /// speaker until [`crate::Runtime::dialogue_end`].
+    pub fn dialogue_start(&mut self, speaker: GlobalFormId) -> Vec<DialogueLine> {
+        let lines = {
+            let mut st = lock(&self.shared);
+            st.dialogue.with = Some(speaker);
+            st.clear_links();
+            let lines = match st.greeting(speaker, Some(&self.vm)) {
+                Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
+                None => Vec::new(),
+            };
+            // `GetTalkedToPC` is still false for the first greeting.
+            st.dialogue.talked.insert(speaker);
+            lines
+        };
+        self.begin_fragments(&lines);
+        lines
+    }
+
+    /// The player's topic list with `speaker` now.
+    pub fn dialogue_topics(&mut self, speaker: GlobalFormId) -> Vec<TopicChoice> {
+        lock(&self.shared).dialogue_topics(speaker, Some(&self.vm))
+    }
+
+    /// The player chose `topic`: what `speaker` answers (empty when the
+    /// topic has no valid response any more).
+    pub fn dialogue_choose(
+        &mut self,
+        speaker: GlobalFormId,
+        topic: GlobalFormId,
+    ) -> Vec<DialogueLine> {
+        let lines = {
+            let mut st = lock(&self.shared);
+            st.clear_links();
+            match st.valid_info(topic, speaker, Some(&self.vm)) {
+                Some(i) => st.say_info(topic, i, speaker, Some(&self.vm)),
+                None => Vec::new(),
+            }
+        };
+        self.begin_fragments(&lines);
+        lines
+    }
+
+    /// The player leaves the conversation: the goodbye `speaker` says.
+    pub fn dialogue_end(&mut self, speaker: GlobalFormId) -> Vec<DialogueLine> {
+        let lines = {
+            let mut st = lock(&self.shared);
+            st.clear_links();
+            let lines = match st.goodbye(speaker, Some(&self.vm)) {
+                Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
+                None => Vec::new(),
+            };
+            st.clear_links();
+            st.dialogue.with = None;
+            lines
+        };
+        self.begin_fragments(&lines);
+        lines
+    }
+
+    /// The conversation with `speaker` is over without a goodbye (the
+    /// speaker ended it itself, or the menu went away): nothing is
+    /// picked, marked said or run.
+    pub fn dialogue_close(&mut self, speaker: GlobalFormId) {
+        let mut st = lock(&self.shared);
+        if st.dialogue.with == Some(speaker) {
+            st.clear_links();
+            st.dialogue.with = None;
+        }
+    }
+
+    /// Why `speaker` has (or lacks) a response for `topic`, for debugging:
+    /// the quest's state, then each response with the first condition
+    /// that fails.
+    pub fn dialogue_explain(&mut self, speaker: GlobalFormId, topic: GlobalFormId) -> String {
+        let mut st = lock(&self.shared);
+        let index = st.dialogue_index();
+        let Some(t) = index.topics.get(&topic) else {
+            return "not a topic".into();
+        };
+        let Some(quest) = t.quest else {
+            return "no quest".into();
+        };
+        let Some(def) = st.quest_def(quest) else {
+            return "quest does not load".into();
+        };
+        let who = Subjects {
+            subject: Some(speaker),
+            target: Some(st.player),
+        };
+        let failing = |st: &mut State, conds: &[Cond]| {
+            if st.evaluate_strict(quest, conds, who, Some(&self.vm)) {
+                return None;
+            }
+            // The first condition of the first group that fails.
+            let mut start = 0;
+            for (i, c) in conds.iter().enumerate() {
+                if c.or && i + 1 != conds.len() {
+                    continue;
+                }
+                if !st.evaluate_strict(quest, &conds[start..=i], who, Some(&self.vm)) {
+                    return Some(format!(
+                        "{} {:?}",
+                        conds[start].function_name(),
+                        conds[start].params
+                    ));
+                }
+                start = i + 1;
+            }
+            Some("?".into())
+        };
+        let mut out = format!(
+            "quest {} running {}",
+            def.edid,
+            st.quests.get(&quest).is_some_and(|q| q.running)
+        );
+        if let Some(f) = failing(&mut st, &def.dialogue_conditions) {
+            out += &format!(", quest condition fails: {f}");
+        }
+        let world = st.world.clone();
+        for &i in world.topic_infos(topic) {
+            let Some(d) = st.info_def(i) else { continue };
+            out += &match failing(&mut st, &d.conditions) {
+                Some(f) => format!("\n  {:08X} fails: {f}", i.local_id()),
+                None => format!("\n  {:08X} passes", i.local_id()),
+            };
+        }
+        out
+    }
+
+    /// Every topic whose EditorID or owning quest's contains `needle`
+    /// (case-insensitive), for debugging.
+    pub fn dialogue_find_topics(&mut self, needle: &str) -> Vec<(GlobalFormId, String)> {
+        let mut st = lock(&self.shared);
+        let index = st.dialogue_index();
+        let needle = needle.to_ascii_lowercase();
+        let mut out: Vec<_> = index
+            .topics
+            .iter()
+            .filter_map(|(id, t)| {
+                let quest = t.quest.and_then(|q| st.quest_def(q));
+                let name = format!(
+                    "{}/{} {} quest priority {} topic priority {}",
+                    quest.as_ref().map(|q| q.edid.clone()).unwrap_or_default(),
+                    t.edid,
+                    String::from_utf8_lossy(&t.subtype),
+                    quest.as_ref().map_or(0, |q| q.data.priority),
+                    t.priority
+                );
+                name.to_ascii_lowercase()
+                    .contains(&needle)
+                    .then_some((*id, name))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The text of `topic` (the player's line).
+    pub fn dialogue_topic_text(&mut self, topic: GlobalFormId) -> Option<DialogueText> {
+        let index = lock(&self.shared).dialogue_index();
+        index.topics.get(&topic).and_then(|t| t.text.clone())
+    }
+
+    /// The voice file of response `number` of `info` in `speaker`'s
+    /// voice (see the module docs).
+    pub fn dialogue_voice_file(
+        &mut self,
+        info: GlobalFormId,
+        number: u8,
+        speaker: GlobalFormId,
+    ) -> Option<String> {
+        lock(&self.shared).voice_file(info, number, speaker)
+    }
+
+    /// `text` with its `<Global=Name>` tags replaced by the value of the
+    /// global with that EditorID (whole numbers without decimals); other
+    /// tags and unknown globals stay as they are.
+    pub fn expand_text(&mut self, text: &str) -> String {
+        const TAG: &str = "<Global=";
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find(TAG) {
+            let Some(len) = rest[at..].find('>') else {
+                break;
+            };
+            let name = &rest[at + TAG.len()..at + len];
+            out += &rest[..at];
+            let mut st = lock(&self.shared);
+            match st.global_by_edid(name).and_then(|g| st.global(g)) {
+                Some(v) if v.fract() == 0.0 => out += &format!("{}", v as i64),
+                Some(v) => out += &format!("{v:.2}"),
+                None => out += &rest[at..=at + len],
+            }
+            rest = &rest[at + len + 1..];
+        }
+        out + rest
+    }
+
+    /// The quest `topic` belongs to.
+    pub fn dialogue_topic_quest(&mut self, topic: GlobalFormId) -> Option<GlobalFormId> {
+        let index = lock(&self.shared).dialogue_index();
+        index.topics.get(&topic).and_then(|t| t.quest)
+    }
+
+    /// The actor the player talks with.
+    pub fn dialogue_with(&self) -> Option<GlobalFormId> {
+        lock(&self.shared).dialogue.with
+    }
+
+    /// Whether response `info` was said.
+    pub fn dialogue_said(&self, info: GlobalFormId) -> bool {
+        lock(&self.shared).dialogue.said.contains_key(&info)
+    }
+
+    /// The response `speaker` would give for `topic` now.
+    pub fn dialogue_response(
+        &mut self,
+        speaker: GlobalFormId,
+        topic: GlobalFormId,
+    ) -> Option<GlobalFormId> {
+        lock(&self.shared).valid_info(topic, speaker, Some(&self.vm))
+    }
+
+    /// The speaker finished saying `line`: its end fragment runs.
+    pub fn dialogue_line_ended(&mut self, line: &DialogueLine) {
+        self.info_fragment(line, false);
+    }
+
+    /// What scripts asked actors to say (`ObjectReference.Say`) since the
+    /// last call, as the responses chosen (their begin fragments run).
+    pub fn take_say_requests(&mut self) -> Vec<DialogueLine> {
+        let lines: Vec<DialogueLine> = {
+            let mut st = lock(&self.shared);
+            let requests = std::mem::take(&mut st.dialogue.say_requests);
+            let links = std::mem::take(&mut st.dialogue.links);
+            let mut out = Vec::new();
+            for (speaker, topic) in requests {
+                if let Some(i) = st.valid_info(topic, speaker, Some(&self.vm)) {
+                    out.extend(st.say_info(topic, i, speaker, Some(&self.vm)));
+                }
+            }
+            // A scripted line does not change the player's list.
+            st.dialogue.links = links;
+            out
+        };
+        self.begin_fragments(&lines);
+        lines
+    }
+
+    fn begin_fragments(&mut self, lines: &[DialogueLine]) {
+        for l in lines {
+            self.info_fragment(l, true);
+        }
+    }
+
+    /// Runs the begin or end fragment of a line's `INFO`, with the
+    /// speaker as argument, on the response's own scripts.
+    fn info_fragment(&mut self, line: &DialogueLine, begin: bool) {
+        let (fragment, speaker) = {
+            let mut st = lock(&self.shared);
+            let Some(def) = st.info_def(line.info) else {
+                return;
+            };
+            let f = if begin { &def.begin } else { &def.end };
+            let Some(f) = f.clone() else {
+                return;
+            };
+            (f, st.form_value(line.speaker))
+        };
+        self.attach_form(line.info);
+        let obj = ObjRef::new(form_handle(line.info), &fragment.0);
+        let id = self.vm.call_method(obj, &fragment.1, vec![speaker]);
+        self.stats.fragments_run += 1;
+        self.fragments.push((id, None));
+    }
+}
+
+// ------------------------------------------------------------- natives
+
+/// `Topic.Add()`: the topic joins the player's list.
+pub(crate) fn topic_add(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    if st.dialogue_index().topics.contains_key(&id) {
+        st.dialogue.added.insert(id);
+    }
+    Ok(Value::None)
+}
+
+/// `TopicInfo.GetOwningQuest()`: the quest of the response's topic.
+pub(crate) fn info_owning_quest(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let index = st.dialogue_index();
+    let quest = index
+        .info_topic
+        .get(&id)
+        .and_then(|t| index.topics.get(t))
+        .and_then(|t| t.quest);
+    Ok(match quest {
+        Some(q) => st.form_value(q),
+        None => Value::None,
+    })
+}
+
+/// `ObjectReference.Say(topic, speakAs, inPlayersHead)`: queued for the
+/// host ([`crate::Runtime::take_say_requests`]).
+pub(crate) fn say(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_form(c)?;
+    let speaker = form_arg(c, 1).unwrap_or(id);
+    if let Some(topic) = form_arg(c, 0)
+        && st.dialogue.say_requests.len() < MAX_SAY_REQUESTS
+    {
+        st.dialogue.say_requests.push((speaker, topic));
+    }
+    Ok(Value::None)
+}
+
+/// `Actor.IsInDialogueWithPlayer()`.
+pub(crate) fn is_in_dialogue_with_player(
+    st: &mut State,
+    c: &NativeCall<'_>,
+) -> Result<Value, String> {
+    let id = this_form(c)?;
+    Ok(Value::Bool(st.dialogue.with == Some(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::voice_file_name;
+
+    /// Names taken from the voice archive's file list.
+    #[test]
+    fn voice_file_names_cut_long_editor_ids() {
+        // Together at most 25 characters: nothing is cut.
+        assert_eq!(
+            voice_file_name("FavorJobsChopWood", "", 0x0001_A0ED, 1),
+            "favorjobschopwood__0001a0ed_1.fuz"
+        );
+        assert_eq!(
+            voice_file_name("MG01", "MG01InitialBranchTopic", 0x0008_EC38, 2),
+            "mg01_mg01initialbranchtopi_0008ec38_2.fuz"
+        );
+        // Longer: the quest's to 10, the topic's to the rest.
+        assert_eq!(
+            voice_file_name("DialogueGeneric", "RentRoomTopic", 0x0009_CC95, 1),
+            "dialoguege_rentroomtopic_0009cc95_1.fuz"
+        );
+        assert_eq!(
+            voice_file_name("DialogueGeneric", "DialogueGenericHello", 0x000D_2C26, 1),
+            "dialoguege_dialoguegeneric_000d2c26_1.fuz"
+        );
+        // The load-order byte is not part of the name.
+        assert_eq!(
+            voice_file_name("Q", "T", 0x0500_0ABC, 3),
+            "q_t_00000abc_3.fuz"
+        );
+    }
+}

@@ -1,0 +1,351 @@
+//! Dialogue over the vanilla masters: Hulda in the Bannered Mare on a new
+//! game. Run with
+//! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test dialogue_real -- --ignored --nocapture`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sky_esp::Subrecords;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
+use sky_records::StringTables;
+use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
+use sky_vfs::Vfs;
+use sky_world::World;
+
+const MASTERS: [&str; 5] = [
+    "Skyrim.esm",
+    "Update.esm",
+    "Dawnguard.esm",
+    "HearthFires.esm",
+    "Dragonborn.esm",
+];
+
+struct VfsScripts(Arc<Vfs>);
+
+impl ScriptSource for VfsScripts {
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        let path = format!("scripts/{}.pex", name.to_ascii_lowercase());
+        self.0.read(&path).ok().map(|d| d.into_owned())
+    }
+}
+
+struct Game {
+    world: Arc<World<'static>>,
+    vfs: Arc<Vfs>,
+    rt: Runtime,
+    tables: HashMap<usize, StringTables>,
+}
+
+fn vfs(dir: &Path) -> Vfs {
+    Vfs::builder()
+        .archives(
+            [
+                "Skyrim - Misc.bsa",
+                "Skyrim - Interface.bsa",
+                "Skyrim - Voices_en0.bsa",
+                "Update.bsa",
+                "Dawnguard.bsa",
+                "HearthFires.bsa",
+                "Dragonborn.bsa",
+            ]
+            .iter()
+            .map(|n| dir.join(n))
+            .filter(|p| p.exists()),
+        )
+        .build()
+        .expect("vfs")
+}
+
+fn new_game() -> Option<Game> {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return None;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let vfs = Arc::new(vfs(&dir));
+    let mut tables = HashMap::new();
+    for (i, name) in MASTERS.iter().enumerate() {
+        let stem = name.trim_end_matches(".esm").to_ascii_lowercase();
+        let read = |ext: &str| {
+            vfs.read(&format!("strings/{stem}_english.{ext}"))
+                .ok()
+                .map(|b| b.into_owned())
+        };
+        let (s, dl, il) = (read("strings"), read("dlstrings"), read("ilstrings"));
+        tables.insert(
+            i,
+            StringTables::from_bytes(s.as_deref(), dl.as_deref(), il.as_deref()).expect("strings"),
+        );
+    }
+    let mut rt = Runtime::new(world.clone(), VfsScripts(vfs.clone()), MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    for _ in 0..120 {
+        rt.advance_time(
+            Duration::from_secs_f64(1.0 / 60.0),
+            false,
+            1.0 / 60.0 / 3600.0 * 20.0,
+        );
+        rt.run_ops(200_000);
+    }
+    Some(Game {
+        world,
+        vfs,
+        rt,
+        tables,
+    })
+}
+
+impl Game {
+    fn text(&self, t: &Option<DialogueText>) -> String {
+        match t {
+            None => String::new(),
+            Some(DialogueText::Inline(s)) => s.clone(),
+            Some(DialogueText::Table { plugin, id, table }) => self
+                .tables
+                .get(plugin)
+                .and_then(|t| t.get(*table, *id))
+                .unwrap_or("<missing>")
+                .to_string(),
+        }
+    }
+
+    fn edid(&self, id: GlobalFormId) -> String {
+        self.world
+            .with_record(id, |_, body| {
+                Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find(|s| s.signature.0 == *b"EDID")
+                    .map(|s| sky_records::field::text(s.data).into_owned())
+            })
+            .and_then(Result::ok)
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    /// The placed reference of the unique NPC with EditorID `edid`.
+    fn actor(&self, edid: &str) -> GlobalFormId {
+        let base = self
+            .world
+            .ids_with_signature(*b"NPC_")
+            .into_iter()
+            .find(|id| self.edid(*id) == edid)
+            .expect("npc");
+        self.world
+            .ids_with_signature(*b"ACHR")
+            .into_iter()
+            .find(|id| {
+                self.world
+                    .with_record(*id, |info, body| {
+                        Subrecords::new(body.data())
+                            .filter_map(Result::ok)
+                            .find(|s| s.signature.0 == *b"NAME")
+                            .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+                            .and_then(|b| {
+                                sky_records::FormRef(u32::from_le_bytes(b))
+                                    .resolve(self.world.load_order(), info.plugin)
+                                    .ok()
+                            })
+                    })
+                    .and_then(Result::ok)
+                    .flatten()
+                    == Some(base)
+            })
+            .expect("reference")
+    }
+
+    fn quest_of(&mut self, topic: GlobalFormId) -> String {
+        let q = self.rt.dialogue_topic_quest(topic).expect("quest");
+        self.edid(q)
+    }
+
+    /// Every line has a voice file, and the archive has it.
+    fn assert_voiced(&self, lines: &[DialogueLine]) {
+        assert!(!lines.is_empty());
+        for r in lines.iter().flat_map(|l| &l.responses) {
+            let v = r.voice.as_deref().expect("voice file");
+            assert!(self.vfs.exists(v), "{v} is not in the archive");
+        }
+    }
+
+    fn lines(&self, lines: &[DialogueLine]) -> Vec<String> {
+        lines
+            .iter()
+            .flat_map(|l| l.responses.iter().map(|r| self.text(&r.text)))
+            .collect()
+    }
+}
+
+#[test]
+#[ignore]
+fn hulda_greets_and_offers_her_topics_on_a_new_game() {
+    let Some(mut g) = new_game() else { return };
+    let hulda = g.actor("Hulda");
+    eprintln!("Hulda is reference {:08x}", hulda.local_id());
+    let t = Instant::now();
+    let greeting = g.rt.dialogue_start(hulda);
+    eprintln!("greeting in {:?}: {:?}", t.elapsed(), g.lines(&greeting));
+    assert_eq!(g.rt.dialogue_with(), Some(hulda));
+    // The wood-chopping job's hello (quest priority 45) comes before
+    // Whiterun's (30) and the generic ones (0).
+    assert_eq!(
+        g.lines(&greeting),
+        ["If it's work you need, how about chopping up some wood for the fires?"]
+    );
+    assert_eq!(g.quest_of(greeting[0].topic), "FavorJobsChopWood");
+    g.assert_voiced(&greeting);
+
+    let t = Instant::now();
+    let topics = g.rt.dialogue_topics(hulda);
+    let texts: Vec<String> = topics
+        .iter()
+        .map(|c| g.rt.expand_text(&g.text(&c.text)))
+        .collect();
+    eprintln!("topics in {:?}: {texts:?}", t.elapsed());
+    assert_eq!(
+        texts,
+        [
+            "Where can I learn more about magic?",
+            "Give me the latest gossip.",
+            "I'd like to rent a room. (10 gold)",
+        ]
+    );
+    assert!(topics.iter().all(|c| !c.said));
+    // The rumours line is answered by the quest rumour of highest
+    // priority, not by the innkeeper's own.
+    assert_eq!(g.edid(topics[1].topic), "DA01IntroRumorsTopic");
+
+    let room = g.rt.dialogue_choose(hulda, topics[2].topic);
+    eprintln!("room: {:?}", g.lines(&room));
+    assert_eq!(g.edid(room[0].topic), "RentRoomTopic");
+    assert!(!room[0].goodbye && !g.lines(&room)[0].is_empty());
+    g.assert_voiced(&room);
+    assert!(g.rt.dialogue_said(room[0].info));
+    g.rt.dialogue_line_ended(&room[0]);
+    let again = g.rt.dialogue_topics(hulda);
+    eprintln!(
+        "after: {:?}",
+        again.iter().map(|c| g.text(&c.text)).collect::<Vec<_>>()
+    );
+
+    let rumour = g.rt.dialogue_choose(hulda, topics[1].topic);
+    eprintln!("rumour: {:?}", g.lines(&rumour));
+    g.assert_voiced(&rumour);
+
+    let bye = g.rt.dialogue_end(hulda);
+    eprintln!("goodbye: {:?}", g.lines(&bye));
+    assert_eq!(bye.len(), 1);
+    assert_eq!(g.quest_of(bye[0].topic), "DialogueWhiterun");
+    g.assert_voiced(&bye);
+    assert_eq!(g.rt.dialogue_with(), None);
+    g.rt.run_ops(1_000_000);
+
+    let unknown = g.rt.unknown_condition_functions();
+    let mut v: Vec<_> = unknown.iter().collect();
+    v.sort_by(|a, b| b.1.cmp(a.1));
+    eprintln!("unknown condition functions: {v:?}");
+    if let Ok(needle) = std::env::var("SKY_DIALOGUE_EXPLAIN") {
+        for (t, name) in g.rt.dialogue_find_topics(&needle) {
+            let text = g.rt.dialogue_topic_text(t);
+            eprintln!(
+                "{name} {:?} ({:08X}): {}",
+                g.text(&text),
+                t.local_id(),
+                g.rt.dialogue_explain(hulda, t)
+            );
+        }
+    }
+}
+
+/// Every voice file of a voice type in the archive is the name this
+/// crate builds for its response.
+#[test]
+#[ignore]
+fn voice_file_names_match_the_archive() {
+    let Some(mut g) = new_game() else { return };
+    let hulda = g.actor("Hulda");
+    let files: Vec<String> = g
+        .vfs
+        .list("sound/voice/skyrim.esm/femalenord/")
+        .filter(|f| f.ends_with(".fuz"))
+        .map(str::to_owned)
+        .collect();
+    let (mut hits, mut misses) = (0, Vec::new());
+    for f in &files {
+        let stem = f.trim_end_matches(".fuz");
+        let mut parts = stem.rsplitn(3, '_');
+        let (Some(n), Some(id)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(n), Ok(id)) = (n.parse::<u8>(), u32::from_str_radix(id, 16)) else {
+            continue;
+        };
+        let info = GlobalFormId::new(0, id);
+        match g.rt.dialogue_voice_file(info, n, hulda) {
+            Some(name) if name == *f => hits += 1,
+            other => misses.push((f.clone(), other)),
+        }
+    }
+    eprintln!(
+        "{hits} of {} voice files named, {} not",
+        files.len(),
+        misses.len()
+    );
+    for m in misses.iter().take(15) {
+        eprintln!("  {m:?}");
+    }
+    assert!(files.len() > 2000);
+    // The rest are files of responses the masters no longer have (no
+    // name is built), and a few whose topic was renamed since.
+    let wrong = misses.iter().filter(|m| m.1.is_some()).count();
+    assert!(wrong <= 10, "{wrong} wrong names");
+    assert!(
+        misses.len() * 100 < files.len() * 3,
+        "{} misses",
+        misses.len()
+    );
+}
+
+/// Most vanilla response fragments are `GetOwningQuest().SetStage(n)`:
+/// saying such a response moves its quest.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_vanilla_end_fragment_sets_its_quests_stage() {
+    let Some(mut g) = new_game() else { return };
+    let info = GlobalFormId::new(0, 0x0001_3629);
+    let topic = g
+        .world
+        .topics_with_infos()
+        .into_iter()
+        .find(|t| g.world.topic_infos(*t).contains(&info))
+        .expect("topic");
+    let quest = g.rt.dialogue_topic_quest(topic).expect("quest");
+    let stage = |g: &mut Game| {
+        let q = ObjRef::new(form_handle(quest), "Quest");
+        let id = g.rt.vm_mut().call_method(q, "GetCurrentStageID", vec![]);
+        g.rt.run_ops(1_000_000);
+        match g.rt.vm_mut().take_result(id) {
+            Some(Value::Int(s)) => s,
+            _ => -1,
+        }
+    };
+    let before = stage(&mut g);
+    let line = DialogueLine {
+        info,
+        topic,
+        speaker: g.actor("Hulda"),
+        responses: Vec::new(),
+        goodbye: false,
+    };
+    g.rt.dialogue_line_ended(&line);
+    g.rt.run_ops(1_000_000);
+    let after = stage(&mut g);
+    eprintln!(
+        "{} ({}): stage {before} -> {after}",
+        g.edid(quest),
+        g.edid(topic)
+    );
+    assert!(after > before, "the end fragment set no stage");
+}

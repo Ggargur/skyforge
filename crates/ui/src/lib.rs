@@ -13,10 +13,12 @@
 //!   blending it over the frame.
 //! - [`hud`] and [`message_box`]: the HUD (meters, compass, crosshair,
 //!   activate prompt, notifications) and Papyrus message boxes.
-//! - [`layer`]: both over a game frame, with input routing and timing.
+//! - [`dialogue_menu`]: the speaker's subtitle and the player's topics.
+//! - [`layer`]: all three over a game frame, with input routing and timing.
 
 pub mod assets;
 pub mod bridge;
+pub mod dialogue_menu;
 pub mod fonts;
 pub mod gpu;
 pub mod hud;
@@ -26,6 +28,7 @@ pub mod message_box;
 pub mod patch;
 
 pub use assets::UiAssets;
+pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
 pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};

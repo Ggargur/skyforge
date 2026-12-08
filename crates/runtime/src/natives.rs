@@ -537,6 +537,10 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "GetCurrentLocation"),
     ("ObjectReference", "GetLinkedRef"),
     ("ObjectReference", "GetParentCell"),
+    ("Topic", "Add"),
+    ("TopicInfo", "GetOwningQuest"),
+    ("ObjectReference", "Say"),
+    ("Actor", "IsInDialogueWithPlayer"),
     ("Actor", "GetCurrentPackage"),
     ("Actor", "EvaluatePackage"),
     ("Location", "IsChild"),
@@ -707,6 +711,10 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
 
 fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
+        ("Topic", "Add") => crate::dialogue::topic_add,
+        ("TopicInfo", "GetOwningQuest") => crate::dialogue::info_owning_quest,
+        ("ObjectReference", "Say") => crate::dialogue::say,
+        ("Actor", "IsInDialogueWithPlayer") => crate::dialogue::is_in_dialogue_with_player,
         ("Form", "GetFormID") => get_form_id,
         ("Form", "HasKeyword") => has_keyword,
         ("Form" | "Alias", "RegisterForUpdate") => update_every,

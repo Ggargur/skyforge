@@ -146,6 +146,8 @@ the mouse.
 | `--quickload-at <N>` | Press F9 at frame N |
 | `--door-at <N>` | Go through the nearest load door at frame N |
 | `--ui-message <TEXT>` | Show a message box once the menus are up |
+| `--talk-to <FORM ID>` | Talk to this actor reference (hex, as the log's `activate` lines show it) once scripts and menus are up |
+| `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 
