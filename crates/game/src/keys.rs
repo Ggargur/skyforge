@@ -25,16 +25,18 @@ pub enum KeyAction {
     /// F9: load the quicksave.
     QuickLoad,
     /// Swing at whoever stands in front (R; T for a power attack). With
-    /// a bow in hand R draws it.
+    /// a bow in hand R draws it; with a spell or a staff it casts.
     Attack {
         power: bool,
     },
-    /// R let go: the drawn bow shoots.
+    /// R let go: the drawn bow shoots, the charged spell goes.
     AttackRelease,
-    /// Q held (true) or let go: the block.
+    /// Q held (true) or let go: the block, or the left hand's spell.
     Block(bool),
     /// X: change to the next weapon carried.
     NextWeapon,
+    /// Z: put the next spell known in the right hand.
+    NextSpell,
     Exit,
 }
 
@@ -88,6 +90,7 @@ pub fn apply_key(
         KeyCode::KeyQ if once => return KeyAction::Block(true),
         KeyCode::KeyQ if !pressed => return KeyAction::Block(false),
         KeyCode::KeyX if once => return KeyAction::NextWeapon,
+        KeyCode::KeyZ if once => return KeyAction::NextSpell,
         KeyCode::KeyT if once => return KeyAction::Attack { power: true },
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
@@ -161,6 +164,7 @@ mod tests {
             KeyAction::Block(false)
         );
         assert_eq!(press(&mut i, KeyCode::KeyX, true), KeyAction::NextWeapon);
+        assert_eq!(press(&mut i, KeyCode::KeyZ, true), KeyAction::NextSpell);
     }
 
     #[test]

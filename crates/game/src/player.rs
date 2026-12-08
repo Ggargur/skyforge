@@ -44,6 +44,15 @@ pub enum Act {
     Meet,
     /// Toggle the torch light (smoke runs in dark places).
     Torch,
+    /// Start casting the right hand's spell (or the staff).
+    Cast,
+    /// Let it go.
+    Release,
+    /// The same with the left hand's spell.
+    CastLeft,
+    ReleaseLeft,
+    /// Put the next spell known in the right hand.
+    Spell,
 }
 
 impl std::str::FromStr for Act {
@@ -62,10 +71,15 @@ impl std::str::FromStr for Act {
             "provoke" => Act::Provoke,
             "meet" => Act::Meet,
             "torch" => Act::Torch,
+            "cast" => Act::Cast,
+            "release" => Act::Release,
+            "castleft" => Act::CastLeft,
+            "releaseleft" => Act::ReleaseLeft,
+            "spell" => Act::Spell,
             _ => {
                 return Err(format!(
                     "`{s}`: not one of attack, power, block, unblock, draw, loose, weapon, face, \
-                     provoke, meet, torch"
+                     provoke, meet, torch, cast, release, castleft, releaseleft, spell"
                 ));
             }
         })
@@ -307,6 +321,11 @@ mod tests {
             ("provoke", Act::Provoke),
             ("meet", Act::Meet),
             ("torch", Act::Torch),
+            ("cast", Act::Cast),
+            ("Release", Act::Release),
+            ("castleft", Act::CastLeft),
+            ("releaseleft", Act::ReleaseLeft),
+            ("spell", Act::Spell),
         ] {
             assert_eq!(parse_act(&format!("7:{name}")), Ok((7, act)));
         }
