@@ -162,6 +162,8 @@ impl Runtime {
         state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
         state.magic =
             crate::magic::MagicData::new(crate::magic::MagicSettings::from_world(&state.world));
+        state.crime =
+            crate::crime::CrimeData::new(crate::crime::CrimeGold::from_world(&state.world));
         let shared = Arc::new(Mutex::new(state));
         natives::register(&mut vm, &shared);
         // The player has no record to read a type from; a missing `Actor`
@@ -1353,6 +1355,192 @@ impl Runtime {
     /// player, and taken by it.
     pub fn set_magic_difficulty(&mut self, by_player: f32, to_player: f32) {
         lock(&self.shared).set_magic_difficulty(by_player, to_player)
+    }
+
+    // --------------------------------------------------------------- perks
+
+    /// A perk ([`crate::perks`]).
+    pub fn perk(&self, id: GlobalFormId) -> Option<Arc<crate::perks::PerkDef>> {
+        lock(&self.shared).perk(id)
+    }
+
+    /// The first perk with this editor id (reads them all once).
+    pub fn find_perk(&self, edid: &str) -> Option<GlobalFormId> {
+        lock(&self.shared).find_perk(edid)
+    }
+
+    /// `AddPerk`; false when it is not a perk or the actor has it.
+    pub fn add_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        lock(&self.shared).add_perk(actor, perk)
+    }
+
+    pub fn remove_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        lock(&self.shared).remove_perk(actor, perk)
+    }
+
+    pub fn has_perk(&self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        lock(&self.shared).has_perk(actor, perk)
+    }
+
+    /// `value` after the entry point effects of `owner`'s perks whose
+    /// conditions hold for `tabs` (the forms the entry point's second and
+    /// third condition tabs run on).
+    pub fn perk_value(
+        &self,
+        owner: GlobalFormId,
+        entry_point: u8,
+        value: f32,
+        tabs: crate::perks::PerkTabs,
+    ) -> f32 {
+        lock(&self.shared).perk_value(owner, entry_point, value, tabs)
+    }
+
+    /// The spells `owner`'s perks apply at an entry point ("Apply Combat
+    /// Hit Spell"...).
+    pub fn perk_spells(
+        &self,
+        owner: GlobalFormId,
+        entry_point: u8,
+        tabs: crate::perks::PerkTabs,
+    ) -> Vec<GlobalFormId> {
+        lock(&self.shared).perk_spells(owner, entry_point, tabs)
+    }
+
+    // --------------------------------------------------- sneaking, crime
+
+    /// The game says who sneaks, blocks and has detected whom; conditions
+    /// and scripts read it back (`IsSneaking`, `GetDetected`...).
+    pub fn set_sneaking(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).set_sneaking(actor, on)
+    }
+
+    pub fn is_sneaking(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_sneaking(actor)
+    }
+
+    pub fn set_blocking(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).set_blocking(actor, on)
+    }
+
+    pub fn set_detected(&mut self, detector: GlobalFormId, target: GlobalFormId, on: bool) {
+        lock(&self.shared).set_detected(detector, target, on)
+    }
+
+    pub fn detects(&self, detector: GlobalFormId, target: GlobalFormId) -> bool {
+        lock(&self.shared).detects(detector, target)
+    }
+
+    /// An actor left the loaded area: what it detected is forgotten.
+    pub fn forget_detection(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).forget_detection(actor)
+    }
+
+    /// Whether the player is where it may not be.
+    pub fn set_trespassing(&mut self, on: bool) {
+        lock(&self.shared).set_trespassing(on)
+    }
+
+    /// A crime faction's data ([`crate::crime`]).
+    pub fn crime_faction(&self, id: GlobalFormId) -> Option<Arc<crate::crime::CrimeFaction>> {
+        lock(&self.shared).crime_faction_def(id)
+    }
+
+    /// `SetCrimeFaction`.
+    pub fn set_crime_faction(&mut self, actor: GlobalFormId, faction: Option<GlobalFormId>) {
+        if let Some(r) = lock(&self.shared).reference(actor) {
+            r.crime_faction = faction;
+        }
+    }
+
+    /// `AddToFaction`.
+    pub fn add_to_faction(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> bool {
+        lock(&self.shared).add_to_faction(actor, faction)
+    }
+
+    /// The crime faction of an actor (`SetCrimeFaction`, else its base's).
+    pub fn actor_crime_faction(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).actor_crime_faction(actor)
+    }
+
+    pub fn is_guard(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_guard(actor)
+    }
+
+    /// The first faction with this editor id.
+    pub fn find_faction(&self, edid: &str) -> Option<GlobalFormId> {
+        lock(&self.shared).find_faction(edid)
+    }
+
+    /// The player's bounty with a faction.
+    pub fn crime_gold(&self, faction: GlobalFormId) -> crate::crime::Bounty {
+        lock(&self.shared).crime_gold(faction)
+    }
+
+    /// Every bounty the player has, sorted by faction.
+    pub fn bounties(&self) -> Vec<(GlobalFormId, crate::crime::Bounty)> {
+        lock(&self.shared).bounties()
+    }
+
+    pub fn mod_crime_gold(&mut self, faction: GlobalFormId, amount: i32, violent: bool) -> bool {
+        lock(&self.shared).mod_crime_gold(faction, amount, violent)
+    }
+
+    /// The player committed a crime against `victim` that `witnesses`
+    /// saw; the faction and the gold added to its bounty.
+    pub fn commit_crime(
+        &mut self,
+        kind: crate::crime::CrimeKind,
+        victim: GlobalFormId,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
+        lock(&self.shared).commit_crime(kind, victim, witnesses)
+    }
+
+    /// Like [`Runtime::commit_crime`], against a faction (trespass).
+    pub fn commit_crime_with(
+        &mut self,
+        kind: crate::crime::CrimeKind,
+        faction: GlobalFormId,
+        victim: Option<GlobalFormId>,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
+        lock(&self.shared).commit_crime_with(kind, faction, victim, witnesses)
+    }
+
+    pub fn can_pay_crime_gold(&self, faction: GlobalFormId) -> bool {
+        lock(&self.shared).can_pay_crime_gold(faction)
+    }
+
+    /// The player pays its bounty; the gold paid.
+    pub fn pay_crime_gold(&mut self, faction: GlobalFormId) -> u32 {
+        lock(&self.shared).pay_crime_gold(faction)
+    }
+
+    pub fn send_player_to_jail(&mut self, faction: GlobalFormId) {
+        lock(&self.shared).send_player_to_jail(faction)
+    }
+
+    /// The player refuses arrest by `guard`'s faction.
+    pub fn resist_arrest(&mut self, guard: GlobalFormId) {
+        lock(&self.shared).resist_arrest(guard)
+    }
+
+    pub fn resists_arrest(&self, faction: GlobalFormId) -> bool {
+        lock(&self.shared).resists_arrest(faction)
+    }
+
+    /// The player attacked `actor` first: it may defend itself.
+    pub fn note_assaulted(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).note_assaulted(actor)
+    }
+
+    pub fn was_assaulted(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).was_assaulted(actor)
+    }
+
+    /// What happened to the player's bounties since the last call.
+    pub fn take_crime_events(&mut self) -> Vec<crate::crime::CrimeEvent> {
+        lock(&self.shared).take_crime_events()
     }
 
     /// Whether an essential actor is down.

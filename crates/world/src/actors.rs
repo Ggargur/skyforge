@@ -180,6 +180,10 @@ pub struct NpcInfo {
     pub combat_style: Option<GlobalFormId>,
     /// `SPLO`: the spells, powers and abilities it has.
     pub spells: Vec<GlobalFormId>,
+    /// `PRKR`: its perks, with the rank of each.
+    pub perks: Vec<(GlobalFormId, u8)>,
+    /// `CRIF`: its crime faction.
+    pub crime_faction: Option<GlobalFormId>,
 }
 
 /// A `RACE`, reduced.
@@ -1277,6 +1281,12 @@ impl World<'_> {
                             .collect(),
                         combat_style: n.combat_style.and_then(resolve),
                         spells: spells(),
+                        perks: n
+                            .perks
+                            .iter()
+                            .filter_map(|&(p, rank)| Some((resolve(p)?, rank)))
+                            .collect(),
+                        crime_faction: n.crime_faction.and_then(resolve),
                     })
                 }
                 b"HDPT" => {

@@ -320,6 +320,8 @@ pub struct MagicItem {
     pub charge: f32,
     /// A staff's enchantment.
     pub staff: bool,
+    /// `SPIT`: the perk that halves its cost (Novice Destruction...).
+    pub casting_perk: Option<GlobalFormId>,
     pub effects: Vec<ItemEffect>,
 }
 
@@ -825,6 +827,7 @@ impl State {
                 range: 0.0,
                 charge: 0.0,
                 staff: false,
+                casting_perk: None,
                 effects: Vec::new(),
             };
             let spit = |item: &mut MagicItem, d: sky_records::magic::SpellData| {
@@ -836,6 +839,7 @@ impl State {
                 item.delivery = d.delivery;
                 item.charge_time = finite(d.charge_time).min(60.0);
                 item.range = finite(d.range);
+                item.casting_perk = res(d.half_cost_perk);
             };
             Ok::<_, sky_records::DecodeError>(match &info.signature.0 {
                 b"SPEL" => {
@@ -1033,7 +1037,16 @@ impl State {
         } else {
             1.0 - s.npc_cost_mult * (skill / 100.0).min(1.0).powf(s.npc_cost_scale)
         };
-        base * share.clamp(0.0, 1.0)
+        // The caster's perks: the school's novice to master perks halve
+        // it, and fortify enchantments scale it by an actor value.
+        let cost = base * share.clamp(0.0, 1.0);
+        self.perk_value(
+            caster,
+            sky_records::perk::entry_point::MOD_SPELL_COST,
+            cost,
+            [Some(item.id), None],
+        )
+        .max(0.0)
     }
 
     /// Takes `amount` magicka from `caster` when it has that much;
@@ -1190,6 +1203,15 @@ impl State {
         for spell in self.actor_spells(actor) {
             self.apply_ability(actor, spell);
         }
+        // What its perks give: an actor has them from its record, where
+        // nothing added them one by one.
+        for spell in self.perk_abilities(actor) {
+            if self.actor_state(actor).is_some_and(|a| {
+                a.spells.len() < crate::actors::MAX_ENTRIES && a.spells.insert(spell)
+            }) {
+                self.apply_ability(actor, spell);
+            }
+        }
     }
 
     /// Applies `spell` to `actor` when it is an ability.
@@ -1324,6 +1346,37 @@ impl State {
         }
     }
 
+    /// An effect's magnitude and duration after the caster's perks on
+    /// what its spells do ("Mod Spell Magnitude", "Mod Spell Duration")
+    /// and the target's on what reaches it ("Mod Incoming Spell
+    /// Magnitude", "Mod Incoming Spell Duration"). Abilities and what is
+    /// not a spell are left alone.
+    /// TODO(unverified): the tabs of the incoming entry points are taken
+    /// as the caster and the spell.
+    fn perked_effect(
+        &mut self,
+        c: &Cast<'_>,
+        magnitude: f32,
+        duration: f32,
+        ability: bool,
+    ) -> (f32, f32) {
+        use sky_records::perk::entry_point as ep;
+        if ability || c.item.kind != MagicKind::Spell {
+            return (magnitude, duration);
+        }
+        let (mut m, mut d) = (magnitude, duration);
+        let spell = Some(c.item.id);
+        if let Some(caster) = c.caster {
+            let tabs = [spell, Some(c.target)];
+            m = self.perk_value(caster, ep::MOD_SPELL_MAGNITUDE, m, tabs);
+            d = self.perk_value(caster, ep::MOD_SPELL_DURATION, d, tabs);
+        }
+        let tabs = [c.caster, spell];
+        m = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_MAGNITUDE, m, tabs);
+        d = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_DURATION, d, tabs);
+        (m.max(0.0), d.max(0.0))
+    }
+
     /// Whether `conds` hold for an effect on `target` by `caster`.
     fn conditions_pass(
         &mut self,
@@ -1450,17 +1503,21 @@ impl State {
                 continue;
             }
             let no_magnitude = def.flags & MGEF_NO_MAGNITUDE != 0 || !def.modifies();
+            // The perks of the caster (Augmented Flames) and of the
+            // target on a spell's strength and length.
+            let (base_magnitude, base_duration) =
+                self.perked_effect(&c, e.magnitude, e.duration as f32, ability);
             let magnitude = if no_magnitude {
-                e.magnitude
+                base_magnitude
             } else {
-                e.magnitude * factor
+                base_magnitude * factor
             };
             let seconds = if def.flags & MGEF_NO_DURATION != 0 {
                 0.0
             } else if no_magnitude {
-                e.duration as f32 * factor
+                base_duration * factor
             } else {
-                e.duration as f32
+                base_duration
             };
             let constant = c.item.casting == casting::CONSTANT_EFFECT || ability;
             let duration = if constant {

@@ -1,0 +1,195 @@
+//! Perks and crime factions over the vanilla masters. Run with
+//! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test perks_real -- --ignored --nocapture`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{MemoryLog, MemorySource};
+use sky_records::perk::entry_point as ep;
+use sky_runtime::Runtime;
+use sky_world::World;
+
+const MASTERS: [&str; 5] = [
+    "Skyrim.esm",
+    "Update.esm",
+    "Dawnguard.esm",
+    "HearthFires.esm",
+    "Dragonborn.esm",
+];
+
+// Skyrim.esm forms (UESP's item pages).
+const IRON_SWORD: u32 = 0x12EB7;
+const IRON_DAGGER: u32 = 0x1397E;
+const IRON_GREATSWORD: u32 = 0x1359D;
+const LONG_BOW: u32 = 0x3B562;
+const IRON_ARMOR: u32 = 0x12E49;
+const HIDE_ARMOR: u32 = 0x13911;
+
+fn runtime() -> Option<Runtime> {
+    let dir = std::env::var_os("SKYRIM_DATA").map(PathBuf::from)?;
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    Some(Runtime::new(
+        world,
+        MemorySource::default(),
+        MemoryLog::default(),
+    ))
+}
+
+fn sk(local: u32) -> GlobalFormId {
+    GlobalFormId::new(0, local)
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+fn give(rt: &mut Runtime, edid: &str) -> GlobalFormId {
+    let perk = rt.find_perk(edid).unwrap_or_else(|| panic!("no {edid}"));
+    let player = rt.player();
+    assert!(rt.add_perk(player, perk), "{edid}");
+    perk
+}
+
+#[test]
+#[ignore]
+fn vanilla_perks_do_what_the_game_says() {
+    let Some(mut rt) = runtime() else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let player = rt.player();
+    let t = Instant::now();
+    assert!(rt.find_perk("Armsman00").is_some());
+    eprintln!("perks indexed by name in {:?}", t.elapsed());
+
+    let hit = |rt: &Runtime, weapon: u32| {
+        rt.perk_value(
+            player,
+            ep::MOD_ATTACK_DAMAGE,
+            10.0,
+            [Some(sk(weapon)), None],
+        )
+    };
+    assert!(near(hit(&rt, IRON_SWORD), 10.0));
+
+    // Armsman: one-handed weapons do 20% more damage, 40% at rank 2.
+    give(&mut rt, "Armsman00");
+    assert!(near(hit(&rt, IRON_SWORD), 12.0), "{}", hit(&rt, IRON_SWORD));
+    assert!(near(hit(&rt, IRON_DAGGER), 12.0));
+    assert!(near(hit(&rt, IRON_GREATSWORD), 10.0));
+    assert!(near(hit(&rt, LONG_BOW), 10.0));
+    give(&mut rt, "Armsman20");
+    assert!(near(hit(&rt, IRON_SWORD), 14.0), "{}", hit(&rt, IRON_SWORD));
+
+    // Overdraw: bows do 20% more damage.
+    give(&mut rt, "Overdraw00");
+    assert!(near(hit(&rt, LONG_BOW), 12.0), "{}", hit(&rt, LONG_BOW));
+    assert!(near(hit(&rt, IRON_GREATSWORD), 10.0));
+
+    // Juggernaut: heavy armor is rated 20% higher.
+    let armor = |rt: &Runtime, piece: u32| {
+        rt.perk_value(player, ep::MOD_ARMOR_RATING, 100.0, [Some(sk(piece)), None])
+    };
+    give(&mut rt, "Juggernaut00");
+    assert!(
+        near(armor(&rt, IRON_ARMOR), 120.0),
+        "{}",
+        armor(&rt, IRON_ARMOR)
+    );
+    assert!(
+        near(armor(&rt, HIDE_ARMOR), 100.0),
+        "{}",
+        armor(&rt, HIDE_ARMOR)
+    );
+
+    // Shield Wall: the record's first rank multiplies what a block stops
+    // by 1.1 (its description says 20%: xEdit shows 1.1 too).
+    give(&mut rt, "ShieldWall00");
+    rt.set_blocking(player, true);
+    let blocked = rt.perk_value(player, ep::MOD_PERCENT_BLOCKED, 0.5, [None, None]);
+    assert!(near(blocked, 0.55), "{blocked}");
+
+    // Novice Destruction: novice spells of the school cost half.
+    let flames = rt.find_magic_item("Flames").expect("Flames");
+    let healing = rt.find_magic_item("Healing").expect("Healing");
+    let (a, b) = (
+        rt.spell_cost(player, &flames),
+        rt.spell_cost(player, &healing),
+    );
+    give(&mut rt, "DestructionNovice00");
+    assert!(near(rt.spell_cost(player, &flames), a * 0.5));
+    assert!(near(rt.spell_cost(player, &healing), b));
+
+    // Sneak attacks: one-handed x3 becomes x6 with Backstab, daggers x15
+    // with Assassin's Blade; bows x2 become x3 with Deadly Aim.
+    let sneak = |rt: &Runtime, weapon: u32, base: f32| {
+        rt.perk_value(
+            player,
+            ep::MOD_SNEAK_ATTACK_MULT,
+            base,
+            [Some(sk(weapon)), None],
+        )
+    };
+    assert!(near(sneak(&rt, IRON_SWORD, 3.0), 3.0));
+    give(&mut rt, "Backstab");
+    assert!(
+        near(sneak(&rt, IRON_SWORD, 3.0), 6.0),
+        "{}",
+        sneak(&rt, IRON_SWORD, 3.0)
+    );
+    assert!(near(sneak(&rt, LONG_BOW, 2.0), 2.0));
+    give(&mut rt, "DeadlyAim");
+    assert!(
+        near(sneak(&rt, LONG_BOW, 2.0), 3.0),
+        "{}",
+        sneak(&rt, LONG_BOW, 2.0)
+    );
+    give(&mut rt, "AssassinsBlade");
+    assert!(
+        near(sneak(&rt, IRON_DAGGER, 3.0), 15.0),
+        "{}",
+        sneak(&rt, IRON_DAGGER, 3.0)
+    );
+    assert!(near(sneak(&rt, IRON_SWORD, 3.0), 6.0));
+
+    // Stealth: harder to detect while sneaking.
+    give(&mut rt, "Stealth00");
+    rt.set_sneaking(player, true);
+    let skill = rt.perk_value(player, ep::MOD_DETECTION_SNEAK_SKILL, 15.0, [None, None]);
+    eprintln!("Stealth00: sneak skill 15 -> {skill}");
+    assert!(skill > 15.0, "{skill}");
+
+    // Costs: an entry point of an actor with a dozen perks.
+    let t = Instant::now();
+    for _ in 0..10_000 {
+        hit(&rt, IRON_SWORD);
+    }
+    let each = t.elapsed() / 10_000;
+    eprintln!("perk_value with conditions: {each:?}");
+    assert!(each.as_micros() < 200, "{each:?}");
+    assert_eq!(rt.data_errors(), Vec::<String>::new());
+}
+
+#[test]
+#[ignore]
+fn the_holds_crime_factions() {
+    let Some(mut rt) = runtime() else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let t = Instant::now();
+    let whiterun = rt.find_faction("CrimeFactionWhiterun").expect("faction");
+    eprintln!("faction found by name in {:?}", t.elapsed());
+    let f = rt.crime_faction(whiterun).expect("crime faction");
+    assert!(f.tracks_crime() && f.arrest && f.attack_on_sight);
+    assert!(f.gold.is_none(), "uses the game settings");
+    assert!(f.jail_marker.is_some());
+    assert!(rt.find_faction("IsGuardFaction").is_some());
+    // The values the game settings give: 40 for assault, 1000 for
+    // murder (Update.esm and the engine's defaults).
+    assert!(rt.mod_crime_gold(whiterun, 40, true));
+    assert_eq!(rt.crime_gold(whiterun).total(), 40);
+    assert_eq!(rt.data_errors(), Vec::<String>::new());
+}

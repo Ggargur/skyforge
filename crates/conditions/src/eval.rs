@@ -200,6 +200,58 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    fn is_sneaking(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// Whether `detector` has detected `target`.
+    fn detects(&mut self, detector: GlobalFormId, target: GlobalFormId) -> bool {
+        false
+    }
+    /// The skill (actor value index) a weapon uses; None for a form
+    /// that is not a weapon.
+    fn weapon_skill(&mut self, weapon: GlobalFormId) -> Option<i32> {
+        None
+    }
+    /// The school (actor value index) of a spell's costliest effect.
+    fn spell_skill(&mut self, spell: GlobalFormId) -> Option<i32> {
+        None
+    }
+    /// Whether one of a spell's effects has the keyword.
+    fn spell_has_keyword(&mut self, spell: GlobalFormId, keyword: GlobalFormId) -> bool {
+        false
+    }
+    /// The perk that halves a spell's cost (`SPIT`).
+    fn spell_casting_perk(&mut self, spell: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    /// Whether something the actor wears has the keyword.
+    fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
+        false
+    }
+    fn has_magic_effect(&mut self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
+        false
+    }
+    /// `GetActorValuePercent`: 0 to 1.
+    fn actor_value_percent(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        None
+    }
+    fn is_guard(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// The player's bounty with `faction`: all of it (`kind` 0), for
+    /// violent crimes (1) or for the others (2).
+    fn crime_gold(&mut self, faction: GlobalFormId, kind: u8) -> f32 {
+        0.0
+    }
+    fn crime_faction(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        None
+    }
+    fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
 }
 
 /// The subject and target of an evaluation.
@@ -220,9 +272,10 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 32, 35, 46, 47, 50, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 130, 131, 136,
-    161, 249, 263, 264, 277, 286, 289, 300, 310, 359, 360, 365, 372, 403, 426, 448, 453, 459, 543,
-    560, 561, 562, 563, 565, 566, 567, 580, 590, 605, 606, 610, 629, 641, 700,
+    1, 14, 32, 35, 45, 46, 47, 50, 56, 58, 59, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 109, 125,
+    130, 131, 136, 145, 152, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310, 359, 360, 365, 372,
+    375, 376, 403, 426, 448, 453, 459, 543, 560, 561, 562, 563, 565, 566, 567, 569, 580, 590, 605,
+    606, 610, 629, 640, 641, 682, 693, 696, 700, 713,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -436,8 +489,51 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         },
         // Drawing a weapon is not modelled apart from fighting.
         263 => on_ref(q, &|q, s| b(q.in_combat(s))),
-        // Nobody sneaks yet.
-        286 => 0.0,
+        286 => on_ref(q, &|q, s| b(q.is_sneaking(s))),
+        569 => on_ref(q, &|q, s| b(q.is_blocking(s))),
+        // GetDetected: the subject has detected the actor named.
+        // TODO(unverified): the direction, taken from the function's
+        // description for the older games.
+        45 => b(match (on, reference(p1, q)) {
+            (Some(s), Some(r)) => q.detects(s, r),
+            _ => false,
+        }),
+        109 => b(on
+            .and_then(|s| q.weapon_skill(s))
+            .is_some_and(|skill| skill == number(p1))),
+        696 => b(on
+            .and_then(|s| q.spell_skill(s))
+            .is_some_and(|skill| skill == number(p1))),
+        693 => match form(p1) {
+            Some(k) => on_ref(q, &|q, s| b(q.spell_has_keyword(s, k))),
+            None => 0.0,
+        },
+        713 => {
+            let perk = form(p1);
+            b(perk.is_some() && on.and_then(|s| q.spell_casting_perk(s)) == perk)
+        }
+        682 => match form(p1) {
+            Some(k) => on_ref(q, &|q, s| b(q.worn_has_keyword(s, k))),
+            None => 0.0,
+        },
+        214 => match form(p1) {
+            Some(e) => on_ref(q, &|q, s| b(q.has_magic_effect(s, e))),
+            None => 0.0,
+        },
+        640 => match on {
+            Some(s) => q.actor_value_percent(s, number(p1))?,
+            None => 0.0,
+        },
+        125 => on_ref(q, &|q, s| b(q.is_guard(s))),
+        145 => on_ref(q, &|q, s| b(q.is_trespassing(s))),
+        152 => {
+            let faction = form(p1);
+            b(faction.is_some() && on.and_then(|s| q.crime_faction(s)) == faction)
+        }
+        // The player's bounty with a faction, whoever the subject is.
+        459 => form(p1).map_or(0.0, |f| q.crime_gold(f, 0)),
+        375 => form(p1).map_or(0.0, |f| q.crime_gold(f, 1)),
+        376 => form(p1).map_or(0.0, |f| q.crime_gold(f, 2)),
         289 => on_ref(q, &|q, s| b(q.in_combat(s))),
         300 => on_ref(q, &|q, s| b(q.is_in_interior(s))),
         310 => b(match (on.and_then(|s| q.worldspace(s)), form(p1)) {
@@ -462,8 +558,8 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
             Some(perk) => on_ref(q, &|q, s| b(q.has_perk(s, perk))),
             None => 0.0,
         },
-        // No followers, bounties, scenes or summons yet.
-        453 | 459 | 590 | 700 => 0.0,
+        // No followers, scenes or summons yet.
+        453 | 590 | 700 => 0.0,
         580 => on_ref(q, &|q, s| b(q.is_bleeding_out(s))),
         606 => match (form(p1), form(p2)) {
             (Some(l), Some(k)) => q.keyword_data(l, k),

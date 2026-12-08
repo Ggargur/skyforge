@@ -125,7 +125,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Weather", "GetSkyMode") => get_sky_mode,
         ("Weather", "FindWeather") => find_weather,
         ("Weather", "GetClassification") => get_classification,
-        _ => return None,
+        _ => return crate::natives_crime::function(class, name),
     })
 }
 

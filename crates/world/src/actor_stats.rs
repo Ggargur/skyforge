@@ -88,6 +88,12 @@ pub struct BaseStats {
     /// The spells, powers and abilities it has: its own (`SPLO` of the
     /// NPC the "Use Spell List" template flag names), then its race's.
     pub spells: Vec<GlobalFormId>,
+    /// Its perks (`PRKR` of the same NPC: the Creation Kit lists perks
+    /// on the spell list's tab).
+    pub perks: Vec<GlobalFormId>,
+    /// Its crime faction (`CRIF` of the NPC the "Use Factions" flag
+    /// names).
+    pub crime_faction: Option<GlobalFormId>,
 }
 
 /// An `ACBS` level: the level field, or with [`ACBS_PC_LEVEL_MULT`] the
@@ -159,6 +165,7 @@ pub fn base_stats(
     let (_, ai_npc) = template_source(db, base, template_flags::AI_DATA, seed)?;
     let (_, faction_npc) = template_source(db, base, template_flags::FACTIONS, seed)?;
     let (_, spell_npc) = template_source(db, base, template_flags::SPELL_LIST, seed)?;
+    let perks = spell_npc.perks.iter().map(|&(p, _)| p).collect();
     let mut spells = spell_npc.spells;
     if let Some(Form::Race(r)) = traits.race.and_then(|r| db.form(r)) {
         for s in r.spells {
@@ -222,9 +229,11 @@ pub fn base_stats(
         race: traits.race,
         class: stats_npc.class,
         combat_style: stats_npc.combat_style,
+        crime_faction: faction_npc.crime_faction,
         factions: faction_npc.factions,
         flags: acbs.flags,
         spells,
+        perks,
     })
 }
 

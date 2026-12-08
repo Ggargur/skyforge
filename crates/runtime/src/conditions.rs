@@ -175,6 +175,11 @@ pub(crate) fn actor_value_name(value: i32) -> Option<&'static str> {
         .copied()
 }
 
+/// The index of the actor value named `name` (canonical, lowercase).
+pub(crate) fn actor_value_index(name: &str) -> Option<i32> {
+    (0..78).find(|&i| actor_value_name(i) == Some(name))
+}
+
 impl Queries for StateQueries<'_> {
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         self.st.global(global)
@@ -299,7 +304,58 @@ impl Queries for StateQueries<'_> {
         self.st.has_spell(actor, spell).unwrap_or(false)
     }
     fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
-        self.st.actor_perks(actor).contains(&perk)
+        self.st.has_perk(actor, perk)
+    }
+    fn is_sneaking(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_sneaking(actor)
+    }
+    fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_blocking(actor)
+    }
+    fn detects(&mut self, detector: GlobalFormId, target: GlobalFormId) -> bool {
+        self.st.detects(detector, target)
+    }
+    fn weapon_skill(&mut self, weapon: GlobalFormId) -> Option<i32> {
+        self.st.weapon_skill(weapon)
+    }
+    fn spell_skill(&mut self, spell: GlobalFormId) -> Option<i32> {
+        let name = self.st.magic_item(spell)?.skill()?;
+        actor_value_index(name)
+    }
+    fn spell_has_keyword(&mut self, spell: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.st
+            .magic_item(spell)
+            .is_some_and(|i| i.effects.iter().any(|e| e.def.keywords.contains(&keyword)))
+    }
+    fn spell_casting_perk(&mut self, spell: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.magic_item(spell)?.casting_perk
+    }
+    fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.st.worn_has_keyword(actor, keyword)
+    }
+    fn has_magic_effect(&mut self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
+        self.st.has_magic_effect(actor, effect)
+    }
+    fn actor_value_percent(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        let name = actor_value_name(value)?;
+        self.st.av_percentage(actor, name)
+    }
+    fn is_guard(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_guard(actor)
+    }
+    fn crime_gold(&mut self, faction: GlobalFormId, kind: u8) -> f32 {
+        let b = self.st.crime_gold(faction);
+        (match kind {
+            1 => b.violent,
+            2 => b.nonviolent,
+            _ => b.total(),
+        }) as f32
+    }
+    fn crime_faction(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.st.actor_crime_faction(actor)
+    }
+    fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_trespassing(actor)
     }
     fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
         let name = actor_value_name(value)?;

@@ -21,15 +21,19 @@
 //! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
 //! attached where, `PlayAndWait` stacks, dialogue (the responses
-//! said and when, topics scripts added), and inventories (the player's
-//! items and what it has equipped, items the game gave other references).
+//! said and when, topics scripts added), inventories (the player's
+//! items and what it has equipped, items the game gave other references),
+//! and crime (the player's bounties, the crimes behind them with their
+//! witnesses, whose arrest it resists, whom it attacked first). Perks are
+//! part of an actor's state.
 //!
 //! What is not: `Debug` messages and sound requests nobody took yet,
 //! `StartCombat`/`StopCombat` requests the game has not taken, `OnHit` and
 //! `OnCombatStateChanged` events not sent yet, the conversation the
 //! player is in (a load ends it), `Say` requests nobody took, the
 //! counters ([`crate::RuntimeStats`], enable flips, unknown condition
-//! functions) and caches rebuilt on demand.
+//! functions), who sneaks, blocks and has detected whom (the game says so
+//! again every frame) and caches rebuilt on demand.
 //!
 //! On restore: nothing is loaded. References that were loaded wait (their
 //! update registrations are paused) until the host loads their cells
@@ -216,6 +220,8 @@ pub struct RuntimeSnapshot {
     pub inventories: Vec<InventorySnapshot>,
     /// The effects on actors, spells in hands, weapon charges.
     pub magic: crate::magic::MagicSnapshot,
+    /// The player's bounties and the crimes behind them.
+    pub crime: crate::crime::CrimeSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -390,8 +396,13 @@ impl Runtime {
             weather,
             inventories,
             magic,
+            // Records, and what is worked out from the actors' perks
+            // (the perks themselves are saved with the actors).
+            perks: _,
+            crime,
         } = &mut *guard;
         let magic = magic.snapshot();
+        let crime = crime.snapshot();
         let crate::inventory::Inventories {
             by_holder,
             // A counter for the host, not game state.
@@ -637,6 +648,7 @@ impl Runtime {
             weather: *weather,
             inventories,
             magic,
+            crime,
         }
     }
 
@@ -849,6 +861,8 @@ impl Runtime {
         st.inventories.revision = crate::inventory::next_revision();
 
         st.restore_magic(&snap.magic);
+        st.restore_crime(&snap.crime);
+        st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();
         // Script objects of effects that are gone are dropped after the
