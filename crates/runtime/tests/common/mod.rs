@@ -752,6 +752,21 @@ pub fn library() -> Vec<Script> {
             .func("", "UnPause", nat("None", &[]))
             .func("", "SetVolume", nat("None", &[f]))
             .func("", "SetFrequency", nat("None", &[f])),
+        Script::new("Weather")
+            .extends("Form")
+            .func("", "SetActive", nat("None", &[b, ("a", "Bool")]))
+            .func("", "ForceActive", nat("None", &[b]))
+            .func("", "GetClassification", nat("Int", &[]))
+            .func("", "ReleaseOverride", nat("None", &[]).global())
+            .func("", "GetCurrentWeather", nat("Weather", &[]).global())
+            .func("", "GetOutgoingWeather", nat("Weather", &[]).global())
+            .func(
+                "",
+                "GetCurrentWeatherTransition",
+                nat("Float", &[]).global(),
+            )
+            .func("", "GetSkyMode", nat("Int", &[]).global())
+            .func("", "FindWeather", nat("Weather", &[i]).global()),
     ]
 }
 

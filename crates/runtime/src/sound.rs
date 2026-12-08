@@ -210,7 +210,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("SoundCategory", "UnPause") => category_unpause,
         ("SoundCategory", "SetVolume") => category_set_volume,
         ("SoundCategory", "SetFrequency") => category_set_frequency,
-        _ => return None,
+        _ => return crate::weather::function(class, name),
     })
 }
 

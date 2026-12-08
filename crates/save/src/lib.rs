@@ -39,9 +39,11 @@
 //!   and `PLUG` (plugin names in load order at save time).
 //! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
 //!   (the runtime), `AVAL` (actor values and combat targets; a save
-//!   without it loads with every actor's values made from its records)
-//!   and `DLOG` (dialogue: responses said, topics added, actors talked
-//!   with; a save without it loads with nothing said).
+//!   without it loads with every actor's values made from its records),
+//!   `DLOG` (dialogue: responses said, topics added, actors talked
+//!   with; a save without it loads with nothing said)
+//!   and `SKY_` (the current and outgoing weather, the transition and the
+//!   override; a save without it lets the place pick a weather).
 //!
 //! # FormIDs
 //!
@@ -107,6 +109,7 @@ const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
 const AVAL_VERSION: u32 = 1;
 const DLOG_VERSION: u32 = 1;
+const SKY_VERSION: u32 = 1;
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,14 +176,35 @@ pub fn write(save: &SaveGame, order: &LoadOrder) -> Vec<u8> {
 
 /// [`write`] with the load order given as plugin names.
 pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
-    write_without(save, plugins, &[])
+    write_with_section_copies(save, plugins, &[])
 }
 
 /// [`write_with_plugins`] leaving out the optional sections in `skip`
-/// (`AVAL`, `DLOG`): what a build from before they existed wrote. For
-/// tests of reading such saves.
+/// (`AVAL`, `DLOG`, `SKY_`): what a build from before they existed
+/// wrote. For tests of reading such saves.
 #[doc(hidden)]
 pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec<u8> {
+    let copies: Vec<([u8; 4], usize)> = skip.iter().map(|t| (*t, 0)).collect();
+    write_with_section_copies(save, plugins, &copies)
+}
+
+/// [`write_with_plugins`] with `sky` copies of the `SKY_` section: for
+/// tests of saves from before the section and of malformed ones.
+#[doc(hidden)]
+pub fn write_with_sky_sections(save: &SaveGame, plugins: &[&str], sky: usize) -> Vec<u8> {
+    write_with_section_copies(save, plugins, &[(*b"SKY_", sky)])
+}
+
+/// [`write_with_plugins`] with the given number of copies of the
+/// optional sections named (`AVAL`, `DLOG`, `SKY_`; one of each
+/// otherwise): for tests of older and of malformed saves.
+#[doc(hidden)]
+pub fn write_with_section_copies(
+    save: &SaveGame,
+    plugins: &[&str],
+    copies: &[([u8; 4], usize)],
+) -> Vec<u8> {
+    let count = |tag: &[u8; 4]| copies.iter().find(|(t, _)| t == tag).map_or(1, |(_, n)| *n);
     let header = blob(|strings, out| {
         let mut w = Writer::new(strings);
         w.str(&save.info.description);
@@ -203,15 +227,20 @@ pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec
         let mut w = Writer::new(strings);
         sections::write_runtime(&mut w, &save.runtime);
         section(out, b"RUNT", RUNT_VERSION, &w.buf);
-        if !skip.contains(b"AVAL") {
+        for _ in 0..count(b"AVAL") {
             let mut w = Writer::new(strings);
             sections::write_actor_values(&mut w, &save.runtime);
             section(out, b"AVAL", AVAL_VERSION, &w.buf);
         }
-        if !skip.contains(b"DLOG") {
+        for _ in 0..count(b"DLOG") {
             let mut w = Writer::new(strings);
             sections::write_dialogue(&mut w, &save.runtime);
             section(out, b"DLOG", DLOG_VERSION, &w.buf);
+        }
+        for _ in 0..count(b"SKY_") {
+            let mut w = Writer::new(strings);
+            sections::write_weather(&mut w, &save.runtime);
+            section(out, b"SKY_", SKY_VERSION, &w.buf);
         }
     });
     let stored = lz4_flex::block::compress(&body);
@@ -262,6 +291,7 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut runtime_bytes = None;
     let mut aval_bytes = None;
     let mut dlog_bytes = None;
+    let mut sky_bytes = None;
     // One decoding budget for the whole body.
     let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
@@ -288,7 +318,18 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
             }
             b"DLOG" => {
                 check_version(&tag, version, DLOG_VERSION)?;
+                if dlog_bytes.is_some() {
+                    return Err(Error::Corrupt("two DLOG sections".into()));
+                }
                 dlog_bytes = Some(data);
+                continue;
+            }
+            b"SKY_" => {
+                check_version(&tag, version, SKY_VERSION)?;
+                if sky_bytes.is_some() {
+                    return Err(Error::Corrupt("two SKY_ sections".into()));
+                }
+                sky_bytes = Some(data);
                 continue;
             }
             _ => {
@@ -324,6 +365,14 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_dialogue(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
+    }
+    if let Some(data) = sky_bytes {
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_weather(&mut r, &mut runtime)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
     }

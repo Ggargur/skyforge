@@ -35,6 +35,7 @@ dropped and reported.
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;
+- the weather: current and outgoing, the transition, the script override;
 - the RNG state.
 
 Not everything is restored yet, and saving and loading can hitch (#101).

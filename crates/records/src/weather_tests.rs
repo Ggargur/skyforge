@@ -228,3 +228,54 @@ fn wthr_accepts_older_colour_tables_and_rejects_bad_sizes() {
         assert!(Wthr::decode(body(&bytes), false).is_err(), "{sig:?}");
     }
 }
+
+fn spgd_data(with_box: bool) -> Vec<u8> {
+    let mut d: Vec<u8> = [675.0f32, 0.0, 0.35, 2.0, 0.0, 0.0, 0.0]
+        .iter()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
+    d.extend(le32(&[4, 2, PRECIPITATION_RAIN]));
+    if with_box {
+        d.extend(le32(&[1300]));
+        d.extend(1.5f32.to_le_bytes());
+    }
+    d
+}
+
+#[test]
+fn precipitation_decodes_both_data_sizes_and_round_trips() {
+    let bytes = rec(
+        b"SPGD",
+        0x23C48,
+        &[
+            sub(b"EDID", &zs("RainParticles")),
+            sub(b"DATA", &spgd_data(true)),
+            sub(b"ICON", &zs("Effects\\FXRaindrops.dds")),
+        ],
+    );
+    let b = body(&bytes);
+    let p = Spgd::decode(b, false).expect("SPGD");
+    assert_eq!(p.edid, "RainParticles");
+    assert_eq!(p.texture.as_deref(), Some("Effects\\FXRaindrops.dds"));
+    let d = p.data.expect("DATA");
+    assert_eq!(d.gravity_velocity, 675.0);
+    assert_eq!(d.particle_size, [0.35, 2.0]);
+    assert_eq!((d.subtextures, d.kind), ([4, 2], PRECIPITATION_RAIN));
+    assert_eq!((d.box_size, d.particle_density), (Some(1300), Some(1.5)));
+    assert_eq!(p.subrecords_raw(), b.data());
+    assert!(matches!(
+        crate::decode(b, false).expect("decode"),
+        Some(Typed::Spgd(_))
+    ));
+
+    let old = rec(b"SPGD", 1, &[sub(b"DATA", &spgd_data(false))]);
+    let d = Spgd::decode(body(&old), false)
+        .expect("SPGD")
+        .data
+        .expect("DATA");
+    assert_eq!((d.box_size, d.particle_density), (None, None));
+    assert_eq!(d.kind, PRECIPITATION_RAIN);
+
+    let bad = rec(b"SPGD", 1, &[sub(b"DATA", &[0u8; 44])]);
+    assert!(Spgd::decode(body(&bad), false).is_err());
+}

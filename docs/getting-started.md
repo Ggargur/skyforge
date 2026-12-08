@@ -100,7 +100,10 @@ the mouse.
 | `--grids-to-load <N>` | 5 | Cells per side around the camera (the original's `uGridsToLoad`, odd) |
 | `--hour <0-24>` | 8 | Start hour (the original's `GameHour`) |
 | `--time-scale <N>` | 20 | Game seconds per real second (the original's `TimeScale`). 0 freezes the clock |
-| `--weather <EditorID>` | by chance | Weather for `--worldspace`, e.g. `SkyrimClear` |
+| `--weather <EditorID>` | by chance | Hold this weather, e.g. `SkyrimClear`. Without it the region and climate pick, and it changes over time |
+| `--weather-to <EditorID> --weather-at <frame>` | off | Debug: fade to a weather at a frame (`--weather-fast` accelerates it) |
+| `--grass-fade-distance <units>` | 7000 | Where grass starts to fade (`fGrassStartFadeDistance`) |
+| `--grass-size <units>` | 20 | Grass grid spacing (`iMinGrassSize`) |
 | `--fly` | off | Start flying |
 | `--threads <N>` | 4 | Loader threads per asset kind |
 
@@ -111,6 +114,7 @@ the mouse.
 | `--no-scripts` | No Papyrus. References show by their record flags only |
 | `--no-ai` | NPCs stand where their records place them |
 | `--no-lod` | Nothing is drawn beyond the loaded cells |
+| `--no-grass` | No grass on the landscape |
 | `--no-audio` | No sound device. Sound is still mixed, into nothing |
 | `--no-ui` | No HUD or menus. Notifications and message boxes are logged |
 | `--no-prefetch` | Load doors fade to black while the destination loads |

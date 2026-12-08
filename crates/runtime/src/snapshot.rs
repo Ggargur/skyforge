@@ -17,7 +17,8 @@
 //! combat targets), faction reactions, form list and
 //! leveled list contents, location keyword data, event registrations and
 //! inventory filters, update registrations and their clocks, the random
-//! generator, open user logs, queued runtime commands, running stage
+//! generator, the sky's weather (current, outgoing, transition, override,
+//! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
 //! attached where, `PlayAndWait` stacks, and dialogue (the responses
 //! said and when, topics scripts added).
@@ -197,6 +198,8 @@ pub struct RuntimeSnapshot {
     pub dialogue_added: Vec<GlobalFormId>,
     /// Actors the player talked with.
     pub dialogue_talked: Vec<GlobalFormId>,
+    /// The sky's weather: current, outgoing, transition, override.
+    pub weather: crate::weather::WeatherState,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -365,7 +368,14 @@ impl Runtime {
             three_d: _,
             loaded_refs,
             paused,
+            weather,
         } = &mut *guard;
+        let crate::weather::WeatherData {
+            state: weather,
+            // The host reports where the player is every frame.
+            sky_mode: _,
+            choices: _,
+        } = weather;
         let crate::conditions::Lookups {
             persistent: _,
             all_locations: _,
@@ -583,6 +593,7 @@ impl Runtime {
             dialogue_said,
             dialogue_added,
             dialogue_talked,
+            weather: *weather,
         }
     }
 
@@ -700,6 +711,22 @@ impl Runtime {
             .collect();
         st.clock_real = snap.clock_real;
         st.clock_game = snap.clock_game;
+        // A save is untrusted: a form that is not a weather is no weather.
+        let mut weather = snap.weather;
+        let is_weather = |st: &mut State, id: Option<GlobalFormId>| {
+            id.is_none_or(|id| st.form_type(id) == "Weather")
+        };
+        if !is_weather(st, weather.current) {
+            weather = crate::weather::WeatherState {
+                rng: weather.rng,
+                ..Default::default()
+            };
+        } else if !is_weather(st, weather.outgoing) {
+            weather.outgoing = None;
+            weather.transition = 1.0;
+            weather.accelerated = false;
+        }
+        st.weather.state = weather;
 
         st.actors.states = snap
             .actors

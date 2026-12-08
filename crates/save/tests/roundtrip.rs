@@ -399,9 +399,16 @@ fn a_save_without_dialogue_loads() {
     expected.dialogue_said.clear();
     expected.dialogue_talked.clear();
     assert_eq!(back.runtime, expected);
-    let (mut copy, _) = runtime_over(world);
+    let (mut copy, _) = runtime_over(world.clone());
     copy.restore(&back.runtime);
     assert!(!copy.dialogue_said(gid(LEVER)));
+
+    // Two `DLOG` sections are refused, as two `SKY_` are.
+    let two = sky_save::write_with_section_copies(&save, &names, &[(*b"DLOG", 2)]);
+    assert!(matches!(
+        sky_save::read(&two, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
 }
 
 /// A save without `AVAL` (an older build's) loads; the actor values are
@@ -591,4 +598,149 @@ fn a_suspended_play_and_wait_returns_after_a_load() {
         copy.vm_mut().take_result(id),
         Some(Value::Bool(true))
     ));
+}
+
+fn weather_plugin() -> Vec<u8> {
+    use sky_esp::testutil::{group, record, sub, zstr};
+    let wthr = |id: u32, name: &str| {
+        let mut body = sub(b"EDID", &zstr(name));
+        body.extend(sub(b"DATA", &[0u8; 19]));
+        record(b"WTHR", 0, id, &body)
+    };
+    let mut w = wthr(0x0100_0800, "TestClear");
+    w.extend(wthr(0x0100_0801, "TestRain"));
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    f.extend(group(*b"WTHR", 0, &w));
+    f
+}
+
+#[test]
+fn the_weather_mid_transition_round_trips() {
+    let files = || vec![("Test.esm", plugin()), ("Sky.esp", weather_plugin())];
+    let world = world_of(files());
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let (clear, rain) = (GlobalFormId::new(1, 0x800), GlobalFormId::new(1, 0x801));
+    let mut state = sky_runtime::WeatherState::default();
+    state.force_active(clear, false);
+    state.set_active(rain, true, true);
+    state.advance_transition(0.5, 125, 16.0);
+    rt.set_weather_state(state);
+    assert!(state.in_transition() && state.transition > 0.0);
+
+    let save = save_of(&mut rt);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    assert_eq!(back.runtime.weather, state);
+    round_trip(rt, world.clone());
+
+    // The weathers follow their plugin to another load-order position.
+    let mut moved = files();
+    moved.insert(1, ("Extra.esp", extra_plugin()));
+    let moved = world_of(moved);
+    let (back, _) = sky_save::read(&bytes, moved.load_order()).expect("read");
+    assert_eq!(
+        back.runtime.weather.current,
+        Some(GlobalFormId::new(2, 0x801))
+    );
+    assert_eq!(
+        back.runtime.weather.outgoing,
+        Some(GlobalFormId::new(2, 0x800))
+    );
+    assert_eq!(back.runtime.weather.transition, state.transition);
+
+    // Without their plugin the weather is gone and the transition over.
+    let bare = world_of(vec![("Test.esm", plugin())]);
+    let (back, report) = sky_save::read(&bytes, bare.load_order()).expect("read");
+    assert!(report.dropped_forms >= 2);
+    let w = back.runtime.weather;
+    assert_eq!((w.current, w.outgoing, w.transition), (None, None, 1.0));
+    assert!(!w.overridden && !w.accelerated);
+}
+
+#[test]
+fn a_save_without_the_sky_section_loads_and_two_are_refused() {
+    let files = || vec![("Test.esm", plugin()), ("Sky.esp", weather_plugin())];
+    let world = world_of(files());
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let mut state = sky_runtime::WeatherState::default();
+    state.force_active(GlobalFormId::new(1, 0x800), true);
+    rt.set_weather_state(state);
+    let save = save_of(&mut rt);
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+
+    let none = sky_save::write_with_sky_sections(&save, &names, 0);
+    let (back, report) = sky_save::read(&none, world.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    assert_eq!(back.runtime.weather, sky_runtime::WeatherState::default());
+
+    let two = sky_save::write_with_sky_sections(&save, &names, 2);
+    assert!(matches!(
+        sky_save::read(&two, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
+#[test]
+fn a_weather_state_that_makes_no_sense_is_put_right_on_load() {
+    let files = || vec![("Test.esm", plugin()), ("Sky.esp", weather_plugin())];
+    let world = world_of(files());
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let (clear, rain) = (GlobalFormId::new(1, 0x800), GlobalFormId::new(1, 0x801));
+    let read = |rt: &mut Runtime| {
+        let bytes = sky_save::write(&save_of(rt), world.load_order());
+        sky_save::read(&bytes, world.load_order()).expect("read").0
+    };
+
+    // Not-a-number: the transition is over.
+    let mut state = sky_runtime::WeatherState::default();
+    state.force_active(clear, false);
+    state.set_active(rain, false, false);
+    state.transition = f32::NAN;
+    state.hours_to_change = f32::INFINITY;
+    rt.set_weather_state(state);
+    let w = read(&mut rt).runtime.weather;
+    assert_eq!(
+        (w.current, w.outgoing, w.transition),
+        (Some(rain), None, 1.0)
+    );
+    assert_eq!(w.hours_to_change, 0.0);
+
+    // A form that is not a weather, held by an override: restoring drops
+    // it, or the game would be stuck without a weather.
+    let mut state = sky_runtime::WeatherState::default();
+    state.force_active(gid(GLOB), true);
+    rt.set_weather_state(state);
+    let back = read(&mut rt);
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    let w = copy.weather_state();
+    assert_eq!((w.current, w.overridden), (None, false));
+
+    // An outgoing form that is not a weather ends the fade.
+    let mut state = sky_runtime::WeatherState::default();
+    state.force_active(gid(GLOB), false);
+    state.set_active(rain, true, false);
+    state.transition = 0.5;
+    rt.set_weather_state(state);
+    let back = read(&mut rt);
+    let (mut copy, _) = runtime_over(world.clone());
+    copy.restore(&back.runtime);
+    let w = copy.weather_state();
+    assert_eq!(
+        (w.current, w.outgoing, w.transition),
+        (Some(rain), None, 1.0)
+    );
+    assert!(w.overridden);
 }

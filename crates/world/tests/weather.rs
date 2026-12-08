@@ -210,3 +210,65 @@ fn tamriel_default_climate_weights_in_vanilla_data() {
     );
     assert!(weather.clouds.len() >= 10);
 }
+
+#[test]
+#[ignore]
+fn whiterun_tundra_has_regional_weathers_and_deterministic_grass() {
+    let world = World::open(
+        data_dir(),
+        &[
+            "Skyrim.esm",
+            "Update.esm",
+            "Dawnguard.esm",
+            "HearthFires.esm",
+            "Dragonborn.esm",
+        ],
+    )
+    .expect("world");
+    let tam = world.worldspace_id("Tamriel").expect("Tamriel");
+
+    // The climate lists one weather; the tundra's region lists its own.
+    let cid = world.worldspace_climate(tam).unwrap().unwrap();
+    let climate = world.climate(cid).expect("climate");
+    let choices = world.weather_choices(tam, 2, -4);
+    let edids: Vec<String> = choices
+        .iter()
+        .map(|c| world.weather(c.weather).expect("weather").edid)
+        .collect();
+    println!(
+        "climate {} weathers, tundra {edids:?}",
+        climate.weathers.len()
+    );
+    assert!(choices.len() > climate.weathers.len());
+    assert!(edids.iter().any(|e| e == "SkyrimCloudyTU"), "{edids:?}");
+    assert!(choices.iter().all(|c| c.chance > 0));
+    // The rainy tundra weather has rain particles.
+    let rain = edids
+        .iter()
+        .zip(&choices)
+        .find(|(e, _)| e.as_str() == "SkyrimOvercastRainTU")
+        .map(|(_, c)| world.weather(c.weather).unwrap())
+        .expect("SkyrimOvercastRainTU");
+    assert_eq!(rain.classification(), Some(2));
+    let p = world
+        .precipitation(rain.precipitation.expect("MNAM"))
+        .expect("SPGD");
+    assert_eq!(p.data.kind, sky_records::weather::PRECIPITATION_RAIN);
+    assert!(p.texture.starts_with("textures/"), "{}", p.texture);
+
+    // Grass: the same cell places the same grass every time.
+    let cell = world.exterior(tam, 2, -4).expect("cell").expect("exists");
+    let land = cell.land.as_ref().expect("LAND");
+    let settings = sky_world::grass::GrassSettings::default();
+    let water = cell.scene.water.map(|w| w.height);
+    let a = world.cell_grass(land, (2, -4), water, &settings);
+    let b = world.cell_grass(land, (2, -4), water, &settings);
+    println!(
+        "tundra cell: {} grass instances of {} types",
+        a.instances.len(),
+        a.types.len()
+    );
+    assert!(a.instances.len() > 1000, "{}", a.instances.len());
+    assert!(!a.types.is_empty());
+    assert_eq!(a.instances, b.instances);
+}
