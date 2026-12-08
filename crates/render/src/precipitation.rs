@@ -86,8 +86,8 @@ pub struct PrecipitationUniform {
 
 impl PrecipitationUniform {
     pub fn of(f: &PrecipitationFrame) -> PrecipitationUniform {
-        // The fall wraps every box side, so time can wrap with it and
-        // keep its precision.
+        // `time` is the caller's clock as it is: the caller keeps it
+        // small (wrapping it) so the fall keeps its precision.
         PrecipitationUniform {
             params: [
                 f.box_size,

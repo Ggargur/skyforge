@@ -691,7 +691,22 @@ impl Runtime {
             .collect();
         st.clock_real = snap.clock_real;
         st.clock_game = snap.clock_game;
-        st.weather.state = snap.weather;
+        // A save is untrusted: a form that is not a weather is no weather.
+        let mut weather = snap.weather;
+        let is_weather = |st: &mut State, id: Option<GlobalFormId>| {
+            id.is_none_or(|id| st.form_type(id) == "Weather")
+        };
+        if !is_weather(st, weather.current) {
+            weather = crate::weather::WeatherState {
+                rng: weather.rng,
+                ..Default::default()
+            };
+        } else if !is_weather(st, weather.outgoing) {
+            weather.outgoing = None;
+            weather.transition = 1.0;
+            weather.accelerated = false;
+        }
+        st.weather.state = weather;
 
         st.actors.states = snap
             .actors

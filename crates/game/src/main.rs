@@ -385,6 +385,8 @@ struct WeatherView {
     choices: Vec<sky_world::weather::ClimateWeather>,
     /// Entered a worldspace: a weather it does not allow goes at once.
     settle: bool,
+    /// The weather list changed since the last roll.
+    arrived: bool,
     /// `--weather`, forced when the first sky shows.
     forced: Option<String>,
     /// `--weather-to` and `--weather-at`.
@@ -1690,10 +1692,18 @@ impl App {
                     );
                     if view.place != Some(place) {
                         view.place = Some(place);
-                        view.choices = world.weather_choices(place.0, place.1, place.2);
+                        let choices = world.weather_choices(place.0, place.1, place.2);
+                        // Only a place with another list may replace a
+                        // weather a script set.
+                        view.arrived |= choices != view.choices;
+                        view.choices = choices;
                         if let Some(rt) = runtime.as_mut() {
-                            let ids: Vec<GlobalFormId> =
-                                view.choices.iter().map(|c| c.weather).collect();
+                            let ids: Vec<GlobalFormId> = view
+                                .choices
+                                .iter()
+                                .filter(|c| c.chance > 0)
+                                .map(|c| c.weather)
+                                .collect();
                             rt.set_sky_place(sky_runtime::SKY_MODE_FULL, &ids);
                         }
                     }
@@ -1718,7 +1728,11 @@ impl App {
                         state.advance_transition(dt, sky.trans_delta(), accel);
                     }
                     let hours = dt * sky.clock.time_scale / 3600.0;
-                    state.advance_change(hours, &view.choices);
+                    let arrived = view.arrived;
+                    if !state.overridden && !state.in_transition() {
+                        view.arrived = false;
+                    }
+                    state.advance_change(hours, &view.choices, arrived);
                     view.state = state;
                     if let Some(rt) = runtime.as_mut() {
                         rt.set_weather_state(state);
@@ -1732,10 +1746,19 @@ impl App {
             None => {
                 gfx.renderer.set_sky(None);
                 gfx.renderer.set_precipitation(Vec::new());
-                if self.weather_view.place.take().is_some()
-                    && let Some(rt) = runtime.as_mut()
-                {
-                    rt.set_sky_place(sky_runtime::SKY_MODE_INTERIOR, &[]);
+                self.weather_view.place = None;
+                // Also when the run or a loaded save starts inside.
+                let inside = matches!(
+                    self.travel.as_ref().map(Travel::current),
+                    Some(SpaceKey::Interior(_))
+                );
+                if let Some(rt) = runtime.as_mut() {
+                    let mode = if inside {
+                        sky_runtime::SKY_MODE_INTERIOR
+                    } else {
+                        sky_runtime::SKY_MODE_NONE
+                    };
+                    rt.set_sky_place(mode, &[]);
                 }
             }
         }
@@ -2161,6 +2184,8 @@ impl App {
         };
         sc.host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);
+        // The new runtime is told the sky's place again.
+        self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;
         self.clock.hour = hour;
         if let Some(sky) = self.sky.as_mut() {
@@ -2375,7 +2400,8 @@ fn main() -> Result<()> {
     }
     let stream_config = StreamConfig {
         grass: (!args.no_grass).then(|| sky_world::grass::GrassSettings {
-            spacing: args.grass_size.max(1.0),
+            // 8 units is already 262,144 grid points a cell.
+            spacing: args.grass_size.max(8.0),
             ..Default::default()
         }),
         ..StreamConfig::from_grids_to_load(args.grids_to_load)

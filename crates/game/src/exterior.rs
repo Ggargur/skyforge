@@ -169,6 +169,8 @@ pub fn load_cell_full(
     let Some(cell) = world.exterior(ws, x, y)? else {
         return Ok(LoadedCell::default());
     };
+    // A worldspace flagged "No Grass" (walled cities) grows none.
+    let grass = grass.filter(|_| !world.worldspace_no_grass(ws));
     let grass = grass.zip(cell.land.as_ref()).and_then(|(settings, land)| {
         let water = cell.scene.water.map(|w| w.height);
         grass_mesh(&world.cell_grass(land, (x, y), water, settings))

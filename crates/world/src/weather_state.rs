@@ -108,7 +108,11 @@ impl WeatherState {
         }
         match self.current {
             Some(old) => {
-                self.outgoing = Some(old);
+                // Mid-fade, the weather showing most stays as the one
+                // fading out (a third weather cannot be blended).
+                if self.outgoing.is_none() || self.transition >= 0.5 {
+                    self.outgoing = Some(old);
+                }
                 self.transition = 0.0;
                 self.accelerated = accelerate;
             }
@@ -181,16 +185,26 @@ impl WeatherState {
     }
 
     /// Lets `game_hours` pass toward the next change and rolls a weather
-    /// from `choices` when one is due or the current one is not allowed
-    /// there. Nothing happens under an override or during a transition.
-    /// Returns whether the weather changed.
-    pub fn advance_change(&mut self, game_hours: f32, choices: &[ClimateWeather]) -> bool {
+    /// from `choices` when one is due, or when the camera `arrived` in a
+    /// place (its weather list changed) that does not allow the current
+    /// one. A weather a script set without an override so holds until the
+    /// next change is due or the place changes (CK wiki: the override only
+    /// decides whether the place may replace it). Nothing happens under an
+    /// override or during a transition. Returns whether the weather
+    /// changed.
+    pub fn advance_change(
+        &mut self,
+        game_hours: f32,
+        choices: &[ClimateWeather],
+        arrived: bool,
+    ) -> bool {
         if self.overridden || self.in_transition() || choices.is_empty() {
             return false;
         }
         self.hours_to_change -= game_hours.max(0.0);
         let allowed = self.current.is_some_and(|w| allows(choices, w));
-        if allowed && self.hours_to_change > 0.0 {
+        let due = self.hours_to_change <= 0.0 || self.current.is_none();
+        if !due && (allowed || !arrived) {
             return false;
         }
         let Some(next) = self.roll(choices) else {
@@ -300,13 +314,13 @@ mod tests {
         assert!(!s.in_transition(), "settling does not fade");
         assert!((CHANGE_HOURS_MIN..=CHANGE_HOURS_MAX).contains(&s.hours_to_change));
         assert!(
-            !s.advance_change(CHANGE_HOURS_MIN - 0.1, &choices),
+            !s.advance_change(CHANGE_HOURS_MIN - 0.1, &choices, false),
             "not due yet"
         );
         // Over enough periods the other weather comes up, with a fade.
         let mut changed = false;
         for _ in 0..64 {
-            if s.advance_change(CHANGE_HOURS_MAX, &choices) {
+            if s.advance_change(CHANGE_HOURS_MAX, &choices, false) {
                 changed = true;
                 break;
             }
@@ -316,7 +330,7 @@ mod tests {
         assert_ne!(s.current, Some(first));
         // Nothing is rolled while the fade runs.
         let now = s.current;
-        assert!(!s.advance_change(100.0, &choices));
+        assert!(!s.advance_change(100.0, &choices, true));
         assert_eq!(s.current, now);
     }
 
@@ -325,7 +339,7 @@ mod tests {
         let mut s = WeatherState::default();
         s.force_active(A, false);
         // Walking into a region: a fade, at once.
-        assert!(s.advance_change(0.0, &list(&[(B, 100)])));
+        assert!(s.advance_change(0.0, &list(&[(B, 100)]), true));
         assert_eq!((s.current, s.outgoing), (Some(B), Some(A)));
         // Arriving in a worldspace: no fade.
         let mut s = WeatherState::default();
@@ -342,12 +356,65 @@ mod tests {
         let mut s = WeatherState::default();
         s.force_active(A, true);
         let choices = list(&[(B, 100)]);
-        assert!(!s.advance_change(1000.0, &choices));
+        assert!(!s.advance_change(1000.0, &choices, true));
         s.settle(&choices);
         assert_eq!(s.current, Some(A));
         s.release_override();
-        assert!(s.advance_change(0.0, &choices));
+        assert!(s.advance_change(0.0, &choices, true));
         assert_eq!(s.current, Some(B));
+    }
+
+    #[test]
+    fn a_scripted_weather_without_override_holds_until_the_next_change() {
+        let choices = list(&[(A, 100)]);
+        // SetActive: B fades in and stays once the fade ends.
+        let mut s = WeatherState::default();
+        s.settle(&choices);
+        s.set_active(B, false, false);
+        s.advance_transition(40.0, 125, 16.0);
+        assert!(!s.in_transition());
+        for _ in 0..100 {
+            assert!(!s.advance_change(0.01, &choices, false));
+        }
+        assert_eq!((s.current, s.outgoing), (Some(B), None));
+        // ForceActive: the same, from the next frame on.
+        let mut s = WeatherState::default();
+        s.settle(&choices);
+        s.force_active(C, false);
+        assert!(!s.advance_change(0.01, &choices, false));
+        assert_eq!(s.current, Some(C));
+        // The normal change timer takes it back to the place's weather.
+        assert!(s.advance_change(CHANGE_HOURS_MAX, &choices, false));
+        assert_eq!((s.current, s.outgoing), (Some(A), Some(C)));
+        // So does walking into another place, since nothing holds it.
+        let mut s = WeatherState::default();
+        s.force_active(C, false);
+        assert!(s.advance_change(0.0, &choices, true));
+        assert_eq!(s.current, Some(A));
+    }
+
+    #[test]
+    fn set_active_mid_fade_keeps_the_weather_showing_most() {
+        // Early in the fade the old weather still shows: it stays outgoing.
+        let mut s = WeatherState::default();
+        s.force_active(A, false);
+        s.set_active(B, false, false);
+        s.transition = 0.2;
+        s.set_active(C, false, false);
+        assert_eq!(
+            (s.current, s.outgoing, s.transition),
+            (Some(C), Some(A), 0.0)
+        );
+        // Late in the fade the new one does.
+        let mut s = WeatherState::default();
+        s.force_active(A, false);
+        s.set_active(B, false, false);
+        s.transition = 0.8;
+        s.set_active(C, false, false);
+        assert_eq!(
+            (s.current, s.outgoing, s.transition),
+            (Some(C), Some(B), 0.0)
+        );
     }
 
     #[test]

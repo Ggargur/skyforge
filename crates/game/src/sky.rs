@@ -349,6 +349,9 @@ pub fn read_weather_assets(
     })
 }
 
+/// The precipitation clock wraps at this many seconds.
+pub const PRECIPITATION_TIME_WRAP: f32 = 4096.0;
+
 /// The weathers on screen: `outgoing` fades into `current` as
 /// `transition` goes from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -372,6 +375,9 @@ pub struct Sky {
     /// Weathers that could not be read: shown as the weather before them.
     failed: HashSet<GlobalFormId>,
     shown: Shown,
+    /// The blend on screen when the weather changed mid-fade: the new
+    /// fade starts from it, so the sky does not jump.
+    frozen: Option<SkyState>,
 }
 
 impl Sky {
@@ -399,6 +405,7 @@ impl Sky {
             weathers,
             loading: HashMap::new(),
             failed: HashSet::new(),
+            frozen: None,
         }
     }
 
@@ -457,11 +464,16 @@ impl Sky {
             transition: state.transition,
         };
         if next.current != self.shown.current {
+            self.frozen = (next.outgoing.is_some() && self.outgoing_weather().is_some())
+                .then(|| self.state());
             eprintln!(
                 "weather: {} -> {}",
                 self.edid(self.shown.current),
                 self.edid(next.current)
             );
+        }
+        if next.outgoing.is_none() {
+            self.frozen = None;
         }
         self.shown = next;
         true
@@ -610,9 +622,10 @@ impl Sky {
     pub fn state(&self) -> SkyState {
         let hour = self.clock.hour;
         let to = sky_state(self.current_weather(), &self.data.timing, hour);
-        match self.outgoing_weather() {
-            Some((out, t)) => blend_sky(&sky_state(out, &self.data.timing, hour), &to, t),
-            None => to,
+        match (self.outgoing_weather(), &self.frozen) {
+            (Some((_, t)), Some(from)) => blend_sky(from, &to, t),
+            (Some((out, t)), None) => blend_sky(&sky_state(out, &self.data.timing, hour), &to, t),
+            (None, _) => to,
         }
     }
 
@@ -625,7 +638,9 @@ impl Sky {
         points: Vec<PointLight>,
     ) -> Lighting {
         self.clock.advance(dt);
-        self.seconds += dt;
+        // Wrapped so the particles keep their precision over a long run
+        // (they jump once an hour or so, all together).
+        self.seconds = (self.seconds + dt) % PRECIPITATION_TIME_WRAP;
         self.apply(renderer, points)
     }
 
@@ -781,6 +796,25 @@ mod tests {
         );
         assert!(sky.state().clouds.is_empty());
         assert_eq!(sky.precipitation()[0].opacity, 1.0);
+
+        // A change mid-fade starts from the blend on screen.
+        let mut state = WeatherState::default();
+        state.force_active(id(1), false);
+        state.set_active(id(2), false, false);
+        state.transition = 0.25;
+        assert!(sky.show(&state));
+        let before = sky.state();
+        state.set_active(id(1), false, false);
+        assert_eq!((state.outgoing, state.transition), (Some(id(1)), 0.0));
+        state.outgoing = Some(id(2));
+        assert!(sky.show(&state));
+        assert_eq!(sky.state().sky_upper, before.sky_upper);
+        state.advance_transition(1000.0, 125, 16.0);
+        assert!(sky.show(&state));
+        assert_eq!(
+            sky.state().sky_upper,
+            [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0]
+        );
 
         // No weather in the state: the sky's own stays.
         assert!(sky.show(&WeatherState::default()));

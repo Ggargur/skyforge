@@ -47,7 +47,8 @@ cell's grass is placed with the cell on the loader threads, the same every
 time (a hash of the cell and grid point), and drawn instanced: one buffer per
 cell and model, culled per cell, fading out from `--grass-fade-distance`
 (`fGrassStartFadeDistance`). Blades sway with the weather's wind.
-`--no-grass` turns it off and `--grass-size` is `iMinGrassSize`.
+`--no-grass` turns it off and `--grass-size` is `iMinGrassSize`. Worldspaces
+flagged "No Grass" (`WRLD` `DATA`, the walled cities) grow none.
 
 The record fields are documented; the placement rule, sway and fade are
 not, and are marked unverified in `sky_world::grass` (#122).

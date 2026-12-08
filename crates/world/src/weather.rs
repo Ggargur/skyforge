@@ -324,15 +324,20 @@ impl World<'_> {
                 let resolve = |f: sky_records::FormRef| {
                     self.order
                         .resolve(info.plugin, f.raw())
-                        .unwrap_or(GlobalFormId::NULL)
+                        .ok()
+                        .filter(|id| *id != GlobalFormId::NULL)
                 };
+                // An entry whose weather does not resolve (a missing
+                // master) is left out: it could not be shown.
                 let list = e
                     .weathers
                     .iter()
-                    .map(|w| ClimateWeather {
-                        weather: resolve(w.weather),
-                        chance: w.chance,
-                        global: resolve(w.global),
+                    .filter_map(|w| {
+                        Some(ClimateWeather {
+                            weather: resolve(w.weather)?,
+                            chance: w.chance,
+                            global: resolve(w.global).unwrap_or(GlobalFormId::NULL),
+                        })
                     })
                     .collect();
                 Some((e.priority, list))

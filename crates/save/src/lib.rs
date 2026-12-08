@@ -173,6 +173,13 @@ pub fn write(save: &SaveGame, order: &LoadOrder) -> Vec<u8> {
 
 /// [`write`] with the load order given as plugin names.
 pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
+    write_with_sky_sections(save, plugins, 1)
+}
+
+/// [`write_with_plugins`] with `sky` copies of the `SKY_` section: for
+/// tests of saves from before the section and of malformed ones.
+#[doc(hidden)]
+pub fn write_with_sky_sections(save: &SaveGame, plugins: &[&str], sky: usize) -> Vec<u8> {
     let header = blob(|strings, out| {
         let mut w = Writer::new(strings);
         w.str(&save.info.description);
@@ -198,9 +205,11 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
         let mut w = Writer::new(strings);
         sections::write_actor_values(&mut w, &save.runtime);
         section(out, b"AVAL", AVAL_VERSION, &w.buf);
-        let mut w = Writer::new(strings);
-        sections::write_weather(&mut w, &save.runtime);
-        section(out, b"SKY_", SKY_VERSION, &w.buf);
+        for _ in 0..sky {
+            let mut w = Writer::new(strings);
+            sections::write_weather(&mut w, &save.runtime);
+            section(out, b"SKY_", SKY_VERSION, &w.buf);
+        }
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -276,6 +285,9 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
             }
             b"SKY_" => {
                 check_version(&tag, version, SKY_VERSION)?;
+                if sky_bytes.is_some() {
+                    return Err(Error::Corrupt("two SKY_ sections".into()));
+                }
                 sky_bytes = Some(data);
                 continue;
             }

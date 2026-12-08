@@ -223,3 +223,33 @@ fn a_snapshot_keeps_the_weather_mid_transition() {
     assert!(is_weather(&outgoing(&mut copy), CLEAR));
     assert_eq!(copy.snapshot().weather, s);
 }
+
+#[test]
+fn set_active_and_force_active_default_to_no_override_and_hold() {
+    use sky_world::weather::ClimateWeather;
+    let (mut rt, _log) = booted();
+    let place = [ClimateWeather {
+        weather: own(CLEAR),
+        chance: 100,
+        global: GlobalFormId::NULL,
+    }];
+    call(&mut rt, weather(CLEAR), "ForceActive", vec![]);
+    // The place lists only CLEAR; a script sets RAIN with the defaults.
+    call(&mut rt, weather(RAIN), "SetActive", vec![]);
+    let mut s = rt.weather_state();
+    assert!(!s.overridden && !s.accelerated);
+    // The host runs the fade and its per-frame change check: RAIN stays.
+    for _ in 0..40 {
+        s.advance_transition(1.0, 125, 16.0);
+        assert!(!s.advance_change(0.001, &place, false));
+    }
+    rt.set_weather_state(s);
+    assert!(is_weather(&current(&mut rt), RAIN));
+    assert!(matches!(outgoing(&mut rt), Value::None));
+
+    call(&mut rt, weather(SNOW), "ForceActive", vec![]);
+    let mut s = rt.weather_state();
+    assert!(!s.overridden);
+    assert!(!s.advance_change(0.001, &place, false));
+    assert_eq!(s.current, Some(own(SNOW)));
+}

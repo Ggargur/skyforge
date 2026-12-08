@@ -55,9 +55,16 @@ fn grass(id: u64, data: GrassData) -> GrassType {
 
 /// Places with `TEX_A` scattering `a` and `TEX_B` scattering `b`.
 fn place(land: &Landscape, water: Option<f32>, a: &[GrassType], b: &[GrassType]) -> GrassCell {
-    place_grass(land, (2, -3), water, &GrassSettings::default(), |t| {
-        if t == TEX_A { a.to_vec() } else { b.to_vec() }
-    })
+    place_grass(
+        land,
+        (2, -3),
+        water,
+        &GrassSettings::default(),
+        |t| {
+            if t == TEX_A { a.to_vec() } else { b.to_vec() }
+        },
+        |id| id.0,
+    )
 }
 
 #[test]
@@ -84,7 +91,14 @@ fn placement_is_deterministic_and_differs_between_cells() {
     let l = land(0.0);
     let a = place(&l, None, &g, &[]);
     assert_eq!(a, place(&l, None, &g, &[]));
-    let other = place_grass(&l, (2, -2), None, &GrassSettings::default(), |_| g.to_vec());
+    let other = place_grass(
+        &l,
+        (2, -2),
+        None,
+        &GrassSettings::default(),
+        |_| g.to_vec(),
+        |id| id.0,
+    );
     let offsets = |c: &GrassCell, y: f32| -> Vec<[f32; 2]> {
         c.instances
             .iter()
@@ -332,4 +346,99 @@ fn the_world_resolves_the_grasses_of_a_land_texture() {
         "the same grass listed twice is one type"
     );
     assert!(cell.instances.len() > 10_000);
+}
+
+#[test]
+fn two_textures_scattering_one_grass_draw_apart() {
+    let mut l = land(0.0);
+    // Half TEX_B over TEX_A in every quadrant; both scatter the same grass.
+    for q in &mut l.quadrants {
+        q.layers.push(TextureLayer {
+            texture: tex(TEX_B),
+            layer: 0,
+            opacity: vec![0.5; QUAD_GRID * QUAD_GRID],
+        });
+    }
+    let g = [grass(100, data(100))];
+    let cell = place(&l, None, &g, &g);
+    // Each texture keeps half of its candidates, independently: about a
+    // whole grid in all, not the half one shared draw would give.
+    let n = (CELL_SIZE / DEFAULT_MIN_GRASS_SIZE).floor() as usize;
+    let total = (n * n) as f32;
+    let share = cell.instances.len() as f32 / total;
+    assert!((share - 1.0).abs() < 0.05, "{share}");
+    // And a point both keep holds two different instances.
+    let mut seen = std::collections::HashSet::new();
+    for i in &cell.instances {
+        let key = (i.position.map(f32::to_bits), i.yaw.to_bits());
+        assert!(seen.insert(key), "two instances on one spot: {i:?}");
+    }
+}
+
+#[test]
+fn jitter_past_the_cell_is_dropped_not_piled_on_the_border() {
+    let mut d = data(100);
+    d.position_range = 64.0;
+    let cell = place(&land(0.0), None, &[grass(100, d)], &[]);
+    let n = (CELL_SIZE / DEFAULT_MIN_GRASS_SIZE).floor() as usize;
+    assert!(cell.instances.len() < n * n, "some left the cell");
+    assert!(cell.instances.len() > n * n * 9 / 10);
+    let (x0, y0) = (2.0 * CELL_SIZE, -3.0 * CELL_SIZE);
+    for i in &cell.instances {
+        let (x, y) = (i.position[0] - x0, i.position[1] - y0);
+        assert!((0.0..=CELL_SIZE).contains(&x) && (0.0..=CELL_SIZE).contains(&y));
+    }
+    let on_border = cell
+        .instances
+        .iter()
+        .filter(|i| {
+            let (x, y) = (i.position[0] - x0, i.position[1] - y0);
+            x == 0.0 || y == 0.0 || x == CELL_SIZE || y == CELL_SIZE
+        })
+        .count();
+    assert!(
+        on_border <= 1,
+        "{on_border} instances exactly on the border"
+    );
+}
+
+#[test]
+fn placement_keys_do_not_depend_on_the_load_order() {
+    let plugin = |masters: u32| {
+        let mut f = tes4(masters, 3, &[], None);
+        f.extend(group(
+            *b"GRAS",
+            0,
+            &record(b"GRAS", 0, 0x800, &sub(b"EDID", &zstr("G"))),
+        ));
+        f
+    };
+    let alone = world_of(vec![("Grass.esm", plugin(1))]).expect("world");
+    let second = world_of(vec![("Other.esm", plugin(1)), ("Grass.esm", plugin(1))]).expect("world");
+    let a = alone.stable_key(GlobalFormId::new(0, 0x800));
+    let b = second.stable_key(GlobalFormId::new(1, 0x800));
+    assert_eq!(a, b, "the same form after its plugin moved");
+    assert_ne!(a, second.stable_key(GlobalFormId::new(0, 0x800)));
+    assert_ne!(a, alone.stable_key(GlobalFormId::new(0, 0x801)));
+}
+
+#[test]
+fn a_worldspace_can_say_no_grass() {
+    let wrld = |id: u32, name: &str, flags: Option<u8>| {
+        let mut body = sub(b"EDID", &zstr(name));
+        if let Some(f) = flags {
+            body.extend(sub(b"DATA", &[f]));
+        }
+        record(b"WRLD", 0, id, &body)
+    };
+    let mut worlds = wrld(0x900, "City", Some(0x81));
+    worlds.extend(wrld(0x901, "Wild", Some(0x01)));
+    worlds.extend(wrld(0x902, "Bare", None));
+    let mut f = tes4(1, 3, &[], None);
+    f.extend(group(*b"WRLD", 0, &worlds));
+    let world = world_of(vec![("Test.esm", f)]).expect("world");
+    assert!(world.worldspace_no_grass(gid(0x900)));
+    assert!(!world.worldspace_no_grass(gid(0x901)));
+    assert!(!world.worldspace_no_grass(gid(0x902)));
+    assert!(!world.worldspace_no_grass(gid(0x999)), "no such record");
 }

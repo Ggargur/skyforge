@@ -886,7 +886,8 @@ pub(crate) fn write_weather(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
 
 /// Reads `SKY_` into `s` (a save without it leaves the default: the place
 /// picks a weather). A weather whose plugin is gone reads as none; a
-/// transition without both of its weathers is over.
+/// transition without both of its weathers is over. Whether the forms are
+/// weathers is checked where the records are: `Runtime::restore`.
 pub(crate) fn read_weather(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
     let current = r.opt_form()?;
     let outgoing = r.opt_form()?;

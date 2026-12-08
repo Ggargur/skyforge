@@ -29,6 +29,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_records::grass::GrassData;
+use sky_records::land::{WRLD_NO_GRASS, Wrld};
 use sky_records::{Gras, Ltex, RecordView};
 
 use crate::exterior::{CELL_SIZE, Landscape, TextureLayer};
@@ -119,10 +120,13 @@ fn mix(mut x: u64) -> u64 {
 struct Draws(u64);
 
 impl Draws {
-    fn new(grid: (i32, i32), point: (usize, usize), grass: GlobalFormId) -> Draws {
+    /// `texture` and `grass` are the stable keys of the landscape texture
+    /// and the grass: two textures scattering one grass draw apart.
+    fn new(grid: (i32, i32), point: (usize, usize), texture: u64, grass: u64) -> Draws {
         let mut h = mix(u64::from(grid.0 as u32) << 32 | u64::from(grid.1 as u32));
         h = mix(h ^ ((point.0 as u64) << 32 | point.1 as u64));
-        h = mix(h ^ grass.0);
+        h = mix(h ^ texture);
+        h = mix(h ^ grass);
         Draws(h)
     }
 
@@ -231,6 +235,7 @@ pub fn place_grass(
     water: Option<f32>,
     settings: &GrassSettings,
     mut grasses: impl FnMut(GlobalFormId) -> Vec<GrassType>,
+    key: impl Fn(GlobalFormId) -> u64,
 ) -> GrassCell {
     let mut out = GrassCell::default();
     let Some(heights) = land.heights.as_deref() else {
@@ -265,19 +270,20 @@ pub fn place_grass(
         known.push((ltex, idx.clone()));
         idx
     };
-    let quads: Vec<Vec<Vec<u16>>> = land
+    let quads: Vec<Vec<(u64, Vec<u16>)>> = land
         .quadrants
         .iter()
         .map(|q| {
             std::iter::once(q.base.ltex)
                 .chain(q.layers.iter().map(|l| l.texture.ltex))
-                .map(|t| lookup(t, &mut out.types))
+                .map(|t| (t.map_or(0, &key), lookup(t, &mut out.types)))
                 .collect()
         })
         .collect();
-    if quads.iter().flatten().all(Vec::is_empty) {
+    if quads.iter().flatten().all(|(_, t)| t.is_empty()) {
         return out;
     }
+    let keys: Vec<u64> = out.types.iter().map(|t| key(t.id)).collect();
     // Vertex colours, when the landscape has the whole grid of them.
     let colors = land
         .colors
@@ -298,7 +304,7 @@ pub fn place_grass(
                 (y - if y >= half { half } else { 0.0 }) / VERTEX_SPACING,
             );
             texture_weights(&quad.layers, qx, qy, &mut weights);
-            for (tex, types) in quads[q].iter().enumerate() {
+            for (tex, (texture, types)) in quads[q].iter().enumerate() {
                 let weight = weights[tex];
                 if weight <= 0.0 {
                     continue;
@@ -306,12 +312,17 @@ pub fn place_grass(
                 for &t in types {
                     let g = &out.types[usize::from(t)];
                     let d = g.data;
-                    let mut r = Draws::new(grid, (col, row), g.id);
+                    let mut r = Draws::new(grid, (col, row), *texture, keys[usize::from(t)]);
                     if r.unit() >= f32::from(d.density) / 100.0 * weight {
                         continue;
                     }
-                    let px = (x + r.signed() * d.position_range).clamp(0.0, CELL_SIZE);
-                    let py = (y + r.signed() * d.position_range).clamp(0.0, CELL_SIZE);
+                    let px = x + r.signed() * d.position_range;
+                    let py = y + r.signed() * d.position_range;
+                    // Jitter past the cell is dropped: clamping would pile
+                    // grass up on the border.
+                    if !(0.0..=CELL_SIZE).contains(&px) || !(0.0..=CELL_SIZE).contains(&py) {
+                        continue;
+                    }
                     let (z, normal) = ground(heights, px, py);
                     let slope = slope_degrees(normal);
                     if slope < f32::from(d.min_slope) || slope > f32::from(d.max_slope) {
@@ -413,7 +424,40 @@ impl World<'_> {
         water: Option<f32>,
         settings: &GrassSettings,
     ) -> GrassCell {
-        place_grass(land, grid, water, settings, |ltex| self.land_grasses(ltex))
+        place_grass(
+            land,
+            grid,
+            water,
+            settings,
+            |ltex| self.land_grasses(ltex),
+            |id| self.stable_key(id),
+        )
+    }
+
+    /// A key for form `id` that does not change when its plugin moves in
+    /// the load order: a hash of the plugin's name and the local id.
+    pub fn stable_key(&self, id: GlobalFormId) -> u64 {
+        let name = self
+            .order
+            .get(id.plugin_index() as usize)
+            .map_or("", |p| p.name.as_str());
+        // FNV-1a over the lowercase name, then the local id mixed in.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in name.bytes() {
+            h = (h ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0000_01b3);
+        }
+        mix(h ^ u64::from(id.local_id()))
+    }
+
+    /// Whether worldspace `world` has the "No Grass" flag (`WRLD` `DATA`).
+    pub fn worldspace_no_grass(&self, world: GlobalFormId) -> bool {
+        self.with_record(world, |info, body| {
+            info.signature.0 == *b"WRLD"
+                && Wrld::decode(body, false)
+                    .is_ok_and(|w| w.flags.unwrap_or(0) & WRLD_NO_GRASS != 0)
+        })
+        .and_then(|r| r.ok())
+        .unwrap_or(false)
     }
 }
 
