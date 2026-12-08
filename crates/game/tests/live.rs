@@ -1103,6 +1103,8 @@ fn gear() -> sky_game::combat::Gear {
             rating: 1000,
             armor_type: 0,
             slots: 4,
+            weight: 0.0,
+            form: None,
         }],
         ..Default::default()
     }

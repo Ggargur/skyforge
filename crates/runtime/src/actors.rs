@@ -3,7 +3,7 @@
 //! `SPLO`, `ACBS`), `FACT` (`XNAM`) and `RELA`; scripts change them at
 //! runtime.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use sky_esp::Subrecords;
@@ -52,6 +52,7 @@ pub(crate) struct ActorState {
     /// Faction to rank. A negative rank means "not in the faction".
     pub factions: BTreeMap<GlobalFormId, i8>,
     pub spells: BTreeSet<GlobalFormId>,
+    /// Its base's perks, then those added, in order (`perks.rs`).
     pub perks: Vec<GlobalFormId>,
 }
 
@@ -168,21 +169,45 @@ impl State {
             // lists picked as for the actor's appearance).
             let world = self.world.clone();
             // Spells likewise ("Use Spell List"), with the race's.
-            let (factions, spells) =
+            // Perks likewise: the Creation Kit lists them with the spells.
+            let (factions, spells, perks) =
                 match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
-                    Ok(s) => (s.factions, s.spells),
-                    Err(_) => (npc.factions.clone(), npc.spells.clone()),
+                    Ok(s) => (s.factions, s.spells, s.perks),
+                    Err(_) => (npc.factions.clone(), npc.spells.clone(), Vec::new()),
                 };
+            let mut seen = HashSet::new();
             self.actors.states.insert(
                 id,
                 ActorState {
                     factions: factions.into_iter().collect(),
                     spells: spells.into_iter().collect(),
-                    perks: Vec::new(),
+                    perks: perks.into_iter().filter(|p| seen.insert(*p)).collect(),
                 },
             );
         }
         self.actors.states.get_mut(&id)
+    }
+
+    /// The perks actor `id` has from its records (`PRKR`, through the
+    /// "Use Spell List" template flag), once each, in order. Saves hold
+    /// only the changes against these.
+    pub(crate) fn base_perks(&mut self, id: GlobalFormId) -> Vec<GlobalFormId> {
+        let base = if id == self.player {
+            self.player_base
+        } else {
+            match self.actor_base(id) {
+                Some(b) => b,
+                None => return Vec::new(),
+            }
+        };
+        let world = self.world.clone();
+        let mut seen = HashSet::new();
+        sky_world::actor_stats::base_stats(&*world, base, id.0, 1)
+            .map(|s| s.perks)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| seen.insert(*p))
+            .collect()
     }
 
     /// Whether `id` is a placed actor.
@@ -405,27 +430,6 @@ impl State {
         added
     }
 
-    /// `AddPerk`: a perk is kept once. False when `perk` is not a perk.
-    pub fn add_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
-        if self.form_type(perk) != "Perk" {
-            return false;
-        }
-        match self.actor_state(actor) {
-            Some(a) if a.perks.len() < MAX_ENTRIES && !a.perks.contains(&perk) => {
-                a.perks.push(perk);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Perks added at runtime, in order.
-    pub fn actor_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.actor_state(actor)
-            .map(|a| a.perks.clone())
-            .unwrap_or_default()
-    }
-
     // ------------------------------------------------------ level, flags
 
     /// `GetLevel`: the base's `ACBS` level; for a base that scales with the
@@ -567,6 +571,7 @@ impl State {
         self.commands
             .push_back(crate::state::Command::Died { actor, killer });
         self.set_combat_target(actor, None);
+        self.witness_died(actor);
         // Health follows: a killed actor has none left.
         if let Some(s) = self
             .actor_values(actor)

@@ -145,6 +145,21 @@ struct Mock {
     voices: HashMap<GlobalFormId, GlobalFormId>,
     keyword_data: HashMap<(GlobalFormId, GlobalFormId), f32>,
     unique: HashSet<GlobalFormId>,
+    sneaking: HashSet<GlobalFormId>,
+    blocking: HashSet<GlobalFormId>,
+    detected: HashSet<(GlobalFormId, GlobalFormId)>,
+    weapon_skills: HashMap<GlobalFormId, i32>,
+    spell_skills: HashMap<GlobalFormId, i32>,
+    casting_perks: HashMap<GlobalFormId, GlobalFormId>,
+    worn: HashSet<(GlobalFormId, GlobalFormId)>,
+    effects: HashSet<(GlobalFormId, GlobalFormId)>,
+    percents: HashMap<(GlobalFormId, i32), f32>,
+    guards: HashSet<GlobalFormId>,
+    bounties: HashMap<GlobalFormId, (f32, f32)>,
+    crime_factions: HashMap<GlobalFormId, GlobalFormId>,
+    trespassing: HashSet<GlobalFormId>,
+    alarmed: HashSet<GlobalFormId>,
+    can_pay: HashSet<GlobalFormId>,
 }
 
 impl Queries for Mock {
@@ -245,6 +260,59 @@ impl Queries for Mock {
     }
     fn has_perk(&mut self, a: GlobalFormId, p: GlobalFormId) -> bool {
         self.perks.contains(&(a, p))
+    }
+    fn is_sneaking(&mut self, a: GlobalFormId) -> bool {
+        self.sneaking.contains(&a)
+    }
+    fn is_blocking(&mut self, a: GlobalFormId) -> bool {
+        self.blocking.contains(&a)
+    }
+    fn detects(&mut self, d: GlobalFormId, t: GlobalFormId) -> bool {
+        self.detected.contains(&(d, t))
+    }
+    fn weapon_skill(&mut self, w: GlobalFormId) -> Option<i32> {
+        self.weapon_skills.get(&w).copied()
+    }
+    fn spell_skill(&mut self, s: GlobalFormId) -> Option<i32> {
+        self.spell_skills.get(&s).copied()
+    }
+    fn spell_has_keyword(&mut self, s: GlobalFormId, k: GlobalFormId) -> bool {
+        self.keywords.contains(&(s, k))
+    }
+    fn spell_casting_perk(&mut self, s: GlobalFormId) -> Option<GlobalFormId> {
+        self.casting_perks.get(&s).copied()
+    }
+    fn worn_has_keyword(&mut self, a: GlobalFormId, k: GlobalFormId) -> bool {
+        self.worn.contains(&(a, k))
+    }
+    fn has_magic_effect(&mut self, a: GlobalFormId, e: GlobalFormId) -> bool {
+        self.effects.contains(&(a, e))
+    }
+    fn actor_value_percent(&mut self, a: GlobalFormId, v: i32) -> Option<f32> {
+        self.percents.get(&(a, v)).copied()
+    }
+    fn is_guard(&mut self, a: GlobalFormId) -> bool {
+        self.guards.contains(&a)
+    }
+    fn crime_gold(&mut self, f: GlobalFormId, kind: u8) -> f32 {
+        let (violent, other) = self.bounties.get(&f).copied().unwrap_or_default();
+        match kind {
+            1 => violent,
+            2 => other,
+            _ => violent + other,
+        }
+    }
+    fn crime_faction(&mut self, a: GlobalFormId) -> Option<GlobalFormId> {
+        self.crime_factions.get(&a).copied()
+    }
+    fn is_trespassing(&mut self, a: GlobalFormId) -> bool {
+        self.trespassing.contains(&a)
+    }
+    fn is_alarmed(&mut self, a: GlobalFormId) -> bool {
+        self.alarmed.contains(&a)
+    }
+    fn can_pay_crime_gold(&mut self, a: GlobalFormId) -> bool {
+        self.can_pay.contains(&a)
     }
     fn base_actor_value(&mut self, a: GlobalFormId, v: i32) -> Option<f32> {
         self.base_values.get(&(a, v)).copied()
@@ -633,10 +701,79 @@ fn dialogue_functions() {
     assert!(eval(&mut m, a, &[c(131, EQ, 1.0).p1(1)]));
     assert!(eval(&mut m, a, &[c(131, EQ, 0.0).p1(0)]));
     assert!(eval(&mut m, a, &[c(606, EQ, 2.0).p1(0x30).p2(0x31)]));
-    // Nothing follows, owes a bounty, plays a scene or is summoned yet.
-    for f in [453, 459, 590, 700] {
+    // Nothing follows, plays a scene or is summoned yet.
+    for f in [453, 590, 700] {
         assert!(eval(&mut m, a, &[c(f, EQ, 0.0)]), "{f}");
     }
+}
+
+/// What perks, sneaking and crime ask.
+#[test]
+fn perk_sneak_and_crime_functions() {
+    let (sword, spell, perk, keyword, effect) = (g(0x40), g(0x41), g(0x42), g(0x43), g(0x44));
+    let (faction, other) = (g(0x50), g(0x51));
+    let mut m = Mock {
+        player: Some(g(PLAYER)),
+        ..Default::default()
+    };
+    let a = Some(ACTOR);
+    // Nobody sneaks, blocks, guards or trespasses until told so.
+    for f in [286, 569, 125, 145, 61, 497] {
+        assert!(eval(&mut m, a, &[c(f, EQ, 0.0)]), "{f}");
+    }
+    m.alarmed.insert(g(ACTOR));
+    m.can_pay.insert(g(ACTOR));
+    for f in [61, 497] {
+        assert!(eval(&mut m, a, &[c(f, EQ, 1.0)]), "{f}");
+    }
+    m.sneaking.insert(g(ACTOR));
+    m.blocking.insert(g(ACTOR));
+    m.guards.insert(g(ACTOR));
+    m.trespassing.insert(g(ACTOR));
+    for f in [286, 569, 125, 145] {
+        assert!(eval(&mut m, a, &[c(f, EQ, 1.0)]), "{f}");
+    }
+    // GetDetected: the subject has detected the one named.
+    assert!(eval(&mut m, a, &[c(45, EQ, 0.0).p1(PLAYER)]));
+    m.detected.insert((g(ACTOR), g(PLAYER)));
+    assert!(eval(&mut m, a, &[c(45, EQ, 1.0).p1(PLAYER)]));
+    // The weapon, the spell: the subject is the item.
+    m.weapon_skills.insert(sword, 6);
+    assert!(eval(&mut m, Some(0x40), &[c(109, EQ, 1.0).p1(6)]));
+    assert!(eval(&mut m, Some(0x40), &[c(109, EQ, 0.0).p1(7)]));
+    assert!(eval(&mut m, a, &[c(109, EQ, 0.0).p1(6)]), "not a weapon");
+    m.spell_skills.insert(spell, 20);
+    m.casting_perks.insert(spell, perk);
+    assert!(eval(&mut m, Some(0x41), &[c(696, EQ, 1.0).p1(20)]));
+    assert!(eval(&mut m, Some(0x41), &[c(696, EQ, 0.0).p1(18)]));
+    assert!(eval(&mut m, Some(0x41), &[c(713, EQ, 1.0).p1(0x42)]));
+    assert!(eval(&mut m, Some(0x41), &[c(713, EQ, 0.0).p1(0x43)]));
+    assert!(eval(&mut m, Some(0x41), &[c(693, EQ, 0.0).p1(0x43)]));
+    m.keywords.insert((spell, keyword));
+    assert!(eval(&mut m, Some(0x41), &[c(693, EQ, 1.0).p1(0x43)]));
+    // What the actor wears, the effects on it, its values as shares.
+    assert!(eval(&mut m, a, &[c(682, EQ, 0.0).p1(0x43)]));
+    m.worn.insert((g(ACTOR), keyword));
+    assert!(eval(&mut m, a, &[c(682, EQ, 1.0).p1(0x43)]));
+    m.effects.insert((g(ACTOR), effect));
+    assert!(eval(&mut m, a, &[c(214, EQ, 1.0).p1(0x44)]));
+    assert!(eval(&mut m, a, &[c(214, EQ, 0.0).p1(0x43)]));
+    m.percents.insert((g(ACTOR), 24), 0.5);
+    assert!(eval(&mut m, a, &[c(640, LT, 0.6).p1(24)]));
+    // Bounties are the player's, whoever is asked.
+    m.bounties.insert(faction, (40.0, 5.0));
+    assert!(eval(&mut m, a, &[c(459, EQ, 45.0).p1(0x50)]));
+    assert!(eval(&mut m, a, &[c(375, EQ, 40.0).p1(0x50)]));
+    assert!(eval(&mut m, a, &[c(376, EQ, 5.0).p1(0x50)]));
+    assert!(eval(&mut m, a, &[c(459, EQ, 0.0).p1(0x51)]));
+    assert!(eval(&mut m, None, &[c(459, GT, 0.0).p1(0x50)]));
+    m.crime_factions.insert(g(ACTOR), faction);
+    assert!(eval(&mut m, a, &[c(152, EQ, 1.0).p1(0x50)]));
+    // No faction named: the subject's own crime faction.
+    assert!(eval(&mut m, a, &[c(459, EQ, 45.0)]));
+    assert!(eval(&mut m, None, &[c(459, EQ, 0.0)]));
+    assert!(eval(&mut m, a, &[c(152, EQ, 0.0).p1(0x51)]));
+    let _ = other;
 }
 
 #[test]

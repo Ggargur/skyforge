@@ -484,3 +484,86 @@ fn hostile_magic_is_refused() {
     rt.restore(&ok.0.runtime);
     assert!(rt.active_effects(gid(LEVER)).is_empty());
 }
+
+/// A hostile `CRIM`: a bounty past the most there can be, a faction
+/// listed twice and more witnesses than a crime can have are refused;
+/// a crime nobody saw is dropped.
+#[test]
+fn hostile_crime_is_refused() {
+    use sky_runtime::crime::{CrimeRecord, CrimeSnapshot, MAX_BOUNTY, MAX_WITNESSES};
+    let order = world();
+    let with = |crime: CrimeSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.crime = crime;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let crime = |witnesses: Vec<sky_loadorder::GlobalFormId>| CrimeRecord {
+        faction: gid(0x900),
+        gold: 40,
+        violent: true,
+        witnesses,
+    };
+    let fine = CrimeSnapshot {
+        bounties: vec![(gid(0x900), 40, 5)],
+        infamy: vec![(gid(0x900), 1040, 5)],
+        crimes: vec![crime(vec![gid(LEVER)])],
+        resisting: vec![gid(0x900)],
+        assaulted: vec![gid(LEVER)],
+    };
+    let ok = with(fine.clone()).expect("fine");
+    assert_eq!(ok.0.runtime.crime, fine);
+    // Nobody saw it, or it is worth nothing: not a crime to keep.
+    let dropped = with(CrimeSnapshot {
+        crimes: vec![crime(Vec::new())],
+        ..Default::default()
+    })
+    .expect("loads");
+    assert!(dropped.0.runtime.crime.crimes.is_empty());
+    for (what, bad) in [
+        (
+            "a bounty too large",
+            CrimeSnapshot {
+                bounties: vec![(gid(0x900), MAX_BOUNTY + 1, 0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "an infamy too large",
+            CrimeSnapshot {
+                infamy: vec![(gid(0x900), 0, u32::MAX)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a faction twice",
+            CrimeSnapshot {
+                bounties: vec![(gid(0x900), 1, 0), (gid(0x900), 2, 0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a crime's gold too large",
+            CrimeSnapshot {
+                crimes: vec![CrimeRecord {
+                    gold: MAX_BOUNTY + 1,
+                    ..crime(vec![gid(LEVER)])
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "too many witnesses",
+            CrimeSnapshot {
+                crimes: vec![crime(
+                    (0..=MAX_WITNESSES as u32)
+                        .map(|i| gid(0x1000 + i))
+                        .collect(),
+                )],
+                ..Default::default()
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+}

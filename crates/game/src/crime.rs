@@ -1,0 +1,253 @@
+//! The law between the fight ([`crate::combat`]), the runtime's bounties
+//! ([`sky_runtime::crime`]) and the window: trespass, alarms scripts
+//! raise, and what an arrest comes to.
+//!
+//! - Trespass: the player came through a locked door into an interior
+//!   someone owns that is no public area ([`Runtime::trespass_in`]; the
+//!   host says which door, [`Law::entered_by`]). Once someone of a crime
+//!   faction has had it detected there for [`TRESPASS_WARNING`] seconds
+//!   on end, the faction's trespass bounty is added, once a visit.
+//!   TODO(unverified): the original has the owner ask the player to
+//!   leave first; the warning time stands in for the asking. Trespass is
+//!   not saved: after a load the player trespasses again only once it
+//!   comes through a locked door.
+//! - `SendAssaultAlarm` and `SendTrespassAlarm` become crimes with the
+//!   witnesses the fight knows.
+//! - A guard that reached the player asks for the arrest
+//!   ([`LawEvent::Arrest`]: the host starts its dialogue, whose scripts
+//!   pay, go to jail or resist). An arrest whose dialogue has not begun
+//!   after [`ARREST_WAIT`] seconds is given up, as is one whose guard or
+//!   the player dies or whose guard is disabled; a load ends it
+//!   ([`Law::loaded`]). The guard asks again later. Paid or served, the faction's actors
+//!   stop fighting the player; jail puts it at the faction's jail marker
+//!   ([`LawEvent::Jail`]).
+//!   TODO(unverified): jail takes no time, no skill progress and no
+//!   items, and stolen goods are not tracked.
+
+use sky_loadorder::GlobalFormId;
+use sky_runtime::Runtime;
+use sky_runtime::crime::{CrimeEvent, CrimeKind};
+
+use crate::combat::Combat;
+
+/// Seconds a witness has the trespassing player detected before it is
+/// reported.
+pub const TRESPASS_WARNING: f32 = 10.0;
+
+/// Seconds an arrest waits for its dialogue to begin.
+pub const ARREST_WAIT: f32 = 5.0;
+
+/// What the host is to do or say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LawEvent {
+    /// A guard asks for the arrest: its dialogue starts.
+    Arrest {
+        guard: GlobalFormId,
+        faction: GlobalFormId,
+    },
+    /// The player goes to the jail marker (when the faction has one).
+    Jail {
+        faction: GlobalFormId,
+        marker: Option<GlobalFormId>,
+    },
+    /// For the log.
+    Note(String),
+}
+
+/// The law's state between frames.
+#[derive(Debug, Default)]
+pub struct Law {
+    /// The interior the player is in.
+    cell: Option<GlobalFormId>,
+    trespassing: bool,
+    /// Seconds a witness has seen it there.
+    seen: f32,
+    reported: bool,
+    /// The door the player is going through, for the next cell.
+    door: Option<GlobalFormId>,
+    /// The arrest that is on.
+    arrest: Option<Arrest>,
+}
+
+/// An arrest under way.
+#[derive(Debug, Clone, Copy)]
+struct Arrest {
+    guard: GlobalFormId,
+    /// Whether its dialogue began.
+    begun: bool,
+    /// Seconds since it was asked for.
+    waited: f32,
+}
+
+impl Law {
+    /// Whether the player is where it may not be.
+    pub fn trespassing(&self) -> bool {
+        self.trespassing
+    }
+
+    /// The guard whose arrest is on.
+    pub fn arresting(&self) -> Option<GlobalFormId> {
+        self.arrest.map(|a| a.guard)
+    }
+
+    /// The player goes through load door `door`: whether the cell it
+    /// leads to is a trespass depends on its lock.
+    pub fn entered_by(&mut self, door: GlobalFormId) {
+        self.door = Some(door);
+    }
+
+    /// A save was loaded: the arrest and the trespass of the game left
+    /// behind are over, here and in the runtime.
+    pub fn loaded(&mut self, rt: &mut Runtime) {
+        *self = Law::default();
+        rt.set_arresting(None);
+        rt.set_trespassing(false);
+    }
+
+    /// One frame: `cell` is the interior the player is in (none
+    /// outdoors).
+    pub fn update(
+        &mut self,
+        rt: &mut Runtime,
+        combat: &mut Combat,
+        cell: Option<GlobalFormId>,
+        dt: f32,
+    ) -> Vec<LawEvent> {
+        let mut out = Vec::new();
+        // The arrest is on until its dialogue is over, or until it is
+        // given up: its dialogue did not begin, or someone in it is gone.
+        if let Some(a) = &mut self.arrest {
+            a.waited += dt;
+            let talking = rt.dialogue_with() == Some(a.guard);
+            if talking {
+                a.begun = true;
+            } else if a.begun
+                || a.waited >= ARREST_WAIT
+                || rt.is_dead(a.guard)
+                || rt.is_disabled(a.guard)
+                || rt.is_dead(rt.player())
+            {
+                self.arrest = None;
+                rt.set_arresting(None);
+            }
+        }
+        if cell != self.cell {
+            self.cell = cell;
+            self.seen = 0.0;
+            self.reported = false;
+            let door = self.door.take();
+            let on = cell.is_some_and(|c| rt.trespass_in(c, door));
+            if on != self.trespassing {
+                self.trespassing = on;
+                rt.set_trespassing(on);
+                if on {
+                    out.push(LawEvent::Note("trespassing".into()));
+                }
+            }
+        }
+        if self.trespassing && !self.reported {
+            match combat.witness_faction(rt) {
+                Some(f) => {
+                    self.seen += dt;
+                    if self.seen >= TRESPASS_WARNING {
+                        self.reported = true;
+                        let witnesses = combat.witnesses(rt);
+                        rt.commit_crime_with(CrimeKind::Trespass, f, None, &witnesses);
+                    }
+                }
+                None => self.seen = 0.0,
+            }
+        }
+        for e in rt.take_crime_events() {
+            match e {
+                CrimeEvent::Committed {
+                    kind,
+                    faction,
+                    gold,
+                    victim,
+                } => out.push(LawEvent::Note(format!(
+                    "{kind:?}{}: {gold} bounty with {:08x} (now {})",
+                    victim.map_or(String::new(), |v| format!(" of {:08x}", v.local_id())),
+                    faction.local_id(),
+                    rt.crime_gold(faction).total()
+                ))),
+                CrimeEvent::WitnessesGone { faction, gold } => out.push(LawEvent::Note(format!(
+                    "the last witness is dead: {gold} off the bounty with {:08x}",
+                    faction.local_id()
+                ))),
+                CrimeEvent::Paid { faction, gold } => {
+                    combat.crime_settled(rt, faction);
+                    out.push(LawEvent::Note(format!(
+                        "paid {gold} to {:08x}",
+                        faction.local_id()
+                    )));
+                }
+                CrimeEvent::Jailed { faction, marker } => {
+                    combat.crime_settled(rt, faction);
+                    out.push(LawEvent::Jail { faction, marker });
+                }
+                CrimeEvent::Resisted { faction } => out.push(LawEvent::Note(format!(
+                    "resisting arrest by {:08x}",
+                    faction.local_id()
+                ))),
+                CrimeEvent::Alarm { kind, victim } => {
+                    let witnesses = combat.witnesses(rt);
+                    rt.commit_crime(kind, victim, &witnesses);
+                }
+            }
+        }
+        for (guard, faction) in combat.take_arrests() {
+            if self.arrest.is_none() && rt.dialogue_with().is_none() {
+                self.arrest = Some(Arrest {
+                    guard,
+                    begun: false,
+                    waited: 0.0,
+                });
+                rt.set_arresting(Some(guard));
+                out.push(LawEvent::Arrest { guard, faction });
+            }
+        }
+        out
+    }
+}
+
+/// The light on the player for detection, 0 to 100: daylight outdoors by
+/// the hour, a lit room indoors, more with its torch out.
+/// TODO(unverified): the original measures the light that falls on the
+/// actor; this is a stand-in until the lights of a cell are sampled.
+pub fn light_on_player(exterior: bool, hour: f32, torch: bool) -> f32 {
+    let base = if exterior {
+        // Dark from 21 to 5, light from 7 to 19, an even change between.
+        let h = hour.rem_euclid(24.0);
+        let day = if h < 12.0 {
+            ((h - 5.0) / 2.0).clamp(0.0, 1.0)
+        } else {
+            ((21.0 - h) / 2.0).clamp(0.0, 1.0)
+        };
+        15.0 + 85.0 * day
+    } else {
+        40.0
+    };
+    if torch {
+        (base + 50.0).min(100.0)
+    } else {
+        base
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_light_follows_the_hour_and_the_torch() {
+        assert_eq!(light_on_player(true, 12.0, false), 100.0);
+        assert_eq!(light_on_player(true, 0.0, false), 15.0);
+        assert_eq!(light_on_player(true, 23.0, false), 15.0);
+        assert_eq!(light_on_player(true, 6.0, false), 57.5);
+        assert_eq!(light_on_player(true, 20.0, false), 57.5);
+        assert_eq!(light_on_player(false, 3.0, false), 40.0);
+        assert_eq!(light_on_player(false, 3.0, true), 90.0);
+        assert_eq!(light_on_player(true, 12.0, true), 100.0);
+    }
+}

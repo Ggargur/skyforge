@@ -66,8 +66,8 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, ObjRef, Value, Vm};
 use sky_records::dialogue::{
     BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, CATEGORY_PLAYER, INFO_GOODBYE,
-    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, SUBTYPE_GOODBYE,
-    SUBTYPE_HELLO, SUBTYPE_RUMORS,
+    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, SUBTYPE_FORCE_GREET,
+    SUBTYPE_GOODBYE, SUBTYPE_HELLO, SUBTYPE_RUMORS,
 };
 use sky_records::vmad::Fragments;
 use sky_records::{Dial, Dlbr, Info, LString, RecordView, StringTable};
@@ -838,12 +838,21 @@ impl State {
     }
 
     /// What `speaker` says when the player starts talking: a blocking
-    /// branch's response, else the greeting.
+    /// branch's response, else the greeting. A guard that is arresting
+    /// the player ([`State::arresting`]) says its force-greet topic
+    /// (`PFGT`), whose links are the player's ways out.
+    /// TODO(unverified): the original names the topic by the package
+    /// that has the actor greet; the arrest is the only one here.
     pub fn greeting(
         &mut self,
         speaker: GlobalFormId,
         vm: Option<&Vm>,
     ) -> Option<(GlobalFormId, GlobalFormId)> {
+        if self.arresting() == Some(speaker)
+            && let Some(found) = self.subtype_info(SUBTYPE_FORCE_GREET, speaker, vm)
+        {
+            return Some(found);
+        }
         let blocking = self
             .top_level(speaker, vm)
             .into_iter()
@@ -1046,8 +1055,10 @@ impl crate::Runtime {
     }
 
     /// `text` with its `<Global=Name>` tags replaced by the value of the
-    /// global with that EditorID (whole numbers without decimals); other
-    /// tags and unknown globals stay as they are.
+    /// global with that EditorID (whole numbers without decimals), and
+    /// `<CrimeGold>` by the player's bounty with the crime faction of the
+    /// actor it talks with; other tags and unknown globals stay as they
+    /// are.
     pub fn expand_text(&mut self, text: &str) -> String {
         const TAG: &str = "<Global=";
         let mut out = String::new();
@@ -1066,7 +1077,19 @@ impl crate::Runtime {
             }
             rest = &rest[at + len + 1..];
         }
-        out + rest
+        let out = out + rest;
+        // The bounty with the crime faction of the one spoken with.
+        const CRIME_GOLD: &str = "<CrimeGold>";
+        if !out.contains(CRIME_GOLD) {
+            return out;
+        }
+        let mut st = lock(&self.shared);
+        let gold = st
+            .dialogue
+            .with
+            .and_then(|s| st.actor_crime_faction(s))
+            .map_or(0, |f| st.crime_gold(f).total());
+        out.replace(CRIME_GOLD, &gold.to_string())
     }
 
     /// The quest `topic` belongs to.

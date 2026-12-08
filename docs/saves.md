@@ -33,13 +33,17 @@ dropped and reported.
 - quests, stages, objectives and aliases;
 - globals and game time;
 - changed and created references: position, cell, flags, open state;
-- factions, spells, perks, reactions, essential flags;
+- factions, spells, reactions, essential flags;
+- perks: the changes against the actor's records (perks added and
+  removed); the records' perks are read again on load;
 - actor values;
 - inventories: what the player carries and has equipped, and the arrows
   stuck in actors (section `INVT`);
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands, weapon charge used and poisons on weapons (section
   `MAGI`);
+- crime: the player's bounty with each faction, the crimes and their
+  witnesses, the arrests it resists (section `CRIM`);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;

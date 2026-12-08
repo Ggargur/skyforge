@@ -183,6 +183,21 @@ impl Fight {
     }
 }
 
+/// What the vanilla perks of `attacker` make of its weapon damage against
+/// `target`, by their editor ids: the bandits' `crNerfDamage05` halves
+/// it, the guards' `CWGuardExtraDamageToPlayer` adds a quarter against
+/// the player (`CWSoldierExtraDamageToPlayer` only from level 15).
+fn perk_damage(f: &Fight, attacker: GlobalFormId, target: GlobalFormId) -> f32 {
+    f.rt.actor_perks(attacker)
+        .into_iter()
+        .map(|p| match f.rt.perk(p).expect("perk").edid.as_str() {
+            "crNerfDamage05" => 0.5,
+            "CWGuardExtraDamageToPlayer" if target == f.rt.player() => 1.25,
+            _ => 1.0,
+        })
+        .product()
+}
+
 /// The UESP damage of a hit, worked out here from the records and the
 /// actor values (not with `sky_game::combat`).
 fn expected_damage(
@@ -201,7 +216,10 @@ fn expected_damage(
             let skill =
                 f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
                     .expect("skill");
-            f32::from(w.info.damage) * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 }
+            f32::from(w.info.damage)
+                * (1.0 + skill / 200.0)
+                * if power { 2.0 } else { 1.0 }
+                * perk_damage(f, attacker.reference, target.reference)
         }
         // An NPC's bash: half the shield's rating (or the weapon's damage)
         // x (0.05 + Block / 100 x (0.25 - 0.05)), less armor as any blow.
@@ -225,7 +243,9 @@ fn expected_damage(
         BlowKind::Shot => {
             let (bow, ammo) = attacker.appearance.ranged.as_ref().expect("a bow");
             let skill = f.rt.actor_value(attacker.reference, "Marksman").unwrap();
-            (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + skill / 200.0)
+            (f32::from(bow.info.damage) + ammo.info.damage)
+                * (1.0 + skill / 200.0)
+                * perk_damage(f, attacker.reference, target.reference)
         }
     };
     let light = f.rt.actor_value(target.reference, "LightArmor").unwrap();
@@ -959,6 +979,47 @@ fn the_player_fights_a_bandit_with_sword_and_shield() {
     eprintln!("bashed bandit plays {:?}", clips(&f, bandit));
 }
 
+/// Fighting Stance: a one-handed power attack costs a quarter less
+/// stamina. The perk checks the weapon's type on its tab 1.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn fighting_stance_makes_a_one_handed_power_attack_cheaper() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    f.driver.remove_actor(bandit);
+    let me = f.rt.player();
+    outfit(&mut f, &[("IronSword", 1)]);
+    let weight = f
+        .driver
+        .combat
+        .gear(me)
+        .and_then(|g| g.weapon.as_ref())
+        .map(|w| w.info.weight)
+        .expect("the sword");
+    let full = sky_game::combat::power_attack_cost(weight);
+    let spent = |f: &mut Fight| {
+        f.rt.restore_actor_value(me, "Stamina", 1000.0);
+        let before = f.rt.actor_value(me, "Stamina").unwrap();
+        let feet = f.player;
+        f.driver.player_attack(&mut f.rt, feet, 0.0, true);
+        f.driver.combat.take_blows();
+        before - f.rt.actor_value(me, "Stamina").unwrap()
+    };
+    let unperked = spent(&mut f);
+    assert!((unperked - full).abs() < 1e-3, "{unperked} want {full}");
+    let perk = f.rt.find_perk("FightingStance").expect("FightingStance");
+    assert!(f.rt.add_perk(me, perk));
+    let perked = spent(&mut f);
+    eprintln!("power attack with an iron sword: {unperked} stamina, {perked} with Fighting Stance");
+    assert!(
+        (perked - full * 0.75).abs() < 1e-3,
+        "{perked} want {}",
+        full * 0.75
+    );
+}
+
 /// The player shoots the bandit with a hunting bow and iron arrows: the
 /// draw, the arrow's flight by its `PROJ`, the damage, the arrow spent.
 #[test]
@@ -1096,7 +1157,9 @@ fn a_guard_shoots_from_afar_with_its_bow() {
     f.driver.combat.config.npc_spread = 0.0;
     f.driver.combat.start(guard, me);
     let marksman = f.rt.actor_value(guard, "Marksman").unwrap();
-    let raw = (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + marksman / 200.0);
+    // Guards hit the player a quarter harder (their perk).
+    assert_eq!(perk_damage(&f, guard, me), 1.25);
+    let raw = (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + marksman / 200.0) * 1.25;
     let mut hands = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut shots = Vec::new();
@@ -1203,8 +1266,10 @@ fn the_player_dies_to_a_bandit_on_legendary() {
     assert!(f.rt.is_dead(me), "the player died");
     assert!(!f.rt.is_bleeding_out(me));
     assert_eq!(blows.last().map(|b| b.outcome), Some(HitOutcome::Killed));
-    // 100 health at 3 x 9 (or 18): four blows at most.
-    assert!(blows.len() <= 4, "{} blows", blows.len());
+    // The bandit's perk halves its 9 damage: 100 health at 3 x 4.5 (or
+    // 9 for a power attack), eight blows at most.
+    assert_eq!(perk_damage(&f, bandit, me), 0.5);
+    assert!(blows.len() <= 8, "{} blows", blows.len());
     for _ in 0..(10.0 / DT) as usize {
         f.tick();
     }
@@ -1420,4 +1485,284 @@ fn the_player_and_a_bandit_cast_firebolt() {
     assert!((b.damage - 25.0).abs() < 1e-3, "adept: as written");
     assert!((health - f.rt.actor_value(me, "Health").unwrap() - 25.0).abs() < 1.0);
     assert!(f.rt.actor_value(bandit, "Magicka").unwrap() < 200.0);
+}
+
+/// Sneaking behind the Embershard bandit with an iron dagger: it does not
+/// notice, and the blow is a sneak attack, x3 for a one-handed weapon,
+/// x6 with Backstab (UESP), on top of Armsman's x1.2.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_sneak_attacks_a_bandit_from_behind() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    outfit(&mut f, &[("IronDagger", 1)]);
+    for perk in ["Backstab", "Armsman00"] {
+        let id = f.rt.find_perk(perk).expect("the perk");
+        assert!(f.rt.add_perk(me, id), "{perk}");
+    }
+    assert!(f.driver.combat.player_sneak(&f.rt, true));
+    f.driver.combat.player.light = Some(sky_game::crime::light_on_player(false, 12.0, false));
+    f.driver.combat.player.exterior = false;
+    // Behind its back, standing still.
+    let (at, facing) = {
+        let a = f.driver.ai.actor(bandit).expect("bandit");
+        (a.feet(), a.yaw())
+    };
+    let feet = at - glam::Vec2::from_angle(facing).extend(0.0) * 90.0;
+    f.player = feet;
+    f.driver.combat.player.yaw = facing;
+    for _ in 0..(3.0 / DT) as usize {
+        f.tick();
+    }
+    let fighter = f.driver.combat.fighter(bandit).expect("fighter");
+    eprintln!(
+        "behind the bandit: level {:.1}, detects {}, meter {:.2}",
+        fighter.level,
+        fighter.detects_player,
+        f.driver.combat.stealth_meter()
+    );
+    assert!(!fighter.detects_player && !f.driver.combat.player_detected());
+    assert_eq!(fighter.target, None);
+    let (at, facing) = {
+        let a = f.driver.ai.actor(bandit).expect("bandit");
+        (a.feet(), a.yaw())
+    };
+    let to = at - f.player;
+    eprintln!(
+        "bandit faces {facing:.2}, the player is {:.0} away",
+        to.length()
+    );
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, f.player, to.y.atan2(to.x), false)
+        .expect("in reach");
+    f.driver.combat.take_blows();
+    let one_handed = f.rt.actor_value(me, "OneHanded").unwrap();
+    // UESP: iron dagger 4 damage.
+    let raw = 4.0 * (1.0 + one_handed / 200.0) * 1.2;
+    let armor = bandit_armor(&f);
+    eprintln!("sneak attack: {b:?} (want {raw} raw)");
+    assert_eq!(b.sneak, 6.0);
+    assert!((b.raw - raw).abs() < 1e-3 && (b.damage - raw * 6.0 * (1.0 - armor)).abs() < 1e-3);
+    // No crime: a bandit has no crime faction.
+    assert!(f.rt.take_crime_events().is_empty());
+    // Hit, it knows: the next blow is an ordinary one.
+    for _ in 0..(1.0 / DT) as usize {
+        f.tick();
+    }
+    if !f.rt.is_dead(bandit) {
+        assert!(f.driver.combat.player_detected());
+        let to = f.driver.ai.actor(bandit).expect("bandit").feet() - f.player;
+        if let Some(b) = f
+            .driver
+            .player_attack(&mut f.rt, f.player, to.y.atan2(to.x), false)
+        {
+            assert_eq!(b.sneak, 1.0, "{b:?}");
+        }
+    }
+}
+
+/// The Falkreath guard and the law: it is a guard of its hold's crime
+/// faction; a punch it sees is an assault worth `iCrimeGoldAttack` (40,
+/// UESP); with a bounty it comes up to arrest the player, and paid it
+/// lets the player be.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guard_arrests_the_player_for_its_bounty() {
+    use sky_runtime::crime::{CrimeEvent, CrimeKind};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(bandit);
+    let me = f.rt.player();
+    assert!(f.rt.is_guard(guard));
+    let faction = f.rt.actor_crime_faction(guard).expect("a crime faction");
+    assert_eq!(f.rt.find_faction("CrimeFactionFalkreath"), Some(faction));
+    assert_eq!(f.rt.crime_gold(faction).total(), 0);
+    // In front of the guard, in plain sight.
+    let (at, facing) = {
+        let a = f.driver.ai.actor(guard).expect("guard");
+        (a.feet(), a.yaw())
+    };
+    f.player = at + glam::Vec2::from_angle(facing).extend(0.0) * 90.0;
+    f.driver.combat.player.light = Some(100.0);
+    for _ in 0..(2.0 / DT) as usize {
+        let to = f.driver.ai.actor(guard).expect("guard").feet() - f.player;
+        f.driver.combat.player.yaw = to.y.atan2(to.x);
+        f.tick();
+    }
+    assert!(f.driver.combat.player_detected());
+    assert!(f.driver.combat.take_arrests().is_empty(), "no bounty yet");
+    let to = f.driver.ai.actor(guard).expect("guard").feet() - f.player;
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, f.player, to.y.atan2(to.x), false)
+        .expect("in reach");
+    eprintln!("punch: {b:?}");
+    f.driver.combat.take_blows();
+    let events = f.rt.take_crime_events();
+    eprintln!("{events:?}");
+    assert!(events.contains(&CrimeEvent::Committed {
+        kind: CrimeKind::Assault,
+        faction,
+        gold: 40,
+        victim: Some(guard),
+    }));
+    assert_eq!(f.rt.crime_gold(faction).total(), 40);
+    // It comes for the arrest.
+    let mut asked = Vec::new();
+    for _ in 0..(20.0 / DT) as usize {
+        f.tick();
+        asked.extend(f.driver.combat.take_arrests());
+        if !asked.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(asked, vec![(guard, faction)]);
+    // What it has to say (the arrest dialogue, as far as it runs).
+    // The arrest dialogue of `DialogueCrimeGuards`: its force-greet line,
+    // then jail or resistance, and the fine once the player has the gold.
+    f.rt.set_arresting(Some(guard));
+    let (names, _) = sky_game::names::Names::load(&f.setup.world, &f.setup.vfs, "english");
+    let said = |f: &mut Fight, lines: &[sky_runtime::DialogueLine]| -> String {
+        let mut out = String::new();
+        for r in lines.iter().flat_map(|l| &l.responses) {
+            out += &sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), r.text.as_ref());
+            out.push(' ');
+        }
+        out
+    };
+    let choices = |f: &mut Fight| -> Vec<(GlobalFormId, String)> {
+        f.rt.dialogue_topics(guard)
+            .into_iter()
+            .map(|t| {
+                let text =
+                    sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), t.text.as_ref());
+                (t.topic, text)
+            })
+            .collect()
+    };
+    let lines = f.rt.dialogue_start(guard);
+    let text = said(&mut f, &lines);
+    eprintln!("guard says: {text}");
+    assert!(text.contains("You have committed crimes"), "{text}");
+    let topics = choices(&mut f);
+    eprintln!("{topics:?}");
+    assert!(topics.iter().any(|(_, t)| t.contains("jail")));
+    assert!(topics.iter().any(|(_, t)| t.contains("rather die")));
+    assert!(!topics.iter().any(|(_, t)| t.contains("pay")), "no gold");
+    f.rt.dialogue_close(guard);
+    // With the gold, the fine is offered; chosen, its script pays.
+    let gold = GlobalFormId::new(me.plugin_index(), sky_runtime::crime::GOLD);
+    f.rt.add_item(me, gold, 100);
+    assert!(f.rt.can_pay_crime_gold(faction));
+    f.rt.dialogue_start(guard);
+    let topics = choices(&mut f);
+    eprintln!("{topics:?}");
+    let pay = topics
+        .iter()
+        .find(|(_, t)| t.contains("pay off my bounty. (40 gold)"))
+        .expect("the fine")
+        .0;
+    let lines = f.rt.dialogue_choose(guard, pay);
+    eprintln!("guard says: {}", said(&mut f, &lines));
+    f.rt.run_ops(100_000);
+    for l in &lines {
+        f.rt.dialogue_line_ended(l);
+    }
+    f.rt.run_ops(100_000);
+    f.rt.dialogue_close(guard);
+    f.rt.set_arresting(None);
+    assert_eq!(f.rt.crime_gold(faction).total(), 0);
+    assert_eq!(f.rt.item_count(me, gold), 60);
+    let events = f.rt.take_crime_events();
+    assert!(
+        events.contains(&CrimeEvent::Paid { faction, gold: 40 }),
+        "{events:?}"
+    );
+    f.driver.combat.crime_settled(&mut f.rt, faction);
+    for _ in 0..(5.0 / DT) as usize {
+        f.tick();
+        assert!(f.driver.combat.take_arrests().is_empty());
+        let blows = f.driver.combat.take_blows();
+        assert!(blows.is_empty(), "{blows:?}");
+    }
+    assert_eq!(
+        f.driver.combat.fighter(guard).expect("fighter").target,
+        None
+    );
+}
+
+/// Wanted, the player tells the guard it would rather die: the script
+/// has it resist, and the guard attacks.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guard_attacks_the_player_that_resists_arrest() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(bandit);
+    let me = f.rt.player();
+    let faction = f.rt.actor_crime_faction(guard).expect("a crime faction");
+    assert!(f.rt.mod_crime_gold(faction, 1000, true));
+    let (at, facing) = {
+        let a = f.driver.ai.actor(guard).expect("guard");
+        (a.feet(), a.yaw())
+    };
+    f.player = at + glam::Vec2::from_angle(facing).extend(0.0) * 120.0;
+    f.driver.combat.player.light = Some(100.0);
+    let mut asked = Vec::new();
+    for _ in 0..(10.0 / DT) as usize {
+        f.tick();
+        asked.extend(f.driver.combat.take_arrests());
+        if !asked.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(asked, vec![(guard, faction)]);
+    assert!(f.driver.combat.take_blows().is_empty());
+    f.rt.set_arresting(Some(guard));
+    let (names, _) = sky_game::names::Names::load(&f.setup.world, &f.setup.vfs, "english");
+    f.rt.dialogue_start(guard);
+    let resist =
+        f.rt.dialogue_topics(guard)
+            .into_iter()
+            .find(|t| {
+                sky_game::dialogue::resolve_text(&mut f.rt, Some(&names), t.text.as_ref())
+                    .contains("rather die")
+            })
+            .expect("the way out")
+            .topic;
+    let lines = f.rt.dialogue_choose(guard, resist);
+    f.rt.run_ops(100_000);
+    for l in &lines {
+        f.rt.dialogue_line_ended(l);
+    }
+    f.rt.run_ops(100_000);
+    f.rt.dialogue_close(guard);
+    f.rt.set_arresting(None);
+    assert!(f.rt.resists_arrest(faction));
+    assert_eq!(f.rt.crime_gold(faction).total(), 1000);
+    let mut hit = false;
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        assert!(f.driver.combat.take_arrests().is_empty());
+        if f.driver
+            .combat
+            .take_blows()
+            .iter()
+            .any(|b| b.attacker == guard && b.target == me)
+        {
+            hit = true;
+            break;
+        }
+    }
+    assert_eq!(
+        f.driver.combat.fighter(guard).expect("fighter").target,
+        Some(me)
+    );
+    assert!(hit, "the guard struck");
 }

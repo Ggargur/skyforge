@@ -37,6 +37,8 @@ pub enum KeyAction {
     NextWeapon,
     /// Z: put the next spell known in the right hand.
     NextSpell,
+    /// Left Ctrl, walking: start or stop sneaking.
+    Sneak,
     Exit,
 }
 
@@ -79,6 +81,15 @@ pub fn apply_key(
         KeyCode::KeyS => input.back = pressed,
         KeyCode::KeyA => input.left = pressed,
         KeyCode::KeyD => input.right = pressed,
+        // Walking, Ctrl sneaks (flying, it sinks, as C does).
+        KeyCode::ControlLeft if walking => {
+            input.down = false;
+            return if once {
+                KeyAction::Sneak
+            } else {
+                KeyAction::None
+            };
+        }
         KeyCode::KeyC | KeyCode::ControlLeft => input.down = pressed,
         KeyCode::ShiftLeft | KeyCode::ShiftRight => input.fast = pressed,
         KeyCode::KeyL if once => return KeyAction::ToggleTorch,
@@ -129,6 +140,13 @@ mod tests {
         assert_eq!(press(&mut i, KeyCode::Space, true), KeyAction::Jump);
         assert_eq!(press(&mut i, KeyCode::F5, true), KeyAction::QuickSave);
         assert_eq!(press(&mut i, KeyCode::F9, true), KeyAction::QuickLoad);
+        // Ctrl sneaks on foot and sinks in flight.
+        assert_eq!(press(&mut i, KeyCode::ControlLeft, true), KeyAction::Sneak);
+        assert!(!i.down);
+        assert_eq!(press(&mut i, KeyCode::ControlLeft, false), KeyAction::None);
+        assert!(i.down);
+        apply_key(&mut i, KeyCode::ControlLeft, false, false, false);
+        assert!(!i.down);
         assert_eq!(
             press(&mut i, KeyCode::KeyR, true),
             KeyAction::Attack { power: false }

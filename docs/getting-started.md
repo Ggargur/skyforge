@@ -65,6 +65,7 @@ active, as in the game's own file.
 | Mouse button (hold) | Look around |
 | Space | Jump (flying: go up) |
 | C or Left Ctrl | Flying: go down |
+| Left Ctrl | Walking: start or stop sneaking |
 | Shift | Sprint (flying: faster) |
 | F | Toggle flying |
 | E | Activate the reference under the crosshair |
@@ -138,13 +139,16 @@ the mouse.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--difficulty <LEVEL>` | `adept` | `novice`, `apprentice`, `adept`, `expert`, `master` or `legendary` |
-| `--give <EDID[:N]>` | none | Put a weapon, armor or ammunition in the inventory (repeatable), e.g. `--give IronArrow:40` |
+| `--give <EDID[:N]>` | none | Put a weapon, armor, ammunition or other item in the inventory (repeatable), e.g. `--give IronArrow:40` or `--give Gold001:100` |
 | `--equip <EDID>` | none | Equip it at the start (repeatable). Given first when not carried |
 | `--spell <EDID>` | none | Put a spell in the right hand at the start, e.g. `--spell Firebolt`. Learned first when not known |
 | `--spell-left <EDID>` | none | The same for the left hand |
+| `--perk <EDID>` | none | Give the player a perk at the start (repeatable), e.g. `--perk Backstab` |
+| `--bounty <FACTION:GOLD>` | none | Start with a bounty (repeatable), e.g. `--bounty CrimeFactionWhiterun:40` |
 
 There is no inventory menu yet: `--give`, `--equip`, `--spell`, X and Z are how
-the player gets and changes gear and spells. See [Magic](magic.md). E on a body takes back the arrows stuck in it.
+the player gets and changes gear and spells. See [Magic](magic.md). Left Ctrl
+sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes back the arrows stuck in it.
 
 ### Saves
 
@@ -164,7 +168,7 @@ the player gets and changes gear and spells. See [Magic](magic.md). E on a body 
 | `--ui-message <TEXT>` | Show a message box once the menus are up |
 | `--talk-to <FORM ID>` | Talk to this actor reference (hex, as the log's `activate` lines show it) once scripts and menus are up |
 | `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, or `spell` (the next spell known) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 

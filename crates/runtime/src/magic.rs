@@ -5,8 +5,8 @@
 //!
 //! A [`MagicItem`] is a `SPEL`, `ENCH`, `SCRL` or `ALCH` reduced to how
 //! it is cast and its effects; an [`EffectDef`] is an `MGEF`. Both are
-//! decoded once and kept ([`State::magic_item`], [`State::magic_effect`]);
-//! [`State::warm_magic`] reads every one of them ahead of time, off the
+//! decoded once and kept ([`Runtime::magic_item`](crate::Runtime::magic_item), [`Runtime::magic_effect`](crate::Runtime::magic_effect));
+//! [`Runtime::warm_magic`](crate::Runtime::warm_magic) reads every one of them ahead of time, off the
 //! frame, so the first cast decodes nothing.
 //!
 //! # Cost (UESP "Skyrim:Magic", the game settings)
@@ -26,7 +26,7 @@
 //!
 //! # Effects on actors
 //!
-//! [`State::apply_magic`] puts an item's effects on a target. Each effect
+//! [`Runtime::apply_magic`](crate::Runtime::apply_magic) puts an item's effects on a target. Each effect
 //! is checked first: its own conditions and its `MGEF`'s (run on the
 //! target, with the caster as the condition's target; a function the
 //! evaluator does not know passes), the level cap of calm, fear, frenzy
@@ -56,7 +56,7 @@
 //!   on one value only the largest counts.
 //! - **Paralysis**, **Calm**, **Demoralize** (fear), **Frenzy**,
 //!   **Light**, **Cloak**, **Summon Creature**: the game reads them from
-//!   [`State::magic_flags`], [`State::cloaks`] and the events.
+//!   [`Runtime::magic_flags`](crate::Runtime::magic_flags), [`Runtime::cloaks`](crate::Runtime::cloaks) and the events.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
 //!
@@ -320,6 +320,8 @@ pub struct MagicItem {
     pub charge: f32,
     /// A staff's enchantment.
     pub staff: bool,
+    /// `SPIT`: the perk that halves its cost (Novice Destruction...).
+    pub casting_perk: Option<GlobalFormId>,
     pub effects: Vec<ItemEffect>,
 }
 
@@ -432,7 +434,7 @@ pub struct CastRequest {
     pub target: Option<GlobalFormId>,
 }
 
-/// An application of an item to a target ([`State::apply_magic`]).
+/// An application of an item to a target ([`Runtime::apply_magic`](crate::Runtime::apply_magic)).
 #[derive(Debug, Clone, Copy)]
 pub struct Cast<'a> {
     pub item: &'a MagicItem,
@@ -523,7 +525,7 @@ pub(crate) struct MagicData {
     /// What the difficulty does to health the player takes from and
     /// loses to magic.
     difficulty: (f32, f32),
-    /// Every item and effect was read ([`State::warm_magic`]).
+    /// Every item and effect was read ([`Runtime::warm_magic`](crate::Runtime::warm_magic)).
     warm: bool,
 }
 
@@ -696,7 +698,7 @@ impl State {
 }
 
 /// The spells a script or a save can put in one actor's hands: an index
-/// into [`MagicData::hands`].
+/// into the actor's two hands.
 pub const HAND_LEFT: usize = 0;
 pub const HAND_RIGHT: usize = 1;
 
@@ -825,6 +827,7 @@ impl State {
                 range: 0.0,
                 charge: 0.0,
                 staff: false,
+                casting_perk: None,
                 effects: Vec::new(),
             };
             let spit = |item: &mut MagicItem, d: sky_records::magic::SpellData| {
@@ -836,6 +839,7 @@ impl State {
                 item.delivery = d.delivery;
                 item.charge_time = finite(d.charge_time).min(60.0);
                 item.range = finite(d.range);
+                item.casting_perk = res(d.half_cost_perk);
             };
             Ok::<_, sky_records::DecodeError>(match &info.signature.0 {
                 b"SPEL" => {
@@ -1033,7 +1037,16 @@ impl State {
         } else {
             1.0 - s.npc_cost_mult * (skill / 100.0).min(1.0).powf(s.npc_cost_scale)
         };
-        base * share.clamp(0.0, 1.0)
+        // The caster's perks: the school's novice to master perks halve
+        // it, and fortify enchantments scale it by an actor value.
+        let cost = base * share.clamp(0.0, 1.0);
+        self.perk_value(
+            caster,
+            sky_records::perk::entry_point::MOD_SPELL_COST,
+            cost,
+            [Some(item.id), None],
+        )
+        .max(0.0)
     }
 
     /// Takes `amount` magicka from `caster` when it has that much;
@@ -1190,6 +1203,15 @@ impl State {
         for spell in self.actor_spells(actor) {
             self.apply_ability(actor, spell);
         }
+        // What its perks give: an actor has them from its record, where
+        // nothing added them one by one.
+        for spell in self.perk_abilities(actor) {
+            if self.actor_state(actor).is_some_and(|a| {
+                a.spells.len() < crate::actors::MAX_ENTRIES && a.spells.insert(spell)
+            }) {
+                self.apply_ability(actor, spell);
+            }
+        }
     }
 
     /// Applies `spell` to `actor` when it is an ability.
@@ -1324,6 +1346,38 @@ impl State {
         }
     }
 
+    /// An effect's magnitude and duration after the caster's perks on
+    /// what its spells do ("Mod Spell Magnitude", "Mod Spell Duration")
+    /// and the target's on what reaches it ("Mod Incoming Spell
+    /// Magnitude", "Mod Incoming Spell Duration"). Abilities and what is
+    /// not a spell are left alone. The incoming entry points have two
+    /// tabs in the records: the target, then the spell.
+    fn perked_effect(
+        &mut self,
+        c: &Cast<'_>,
+        magnitude: f32,
+        duration: f32,
+        ability: bool,
+    ) -> (f32, f32) {
+        use sky_records::perk::entry_point as ep;
+        if ability || c.item.kind != MagicKind::Spell {
+            return (magnitude, duration);
+        }
+        let (mut m, mut d) = (magnitude, duration);
+        let spell = Some(c.item.id);
+        if let Some(caster) = c.caster {
+            let tabs = [spell, Some(c.target)];
+            m = self.perk_value(caster, ep::MOD_SPELL_MAGNITUDE, m, tabs);
+            d = self.perk_value(caster, ep::MOD_SPELL_DURATION, d, tabs);
+        }
+        // The target's perks: the spell is on tab 1 (Elemental
+        // Protection's `HasKeyword MagicDamageFire`).
+        let tabs = [spell, None];
+        m = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_MAGNITUDE, m, tabs);
+        d = self.perk_value(c.target, ep::MOD_INCOMING_SPELL_DURATION, d, tabs);
+        (m.max(0.0), d.max(0.0))
+    }
+
     /// Whether `conds` hold for an effect on `target` by `caster`.
     fn conditions_pass(
         &mut self,
@@ -1450,17 +1504,21 @@ impl State {
                 continue;
             }
             let no_magnitude = def.flags & MGEF_NO_MAGNITUDE != 0 || !def.modifies();
+            // The perks of the caster (Augmented Flames) and of the
+            // target on a spell's strength and length.
+            let (base_magnitude, base_duration) =
+                self.perked_effect(&c, e.magnitude, e.duration as f32, ability);
             let magnitude = if no_magnitude {
-                e.magnitude
+                base_magnitude
             } else {
-                e.magnitude * factor
+                base_magnitude * factor
             };
             let seconds = if def.flags & MGEF_NO_DURATION != 0 {
                 0.0
             } else if no_magnitude {
-                e.duration as f32 * factor
+                base_duration * factor
             } else {
-                e.duration as f32
+                base_duration
             };
             let constant = c.item.casting == casting::CONSTANT_EFFECT || ability;
             let duration = if constant {

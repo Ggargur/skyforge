@@ -281,14 +281,24 @@ struct Args {
     /// The same for the left hand (Q, or `castleft` and `releaseleft`).
     #[arg(long)]
     spell_left: Option<String>,
+    /// Give the player a perk at the start, by editor id (repeatable:
+    /// `--perk Armsman00 --perk Backstab`).
+    #[arg(long)]
+    perk: Vec<String>,
+    /// Start with a bounty, `FACTION:GOLD` by the faction's editor id
+    /// (repeatable; `--bounty CrimeFactionWhiterun:40`): its guards come
+    /// to arrest the player.
+    #[arg(long, value_parser = sky_game::player::parse_bounty)]
+    bounty: Vec<(String, u32)>,
     /// Have the player act at a presented frame, `FRAME:ACT` (repeatable;
     /// for smoke runs of fights): attack, power, block, unblock, draw,
     /// loose, weapon (the next one carried), face (turn to the nearest
     /// actor fighting the player), provoke (the nearest armed actor
     /// attacks the player), meet (the player is put `--meet-distance`
     /// from it), torch (the L key), cast and release (the right hand's
-    /// spell or the staff), castleft and releaseleft, or spell (the next
-    /// one known).
+    /// spell or the staff), castleft and releaseleft, spell (the next
+    /// one known), sneak (the left Ctrl key), or behind (the player is
+    /// put `--meet-distance` behind the nearest armed actor).
     #[arg(long, value_parser = sky_game::player::parse_act)]
     act: Vec<(u64, sky_game::player::Act)>,
     /// How far from the actor `--act N:meet` puts the player, in units.
@@ -303,13 +313,19 @@ struct Args {
     screenshot: Option<PathBuf>,
 }
 
-/// `--give`, `--equip`, `--spell` and `--spell-left`.
+/// `--give`, `--equip`, `--spell`, `--spell-left`, `--perk` and
+/// `--bounty`.
 struct Gifts {
     give: Vec<(String, u32)>,
     equip: Vec<String>,
     /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
     spells: [Option<String>; 2],
+    perks: Vec<String>,
+    bounties: Vec<(String, u32)>,
 }
+
+/// How much of its walking pace the player keeps while sneaking.
+const SNEAK_SPEED: f32 = 0.8;
 
 /// The light of a spell in flight or held, and of a light spell.
 const SPELL_LIGHT: (Vec3, f32) = (Vec3::new(1.0, 0.6, 0.3), 350.0);
@@ -607,6 +623,12 @@ struct App {
     meet_distance: f32,
     /// `--give` and `--equip`, until the scripts run.
     gifts: Option<Gifts>,
+    /// Trespass, alarms and arrests.
+    law: sky_game::crime::Law,
+    /// The player sneaks (as the fight has it).
+    sneaking: bool,
+    /// Whether the log last said the sneaking player was detected.
+    stealth_shown: Option<bool>,
     /// Lights of spells this frame.
     spell_lights: Vec<PointLight>,
     /// Stream damage dealt and taken, not logged yet.
@@ -1081,6 +1103,8 @@ impl App {
             return;
         }
         let now = Instant::now();
+        // Whether the cell it leads to is a trespass: the door's lock.
+        self.law.entered_by(t.door);
         self.trip = Some(TripLog {
             pressed,
             swapped: None,
@@ -1438,6 +1462,13 @@ impl App {
         ai.driver.combat.player.yaw = forward.y.atan2(forward.x);
         ai.driver.combat.player.eye = Some(self.camera.position);
         ai.driver.combat.player.aim = Some(forward);
+        let outdoors = matches!(here, SpaceKey::Exterior(_));
+        ai.driver.combat.player.exterior = outdoors;
+        ai.driver.combat.player.light = Some(sky_game::crime::light_on_player(
+            outdoors,
+            (days.fract() * 24.0) as f32,
+            self.torch,
+        ));
         let stats = ai.update(LiveFrame {
             world,
             host: Some(&mut sc.host),
@@ -1469,8 +1500,31 @@ impl App {
             give,
             equip,
             spells,
+            perks,
+            bounties,
         }) = self.gifts.take()
         {
+            for name in perks {
+                match rt.find_perk(&name) {
+                    Some(perk) => {
+                        let new = rt.add_perk(me, perk);
+                        eprintln!(
+                            "perk: {name} ({:08x}){}",
+                            perk.local_id(),
+                            if new { "" } else { ", had already" }
+                        );
+                    }
+                    None => eprintln!("perk: no perk named {name}"),
+                }
+            }
+            for (name, gold) in bounties {
+                match rt.find_faction(&name) {
+                    Some(f) if rt.mod_crime_gold(f, gold.min(i32::MAX as u32) as i32, true) => {
+                        eprintln!("bounty: {gold} with {name} ({:08x})", f.local_id());
+                    }
+                    _ => eprintln!("bounty: no faction named {name}"),
+                }
+            }
             for (name, count) in give {
                 match sky_game::player::find_item(world, &name) {
                     Some(item) => {
@@ -1580,12 +1634,17 @@ impl App {
                 );
             } else if b.attacker == me {
                 eprintln!(
-                    "{:?} hits {:08x}: {:.1} damage ({:.1} before armor and block{}) -> {:?}",
+                    "{:?} hits {:08x}: {:.1} damage ({:.1} before armor and block{}{}) -> {:?}",
                     b.kind,
                     b.target.local_id(),
                     b.damage,
                     b.raw,
                     if b.blocked { ", blocked" } else { "" },
+                    if b.sneak > 1.0 {
+                        format!(", sneak attack x{:.1}", b.sneak)
+                    } else {
+                        String::new()
+                    },
                     b.outcome
                 );
             }
@@ -1640,11 +1699,16 @@ impl App {
                 Act::Attack | Act::Power => {
                     match ai.driver.player_attack(rt, player, yaw, act == Act::Power) {
                         Some(b) => eprintln!(
-                            "{:?} {:08x}: {:.1} damage ({:.1} before armor and block) -> {:?}",
+                            "{:?} {:08x}: {:.1} damage ({:.1} before armor and block{}) -> {:?}",
                             b.kind,
                             b.target.local_id(),
                             b.damage,
                             b.raw,
+                            if b.sneak > 1.0 {
+                                format!(", sneak attack x{:.1}", b.sneak)
+                            } else {
+                                String::new()
+                            },
                             b.outcome
                         ),
                         None => eprintln!("attack: nobody in reach"),
@@ -1778,6 +1842,43 @@ impl App {
                     }
                 }
                 Act::Torch => self.torch = !self.torch,
+                Act::Sneak => {
+                    let on = !ai.driver.combat.player.sneaking;
+                    let on = ai.driver.combat.player_sneak(rt, on);
+                    eprintln!("sneak: {}", if on { "sneaking" } else { "standing" });
+                }
+                Act::Behind => {
+                    let nearest = ai
+                        .driver
+                        .ai
+                        .actors()
+                        .iter()
+                        .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+                        .map(|a| {
+                            let armed = ai
+                                .driver
+                                .combat
+                                .gear(a.reference)
+                                .is_some_and(|g| g.weapon.is_some() || g.can_shoot());
+                            (a, a.feet().distance(player), !armed)
+                        })
+                        .min_by(|a, b| a.2.cmp(&b.2).then(a.1.total_cmp(&b.1)))
+                        .map(|(a, _, _)| (a.reference, a.feet(), a.yaw()));
+                    match nearest {
+                        Some((id, at, facing)) => {
+                            let back = -glam::Vec2::from_angle(facing);
+                            let feet = at + back.extend(0.0) * self.meet_distance;
+                            if let Some(rig) = self.rig.as_mut() {
+                                rig.teleport(feet + Vec3::Z * 8.0);
+                            }
+                            self.camera.position = feet + Vec3::Z * (EYE_HEIGHT + 8.0);
+                            self.camera.yaw = facing;
+                            self.camera.pitch = 0.0;
+                            eprintln!("behind: {:08x}", id.local_id());
+                        }
+                        None => eprintln!("behind: nobody around"),
+                    }
+                }
                 Act::Cast | Act::CastLeft => {
                     let hand = if act == Act::Cast {
                         HAND_RIGHT
@@ -1843,6 +1944,66 @@ impl App {
                             eprintln!("face: {:.0} units away", to.length());
                         }
                         None => eprintln!("face: nobody fights the player"),
+                    }
+                }
+            }
+        }
+        // The stealth meter, for the log: hidden or detected.
+        self.sneaking = ai.driver.combat.player.sneaking;
+        if self.sneaking {
+            let seen = ai.driver.combat.player_detected();
+            if self.stealth_shown != Some(seen) {
+                self.stealth_shown = Some(seen);
+                eprintln!(
+                    "stealth: {} (meter {:.2})",
+                    if seen { "detected" } else { "hidden" },
+                    ai.driver.combat.stealth_meter()
+                );
+            }
+        } else {
+            self.stealth_shown = None;
+        }
+        // The law: trespass, alarms, arrests.
+        let cell = match here {
+            SpaceKey::Interior(c) => Some(c),
+            SpaceKey::Exterior(_) => None,
+        };
+        for e in self.law.update(rt, &mut ai.driver.combat, cell, dt) {
+            use sky_game::crime::LawEvent;
+            match e {
+                LawEvent::Note(text) => eprintln!("crime: {text}"),
+                LawEvent::Arrest { guard, faction } => {
+                    eprintln!(
+                        "crime: guard {:08x} of {:08x} asks for the arrest (bounty {})",
+                        guard.local_id(),
+                        faction.local_id(),
+                        rt.crime_gold(faction).total()
+                    );
+                    self.talk_request = self.talk_request.or(Some(guard));
+                }
+                LawEvent::Jail { faction, marker } => {
+                    let place = marker.and_then(|m| Some((m, rt.placement(m)?)));
+                    match place {
+                        Some((m, p)) => {
+                            eprintln!(
+                                "crime: to the jail of {:08x} at {:08x}",
+                                faction.local_id(),
+                                m.local_id()
+                            );
+                            self.teleport = Some((
+                                sky_runtime::Teleport {
+                                    door: m,
+                                    destination: m,
+                                    position: p.position,
+                                    rotation: p.angle,
+                                },
+                                Instant::now(),
+                            ));
+                        }
+                        None => eprintln!(
+                            "crime: jailed by {:08x}, which has no jail marker in reach",
+                            faction.local_id()
+                        ),
                     }
                 }
             }
@@ -2140,6 +2301,11 @@ impl App {
                 .and_then(Travel::exterior)
                 .is_none_or(|e| e.ready_around(feet, 0));
         let mut input = move_input(&self.input, self.camera.yaw, std::mem::take(&mut self.jump));
+        if self.sneaking {
+            // TODO(unverified): the sneaking movement type's own speeds.
+            input.wish *= SNEAK_SPEED;
+            input.gait = sky_physics::Gait::Walk;
+        }
         if self.death.is_dead() {
             // A body does not walk.
             input = sky_physics::MoveInput::default();
@@ -2947,6 +3113,11 @@ impl App {
         };
         sc.host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);
+        // An arrest or a trespass under way belongs to the game left
+        // behind.
+        if let Some(rt) = sc.host.runtime_mut() {
+            self.law.loaded(rt);
+        }
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;
@@ -3052,6 +3223,7 @@ impl App {
             KeyAction::Block(on) => self.acts.push(if on { Act::Block } else { Act::Unblock }),
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::NextSpell => self.acts.push(Act::Spell),
+            KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Exit => el.exit(),
         }
     }
@@ -3274,7 +3446,12 @@ fn main() -> Result<()> {
             give: args.give,
             equip: args.equip,
             spells: [args.spell_left, args.spell],
+            perks: args.perk,
+            bounties: args.bounty,
         }),
+        law: sky_game::crime::Law::default(),
+        sneaking: false,
+        stealth_shown: None,
         spell_lights: Vec::new(),
         stream_damage: [0.0; 2],
         difficulty: args.difficulty,

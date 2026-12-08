@@ -1,0 +1,779 @@
+//! Perks in a fight, detection and sneaking, sneak attacks, and crime:
+//! assault, murder, witnesses and the guards. Synthetic records
+//! ([`sky_world::perk_fixture`]).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use glam::{Vec2, Vec3};
+use sky_ai::{ActorSpec, AiConfig, GameTime};
+use sky_game::ai::{AiDriver, AiFrame};
+use sky_game::boot::GameLog;
+use sky_game::combat::{
+    ARREST_EVERY, Blow, BlowKind, Gear, LOSE_SIGHT_TIME, armor_reduction, weapon_damage,
+};
+use sky_game::crime::{ARREST_WAIT, Law, LawEvent};
+use sky_game::inventory::equip;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::MemorySource;
+use sky_physics::{CollisionWorld, PlayerConfig};
+use sky_runtime::Runtime;
+use sky_runtime::actor_values::HitOutcome;
+use sky_runtime::crime::{Bounty, CrimeEvent, CrimeKind};
+use sky_world::World;
+use sky_world::actors::{ActorRecords, Form, WornArmor};
+use sky_world::perk_fixture as px;
+use sky_world::testutil::{self as fx, doors_plugin, world_of};
+
+const DT: f32 = 1.0 / 60.0;
+const PI: f32 = std::f32::consts::PI;
+
+/// A form of `Perks.esp`, the second plugin.
+fn id(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local)
+}
+
+struct Arena {
+    world: Arc<World<'static>>,
+    rt: Runtime,
+    driver: AiDriver,
+    collision: Option<CollisionWorld>,
+    player: Vec3,
+    npc: GlobalFormId,
+    hour: f64,
+}
+
+/// The innkeeper at `at` facing `yaw`, the player at the origin facing
+/// +x. Nobody is aggressive.
+fn arena(at: Vec3, yaw: f32) -> Arena {
+    let world = world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Perks.esp", px::perk_plugin()),
+    ])
+    .expect("world");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    rt.start_new_game().expect("startup");
+    let npc = fx::gid(fx::INNKEEPER);
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_actor(
+        ActorSpec {
+            reference: npc,
+            packages: Vec::new(),
+            feet: at,
+            yaw,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+        },
+        1.0,
+        None,
+        Gear::default(),
+    );
+    for (name, v) in [
+        ("Health", 500.0),
+        ("Stamina", 100.0),
+        ("Sneak", 15.0),
+        ("Confidence", 4.0),
+    ] {
+        rt.set_actor_value(npc, name, v);
+    }
+    let player = rt.player();
+    for (name, v) in [
+        ("Health", 10_000.0),
+        ("OneHanded", 20.0),
+        ("Block", 40.0),
+        ("Sneak", 15.0),
+    ] {
+        rt.set_actor_value(player, name, v);
+    }
+    Arena {
+        world,
+        rt,
+        driver,
+        collision: None,
+        player: Vec3::ZERO,
+        npc,
+        hour: 12.0,
+    }
+}
+
+impl Arena {
+    fn tick(&mut self) {
+        self.hour += f64::from(DT) / 3600.0;
+        let ready = |_: Vec3| true;
+        self.driver.tick(AiFrame {
+            world: &self.world,
+            runtime: Some(&mut self.rt),
+            collision: self.collision.as_mut(),
+            player: self.player,
+            dt: DT,
+            time: GameTime::from_days_since_start(self.hour / 24.0),
+            ground_ready: &ready,
+            ways: None,
+        });
+    }
+
+    fn run(&mut self, seconds: f32) -> Vec<Blow> {
+        let mut blows = Vec::new();
+        for _ in 0..(seconds / DT).round() as usize {
+            self.tick();
+            blows.extend(self.driver.combat.take_blows());
+        }
+        blows
+    }
+
+    fn give_and_equip(&mut self, item: u32) {
+        let p = self.rt.player();
+        assert_eq!(self.rt.add_item(p, id(item), 1), 1);
+        equip(&*self.world, &mut self.rt, p, id(item)).expect("equips");
+        self.tick();
+    }
+
+    fn swing(&mut self) -> Option<Blow> {
+        let b = self
+            .driver
+            .player_attack(&mut self.rt, self.player, 0.0, false);
+        self.driver.combat.take_blows();
+        b
+    }
+
+    fn sneak(&mut self, light: f32) {
+        self.driver.combat.player.light = Some(light);
+        assert!(self.driver.combat.player_sneak(&self.rt, true));
+    }
+
+    fn fights_player(&self) -> bool {
+        self.driver
+            .combat
+            .fighter(self.npc)
+            .is_some_and(|f| f.target == Some(self.rt.player()))
+    }
+
+    fn detected(&self) -> bool {
+        self.rt.detects(self.npc, self.rt.player())
+    }
+
+    fn perk(&mut self, who: GlobalFormId, perk: u32) {
+        assert!(self.rt.add_perk(who, id(perk)));
+    }
+}
+
+fn close(a: f32, b: f32) {
+    assert!((a - b).abs() < 0.01, "{a} != {b}");
+}
+
+// ------------------------------------------------------------ detection
+
+#[test]
+fn one_in_plain_view_is_noticed_and_one_behind_a_back_is_not() {
+    // Very aggressive: it attacks neutrals it notices.
+    let mut a = arena(Vec3::new(600.0, 0.0, 0.0), PI);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.run(2.5);
+    assert!(a.detected() && a.fights_player());
+    assert_eq!(a.driver.combat.stealth_meter(), 1.0);
+    assert!(a.driver.combat.player_detected());
+    assert_eq!(a.driver.combat.witnesses(&a.rt), vec![a.npc]);
+
+    // Its back turned, the player standing still: nothing to notice.
+    let mut a = arena(Vec3::new(600.0, 0.0, 0.0), 0.0);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.run(3.0);
+    assert!(!a.detected() && !a.fights_player());
+    let meter = a.driver.combat.stealth_meter();
+    assert!(meter > 0.0 && meter < 1.0, "{meter}");
+    assert!(a.driver.combat.witnesses(&a.rt).is_empty());
+    // Running up behind it is heard.
+    for _ in 0..120 {
+        a.player.x = (a.player.x + 300.0 * DT).min(450.0);
+        a.tick();
+    }
+    assert!(a.detected() && a.fights_player());
+}
+
+#[test]
+fn sneaking_hides_in_the_dark_and_light_gives_it_away() {
+    let mut a = arena(Vec3::new(400.0, 0.0, 0.0), PI);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.sneak(0.0);
+    a.run(3.0);
+    assert!(!a.detected() && !a.fights_player());
+    assert!(a.rt.is_sneaking(a.rt.player()));
+    let dark = a.driver.combat.stealth_meter();
+    assert!(dark > 0.0 && dark < 1.0, "{dark}");
+    // The same place lit.
+    a.driver.combat.player.light = Some(100.0);
+    a.run(1.5);
+    assert!(a.detected() && a.fights_player());
+    assert_eq!(a.driver.combat.stealth_meter(), 1.0);
+    // Hidden again for long enough, it gives up.
+    a.player = Vec3::new(-1500.0, 0.0, 0.0);
+    a.driver.combat.player.light = Some(0.0);
+    a.rt.set_actor_value(a.npc, "SpeedMult", 0.0);
+    let mut lost = false;
+    for _ in 0..((LOSE_SIGHT_TIME + 5.0) / DT) as usize {
+        // It never gets near: the player keeps its distance.
+        a.player.x -= 400.0 * DT;
+        a.tick();
+        if !a.fights_player() {
+            lost = true;
+            break;
+        }
+    }
+    assert!(lost, "it gives up on one it cannot find");
+    // The Stealth perk is 20 points of skill: seen later.
+    let mut a = arena(Vec3::new(400.0, 0.0, 0.0), PI);
+    a.sneak(30.0);
+    a.run(1.5);
+    let plain = a.driver.combat.fighter(a.npc).expect("fighter").level;
+    let p = a.rt.player();
+    a.perk(p, px::STEALTH);
+    a.run(1.5);
+    let perked = a.driver.combat.fighter(a.npc).expect("fighter").level;
+    close(plain - perked, 10.0);
+}
+
+/// A world whose ground is flat but for a ridge across the line from the
+/// player to whoever stands at +x.
+fn ridge() -> CollisionWorld {
+    ground(true)
+}
+
+/// Flat ground around the origin, with the ridge when asked.
+fn ground(ridge: bool) -> CollisionWorld {
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: not found")));
+    let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    let mut heights = vec![0.0f32; 33 * 33];
+    for row in 0..33 {
+        if ridge {
+            heights[row * 33 + 12] = 600.0;
+        }
+    }
+    w.add_terrain(1, Vec2::new(-1024.0, -2048.0), heights);
+    assert!(w.settle(Duration::from_secs(5)));
+    w
+}
+
+#[test]
+fn a_wall_between_them_hides_the_player() {
+    // Off the lines of the ground's grid.
+    let at = Vec3::new(1000.0, 40.0, 0.0);
+    let here = Vec3::new(0.0, 25.0, 0.0);
+    // The ridge stands at x = 512: between the two.
+    let w = ridge();
+    assert!(
+        w.world_ray(here + Vec3::Z * 100.0, Vec3::X, 1000.0)
+            .is_some()
+    );
+    let mut a = arena(at, PI);
+    a.player = here;
+    a.collision = Some(w);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.rt.set_actor_value(a.npc, "SpeedMult", 0.0);
+    a.run(3.0);
+    assert!(!a.detected() && !a.fights_player());
+    // Without the wall it sees as far.
+    let mut a = arena(at, PI);
+    a.player = here;
+    a.collision = Some(ground(false));
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    a.run(3.0);
+    assert!(a.detected() && a.fights_player());
+}
+
+/// An archer whose shot a wall would stop does not loose: it comes
+/// closer instead (#127).
+#[test]
+fn an_archer_does_not_shoot_at_a_wall() {
+    use sky_world::actors::{AmmoInfo, EquippedAmmo, EquippedWeapon};
+    let at = Vec3::new(1000.0, 40.0, 0.0);
+    let here = Vec3::new(0.0, 25.0, 0.0);
+    let shots = |wall: bool| {
+        let mut a = arena(at, PI);
+        a.player = here;
+        a.collision = Some(ground(wall));
+        let bow = match a.world.form(id(px::BOW)) {
+            Some(Form::Weapon(info)) => EquippedWeapon {
+                form: id(px::BOW),
+                info,
+            },
+            other => panic!("{other:?}"),
+        };
+        a.driver.combat.set_gear(
+            a.npc,
+            Gear {
+                ranged: Some(bow),
+                ammo: Some(EquippedAmmo {
+                    form: id(0x1BF0),
+                    info: AmmoInfo {
+                        damage: 8.0,
+                        ..AmmoInfo::default()
+                    },
+                    projectile: None,
+                }),
+                ..Gear::default()
+            },
+        );
+        a.rt.set_actor_value(a.npc, "SpeedMult", 0.0);
+        let p = a.rt.player();
+        a.driver.combat.start(a.npc, p);
+        let mut loosed = 0;
+        for _ in 0..(8.0 / DT) as usize {
+            a.tick();
+            loosed = loosed.max(a.driver.combat.arrows().len());
+        }
+        loosed
+    };
+    assert!(shots(false) > 0, "a clear line: it shoots");
+    assert_eq!(shots(true), 0, "a wall in the way: it does not");
+}
+
+// --------------------------------------------------------- sneak attacks
+
+#[test]
+fn a_sneak_attack_multiplies_by_weapon_and_perks() {
+    // Behind its back, in the dark.
+    let near = Vec3::new(70.0, 0.0, 0.0);
+    let mut a = arena(near, 0.0);
+    let p = a.rt.player();
+    a.give_and_equip(px::SWORD);
+    a.sneak(0.0);
+    a.run(1.5);
+    assert!(!a.detected());
+    let raw = weapon_damage(7.0, 20.0, false);
+    let b = a.swing().expect("in reach");
+    assert_eq!(b.sneak, 3.0);
+    close(b.raw, raw);
+    close(b.damage, raw * 3.0);
+    // It fights back now: the next hit is an ordinary one.
+    assert!(a.fights_player());
+    let b = a.swing().expect("in reach");
+    assert_eq!(b.sneak, 1.0);
+    close(b.damage, raw);
+
+    // Backstab doubles it; standing is no sneak attack.
+    let mut a = arena(near, 0.0);
+    a.give_and_equip(px::SWORD);
+    a.perk(p, px::BACKSTAB);
+    a.run(1.5);
+    // Standing at arm's length, even behind its back, is noticed.
+    assert!(a.detected(), "upright at point blank");
+    let b = a.swing().expect("in reach");
+    assert_eq!(b.sneak, 1.0);
+    let mut a = arena(near, 0.0);
+    a.give_and_equip(px::SWORD);
+    a.perk(p, px::BACKSTAB);
+    a.sneak(0.0);
+    a.run(1.5);
+    assert_eq!(a.swing().expect("in reach").sneak, 6.0);
+
+    // Assassin's Blade: fifteen times with a dagger.
+    let mut a = arena(near, 0.0);
+    a.give_and_equip(px::DAGGER);
+    a.perk(p, px::BACKSTAB);
+    a.perk(p, px::ASSASSINS_BLADE);
+    a.sneak(0.0);
+    a.run(1.5);
+    let b = a.swing().expect("in reach");
+    assert_eq!(b.sneak, 15.0);
+    close(b.damage, weapon_damage(4.0, 20.0, false) * 15.0);
+
+    // Fists: twice. One that has seen the player takes a plain hit.
+    let mut a = arena(near, 0.0);
+    a.sneak(0.0);
+    a.run(1.5);
+    assert_eq!(a.swing().expect("in reach").sneak, 2.0);
+    let mut a = arena(near, PI);
+    a.sneak(100.0);
+    a.run(1.5);
+    assert!(a.detected());
+    assert_eq!(a.swing().expect("in reach").sneak, 1.0);
+}
+
+// ----------------------------------------------------------------- perks
+
+#[test]
+fn perks_change_the_damage_dealt_and_taken() {
+    let near = Vec3::new(70.0, 0.0, 0.0);
+    let mut a = arena(near, PI);
+    let p = a.rt.player();
+    a.give_and_equip(px::SWORD);
+    let raw = weapon_damage(7.0, 20.0, false);
+    close(a.swing().expect("in reach").raw, raw);
+    // Armsman: 20% more with a sword, not with fists.
+    a.perk(p, px::ARMSMAN);
+    let b = a.swing().expect("in reach");
+    close(b.raw, raw * 1.2);
+    close(b.damage, raw * 1.2);
+    assert_eq!(b.kind, BlowKind::Melee);
+
+    // Juggernaut on the one hit: its heavy cuirass is rated 20% higher.
+    let cuirass = |world: &World<'_>, item: u32| match world.form(id(item)) {
+        Some(Form::Armor(i)) => WornArmor {
+            rating: i.rating,
+            armor_type: i.armor_type,
+            slots: i.slots,
+            weight: i.weight,
+            form: i.form,
+        },
+        other => panic!("{other:?}"),
+    };
+    let worn = |a: &mut Arena, item: u32| {
+        let piece = cuirass(&a.world, item);
+        assert_eq!(piece.form, Some(id(item)));
+        a.driver.combat.set_gear(
+            a.npc,
+            Gear {
+                armor: vec![piece],
+                ..Gear::default()
+            },
+        );
+    };
+    let mut a = arena(near, PI);
+    a.rt.set_actor_value(a.npc, "HeavyArmor", 0.0);
+    a.rt.set_actor_value(a.npc, "LightArmor", 0.0);
+    let fist = a.rt.actor_value(p, "UnarmedDamage").unwrap_or(0.0);
+    a.rt.set_actor_value(p, "UnarmedDamage", fist.max(10.0));
+    let fist = weapon_damage(fist.max(10.0), 0.0, false);
+    worn(&mut a, px::HEAVY_CUIRASS);
+    let plain = a.swing().expect("in reach").damage;
+    close(plain, fist * (1.0 - armor_reduction(40.0, 1)));
+    let npc = a.npc;
+    a.perk(npc, px::JUGGERNAUT);
+    let perked = a.swing().expect("in reach").damage;
+    close(perked, fist * (1.0 - armor_reduction(48.0, 1)));
+    // Not for light armor.
+    worn(&mut a, px::LIGHT_CUIRASS);
+    close(a.swing().expect("in reach").damage, plain);
+}
+
+#[test]
+fn shield_wall_raises_what_a_block_stops() {
+    let hit = |perk: bool| {
+        let mut a = arena(Vec3::new(70.0, 0.0, 0.0), PI);
+        let p = a.rt.player();
+        a.give_and_equip(px::SWORD);
+        if perk {
+            a.perk(p, px::SHIELD_WALL);
+        }
+        assert!(a.driver.combat.player_block(&a.rt, true));
+        a.driver.combat.start(a.npc, p);
+        a.rt.set_actor_value(a.npc, "UnarmedDamage", 20.0);
+        let blows = a.run(8.0);
+        let b = blows
+            .iter()
+            .find(|b| b.target == p && b.blocked && !b.power)
+            .copied()
+            .expect("a blocked hit");
+        b.damage / b.raw
+    };
+    let (plain, perked) = (hit(false), hit(true));
+    // What gets through: 1 - share, and 1 - 1.1 x share.
+    let share = 1.0 - plain;
+    assert!(share > 0.2, "{share}");
+    close(1.0 - perked, share * 1.1);
+}
+
+// ----------------------------------------------------------------- crime
+
+/// The innkeeper is of the crime faction and sees the player.
+fn town(yaw: f32) -> (Arena, GlobalFormId) {
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), yaw);
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    a.run(1.5);
+    (a, faction)
+}
+
+fn bounty(violent: u32, nonviolent: u32) -> Bounty {
+    Bounty {
+        violent,
+        nonviolent,
+    }
+}
+
+#[test]
+fn hitting_a_citizen_who_sees_it_is_an_assault_once() {
+    let (mut a, faction) = town(PI);
+    assert!(a.detected());
+    let b = a.swing().expect("in reach");
+    assert!(matches!(b.outcome, HitOutcome::Damaged(_)));
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    assert!(a.rt.was_assaulted(a.npc));
+    assert_eq!(
+        a.rt.take_crime_events(),
+        vec![CrimeEvent::Committed {
+            kind: CrimeKind::Assault,
+            faction,
+            gold: 40,
+            victim: Some(a.npc),
+        }]
+    );
+    // It fights back; hitting it again adds nothing.
+    assert!(a.fights_player());
+    a.swing().expect("in reach");
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+}
+
+#[test]
+fn an_unseen_crime_is_none_and_killing_the_only_witness_clears_it() {
+    // Behind its back, sneaking in the dark: nobody saw the blow.
+    let (mut a, faction) = {
+        let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+        let faction = id(px::CRIME_FACTION);
+        a.rt.set_crime_faction(a.npc, Some(faction));
+        a.sneak(0.0);
+        a.run(1.5);
+        (a, faction)
+    };
+    assert!(!a.detected());
+    a.swing().expect("in reach");
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+
+    // Seen: an assault; then it dies, and with it the only witness.
+    let (mut a, faction) = town(PI);
+    a.rt.set_actor_value(a.npc, "Health", 30.0);
+    let p = a.rt.player();
+    a.rt.set_actor_value(p, "UnarmedDamage", 20.0);
+    a.swing().expect("in reach");
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    let mut killed = false;
+    for _ in 0..10 {
+        if a.swing().is_some_and(|b| b.outcome == HitOutcome::Killed) {
+            killed = true;
+            break;
+        }
+    }
+    assert!(killed);
+    // A murder nobody else saw adds nothing, and the assault's witness
+    // is dead.
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+}
+
+#[test]
+fn defending_oneself_is_no_crime() {
+    let (mut a, faction) = town(PI);
+    let p = a.rt.player();
+    // It attacks first.
+    a.driver.combat.start(a.npc, p);
+    a.run(0.5);
+    assert!(a.fights_player());
+    a.swing().expect("in reach");
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+    assert!(!a.rt.was_assaulted(a.npc));
+}
+
+#[test]
+fn a_guard_comes_to_arrest_and_fights_one_who_resists() {
+    // Near enough to come straight (there is no navmesh here).
+    let mut a = arena(Vec3::new(450.0, 0.0, 0.0), PI);
+    // Ground to run on.
+    a.collision = Some(ground(false));
+    let faction = id(px::CRIME_FACTION);
+    let p = a.rt.player();
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    assert!(a.rt.add_to_faction(a.npc, id(px::GUARD_FACTION)));
+    // No bounty: it stays where it is.
+    a.run(2.0);
+    assert!(a.driver.combat.take_arrests().is_empty());
+    let start = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(start.distance(Vec3::new(450.0, 0.0, 0.0)) < 5.0, "{start}");
+    // A bounty: it runs up and asks, once in a while.
+    assert!(a.rt.mod_crime_gold(faction, 40, true));
+    let mut asked = Vec::new();
+    for _ in 0..(8.0 / DT) as usize {
+        a.tick();
+        asked.extend(a.driver.combat.take_arrests());
+    }
+    assert_eq!(asked, vec![(a.npc, faction)]);
+    let feet = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(feet.distance(a.player) < 200.0, "{feet}");
+    assert!(!a.fights_player());
+    // Resisting: the guard attacks.
+    a.rt.resist_arrest(a.npc);
+    a.run(2.5);
+    assert!(a.fights_player());
+    // Hitting it back is no new crime (it fights the player).
+    let before = a.rt.crime_gold(faction);
+    a.player = a.driver.ai.actor(a.npc).expect("actor").feet() - Vec3::X * 60.0;
+    a.driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert_eq!(a.rt.crime_gold(faction), before);
+    // Paid: it lets go.
+    a.rt.add_item(p, GlobalFormId::new(0, sky_runtime::crime::GOLD), 100);
+    assert_eq!(a.rt.pay_crime_gold(faction), 40);
+    a.driver.combat.crime_settled(&mut a.rt, faction);
+    a.run(1.5);
+    assert!(!a.fights_player());
+    assert!(a.driver.combat.take_arrests().is_empty());
+}
+
+/// A guard near the player, who owes its faction a bounty.
+fn guard_arena() -> (Arena, GlobalFormId) {
+    let mut a = arena(Vec3::new(450.0, 0.0, 0.0), PI);
+    a.collision = Some(ground(false));
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    assert!(a.rt.add_to_faction(a.npc, id(px::GUARD_FACTION)));
+    assert!(a.rt.mod_crime_gold(faction, 40, true));
+    (a, faction)
+}
+
+/// Runs the arena and the law for up to `seconds` in `cell`; the guards
+/// that asked for the arrest. With `first`, stops at the first.
+fn run_law(
+    a: &mut Arena,
+    law: &mut Law,
+    cell: Option<GlobalFormId>,
+    seconds: f32,
+    first: bool,
+) -> Vec<GlobalFormId> {
+    let mut asked = Vec::new();
+    for _ in 0..(seconds / DT).round() as usize {
+        a.tick();
+        for e in law.update(&mut a.rt, &mut a.driver.combat, cell, DT) {
+            if let LawEvent::Arrest { guard, .. } = e {
+                asked.push(guard);
+            }
+        }
+        if first && !asked.is_empty() {
+            break;
+        }
+    }
+    asked
+}
+
+#[test]
+fn an_arrest_whose_dialogue_never_begins_is_given_up_and_asked_again() {
+    let (mut a, _) = guard_arena();
+    let mut law = Law::default();
+    assert_eq!(run_law(&mut a, &mut law, None, 8.0, true), vec![a.npc]);
+    assert_eq!(
+        (law.arresting(), a.rt.arresting()),
+        (Some(a.npc), Some(a.npc))
+    );
+    // The host never starts the dialogue (refused, or the guard gone
+    // from view): the arrest is given up, and the guard is calm again.
+    assert!(run_law(&mut a, &mut law, None, ARREST_WAIT + 0.1, false).is_empty());
+    assert_eq!((law.arresting(), a.rt.arresting()), (None, None));
+    // It asks again.
+    assert_eq!(
+        run_law(&mut a, &mut law, None, ARREST_EVERY + 1.0, true),
+        vec![a.npc]
+    );
+}
+
+#[test]
+fn an_arrest_ends_when_the_player_dies_or_a_save_is_loaded() {
+    let (mut a, _) = guard_arena();
+    let mut law = Law::default();
+    assert_eq!(run_law(&mut a, &mut law, None, 8.0, true), vec![a.npc]);
+    // A load: the arrest of the game left behind is over.
+    law.loaded(&mut a.rt);
+    assert_eq!((law.arresting(), a.rt.arresting()), (None, None));
+    assert_eq!(
+        run_law(&mut a, &mut law, None, ARREST_EVERY + 1.0, true),
+        vec![a.npc]
+    );
+    // The player dies before the dialogue begins.
+    let p = a.rt.player();
+    assert!(a.rt.kill(p, None));
+    run_law(&mut a, &mut law, None, DT, false);
+    assert_eq!((law.arresting(), a.rt.arresting()), (None, None));
+}
+
+/// Trespass is coming into a private room through a locked door: the
+/// innkeeper's cellar through its locked door, not through an open one,
+/// and never the inn.
+#[test]
+fn trespass_needs_a_locked_door_into_a_private_room() {
+    let (inn, cellar) = (fx::gid(fx::INN), fx::gid(fx::CELLAR));
+    let (locked, open) = (fx::gid(fx::INN_CELLAR_DOOR), fx::gid(fx::INN_FRONT_DOOR));
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), PI);
+    assert!(a.rt.private_cell(cellar) && !a.rt.private_cell(inn));
+    assert!(a.rt.reference_info(locked).is_some_and(|r| r.locked));
+    assert!(a.rt.reference_info(open).is_some_and(|r| !r.locked));
+    let mut law = Law::default();
+    let enter = |a: &mut Arena, law: &mut Law, door: Option<GlobalFormId>, cell| {
+        run_law(a, law, None, DT, false);
+        if let Some(d) = door {
+            law.entered_by(d);
+        }
+        run_law(a, law, Some(cell), DT, false);
+        (law.trespassing(), a.rt.is_trespassing(a.rt.player()))
+    };
+    assert_eq!(enter(&mut a, &mut law, Some(open), cellar), (false, false));
+    assert_eq!(enter(&mut a, &mut law, None, cellar), (false, false));
+    assert_eq!(enter(&mut a, &mut law, Some(locked), inn), (false, false));
+    assert_eq!(enter(&mut a, &mut law, Some(locked), cellar), (true, true));
+    // A load: the trespass is over, here and in the runtime.
+    law.loaded(&mut a.rt);
+    assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
+    run_law(&mut a, &mut law, Some(cellar), DT, false);
+    assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
+}
+
+#[test]
+fn a_guard_punched_from_behind_with_nobody_else_around_reports_and_arrests() {
+    // The guard faces away; nobody else is there.
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+    a.collision = Some(ground(false));
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    assert!(a.rt.add_to_faction(a.npc, id(px::GUARD_FACTION)));
+    a.tick();
+    assert!(!a.detected(), "not sensed yet");
+    let b = a.swing().expect("in reach");
+    assert_eq!(b.sneak, 1.0);
+    // The one hit knows who hit it: it reports the assault.
+    assert!(a.detected());
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    // Then asks for the arrest.
+    let mut law = Law::default();
+    assert_eq!(run_law(&mut a, &mut law, None, 8.0, true), vec![a.npc]);
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+}
+
+#[test]
+fn an_assault_nobody_saw_is_reported_once_someone_sees_the_player() {
+    // A sneak attack in the dark: nobody saw it.
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    a.sneak(0.0);
+    a.run(1.5);
+    assert!(!a.detected());
+    let b = a.swing().expect("in reach");
+    assert!(b.sneak > 1.0 && matches!(b.outcome, HitOutcome::Damaged(_)));
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+    assert!(a.rt.was_assaulted(a.npc));
+    // The player stands up at arm's length: seen, and reported once.
+    assert!(!a.driver.combat.player_sneak(&a.rt, false));
+    a.run(2.0);
+    assert!(a.detected());
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    a.swing();
+    a.run(1.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+}
+
+#[test]
+fn a_sneak_attack_that_kills_unseen_costs_nothing() {
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    a.rt.set_actor_value(a.npc, "Health", 5.0);
+    a.give_and_equip(px::DAGGER);
+    a.sneak(0.0);
+    a.run(1.5);
+    let b = a.swing().expect("in reach");
+    assert!(b.sneak > 1.0);
+    assert_eq!(b.outcome, HitOutcome::Killed);
+    a.run(2.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+}

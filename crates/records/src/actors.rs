@@ -114,6 +114,10 @@ pub struct Npc<'a> {
     pub ai_data: Option<AiData>,
     /// `ZNAM`: combat style (`CSTY`).
     pub combat_style: Option<FormRef>,
+    /// `PRKR`: the perks it has, with their rank.
+    pub perks: Vec<(FormRef, u8)>,
+    /// `CRIF`: the faction that takes its crimes, and crimes against it.
+    pub crime_faction: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -383,6 +387,15 @@ impl<'a> RecordView<'a> for Npc<'a> {
                     })?)
                 }
                 b"ZNAM" => v.combat_style = Some(parse(d, |c| c.form())?),
+                b"PRKR" => v.perks.push(parse(d, |c| {
+                    let perk = c.form()?;
+                    let rank = c.u8()?;
+                    // Three unused bytes.
+                    let rest = c.remaining();
+                    c.skip(rest)?;
+                    Ok((perk, rank))
+                })?),
+                b"CRIF" => v.crime_faction = Some(parse(d, |c| c.form())?),
                 b"SNAM" => v.factions.push(parse(d, |c| {
                     let m = FactionMembership {
                         faction: c.form()?,

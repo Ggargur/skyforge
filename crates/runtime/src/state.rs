@@ -90,7 +90,8 @@ pub(crate) struct RefState {
     pub destroyed: bool,
     pub no_favor_allowed: bool,
     pub ignores_friendly_hits: bool,
-    /// `SetCrimeFaction` (the base's `CRIF` is not read).
+    /// `SetCrimeFaction`; None: the base's `CRIF`
+    /// (`State::actor_crime_faction`).
     pub crime_faction: Option<GlobalFormId>,
     /// An `ACHR` that starts dead.
     pub starts_dead: bool,
@@ -286,6 +287,10 @@ pub(crate) struct State {
     pub(crate) inventories: crate::inventory::Inventories,
     /// Spells and the effects on actors (`magic.rs`).
     pub(crate) magic: crate::magic::MagicData,
+    /// Perk records and what the actors' perks come to (`perks.rs`).
+    pub(crate) perks: crate::perks::PerkData,
+    /// Bounties, crimes, and who sneaks and detects whom (`crime.rs`).
+    pub(crate) crime: crate::crime::CrimeData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -347,6 +352,8 @@ impl State {
             flipped: Vec::new(),
             inventories: Default::default(),
             magic: Default::default(),
+            perks: Default::default(),
+            crime: Default::default(),
             weather: Default::default(),
         }
     }

@@ -202,6 +202,8 @@ pub struct Spit {
     pub casting: u32,
     pub delivery: u32,
     pub range: f32,
+    /// The perk that halves its cost.
+    pub perk: u32,
 }
 
 impl Spit {
@@ -215,7 +217,7 @@ impl Spit {
         d.extend(self.delivery.to_le_bytes());
         d.extend(0.0f32.to_le_bytes());
         d.extend(self.range.to_le_bytes());
-        d.extend(0u32.to_le_bytes());
+        d.extend(self.perk.to_le_bytes());
         d
     }
 }

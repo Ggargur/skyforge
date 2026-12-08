@@ -230,9 +230,10 @@
 //!   least 1; 1 without `ACBS`.
 //! - `HasSpell` is the base's `SPLO` list plus runtime additions;
 //!   `AddSpell` returns whether it added the spell (false for a form that
-//!   is not a `SPEL`, or one already known). Perks added by `AddPerk` are
-//!   only stored ([`Runtime::actor_perks`]); `HasPerk` is not bound
-//!   because the base's `PRKR` perks are not read.
+//!   is not a `SPEL`, or one already known). An actor's perks are
+//!   those of its base (`PRKR`) and those `AddPerk` gave it
+//!   ([`Runtime::actor_perks`], `HasPerk`, `RemovePerk`); what they do
+//!   is in [`perks`].
 //! - `GetRelationshipRank` reads `RELA` in either direction (parent and
 //!   child are not told apart): rank code 0 lover is 4 down to code 8
 //!   archnemesis at -4; unrelated actors give 0. It is not changed at
@@ -248,7 +249,8 @@
 //! - A stub, until commands exist: `IsCommandedActor` is always false.
 //!   `SetCrimeFaction` is stored per actor
 //!   ([`RefInfo::crime_faction`]; `None` clears it, a non-faction is
-//!   ignored; the base's own crime faction is not read).
+//!   ignored) over the base's own (`CRIF`); bounties, crimes and their
+//!   natives are in [`crime`].
 //!
 //! Lists, locations, locks and the rest:
 //!
@@ -335,6 +337,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 mod conditions;
+pub mod crime;
 pub mod dialogue;
 mod error;
 mod forms;
@@ -342,7 +345,9 @@ mod handle;
 pub mod inventory;
 pub mod magic;
 mod natives;
+mod natives_crime;
 mod natives_world;
+pub mod perks;
 pub mod quest;
 mod runtime;
 pub mod scripts;

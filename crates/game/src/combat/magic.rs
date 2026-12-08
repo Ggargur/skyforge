@@ -1023,6 +1023,11 @@ impl Combat {
         seconds: Option<f32>,
         splash: bool,
     ) -> Applied {
+        // Whether the target fought the caster already (no crime then).
+        let hostile = self
+            .fighters
+            .get(&target)
+            .is_some_and(|f| f.target == Some(caster));
         let a = rt.apply_magic(Cast {
             item,
             target,
@@ -1046,6 +1051,9 @@ impl Combat {
         } else if matches!(outcome, HitOutcome::Damaged(_)) {
             self.provoke(rt, caster, target, splash);
         }
+        if caster == player && target != player {
+            self.player_crime(rt, target, hostile, outcome, true);
+        }
         let blow = Blow {
             attacker: caster,
             target,
@@ -1055,6 +1063,7 @@ impl Combat {
             blocked: false,
             kind: BlowKind::Spell,
             outcome,
+            sneak: 1.0,
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);

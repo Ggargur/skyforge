@@ -3,7 +3,8 @@
 Combat so far: actor values, weapons and armor, melee, blocking with weapon
 or shield, bashes, bows and crossbows, the player's gear and death, difficulty
 and a simple brain. Spells, enchantments and staves are in [Magic](magic.md).
-Perks, sneak attacks and crime are not done (#103).
+Perks, detection, sneak attacks and crime are in
+[Perks, stealth and crime](perks-and-crime.md).
 
 Sources: UESP (Combat, Armor, Block, Archery, Difficulty, Health, Stamina,
 Magicka, Classes, Leveling), the xEdit record definitions, the Papyrus `.psc`
@@ -18,6 +19,7 @@ files and the game settings in the load order (`GMST`).
 | Q (hold) | Block. R while blocking is a bash |
 | X | Change to the next weapon carried, then bare hands |
 | Z | Put the next spell known in the right hand. See [Magic](magic.md) |
+| Left Ctrl | Start or stop sneaking. See [Perks, stealth and crime](perks-and-crime.md) |
 | E on a body | Take back the arrows stuck in it |
 
 There is no inventory menu yet. `--give EDID[:N]` and `--equip EDID` put gear
@@ -123,13 +125,17 @@ counts against what comes from the front. A bash staggers, reaches
 ## The brain
 
 1. **Who fights.** Aggressive actors fight the nearest enemy by faction
-   reaction. Anyone who is hit fights back. Allies assist.
+   reaction. The player counts once the actor has detected it: by sight,
+   light, sound and Sneak skill, not by distance alone (see
+   [Detection](perks-and-crime.md#detection-and-sneaking)). Anyone who is hit
+   fights back. Allies assist. A guard arrests a player with a bounty.
 2. **Fighting.** A fighter draws its weapon, runs within reach, faces its
    target and swings. Sometimes it blocks, or bashes instead. Power attacks
    and bashes stagger.
 3. **Shooting.** A fighter with a bow and arrows for it shoots from afar: it
    draws for the bow's full draw time and looses at the target's chest,
-   allowing for the drop, off by up to `fBowNPCSpreadAngle` (4°). When the
+   allowing for the drop, off by up to `fBowNPCSpreadAngle` (4°). It holds
+   the shot while something stands between it and the target. When the
    target comes close it puts the bow away and takes its melee weapon, and
    the other way round.
 4. **Fleeing.** A fighter flees below a health share that depends on its
@@ -159,23 +165,26 @@ arrows in the air.
 
 A Falkreath guard placed in Embershard Mine fights a bandit, and the player
 fights the bandit with gear given to it. Every hit matches the formula, worked
-out independently in the test:
+out independently in the test. The actors' own perks count: the bandit's
+`crNerfDamage05` halves its weapon damage, and the guard's
+`CWGuardExtraDamageToPlayer` adds a quarter against the player.
 
 | Hit | Raw | Dealt |
 |---|---|---|
 | Guard on bandit | 10 | 8.96 |
-| Bandit on guard | 9 | 6.99 |
+| Bandit on guard | 4.5 | 3.50 |
 | Guard power attack | 20 | 17.91 |
-| Bandit on guard, blocked with a shield | 9 | 3.37 |
+| Bandit on guard, blocked with a shield | 4.5 | 1.68 |
 | Guard bash | 1.28 | 1.14 |
 | Player punch on bandit | 4 | 3.58 |
 | Player iron sword on bandit | 7.7 | 6.90 |
-| Bandit on player's iron shield | 9 | 4.20 |
-| Bandit power attack on player's iron shield | 18 | 11.31 |
+| Bandit on player's iron shield | 4.5 | 2.10 |
+| Bandit power attack on player's iron shield | 9 | 5.66 |
 | Player shield bash | 1.3 | 1.16 |
 | Player hunting bow and iron arrow, full draw | 16.13 | 14.44 |
-| Guard Imperial bow and steel arrow on player | 23.28 | 23.28 |
-| Bandit on player, Legendary | 9 | 27 |
+| Guard Imperial bow and steel arrow on player | 29.09 | 29.09 |
+| Bandit on player, Legendary | 4.5 | 13.5 |
+| Bandit power attack on player, Legendary | 9 | 27 |
 
 The player's arrow covers 3006 units in 0.82 s. The guard's graph plays
 `bow_drawlight`, `bow_idledrawn` and `bow_release`; its shield block plays
@@ -195,3 +204,6 @@ cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
 ```
 
 The first runs fights in a synthetic world. The second needs `SKYRIM_DATA`.
+
+The damage of vanilla actors includes their perks: a bandit's blows are
+halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.

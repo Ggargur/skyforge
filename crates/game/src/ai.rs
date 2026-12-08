@@ -1107,6 +1107,7 @@ impl AiDriver {
                 &self.scales,
                 rt,
                 f.player,
+                collision.as_deref(),
                 f.dt,
             );
         }

@@ -75,7 +75,7 @@
 //!     `RACE` `NAM8` race's `EDID` (vampires name their living race, the
 //!     Dremora the Dark Elf), else the race's own, at weight 1;
 //!   * the chargen file (`NAM0` 2): the `NAM9` sliders, each moving toward
-//!     one of a pair of morphs by its absolute value ([`SLIDERS`], negative
+//!     one of a pair of morphs by its absolute value (`SLIDERS`, negative
 //!     first; the 19th value is unused); the `NAMA` presets `NoseType<n>`,
 //!     `EyesType<n>` and `LipType<n>` at weight 1 (the second preset has no
 //!     morphs); `VampireMorph` at weight 1 for races with the `Vampire`
@@ -110,7 +110,7 @@
 //! documented), the armor-race fallback order, applying the
 //! race height on top of `NAM6`, and the partition-to-slot mapping (see the
 //! renderer's `actor` module), the armor addon priority tie-break and the
-//! female to male model fallback of addons (see [`fitting_addons`]).
+//! female to male model fallback of addons (see `fitting_addons`).
 //! Weapons in the inventory are not drawn.
 
 use std::collections::HashSet;
@@ -180,6 +180,10 @@ pub struct NpcInfo {
     pub combat_style: Option<GlobalFormId>,
     /// `SPLO`: the spells, powers and abilities it has.
     pub spells: Vec<GlobalFormId>,
+    /// `PRKR`: its perks, with the rank of each.
+    pub perks: Vec<(GlobalFormId, u8)>,
+    /// `CRIF`: its crime faction.
+    pub crime_faction: Option<GlobalFormId>,
 }
 
 /// A `RACE`, reduced.
@@ -224,6 +228,11 @@ pub struct ArmorInfo {
     pub value: i32,
     /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
     pub armor_type: u32,
+    /// `DATA` weight.
+    pub weight: f32,
+    /// The record itself, when it was read from the load order (perk
+    /// conditions look at its keywords).
+    pub form: Option<GlobalFormId>,
 }
 
 /// An `ARMA`, reduced.
@@ -528,6 +537,10 @@ pub struct WornArmor {
     /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
     pub armor_type: u32,
     pub slots: u32,
+    /// Its weight (what moving in it sounds like).
+    pub weight: f32,
+    /// The `ARMO`, when known (perk conditions look at its keywords).
+    pub form: Option<GlobalFormId>,
 }
 
 /// Biped slot 39 (`BOD2` bit 9): a shield.
@@ -831,6 +844,8 @@ pub fn resolve_appearance(
             rating: a.rating,
             armor_type: a.armor_type,
             slots: a.slots,
+            weight: a.weight,
+            form: a.form,
         })
         .collect();
     let weapon = crate::actor_stats::pick_weapon(db, &stock, seed);
@@ -1277,6 +1292,12 @@ impl World<'_> {
                             .collect(),
                         combat_style: n.combat_style.and_then(resolve),
                         spells: spells(),
+                        perks: n
+                            .perks
+                            .iter()
+                            .filter_map(|&(p, rank)| Some((resolve(p)?, rank)))
+                            .collect(),
+                        crime_faction: n.crime_faction.and_then(resolve),
                     })
                 }
                 b"HDPT" => {
@@ -1354,6 +1375,12 @@ impl World<'_> {
                         rating: a.armor_rating.unwrap_or(0),
                         value: a.data.map_or(0, |d| d.value),
                         armor_type: a.body.map_or(0, |b| b.armor_type),
+                        weight: a
+                            .data
+                            .map(|d| d.weight)
+                            .filter(|w| w.is_finite() && *w > 0.0)
+                            .unwrap_or(0.0),
+                        form: Some(id),
                     })
                 }
                 b"ARMA" => {

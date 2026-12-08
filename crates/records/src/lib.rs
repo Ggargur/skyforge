@@ -22,6 +22,7 @@ pub mod magic;
 pub mod model;
 pub mod navmesh;
 pub mod package;
+pub mod perk;
 pub mod quest;
 pub mod ranged;
 pub mod social;
@@ -52,6 +53,8 @@ mod model_tests;
 mod navmesh_tests;
 #[cfg(test)]
 mod package_tests;
+#[cfg(test)]
+mod perk_tests;
 #[cfg(test)]
 mod quest_tests;
 #[cfg(test)]
@@ -86,6 +89,7 @@ pub use magic::{Csty, EffectItem, Ench, Mgef, Scrl, Spel};
 pub use model::world_model;
 pub use navmesh::{Navi, Navm};
 pub use package::Pack;
+pub use perk::Perk;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
 pub use social::{Fact, Rela};
@@ -168,6 +172,7 @@ typed! {
     Navm(Navm) = b"NAVM",
     Navi(Navi) = b"NAVI",
     Pack(Pack) = b"PACK",
+    Perk(Perk) = b"PERK",
     Soun(Soun) = b"SOUN",
     Sndr(Sndr) = b"SNDR",
     Snct(Snct) = b"SNCT",

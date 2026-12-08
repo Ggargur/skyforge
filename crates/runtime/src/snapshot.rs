@@ -21,15 +21,19 @@
 //! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
 //! attached where, `PlayAndWait` stacks, dialogue (the responses
-//! said and when, topics scripts added), and inventories (the player's
-//! items and what it has equipped, items the game gave other references).
+//! said and when, topics scripts added), inventories (the player's
+//! items and what it has equipped, items the game gave other references),
+//! and crime (the player's bounties, the crimes behind them with their
+//! witnesses, whose arrest it resists, whom it attacked first). Perks are
+//! part of an actor's state.
 //!
 //! What is not: `Debug` messages and sound requests nobody took yet,
 //! `StartCombat`/`StopCombat` requests the game has not taken, `OnHit` and
 //! `OnCombatStateChanged` events not sent yet, the conversation the
 //! player is in (a load ends it), `Say` requests nobody took, the
 //! counters ([`crate::RuntimeStats`], enable flips, unknown condition
-//! functions) and caches rebuilt on demand.
+//! functions), who sneaks, blocks and has detected whom (the game says so
+//! again every frame) and caches rebuilt on demand.
 //!
 //! On restore: nothing is loaded. References that were loaded wait (their
 //! update registrations are paused) until the host loads their cells
@@ -39,7 +43,7 @@
 //! `PlayAndWait` returns true at the next [`Runtime::take_sound_requests`]
 //! (the sound does not play on after a load).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, RestoreReport, StackId, VmSnapshot};
@@ -98,7 +102,10 @@ pub struct ActorSnapshot {
     /// Faction and rank (negative: left the faction).
     pub factions: Vec<(GlobalFormId, i8)>,
     pub spells: Vec<GlobalFormId>,
+    /// Perks it has besides those of its records.
     pub perks: Vec<GlobalFormId>,
+    /// Perks of its records it lost.
+    pub removed_perks: Vec<GlobalFormId>,
 }
 
 /// An actor's values ([`crate::actor_values`]).
@@ -216,6 +223,8 @@ pub struct RuntimeSnapshot {
     pub inventories: Vec<InventorySnapshot>,
     /// The effects on actors, spells in hands, weapon charges.
     pub magic: crate::magic::MagicSnapshot,
+    /// The player's bounties and the crimes behind them.
+    pub crime: crate::crime::CrimeSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -337,6 +346,13 @@ impl Runtime {
         let teleports = teleports.iter().copied().collect();
         let mut guard = lock(shared);
         let refs = changed_refs(&mut guard);
+        // The perks each actor has from its records: only the changes
+        // against them are saved.
+        let ids: Vec<GlobalFormId> = guard.actors.states.keys().copied().collect();
+        let base_perks: HashMap<GlobalFormId, Vec<GlobalFormId>> = ids
+            .into_iter()
+            .map(|id| (id, guard.base_perks(id)))
+            .collect();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -390,8 +406,13 @@ impl Runtime {
             weather,
             inventories,
             magic,
+            // Records, and what is worked out from the actors' perks
+            // (the perks themselves are saved with the actors).
+            perks: _,
+            crime,
         } = &mut *guard;
         let magic = magic.snapshot();
+        let crime = crime.snapshot();
         let crate::inventory::Inventories {
             by_holder,
             // A counter for the host, not game state.
@@ -536,11 +557,21 @@ impl Runtime {
                     spells,
                     perks,
                 } = a;
+                let base = base_perks.get(&id).map_or(&[][..], Vec::as_slice);
                 ActorSnapshot {
                     id,
                     factions: factions.iter().map(|(&f, &r)| (f, r)).collect(),
                     spells: spells.iter().copied().collect(),
-                    perks: perks.clone(),
+                    perks: perks
+                        .iter()
+                        .filter(|p| !base.contains(p))
+                        .copied()
+                        .collect(),
+                    removed_perks: base
+                        .iter()
+                        .filter(|p| !perks.contains(p))
+                        .copied()
+                        .collect(),
                 }
             })
             .collect();
@@ -637,6 +668,7 @@ impl Runtime {
             weather: *weather,
             inventories,
             magic,
+            crime,
         }
     }
 
@@ -771,20 +803,35 @@ impl Runtime {
         }
         st.weather.state = weather;
 
-        st.actors.states = snap
+        // An actor's perks: those of its records (read again: a save
+        // holds the changes only, and one from before perks came from the
+        // records holds none of them), less those removed, then those
+        // added.
+        let states: HashMap<_, _> = snap
             .actors
             .iter()
             .map(|a| {
+                let mut perks: Vec<GlobalFormId> = st
+                    .base_perks(a.id)
+                    .into_iter()
+                    .filter(|p| !a.removed_perks.contains(p))
+                    .collect();
+                for &p in &a.perks {
+                    if !perks.contains(&p) && perks.len() < crate::actors::MAX_ENTRIES {
+                        perks.push(p);
+                    }
+                }
                 (
                     a.id,
                     ActorState {
                         factions: a.factions.iter().copied().collect(),
                         spells: a.spells.iter().copied().collect::<BTreeSet<_>>(),
-                        perks: a.perks.clone(),
+                        perks,
                     },
                 )
             })
             .collect();
+        st.actors.states = states;
         st.actors.values = snap
             .actor_values
             .iter()
@@ -849,6 +896,8 @@ impl Runtime {
         st.inventories.revision = crate::inventory::next_revision();
 
         st.restore_magic(&snap.magic);
+        st.restore_crime(&snap.crime);
+        st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();
         // Script objects of effects that are gone are dropped after the
