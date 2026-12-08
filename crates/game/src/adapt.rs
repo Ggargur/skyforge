@@ -136,7 +136,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 variant: None,
                 attach: None,
             })
-            .chain(weapon_part(a))
+            .chain(weapon_parts(a))
             .collect(),
         skin_tone: a.skin_tone,
         hair_color: a.hair_color,
@@ -146,16 +146,19 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
     }
 }
 
-/// The equipped weapon as a part hung from its sheath node (see
-/// [`sky_render::WeaponAttach`]); None without a weapon model.
-fn weapon_part(a: &Appearance) -> Option<ActorPart> {
-    let w = a.weapon.as_ref()?;
-    Some(ActorPart {
-        model: w.info.model.clone()?,
-        attach: Some(sky_render::WeaponAttach::for_animation_type(
-            w.info.animation_type,
-        )?),
-        ..ActorPart::default()
+/// The melee weapon and the bow, each as a part hung from its sheath
+/// node (see [`sky_render::WeaponAttach`]); none for one without a model.
+fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
+    let melee = a.weapon.as_ref();
+    let ranged = a.ranged.as_ref().map(|(bow, _)| bow);
+    [melee, ranged].into_iter().flatten().filter_map(|w| {
+        Some(ActorPart {
+            model: w.info.model.clone()?,
+            attach: Some(sky_render::WeaponAttach::for_animation_type(
+                w.info.animation_type,
+            )?),
+            ..ActorPart::default()
+        })
     })
 }
 
@@ -530,16 +533,33 @@ mod tests {
                     ..Default::default()
                 },
             }),
+            ranged: Some((
+                sky_world::actors::EquippedWeapon {
+                    form: GlobalFormId(10),
+                    info: sky_world::actors::WeaponInfo {
+                        model: Some("meshes/weapons/hunting bow/huntingbow.nif".into()),
+                        animation_type: 7,
+                        ..Default::default()
+                    },
+                },
+                sky_world::actors::EquippedAmmo {
+                    form: GlobalFormId(11),
+                    info: Default::default(),
+                    projectile: None,
+                },
+            )),
             armor: Vec::new(),
         };
         let r = actor_recipe(&ap);
-        // The weapon hangs from its sheath.
-        let sword = r.parts.last().expect("weapon part");
+        // The weapons hang from their sheaths: the sword, then the bow.
+        let [.., sword, bow] = &r.parts[..] else {
+            panic!("weapon parts: {:?}", r.parts);
+        };
         assert_eq!(sword.model, "meshes/weapons/iron/longsword.nif");
-        assert_eq!(
-            sword.attach.as_ref().map(|a| a.sheathed.as_str()),
-            Some("weaponsword")
-        );
+        let at = |p: &ActorPart| p.attach.as_ref().map(|a| (a.sheathed.clone(), a.slot));
+        assert_eq!(at(sword), Some(("weaponsword".to_owned(), 0)));
+        assert_eq!(bow.model, "meshes/weapons/hunting bow/huntingbow.nif");
+        assert_eq!(at(bow), Some(("weaponbow".to_owned(), 1)));
         assert_eq!(r.skin_tone, Some([0.4, 0.3, 0.2]));
         assert_eq!(r.hair_color, Some([0.9, 0.8, 0.1]));
         assert_eq!(r.parts[0].textures, [(0, "textures/eye.dds".to_owned())]);

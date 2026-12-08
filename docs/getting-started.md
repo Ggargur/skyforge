@@ -68,8 +68,10 @@ active, as in the game's own file.
 | Shift | Sprint (flying: faster) |
 | F | Toggle flying |
 | E | Activate the reference under the crosshair |
-| R | Attack the actor in front |
+| R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
 | T | Power attack |
+| Q (hold) | Block. R while blocking is a bash |
+| X | Change to the next weapon carried (then bare hands) |
 | L | Toggle a torch light |
 | F5 | Quicksave |
 | F9 | Quickload |
@@ -130,6 +132,17 @@ the mouse.
 | `--interior-water-planes` | Draw the flagged interiors' water plane. See [Rendering](rendering.md#water) |
 | `--draw-effects` | Debug: draw effect shapes as static geometry |
 
+### Fights
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--difficulty <LEVEL>` | `adept` | `novice`, `apprentice`, `adept`, `expert`, `master` or `legendary` |
+| `--give <EDID[:N]>` | none | Put a weapon, armor or ammunition in the inventory (repeatable), e.g. `--give IronArrow:40` |
+| `--equip <EDID>` | none | Equip it at the start (repeatable). Given first when not carried |
+
+There is no inventory menu yet: `--give`, `--equip` and X are how the player
+gets and changes gear. E on a body takes back the arrows stuck in it.
+
 ### Saves
 
 | Flag | Default | Meaning |
@@ -148,6 +161,7 @@ the mouse.
 | `--ui-message <TEXT>` | Show a message box once the menus are up |
 | `--talk-to <FORM ID>` | Talk to this actor reference (hex, as the log's `activate` lines show it) once scripts and menus are up |
 | `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor) or `torch` (the L key) |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 

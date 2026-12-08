@@ -202,6 +202,13 @@ pub struct Away {
     pub package: Option<GlobalFormId>,
 }
 
+/// Where an arrow is drawn: at its position, its model's forward axis
+/// (+Y) along its flight.
+pub fn arrow_transform(a: &crate::archery::Arrow) -> glam::Mat4 {
+    let rotation = glam::Quat::from_rotation_arc(Vec3::Y, a.direction());
+    glam::Mat4::from_rotation_translation(rotation, a.position)
+}
+
 /// What was read about an actor, kept while its cell is shown or while
 /// it is away (an actor away needs it when its own cell is not loaded).
 #[derive(Debug, Clone)]
@@ -744,8 +751,17 @@ impl LiveAi {
         for (key, m, pose) in self.driver.motions() {
             scene.set_actor_motion(key, m, pose);
         }
-        for (key, drawn) in self.driver.take_weapon_changes() {
-            scene.set_actor_weapon_drawn(key, drawn);
+        for (key, hand) in self.driver.take_weapon_changes() {
+            scene.set_actor_weapon_drawn(key, hand);
+        }
+        for id in self.driver.combat.take_arrows_gone() {
+            scene.remove_moving(id);
+        }
+        // Arrows in flight move; one that stuck was placed when it did.
+        for a in self.driver.combat.arrows() {
+            if a.stuck.is_none_or(|t| t <= 0.0) {
+                scene.set_moving(a.id, &a.model, arrow_transform(a));
+            }
         }
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);

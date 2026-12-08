@@ -191,12 +191,42 @@ fn expected_damage(
     target: &ActorInstance,
     power: bool,
     blocked: bool,
+    kind: sky_game::combat::BlowKind,
 ) -> f32 {
-    let w = attacker.appearance.weapon.as_ref().expect("armed");
-    let skill =
-        f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
-            .expect("skill");
-    let raw = f32::from(w.info.damage) * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 };
+    use sky_game::combat::BlowKind;
+    let shield_of = |a: &ActorInstance| a.appearance.armor.iter().find(|a| a.is_shield()).copied();
+    let raw = match kind {
+        BlowKind::Melee => {
+            let w = attacker.appearance.weapon.as_ref().expect("armed");
+            let skill =
+                f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
+                    .expect("skill");
+            f32::from(w.info.damage) * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 }
+        }
+        // An NPC's bash: half the shield's rating (or the weapon's damage)
+        // x (0.05 + Block / 100 x (0.25 - 0.05)), less armor as any blow.
+        BlowKind::Bash => {
+            let b = f.rt.actor_value(attacker.reference, "Block").unwrap();
+            let base = match shield_of(attacker) {
+                Some(s) => s.rating as f32 / 100.0 * 0.5,
+                None => f32::from(
+                    attacker
+                        .appearance
+                        .weapon
+                        .as_ref()
+                        .expect("armed")
+                        .info
+                        .damage,
+                ),
+            };
+            base * (0.05 + b / 100.0 * 0.2)
+        }
+        BlowKind::Shot => {
+            let (bow, ammo) = attacker.appearance.ranged.as_ref().expect("a bow");
+            let skill = f.rt.actor_value(attacker.reference, "Marksman").unwrap();
+            (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + skill / 200.0)
+        }
+    };
     let light = f.rt.actor_value(target.reference, "LightArmor").unwrap();
     let heavy = f.rt.actor_value(target.reference, "HeavyArmor").unwrap();
     let mut rating = 0.0;
@@ -211,9 +241,15 @@ fn expected_damage(
         let [base, scaling, mult, power_mult, max] = f.block;
         assert_eq!((base, scaling, mult, max), (0.3, 0.2, 2.0, 0.7));
         let b = f.rt.actor_value(target.reference, "Block").unwrap();
-        // The blocker's weapon.
-        let shield = target.appearance.weapon.as_ref().expect("armed");
-        ((base + scaling * f32::from(shield.info.damage) * (1.0 + b * mult / 100.0) / 100.0)
+        // The blocker's shield (45% and its base rating), or its weapon.
+        let (base, with) = match shield_of(target) {
+            Some(s) => (0.45, s.rating as f32 / 100.0),
+            None => {
+                let w = target.appearance.weapon.as_ref().expect("armed");
+                (base, f32::from(w.info.damage))
+            }
+        };
+        ((base + scaling * with * (1.0 + b * mult / 100.0) / 100.0)
             * if power { power_mult } else { 1.0 })
         .min(max)
     } else {
@@ -252,14 +288,14 @@ fn a_guard_and_a_bandit_fight_until_one_dies() {
     let reads = f.setup.world.settings_reads();
     for _ in 0..(120.0 / DT) as usize {
         times.push(f.tick());
-        drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1);
+        drawn |= f.driver.take_weapon_changes().iter().any(|c| c.1.is_some());
         for b in f.driver.combat.take_blows() {
             let (attacker, target) = if b.attacker == guard {
                 (&f.guard, &f.bandit)
             } else {
                 (&f.bandit, &f.guard)
             };
-            let want = expected_damage(&f, attacker, target, b.power, b.blocked);
+            let want = expected_damage(&f, attacker, target, b.power, b.blocked, b.kind);
             eprintln!(
                 "{} hits {}: raw {:.2} damage {:.2} (want {:.2}) power {} blocked {} -> {:?}",
                 f.name(b.attacker),
@@ -660,4 +696,603 @@ fn renders_a_drawn_weapon_and_a_swing() {
         }
     }
     assert!(drawn && swung, "drawn {drawn} swung {swung}");
+    // Its shield raised (the guard gets health to last until it blocks).
+    f.rt.set_actor_value(guard, "Health", 5000.0);
+    f.rt.set_actor_value(f.bandit.reference, "Health", 5000.0);
+    let mut blocked = false;
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        if f.driver.combat.fighter(guard).map(|x| x.phase) == Some(Phase::Blocking) {
+            for _ in 0..25 {
+                f.tick();
+            }
+            shoot(&mut f, &mut scene, "shield-block");
+            blocked = true;
+            break;
+        }
+    }
+    assert!(blocked, "the guard raised its shield");
+    // Its bow: the bandit gone, it shoots the player from afar.
+    let me = f.rt.player();
+    f.driver.remove_actor(f.bandit.reference);
+    f.rt.set_actor_value(me, "Health", 5000.0);
+    f.player = f.driver.ai.actor(guard).expect("guard").feet() + Vec3::X * 1500.0;
+    f.driver.combat.start(guard, me);
+    let mut aimed = 0;
+    let mut bow = false;
+    for _ in 0..(60.0 / DT) as usize {
+        f.tick();
+        if f.driver.combat.fighter(guard).map(|x| x.phase) == Some(Phase::Aiming) {
+            aimed += 1;
+        } else {
+            aimed = 0;
+        }
+        // Two seconds into the draw: the bow is drawn.
+        if aimed == 120 {
+            shoot(&mut f, &mut scene, "bow-drawn");
+            bow = true;
+            break;
+        }
+    }
+    assert!(bow, "the guard drew its bow");
+    assert_eq!(
+        scene.actor_weapon_drawn(&sky_game::adapt::actor_key(guard)),
+        Some(1)
+    );
+}
+
+// --- Combat part 2a (#103): the player's gear, shields, bows ---
+
+/// The clips playing on an actor, by file name.
+fn clips(f: &Fight, id: GlobalFormId) -> Vec<String> {
+    let a = f.driver.animator(id).expect("graph");
+    a.clips()
+        .iter()
+        .filter(|c| c.weight > 0.01)
+        .map(|c| {
+            let p = a.project().animation_path(c.animation).unwrap_or_default();
+            p.rsplit('/').next().unwrap_or_default().to_owned()
+        })
+        .collect()
+}
+
+/// Gives the player `items` (editor ids and counts) and equips them.
+fn outfit(f: &mut Fight, items: &[(&str, u32)]) -> Vec<GlobalFormId> {
+    let world = Arc::clone(&f.setup.world);
+    let me = f.rt.player();
+    let ids: Vec<GlobalFormId> = items
+        .iter()
+        .map(|&(name, n)| {
+            let id = sky_game::player::find_item(&world, name)
+                .unwrap_or_else(|| panic!("no item {name}"));
+            assert_eq!(f.rt.add_item(me, id, n), n);
+            sky_game::inventory::equip(&*world, &mut f.rt, me, id).expect("equips");
+            id
+        })
+        .collect();
+    f.tick();
+    ids
+}
+
+/// UESP armor of the bandit: rating by skill, 0.12% a point, 3% a piece.
+fn bandit_armor(f: &Fight) -> f32 {
+    let t = &f.bandit;
+    let light = f.rt.actor_value(t.reference, "LightArmor").unwrap();
+    let heavy = f.rt.actor_value(t.reference, "HeavyArmor").unwrap();
+    let (mut rating, mut pieces) = (0.0, 0.0);
+    for a in t.appearance.armor.iter().filter(|a| a.armor_type != 2) {
+        let skill = if a.armor_type == 1 { heavy } else { light };
+        rating += (a.rating as f32 / 100.0 * (1.0 + 1.5 * skill / 100.0)).ceil();
+        pieces += 1.0;
+    }
+    ((rating * 0.12 + 3.0 * pieces) / 100.0f32).min(0.8)
+}
+
+/// Every vanilla `AMMO` decodes and names a `PROJ` that flies; the iron
+/// arrow and its projectile hold the values UESP lists.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_ammunition_has_a_projectile_that_flies() {
+    use sky_world::actors::{ActorRecords, Form};
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, "EmbershardMine01").expect("load");
+    let world = &setup.world;
+    let t = Instant::now();
+    let ammo = world.ids_with_signature(*b"AMMO");
+    let (mut arrows, mut bolts, mut speeds) = (0, 0, Vec::new());
+    for &id in &ammo {
+        let Some(Form::Ammo(a)) = world.form(id) else {
+            panic!("{} does not decode", edid(world, id));
+        };
+        assert!(
+            a.damage.is_finite() && a.damage >= 0.0,
+            "{}",
+            edid(world, id)
+        );
+        if a.bolt {
+            bolts += 1;
+        } else {
+            arrows += 1;
+        }
+        let Some(p) = a.projectile else { continue };
+        let Some(Form::Projectile(p)) = world.form(p) else {
+            panic!("{}: its projectile does not decode", edid(world, id));
+        };
+        assert!(
+            p.speed.is_finite() && p.gravity.is_finite(),
+            "{}",
+            edid(world, id)
+        );
+        speeds.push(p.speed);
+    }
+    let projectiles = world.ids_with_signature(*b"PROJ");
+    for &id in &projectiles {
+        assert!(
+            matches!(world.form(id), Some(Form::Projectile(_))),
+            "{}",
+            edid(world, id)
+        );
+    }
+    eprintln!(
+        "{} AMMO ({arrows} arrows, {bolts} bolts), {} PROJ, reduced in {:.2?}; arrow speeds {:?}..{:?}",
+        ammo.len(),
+        projectiles.len(),
+        t.elapsed(),
+        speeds.iter().copied().fold(f32::INFINITY, f32::min),
+        speeds.iter().copied().fold(0.0, f32::max),
+    );
+    assert!(arrows > 20 && bolts >= 2, "{arrows} arrows, {bolts} bolts");
+    let iron = sky_game::player::find_item(world, "IronArrow").expect("IronArrow");
+    let Some(Form::Ammo(a)) = world.form(iron) else {
+        panic!("iron arrow")
+    };
+    // UESP: iron arrow, damage 8.
+    assert_eq!((a.damage, a.bolt), (8.0, false));
+    let Some(Form::Projectile(p)) = world.form(a.projectile.expect("projectile")) else {
+        panic!("iron arrow projectile")
+    };
+    eprintln!("iron arrow: {a:?}\n  flies as {p:?}");
+    assert!(p.speed > 1000.0 && p.gravity > 0.0, "{p:?}");
+    assert!(p.model.as_deref().is_some_and(|m| m.ends_with(".nif")));
+    // UESP: hunting bow, damage 7, speed 0.9375.
+    let bow = sky_game::player::find_item(world, "HuntingBow").expect("HuntingBow");
+    let Some(Form::Weapon(w)) = world.form(bow) else {
+        panic!("hunting bow")
+    };
+    assert_eq!((w.damage, w.animation_type, w.speed), (7, 7, 0.9375));
+    assert!(w.shoots(&a));
+}
+
+/// The player with an iron sword and shield against the bandit: its
+/// swing, its shield block and its bash, each against the UESP numbers.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_fights_a_bandit_with_sword_and_shield() {
+    use sky_game::combat::BlowKind;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    outfit(&mut f, &[("IronSword", 1), ("ArmorIronShield", 1)]);
+    let gear = f.driver.combat.gear(me).expect("gear").clone();
+    let shield = gear.shield().expect("the shield");
+    // UESP: iron sword 7 damage, iron shield 20 armor.
+    assert_eq!(gear.weapon.as_ref().map(|w| w.info.damage), Some(7));
+    assert_eq!(shield.rating, 2000);
+    let one_handed = f.rt.actor_value(me, "OneHanded").unwrap();
+    let block = f.rt.actor_value(me, "Block").unwrap();
+    let heavy = f.rt.actor_value(me, "HeavyArmor").unwrap();
+    eprintln!("player: One-handed {one_handed}, Block {block}, Heavy Armor {heavy}");
+    let at = f.driver.ai.actor(bandit).expect("bandit").feet();
+    let feet = at - Vec3::X * 70.0;
+    f.player = feet;
+    // The swing.
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, feet, 0.0, false)
+        .expect("in reach");
+    f.driver.combat.take_blows();
+    let raw = 7.0 * (1.0 + one_handed / 200.0);
+    let armor = bandit_armor(&f);
+    eprintln!(
+        "swing: {b:?} (want {raw} raw, {} after armor)",
+        raw * (1.0 - armor)
+    );
+    assert!((b.raw - raw).abs() < 1e-3 && (b.damage - raw * (1.0 - armor)).abs() < 1e-3);
+    // The block: the bandit's blows land on the shield.
+    assert!(f.driver.combat.player_block(&f.rt, true));
+    let [_, scaling, mult, power_mult, max] = f.block;
+    // The player's own armor: its shield, by the player's formula.
+    let own = ((20.0f32 * (1.0 + 0.4 * heavy / 100.0)).ceil() * 0.12 + 3.0) / 100.0;
+    let mut blocked = 0;
+    for _ in 0..(60.0 / DT) as usize {
+        let to = f.driver.ai.actor(bandit).expect("bandit").feet() - f.player;
+        f.driver.combat.player.yaw = to.y.atan2(to.x);
+        f.tick();
+        for b in f.driver.combat.take_blows() {
+            assert_eq!(
+                (b.attacker, b.target, b.kind),
+                (bandit, me, BlowKind::Melee)
+            );
+            assert!(b.blocked, "{b:?}");
+            let share = ((0.45 + scaling * 20.0 * (1.0 + block * mult / 100.0) / 100.0)
+                * if b.power { power_mult } else { 1.0 })
+            .min(max);
+            let want = b.raw * (1.0 - own) * (1.0 - share);
+            eprintln!(
+                "blocked: raw {:.2} -> {:.2} (want {want:.2}; shield takes {:.1}%, armor {:.1}%)",
+                b.raw,
+                b.damage,
+                share * 100.0,
+                own * 100.0
+            );
+            assert!((b.damage - want).abs() < 1e-3, "{b:?} want {want}");
+            blocked += 1;
+        }
+        if blocked >= 2 {
+            break;
+        }
+    }
+    assert!(blocked >= 2, "the bandit hit the shield");
+    // The bash: attacking with the block up.
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    let stamina = f.rt.actor_value(me, "Stamina").unwrap();
+    let to = f.driver.ai.actor(bandit).expect("bandit").feet() - f.player;
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, f.player, to.y.atan2(to.x), false)
+        .expect("in bash reach");
+    f.driver.combat.take_blows();
+    // Half the shield's rating x (0.1 + Block / 100 x 0.15), less armor.
+    let raw = 10.0 * (0.1 + block / 100.0 * 0.15);
+    eprintln!("bash: {b:?} (want {raw} raw)");
+    assert_eq!(b.kind, BlowKind::Bash);
+    assert!((b.raw - raw).abs() < 1e-3 && (b.damage - raw * (1.0 - armor)).abs() < 1e-3);
+    assert!((f.rt.actor_value(me, "Stamina").unwrap() - (stamina - 35.0)).abs() < 1e-3);
+    assert_eq!(
+        f.driver.combat.fighter(bandit).expect("fighter").phase,
+        Phase::Staggered
+    );
+    f.tick();
+    eprintln!("bashed bandit plays {:?}", clips(&f, bandit));
+}
+
+/// The player shoots the bandit with a hunting bow and iron arrows: the
+/// draw, the arrow's flight by its `PROJ`, the damage, the arrow spent.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_shoots_a_bandit_with_a_hunting_bow() {
+    use sky_game::combat::{BlowKind, NoShot};
+    use sky_world::actors::{ActorRecords, Form};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    let ids = outfit(&mut f, &[("HuntingBow", 1), ("IronArrow", 3)]);
+    let world = Arc::clone(&f.setup.world);
+    let Some(Form::Ammo(arrow)) = world.form(ids[1]) else {
+        panic!("iron arrow")
+    };
+    let Some(Form::Projectile(proj)) = world.form(arrow.projectile.expect("projectile")) else {
+        panic!("projectile")
+    };
+    // Above the bandit and out of its sight (no walls in this test).
+    let marksman = f.rt.actor_value(me, "Marksman").unwrap();
+    let eye = f.player + Vec3::Z * 96.0;
+    assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
+    // UESP: 0.4 s to nock, then 1.66 s / 0.9375 to the full draw.
+    let full = 0.4 + 1.66 / 0.9375;
+    for _ in 0..((full - 0.2) / DT) as usize {
+        f.tick();
+    }
+    let chest = |f: &Fight| f.driver.ai.actor(bandit).expect("bandit").feet() + Vec3::Z * 90.0;
+    let toward = (chest(&f) - eye).normalize();
+    let early = f
+        .driver
+        .combat
+        .player_loose(&mut f.rt, eye, toward)
+        .expect("a shot");
+    assert!(early.power < 1.0 && early.power > 0.8, "{early:?}");
+    assert_eq!(early.left, 2);
+    assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
+    for _ in 0..((full + 0.1) / DT) as usize {
+        f.tick();
+    }
+    f.driver.combat.take_blows();
+    let aim = sky_game::archery::aim(eye, chest(&f), proj.speed, proj.gravity * 9.8 * 69.99125);
+    let shot = f
+        .driver
+        .combat
+        .player_loose(&mut f.rt, eye, aim)
+        .expect("a shot");
+    let raw = (7.0 + 8.0) * (1.0 + marksman / 200.0);
+    eprintln!(
+        "shot: {shot:?} (want {raw} raw at {} units/s); Archery {marksman}",
+        proj.speed
+    );
+    assert_eq!((shot.power, shot.left), (1.0, 1));
+    assert!((shot.raw - raw).abs() < 1e-3);
+    assert_eq!(shot.speed, proj.speed);
+    assert_eq!(f.rt.item_count(me, ids[1]), 1);
+    let distance = (chest(&f) - eye).length();
+    let mut flown = 0;
+    let mut hit = None;
+    for _ in 0..(5.0 / DT) as usize {
+        f.tick();
+        flown += 1;
+        if let Some(b) = f.driver.combat.take_blows().into_iter().next() {
+            hit = Some(b);
+            break;
+        }
+    }
+    let b = hit.expect("the arrow hit the bandit");
+    let armor = bandit_armor(&f);
+    eprintln!(
+        "arrow: {distance:.0} units in {:.2} s; {b:?} (want {:.2})",
+        flown as f32 * DT,
+        raw * (1.0 - armor)
+    );
+    assert_eq!((b.attacker, b.target, b.kind), (me, bandit, BlowKind::Shot));
+    assert!((b.damage - raw * (1.0 - armor)).abs() < 1e-3);
+    let want = distance / proj.speed;
+    assert!((flown as f32 * DT - want).abs() < 0.1, "flight {want} s");
+    // Shot, the bandit fights the player.
+    f.tick();
+    assert_eq!(f.rt.combat_target(bandit), Some(me));
+    // The last arrow, then none.
+    assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
+    for _ in 0..(1.0 / DT) as usize {
+        f.tick();
+    }
+    let last = f
+        .driver
+        .combat
+        .player_loose(&mut f.rt, eye, Vec3::Z)
+        .expect("a shot");
+    assert_eq!(last.left, 0);
+    assert_eq!(f.driver.combat.player_draw(&f.rt), Err(NoShot::NoAmmo));
+}
+
+/// A guard carries a bow, arrows, a sword and a shield: far from its
+/// target it shoots, with the bow in hand and the bow's clips playing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guard_shoots_from_afar_with_its_bow() {
+    use sky_game::combat::BlowKind;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(bandit);
+    let me = f.rt.player();
+    let (bow, ammo) = f
+        .guard
+        .appearance
+        .ranged
+        .clone()
+        .expect("a guard has a bow");
+    eprintln!(
+        "guard: bow {} damage {} speed {}, {} damage {} ({:?}); melee {:?}; shield {}",
+        edid(&f.setup.world, bow.form),
+        bow.info.damage,
+        bow.info.speed,
+        edid(&f.setup.world, ammo.form),
+        ammo.info.damage,
+        ammo.projectile.as_ref().map(|p| (p.speed, p.gravity)),
+        f.guard
+            .appearance
+            .weapon
+            .as_ref()
+            .map(|w| edid(&f.setup.world, w.form)),
+        f.guard.appearance.armor.iter().any(|a| a.is_shield()),
+    );
+    assert!(f.driver.combat.gear(guard).expect("gear").can_shoot());
+    // The player 1200 units off, level with the guard; a lot of health.
+    let at = f.driver.ai.actor(guard).expect("guard").feet();
+    f.player = at + Vec3::X * 1200.0;
+    f.rt.set_actor_value(me, "Health", 5000.0);
+    f.driver.combat.config.npc_spread = 0.0;
+    f.driver.combat.start(guard, me);
+    let marksman = f.rt.actor_value(guard, "Marksman").unwrap();
+    let raw = (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + marksman / 200.0);
+    let mut hands = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut shots = Vec::new();
+    let mut times = Vec::new();
+    let mut most = 0;
+    for _ in 0..(40.0 / DT) as usize {
+        times.push(f.tick());
+        most = most.max(f.driver.combat.arrows().len());
+        hands.extend(f.driver.take_weapon_changes().into_iter().map(|c| c.1));
+        for c in clips(&f, guard) {
+            if !seen.contains(&c) {
+                seen.push(c);
+            }
+        }
+        for b in f.driver.combat.take_blows() {
+            eprintln!("guard's arrow: {b:?} (want {raw:.2} raw)");
+            assert_eq!((b.attacker, b.target, b.kind), (guard, me, BlowKind::Shot));
+            assert!((b.raw - raw).abs() < 1e-3, "{b:?}");
+            shots.push(b);
+        }
+        if shots.len() >= 3 {
+            break;
+        }
+    }
+    let mean = times.iter().sum::<Duration>() / times.len().max(1) as u32;
+    eprintln!(
+        "{} shots in {:.1} s; hands {hands:?}; clips {seen:?}; AI tick mean {:.3} ms, max {:.3} ms, {most} arrows at most",
+        shots.len(),
+        times.len() as f32 * DT,
+        mean.as_secs_f64() * 1e3,
+        times.iter().max().unwrap().as_secs_f64() * 1e3,
+    );
+    assert!(shots.len() >= 3, "the guard shot the player");
+    assert_eq!(hands.first(), Some(&Some(1)), "the bow in hand");
+    // The graph's own draw and release play.
+    for clip in ["bow_idleheld.hkx", "bow_drawlight.hkx", "bow_release.hkx"] {
+        assert!(seen.iter().any(|c| c == clip), "{clip} of {seen:?}");
+    }
+    assert!(
+        !seen.iter().any(|c| c.starts_with("1hm_attack")),
+        "{seen:?}"
+    );
+    let stood = f.driver.ai.actor(guard).expect("guard").feet();
+    assert!(stood.distance(at) < 200.0, "it shoots from where it stands");
+    // The player walks up: it changes to its sword.
+    f.player = stood + Vec3::X * 150.0;
+    let mut melee = None;
+    for _ in 0..(40.0 / DT) as usize {
+        f.tick();
+        hands.extend(f.driver.take_weapon_changes().into_iter().map(|c| c.1));
+        melee = f
+            .driver
+            .combat
+            .take_blows()
+            .into_iter()
+            .find(|b| b.kind != BlowKind::Shot);
+        if melee.is_some() {
+            break;
+        }
+    }
+    eprintln!(
+        "up close: {melee:?}; hands {hands:?}; clips {:?}",
+        clips(&f, guard)
+    );
+    assert!(melee.is_some(), "the guard took its sword");
+    assert_eq!(hands.last(), Some(&Some(0)));
+}
+
+/// On Legendary the bandit's blows count three times; the player dies of
+/// them (it is not essential), and the bandit's fight is over.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_dies_to_a_bandit_on_legendary() {
+    use sky_game::combat::Difficulty;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    let me = f.rt.player();
+    f.player = f.driver.ai.actor(guard).expect("guard").feet();
+    f.driver.remove_actor(guard);
+    f.driver.combat.config.difficulty = Difficulty::Legendary;
+    let d = f.driver.combat.config.difficulty_settings;
+    eprintln!("difficulty settings: {d:?}");
+    assert_eq!(d.to_player, [0.5, 0.75, 1.0, 1.5, 2.0, 3.0]);
+    assert_eq!(d.by_player, [2.0, 1.5, 1.0, 0.75, 0.5, 0.25]);
+    // `fArmorRatingMax` 2.5 and `fArmorRatingPCMax` 1.4, from the files.
+    let (npc, pc) = f.driver.combat.config.armor_skill;
+    assert!(
+        (npc - 1.5).abs() < 1e-6 && (pc - 0.4).abs() < 1e-6,
+        "{npc} {pc}"
+    );
+    let mut blows = Vec::new();
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        for b in f.driver.combat.take_blows() {
+            eprintln!("bandit hits the player: {b:?}");
+            assert!((b.damage - b.raw * 3.0).abs() < 1e-3, "{b:?}");
+            blows.push(b);
+        }
+        if f.rt.is_dead(me) {
+            break;
+        }
+    }
+    assert!(f.rt.is_dead(me), "the player died");
+    assert!(!f.rt.is_bleeding_out(me));
+    assert_eq!(blows.last().map(|b| b.outcome), Some(HitOutcome::Killed));
+    // 100 health at 3 x 9 (or 18): four blows at most.
+    assert!(blows.len() <= 4, "{} blows", blows.len());
+    for _ in 0..(10.0 / DT) as usize {
+        f.tick();
+    }
+    assert!(f.driver.combat.take_blows().is_empty());
+    assert_eq!(f.rt.combat_target(bandit), None);
+    assert!(!f.driver.combat.fighter(bandit).is_some_and(|x| x.drawn));
+    // And on Novice the player's blows count double.
+    let mut f = fight(&data);
+    f.driver.combat.config.difficulty = Difficulty::Novice;
+    let at = f
+        .driver
+        .ai
+        .actor(f.bandit.reference)
+        .expect("bandit")
+        .feet();
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, at - Vec3::X * 60.0, 0.0, false)
+        .expect("in reach");
+    let armor = bandit_armor(&f);
+    assert!(
+        (b.damage - b.raw * (1.0 - armor) * 2.0).abs() < 1e-3,
+        "{b:?}"
+    );
+}
+
+/// The axis an arrow's flight model lies along, which [`arrow_transform`]
+/// turns into its flight.
+///
+/// [`arrow_transform`]: sky_game::live::arrow_transform
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_arrow_model_lies_along_the_axis_it_is_drawn_by() {
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, "EmbershardMine01").expect("load");
+    for path in [
+        "meshes/weapons/iron/ironarrowflight.nif",
+        "meshes/weapons/steel/steelarrowflight.nif",
+    ] {
+        let bytes = setup.vfs.read(path).expect("the model");
+        let nif = sky_nif::Nif::parse(&bytes).expect("parse");
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for m in nif.meshes().filter_map(Result::ok) {
+            eprintln!("{path}: {:?} transform {:?}", m.name, m.transform);
+            for p in &m.positions {
+                lo = lo.min(Vec3::from(*p));
+                hi = hi.max(Vec3::from(*p));
+            }
+        }
+        eprintln!("{path}: {lo:?}..{hi:?}");
+        // Long along Y (the trail included), thin across.
+        let size = hi - lo;
+        assert!(size.y > 10.0 * size.x && size.y > 10.0 * size.z, "{size:?}");
+    }
+}
+
+/// The human skeleton has every node a weapon hangs from, sheathed and in
+/// hand.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_skeleton_has_the_nodes_weapons_hang_from() {
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, "EmbershardMine01").expect("load");
+    let bytes = setup
+        .vfs
+        .read("meshes/actors/character/character assets/skeleton.nif")
+        .expect("the skeleton");
+    let skeleton =
+        sky_render::skin::Skeleton::from_nif(&sky_nif::Nif::parse(&bytes).expect("parse"));
+    let mut names: Vec<&String> = skeleton
+        .index
+        .keys()
+        .filter(|n| {
+            ["weapon", "shield", "bow", "quiver"]
+                .iter()
+                .any(|k| n.contains(k))
+        })
+        .collect();
+    names.sort();
+    eprintln!("{names:?}");
+    // The staff's `WeaponStaff` is not in this skeleton (it comes with
+    // the staff models); the others are.
+    for kind in [1u8, 2, 3, 4, 5, 6, 7, 9] {
+        let a = sky_render::WeaponAttach::for_animation_type(kind).expect("attach");
+        for node in [&a.sheathed, &a.drawn] {
+            assert!(
+                skeleton.index.contains_key(node),
+                "type {kind}: no node {node}"
+            );
+        }
+    }
 }

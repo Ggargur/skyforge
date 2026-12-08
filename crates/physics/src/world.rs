@@ -2291,6 +2291,16 @@ impl CollisionWorld {
         self.physics.broad_phase.set_aabb(&params, handle, aabb);
     }
 
+    /// How far along the ray `origin + t * dir` the solid world is first
+    /// met within `max` units (characters, sensors and disabled colliders
+    /// excluded): what stops an arrow.
+    pub fn world_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let (_, toi) = self.queries().cast_ray(&ray, to_havok(max), true)?;
+        Some(to_game(toi))
+    }
+
     /// Height (game units) of the first surface straight below `from`
     /// within `max` units; `None` when nothing is there.
     pub fn ground_below(&self, from: Vec3, max: f32) -> Option<f32> {
@@ -3405,6 +3415,28 @@ mod tests {
         let after = w.ray_hit(3, from, -Vec3::Z, 1000.0).unwrap().unwrap();
         // The cube fell by about 2.8 m: its top is farther away.
         assert!(after > before + 150.0, "{before} {after}");
+    }
+
+    #[test]
+    fn a_ray_through_the_world_stops_at_the_first_solid_thing() {
+        let mut w = world();
+        floor(&mut w);
+        assert!(w.settle(Duration::from_secs(5)));
+        // The floor's top is at z = 0.
+        let from = Vec3::new(10.0, 20.0, 300.0);
+        let d = w
+            .world_ray(from, -Vec3::Z * 7.0, 1000.0)
+            .expect("the floor");
+        assert!((d - 300.0).abs() < 1.0, "{d}");
+        // Slanted: the distance is along the ray.
+        let dir = Vec3::new(1.0, 0.0, -1.0);
+        let d = w.world_ray(from, dir, 1000.0).expect("the floor");
+        assert!((d - 300.0 * 2f32.sqrt()).abs() < 1.5, "{d}");
+        // Too short, away from it, or no direction at all: nothing.
+        assert_eq!(w.world_ray(from, -Vec3::Z, 250.0), None);
+        assert_eq!(w.world_ray(from, Vec3::Z, 1000.0), None);
+        assert_eq!(w.world_ray(from, Vec3::ZERO, 1000.0), None);
+        assert_eq!(w.world_ray(from, Vec3::NAN, 1000.0), None);
     }
 
     #[test]

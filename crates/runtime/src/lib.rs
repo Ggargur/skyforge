@@ -339,6 +339,7 @@ pub mod dialogue;
 mod error;
 mod forms;
 mod handle;
+pub mod inventory;
 mod natives;
 mod natives_world;
 pub mod quest;
@@ -366,8 +367,8 @@ pub use runtime::{
     RuntimeStats, StartupReport,
 };
 pub use snapshot::{
-    ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, RefSnapshot,
-    RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
+    ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, InventorySnapshot,
+    RefSnapshot, RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
 };
 pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};

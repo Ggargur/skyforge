@@ -16,7 +16,7 @@
 //! keeps each actor's position, cell and current package), the physics'
 //! velocities (resting positions of moved clutter are kept), sounds that
 //! were playing, and anything the original keeps that this engine does
-//! not model yet (inventories, actor values, ownership).
+//! not model yet (the items of actors and containers, ownership).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

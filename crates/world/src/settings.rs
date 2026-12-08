@@ -14,6 +14,17 @@ use crate::World;
 /// The float settings `names` (editor ids, case-insensitive), in order;
 /// None for a name the load order does not set.
 pub fn float_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<f32>> {
+    raw_settings(world, names)
+        .into_iter()
+        .map(|b| b.map(f32::from_le_bytes))
+        .collect()
+}
+
+/// The first four bytes of the settings `names` (editor ids,
+/// case-insensitive), in order: a float (`f...`) or an integer (`i...`)
+/// by the name's first letter. None for a name the load order does not
+/// set.
+pub fn raw_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<[u8; 4]>> {
     world.settings_reads.fetch_add(1, Ordering::Relaxed);
     let mut out = vec![None; names.len()];
     for plugin in &world.plugins {
@@ -47,7 +58,7 @@ pub fn float_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<f32>> {
                 }
             }
             if let (Some(i), Some(d)) = (at, value) {
-                out[i] = Some(f32::from_le_bytes(d));
+                out[i] = Some(d);
             }
         }
     }

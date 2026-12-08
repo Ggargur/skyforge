@@ -65,6 +65,7 @@ use sky_game::lod::{LodConfig, LodStream};
 use sky_game::names::{DEFAULT_LANGUAGE, Names};
 use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
 use sky_game::pick::{CollisionRays, NoCollision};
+use sky_game::player::{Act, DeathStep};
 use sky_game::saves::{self, Loaded, Written};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::CellSetup;
@@ -255,6 +256,31 @@ struct Args {
     /// (from 0) the first time it shows.
     #[arg(long, requires = "talk_to")]
     talk_topic: Option<usize>,
+    /// How hard fights are: novice, apprentice, adept, expert, master or
+    /// legendary (what the player deals and takes, as the original's
+    /// setting).
+    #[arg(long, default_value = "adept")]
+    difficulty: sky_game::combat::Difficulty,
+    /// Put this in the player's inventory at the start: a weapon, armor
+    /// or ammunition by editor id, `EDID[:COUNT]` (repeatable), e.g.
+    /// `--give IronArrow:40`.
+    #[arg(long, value_parser = sky_game::player::parse_give)]
+    give: Vec<(String, u32)>,
+    /// Equip this at the start (editor id, repeatable); given first when
+    /// not carried.
+    #[arg(long)]
+    equip: Vec<String>,
+    /// Have the player act at a presented frame, `FRAME:ACT` (repeatable;
+    /// for smoke runs of fights): attack, power, block, unblock, draw,
+    /// loose, weapon (the next one carried), face (turn to the nearest
+    /// actor fighting the player), provoke (the nearest armed actor
+    /// attacks the player), meet (the player is put `--meet-distance`
+    /// from it) or torch (the L key).
+    #[arg(long, value_parser = sky_game::player::parse_act)]
+    act: Vec<(u64, sky_game::player::Act)>,
+    /// How far from the actor `--act N:meet` puts the player, in units.
+    #[arg(long, default_value_t = 200.0)]
+    meet_distance: f32,
     /// Write the presented frames with these numbers to `--screenshot`
     /// (with more than one, the frame number goes into the file name).
     #[arg(long, requires = "screenshot", num_args = 1..)]
@@ -262,6 +288,12 @@ struct Args {
     /// PNG file for `--screenshot-at`.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+}
+
+/// `--give` and `--equip`.
+struct Gifts {
+    give: Vec<(String, u32)>,
+    equip: Vec<String>,
 }
 
 /// Frames whose times `--max-frames` runs report.
@@ -545,8 +577,22 @@ struct App {
     anim_clock: f64,
     /// When the activate key was pressed, until handled.
     activate: Option<Instant>,
-    /// The attack key was pressed (true: a power attack).
-    attack: Option<bool>,
+    /// What the fight keys (and `--act`) asked for, until handled.
+    acts: Vec<Act>,
+    /// `--act`, by frame.
+    act_script: Vec<(u64, Act)>,
+    /// `--meet-distance`.
+    meet_distance: f32,
+    /// `--give` and `--equip`, until the scripts run.
+    gifts: Option<Gifts>,
+    /// `--difficulty`.
+    difficulty: sky_game::combat::Difficulty,
+    /// The player's death and the load after it.
+    death: sky_game::player::Death,
+    /// `fPlayerDeathReloadTime`, once the world is known.
+    death_reload: Option<f32>,
+    /// The wait after the death is over: load the last save this frame.
+    reload_after_death: bool,
     total_frames: u64,
     max_frames: Option<u64>,
     /// Milliseconds between the last redraws.
@@ -1361,6 +1407,9 @@ impl App {
         let ext = travel.exterior();
         let ready = |p: Vec3| ext.is_none_or(|e| e.ready_around(p, 0));
         let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        ai.driver.combat.config.difficulty = self.difficulty;
+        let forward = self.camera.forward();
+        ai.driver.combat.player.yaw = forward.y.atan2(forward.x);
         let stats = ai.update(LiveFrame {
             world,
             host: Some(&mut sc.host),
@@ -1375,21 +1424,243 @@ impl App {
             ground_ready: &ready,
         });
         self.ai_perf.add(&stats);
-        // The player's swing (fists): the actor in front takes it.
-        if let Some(power) = self.attack.take()
-            && let Some(rt) = sc.host.runtime_mut()
-        {
-            let forward = self.camera.forward();
-            let yaw = forward.y.atan2(forward.x);
-            match ai.driver.player_attack(rt, player, yaw, power) {
-                Some(b) => eprintln!(
-                    "attack {:08x}: {:.1} damage ({:.1} before armor and block) -> {:?}",
+        let script = &mut self.act_script;
+        let frame = self.total_frames;
+        script.retain(|&(at, act)| {
+            if at <= frame {
+                self.acts.push(act);
+            }
+            at > frame
+        });
+        let Some(rt) = sc.host.runtime_mut() else {
+            self.acts.clear();
+            return;
+        };
+        let me = rt.player();
+        if let Some(Gifts { give, equip }) = self.gifts.take() {
+            for (name, count) in give {
+                match sky_game::player::find_item(world, &name) {
+                    Some(item) => {
+                        let n = rt.add_item(me, item, count);
+                        eprintln!("give: {n} {name} ({:08x})", item.local_id());
+                    }
+                    None => eprintln!("give: no weapon, armor or ammunition named {name}"),
+                }
+            }
+            for name in equip {
+                let Some(item) = sky_game::player::find_item(world, &name) else {
+                    eprintln!("equip: no weapon, armor or ammunition named {name}");
+                    continue;
+                };
+                if rt.item_count(me, item) == 0 {
+                    rt.add_item(me, item, 1);
+                }
+                match sky_game::inventory::equip(&**world, rt, me, item) {
+                    Ok(off) => eprintln!("equip: {name} (took off {} other)", off.len()),
+                    Err(e) => eprintln!("equip: {name}: {e}"),
+                }
+            }
+            ai.driver.combat.sync_player(&**world, rt);
+        }
+        // Blows on the player, for the log.
+        for b in ai.driver.combat.take_blows() {
+            if b.target == me {
+                eprintln!(
+                    "hit by {:08x} ({:?}): {:.1} damage ({:.1} before armor and block{}) -> {:?}",
+                    b.attacker.local_id(),
+                    b.kind,
+                    b.damage,
+                    b.raw,
+                    if b.blocked { ", blocked" } else { "" },
+                    b.outcome
+                );
+            } else if b.attacker == me {
+                eprintln!(
+                    "{:?} hits {:08x}: {:.1} damage ({:.1} before armor and block{}) -> {:?}",
+                    b.kind,
                     b.target.local_id(),
                     b.damage,
                     b.raw,
+                    if b.blocked { ", blocked" } else { "" },
                     b.outcome
-                ),
-                None => eprintln!("attack: nobody in reach"),
+                );
+            }
+        }
+        let reload = *self
+            .death_reload
+            .get_or_insert_with(|| sky_game::player::death_reload_time(world));
+        match self.death.step(rt.is_dead(me), dt, reload) {
+            DeathStep::Alive => {}
+            DeathStep::Died => {
+                if self.death.reloads() {
+                    eprintln!("the player died; its last save loads in {reload:.1} s");
+                } else {
+                    eprintln!("the player is dead in the loaded save; it stays dead");
+                }
+                self.input = MoveInput::default();
+                self.acts.clear();
+            }
+            DeathStep::Dead => self.acts.clear(),
+            DeathStep::Reload => {
+                self.acts.clear();
+                self.reload_after_death = true;
+            }
+        }
+        let forward = self.camera.forward();
+        let yaw = forward.y.atan2(forward.x);
+        for act in std::mem::take(&mut self.acts) {
+            let bow = ai
+                .driver
+                .combat
+                .gear(me)
+                .is_some_and(|g| g.ranged.is_some());
+            // With a bow the attack key draws, in this same frame: a tap
+            // (pressed and let go within it) looses too soon and leaves
+            // nothing drawn.
+            let act = if act == Act::Attack && bow {
+                Act::Draw
+            } else {
+                act
+            };
+            match act {
+                Act::Attack | Act::Power => {
+                    match ai.driver.player_attack(rt, player, yaw, act == Act::Power) {
+                        Some(b) => eprintln!(
+                            "{:?} {:08x}: {:.1} damage ({:.1} before armor and block) -> {:?}",
+                            b.kind,
+                            b.target.local_id(),
+                            b.damage,
+                            b.raw,
+                            b.outcome
+                        ),
+                        None => eprintln!("attack: nobody in reach"),
+                    }
+                    ai.driver.combat.take_blows();
+                }
+                Act::Block | Act::Unblock => {
+                    let on = ai.driver.combat.player_block(rt, act == Act::Block);
+                    eprintln!("block: {}", if on { "up" } else { "down" });
+                }
+                Act::Draw => match ai.driver.combat.player_draw(rt) {
+                    Ok(()) => eprintln!("bow: drawing"),
+                    Err(e) => eprintln!("bow: {e:?}"),
+                },
+                Act::Loose => {
+                    match ai
+                        .driver
+                        .combat
+                        .player_loose(rt, self.camera.position, forward)
+                    {
+                        Ok(s) => eprintln!(
+                            "bow: loosed at {:.0}% draw: {:.1} damage before armor, {:.0} units/s, {} left",
+                            s.power * 100.0,
+                            s.raw,
+                            s.speed,
+                            s.left
+                        ),
+                        // Released without a draw (a melee swing's key).
+                        Err(sky_game::combat::NoShot::NotDrawn) => {}
+                        Err(e) => eprintln!("bow: {e:?}"),
+                    }
+                }
+                Act::Weapon => {
+                    let inv = rt.inventory(me);
+                    match sky_game::player::next_weapon(&**world, &inv) {
+                        None => eprintln!("weapon: none carried"),
+                        Some(None) => {
+                            for w in inv.equipped {
+                                if matches!(
+                                    sky_world::actors::ActorRecords::form(&**world, w),
+                                    Some(sky_world::actors::Form::Weapon(_))
+                                ) {
+                                    sky_game::inventory::unequip(rt, me, w);
+                                }
+                            }
+                            eprintln!("weapon: bare hands");
+                        }
+                        Some(Some(w)) => {
+                            let ammo = sky_game::player::ammo_for(&**world, &inv, w);
+                            let r =
+                                sky_game::inventory::equip(&**world, rt, me, w).and_then(|_| {
+                                    ammo.map_or(Ok(Vec::new()), |a| {
+                                        sky_game::inventory::equip(&**world, rt, me, a)
+                                    })
+                                });
+                            match r {
+                                Ok(_) => eprintln!("weapon: {:08x}", w.local_id()),
+                                Err(e) => eprintln!("weapon: {e}"),
+                            }
+                        }
+                    }
+                    ai.driver.combat.sync_player(&**world, rt);
+                }
+                Act::Provoke | Act::Meet => {
+                    let nearest = ai
+                        .driver
+                        .ai
+                        .actors()
+                        .iter()
+                        .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+                        .map(|a| {
+                            // The armed before the rest (horses, chickens).
+                            let armed = ai
+                                .driver
+                                .combat
+                                .gear(a.reference)
+                                .is_some_and(|g| g.weapon.is_some() || g.can_shoot());
+                            (a.reference, a.feet().distance(player), !armed)
+                        })
+                        .min_by(|a, b| a.2.cmp(&b.2).then(a.1.total_cmp(&b.1)))
+                        .map(|(id, d, _)| (id, d));
+                    match nearest {
+                        Some((id, d)) if act == Act::Meet => {
+                            let Some(at) = ai.driver.ai.actor(id).map(|a| a.feet()) else {
+                                continue;
+                            };
+                            let away = (player - at).truncate().normalize_or(glam::Vec2::X);
+                            let feet = at + away.extend(0.0) * self.meet_distance.min(d);
+                            if let Some(rig) = self.rig.as_mut() {
+                                rig.teleport(feet + Vec3::Z * 8.0);
+                            }
+                            self.camera.position = feet + Vec3::Z * (EYE_HEIGHT + 8.0);
+                            self.camera.yaw = (-away.y).atan2(-away.x);
+                            self.camera.pitch = 0.0;
+                            eprintln!("meet: {:08x}", id.local_id());
+                        }
+                        Some((id, d)) => {
+                            ai.driver.combat.start(id, me);
+                            let g = ai.driver.combat.gear(id);
+                            eprintln!(
+                                "provoke: {:08x}, {d:.0} units away (melee weapon: {}, bow: {}, shield: {})",
+                                id.local_id(),
+                                g.is_some_and(|g| g.weapon.is_some()),
+                                g.is_some_and(|g| g.can_shoot()),
+                                g.is_some_and(|g| g.shield().is_some()),
+                            );
+                        }
+                        None => eprintln!("provoke: nobody around"),
+                    }
+                }
+                Act::Torch => self.torch = !self.torch,
+                Act::Face => {
+                    let eye = self.camera.position;
+                    let nearest = ai
+                        .driver
+                        .combat
+                        .attackers(me)
+                        .into_iter()
+                        .filter_map(|id| Some(ai.driver.ai.actor(id)?.feet()))
+                        .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+                    match nearest {
+                        Some(feet) => {
+                            let to = feet + Vec3::Z * 90.0 - eye;
+                            self.camera.yaw = to.y.atan2(to.x);
+                            self.camera.pitch = to.z.atan2(to.truncate().length());
+                            eprintln!("face: {:.0} units away", to.length());
+                        }
+                        None => eprintln!("face: nobody fights the player"),
+                    }
+                }
             }
         }
     }
@@ -1451,6 +1722,7 @@ impl App {
         let mut talk_to = None;
         if let Some(pressed) = self.activate.take()
             && !waiting
+            && !self.death.is_dead()
         {
             match sc.host.activate_with(
                 self.camera.position,
@@ -1466,9 +1738,23 @@ impl App {
                         a.handlers,
                         describe(&a.action)
                     );
-                    match a.action {
-                        DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
-                        DefaultAction::Talk => talk_to = Some(a.target),
+                    // A body: what is stuck in it (arrows) is taken back.
+                    let body = sc
+                        .host
+                        .runtime_mut()
+                        .filter(|rt| rt.is_dead(a.target))
+                        .map(|rt| {
+                            let me = rt.player();
+                            sky_game::player::loot(rt, a.target, me)
+                        });
+                    match (a.action, body) {
+                        (_, Some(taken)) => {
+                            for (item, n) in taken {
+                                eprintln!("loot: {n} of {:08x}", item.local_id());
+                            }
+                        }
+                        (DefaultAction::Teleport(t), _) => self.teleport = Some((t, pressed)),
+                        (DefaultAction::Talk, _) => talk_to = Some(a.target),
                         _ => {}
                     }
                 }
@@ -1613,6 +1899,15 @@ impl App {
         self.update_ui_messages();
         self.update_dialogue(dt);
         self.update_ai(dt);
+        if self.death.is_dead() {
+            // The dead neither talk nor start to.
+            self.end_talk();
+            self.talk_request = None;
+            self.activate = None;
+        }
+        if std::mem::take(&mut self.reload_after_death) {
+            self.load_last_save();
+        }
         self.update_audio(dt);
         self.go();
         self.poll_saves();
@@ -1660,7 +1955,11 @@ impl App {
                 .as_ref()
                 .and_then(Travel::exterior)
                 .is_none_or(|e| e.ready_around(feet, 0));
-        let input = move_input(&self.input, self.camera.yaw, std::mem::take(&mut self.jump));
+        let mut input = move_input(&self.input, self.camera.yaw, std::mem::take(&mut self.jump));
+        if self.death.is_dead() {
+            // A body does not walk.
+            input = sky_physics::MoveInput::default();
+        }
         let at = rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
     }
@@ -2275,6 +2574,10 @@ impl App {
 
     /// Snapshots the game now and writes it to `path` on a worker.
     fn save(&mut self, path: PathBuf, what: &str) {
+        if self.death.is_dead() {
+            eprintln!("save: no {what}: the player is dead");
+            return;
+        }
         let check = self.saves.flow.check_save();
         if let saves::SaveCheck::Refuse(why) = check {
             eprintln!("save: no {what}: {why}");
@@ -2309,6 +2612,35 @@ impl App {
 
     /// Starts loading the quicksave on a worker.
     fn quickload(&mut self) {
+        let path = saves::quicksave_path(&self.saves.dir);
+        if !path.exists() {
+            eprintln!("load: no quicksave at {}", path.display());
+            return;
+        }
+        self.load_save(path);
+    }
+
+    /// After the player's death: its newest save (the quicksave or the
+    /// autosave) loads; without one it stays dead.
+    fn load_last_save(&mut self) {
+        let saves = [
+            saves::quicksave_path(&self.saves.dir),
+            saves::autosave_path(&self.saves.dir),
+        ];
+        match sky_game::player::newest_save(&saves) {
+            Some(path) => {
+                eprintln!("death: loading {}", path.display());
+                self.load_save(path.to_path_buf());
+            }
+            None => eprintln!(
+                "death: no save in {} to load; the player stays dead",
+                self.saves.dir.display()
+            ),
+        }
+    }
+
+    /// Starts loading the save at `path` on a worker.
+    fn load_save(&mut self, path: PathBuf) {
         if self.saves.flow.is_loading() {
             eprintln!("load: already loading");
             return;
@@ -2319,11 +2651,6 @@ impl App {
             eprintln!("load: scripts are off; nothing to load into");
             return;
         };
-        let path = saves::quicksave_path(&self.saves.dir);
-        if !path.exists() {
-            eprintln!("load: no quicksave at {}", path.display());
-            return;
-        }
         if !self.saves.flow.start_load() {
             return;
         }
@@ -2396,6 +2723,22 @@ impl App {
     }
 
     /// Swaps in a loaded save: the runtime, the clock and the player.
+    /// Ends the conversation the player is in, if any: closed in the
+    /// runtime and in the menu (the player died, or a save loads).
+    fn end_talk(&mut self) {
+        let Some(talk) = self.talk.take() else {
+            return;
+        };
+        let speaker = talk.conversation.speaker();
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            rt.dialogue_close(speaker);
+        }
+        if let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) {
+            menu.close();
+        }
+        eprintln!("dialogue: over");
+    }
+
     fn apply_load(&mut self, l: Loaded) {
         let t = Instant::now();
         // A save of another space: the cells shown now are left behind,
@@ -2405,6 +2748,15 @@ impl App {
             (Some(saved), Some(now)) => saved == now,
             _ => true,
         };
+        // The conversation, the arrows in the air and the player's block
+        // and draw belong to the game left behind.
+        self.end_talk();
+        self.talk_request = None;
+        self.acts.clear();
+        self.death.loaded();
+        if let Some(ai) = self.ai.as_mut() {
+            ai.driver.combat.loaded();
+        }
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -2508,7 +2860,12 @@ impl App {
                 self.save(path, "quicksave");
             }
             KeyAction::QuickLoad => self.quickload(),
-            KeyAction::Attack { power } => self.attack = Some(power),
+            KeyAction::Attack { power } => {
+                self.acts.push(if power { Act::Power } else { Act::Attack });
+            }
+            KeyAction::AttackRelease => self.acts.push(Act::Loose),
+            KeyAction::Block(on) => self.acts.push(if on { Act::Block } else { Act::Unblock }),
+            KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::Exit => el.exit(),
         }
     }
@@ -2724,7 +3081,17 @@ fn main() -> Result<()> {
         clock: SkyClock::new(args.hour, args.time_scale),
         anim_clock: 0.0,
         activate: None,
-        attack: None,
+        acts: Vec::new(),
+        act_script: args.act,
+        meet_distance: args.meet_distance,
+        gifts: Some(Gifts {
+            give: args.give,
+            equip: args.equip,
+        }),
+        difficulty: args.difficulty,
+        death: sky_game::player::Death::default(),
+        death_reload: None,
+        reload_after_death: false,
         total_frames: 0,
         max_frames: args.max_frames,
         frame_times: VecDeque::new(),

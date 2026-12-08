@@ -614,10 +614,7 @@ impl CellAi {
                     places,
                     home,
                     starts_dead: a.flags.starts_dead,
-                    gear: crate::combat::Gear {
-                        weapon: a.appearance.weapon.clone(),
-                        armor: a.appearance.armor.clone(),
-                    },
+                    gear: crate::combat::Gear::of(&a.appearance),
                     spec,
                 }
             })
@@ -1096,12 +1093,14 @@ impl AiDriver {
     /// events to scripts after.
     pub fn tick(&mut self, f: AiFrame<'_, '_>) -> (Vec<AiEvent>, TickStats) {
         let mut runtime = f.runtime;
+        let mut collision = f.collision;
         let departed = std::mem::take(&mut self.departed);
         if let Some(rt) = runtime.as_deref_mut() {
             rt.forget_actor_packages(&departed);
             for a in rt.take_package_evaluations() {
                 self.ai.evaluate_package(a);
             }
+            self.combat.sync_player(f.world, rt);
             self.combat.think(
                 &mut self.ai,
                 &mut self.animators,
@@ -1123,7 +1122,7 @@ impl AiDriver {
                 dt: f.dt,
                 time: f.time,
                 nav: &self.nav,
-                collision: f.collision,
+                collision: collision.as_deref_mut(),
                 player: f.player,
                 ground_ready: f.ground_ready,
             },
@@ -1132,8 +1131,15 @@ impl AiDriver {
         self.animate(f.dt, f.player);
         if let Some(rt) = runtime {
             send_package_events(rt, &events);
-            self.combat
-                .resolve(&self.ai, &self.animators, &self.scales, rt, f.player);
+            self.combat.resolve(
+                &self.ai,
+                &self.animators,
+                &self.scales,
+                rt,
+                f.player,
+                collision.as_deref(),
+                f.dt,
+            );
             self.combat.send_pending(&mut self.animators);
         }
         (events, stats)
@@ -1191,13 +1197,29 @@ impl AiDriver {
         self.animators.get(&reference)
     }
 
-    /// Weapons drawn or put away since the last call, by draw key.
-    pub fn take_weapon_changes(&mut self) -> Vec<(&str, bool)> {
+    /// Weapons drawn or put away since the last call, by draw key: the
+    /// weapon now in hand (0 melee, 1 ranged), or none.
+    pub fn take_weapon_changes(&mut self) -> Vec<(&str, Option<u8>)> {
         let changes = self.combat.take_weapon_changes();
         changes
             .into_iter()
-            .filter_map(|(r, drawn)| Some((self.keys.get(&r)?.as_str(), drawn)))
+            .filter_map(|(r, hand)| Some((self.keys.get(&r)?.as_str(), hand)))
             .collect()
+    }
+
+    /// The player bashes whoever stands in front of it (see
+    /// [`crate::combat::Combat::player_bash`]).
+    pub fn player_bash(
+        &mut self,
+        rt: &mut Runtime,
+        feet: Vec3,
+        yaw: f32,
+    ) -> Option<crate::combat::Blow> {
+        let blow = self
+            .combat
+            .player_bash(&self.ai, &self.scales, rt, feet, yaw);
+        self.combat.send_pending(&mut self.animators);
+        blow
     }
 
     /// The player swings at whoever stands in front of it (see

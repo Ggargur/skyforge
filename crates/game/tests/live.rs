@@ -1036,6 +1036,7 @@ fn records_dead_innkeeper() -> CellReader {
                     hair_color: None,
                     face_morphs: None,
                     weapon: None,
+                    ranged: None,
                     armor: Vec::new(),
                 }),
                 transform: Transform {
@@ -1103,6 +1104,7 @@ fn gear() -> sky_game::combat::Gear {
             armor_type: 0,
             slots: 4,
         }],
+        ..Default::default()
     }
 }
 

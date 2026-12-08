@@ -64,16 +64,20 @@ pub struct ActorPart {
 pub struct WeaponAttach {
     /// On the body (`WeaponSword`, `WeaponBack`, ...).
     pub sheathed: String,
-    /// In the hand (`WEAPON`).
+    /// In the hand (`WEAPON`; a bow's `SHIELD`, the left hand).
     pub drawn: String,
+    /// Which of the actor's weapons it is: 0 its melee weapon, 1 its bow
+    /// or crossbow (see [`crate::Scene::set_actor_weapon_drawn`]).
+    pub slot: u8,
 }
 
 impl WeaponAttach {
     /// The vanilla skeleton's nodes for a `WEAP` animation type (1 sword,
     /// 2 dagger, 3 axe, 4 mace, 5 and 6 two-handed, 7 bow, 8 staff, 9
-    /// crossbow); None for anything else (hand to hand). TODO: vanilla
-    /// weapon models name their sheath node in a `Prn` extra data, which
-    /// would be the data-driven source.
+    /// crossbow); None for anything else (hand to hand). A bow is held in
+    /// the left hand. TODO: vanilla weapon models name their sheath node
+    /// in a `Prn` extra data, which would be the data-driven source.
+    /// The left hand's node is `SHIELD` (seen in the rendered draw pose).
     pub fn for_animation_type(animation_type: u8) -> Option<WeaponAttach> {
         let sheathed = match animation_type {
             1 => "weaponsword",
@@ -87,7 +91,13 @@ impl WeaponAttach {
         };
         Some(WeaponAttach {
             sheathed: sheathed.to_owned(),
-            drawn: "weapon".to_owned(),
+            drawn: if animation_type == 7 {
+                "shield"
+            } else {
+                "weapon"
+            }
+            .to_owned(),
+            slot: u8::from(matches!(animation_type, 7 | 9)),
         })
     }
 

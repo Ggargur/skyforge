@@ -801,7 +801,82 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         dialogue_talked: Vec::new(),
         // In `SKY_` ([`read_weather`]).
         weather: Default::default(),
+        // In `INVT` ([`read_inventories`]).
+        inventories: Vec::new(),
     })
+}
+
+// -------------------------------------------------------- inventories
+
+/// The `INVT` section: per holder (the player, or a reference the game
+/// gave items), the items with their counts and the equipped items.
+pub(crate) fn write_inventories(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    w.records(&s.inventories, |w, inv| {
+        w.form(inv.holder);
+        w.list(&inv.items, |w, &(item, count)| {
+            w.form(item);
+            w.u32(count);
+        });
+        w.list(&inv.equipped, |w, &item| w.form(item));
+    });
+}
+
+/// Reads `INVT` into `s` (a save without it leaves every inventory
+/// empty). An item whose plugin is gone is dropped, with its holder when
+/// that leaves it nothing; more items than an inventory holds, a count
+/// of none or above the most there can be, an item listed twice, and an
+/// equipped item the holder does not carry are refused.
+pub(crate) fn read_inventories(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    use sky_runtime::inventory::{MAX_COUNT, MAX_HOLDERS, MAX_STACKS};
+    let all = r.records_some(|r| {
+        let holder = r.form()?;
+        let listed = r.list(|r| {
+            let item = r.form()?;
+            let count = r.u32()?;
+            if count == 0 || count > MAX_COUNT {
+                return Err(Error::Corrupt(format!("item count {count}")));
+            }
+            Ok(item.map(|i| (i, count)))
+        })?;
+        if listed.len() > MAX_STACKS {
+            return Err(Error::Corrupt(format!("{} item stacks", listed.len())));
+        }
+        let mut items: Vec<(GlobalFormId, u32)> = listed.into_iter().flatten().collect();
+        items.sort_unstable();
+        if items.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(Error::Corrupt("an item listed twice".into()));
+        }
+        let worn = r.list(|r| r.form())?;
+        if worn.len() > MAX_STACKS {
+            return Err(Error::Corrupt(format!("{} equipped items", worn.len())));
+        }
+        let mut equipped: Vec<GlobalFormId> = worn.into_iter().flatten().collect();
+        equipped.sort_unstable();
+        equipped.dedup();
+        if let Some(e) = equipped
+            .iter()
+            .find(|e| items.binary_search_by_key(e, |i| &i.0).is_err())
+        {
+            return Err(Error::Corrupt(format!("{e:?} equipped but not carried")));
+        }
+        Ok(holder
+            .filter(|_| !items.is_empty())
+            .map(|holder| sky_runtime::InventorySnapshot {
+                holder,
+                items,
+                equipped,
+            }))
+    })?;
+    if all.len() > MAX_HOLDERS {
+        return Err(Error::Corrupt(format!("{} inventories", all.len())));
+    }
+    let mut all = all;
+    all.sort_unstable_by_key(|i| i.holder);
+    if all.windows(2).any(|w| w[0].holder == w[1].holder) {
+        return Err(Error::Corrupt("a holder with two inventories".into()));
+    }
+    s.inventories = all;
+    Ok(())
 }
 
 // ------------------------------------------------------- actor values

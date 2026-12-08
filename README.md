@@ -15,8 +15,8 @@ Skyforge ships no game data. You need a legal copy of Skyrim Special Edition.
 Skyforge is not playable yet. The viewer loads the vanilla masters, streams
 interiors and exteriors without loading screens, and runs the game's own
 Papyrus scripts, NPC packages, physics, sound and HUD. You can walk through
-Skyrim, open doors, hit people and save. There is no dialogue, magic,
-inventory screen or main quest progress yet. The [roadmap](docs/roadmap.md)
+Skyrim, open doors, talk, fight with sword, shield and bow, die and save.
+There is no magic, inventory screen or main quest progress yet. The [roadmap](docs/roadmap.md)
 has the details.
 
 ## Goals
@@ -56,7 +56,7 @@ every flag and every key.
 | [Scripting](docs/scripting.md) | Papyrus VM, the game-state runtime, scripts in the viewer, activation |
 | [Load doors](docs/load-doors.md) | Travelling between spaces without loading screens |
 | [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
-| [Combat](docs/combat.md) | Actor values, weapons, melee damage, the combat brain |
+| [Combat](docs/combat.md) | Actor values, weapons, shields, bows, damage, the combat brain |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
 | [Audio](docs/audio.md) | Decoders, mixer, ambience, music, footsteps |
 | [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |

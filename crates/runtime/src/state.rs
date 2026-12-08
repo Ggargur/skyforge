@@ -274,6 +274,9 @@ pub(crate) struct State {
     pub(crate) flipped: Vec<GlobalFormId>,
     /// The sky's weather (`weather.rs`).
     pub(crate) weather: crate::weather::WeatherData,
+    /// What the player carries and wears, and what the game gave other
+    /// references (`inventory.rs`).
+    pub(crate) inventories: crate::inventory::Inventories,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -333,6 +336,7 @@ impl State {
             paused: HashSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),
+            inventories: Default::default(),
             weather: Default::default(),
         }
     }

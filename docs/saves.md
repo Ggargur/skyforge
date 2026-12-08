@@ -13,6 +13,9 @@ Skyforge has its own save format. It does not read or write the original's
 
 Saves go to `--save-dir` (default `saves`).
 
+When the player dies, the newer of the quicksave and the autosave loads after
+`fPlayerDeathReloadTime` (5 seconds). There is no saving while dead.
+
 ## What is saved
 
 **The script VM** (`sky-papyrus`):
@@ -32,6 +35,8 @@ dropped and reported.
 - changed and created references: position, cell, flags, open state;
 - factions, spells, perks, reactions, essential flags;
 - actor values;
+- inventories: what the player carries and has equipped, and the arrows
+  stuck in actors (section `INVT`);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;
