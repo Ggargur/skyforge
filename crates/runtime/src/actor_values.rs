@@ -529,6 +529,8 @@ impl State {
             }
             let fighting = self.actors.combat.targets.contains_key(&id);
             let player = id == self.player;
+            // Magicka just spent waits (`fDamagedMagickaRegenDelay`).
+            let magicka_waits = self.magicka_waits(id);
             let Some(v) = self.actors.values.get_mut(&id) else {
                 continue;
             };
@@ -561,6 +563,9 @@ impl State {
                 let Some(s) = v.values.get_mut(name) else {
                     continue;
                 };
+                if name == MAGICKA && magicka_waits {
+                    continue;
+                }
                 if s.damage < 0.0 {
                     let gain = s.maximum().max(0.0) * per_second * factor * dt;
                     s.damage = (s.damage + gain.max(0.0)).min(0.0);

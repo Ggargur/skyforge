@@ -129,7 +129,7 @@ impl StateQueries<'_> {
 
 /// The name of the actor value with index `value` (condition parameters
 /// carry the index).
-fn actor_value_name(value: i32) -> Option<&'static str> {
+pub(crate) fn actor_value_name(value: i32) -> Option<&'static str> {
     /// Indices 45 to 77, after [`crate::actor_values::NAMES`] (xEdit's
     /// actor value enumeration).
     const MORE: [&str; 33] = [

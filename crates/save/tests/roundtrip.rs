@@ -785,3 +785,154 @@ fn a_weather_state_that_makes_no_sense_is_put_right_on_load() {
     );
     assert!(w.overridden);
 }
+
+/// A world with the social plugin and the synthetic magic plugin, whose
+/// scripted effect runs `MagicProbe`.
+fn magic_game() -> (Runtime, Arc<World<'static>>, impl Fn() -> Runtime) {
+    use sky_papyrus::testutil::Script;
+    use sky_papyrus::{MemoryLog, MemorySource};
+    let script = vmad(&[("MagicProbe", vec![])]);
+    let world = world_of(vec![
+        ("Social.esm", common::social::plugin()),
+        (
+            "Magic.esp",
+            sky_world::magic_fixture::magic_plugin(Some(&script)),
+        ),
+    ]);
+    let fresh = {
+        let world = Arc::clone(&world);
+        move || {
+            let mut src = MemorySource::default();
+            for s in library().iter().chain(game_scripts().iter()) {
+                src.insert(s.name(), s.build());
+            }
+            let probe = Script::new("MagicProbe").extends("ActiveMagicEffect").func(
+                "",
+                "OnEffectFinish",
+                event(&trace("effect finish")).params(&[("t", "Actor"), ("c", "Actor")]),
+            );
+            src.insert(probe.name(), probe.build());
+            Runtime::new(Arc::clone(&world), src, MemoryLog::default())
+        }
+    };
+    let mut rt = fresh();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    (rt, world, fresh)
+}
+
+/// The effects on actors, their script objects, the spells in hands,
+/// weapon charges and poisons survive a save; a save from before the
+/// section loads with none, and one with two of it is refused.
+#[test]
+fn magic_round_trips() {
+    use common::social::*;
+    use sky_runtime::magic::{Cast, HAND_RIGHT};
+    use sky_world::magic_fixture as fx;
+    let mg = |local: u32| GlobalFormId::new(1, local);
+    let (mut rt, world, fresh) = magic_game();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    for (spell, target) in [
+        (fx::WEAKNESS, npc),
+        (fx::BURNING, npc),
+        (fx::SCRIPTED, npc),
+        (fx::OAKFLESH, player),
+    ] {
+        let item = rt.magic_item(mg(spell)).expect("a spell");
+        rt.apply_magic(Cast {
+            item: &item,
+            target,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        });
+    }
+    assert!(rt.add_spell(npc, mg(fx::FROST_ABILITY)));
+    assert!(rt.add_spell(player, mg(fx::FLAMES)));
+    assert!(rt.equip_spell(player, HAND_RIGHT, Some(mg(fx::FLAMES))));
+    assert!(rt.use_charge(player, mg(0x999), 100.0, 30.0));
+    assert!(rt.poison_weapon(player, mg(fx::PARALYSIS_POISON)));
+    rt.tick_magic(1.0);
+    rt.run_ops(1_000_000);
+
+    let save = save_of(&mut rt);
+    assert_eq!(save.runtime.magic.effects.len(), 2);
+    assert!(
+        save.runtime.attached.iter().any(|(h, _)| matches!(
+            sky_runtime::handle_target(*h),
+            sky_runtime::Target::Effect(_)
+        )),
+        "the scripted effect's object is saved"
+    );
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    assert_eq!(back.runtime, save.runtime);
+
+    let mut copy = fresh();
+    copy.restore(&back.runtime);
+    assert_eq!(copy.snapshot(), save.runtime);
+    assert_eq!(copy.active_effects(npc), rt.active_effects(npc));
+    assert_eq!(copy.actor_value(npc, "FireResist"), Some(-50.0));
+    assert_eq!(copy.actor_value(npc, "FrostResist"), Some(50.0));
+    assert_eq!(copy.actor_value(player, "DamageResist"), Some(40.0));
+    assert_eq!(
+        copy.equipped_spell(player, HAND_RIGHT),
+        Some(mg(fx::FLAMES))
+    );
+    assert_eq!(copy.weapon_charge(player, mg(0x999), 100.0), 70.0);
+    // Both go on alike: the burning, then the script's end.
+    rt.take_messages();
+    for _ in 0..8 {
+        for x in [&mut rt, &mut copy] {
+            x.advance_time(Duration::from_millis(1000), false, 0.0);
+            x.tick_magic(1.0);
+            x.run_ops(100_000);
+        }
+        assert_eq!(rt.take_messages(), copy.take_messages());
+        assert_eq!(
+            rt.actor_value(npc, "Health"),
+            copy.actor_value(npc, "Health")
+        );
+    }
+    assert!(!copy.has_magic_effect(npc, mg(fx::SCRIPT_EFFECT)));
+    assert_eq!(rt.snapshot(), copy.snapshot());
+
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let old = sky_save::write_without(&save, &names, &[*b"MAGI"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.magic, Default::default());
+    assert!(report.unknown_sections.is_empty());
+    // Restored, nothing is on anyone and no modifier is left behind
+    // (the object of the effect that is gone is dropped in time).
+    let mut copy = fresh();
+    copy.restore(&back.runtime);
+    assert!(copy.active_effects(npc).is_empty());
+    assert_eq!(copy.actor_value(npc, "FireResist"), Some(0.0));
+    assert_eq!(copy.actor_value(player, "DamageResist"), Some(0.0));
+    let attached = copy.attached_handles().len();
+    copy.advance_time(Duration::from_secs(60), false, 0.0);
+    copy.run_ops(100_000);
+    assert_eq!(copy.attached_handles().len(), attached - 1);
+
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"MAGI", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+
+    // Without the magic plugin its effects are gone, and so are their
+    // modifiers; the save still loads.
+    let social = common::social::world();
+    let (back, report) = sky_save::read(&bytes, social.load_order()).expect("fewer plugins");
+    assert!(report.dropped_forms > 0);
+    assert!(back.runtime.magic.effects.is_empty());
+    let (mut copy, _) = runtime_over(Arc::clone(&social));
+    copy.restore(&back.runtime);
+    assert_eq!(copy.actor_value(npc, "FireResist"), Some(0.0));
+}

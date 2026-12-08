@@ -155,7 +155,8 @@ impl<'s> Writer<'s> {
     pub fn opt_form(&mut self, id: Option<GlobalFormId>) {
         self.opt(&id, |w, &f| w.form(f));
     }
-    /// A VM handle: 0 a form, 1 an alias table slot.
+    /// A VM handle: 0 a form, 1 an alias table slot, 2 an effect on an
+    /// actor (its id).
     pub fn handle(&mut self, h: Handle) {
         match handle_target(h) {
             Target::Form(f) => {
@@ -165,6 +166,10 @@ impl<'s> Writer<'s> {
             Target::Alias(i) => {
                 self.u8(1);
                 self.len(i);
+            }
+            Target::Effect(id) => {
+                self.u8(2);
+                self.u32(id);
             }
         }
     }
@@ -403,6 +408,7 @@ impl<'a> Reader<'a> {
                 }
                 Ok(Some(alias_handle(i as usize)))
             }
+            2 => Ok(Some(sky_runtime::effect_handle(self.u32()?))),
             b => Err(Error::Corrupt(format!("handle tag {b}"))),
         }
     }

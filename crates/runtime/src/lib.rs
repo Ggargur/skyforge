@@ -340,6 +340,7 @@ mod error;
 mod forms;
 mod handle;
 pub mod inventory;
+pub mod magic;
 mod natives;
 mod natives_world;
 pub mod quest;
@@ -358,7 +359,8 @@ pub use dialogue::{DialogueLine, DialogueText, SpokenResponse, TopicChoice};
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
 pub use handle::{
-    Target, alias_handle, form_handle, handle_target, papyrus_type, player_base, player_ref,
+    Target, alias_handle, effect_handle, form_handle, handle_target, papyrus_type, player_base,
+    player_ref,
 };
 pub use natives::IMPLEMENTED;
 pub use quest::{ObjectiveState, QuestStatus};

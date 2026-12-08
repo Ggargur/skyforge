@@ -31,6 +31,9 @@ pub fn player_base(order: &LoadOrder) -> GlobalFormId {
 /// Form handles are the `GlobalFormId` itself, whose top bits (the plugin
 /// position) never reach bit 62.
 const ALIAS_TAG: u64 = 1 << 62;
+/// Bit marking the handle of an effect on an actor (an
+/// `ActiveMagicEffect`); the low 32 bits are the effect's id.
+const EFFECT_TAG: u64 = 1 << 63;
 
 /// What a VM handle stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +41,8 @@ pub enum Target {
     Form(GlobalFormId),
     /// Index into the runtime's alias table.
     Alias(usize),
+    /// The id of an effect on an actor ([`crate::magic::ActiveEffect`]).
+    Effect(u32),
 }
 
 /// The handle of a form or reference.
@@ -49,8 +54,15 @@ pub fn alias_handle(index: usize) -> Handle {
     Handle(ALIAS_TAG | index as u64)
 }
 
+/// The handle of an effect on an actor.
+pub fn effect_handle(id: u32) -> Handle {
+    Handle(EFFECT_TAG | u64::from(id))
+}
+
 pub fn handle_target(h: Handle) -> Target {
-    if h.0 & ALIAS_TAG != 0 {
+    if h.0 & EFFECT_TAG != 0 {
+        Target::Effect(h.0 as u32)
+    } else if h.0 & ALIAS_TAG != 0 {
         Target::Alias((h.0 & !ALIAS_TAG) as usize)
     } else {
         Target::Form(GlobalFormId(h.0))

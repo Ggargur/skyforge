@@ -383,3 +383,104 @@ fn hostile_dialogue_hours_are_refused() {
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{bad}");
     }
 }
+
+/// Effects a hostile `MAGI` gives: numbers that are not finite, a
+/// negative time, an id of none, used twice or past the last one given,
+/// too many effects on an actor, an actor listed twice and a negative
+/// charge are refused.
+#[test]
+fn hostile_magic_is_refused() {
+    use sky_runtime::magic::{ActiveEffect, MAX_EFFECTS, MagicSnapshot};
+    let order = world();
+    let with = |magic: MagicSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.magic = magic;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let effect = |id: u32| ActiveEffect {
+        id,
+        effect: gid(0x900),
+        source: gid(0x901),
+        index: 0,
+        caster: Some(gid(LEVER)),
+        magnitude: 5.0,
+        duration: Some(10.0),
+        elapsed: 1.0,
+        concentration: false,
+    };
+    let on = |list: Vec<ActiveEffect>| MagicSnapshot {
+        next_id: 1000,
+        effects: vec![(gid(LEVER), list)],
+        ..Default::default()
+    };
+    let ok = with(on(vec![effect(1), effect(2)])).expect("fine");
+    assert_eq!(ok.0.runtime.magic, on(vec![effect(1), effect(2)]));
+    let change = |f: &dyn Fn(&mut ActiveEffect)| {
+        let mut e = effect(1);
+        f(&mut e);
+        on(vec![e])
+    };
+    for (what, bad) in [
+        ("magnitude", change(&|e| e.magnitude = f32::NAN)),
+        ("duration", change(&|e| e.duration = Some(f32::INFINITY))),
+        ("negative duration", change(&|e| e.duration = Some(-1.0))),
+        ("time", change(&|e| e.elapsed = f32::NAN)),
+        ("negative time", change(&|e| e.elapsed = -0.5)),
+        ("no id", change(&|e| e.id = 0)),
+        ("an id twice", on(vec![effect(1), effect(1)])),
+        ("an id past the last", change(&|e| e.id = 1001)),
+        (
+            "too many",
+            on((1..=MAX_EFFECTS as u32 + 1).map(effect).collect()),
+        ),
+        (
+            "an actor twice",
+            MagicSnapshot {
+                next_id: 9,
+                effects: vec![(gid(LEVER), vec![effect(1)]), (gid(LEVER), vec![effect(2)])],
+                ..Default::default()
+            },
+        ),
+        (
+            "a negative charge",
+            MagicSnapshot {
+                charges: vec![(gid(LEVER), gid(0x900), -1.0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a charge that is no number",
+            MagicSnapshot {
+                charges: vec![(gid(LEVER), gid(0x900), f32::NAN)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a weapon charged twice",
+            MagicSnapshot {
+                charges: vec![(gid(LEVER), gid(0x900), 1.0), (gid(LEVER), gid(0x900), 2.0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "hands twice",
+            MagicSnapshot {
+                hands: vec![
+                    (gid(LEVER), [Some(gid(0x900)), None]),
+                    (gid(LEVER), [None, Some(gid(0x900))]),
+                ],
+                ..Default::default()
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+    // An actor with no effects is dropped, not an error; and what does
+    // decode restores safely into a game where none of it is magic.
+    let empty = with(on(vec![])).expect("empty");
+    assert!(empty.0.runtime.magic.effects.is_empty());
+    let (mut rt, _) = runtime();
+    rt.restore(&ok.0.runtime);
+    assert!(rt.active_effects(gid(LEVER)).is_empty());
+}

@@ -1,0 +1,1814 @@
+//! Magic: what spells, enchantments, scrolls and potions are, what they
+//! cost, and the effects they leave on actors.
+//!
+//! # Records
+//!
+//! A [`MagicItem`] is a `SPEL`, `ENCH`, `SCRL` or `ALCH` reduced to how
+//! it is cast and its effects; an [`EffectDef`] is an `MGEF`. Both are
+//! decoded once and kept ([`State::magic_item`], [`State::magic_effect`]);
+//! [`State::warm_magic`] reads every one of them ahead of time, off the
+//! frame, so the first cast decodes nothing.
+//!
+//! # Cost (UESP "Skyrim:Magic", the game settings)
+//!
+//! An auto-calculated spell costs the sum over its effects of `floor(base
+//! cost × (magnitude × duration / 10)^1.1)`, a magnitude or duration of 0
+//! counting as 1 ([`MagicItem::base_cost`]); another costs what its
+//! record says. The player pays `base × (1 − (skill ×
+//! fMagicCasterPCSkillCostBase)^fMagicPCSkillCostScale)`, which with the
+//! vanilla settings is `1 − (skill / 400)^0.65`; the skill is the school
+//! of the costliest effect. A concentration spell costs that per second.
+//! TODO(unverified): what an NPC pays (taken as `1 −
+//! fMagicCasterSkillCostMult × (skill / 100)^fMagicSkillCostScale`), and
+//! how an area adds to the cost (it does not here: Fireball's record says
+//! 86, the game shows 133).
+//!
+//! # Effects on actors
+//!
+//! [`State::apply_magic`] puts an item's effects on a target. Each effect
+//! is checked first: its own conditions and its `MGEF`'s (run on the
+//! target, with the caster as the condition's target; a function the
+//! evaluator does not know passes), the level cap of calm, fear, frenzy
+//! and turn undead (a target above the magnitude is not affected), and
+//! resistance.
+//!
+//! **Resistance** (UESP "Skyrim:Magic Resistance"): a hostile or
+//! detrimental effect is multiplied by `1 − resistance / 100` of the
+//! actor value its `MGEF` names (fire, frost, shock, poison, magic...)
+//! and, unless that is poison, disease or magic resistance itself, again
+//! by `1 − MagicResist / 100`. The player's resistances count for at most
+//! `fPlayerMaxResistance` (85); a negative one (a weakness) raises the
+//! effect. An effect without a magnitude is shortened instead.
+//! TODO(unverified): which effects magic resistance covers besides the
+//! elemental ones, and the shortening.
+//!
+//! What an effect then does follows its archetype:
+//!
+//! - **Value Modifier**, **Dual Value Modifier**, **Absorb**: with the
+//!   "recover" flag the actor value changes by the magnitude while the
+//!   effect lasts (fortify, resist, weakness: the temporary modifier);
+//!   without it the magnitude is dealt or restored once (no duration) or
+//!   every second of the duration (damage and restore health, magicka and
+//!   stamina). A dual one does the same to its second value at its
+//!   weight. An absorb gives the caster what it took.
+//! - **Peak Value Modifier**: like a recovering modifier, but of several
+//!   on one value only the largest counts.
+//! - **Paralysis**, **Calm**, **Demoralize** (fear), **Frenzy**,
+//!   **Light**, **Cloak**, **Summon Creature**: the game reads them from
+//!   [`State::magic_flags`], [`State::cloaks`] and the events.
+//! - **Script** and every other archetype: nothing here but the
+//!   scripts.
+//!
+//! A concentration spell is applied again every frame it reaches its
+//! target, with the seconds that frame covers: its damage or healing is
+//! dealt at once for those seconds, and its effects stay on the target
+//! for as long as it keeps coming ([`CONCENTRATION_LINGER`]).
+//!
+//! The same effect of the same item from the same caster replaces the one
+//! there. An actor that dies loses its effects (unless the effect says
+//! otherwise). Abilities (the constant effects of an actor's and its
+//! race's spell list, such as a Nord's frost resistance) are applied the
+//! first time magic touches the actor.
+//! TODO(unverified): an ability's conditions are checked once, not
+//! continuously; a constant value modifier without "recover" is held like
+//! one with it.
+//!
+//! # Scripts
+//!
+//! An effect whose `MGEF` has scripts gets an `ActiveMagicEffect` object
+//! ([`crate::Target::Effect`]): the scripts are attached, their
+//! properties filled and `OnEffectStart(target, caster)` sent when it
+//! starts, `OnEffectFinish` when it ends; the object is dropped a while
+//! after. The target's own scripts get `OnMagicEffectApply` and, for a
+//! hostile item, `OnHit` with the item as the source.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+
+use sky_conditions::Cond;
+use sky_loadorder::GlobalFormId;
+use sky_records::magic::{
+    ALCH_POISON, ENCH_MANUAL_COST, MGEF_DETRIMENTAL, MGEF_HOSTILE, MGEF_NO_DEATH_DISPEL,
+    MGEF_NO_DURATION, MGEF_NO_HIT_EVENT, MGEF_NO_MAGNITUDE, MGEF_RECOVER, SPELL_IGNORE_RESISTANCE,
+    SPELL_MANUAL_COST, archetype, casting, effect_items, spell_type,
+};
+use sky_records::{Alch, Ench, Mgef, RecordView, Scrl, Spel};
+
+use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
+use crate::scripts::ScriptAttach;
+use crate::state::{Command, State};
+
+/// Seconds a concentration spell's effect stays on a target after the
+/// last frame the spell reached it.
+pub const CONCENTRATION_LINGER: f32 = 0.25;
+/// Effects one actor has at most; past it new ones are dropped.
+pub const MAX_EFFECTS: usize = 256;
+/// Actors with effects at most.
+pub const MAX_AFFECTED: usize = 65_536;
+/// Weapon charges remembered at most.
+pub const MAX_CHARGES: usize = 65_536;
+/// Events and cast requests kept until the game takes them.
+pub const MAX_MAGIC_EVENTS: usize = 256;
+/// Seconds an ended effect's script object stays before it is dropped.
+pub const EFFECT_OBJECT_GRACE: f64 = 30.0;
+/// Units in a foot: areas and cloak sizes are in feet.
+pub const FEET: f32 = 64.0 / 3.0;
+/// The player's level until leveling exists.
+const PLAYER_LEVEL: i32 = 1;
+
+/// Game settings magic follows (the vanilla values when the load order
+/// has none).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MagicSettings {
+    /// `fMagicCasterPCSkillCostBase`.
+    pub pc_cost_base: f32,
+    /// `fMagicPCSkillCostScale`.
+    pub pc_cost_scale: f32,
+    /// `fMagicCasterSkillCostMult`.
+    pub npc_cost_mult: f32,
+    /// `fMagicSkillCostScale`.
+    pub npc_cost_scale: f32,
+    /// `fPlayerMaxResistance`, in percent.
+    pub max_resistance: f32,
+    /// `fDamagedMagickaRegenDelay`: seconds magicka waits to come back
+    /// after some was spent.
+    pub magicka_regen_delay: f32,
+}
+
+impl Default for MagicSettings {
+    fn default() -> Self {
+        MagicSettings {
+            pc_cost_base: 0.0025,
+            pc_cost_scale: 0.65,
+            npc_cost_mult: 0.5,
+            npc_cost_scale: 0.5,
+            max_resistance: 85.0,
+            magicka_regen_delay: 0.5,
+        }
+    }
+}
+
+impl MagicSettings {
+    pub fn from_world(world: &sky_world::World<'_>) -> MagicSettings {
+        let d = MagicSettings::default();
+        let v = sky_world::settings::float_settings(
+            world,
+            &[
+                "fMagicCasterPCSkillCostBase",
+                "fMagicPCSkillCostScale",
+                "fMagicCasterSkillCostMult",
+                "fMagicSkillCostScale",
+                "fPlayerMaxResistance",
+                "fDamagedMagickaRegenDelay",
+            ],
+        );
+        let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
+        MagicSettings {
+            pc_cost_base: or(0, d.pc_cost_base),
+            pc_cost_scale: or(1, d.pc_cost_scale),
+            npc_cost_mult: or(2, d.npc_cost_mult),
+            npc_cost_scale: or(3, d.npc_cost_scale),
+            max_resistance: or(4, d.max_resistance).min(100.0),
+            magicka_regen_delay: or(5, d.magicka_regen_delay).min(60.0),
+        }
+    }
+}
+
+/// An `MGEF`, reduced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectDef {
+    pub id: GlobalFormId,
+    pub edid: String,
+    pub flags: u32,
+    pub base_cost: f32,
+    pub archetype: u32,
+    /// The actor value it changes, by canonical name.
+    pub actor_value: Option<&'static str>,
+    pub second_actor_value: Option<&'static str>,
+    pub second_weight: f32,
+    /// The actor value that resists it.
+    pub resist: Option<&'static str>,
+    /// Its school's skill.
+    pub skill: Option<&'static str>,
+    /// The archetype's form: a cloak's spell, a summon's creature, a
+    /// light.
+    pub associated: Option<GlobalFormId>,
+    pub projectile: Option<GlobalFormId>,
+    pub explosion: Option<GlobalFormId>,
+    pub casting: u32,
+    pub delivery: u32,
+    pub keywords: Vec<GlobalFormId>,
+    /// What its target has to meet.
+    pub conditions: Vec<Cond>,
+    /// Its `ActiveMagicEffect` scripts.
+    pub scripts: Vec<ScriptAttach>,
+}
+
+impl EffectDef {
+    pub fn hostile(&self) -> bool {
+        self.flags & MGEF_HOSTILE != 0
+    }
+
+    pub fn detrimental(&self) -> bool {
+        self.flags & MGEF_DETRIMENTAL != 0
+    }
+
+    /// One of the archetypes that change an actor value.
+    fn modifies(&self) -> bool {
+        matches!(
+            self.archetype,
+            archetype::VALUE_MODIFIER
+                | archetype::DUAL_VALUE_MODIFIER
+                | archetype::ABSORB
+                | archetype::PEAK_VALUE_MODIFIER
+        )
+    }
+
+    /// It changes its value while it lasts and gives it back after.
+    fn recovers(&self) -> bool {
+        self.archetype == archetype::PEAK_VALUE_MODIFIER
+            || (self.modifies() && self.flags & MGEF_RECOVER != 0)
+    }
+
+    /// The level cap of mind spells: a target above the magnitude is not
+    /// affected.
+    fn level_capped(&self) -> bool {
+        matches!(
+            self.archetype,
+            archetype::CALM
+                | archetype::DEMORALIZE
+                | archetype::FRENZY
+                | archetype::TURN_UNDEAD
+                | archetype::RALLY
+        )
+    }
+}
+
+/// One effect of a [`MagicItem`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemEffect {
+    pub def: Arc<EffectDef>,
+    pub magnitude: f32,
+    /// Feet.
+    pub area: u32,
+    /// Seconds.
+    pub duration: u32,
+    pub conditions: Vec<Cond>,
+}
+
+impl ItemEffect {
+    /// Its part of an auto-calculated cost; a concentration spell's
+    /// effects count without their duration.
+    pub fn cost(&self, concentration: bool) -> f32 {
+        let or_one = |x: f32| if x > 0.0 { x } else { 1.0 };
+        let duration = if concentration || self.def.flags & MGEF_NO_DURATION != 0 {
+            0.0
+        } else {
+            self.duration as f32 / 10.0
+        };
+        let magnitude = if self.def.flags & MGEF_NO_MAGNITUDE != 0 {
+            0.0
+        } else {
+            self.magnitude
+        };
+        (self.def.base_cost * (or_one(magnitude) * or_one(duration)).powf(1.1)).floor()
+    }
+}
+
+/// What kind of record a [`MagicItem`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MagicKind {
+    Spell,
+    Enchantment,
+    Scroll,
+    Potion,
+    Poison,
+}
+
+/// A `SPEL`, `ENCH`, `SCRL` or `ALCH`, reduced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MagicItem {
+    pub id: GlobalFormId,
+    pub edid: String,
+    pub kind: MagicKind,
+    /// `SPIT` type ([`spell_type`]); a spell's for the others.
+    pub spell_type: u32,
+    pub flags: u32,
+    /// The cost its record stores.
+    pub stored_cost: f32,
+    /// The stored cost is the cost (else it is worked out).
+    pub manual_cost: bool,
+    /// See [`casting`].
+    pub casting: u32,
+    /// See [`sky_records::magic::delivery`].
+    pub delivery: u32,
+    /// Seconds to charge before it goes.
+    pub charge_time: f32,
+    /// Units (0: none given).
+    pub range: f32,
+    /// The charge an item with this enchantment holds (`ENIT`).
+    pub charge: f32,
+    /// A staff's enchantment.
+    pub staff: bool,
+    pub effects: Vec<ItemEffect>,
+}
+
+impl MagicItem {
+    /// What it costs before the caster's skill: per cast, or per second
+    /// for a concentration spell.
+    pub fn base_cost(&self) -> f32 {
+        if self.manual_cost {
+            self.stored_cost
+        } else {
+            let c = self.concentration();
+            self.effects.iter().map(|e| e.cost(c)).sum()
+        }
+    }
+
+    /// The costliest effect: it decides the school.
+    pub fn main_effect(&self) -> Option<&ItemEffect> {
+        let c = self.concentration();
+        self.effects.iter().max_by(|a, b| {
+            a.cost(c)
+                .total_cmp(&b.cost(c))
+                .then(std::cmp::Ordering::Greater)
+        })
+    }
+
+    /// The skill of its school.
+    pub fn skill(&self) -> Option<&'static str> {
+        self.main_effect().and_then(|e| e.def.skill)
+    }
+
+    pub fn hostile(&self) -> bool {
+        self.effects.iter().any(|e| e.def.hostile())
+    }
+
+    pub fn concentration(&self) -> bool {
+        self.casting == casting::CONCENTRATION
+    }
+
+    /// The projectile it is sent as: the first its effects name.
+    pub fn projectile(&self) -> Option<GlobalFormId> {
+        self.effects.iter().find_map(|e| e.def.projectile)
+    }
+
+    /// The largest area of its effects, in feet.
+    pub fn area(&self) -> u32 {
+        self.effects.iter().map(|e| e.area).max().unwrap_or(0)
+    }
+
+    pub fn ignores_resistance(&self) -> bool {
+        self.kind == MagicKind::Spell && self.flags & SPELL_IGNORE_RESISTANCE != 0
+    }
+}
+
+/// An effect on an actor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveEffect {
+    /// Its number, never used twice in a game: the script object's.
+    pub id: u32,
+    /// The `MGEF`.
+    pub effect: GlobalFormId,
+    /// The item it came from.
+    pub source: GlobalFormId,
+    /// Its place in the item's effect list.
+    pub index: u16,
+    pub caster: Option<GlobalFormId>,
+    /// After resistance.
+    pub magnitude: f32,
+    /// Seconds it lasts; None until dispelled (an ability).
+    pub duration: Option<f32>,
+    pub elapsed: f32,
+    /// Kept up by a concentration spell (its damage is dealt as the spell
+    /// is applied, not as time passes).
+    pub concentration: bool,
+}
+
+/// What the game needs to know of the effects on an actor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MagicFlags {
+    pub paralyzed: bool,
+    pub calmed: bool,
+    /// Demoralized: it flees.
+    pub afraid: bool,
+    pub frenzied: bool,
+    /// A light spell is on it.
+    pub light: bool,
+}
+
+/// Something the game has to do for an effect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MagicEvent {
+    /// A stagger effect reached `target`.
+    Stagger { target: GlobalFormId },
+    /// A summon effect started: `creature` (an `NPC_`) for `seconds`.
+    Summon {
+        caster: GlobalFormId,
+        creature: GlobalFormId,
+        seconds: f32,
+    },
+}
+
+/// A cast a script asked for (`Spell.Cast`, `RemoteCast`) that needs the
+/// game: anything not cast on oneself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CastRequest {
+    pub item: GlobalFormId,
+    /// Where it leaves from.
+    pub source: GlobalFormId,
+    /// Who is blamed for it.
+    pub caster: Option<GlobalFormId>,
+    pub target: Option<GlobalFormId>,
+}
+
+/// An application of an item to a target ([`State::apply_magic`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Cast<'a> {
+    pub item: &'a MagicItem,
+    pub target: GlobalFormId,
+    pub caster: Option<GlobalFormId>,
+    /// A concentration spell: the seconds this application covers.
+    pub seconds: Option<f32>,
+    /// Reached only by the item's area: effects without one stay out.
+    pub splash: bool,
+}
+
+/// What an application did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Applied {
+    /// Effects put on the target.
+    pub effects: usize,
+    /// Effects its conditions, level or resistance kept off.
+    pub kept_off: usize,
+    /// A hostile effect was applied.
+    pub hostile: bool,
+    /// Health damage at once, before and after resistance (and
+    /// difficulty).
+    pub raw: f32,
+    pub damage: f32,
+    pub outcome: Option<HitOutcome>,
+}
+
+impl Default for Applied {
+    fn default() -> Self {
+        Applied {
+            effects: 0,
+            kept_off: 0,
+            hostile: false,
+            raw: 0.0,
+            damage: 0.0,
+            outcome: None,
+        }
+    }
+}
+
+/// What a script object of an effect stands for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EffectObject {
+    pub target: GlobalFormId,
+    pub caster: Option<GlobalFormId>,
+    pub effect: GlobalFormId,
+    pub source: GlobalFormId,
+    pub magnitude: f32,
+    pub duration: f32,
+    /// When it ended (the real clock); None while it lasts.
+    pub ended: Option<f64>,
+}
+
+/// Everything magic keeps.
+#[derive(Default)]
+pub(crate) struct MagicData {
+    effects: HashMap<GlobalFormId, Option<Arc<EffectDef>>>,
+    items: HashMap<GlobalFormId, Option<Arc<MagicItem>>>,
+    /// Effects by target.
+    pub(crate) active: HashMap<GlobalFormId, Vec<ActiveEffect>>,
+    pub(crate) next_id: u32,
+    /// Actors whose abilities were applied.
+    pub(crate) abilities: HashSet<GlobalFormId>,
+    /// The spells in an actor's hands: left, right.
+    pub(crate) hands: HashMap<GlobalFormId, [Option<GlobalFormId>; 2]>,
+    /// Charge used up, by holder and weapon.
+    pub(crate) charges: BTreeMap<(GlobalFormId, GlobalFormId), f32>,
+    /// The poison on a holder's weapon.
+    pub(crate) poisons: BTreeMap<GlobalFormId, GlobalFormId>,
+    /// Script objects of effects, by effect id.
+    pub(crate) objects: HashMap<u32, EffectObject>,
+    /// Effects whose scripts are to be attached, and those that ended.
+    pub(crate) to_start: Vec<u32>,
+    pub(crate) to_finish: Vec<u32>,
+    /// Ended effects whose objects wait to be dropped, oldest first.
+    pub(crate) ended: VecDeque<(u32, f64)>,
+    /// Seconds until an actor's magicka comes back again.
+    regen_wait: HashMap<GlobalFormId, f32>,
+    pub(crate) settings: MagicSettings,
+    events: Vec<MagicEvent>,
+    requests: Vec<CastRequest>,
+    /// What the difficulty does to health the player takes from and
+    /// loses to magic.
+    difficulty: (f32, f32),
+    /// Every item and effect was read ([`State::warm_magic`]).
+    warm: bool,
+}
+
+impl MagicData {
+    pub(crate) fn new(settings: MagicSettings) -> MagicData {
+        MagicData {
+            settings,
+            difficulty: (1.0, 1.0),
+            ..MagicData::default()
+        }
+    }
+}
+
+/// What a save keeps of magic.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MagicSnapshot {
+    /// The last effect id given.
+    pub next_id: u32,
+    /// Effects by target, targets sorted.
+    pub effects: Vec<(GlobalFormId, Vec<ActiveEffect>)>,
+    /// Actors whose abilities were applied, sorted.
+    pub abilities: Vec<GlobalFormId>,
+    /// Spells in hands (left, right) by actor, sorted.
+    pub hands: Vec<(GlobalFormId, [Option<GlobalFormId>; 2])>,
+    /// Charge used up: holder, weapon, amount.
+    pub charges: Vec<(GlobalFormId, GlobalFormId, f32)>,
+    /// Poisoned weapons: holder, poison.
+    pub poisons: Vec<(GlobalFormId, GlobalFormId)>,
+}
+
+impl MagicData {
+    /// Every field is named: one added later fails to compile until it
+    /// is saved or marked as not needing it.
+    pub(crate) fn snapshot(&self) -> MagicSnapshot {
+        let MagicData {
+            // Records, read again on demand.
+            effects: _,
+            items: _,
+            active,
+            next_id,
+            abilities,
+            hands,
+            charges,
+            poisons,
+            // Made again from the effects.
+            objects: _,
+            // Dealt with within the frame.
+            to_start: _,
+            to_finish: _,
+            ended: _,
+            // A fraction of a second.
+            regen_wait: _,
+            // Read from the load order; set by the game.
+            settings: _,
+            difficulty: _,
+            // Requests of the frame the save was made in are not replayed.
+            events: _,
+            requests: _,
+            warm: _,
+        } = self;
+        let mut effects: Vec<_> = active.iter().map(|(&a, l)| (a, l.clone())).collect();
+        effects.sort_unstable_by_key(|e| e.0);
+        let mut abilities: Vec<_> = abilities.iter().copied().collect();
+        abilities.sort_unstable();
+        let mut hands: Vec<_> = hands.iter().map(|(&a, &h)| (a, h)).collect();
+        hands.sort_unstable_by_key(|h| h.0);
+        MagicSnapshot {
+            next_id: *next_id,
+            effects,
+            abilities,
+            hands,
+            charges: charges.iter().map(|(&(h, w), &c)| (h, w, c)).collect(),
+            poisons: poisons.iter().map(|(&h, &p)| (h, p)).collect(),
+        }
+    }
+}
+
+impl State {
+    /// Puts a save's magic back. A save is untrusted: effects of forms
+    /// that are not magic effects, on things that are not actors, with
+    /// numbers that are not finite or an id used twice are dropped, and
+    /// the bounds hold.
+    pub(crate) fn restore_magic(&mut self, snap: &MagicSnapshot) {
+        let m = &mut self.magic;
+        m.active.clear();
+        m.abilities.clear();
+        m.hands.clear();
+        m.charges.clear();
+        m.poisons.clear();
+        m.objects.clear();
+        m.to_start.clear();
+        m.to_finish.clear();
+        m.ended.clear();
+        m.regen_wait.clear();
+        m.events.clear();
+        m.requests.clear();
+        // Temporary modifiers come from the effects only.
+        for v in self.actors.values.values_mut() {
+            for s in v.values.values_mut() {
+                s.temporary = 0.0;
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut last = snap.next_id;
+        for (target, list) in snap.effects.iter().take(MAX_AFFECTED) {
+            if !self.is_living_kind(*target) || self.magic.active.contains_key(target) {
+                continue;
+            }
+            let mut kept = Vec::new();
+            for e in list.iter().take(MAX_EFFECTS) {
+                let fine = e.magnitude.is_finite()
+                    && e.elapsed.is_finite()
+                    && e.elapsed >= 0.0
+                    && e.duration.is_none_or(|d| d.is_finite() && d >= 0.0)
+                    && e.id != 0;
+                if !fine || seen.contains(&e.id) {
+                    continue;
+                }
+                let Some(def) = self.magic_effect(e.effect) else {
+                    continue;
+                };
+                seen.insert(e.id);
+                last = last.max(e.id);
+                if !def.scripts.is_empty() {
+                    self.magic.objects.insert(
+                        e.id,
+                        EffectObject {
+                            target: *target,
+                            caster: e.caster,
+                            effect: e.effect,
+                            source: e.source,
+                            magnitude: e.magnitude,
+                            duration: e.duration.unwrap_or(0.0),
+                            ended: None,
+                        },
+                    );
+                }
+                kept.push(e.clone());
+            }
+            if !kept.is_empty() {
+                self.magic.active.insert(*target, kept);
+            }
+        }
+        self.magic.next_id = last;
+        self.magic.abilities = snap.abilities.iter().copied().take(MAX_AFFECTED).collect();
+        for &(actor, hands) in snap.hands.iter().take(MAX_AFFECTED) {
+            for (hand, spell) in hands.into_iter().enumerate() {
+                if spell.is_some() {
+                    self.equip_spell(actor, hand, spell);
+                }
+            }
+        }
+        for &(holder, weapon, used) in snap.charges.iter().take(MAX_CHARGES) {
+            if used.is_finite() && used > 0.0 {
+                self.magic.charges.insert((holder, weapon), used);
+            }
+        }
+        for &(holder, poison) in snap.poisons.iter().take(MAX_CHARGES) {
+            self.poison_weapon(holder, poison);
+        }
+        let mut targets: Vec<GlobalFormId> = self.magic.active.keys().copied().collect();
+        targets.sort_unstable();
+        for t in targets {
+            self.recompute_temporary(t);
+        }
+    }
+}
+
+/// The spells a script or a save can put in one actor's hands: an index
+/// into [`MagicData::hands`].
+pub const HAND_LEFT: usize = 0;
+pub const HAND_RIGHT: usize = 1;
+
+fn name_of(index: i32) -> Option<&'static str> {
+    crate::conditions::actor_value_name(index)
+}
+
+impl State {
+    // -------------------------------------------------------- records
+
+    /// The `MGEF` `id`, reduced; None for anything else.
+    pub fn magic_effect(&mut self, id: GlobalFormId) -> Option<Arc<EffectDef>> {
+        if let Some(e) = self.magic.effects.get(&id) {
+            return e.clone();
+        }
+        let world = self.world.clone();
+        let order = world.load_order();
+        let loaded = world.with_record(id, |info, body| {
+            if info.signature.0 != *b"MGEF" {
+                return Ok(None);
+            }
+            let m = Mgef::decode(body, info.localized)?;
+            let Some(d) = m.data else {
+                return Ok(None);
+            };
+            let res = |f: sky_records::FormRef| {
+                f.resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            };
+            Ok::<_, sky_records::DecodeError>(Some(EffectDef {
+                id,
+                edid: m.edid.to_string(),
+                flags: d.flags,
+                base_cost: if d.base_cost.is_finite() {
+                    d.base_cost.max(0.0)
+                } else {
+                    0.0
+                },
+                archetype: d.archetype,
+                actor_value: name_of(d.actor_value),
+                second_actor_value: name_of(d.second_actor_value),
+                second_weight: if d.second_weight.is_finite() {
+                    d.second_weight
+                } else {
+                    0.0
+                },
+                resist: name_of(d.resist),
+                skill: name_of(d.skill),
+                associated: res(d.associated),
+                projectile: res(d.projectile),
+                explosion: res(d.explosion),
+                casting: d.casting,
+                delivery: d.delivery,
+                keywords: m.keywords.forms.iter().filter_map(|&k| res(k)).collect(),
+                conditions: m.conditions.iter().map(|c| Cond::resolve(c, res)).collect(),
+                scripts: Vec::new(),
+            }))
+        });
+        let def = match loaded {
+            Some(Ok(Ok(Some(mut d)))) => {
+                match crate::scripts::own_scripts(&world, id) {
+                    Ok(s) => d.scripts = crate::scripts::attachable(s),
+                    Err(e) => self.data_errors.push(format!("{id:?} scripts: {e}")),
+                }
+                Some(Arc::new(d))
+            }
+            Some(Ok(Err(e))) => {
+                self.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+            Some(Err(e)) => {
+                self.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+            _ => None,
+        };
+        self.magic.effects.insert(id, def.clone());
+        def
+    }
+
+    /// The `SPEL`, `ENCH`, `SCRL` or `ALCH` `id`, reduced; None for
+    /// anything else. An effect whose `MGEF` is missing is left out.
+    pub fn magic_item(&mut self, id: GlobalFormId) -> Option<Arc<MagicItem>> {
+        if let Some(i) = self.magic.items.get(&id) {
+            return i.clone();
+        }
+        /// An item before its effects' `MGEF`s are looked up.
+        struct Raw {
+            item: MagicItem,
+            effects: Vec<(GlobalFormId, f32, u32, u32, Vec<Cond>)>,
+        }
+        let world = self.world.clone();
+        let order = world.load_order();
+        let loaded = world.with_record(id, |info, body| {
+            let res = |f: sky_records::FormRef| {
+                f.resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            };
+            let finite = |x: f32| if x.is_finite() { x.max(0.0) } else { 0.0 };
+            let effects = |list: &[sky_records::EffectItem<'_>]| {
+                list.iter()
+                    .filter_map(|e| {
+                        Some((
+                            res(e.effect)?,
+                            finite(e.magnitude),
+                            e.area,
+                            e.duration,
+                            e.conditions.iter().map(|c| Cond::resolve(c, res)).collect(),
+                        ))
+                    })
+                    .collect()
+            };
+            let blank = |edid: &str, kind| MagicItem {
+                id,
+                edid: edid.to_owned(),
+                kind,
+                spell_type: spell_type::SPELL,
+                flags: 0,
+                stored_cost: 0.0,
+                manual_cost: false,
+                casting: casting::FIRE_AND_FORGET,
+                delivery: sky_records::magic::delivery::SELF,
+                charge_time: 0.0,
+                range: 0.0,
+                charge: 0.0,
+                staff: false,
+                effects: Vec::new(),
+            };
+            let spit = |item: &mut MagicItem, d: sky_records::magic::SpellData| {
+                item.spell_type = d.spell_type;
+                item.flags = d.flags;
+                item.stored_cost = d.cost as f32;
+                item.manual_cost = d.flags & SPELL_MANUAL_COST != 0;
+                item.casting = d.casting;
+                item.delivery = d.delivery;
+                item.charge_time = finite(d.charge_time).min(60.0);
+                item.range = finite(d.range);
+            };
+            Ok::<_, sky_records::DecodeError>(match &info.signature.0 {
+                b"SPEL" => {
+                    let s = Spel::decode(body, info.localized)?;
+                    let mut item = blank(&s.edid, MagicKind::Spell);
+                    if let Some(d) = s.data {
+                        spit(&mut item, d);
+                    }
+                    Some(Raw {
+                        item,
+                        effects: effects(&s.effects),
+                    })
+                }
+                b"SCRL" => {
+                    let s = Scrl::decode(body, info.localized)?;
+                    let mut item = blank(&s.edid, MagicKind::Scroll);
+                    if let Some(d) = s.data {
+                        spit(&mut item, d);
+                    }
+                    // A scroll costs no magicka.
+                    item.manual_cost = true;
+                    item.stored_cost = 0.0;
+                    Some(Raw {
+                        item,
+                        effects: effects(&s.effects),
+                    })
+                }
+                b"ENCH" => {
+                    let e = Ench::decode(body, info.localized)?;
+                    let mut item = blank(&e.edid, MagicKind::Enchantment);
+                    if let Some(d) = e.data {
+                        item.flags = d.flags;
+                        item.stored_cost = d.cost.max(0) as f32;
+                        item.manual_cost = d.flags & ENCH_MANUAL_COST != 0;
+                        item.casting = d.casting;
+                        item.delivery = d.delivery;
+                        item.charge_time = finite(d.charge_time).min(60.0);
+                        item.charge = d.amount.max(0) as f32;
+                        item.staff = d.enchant_type == sky_records::magic::ENCH_TYPE_STAFF;
+                    }
+                    Some(Raw {
+                        item,
+                        effects: effects(&e.effects),
+                    })
+                }
+                b"ALCH" => {
+                    let a = Alch::decode(body, info.localized)?;
+                    let flags = a.data.map_or(0, |d| d.flags);
+                    let kind = if flags & ALCH_POISON != 0 {
+                        MagicKind::Poison
+                    } else {
+                        MagicKind::Potion
+                    };
+                    let mut item = blank(&a.edid, kind);
+                    item.flags = flags;
+                    item.manual_cost = true;
+                    let list =
+                        effect_items(&a.subrecords).map_err(|kind| sky_records::DecodeError {
+                            record: info.signature,
+                            form_id: body.form_id,
+                            subrecord: None,
+                            kind,
+                        })?;
+                    Some(Raw {
+                        item,
+                        effects: effects(&list),
+                    })
+                }
+                _ => None,
+            })
+        });
+        let raw = match loaded {
+            Some(Ok(Ok(r))) => r,
+            Some(Ok(Err(e))) => {
+                self.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+            Some(Err(e)) => {
+                self.data_errors.push(format!("{id:?}: {e}"));
+                None
+            }
+            None => None,
+        };
+        let item = raw.map(|Raw { mut item, effects }| {
+            for (effect, magnitude, area, duration, conditions) in effects {
+                if let Some(def) = self.magic_effect(effect) {
+                    item.effects.push(ItemEffect {
+                        def,
+                        magnitude,
+                        area,
+                        duration,
+                        conditions,
+                    });
+                }
+            }
+            Arc::new(item)
+        });
+        self.magic.items.insert(id, item.clone());
+        item
+    }
+
+    /// Reads every spell, enchantment, scroll, potion and magic effect of
+    /// the load order, so that no cast has to (call it off the frame;
+    /// once is enough). Returns how many items it knows.
+    pub fn warm_magic(&mut self) -> usize {
+        if !self.magic.warm {
+            self.magic.warm = true;
+            let world = self.world.clone();
+            for sig in [*b"MGEF", *b"SPEL", *b"ENCH", *b"SCRL", *b"ALCH"] {
+                for id in world.ids_with_signature(sig) {
+                    if sig == *b"MGEF" {
+                        self.magic_effect(id);
+                    } else {
+                        self.magic_item(id);
+                    }
+                }
+            }
+        }
+        self.magic.items.values().flatten().count()
+    }
+
+    /// The first spell, scroll, enchantment or potion with this editor
+    /// id (any case). Reads them all: for the start of a run.
+    pub fn find_magic_item(&mut self, edid: &str) -> Option<Arc<MagicItem>> {
+        self.warm_magic();
+        let mut found: Vec<&Arc<MagicItem>> = self
+            .magic
+            .items
+            .values()
+            .flatten()
+            .filter(|i| i.edid.eq_ignore_ascii_case(edid))
+            .collect();
+        found.sort_by_key(|i| i.id);
+        found.first().map(|i| Arc::clone(i))
+    }
+
+    // ----------------------------------------------------------- cost
+
+    /// What casting `item` costs `caster` in magicka: per cast, or per
+    /// second for a concentration spell (see the module docs).
+    pub fn spell_cost(&mut self, caster: GlobalFormId, item: &MagicItem) -> f32 {
+        let base = item.base_cost();
+        if !matches!(item.kind, MagicKind::Spell) || base <= 0.0 {
+            return 0.0;
+        }
+        // Powers and abilities are free.
+        if !matches!(item.spell_type, spell_type::SPELL) {
+            return 0.0;
+        }
+        let skill = item
+            .skill()
+            .and_then(|s| self.av_get(caster, s))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let s = self.magic.settings;
+        let share = if caster == self.player {
+            1.0 - (skill * s.pc_cost_base).powf(s.pc_cost_scale)
+        } else {
+            1.0 - s.npc_cost_mult * (skill / 100.0).min(1.0).powf(s.npc_cost_scale)
+        };
+        base * share.clamp(0.0, 1.0)
+    }
+
+    /// Takes `amount` magicka from `caster` when it has that much;
+    /// magicka then waits `fDamagedMagickaRegenDelay` to come back.
+    pub fn spend_magicka(&mut self, caster: GlobalFormId, amount: f32) -> bool {
+        if amount <= 0.0 {
+            return true;
+        }
+        if self.av_get(caster, MAGICKA).is_none_or(|m| m < amount) {
+            return false;
+        }
+        if let Some(s) = self.actor_values(caster).and_then(|v| v.entry(MAGICKA)) {
+            s.damage -= amount;
+        }
+        self.magicka_spent(caster);
+        true
+    }
+
+    fn magicka_spent(&mut self, actor: GlobalFormId) {
+        let wait = self.magic.settings.magicka_regen_delay;
+        if wait > 0.0 && self.magic.regen_wait.len() < MAX_AFFECTED {
+            self.magic.regen_wait.insert(actor, wait);
+        }
+    }
+
+    /// Whether `actor`'s magicka waits before it comes back.
+    pub(crate) fn magicka_waits(&self, actor: GlobalFormId) -> bool {
+        self.magic.regen_wait.contains_key(&actor)
+    }
+
+    // -------------------------------------------------------- charges
+
+    /// The charge left in `holder`'s `weapon` of `capacity`.
+    pub fn weapon_charge(&self, holder: GlobalFormId, weapon: GlobalFormId, capacity: f32) -> f32 {
+        let used = self.magic.charges.get(&(holder, weapon)).copied();
+        (capacity - used.unwrap_or(0.0)).max(0.0)
+    }
+
+    /// Takes `cost` from the charge of `holder`'s `weapon` of `capacity`;
+    /// false (and nothing taken) when it holds less.
+    pub fn use_charge(
+        &mut self,
+        holder: GlobalFormId,
+        weapon: GlobalFormId,
+        capacity: f32,
+        cost: f32,
+    ) -> bool {
+        let cost = cost.max(0.0);
+        if self.weapon_charge(holder, weapon, capacity) < cost {
+            return false;
+        }
+        if cost > 0.0 {
+            let c = &mut self.magic.charges;
+            if c.len() >= MAX_CHARGES && !c.contains_key(&(holder, weapon)) {
+                return true;
+            }
+            *c.entry((holder, weapon)).or_insert(0.0) += cost;
+        }
+        true
+    }
+
+    /// Puts `poison` (an `ALCH` poison) on `holder`'s weapon: its next
+    /// hit carries it. False for anything that is not a poison.
+    pub fn poison_weapon(&mut self, holder: GlobalFormId, poison: GlobalFormId) -> bool {
+        let ok = self
+            .magic_item(poison)
+            .is_some_and(|i| i.kind == MagicKind::Poison);
+        if ok
+            && (self.magic.poisons.len() < MAX_CHARGES || self.magic.poisons.contains_key(&holder))
+        {
+            self.magic.poisons.insert(holder, poison);
+        }
+        ok
+    }
+
+    /// Takes the poison off `holder`'s weapon (a hit used it).
+    pub fn take_poison(&mut self, holder: GlobalFormId) -> Option<GlobalFormId> {
+        self.magic.poisons.remove(&holder)
+    }
+
+    // ---------------------------------------------------------- hands
+
+    /// The spell in `actor`'s hand ([`HAND_LEFT`], [`HAND_RIGHT`]).
+    pub fn equipped_spell(&self, actor: GlobalFormId, hand: usize) -> Option<GlobalFormId> {
+        self.magic
+            .hands
+            .get(&actor)
+            .and_then(|h| h.get(hand).copied().flatten())
+    }
+
+    /// Puts `spell` (or nothing) in `actor`'s hand; false for a form that
+    /// is not a spell or a hand that does not exist.
+    pub fn equip_spell(
+        &mut self,
+        actor: GlobalFormId,
+        hand: usize,
+        spell: Option<GlobalFormId>,
+    ) -> bool {
+        if hand > HAND_RIGHT {
+            return false;
+        }
+        if let Some(s) = spell
+            && self
+                .magic_item(s)
+                .is_none_or(|i| i.kind != MagicKind::Spell)
+        {
+            return false;
+        }
+        let known = self.magic.hands.contains_key(&actor);
+        if !known && (spell.is_none() || self.magic.hands.len() >= MAX_AFFECTED) {
+            return spell.is_none();
+        }
+        let hands = self.magic.hands.entry(actor).or_default();
+        hands[hand] = spell;
+        if hands.iter().all(Option::is_none) {
+            self.magic.hands.remove(&actor);
+        }
+        true
+    }
+
+    /// `RemoveSpell`: true when the actor had it. Its effects on the
+    /// actor end, and it leaves the actor's hands.
+    pub fn remove_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        let had = self
+            .actor_state(actor)
+            .is_some_and(|a| a.spells.remove(&spell));
+        if had {
+            self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
+            for hand in [HAND_LEFT, HAND_RIGHT] {
+                if self.equipped_spell(actor, hand) == Some(spell) {
+                    self.equip_spell(actor, hand, None);
+                }
+            }
+        }
+        had
+    }
+
+    /// The spells `actor` has (its base's, its race's and those added).
+    pub fn actor_spells(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        self.actor_state(actor)
+            .map(|a| a.spells.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// Applies the abilities `actor` has, once (see the module docs).
+    pub fn ensure_abilities(&mut self, actor: GlobalFormId) {
+        if self.magic.abilities.contains(&actor) || self.magic.abilities.len() >= MAX_AFFECTED {
+            return;
+        }
+        if !self.is_living_kind(actor) {
+            return;
+        }
+        self.magic.abilities.insert(actor);
+        for spell in self.actor_spells(actor) {
+            self.apply_ability(actor, spell);
+        }
+    }
+
+    /// Applies `spell` to `actor` when it is an ability.
+    pub(crate) fn apply_ability(&mut self, actor: GlobalFormId, spell: GlobalFormId) {
+        let Some(item) = self.magic_item(spell) else {
+            return;
+        };
+        if item.kind == MagicKind::Spell && item.spell_type == spell_type::ABILITY {
+            self.apply_magic(Cast {
+                item: &item,
+                target: actor,
+                caster: Some(actor),
+                seconds: None,
+                splash: false,
+            });
+        }
+    }
+
+    // -------------------------------------------------------- effects
+
+    /// The effects on `actor`, oldest first.
+    pub fn active_effects(&self, actor: GlobalFormId) -> &[ActiveEffect] {
+        self.magic.active.get(&actor).map_or(&[], Vec::as_slice)
+    }
+
+    /// `HasMagicEffect`.
+    pub fn has_magic_effect(&self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
+        self.active_effects(actor)
+            .iter()
+            .any(|e| e.effect == effect)
+    }
+
+    /// Whether an effect with `keyword` is on `actor`.
+    pub fn has_magic_effect_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
+        let effects: Vec<GlobalFormId> = self
+            .active_effects(actor)
+            .iter()
+            .map(|e| e.effect)
+            .collect();
+        effects.into_iter().any(|e| {
+            self.magic_effect(e)
+                .is_some_and(|d| d.keywords.contains(&keyword))
+        })
+    }
+
+    /// What the game reads of the effects on `actor`.
+    pub fn magic_flags(&mut self, actor: GlobalFormId) -> MagicFlags {
+        let mut f = MagicFlags::default();
+        if !self.magic.active.contains_key(&actor) {
+            return f;
+        }
+        let effects: Vec<GlobalFormId> = self
+            .active_effects(actor)
+            .iter()
+            .map(|e| e.effect)
+            .collect();
+        for e in effects {
+            match self.magic_effect(e).map(|d| d.archetype) {
+                Some(archetype::PARALYSIS) => f.paralyzed = true,
+                Some(archetype::CALM) => f.calmed = true,
+                Some(archetype::DEMORALIZE | archetype::TURN_UNDEAD) => f.afraid = true,
+                Some(archetype::FRENZY) => f.frenzied = true,
+                Some(archetype::LIGHT) => f.light = true,
+                _ => {}
+            }
+        }
+        f
+    }
+
+    /// The cloaks around actors: the actor, the spell the cloak casts on
+    /// those near, and how near in units (the effect's magnitude in feet;
+    /// TODO(unverified)).
+    pub fn cloaks(&mut self) -> Vec<(GlobalFormId, GlobalFormId, f32)> {
+        let all: Vec<(GlobalFormId, GlobalFormId, f32)> = self
+            .magic
+            .active
+            .iter()
+            .flat_map(|(&a, list)| list.iter().map(move |e| (a, e.effect, e.magnitude)))
+            .collect();
+        let mut out: Vec<_> = all
+            .into_iter()
+            .filter_map(|(actor, effect, magnitude)| {
+                let d = self.magic_effect(effect)?;
+                (d.archetype == archetype::CLOAK).then_some((
+                    actor,
+                    d.associated?,
+                    magnitude * FEET,
+                ))
+            })
+            .collect();
+        out.sort_by_key(|c| (c.0, c.1));
+        out
+    }
+
+    /// What resistance leaves of an effect of `def` from `item` on
+    /// `target`: 1 unresisted, 0 none of it, above 1 with a weakness.
+    pub fn resistance_factor(
+        &mut self,
+        target: GlobalFormId,
+        def: &EffectDef,
+        item: &MagicItem,
+    ) -> f32 {
+        if item.ignores_resistance() || !(def.hostile() || def.detrimental()) {
+            return 1.0;
+        }
+        let Some(av) = def.resist else {
+            return 1.0;
+        };
+        let cap = if target == self.player {
+            self.magic.settings.max_resistance
+        } else {
+            100.0
+        };
+        let mut left = |name: &str| {
+            let r = self.av_get(target, name).unwrap_or(0.0);
+            1.0 - if r.is_finite() { r.min(cap) } else { 0.0 } / 100.0
+        };
+        let mut factor = left(av);
+        if !matches!(av, "magicresist" | "poisonresist" | "diseaseresist")
+            && item.kind != MagicKind::Poison
+        {
+            factor *= left("magicresist");
+        }
+        factor.max(0.0)
+    }
+
+    /// The level mind spells measure a target by.
+    fn level_for_magic(&mut self, actor: GlobalFormId) -> i32 {
+        if actor == self.player {
+            PLAYER_LEVEL
+        } else {
+            self.actor_level(actor).unwrap_or(1)
+        }
+    }
+
+    /// Puts the effects of an item on a target (see the module docs).
+    pub fn apply_magic(&mut self, c: Cast<'_>) -> Applied {
+        let mut out = Applied::default();
+        if !self.is_living_kind(c.target) || self.reference(c.target).is_some_and(|r| r.dead) {
+            return out;
+        }
+        let ability = c.item.kind == MagicKind::Spell && c.item.spell_type == spell_type::ABILITY;
+        if !ability {
+            self.ensure_abilities(c.target);
+        }
+        let mut hit_sent = false;
+        let mut changed = false;
+        for (index, e) in c.item.effects.iter().enumerate() {
+            if c.splash && e.area == 0 {
+                continue;
+            }
+            let def = &e.def;
+            let who = sky_conditions::Subjects {
+                subject: Some(c.target),
+                target: c.caster,
+            };
+            let passes = |st: &mut State, conds: &[Cond]| {
+                conds.is_empty() || {
+                    let mut ev = std::mem::take(&mut st.evaluator);
+                    let ok = ev.evaluate(
+                        conds,
+                        who,
+                        &mut crate::conditions::StateQueries {
+                            st,
+                            quest: GlobalFormId::NULL,
+                            vm: None,
+                        },
+                    );
+                    st.evaluator = ev;
+                    ok
+                }
+            };
+            if !passes(self, &e.conditions) || !passes(self, &def.conditions) {
+                out.kept_off += 1;
+                continue;
+            }
+            if def.level_capped() && self.level_for_magic(c.target) as f32 > e.magnitude {
+                out.kept_off += 1;
+                continue;
+            }
+            let factor = self.resistance_factor(c.target, def, c.item);
+            if factor <= 0.0 {
+                out.kept_off += 1;
+                continue;
+            }
+            let no_magnitude = def.flags & MGEF_NO_MAGNITUDE != 0 || !def.modifies();
+            let magnitude = if no_magnitude {
+                e.magnitude
+            } else {
+                e.magnitude * factor
+            };
+            let seconds = if def.flags & MGEF_NO_DURATION != 0 {
+                0.0
+            } else if no_magnitude {
+                e.duration as f32 * factor
+            } else {
+                e.duration as f32
+            };
+            let constant = c.item.casting == casting::CONSTANT_EFFECT || ability;
+            let duration = if constant {
+                None
+            } else if let Some(dt) = c.seconds {
+                // Kept up by the spell; an effect with a time of its own
+                // (a slow, a fear) outlasts it by that.
+                Some(if def.recovers() || !def.modifies() {
+                    seconds.max(CONCENTRATION_LINGER).max(dt)
+                } else {
+                    CONCENTRATION_LINGER.max(dt)
+                })
+            } else {
+                Some(seconds)
+            };
+            out.effects += 1;
+            out.hostile |= def.hostile();
+            // What it does at once.
+            let at_once = if def.modifies() && !def.recovers() {
+                match (c.seconds, duration) {
+                    (Some(dt), _) => Some(magnitude * dt.max(0.0)),
+                    (None, Some(d)) if d <= 0.0 => Some(magnitude),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let fresh = self.put_effect(
+                c.target,
+                ActiveEffect {
+                    id: 0,
+                    effect: def.id,
+                    source: c.item.id,
+                    index: index as u16,
+                    caster: c.caster,
+                    magnitude,
+                    duration,
+                    elapsed: 0.0,
+                    concentration: c.seconds.is_some(),
+                },
+                def,
+            );
+            changed |= fresh && def.recovers();
+            if fresh {
+                if def.hostile() && !hit_sent && def.flags & MGEF_NO_HIT_EVENT == 0 {
+                    hit_sent = true;
+                    self.commands.push_back(Command::Hit {
+                        target: c.target,
+                        attacker: c.caster,
+                        source: Some(c.item.id),
+                        power: false,
+                        blocked: false,
+                    });
+                }
+                self.commands.push_back(Command::MagicApplied {
+                    target: c.target,
+                    caster: c.caster,
+                    effect: def.id,
+                });
+                match def.archetype {
+                    archetype::STAGGER => {
+                        self.magic_event(MagicEvent::Stagger { target: c.target })
+                    }
+                    archetype::SUMMON_CREATURE => {
+                        if let (Some(caster), Some(creature)) = (c.caster, def.associated) {
+                            self.magic_event(MagicEvent::Summon {
+                                caster,
+                                creature,
+                                seconds,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(amount) = at_once {
+                let per = if c.seconds.is_some() {
+                    c.seconds.unwrap_or(0.0)
+                } else {
+                    1.0
+                };
+                let (dealt, outcome) = self.change_values(c.target, c.caster, def, amount);
+                if def.detrimental() && def.actor_value == Some(HEALTH) {
+                    out.raw += e.magnitude * per;
+                    out.damage += dealt;
+                    if outcome.is_some() {
+                        out.outcome = outcome;
+                    }
+                }
+                if matches!(
+                    outcome,
+                    Some(HitOutcome::Killed | HitOutcome::BleedingOut | HitOutcome::Ignored)
+                ) && self.reference(c.target).is_some_and(|r| r.dead)
+                {
+                    break;
+                }
+            }
+        }
+        if changed {
+            self.recompute_temporary(c.target);
+        }
+        out
+    }
+
+    fn magic_event(&mut self, e: MagicEvent) {
+        if self.magic.events.len() < MAX_MAGIC_EVENTS {
+            self.magic.events.push(e);
+        }
+    }
+
+    /// Adds `e` to `target`'s effects, in place of the one of the same
+    /// item, place and caster. Returns whether it is a new effect (not a
+    /// concentration spell's kept up).
+    fn put_effect(&mut self, target: GlobalFormId, mut e: ActiveEffect, def: &EffectDef) -> bool {
+        if !self.magic.active.contains_key(&target) && self.magic.active.len() >= MAX_AFFECTED {
+            return false;
+        }
+        let list = self.magic.active.entry(target).or_default();
+        let same = list
+            .iter()
+            .position(|o| o.source == e.source && o.index == e.index && o.caster == e.caster);
+        if let Some(i) = same {
+            if e.concentration && list[i].concentration {
+                // Kept up: the same effect goes on.
+                list[i].elapsed = 0.0;
+                list[i].duration = e.duration;
+                list[i].magnitude = e.magnitude;
+                return false;
+            }
+            let old = list.remove(i);
+            self.effect_ended(&old);
+        }
+        let list = self.magic.active.entry(target).or_default();
+        if list.len() >= MAX_EFFECTS {
+            return false;
+        }
+        self.magic.next_id = self.magic.next_id.wrapping_add(1).max(1);
+        e.id = self.magic.next_id;
+        if !def.scripts.is_empty() {
+            self.magic.objects.insert(
+                e.id,
+                EffectObject {
+                    target,
+                    caster: e.caster,
+                    effect: e.effect,
+                    source: e.source,
+                    magnitude: e.magnitude,
+                    duration: e.duration.unwrap_or(0.0),
+                    ended: None,
+                },
+            );
+            self.magic.to_start.push(e.id);
+        }
+        list.push(e);
+        true
+    }
+
+    /// An effect left its actor: its script object is told.
+    fn effect_ended(&mut self, e: &ActiveEffect) {
+        let now = self.clock_real;
+        if let Some(o) = self.magic.objects.get_mut(&e.id) {
+            o.ended = Some(now);
+            self.magic.to_finish.push(e.id);
+        }
+    }
+
+    /// Deals (a detrimental effect) or restores `amount` of `def`'s actor
+    /// values on `target`. Returns the health taken and what that did.
+    fn change_values(
+        &mut self,
+        target: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        def: &EffectDef,
+        amount: f32,
+    ) -> (f32, Option<HitOutcome>) {
+        if !amount.is_finite() || amount <= 0.0 {
+            return (0.0, None);
+        }
+        let mut values = vec![(def.actor_value, 1.0)];
+        if def.archetype == archetype::DUAL_VALUE_MODIFIER {
+            values.push((def.second_actor_value, def.second_weight));
+        }
+        let (mut dealt, mut outcome) = (0.0, None);
+        for (av, weight) in values {
+            let Some(av) = av else {
+                continue;
+            };
+            let x = amount * weight;
+            if !(x > 0.0) {
+                continue;
+            }
+            if !def.detrimental() {
+                self.av_restore(target, av, x);
+                continue;
+            }
+            if av == HEALTH {
+                let (by, to) = self.magic.difficulty;
+                let x = x * if caster == Some(self.player) {
+                    by
+                } else if target == self.player && caster.is_some() {
+                    to
+                } else {
+                    1.0
+                };
+                dealt += x;
+                outcome = Some(self.damage_health(target, caster, x));
+            } else {
+                if let Some(s) = self.actor_values(target).and_then(|v| v.entry(av)) {
+                    // Never below nothing left.
+                    s.damage = (s.damage - x).max((-s.maximum()).min(0.0));
+                }
+                if av == MAGICKA {
+                    self.magicka_spent(target);
+                }
+            }
+            if def.archetype == archetype::ABSORB
+                && let Some(c) = caster
+            {
+                self.av_restore(c, av, x);
+            }
+        }
+        (dealt, outcome)
+    }
+
+    /// Makes the temporary modifiers of `actor`'s values from the effects
+    /// on it: the sum of the recovering modifiers, and of the peak ones
+    /// on a value the largest each way.
+    pub(crate) fn recompute_temporary(&mut self, actor: GlobalFormId) {
+        let effects: Vec<(GlobalFormId, f32)> = self
+            .active_effects(actor)
+            .iter()
+            .map(|e| (e.effect, e.magnitude))
+            .collect();
+        let mut sums: BTreeMap<&'static str, f32> = BTreeMap::new();
+        let mut peaks: BTreeMap<(&'static str, bool), f32> = BTreeMap::new();
+        for (effect, magnitude) in effects {
+            let Some(def) = self.magic_effect(effect) else {
+                continue;
+            };
+            if !def.recovers() || !magnitude.is_finite() {
+                continue;
+            }
+            let mut values = vec![(def.actor_value, 1.0)];
+            if def.archetype == archetype::DUAL_VALUE_MODIFIER {
+                values.push((def.second_actor_value, def.second_weight));
+            }
+            for (av, weight) in values {
+                let Some(av) = av else {
+                    continue;
+                };
+                let x = magnitude * weight;
+                if def.archetype == archetype::PEAK_VALUE_MODIFIER {
+                    let p = peaks.entry((av, def.detrimental())).or_insert(0.0);
+                    *p = p.max(x);
+                } else {
+                    *sums.entry(av).or_insert(0.0) += if def.detrimental() { -x } else { x };
+                }
+            }
+        }
+        for ((av, down), x) in peaks {
+            *sums.entry(av).or_insert(0.0) += if down { -x } else { x };
+        }
+        let Some(values) = self.actor_values(actor) else {
+            return;
+        };
+        for (name, v) in values.values.iter_mut() {
+            if !sums.contains_key(name.as_str()) {
+                v.temporary = 0.0;
+            }
+        }
+        for (av, x) in sums {
+            if let Some(v) = values.entry(av) {
+                v.temporary = x;
+            }
+        }
+        // A fortification that ends does not kill.
+        if let Some(h) = values.values.get_mut(HEALTH)
+            && h.damage < 0.0
+            && h.current() < 1.0
+            && h.maximum() >= 1.0
+        {
+            h.damage = (1.0 - h.maximum()).min(0.0);
+        }
+    }
+
+    /// Ends the effects on `actor` that `gone` names; returns how many.
+    pub(crate) fn dispel_where(
+        &mut self,
+        actor: GlobalFormId,
+        mut gone: impl FnMut(&ActiveEffect) -> bool,
+    ) -> usize {
+        let Some(list) = self.magic.active.get_mut(&actor) else {
+            return 0;
+        };
+        let mut ended = Vec::new();
+        list.retain(|e| {
+            let g = gone(e);
+            if g {
+                ended.push(e.clone());
+            }
+            !g
+        });
+        if list.is_empty() {
+            self.magic.active.remove(&actor);
+        }
+        for e in &ended {
+            self.effect_ended(e);
+        }
+        if !ended.is_empty() {
+            self.recompute_temporary(actor);
+        }
+        ended.len()
+    }
+
+    /// `DispelSpell`: ends what `spell` put on `actor`; true when there
+    /// was something.
+    pub fn dispel_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        self.dispel_where(actor, |e| e.source == spell) > 0
+    }
+
+    /// `DispelAllSpells`: ends every effect on `actor` that is not an
+    /// ability's.
+    pub fn dispel_all(&mut self, actor: GlobalFormId) -> usize {
+        self.dispel_where(actor, |e| e.duration.is_some())
+    }
+
+    /// Ends the effect with this id (an `ActiveMagicEffect`'s `Dispel`).
+    pub fn dispel_effect(&mut self, id: u32) -> bool {
+        let Some(target) = self.magic.objects.get(&id).map(|o| o.target) else {
+            return false;
+        };
+        self.dispel_where(target, |e| e.id == id) > 0
+    }
+
+    /// Advances every effect `dt` seconds: those over time deal or
+    /// restore their share, those that ran out end, and the dead lose
+    /// theirs.
+    pub fn tick_magic(&mut self, dt: f32) {
+        if !(dt > 0.0) {
+            return;
+        }
+        self.magic.regen_wait.retain(|_, t| {
+            *t -= dt;
+            *t > 0.0
+        });
+        if self.magic.active.is_empty() {
+            return;
+        }
+        let mut actors: Vec<GlobalFormId> = self.magic.active.keys().copied().collect();
+        actors.sort_unstable();
+        for actor in actors {
+            let dead = self.reference(actor).is_some_and(|r| r.dead);
+            let Some(list) = self.magic.active.get(&actor) else {
+                continue;
+            };
+            // What each effect deals this tick.
+            let mut work: Vec<(usize, GlobalFormId, Option<GlobalFormId>, f32)> = Vec::new();
+            for (i, e) in list.iter().enumerate() {
+                let step = match e.duration {
+                    Some(d) => dt.min(d - e.elapsed).max(0.0),
+                    None => 0.0,
+                };
+                if !e.concentration && step > 0.0 {
+                    work.push((i, e.effect, e.caster, e.magnitude * step));
+                }
+            }
+            if !dead {
+                for (_, effect, caster, amount) in work {
+                    let Some(def) = self.magic_effect(effect) else {
+                        continue;
+                    };
+                    if def.modifies() && !def.recovers() {
+                        self.change_values(actor, caster, &def, amount);
+                    }
+                }
+            }
+            let dead = dead || self.reference(actor).is_some_and(|r| r.dead);
+            let effects: Vec<GlobalFormId> = self
+                .active_effects(actor)
+                .iter()
+                .map(|e| e.effect)
+                .collect();
+            let stays: Vec<bool> = effects
+                .iter()
+                .map(|&e| {
+                    self.magic_effect(e)
+                        .is_some_and(|d| d.flags & MGEF_NO_DEATH_DISPEL != 0)
+                })
+                .collect();
+            let mut i = 0;
+            self.dispel_tick(actor, |e| {
+                e.elapsed += dt;
+                let over = e.duration.is_some_and(|d| e.elapsed >= d);
+                let stay = stays.get(i).copied().unwrap_or(false);
+                i += 1;
+                over || (dead && !stay)
+            });
+        }
+    }
+
+    /// Like [`State::dispel_where`], letting `gone` advance the effect.
+    fn dispel_tick(
+        &mut self,
+        actor: GlobalFormId,
+        mut gone: impl FnMut(&mut ActiveEffect) -> bool,
+    ) {
+        let Some(list) = self.magic.active.get_mut(&actor) else {
+            return;
+        };
+        let mut ended = Vec::new();
+        list.retain_mut(|e| {
+            let g = gone(e);
+            if g {
+                ended.push(e.clone());
+            }
+            !g
+        });
+        if list.is_empty() {
+            self.magic.active.remove(&actor);
+        }
+        for e in &ended {
+            self.effect_ended(e);
+        }
+        if !ended.is_empty() {
+            self.recompute_temporary(actor);
+        }
+    }
+
+    /// What the difficulty does to the health magic takes: on what the
+    /// player deals, and on what it takes.
+    pub fn set_magic_difficulty(&mut self, by_player: f32, to_player: f32) {
+        let ok = |x: f32| if x.is_finite() && x >= 0.0 { x } else { 1.0 };
+        self.magic.difficulty = (ok(by_player), ok(to_player));
+    }
+
+    pub fn take_magic_events(&mut self) -> Vec<MagicEvent> {
+        std::mem::take(&mut self.magic.events)
+    }
+
+    /// Queues a script's cast for the game.
+    pub(crate) fn request_cast(&mut self, r: CastRequest) {
+        if self.magic.requests.len() >= MAX_MAGIC_EVENTS {
+            self.magic.requests.remove(0);
+        }
+        self.magic.requests.push(r);
+    }
+
+    pub fn take_cast_requests(&mut self) -> Vec<CastRequest> {
+        std::mem::take(&mut self.magic.requests)
+    }
+
+    /// A script casts `item` from `source` at `target`, blaming `caster`:
+    /// on oneself it is applied here; anything else is for the game.
+    pub(crate) fn script_cast(
+        &mut self,
+        item: GlobalFormId,
+        source: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        target: Option<GlobalFormId>,
+    ) {
+        let Some(def) = self.magic_item(item) else {
+            return;
+        };
+        if def.delivery == sky_records::magic::delivery::SELF {
+            self.apply_magic(Cast {
+                item: &def,
+                target: source,
+                caster: caster.or(Some(source)),
+                seconds: None,
+                splash: false,
+            });
+        } else {
+            self.request_cast(CastRequest {
+                item,
+                source,
+                caster,
+                target,
+            });
+        }
+    }
+}

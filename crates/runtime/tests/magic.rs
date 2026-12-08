@@ -1,0 +1,961 @@
+//! Magic: spell records, cost, the effects on actors, resistance,
+//! abilities, scripts and the save, over the social plugin and the
+//! synthetic magic plugin of `sky_world::magic_fixture`.
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::social::*;
+use common::*;
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemoryLog, MemorySource, Value};
+use sky_runtime::magic::{
+    ActiveEffect, Applied, CONCENTRATION_LINGER, Cast, CastRequest, HAND_LEFT, HAND_RIGHT,
+    MAX_EFFECTS, MagicItem, MagicKind,
+};
+use sky_runtime::{Runtime, form_handle, summarize_log};
+use sky_world::World;
+use sky_world::magic_fixture as fx;
+
+/// A form of the magic plugin (the second one loaded).
+fn mg(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local)
+}
+
+fn magic_world() -> Arc<World<'static>> {
+    let script = vmad(&[("MagicProbe", vec![])]);
+    world_of(vec![
+        ("Social.esm", common::social::plugin()),
+        ("Magic.esp", fx::magic_plugin(Some(&script))),
+    ])
+}
+
+/// The script on the scripted effect: says when it starts and ends, and
+/// what its natives answer.
+fn probe() -> Script {
+    let actors = [("t", "Actor"), ("c", "Actor")];
+    Script::new("MagicProbe")
+        .extends("ActiveMagicEffect")
+        .func(
+            "",
+            "OnEffectStart",
+            Func::new("None")
+                .params(&actors)
+                .locals(&[
+                    ("::NoneVar", "None"),
+                    ("a", "Actor"),
+                    ("e", "MagicEffect"),
+                    ("id", "Int"),
+                    ("s", "String"),
+                ])
+                .code(
+                    "CallMethod GetFormID t id\nCast s id\nStrCat s \"start on \" s\n\
+                     CallStatic Debug Trace ::NoneVar s 0\n\
+                     CallMethod GetTargetActor self a\nCallMethod GetFormID a id\n\
+                     Cast s id\nStrCat s \"target \" s\nCallStatic Debug Trace ::NoneVar s 0\n\
+                     CallMethod GetCasterActor self a\nCallMethod GetFormID a id\n\
+                     Cast s id\nStrCat s \"caster \" s\nCallStatic Debug Trace ::NoneVar s 0\n\
+                     CallMethod GetBaseObject self e\nCallMethod GetFormID e id\n\
+                     Cast s id\nStrCat s \"effect \" s\nCallStatic Debug Trace ::NoneVar s 0\n\
+                     CallMethod RegisterForSingleUpdate self ::NoneVar 1.0",
+                ),
+        )
+        .func("", "OnUpdate", event(&trace("effect update")))
+        .func(
+            "",
+            "OnEffectFinish",
+            event(&trace("effect finish")).params(&actors),
+        )
+        .func("", "EndIt", event("CallMethod Dispel self ::NoneVar"))
+}
+
+fn booted() -> (Runtime, MemoryLog) {
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let p = probe();
+    src.insert(p.name(), p.build());
+    let log = MemoryLog::default();
+    let mut rt = Runtime::new(magic_world(), src, log.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    (rt, log)
+}
+
+fn item(rt: &Runtime, local: u32) -> Arc<MagicItem> {
+    rt.magic_item(mg(local)).expect("a magic item")
+}
+
+/// `caster` puts `spell` on `target`, all at once.
+fn apply(rt: &mut Runtime, spell: u32, target: GlobalFormId, caster: GlobalFormId) -> Applied {
+    let it = item(rt, spell);
+    rt.apply_magic(Cast {
+        item: &it,
+        target,
+        caster: Some(caster),
+        seconds: None,
+        splash: false,
+    })
+}
+
+/// A concentration spell reaching `target` for `seconds`.
+fn stream(
+    rt: &mut Runtime,
+    spell: u32,
+    target: GlobalFormId,
+    caster: GlobalFormId,
+    seconds: f32,
+) -> Applied {
+    let it = item(rt, spell);
+    rt.apply_magic(Cast {
+        item: &it,
+        target,
+        caster: Some(caster),
+        seconds: Some(seconds),
+        splash: false,
+    })
+}
+
+fn health(rt: &Runtime, id: GlobalFormId) -> f32 {
+    rt.actor_value(id, "Health").expect("an actor")
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+fn obj(id: GlobalFormId, class: &str) -> sky_papyrus::ObjRef {
+    sky_papyrus::ObjRef::new(form_handle(id), class)
+}
+
+fn form_value(id: GlobalFormId, class: &str) -> Value {
+    Value::Object(sky_papyrus::ObjRef::new(form_handle(id), class))
+}
+
+// ---------------------------------------------------------------- records
+
+#[test]
+fn spells_are_read_with_their_effects_and_found_by_name() {
+    let (rt, _) = booted();
+    let flames = item(&rt, fx::FLAMES);
+    assert_eq!(flames.kind, MagicKind::Spell);
+    assert!(flames.concentration() && flames.hostile());
+    assert_eq!(flames.delivery, sky_records::magic::delivery::AIMED);
+    assert_eq!(flames.effects.len(), 1);
+    let e = &flames.effects[0];
+    assert_eq!((e.magnitude, e.area, e.duration), (8.0, 0, 1));
+    assert_eq!(e.def.actor_value, Some("health"));
+    assert_eq!(e.def.resist, Some("fireresist"));
+    assert_eq!(e.def.skill, Some("destruction"));
+    assert_eq!(flames.projectile(), Some(mg(fx::FLAME_PROJECTILE)));
+    assert_eq!(flames.skill(), Some("destruction"));
+
+    let bolt = item(&rt, fx::FIREBOLT);
+    assert!(!bolt.concentration());
+    assert_eq!(bolt.charge_time, 0.5);
+    assert_eq!(bolt.projectile(), Some(mg(fx::BOLT_PROJECTILE)));
+    assert_eq!(item(&rt, fx::FIREBALL).area(), 15);
+
+    let ench = item(&rt, fx::FIRE_ENCHANTMENT);
+    assert_eq!(ench.kind, MagicKind::Enchantment);
+    assert_eq!(
+        (ench.base_cost(), ench.charge, ench.staff),
+        (10.0, 100.0, false)
+    );
+    assert!(item(&rt, fx::STAFF_ENCHANTMENT).staff);
+    assert_eq!(item(&rt, fx::FIREBALL_SCROLL).kind, MagicKind::Scroll);
+    assert_eq!(item(&rt, fx::PARALYSIS_POISON).kind, MagicKind::Poison);
+    assert_eq!(item(&rt, fx::HEALTH_POTION).kind, MagicKind::Potion);
+
+    assert_eq!(
+        rt.find_magic_item("fireBOLT").map(|i| i.id),
+        Some(mg(fx::FIREBOLT))
+    );
+    assert_eq!(rt.find_magic_item("NoSuchSpell"), None);
+    // Not magic: a keyword, an effect.
+    assert_eq!(rt.magic_item(mg(fx::KEYWORD)), None);
+    assert_eq!(rt.magic_item(mg(fx::FIRE_EFFECT)), None);
+    assert!(rt.magic_effect(mg(fx::FIRE_EFFECT)).is_some());
+    assert_eq!(rt.magic_effect(mg(fx::FLAMES)), None);
+    assert_eq!(rt.data_errors(), Vec::<String>::new());
+}
+
+// ------------------------------------------------------------------- cost
+
+#[test]
+fn cost_follows_the_effects_and_the_casters_skill() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    // floor(base cost x (magnitude x duration / 10)^1.1), 0 as 1.
+    assert_eq!(item(&rt, fx::FLAMES).base_cost(), 14.0);
+    assert_eq!(item(&rt, fx::FIREBOLT).base_cost(), 41.0);
+    assert_eq!(item(&rt, fx::HEALING).base_cost(), 12.0);
+    // A manual cost is the cost.
+    assert_eq!(item(&rt, fx::MANUAL).base_cost(), 99.0);
+
+    // The player: 1 - (skill x 0.0025)^0.65.
+    for skill in [0.0f32, 15.0, 50.0, 100.0] {
+        rt.set_actor_value(player, "Destruction", skill);
+        let want = 41.0 * (1.0 - (skill * 0.0025).powf(0.65));
+        let got = rt.spell_cost(player, &item(&rt, fx::FIREBOLT));
+        assert!(near(got, want), "skill {skill}: {got} vs {want}");
+    }
+    // Another school's skill does not matter.
+    rt.set_actor_value(player, "Restoration", 0.0);
+    assert!(near(rt.spell_cost(player, &item(&rt, fx::HEALING)), 12.0));
+    // Scrolls, enchantments and abilities cost no magicka.
+    for free in [fx::FIREBALL_SCROLL, fx::FIRE_ENCHANTMENT, fx::FROST_ABILITY] {
+        assert_eq!(rt.spell_cost(player, &item(&rt, free)), 0.0);
+    }
+    // An NPC pays less with skill too, never less than nothing.
+    let npc = gid(GUARD);
+    rt.set_actor_value(npc, "Destruction", 0.0);
+    assert!(near(rt.spell_cost(npc, &item(&rt, fx::FIREBOLT)), 41.0));
+    rt.set_actor_value(npc, "Destruction", 100.0);
+    let c = rt.spell_cost(npc, &item(&rt, fx::FIREBOLT));
+    assert!(c > 0.0 && c < 41.0, "{c}");
+}
+
+#[test]
+fn magicka_is_spent_only_when_there_is_enough_and_waits_to_come_back() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    assert_eq!(rt.actor_value(player, "Magicka"), Some(100.0));
+    assert!(!rt.spend_magicka(player, 150.0));
+    assert_eq!(rt.actor_value(player, "Magicka"), Some(100.0));
+    rt.set_actor_value(player, "MagickaRate", 3.0);
+    assert!(rt.spend_magicka(player, 41.0));
+    assert_eq!(rt.actor_value(player, "Magicka"), Some(59.0));
+    // fDamagedMagickaRegenDelay (0.5 s): nothing comes back before.
+    rt.tick_magic(0.3);
+    rt.regenerate(0.3);
+    assert_eq!(rt.actor_value(player, "Magicka"), Some(59.0));
+    rt.tick_magic(0.3);
+    rt.regenerate(1.0);
+    assert!(rt.actor_value(player, "Magicka").unwrap() > 59.0);
+    assert!(rt.spend_magicka(player, 0.0));
+}
+
+// ----------------------------------------------------- damage, resistance
+
+#[test]
+fn a_firebolt_takes_health_once_and_resistances_lower_it() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let full = f32::from(GUARD_HEALTH);
+    let a = apply(&mut rt, fx::FIREBOLT, npc, player);
+    assert_eq!((a.effects, a.kept_off, a.hostile), (1, 0, true));
+    assert!(near(a.damage, 25.0) && near(a.raw, 25.0));
+    assert!(near(health(&rt, npc), full - 25.0));
+    // Nothing more over time.
+    rt.tick_magic(1.0);
+    assert!(near(health(&rt, npc), full - 25.0));
+    assert!(rt.active_effects(npc).is_empty());
+
+    // 50% fire resistance halves it; 20% magic resistance on top.
+    rt.set_actor_value(npc, "FireResist", 50.0);
+    let a = apply(&mut rt, fx::FIREBOLT, npc, player);
+    assert!(near(a.damage, 12.5), "{a:?}");
+    rt.set_actor_value(npc, "MagicResist", 20.0);
+    let a = apply(&mut rt, fx::FIREBOLT, npc, player);
+    assert!(near(a.damage, 10.0), "{a:?}");
+    // Frost resistance is no help against fire.
+    rt.set_actor_value(npc, "MagicResist", 0.0);
+    rt.set_actor_value(npc, "FireResist", 0.0);
+    rt.set_actor_value(npc, "FrostResist", 90.0);
+    assert!(near(apply(&mut rt, fx::FIREBOLT, npc, player).damage, 25.0));
+    // An NPC can be immune.
+    rt.set_actor_value(npc, "FireResist", 100.0);
+    let before = health(&rt, npc);
+    let a = apply(&mut rt, fx::FIREBOLT, npc, player);
+    assert_eq!((a.effects, a.kept_off, a.damage), (0, 1, 0.0));
+    assert_eq!(health(&rt, npc), before);
+}
+
+#[test]
+fn the_players_resistance_counts_for_at_most_85_percent() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.set_actor_value(player, "FireResist", 100.0);
+    let a = apply(&mut rt, fx::FIREBOLT, player, npc);
+    assert!(near(a.damage, 25.0 * 0.15), "{a:?}");
+    // Both capped: 0.15 x 0.15.
+    rt.set_actor_value(player, "MagicResist", 300.0);
+    let a = apply(&mut rt, fx::FIREBOLT, player, npc);
+    assert!(near(a.damage, 25.0 * 0.15 * 0.15), "{a:?}");
+    // A helpful spell is never resisted.
+    rt.damage_actor_value(player, "Health", 60.0);
+    let before = health(&rt, player);
+    apply(&mut rt, fx::FAST_HEALING, player, player);
+    assert!(near(health(&rt, player), before + 50.0));
+}
+
+#[test]
+fn a_weakness_raises_what_fire_does_while_it_lasts() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let a = apply(&mut rt, fx::WEAKNESS, npc, player);
+    assert_eq!(a.effects, 1);
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(-50.0));
+    assert!(near(apply(&mut rt, fx::FIREBOLT, npc, player).damage, 37.5));
+    // Cast again: it replaces itself, it does not stack.
+    apply(&mut rt, fx::WEAKNESS, npc, player);
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(-50.0));
+    rt.tick_magic(0.0001);
+    assert_eq!(rt.active_effects(npc).len(), 1);
+    rt.tick_magic(29.0);
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(-50.0));
+    rt.tick_magic(1.5);
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(0.0));
+    assert!(rt.active_effects(npc).is_empty());
+}
+
+#[test]
+fn damage_over_time_is_dealt_as_time_passes() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let full = f32::from(GUARD_HEALTH);
+    let a = apply(&mut rt, fx::BURNING, npc, player);
+    assert_eq!(a.damage, 0.0, "nothing at once");
+    assert_eq!(health(&rt, npc), full);
+    rt.tick_magic(1.0);
+    assert!(near(health(&rt, npc), full - 5.0));
+    rt.tick_magic(0.5);
+    assert!(near(health(&rt, npc), full - 7.5));
+    // The rest, and no more than its four seconds.
+    rt.tick_magic(10.0);
+    assert!(near(health(&rt, npc), full - 20.0));
+    assert!(rt.active_effects(npc).is_empty());
+}
+
+#[test]
+fn a_concentration_spell_deals_by_the_second_it_reaches_its_target() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let full = f32::from(GUARD_HEALTH);
+    let mut total = 0.0;
+    for _ in 0..30 {
+        let a = stream(&mut rt, fx::FLAMES, npc, player, 1.0 / 60.0);
+        total += a.damage;
+        rt.tick_magic(1.0 / 60.0);
+    }
+    // 8 a second for half a second, and time alone adds nothing.
+    assert!(near(total, 4.0), "{total}");
+    assert!((health(&rt, npc) - (full - 4.0)).abs() < 1e-2);
+    // One effect while it goes on, with one id.
+    let fx_list = rt.active_effects(npc);
+    assert_eq!(fx_list.len(), 1);
+    assert!(fx_list[0].concentration);
+    let id = fx_list[0].id;
+    stream(&mut rt, fx::FLAMES, npc, player, 1.0 / 60.0);
+    assert_eq!(rt.active_effects(npc)[0].id, id);
+    // It ends a moment after the spell stops.
+    rt.tick_magic(CONCENTRATION_LINGER + 0.05);
+    assert!(rt.active_effects(npc).is_empty());
+    assert!((health(&rt, npc) - (full - 4.0 - 8.0 / 60.0)).abs() < 1e-2);
+}
+
+#[test]
+fn healing_restores_health_up_to_the_maximum() {
+    let (mut rt, _) = booted();
+    let npc = gid(GUARD);
+    let full = f32::from(GUARD_HEALTH);
+    rt.damage_actor_value(npc, "Health", 70.0);
+    let a = apply(&mut rt, fx::FAST_HEALING, npc, npc);
+    assert!(!a.hostile);
+    assert!(near(health(&rt, npc), full - 20.0));
+    apply(&mut rt, fx::FAST_HEALING, npc, npc);
+    assert_eq!(health(&rt, npc), full);
+    rt.damage_actor_value(npc, "Health", 70.0);
+    for _ in 0..60 {
+        stream(&mut rt, fx::HEALING, npc, npc, 1.0 / 60.0);
+        rt.tick_magic(1.0 / 60.0);
+    }
+    assert!((health(&rt, npc) - (full - 60.0)).abs() < 1e-2);
+}
+
+#[test]
+fn a_dual_value_modifier_and_an_absorb_reach_both_sides() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let full = f32::from(GUARD_HEALTH);
+    let magicka = rt.actor_value(npc, "Magicka").unwrap();
+    stream(&mut rt, fx::SPARKS, npc, player, 1.0);
+    assert!(near(health(&rt, npc), full - 8.0));
+    assert!(near(rt.actor_value(npc, "Magicka").unwrap(), magicka - 4.0));
+    // Magicka never goes below none.
+    stream(&mut rt, fx::SPARKS, npc, player, 1000.0);
+    assert_eq!(rt.actor_value(npc, "Magicka"), Some(0.0));
+
+    let (mut rt, _) = booted();
+    rt.damage_actor_value(player, "Health", 30.0);
+    stream(&mut rt, fx::DRAIN, npc, player, 2.0);
+    assert!(near(health(&rt, npc), full - 10.0));
+    assert!(near(health(&rt, player), 80.0));
+}
+
+// ------------------------------------------------- modifiers that recover
+
+#[test]
+fn of_two_armor_spells_only_the_stronger_counts() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    apply(&mut rt, fx::OAKFLESH, player, player);
+    assert_eq!(rt.actor_value(player, "DamageResist"), Some(40.0));
+    apply(&mut rt, fx::STONEFLESH, player, player);
+    assert_eq!(rt.actor_value(player, "DamageResist"), Some(60.0));
+    assert!(rt.dispel_spell(player, mg(fx::STONEFLESH)));
+    assert_eq!(rt.actor_value(player, "DamageResist"), Some(40.0));
+    assert!(!rt.dispel_spell(player, mg(fx::STONEFLESH)));
+    rt.tick_magic(61.0);
+    assert_eq!(rt.actor_value(player, "DamageResist"), Some(0.0));
+}
+
+#[test]
+fn a_fortification_that_ends_does_not_kill() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    apply(&mut rt, fx::FORTIFY, player, player);
+    assert_eq!(rt.actor_value_max(player, "Health"), Some(150.0));
+    assert_eq!(health(&rt, player), 150.0);
+    rt.damage_actor_value(player, "Health", 140.0);
+    assert_eq!(health(&rt, player), 10.0);
+    rt.tick_magic(11.0);
+    assert_eq!(rt.actor_value_max(player, "Health"), Some(100.0));
+    assert!(health(&rt, player) >= 1.0, "{}", health(&rt, player));
+    assert!(!rt.is_dead(player));
+}
+
+#[test]
+fn an_ability_works_while_the_actor_has_it() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    assert!(rt.add_spell(npc, mg(fx::FROST_ABILITY)));
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    // It does not run out, and DispelAllSpells leaves it.
+    rt.tick_magic(10_000.0);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    let a = apply(&mut rt, fx::ICE_SPIKE, npc, player);
+    // Half the frost damage; the second effect's own condition (on its
+    // MGEF) keeps it off.
+    assert_eq!((a.effects, a.kept_off), (1, 1));
+    assert!(near(a.damage, 10.0), "{a:?}");
+    let r = call(&mut rt, obj(npc, "Actor"), "DispelAllSpells", vec![]);
+    assert!(matches!(r, Value::None));
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    let r = call(
+        &mut rt,
+        obj(npc, "Actor"),
+        "RemoveSpell",
+        vec![form_value(mg(fx::FROST_ABILITY), "Spell")],
+    );
+    assert!(matches!(r, Value::Bool(true)));
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(0.0));
+    assert!(rt.active_effects(npc).is_empty());
+}
+
+// ------------------------------------------------------- mind, paralysis
+
+#[test]
+fn paralysis_calm_fear_frenzy_and_light_show_in_the_flags() {
+    let (mut rt, _) = booted();
+    let (player, npc, low) = (rt.player(), gid(GUARD), gid(HERO));
+    assert_eq!(rt.magic_flags(npc), Default::default());
+    apply(&mut rt, fx::PARALYZE, npc, player);
+    assert!(rt.magic_flags(npc).paralyzed);
+    rt.tick_magic(9.0);
+    assert!(rt.magic_flags(npc).paralyzed);
+    rt.tick_magic(1.5);
+    assert!(!rt.magic_flags(npc).paralyzed);
+    // Resisted, an effect without a magnitude is shorter.
+    rt.set_actor_value(npc, "PoisonResist", 50.0);
+    apply(&mut rt, fx::PARALYZE, npc, player);
+    assert_eq!(rt.active_effects(npc)[0].duration, Some(5.0));
+    rt.dispel_spell(npc, mg(fx::PARALYZE));
+
+    // Calm reaches level 6: the hero (5), not the guard (7).
+    let a = apply(&mut rt, fx::CALM, npc, player);
+    assert_eq!((a.effects, a.kept_off), (0, 1));
+    assert!(!rt.magic_flags(npc).calmed);
+    apply(&mut rt, fx::CALM, low, player);
+    assert!(rt.magic_flags(low).calmed);
+    apply(&mut rt, fx::FEAR, npc, player);
+    apply(&mut rt, fx::FRENZY, npc, player);
+    let f = rt.magic_flags(npc);
+    assert!(f.afraid && f.frenzied && !f.calmed && !f.light);
+    apply(&mut rt, fx::CANDLELIGHT, player, player);
+    assert!(rt.magic_flags(player).light);
+    rt.tick_magic(61.0);
+    assert_eq!(rt.magic_flags(player), Default::default());
+    assert_eq!(rt.magic_flags(npc), Default::default());
+}
+
+#[test]
+fn a_cloak_names_its_spell_and_reach() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    assert!(rt.cloaks().is_empty());
+    apply(&mut rt, fx::FLAME_CLOAK, player, player);
+    let cloaks = rt.cloaks();
+    assert_eq!(cloaks.len(), 1);
+    assert_eq!((cloaks[0].0, cloaks[0].1), (player, mg(fx::CLOAK_BURN)));
+    assert!(near(cloaks[0].2, 10.0 * sky_runtime::magic::FEET));
+    rt.tick_magic(61.0);
+    assert!(rt.cloaks().is_empty());
+}
+
+#[test]
+fn a_poison_is_resisted_by_poison_resistance_alone() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    assert!(
+        !rt.poison_weapon(player, mg(fx::HEALTH_POTION)),
+        "not a poison"
+    );
+    assert!(rt.poison_weapon(player, mg(fx::PARALYSIS_POISON)));
+    assert_eq!(rt.take_poison(player), Some(mg(fx::PARALYSIS_POISON)));
+    assert_eq!(rt.take_poison(player), None, "one hit's worth");
+    rt.set_actor_value(npc, "MagicResist", 100.0);
+    apply(&mut rt, fx::PARALYSIS_POISON, npc, player);
+    assert!(rt.magic_flags(npc).paralyzed, "magic resistance is no help");
+    rt.dispel_spell(npc, mg(fx::PARALYSIS_POISON));
+    rt.set_actor_value(npc, "PoisonResist", 100.0);
+    let a = apply(&mut rt, fx::PARALYSIS_POISON, npc, player);
+    assert_eq!((a.effects, a.kept_off), (0, 1));
+    assert!(!rt.magic_flags(npc).paralyzed);
+}
+
+// ------------------------------------------------------------------ death
+
+#[test]
+fn magic_kills_and_the_dead_lose_their_effects() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::WEAKNESS, npc, player);
+    apply(&mut rt, fx::BURNING, npc, player);
+    rt.damage_actor_value(npc, "Health", f32::from(GUARD_HEALTH) - 3.0);
+    assert!(!rt.is_dead(npc));
+    rt.tick_magic(1.0);
+    assert!(rt.is_dead(npc), "burned to death");
+    rt.tick_magic(0.1);
+    assert!(rt.active_effects(npc).is_empty());
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(0.0));
+    // Nothing lands on the dead.
+    let a = apply(&mut rt, fx::FIREBOLT, npc, player);
+    assert_eq!(a, Applied::default());
+    // Nor on something that is not an actor.
+    let a = apply(&mut rt, fx::FIREBOLT, gid(CHEST), player);
+    assert_eq!(a, Applied::default());
+}
+
+#[test]
+fn the_difficulty_scales_health_taken_by_magic() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.set_magic_difficulty(0.5, 2.0);
+    assert!(near(apply(&mut rt, fx::FIREBOLT, npc, player).damage, 12.5));
+    assert!(near(apply(&mut rt, fx::FIREBOLT, player, npc).damage, 50.0));
+    assert!(near(
+        apply(&mut rt, fx::FIREBOLT, npc, gid(HERO)).damage,
+        25.0
+    ));
+}
+
+// ---------------------------------------------------------------- charges
+
+#[test]
+fn a_weapons_charge_runs_out() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let sword = mg(0x999);
+    assert_eq!(rt.weapon_charge(player, sword, 25.0), 25.0);
+    assert!(rt.use_charge(player, sword, 25.0, 10.0));
+    assert!(rt.use_charge(player, sword, 25.0, 10.0));
+    assert_eq!(rt.weapon_charge(player, sword, 25.0), 5.0);
+    assert!(!rt.use_charge(player, sword, 25.0, 10.0), "5 left");
+    assert_eq!(rt.weapon_charge(player, sword, 25.0), 5.0);
+    // Another holder's is its own.
+    assert_eq!(rt.weapon_charge(gid(GUARD), sword, 25.0), 25.0);
+}
+
+// ---------------------------------------------------------------- scripts
+
+/// Adds what scripts traced since the last call to `said`; returns all.
+fn hear(rt: &mut Runtime, said: &mut String) -> String {
+    for m in rt.take_messages() {
+        if let sky_runtime::Message::Trace { text, .. } = m {
+            said.push_str(&text);
+            said.push('\n');
+        }
+    }
+    said.clone()
+}
+
+fn errors(log: &MemoryLog) -> usize {
+    summarize_log(&log.entries()).errors
+}
+
+#[test]
+fn an_effects_scripts_start_and_finish_with_it() {
+    let (mut rt, log) = booted();
+    let mut said = String::new();
+    rt.take_messages();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let a = apply(&mut rt, fx::SCRIPTED, npc, player);
+    assert_eq!(a.effects, 1);
+    rt.run_ops(1_000_000);
+    let text = hear(&mut rt, &mut said);
+    let dec = |id: GlobalFormId| id.local_id();
+    assert!(text.contains(&format!("start on {}", dec(npc))), "{text}");
+    assert!(text.contains(&format!("target {}", dec(npc))), "{text}");
+    assert!(text.contains(&format!("caster {}", dec(player))), "{text}");
+    assert!(
+        text.contains(&format!("effect {}", (1 << 24) | fx::SCRIPT_EFFECT)),
+        "{text}"
+    );
+    assert!(!text.contains("effect finish"));
+    // Its update registration works like any other.
+    rt.advance_time(Duration::from_secs_f32(1.5), false, 0.0);
+    rt.tick_magic(1.5);
+    rt.run_ops(1_000_000);
+    assert!(hear(&mut rt, &mut said).contains("effect update"), "{said}");
+    assert!(rt.has_magic_effect(npc, mg(fx::SCRIPT_EFFECT)));
+    // Five seconds: over.
+    rt.advance_time(Duration::from_secs_f32(4.0), false, 0.0);
+    rt.tick_magic(4.0);
+    rt.run_ops(1_000_000);
+    assert!(hear(&mut rt, &mut said).contains("effect finish"), "{said}");
+    assert!(!rt.has_magic_effect(npc, mg(fx::SCRIPT_EFFECT)));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+
+    // Its object goes a while after: the scripts are detached.
+    let attached = rt.attached_handles().len();
+    rt.advance_time(Duration::from_secs(60), false, 0.0);
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.attached_handles().len(), attached - 1);
+}
+
+#[test]
+fn a_script_can_dispel_its_own_effect() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    rt.run_ops(1_000_000);
+    let id = rt.active_effects(npc)[0].id;
+    let me = sky_papyrus::ObjRef::new(sky_runtime::effect_handle(id), "MagicProbe");
+    call(&mut rt, me, "EndIt", vec![]);
+    assert!(rt.active_effects(npc).is_empty());
+    rt.run_ops(1_000_000);
+    let mut said = String::new();
+    assert!(hear(&mut rt, &mut said).contains("effect finish"), "{said}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn the_spell_natives_cast_dispel_and_equip() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let spell = |id: u32| form_value(mg(id), "Spell");
+    let actor = |id| obj(id, "Actor");
+    let spell_obj = |id: u32| sky_papyrus::ObjRef::new(form_handle(mg(id)), "Spell");
+
+    // Cast on oneself happens at once.
+    rt.damage_actor_value(npc, "Health", 80.0);
+    let before = health(&rt, npc);
+    call(
+        &mut rt,
+        spell_obj(fx::FAST_HEALING),
+        "Cast",
+        vec![form_value(npc, "Actor"), Value::None],
+    );
+    assert!(near(health(&rt, npc), before + 50.0));
+    assert!(rt.take_cast_requests().is_empty());
+    // Anything else is the game's to send.
+    call(
+        &mut rt,
+        spell_obj(fx::FIREBOLT),
+        "Cast",
+        vec![form_value(npc, "Actor"), form_value(player, "Actor")],
+    );
+    call(
+        &mut rt,
+        spell_obj(fx::FIREBOLT),
+        "RemoteCast",
+        vec![
+            form_value(gid(CHEST), "ObjectReference"),
+            form_value(npc, "Actor"),
+            form_value(player, "Actor"),
+        ],
+    );
+    assert_eq!(
+        rt.take_cast_requests(),
+        vec![
+            CastRequest {
+                item: mg(fx::FIREBOLT),
+                source: npc,
+                caster: Some(npc),
+                target: Some(player),
+            },
+            CastRequest {
+                item: mg(fx::FIREBOLT),
+                source: gid(CHEST),
+                caster: Some(npc),
+                target: Some(player),
+            },
+        ]
+    );
+    assert!(matches!(
+        call(&mut rt, spell_obj(fx::FIREBOLT), "IsHostile", vec![]),
+        Value::Bool(true)
+    ));
+    assert!(matches!(
+        call(&mut rt, spell_obj(fx::HEALING), "IsHostile", vec![]),
+        Value::Bool(false)
+    ));
+
+    // DoCombatSpellApply, HasMagicEffect, DispelSpell.
+    call(
+        &mut rt,
+        actor(player),
+        "DoCombatSpellApply",
+        vec![spell(fx::WEAKNESS), form_value(npc, "Actor")],
+    );
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(-50.0));
+    let has = |rt: &mut Runtime, e: u32| {
+        let a = actor(npc);
+        call(
+            rt,
+            a,
+            "HasMagicEffect",
+            vec![form_value(mg(e), "MagicEffect")],
+        )
+    };
+    assert!(matches!(
+        has(&mut rt, fx::WEAKNESS_FIRE_EFFECT),
+        Value::Bool(true)
+    ));
+    assert!(matches!(has(&mut rt, fx::FIRE_EFFECT), Value::Bool(false)));
+    let a = actor(npc);
+    assert!(matches!(
+        call(
+            &mut rt,
+            a,
+            "HasMagicEffectWithKeyword",
+            vec![form_value(mg(fx::KEYWORD), "Keyword")]
+        ),
+        Value::Bool(true)
+    ));
+    let a = actor(npc);
+    assert!(matches!(
+        call(&mut rt, a, "DispelSpell", vec![spell(fx::WEAKNESS)]),
+        Value::Bool(true)
+    ));
+    assert_eq!(rt.actor_value(npc, "FireResist"), Some(0.0));
+
+    // The player's hands.
+    let p = actor(player);
+    assert!(matches!(
+        call(
+            &mut rt,
+            p.clone(),
+            "AddSpell",
+            vec![spell(fx::FLAMES), Value::Bool(false)]
+        ),
+        Value::Bool(true)
+    ));
+    call(
+        &mut rt,
+        p.clone(),
+        "EquipSpell",
+        vec![spell(fx::FLAMES), Value::Int(1)],
+    );
+    call(
+        &mut rt,
+        p.clone(),
+        "EquipSpell",
+        vec![spell(fx::HEALING), Value::Int(0)],
+    );
+    assert_eq!(rt.equipped_spell(player, HAND_RIGHT), Some(mg(fx::FLAMES)));
+    assert_eq!(rt.equipped_spell(player, HAND_LEFT), Some(mg(fx::HEALING)));
+    let r = call(&mut rt, p.clone(), "GetEquippedSpell", vec![Value::Int(1)]);
+    assert!(matches!(r, Value::Object(o) if o.handle == form_handle(mg(fx::FLAMES))));
+    // Not a spell, not a hand.
+    assert!(!rt.equip_spell(player, HAND_RIGHT, Some(mg(fx::KEYWORD))));
+    assert!(!rt.equip_spell(player, 7, Some(mg(fx::FLAMES))));
+    call(
+        &mut rt,
+        p.clone(),
+        "UnequipSpell",
+        vec![spell(fx::HEALING), Value::Int(0)],
+    );
+    assert_eq!(rt.equipped_spell(player, HAND_LEFT), None);
+    // A spell taken away leaves the hand.
+    call(&mut rt, p, "RemoveSpell", vec![spell(fx::FLAMES)]);
+    assert_eq!(rt.equipped_spell(player, HAND_RIGHT), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+// ------------------------------------------------------------------- save
+
+#[test]
+fn effects_hands_and_charges_survive_a_snapshot() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::WEAKNESS, npc, player);
+    apply(&mut rt, fx::BURNING, npc, player);
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    apply(&mut rt, fx::OAKFLESH, player, player);
+    rt.add_spell(npc, mg(fx::FROST_ABILITY));
+    rt.add_spell(player, mg(fx::FLAMES));
+    rt.equip_spell(player, HAND_RIGHT, Some(mg(fx::FLAMES)));
+    rt.use_charge(player, mg(0x999), 100.0, 30.0);
+    rt.poison_weapon(player, mg(fx::PARALYSIS_POISON));
+    rt.tick_magic(1.0);
+    rt.run_ops(1_000_000);
+    let snap = rt.snapshot();
+    assert_eq!(snap.magic.effects.len(), 2);
+
+    let fresh = || {
+        let mut src = MemorySource::default();
+        for s in library().iter().chain(game_scripts().iter()) {
+            src.insert(s.name(), s.build());
+        }
+        let p = probe();
+        src.insert(p.name(), p.build());
+        Runtime::new(magic_world(), src, log.clone())
+    };
+    let mut copy = fresh();
+    copy.restore(&snap);
+    assert_eq!(copy.active_effects(npc), rt.active_effects(npc));
+    assert_eq!(copy.active_effects(player), rt.active_effects(player));
+    assert_eq!(copy.actor_value(npc, "FireResist"), Some(-50.0));
+    assert_eq!(copy.actor_value(npc, "FrostResist"), Some(50.0));
+    assert_eq!(copy.actor_value(player, "DamageResist"), Some(40.0));
+    assert_eq!(
+        copy.equipped_spell(player, HAND_RIGHT),
+        Some(mg(fx::FLAMES))
+    );
+    assert_eq!(copy.weapon_charge(player, mg(0x999), 100.0), 70.0);
+    assert_eq!(copy.take_poison(player), Some(mg(fx::PARALYSIS_POISON)));
+    copy.poison_weapon(player, mg(fx::PARALYSIS_POISON));
+    assert_eq!(copy.snapshot().magic, snap.magic);
+    // The burning goes on where it was, and the script still ends.
+    let before = health(&copy, npc);
+    copy.tick_magic(1.0);
+    // (5 a second, half as much again with the weakness.)
+    assert!(near(health(&copy, npc), before - 7.5));
+    copy.tick_magic(10.0);
+    copy.run_ops(1_000_000);
+    let mut said = String::new();
+    assert!(
+        hear(&mut copy, &mut said).contains("effect finish"),
+        "{said}"
+    );
+    // New effects get new ids.
+    let ids: Vec<u32> = snap
+        .magic
+        .effects
+        .iter()
+        .flat_map(|(_, l)| l.iter().map(|e| e.id))
+        .collect();
+    apply(&mut copy, fx::PARALYZE, npc, player);
+    let new = copy.active_effects(npc).last().unwrap().id;
+    assert!(ids.iter().all(|&i| i < new), "{ids:?} {new}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn a_hostile_snapshot_is_put_right() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::WEAKNESS, npc, player);
+    let snap = rt.snapshot();
+    let good = snap.magic.effects[0].1[0].clone();
+    let with = |f: &dyn Fn(&mut ActiveEffect)| {
+        let mut e = good.clone();
+        f(&mut e);
+        e
+    };
+    let mut bad = snap.clone();
+    let mut list = vec![
+        good.clone(),
+        // The same id again.
+        good.clone(),
+        with(&|e| {
+            e.id = 50;
+            e.magnitude = f32::NAN;
+        }),
+        with(&|e| {
+            e.id = 51;
+            e.duration = Some(f32::INFINITY);
+        }),
+        with(&|e| {
+            e.id = 52;
+            e.elapsed = -1.0;
+        }),
+        with(&|e| e.id = 0),
+        // Not a magic effect.
+        with(&|e| {
+            e.id = 53;
+            e.effect = mg(fx::FLAMES);
+        }),
+    ];
+    // Far too many.
+    for i in 0..MAX_EFFECTS as u32 * 2 {
+        list.push(with(&|e| {
+            e.id = 1000 + i;
+            e.index = 1 + i as u16;
+            e.magnitude = 0.0;
+        }));
+    }
+    bad.magic.effects = vec![
+        (npc, list),
+        // The same actor twice, and something that is not an actor.
+        (npc, vec![with(&|e| e.id = 60)]),
+        (gid(CHEST), vec![with(&|e| e.id = 61)]),
+    ];
+    bad.magic.next_id = 0;
+    bad.magic.hands = vec![
+        (player, [Some(mg(fx::KEYWORD)), Some(mg(fx::FLAMES))]),
+        (npc, [Some(mg(fx::FIRE_ENCHANTMENT)), None]),
+    ];
+    bad.magic.charges = vec![
+        (player, mg(1), f32::NAN),
+        (player, mg(2), -5.0),
+        (player, mg(3), 7.0),
+    ];
+    bad.magic.poisons = vec![(player, mg(fx::HEALTH_POTION))];
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let mut copy = Runtime::new(magic_world(), src, log.clone());
+    copy.restore(&bad);
+    let kept = copy.active_effects(npc);
+    assert_eq!(kept.len(), MAX_EFFECTS.min(kept.len()));
+    assert!(kept.len() <= MAX_EFFECTS);
+    assert_eq!(kept.iter().filter(|e| e.id == good.id).count(), 1);
+    assert!(kept.iter().all(|e| e.magnitude.is_finite() && e.id != 0));
+    assert!(kept.iter().all(|e| ![50, 51, 52, 53, 60].contains(&e.id)));
+    assert!(copy.active_effects(gid(CHEST)).is_empty());
+    // The one good weakness, once.
+    assert_eq!(copy.actor_value(npc, "FireResist"), Some(-50.0));
+    assert_eq!(copy.equipped_spell(player, HAND_LEFT), None);
+    assert_eq!(
+        copy.equipped_spell(player, HAND_RIGHT),
+        Some(mg(fx::FLAMES))
+    );
+    assert_eq!(copy.equipped_spell(npc, HAND_LEFT), None);
+    assert_eq!(copy.weapon_charge(player, mg(1), 10.0), 10.0);
+    assert_eq!(copy.weapon_charge(player, mg(2), 10.0), 10.0);
+    assert_eq!(copy.weapon_charge(player, mg(3), 10.0), 3.0);
+    assert_eq!(copy.take_poison(player), None);
+    // Ids go on past the largest one read.
+    apply(&mut copy, fx::PARALYZE, npc, player);
+    let top = kept.iter().map(|e| e.id).max().unwrap();
+    assert!(copy.active_effects(npc).iter().any(|e| e.id > top) || kept.len() == MAX_EFFECTS);
+}

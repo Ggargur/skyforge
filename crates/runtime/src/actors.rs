@@ -156,7 +156,7 @@ impl State {
     }
 
     /// The mutable state of actor `id`; None when it is not an actor.
-    fn actor_state(&mut self, id: GlobalFormId) -> Option<&mut ActorState> {
+    pub(crate) fn actor_state(&mut self, id: GlobalFormId) -> Option<&mut ActorState> {
         if !self.actors.states.contains_key(&id) {
             let base = if id == self.player {
                 self.player_base
@@ -167,15 +167,17 @@ impl State {
             // Factions through the "Use Factions" template chain (leveled
             // lists picked as for the actor's appearance).
             let world = self.world.clone();
-            let factions = match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
-                Ok(s) => s.factions,
-                Err(_) => npc.factions.clone(),
-            };
+            // Spells likewise ("Use Spell List"), with the race's.
+            let (factions, spells) =
+                match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
+                    Ok(s) => (s.factions, s.spells),
+                    Err(_) => (npc.factions.clone(), npc.spells.clone()),
+                };
             self.actors.states.insert(
                 id,
                 ActorState {
                     factions: factions.into_iter().collect(),
-                    spells: npc.spells.iter().copied().collect(),
+                    spells: spells.into_iter().collect(),
                     perks: Vec::new(),
                 },
             );
@@ -392,10 +394,15 @@ impl State {
         if self.form_type(spell) != "Spell" {
             return false;
         }
-        match self.actor_state(actor) {
+        let added = match self.actor_state(actor) {
             Some(a) if a.spells.len() < MAX_ENTRIES => a.spells.insert(spell),
             _ => false,
+        };
+        if added {
+            // An ability works from the moment it is had.
+            self.apply_ability(actor, spell);
         }
+        added
     }
 
     /// `AddPerk`: a perk is kept once. False when `perk` is not a perk.

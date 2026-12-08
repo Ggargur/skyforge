@@ -160,6 +160,8 @@ impl Runtime {
         let mut state = State::new(world);
         // Read once here: never in a frame.
         state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
+        state.magic =
+            crate::magic::MagicData::new(crate::magic::MagicSettings::from_world(&state.world));
         let shared = Arc::new(Mutex::new(state));
         natives::register(&mut vm, &shared);
         // The player has no record to read a type from; a missing `Actor`
@@ -262,6 +264,7 @@ impl Runtime {
         // frame of the game loop pays for them.
         st.ensure_relationships();
         st.warm_dialogue();
+        st.warm_magic();
         report.unfilled_aliases = st.unfilled_aliases;
         report.data_errors = st.data_errors.len();
         Ok(report)
@@ -630,6 +633,15 @@ impl Runtime {
                         }
                     }
                 }
+                Command::MagicApplied {
+                    target,
+                    caster,
+                    effect,
+                } => {
+                    let caster = self.activator_value(caster);
+                    let effect = self.activator_value(Some(effect));
+                    self.send_event(target, "OnMagicEffectApply", vec![caster, effect]);
+                }
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),
                     None => self.stage_set(quest, stage),
@@ -747,6 +759,77 @@ impl Runtime {
         !lock(&self.shared).commands.is_empty()
     }
 
+    /// Gives the effects that started since the last call their script
+    /// objects (`OnEffectStart`), tells those of the effects that ended
+    /// (`OnEffectFinish`), and drops the objects of effects that ended a
+    /// while ago. Returns how many handlers were queued.
+    fn sync_effects(&mut self) -> usize {
+        use crate::handle::effect_handle;
+        use crate::magic::EFFECT_OBJECT_GRACE;
+        let (starts, finishes, drops) = {
+            let mut st = lock(&self.shared);
+            let now = st.clock_real;
+            let due = |t: f64| now - t >= EFFECT_OBJECT_GRACE;
+            if st.magic.to_start.is_empty()
+                && st.magic.to_finish.is_empty()
+                && st.magic.ended.front().is_none_or(|&(_, t)| !due(t))
+            {
+                return 0;
+            }
+            let mut starts = Vec::new();
+            for id in std::mem::take(&mut st.magic.to_start) {
+                let Some(o) = st.magic.objects.get(&id).cloned() else {
+                    continue;
+                };
+                if let Some(def) = st.magic_effect(o.effect) {
+                    starts.push((id, o, def));
+                }
+            }
+            let mut finishes = Vec::new();
+            for id in std::mem::take(&mut st.magic.to_finish) {
+                if let Some(o) = st.magic.objects.get(&id).cloned() {
+                    finishes.push((id, o));
+                    st.magic.ended.push_back((id, now));
+                }
+            }
+            let mut drops = Vec::new();
+            while st.magic.ended.front().is_some_and(|&(_, t)| due(t)) {
+                if let Some((id, _)) = st.magic.ended.pop_front() {
+                    st.magic.objects.remove(&id);
+                    let h = effect_handle(id);
+                    st.timers.retain(|t| t.handle != h);
+                    drops.push(h);
+                }
+            }
+            (starts, finishes, drops)
+        };
+        let mut queued = 0;
+        for (id, o, def) in starts {
+            let h = effect_handle(id);
+            self.attach_scripts(h, Some("ActiveMagicEffect"), &def.scripts, false);
+            let args = vec![
+                self.activator_value(Some(o.target)),
+                self.activator_value(o.caster),
+            ];
+            queued += self.vm.send_event(h, "OnEffectStart", args);
+        }
+        for (id, o) in finishes {
+            let args = vec![
+                self.activator_value(Some(o.target)),
+                self.activator_value(o.caster),
+            ];
+            queued += self
+                .vm
+                .send_event(effect_handle(id), "OnEffectFinish", args);
+        }
+        for h in drops {
+            for name in self.attached.remove(&h).unwrap_or_default() {
+                self.vm.detach(h, &name);
+            }
+        }
+        queued
+    }
+
     // ---------------------------------------------------------- scheduling
 
     /// Run scripts for up to `budget` of wall time (the original's
@@ -770,7 +853,7 @@ impl Runtime {
         let mut first = true;
         loop {
             self.apply_commands();
-            let mut queued = self.sync_flipped();
+            let mut queued = self.sync_flipped() + self.sync_effects();
             self.reap_fragments();
             if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
                 break;
@@ -787,7 +870,7 @@ impl Runtime {
             total.stacks_finished += s.stacks_finished;
             // A native called by a stack costs no instructions, so look at
             // what it flipped before deciding the VM is idle.
-            queued += self.sync_flipped();
+            queued += self.sync_flipped() + self.sync_effects();
             if s.ops == 0 && queued == 0 && !self.has_commands() {
                 self.reap_fragments();
                 if !self.has_commands() {
@@ -1122,6 +1205,135 @@ impl Runtime {
     /// Regenerates health, magicka and stamina for `dt` seconds.
     pub fn regenerate(&mut self, dt: f32) {
         lock(&self.shared).regenerate(dt)
+    }
+
+    // --------------------------------------------------------------- magic
+
+    /// A spell, enchantment, scroll or potion ([`crate::magic`]).
+    pub fn magic_item(&self, id: GlobalFormId) -> Option<Arc<crate::magic::MagicItem>> {
+        lock(&self.shared).magic_item(id)
+    }
+
+    /// A magic effect (`MGEF`).
+    pub fn magic_effect(&self, id: GlobalFormId) -> Option<Arc<crate::magic::EffectDef>> {
+        lock(&self.shared).magic_effect(id)
+    }
+
+    /// The first magic item with this editor id (reads them all once).
+    pub fn find_magic_item(&self, edid: &str) -> Option<Arc<crate::magic::MagicItem>> {
+        lock(&self.shared).find_magic_item(edid)
+    }
+
+    /// Reads every magic record ahead of time; returns how many items.
+    pub fn warm_magic(&mut self) -> usize {
+        lock(&self.shared).warm_magic()
+    }
+
+    /// What casting `item` costs `caster` (per second for a concentration
+    /// spell).
+    pub fn spell_cost(&self, caster: GlobalFormId, item: &crate::magic::MagicItem) -> f32 {
+        lock(&self.shared).spell_cost(caster, item)
+    }
+
+    /// Takes magicka from `caster` when it has `amount`.
+    pub fn spend_magicka(&mut self, caster: GlobalFormId, amount: f32) -> bool {
+        lock(&self.shared).spend_magicka(caster, amount)
+    }
+
+    /// Puts an item's effects on a target.
+    pub fn apply_magic(&mut self, cast: crate::magic::Cast<'_>) -> crate::magic::Applied {
+        lock(&self.shared).apply_magic(cast)
+    }
+
+    /// Advances the effects on every actor.
+    pub fn tick_magic(&mut self, dt: f32) {
+        lock(&self.shared).tick_magic(dt)
+    }
+
+    /// The effects on `actor`, oldest first.
+    pub fn active_effects(&self, actor: GlobalFormId) -> Vec<crate::magic::ActiveEffect> {
+        lock(&self.shared).active_effects(actor).to_vec()
+    }
+
+    pub fn has_magic_effect(&self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
+        lock(&self.shared).has_magic_effect(actor, effect)
+    }
+
+    /// Paralysis, calm, fear, frenzy and light on `actor`.
+    pub fn magic_flags(&self, actor: GlobalFormId) -> crate::magic::MagicFlags {
+        lock(&self.shared).magic_flags(actor)
+    }
+
+    /// Cloaks: the actor, the spell it casts on those near, the reach.
+    pub fn cloaks(&self) -> Vec<(GlobalFormId, GlobalFormId, f32)> {
+        lock(&self.shared).cloaks()
+    }
+
+    pub fn dispel_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        lock(&self.shared).dispel_spell(actor, spell)
+    }
+
+    pub fn take_magic_events(&mut self) -> Vec<crate::magic::MagicEvent> {
+        lock(&self.shared).take_magic_events()
+    }
+
+    /// Casts scripts asked for that are not on the caster itself.
+    pub fn take_cast_requests(&mut self) -> Vec<crate::magic::CastRequest> {
+        lock(&self.shared).take_cast_requests()
+    }
+
+    /// `AddSpell`.
+    pub fn add_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        lock(&self.shared).add_spell(actor, spell)
+    }
+
+    /// The spells `actor` has, in form order.
+    pub fn actor_spells(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        lock(&self.shared).actor_spells(actor)
+    }
+
+    /// The spell in a hand ([`crate::magic::HAND_LEFT`], `HAND_RIGHT`).
+    pub fn equipped_spell(&self, actor: GlobalFormId, hand: usize) -> Option<GlobalFormId> {
+        lock(&self.shared).equipped_spell(actor, hand)
+    }
+
+    pub fn equip_spell(
+        &mut self,
+        actor: GlobalFormId,
+        hand: usize,
+        spell: Option<GlobalFormId>,
+    ) -> bool {
+        lock(&self.shared).equip_spell(actor, hand, spell)
+    }
+
+    /// The charge left in `holder`'s `weapon` of `capacity`.
+    pub fn weapon_charge(&self, holder: GlobalFormId, weapon: GlobalFormId, capacity: f32) -> f32 {
+        lock(&self.shared).weapon_charge(holder, weapon, capacity)
+    }
+
+    pub fn use_charge(
+        &mut self,
+        holder: GlobalFormId,
+        weapon: GlobalFormId,
+        capacity: f32,
+        cost: f32,
+    ) -> bool {
+        lock(&self.shared).use_charge(holder, weapon, capacity, cost)
+    }
+
+    /// Puts a poison on `holder`'s weapon for its next hit.
+    pub fn poison_weapon(&mut self, holder: GlobalFormId, poison: GlobalFormId) -> bool {
+        lock(&self.shared).poison_weapon(holder, poison)
+    }
+
+    pub fn take_poison(&mut self, holder: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).take_poison(holder)
+    }
+
+    /// What the difficulty does to magic's health damage: dealt by the
+    /// player, and taken by it.
+    pub fn set_magic_difficulty(&mut self, by_player: f32, to_player: f32) {
+        lock(&self.shared).set_magic_difficulty(by_player, to_player)
     }
 
     /// Whether an essential actor is down.
