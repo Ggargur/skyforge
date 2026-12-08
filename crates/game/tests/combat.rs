@@ -318,11 +318,15 @@ const CUIRASS_WORN: WornArmor = WornArmor {
     rating: 2500,
     armor_type: 1,
     slots: 1 << 2,
+    weight: 0.0,
+    form: None,
 };
 const SHIELD_WORN: WornArmor = WornArmor {
     rating: 2000,
     armor_type: 1,
     slots: SHIELD_SLOT,
+    weight: 0.0,
+    form: None,
 };
 
 /// UESP armor: `ceil(base × (1 + k × skill / 100))` a piece (k 1.5 for an

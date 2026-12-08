@@ -6,7 +6,8 @@
 //!
 //! - Weapon damage: `base × (1 + skill / 200)`, ×2 for a power attack
 //!   (single weapon); fists use the `UnarmedDamage` actor value (the
-//!   race's) the same way. Smithing and perks are left out.
+//!   race's) the same way. Smithing is left out; perks come after
+//!   (below).
 //! - Armor: each worn piece rates `CEILING[base × (1 + 1.5 × skill / 100)]`
 //!   for NPCs (`0.4` for the player); the damage reduction is
 //!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%. A shield
@@ -43,8 +44,38 @@
 //! `fCombatDistance` × the attacker's scale, plus the target's radius) and
 //! inside [`HIT_CONE`] of the attacker's facing.
 //!
+//! Perks ([`sky_runtime::perks`]) change these through their entry
+//! points, each with the conditions of its tabs: the attacker's "Mod
+//! Attack Damage" (Armsman, Overdraw; on the weapon and the target),
+//! "Mod Power Attack Damage" and "Mod Bashing Damage" on a hit's damage
+//! before armor, the target's "Mod Incoming Damage", "Mod Armor Rating"
+//! on each piece it wears (Juggernaut), "Mod Percent Blocked" on what
+//! its block takes off (Shield Wall; `fBlockMax` still caps it), "Mod
+//! Power Attack Stamina" on what a power attack costs, and "Apply Combat
+//! Hit Spell" on what a hit carries. Spell costs are the runtime's.
+//!
+//! Detection and sneaking are [`detection`]'s: every running actor
+//! senses the player once in [`DETECT_EVERY`] seconds (its line of sight
+//! is one ray against the world, at most [`SENSE_RAYS`] rays a frame for
+//! everyone; an actor out of rays senses the frame after), and the
+//! runtime is told who has detected it. A hit by the sneaking player on
+//! one that has not is a sneak attack ([`Blow::sneak`]). The stealth
+//! meter ([`Combat::stealth_meter`]) is the most any of them notices.
+//! One that fights the player and has not sensed it for
+//! [`LOSE_SIGHT_TIME`] while it sneaks gives up.
+//!
+//! Crime: the player hitting someone who was not fighting it is an
+//! assault, killing them a murder; those who have detected the player
+//! are the witnesses, and the runtime keeps the bounty
+//! ([`sky_runtime::crime`]). A guard (`IsGuard`) who detects a player
+//! with a bounty in its crime faction runs up to it and asks for the
+//! arrest ([`Combat::take_arrests`]: the host starts its dialogue); once
+//! the player resists, that faction's guards attack it on sight until
+//! the bounty is settled ([`Combat::crime_settled`]).
+//!
 //! The brain ([`Combat::think`]): an actor fights the nearest one within
-//! [`DETECT_RADIUS`] its `Aggression` attacks on sight (CK: aggressive,
+//! [`DETECT_RADIUS`] (the player: once detected) its `Aggression`
+//! attacks on sight (CK: aggressive,
 //! enemies; very aggressive, enemies and neutrals; frenzied, anyone but
 //! allies and friends: [`attacks_on_sight`]), else joins the fight of the
 //! nearest one its `Assistance` helps ([`helps`]); anyone hit fights
@@ -70,7 +101,17 @@
 //! from the body; one that hits the world stays there for
 //! `fAttachedArrowAgeMax` seconds (10).
 //!
-//! TODO(unverified): the detection radius, the hit cone, the flee
+//! An archer with no line to its foe (one ray, of the same budget)
+//! comes closer instead of shooting at the wall.
+//!
+//! TODO(unverified): that an actor attacked by one it has not detected
+//! runs at it all the same (the original searches), how long it keeps
+//! looking, that only guards react to a bounty and only once the player
+//! resists (the factions' "attack on sight" is not used), how near a
+//! guard comes before it speaks, and that an assault counts once a
+//! victim.
+//! TODO(unverified): the detection radius between NPCs (no line of
+//! sight is asked of them), the hit cone, the flee
 //! thresholds, the attack and block rhythm, and the stagger rule (a power
 //! attack, or one breaking a block, staggers) are not documented.
 //! TODO(unverified): when an NPC bashes ([`BASH_CHANCE`] of the times it
@@ -94,6 +135,7 @@ use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 use crate::animation::Animator;
 use crate::archery::{self, Arrow, Flight};
 
+pub mod detection;
 mod magic;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, MAX_SPELL_RANGE,
@@ -105,8 +147,22 @@ pub use magic::{
 pub const DEFAULT_COMBAT_DISTANCE: f32 = 141.0;
 /// Half the angle in front of an attacker a swing reaches (radians).
 pub const HIT_CONE: f32 = 0.6;
-/// How far an aggressive actor notices enemies.
+/// How far an aggressive actor notices other NPCs (the player goes
+/// through [`detection`]).
 pub const DETECT_RADIUS: f32 = 2048.0;
+/// Line-of-sight rays cast a frame at most, for everyone's senses and
+/// the archers' aim.
+pub const SENSE_RAYS: usize = 8;
+/// Seconds one keeps after a sneaking player it does not sense.
+pub const LOSE_SIGHT_TIME: f32 = 30.0;
+/// How near a guard comes before it asks for the arrest, and the seconds
+/// before it asks again.
+pub const ARREST_REACH: f32 = 180.0;
+pub const ARREST_EVERY: f32 = 12.0;
+/// Seconds between an archer's checks of its line to the foe.
+pub const AIM_CHECK_EVERY: f32 = 0.5;
+/// Share of an actor's height its eyes are at.
+pub const EYES: f32 = 0.9;
 /// Past this a target is lost.
 pub const LOSE_RADIUS: f32 = 4096.0;
 /// Seconds between an actor's looks for enemies.
@@ -631,6 +687,23 @@ pub struct Fighter {
     /// Its graph has yet to start the draw: how often it was asked. The
     /// graph takes no attack while the weapon is still coming out.
     nocking: Option<u8>,
+    /// Seconds to its next sensing of the player.
+    sense_in: f32,
+    /// It has detected the player, and how much it notices of it
+    /// ([`detection::detection_level`]).
+    pub detects_player: bool,
+    pub level: f32,
+    /// Nothing stood between its eyes and the player at the last look.
+    line: bool,
+    /// Seconds it has fought a player it does not sense.
+    unseen: f32,
+    /// A guard's crime faction (None: not a guard), once asked.
+    law: Option<Option<GlobalFormId>>,
+    /// Seconds before it asks for the arrest again.
+    arrest_in: f32,
+    /// An archer's line to its foe, and the seconds to its next check.
+    aim_line: bool,
+    aim_in: f32,
 }
 
 impl Fighter {
@@ -652,6 +725,15 @@ impl Fighter {
             swapping: false,
             hold: 0.0,
             nocking: None,
+            sense_in: look_in,
+            detects_player: false,
+            level: f32::NEG_INFINITY,
+            line: true,
+            unseen: 0.0,
+            law: None,
+            arrest_in: 0.0,
+            aim_line: true,
+            aim_in: 0.0,
         }
     }
 
@@ -701,7 +783,8 @@ pub enum BlowKind {
     Spell,
 }
 
-/// A hit that landed, for reports and tests.
+/// A hit that landed, for reports and tests. `raw` is after the
+/// attacker's perks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Blow {
     pub attacker: GlobalFormId,
@@ -713,6 +796,8 @@ pub struct Blow {
     pub blocked: bool,
     pub kind: BlowKind,
     pub outcome: HitOutcome,
+    /// What a sneak attack multiplied it by (1: not one).
+    pub sneak: f32,
 }
 
 /// A shot the player loosed.
@@ -761,6 +846,7 @@ pub struct CombatConfig {
     /// `fArmorRatingMax` − 1 and `fArmorRatingPCMax` − 1: what skill at
     /// 100 adds to an armor piece's rating, for an NPC and for the player.
     pub armor_skill: (f32, f32),
+    pub detection: detection::DetectionSettings,
 }
 
 impl Default for CombatConfig {
@@ -775,6 +861,7 @@ impl Default for CombatConfig {
             arrow_recovery: 0.33,
             stuck_time: 10.0,
             armor_skill: (NPC_ARMOR_SKILL, PLAYER_ARMOR_SKILL),
+            detection: Default::default(),
         }
     }
 }
@@ -861,6 +948,7 @@ impl CombatConfig {
                 (or(33, d.armor_skill.0 + 1.0) - 1.0).max(0.0),
                 (or(34, d.armor_skill.1 + 1.0) - 1.0).max(0.0),
             ),
+            detection: detection::DetectionSettings::from_world(world),
         }
     }
 }
@@ -896,8 +984,30 @@ pub struct PlayerFight {
     /// along (without them: its chest, along `yaw`).
     pub eye: Option<Vec3>,
     pub aim: Option<Vec3>,
+    /// It sneaks ([`Combat::player_sneak`]).
+    pub sneaking: bool,
+    /// The light on it, 0 (dark) to 100 (daylight); without one,
+    /// [`detection::DEFAULT_LIGHT`].
+    pub light: Option<f32>,
+    /// It is outdoors.
+    pub exterior: bool,
     /// The runtime's inventory revision its gear was made from.
     revision: Option<u64>,
+}
+
+/// The player as the others sense it, and what they make of it.
+#[derive(Debug, Default)]
+struct Stealth {
+    /// Where the player was a frame ago: what it moves at.
+    last_feet: Option<Vec3>,
+    sneaker: detection::Sneaker,
+    /// Rays left this frame.
+    rays: usize,
+    /// The most anyone notices of the player, as a meter.
+    meter: f32,
+    /// What the runtime was last told.
+    told_sneaking: bool,
+    told_blocking: bool,
 }
 
 /// The arrows in flight and stuck in the world.
@@ -986,6 +1096,9 @@ pub struct Combat {
     /// Who casts what ([`magic`]).
     spells: magic::Spells,
     pub player: PlayerFight,
+    stealth: Stealth,
+    /// Guards that reached the player to arrest it, with their faction.
+    arrests: Vec<(GlobalFormId, GlobalFormId)>,
     /// Actors that stopped running: the runtime ends their combat on the
     /// next think.
     left: Vec<GlobalFormId>,
@@ -1017,6 +1130,8 @@ impl Combat {
             arrows: Arrows::default(),
             spells: Default::default(),
             player: PlayerFight::default(),
+            stealth: Stealth::default(),
+            arrests: Vec::new(),
             left: Vec::new(),
             rng: Rng::new(0xc0ba7),
             last_time: std::time::Duration::ZERO,
@@ -1089,6 +1204,56 @@ impl Combat {
         std::mem::take(&mut self.blows)
     }
 
+    /// The stealth meter: 0 while nobody notices the player, 1 once
+    /// someone has detected it.
+    pub fn stealth_meter(&self) -> f32 {
+        self.stealth.meter
+    }
+
+    /// Whether any running actor has detected the player.
+    pub fn player_detected(&self) -> bool {
+        self.fighters.values().any(|f| f.detects_player)
+    }
+
+    /// The running actors that have detected the player, sorted: the
+    /// witnesses of what it does.
+    pub fn witnesses(&self, rt: &Runtime) -> Vec<GlobalFormId> {
+        let mut out: Vec<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(id, f)| f.detects_player && !rt.is_dead(**id))
+            .map(|(&id, _)| id)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The player starts or stops sneaking (not while dead). Returns
+    /// whether it sneaks now.
+    pub fn player_sneak(&mut self, rt: &Runtime, on: bool) -> bool {
+        self.player.sneaking = on && !rt.is_dead(rt.player());
+        self.player.sneaking
+    }
+
+    /// Guards that came up to the player to arrest it since the last
+    /// call, with their crime faction: the host starts their dialogue.
+    pub fn take_arrests(&mut self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        std::mem::take(&mut self.arrests)
+    }
+
+    /// The player's bounty with `faction` was settled (paid, or served):
+    /// those of the faction stop fighting it.
+    pub fn crime_settled(&mut self, rt: &mut Runtime, faction: GlobalFormId) {
+        let player = rt.player();
+        for (&id, f) in &mut self.fighters {
+            if f.target == Some(player) && rt.actor_crime_faction(id) == Some(faction) {
+                f.target = None;
+                f.synced = None;
+                rt.set_combat_target(id, None);
+            }
+        }
+    }
+
     /// Has `actor` fight `target` (as `StartCombat`).
     pub fn start(&mut self, actor: GlobalFormId, target: GlobalFormId) {
         self.fighters
@@ -1146,12 +1311,20 @@ impl Combat {
         self.player.blocking = false;
         self.player.draw = None;
         self.player.revision = None;
+        self.player.sneaking = false;
+        self.stealth = Stealth::default();
+        self.arrests.clear();
         self.spells.clear();
-        // Whoever was casting starts over: its cast is not saved.
+        // Whoever was casting starts over: its cast is not saved. What
+        // anyone had detected is sensed again.
         for f in self.fighters.values_mut() {
             if f.phase == Phase::Casting {
                 f.enter(Phase::Ready);
             }
+            f.detects_player = false;
+            f.level = f32::NEG_INFINITY;
+            f.sense_in = 0.0;
+            f.unseen = 0.0;
         }
     }
 
@@ -1188,7 +1361,8 @@ impl Combat {
 
     /// Chooses what each running actor does this frame (before the AI
     /// moves them): targets, orders, and the graph events of draws,
-    /// swings and blocks.
+    /// swings and blocks. Lines of sight are asked of `collision` (the
+    /// world's; without one nothing is in the way).
     #[allow(clippy::too_many_arguments)]
     pub fn think(
         &mut self,
@@ -1197,17 +1371,32 @@ impl Combat {
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         player: Vec3,
+        collision: Option<&CollisionWorld>,
         dt: f32,
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
         rt.regenerate(dt);
-        if rt.is_dead(player_id) {
+        let player_dead = rt.is_dead(player_id);
+        if player_dead {
             self.player.blocking = false;
             self.player.draw = None;
+            self.player.sneaking = false;
         } else if let Some(held) = &mut self.player.draw {
             *held += dt;
         }
+        self.sense_player(rt, player, dt);
+        // The factions the player owes a bounty, and whether it resists
+        // their arrest (nobody, nearly always).
+        let wanted: Vec<(GlobalFormId, bool)> = if player_dead {
+            Vec::new()
+        } else {
+            rt.bounties()
+                .into_iter()
+                .filter(|(_, b)| b.total() > 0)
+                .map(|(f, _)| (f, rt.resists_arrest(f)))
+                .collect()
+        };
         for (actor, target) in rt.take_combat_requests() {
             match target {
                 Some(t) => self.start(actor, t),
@@ -1232,8 +1421,11 @@ impl Combat {
             });
         }
         for id in std::mem::take(&mut self.left) {
-            if !running.contains(&id) && rt.combat_target(id).is_some() {
-                rt.set_combat_target(id, None);
+            if !running.contains(&id) {
+                if rt.combat_target(id).is_some() {
+                    rt.set_combat_target(id, None);
+                }
+                rt.forget_detection(id);
             }
         }
         // Who fought whom last frame, for those who help.
@@ -1254,6 +1446,10 @@ impl Combat {
                 if let Some(f) = self.fighters.get_mut(&id) {
                     f.target = None;
                     f.synced = None;
+                    f.level = f32::NEG_INFINITY;
+                    if std::mem::take(&mut f.detects_player) {
+                        rt.set_detected(id, player_id, false);
+                    }
                 }
                 continue;
             }
@@ -1268,6 +1464,61 @@ impl Combat {
             fighter.timer += dt;
             fighter.pause -= dt;
             fighter.look_in -= dt;
+            fighter.sense_in -= dt;
+            fighter.arrest_in -= dt;
+            fighter.aim_in -= dt;
+            // Its senses: what it notices of the player.
+            if fighter.sense_in <= 0.0 {
+                let set = &self.config.detection;
+                let to = player - me.feet;
+                let distance = to.length();
+                let near = !player_dead && distance < set.reach(self.player.exterior);
+                let sensed = if !near {
+                    Some(f32::NEG_INFINITY)
+                } else {
+                    let line = match collision {
+                        None => Some(true),
+                        Some(_) if self.stealth.rays == 0 => None,
+                        Some(c) => {
+                            self.stealth.rays -= 1;
+                            let eye = me.feet + Vec3::Z * me.height * EYES;
+                            let share = if self.stealth.sneaker.sneaking {
+                                0.5
+                            } else {
+                                CHEST
+                            };
+                            let seg = player + Vec3::Z * PLAYER_HEIGHT * share - eye;
+                            Some(c.world_ray(eye, seg, seg.length()).is_none())
+                        }
+                    };
+                    line.map(|line| {
+                        fighter.line = line;
+                        let facing = angle_between(me.yaw, to.y.atan2(to.x)).abs();
+                        detection::detection_level(
+                            set,
+                            &self.stealth.sneaker,
+                            &detection::Sight {
+                                distance,
+                                line,
+                                in_cone: facing <= set.view_cone * 0.5,
+                                exterior: self.player.exterior,
+                                detector_skill: rt.actor_value(id, "sneak").unwrap_or(15.0),
+                                alert: fighter.target.is_some(),
+                            },
+                        )
+                    })
+                };
+                // Out of rays: it looks again next frame.
+                if let Some(level) = sensed {
+                    fighter.sense_in = DETECT_EVERY;
+                    fighter.level = level;
+                    let on = level > 0.0;
+                    if on != fighter.detects_player {
+                        fighter.detects_player = on;
+                        rt.set_detected(id, player_id, on);
+                    }
+                }
+            }
             // A runtime changed from outside (a loaded save) says whom it
             // fights.
             let in_runtime = rt.combat_target(id);
@@ -1337,8 +1588,38 @@ impl Combat {
                     || rt.is_bleeding_out(t)
                     || Self::spot_of(ai, scales, (player_id, player), t)
                         .is_none_or(|s| s.feet.distance(me.feet) > LOSE_RADIUS);
-                if gone {
+                // A sneaking player it has lost for long enough.
+                if t == player_id && !fighter.detects_player && self.stealth.sneaker.sneaking {
+                    fighter.unseen += dt;
+                } else {
+                    fighter.unseen = 0.0;
+                }
+                if gone || fighter.unseen > LOSE_SIGHT_TIME {
                     fighter.target = None;
+                    fighter.unseen = 0.0;
+                }
+            }
+            // The law: a guard of a faction the player owes.
+            let mut arresting = None;
+            // TODO(unverified): one the player struck asks as well, where
+            // the original has it fight until the player yields by
+            // sheathing its weapon.
+            if (fighter.target.is_none() || fighter.target == Some(player_id))
+                && fighter.detects_player
+                && !wanted.is_empty()
+            {
+                let law = *fighter.law.get_or_insert_with(|| {
+                    rt.is_guard(id)
+                        .then(|| rt.actor_crime_faction(id))
+                        .flatten()
+                });
+                match law.and_then(|f| wanted.iter().find(|w| w.0 == f)) {
+                    Some(&(_, true)) => fighter.target = Some(player_id),
+                    Some(&(faction, false)) => {
+                        fighter.target = None;
+                        arresting = Some(faction);
+                    }
+                    None => {}
                 }
             }
             if fighter.target.is_none() && fighter.look_in <= 0.0 {
@@ -1353,6 +1634,7 @@ impl Combat {
                     id,
                     me.feet,
                     spellbound.frenzied,
+                    fighter.detects_player,
                 );
             }
             if in_runtime != fighter.target {
@@ -1361,6 +1643,30 @@ impl Combat {
             fighter.synced = fighter.target;
             let gear = self.gear.get(&id);
             let mut anim = animators.get_mut(&id);
+            if let (None, Some(faction)) = (fighter.target, arresting) {
+                // It comes up to the player and asks.
+                let near = player.distance(me.feet) <= ARREST_REACH;
+                if near && fighter.arrest_in <= 0.0 {
+                    fighter.arrest_in = ARREST_EVERY;
+                    if self.arrests.len() < MAX_BLOWS {
+                        self.arrests.push((id, faction));
+                    }
+                }
+                let to = player - me.feet;
+                ai.set_combat(
+                    id,
+                    Some(if near {
+                        Order::Face(to.y.atan2(to.x))
+                    } else {
+                        Order::Go {
+                            goal: player,
+                            gait: Gait::Run,
+                            tolerance: ARREST_REACH * 0.6,
+                        }
+                    }),
+                );
+                continue;
+            }
             let Some(target) = fighter.target else {
                 // Peace: a block, draw, stagger or flight ends; the weapon
                 // goes back after a while.
@@ -1610,6 +1916,28 @@ impl Combat {
                     );
                     continue;
                 }
+                // Something in the way of the shot: it comes closer.
+                if let Some(c) = collision
+                    && fighter.aim_in <= 0.0
+                    && self.stealth.rays > 0
+                {
+                    self.stealth.rays -= 1;
+                    fighter.aim_in = AIM_CHECK_EVERY;
+                    let from = me.chest();
+                    let seg = foe.chest() - from;
+                    fighter.aim_line = c.world_ray(from, seg, seg.length()).is_none();
+                }
+                if !fighter.aim_line {
+                    ai.set_combat(
+                        id,
+                        Some(Order::Go {
+                            goal: foe.feet,
+                            gait: Gait::Run,
+                            tolerance: 96.0,
+                        }),
+                    );
+                    continue;
+                }
                 ai.set_combat(id, Some(Order::Face(facing)));
                 if fighter.pause > 0.0 || angle_between(me.yaw, facing).abs() > HIT_CONE * 0.8 {
                     continue;
@@ -1673,7 +2001,8 @@ impl Combat {
             let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
             let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < POWER_CHANCE;
             if power {
-                rt.damage_actor_value(id, "stamina", power_attack_cost(weight));
+                let cost = power_cost(rt, id, weight);
+                rt.damage_actor_value(id, "stamina", cost);
             }
             fighter.enter(Phase::Attacking { power, hit: false });
             fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
@@ -1685,13 +2014,65 @@ impl Combat {
                 });
             }
         }
+        // The meter: the most any of them notices.
+        let set = &self.config.detection;
+        self.stealth.meter = self
+            .fighters
+            .values()
+            .map(|f| detection::meter(set, f.level))
+            .fold(0.0, f32::max);
         self.last_time = t0.elapsed();
     }
 
+    /// What the others can sense of the player this frame: how it moves
+    /// (from where it was a frame ago), the light on it, its skill and
+    /// what it wears, after its perks. The runtime is told when it
+    /// starts or stops sneaking or blocking.
+    fn sense_player(&mut self, rt: &mut Runtime, feet: Vec3, dt: f32) {
+        use sky_records::perk::entry_point as ep;
+        let id = rt.player();
+        let speed = match self.stealth.last_feet {
+            Some(last) if dt > 0.0 => (feet - last).truncate().length() / dt,
+            _ => 0.0,
+        };
+        self.stealth.last_feet = Some(feet);
+        self.stealth.rays = SENSE_RAYS;
+        let sneaking = self.player.sneaking;
+        if sneaking != self.stealth.told_sneaking {
+            self.stealth.told_sneaking = sneaking;
+            rt.set_sneaking(id, sneaking);
+        }
+        if self.player.blocking != self.stealth.told_blocking {
+            self.stealth.told_blocking = self.player.blocking;
+            rt.set_blocking(id, self.player.blocking);
+        }
+        let weight = self
+            .gear
+            .get(&id)
+            .map_or(0.0, |g| g.armor.iter().map(|a| a.weight).sum());
+        let none = [None, None];
+        let light = self.player.light.unwrap_or(detection::DEFAULT_LIGHT);
+        self.stealth.sneaker = detection::Sneaker {
+            sneaking,
+            moving: speed > detection::MOVING_SPEED,
+            running: speed > detection::RUNNING_SPEED,
+            light: rt.perk_value(id, ep::MOD_DETECTION_LIGHT, light, none),
+            skill: rt.perk_value(
+                id,
+                ep::MOD_DETECTION_SNEAK_SKILL,
+                rt.actor_value(id, "sneak").unwrap_or(15.0),
+                none,
+            ),
+            weight,
+            noise_mult: rt.perk_value(id, ep::MOD_DETECTION_MOVEMENT, 1.0, none),
+        };
+    }
+
     /// Whom `id` (its feet at `at`) takes on: the nearest one within
-    /// [`DETECT_RADIUS`] its `Aggression` attacks on sight
-    /// ([`attacks_on_sight`]), or else the foe of the nearest one in
-    /// `fights` its `Assistance` helps ([`helps`]).
+    /// [`DETECT_RADIUS`] (the player: only once it `sees_player`) its
+    /// `Aggression` attacks on sight ([`attacks_on_sight`]), or else the
+    /// foe of the nearest one in `fights` its `Assistance` helps
+    /// ([`helps`]).
     #[allow(clippy::too_many_arguments)]
     fn look_for_foe(
         ai: &Ai,
@@ -1703,14 +2084,19 @@ impl Combat {
         id: GlobalFormId,
         at: Vec3,
         frenzied: bool,
+        sees_player: bool,
     ) -> Option<GlobalFormId> {
         let fightable = |o: GlobalFormId| {
             o != id && !rt.is_dead(o) && !rt.is_disabled(o) && !rt.is_bleeding_out(o)
         };
+        // The player by its senses, the others by how near they are.
         let near = |o: GlobalFormId| {
+            if o == player.0 && !sees_player {
+                return None;
+            }
             Self::spot_of(ai, scales, player, o)
                 .map(|s| s.feet.distance(at))
-                .filter(|d| *d <= DETECT_RADIUS)
+                .filter(|d| o == player.0 || *d <= DETECT_RADIUS)
         };
         let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
         if aggression >= 1.0 || frenzied {
@@ -1742,7 +2128,10 @@ impl Combat {
             if friend == id || foe == id || !fightable(foe) || rt.is_dead(friend) {
                 continue;
             }
-            let Some(d) = near(friend) else {
+            let Some(d) = Self::spot_of(ai, scales, player, friend)
+                .map(|s| s.feet.distance(at))
+                .filter(|d| *d <= DETECT_RADIUS)
+            else {
                 continue;
             };
             if best.is_some_and(|(b, _)| b <= d) {
@@ -2175,7 +2564,8 @@ impl Combat {
                 .get(&player)
                 .and_then(|g| g.weapon.as_ref())
                 .map_or(0.0, |w| w.info.weight);
-            rt.damage_actor_value(player, "stamina", power_attack_cost(weight));
+            let cost = power_cost(rt, player, weight);
+            rt.damage_actor_value(player, "stamina", cost);
         }
         let reach = self.reach(rt, player, 1.0);
         let target = Self::player_target(ai, rt, feet, yaw, reach)?;
@@ -2321,10 +2711,67 @@ impl Combat {
     /// Armor, block and difficulty on a hit, the damage, and what it does
     /// to the target's fight.
     fn apply(&mut self, rt: &mut Runtime, s: Strike) -> Blow {
+        use sky_records::perk::entry_point as ep;
         let player = rt.player();
+        // The perks of the one who hits, then of the one hit.
+        let tabs = [s.source, Some(s.target)];
+        let mut raw = s.raw;
+        match s.kind {
+            BlowKind::Melee | BlowKind::Shot => {
+                raw = rt.perk_value(s.attacker, ep::MOD_ATTACK_DAMAGE, raw, tabs);
+                if s.power {
+                    raw = rt.perk_value(s.attacker, ep::MOD_POWER_ATTACK_DAMAGE, raw, tabs);
+                }
+            }
+            BlowKind::Bash => {
+                raw = rt.perk_value(s.attacker, ep::MOD_BASHING_DAMAGE, raw, tabs);
+            }
+            BlowKind::Spell => {}
+        }
+        raw = rt
+            .perk_value(
+                s.target,
+                ep::MOD_INCOMING_DAMAGE,
+                raw,
+                [Some(s.attacker), s.source],
+            )
+            .max(0.0);
+        // A sneak attack: the sneaking player on one that has not
+        // detected it and does not fight it.
+        let unaware = self
+            .fighters
+            .get(&s.target)
+            .is_none_or(|f| !f.detects_player && f.target != Some(player));
+        let sneak = if s.attacker == player
+            && s.target != player
+            && self.player.sneaking
+            && unaware
+            && matches!(s.kind, BlowKind::Melee | BlowKind::Shot)
+        {
+            let weapon = self.gear.get(&player).and_then(|g| {
+                [g.weapon.as_ref(), g.ranged.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .find(|w| Some(w.form) == s.source)
+            });
+            let base = self.config.detection.sneak_attack(weapon.map(|w| &w.info));
+            rt.perk_value(player, ep::MOD_SNEAK_ATTACK_MULT, base, tabs)
+                .max(1.0)
+        } else {
+            1.0
+        };
+        // Whether the one hit was fighting the player already: hitting
+        // it is no crime then.
+        let hostile = self
+            .fighters
+            .get(&s.target)
+            .is_some_and(|f| f.target == Some(player));
+        if s.target != player {
+            rt.set_blocking(s.target, s.blocking);
+        }
         let armor = match self.gear.get(&s.target) {
             Some(g) => worn_reduction_with(
-                &g.armor,
+                &perked_armor(rt, s.target, &g.armor),
                 rt.actor_value(s.target, "lightarmor").unwrap_or(0.0),
                 rt.actor_value(s.target, "heavyarmor").unwrap_or(0.0),
                 if s.target == player {
@@ -2336,11 +2783,14 @@ impl Combat {
             None => 0.0,
         };
         let block = if s.blocking {
-            self.block_share(rt, s.target, s.power)
+            let share = self.block_share(rt, s.target, s.power);
+            rt.perk_value(s.target, ep::MOD_PERCENT_BLOCKED, share, [None, None])
+                .clamp(0.0, self.config.block.max.max(share))
         } else {
             0.0
         };
-        let damage = s.raw
+        let damage = raw
+            * sneak
             * (1.0 - armor)
             * (1.0 - block)
             * self.difficulty_mult(player, s.attacker, s.target);
@@ -2386,21 +2836,65 @@ impl Combat {
         let blow = Blow {
             attacker: s.attacker,
             target: s.target,
-            raw: s.raw,
+            raw,
             damage,
             power: s.power,
             blocked: s.blocking,
             kind: s.kind,
             outcome,
+            sneak,
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);
         }
-        // What the weapon carries: its enchantment, a poison.
+        if sneak > 1.0 && outcome != HitOutcome::Ignored {
+            rt.notify(format!("Sneak attack for {sneak:.1}X damage"));
+        }
+        if s.attacker == player && s.target != player {
+            self.player_crime(rt, s.target, hostile, outcome);
+        }
+        // What the weapon carries: its enchantment, a poison, and the
+        // spells the attacker's perks put on a hit.
         if outcome != HitOutcome::Ignored && matches!(s.kind, BlowKind::Melee | BlowKind::Shot) {
             self.weapon_magic(rt, s.attacker, s.target, s.source);
+            for spell in rt.perk_spells(s.attacker, ep::APPLY_COMBAT_HIT_SPELL, tabs) {
+                if let Some(item) = rt.magic_item(spell) {
+                    self.touch(rt, s.attacker, s.target, &item, None, false);
+                }
+            }
         }
         blow
+    }
+
+    /// The player hurt `victim` (a blow, a spell): an assault unless the
+    /// victim was `hostile` (fighting the player already, the player not
+    /// having started it), once a victim; a murder when it died of what
+    /// the player started. The witnesses are those that have detected
+    /// the player.
+    fn player_crime(
+        &mut self,
+        rt: &mut Runtime,
+        victim: GlobalFormId,
+        hostile: bool,
+        outcome: HitOutcome,
+    ) {
+        use sky_runtime::crime::CrimeKind;
+        if outcome == HitOutcome::Ignored {
+            return;
+        }
+        let begun = rt.was_assaulted(victim);
+        if hostile && !begun {
+            return;
+        }
+        let mut witnesses = self.witnesses(rt);
+        if !begun {
+            rt.note_assaulted(victim);
+            rt.commit_crime(CrimeKind::Assault, victim, &witnesses);
+        }
+        if outcome == HitOutcome::Killed {
+            witnesses.retain(|w| *w != victim);
+            rt.commit_crime(CrimeKind::Murder, victim, &witnesses);
+        }
     }
 
     /// `target` was attacked by `attacker`: it fights back unless it
@@ -2455,6 +2949,40 @@ impl Combat {
     }
 }
 
+/// What a power attack with a weapon of `weight` costs `actor`, after
+/// its perks ("Mod Power Attack Stamina").
+fn power_cost(rt: &Runtime, actor: GlobalFormId, weight: f32) -> f32 {
+    rt.perk_value(
+        actor,
+        sky_records::perk::entry_point::MOD_POWER_ATTACK_STAMINA,
+        power_attack_cost(weight),
+        [None, None],
+    )
+    .max(0.0)
+}
+
+/// `armor` as `wearer`'s perks rate each piece ("Mod Armor Rating", on
+/// the piece: Juggernaut and the like). A piece whose record is not
+/// known is left as it is.
+fn perked_armor(rt: &Runtime, wearer: GlobalFormId, armor: &[WornArmor]) -> Vec<WornArmor> {
+    armor
+        .iter()
+        .map(|a| {
+            let mut a = *a;
+            if let Some(form) = a.form {
+                let rated = rt.perk_value(
+                    wearer,
+                    sky_records::perk::entry_point::MOD_ARMOR_RATING,
+                    a.rating as f32,
+                    [Some(form), None],
+                );
+                a.rating = rated.clamp(0.0, i32::MAX as f32).round() as i32;
+            }
+            a
+        })
+        .collect()
+}
+
 /// Reach of `actor`'s weapon (or fists) in units, at its scale.
 fn reach_of(
     gear: &HashMap<GlobalFormId, Gear>,
@@ -2499,11 +3027,15 @@ mod tests {
                 rating: 2500,
                 armor_type: 1,
                 slots: 4,
+                weight: 0.0,
+                form: None,
             },
             WornArmor {
                 rating: 0,
                 armor_type: CLOTHING,
                 slots: 8,
+                weight: 0.0,
+                form: None,
             },
         ];
         // Clothing counts for nothing: 25 × 1.0 at skill 0, one piece.

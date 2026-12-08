@@ -155,6 +155,8 @@ pub fn gear_of(db: &impl ActorRecords, inv: &Inventory) -> Gear {
                     rating: a.rating,
                     armor_type: a.armor_type,
                     slots: a.slots,
+                    weight: a.weight,
+                    form: Some(form),
                 });
             }
             Some(Form::Ammo(info)) => {

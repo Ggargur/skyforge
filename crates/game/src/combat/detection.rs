@@ -1,0 +1,476 @@
+//! Detection and sneaking: whether one actor notices another, the
+//! stealth meter, and what a sneak attack multiplies.
+//!
+//! The Creation Kit wiki's detection category describes the rule as a
+//! sum that detects above zero: `fSneakBaseValue`, the detector's
+//! perception against the target's Sneak (`fSneakSkillMult` a point; the
+//! target's counts only while it sneaks), and what the target shows and
+//! sounds like, both fading with distance as
+//! `((max − distance) / max) ^ fSneakDistanceAttenuationExponent` up to
+//! `fSneakMaxDistance` (times `fSneakExteriorDistanceMult` outdoors):
+//!
+//! - seen, only with a line of sight inside the detector's view cone
+//!   (`fDetectionViewCone` degrees): `(fDetectionSneakLightMod + light) ×
+//!   fSneakLightMult`, more when moving (`fSneakLightMoveMult`) or
+//!   running (`fSneakLightRunMult`), times `fSneakLightExteriorMult`
+//!   outdoors;
+//! - heard, when it moves: `fSneakEquippedWeightBase +
+//!   fSneakEquippedWeightMult × the weight it wears`, times
+//!   `fSneakRunningMult` running and `fSneakSoundsMult`, and times
+//!   `fSneakSoundLosMult` without a line of sight.
+//!
+//! TODO(unverified): the wiki gives the terms, not the exact sum; the
+//! combination here, the defaults of the settings the masters do not
+//! set (`fSneakDistanceAttenuationExponent` 2, `fDetectionViewCone` 190,
+//! `fSneakEquippedWeightBase` 3, `fSneakEquippedWeightMult` 0.1,
+//! `fSneakLightMoveMult` 0.01, `fSneakLightRunMult` 0.2), the noise of
+//! one who does not sneak ([`UPRIGHT_NOISE`]), the rule that one who
+//! does not sneak is noticed whenever it is seen, and the light level
+//! the host gives ([`DEFAULT_LIGHT`]; the original measures the light on
+//! the actor) are this build's reading. Sounds of actions (a swing, a
+//! bow loosed, a spell: `fSneakActionMult`) are not heard.
+//!
+//! Sneak attacks: a hit by a sneaking player on someone who has not
+//! detected it is multiplied (UESP "Sneak": one-handed 3, two-handed 2,
+//! bows 2, fists 2; `fCombatSneak*Mult`), then by the attacker's perks
+//! ("Mod Sneak Attack Mult": Backstab, Deadly Aim, Assassin's Blade).
+
+use sky_world::World;
+use sky_world::actors::{ANIM_BOW, ANIM_CROSSBOW, WeaponInfo};
+
+/// `WEAP` animation types of the two-handed weapons.
+const ANIM_TWO_HAND_SWORD: u8 = 5;
+const ANIM_TWO_HAND_AXE: u8 = 6;
+
+/// The light on someone when the host does not say: a lit room.
+pub const DEFAULT_LIGHT: f32 = 50.0;
+
+/// What one who walks upright sounds like on top of what it wears.
+pub const UPRIGHT_NOISE: f32 = 10.0;
+
+/// Units a second above which an actor is moving, and running.
+pub const MOVING_SPEED: f32 = 8.0;
+pub const RUNNING_SPEED: f32 = 250.0;
+
+/// The game settings of detection (the vanilla values by default).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DetectionSettings {
+    /// `fSneakBaseValue`.
+    pub base: f32,
+    /// `fSneakSkillMult`.
+    pub skill_mult: f32,
+    /// `fSneakLightMult`.
+    pub light_mult: f32,
+    /// `fDetectionSneakLightMod`.
+    pub light_mod: f32,
+    /// `fSneakLightExteriorMult`.
+    pub light_exterior_mult: f32,
+    /// `fSneakLightMoveMult`, `fSneakLightRunMult`.
+    pub light_move_mult: f32,
+    pub light_run_mult: f32,
+    /// `fSneakMaxDistance`, `fSneakExteriorDistanceMult`.
+    pub max_distance: f32,
+    pub exterior_distance_mult: f32,
+    /// `fSneakDistanceAttenuationExponent`.
+    pub exponent: f32,
+    /// `fSneakSoundsMult`, `fSneakSoundLosMult`, `fSneakRunningMult`.
+    pub sounds_mult: f32,
+    pub sound_los_mult: f32,
+    pub running_mult: f32,
+    /// `fSneakEquippedWeightBase`, `fSneakEquippedWeightMult`.
+    pub weight_base: f32,
+    pub weight_mult: f32,
+    /// `fSneakAlertMod`: added for a detector already in a fight.
+    pub alert_mod: f32,
+    /// `fSneakPerceptionSkillMin`, `fSneakPerceptionSkillMax`.
+    pub perception: (f32, f32),
+    /// `fDetectionViewCone`, in radians (the whole cone).
+    pub view_cone: f32,
+    /// `fCombatSneak1HSwordMult` (and dagger, axe, mace: one value in
+    /// the masters), `fCombatSneak2HSwordMult` (and axe),
+    /// `fCombatSneakBowMult`, `fCombatSneakCrossbowMult`,
+    /// `fCombatSneakHandMult`.
+    pub one_hand: f32,
+    pub two_hand: f32,
+    pub bow: f32,
+    pub crossbow: f32,
+    pub hand: f32,
+}
+
+impl Default for DetectionSettings {
+    fn default() -> Self {
+        DetectionSettings {
+            base: -15.0,
+            skill_mult: 0.5,
+            light_mult: 0.33,
+            light_mod: 15.0,
+            light_exterior_mult: 0.5,
+            light_move_mult: 0.01,
+            light_run_mult: 0.2,
+            max_distance: 2500.0,
+            exterior_distance_mult: 2.1,
+            exponent: 2.0,
+            sounds_mult: 1.0,
+            sound_los_mult: 0.3,
+            running_mult: 2.0,
+            weight_base: 3.0,
+            weight_mult: 0.1,
+            alert_mod: 0.0,
+            perception: (0.0, 100.0),
+            view_cone: 190f32.to_radians(),
+            one_hand: 3.0,
+            two_hand: 2.0,
+            bow: 2.0,
+            crossbow: 2.0,
+            hand: 2.0,
+        }
+    }
+}
+
+impl DetectionSettings {
+    /// Reads the settings once (never in a frame).
+    pub fn from_world(world: &World<'_>) -> DetectionSettings {
+        let d = DetectionSettings::default();
+        let raw = sky_world::settings::raw_settings(
+            world,
+            &[
+                "fSneakBaseValue",
+                "fSneakSkillMult",
+                "fSneakLightMult",
+                "fDetectionSneakLightMod",
+                "fSneakLightExteriorMult",
+                "fSneakLightMoveMult",
+                "fSneakLightRunMult",
+                "fSneakMaxDistance",
+                "fSneakExteriorDistanceMult",
+                "fSneakDistanceAttenuationExponent",
+                "fSneakSoundsMult",
+                "fSneakSoundLosMult",
+                "fSneakRunningMult",
+                "fSneakEquippedWeightBase",
+                "fSneakEquippedWeightMult",
+                "fSneakAlertMod",
+                "fSneakPerceptionSkillMin",
+                "fSneakPerceptionSkillMax",
+                "fDetectionViewCone",
+                "fCombatSneak1HSwordMult",
+                "fCombatSneak2HSwordMult",
+                "fCombatSneakBowMult",
+                "fCombatSneakCrossbowMult",
+                "fCombatSneakHandMult",
+            ],
+        );
+        let v: Vec<Option<f32>> = raw
+            .iter()
+            .map(|b| b.map(f32::from_le_bytes).filter(|x| x.is_finite()))
+            .collect();
+        let any = |i: usize, x: f32| v[i].unwrap_or(x);
+        let pos = |i: usize, x: f32| v[i].filter(|v| *v >= 0.0).unwrap_or(x);
+        DetectionSettings {
+            base: any(0, d.base),
+            skill_mult: pos(1, d.skill_mult),
+            light_mult: pos(2, d.light_mult),
+            light_mod: any(3, d.light_mod),
+            light_exterior_mult: pos(4, d.light_exterior_mult),
+            light_move_mult: pos(5, d.light_move_mult),
+            light_run_mult: pos(6, d.light_run_mult),
+            max_distance: v[7].filter(|x| *x > 0.0).unwrap_or(d.max_distance),
+            exterior_distance_mult: v[8]
+                .filter(|x| *x > 0.0)
+                .unwrap_or(d.exterior_distance_mult),
+            exponent: pos(9, d.exponent).min(16.0),
+            sounds_mult: pos(10, d.sounds_mult),
+            sound_los_mult: pos(11, d.sound_los_mult),
+            running_mult: pos(12, d.running_mult),
+            weight_base: pos(13, d.weight_base),
+            weight_mult: pos(14, d.weight_mult),
+            alert_mod: any(15, d.alert_mod),
+            perception: (any(16, d.perception.0), any(17, d.perception.1)),
+            view_cone: pos(18, d.view_cone.to_degrees()).min(360.0).to_radians(),
+            one_hand: pos(19, d.one_hand),
+            two_hand: pos(20, d.two_hand),
+            bow: pos(21, d.bow),
+            crossbow: pos(22, d.crossbow),
+            hand: pos(23, d.hand),
+        }
+    }
+
+    /// How far anything is noticed.
+    pub fn reach(&self, exterior: bool) -> f32 {
+        if exterior {
+            self.max_distance * self.exterior_distance_mult
+        } else {
+            self.max_distance
+        }
+    }
+
+    /// What a sneak attack with `weapon` (fists without one) multiplies
+    /// before perks.
+    pub fn sneak_attack(&self, weapon: Option<&WeaponInfo>) -> f32 {
+        match weapon.map(|w| w.animation_type) {
+            None => self.hand,
+            Some(ANIM_BOW) => self.bow,
+            Some(ANIM_CROSSBOW) => self.crossbow,
+            Some(ANIM_TWO_HAND_SWORD | ANIM_TWO_HAND_AXE) => self.two_hand,
+            Some(_) => self.one_hand,
+        }
+    }
+}
+
+/// The one who may be noticed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sneaker {
+    pub sneaking: bool,
+    pub moving: bool,
+    pub running: bool,
+    /// The light on it, 0 (dark) to 100 and above (daylight), after its
+    /// perks.
+    pub light: f32,
+    /// Its Sneak skill, after its perks.
+    pub skill: f32,
+    /// The weight of what it wears.
+    pub weight: f32,
+    /// What its perks make of the noise of its movement (1: nothing).
+    pub noise_mult: f32,
+}
+
+impl Default for Sneaker {
+    fn default() -> Self {
+        Sneaker {
+            sneaking: false,
+            moving: false,
+            running: false,
+            light: DEFAULT_LIGHT,
+            skill: 15.0,
+            weight: 0.0,
+            noise_mult: 1.0,
+        }
+    }
+}
+
+/// How the detector stands to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sight {
+    pub distance: f32,
+    /// Nothing solid between the detector's eyes and it.
+    pub line: bool,
+    /// It is inside the detector's view cone.
+    pub in_cone: bool,
+    pub exterior: bool,
+    /// The detector's Sneak skill (what it perceives with).
+    pub detector_skill: f32,
+    /// The detector fights already.
+    pub alert: bool,
+}
+
+/// How much `s` notices of `t`: detected above zero. See the module
+/// docs.
+pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
+    let reach = set.reach(s.exterior);
+    if !(s.distance.is_finite() && s.distance < reach) {
+        return f32::NEG_INFINITY;
+    }
+    let seen = s.line && s.in_cone;
+    // Upright in plain view: noticed.
+    if seen && !t.sneaking {
+        return f32::INFINITY;
+    }
+    let fade = ((reach - s.distance.max(0.0)) / reach).powf(set.exponent);
+    let (lo, hi) = set.perception;
+    let perception = lo + (hi - lo) * (s.detector_skill / 100.0).clamp(0.0, 1.0);
+    let stealth = if t.sneaking { t.skill.max(0.0) } else { 0.0 };
+    let mut level = set.base + (perception - stealth) * set.skill_mult;
+    if s.alert {
+        level += set.alert_mod;
+    }
+    if seen {
+        let mut light = (set.light_mod + t.light.max(0.0)) * set.light_mult;
+        if t.running {
+            light *= 1.0 + set.light_run_mult;
+        } else if t.moving {
+            light *= 1.0 + set.light_move_mult;
+        }
+        if s.exterior {
+            light *= set.light_exterior_mult;
+        }
+        level += light * fade;
+    }
+    if t.moving {
+        let mut noise = set.weight_base + set.weight_mult * t.weight.max(0.0);
+        if !t.sneaking {
+            noise += UPRIGHT_NOISE;
+        }
+        if t.running {
+            noise *= set.running_mult;
+        }
+        noise *= set.sounds_mult * t.noise_mult.max(0.0);
+        if !s.line {
+            noise *= set.sound_los_mult;
+        }
+        level += noise * fade;
+    }
+    level
+}
+
+/// The stealth meter of a detection level: 0 hidden, 1 detected.
+pub fn meter(set: &DetectionSettings, level: f32) -> f32 {
+    if level > 0.0 {
+        return 1.0;
+    }
+    let span = set.base.abs().max(1.0) * 2.0;
+    (1.0 + level / span).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sight(distance: f32) -> Sight {
+        Sight {
+            distance,
+            line: true,
+            in_cone: true,
+            exterior: false,
+            detector_skill: 15.0,
+            alert: false,
+        }
+    }
+
+    fn sneaker() -> Sneaker {
+        Sneaker {
+            sneaking: true,
+            ..Sneaker::default()
+        }
+    }
+
+    #[test]
+    fn upright_in_view_is_noticed_as_far_as_anything_is() {
+        let set = DetectionSettings::default();
+        let t = Sneaker::default();
+        assert!(detection_level(&set, &t, &sight(2400.0)) > 0.0);
+        assert!(detection_level(&set, &t, &sight(2600.0)) < 0.0);
+        // Outdoors the reach is 2.1 times as far.
+        let far = Sight {
+            exterior: true,
+            ..sight(5000.0)
+        };
+        assert!(detection_level(&set, &t, &far) > 0.0);
+        // Behind a wall, standing still: nothing to notice.
+        let hidden = Sight {
+            line: false,
+            ..sight(300.0)
+        };
+        assert!(detection_level(&set, &t, &hidden) < 0.0);
+        // Running behind its back, close: heard.
+        let behind = Sight {
+            in_cone: false,
+            ..sight(200.0)
+        };
+        let running = Sneaker {
+            moving: true,
+            running: true,
+            ..t
+        };
+        assert!(detection_level(&set, &running, &behind) > 0.0);
+        // Far away the same steps fade out.
+        assert!(
+            detection_level(
+                &set,
+                &running,
+                &Sight {
+                    in_cone: false,
+                    ..sight(2000.0)
+                }
+            ) < 0.0
+        );
+    }
+
+    #[test]
+    fn sneaking_hides_by_light_distance_and_skill() {
+        let set = DetectionSettings::default();
+        let lit = Sneaker {
+            light: 80.0,
+            ..sneaker()
+        };
+        let dark = Sneaker {
+            light: 5.0,
+            ..sneaker()
+        };
+        // In the light, in front of it: seen up close, not from afar.
+        assert!(detection_level(&set, &lit, &sight(200.0)) > 0.0);
+        assert!(detection_level(&set, &lit, &sight(1800.0)) < 0.0);
+        // In the dark it comes close unseen.
+        assert!(detection_level(&set, &dark, &sight(200.0)) < 0.0);
+        // Behind its back the light does not matter.
+        let behind = Sight {
+            in_cone: false,
+            ..sight(100.0)
+        };
+        assert!(detection_level(&set, &lit, &behind) < 0.0);
+        // The level by hand: -15 + (15 - 15) x 0.5 + (15 + 80) x 0.33 x
+        // ((2500 - 500) / 2500)^2.
+        let level = detection_level(&set, &lit, &sight(500.0));
+        assert!(
+            (level - (-15.0 + 95.0 * 0.33 * 0.64)).abs() < 1e-3,
+            "{level}"
+        );
+        // Skill: 100 against 15 takes 42.5 off.
+        let master = Sneaker {
+            skill: 100.0,
+            ..lit
+        };
+        let l2 = detection_level(&set, &master, &sight(500.0));
+        assert!((level - l2 - 42.5).abs() < 1e-3);
+        // A sharper detector notices more.
+        let sharp = Sight {
+            detector_skill: 100.0,
+            ..sight(500.0)
+        };
+        assert!(detection_level(&set, &lit, &sharp) > level);
+        // Running while sneaking: seen better and heard, more in armor.
+        let run = Sneaker {
+            moving: true,
+            running: true,
+            ..dark
+        };
+        let still = detection_level(&set, &dark, &sight(300.0));
+        let moving = detection_level(&set, &run, &sight(300.0));
+        assert!(moving > still);
+        let heavy = Sneaker {
+            weight: 60.0,
+            ..run
+        };
+        assert!(detection_level(&set, &heavy, &sight(300.0)) > moving);
+        // Muffled, the armor is silent.
+        let muffled = Sneaker {
+            noise_mult: 0.0,
+            ..heavy
+        };
+        assert!(detection_level(&set, &muffled, &sight(300.0)) < moving);
+    }
+
+    #[test]
+    fn the_meter_opens_with_the_level() {
+        let set = DetectionSettings::default();
+        assert_eq!(meter(&set, 3.0), 1.0);
+        assert_eq!(meter(&set, f32::NEG_INFINITY), 0.0);
+        assert_eq!(meter(&set, -30.0), 0.0);
+        assert!((meter(&set, -15.0) - 0.5).abs() < 1e-6);
+        assert!(meter(&set, -1.0) > meter(&set, -10.0));
+    }
+
+    #[test]
+    fn sneak_attack_multipliers_by_weapon() {
+        let set = DetectionSettings::default();
+        let w = |animation_type| WeaponInfo {
+            animation_type,
+            ..WeaponInfo::default()
+        };
+        assert_eq!(set.sneak_attack(None), 2.0);
+        assert_eq!(set.sneak_attack(Some(&w(1))), 3.0);
+        assert_eq!(set.sneak_attack(Some(&w(2))), 3.0);
+        assert_eq!(set.sneak_attack(Some(&w(ANIM_TWO_HAND_SWORD))), 2.0);
+        assert_eq!(set.sneak_attack(Some(&w(ANIM_BOW))), 2.0);
+        assert_eq!(set.sneak_attack(Some(&w(ANIM_CROSSBOW))), 2.0);
+    }
+}
