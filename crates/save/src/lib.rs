@@ -44,9 +44,14 @@
 //!   with; a save without it loads with nothing said),
 //!   `SKY_` (the current and outgoing weather, the transition and the
 //!   override; a save without it lets the place pick a weather)
-//!   and `INVT` (inventories: the player's items and what it has
+//!   `INVT` (inventories: the player's items and what it has
 //!   equipped, and items the game gave other references; a save without
-//!   it loads with them empty).
+//!   it loads with them empty), `MAGI` (the effects on actors, spells in
+//!   hands, weapon charges and poisons; a save without it has no effects
+//!   on anyone) and `CRIM` (the player's bounty with each faction, the
+//!   crimes behind it with their witnesses, whose arrest it resists and
+//!   whom it attacked first; a save without it has no bounty). An
+//!   actor's perks are part of its entry in `RUNT`.
 //!
 //! # FormIDs
 //!
@@ -115,6 +120,7 @@ const DLOG_VERSION: u32 = 1;
 const SKY_VERSION: u32 = 1;
 const INVT_VERSION: u32 = 1;
 const MAGI_VERSION: u32 = 1;
+const CRIM_VERSION: u32 = 1;
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,7 +191,7 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
 }
 
 /// [`write_with_plugins`] leaving out the optional sections in `skip`
-/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`): what a build from before they existed
+/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`): what a build from before they existed
 /// wrote. For tests of reading such saves.
 #[doc(hidden)]
 pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec<u8> {
@@ -201,7 +207,7 @@ pub fn write_with_sky_sections(save: &SaveGame, plugins: &[&str], sky: usize) ->
 }
 
 /// [`write_with_plugins`] with the given number of copies of the
-/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`; one of each
+/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`; one of each
 /// otherwise): for tests of older and of malformed saves.
 #[doc(hidden)]
 pub fn write_with_section_copies(
@@ -257,6 +263,11 @@ pub fn write_with_section_copies(
             sections::write_magic(&mut w, &save.runtime);
             section(out, b"MAGI", MAGI_VERSION, &w.buf);
         }
+        for _ in 0..count(b"CRIM") {
+            let mut w = Writer::new(strings);
+            sections::write_crime(&mut w, &save.runtime);
+            section(out, b"CRIM", CRIM_VERSION, &w.buf);
+        }
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -309,6 +320,7 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut sky_bytes = None;
     let mut invt_bytes = None;
     let mut magi_bytes = None;
+    let mut crim_bytes = None;
     // One decoding budget for the whole body.
     let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
@@ -363,6 +375,14 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
                     return Err(Error::Corrupt("two MAGI sections".into()));
                 }
                 magi_bytes = Some(data);
+                continue;
+            }
+            b"CRIM" => {
+                check_version(&tag, version, CRIM_VERSION)?;
+                if crim_bytes.is_some() {
+                    return Err(Error::Corrupt("two CRIM sections".into()));
+                }
+                crim_bytes = Some(data);
                 continue;
             }
             _ => {
@@ -422,6 +442,14 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_magic(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
+    }
+    if let Some(data) = crim_bytes {
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_crime(&mut r, &mut runtime)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
     }

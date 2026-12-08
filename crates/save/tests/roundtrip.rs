@@ -936,3 +936,101 @@ fn magic_round_trips() {
     copy.restore(&back.runtime);
     assert_eq!(copy.actor_value(npc, "FireResist"), Some(0.0));
 }
+
+/// The player's perks, its bounties and the crimes behind them survive a
+/// save; a save from before the section loads with no bounty, one with
+/// two of it is refused, and without the perk plugin both are gone.
+#[test]
+fn perks_and_crime_round_trip() {
+    use common::social::*;
+    use sky_runtime::crime::{Bounty, CrimeKind};
+    use sky_world::perk_fixture as px;
+    let pk = |local: u32| GlobalFormId::new(1, local);
+    let world = world_of(vec![
+        ("Social.esm", common::social::plugin()),
+        ("Perks.esp", px::perk_plugin()),
+    ]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        rt
+    };
+    let mut rt = fresh();
+    let (player, guard, pal) = (rt.player(), gid(GUARD), gid(PAL));
+    let faction = pk(px::CRIME_FACTION);
+    rt.add_perk(player, pk(px::ARMSMAN));
+    rt.add_perk(guard, pk(px::FROSTY));
+    rt.set_crime_faction(pal, Some(faction));
+    assert_eq!(
+        rt.commit_crime(CrimeKind::Assault, pal, &[pal, guard]),
+        Some((faction, 40))
+    );
+    rt.commit_crime(CrimeKind::Trespass, pal, &[guard]);
+    rt.resist_arrest(pal);
+    rt.note_assaulted(pal);
+    rt.take_crime_events();
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert!(back.runtime == save.runtime, "the runtime differs");
+    assert_eq!(report.dropped_forms, 0);
+
+    let mut copy = fresh();
+    copy.restore(&back.runtime);
+    assert_eq!(copy.actor_perks(player), vec![pk(px::ARMSMAN)]);
+    let sword = [Some(pk(px::SWORD)), None];
+    assert_eq!(
+        copy.perk_value(player, px::EP_MOD_ATTACK_DAMAGE, 10.0, sword),
+        12.0
+    );
+    assert_eq!(
+        copy.actor_value(guard, "FrostResist"),
+        rt.actor_value(guard, "FrostResist")
+    );
+    let owed = Bounty {
+        violent: 40,
+        nonviolent: 5,
+    };
+    assert_eq!(copy.crime_gold(faction), owed);
+    assert!(copy.resists_arrest(faction) && copy.was_assaulted(pal));
+    // The crimes still come off with their witnesses.
+    assert!(copy.kill(guard, Some(player)));
+    assert_eq!(copy.crime_gold(faction).nonviolent, 0);
+    assert_eq!(copy.crime_gold(faction).violent, 40);
+
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let old = sky_save::write_without(&save, &names, &[*b"CRIM"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.crime, Default::default());
+    assert!(report.unknown_sections.is_empty());
+    let mut copy = fresh();
+    copy.mod_crime_gold(faction, 7, false);
+    copy.restore(&back.runtime);
+    assert_eq!(copy.crime_gold(faction), Bounty::default());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"CRIM", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+
+    // Without the perk plugin the perks and the faction's bounty are
+    // gone; the save still loads.
+    let social = common::social::world();
+    let (back, report) = sky_save::read(&bytes, social.load_order()).expect("fewer plugins");
+    assert!(report.dropped_forms > 0);
+    assert!(back.runtime.crime.bounties.is_empty());
+    assert!(back.runtime.crime.crimes.is_empty());
+    let (mut copy, _) = runtime_over(Arc::clone(&social));
+    copy.restore(&back.runtime);
+    assert!(copy.actor_perks(player).is_empty());
+    assert!(copy.bounties().is_empty());
+}
