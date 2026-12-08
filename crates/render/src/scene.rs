@@ -887,7 +887,11 @@ impl Scene {
                 any = true;
                 for s in shapes {
                     let center = xf.transform_point3(s.center);
-                    let Some(skin) = &s.skin else {
+                    // A weapon is hung whole from its node: a bow's own
+                    // bones (its string and limbs) are not the actor's, so
+                    // it is drawn at rest, unskinned.
+                    let skin = s.skin.as_ref().filter(|_| part.attach.is_none());
+                    let Some(skin) = skin else {
                         // Hung from its skeleton node, at rest until posed;
                         // a weapon from its sheath or hand node.
                         let slot = part.attach.as_ref().map_or(0, |a| a.slot);
@@ -1709,6 +1713,7 @@ mod tests {
             node: Some(3),
             node_xf: Mat4::from_translation(Vec3::new(0.0, 10.0, 100.0)),
             weapon: None,
+            slot: 0,
         };
         let mut item = DrawItem {
             mesh: MeshId(0),

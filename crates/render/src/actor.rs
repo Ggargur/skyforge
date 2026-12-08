@@ -77,7 +77,7 @@ impl WeaponAttach {
     /// crossbow); None for anything else (hand to hand). A bow is held in
     /// the left hand. TODO: vanilla weapon models name their sheath node
     /// in a `Prn` extra data, which would be the data-driven source.
-    /// TODO(unverified): the left hand's node taken as `SHIELD`.
+    /// The left hand's node is `SHIELD` (seen in the rendered draw pose).
     pub fn for_animation_type(animation_type: u8) -> Option<WeaponAttach> {
         let sheathed = match animation_type {
             1 => "weaponsword",
@@ -91,7 +91,12 @@ impl WeaponAttach {
         };
         Some(WeaponAttach {
             sheathed: sheathed.to_owned(),
-            drawn: if animation_type == 7 { "shield" } else { "weapon" }.to_owned(),
+            drawn: if animation_type == 7 {
+                "shield"
+            } else {
+                "weapon"
+            }
+            .to_owned(),
             slot: u8::from(matches!(animation_type, 7 | 9)),
         })
     }

@@ -24,10 +24,17 @@ pub enum KeyAction {
     QuickSave,
     /// F9: load the quicksave.
     QuickLoad,
-    /// Swing at whoever stands in front (R; T for a power attack).
+    /// Swing at whoever stands in front (R; T for a power attack). With
+    /// a bow in hand R draws it.
     Attack {
         power: bool,
     },
+    /// R let go: the drawn bow shoots.
+    AttackRelease,
+    /// Q held (true) or let go: the block.
+    Block(bool),
+    /// X: change to the next weapon carried.
+    NextWeapon,
     Exit,
 }
 
@@ -77,6 +84,10 @@ pub fn apply_key(
         KeyCode::F5 if once => return KeyAction::QuickSave,
         KeyCode::F9 if once => return KeyAction::QuickLoad,
         KeyCode::KeyR if once => return KeyAction::Attack { power: false },
+        KeyCode::KeyR if !pressed => return KeyAction::AttackRelease,
+        KeyCode::KeyQ if once => return KeyAction::Block(true),
+        KeyCode::KeyQ if !pressed => return KeyAction::Block(false),
+        KeyCode::KeyX if once => return KeyAction::NextWeapon,
         KeyCode::KeyT if once => return KeyAction::Attack { power: true },
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
@@ -127,11 +138,29 @@ mod tests {
             apply_key(&mut i, KeyCode::KeyR, true, true, true),
             KeyAction::None
         );
-        // Releasing never acts.
+        // Releasing acts only for what is held: the bow and the block.
         assert_eq!(
             apply_key(&mut i, KeyCode::KeyF, false, false, true),
             KeyAction::None
         );
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyT, false, false, true),
+            KeyAction::None
+        );
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyR, false, false, true),
+            KeyAction::AttackRelease
+        );
+        assert_eq!(press(&mut i, KeyCode::KeyQ, true), KeyAction::Block(true));
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyQ, true, true, true),
+            KeyAction::None
+        );
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyQ, false, false, true),
+            KeyAction::Block(false)
+        );
+        assert_eq!(press(&mut i, KeyCode::KeyX, true), KeyAction::NextWeapon);
     }
 
     #[test]

@@ -21,9 +21,7 @@
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::inventory::Inventory;
-use sky_world::actors::{
-    ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor,
-};
+use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor};
 
 use crate::combat::Gear;
 
@@ -49,7 +47,9 @@ impl std::fmt::Display for EquipError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {
     /// A weapon; whether it takes both hands.
-    Weapon { both_hands: bool },
+    Weapon {
+        both_hands: bool,
+    },
     /// Armor on these biped slots.
     Armor(u32),
     Ammo,

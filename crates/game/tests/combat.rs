@@ -18,9 +18,7 @@ use sky_physics::PlayerConfig;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::HitOutcome;
 use sky_world::World;
-use sky_world::actors::{
-    ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor,
-};
+use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor};
 use sky_world::testutil::{self as fx, doors_plugin, world_of};
 
 const DT: f32 = 1.0 / 60.0;
@@ -41,7 +39,15 @@ fn gear_id(local: u32) -> GlobalFormId {
     GlobalFormId::new(1, local)
 }
 
-fn weap(id: u32, edid: &str, anim: u8, damage: u16, weight: f32, speed: f32, skill: u32) -> Vec<u8> {
+fn weap(
+    id: u32,
+    edid: &str,
+    anim: u8,
+    damage: u16,
+    weight: f32,
+    speed: f32,
+    skill: u32,
+) -> Vec<u8> {
     let mut data = 25u32.to_le_bytes().to_vec();
     data.extend(weight.to_le_bytes());
     data.extend(damage.to_le_bytes());
@@ -265,7 +271,9 @@ impl Arena {
     }
 
     fn swing(&mut self, power: bool) -> Option<Blow> {
-        let b = self.driver.player_attack(&mut self.rt, self.player, 0.0, power);
+        let b = self
+            .driver
+            .player_attack(&mut self.rt, self.player, 0.0, power);
         self.driver.combat.take_blows();
         b
     }
@@ -363,7 +371,10 @@ fn the_player_fights_with_what_it_equips() {
     let b = a.swing(false).expect("in reach");
     close(b.raw, 7.0 * 1.1);
     close(b.damage, 7.0 * 1.1 * (1.0 - armor));
-    assert_eq!((b.kind, b.blocked, b.power), (BlowKind::Melee, false, false));
+    assert_eq!(
+        (b.kind, b.blocked, b.power),
+        (BlowKind::Melee, false, false)
+    );
     // A power attack doubles it and costs 40 + 2 × 9 stamina.
     let stamina = a.av(player, "Stamina");
     let b = a.swing(true).expect("in reach");
@@ -431,7 +442,10 @@ fn difficulty_scales_what_the_player_deals_and_takes_and_nothing_else() {
     ];
     let d = DifficultySettings::default();
     for (level, by, to) in table {
-        assert_eq!((d.by_player[level.index()], d.to_player[level.index()]), (by, to));
+        assert_eq!(
+            (d.by_player[level.index()], d.to_player[level.index()]),
+            (by, to)
+        );
         assert_eq!(Difficulty::parse(level.name()), Some(level));
     }
     assert_eq!(Difficulty::default(), Difficulty::Adept);
@@ -625,9 +639,15 @@ fn the_player_draws_looses_and_runs_out_of_arrows() {
         !b.is_empty()
     });
     let b = blows.first().expect("the arrow hit");
-    assert_eq!((b.kind, b.attacker, b.target), (BlowKind::Shot, player, a.npc));
+    assert_eq!(
+        (b.kind, b.attacker, b.target),
+        (BlowKind::Shot, player, a.npc)
+    );
     let flight = frames as f32 * DT;
-    assert!((flight - 1178.0 / ARROW_SPEED).abs() <= DT + 1e-4, "{flight}");
+    assert!(
+        (flight - 1178.0 / ARROW_SPEED).abs() <= DT + 1e-4,
+        "{flight}"
+    );
     let armor = armor_share(&[CUIRASS_WORN], 20.0, false);
     close(b.damage, 17.5 * (1.0 - armor));
     assert!(a.driver.combat.arrows().is_empty());
@@ -711,7 +731,11 @@ fn an_arrow_that_misses_flies_on_and_falls() {
     let seconds = (1.0f32 / DT).floor() * DT;
     assert!((arrow.position.x - ARROW_SPEED * seconds).abs() < 1.0);
     let drop = 0.5 * ARROW_GRAVITY * 9.8 * 69.99125 * seconds * seconds;
-    assert!((96.0 - arrow.position.z - drop).abs() < 1.0, "{}", arrow.position.z);
+    assert!(
+        (96.0 - arrow.position.z - drop).abs() < 1.0,
+        "{}",
+        arrow.position.z
+    );
     assert!(arrow.direction().z < 0.0, "it points where it flies");
     // It does not fly forever.
     let blows = a.run(12.0, |a, _| a.driver.combat.arrows().is_empty());
@@ -746,7 +770,10 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
     hands.extend(a.driver.combat.take_weapon_changes());
     assert_eq!(hands, [(a.npc, Some(1))], "the bow in hand");
     let b = blows.first().expect("its arrow hit");
-    assert_eq!((b.kind, b.attacker, b.target), (BlowKind::Shot, a.npc, player));
+    assert_eq!(
+        (b.kind, b.attacker, b.target),
+        (BlowKind::Shot, a.npc, player)
+    );
     // Long bow 6 + iron arrow 8 at its Archery 40, at full draw.
     close(b.raw, 14.0 * 1.2);
     close(b.damage, 14.0 * 1.2);
@@ -763,7 +790,10 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
     let blows = a.run(30.0, |_, b| b.iter().any(|b| b.kind == BlowKind::Melee));
     let hands = a.driver.combat.take_weapon_changes();
     assert_eq!(hands, [(a.npc, None), (a.npc, Some(0))]);
-    let b = blows.iter().find(|b| b.kind == BlowKind::Melee).expect("a swing");
+    let b = blows
+        .iter()
+        .find(|b| b.kind == BlowKind::Melee)
+        .expect("a swing");
     close(b.raw, 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 });
     assert!(!a.driver.combat.fighter(a.npc).expect("fighter").ranged);
     // And far again: the bow.
@@ -836,9 +866,11 @@ fn the_player_dies_and_the_fight_is_over() {
     assert!(!f.drawn, "the sword is away again");
     // A save made now and loaded keeps the gear and the body.
     let snap = a.rt.snapshot();
-    assert!(snap.inventories.iter().any(|i| {
-        i.holder == player && i.equipped == [gear_id(SWORD)] && i.items.len() == 3
-    }));
+    assert!(
+        snap.inventories.iter().any(|i| {
+            i.holder == player && i.equipped == [gear_id(SWORD)] && i.items.len() == 3
+        })
+    );
 }
 
 #[test]

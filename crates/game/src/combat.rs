@@ -84,11 +84,11 @@ use std::time::Instant;
 use glam::{Vec2, Vec3};
 use sky_ai::{Ai, Order, Rng};
 use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
 use sky_physics::Gait;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
 use sky_world::World;
-use sky_physics::CollisionWorld;
 use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 
 use crate::animation::Animator;
@@ -356,7 +356,9 @@ impl std::str::FromStr for Difficulty {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Difficulty::parse(s).ok_or_else(|| {
-            format!("unknown difficulty {s:?}: novice, apprentice, adept, expert, master, legendary")
+            format!(
+                "unknown difficulty {s:?}: novice, apprentice, adept, expert, master, legendary"
+            )
         })
     }
 }
@@ -474,6 +476,21 @@ pub struct Gear {
     pub armor: Vec<WornArmor>,
 }
 
+/// Seconds between asking a graph again to start a draw it did not start.
+const NOCK_RETRY: f32 = 0.25;
+/// How often it is asked before the draw goes on without it.
+const NOCK_TRIES: u8 = 12;
+
+/// The human graph's event that starts a shot: the draw runs to
+/// `bowDrawn`, and `attackRelease` looses (seen in the vanilla graph).
+fn bow_start_event(crossbow: bool) -> &'static str {
+    if crossbow {
+        "crossbowAttackStart"
+    } else {
+        "bowAttackStart"
+    }
+}
+
 /// The graph's `iLeftHandType` of a shield.
 const HAND_SHIELD: f32 = 10.0;
 
@@ -580,6 +597,9 @@ pub struct Fighter {
     swapping: bool,
     /// Seconds it holds its draw before loosing.
     hold: f32,
+    /// Its graph has yet to start the draw: how often it was asked. The
+    /// graph takes no attack while the weapon is still coming out.
+    nocking: Option<u8>,
 }
 
 impl Fighter {
@@ -599,6 +619,7 @@ impl Fighter {
             wants_ranged: false,
             swapping: false,
             hold: 0.0,
+            nocking: None,
         }
     }
 
@@ -762,9 +783,9 @@ impl CombatConfig {
         let pair = |i: usize, (min, max): (f32, f32)| (or(i, min), or(i + 1, max));
         let ds = d.difficulty_settings;
         // The chance is an integer setting.
-        let chance = raw[32].map(i32::from_le_bytes).map_or(d.arrow_recovery, |c| {
-            (c as f32 / 100.0).clamp(0.0, 1.0)
-        });
+        let chance = raw[32]
+            .map(i32::from_le_bytes)
+            .map_or(d.arrow_recovery, |c| (c as f32 / 100.0).clamp(0.0, 1.0));
         CombatConfig {
             combat_distance: v[0].filter(|d| *d > 0.0).unwrap_or(d.combat_distance),
             block: BlockSettings {
@@ -967,6 +988,18 @@ impl Combat {
 
     pub fn fighter(&self, actor: GlobalFormId) -> Option<&Fighter> {
         self.fighters.get(&actor)
+    }
+
+    /// The actors fighting `target` now, by form.
+    pub fn attackers(&self, target: GlobalFormId) -> Vec<GlobalFormId> {
+        let mut out: Vec<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(_, f)| f.target == Some(target))
+            .map(|(&id, _)| id)
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// Actors fighting now.
@@ -1334,6 +1367,31 @@ impl Combat {
                 // The draw held long enough: loose.
                 Phase::Aiming => {
                     ai.set_combat(id, Some(Order::Face(facing)));
+                    if let Some(tries) = fighter.nocking {
+                        match anim.as_deref_mut() {
+                            // The draw started: it is held from now.
+                            Some(a) if a.raised("BowDraw") => {
+                                fighter.nocking = None;
+                                fighter.timer = 0.0;
+                            }
+                            Some(a) if fighter.timer >= NOCK_RETRY && tries < NOCK_TRIES => {
+                                let crossbow =
+                                    gear.and_then(|g| g.ranged.as_ref()).is_some_and(|w| {
+                                        w.info.animation_type == sky_world::actors::ANIM_CROSSBOW
+                                    });
+                                a.send_event(bow_start_event(crossbow));
+                                fighter.nocking = Some(tries + 1);
+                                fighter.timer = 0.0;
+                            }
+                            Some(_) if tries < NOCK_TRIES => {}
+                            // No graph, or one that never draws: the
+                            // time alone decides.
+                            _ => fighter.nocking = None,
+                        }
+                        if fighter.nocking.is_some() {
+                            continue;
+                        }
+                    }
                     if fighter.timer < fighter.hold {
                         continue;
                     }
@@ -1349,8 +1407,12 @@ impl Combat {
                             .get(w.info.skill as usize)
                             .and_then(|n| rt.actor_value(id, n))
                             .unwrap_or(0.0);
-                        let raw =
-                            archery::shot_damage(f32::from(w.info.damage), ammo.info.damage, skill, 1.0);
+                        let raw = archery::shot_damage(
+                            f32::from(w.info.damage),
+                            ammo.info.damage,
+                            skill,
+                            1.0,
+                        );
                         let flight = Flight::of(ammo.projectile.as_ref());
                         let from = me.chest();
                         let dir = archery::spread(
@@ -1423,8 +1485,12 @@ impl Combat {
                 fighter.hold =
                     archery::full_draw_time(speed) + self.rng.range(AIM_HOLD.0, AIM_HOLD.1);
                 fighter.enter(Phase::Aiming);
+                fighter.nocking = None;
                 if let Some(a) = anim {
-                    a.send_event("attackStart");
+                    let crossbow = bow
+                        .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW);
+                    a.send_event(bow_start_event(crossbow));
+                    fighter.nocking = Some(0);
                 }
                 continue;
             }
@@ -1903,7 +1969,12 @@ impl Combat {
     }
 
     /// The difficulty's multiplier on a hit by `attacker` on `target`.
-    fn difficulty_mult(&self, player: GlobalFormId, attacker: GlobalFormId, target: GlobalFormId) -> f32 {
+    fn difficulty_mult(
+        &self,
+        player: GlobalFormId,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+    ) -> f32 {
         let i = self.config.difficulty.index();
         let d = &self.config.difficulty_settings;
         if attacker == player {
@@ -1978,7 +2049,13 @@ impl Combat {
 
     /// The nearest living running actor within `reach` in front of the
     /// player.
-    fn player_target(ai: &Ai, rt: &Runtime, feet: Vec3, yaw: f32, reach: f32) -> Option<GlobalFormId> {
+    fn player_target(
+        ai: &Ai,
+        rt: &Runtime,
+        feet: Vec3,
+        yaw: f32,
+        reach: f32,
+    ) -> Option<GlobalFormId> {
         ai.actors()
             .iter()
             .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
@@ -2048,7 +2125,12 @@ impl Combat {
     /// before the arrow is nocked, or a crossbow before it is loaded
     /// (TODO(unverified): taken as a bow's full draw time), does not
     /// shoot.
-    pub fn player_loose(&mut self, rt: &mut Runtime, from: Vec3, dir: Vec3) -> Result<Shot, NoShot> {
+    pub fn player_loose(
+        &mut self,
+        rt: &mut Runtime,
+        from: Vec3,
+        dir: Vec3,
+    ) -> Result<Shot, NoShot> {
         let player = rt.player();
         let held = self.player.draw.take().ok_or(NoShot::NotDrawn)?;
         if rt.is_dead(player) {

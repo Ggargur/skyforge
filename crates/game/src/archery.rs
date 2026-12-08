@@ -161,7 +161,13 @@ impl Arrow {
 
 /// Where along the segment `a..b` (0..=1) it first enters the upright
 /// cylinder of `radius` standing on `feet` up to `height`.
-pub fn segment_hits_cylinder(a: Vec3, b: Vec3, feet: Vec3, radius: f32, height: f32) -> Option<f32> {
+pub fn segment_hits_cylinder(
+    a: Vec3,
+    b: Vec3,
+    feet: Vec3,
+    radius: f32,
+    height: f32,
+) -> Option<f32> {
     let inside = |p: Vec3| {
         p.z >= feet.z && p.z <= feet.z + height && p.truncate().distance(feet.truncate()) <= radius
     };
@@ -314,7 +320,10 @@ mod tests {
         let f = Flight::of(Some(&bad));
         assert_eq!(f.speed, DEFAULT_ARROW_SPEED);
         assert_eq!(f.gravity, DEFAULT_ARROW_GRAVITY * WORLD_GRAVITY);
-        assert_eq!((f.range, f.lifetime, f.radius), (f32::MAX, MAX_FLIGHT, 32.0));
+        assert_eq!(
+            (f.range, f.lifetime, f.radius),
+            (f32::MAX, MAX_FLIGHT, 32.0)
+        );
         assert_eq!(Flight::of(None), Flight::default());
     }
 
@@ -334,7 +343,11 @@ mod tests {
                 a.step(1.0 / steps as f32);
             }
             assert!((a.position.x - 3600.0).abs() < 0.5, "{steps}");
-            assert!((a.position.z + 120.0).abs() < 0.5, "{steps}: {}", a.position.z);
+            assert!(
+                (a.position.z + 120.0).abs() < 0.5,
+                "{steps}: {}",
+                a.position.z
+            );
             assert!((a.velocity.z + 240.0).abs() < 0.1);
             assert!(!a.spent());
         }
