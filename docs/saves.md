@@ -33,7 +33,9 @@ dropped and reported.
 - quests, stages, objectives and aliases;
 - globals and game time;
 - changed and created references: position, cell, flags, open state;
-- factions, spells, perks, reactions, essential flags;
+- factions, spells, reactions, essential flags;
+- perks: the changes against the actor's records (perks added and
+  removed); the records' perks are read again on load;
 - actor values;
 - inventories: what the player carries and has equipped, and the arrows
   stuck in actors (section `INVT`);

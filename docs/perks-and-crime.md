@@ -51,9 +51,27 @@ Entry points applied:
 | Mod Power Attack Stamina | The cost of a power attack |
 | Apply Combat Hit Spell | A spell the weapon's hit adds |
 | Mod Spell Cost, Mod Spell Magnitude, Mod Spell Duration | A cast and its effects |
-| Mod Incoming Spell Magnitude | An effect on the one hit |
+| Mod Incoming Spell Magnitude, Mod Incoming Spell Duration | An effect on the one hit |
 | Mod Sneak Attack Mult | A sneak attack |
 | Mod Detection Light, Mod Detection Movement, Mod Player Sneak Skill | Detection |
+
+An effect's conditions sit in tabs. Tab 0 runs on the perk's owner. What
+tabs 1 and 2 run on depends on the entry point (Creation Kit wiki; the tab
+counts are in the records):
+
+| Entry point | Tab 1 | Tab 2 |
+|---|---|---|
+| Mod Attack Damage, Mod Power Attack Damage, Mod Bashing Damage, Mod Sneak Attack Mult, Apply Combat Hit Spell | Weapon | Target |
+| Mod Incoming Damage | Attacker | Attacker's weapon |
+| Mod Spell Magnitude, Mod Spell Duration | Spell | Target |
+| Mod Spell Cost, Mod Incoming Spell Magnitude and Duration | Spell | |
+| Mod Power Attack Stamina | Weapon | |
+| Mod Armor Rating | Armor piece | |
+
+On tab 0 the conditions' target is the entry point's other actor: the target
+of an attack, or the attacker of a hit taken. `HasKeyword` on a spell checks
+the keywords of its effects, so Elemental Protection sees fire, frost and
+shock spells.
 
 Conditions of an effect are evaluated strictly: when a condition cannot be
 evaluated, the effect does nothing.
@@ -102,9 +120,11 @@ A faction with crime data (`FACT`) keeps a bounty on the player
 
 - **Assault.** The player hits an actor that was not fighting it.
 - **Murder.** The player kills one.
-- **Trespass.** The player is in an interior that someone else owns and that
-  is not a public area, and someone of a crime faction has detected it there
-  for 10 seconds.
+- **Trespass.** The player came through a locked door into an interior that
+  someone else owns and that is not a public area, and someone of a crime
+  faction has detected it there for 10 seconds. Walking into a house through
+  its open door is no trespass. Trespass is not saved: after a load it starts
+  again only through a locked door.
 
 A crime counts when a witness has detected the player. The gold of each
 crime is the faction's own or the game settings' (40 for assault, 1000 for
@@ -121,6 +141,10 @@ have it resist.
   marker.
 - **Resist.** The faction's guards attack the player on sight until the
   bounty is settled.
+
+An arrest whose dialogue has not started after 5 seconds is given up, as is
+one whose guard dies or is disabled, or whose player dies. A load ends it.
+The guard asks again later.
 
 ## Scripts and conditions
 
@@ -143,7 +167,10 @@ The `<CrimeGold>` tag in a topic's text is replaced by the bounty.
 
 ## Saves
 
-The player's perks are saved with the actor. Section `CRIM` holds the bounty
+An actor's perks are saved with it, as the changes against the perks of its
+`NPC_` record: the perks added and the record's perks removed. The record's
+perks are read again on load, so a save made before perks were read from the
+records keeps them. Section `CRIM` holds the bounty
 with each faction, the crimes with their witnesses, the factions whose arrest
 the player resists and the actors it assaulted. See [Saves](saves.md).
 
@@ -165,7 +192,11 @@ With the vanilla masters:
 | The guard's arrest line | "You have committed crimes against Skyrim and her people. What say you in your defense?" |
 | Paying through the dialogue | 40 gold gone, bounty 0, the guard stands down |
 | Resisting through the dialogue | The guard attacks |
-| `WhiterunBanneredMare`, `WhiterunCarlottaValentiasHouse` | Not a trespass, a trespass |
+| Fighting Stance | A one-handed power attack with an iron sword costs 43.5 stamina, not 58 |
+| Elemental Protection, blocking with an iron shield | Firebolt 25 → 12.5, Ice Spike 12.5 → 6.25, Lightning Bolt 25 → 12.5 |
+| `WhiterunBanneredMare` | A public area: never a trespass |
+| `WhiterunCarlottaValentiasHouse` | Private; its door is not locked, so walking in is no trespass |
+| `WhiterunHouseBattleBorn` | Private behind a locked door: a trespass through it |
 
 Cost: a perk value with conditions takes about 0.8 µs. Perks, crime factions
 and cell owners are read once and kept. No game setting is read in a frame.
@@ -205,7 +236,11 @@ Not verified against a public source:
   only for the arresting guard;
 - that a guard the player struck asks for the arrest instead of fighting on
   until the player yields;
-- when a trespass is reported;
+- when a trespass is reported, and that only a locked door makes one (not an
+  off-limits cell, shop hours or being told to leave);
+- that `HasKeyword` on a spell checks all its effects, not only the one being
+  applied;
+- how long an arrest waits for its dialogue (5 s);
 - the speed of sneaking (0.8 of a walk);
 - perk ranks, and which float of the "actor value mult" functions names the
   actor value.

@@ -165,23 +165,26 @@ arrows in the air.
 
 A Falkreath guard placed in Embershard Mine fights a bandit, and the player
 fights the bandit with gear given to it. Every hit matches the formula, worked
-out independently in the test:
+out independently in the test. The actors' own perks count: the bandit's
+`crNerfDamage05` halves its weapon damage, and the guard's
+`CWGuardExtraDamageToPlayer` adds a quarter against the player.
 
 | Hit | Raw | Dealt |
 |---|---|---|
 | Guard on bandit | 10 | 8.96 |
-| Bandit on guard | 9 | 6.99 |
+| Bandit on guard | 4.5 | 3.50 |
 | Guard power attack | 20 | 17.91 |
-| Bandit on guard, blocked with a shield | 9 | 3.37 |
+| Bandit on guard, blocked with a shield | 4.5 | 1.68 |
 | Guard bash | 1.28 | 1.14 |
 | Player punch on bandit | 4 | 3.58 |
 | Player iron sword on bandit | 7.7 | 6.90 |
-| Bandit on player's iron shield | 9 | 4.20 |
-| Bandit power attack on player's iron shield | 18 | 11.31 |
+| Bandit on player's iron shield | 4.5 | 2.10 |
+| Bandit power attack on player's iron shield | 9 | 5.66 |
 | Player shield bash | 1.3 | 1.16 |
 | Player hunting bow and iron arrow, full draw | 16.13 | 14.44 |
-| Guard Imperial bow and steel arrow on player | 23.28 | 23.28 |
-| Bandit on player, Legendary | 9 | 27 |
+| Guard Imperial bow and steel arrow on player | 29.09 | 29.09 |
+| Bandit on player, Legendary | 4.5 | 13.5 |
+| Bandit power attack on player, Legendary | 9 | 27 |
 
 The player's arrow covers 3006 units in 0.82 s. The guard's graph plays
 `bow_drawlight`, `bow_idledrawn` and `bow_release`; its shield block plays
