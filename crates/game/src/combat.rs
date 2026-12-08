@@ -1103,6 +1103,10 @@ pub struct Combat {
     stealth: Stealth,
     /// Guards that reached the player to arrest it, with their faction.
     arrests: Vec<(GlobalFormId, GlobalFormId)>,
+    /// Actors the player assaulted that nobody saw yet: reported once
+    /// someone has the player detected.
+    /// TODO(unverified): not saved; after a load they are not reported.
+    unreported: std::collections::HashSet<GlobalFormId>,
     /// The factions the player owes a bounty, and whether it resists
     /// their arrest: kept between frames, so as not to allocate.
     wanted: Vec<(GlobalFormId, bool)>,
@@ -1139,6 +1143,7 @@ impl Combat {
             player: PlayerFight::default(),
             stealth: Stealth::default(),
             arrests: Vec::new(),
+            unreported: std::collections::HashSet::new(),
             wanted: Vec::new(),
             left: Vec::new(),
             rng: Rng::new(0xc0ba7),
@@ -1333,6 +1338,7 @@ impl Combat {
         self.player.sneaking = false;
         self.stealth = Stealth::default();
         self.arrests.clear();
+        self.unreported.clear();
         self.spells.clear();
         // Whoever was casting starts over: its cast is not saved. What
         // anyone had detected is sensed again.
@@ -2051,6 +2057,19 @@ impl Combat {
             .map(|f| detection::meter(set, f.level))
             .fold(0.0, f32::max);
         self.stealth.ray_start = starved.map_or(0, |k| start + k);
+        // Assaults nobody saw: reported once someone has the player
+        // detected (the victim itself, once it turned to fight).
+        if !self.unreported.is_empty() {
+            self.unreported
+                .retain(|&v| !rt.is_dead(v) && !rt.is_disabled(v));
+            if self.fighters.values().any(|f| f.detects_player) {
+                let witnesses = self.witnesses(rt);
+                let victims: Vec<GlobalFormId> = self.unreported.iter().copied().collect();
+                for v in victims {
+                    self.report_assault(rt, v, &witnesses);
+                }
+            }
+        }
         self.wanted = wanted;
         self.last_time = t0.elapsed();
     }
@@ -2882,7 +2901,7 @@ impl Combat {
             rt.notify(format!("Sneak attack for {sneak:.1}X damage"));
         }
         if s.attacker == player && s.target != player {
-            self.player_crime(rt, s.target, hostile, outcome);
+            self.player_crime(rt, s.target, hostile, outcome, sneak <= 1.0);
         }
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.
@@ -2901,17 +2920,23 @@ impl Combat {
     /// victim was `hostile` (fighting the player already, the player not
     /// having started it), once a victim; a murder when it died of what
     /// the player started. The witnesses are those that have detected
-    /// the player.
+    /// the player. Unless the blow was a sneak attack (`aware`), the
+    /// victim knows who hit it and is a witness itself. An assault nobody
+    /// saw stays to be reported: by a later blow, or once someone has the
+    /// player detected ([`Combat::think`]).
     fn player_crime(
         &mut self,
         rt: &mut Runtime,
         victim: GlobalFormId,
         hostile: bool,
         outcome: HitOutcome,
+        aware: bool,
     ) {
-        use sky_runtime::crime::CrimeKind;
         if outcome == HitOutcome::Ignored {
             return;
+        }
+        if aware {
+            self.alert_to_player(rt, victim);
         }
         let begun = rt.was_assaulted(victim);
         if hostile && !begun {
@@ -2920,11 +2945,50 @@ impl Combat {
         let mut witnesses = self.witnesses(rt);
         if !begun {
             rt.note_assaulted(victim);
-            rt.commit_crime(CrimeKind::Assault, victim, &witnesses);
+            self.report_assault(rt, victim, &witnesses);
+        } else if self.unreported.contains(&victim) {
+            self.report_assault(rt, victim, &witnesses);
         }
         if outcome == HitOutcome::Killed {
             witnesses.retain(|w| *w != victim);
-            rt.commit_crime(CrimeKind::Murder, victim, &witnesses);
+            rt.commit_crime(sky_runtime::crime::CrimeKind::Murder, victim, &witnesses);
+        }
+    }
+
+    /// The assault on `victim` with `witnesses`: reported when there is
+    /// one, otherwise kept to be reported later.
+    fn report_assault(
+        &mut self,
+        rt: &mut Runtime,
+        victim: GlobalFormId,
+        witnesses: &[GlobalFormId],
+    ) {
+        use sky_runtime::crime::CrimeKind;
+        if witnesses.is_empty() {
+            if self.unreported.len() < MAX_LEFT {
+                self.unreported.insert(victim);
+            }
+        } else {
+            self.unreported.remove(&victim);
+            rt.commit_crime(CrimeKind::Assault, victim, witnesses);
+        }
+    }
+
+    /// `victim` was hit by the player and saw who did it: it has the
+    /// player detected (until its senses say otherwise).
+    /// TODO(unverified): the original alerts the victim of a blow to its
+    /// attacker; how long it keeps it detected is not known.
+    fn alert_to_player(&mut self, rt: &mut Runtime, victim: GlobalFormId) {
+        let player = rt.player();
+        if rt.is_dead(victim) {
+            return;
+        }
+        if let Some(f) = self.fighters.get_mut(&victim) {
+            f.level = f.level.max(1.0);
+            if !f.detects_player {
+                f.detects_player = true;
+                rt.set_detected(victim, player, true);
+            }
         }
     }
 

@@ -1052,7 +1052,7 @@ impl Combat {
             self.provoke(rt, caster, target, splash);
         }
         if caster == player && target != player {
-            self.player_crime(rt, target, hostile, outcome);
+            self.player_crime(rt, target, hostile, outcome, true);
         }
         let blow = Blow {
             attacker: caster,

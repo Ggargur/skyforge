@@ -126,7 +126,11 @@ A faction with crime data (`FACT`) keeps a bounty on the player
   its open door is no trespass. Trespass is not saved: after a load it starts
   again only through a locked door.
 
-A crime counts when a witness has detected the player. The gold of each
+A crime counts when a witness has detected the player. The one hit by a
+blow that is not a sneak attack knows who hit it and is a witness itself. An
+assault nobody saw is reported later, once someone has the player detected
+(for example the victim, after it turns to fight). A sneak attack that kills
+unseen costs nothing. The gold of each
 crime is the faction's own or the game settings' (40 for assault, 1000 for
 murder, 5 for trespass). When the last witness of a crime dies, its gold
 comes off the bounty.
@@ -229,7 +233,10 @@ Not verified against a public source:
 - how the detection terms are combined, and the defaults of the settings the
   masters do not set;
 - the light on the player;
-- that a player who does not sneak is detected whenever it is seen;
+- that a player who does not sneak is detected whenever it is seen, and
+  within 150 units whichever way the detector faces;
+- that the victim of a blow detects its attacker, and that an assault nobody
+  saw is reported once someone detects the player (not kept in saves);
 - that membership of `IsGuardFaction` makes a guard;
 - the engine's default crime gold values;
 - that the arrest starts with the `PFGT` topic, and that `GetAlarmed` holds

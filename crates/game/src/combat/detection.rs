@@ -25,7 +25,8 @@
 //! `fSneakEquippedWeightBase` 3, `fSneakEquippedWeightMult` 0.1,
 //! `fSneakLightMoveMult` 0.01, `fSneakLightRunMult` 0.2), the noise of
 //! one who does not sneak ([`UPRIGHT_NOISE`]), the rule that one who
-//! does not sneak is noticed whenever it is seen, and the light level
+//! does not sneak is noticed whenever it is seen or within
+//! [`POINT_BLANK`], and the light level
 //! the host gives ([`DEFAULT_LIGHT`]; the original measures the light on
 //! the actor) are this build's reading. Sounds of actions (a swing, a
 //! bow loosed, a spell: `fSneakActionMult`) are not heard.
@@ -44,6 +45,14 @@ const ANIM_TWO_HAND_AXE: u8 = 6;
 
 /// The light on someone when the host does not say: a lit room.
 pub const DEFAULT_LIGHT: f32 = 50.0;
+
+/// Units within which one who does not sneak is noticed whichever way
+/// the detector faces: a little past a melee swing.
+/// TODO(unverified): UESP and the CK wiki give no such distance. The sum
+/// alone puts a player standing still right behind an actor at
+/// `fSneakBaseValue` + half its perception (below zero for most), where
+/// the original has an upright player at melee range noticed.
+pub const POINT_BLANK: f32 = 150.0;
 
 /// What one who walks upright sounds like on top of what it wears.
 pub const UPRIGHT_NOISE: f32 = 10.0;
@@ -271,8 +280,9 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
         return f32::NEG_INFINITY;
     }
     let seen = s.line && s.in_cone;
-    // Upright in plain view: noticed.
-    if seen && !t.sneaking {
+    // Upright in plain view, or upright at arm's length whichever way
+    // the detector faces: noticed.
+    if !t.sneaking && (seen || s.distance <= POINT_BLANK) {
         return f32::INFINITY;
     }
     let fade = ((reach - s.distance.max(0.0)) / reach).powf(set.exponent);

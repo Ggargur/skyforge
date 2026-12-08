@@ -360,7 +360,8 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
     a.give_and_equip(px::SWORD);
     a.perk(p, px::BACKSTAB);
     a.run(1.5);
-    assert!(!a.detected(), "still, behind its back");
+    // Standing at arm's length, even behind its back, is noticed.
+    assert!(a.detected(), "upright at point blank");
     let b = a.swing().expect("in reach");
     assert_eq!(b.sneak, 1.0);
     let mut a = arena(near, 0.0);
@@ -715,4 +716,64 @@ fn trespass_needs_a_locked_door_into_a_private_room() {
     assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
     run_law(&mut a, &mut law, Some(cellar), DT, false);
     assert!(!law.trespassing() && !a.rt.is_trespassing(a.rt.player()));
+}
+
+#[test]
+fn a_guard_punched_from_behind_with_nobody_else_around_reports_and_arrests() {
+    // The guard faces away; nobody else is there.
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+    a.collision = Some(ground(false));
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    assert!(a.rt.add_to_faction(a.npc, id(px::GUARD_FACTION)));
+    a.tick();
+    assert!(!a.detected(), "not sensed yet");
+    let b = a.swing().expect("in reach");
+    assert_eq!(b.sneak, 1.0);
+    // The one hit knows who hit it: it reports the assault.
+    assert!(a.detected());
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    // Then asks for the arrest.
+    let mut law = Law::default();
+    assert_eq!(run_law(&mut a, &mut law, None, 8.0, true), vec![a.npc]);
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+}
+
+#[test]
+fn an_assault_nobody_saw_is_reported_once_someone_sees_the_player() {
+    // A sneak attack in the dark: nobody saw it.
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    a.sneak(0.0);
+    a.run(1.5);
+    assert!(!a.detected());
+    let b = a.swing().expect("in reach");
+    assert!(b.sneak > 1.0 && matches!(b.outcome, HitOutcome::Damaged(_)));
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
+    assert!(a.rt.was_assaulted(a.npc));
+    // The player stands up at arm's length: seen, and reported once.
+    assert!(!a.driver.combat.player_sneak(&a.rt, false));
+    a.run(2.0);
+    assert!(a.detected());
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+    a.swing();
+    a.run(1.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(40, 0));
+}
+
+#[test]
+fn a_sneak_attack_that_kills_unseen_costs_nothing() {
+    let mut a = arena(Vec3::new(70.0, 0.0, 0.0), 0.0);
+    let faction = id(px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    a.rt.set_actor_value(a.npc, "Health", 5.0);
+    a.give_and_equip(px::DAGGER);
+    a.sneak(0.0);
+    a.run(1.5);
+    let b = a.swing().expect("in reach");
+    assert!(b.sneak > 1.0);
+    assert_eq!(b.outcome, HitOutcome::Killed);
+    a.run(2.0);
+    assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
 }
