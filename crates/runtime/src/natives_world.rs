@@ -392,6 +392,7 @@ fn resurrect(st: &mut State, c: &NativeCall<'_>) -> Res {
             s.damage = 0.0;
         }
     }
+    st.abilities_after_resurrect(id);
     Ok(Value::None)
 }
 
@@ -449,12 +450,14 @@ fn dispel_all_spells(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn has_magic_effect(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
+    st.ensure_abilities(id);
     let has = form_arg(c, 0).is_some_and(|e| st.has_magic_effect(id, e));
     Ok(Value::Bool(has))
 }
 
 fn has_magic_effect_with_keyword(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
+    st.ensure_abilities(id);
     let has = form_arg(c, 0).is_some_and(|k| st.has_magic_effect_keyword(id, k));
     Ok(Value::Bool(has))
 }
@@ -627,6 +630,8 @@ fn av_name(c: &NativeCall<'_>) -> String {
 
 fn get_actor_value(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
+    // What its abilities add counts from the first time it is asked.
+    st.ensure_abilities(id);
     Ok(Value::Float(st.av_get(id, &av_name(c)).unwrap_or(0.0)))
 }
 

@@ -312,6 +312,9 @@ impl Runtime {
     /// added later fails to compile until it is saved or marked as not
     /// needing it.
     pub fn snapshot(&mut self) -> RuntimeSnapshot {
+        // Effects that started or ended since the scripts last ran: their
+        // events go to the VM now, so that the save has them.
+        self.sync_effects();
         let Runtime {
             vm,
             shared,

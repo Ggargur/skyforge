@@ -763,7 +763,7 @@ impl Runtime {
     /// objects (`OnEffectStart`), tells those of the effects that ended
     /// (`OnEffectFinish`), and drops the objects of effects that ended a
     /// while ago. Returns how many handlers were queued.
-    fn sync_effects(&mut self) -> usize {
+    pub(crate) fn sync_effects(&mut self) -> usize {
         use crate::handle::effect_handle;
         use crate::magic::EFFECT_OBJECT_GRACE;
         let (starts, finishes, drops) = {
@@ -790,6 +790,9 @@ impl Runtime {
                 if let Some(o) = st.magic.objects.get(&id).cloned() {
                     finishes.push((id, o));
                     st.magic.ended.push_back((id, now));
+                    // Its updates stop with it.
+                    let h = effect_handle(id);
+                    st.timers.retain(|t| t.handle != h);
                 }
             }
             let mut drops = Vec::new();

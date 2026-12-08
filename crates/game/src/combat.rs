@@ -1147,6 +1147,12 @@ impl Combat {
         self.player.draw = None;
         self.player.revision = None;
         self.spells.clear();
+        // Whoever was casting starts over: its cast is not saved.
+        for f in self.fighters.values_mut() {
+            if f.phase == Phase::Casting {
+                f.enter(Phase::Ready);
+            }
+        }
     }
 
     /// Makes the player's gear from what it has equipped, when its

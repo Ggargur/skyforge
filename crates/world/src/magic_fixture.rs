@@ -87,6 +87,10 @@ pub const MANUAL: u32 = 0x1854;
 pub const ICE_SPIKE: u32 = 0x1855;
 /// Fortify health 50 for 10 seconds.
 pub const FORTIFY: u32 = 0x1856;
+/// Self: 30 armor for 60 seconds while the target has over 50 health.
+pub const STEADFAST: u32 = 0x1857;
+/// An ability: 25% frost resistance while the actor has under 40 health.
+pub const LAST_STAND: u32 = 0x1858;
 /// A flame-type projectile's spell, like [`FLAMES`] with a short range.
 pub const FLAMES_PROJECTILE: u32 = 0x1891;
 
@@ -622,6 +626,33 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             "Fortify",
             spit(1, 0),
             &[effect(FORTIFY_HEALTH_EFFECT, 50.0, 0, 10, &[])],
+        ),
+        spel(
+            STEADFAST,
+            "Steadfast",
+            spit(1, 0),
+            &[effect(
+                ARMOR_EFFECT,
+                30.0,
+                0,
+                60,
+                &ctda(2, 50.0, 14, AV_HEALTH as u32),
+            )],
+        ),
+        spel(
+            LAST_STAND,
+            "AbLastStand",
+            Spit {
+                kind: 4,
+                ..spit(0, 0)
+            },
+            &[effect(
+                RESIST_FROST_EFFECT,
+                25.0,
+                0,
+                0,
+                &ctda(4, 40.0, 14, AV_HEALTH as u32),
+            )],
         ),
         spel(
             FLAMES_PROJECTILE,

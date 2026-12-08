@@ -18,10 +18,11 @@
 //! fMagicCasterPCSkillCostBase)^fMagicPCSkillCostScale)`, which with the
 //! vanilla settings is `1 − (skill / 400)^0.65`; the skill is the school
 //! of the costliest effect. A concentration spell costs that per second.
+//! An area adds nothing (`fMagicAreaBaseCostMult` is 0 in the masters):
+//! Fireball comes to 133, which is what `Dawnguard.esm` stores for it
+//! (`Skyrim.esm`'s 86 is stale).
 //! TODO(unverified): what an NPC pays (taken as `1 −
-//! fMagicCasterSkillCostMult × (skill / 100)^fMagicSkillCostScale`), and
-//! how an area adds to the cost (it does not here: Fireball's record says
-//! 86, the game shows 133).
+//! fMagicCasterSkillCostMult × (skill / 100)^fMagicSkillCostScale`).
 //!
 //! # Effects on actors
 //!
@@ -69,9 +70,15 @@
 //! otherwise). Abilities (the constant effects of an actor's and its
 //! race's spell list, such as a Nord's frost resistance) are applied the
 //! first time magic touches the actor.
-//! TODO(unverified): an ability's conditions are checked once, not
-//! continuously; a constant value modifier without "recover" is held like
-//! one with it.
+//! An actor brought back to life gets its abilities again.
+//!
+//! Conditions are checked again every [`CONDITION_RECHECK`] seconds: an
+//! effect whose conditions no longer hold ends, and an ability's effect
+//! whose conditions hold again comes back.
+//! TODO(unverified): the interval (the masters have no setting for it;
+//! about a second from observation), and that the original suspends an
+//! effect whose conditions fail where this ends it; a constant value
+//! modifier without "recover" is held like one with it.
 //!
 //! # Scripts
 //!
@@ -98,6 +105,9 @@ use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
 use crate::scripts::ScriptAttach;
 use crate::state::{Command, State};
 
+/// Seconds between checks of the conditions of the effects on actors.
+/// TODO(unverified): see the module docs.
+pub const CONDITION_RECHECK: f32 = 1.0;
 /// Seconds a concentration spell's effect stays on a target after the
 /// last frame the spell reached it.
 pub const CONCENTRATION_LINGER: f32 = 0.25;
@@ -503,6 +513,10 @@ pub(crate) struct MagicData {
     pub(crate) ended: VecDeque<(u32, f64)>,
     /// Seconds until an actor's magicka comes back again.
     regen_wait: HashMap<GlobalFormId, f32>,
+    /// Seconds until the conditions are checked again.
+    recheck_in: f32,
+    /// Kept between frames so that a tick allocates nothing.
+    scratch: Vec<GlobalFormId>,
     pub(crate) settings: MagicSettings,
     events: Vec<MagicEvent>,
     requests: Vec<CastRequest>,
@@ -563,6 +577,8 @@ impl MagicData {
             ended: _,
             // A fraction of a second.
             regen_wait: _,
+            recheck_in: _,
+            scratch: _,
             // Read from the load order; set by the game.
             settings: _,
             difficulty: _,
@@ -1225,13 +1241,12 @@ impl State {
         if !self.magic.active.contains_key(&actor) {
             return f;
         }
-        let effects: Vec<GlobalFormId> = self
-            .active_effects(actor)
-            .iter()
-            .map(|e| e.effect)
-            .collect();
-        for e in effects {
-            match self.magic_effect(e).map(|d| d.archetype) {
+        // The definition of an effect on an actor was read when it was
+        // put there (or restored).
+        let defs = &self.magic.effects;
+        for e in self.active_effects(actor) {
+            let def = defs.get(&e.effect).and_then(|d| d.as_ref());
+            match def.map(|d| d.archetype) {
                 Some(archetype::PARALYSIS) => f.paralyzed = true,
                 Some(archetype::CALM) => f.calmed = true,
                 Some(archetype::DEMORALIZE | archetype::TURN_UNDEAD) => f.afraid = true,
@@ -1309,6 +1324,91 @@ impl State {
         }
     }
 
+    /// Whether `conds` hold for an effect on `target` by `caster`.
+    fn conditions_pass(
+        &mut self,
+        target: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        conds: &[Cond],
+    ) -> bool {
+        if conds.is_empty() {
+            return true;
+        }
+        let who = sky_conditions::Subjects {
+            subject: Some(target),
+            target: caster,
+        };
+        let mut ev = std::mem::take(&mut self.evaluator);
+        let ok = ev.evaluate(
+            conds,
+            who,
+            &mut crate::conditions::StateQueries {
+                st: self,
+                quest: GlobalFormId::NULL,
+                vm: None,
+            },
+        );
+        self.evaluator = ev;
+        ok
+    }
+
+    /// Checks the conditions of the effects on everyone again: those that
+    /// no longer hold end their effect, and the abilities of the living
+    /// are put back where they are missing (a condition that holds again,
+    /// a resurrection).
+    fn recheck_conditions(&mut self) {
+        let mut actors = std::mem::take(&mut self.magic.scratch);
+        actors.clear();
+        actors.extend(self.magic.active.keys().copied());
+        actors.extend(self.magic.abilities.iter().copied());
+        actors.sort_unstable();
+        actors.dedup();
+        for &actor in &actors {
+            if self.reference(actor).is_some_and(|r| r.dead) {
+                continue;
+            }
+            let mut failed: Vec<u32> = Vec::new();
+            let mut i = 0;
+            while let Some(e) = self.magic.active.get(&actor).and_then(|l| l.get(i)) {
+                i += 1;
+                // A concentration spell is checked as it comes.
+                if e.concentration {
+                    continue;
+                }
+                let (id, source, index, caster) = (e.id, e.source, e.index, e.caster);
+                let Some(item) = self.magic_item(source) else {
+                    continue;
+                };
+                let Some(ie) = item.effects.get(usize::from(index)) else {
+                    continue;
+                };
+                if !self.conditions_pass(actor, caster, &ie.conditions)
+                    || !self.conditions_pass(actor, caster, &ie.def.conditions)
+                {
+                    failed.push(id);
+                }
+            }
+            if !failed.is_empty() {
+                self.dispel_where(actor, |e| failed.contains(&e.id));
+            }
+            if self.magic.abilities.contains(&actor) {
+                for spell in self.actor_spells(actor) {
+                    self.apply_ability(actor, spell);
+                }
+            }
+        }
+        self.magic.scratch = actors;
+    }
+
+    /// An actor is alive again: its abilities come back.
+    pub(crate) fn abilities_after_resurrect(&mut self, actor: GlobalFormId) {
+        if self.magic.abilities.contains(&actor) {
+            for spell in self.actor_spells(actor) {
+                self.apply_ability(actor, spell);
+            }
+        }
+    }
+
     /// Puts the effects of an item on a target (see the module docs).
     pub fn apply_magic(&mut self, c: Cast<'_>) -> Applied {
         let mut out = Applied::default();
@@ -1326,27 +1426,17 @@ impl State {
                 continue;
             }
             let def = &e.def;
-            let who = sky_conditions::Subjects {
-                subject: Some(c.target),
-                target: c.caster,
-            };
-            let passes = |st: &mut State, conds: &[Cond]| {
-                conds.is_empty() || {
-                    let mut ev = std::mem::take(&mut st.evaluator);
-                    let ok = ev.evaluate(
-                        conds,
-                        who,
-                        &mut crate::conditions::StateQueries {
-                            st,
-                            quest: GlobalFormId::NULL,
-                            vm: None,
-                        },
-                    );
-                    st.evaluator = ev;
-                    ok
-                }
-            };
-            if !passes(self, &e.conditions) || !passes(self, &def.conditions) {
+            // An ability's effect that is on the actor stays as it is.
+            if ability
+                && self.active_effects(c.target).iter().any(|o| {
+                    o.source == c.item.id && usize::from(o.index) == index && o.caster == c.caster
+                })
+            {
+                continue;
+            }
+            if !self.conditions_pass(c.target, c.caster, &e.conditions)
+                || !self.conditions_pass(c.target, c.caster, &def.conditions)
+            {
                 out.kept_off += 1;
                 continue;
             }
@@ -1716,29 +1806,42 @@ impl State {
             *t -= dt;
             *t > 0.0
         });
+        self.magic.recheck_in -= dt;
+        if self.magic.recheck_in <= 0.0 {
+            self.magic.recheck_in = CONDITION_RECHECK;
+            self.recheck_conditions();
+        }
         if self.magic.active.is_empty() {
             return;
         }
-        let mut actors: Vec<GlobalFormId> = self.magic.active.keys().copied().collect();
+        // Those with an effect that runs out, and the dead (an actor with
+        // abilities alone has nothing to advance).
+        let mut actors = std::mem::take(&mut self.magic.scratch);
+        actors.clear();
+        actors.extend(self.magic.active.keys().copied());
         actors.sort_unstable();
-        for actor in actors {
+        for &actor in &actors {
             let dead = self.reference(actor).is_some_and(|r| r.dead);
-            let Some(list) = self.magic.active.get(&actor) else {
+            let timed = self
+                .active_effects(actor)
+                .iter()
+                .any(|e| e.duration.is_some());
+            if !dead && !timed {
                 continue;
-            };
-            // What each effect deals this tick.
-            let mut work: Vec<(usize, GlobalFormId, Option<GlobalFormId>, f32)> = Vec::new();
-            for (i, e) in list.iter().enumerate() {
-                let step = match e.duration {
-                    Some(d) => dt.min(d - e.elapsed).max(0.0),
-                    None => 0.0,
-                };
-                if !e.concentration && step > 0.0 {
-                    work.push((i, e.effect, e.caster, e.magnitude * step));
-                }
             }
             if !dead {
-                for (_, effect, caster, amount) in work {
+                // What each effect over time deals this tick.
+                let mut i = 0;
+                while let Some(e) = self.magic.active.get(&actor).and_then(|l| l.get(i)) {
+                    i += 1;
+                    let step = match e.duration {
+                        Some(d) => dt.min(d - e.elapsed).max(0.0),
+                        None => 0.0,
+                    };
+                    if e.concentration || step <= 0.0 {
+                        continue;
+                    }
+                    let (effect, caster, amount) = (e.effect, e.caster, e.magnitude * step);
                     let Some(def) = self.magic_effect(effect) else {
                         continue;
                     };
@@ -1748,55 +1851,38 @@ impl State {
                 }
             }
             let dead = dead || self.reference(actor).is_some_and(|r| r.dead);
-            let effects: Vec<GlobalFormId> = self
-                .active_effects(actor)
-                .iter()
-                .map(|e| e.effect)
-                .collect();
-            let stays: Vec<bool> = effects
-                .iter()
-                .map(|&e| {
-                    self.magic_effect(e)
-                        .is_some_and(|d| d.flags & MGEF_NO_DEATH_DISPEL != 0)
-                })
-                .collect();
-            let mut i = 0;
-            self.dispel_tick(actor, |e| {
+            let MagicData {
+                active, effects, ..
+            } = &mut self.magic;
+            let Some(list) = active.get_mut(&actor) else {
+                continue;
+            };
+            // Empty until an effect ends.
+            let mut ended = Vec::new();
+            list.retain_mut(|e| {
                 e.elapsed += dt;
                 let over = e.duration.is_some_and(|d| e.elapsed >= d);
-                let stay = stays.get(i).copied().unwrap_or(false);
-                i += 1;
-                over || (dead && !stay)
+                let stays = effects
+                    .get(&e.effect)
+                    .and_then(|d| d.as_ref())
+                    .is_some_and(|d| d.flags & MGEF_NO_DEATH_DISPEL != 0);
+                let gone = over || (dead && !stays);
+                if gone {
+                    ended.push(e.clone());
+                }
+                !gone
             });
-        }
-    }
-
-    /// Like [`State::dispel_where`], letting `gone` advance the effect.
-    fn dispel_tick(
-        &mut self,
-        actor: GlobalFormId,
-        mut gone: impl FnMut(&mut ActiveEffect) -> bool,
-    ) {
-        let Some(list) = self.magic.active.get_mut(&actor) else {
-            return;
-        };
-        let mut ended = Vec::new();
-        list.retain_mut(|e| {
-            let g = gone(e);
-            if g {
-                ended.push(e.clone());
+            if list.is_empty() {
+                active.remove(&actor);
             }
-            !g
-        });
-        if list.is_empty() {
-            self.magic.active.remove(&actor);
+            for e in &ended {
+                self.effect_ended(e);
+            }
+            if !ended.is_empty() {
+                self.recompute_temporary(actor);
+            }
         }
-        for e in &ended {
-            self.effect_ended(e);
-        }
-        if !ended.is_empty() {
-            self.recompute_temporary(actor);
-        }
+        self.magic.scratch = actors;
     }
 
     /// What the difficulty does to the health magic takes: on what the

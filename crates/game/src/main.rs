@@ -1731,8 +1731,30 @@ impl App {
                             let Some(at) = ai.driver.ai.actor(id).map(|a| a.feet()) else {
                                 continue;
                             };
-                            let away = (player - at).truncate().normalize_or(glam::Vec2::X);
-                            let feet = at + away.extend(0.0) * self.meet_distance.min(d);
+                            let toward = (player - at).truncate().normalize_or(glam::Vec2::X);
+                            let reach = self.meet_distance.min(d);
+                            // The first of eight sides from which the
+                            // actor's chest is in plain sight.
+                            let chest = at + Vec3::Z * 90.0;
+                            let world = self.rig.as_ref().map(|r| &r.world);
+                            let clear = (0..8)
+                                .map(|k| {
+                                    let turn = k as f32 * std::f32::consts::TAU / 8.0;
+                                    glam::Vec2::from_angle(turn).rotate(toward)
+                                })
+                                .find(|side| {
+                                    let eye = at
+                                        + side.extend(0.0) * reach
+                                        + Vec3::Z * (EYE_HEIGHT + 8.0);
+                                    let to = chest - eye;
+                                    world
+                                        .is_none_or(|w| w.world_ray(eye, to, to.length()).is_none())
+                                });
+                            if clear.is_none() {
+                                eprintln!("meet: no clear line of sight from {reach:.0} units");
+                            }
+                            let away = clear.unwrap_or(toward);
+                            let feet = at + away.extend(0.0) * reach;
                             if let Some(rig) = self.rig.as_mut() {
                                 rig.teleport(feet + Vec3::Z * 8.0);
                             }

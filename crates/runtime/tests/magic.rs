@@ -959,3 +959,155 @@ fn a_hostile_snapshot_is_put_right() {
     let top = kept.iter().map(|e| e.id).max().unwrap();
     assert!(copy.active_effects(npc).iter().any(|e| e.id > top) || kept.len() == MAX_EFFECTS);
 }
+
+// ------------------------------------------------- conditions, abilities
+
+#[test]
+fn conditions_are_checked_again_as_time_passes() {
+    let (mut rt, _) = booted();
+    let npc = gid(GUARD);
+    rt.set_actor_value(npc, "Health", 100.0);
+    assert_eq!(apply(&mut rt, fx::STEADFAST, npc, npc).effects, 1);
+    assert_eq!(rt.actor_value(npc, "DamageResist"), Some(30.0));
+    rt.tick_magic(2.5);
+    assert_eq!(rt.actor_value(npc, "DamageResist"), Some(30.0));
+    // Under 50 health its condition fails: within the interval it ends.
+    rt.damage_actor_value(npc, "Health", 60.0);
+    rt.tick_magic(0.01);
+    rt.tick_magic(sky_runtime::magic::CONDITION_RECHECK);
+    assert_eq!(rt.actor_value(npc, "DamageResist"), Some(0.0));
+    assert!(rt.active_effects(npc).is_empty());
+    // And it is kept off when cast then.
+    assert_eq!(apply(&mut rt, fx::STEADFAST, npc, npc).kept_off, 1);
+
+    // An ability's effect comes and goes with its condition.
+    assert!(rt.add_spell(npc, mg(fx::LAST_STAND)));
+    rt.tick_magic(1.01);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(0.0), "40 health");
+    rt.damage_actor_value(npc, "Health", 10.0);
+    rt.tick_magic(1.01);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(25.0));
+    let id = rt.active_effects(npc)[0].id;
+    rt.tick_magic(3.5);
+    assert_eq!(rt.active_effects(npc)[0].id, id, "the same effect goes on");
+    rt.restore_actor_value(npc, "Health", 50.0);
+    rt.tick_magic(1.01);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(0.0));
+}
+
+#[test]
+fn abilities_show_to_scripts_at_once_and_come_back_with_a_resurrection() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    assert!(rt.add_spell(npc, mg(fx::FROST_ABILITY)));
+    let has = |rt: &mut Runtime| {
+        matches!(
+            call(
+                rt,
+                obj(npc, "Actor"),
+                "HasMagicEffect",
+                vec![form_value(mg(fx::RESIST_FROST_EFFECT), "MagicEffect")],
+            ),
+            Value::Bool(true)
+        )
+    };
+    assert!(has(&mut rt));
+    // Dead, its effects are gone.
+    call(
+        &mut rt,
+        obj(npc, "Actor"),
+        "Kill",
+        vec![form_value(player, "Actor")],
+    );
+    rt.tick_magic(0.1);
+    assert!(rt.active_effects(npc).is_empty());
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(0.0));
+    rt.tick_magic(5.0);
+    assert!(rt.active_effects(npc).is_empty(), "the dead get none back");
+    // Alive again, it resists frost again.
+    call(&mut rt, obj(npc, "Actor"), "Resurrect", vec![]);
+    assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    assert!(has(&mut rt));
+}
+
+// --------------------------------------------------- saves and updates
+
+/// A save made in the frame a scripted effect starts or ends has its
+/// event: the copy's script starts, updates and finishes like the
+/// original's.
+#[test]
+fn a_snapshot_in_the_frame_an_effect_starts_or_ends_keeps_its_events() {
+    let (mut rt, log) = booted();
+    let (mut copy, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.take_messages();
+    copy.take_messages();
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    // Before any script ran.
+    let snap = rt.snapshot();
+    copy.restore(&snap);
+    let mut said = (String::new(), String::new());
+    for x in [&mut rt, &mut copy] {
+        x.run_ops(1_000_000);
+    }
+    assert!(
+        hear(&mut rt, &mut said.0).contains("start on"),
+        "{}",
+        said.0
+    );
+    assert!(
+        hear(&mut copy, &mut said.1).contains("start on"),
+        "{}",
+        said.1
+    );
+    for x in [&mut rt, &mut copy] {
+        x.advance_time(Duration::from_secs_f32(1.5), false, 0.0);
+        x.tick_magic(1.5);
+        x.run_ops(1_000_000);
+    }
+    assert!(hear(&mut copy, &mut said.1).contains("effect update"));
+    // It ends, and the save comes before the scripts hear of it.
+    rt.advance_time(Duration::from_secs_f32(4.0), false, 0.0);
+    rt.tick_magic(4.0);
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.take_messages();
+    copy.restore(&snap);
+    let mut said = String::new();
+    copy.run_ops(1_000_000);
+    assert!(
+        hear(&mut copy, &mut said).contains("effect finish"),
+        "{said}"
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn an_effect_that_ended_gets_no_more_updates() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.take_messages();
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    rt.run_ops(1_000_000);
+    let id = rt.active_effects(npc)[0].id;
+    let me = sky_papyrus::ObjRef::new(sky_runtime::effect_handle(id), "MagicProbe");
+    // Dispelled before its update (due after a second) comes.
+    call(&mut rt, me.clone(), "EndIt", vec![]);
+    rt.run_ops(1_000_000);
+    let mut said = String::new();
+    assert!(hear(&mut rt, &mut said).contains("effect finish"), "{said}");
+    // Asking again after the end registers nothing.
+    let id = rt
+        .vm_mut()
+        .call_method(me, "RegisterForSingleUpdate", vec![Value::Float(0.5)]);
+    rt.run_ops(1_000_000);
+    rt.vm_mut().take_result(id);
+    for _ in 0..5 {
+        rt.advance_time(Duration::from_secs(1), false, 0.0);
+        rt.tick_magic(1.0);
+        rt.run_ops(1_000_000);
+    }
+    let text = hear(&mut rt, &mut said);
+    assert!(!text.contains("effect update"), "{text}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}

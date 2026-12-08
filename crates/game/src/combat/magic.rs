@@ -849,17 +849,26 @@ impl Combat {
         let wall = collision.and_then(|c| c.world_ray(from, dir, range));
         let reach = wall.unwrap_or(range).min(range);
         let to = from + dir * reach;
+        // Every frame for a stream: nothing is collected.
         let mut best: Option<(f32, GlobalFormId)> = None;
-        for (id, feet, radius, height) in Self::bodies(ai, rt, player) {
-            if id == except {
-                continue;
-            }
+        let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
             if let Some(t) =
                 archery::segment_hits_cylinder(from, to, feet, radius + STREAM_RADIUS, height)
                 && best.is_none_or(|(b, _)| t < b)
             {
                 best = Some((t, id));
             }
+        };
+        for a in ai.actors() {
+            let id = a.reference;
+            if id == except || rt.is_dead(id) || rt.is_disabled(id) {
+                continue;
+            }
+            let c = a.capsule();
+            consider(id, a.feet(), c.radius, c.height);
+        }
+        if player.0 != except && !rt.is_dead(player.0) {
+            consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
         }
         match best {
             Some((t, id)) => (Some(id), from + (to - from) * t),

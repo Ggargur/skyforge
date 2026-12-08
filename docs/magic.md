@@ -48,9 +48,14 @@ The player pays `base × (1 − (skill × fMagicCasterPCSkillCostBase)^fMagicPCS
 with the vanilla settings `1 − (skill / 400)^0.65`. The skill is the school of
 the costliest effect.
 
-This gives the cost stored in the record for 22 of 25 vanilla spells checked;
-the other three have their `MGEF` base costs changed by a master of this load
-order.
+An area adds nothing: `fMagicAreaBaseCostMult` is 0 in the masters.
+
+This gives the cost stored in the record for 22 of 25 vanilla spells checked.
+Flames comes to 24 against a stored 14 because `Dragonborn.esm` raises its
+effect's base cost. Incinerate (298 against 171) and Chain Lightning (156
+against 124) have no such override: the cost `Skyrim.esm` stores for them is
+stale. Fireball comes to 133, which `Dawnguard.esm` stores; `Skyrim.esm`
+still says 86.
 
 Magicka regenerates as [Combat](combat.md#actor-values) describes, and waits
 after a cast.
@@ -101,7 +106,13 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 
 The same effect of the same item from the same caster replaces the one there.
 An actor that dies loses its effects. Abilities, such as a Nord's frost
-resistance, are on the actor from the first time magic touches it.
+resistance, are on the actor from the first time magic touches it or a script
+asks for its actor values or effects, and come back when it is resurrected.
+
+Conditions are checked again every second. An effect whose conditions no
+longer hold ends, and an ability's effect comes back when they hold again.
+The interval is a guess, and the original suspends such an effect where this
+ends it.
 
 A hostile spell that reaches an actor starts a fight like a blow does.
 
@@ -136,7 +147,8 @@ never casts. A staggered or paralysed caster loses its cast.
 
 An effect whose `MGEF` has scripts gets an `ActiveMagicEffect` object with
 `OnEffectStart(target, caster)` and `OnEffectFinish`; the target's scripts get
-`OnMagicEffectApply`, and `OnHit` for a hostile item. See
+`OnMagicEffectApply`, and `OnHit` for a hostile item. An effect that ended
+gets no more updates. See
 [Scripting](scripting.md#natives) for the natives.
 
 ## Saves

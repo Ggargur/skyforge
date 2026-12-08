@@ -834,3 +834,29 @@ fn a_loaded_game_casts_nothing() {
     a.run(0.5, |_, _| false);
     assert!(a.av(player, "Magicka") >= magicka);
 }
+
+/// A mage that was casting when the game was saved goes on fighting
+/// after the load.
+#[test]
+fn an_npc_casting_at_a_load_casts_again_after_it() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    a.rt.set_actor_value(a.npc, "Magicka", 1000.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(20.0, |a, _| {
+        a.driver.combat.fighter(a.npc).expect("fighter").phase == Phase::Casting
+    });
+    assert_eq!(a.driver.combat.casting(a.npc), Some(id(mx::FIREBOLT)));
+    let snapshot = a.rt.snapshot();
+    a.rt.restore(&snapshot);
+    a.driver.combat.loaded();
+    assert_eq!(a.driver.combat.casting(a.npc), None);
+    assert_ne!(
+        a.driver.combat.fighter(a.npc).expect("fighter").phase,
+        Phase::Casting
+    );
+    let blows = a.run(20.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("it casts again");
+    assert_eq!((b.kind, b.attacker), (BlowKind::Spell, a.npc));
+}
