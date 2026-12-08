@@ -322,6 +322,52 @@ fn hostile_actor_values_are_refused() {
     }
 }
 
+/// Inventories a hostile `INVT` gives: a count of none or far too many,
+/// an item listed twice, an equipped item that is not carried, a holder
+/// listed twice and too many stacks are refused.
+#[test]
+fn hostile_inventories_are_refused() {
+    use sky_runtime::InventorySnapshot;
+    use sky_runtime::inventory::{MAX_COUNT, MAX_STACKS};
+    let order = world();
+    let with = |inventories: Vec<InventorySnapshot>| {
+        let mut save = SaveGame::default();
+        save.runtime.inventories = inventories;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let inv = |items: Vec<(u32, u32)>, equipped: Vec<u32>| InventorySnapshot {
+        holder: gid(LEVER),
+        items: items.into_iter().map(|(f, c)| (gid(f), c)).collect(),
+        equipped: equipped.into_iter().map(gid).collect(),
+    };
+    let ok = with(vec![inv(vec![(0x900, 2), (0x901, MAX_COUNT)], vec![0x901])]).expect("fine");
+    assert_eq!(ok.0.runtime.inventories.len(), 1);
+    for (what, bad) in [
+        ("no count", inv(vec![(0x900, 0)], vec![])),
+        ("too many", inv(vec![(0x900, MAX_COUNT + 1)], vec![])),
+        ("twice", inv(vec![(0x900, 1), (0x900, 1)], vec![])),
+        ("not carried", inv(vec![(0x900, 1)], vec![0x901])),
+        (
+            "too many stacks",
+            inv(
+                (0..=MAX_STACKS as u32).map(|i| (0x1000 + i, 1)).collect(),
+                vec![],
+            ),
+        ),
+    ] {
+        assert!(matches!(with(vec![bad]), Err(Error::Corrupt(_))), "{what}");
+    }
+    let two = vec![inv(vec![(0x900, 1)], vec![]), inv(vec![(0x901, 1)], vec![])];
+    assert!(
+        matches!(with(two), Err(Error::Corrupt(_))),
+        "a holder twice"
+    );
+    // An inventory with nothing in it is dropped, not an error.
+    let empty = with(vec![inv(vec![], vec![])]).expect("empty");
+    assert!(empty.0.runtime.inventories.is_empty());
+}
+
 /// A hostile `DLOG` with an hour that is not finite is refused.
 #[test]
 fn hostile_dialogue_hours_are_refused() {

@@ -33,8 +33,8 @@ use sky_records::actors::template_flags;
 use sky_records::actors::{ActorBase, AiData, SKILL_COUNT};
 
 use crate::actors::{
-    ActorRecords, AppearanceError, EquippedWeapon, Form, NpcInfo, WeaponInfo, items_of,
-    template_source,
+    ActorRecords, AmmoInfo, AppearanceError, EquippedAmmo, EquippedWeapon, Form, NpcInfo,
+    WeaponInfo, items_of, template_source,
 };
 
 /// A skill's value at level 1 before racial boosts (UESP "Skyrim:Classes").
@@ -215,9 +215,9 @@ pub fn base_stats(
     })
 }
 
-/// The melee weapon an NPC whose inventory comes from `stock` equips
-/// (see the module docs).
-pub fn pick_weapon(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Option<EquippedWeapon> {
+/// What an NPC whose inventory comes from `stock` carries: its outfit's
+/// items, then its inventory's, leveled items rolled by `seed`.
+fn carried(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Vec<(GlobalFormId, Form)> {
     let mut items = Vec::new();
     if let Some(Form::Outfit(list)) = stock.outfit.and_then(|o| db.form(o)) {
         for item in list {
@@ -229,6 +229,65 @@ pub fn pick_weapon(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Option
             items_of(db, item, seed, 0, &mut items);
         }
     }
+    items
+}
+
+/// The bow or crossbow an NPC whose inventory comes from `stock` shoots,
+/// with its ammunition: the ranged weapon of the highest damage (then
+/// value) it carries ammunition for (arrows for a bow, bolts for a
+/// crossbow), and the matching ammunition of the highest damage. None
+/// without both.
+pub fn pick_ranged(
+    db: &impl ActorRecords,
+    stock: &NpcInfo,
+    seed: u64,
+) -> Option<(EquippedWeapon, EquippedAmmo)> {
+    let items = carried(db, stock, seed);
+    let ammo: Vec<(GlobalFormId, &AmmoInfo)> = items
+        .iter()
+        .filter_map(|(id, f)| match f {
+            Form::Ammo(a) => Some((*id, a)),
+            _ => None,
+        })
+        .collect();
+    let mut best: Option<(GlobalFormId, &WeaponInfo, GlobalFormId, &AmmoInfo)> = None;
+    for (id, f) in &items {
+        let Form::Weapon(w) = f else {
+            continue;
+        };
+        let Some(&(ammo_id, a)) = ammo
+            .iter()
+            .filter(|(_, a)| w.shoots(a))
+            .max_by(|x, y| x.1.damage.total_cmp(&y.1.damage).then(y.0.cmp(&x.0)))
+        else {
+            continue;
+        };
+        if best.is_none_or(|(_, b, _, _)| (w.damage, w.value) > (b.damage, b.value)) {
+            best = Some((*id, w, ammo_id, a));
+        }
+    }
+    let (form, info, ammo_form, ammo) = best?;
+    let projectile = match ammo.projectile.and_then(|p| db.form(p)) {
+        Some(Form::Projectile(p)) => Some(p),
+        _ => None,
+    };
+    Some((
+        EquippedWeapon {
+            form,
+            info: info.clone(),
+        },
+        EquippedAmmo {
+            form: ammo_form,
+            info: ammo.clone(),
+            projectile,
+        },
+    ))
+}
+
+/// The melee weapon an NPC whose inventory comes from `stock` equips
+/// (see the module docs).
+pub fn pick_weapon(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Option<EquippedWeapon> {
+    let items = carried(db, stock, seed);
     let mut best: Option<(GlobalFormId, WeaponInfo)> = None;
     for (id, f) in items {
         let Form::Weapon(w) = f else {

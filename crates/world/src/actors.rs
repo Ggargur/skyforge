@@ -271,6 +271,8 @@ pub enum Form {
     /// A `CLAS` `DATA`.
     Class(sky_records::actors::ClassData),
     Weapon(WeaponInfo),
+    Ammo(AmmoInfo),
+    Projectile(ProjectileInfo),
 }
 
 /// A `WEAP`, reduced to what equipping and fighting with it need.
@@ -296,6 +298,71 @@ pub struct WeaponInfo {
     pub flags: u16,
     /// `CRDT` critical damage.
     pub crit_damage: u16,
+    /// `DNAM` range, in units: how near and how far the AI uses a ranged
+    /// weapon.
+    pub range_min: f32,
+    pub range_max: f32,
+}
+
+/// `WEAP` animation type of a bow.
+pub const ANIM_BOW: u8 = 7;
+/// `WEAP` animation type of a crossbow.
+pub const ANIM_CROSSBOW: u8 = 9;
+
+impl WeaponInfo {
+    /// A bow or a crossbow.
+    pub fn is_ranged(&self) -> bool {
+        matches!(self.animation_type, ANIM_BOW | ANIM_CROSSBOW)
+    }
+
+    /// Held in both hands (two-handed, bow, crossbow): no shield beside
+    /// it.
+    pub fn two_handed(&self) -> bool {
+        matches!(self.animation_type, 5 | 6 | ANIM_BOW | ANIM_CROSSBOW)
+    }
+
+    /// Whether it shoots `ammo`: bows arrows, crossbows bolts.
+    pub fn shoots(&self, ammo: &AmmoInfo) -> bool {
+        match self.animation_type {
+            ANIM_BOW => !ammo.bolt,
+            ANIM_CROSSBOW => ammo.bolt,
+            _ => false,
+        }
+    }
+}
+
+/// An `AMMO`, reduced.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AmmoInfo {
+    /// Normalised model (as it lies in the world).
+    pub model: Option<String>,
+    /// `DATA` damage, added to the bow's.
+    pub damage: f32,
+    pub value: u32,
+    /// A bolt (for crossbows); else an arrow.
+    pub bolt: bool,
+    /// `DATA` flag "non-playable".
+    pub non_playable: bool,
+    /// The `PROJ` it flies as.
+    pub projectile: Option<GlobalFormId>,
+}
+
+/// A `PROJ`, reduced to how it flies.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProjectileInfo {
+    /// Normalised model in flight.
+    pub model: Option<String>,
+    /// `DATA` type (0x40 arrow).
+    pub kind: u16,
+    /// Share of the world's gravity.
+    pub gravity: f32,
+    /// Units a second at full draw.
+    pub speed: f32,
+    /// Units.
+    pub range: f32,
+    pub collision_radius: f32,
+    /// Seconds (0: none of its own).
+    pub lifetime: f32,
 }
 
 /// An `HDPT`, reduced.
@@ -415,8 +482,21 @@ pub struct Appearance {
     /// The weapon it carries in its right hand, if any (see
     /// [`crate::actor_stats::pick_weapon`]).
     pub weapon: Option<EquippedWeapon>,
+    /// The bow or crossbow it carries with ammunition for it, if any (see
+    /// [`crate::actor_stats::pick_ranged`]).
+    pub ranged: Option<(EquippedWeapon, EquippedAmmo)>,
     /// The armor it wears (not the skin): rating and type.
     pub armor: Vec<WornArmor>,
+}
+
+/// The arrows or bolts an actor shoots.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EquippedAmmo {
+    /// The `AMMO` record.
+    pub form: GlobalFormId,
+    pub info: AmmoInfo,
+    /// Its `PROJ`, when it has one.
+    pub projectile: Option<ProjectileInfo>,
 }
 
 /// A weapon an actor equips.
@@ -435,6 +515,15 @@ pub struct WornArmor {
     /// `BOD2` armor type: 0 light, 1 heavy, 2 clothing.
     pub armor_type: u32,
     pub slots: u32,
+}
+
+/// Biped slot 39 (`BOD2` bit 9): a shield.
+pub const SHIELD_SLOT: u32 = 1 << 9;
+
+impl WornArmor {
+    pub fn is_shield(&self) -> bool {
+        self.slots & SHIELD_SLOT != 0
+    }
 }
 
 /// Why an actor has no appearance.
@@ -571,7 +660,7 @@ pub(crate) fn items_of(
         return;
     }
     match db.form(id) {
-        Some(f @ (Form::Armor(_) | Form::Weapon(_))) => out.push((id, f)),
+        Some(f @ (Form::Armor(_) | Form::Weapon(_) | Form::Ammo(_))) => out.push((id, f)),
         Some(Form::LeveledItem(l)) => {
             let roll = mix(seed ^ id.0.rotate_left(17));
             if (roll % 100) < u64::from(l.chance_none) {
@@ -732,6 +821,7 @@ pub fn resolve_appearance(
         })
         .collect();
     let weapon = crate::actor_stats::pick_weapon(db, &stock, seed);
+    let ranged = crate::actor_stats::pick_ranged(db, &stock, seed);
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
@@ -808,6 +898,7 @@ pub fn resolve_appearance(
         hair_color,
         face_morphs,
         weapon,
+        ranged,
         armor,
     })
 }
@@ -1280,6 +1371,33 @@ impl World<'_> {
                         stagger: st.stagger,
                         flags: st.flags,
                         crit_damage: w.crit.map_or(0, |c| c.damage),
+                        range_min: st.range_min,
+                        range_max: st.range_max,
+                    })
+                }
+                b"AMMO" => {
+                    let a = decode::<sky_records::Ammo>(body)?;
+                    let d = a.data.unwrap_or_default();
+                    Form::Ammo(AmmoInfo {
+                        model: model(&a.model),
+                        damage: d.damage,
+                        value: d.value,
+                        bolt: d.is_bolt(),
+                        non_playable: d.flags & sky_records::ranged::AMMO_NON_PLAYABLE != 0,
+                        projectile: resolve(d.projectile),
+                    })
+                }
+                b"PROJ" => {
+                    let p = decode::<sky_records::Proj>(body)?;
+                    let d = p.data.unwrap_or_default();
+                    Form::Projectile(ProjectileInfo {
+                        model: model(&p.model),
+                        kind: d.kind,
+                        gravity: d.gravity,
+                        speed: d.speed,
+                        range: d.range,
+                        collision_radius: d.collision_radius,
+                        lifetime: d.lifetime,
                     })
                 }
                 _ => return None,

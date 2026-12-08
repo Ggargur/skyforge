@@ -22,6 +22,7 @@ pub mod model;
 pub mod navmesh;
 pub mod package;
 pub mod quest;
+pub mod ranged;
 pub mod social;
 pub mod sound;
 pub mod strings;
@@ -50,6 +51,8 @@ mod navmesh_tests;
 mod package_tests;
 #[cfg(test)]
 mod quest_tests;
+#[cfg(test)]
+mod ranged_tests;
 #[cfg(test)]
 mod social_tests;
 #[cfg(test)]
@@ -80,6 +83,7 @@ pub use model::world_model;
 pub use navmesh::{Navi, Navm};
 pub use package::Pack;
 pub use quest::Qust;
+pub use ranged::{Ammo, Proj};
 pub use social::{Fact, Rela};
 pub use sound::{Aspc, Fstp, Fsts, Ipct, Ipds, Musc, Must, Regn, Snct, Sndr, Sopm, Soun};
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};

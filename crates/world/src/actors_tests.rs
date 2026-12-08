@@ -1269,6 +1269,73 @@ fn the_best_melee_weapon_is_equipped_and_worn_armor_is_listed() {
     assert!(a.weapon.is_none());
 }
 
+fn ammo(db: &mut Db, n: u64, bolt: bool, damage: f32, projectile: Option<u64>) {
+    db.0.insert(
+        id(n),
+        Form::Ammo(AmmoInfo {
+            model: Some(format!("meshes/ammo{n:x}.nif")),
+            damage,
+            bolt,
+            projectile: projectile.map(id),
+            ..AmmoInfo::default()
+        }),
+    );
+}
+
+#[test]
+fn a_bow_is_carried_with_its_best_arrows_beside_the_melee_weapon() {
+    let mut db = world();
+    weapon(&mut db, 0x500, 1, 7, 25); // iron sword
+    weapon(&mut db, 0x520, 7, 6, 30); // long bow
+    weapon(&mut db, 0x521, 7, 7, 50); // hunting bow
+    weapon(&mut db, 0x530, 9, 19, 120); // crossbow
+    ammo(&mut db, 0x540, false, 8.0, Some(0x550)); // iron arrows
+    ammo(&mut db, 0x541, false, 10.0, None); // steel arrows
+    db.0.insert(
+        id(0x550),
+        Form::Projectile(ProjectileInfo {
+            speed: 3600.0,
+            gravity: 0.35,
+            ..ProjectileInfo::default()
+        }),
+    );
+    set_npc(&mut db, |n| {
+        n.inventory = vec![
+            (id(0x500), 1),
+            (id(0x520), 1),
+            (id(0x521), 1),
+            (id(0x530), 1),
+            (id(0x540), 12),
+        ];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.weapon.as_ref().map(|w| w.form), Some(id(0x500)));
+    // The crossbow hits hardest but has no bolts.
+    let (bow, arrows) = a.ranged.expect("a bow and arrows");
+    assert_eq!(bow.form, id(0x521));
+    assert_eq!(arrows.form, id(0x540));
+    assert_eq!(arrows.projectile.map(|p| p.speed), Some(3600.0));
+    // Better arrows are shot first; their projectile is missing.
+    set_npc(&mut db, |n| n.inventory.push((id(0x541), 3)));
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let (_, arrows) = a.ranged.expect("a bow and arrows");
+    assert_eq!(arrows.form, id(0x541));
+    assert!(arrows.projectile.is_none());
+    // Bolts make the crossbow usable.
+    ammo(&mut db, 0x542, true, 10.0, None);
+    set_npc(&mut db, |n| n.inventory.push((id(0x542), 5)));
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    let (xbow, bolts) = a.ranged.expect("a crossbow and bolts");
+    assert_eq!((xbow.form, bolts.form), (id(0x530), id(0x542)));
+    // A bow without arrows is not carried to fight with.
+    set_npc(&mut db, |n| {
+        n.inventory = vec![(id(0x520), 1), (id(0x542), 5)]
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert!(a.ranged.is_none());
+    assert!(a.weapon.is_none());
+}
+
 #[test]
 fn base_stats_auto_calculate_from_race_class_and_level() {
     use crate::actor_stats::base_stats;

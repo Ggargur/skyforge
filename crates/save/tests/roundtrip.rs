@@ -350,6 +350,47 @@ fn actor_values_and_combat_round_trip() {
     round_trip(rt, common::social::world());
 }
 
+/// The player's items and what it has equipped, and items given to
+/// another reference, survive a save; a save from before the section
+/// loads with none, and one with two of it is refused.
+#[test]
+fn inventories_round_trip() {
+    use common::social::*;
+    let mut rt = social_game();
+    let player = rt.player();
+    rt.add_item(player, gid(SPELL), 3);
+    rt.add_item(player, gid(OTHER_SPELL), 1);
+    rt.set_equipped(player, gid(OTHER_SPELL), true);
+    rt.add_item(gid(GUARD), gid(SPELL), 2);
+    let world = common::social::world();
+    let save = save_of(&mut rt);
+    assert_eq!(save.runtime.inventories.len(), 2);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(back.runtime.inventories, save.runtime.inventories);
+    let (mut copy, _) = runtime_over(Arc::clone(&world));
+    copy.restore(&back.runtime);
+    assert_eq!(copy.inventory(player), rt.inventory(player));
+    assert_eq!(copy.item_count(gid(GUARD), gid(SPELL)), 2);
+
+    let names: Vec<&str> = world
+        .load_order()
+        .plugins()
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    let old = sky_save::write_without(&save, &names, &[*b"INVT"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert!(back.runtime.inventories.is_empty());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"INVT", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+    round_trip(rt, world);
+}
+
 /// What was said in dialogue survives a save: say-once responses with
 /// their hour, added topics and the actors talked with.
 #[test]

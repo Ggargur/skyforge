@@ -1124,6 +1124,38 @@ impl Runtime {
         lock(&self.shared).is_bleeding_out(id)
     }
 
+    /// Gives `holder` (the player, or any reference) `count` of `form`;
+    /// returns how many were added ([`crate::inventory`]).
+    pub fn add_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) -> u32 {
+        lock(&self.shared).add_item(holder, form, count)
+    }
+
+    /// Takes up to `count` of `form` from `holder`; returns how many.
+    pub fn remove_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) -> u32 {
+        lock(&self.shared).remove_item(holder, form, count)
+    }
+
+    /// How many of `form` `holder` has.
+    pub fn item_count(&self, holder: GlobalFormId, form: GlobalFormId) -> u32 {
+        lock(&self.shared).item_count(holder, form)
+    }
+
+    /// Marks `form` equipped (or not) on `holder`; false when it has
+    /// none. What else that takes off is the game's to decide.
+    pub fn set_equipped(&mut self, holder: GlobalFormId, form: GlobalFormId, on: bool) -> bool {
+        lock(&self.shared).set_equipped(holder, form, on)
+    }
+
+    /// What `holder` carries and has equipped.
+    pub fn inventory(&self, holder: GlobalFormId) -> crate::inventory::Inventory {
+        lock(&self.shared).inventory(holder)
+    }
+
+    /// A number that changes whenever any inventory does.
+    pub fn inventory_revision(&self) -> u64 {
+        lock(&self.shared).inventories.revision
+    }
+
     /// The AI's combat target of `id` (`GetCombatTarget`).
     pub fn combat_target(&self, id: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).combat_target(id)

@@ -20,8 +20,9 @@
 //! generator, the sky's weather (current, outgoing, transition, override,
 //! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
-//! attached where, `PlayAndWait` stacks, and dialogue (the responses
-//! said and when, topics scripts added).
+//! attached where, `PlayAndWait` stacks, dialogue (the responses
+//! said and when, topics scripts added), and inventories (the player's
+//! items and what it has equipped, items the game gave other references).
 //!
 //! What is not: `Debug` messages and sound requests nobody took yet,
 //! `StartCombat`/`StopCombat` requests the game has not taken, `OnHit` and
@@ -109,6 +110,16 @@ pub struct ActorValuesSnapshot {
     pub bleeding_out: bool,
     /// The class's `Bleedout Default`.
     pub bleedout_default: f32,
+}
+
+/// One holder's items ([`crate::inventory`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventorySnapshot {
+    pub holder: GlobalFormId,
+    /// Item and count, by item.
+    pub items: Vec<(GlobalFormId, u32)>,
+    /// Equipped items, sorted.
+    pub equipped: Vec<GlobalFormId>,
 }
 
 /// An update registration.
@@ -200,6 +211,9 @@ pub struct RuntimeSnapshot {
     pub dialogue_talked: Vec<GlobalFormId>,
     /// The sky's weather: current, outgoing, transition, override.
     pub weather: crate::weather::WeatherState,
+    /// What the player carries and wears, and what the game gave other
+    /// references, by holder.
+    pub inventories: Vec<InventorySnapshot>,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -369,7 +383,25 @@ impl Runtime {
             loaded_refs,
             paused,
             weather,
+            inventories,
         } = &mut *guard;
+        let crate::inventory::Inventories {
+            by_holder,
+            // A counter for the host, not game state.
+            revision: _,
+        } = inventories;
+        let mut inventories: Vec<_> = by_holder
+            .iter()
+            .map(|(&holder, inv)| {
+                let crate::inventory::Inventory { items, equipped } = inv;
+                InventorySnapshot {
+                    holder,
+                    items: items.iter().map(|(&f, &c)| (f, c)).collect(),
+                    equipped: equipped.iter().copied().collect(),
+                }
+            })
+            .collect();
+        inventories.sort_unstable_by_key(|i| i.holder);
         let crate::weather::WeatherData {
             state: weather,
             // The host reports where the player is every frame.
@@ -594,6 +626,7 @@ impl Runtime {
             dialogue_added,
             dialogue_talked,
             weather: *weather,
+            inventories,
         }
     }
 
@@ -785,6 +818,25 @@ impl Runtime {
             .iter()
             .map(|(h, s, v)| ((*h, s.clone()), v.clone()))
             .collect();
+
+        // A save is untrusted: counts and stacks within the bounds,
+        // nothing equipped that is not carried.
+        st.inventories.by_holder = snap
+            .inventories
+            .iter()
+            .take(crate::inventory::MAX_HOLDERS)
+            .map(|i| {
+                (
+                    i.holder,
+                    crate::inventory::Inventory::sanitized(
+                        i.items.iter().copied(),
+                        i.equipped.iter().copied(),
+                    ),
+                )
+            })
+            .filter(|(_, inv)| !inv.items.is_empty())
+            .collect();
+        st.inventories.revision += 1;
 
         st.loaded_refs.clear();
         st.three_d.clear();
