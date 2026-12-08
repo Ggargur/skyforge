@@ -1,0 +1,211 @@
+# Perks, stealth and crime
+
+Perks change the numbers of [Combat](combat.md) and [Magic](magic.md).
+Detection decides who notices the player. Crime keeps the bounty and sends
+the guards.
+
+Sources: UESP (Perks and the skill pages, Sneak, Crime, the `PERK` and `FACT`
+record formats), the Creation Kit wiki (perk entry points, the detection
+category, `IsGuard`), the xEdit record definitions, the Papyrus `.psc` files
+and the game settings in the load order. What the public sources leave open
+is marked `TODO(unverified)` in the code and listed at the end of this page.
+
+## In the viewer
+
+| Key or flag | Action |
+|---|---|
+| Left Ctrl (on foot) | Start or stop sneaking |
+| `--perk <EDID>` | Give the player a perk at the start (repeatable), e.g. `--perk Backstab` |
+| `--bounty <FACTION:GOLD>` | Start with a bounty, e.g. `--bounty CrimeFactionWhiterun:40` |
+| `--act <FRAME>:sneak` | Press the sneak key at a frame |
+| `--act <FRAME>:behind` | Put the player `--meet-distance` behind the nearest armed actor |
+
+There is no perk menu and no stealth eye yet. The log says `stealth: hidden`
+or `stealth: detected` while the player sneaks, and `crime:` lines for
+bounties, arrests and jail. A sneak attack shows "Sneak attack for 6.0X
+damage" on the HUD.
+
+## Perks
+
+`sky-records` decodes `PERK`. `sky-runtime` keeps each perk as its effects
+(`sky_runtime::perks`):
+
+- **Ability.** The actor has the spell while it has the perk.
+- **Quest stage.** The stage is set when the player gets the perk.
+- **Entry point.** The game asks for a value at a fixed place, and every perk
+  effect on that entry point whose conditions hold changes it, lowest
+  priority first.
+
+An actor has the perks of its `NPC_` record and those that scripts gave it
+(`Actor.AddPerk`, `RemovePerk`, `HasPerk`).
+
+Entry points applied:
+
+| Entry point | Where |
+|---|---|
+| Mod Attack Damage, Mod Power Attack Damage | A melee blow or a shot |
+| Mod Incoming Damage | The blow on the one hit |
+| Mod Armor Rating | Each armor piece worn |
+| Mod Percent Blocked | A blocked blow |
+| Mod Bashing Damage | A bash |
+| Mod Power Attack Stamina | The cost of a power attack |
+| Apply Combat Hit Spell | A spell the weapon's hit adds |
+| Mod Spell Cost, Mod Spell Magnitude, Mod Spell Duration | A cast and its effects |
+| Mod Incoming Spell Magnitude | An effect on the one hit |
+| Mod Sneak Attack Mult | A sneak attack |
+| Mod Detection Light, Mod Detection Movement, Mod Player Sneak Skill | Detection |
+
+Conditions of an effect are evaluated strictly: when a condition cannot be
+evaluated, the effect does nothing.
+
+Vanilla NPCs have perks too. Bandits have `crNerfDamage05`, which halves
+their weapon damage, and guards have `CWGuardExtraDamageToPlayer`, which adds
+a quarter against the player.
+
+## Detection and sneaking
+
+Every running actor senses the player on its own timer
+(`sky_game::combat::detection`). It detects the player when this sum is
+above zero:
+
+- `fSneakBaseValue` (−15);
+- the detector's perception less the player's Sneak skill, times
+  `fSneakSkillMult`. The player's skill counts only while it sneaks;
+- **seen**, with a line of sight inside the view cone: the light on the
+  player, more when it moves or runs, less outdoors;
+- **heard**, when the player moves: the weight of the armor it wears, more
+  when it runs, less without a line of sight.
+
+Both fade with distance up to `fSneakMaxDistance`. A player who does not
+sneak is detected whenever it is seen.
+
+The line of sight is a ray against the collision world from the actor's eyes
+to the player's. At most 8 rays are cast a frame; an actor that got none
+senses a frame later. An archer also needs a clear line to its target before
+it shoots (#127).
+
+The light on the player is a stand-in: daylight by the hour outdoors, a fixed
+level indoors, more with the torch out.
+
+An actor that fights a sneaking player and has not sensed it for 30 seconds
+gives up.
+
+**Sneak attacks.** A hit by the sneaking player on an actor that has not
+detected it is multiplied: 3 for a one-handed weapon, 2 for a two-handed
+weapon, a bow or fists. Perks multiply that again: Backstab makes it 6,
+Deadly Aim 3 for bows, Assassin's Blade 15 for daggers.
+
+## Crime
+
+A faction with crime data (`FACT`) keeps a bounty on the player
+(`sky_runtime::crime`). An actor's crime faction is in its `NPC_` record.
+
+- **Assault.** The player hits an actor that was not fighting it.
+- **Murder.** The player kills one.
+- **Trespass.** The player is in an interior that someone else owns and that
+  is not a public area, and someone of a crime faction has detected it there
+  for 10 seconds.
+
+A crime counts when a witness has detected the player. The gold of each
+crime is the faction's own or the game settings' (40 for assault, 1000 for
+murder, 5 for trespass). When the last witness of a crime dies, its gold
+comes off the bounty.
+
+**Guards.** A guard that detects a player with a bounty in its crime faction
+runs up and starts the arrest dialogue. This is the vanilla dialogue of
+`DialogueCrimeGuards`: its scripts pay the fine, send the player to jail or
+have it resist.
+
+- **Pay.** The gold leaves the player and the bounty is cleared.
+- **Jail.** The bounty is cleared and the player is put at the faction's jail
+  marker.
+- **Resist.** The faction's guards attack the player on sight until the
+  bounty is settled.
+
+## Scripts and conditions
+
+Natives: the actor's `AddPerk`, `RemovePerk`, `HasPerk`, `IsSneaking`,
+`IsDetectedBy`, `IsGuard`, `GetCrimeFaction`, `SetCrimeFaction`,
+`IsTrespassing`, `SendAssaultAlarm`, `SendTrespassAlarm` and
+`SetPlayerResistingArrest`; the faction's `GetCrimeGold`,
+`GetCrimeGoldViolent`, `GetCrimeGoldNonViolent`, `ModCrimeGold`,
+`SetCrimeGold`, `SetCrimeGoldViolent`, `CanPayCrimeGold`,
+`PlayerPayCrimeGold`, `SendPlayerToJail`, `SendAssaultAlarm` and the
+`GetInfamy` functions. `IsArrested` and `IsArrestingTarget` return false.
+
+Conditions: `HasPerk`, `IsSneaking`, `IsBlocking`, `GetDetected`, `IsGuard`
+(#120), `GetCrimeGold` and its violent and non-violent forms, `IsTrespassing`,
+`GetAlarmed`, `CanPayCrimeGold`, `GetIsCrimeFaction`, and the item checks
+that perks use (`IsWeaponSkillType`, `HasKeyword` on the weapon,
+`WornHasKeyword`, `EPMagic_SpellHasKeyword`, `EPMagic_SpellHasSkill`).
+
+The `<CrimeGold>` tag in a topic's text is replaced by the bounty.
+
+## Saves
+
+The player's perks are saved with the actor. Section `CRIM` holds the bounty
+with each faction, the crimes with their witnesses, the factions whose arrest
+the player resists and the actors it assaulted. See [Saves](saves.md).
+
+## Checked against real data
+
+With the vanilla masters:
+
+| What | Value |
+|---|---|
+| Armsman (rank 1, rank 2) | One-handed damage × 1.2, × 1.4 |
+| Overdraw (rank 1) | Bow damage × 1.2 |
+| Juggernaut (rank 1) | Heavy armor rating × 1.2, light armor unchanged |
+| Shield Wall (rank 1) | Blocked share × 1.1 |
+| Novice Destruction | Flames costs half |
+| Backstab, Deadly Aim, Assassin's Blade | Sneak attacks × 6, × 3, × 15 |
+| Stealth (rank 1) | Sneak skill 15 counts as 35 |
+| Sneak attack on the Embershard bandit, iron dagger, Backstab and Armsman | 4 × 1.1 × 1.2 × 6 = 31.68, less armor |
+| A punch on a Falkreath guard | Assault, 40 bounty with `CrimeFactionFalkreath` |
+| The guard's arrest line | "You have committed crimes against Skyrim and her people. What say you in your defense?" |
+| Paying through the dialogue | 40 gold gone, bounty 0, the guard stands down |
+| Resisting through the dialogue | The guard attacks |
+| `WhiterunBanneredMare`, `WhiterunCarlottaValentiasHouse` | Not a trespass, a trespass |
+
+Cost: a perk value with conditions takes about 0.8 µs. Perks, crime factions
+and cell owners are read once and kept. No game setting is read in a frame.
+
+## Tests
+
+```sh
+cargo test -p sky-runtime --test perks
+cargo test -p sky-game --test stealth
+cargo test -p sky-runtime --release --test perks_real -- --ignored --nocapture
+cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
+```
+
+The first two run in a synthetic world. The others need `SKYRIM_DATA`.
+
+## Not done
+
+- The perk menu and levelling up. `--perk` gives perks.
+- The stealth eye on the HUD. The engine has the value
+  (`Combat::stealth_meter`).
+- Theft, pickpocketing, lockpicking and stolen items.
+- Jail time, the loss of skill progress and the taking of the player's
+  things.
+- Actors searching for a player they lost, and NPCs that sneak.
+- Reactions of actors that are not guards (fleeing, calling the guards).
+- Killmoves and dual wielding.
+
+Not verified against a public source:
+
+- how the detection terms are combined, and the defaults of the settings the
+  masters do not set;
+- the light on the player;
+- that a player who does not sneak is detected whenever it is seen;
+- that membership of `IsGuardFaction` makes a guard;
+- the engine's default crime gold values;
+- that the arrest starts with the `PFGT` topic, and that `GetAlarmed` holds
+  only for the arresting guard;
+- that a guard the player struck asks for the arrest instead of fighting on
+  until the player yields;
+- when a trespass is reported;
+- the speed of sneaking (0.8 of a walk);
+- perk ranks, and which float of the "actor value mult" functions names the
+  actor value.

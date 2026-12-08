@@ -46,6 +46,13 @@ Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
 `OnEffectStart` and `OnEffectFinish`; the target gets `OnMagicEffectApply`.
 See [Magic](magic.md#scripts).
 
+Perks, stealth and crime: `AddPerk`, `RemovePerk`, `HasPerk`, `IsSneaking`,
+`IsDetectedBy`, `IsGuard`, the crime faction and alarm functions of the
+actor, and the faction's bounty functions (`GetCrimeGold`, `ModCrimeGold`,
+`PlayerPayCrimeGold`, `SendPlayerToJail` and the rest). The conditions
+`IsGuard` and `GetCrimeGold` are evaluated. See
+[Perks, stealth and crime](perks-and-crime.md#scripts-and-conditions).
+
 A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
 

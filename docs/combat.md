@@ -3,7 +3,8 @@
 Combat so far: actor values, weapons and armor, melee, blocking with weapon
 or shield, bashes, bows and crossbows, the player's gear and death, difficulty
 and a simple brain. Spells, enchantments and staves are in [Magic](magic.md).
-Perks, sneak attacks and crime are not done (#103).
+Perks, detection, sneak attacks and crime are in
+[Perks, stealth and crime](perks-and-crime.md).
 
 Sources: UESP (Combat, Armor, Block, Archery, Difficulty, Health, Stamina,
 Magicka, Classes, Leveling), the xEdit record definitions, the Papyrus `.psc`
@@ -18,6 +19,7 @@ files and the game settings in the load order (`GMST`).
 | Q (hold) | Block. R while blocking is a bash |
 | X | Change to the next weapon carried, then bare hands |
 | Z | Put the next spell known in the right hand. See [Magic](magic.md) |
+| Left Ctrl | Start or stop sneaking. See [Perks, stealth and crime](perks-and-crime.md) |
 | E on a body | Take back the arrows stuck in it |
 
 There is no inventory menu yet. `--give EDID[:N]` and `--equip EDID` put gear
@@ -123,13 +125,17 @@ counts against what comes from the front. A bash staggers, reaches
 ## The brain
 
 1. **Who fights.** Aggressive actors fight the nearest enemy by faction
-   reaction. Anyone who is hit fights back. Allies assist.
+   reaction. The player counts once the actor has detected it: by sight,
+   light, sound and Sneak skill, not by distance alone (see
+   [Detection](perks-and-crime.md#detection-and-sneaking)). Anyone who is hit
+   fights back. Allies assist. A guard arrests a player with a bounty.
 2. **Fighting.** A fighter draws its weapon, runs within reach, faces its
    target and swings. Sometimes it blocks, or bashes instead. Power attacks
    and bashes stagger.
 3. **Shooting.** A fighter with a bow and arrows for it shoots from afar: it
    draws for the bow's full draw time and looses at the target's chest,
-   allowing for the drop, off by up to `fBowNPCSpreadAngle` (4°). When the
+   allowing for the drop, off by up to `fBowNPCSpreadAngle` (4°). It holds
+   the shot while something stands between it and the target. When the
    target comes close it puts the bow away and takes its melee weapon, and
    the other way round.
 4. **Fleeing.** A fighter flees below a health share that depends on its
@@ -195,3 +201,6 @@ cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
 ```
 
 The first runs fights in a synthetic world. The second needs `SKYRIM_DATA`.
+
+The damage of vanilla actors includes their perks: a bandit's blows are
+halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.

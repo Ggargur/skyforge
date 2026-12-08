@@ -57,6 +57,7 @@ every flag and every key.
 | [Load doors](docs/load-doors.md) | Travelling between spaces without loading screens |
 | [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
 | [Combat](docs/combat.md) | Actor values, weapons, shields, bows, damage, the combat brain |
+| [Perks, stealth and crime](docs/perks-and-crime.md) | Perk entry points, detection, sneak attacks, bounties, guards and arrests |
 | [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
 | [Audio](docs/audio.md) | Decoders, mixer, ambience, music, footsteps |

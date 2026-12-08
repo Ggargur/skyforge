@@ -40,6 +40,8 @@ dropped and reported.
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands, weapon charge used and poisons on weapons (section
   `MAGI`);
+- crime: the player's bounty with each faction, the crimes and their
+  witnesses, the arrests it resists (section `CRIM`);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;

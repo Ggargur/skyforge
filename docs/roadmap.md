@@ -49,7 +49,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Physics | Static collision, player, clutter, joints, triggers | Skinned constraints, motors (#95); ragdolls (#90) |
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
 | AI | Packages, procedures, furniture, travel through doors | Door animation, ownership (#84) |
-| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty | Perks, sneak, crime, the inventory menu (#103) |
+| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The inventory and perk menus, theft, jail time, killmoves (#103) |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#103) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 
