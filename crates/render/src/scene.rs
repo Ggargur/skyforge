@@ -896,15 +896,23 @@ impl Scene {
                         // a weapon from its sheath or hand node.
                         let slot = part.attach.as_ref().map_or(0, |a| a.slot);
                         let drawn = self.weapons_drawn.get(key) == Some(&slot);
-                        let weapon = part.attach.as_ref().filter(|_| !s.scabbard).map(|a| {
-                            [
-                                rest_node(Some(&a.sheathed), &skel),
-                                rest_node(Some(&a.drawn), &skel),
-                            ]
-                        });
+                        // A weapon shown only in the hand collapses to a
+                        // point sheathed.
+                        let sheath = |a: &crate::WeaponAttach| {
+                            if a.hidden_sheathed() {
+                                (None, Mat4::ZERO)
+                            } else {
+                                rest_node(Some(&a.sheathed), &skel)
+                            }
+                        };
+                        let weapon = part
+                            .attach
+                            .as_ref()
+                            .filter(|_| !s.scabbard)
+                            .map(|a| [sheath(a), rest_node(Some(&a.drawn), &skel)]);
                         let (node, node_xf) = match (&part.attach, weapon) {
                             (_, Some(w)) => w[usize::from(drawn)],
-                            (Some(a), None) => rest_node(Some(&a.sheathed), &skel),
+                            (Some(a), None) => sheath(a),
                             (None, None) => rest_node(s.root.as_deref(), &skel),
                         };
                         let l = StaticLocal {
@@ -1763,6 +1771,11 @@ mod tests {
         let crossbow = WeaponAttach::for_animation_type(9).expect("crossbow");
         assert_eq!((crossbow.drawn.as_str(), crossbow.slot), ("weapon", 1));
         assert_eq!(WeaponAttach::for_animation_type(0), None);
+        // A left-hand sword shows only drawn, in the left hand.
+        let left = WeaponAttach::left_hand(1).expect("left sword");
+        assert!(left.hidden_sheathed());
+        assert_eq!(left.node(false, true), "shield");
+        assert_eq!(WeaponAttach::left_hand(5), None, "no two-handed left");
         let mut skel = Skeleton::default();
         skel.index.insert("weapon".into(), 4);
         skel.bones

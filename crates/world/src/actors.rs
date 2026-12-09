@@ -504,6 +504,9 @@ pub struct Appearance {
     /// The weapon it carries in its right hand, if any (see
     /// [`crate::actor_stats::pick_weapon`]).
     pub weapon: Option<EquippedWeapon>,
+    /// The one-handed weapon in its left hand, when its combat style
+    /// allows dual wielding (see [`crate::actor_stats::pick_left_weapon`]).
+    pub left: Option<EquippedWeapon>,
     /// The bow or crossbow it carries with ammunition for it, if any (see
     /// [`crate::actor_stats::pick_ranged`]).
     pub ranged: Option<(EquippedWeapon, EquippedAmmo)>,
@@ -850,6 +853,18 @@ pub fn resolve_appearance(
         .collect();
     let weapon = crate::actor_stats::pick_weapon(db, &stock, seed);
     let ranged = crate::actor_stats::pick_ranged(db, &stock, seed);
+    // The left hand: a second one-handed weapon when its combat style
+    // allows dual wielding and no shield takes the hand.
+    let dual = template_source(db, base, template_flags::STATS, seed)
+        .ok()
+        .and_then(|(_, n)| n.combat_style)
+        .is_some_and(
+            |s| matches!(db.form(s), Some(Form::CombatStyle(c)) if c.allows_dual_wielding()),
+        );
+    let left = weapon
+        .as_ref()
+        .filter(|_| dual && worn_slots & SHIELD_SLOT == 0)
+        .and_then(|w| crate::actor_stats::pick_left_weapon(db, &stock, seed, w));
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
@@ -926,6 +941,7 @@ pub fn resolve_appearance(
         hair_color,
         face_morphs,
         weapon,
+        left,
         ranged,
         armor,
     })

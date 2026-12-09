@@ -99,12 +99,14 @@ fn inventories_survive_a_snapshot_and_a_hostile_one_is_put_right() {
             equipped: vec![gid(SWORD), gid(SHIELD), gid(SHIELD), gid(PERK)],
             // More stolen than carried, and of what is not carried.
             stolen: vec![(gid(SHIELD), u32::MAX), (gid(PERK), 1)],
+            hands: [None; 2],
         },
         InventorySnapshot {
             holder: gid(GUARD),
             items: vec![(gid(SWORD), 0)],
             equipped: vec![gid(SWORD)],
             stolen: Vec::new(),
+            hands: [None; 2],
         },
     ];
     let (mut copy, _) = runtime_over(common::social::world());
@@ -148,4 +150,70 @@ fn the_player_dies_at_zero_health_and_a_snapshot_keeps_it_dead() {
     let (mut copy, _) = runtime_over(common::social::world());
     copy.restore(&snap);
     assert!(copy.is_dead(player));
+}
+
+/// The hands (#103): what each holds is equipped; one form in both needs
+/// two of it; losing it or taking it off empties the hand; a snapshot
+/// keeps the hands, and a hostile one is put right.
+#[test]
+fn each_hand_holds_a_carried_item_and_a_snapshot_keeps_them() {
+    use sky_runtime::inventory::{HAND_LEFT, HAND_RIGHT};
+    let mut rt = booted();
+    let player = rt.player();
+    assert!(
+        !rt.set_hand(player, HAND_LEFT, Some(gid(SWORD))),
+        "has none"
+    );
+    rt.add_item(player, gid(SWORD), 1);
+    rt.add_item(player, gid(SHIELD), 1);
+    assert!(rt.set_hand(player, HAND_RIGHT, Some(gid(SWORD))));
+    let inv = rt.inventory(player);
+    assert_eq!(inv.hands, [None, Some(gid(SWORD))]);
+    assert!(inv.equipped.contains(&gid(SWORD)));
+    // One sword cannot be in both hands.
+    assert!(!rt.set_hand(player, HAND_LEFT, Some(gid(SWORD))));
+    rt.add_item(player, gid(SWORD), 1);
+    assert!(rt.set_hand(player, HAND_LEFT, Some(gid(SWORD))));
+    assert_eq!(rt.inventory(player).hands, [Some(gid(SWORD)); 2]);
+    // One of the two gone: the left hand lets go.
+    assert_eq!(rt.remove_item(player, gid(SWORD), 1), 1);
+    let inv = rt.inventory(player);
+    assert_eq!(inv.hands, [None, Some(gid(SWORD))]);
+    assert!(inv.equipped.contains(&gid(SWORD)));
+    // Taken off: the hand empties.
+    assert!(rt.set_hand(player, HAND_LEFT, Some(gid(SHIELD))));
+    assert!(rt.set_equipped(player, gid(SWORD), false));
+    assert_eq!(rt.inventory(player).hands, [Some(gid(SHIELD)), None]);
+    // Emptying a hand takes off what was in it.
+    assert!(rt.set_hand(player, HAND_LEFT, None));
+    let inv = rt.inventory(player);
+    assert_eq!(inv.hands, [None, None]);
+    assert!(!inv.equipped.contains(&gid(SHIELD)));
+    // Kept by a snapshot.
+    rt.add_item(player, gid(SWORD), 1);
+    rt.set_hand(player, HAND_RIGHT, Some(gid(SWORD)));
+    rt.set_hand(player, HAND_LEFT, Some(gid(SWORD)));
+    let snap = rt.snapshot();
+    let (mut copy, _) = runtime_over(common::social::world());
+    copy.restore(&snap);
+    assert_eq!(copy.inventory(player).hands, [Some(gid(SWORD)); 2]);
+    // A hostile one: a hand holding what is not carried (or not
+    // equipped), or one sword in both.
+    let mut bad = snap.clone();
+    for i in &mut bad.inventories {
+        if i.holder == player {
+            i.items.retain(|x| x.0 != gid(SWORD));
+            i.items.push((gid(SWORD), 1));
+            i.hands = [Some(gid(SWORD)), Some(gid(PERK))];
+        }
+    }
+    copy.restore(&bad);
+    assert_eq!(copy.inventory(player).hands, [Some(gid(SWORD)), None]);
+    for i in &mut bad.inventories {
+        if i.holder == player {
+            i.hands = [Some(gid(SWORD)), Some(gid(SWORD))];
+        }
+    }
+    copy.restore(&bad);
+    assert_eq!(copy.inventory(player).hands, [None, Some(gid(SWORD))]);
 }

@@ -1622,6 +1622,33 @@ impl Runtime {
         lock(&self.shared).set_equipped(holder, form, on)
     }
 
+    /// Puts `form` in `holder`'s hand (or empties it); see
+    /// [`crate::inventory::Inventory::hands`].
+    pub fn set_hand(
+        &mut self,
+        holder: GlobalFormId,
+        hand: usize,
+        form: Option<GlobalFormId>,
+    ) -> bool {
+        lock(&self.shared).set_hand(holder, hand, form)
+    }
+
+    /// What the game equipped an NPC with, by hand (its gear is not in
+    /// its inventory): scripts and conditions see it.
+    pub fn set_held(&mut self, actor: GlobalFormId, hands: [Option<GlobalFormId>; 2]) {
+        lock(&self.shared).set_held(actor, hands)
+    }
+
+    /// What `actor`'s hands hold (see [`crate::state::State::hands_of`]).
+    pub fn hands_of(&self, actor: GlobalFormId) -> [Option<GlobalFormId>; 2] {
+        lock(&self.shared).hands_of(actor)
+    }
+
+    /// `GetEquippedItemType(hand)` of `actor`.
+    pub fn equipped_item_type(&self, actor: GlobalFormId, hand: usize) -> i32 {
+        lock(&self.shared).equipped_item_type(actor, hand)
+    }
+
     /// What `holder` carries and has equipped.
     pub fn inventory(&self, holder: GlobalFormId) -> crate::inventory::Inventory {
         lock(&self.shared).inventory(holder)

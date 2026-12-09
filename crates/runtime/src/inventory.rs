@@ -29,7 +29,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use sky_loadorder::GlobalFormId;
+use sky_world::actors::ActorRecords;
 
+pub use crate::magic::{HAND_LEFT, HAND_RIGHT};
 use crate::state::State;
 
 /// Inventories kept at most.
@@ -55,6 +57,11 @@ pub struct Inventory {
     /// How many of an item are stolen (never 0, never more than
     /// `items` has).
     pub stolen: BTreeMap<GlobalFormId, u32>,
+    /// What each hand holds ([`HAND_LEFT`], [`HAND_RIGHT`]): an equipped
+    /// item, the same one in both only when there are two of it. Which
+    /// items go in a hand is the game's to decide. A weapon equipped in
+    /// no hand (an older save) is held in the right.
+    pub hands: [Option<GlobalFormId>; 2],
 }
 
 impl Inventory {
@@ -65,6 +72,7 @@ impl Inventory {
         items: impl IntoIterator<Item = (GlobalFormId, u32)>,
         equipped: impl IntoIterator<Item = GlobalFormId>,
         stolen: impl IntoIterator<Item = (GlobalFormId, u32)>,
+        hands: [Option<GlobalFormId>; 2],
     ) -> Inventory {
         let mut inv = Inventory::default();
         for (form, count) in items {
@@ -89,7 +97,28 @@ impl Inventory {
                 inv.stolen.remove(&form);
             }
         }
+        inv.hands = hands;
+        inv.fix_hands();
         inv
+    }
+
+    /// Empties the hands that hold what is not equipped, and the left
+    /// one when it holds the right one's item and there is one of it.
+    /// Returns whether a hand changed.
+    pub(crate) fn fix_hands(&mut self) -> bool {
+        let before = self.hands;
+        for h in &mut self.hands {
+            if h.is_some_and(|f| !self.equipped.contains(&f)) {
+                *h = None;
+            }
+        }
+        if let [Some(l), Some(r)] = self.hands
+            && l == r
+            && self.items.get(&l).copied().unwrap_or(0) < 2
+        {
+            self.hands[HAND_LEFT] = None;
+        }
+        self.hands != before
     }
 
     /// How many of `form` are stolen.
@@ -180,6 +209,9 @@ pub(crate) struct Inventories {
     /// For the game; not saved.
     pub(crate) notes: VecDeque<ItemNote>,
     pub(crate) equip_requests: VecDeque<(GlobalFormId, GlobalFormId, bool)>,
+    /// What the game says each NPC holds in its hands (its gear, which is
+    /// not in its inventory); not saved: the game says it again.
+    pub(crate) gear_hands: HashMap<GlobalFormId, [Option<GlobalFormId>; 2]>,
     /// Cells' owners, read once; not saved.
     pub(crate) cell_owners: HashMap<GlobalFormId, Option<GlobalFormId>>,
 }
@@ -299,6 +331,7 @@ impl State {
             inv.stolen.remove(&form);
             unequipped = inv.equipped.remove(&form);
         }
+        inv.fix_hands();
         if inv.items.is_empty() {
             all.by_holder.remove(&holder);
         }
@@ -392,6 +425,10 @@ impl State {
         } else {
             inv.equipped.remove(&form)
         };
+        let hands = inv.fix_hands();
+        if hands && !changed {
+            all.revision = next_revision();
+        }
         if changed {
             all.revision = next_revision();
             let item_ref = self.held_ref(holder, form);
@@ -403,6 +440,146 @@ impl State {
             });
         }
         true
+    }
+
+    /// Puts `form` in `holder`'s `hand` (equipping it), or empties the
+    /// hand (taking off what it held unless the other hand holds it
+    /// too). False when it does not carry it, or not two of it for both
+    /// hands, or for a hand that does not exist.
+    pub fn set_hand(
+        &mut self,
+        holder: GlobalFormId,
+        hand: usize,
+        form: Option<GlobalFormId>,
+    ) -> bool {
+        if hand > HAND_RIGHT {
+            return false;
+        }
+        let other = 1 - hand;
+        let Some(inv) = self.inventories.by_holder.get(&holder) else {
+            return form.is_none();
+        };
+        match form {
+            Some(f) => {
+                let have = inv.items.get(&f).copied().unwrap_or(0);
+                let need = if inv.hands[other] == Some(f) { 2 } else { 1 };
+                if have < need {
+                    return false;
+                }
+                let old = inv.hands[hand];
+                if let Some(inv) = self.inventories.by_holder.get_mut(&holder) {
+                    inv.hands[hand] = Some(f);
+                    self.inventories.revision = next_revision();
+                }
+                if let Some(o) = old.filter(|&o| o != f) {
+                    self.release(holder, o);
+                }
+                self.set_equipped(holder, f, true)
+            }
+            None => {
+                let Some(old) = inv.hands[hand] else {
+                    return true;
+                };
+                if let Some(inv) = self.inventories.by_holder.get_mut(&holder) {
+                    inv.hands[hand] = None;
+                    self.inventories.revision = next_revision();
+                }
+                self.release(holder, old);
+                true
+            }
+        }
+    }
+
+    /// What the game equipped `actor` with, by hand (an NPC's gear);
+    /// `[None; 2]` forgets it.
+    pub fn set_held(&mut self, actor: GlobalFormId, hands: [Option<GlobalFormId>; 2]) {
+        let held = &mut self.inventories.gear_hands;
+        if hands == [None; 2] {
+            held.remove(&actor);
+        } else if held.len() < MAX_HOLDERS || held.contains_key(&actor) {
+            held.insert(actor, hands);
+        }
+    }
+
+    /// What `actor`'s hands hold: its inventory's hands; else (an older
+    /// save, a script's `EquipItem`) a weapon it has equipped, in the
+    /// right; else what the game equipped it with.
+    pub fn hands_of(&self, actor: GlobalFormId) -> [Option<GlobalFormId>; 2] {
+        if let Some(inv) = self.inventories.by_holder.get(&actor) {
+            if inv.hands != [None; 2] {
+                return inv.hands;
+            }
+            let weapon =
+                inv.equipped.iter().copied().find(|&f| {
+                    matches!(self.world.form(f), Some(sky_world::actors::Form::Weapon(_)))
+                });
+            if weapon.is_some() {
+                return [None, weapon];
+            }
+        }
+        self.inventories
+            .gear_hands
+            .get(&actor)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// `GetEquippedItemType(hand)` (0 left, 1 right): 0 nothing, 1 sword,
+    /// 2 dagger, 3 war axe, 4 mace, 5 greatsword, 6 battleaxe or
+    /// warhammer, 7 bow, 8 staff, 9 spell, 10 shield, 11 torch, 12
+    /// crossbow (the CK wiki). An empty left hand beside a shield worn
+    /// holds the shield.
+    pub fn equipped_item_type(&mut self, actor: GlobalFormId, hand: usize) -> i32 {
+        use sky_world::actors::{Form, SHIELD_SLOT};
+        if hand > HAND_RIGHT {
+            return 0;
+        }
+        if let Some(f) = self.hands_of(actor)[hand] {
+            match self.world.form(f) {
+                Some(Form::Weapon(w)) => {
+                    return match w.animation_type {
+                        t @ 0..=8 => i32::from(t),
+                        9 => 12,
+                        _ => 0,
+                    };
+                }
+                Some(Form::Armor(a)) if a.slots & SHIELD_SLOT != 0 => return 10,
+                _ => {}
+            }
+            if self
+                .world
+                .item_info(f)
+                .is_some_and(|i| i.kind == sky_world::items::ItemType::Light)
+            {
+                return 11;
+            }
+        }
+        if self.equipped_spell(actor, hand).is_some() {
+            return 9;
+        }
+        if hand == HAND_LEFT {
+            let shield = self.inventories.by_holder.get(&actor).is_some_and(|inv| {
+                inv.equipped.iter().any(|&f| {
+                    matches!(self.world.form(f), Some(Form::Armor(a)) if a.slots & SHIELD_SLOT != 0)
+                })
+            });
+            if shield {
+                return 10;
+            }
+        }
+        0
+    }
+
+    /// Takes `form` off `holder` unless a hand still holds it.
+    fn release(&mut self, holder: GlobalFormId, form: GlobalFormId) {
+        let held = self
+            .inventories
+            .by_holder
+            .get(&holder)
+            .is_some_and(|i| i.hands.contains(&Some(form)));
+        if !held {
+            self.set_equipped(holder, form, false);
+        }
     }
 
     /// The inventory of `holder` (empty when it has none).
