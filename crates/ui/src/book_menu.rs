@@ -1,0 +1,486 @@
+//! The book menu: the bottom bar (`interface/bookmenu.swf`) and the page
+//! renderer (`interface/book.swf`). The book itself is not in either
+//! movie: the game draws the book or note model and puts the rendered
+//! pages on it (`sky_game::books`).
+//!
+//! `bookmenu.swf` (1280×720) is the bar alone. Its root has
+//! `InitExtensions()`, which registers the `GameDelegate` callbacks
+//! `ShowTakeButton(show, steal)` (`$Take` or `$Steal`) and
+//! `UpdateTurnPagesButton(buttonId)`, and `SetPlatform(platform, ps3)`.
+//!
+//! `book.swf` (300×475) is one page. Its root clip `BookMenu_mc`, a
+//! `BookMenu`, registers `SetBookText(text, isNote)`, `TurnPage(delta)`
+//! and `PrepForClose()`. `SetBookText` puts the book's HTML in a hidden
+//! reference field and paginates it on an interval with Scaleform's
+//! line extensions (`numLines`, `getLineOffset`, `getCharBoundaries`,
+//! `getLineIndexAtPoint`): a page ends where the next line would not
+//! fit or at a line that starts with `[pagebreak]`, and the next starts
+//! on the line after. A note has one page. Each page is then a copy of
+//! the reference field cut down with `replaceText` to its lines,
+//! between `getLineOffset(getLineIndexAtPoint(0, pageTop))` and the
+//! same at its bottom; `ShowPageAtOffset(k)` shows page `left + k`.
+//!
+//! Ruffle has none of those line extensions, so the vanilla pagination
+//! finds no lines and every page comes out empty. [`BookPages`] stops
+//! its interval and lays the pages out itself, with the player as the
+//! judge of what fits: the reference field, held at the page's height,
+//! gets the candidate page's text and fits when it does not scroll
+//! (`maxscroll` 1). The page tops it then gives the movie are line
+//! numbers into a table of the pages' character offsets, which the
+//! bridge's `getLineOffset`/`getLineIndexAtPoint` read
+//! ([`crate::bridge::LINES`]); the movie's own `UpdatePages`,
+//! `CreateDisplayPage`, `TurnPage` and `ShowPageAtOffset` then run
+//! unchanged.
+//!
+//! Ruffle also lays out no `<img>`: the pictures some books show
+//! (`img://Textures/Interface/Books/…`) are missing.
+
+use crate::bridge::LINES;
+use crate::menu::{Menu, UiKey, Value};
+
+const BAR: &str = "_root";
+const PAGES: &str = "_root.BookMenu_mc";
+const REFERENCE: &str = "_root.BookMenu_mc.ReferenceTextField";
+/// The text that ends a page where it starts a line.
+pub const PAGE_BREAK: &str = "[pagebreak]";
+
+fn num(n: impl Into<f64>) -> Value {
+    Value::Number(n.into())
+}
+
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => Some(*n),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+/// What the player did in the book menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookEvent {
+    /// Turn `delta` pages (−1 back, 1 forward).
+    Turn(i32),
+    /// Take (or steal) the book.
+    Take,
+    /// Close the book (Tab or Escape).
+    Close,
+}
+
+/// The book menu's bottom bar (`bookmenu.swf`).
+pub struct BookMenu {
+    menu: Menu,
+    open: bool,
+    initialized: bool,
+    take: bool,
+    events: Vec<BookEvent>,
+    drawn: Option<std::time::Instant>,
+}
+
+impl BookMenu {
+    pub fn new(menu: Menu) -> BookMenu {
+        BookMenu {
+            menu,
+            open: false,
+            initialized: false,
+            take: false,
+            events: Vec::new(),
+            drawn: None,
+        }
+    }
+
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        &mut self.menu
+    }
+
+    /// Whether the menu is up.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Opens the bar. `take` is `None` for a book already carried (no
+    /// Take button), `Some(steal)` for one in the world or a container,
+    /// labelled `$Steal` when taking it is theft.
+    pub fn open(&mut self, take: Option<bool>) {
+        if !self.initialized {
+            self.menu.invoke(&format!("{BAR}.InitExtensions"), &[]);
+            self.menu
+                .invoke(&format!("{BAR}.SetPlatform"), &[num(0), false.into()]);
+            self.initialized = true;
+        }
+        self.menu.set(&format!("{BAR}._visible"), true.into());
+        self.open = true;
+        self.drawn = None;
+        self.events.clear();
+        self.set_take(take);
+    }
+
+    /// Shows or hides the Take button (`Some(steal)` shows it).
+    pub fn set_take(&mut self, take: Option<bool>) {
+        self.take = take.is_some();
+        self.menu.delegate(
+            "ShowTakeButton",
+            &[take.is_some().into(), take.unwrap_or(false).into()],
+        );
+    }
+
+    /// Closes the menu.
+    pub fn close(&mut self) {
+        if self.open {
+            self.open = false;
+            self.menu.set(&format!("{BAR}._visible"), false.into());
+        }
+    }
+
+    /// Runs the movie; call once per frame.
+    pub fn update(&mut self, dt: std::time::Duration) {
+        if self.open {
+            self.menu.advance(dt);
+            self.menu.take_calls();
+        }
+    }
+
+    /// Draws the bar (nothing when closed), at most at the movie's frame
+    /// rate.
+    pub fn render(&mut self) {
+        if !self.open {
+            return;
+        }
+        let interval = std::time::Duration::from_secs_f64(1.0 / self.menu.frame_rate().max(1.0));
+        if self.drawn.is_some_and(|t| t.elapsed() < interval) {
+            return;
+        }
+        self.drawn = Some(std::time::Instant::now());
+        self.menu.render();
+    }
+
+    /// A key while the book is open: the left and right arrows (and A,
+    /// D) turn the pages, E takes the book when it can be taken, Tab and
+    /// Escape close it.
+    pub fn key(&mut self, key: UiKey, down: bool) {
+        if !self.open || !down {
+            return;
+        }
+        let event = match key {
+            UiKey::Left | UiKey::Letter('a') => BookEvent::Turn(-1),
+            UiKey::Right | UiKey::Letter('d') => BookEvent::Turn(1),
+            UiKey::Letter('e') | UiKey::Enter if self.take => BookEvent::Take,
+            UiKey::Tab | UiKey::Escape => BookEvent::Close,
+            _ => return,
+        };
+        self.events.push(event);
+    }
+
+    /// What the player did since the last take.
+    pub fn take_events(&mut self) -> Vec<BookEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+/// The book's pages (`book.swf`), one shown at a time.
+pub struct BookPages {
+    menu: Menu,
+    pages: Vec<(usize, usize)>,
+    note: bool,
+}
+
+impl BookPages {
+    /// The movie loaded fresh for one book (the movie keeps the pages it
+    /// made, so a new book takes a new movie).
+    pub fn new(menu: Menu) -> BookPages {
+        BookPages {
+            menu,
+            pages: Vec::new(),
+            note: false,
+        }
+    }
+
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        &mut self.menu
+    }
+
+    /// Whether the text is a note's (one page).
+    pub fn is_note(&self) -> bool {
+        self.note
+    }
+
+    /// Gives the movie the book's text (its `DESC`, HTML) and lays out
+    /// the pages; returns how many there are.
+    pub fn set_text(&mut self, html: &str, note: bool) -> usize {
+        self.note = note;
+        self.menu
+            .delegate("SetBookText", &[Value::String(html.into()), note.into()]);
+        // The movie's own pagination finds no lines in Ruffle: stop it.
+        let interval = self.menu.get(&format!("{PAGES}.iPaginationIndex"));
+        self.menu.invoke("_global.clearInterval", &[interval]);
+        self.menu.set(&format!("{PAGES}.iPaginationIndex"), num(-1));
+
+        let text = match self.menu.get(&format!("{REFERENCE}.text")) {
+            Value::String(s) => s,
+            _ => String::new(),
+        };
+        let text: Vec<u16> = text.encode_utf16().collect();
+        self.pages = if note {
+            vec![(0, text.len())]
+        } else {
+            let full = self.menu.get(&format!("{REFERENCE}.htmlText"));
+            let height = self.menu.get(&format!("{PAGES}.iMaxPageHeight"));
+            self.menu.set(
+                &format!("{REFERENCE}.autoSize"),
+                Value::String("none".into()),
+            );
+            self.menu.set(&format!("{REFERENCE}._height"), height);
+            let pages = paginate(&text, |s, e| self.fits(&full, s, e));
+            self.menu.set(&format!("{REFERENCE}.htmlText"), full);
+            pages
+        };
+
+        let info = (0..self.pages.len())
+            .map(|k| {
+                Value::Object(
+                    [
+                        ("pageTop".to_string(), num(2.0 * k as f64)),
+                        ("pageHeight".to_string(), num(1)),
+                    ]
+                    .into(),
+                )
+            })
+            .collect();
+        self.menu
+            .set(&format!("{PAGES}.PageInfoA"), Value::List(info));
+        let lines = self
+            .pages
+            .iter()
+            .flat_map(|&(s, e)| [num(s as f64), num(e as f64)])
+            .collect();
+        self.menu
+            .set(&format!("{REFERENCE}.{LINES}"), Value::List(lines));
+        self.menu.invoke(&format!("{PAGES}.UpdatePages"), &[]);
+        self.pages.len()
+    }
+
+    /// Whether the text from `s` to `e` (UTF-16 offsets) fits one page.
+    fn fits(&mut self, full: &Value, s: usize, e: usize) -> bool {
+        self.menu
+            .set(&format!("{REFERENCE}.htmlText"), full.clone());
+        let length = number(&self.menu.get(&format!("{REFERENCE}.length"))).unwrap_or(0.0);
+        let replace = format!("{REFERENCE}.replaceText");
+        if (e as f64) < length {
+            self.menu.invoke(
+                &replace,
+                &[num(e as f64), num(length), Value::String(String::new())],
+            );
+        }
+        if s > 0 {
+            self.menu.invoke(
+                &replace,
+                &[num(0), num(s as f64), Value::String(String::new())],
+            );
+        }
+        number(&self.menu.get(&format!("{REFERENCE}.maxscroll"))).is_none_or(|m| m <= 1.0)
+    }
+
+    /// The pages laid out, as UTF-16 offsets into the text.
+    pub fn pages(&self) -> &[(usize, usize)] {
+        &self.pages
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// The page on the left (the first shown).
+    pub fn left_page(&mut self) -> usize {
+        number(&self.menu.get(&format!("{PAGES}.iLeftPageNumber")))
+            .map_or(0, |n| n.max(0.0) as usize)
+    }
+
+    /// Turns `delta` pages (2 a spread for a book); false when there
+    /// are none that way.
+    pub fn turn(&mut self, delta: i32) -> bool {
+        matches!(
+            self.menu
+                .invoke(&format!("{PAGES}.TurnPage"), &[num(delta)]),
+            Value::Bool(true)
+        )
+    }
+
+    /// Shows page `left + offset` alone, for drawing it.
+    pub fn show(&mut self, offset: usize) {
+        self.menu
+            .invoke(&format!("{PAGES}.ShowPageAtOffset"), &[num(offset as f64)]);
+    }
+
+    /// The text of the page shown at `left + offset` (tests).
+    pub fn page_text(&mut self, offset: usize) -> Option<String> {
+        let want = self.left_page() + offset;
+        let count = number(&self.menu.get(&format!("{PAGES}.BookPages.length")))? as usize;
+        (0..count).find_map(|i| {
+            let page = format!("{PAGES}.BookPages.{i}");
+            let n = number(&self.menu.get(&format!("{page}.pageNum")))?;
+            (n as usize == want).then(|| {
+                match self.menu.get(&format!("{page}.PageTextField.text")) {
+                    Value::String(s) => s,
+                    _ => String::new(),
+                }
+            })
+        })
+    }
+
+    /// Before the menu closes (the movie's own bookkeeping).
+    pub fn prep_for_close(&mut self) {
+        self.menu.delegate("PrepForClose", &[]);
+    }
+
+    /// Runs the movie.
+    pub fn update(&mut self, dt: std::time::Duration) {
+        self.menu.advance(dt);
+        self.menu.take_calls();
+    }
+
+    /// Draws the page shown.
+    pub fn render(&mut self) {
+        self.menu.render();
+    }
+}
+
+fn is_space(c: u16) -> bool {
+    matches!(c, 0x20 | 0x09 | 0x0a | 0x0d | 0xa0)
+}
+
+/// Lays `text` (UTF-16) out into pages, as `[start, end)` offsets, with
+/// `fits(start, end)` judging whether a page holds that much.
+///
+/// A line that starts with [`PAGE_BREAK`] ends a page where it starts
+/// (an empty page when it is the page's first) and the next page starts
+/// on the line after; a trailing break opens no page. Otherwise a page
+/// takes all the words that fit, ending after the whitespace of the
+/// last (judged without it, so a line's end does not count as another
+/// line), and a word longer than a page gets one to itself.
+pub fn paginate(text: &[u16], mut fits: impl FnMut(usize, usize) -> bool) -> Vec<(usize, usize)> {
+    let tag: Vec<u16> = PAGE_BREAK.encode_utf16().collect();
+    // The stretches between breaks.
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + tag.len() <= text.len() {
+        let line_start = i == 0 || matches!(text[i - 1], 0x0a | 0x0d);
+        if line_start && text[i..i + tag.len()] == tag[..] {
+            parts.push((start, i));
+            i += tag.len();
+            if matches!(text.get(i), Some(0x0a | 0x0d)) {
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    let last = (start, text.len());
+    if parts.is_empty() || text[start..].iter().any(|&c| !is_space(c)) {
+        parts.push(last);
+    }
+
+    let trim = |e: usize, s: usize| {
+        let mut e = e;
+        while e > s && is_space(text[e - 1]) {
+            e -= 1;
+        }
+        e
+    };
+    let mut pages = Vec::new();
+    for (mut s, end) in parts {
+        loop {
+            if s >= end || trim(end, s) == s || fits(s, trim(end, s)) {
+                pages.push((s, end.max(s)));
+                break;
+            }
+            // Word ends: positions after whitespace, before `end`.
+            let ends: Vec<usize> = (s + 1..end)
+                .filter(|&b| is_space(text[b - 1]) && !is_space(text[b]))
+                .collect();
+            // The last end that fits (fitting is monotonic in the end).
+            let (mut lo, mut hi) = (0, ends.len());
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if fits(s, trim(ends[mid], s)) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let e = if lo > 0 {
+                ends[lo - 1]
+            } else {
+                ends.first().copied().unwrap_or(end)
+            };
+            pages.push((s, e));
+            if e >= end {
+                break;
+            }
+            s = e;
+        }
+    }
+    pages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    fn texts(text: &str, pages: &[(usize, usize)]) -> Vec<String> {
+        let t = u(text);
+        pages
+            .iter()
+            .map(|&(s, e)| String::from_utf16_lossy(&t[s..e]))
+            .collect()
+    }
+
+    /// A page holds `n` characters (whitespace included).
+    fn holds(n: usize) -> impl FnMut(usize, usize) -> bool {
+        move |s, e| e - s <= n
+    }
+
+    #[test]
+    fn a_break_ends_a_page_and_one_first_leaves_it_empty() {
+        let text = "[pagebreak]\rTitle\rBy someone\r[pagebreak]\rOnce upon a time";
+        let pages = paginate(&u(text), holds(100));
+        assert_eq!(
+            texts(text, &pages),
+            ["", "Title\rBy someone\r", "Once upon a time"]
+        );
+    }
+
+    #[test]
+    fn a_page_takes_the_words_that_fit() {
+        let text = "one two three four five";
+        let pages = paginate(&u(text), holds(9));
+        assert_eq!(texts(text, &pages), ["one two ", "three ", "four five"]);
+    }
+
+    #[test]
+    fn a_word_longer_than_a_page_gets_one_and_a_trailing_break_none() {
+        let text = "abcdefghij kl\r[pagebreak]\r";
+        let pages = paginate(&u(text), holds(4));
+        assert_eq!(texts(text, &pages), ["abcdefghij ", "kl\r"]);
+        assert_eq!(paginate(&u(""), holds(4)), [(0, 0)]);
+    }
+
+    #[test]
+    fn a_break_inside_a_line_is_text() {
+        let text = "see [pagebreak] here";
+        assert_eq!(paginate(&u(text), holds(100)), [(0, text.len())]);
+    }
+}

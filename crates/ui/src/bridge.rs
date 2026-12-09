@@ -224,6 +224,38 @@ fn text_field_extensions(a: &mut Asm) {
         .push_str("addProperty")
         .op(CALL_METHOD)
         .op(POP);
+    line_extensions(a);
+}
+
+/// The text field member holding the character offsets the host laid
+/// the lines out at (see [`line_extensions`]).
+pub const LINES: &str = "__skyforge_lines";
+
+/// Scaleform's `getLineOffset(line)` and `getLineIndexAtPoint(x, y)`,
+/// which a Flash player lacks, answered from a table the host lays out
+/// instead: `getLineIndexAtPoint` takes `y` as the line's index and
+/// `getLineOffset(i)` reads `this.__skyforge_lines[i]`. The book's page
+/// renderer cuts its pages with them ([`crate::book_menu`]); the host
+/// sets the table and the page tops it asks about.
+fn line_extensions(a: &mut Asm) {
+    // getLineOffset = function (i) { return this.__skyforge_lines[i]; }
+    let mut offset = Asm::default();
+    this_member(&mut offset, LINES);
+    offset.var("i").op(GET_MEMBER).op(RETURN);
+    // getLineIndexAtPoint = function (x, y) { return y; }
+    let mut index = Asm::default();
+    index.var("y").op(RETURN);
+    for (name, params, body) in [
+        ("getLineOffset", &["i"][..], offset.0),
+        ("getLineIndexAtPoint", &["x", "y"][..], index.0),
+    ] {
+        a.var("TextField")
+            .push_str("prototype")
+            .op(GET_MEMBER)
+            .push_str(name)
+            .function(params, &body)
+            .op(SET_MEMBER);
+    }
 }
 
 /// `var s = this.__proto__; this.__proto__ = _global.<NATIVE_PROTO>;`:
