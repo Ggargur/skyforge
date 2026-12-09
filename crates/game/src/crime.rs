@@ -19,8 +19,8 @@
 //!   after [`ARREST_WAIT`] seconds is given up, as is one whose guard or
 //!   the player dies or whose guard is disabled; a load ends it
 //!   ([`Law::loaded`]). The guard asks again later. Paid or served, the faction's actors
-//!   stop fighting the player; jail puts it at the faction's jail marker
-//!   ([`LawEvent::Jail`]).
+//!   stop fighting the player; jail takes it through the faction's jail
+//!   marker into the jail cell, as a load door would ([`LawEvent::Jail`]).
 //!   TODO(unverified): jail takes no time, no skill progress and no
 //!   items; stolen goods are tracked ([`crate::items`]) but not taken
 //!   away.
@@ -30,6 +30,8 @@ use sky_runtime::Runtime;
 use sky_runtime::crime::{CrimeEvent, CrimeKind};
 
 use crate::combat::Combat;
+use crate::names::Names;
+use sky_world::World;
 
 /// Seconds a witness has the trespassing player detected before it is
 /// reported.
@@ -46,13 +48,93 @@ pub enum LawEvent {
         guard: GlobalFormId,
         faction: GlobalFormId,
     },
-    /// The player goes to the jail marker (when the faction has one).
+    /// The player goes to jail: through the faction's jail marker into
+    /// its jail (`arrival`, when the faction has a marker; see
+    /// [`CrimeEvent::Jailed`]).
     Jail {
         faction: GlobalFormId,
         marker: Option<GlobalFormId>,
+        arrival: Option<sky_runtime::Teleport>,
     },
+    /// For the HUD ([`CrimeTexts::text`]).
+    Notice(Notice),
     /// For the log.
     Note(String),
+}
+
+/// A bounty change the HUD announces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// A crime was seen: `gold` added to the bounty with `faction`.
+    BountyAdded { faction: GlobalFormId, gold: u32 },
+    /// The last witness of a crime died: its gold came off.
+    WitnessKilled { faction: GlobalFormId, gold: u32 },
+}
+
+impl Notice {
+    /// The crime faction it is about.
+    pub fn faction(&self) -> GlobalFormId {
+        match *self {
+            Notice::BountyAdded { faction, .. } | Notice::WitnessKilled { faction, .. } => faction,
+        }
+    }
+}
+
+/// The game settings the bounty notices are made of: the gold, then
+/// `sAddCrimeGold` and the crime faction's name ("5 bounty added to
+/// Whiterun"); `sWitnessKilled` before the gold and `sRemoveCrimeGold`
+/// ("Last witness killed. 5 bounty removed from Whiterun").
+/// TODO(unverified): the order the original puts the parts in; the
+/// settings read as parts of these sentences.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrimeTexts {
+    pub added: String,
+    pub removed: String,
+    pub witness_killed: String,
+}
+
+impl Default for CrimeTexts {
+    /// The English masters' values.
+    fn default() -> Self {
+        CrimeTexts {
+            added: "bounty added to".into(),
+            removed: "bounty removed from".into(),
+            witness_killed: "Last witness killed.".into(),
+        }
+    }
+}
+
+impl CrimeTexts {
+    /// The settings of the load order (in the player's language); the
+    /// English masters' for those it does not set. Reads the settings:
+    /// call once.
+    pub fn read(names: &Names, world: &World<'_>) -> CrimeTexts {
+        let mut t = names
+            .setting_texts(
+                world,
+                &["sAddCrimeGold", "sRemoveCrimeGold", "sWitnessKilled"],
+            )
+            .into_iter();
+        let d = CrimeTexts::default();
+        let mut next = |fallback: String| t.next().flatten().unwrap_or(fallback);
+        CrimeTexts {
+            added: next(d.added),
+            removed: next(d.removed),
+            witness_killed: next(d.witness_killed),
+        }
+    }
+
+    /// What the HUD shows for `notice`; `faction` is the crime faction's
+    /// name (`FULL`), which ends the sentence when it has one.
+    pub fn text(&self, notice: &Notice, faction: Option<&str>) -> String {
+        let to = faction.map_or(String::new(), |f| format!(" {f}"));
+        match *notice {
+            Notice::BountyAdded { gold, .. } => format!("{gold} {}{to}", self.added),
+            Notice::WitnessKilled { gold, .. } => {
+                format!("{} {gold} {}{to}", self.witness_killed, self.removed)
+            }
+        }
+    }
 }
 
 /// The law's state between frames.
@@ -166,16 +248,22 @@ impl Law {
                     faction,
                     gold,
                     victim,
-                } => out.push(LawEvent::Note(format!(
-                    "{kind:?}{}: {gold} bounty with {:08x} (now {})",
-                    victim.map_or(String::new(), |v| format!(" of {:08x}", v.local_id())),
-                    faction.local_id(),
-                    rt.crime_gold(faction).total()
-                ))),
-                CrimeEvent::WitnessesGone { faction, gold } => out.push(LawEvent::Note(format!(
-                    "the last witness is dead: {gold} off the bounty with {:08x}",
-                    faction.local_id()
-                ))),
+                } => {
+                    out.push(LawEvent::Notice(Notice::BountyAdded { faction, gold }));
+                    out.push(LawEvent::Note(format!(
+                        "{kind:?}{}: {gold} bounty with {:08x} (now {})",
+                        victim.map_or(String::new(), |v| format!(" of {:08x}", v.local_id())),
+                        faction.local_id(),
+                        rt.crime_gold(faction).total()
+                    )));
+                }
+                CrimeEvent::WitnessesGone { faction, gold } => {
+                    out.push(LawEvent::Notice(Notice::WitnessKilled { faction, gold }));
+                    out.push(LawEvent::Note(format!(
+                        "the last witness is dead: {gold} off the bounty with {:08x}",
+                        faction.local_id()
+                    )));
+                }
                 CrimeEvent::Paid { faction, gold } => {
                     combat.crime_settled(rt, faction);
                     out.push(LawEvent::Note(format!(
@@ -183,9 +271,17 @@ impl Law {
                         faction.local_id()
                     )));
                 }
-                CrimeEvent::Jailed { faction, marker } => {
+                CrimeEvent::Jailed {
+                    faction,
+                    marker,
+                    arrival,
+                } => {
                     combat.crime_settled(rt, faction);
-                    out.push(LawEvent::Jail { faction, marker });
+                    out.push(LawEvent::Jail {
+                        faction,
+                        marker,
+                        arrival,
+                    });
                 }
                 CrimeEvent::Resisted { faction } => out.push(LawEvent::Note(format!(
                     "resisting arrest by {:08x}",
@@ -239,6 +335,31 @@ pub fn light_on_player(exterior: bool, hour: f32, torch: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounty_notices_read_as_vanilla_with_the_factions_name() {
+        let t = CrimeTexts::default();
+        let f = GlobalFormId::new(0, 0x267EA);
+        let added = Notice::BountyAdded {
+            faction: f,
+            gold: 5,
+        };
+        assert_eq!(
+            t.text(&added, Some("Whiterun")),
+            "5 bounty added to Whiterun"
+        );
+        let gone = Notice::WitnessKilled {
+            faction: f,
+            gold: 5,
+        };
+        assert_eq!(
+            t.text(&gone, Some("Whiterun")),
+            "Last witness killed. 5 bounty removed from Whiterun"
+        );
+        // No editor id stands in for a missing name.
+        assert_eq!(t.text(&added, None), "5 bounty added to");
+        assert_eq!(gone.faction(), f);
+    }
 
     #[test]
     fn the_light_follows_the_hour_and_the_torch() {

@@ -157,6 +157,11 @@ pub const SUPPORT_REACH: f32 = 8.0;
 /// How often (steps) a body slower than the settling speeds looks ahead
 /// for placed bodies to wake ([`CollisionWorld::step`]).
 const SLOW_WAKE_STEPS: u64 = 4;
+
+/// References removed at once past which what rests on them is not woken
+/// ([`CollisionWorld::remove_references`]): that is a cell unloading, not
+/// a script or the player taking a few away.
+pub const MAX_SUPPORT_WAKE: usize = 64;
 /// Placed bodies [`CollisionWorld::activate_all`] wakes per step at most,
 /// nearest the focus first: a whole room knocked loose at once would
 /// otherwise cost its first steps all together. TODO(unverified): a
@@ -980,12 +985,21 @@ impl CollisionWorld {
 
     /// Removes the instances `keys` (references added with
     /// [`CollisionWorld::add_reference`]); returns the keys of those that
-    /// were simulated bodies.
+    /// were simulated bodies. The placed bodies of other references that
+    /// rested on or touched them wake (an item taken from under others),
+    /// unless more than [`MAX_SUPPORT_WAKE`] references go at once (a
+    /// cell unloading).
     pub fn remove_references(&mut self, keys: &[u64]) -> Vec<u64> {
         if !keys.iter().any(|k| self.by_key.contains_key(k)) {
             return Vec::new();
         }
         let keys: HashSet<u64> = keys.iter().copied().collect();
+        // A cell unloading takes what rests on its references with it.
+        let wake = if keys.len() <= MAX_SUPPORT_WAKE {
+            self.supported_by(&keys)
+        } else {
+            Vec::new()
+        };
         let mut entries = std::mem::take(&mut self.entries);
         let mut bodies = Vec::new();
         entries.retain_mut(|e| {
@@ -998,7 +1012,76 @@ impl CollisionWorld {
         });
         self.entries = entries;
         self.reindex();
+        for h in wake {
+            match self.physics.bodies.get_mut(h) {
+                Some(b) if b.is_fixed() => self.activate_handle(h),
+                Some(b) => b.wake_up(true),
+                None => {}
+            }
+        }
         bodies
+    }
+
+    /// The placed bodies of other references that touch the solid
+    /// collision of the references `keys` or rest on it (up to
+    /// [`SUPPORT_REACH`] above it): what has to wake when those go, as a
+    /// wedge of cheese falls once the wheel under it is taken.
+    fn supported_by(&self, keys: &HashSet<u64>) -> Vec<RigidBodyHandle> {
+        let margin = to_havok(WAKE_MARGIN);
+        let reach = to_havok(SUPPORT_REACH);
+        let mut colliders: Vec<ColliderHandle> = Vec::new();
+        for k in keys {
+            let Some(e) = self.by_key.get(k).and_then(|&i| self.entries.get(i)) else {
+                continue;
+            };
+            colliders.extend(&e.handles);
+            for &b in &e.bodies {
+                if let Some(b) = self.physics.bodies.get(b) {
+                    colliders.extend(b.colliders());
+                }
+            }
+        }
+        let filter = QueryFilter::default()
+            .exclude_sensors()
+            .predicate(&is_enabled);
+        let mut wake = Vec::new();
+        for c in colliders {
+            let Some(mine) = self.physics.colliders.get(c) else {
+                continue;
+            };
+            if mine.is_sensor() || !mine.is_enabled() {
+                continue;
+            }
+            let mut aabb = mine.compute_aabb().loosened(margin);
+            aabb.maxs.z += reach;
+            for (_, other) in self.physics.intersect_aabb_conservative(aabb, filter) {
+                let Some(parent) = other.parent() else {
+                    continue;
+                };
+                let placed = u64::try_from(other.user_data).ok().and_then(|id| {
+                    self.bodies
+                        .get(&id)
+                        .filter(|d| d.handle == parent && !keys.contains(&d.key))
+                });
+                if placed.is_none() || !mine.collision_groups().test(other.collision_groups()) {
+                    continue;
+                }
+                let probe = reach.max(margin);
+                let near = contact(
+                    mine.position(),
+                    mine.shape(),
+                    other.position(),
+                    other.shape(),
+                    probe,
+                );
+                if matches!(near, Ok(Some(ct)) if ct.dist <= margin || ct.normal1.z > 0.7) {
+                    wake.push(parent);
+                }
+            }
+        }
+        wake.sort_unstable_by_key(|h| h.into_raw_parts());
+        wake.dedup();
+        wake
     }
 
     /// Turns the collision of the instance `key` (fixed colliders and
@@ -2856,6 +2939,28 @@ mod tests {
         assert!(!seen.contains_key(&3), "the far one is untouched");
         let promoted: Vec<u64> = w.take_promoted().iter().map(|p| p.key).collect();
         assert!(promoted.contains(&1) && promoted.contains(&2));
+    }
+
+    #[test]
+    fn taking_a_reference_away_wakes_what_rests_on_it() {
+        let mut w = world();
+        // No floor: a cheese wheel (1) held as placed, a wedge (2) resting
+        // on it, another (3) touching its side, and one far away (4).
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 535.6));
+        w.add_reference(3, "meshes/clutter.nif", at(35.5, 0.0, 500.0));
+        w.add_reference(4, "meshes/clutter.nif", at(3000.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 5);
+        assert!(w.take_pose_updates(1.0).is_empty(), "all held as placed");
+        // The player picks the wheel up.
+        w.remove_references(&[1]);
+        steps(&mut w, 30);
+        let ups = w.take_pose_updates(1.0);
+        let z = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.position.z);
+        assert!(z(2).is_some_and(|z| z < 530.0), "the wedge fell: {ups:?}");
+        assert!(z(3).is_some(), "the one beside it woke: {ups:?}");
+        assert!(z(4).is_none(), "the far one was not woken");
     }
 
     #[test]

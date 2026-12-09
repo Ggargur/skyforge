@@ -66,7 +66,10 @@ than 128 awake, the slow ones farthest from the player are put to sleep, but a
 moving body is never frozen.
 
 **Waking.** Wake looks along the swept motion of the step, so a fast body
-wakes what it is about to hit.
+wakes what it is about to hit. A reference taken out of the world (an item
+picked up, a reference a script disables) wakes the bodies resting on it or
+touching it, so the cheese wedges on a wheel fall when the wheel is taken.
+A cell unloading (more than 64 references at once) wakes nothing.
 
 ## Constraints
 

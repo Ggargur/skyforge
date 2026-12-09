@@ -9,6 +9,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, MemorySource};
 use sky_records::perk::entry_point as ep;
 use sky_runtime::Runtime;
+use sky_runtime::crime::CrimeEvent;
 use sky_world::World;
 
 const MASTERS: [&str; 5] = [
@@ -193,6 +194,57 @@ fn the_holds_crime_factions() {
     assert!(rt.mod_crime_gold(whiterun, 40, true));
     assert_eq!(rt.crime_gold(whiterun).total(), 40);
     assert_eq!(rt.data_errors(), Vec::<String>::new());
+}
+
+/// #143: jail by Whiterun's guards goes through the faction's (exterior)
+/// prison marker into its jail, the Dragonsreach dungeon, at the prison
+/// marker there, not to the exterior marker's coordinates.
+#[test]
+#[ignore]
+fn whiterun_jail_is_the_dragonsreach_dungeon() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        MemorySource::default(),
+        MemoryLog::default(),
+    );
+    let whiterun = rt.find_faction("CrimeFactionWhiterun").expect("faction");
+    rt.send_player_to_jail(whiterun);
+    let events = rt.take_crime_events();
+    let Some(CrimeEvent::Jailed {
+        marker: Some(marker),
+        arrival: Some(t),
+        ..
+    }) = events.last().cloned()
+    else {
+        panic!("no jail: {events:?}");
+    };
+    let dungeon = world
+        .interior("WhiterunDragonsreachBasement")
+        .expect("the dungeon")
+        .id;
+    eprintln!("jail marker {marker:?}, arrival {t:?}, dungeon {dungeon:?}");
+    // The faction's marker is outside, in an exterior cell; the arrival
+    // is in the dungeon.
+    let outside = world.reference_cell(marker).expect("placed");
+    assert!(matches!(
+        world.cell_space(outside),
+        Some(sky_world::CellSpace::Exterior { .. })
+    ));
+    assert_eq!(t.door, marker);
+    assert_eq!(world.reference_cell(t.destination), Some(dungeon));
+    assert_eq!(
+        world.cell_space(dungeon),
+        Some(sky_world::CellSpace::Interior)
+    );
+    // At the prison marker in the cell (WhiterunPrisonMarker).
+    let at = rt.placement(t.destination).expect("prison marker").position;
+    let d = (0..3).map(|i| (at[i] - t.position[i]).powi(2)).sum::<f32>();
+    assert!(d.sqrt() < 128.0, "{at:?} vs {:?}", t.position);
 }
 
 /// Trespass by the cells' records and the doors' locks: an inn is a

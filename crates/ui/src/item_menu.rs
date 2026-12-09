@@ -365,9 +365,12 @@ impl ItemMenu {
             self.initialized = true;
         } else {
             // The movie stays loaded between openings: back to the
-            // category list, faded in.
+            // category list, faded in (a menu closed without its fade is
+            // still faded in).
             self.menu.set(&format!("{ROOT}.bMenuClosing"), false.into());
-            self.menu.invoke(&format!("{ROOT}.ToggleMenuFade"), &[]);
+            if self.menu.get(&format!("{ROOT}.bFadedIn")) != Value::Bool(true) {
+                self.menu.invoke(&format!("{ROOT}.ToggleMenuFade"), &[]);
+            }
             self.menu
                 .invoke(&format!("{LISTS}.ShowCategoriesList"), &[false.into()]);
         }
@@ -541,12 +544,20 @@ impl ItemMenu {
             .invoke(&format!("{ROOT}.UpdateItemCardInfo"), &[obj(fields)]);
     }
 
-    /// Starts the fade-out; [`ItemMenuEvent::Closed`] comes when it ends.
+    /// Leaves the menu. The inventory menu's movie fades itself out
+    /// (`StartMenuFade`) and [`ItemMenuEvent::Closed`] comes when the
+    /// fade ends; the container and barter movies have no fade-out of
+    /// their own (the game takes them down), so they close at once (#141).
     pub fn close(&mut self) {
-        if self.open && !self.closing {
+        if !self.open || self.closing {
+            return;
+        }
+        if self.kind == ItemMenuKind::Inventory {
             self.closing = true;
             self.menu.invoke(&format!("{ROOT}.StartMenuFade"), &[]);
             self.handle_calls();
+        } else {
+            self.finish_close();
         }
     }
 

@@ -297,7 +297,11 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
         enable_parent: parent.map(gid),
         initially_disabled: disabled,
         // Statics cannot be picked; the others can.
-        activatable: model.contains("lever"),
+        pick: if model.contains("lever") {
+            sky_game::pick::PickRole::Activate
+        } else {
+            sky_game::pick::PickRole::Occlude
+        },
         base: None,
         teleport: None,
         door: false,

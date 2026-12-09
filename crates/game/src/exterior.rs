@@ -202,11 +202,9 @@ pub fn load_cell_full(
         // Actors and other references without a model are not in the
         // scene; scripts attach to them too.
         let extra = world.cell_refs(cell.scene.id).unwrap_or_default();
-        (
-            Vec::new(),
-            Vec::new(),
-            adapt::cell_refs(&cell.scene, &extra),
-        )
+        let mut refs = adapt::cell_refs(&cell.scene, &extra);
+        crate::names::set_pick_roles(world, &mut refs);
+        (Vec::new(), Vec::new(), refs)
     } else {
         (
             adapt::instances(&cell.scene),

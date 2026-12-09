@@ -325,6 +325,11 @@ struct Args {
     /// smoke runs).
     #[arg(long, value_parser = parse_hex)]
     barter_with: Option<u32>,
+    /// Press a menu key at a presented frame, `FRAME:KEY` (repeatable;
+    /// `--ui-key-at 400:tab` leaves an item menu): for smoke runs of the
+    /// menus.
+    #[arg(long, value_parser = sky_game::ui::parse_ui_key_at)]
+    ui_key_at: Vec<(u64, sky_ui::UiKey)>,
 }
 
 /// `--give`, `--equip`, `--spell`, `--spell-left`, `--perk` and
@@ -639,6 +644,9 @@ struct App {
     gifts: Option<Gifts>,
     /// Trespass, alarms and arrests.
     law: sky_game::crime::Law,
+    /// What the HUD says of bounties (the game settings' texts, read with
+    /// the string tables).
+    crime_texts: sky_game::crime::CrimeTexts,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
     /// Whether the log last said the sneaking player was detected.
@@ -951,8 +959,14 @@ impl App {
         }
     }
 
-    /// Reads the plugins' string tables on a worker.
+    /// Reads the plugins' string tables on a worker, and the activation
+    /// reach (`fActivatePickLength`).
     fn start_names(&mut self, world: &Arc<sky_world::World<'static>>, vfs: &Arc<Vfs>) {
+        let reach = sky_game::pick::activate_reach(world);
+        eprintln!("activate: reach {reach:.0} units (fActivatePickLength)");
+        if let Some(sc) = self.scripts.as_mut() {
+            sc.host.set_activate_reach(reach);
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let (world, vfs) = (Arc::clone(world), Arc::clone(vfs));
         let language = self.language.to_ascii_lowercase();
@@ -971,6 +985,9 @@ impl App {
                 eprintln!("names: string tables of {} plugins", names.plugins());
                 for p in problems {
                     eprintln!("names: {p}");
+                }
+                if let Some(world) = &self.world {
+                    self.crime_texts = sky_game::crime::CrimeTexts::read(&names, world);
                 }
                 self.names = Some(names);
             }
@@ -2004,6 +2021,16 @@ impl App {
             use sky_game::crime::LawEvent;
             match e {
                 LawEvent::Note(text) => eprintln!("crime: {text}"),
+                // "5 bounty added to Whiterun": the faction's name, not
+                // its editor id (#142).
+                LawEvent::Notice(n) => {
+                    let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));
+                    let text = self.crime_texts.text(&n, faction.as_deref());
+                    match self.ui.as_mut() {
+                        Some(ui) => ui.notify(&text),
+                        None => eprintln!("notification: {text}"),
+                    }
+                }
                 LawEvent::Arrest { guard, faction } => {
                     eprintln!(
                         "crime: guard {:08x} of {:08x} asks for the arrest (bounty {})",
@@ -2013,31 +2040,25 @@ impl App {
                     );
                     self.talk_request = self.talk_request.or(Some(guard));
                 }
-                LawEvent::Jail { faction, marker } => {
-                    let place = marker.and_then(|m| Some((m, rt.placement(m)?)));
-                    match place {
-                        Some((m, p)) => {
-                            eprintln!(
-                                "crime: to the jail of {:08x} at {:08x}",
-                                faction.local_id(),
-                                m.local_id()
-                            );
-                            self.teleport = Some((
-                                sky_runtime::Teleport {
-                                    door: m,
-                                    destination: m,
-                                    position: p.position,
-                                    rotation: p.angle,
-                                },
-                                Instant::now(),
-                            ));
-                        }
-                        None => eprintln!(
-                            "crime: jailed by {:08x}, which has no jail marker in reach",
-                            faction.local_id()
-                        ),
+                LawEvent::Jail {
+                    faction,
+                    marker,
+                    arrival,
+                } => match arrival {
+                    Some(t) => {
+                        eprintln!(
+                            "crime: to the jail of {:08x} through {:08x}, at {:08x}",
+                            faction.local_id(),
+                            marker.map_or(0, |m| m.local_id()),
+                            t.destination.local_id()
+                        );
+                        self.teleport = Some((t, Instant::now()));
                     }
-                }
+                    None => eprintln!(
+                        "crime: jailed by {:08x}, which has no jail marker in reach",
+                        faction.local_id()
+                    ),
+                },
             }
         }
     }
@@ -2839,12 +2860,13 @@ impl App {
                 self.inventory_at = None;
                 // "All", then into its list (as the player would), a
                 // few frames apart for the movie to follow.
-                self.ui_keys_at = vec![
+                self.ui_keys_at.extend([
                     (frame + 30, sky_ui::UiKey::Down, true),
                     (frame + 32, sky_ui::UiKey::Down, false),
                     (frame + 40, sky_ui::UiKey::Right, true),
                     (frame + 42, sky_ui::UiKey::Right, false),
-                ];
+                ]);
+                self.ui_keys_at.sort_by_key(|k| k.0);
             }
             if let Some(t) = items.last_open {
                 eprintln!("items: inventory menu opened in {t:.2?}");
@@ -2893,7 +2915,7 @@ impl App {
                     light: None,
                     enable_parent: None,
                     initially_disabled: false,
-                    activatable: true,
+                    pick: sky_game::pick::PickRole::Activate,
                     base: Some(base),
                     teleport: None,
                     door: false,
@@ -3637,6 +3659,7 @@ fn main() -> Result<()> {
             bounties: args.bounty,
         }),
         law: sky_game::crime::Law::default(),
+        crime_texts: sky_game::crime::CrimeTexts::default(),
         sneaking: false,
         stealth_shown: None,
         spell_lights: Vec::new(),
@@ -3743,7 +3766,15 @@ fn main() -> Result<()> {
         item_activation: None,
         inventory_request: false,
         inventory_at: args.inventory_at,
-        ui_keys_at: Vec::new(),
+        ui_keys_at: {
+            let mut keys: Vec<(u64, sky_ui::UiKey, bool)> = args
+                .ui_key_at
+                .iter()
+                .flat_map(|&(f, k)| [(f, k, true), (f + 2, k, false)])
+                .collect();
+            keys.sort_by_key(|k| k.0);
+            keys
+        },
         open_container: args
             .open_container
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),

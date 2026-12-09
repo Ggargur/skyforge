@@ -23,7 +23,8 @@ end of this page.
 | E (in a menu) | Equip, take off, drink or eat; take or store in a container |
 | R (in a menu) | Drop (inventory), take all (container) |
 | F (in a menu) | Mark or unmark a favourite |
-| Tab, Escape | Close the menu |
+| Tab, Escape, I | Close the menu |
+| `--ui-key-at <FRAME:KEY>` | Press a menu key at a frame (smoke runs), e.g. `--ui-key-at 400:tab` |
 | `--give <EDID[:N]>` | Start with an item, e.g. `--give IronArrow:40` |
 | `--inventory-at <FRAME>` | Open the inventory menu at a frame, on its item list |
 | `--open-container <ID>` | Open the container menu on a reference once the menus are up |

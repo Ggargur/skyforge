@@ -20,6 +20,8 @@
 //! for violent crimes (assault, murder) and the others, as the script
 //! functions read it. A crime is remembered with its witnesses: when the
 //! last of them dies, its gold comes off again ("Last witness killed").
+//! The runtime announces neither: the game does, from the crime events,
+//! with the game settings' texts and the faction's display name.
 //!
 //! Paying ([`Runtime::pay_crime_gold`](crate::Runtime::pay_crime_gold)) takes the gold from the player and
 //! clears the bounty; jail ([`Runtime::send_player_to_jail`](crate::Runtime::send_player_to_jail)) clears it and
@@ -54,7 +56,7 @@ use sky_records::social::{
 };
 use sky_records::{Fact, RecordView};
 
-use crate::state::{Message, State};
+use crate::state::State;
 
 /// Factions with a bounty, and crimes remembered, at most.
 pub const MAX_BOUNTIES: usize = 4096;
@@ -256,10 +258,15 @@ pub enum CrimeEvent {
     WitnessesGone { faction: GlobalFormId, gold: u32 },
     /// The player paid its bounty.
     Paid { faction: GlobalFormId, gold: u32 },
-    /// The player went to jail; it is put at `marker`.
+    /// The player went to jail. `marker` is the faction's jail marker
+    /// (`JAIL`, outside the jail in vanilla); `arrival` is where the
+    /// player goes: through the marker's `XTEL` into the jail (vanilla's
+    /// exterior prison markers are linked to the prison marker in the
+    /// jail cell, as load doors are), else at the marker itself.
     Jailed {
         faction: GlobalFormId,
         marker: Option<GlobalFormId>,
+        arrival: Option<crate::Teleport>,
     },
     /// The player refused arrest (`SetPlayerResistingArrest`): the
     /// faction's guards attack.
@@ -739,10 +746,8 @@ impl State {
             violent: kind.violent(),
             witnesses: witnesses.iter().copied().take(MAX_WITNESSES).collect(),
         });
-        self.push_message(Message::Notification(format!(
-            "{gold} bounty added in {}",
-            def.edid
-        )));
+        // The game announces it (`sAddCrimeGold` and the faction's name,
+        // which need the string tables): see `CrimeEvent::Committed`.
         self.push_crime_event(CrimeEvent::Committed {
             kind,
             faction,
@@ -778,9 +783,6 @@ impl State {
                 };
                 *part = part.saturating_sub(gold);
             }
-            self.push_message(Message::Notification(format!(
-                "Last witness killed. {gold} bounty removed"
-            )));
             self.push_crime_event(CrimeEvent::WitnessesGone { faction, gold });
         }
     }
@@ -814,12 +816,37 @@ impl State {
     }
 
     /// `SendPlayerToJail`: the bounty is cleared and the player is to be
-    /// put at the faction's jail marker.
+    /// put in the faction's jail (see [`CrimeEvent::Jailed`]).
     pub fn send_player_to_jail(&mut self, faction: GlobalFormId) {
         self.clear_bounty(faction);
         let marker = self.crime_faction_def(faction).and_then(|f| f.jail_marker);
         self.crime.jail_marker = marker;
-        self.push_crime_event(CrimeEvent::Jailed { faction, marker });
+        let arrival = marker.and_then(|m| self.jail_arrival(m));
+        self.push_crime_event(CrimeEvent::Jailed {
+            faction,
+            marker,
+            arrival,
+        });
+    }
+
+    /// Where jail puts the player for the jail marker `marker`: through
+    /// its `XTEL`, else at the marker. None for a marker not placed.
+    fn jail_arrival(&mut self, marker: GlobalFormId) -> Option<crate::Teleport> {
+        let r = self.reference(marker)?;
+        Some(match r.teleport {
+            Some((destination, position, rotation)) => crate::Teleport {
+                door: marker,
+                destination,
+                position,
+                rotation,
+            },
+            None => crate::Teleport {
+                door: marker,
+                destination: marker,
+                position: r.position,
+                rotation: r.angle,
+            },
+        })
     }
 
     /// `SetPlayerResistingArrest` on a guard: its crime faction's guards

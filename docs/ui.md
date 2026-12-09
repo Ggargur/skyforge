@@ -43,6 +43,13 @@ The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,
 so its lists, focus and quantity slider work as in the original. R (drop,
 take all) and F (favourite) are the game's.
 
+Tab, Escape and I leave a menu. The inventory movie fades itself out
+(`StartMenuFade`, then `CloseMenu`). The container and barter movies have no
+fade-out of their own, so they close at once. The barter menu's bar shows a
+Tab "Exit" button; the vanilla container menu has none. The movies set the
+bar's labels and buttons (`$Take`, `$Carry Weight`) at run time, and those are
+translated like the rest ([Translations](#translations)).
+
 For these movies `sky-ui` waits for their imports before running them,
 defines the imported components' fonts in place of their `gfxfontlib`
 imports, and gives `Selection` Scaleform's controller focus groups.

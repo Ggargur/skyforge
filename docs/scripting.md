@@ -97,8 +97,13 @@ next frame, enable parents and lights included.
 
 ## Activation
 
-E activates the reference the crosshair ray hits first, up to 512 units.
-Statics stop the ray but are never picked.
+E activates the reference the crosshair ray hits first, up to
+`fActivatePickLength` units from the camera (the player's eye): 180 when no
+plugin sets it, as in vanilla. Statics stop the ray but are never picked, and
+so do references whose base has no name (practice dummies, invisible
+activators): vanilla offers no prompt for them. Water activators (an `ACTI`
+with a water type, such as the Whiterun stream) and trigger volumes do not
+stop the ray at all.
 
 In order:
 

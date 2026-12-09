@@ -52,8 +52,9 @@
 //! - The cell's references load in the order the cell lists them, a few
 //!   per frame, so a script on one reference can run before a neighbour's
 //!   scripts are attached (the original loads a cell's objects together).
-//! - The activate key reaches [`pick::ACTIVATE_REACH`] units and picks the
-//!   first non-static reference the ray reaches (see [`pick`]): its
+//! - The activate key reaches [`HostConfig::activate_reach`] units
+//!   (`fActivatePickLength`) and picks the first reference the player can
+//!   activate that the ray reaches (see [`pick`]): its
 //!   collision when it has some in the physics world, else its triangles
 //!   when the model is resident, else its box (not one the ray starts
 //!   inside). Statics do not activate but stop the ray at their collision
@@ -104,7 +105,7 @@ use sky_world::{DoorLink, Transform, World};
 
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::names::Names;
-use crate::pick::{self, CollisionRays, NoCollision};
+use crate::pick::{self, CollisionRays, NoCollision, PickRole};
 use crate::sink::SceneSink;
 use crate::sky::SkyClock;
 use crate::stream::Grid;
@@ -127,8 +128,8 @@ pub enum CellKey {
     Grid(Grid),
 }
 
-/// Budgets of one frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Budgets of one frame, and the activation reach.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HostConfig {
     /// Wall time the VM may run per frame.
     pub vm_budget: Duration,
@@ -137,6 +138,9 @@ pub struct HostConfig {
     /// An actor held back longer than this is shown anyway
     /// ([`HostStats::held_timeouts`]): the AI never placed it.
     pub hold_timeout: Duration,
+    /// How far the activate key reaches from the camera
+    /// ([`pick::activate_reach`]: `fActivatePickLength`).
+    pub activate_reach: f32,
 }
 
 impl Default for HostConfig {
@@ -145,6 +149,7 @@ impl Default for HostConfig {
             vm_budget: DEFAULT_UPDATE_BUDGET,
             attach_budget: ATTACH_BUDGET,
             hold_timeout: Duration::from_secs(10),
+            activate_reach: pick::DEFAULT_ACTIVATE_REACH,
         }
     }
 }
@@ -231,7 +236,7 @@ struct Entry {
     origin: Option<Vec3>,
     enable_parent: Option<GlobalFormId>,
     static_visible: bool,
-    activatable: bool,
+    pick: PickRole,
     base: Option<GlobalFormId>,
     teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
@@ -264,7 +269,7 @@ impl Entry {
             origin,
             enable_parent: r.enable_parent,
             static_visible,
-            activatable: r.activatable,
+            pick: r.pick,
             base: r.base,
             teleport: r.teleport,
             door: r.door,
@@ -1203,8 +1208,9 @@ impl ScriptHost {
     }
 
     /// The reference the crosshair ray reaches first within
-    /// [`pick::ACTIVATE_REACH`], with the distance: shown, activatable
-    /// references, unless a static comes first. Collision decides where a
+    /// [`HostConfig::activate_reach`], with the distance: shown references
+    /// the player can activate, unless something that only stops the ray
+    /// comes first. Collision decides where a
     /// reference has some in `collision`; the render side (triangles, then
     /// boxes) elsewhere. See [`pick`].
     pub fn pick_with(
@@ -1220,10 +1226,17 @@ impl ScriptHost {
                 id,
                 model: &d.model,
                 transform: e.moved.unwrap_or(m),
-                activatable: e.activatable,
+                role: e.pick,
             })
         });
-        pick::first(origin, dir, pick::ACTIVATE_REACH, shown, scene, collision)
+        let reach = self.cfg.activate_reach;
+        pick::first(origin, dir, reach, shown, scene, collision)
+    }
+
+    /// Sets how far the activate key reaches
+    /// ([`HostConfig::activate_reach`]).
+    pub fn set_activate_reach(&mut self, reach: f32) {
+        self.cfg.activate_reach = reach;
     }
 
     /// [`ScriptHost::pick_with`] against render triangles and boxes only.
@@ -1403,7 +1416,7 @@ mod tests {
             light: None,
             enable_parent: None,
             initially_disabled: false,
-            activatable: true,
+            pick: PickRole::Activate,
             base: None,
             teleport: None,
             door: false,

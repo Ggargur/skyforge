@@ -94,7 +94,8 @@ pub fn assemble_interior(
     let lighting = adapt::cell_lighting(scene.lighting.as_ref());
     let lights = adapt::point_lights(&scene);
     let instances = adapt::instances(&scene);
-    let refs = adapt::cell_refs(&scene, &world.cell_refs(scene.id).unwrap_or_default());
+    let mut refs = adapt::cell_refs(&scene, &world.cell_refs(scene.id).unwrap_or_default());
+    crate::names::set_pick_roles(world, &mut refs);
     let water_plane = scene.water.filter(|_| water.interior_planes).and_then(|w| {
         let style = crate::water::style_of(world, w.water_type?)?;
         let pts = instances

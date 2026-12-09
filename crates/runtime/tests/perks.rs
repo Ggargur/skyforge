@@ -378,6 +378,14 @@ fn a_witnessed_crime_adds_its_bounty() {
     );
     assert_eq!(rt.crime_gold(faction), bounty(1040, 5));
     assert_eq!(rt.bounties(), vec![(faction, bounty(1040, 5))]);
+    // #142: the runtime announces nothing (no editor id on the HUD); the
+    // game does, from the crime events.
+    assert!(
+        !rt.take_messages()
+            .iter()
+            .any(|m| matches!(m, sky_runtime::Message::Notification(_))),
+        "notifications"
+    );
     let events = rt.take_crime_events();
     assert_eq!(events.len(), 3);
     assert_eq!(
@@ -444,7 +452,8 @@ fn paying_jail_and_resisting() {
         rt.take_crime_events(),
         vec![CrimeEvent::Jailed {
             faction,
-            marker: None
+            marker: None,
+            arrival: None,
         }]
     );
     // Resisting marks the faction until the bounty is settled.
