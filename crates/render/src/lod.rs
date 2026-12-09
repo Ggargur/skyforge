@@ -19,6 +19,8 @@
 //! * `meshes/terrain/<world>/objects/<world>.<level>.<x>.<y>.bto`: object
 //!   LOD of the same block, levels 4 to 16. Shapes carry a world
 //!   transform (translation = block origin) and use the object atlas.
+//! * `meshes/terrain/<world>/trees/<world>.4.<x>.<y>.btt`: tree billboards
+//!   of level-4 blocks (see [`crate::lod_trees`]).
 //!
 //! # Hiding under loaded cells
 //!

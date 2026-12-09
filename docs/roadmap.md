@@ -35,7 +35,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Terrain | Skirt and decal blending (#107, #111) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
 | Water | Reflections and refraction (#35); issues #110, #115, #116 |
-| Distant LOD | Tree LOD, fades (#86) |
+| Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |
 | | Environment maps, parallax (#17); refraction (#40) |

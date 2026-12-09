@@ -15,6 +15,8 @@
 //!   same frame. So moving never opens a hole and two levels never draw
 //!   the same ground.
 //! * [`LodStream`] runs both every frame; loads never block the caller.
+//!   A block's `.btr`, `.bto` and `.btt` (tree billboards) load together;
+//!   the scene dissolves swapped blocks into each other.
 //!
 //! LOD under the cells loaded at full detail is hidden: level-4 object
 //! and water segments per cell, terrain per pixel (see
