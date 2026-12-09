@@ -4,8 +4,8 @@ Skyrim's menus are Flash movies (`Interface/*.swf`) that the original plays
 with Scaleform. Skyforge plays the same files with
 [Ruffle](https://ruffle.rs), an open-source Flash player (MIT OR Apache-2.0).
 
-So far five menus run: the HUD, the message box, the dialogue menu (see
-[Dialogue](dialogue.md)), and the inventory and container menus (see
+So far six menus run: the HUD, the message box, the dialogue menu (see
+[Dialogue](dialogue.md)), and the inventory, container and barter menus (see
 [Items](items.md)). The map, the magic menu and the rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
@@ -62,6 +62,36 @@ input are reset.
 A key a menu took stays out of the game until it is released, so holding
 Escape on the last box does not quit.
 
+## Translations
+
+The menus' texts that start with `$` (`$Gold`, `$Equip`) are keys into the
+interface translation tables, as in the original:
+
+- `interface/translate_<language>.txt` in `Skyrim - Interface.bsa` (the
+  base game's, 792 entries in English), then the plugins'
+  `interface/translations/<plugin>_<language>.txt` in load order, then any
+  other `interface/translations/*_<language>.txt` (SkyUI-style mods). A
+  later file's entry wins.
+- The language is `sLanguage` of the `--ini` file, `ENGLISH` without one;
+  the plugins' string tables use the same language.
+- The files are UTF-16 LE with a byte-order mark, one `key<TAB>text` entry
+  per line. SkyUI's parameters work: `$Key{a}{b}` looks up `$Key{}{}` and
+  fills the braces in order.
+- Sizes are bounded: 4 MiB a file, 512 files, 200 000 entries, 1 KiB keys,
+  8 KiB texts, 16 KiB after filling parameters (four levels deep at most).
+
+Two places translate:
+
+- **Text fields as the movie defines them.** A `DefineEditText` tag whose
+  initial text is a `$` key gets the translation when the movie (or one
+  it imports) is served; an HTML field is translated between its tags.
+- **Text the scripts set.** The bridge wraps `TextField.prototype.text` and
+  `htmlText` in getters and setters (`addProperty`) that call the native
+  ones; a setter given a string that starts with `$` asks the game for the
+  translation first. A field whose `noTranslate` is true is left alone.
+
+A key without a translation shows as the key, as in the original.
+
 ## Modded menus
 
 **A menu that a mod replaces does not run by default.** The base game's movie
@@ -106,9 +136,10 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 
 ## Not done
 
-- The other menus (map, magic, skills, journal, barter, lockpicking, books).
+- The other menus (map, magic, skills, journal, lockpicking, books).
 - Button art for the activate prompt.
-- `$` translation strings (`Interface/Translations`).
+- Translation of text a movie builds from parts after a `$` key (a key
+  must start the string set).
 - Returning `Message.Show` answers to Papyrus.
 - Measured safe-zone values (the current ones are a guess).
 

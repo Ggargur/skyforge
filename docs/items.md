@@ -2,11 +2,12 @@
 
 Items lie in the world, sit in containers and bodies, and fill the player's
 inventory. The player picks them up, takes and stores them through the
-container menu, uses and drops them through the inventory menu. Taking what
-someone owns is theft.
+container menu, uses and drops them through the inventory menu, and buys and
+sells them through the barter menu. Taking what someone owns is theft.
 
-Sources: UESP (Inventory, Carry Weight, Containers, Crime, Leveled Lists, the
-`CONT`, `LVLI`, `KEYM`, `SLGM`, `REFR` record formats), the Creation Kit wiki
+Sources: UESP (Inventory, Carry Weight, Containers, Crime, Leveled Lists,
+Merchants, Speech, Leveling, the `CONT`, `LVLI`, `KEYM`, `SLGM`, `REFR`,
+`FACT` record formats), the Creation Kit wiki
 (the Papyrus `ObjectReference` and `Actor` item functions and events), the
 xEdit record definitions and the Papyrus `.psc` files. What the public
 sources leave open is marked `TODO(unverified)` in the code and listed at the
@@ -26,6 +27,8 @@ end of this page.
 | `--give <EDID[:N]>` | Start with an item, e.g. `--give IronArrow:40` |
 | `--inventory-at <FRAME>` | Open the inventory menu at a frame, on its item list |
 | `--open-container <ID>` | Open the container menu on a reference once the menus are up |
+| E (in the barter menu) | Buy the vendor's item, or sell the player's |
+| `--barter-with <ID>` | Open the barter menu with a vendor once the menus are up |
 
 The log has `items:` lines for pickups, menus opening (with the time it took),
 drops and thefts.
@@ -149,6 +152,55 @@ item's reference, `OnEquipped`/`OnUnequipped` to the item and
 
 `AddItem` and `RemoveItem` on the player say so on the HUD unless silent.
 
+## Barter
+
+A vendor's barter line runs `ShowBarterMenu` in its fragment (109 vanilla
+info fragments do); the game opens `interface/bartermenu.swf` over the
+dialogue.
+
+**Vendors.** An actor trades through the first of its factions that is a
+vendor faction with a chest. A `FACT` record's vendor fields (xEdit):
+
+| Field | Meaning |
+|---|---|
+| `DATA` flag `0x4000` | A vendor faction |
+| `VEND` | A form list of the keywords the vendor buys and sells |
+| `VENC` | The vendor's chest (a placed container): its wares and its gold |
+| `VENV` | Hours, radius, then "only buys stolen items" (byte 8, set on the nine Thieves Guild fences) and "not in list" (byte 9: anything without the list's keywords) |
+
+What the vendor buys: an item with a keyword of the list (or without one,
+inverted), never gold. Stolen items only a fence buys (it buys clean ones
+too); a merchant is not offered the player's stolen items. An item bought
+from a fence stays stolen.
+
+**Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
+100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`
+(3.3 and 2.0 in vanilla). An item costs `value × factor × Mod Buy Prices`,
+at least 1.05 × value; it fetches `value × Mod Sell Prices / factor`, at
+most its value. The perk entry points run with the vendor on their second
+tab ([Perks and crime](perks-and-crime.md)). The menu multiplies the values
+itself (`SetBarterMultipliers`), and so does the runtime, rounding to the
+nearest gold piece; nothing is free.
+
+**Trades.** Buying takes as many as the player can pay for. Selling pays
+what the vendor has when it cannot pay in full (a "raw deal"): the menu asks
+first with `sNotEnoughVendorGold`. The vendor's gold is the gold in its
+chest.
+
+**Restocking.** A vendor's chest fills from its record when trading first
+opens it, and again (emptied first, leveled lists rolled anew) once
+`iDaysToRespawnVendor` game days (2 in vanilla) have passed since it was
+last filled. What the player sold is gone then.
+
+**Speech experience** (UESP "Skyrim:Leveling"). A trade gives
+`UseMult × base value + UseOffset` experience (the `AVSK` values of
+`AVSpeechcraft`: 0.36 and 0); Speech goes up from level `L` after
+`ImproveMult × L^fSkillUseCurve + ImproveOffset` (2, 1.95 and 0), with the
+rest kept. The HUD says so (`sSkillIncreased`). Speech stops at 100.
+
+The days the chests were filled and the experience are saved (section
+`BRTR`, [Saves](saves.md)).
+
 ## Saves
 
 Section `INVT` (version 2) holds every inventory with its equipped and
@@ -157,8 +209,10 @@ references and the dropped stacks ([Saves](saves.md)).
 
 ## Not done
 
-- Barter. The container menu would need the vendor's gold, prices from the
-  speech and barter settings, and the buy and sell events.
+- Barter follow-ups (#137): Fortify Barter effects, vendor hours and
+  radius (`VENV`), the Merchant perk (sell anything to anyone), Speech
+  experience raising the player's level, other skills' experience, and a
+  message when the player cannot afford an item.
 - Lockpicking and pickpocketing.
 - Crafting.
 - The book menu: reading a book picks it up.
@@ -172,7 +226,6 @@ references and the dropped stacks ([Saves](saves.md)).
   filled once and stays as the player left it.
 - Dropped references show where they fell, but not again after their cell
   unloads and loads.
-- `$` strings in the menus are not translated yet.
 
 ## Unverified
 

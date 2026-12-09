@@ -171,6 +171,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
 | `--inventory-at <N>` | Open the inventory menu at frame N, on its item list |
 | `--open-container <FORM ID>` | Open the container menu on this reference (a chest or a body) once scripts and menus are up |
+| `--barter-with <FORM ID>` | Open the barter menu with this vendor (an actor reference, e.g. Belethor `0001a672`) once scripts and menus are up |
 | `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |

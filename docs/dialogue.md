@@ -17,5 +17,6 @@ the greeting and answers are subtitled and voiced from the speaker's `sound/voic
 <voice type>/<quest>_<topic>_<form id>_<n>.fuz` at where it stands, arrow keys and Enter (or
 the mouse) pick a topic, Enter skips a line and Tab leaves with the goodbye. `--talk-to
 <reference form id>` and `--talk-topic <n>` start a conversation without input, for smoke
-runs. Lip sync, ambient hellos and idle chatter, barter and other service topics, scenes
-and the speaker turning to the player are not done.
+runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter menu
+([Items](items.md#barter)). Lip sync, ambient hellos and idle chatter, the other service
+topics, scenes and the speaker turning to the player are not done.
