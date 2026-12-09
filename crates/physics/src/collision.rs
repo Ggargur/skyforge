@@ -111,6 +111,10 @@ pub struct Part {
     /// The body's authored centre of mass in model space (Havok units).
     pub centre_of_mass: Vec3,
     pub pieces: Vec<Piece>,
+    /// The Havok material of each piece (`SkyrimHavokMaterial`: the CRC32
+    /// of the lowercase material name), in the order of `pieces`; 0 when
+    /// unknown. May be shorter than `pieces` (parts built by hand).
+    pub materials: Vec<u32>,
     /// The block of the node the body hangs off (what it moves when
     /// drawn).
     pub node: u32,
@@ -330,6 +334,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                         if c.is_finite() { c } else { Vec3::ZERO }
                     },
                     pieces: Vec::new(),
+                    materials: Vec::new(),
                 };
                 parts.extend(split_by_filter(base, pieces));
             }
@@ -541,8 +546,9 @@ fn joints_of(c: &Constraint, frames: &HashMap<u32, Affine3A>) -> Vec<Joint> {
 }
 
 /// A piece with the filter that overrides its body's, when the shape
-/// carries its own (the materials of a compressed mesh).
-type Tagged = (Piece, Option<HavokFilter>);
+/// carries its own (the materials of a compressed mesh), and its Havok
+/// material.
+type Tagged = (Piece, Option<HavokFilter>, u32);
 
 /// The parts of one body: its pieces, except those whose own filter puts
 /// them on another layer (or switches collision off), which become
@@ -551,10 +557,12 @@ fn split_by_filter(base: Part, pieces: Vec<Tagged>) -> Vec<Part> {
     let key = |f: &HavokFilter| (f.layer, f.no_collision());
     let own = (base.layer, base.no_collision);
     let mut parts: Vec<Part> = Vec::new();
-    for (piece, filter) in pieces {
+    for (piece, filter, material) in pieces {
         let k = filter.as_ref().map_or(own, key);
         if let Some(p) = parts.iter_mut().find(|p| (p.layer, p.no_collision) == k) {
+            p.materials.resize(p.pieces.len(), 0);
             p.pieces.push(piece);
+            p.materials.push(material);
             continue;
         }
         let mut p = if k == own {
@@ -568,7 +576,9 @@ fn split_by_filter(base: Part, pieces: Vec<Tagged>) -> Vec<Part> {
                 ..Part::default()
             }
         };
+        p.materials.resize(p.pieces.len(), 0);
         p.pieces.push(piece);
+        p.materials.push(material);
         parts.push(p);
     }
     parts
@@ -599,12 +609,9 @@ fn cms_pieces(data: &CompressedMeshData, xf: Affine3A, scale: [f32; 4], out: &mu
     };
     let xf = xf * Affine3A::from_scale(k);
     for g in data.triangles_by_material() {
-        let filter = g
-            .material
-            .and_then(|m| data.chunk_materials.get(m))
-            .map(|m| m.filter);
+        let m = g.material.and_then(|m| data.chunk_materials.get(m));
         if let Some(p) = mesh_piece(&g.vertices, g.triangles, xf) {
-            out.push((p, filter));
+            out.push((p, m.map(|m| m.filter), m.map_or(0, |m| m.material)));
         }
     }
 }
@@ -636,17 +643,18 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
     };
     let s = scale_of(&xf);
     match shape {
-        HavokShape::Sphere { radius, .. } => out.push((
+        HavokShape::Sphere { radius, material } => out.push((
             Piece::Ball {
                 center: xf.transform_point3(Vec3::ZERO),
                 radius: radius * s,
             },
             None,
+            *material,
         )),
         HavokShape::Box {
             radius,
             half_extents,
-            ..
+            material,
         } => out.push((
             Piece::Cuboid {
                 rotation: rotation_of(&xf),
@@ -655,21 +663,28 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                 border: radius * s,
             },
             None,
+            *material,
         )),
-        HavokShape::Capsule { radius, a, b, .. } => out.push((
+        HavokShape::Capsule {
+            radius,
+            a,
+            b,
+            material,
+        } => out.push((
             Piece::Capsule {
                 a: xf.transform_point3(Vec3::from(*a)),
                 b: xf.transform_point3(Vec3::from(*b)),
                 radius: radius * s,
             },
             None,
+            *material,
         )),
         HavokShape::Cylinder {
             radius,
             a,
             b,
             cylinder_radius,
-            ..
+            material,
         } => {
             let pts = cylinder_points(
                 Vec3::new(a[0], a[1], a[2]),
@@ -683,11 +698,15 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                         border: radius * s,
                     },
                     None,
+                    *material,
                 ));
             }
         }
         HavokShape::ConvexVertices {
-            radius, vertices, ..
+            radius,
+            vertices,
+            material,
+            ..
         } => {
             if vertices.len() >= 4 {
                 out.push((
@@ -699,6 +718,7 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                         border: radius * s,
                     },
                     None,
+                    *material,
                 ));
             }
         }
@@ -719,7 +739,12 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                 cms_pieces(d, xf, *scale, out);
             }
         }
-        HavokShape::NiTriStrips { strips, scale, .. } => {
+        HavokShape::NiTriStrips {
+            strips,
+            scale,
+            material,
+            ..
+        } => {
             // The strips' vertices are in game units, not Havok's metres
             // (a lever is 30 wide, a cave ceiling 2048): taken as Havok
             // units they made 27 vanilla models 70 times too large, e.g.
@@ -734,7 +759,7 @@ fn shape_pieces(nif: &Nif, shape: Ref, xf: Affine3A, depth: usize, out: &mut Vec
                         .filter(|t| t.iter().all(|&i| usize::from(i) < d.vertices.len()))
                         .map(|t| t.map(u32::from))
                         .collect();
-                    out.extend(mesh_piece(&d.vertices, tris, xf * k).map(|p| (p, None)));
+                    out.extend(mesh_piece(&d.vertices, tris, xf * k).map(|p| (p, None, *material)));
                 }
             }
         }
@@ -1172,14 +1197,16 @@ mod tests {
         let parts = split_by_filter(
             own,
             vec![
-                (ball.clone(), None),
-                (ball.clone(), Some(other)),
-                (ball.clone(), Some(same)),
-                (ball, Some(other)),
+                (ball.clone(), None, 1),
+                (ball.clone(), Some(other), 2),
+                (ball.clone(), Some(same), 3),
+                (ball, Some(other), 4),
             ],
         );
         assert_eq!(parts.len(), 2);
         assert_eq!((parts[0].layer, parts[0].pieces.len()), (1, 2));
+        assert_eq!(parts[0].materials, [1, 3]);
+        assert_eq!(parts[1].materials, [2, 4]);
         assert_eq!(parts[0].motion, Motion::Dynamic);
         assert_eq!((parts[1].layer, parts[1].pieces.len()), (12, 2));
         assert_eq!((parts[1].motion, parts[1].mass), (Motion::Fixed, 0.0));

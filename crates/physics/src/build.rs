@@ -2,6 +2,8 @@
 //! scale, and a cell's landscape. Building a triangle mesh builds its
 //! BVH, so this runs on the loader's worker threads.
 
+use std::sync::Arc;
+
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{SharedShape, TriMeshFlags};
 
@@ -93,6 +95,12 @@ pub struct ModelShapes {
     pub surface: Surface,
     pub triangles: usize,
     pub primitives: usize,
+    /// The Havok material of each triangle of [`ModelShapes::mesh`], in
+    /// its order (0: unknown).
+    pub mesh_materials: Arc<[u32]>,
+    /// The Havok material of each primitive of [`ModelShapes::convex`]
+    /// (the compound's children in order, or its one shape).
+    pub convex_materials: Arc<[u32]>,
     /// Every fixed part is on a layer only characters collide with (stair
     /// helpers, character-only collision boxes): simulated bodies pass
     /// through the fixed shapes.
@@ -385,6 +393,8 @@ pub fn model_shapes(
     let mut vertices: Vec<Vector> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
     let mut prims: Vec<(Pose, SharedShape)> = Vec::new();
+    let mut mesh_materials: Vec<u32> = Vec::new();
+    let mut convex_materials: Vec<u32> = Vec::new();
     let mut dynamic: Vec<&Part> = Vec::new();
     let mut triggers: Vec<&Part> = Vec::new();
     let mut fixed = (0.0f32, 0.0f32, 0u32);
@@ -409,7 +419,8 @@ pub fn model_shapes(
                 );
             }
         }
-        for piece in &part.pieces {
+        for (k, piece) in part.pieces.iter().enumerate() {
+            let material = part.materials.get(k).copied().unwrap_or(0);
             match piece {
                 Piece::Mesh {
                     vertices: vs,
@@ -420,9 +431,27 @@ pub fn model_shapes(
                     }
                     let base = vertices.len() as u32;
                     vertices.extend(vs.iter().map(|p| v(*p * scale)));
-                    triangles.extend(ts.iter().map(|t| t.map(|i| i + base)));
+                    // Degenerate triangles go here rather than in the mesh
+                    // builder, so the mesh's triangles stay in the order of
+                    // `mesh_materials`.
+                    for t in ts {
+                        let [a, b, c] = t.map(|i| vertices.get((i + base) as usize).copied());
+                        let (Some(a), Some(b), Some(c)) = (a, b, c) else {
+                            continue;
+                        };
+                        if a == b || b == c || a == c {
+                            continue;
+                        }
+                        triangles.push(t.map(|i| i + base));
+                        mesh_materials.push(material);
+                    }
                 }
-                p => prims.extend(primitive(p, scale)),
+                p => {
+                    if let Some(prim) = primitive(p, scale) {
+                        prims.push(prim);
+                        convex_materials.push(material);
+                    }
+                }
             }
         }
     }
@@ -456,6 +485,8 @@ pub fn model_shapes(
         },
         triangles: tri_count,
         primitives,
+        mesh_materials: mesh_materials.into(),
+        convex_materials: convex_materials.into(),
         character_only: character_only && fixed.2 > 0,
     }
 }
