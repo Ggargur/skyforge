@@ -261,6 +261,24 @@ pub trait Queries {
     fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
         false
     }
+    /// `GetLockLevel`: the lock level of a reference (0 to 100, 255 for
+    /// one that needs a key); None when it has no lock.
+    fn lock_level(&mut self, reference: GlobalFormId) -> Option<u8> {
+        None
+    }
+    /// `GetSleeping`: 0 awake, 3 asleep (the function's documented
+    /// values).
+    fn sleeping(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// `IsEssential`.
+    fn is_essential(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
+    /// `IsPoison`: an ingredient or potion form that is a poison.
+    fn is_poison(&mut self, form: GlobalFormId) -> bool {
+        false
+    }
 }
 
 /// The subject and target of an evaluation.
@@ -281,10 +299,10 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 32, 35, 45, 46, 47, 50, 56, 58, 59, 61, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 109,
-    125, 130, 131, 136, 145, 152, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310, 359, 360, 365,
-    372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563, 565, 566, 567, 569, 580,
-    590, 605, 606, 610, 629, 640, 641, 682, 693, 696, 700, 713,
+    1, 14, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84,
+    109, 125, 130, 131, 136, 145, 152, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310, 354, 359,
+    360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563, 565, 566, 567,
+    569, 580, 590, 605, 606, 610, 629, 640, 641, 682, 693, 696, 700, 713, 721,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -437,6 +455,10 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
             None => 0.0,
         },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
+        49 => on_ref(q, &|q, s| if q.sleeping(s) { 3.0 } else { 0.0 }),
+        65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
+        354 => on_ref(q, &|q, s| b(q.is_essential(s))),
+        721 => on_ref(q, &|q, s| b(q.is_poison(s))),
         46 => on_ref(q, &|q, s| b(q.is_dead(s))),
         47 => match form(p1) {
             Some(item) => on_ref(q, &|q, s| q.item_count(s, item) as f32),
