@@ -61,6 +61,8 @@ dropped and reported.
   gives its experience once) and the victims that caught the player
   pickpocketing, with the day (section `THIF`); a save without it has a
   new pick; see [Items](items.md#lockpicking);
+- books: the books the player has read (section `BOOK`); a save without
+  it has none read; see [Items](items.md#books);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;
