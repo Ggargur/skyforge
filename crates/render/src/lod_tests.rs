@@ -1,4 +1,5 @@
 use super::*;
+use crate::mesh::Indices;
 use sky_nif::{SegmentData, Transform};
 
 fn settings() -> LodSettings {
@@ -181,6 +182,62 @@ fn level_four_segments_map_to_cells_column_major() {
     assert_eq!(shape.visible_ranges(|c| c == (4, -3)), vec![6..18]);
     assert_eq!(shape.visible_ranges(|c| c == (5, -3)), vec![0..6]);
     assert!(shape.visible_ranges(|_| true).is_empty());
+}
+
+/// Generated LOD whose level-4 shapes have no per-cell segments is still
+/// hidden per cell: the triangles are regrouped by the cell under them.
+#[test]
+fn level_four_objects_without_segments_are_regrouped_by_cell() {
+    let b = LodBlock::new(4, 0, 0);
+    // Two quads: one in cell (2, 1), one in cell (0, 0), interleaved.
+    let mut mesh = Mesh::default();
+    let quad = |x: f32, y: f32| {
+        [
+            [x, y, 0.0],
+            [x + 100.0, y, 0.0],
+            [x, y + 100.0, 0.0],
+            [x + 100.0, y + 100.0, 0.0],
+        ]
+    };
+    mesh.positions
+        .extend(quad(2.0 * CELL_SIZE + 10.0, CELL_SIZE + 10.0));
+    mesh.positions.extend(quad(10.0, 10.0));
+    mesh.uvs = vec![[0.0, 0.0]; 8];
+    mesh.indices = vec![0, 1, 2, 4, 5, 6, 1, 3, 2, 5, 7, 6];
+    let m = build_lod(vec![shape(mesh, false)], LodKind::Objects, b).expect("build");
+    let s = &m.shapes[0];
+    assert_eq!(s.cells, vec![((0, 0), 0..6), ((2, 1), 6..12)]);
+    let Indices::U16(ix) = &s.mesh.indices else {
+        panic!("u16")
+    };
+    assert_eq!(ix, &vec![4, 5, 6, 5, 7, 6, 0, 1, 2, 1, 3, 2]);
+    assert_eq!(s.visible_ranges(|c| c == (0, 0)), vec![6..12]);
+    // A coarser block is never under loaded cells: left as it is.
+    let mut mesh = quad_mesh(10.0, 0.0, Transform::IDENTITY);
+    mesh.indices = vec![0, 1, 2, 1, 3, 2];
+    let m = build_lod(
+        vec![shape(mesh, false)],
+        LodKind::Objects,
+        LodBlock::new(8, 0, 0),
+    )
+    .expect("build");
+    assert!(m.shapes[0].cells.is_empty());
+}
+
+#[test]
+fn segments_past_the_end_do_not_overflow() {
+    let b = LodBlock::new(4, 0, 0);
+    let mut s = shape(quad_mesh(10.0, 0.0, Transform::IDENTITY), false);
+    s.segments = vec![
+        SegmentData {
+            flags: 0,
+            index: u32::MAX - 2,
+            num_triangles: u32::MAX,
+        };
+        16
+    ];
+    let m = build_lod(vec![s], LodKind::Objects, b).expect("build");
+    assert!(m.shapes[0].cells.iter().all(|(_, r)| r.is_empty()));
 }
 
 #[test]

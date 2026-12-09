@@ -725,11 +725,12 @@ impl LodStream {
 }
 
 impl Drop for LodStream {
+    /// Closes the job queue and detaches the workers: each finishes the
+    /// load it is on, finds the queue closed and exits, so dropping the
+    /// stream (leaving the worldspace) never waits for loads.
     fn drop(&mut self) {
         self.jobs = None;
-        for w in self.workers.drain(..) {
-            let _ = w.join();
-        }
+        self.workers.clear();
     }
 }
 

@@ -504,3 +504,21 @@ fn tree_lod_loads_from_loose_files() {
     assert_eq!(sink.meshes.get(&key), Some(&true));
     assert_eq!(s.failures().len(), 1, "the broken block");
 }
+
+#[test]
+fn dropping_the_stream_does_not_wait_for_loads() {
+    let mut s = LodStream::with_loader("Test", small_world(), None, LodConfig::default(), 2, |b| {
+        std::thread::sleep(Duration::from_millis(1500));
+        fake_block(b)
+    });
+    let mut sink = FakeSink::default();
+    s.update(&mut sink, Vec3::new(50000.0, 50000.0, 0.0), &HashSet::new());
+    assert!(s.in_flight() > 0);
+    let t0 = Instant::now();
+    drop(s);
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t0.elapsed()
+    );
+}

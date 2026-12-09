@@ -377,7 +377,10 @@ pub fn build_lod(shapes: Vec<SourceShape>, kind: LodKind, block: LodBlock) -> Re
             continue;
         };
         packed.bounds = Some(bounds);
-        let cells = segment_cells(&s.segments, block, packed.indices.len() as u32);
+        let mut cells = segment_cells(&s.segments, block, packed.indices.len() as u32);
+        if cells.is_empty() && kind == LodKind::Objects && block.level <= REGROUP_MAX_LEVEL {
+            cells = regroup_by_cell(&packed.vertices, &mut packed.indices, block);
+        }
         let m = &s.material;
         out.shapes.push(LodShape {
             cells,
@@ -411,11 +414,72 @@ fn segment_cells(
         .filter(|(_, s)| s.num_triangles > 0)
         .map(|(i, s)| {
             let start = s.index.min(index_count);
-            let end = (s.index + s.num_triangles * 3).min(index_count);
+            let end = s
+                .index
+                .saturating_add(s.num_triangles.saturating_mul(3))
+                .min(index_count);
             let cell = (block.x + (i / l) as i32, block.y + (i % l) as i32);
             (cell, start..end)
         })
         .collect()
+}
+
+/// Finest level whose object shapes are regrouped by cell when their file
+/// has no per-cell segments (only the finest level lies under loaded
+/// cells).
+const REGROUP_MAX_LEVEL: u32 = 4;
+
+/// Per-cell index ranges for an object shape without per-cell segments
+/// (generated LOD may split or omit them): its triangles reordered by the
+/// block cell under their centre. Vertices are in world space.
+fn regroup_by_cell(
+    vertices: &[crate::mesh::Vertex],
+    indices: &mut crate::mesh::Indices,
+    block: LodBlock,
+) -> Vec<(Grid, Range<u32>)> {
+    use crate::mesh::Indices;
+    let l = block.level as i32;
+    if l < 2 {
+        return Vec::new();
+    }
+    let flat: Vec<u32> = match indices {
+        Indices::U16(v) => v.iter().map(|&i| u32::from(i)).collect(),
+        Indices::U32(v) => v.clone(),
+    };
+    let tris = flat.as_chunks::<3>().0;
+    let cell_of = |t: &[u32; 3]| -> i32 {
+        let c = t
+            .iter()
+            .filter_map(|&i| vertices.get(i as usize))
+            .map(|v| Vec2::new(v.position[0], v.position[1]))
+            .sum::<Vec2>()
+            / 3.0;
+        let g = (c / CELL_SIZE).floor().as_ivec2();
+        let dx = (g.x - block.x).clamp(0, l - 1);
+        let dy = (g.y - block.y).clamp(0, l - 1);
+        dx * l + dy
+    };
+    let mut order: Vec<(i32, usize)> = tris
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (cell_of(t), i))
+        .collect();
+    order.sort_by_key(|&(c, i)| (c, i));
+    let sorted = order.iter().flat_map(|&(_, i)| tris[i]);
+    match indices {
+        Indices::U16(v) => *v = sorted.map(|i| i as u16).collect(),
+        Indices::U32(v) => *v = sorted.collect(),
+    }
+    let mut out: Vec<(Grid, Range<u32>)> = Vec::new();
+    for (k, &(c, _)) in order.iter().enumerate() {
+        let cell = (block.x + c / l, block.y + c % l);
+        let at = (k * 3) as u32;
+        match out.last_mut() {
+            Some((last, r)) if *last == cell => r.end = at + 3,
+            _ => out.push((cell, at..at + 3)),
+        }
+    }
+    out
 }
 
 /// Water rectangles of a water shape, split at cell borders. Triangles are
