@@ -135,12 +135,17 @@ use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 use crate::animation::Animator;
 use crate::archery::{self, Arrow, Flight};
 
+pub mod attacks;
 pub mod detection;
+pub mod killmove;
 mod magic;
+pub mod style;
+pub use attacks::Swing;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, MAX_SPELL_RANGE,
     NPC_CAST_TIME, NPC_STREAM, NoCast, STREAM_RADIUS, SpellBook, TOUCH_REACH,
 };
+pub use style::Tactics;
 
 /// `fCombatDistance` when the load order has none: units per point of
 /// `WEAP` reach.
@@ -175,6 +180,12 @@ pub const SWING_MAX: f32 = 3.0;
 pub const DRAW_MAX: f32 = 2.0;
 /// Seconds between swings.
 pub const ATTACK_PAUSE: (f32, f32) = (0.8, 2.0);
+/// What a killmove's end does to its victim: all its health.
+const KILLMOVE_DAMAGE: f32 = 1.0e9;
+/// Seconds a sidestep from a foe's aim lasts.
+pub const SIDESTEP_TIME: f32 = 0.8;
+/// How near a move's goal counts as there.
+pub const MOVE_TOLERANCE: f32 = 32.0;
 pub const POWER_CHANCE: f32 = 0.25;
 pub const BLOCK_CHANCE: f32 = 0.3;
 /// Seconds a block is held.
@@ -547,8 +558,10 @@ fn angle_between(a: f32, b: f32) -> f32 {
 /// What an actor fights with and wears.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Gear {
-    /// Its melee weapon (fists without one).
+    /// Its melee weapon (fists without one), in the right hand.
     pub weapon: Option<EquippedWeapon>,
+    /// The one-handed weapon in its left hand (dual wielding).
+    pub left: Option<EquippedWeapon>,
     /// Its bow or crossbow.
     pub ranged: Option<EquippedWeapon>,
     /// The arrows or bolts it shoots.
@@ -581,10 +594,25 @@ impl Gear {
         let (ranged, ammo) = a.ranged.clone().unzip();
         Gear {
             weapon: a.weapon.clone(),
+            left: a.left.clone(),
             ranged,
             ammo,
             armor: a.armor.clone(),
         }
+    }
+
+    /// The melee weapon in `hand` (`sky_runtime::magic::HAND_*`).
+    pub fn hand(&self, hand: usize) -> Option<&EquippedWeapon> {
+        if hand == sky_runtime::magic::HAND_LEFT {
+            self.left.as_ref()
+        } else {
+            self.weapon.as_ref()
+        }
+    }
+
+    /// A one-handed weapon in each hand.
+    pub fn dual(&self) -> bool {
+        self.left.is_some() && self.weapon.as_ref().is_some_and(|w| !w.info.two_handed())
     }
 
     /// The weapon in hand when it shoots (`ranged`) or not.
@@ -634,6 +662,8 @@ pub enum Phase {
     Attacking {
         power: bool,
         hit: bool,
+        /// The hands that swing.
+        swing: Swing,
     },
     Blocking,
     /// A bash with the shield or weapon.
@@ -650,6 +680,9 @@ pub enum Phase {
     Casting,
     /// Held by a paralysis effect.
     Paralyzed,
+    /// Playing a killmove, as the killer or the one killed
+    /// ([`killmove`]).
+    Paired,
 }
 
 /// One actor in (or just out of) combat.
@@ -704,6 +737,13 @@ pub struct Fighter {
     /// An archer's line to its foe, and the seconds to its next check.
     aim_line: bool,
     aim_in: f32,
+    /// What it does about its foe between attacks, and for how many
+    /// seconds more ([`style`]).
+    maneuver: Option<(style::Move, f32)>,
+    /// It has stalked its foe (once a fight).
+    stalked: bool,
+    /// It has seen its foe aim at it (this aim).
+    threat_seen: bool,
 }
 
 impl Fighter {
@@ -734,6 +774,9 @@ impl Fighter {
             arrest_in: 0.0,
             aim_line: true,
             aim_in: 0.0,
+            maneuver: None,
+            stalked: false,
+            threat_seen: false,
         }
     }
 
@@ -1114,6 +1157,21 @@ pub struct Combat {
     /// next think.
     left: Vec<GlobalFormId>,
     rng: Rng,
+    /// The idle tree, for the killmoves ([`Combat::set_idles`]).
+    idles: Option<std::sync::Arc<crate::idles::IdleTree>>,
+    /// The killmoves playing.
+    killmoves: Vec<killmove::Killmove>,
+    /// Paired events for the player's graph, for the host.
+    player_paired: Vec<String>,
+    /// Those killed by a decapitating killmove, for the host.
+    decapitated: Vec<GlobalFormId>,
+    /// NPCs whose hands the runtime is yet to be told of
+    /// ([`Runtime::set_held`]: `GetEquippedItemType` reads them).
+    held_owed: Vec<GlobalFormId>,
+    /// Each NPC's combat style's tactics, read once.
+    tactics: HashMap<GlobalFormId, Tactics>,
+    /// Each attacker's race's attacks, read once.
+    race_attacks: HashMap<GlobalFormId, std::sync::Arc<[sky_world::actors::RaceAttack]>>,
     /// Time the last think and resolve took.
     pub last_time: std::time::Duration,
 }
@@ -1147,13 +1205,43 @@ impl Combat {
             wanted: Vec::new(),
             left: Vec::new(),
             rng: Rng::new(0xc0ba7),
+            race_attacks: HashMap::new(),
+            tactics: HashMap::new(),
+            held_owed: Vec::new(),
+            idles: None,
+            killmoves: Vec::new(),
+            player_paired: Vec::new(),
+            decapitated: Vec::new(),
             last_time: std::time::Duration::ZERO,
         }
+    }
+
+    /// The idle tree the killmoves are picked from.
+    pub fn set_idles(&mut self, idles: std::sync::Arc<crate::idles::IdleTree>) {
+        self.idles = Some(idles);
+    }
+
+    /// The killmoves playing.
+    pub fn killmoves(&self) -> &[killmove::Killmove] {
+        &self.killmoves
+    }
+
+    /// The paired events the player's graph is to play (its killmoves).
+    pub fn take_player_paired(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.player_paired)
+    }
+
+    /// Those a killmove beheaded since the last take.
+    pub fn take_decapitated(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut self.decapitated)
     }
 
     /// What `actor` fights with.
     pub fn set_gear(&mut self, actor: GlobalFormId, gear: Gear) {
         self.gear.insert(actor, gear);
+        if self.held_owed.len() < MAX_LEFT {
+            self.held_owed.push(actor);
+        }
     }
 
     pub fn gear(&self, actor: GlobalFormId) -> Option<&Gear> {
@@ -1184,6 +1272,8 @@ impl Combat {
         self.gear.remove(&actor);
         self.fighters.remove(&actor);
         self.spells.forget(actor);
+        self.tactics.remove(&actor);
+        self.race_attacks.remove(&actor);
         if self.left.len() < MAX_LEFT {
             self.left.push(actor);
         }
@@ -1467,6 +1557,19 @@ impl Combat {
                 rt.forget_detection(id);
             }
         }
+        for id in std::mem::take(&mut self.held_owed) {
+            let hands = self.gear.get(&id).map_or([None; 2], |g| {
+                let right = g.weapon.as_ref().or(g.ranged.as_ref()).map(|w| w.form);
+                let left = g
+                    .left
+                    .as_ref()
+                    .map(|w| w.form)
+                    .or_else(|| g.shield().and_then(|s| s.form));
+                [left, right]
+            });
+            rt.set_held(id, hands);
+        }
+        self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
         // Who fought whom last frame, for those who help.
         let fights: Vec<(GlobalFormId, GlobalFormId)> = self
             .fighters
@@ -1478,6 +1581,48 @@ impl Combat {
             .fighters
             .iter()
             .filter(|(_, f)| matches!(f.phase, Phase::Attacking { hit: false, .. }))
+            .map(|(&id, _)| id)
+            .collect();
+        // Who was staggered or blocking, for the power attack chances.
+        let staggered: std::collections::HashSet<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(_, f)| f.phase == Phase::Staggered)
+            .map(|(&id, _)| id)
+            .collect();
+        let mut guarding: std::collections::HashSet<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(_, f)| f.phase == Phase::Blocking)
+            .map(|(&id, _)| id)
+            .collect();
+        if self.player.blocking {
+            guarding.insert(player_id);
+        }
+        // Who aims a bow or a spell, for those who sidestep it.
+        let mut aiming: std::collections::HashSet<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(_, f)| matches!(f.phase, Phase::Aiming | Phase::Casting))
+            .map(|(&id, _)| id)
+            .collect();
+        if self.player.draw.is_some() {
+            aiming.insert(player_id);
+        }
+        // Who swings a power attack, for the bash chance.
+        let powering: std::collections::HashSet<GlobalFormId> = self
+            .fighters
+            .iter()
+            .filter(|(_, f)| {
+                matches!(
+                    f.phase,
+                    Phase::Attacking {
+                        power: true,
+                        hit: false,
+                        ..
+                    }
+                )
+            })
             .map(|(&id, _)| id)
             .collect();
         // Rays go first to the first actor that went without last frame.
@@ -1503,6 +1648,17 @@ impl Combat {
             let Some(me) = Self::spot(ai, scales, id) else {
                 continue;
             };
+            let tactics = *self
+                .tactics
+                .entry(id)
+                .or_insert_with(|| Tactics::of(rt.combat_style(id).as_ref()));
+            let paired = self
+                .killmoves
+                .iter()
+                .any(|k| k.attacker == id || k.victim == id);
+            if paired {
+                continue;
+            }
             let look = self.rng.range(0.0, DETECT_EVERY);
             let fighter = self
                 .fighters
@@ -1731,6 +1887,8 @@ impl Combat {
                     a.send_event("attackStop");
                 }
                 fighter.swapping = false;
+                fighter.maneuver = None;
+                fighter.stalked = false;
                 fighter.calm += dt;
                 self.spells.forget(id);
                 if ai.combat(id).is_some() {
@@ -1772,7 +1930,7 @@ impl Combat {
             // The bow from afar, the blade up close.
             let dist = to.truncate().length();
             if matches!(fighter.phase, Phase::Calm | Phase::Ready) {
-                fighter.wants_ranged = shoots_at(
+                fighter.wants_ranged = tactics.shoots(
                     gear.is_some_and(Gear::can_shoot),
                     gear.is_some_and(|g| g.weapon.is_some()),
                     fighter.drawn.then_some(fighter.ranged),
@@ -1796,12 +1954,21 @@ impl Combat {
                     fighter.enter(Phase::Drawing);
                     let hand = gear.map_or(0, |g| g.hand_type(fighter.ranged));
                     let shield = gear.is_some_and(|g| g.raised_shield(fighter.ranged).is_some());
+                    let left = gear
+                        .filter(|g| !fighter.ranged && g.dual())
+                        .and_then(|g| g.left.as_ref())
+                        .map(|w| f32::from(w.info.animation_type));
                     match anim {
                         Some(a) => {
                             a.set_variable("iRightHandType", f32::from(hand));
                             // TODO(unverified): the left hand's type
                             // beside a bow or a two-handed weapon.
-                            a.set_variable("iLeftHandType", if shield { HAND_SHIELD } else { 0.0 });
+                            let left_type = match left {
+                                Some(t) => t,
+                                None if shield => HAND_SHIELD,
+                                None => 0.0,
+                            };
+                            a.set_variable("iLeftHandType", left_type);
                             a.set_variable("bAttached", 1.0);
                             a.set_variable("currentDefaultState", 10.0);
                             a.send_event("WeapEquip");
@@ -1913,7 +2080,7 @@ impl Combat {
                     fighter.stand_down();
                     continue;
                 }
-                Phase::Ready | Phase::Down | Phase::Paralyzed => {}
+                Phase::Ready | Phase::Down | Phase::Paralyzed | Phase::Paired => {}
             }
             // A spell, when it knows one that helps now.
             if fighter.pause <= 0.0 {
@@ -2009,6 +2176,55 @@ impl Combat {
                 continue;
             }
             let reach = reach_of(&self.gear, &self.config, rt, id, me.scale) + foe.radius;
+            // The style's moves: it stalks before it first closes in,
+            // sidesteps a foe that aims at it, and circles, falls back
+            // or flanks between attacks.
+            if tactics.moves {
+                if !fighter.stalked {
+                    fighter.stalked = true;
+                    if tactics.stalk_time > 0.0 {
+                        fighter.maneuver =
+                            Some((style::Move::Stalk(reach * 2.0), tactics.stalk_time));
+                    }
+                }
+                if aiming.contains(&target) {
+                    if !std::mem::replace(&mut fighter.threat_seen, true)
+                        && self.rng.range(0.0, 1.0) < tactics.avoid_threat
+                    {
+                        let side = if self.rng.range(0.0, 1.0) < 0.5 {
+                            0.5
+                        } else {
+                            -0.5
+                        };
+                        fighter.maneuver = Some((style::Move::Sidestep(side), SIDESTEP_TIME));
+                    }
+                } else {
+                    fighter.threat_seen = false;
+                }
+            }
+            if staggered.contains(&target) {
+                fighter.pause -= dt * tactics.attack_staggered;
+            }
+            if let Some((mv, left)) = fighter.maneuver {
+                let left = left - dt;
+                let goal = style::move_goal(mv, me.feet, foe.feet);
+                let arrived = goal.truncate().distance(me.feet.truncate()) < MOVE_TOLERANCE;
+                let between = matches!(mv, style::Move::Stalk(_) | style::Move::Sidestep(_))
+                    || fighter.pause > 0.0;
+                if left > 0.0 && between && !(arrived && matches!(mv, style::Move::Flank(_))) {
+                    fighter.maneuver = Some((mv, left));
+                    ai.set_combat(
+                        id,
+                        Some(Order::Go {
+                            goal,
+                            gait: Gait::Run,
+                            tolerance: MOVE_TOLERANCE,
+                        }),
+                    );
+                    continue;
+                }
+                fighter.maneuver = None;
+            }
             if dist > reach * 0.9 {
                 ai.set_combat(
                     id,
@@ -2025,11 +2241,16 @@ impl Combat {
                 continue;
             }
             // The foe swinging at it: block now and then, or bash.
-            if swinging.contains(&target) && self.rng.range(0.0, 1.0) < BLOCK_CHANCE {
+            if swinging.contains(&target) && self.rng.range(0.0, 1.0) < tactics.block_chance {
                 let cost = self.config.bash.stamina;
+                let bash_chance = if powering.contains(&target) {
+                    tactics.bash_power_attack
+                } else {
+                    tactics.bash_attack
+                };
                 let bash = dist <= self.config.bash.reach * me.scale + foe.radius
                     && rt.actor_value(id, "stamina").unwrap_or(0.0) >= cost
-                    && self.rng.range(0.0, 1.0) < BASH_CHANCE;
+                    && self.rng.range(0.0, 1.0) < bash_chance;
                 if bash {
                     rt.damage_actor_value(id, "stamina", cost);
                     fighter.enter(Phase::Bashing { hit: false });
@@ -2043,28 +2264,68 @@ impl Combat {
                         a.send_event("blockStart");
                     }
                 }
-                fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
+                fighter.pause = self
+                    .rng
+                    .range(tactics.attack_pause.0, tactics.attack_pause.1);
                 continue;
             }
-            let weapon = self.gear.get(&id).and_then(|g| g.weapon.as_ref());
-            let (weapon, weight) = (
-                weapon.map(|w| w.form),
-                weapon.map_or(0.0, |w| w.info.weight),
-            );
+            let ally = fights.iter().any(|&(o, t)| o != id && t == target);
+            let dual = self.gear.get(&id).is_some_and(|g| g.dual());
             let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
-            let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < POWER_CHANCE;
+            let power_chance =
+                tactics.power_chance(staggered.contains(&target), guarding.contains(&target));
+            let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < power_chance;
+            let swing = attacks::pick_swing(dual, power, self.rng.range(0.0, 1.0));
             if power {
-                let cost = power_cost(rt, id, weapon, weight);
+                let cost = self.swing_cost(rt, id, swing);
                 rt.damage_actor_value(id, "stamina", cost);
             }
-            fighter.enter(Phase::Attacking { power, hit: false });
-            fighter.pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
+            let behavior = anim
+                .as_deref()
+                .map(|a| crate::idles::project_behavior(a.project()));
+            let foe_yaw = if target == player_id {
+                self.player.yaw
+            } else {
+                foe.yaw
+            };
+            let started = self.start_killmove(
+                ai,
+                rt,
+                (id, me.feet, me.yaw),
+                (target, foe.feet, foe_yaw),
+                (swing, power),
+                behavior.as_deref(),
+            );
+            let Some(fighter) = self.fighters.get_mut(&id) else {
+                continue;
+            };
+            if let Some(event) = started {
+                fighter.enter(Phase::Paired);
+                if let Some(a) = anim {
+                    a.send_event(&event);
+                }
+                continue;
+            }
+            fighter.enter(Phase::Attacking {
+                power,
+                hit: false,
+                swing,
+            });
+            fighter.pause = self
+                .rng
+                .range(tactics.attack_pause.0, tactics.attack_pause.1)
+                / if ally { tactics.group_offensive } else { 1.0 };
+            if tactics.moves {
+                let rolls = [
+                    self.rng.range(0.0, 1.0),
+                    self.rng.range(0.0, 1.0),
+                    self.rng.range(0.0, 1.0),
+                ];
+                fighter.maneuver = style::pick_move(&tactics, rolls, ally, reach)
+                    .map(|m| (m, fighter.pause + SWING_MAX));
+            }
             if let Some(a) = anim {
-                a.send_event(if power {
-                    "attackPowerStartInPlace"
-                } else {
-                    "attackStart"
-                });
+                start_swing(a, rt, id, swing, power);
             }
         }
         // The meter: the most any of them notices.
@@ -2270,7 +2531,7 @@ impl Combat {
                 }
             }
             match f.phase {
-                Phase::Attacking { power, hit } => {
+                Phase::Attacking { power, hit, swing } => {
                     let at_hit = match anim {
                         Some(a) => a.raised("HitFrame") || f.timer > SWING_MAX * 0.5,
                         None => f.timer >= SWING_HIT,
@@ -2280,9 +2541,21 @@ impl Combat {
                         None => f.timer >= SWING_HIT * 2.5,
                     };
                     if !hit && at_hit {
-                        f.phase = Phase::Attacking { power, hit: true };
+                        f.phase = Phase::Attacking {
+                            power,
+                            hit: true,
+                            swing,
+                        };
                         if let Some(target) = f.target {
-                            self.strike(ai, scales, rt, (player_id, player), id, target, power);
+                            self.strike(
+                                ai,
+                                scales,
+                                rt,
+                                (player_id, player),
+                                id,
+                                target,
+                                (swing, power),
+                            );
                         }
                     }
                     if over && let Some(f) = self.fighters.get_mut(&id) {
@@ -2430,7 +2703,7 @@ impl Combat {
         player: (GlobalFormId, Vec3),
         attacker: GlobalFormId,
         target: GlobalFormId,
-        power: bool,
+        (swing, power): (Swing, bool),
     ) -> Option<Blow> {
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
@@ -2439,19 +2712,81 @@ impl Combat {
             return None;
         }
         let blocking = self.blocks(ai, scales, player, target, me.feet);
-        let (raw, source) = self.swing(rt, attacker, power);
-        Some(self.apply(
-            rt,
-            Strike {
-                attacker,
-                target,
-                source,
-                raw,
-                power,
-                blocking,
-                kind: BlowKind::Melee,
-            },
-        ))
+        self.hit_with(rt, attacker, target, (swing, power), blocking)
+    }
+
+    /// Each weapon of the swing hits `target` (the last blow is
+    /// returned), the attack's type said to the runtime meanwhile (for
+    /// the perks that ask `IsAttackType`).
+    fn hit_with(
+        &mut self,
+        rt: &mut Runtime,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+        (swing, power): (Swing, bool),
+        blocking: bool,
+    ) -> Option<Blow> {
+        let info = self.attack_info(rt, attacker, swing, power);
+        rt.set_attack_type(attacker, info.attack_type);
+        let mut last = None;
+        for &hand in swing.hands() {
+            let (raw, source) = self.swing(rt, attacker, hand, info.damage_mult);
+            last = Some(self.apply(
+                rt,
+                Strike {
+                    attacker,
+                    target,
+                    source,
+                    raw,
+                    power,
+                    blocking,
+                    kind: BlowKind::Melee,
+                },
+            ));
+            if rt.is_dead(target) {
+                break;
+            }
+        }
+        rt.set_attack_type(attacker, None);
+        last
+    }
+
+    /// What `attacker`'s race's attack data says of the swing.
+    fn attack_info(
+        &mut self,
+        rt: &Runtime,
+        attacker: GlobalFormId,
+        swing: Swing,
+        power: bool,
+    ) -> attacks::AttackInfo {
+        let list = self
+            .race_attacks
+            .entry(attacker)
+            .or_insert_with(|| rt.race_attacks(attacker).into())
+            .clone();
+        attacks::attack_info(&list, swing.event(power), power)
+    }
+
+    /// The stamina a power attack of `swing` costs: each weapon's
+    /// (perks included), the dual power attack's by its stamina
+    /// multiplier. TODO(unverified): how the engine adds the two.
+    fn swing_cost(&mut self, rt: &Runtime, actor: GlobalFormId, swing: Swing) -> f32 {
+        let mult = self.attack_info(rt, actor, swing, true).stamina_mult;
+        let gear = self.gear.get(&actor);
+        let cost: f32 = swing
+            .hands()
+            .iter()
+            .map(|&h| {
+                let w = gear.and_then(|g| g.hand(h));
+                power_cost(
+                    rt,
+                    actor,
+                    w.map(|w| w.form),
+                    w.map_or(0.0, |w| w.info.weight),
+                )
+            })
+            .sum();
+        cost * if swing == Swing::Dual { mult } else { 1.0 }
     }
 
     /// A bash of `attacker` at `target`: lands within the bash reach.
@@ -2510,14 +2845,16 @@ impl Combat {
             .is_some_and(|f| f.phase == Phase::Blocking && facing(me.feet, me.yaw))
     }
 
-    /// Damage of `attacker`'s swing before armor, and the weapon.
+    /// Damage before armor of `attacker`'s weapon in `hand` (fists
+    /// without one) by the attack's multiplier `mult`, and the weapon.
     fn swing(
         &self,
         rt: &Runtime,
         attacker: GlobalFormId,
-        power: bool,
+        hand: usize,
+        mult: f32,
     ) -> (f32, Option<GlobalFormId>) {
-        let weapon = self.gear.get(&attacker).and_then(|g| g.weapon.as_ref());
+        let weapon = self.gear.get(&attacker).and_then(|g| g.hand(hand));
         let (base, skill) = match weapon {
             Some(w) => (
                 f32::from(w.info.damage),
@@ -2531,7 +2868,10 @@ impl Combat {
                 0.0,
             ),
         };
-        (weapon_damage(base, skill, power), weapon.map(|w| w.form))
+        (
+            weapon_damage(base, skill, false) * mult,
+            weapon.map(|w| w.form),
+        )
     }
 
     /// Damage of `attacker`'s bash before armor, and the weapon when it
@@ -2618,8 +2958,28 @@ impl Combat {
         yaw: f32,
         power: bool,
     ) -> Option<Blow> {
+        self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, power)
+    }
+
+    /// Like [`Combat::player_attack`], with the hands that swing: the
+    /// left or both only with a weapon in each hand (else the right).
+    pub fn player_swing(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        (feet, yaw): (Vec3, f32),
+        swing: Swing,
+        power: bool,
+    ) -> Option<Blow> {
         let player = rt.player();
-        if rt.is_dead(player) || self.shooting(player) || rt.magic_flags(player).paralyzed {
+        let dual = self.gear.get(&player).is_some_and(|g| g.dual());
+        let swing = if dual { swing } else { Swing::Right };
+        if rt.is_dead(player)
+            || self.shooting(player)
+            || rt.magic_flags(player).paralyzed
+            || self.in_killmove(player)
+        {
             return None;
         }
         if self.player.blocking {
@@ -2627,30 +2987,251 @@ impl Combat {
         }
         let power = power && rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
         if power {
-            let weapon = self.gear.get(&player).and_then(|g| g.weapon.as_ref());
-            let (weapon, weight) = (
-                weapon.map(|w| w.form),
-                weapon.map_or(0.0, |w| w.info.weight),
-            );
-            let cost = power_cost(rt, player, weapon, weight);
+            let cost = self.swing_cost(rt, player, swing);
             rt.damage_actor_value(player, "stamina", cost);
         }
         let reach = self.reach(rt, player, 1.0);
         let target = Self::player_target(ai, rt, feet, yaw, reach)?;
-        let blocking = self.blocks(ai, scales, (player, feet), target, feet);
-        let (raw, source) = self.swing(rt, player, power);
-        Some(self.apply(
+        let foe = Self::spot(ai, scales, target)?;
+        let killmove = self.start_killmove(
+            ai,
             rt,
-            Strike {
-                attacker: player,
-                target,
-                source,
-                raw,
-                power,
-                blocking,
-                kind: BlowKind::Melee,
-            },
-        ))
+            (player, feet, yaw),
+            (target, foe.feet, foe.yaw),
+            (swing, power),
+            None,
+        );
+        if let Some(event) = killmove {
+            if self.player_paired.len() < MAX_BLOWS {
+                self.player_paired.push(event);
+            }
+            return None;
+        }
+        let blocking = self.blocks(ai, scales, (player, feet), target, feet);
+        self.hit_with(rt, player, target, (swing, power), blocking)
+    }
+
+    /// Starts the killmove the idle tree picks for this attack, if any
+    /// (see [`killmove`]); returns the attacker's paired event. The
+    /// victim is lined up and its graph told at the next think.
+    fn start_killmove(
+        &mut self,
+        ai: &Ai,
+        rt: &mut Runtime,
+        (attacker, feet, yaw): (GlobalFormId, Vec3, f32),
+        (target, foe_feet, foe_yaw): (GlobalFormId, Vec3, f32),
+        (swing, power): (Swing, bool),
+        behavior: Option<&str>,
+    ) -> Option<String> {
+        let tree = self.idles.clone()?;
+        // TODO(unverified): killmoves on the player (its body is the
+        // host's to move).
+        if target == rt.player() || rt.is_dead(target) || ai.actor(target).is_none() {
+            return None;
+        }
+        let health = rt.actor_value(target, "health").unwrap_or(0.0);
+        // `ShouldAttackKill`: the blow takes the last of its health and
+        // the blow can kill it (an essential actor bleeds out, a
+        // protected one too unless the player strikes).
+        let can_die = may_be_killed(
+            rt.is_essential(target),
+            rt.is_protected(target),
+            attacker == rt.player(),
+        );
+        let would_kill = can_die
+            && health > 0.0
+            && self.blow_estimate(rt, attacker, target, swing, power) >= health;
+        if !would_kill {
+            return None;
+        }
+        let last_hostile = killmove::last_hostile(
+            attacker,
+            target,
+            feet,
+            self.fighters.iter().filter_map(|(&o, f)| {
+                let at = ai.actor(o)?.feet();
+                Some((o, f.target, at, !rt.is_dead(o)))
+            }),
+        );
+        let phase = |id| self.fighters.get(&id).map(|f| f.phase);
+        let ask = killmove::KillAsk {
+            attacker,
+            target,
+            attacker_feet: feet,
+            attacker_yaw: yaw,
+            target_feet: foe_feet,
+            target_yaw: foe_yaw,
+            would_kill,
+            last_hostile,
+            attacker_staggered: phase(attacker) == Some(Phase::Staggered),
+            target_staggered: phase(target) == Some(Phase::Staggered),
+            attacker_paired: self.in_killmove(attacker),
+            target_paired: self.in_killmove(target),
+        };
+        let behavior = behavior.unwrap_or(killmove::HUMAN_BEHAVIOR);
+        let rng = &mut self.rng;
+        let node = rt.with_queries(|q| {
+            killmove::pick(&tree, behavior, &ask, (swing, power), q, rng).cloned()
+        })?;
+        let weapon = self.gear.get(&attacker).and_then(|g| {
+            let hand = swing.hands()[0];
+            g.hand(hand).map(|w| w.form)
+        });
+        self.killmoves.push(killmove::Killmove {
+            attacker,
+            victim: target,
+            idle: node.id,
+            event: node.event.clone(),
+            decapitation: killmove::decapitates(&node),
+            weapon,
+            timer: 0.0,
+            aligned: false,
+        });
+        if let Some(f) = self.fighters.get_mut(&target) {
+            f.enter(Phase::Paired);
+        }
+        Some(node.event)
+    }
+
+    /// What `attacker`'s attack would take off `target`'s health, unblocked:
+    /// each weapon's damage with the attack's multiplier, the perks, the
+    /// target's armor and the difficulty.
+    fn blow_estimate(
+        &mut self,
+        rt: &mut Runtime,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+        swing: Swing,
+        power: bool,
+    ) -> f32 {
+        use sky_records::perk::entry_point as ep;
+        let info = self.attack_info(rt, attacker, swing, power);
+        rt.set_attack_type(attacker, info.attack_type);
+        let player = rt.player();
+        let armor = self.armor_of(rt, target);
+        let difficulty = self.difficulty_mult(player, attacker, target);
+        let mut total = 0.0;
+        for &hand in swing.hands() {
+            let (raw, source) = self.swing(rt, attacker, hand, info.damage_mult);
+            let tabs = [source, Some(target)];
+            let mut raw = rt.perk_value(attacker, ep::MOD_ATTACK_DAMAGE, raw, tabs);
+            if power {
+                raw = rt.perk_value(attacker, ep::MOD_POWER_ATTACK_DAMAGE, raw, tabs);
+            }
+            raw = rt
+                .perk_value(
+                    target,
+                    ep::MOD_INCOMING_DAMAGE,
+                    raw,
+                    [Some(attacker), source],
+                )
+                .max(0.0);
+            total += raw * (1.0 - armor) * difficulty;
+        }
+        rt.set_attack_type(attacker, None);
+        total
+    }
+
+    /// The share of a hit `target`'s worn armor takes off.
+    fn armor_of(&self, rt: &Runtime, target: GlobalFormId) -> f32 {
+        match self.gear.get(&target) {
+            Some(g) => worn_reduction_with(
+                &perked_armor(rt, target, &g.armor),
+                rt.actor_value(target, "lightarmor").unwrap_or(0.0),
+                rt.actor_value(target, "heavyarmor").unwrap_or(0.0),
+                if target == rt.player() {
+                    self.config.armor_skill.1
+                } else {
+                    self.config.armor_skill.0
+                },
+            ),
+            None => 0.0,
+        }
+    }
+
+    /// Whether `actor` plays a killmove, either side.
+    fn in_killmove(&self, actor: GlobalFormId) -> bool {
+        self.killmoves
+            .iter()
+            .any(|k| k.attacker == actor || k.victim == actor)
+    }
+
+    /// The killmoves go on: each victim is lined up in front of its
+    /// killer (its graph told) and both held; once one is over the
+    /// victim dies by the killer's weapon.
+    fn advance_killmoves(
+        &mut self,
+        ai: &mut Ai,
+        animators: &mut HashMap<GlobalFormId, Animator>,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        player: (GlobalFormId, Vec3),
+        dt: f32,
+    ) {
+        if self.killmoves.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        for (i, k) in self.killmoves.iter_mut().enumerate() {
+            k.timer += dt;
+            let killer = if k.attacker == player.0 {
+                Some((player.1, self.player.yaw))
+            } else {
+                Self::spot(ai, scales, k.attacker).map(|s| (s.feet, s.yaw))
+            };
+            if !k.aligned
+                && let Some((feet, yaw)) = killer
+            {
+                k.aligned = true;
+                let (at, face) = killmove::align(feet, yaw);
+                ai.teleport(k.victim, at);
+                ai.set_yaw(k.victim, face);
+                ai.hold(k.victim, true);
+                if k.attacker != player.0 {
+                    ai.hold(k.attacker, true);
+                }
+                if let Some(a) = animators.get_mut(&k.victim) {
+                    a.send_event(&k.event);
+                }
+            }
+            let gone = killer.is_none() || rt.is_dead(k.attacker) || rt.is_dead(k.victim);
+            if k.timer >= killmove::KILLMOVE_TIME || gone {
+                done.push(i);
+            }
+        }
+        for i in done.into_iter().rev() {
+            let k = self.killmoves.remove(i);
+            ai.hold(k.victim, false);
+            ai.hold(k.attacker, false);
+            for id in [k.attacker, k.victim] {
+                if let Some(f) = self.fighters.get_mut(&id)
+                    && f.phase == Phase::Paired
+                {
+                    f.enter(Phase::Ready);
+                }
+            }
+            if rt.is_dead(k.attacker) || rt.is_dead(k.victim) {
+                continue;
+            }
+            let blow = self.apply(
+                rt,
+                Strike {
+                    attacker: k.attacker,
+                    target: k.victim,
+                    source: k.weapon,
+                    raw: KILLMOVE_DAMAGE,
+                    power: true,
+                    blocking: false,
+                    kind: BlowKind::Melee,
+                },
+            );
+            if k.decapitation
+                && blow.outcome == HitOutcome::Killed
+                && self.decapitated.len() < MAX_BLOWS
+            {
+                self.decapitated.push(k.victim);
+            }
+        }
     }
 
     /// The nearest living running actor within `reach` in front of the
@@ -2837,19 +3418,7 @@ impl Combat {
         if s.target != player {
             rt.set_blocking(s.target, s.blocking);
         }
-        let armor = match self.gear.get(&s.target) {
-            Some(g) => worn_reduction_with(
-                &perked_armor(rt, s.target, &g.armor),
-                rt.actor_value(s.target, "lightarmor").unwrap_or(0.0),
-                rt.actor_value(s.target, "heavyarmor").unwrap_or(0.0),
-                if s.target == player {
-                    self.config.armor_skill.1
-                } else {
-                    self.config.armor_skill.0
-                },
-            ),
-            None => 0.0,
-        };
+        let armor = self.armor_of(rt, s.target);
         let block = if s.blocking {
             let share = self.block_share(rt, s.target, s.power);
             rt.perk_value(s.target, ep::MOD_PERCENT_BLOCKED, share, [None, None])
@@ -3065,6 +3634,16 @@ impl Combat {
 /// What a power attack with `weapon` (None: fists) of `weight` costs
 /// `actor`, after its perks ("Mod Power Attack Stamina", whose tab 1 is
 /// the weapon: Fighting Stance checks its type).
+/// Starts `swing` in `actor`'s graph, at the speed of its
+/// `WeaponSpeedMult` and `LeftWeaponSpeedMult` (the Dual Flurry perks
+/// raise them).
+pub fn start_swing(a: &mut Animator, rt: &Runtime, actor: GlobalFormId, swing: Swing, power: bool) {
+    let speed = |name| attacks::speed_mult(rt.actor_value(actor, name).unwrap_or(0.0));
+    a.set_variable("weaponSpeedMult", speed("weaponspeedmult"));
+    a.set_variable("leftWeaponSpeedMult", speed("leftweaponspeedmult"));
+    a.send_event(swing.event(power));
+}
+
 fn power_cost(rt: &Runtime, actor: GlobalFormId, weapon: Option<GlobalFormId>, weight: f32) -> f32 {
     rt.perk_value(
         actor,
@@ -3116,9 +3695,30 @@ fn reach_of(
     units * scale
 }
 
+/// Whether a blow can kill an actor: an essential one never dies (it
+/// bleeds out), a protected one only to the player.
+pub fn may_be_killed(essential: bool, protected: bool, by_player: bool) -> bool {
+    !essential && (!protected || by_player)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_mortal_blow_can_kill() {
+        assert!(may_be_killed(false, false, false));
+        assert!(
+            may_be_killed(false, true, true),
+            "the player kills the protected"
+        );
+        assert!(!may_be_killed(false, true, false), "an NPC does not");
+        assert!(
+            !may_be_killed(true, false, true),
+            "nobody kills the essential"
+        );
+        assert!(!may_be_killed(true, true, true));
+    }
 
     #[test]
     fn weapon_damage_follows_skill_and_power() {

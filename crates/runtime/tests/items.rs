@@ -395,3 +395,52 @@ fn inventory_filters_keep_events_away() {
     rt.run_ops(1_000_000);
     assert_eq!(traces(&mut rt), ["added 3"], "the book is filtered out");
 }
+
+/// `GetEquippedWeapon` and `GetEquippedItemType` by hand (#103): the
+/// player's from its inventory's hands, an NPC's from what the game says
+/// it holds; a torch and an empty hand.
+#[test]
+fn equipped_weapons_and_item_types_by_hand() {
+    use sky_runtime::inventory::{HAND_LEFT, HAND_RIGHT};
+    let (mut rt, log) = booted();
+    let player = rt.player();
+    let me = || obj(player, "Actor");
+    let weapon = |rt: &mut Runtime, this: ObjRef, left: bool| {
+        target(&call(
+            rt,
+            this,
+            "GetEquippedWeapon",
+            vec![Value::Bool(left)],
+        ))
+    };
+    let kind = |rt: &mut Runtime, this: ObjRef, hand: i32| match call(
+        rt,
+        this,
+        "GetEquippedItemType",
+        vec![Value::Int(hand)],
+    ) {
+        Value::Int(k) => k,
+        v => panic!("{v:?}"),
+    };
+    assert_eq!(weapon(&mut rt, me(), false), None);
+    assert_eq!((kind(&mut rt, me(), 0), kind(&mut rt, me(), 1)), (0, 0));
+    rt.add_item(player, iid(SWORD), 2);
+    assert!(rt.set_hand(player, HAND_RIGHT, Some(iid(SWORD))));
+    assert_eq!(weapon(&mut rt, me(), false), Some(iid(SWORD)));
+    assert_eq!(weapon(&mut rt, me(), true), None, "nothing in the left");
+    assert!(rt.set_hand(player, HAND_LEFT, Some(iid(SWORD))));
+    assert_eq!(weapon(&mut rt, me(), true), Some(iid(SWORD)));
+    assert_eq!((kind(&mut rt, me(), 0), kind(&mut rt, me(), 1)), (1, 1));
+    // A torch in the left hand: type 11, no weapon there.
+    rt.add_item(player, iid(TORCH), 1);
+    assert!(rt.set_hand(player, HAND_LEFT, Some(iid(TORCH))));
+    assert_eq!(weapon(&mut rt, me(), true), None);
+    assert_eq!(kind(&mut rt, me(), 0), 11);
+    // An NPC: what the game equipped it with.
+    let npc = || obj(iid(ROOM_NPC), "Actor");
+    assert_eq!(weapon(&mut rt, npc(), false), None);
+    rt.set_held(iid(ROOM_NPC), [Some(iid(SWORD)), Some(iid(SWORD))]);
+    assert_eq!(weapon(&mut rt, npc(), true), Some(iid(SWORD)));
+    assert_eq!(kind(&mut rt, npc(), 1), 1);
+    assert_eq!(summarize_errors(&log), 0, "{}", log.text());
+}

@@ -341,9 +341,17 @@ fn hostile_inventories_are_refused() {
         items: items.into_iter().map(|(f, c)| (gid(f), c)).collect(),
         equipped: equipped.into_iter().map(gid).collect(),
         stolen: Vec::new(),
+        hands: [None; 2],
     };
     let ok = with(vec![inv(vec![(0x900, 2), (0x901, MAX_COUNT)], vec![0x901])]).expect("fine");
     assert_eq!(ok.0.runtime.inventories.len(), 1);
+    // The hands go through (version 3).
+    let held = InventorySnapshot {
+        hands: [Some(gid(0x901)), Some(gid(0x900))],
+        ..inv(vec![(0x900, 1), (0x901, 1)], vec![0x900, 0x901])
+    };
+    let back = with(vec![held.clone()]).expect("hands");
+    assert_eq!(back.0.runtime.inventories[0].hands, held.hands);
     for (what, bad) in [
         ("no count", inv(vec![(0x900, 0)], vec![])),
         ("too many", inv(vec![(0x900, MAX_COUNT + 1)], vec![])),

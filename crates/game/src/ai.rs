@@ -980,6 +980,7 @@ impl AiDriver {
     /// Uses `idles` for the furniture animations instead of reading the
     /// world's on the first tick.
     pub fn set_idles(&mut self, idles: Arc<IdleTree>) {
+        self.combat.set_idles(Arc::clone(&idles));
         self.idles = Some(idles);
     }
 
@@ -1126,7 +1127,9 @@ impl AiDriver {
         let mut runtime = f.runtime;
         let mut collision = f.collision;
         if self.idles.is_none() {
-            self.idles = Some(Arc::new(IdleTree::read(f.world)));
+            let tree = Arc::new(IdleTree::read(f.world));
+            self.combat.set_idles(Arc::clone(&tree));
+            self.idles = Some(tree);
         }
         let departed = std::mem::take(&mut self.departed);
         if let Some(rt) = runtime.as_deref_mut() {
@@ -1390,9 +1393,21 @@ impl AiDriver {
         yaw: f32,
         power: bool,
     ) -> Option<crate::combat::Blow> {
+        self.player_swing(rt, (feet, yaw), crate::combat::Swing::Right, power)
+    }
+
+    /// The player swings with the hands of `swing` (see
+    /// [`crate::combat::Combat::player_swing`]).
+    pub fn player_swing(
+        &mut self,
+        rt: &mut Runtime,
+        at: (Vec3, f32),
+        swing: crate::combat::Swing,
+        power: bool,
+    ) -> Option<crate::combat::Blow> {
         let blow = self
             .combat
-            .player_attack(&self.ai, &self.scales, rt, feet, yaw, power);
+            .player_swing(&self.ai, &self.scales, rt, at, swing, power);
         self.combat.send_pending(&mut self.animators);
         blow
     }

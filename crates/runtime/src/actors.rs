@@ -468,6 +468,17 @@ impl State {
         self.npc_info(base).race
     }
 
+    /// The attacks (`ATKD`/`ATKE`) of an actor's race.
+    pub fn race_attacks(&mut self, actor: GlobalFormId) -> Vec<sky_world::actors::RaceAttack> {
+        match self
+            .actor_race(actor)
+            .and_then(|r| sky_world::actors::ActorRecords::form(&*self.world, r))
+        {
+            Some(sky_world::actors::Form::Race(r)) => r.attacks,
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether an actor is female (the base's `ACBS` flag).
     pub fn actor_is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
         let base = self.npc_base(actor)?;

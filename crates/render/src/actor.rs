@@ -101,6 +101,23 @@ impl WeaponAttach {
         })
     }
 
+    /// A one-handed weapon (1 to 4) in the left hand: drawn on `SHIELD`
+    /// (the left hand's node), not shown sheathed: the vanilla skeleton
+    /// has no left sheath and the game draws none ([`Self::sheathed`] is
+    /// empty). Drawn with the melee weapon (slot 0).
+    pub fn left_hand(animation_type: u8) -> Option<WeaponAttach> {
+        (1..=4).contains(&animation_type).then(|| WeaponAttach {
+            sheathed: String::new(),
+            drawn: "shield".to_owned(),
+            slot: 0,
+        })
+    }
+
+    /// Shown only in the hand ([`Self::left_hand`]).
+    pub fn hidden_sheathed(&self) -> bool {
+        self.sheathed.is_empty()
+    }
+
     /// The node a shape of the weapon hangs from.
     pub fn node(&self, scabbard: bool, drawn: bool) -> &str {
         if drawn && !scabbard {

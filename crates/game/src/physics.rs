@@ -377,9 +377,12 @@ impl SceneSink for PhysicsSink<'_> {
             for (key, i) in &refs {
                 match &i.actor {
                     // A living actor stands in a capsule; the dead lie
-                    // where the player walks over them.
+                    // where the player walks over them, a ragdoll.
                     Some(recipe) => {
-                        if !recipe.dead {
+                        if recipe.dead {
+                            w.add_actor_ragdoll(*key, &recipe.skeleton, i.transform, Vec3::ZERO);
+                        } else {
+                            w.remove_ragdoll(*key);
                             add_actor_capsule(w, *key, &i.transform);
                         }
                     }
@@ -407,6 +410,11 @@ impl SceneSink for PhysicsSink<'_> {
         let keys: Vec<u64> = refs.iter().map(|r| r.0).collect();
         for &k in &keys {
             w.remove_actor(k);
+            if w.ragdoll(k).is_some() {
+                w.remove_ragdoll(k);
+                self.scene
+                    .set_ragdoll(&crate::adapt::actor_key(GlobalFormId(k)), None);
+            }
         }
         let bodies = w.remove_references(&keys);
         if bodies.is_empty() {
@@ -432,6 +440,10 @@ impl SceneSink for PhysicsSink<'_> {
 
     fn remove_moving(&mut self, key: u64) {
         self.scene.remove_moving(key);
+    }
+
+    fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+        self.scene.set_ragdoll(key, bones);
     }
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
@@ -556,6 +568,8 @@ pub struct Rig {
     step_times: std::collections::VecDeque<Duration>,
     /// Everything [`Rig::frame`] does, per frame.
     frame_times: std::collections::VecDeque<Duration>,
+    /// Ragdolls handed to the scene at rest (not again until they move).
+    ragdolls_resting: Vec<u64>,
 }
 
 impl Rig {
@@ -577,6 +591,7 @@ impl Rig {
             lowest_below_ground: 0.0,
             step_times: std::collections::VecDeque::new(),
             frame_times: std::collections::VecDeque::new(),
+            ragdolls_resting: Vec::new(),
         }
     }
 
@@ -700,7 +715,32 @@ impl Rig {
             // A jointed instance is drawn by its parts.
             scene.set_moving(u.draw, &u.model, u.transform);
         }
+        // The ragdolls that move, and each once more as it comes to rest.
+        let keys = self.world.ragdoll_keys();
+        self.ragdolls_resting.retain(|k| keys.contains(k));
+        for key in keys {
+            let resting = self.world.ragdoll_asleep(key);
+            let was = self.ragdolls_resting.contains(&key);
+            match (resting, was) {
+                (true, true) => continue,
+                (true, false) => self.ragdolls_resting.push(key),
+                // Woken (struck, or something fell on it): it moves again
+                // and its next rest is pushed too.
+                (false, true) => self.ragdolls_resting.retain(|&k| k != key),
+                (false, false) => {}
+            }
+            if let Some(bones) = self.world.ragdoll_bones(key) {
+                scene.set_ragdoll(&crate::adapt::actor_key(GlobalFormId(key)), Some(bones));
+            }
+        }
         updates
+    }
+
+    /// Where the corpse `actor`'s ragdoll lies: its pelvis (its first
+    /// body), if it has one.
+    pub fn corpse_at(&self, actor: GlobalFormId) -> Option<Vec3> {
+        let bones = self.world.ragdoll(actor.0)?;
+        bones.first().map(|b| b.transform.w_axis.truncate())
     }
 
     /// Who entered or left a trigger volume since the last call.

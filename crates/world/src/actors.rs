@@ -215,6 +215,22 @@ pub struct RaceInfo {
     pub data: Option<sky_records::actors::RaceData>,
     /// `SPLO`: the abilities and powers of the race.
     pub spells: Vec<GlobalFormId>,
+    /// `ATKD`/`ATKE`: its attacks.
+    pub attacks: Vec<RaceAttack>,
+}
+
+/// One of a race's attacks (`ATKD` + `ATKE`), resolved.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RaceAttack {
+    /// The graph event that starts it.
+    pub event: String,
+    pub damage_mult: f32,
+    /// `sky_records::actors::attack_flags`.
+    pub flags: u32,
+    pub stagger: f32,
+    /// Its attack type keyword (`IsAttackType`).
+    pub attack_type: Option<GlobalFormId>,
+    pub stamina_mult: f32,
 }
 
 /// An `ARMO`, reduced.
@@ -287,7 +303,7 @@ pub enum Form {
     Ammo(AmmoInfo),
     Projectile(ProjectileInfo),
     /// A `CSTY`'s general data.
-    CombatStyle(sky_records::magic::CombatStyleGeneral),
+    CombatStyle(sky_records::magic::CombatStyle),
 }
 
 /// A `WEAP`, reduced to what equipping and fighting with it need.
@@ -504,6 +520,9 @@ pub struct Appearance {
     /// The weapon it carries in its right hand, if any (see
     /// [`crate::actor_stats::pick_weapon`]).
     pub weapon: Option<EquippedWeapon>,
+    /// The one-handed weapon in its left hand, when its combat style
+    /// allows dual wielding (see [`crate::actor_stats::pick_left_weapon`]).
+    pub left: Option<EquippedWeapon>,
     /// The bow or crossbow it carries with ammunition for it, if any (see
     /// [`crate::actor_stats::pick_ranged`]).
     pub ranged: Option<(EquippedWeapon, EquippedAmmo)>,
@@ -850,6 +869,18 @@ pub fn resolve_appearance(
         .collect();
     let weapon = crate::actor_stats::pick_weapon(db, &stock, seed);
     let ranged = crate::actor_stats::pick_ranged(db, &stock, seed);
+    // The left hand: a second one-handed weapon when its combat style
+    // allows dual wielding and no shield takes the hand.
+    let dual = template_source(db, base, template_flags::STATS, seed)
+        .ok()
+        .and_then(|(_, n)| n.combat_style)
+        .is_some_and(
+            |s| matches!(db.form(s), Some(Form::CombatStyle(c)) if c.allows_dual_wielding()),
+        );
+    let left = weapon
+        .as_ref()
+        .filter(|_| dual && worn_slots & SHIELD_SLOT == 0)
+        .and_then(|w| crate::actor_stats::pick_left_weapon(db, &stock, seed, w));
 
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
@@ -926,6 +957,7 @@ pub fn resolve_appearance(
         hair_color,
         face_morphs,
         weapon,
+        left,
         ranged,
         armor,
     })
@@ -1365,6 +1397,18 @@ impl World<'_> {
                         }),
                         data: r.data,
                         spells: spells(),
+                        attacks: r
+                            .attacks
+                            .iter()
+                            .map(|a| RaceAttack {
+                                event: a.event.clone(),
+                                damage_mult: a.damage_mult,
+                                flags: a.flags,
+                                stagger: a.stagger,
+                                attack_type: a.attack_type.and_then(resolve),
+                                stamina_mult: a.stamina_mult,
+                            })
+                            .collect(),
                     })
                 }
                 b"ARMO" => {
@@ -1453,11 +1497,7 @@ impl World<'_> {
                         lifetime: d.lifetime,
                     })
                 }
-                b"CSTY" => Form::CombatStyle(
-                    decode::<sky_records::Csty>(body)?
-                        .general
-                        .unwrap_or_default(),
-                ),
+                b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),
                 _ => return None,
             })
         })?

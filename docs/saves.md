@@ -38,8 +38,8 @@ dropped and reported.
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
 - actor values;
-- items (section `INVT`, version 2): every inventory with its equipped and
-  stolen items (the player's, containers', bodies'), the containers already
+- items (section `INVT`, version 3): every inventory with its equipped and
+  stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
   and who holds them, and dropped stacks; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the

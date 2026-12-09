@@ -102,6 +102,9 @@ use rapier3d::prelude::{
     SpringCoefficients,
 };
 
+mod ragdoll;
+pub use ragdoll::{RagdollBone, capsule_chain};
+
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
 use crate::collision::JointKind;
 use crate::layers::{LayerMask, Layers};
@@ -572,6 +575,12 @@ pub struct CollisionWorld {
     /// Lists [`CollisionWorld::after_step`] fills every step, kept so as
     /// not to allocate them anew.
     after_step_scratch: AfterStepScratch,
+    /// The actors' ragdolls by key ([`CollisionWorld::add_ragdoll`]).
+    ragdolls: HashMap<u64, ragdoll::Ragdoll>,
+    /// Skeletons' ragdolls by path, read once.
+    skeletons: HashMap<String, Arc<ragdoll::SkeletonRig>>,
+    /// Where models are read from (the skeletons, read here).
+    source: ModelSource,
 }
 
 /// A character's capsule (see [`CollisionWorld::set_actor`]).
@@ -786,7 +795,8 @@ impl CollisionWorld {
         physics.integration_parameters.dt = STEP;
         CollisionWorld {
             physics,
-            loader: Loader::new(source, threads, layers),
+            loader: Loader::new(Arc::clone(&source), threads, layers),
+            source,
             models: HashMap::new(),
             entries: Vec::new(),
             by_key: HashMap::new(),
@@ -816,6 +826,8 @@ impl CollisionWorld {
             breakers: Vec::new(),
             after_step_budget: AFTER_STEP_BUDGET,
             after_step_scratch: AfterStepScratch::default(),
+            ragdolls: HashMap::new(),
+            skeletons: HashMap::new(),
         }
     }
 
@@ -2581,7 +2593,7 @@ mod tests {
     }
 
     /// A wide floor whose top is at game z = 0.
-    fn floor(w: &mut CollisionWorld) {
+    pub(in crate::world) fn floor(w: &mut CollisionWorld) {
         w.insert_shape(
             SharedShape::cuboid(50.0, 50.0, 1.0),
             Vec3::new(0.0, 0.0, -crate::HAVOK_SCALE),
@@ -2597,7 +2609,7 @@ mod tests {
         }
     }
 
-    fn steps(w: &mut CollisionWorld, n: usize) {
+    pub(in crate::world) fn steps(w: &mut CollisionWorld, n: usize) {
         for _ in 0..n {
             w.step();
         }

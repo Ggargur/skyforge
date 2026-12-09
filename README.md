@@ -58,7 +58,7 @@ every flag and every key.
 | [Scripting](docs/scripting.md) | Papyrus VM, the game-state runtime, scripts in the viewer, activation |
 | [Load doors](docs/load-doors.md) | Travelling between spaces without loading screens |
 | [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
-| [Combat](docs/combat.md) | Actor values, weapons, shields, bows, damage, the combat brain |
+| [Combat](docs/combat.md) | Actor values, weapons, shields, bows, dual wielding, damage, combat styles, killmoves, ragdolls |
 | [Perks, stealth and crime](docs/perks-and-crime.md) | Perk entry points, detection, sneak attacks, bounties, guards and arrests |
 | [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |

@@ -56,7 +56,7 @@
 //! The skill goes up when the experience reaches `Skill Improve Mult ×
 //! level^fSkillUseCurve + Skill Improve Offset`, the rest carried over,
 //! up to 100. TODO(unverified): the base XP per trade; the player's level
-//! does not follow its skills yet (#103).
+//! does not follow its skills yet (#156).
 //!
 //! # Bounds
 //!

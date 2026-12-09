@@ -1242,11 +1242,14 @@ impl Runtime {
         lock(&self.shared).spell_projectile(id)
     }
 
-    /// The general numbers of `actor`'s combat style.
-    pub fn combat_style(
-        &self,
-        actor: GlobalFormId,
-    ) -> Option<sky_records::magic::CombatStyleGeneral> {
+    /// The attacks of `actor`'s race (see
+    /// [`sky_world::actors::RaceAttack`]).
+    pub fn race_attacks(&self, actor: GlobalFormId) -> Vec<sky_world::actors::RaceAttack> {
+        lock(&self.shared).race_attacks(actor)
+    }
+
+    /// `actor`'s combat style.
+    pub fn combat_style(&self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
         lock(&self.shared).combat_style(actor)
     }
 
@@ -1434,6 +1437,24 @@ impl Runtime {
 
     pub fn set_blocking(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).set_blocking(actor, on)
+    }
+
+    /// Which type of attack `actor` makes: the attack type keyword of its
+    /// race's attack data that `IsAttackType` tests (None once it ends).
+    pub fn set_attack_type(&mut self, actor: GlobalFormId, kind: Option<GlobalFormId>) {
+        lock(&self.shared).set_attack_type(actor, kind)
+    }
+
+    /// Runs `f` with the condition queries of the state (no quest): for
+    /// the game to answer some functions itself and leave the rest to
+    /// the state.
+    pub fn with_queries<R>(&self, f: impl FnOnce(&mut dyn sky_conditions::Queries) -> R) -> R {
+        let mut st = lock(&self.shared);
+        f(&mut crate::conditions::StateQueries {
+            st: &mut st,
+            quest: GlobalFormId::NULL,
+            vm: Some(&self.vm),
+        })
     }
 
     pub fn set_detected(&mut self, detector: GlobalFormId, target: GlobalFormId, on: bool) {
@@ -1625,6 +1646,33 @@ impl Runtime {
         lock(&self.shared).set_equipped(holder, form, on)
     }
 
+    /// Puts `form` in `holder`'s hand (or empties it); see
+    /// [`crate::inventory::Inventory::hands`].
+    pub fn set_hand(
+        &mut self,
+        holder: GlobalFormId,
+        hand: usize,
+        form: Option<GlobalFormId>,
+    ) -> bool {
+        lock(&self.shared).set_hand(holder, hand, form)
+    }
+
+    /// What the game equipped an NPC with, by hand (its gear is not in
+    /// its inventory): scripts and conditions see it.
+    pub fn set_held(&mut self, actor: GlobalFormId, hands: [Option<GlobalFormId>; 2]) {
+        lock(&self.shared).set_held(actor, hands)
+    }
+
+    /// What `actor`'s hands hold: the left hand's form, then the right's.
+    pub fn hands_of(&self, actor: GlobalFormId) -> [Option<GlobalFormId>; 2] {
+        lock(&self.shared).hands_of(actor)
+    }
+
+    /// `GetEquippedItemType(hand)` of `actor`.
+    pub fn equipped_item_type(&self, actor: GlobalFormId, hand: usize) -> i32 {
+        lock(&self.shared).equipped_item_type(actor, hand)
+    }
+
     /// What `holder` carries and has equipped.
     pub fn inventory(&self, holder: GlobalFormId) -> crate::inventory::Inventory {
         lock(&self.shared).inventory(holder)
@@ -1661,6 +1709,28 @@ impl Runtime {
     /// The factions of the player or a placed actor, with ranks.
     pub fn actor_factions(&self, id: GlobalFormId) -> Vec<(GlobalFormId, i8)> {
         lock(&self.shared).actor_factions(id)
+    }
+
+    /// Whether an actor is essential (its base's flag as scripts last set
+    /// it, or an alias's): it bleeds out rather than dies.
+    pub fn is_essential(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_essential(actor).unwrap_or(false)
+    }
+
+    /// Whether an actor is protected: only the player can kill it.
+    pub fn is_protected(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_protected(actor).unwrap_or(false)
+    }
+
+    /// Sets the essential flag of an actor's base, as `SetEssential` on
+    /// its `ActorBase`; false when `actor` is not a placed actor.
+    pub fn set_essential(&mut self, actor: GlobalFormId, essential: bool) -> bool {
+        let mut st = lock(&self.shared);
+        let Some(base) = st.actor_base(actor) else {
+            return false;
+        };
+        st.set_base_essential(base, essential);
+        true
     }
 
     /// Kills `actor` (as `Kill`): false when it survives (essential, or

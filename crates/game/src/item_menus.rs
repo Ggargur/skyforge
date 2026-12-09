@@ -594,14 +594,10 @@ impl ItemsView {
             self.menu_event(cx, ui.as_deref_mut(), kind, e, &mut step);
         }
         for (actor, form, on) in cx.rt.take_equip_requests() {
-            // The runtime marked it; what it takes off follows the rules.
-            if on
-                && let Ok(off) =
-                    crate::inventory::displaced(cx.world, &cx.rt.inventory(actor), form)
-            {
-                for o in off {
-                    cx.rt.set_equipped(actor, o, false);
-                }
+            // The runtime marked it; what it takes off follows the rules,
+            // and a weapon goes to the right hand.
+            if on {
+                let _ = crate::inventory::equip(cx.world, cx.rt, actor, form);
             }
         }
         for up in cx.rt.take_skill_ups() {
@@ -893,6 +889,27 @@ mod tests {
         let inv = cx.rt.inventory(me);
         assert_eq!(inv.items.get(&iid(SWORD)), Some(&1));
         assert_eq!(inv.stolen_count(iid(SWORD)), 1);
+    }
+
+    /// A script's `EquipItem` of a weapon (the runtime marks it equipped
+    /// and asks the game) puts it in the right hand, as the player
+    /// equipping it would: `GetEquippedWeapon` reads the hand.
+    #[test]
+    fn a_script_equips_a_weapon_in_the_right_hand() {
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        rt.add_item(me, iid(SWORD), 1);
+        // What the `EquipItem` native does before the request.
+        assert!(rt.set_equipped(me, iid(SWORD), true));
+        assert_eq!(rt.inventory(me).hands, [None; 2], "marked, in no hand");
+        let world_ref: &World<'static> = &world;
+        assert_eq!(
+            crate::inventory::equip(world_ref, &mut rt, me, iid(SWORD)),
+            Ok(vec![])
+        );
+        assert_eq!(rt.hands_of(me), [None, Some(iid(SWORD))]);
+        assert!(rt.inventory(me).equipped.contains(&iid(SWORD)));
     }
 
     #[test]
