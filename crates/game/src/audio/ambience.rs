@@ -20,6 +20,8 @@ const HYSTERESIS: f32 = 256.0;
 const AMBIENT_FADE: f32 = 1.5;
 /// Region one-shots roll their chance every this many seconds (a guess).
 const REGION_ROLL: f32 = 10.0;
+/// The weather class region sounds play in when the weather has none.
+pub const DEFAULT_CLASS: u32 = sky_records::sound::REGION_SOUND_PLEASANT;
 /// Region one-shots play this far from the listener (a guess).
 const REGION_SPOT: (f32, f32) = (512.0, 1536.0);
 
@@ -72,7 +74,9 @@ impl Ambience {
     }
 
     /// One frame at listener position `ear`; `here` is the cell the
-    /// player is in.
+    /// player is in, `class` the weather class as region sound flags (0:
+    /// [`DEFAULT_CLASS`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         out: &mut dyn AudioOut,
@@ -80,6 +84,7 @@ impl Ambience {
         rng: &mut Rng,
         ear: Vec3,
         here: Option<GlobalFormId>,
+        class: u32,
         dt: f32,
     ) {
         self.update_markers(out, bank, rng, ear);
@@ -109,7 +114,8 @@ impl Ambience {
                 Some((a, v))
             });
         }
-        self.update_region(out, bank, rng, ear, here_sounds.as_deref(), dt);
+        let class = if class == 0 { DEFAULT_CLASS } else { class };
+        self.update_region(out, bank, rng, ear, here_sounds.as_deref(), class, dt);
     }
 
     fn update_markers(
@@ -170,9 +176,14 @@ impl Ambience {
         rng: &mut Rng,
         ear: Vec3,
         here: Option<&CellSounds>,
+        class: u32,
         dt: f32,
     ) {
         let sounds = here.map(|c| c.region_sounds.as_slice()).unwrap_or_default();
+        // A sound without a class plays in every weather.
+        let sounds = sounds
+            .iter()
+            .filter(|s| s.flags & 0xF == 0 || s.flags & class != 0);
         let mut wanted = Vec::new();
         self.roll += dt;
         let roll = self.roll >= REGION_ROLL;

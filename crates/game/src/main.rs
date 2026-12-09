@@ -1505,6 +1505,12 @@ impl App {
             .map(|a| a.driver.take_footsteps())
             .unwrap_or_default();
         let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
+        // The weather is heard outdoors only.
+        let weather = self
+            .sky
+            .as_mut()
+            .map(Sky::take_sounds)
+            .filter(|_| worldspace.is_some());
         audio.update(AudioFrame {
             listener: Listener {
                 position: self.camera.position.to_array(),
@@ -1517,6 +1523,7 @@ impl App {
             worldspace,
             footsteps,
             runtime,
+            weather,
         });
     }
 

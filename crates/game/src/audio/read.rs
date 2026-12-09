@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use glam::{Mat3, Vec3};
 use sky_audio::ReverbParams;
 use sky_loadorder::GlobalFormId;
-use sky_records::sound::{REGION_SOUND_PLEASANT, RegionSound};
+use sky_records::sound::RegionSound;
 use sky_records::world::{Primitive, PrimitiveKind, rotation_matrix};
 use sky_records::{
     Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, RecordBody, RecordView, Refr, Regn,
@@ -86,16 +86,12 @@ pub struct CellSounds {
     pub ambient: Option<GlobalFormId>,
     /// The reverb of the cell's acoustic space.
     pub reverb: Option<ReverbParams>,
-    /// The sounds of the regions the cell is in (`XCLR`), for the weather
-    /// classes in [`AMBIENT_WEATHER`].
+    /// The sounds of the regions the cell is in (`XCLR`), each with the
+    /// weather classes it plays in.
     pub region_sounds: Vec<AmbientSound>,
     /// The cell's music (`XCMO`), else its highest priority region's.
     pub music: Option<GlobalFormId>,
 }
-
-/// Region sounds are kept for this weather class: the weather does not
-/// pick them yet.
-pub const AMBIENT_WEATHER: u32 = REGION_SOUND_PLEASANT;
 
 fn resolver<'w>(
     world: &'w World<'_>,
@@ -229,13 +225,11 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
             region_music = Some((priority, m));
         }
         for (s, id) in sounds {
-            if s.flags == 0 || s.flags & AMBIENT_WEATHER != 0 {
-                out.region_sounds.push(AmbientSound {
-                    sound: id,
-                    flags: s.flags,
-                    chance: s.chance,
-                });
-            }
+            out.region_sounds.push(AmbientSound {
+                sound: id,
+                flags: s.flags,
+                chance: s.chance,
+            });
         }
     }
     if out.music.is_none() {

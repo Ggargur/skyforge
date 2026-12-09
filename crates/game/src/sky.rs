@@ -185,6 +185,25 @@ pub fn fog(f: &FogState) -> Option<Fog> {
     })
 }
 
+/// Lights the sky and the ambient with a lightning flash of `color` at
+/// `flash` (0 to 1): the flash adds its colour (a guess at how bright).
+pub fn lightning_flash(s: &mut SkyState, color: [f32; 3], flash: f32) {
+    if flash <= 0.0 {
+        return;
+    }
+    let add = |c: &mut [f32; 3], k: f32| {
+        for i in 0..3 {
+            c[i] += color[i] * flash * k;
+        }
+    };
+    add(&mut s.sky_upper, 1.0);
+    add(&mut s.sky_lower, 1.0);
+    add(&mut s.horizon, 1.0);
+    for c in &mut s.ambient_cube {
+        add(c, 0.6);
+    }
+}
+
 /// Sun, ambient (the weather's directional cube) and fog for objects and
 /// terrain. The local point lights are kept.
 pub fn lighting(s: &SkyState, points: Vec<PointLight>) -> Lighting {
@@ -378,6 +397,70 @@ pub struct Sky {
     /// The blend on screen when the weather changed mid-fade: the new
     /// fade starts from it, so the sky does not jump.
     frozen: Option<SkyState>,
+    lightning: Lightning,
+}
+
+/// Seconds a lightning flash takes to fade (a guess).
+const FLASH_TIME: f32 = 0.35;
+/// Seconds from a flash to its thunder: sound crossing a few hundred
+/// metres to a kilometre (a guess).
+const THUNDER_DELAY: (f32, f32) = (0.4, 3.0);
+/// Thunder waiting to be heard, at most.
+const MAX_THUNDER: usize = 8;
+
+/// Mean seconds between lightning strikes for a weather's `DATA` thunder
+/// frequency; 255 is none. A guess: the value in tenths of a second
+/// (storms, 246: one in about 25 s; the Storm Call shout's weather, 15:
+/// one in 1.5 s).
+pub fn strike_interval(frequency: u8) -> Option<f32> {
+    (frequency != 255).then(|| f32::from(frequency.max(1)) / 10.0)
+}
+
+/// What the weather shown sounds like now.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WeatherSounds {
+    /// The loops (`SNAM` default, precipitation and wind) of the weathers
+    /// shown, with how loud each is (0 to 1) through a transition.
+    pub loops: Vec<(GlobalFormId, f32)>,
+    /// The weather class as region sound flags (`REGION_SOUND_*`); 0
+    /// when the weather has none.
+    pub class: u32,
+    /// Thunder to play now: a strike's, after its delay.
+    pub thunder: Vec<GlobalFormId>,
+}
+
+/// Lightning of the weathers shown.
+#[derive(Debug, Clone, Default)]
+struct Lightning {
+    rng: u64,
+    /// The flash, 1 at a strike, fading to 0.
+    flash: f32,
+    color: [f32; 3],
+    /// Thunder on its way: seconds left, sound.
+    coming: Vec<(f32, GlobalFormId)>,
+    /// Thunder due, not taken yet.
+    due: Vec<GlobalFormId>,
+}
+
+impl Lightning {
+    fn unit(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// How strong a weather's thunder is through a transition: fading in
+/// from its thunder begin, out by its thunder end.
+fn thunder_strength(w: &Weather, t: Option<f32>, incoming: bool) -> f32 {
+    let Some(d) = w.data else { return 0.0 };
+    match (t, incoming) {
+        (None, _) => 1.0,
+        (Some(t), true) => fade_in(t, d.thunder_begin_fade_in),
+        (Some(t), false) => fade_out(t, d.thunder_end_fade_out),
+    }
 }
 
 impl Sky {
@@ -406,6 +489,10 @@ impl Sky {
             loading: HashMap::new(),
             failed: HashSet::new(),
             frozen: None,
+            lightning: Lightning {
+                rng: 0x11A7_0000_5EED,
+                ..Lightning::default()
+            },
         }
     }
 
@@ -641,12 +728,124 @@ impl Sky {
         // Wrapped so the particles keep their precision over a long run
         // (they jump once an hour or so, all together).
         self.seconds = (self.seconds + dt) % PRECIPITATION_TIME_WRAP;
+        self.storm(dt);
         self.apply(renderer, points)
+    }
+
+    /// Rolls lightning for `dt` seconds: strikes at the weathers' thunder
+    /// frequency, each a flash and, after a delay, one of the striking
+    /// weather's thunder sounds.
+    pub fn storm(&mut self, dt: f32) {
+        let l = &mut self.lightning;
+        l.flash = (l.flash - dt / FLASH_TIME).max(0.0);
+        for c in &mut l.coming {
+            c.0 -= dt;
+        }
+        let due: Vec<GlobalFormId> = l
+            .coming
+            .iter()
+            .filter(|c| c.0 <= 0.0)
+            .map(|c| c.1)
+            .collect();
+        l.coming.retain(|c| c.0 > 0.0);
+        l.due.extend(due);
+        if l.due.len() > MAX_THUNDER {
+            let extra = l.due.len() - MAX_THUNDER;
+            l.due.drain(..extra);
+        }
+        let out = self.outgoing_weather().map(|(w, t)| (w.clone(), t));
+        let t = out.as_ref().map(|o| o.1);
+        let cur = self.current_weather().clone();
+        let striking = [(Some(&cur), true), (out.as_ref().map(|o| &o.0), false)];
+        for (w, incoming) in striking {
+            let Some(w) = w else { continue };
+            let Some(every) = w.data.and_then(|d| strike_interval(d.thunder_frequency)) else {
+                continue;
+            };
+            let strength = thunder_strength(w, t, incoming);
+            let l = &mut self.lightning;
+            if strength <= 0.0 || l.unit() >= dt / every * strength {
+                continue;
+            }
+            l.flash = 1.0;
+            l.color = w.data.map_or([1.0; 3], |d| {
+                d.lightning_color.map(|c| f32::from(c) / 255.0)
+            });
+            let thunder: Vec<GlobalFormId> = w
+                .sounds
+                .iter()
+                .filter(|s| s.1 == sky_world::weather::WEATHER_SOUND_THUNDER)
+                .map(|s| s.0)
+                .collect();
+            if !thunder.is_empty() && l.coming.len() < MAX_THUNDER {
+                let pick =
+                    thunder[((l.unit() * thunder.len() as f32) as usize).min(thunder.len() - 1)];
+                let delay = THUNDER_DELAY.0 + l.unit() * (THUNDER_DELAY.1 - THUNDER_DELAY.0);
+                l.coming.push((delay, pick));
+            }
+        }
+    }
+
+    /// The lightning flash now, 0 to 1.
+    pub fn flash(&self) -> f32 {
+        self.lightning.flash
+    }
+
+    /// The weather's sounds now (see [`WeatherSounds`]); takes the
+    /// thunder that is due.
+    pub fn take_sounds(&mut self) -> WeatherSounds {
+        use sky_world::weather::{WEATHER_SOUND_PRECIPITATION, WEATHER_SOUND_THUNDER};
+        let mut loops: Vec<(GlobalFormId, f32)> = Vec::new();
+        let mut add = |w: &Weather, gain: &dyn Fn(u32) -> f32| {
+            for (sound, kind) in &w.sounds {
+                let g = gain(*kind);
+                if *kind == WEATHER_SOUND_THUNDER || g <= 0.0 {
+                    continue;
+                }
+                match loops.iter_mut().find(|l| l.0 == *sound) {
+                    Some(l) => l.1 = (l.1 + g).min(1.0),
+                    None => loops.push((*sound, g)),
+                }
+            }
+        };
+        let cur = self.current_weather();
+        match self.outgoing_weather() {
+            Some((old, t)) => {
+                let (begin, end) = (
+                    cur.data.map_or(0, |d| d.precip_begin_fade_in),
+                    old.data.map_or(0, |d| d.precip_end_fade_out),
+                );
+                add(old, &|k| {
+                    if k == WEATHER_SOUND_PRECIPITATION {
+                        fade_out(t, end)
+                    } else {
+                        1.0 - t
+                    }
+                });
+                add(cur, &|k| {
+                    if k == WEATHER_SOUND_PRECIPITATION {
+                        fade_in(t, begin)
+                    } else {
+                        t
+                    }
+                });
+            }
+            None => add(cur, &|_| 1.0),
+        }
+        // Region sounds follow the weather class: bit n of the region
+        // flags is class n (pleasant, cloudy, rainy, snow).
+        let class = cur.classification().map_or(0, |c| 1u32 << c);
+        WeatherSounds {
+            loops,
+            class,
+            thunder: std::mem::take(&mut self.lightning.due),
+        }
     }
 
     /// [`update`](Self::update) without advancing the clock.
     pub fn apply(&self, renderer: &mut Renderer, points: Vec<PointLight>) -> Lighting {
-        let s = self.state();
+        let mut s = self.state();
+        lightning_flash(&mut s, self.lightning.color, self.lightning.flash);
         renderer.set_precipitation(self.precipitation());
         renderer.set_sky(Some(sky_frame(
             &s,
@@ -886,5 +1085,92 @@ mod tests {
         // Scrolling wraps into 0..1 so it never loses f32 precision.
         let late = sky_frame(&sky_state(&w, &t, 12.0), &c, 1.0e9);
         assert!((0.0..1.0).contains(&late.clouds[0].uv_offset[0]));
+    }
+
+    #[test]
+    fn weather_loops_fade_with_the_transition_and_lightning_brings_thunder() {
+        use sky_world::weather::{
+            WEATHER_SOUND_DEFAULT, WEATHER_SOUND_PRECIPITATION, WEATHER_SOUND_THUNDER,
+            WEATHER_SOUND_WIND,
+        };
+        let id = |n| GlobalFormId::new(0, n);
+        let mut clear = weather();
+        clear.id = Some(id(1));
+        clear.sounds = vec![(id(0x10), WEATHER_SOUND_WIND)];
+        clear.data = Some(sky_records::weather::WeatherData {
+            flags: sky_records::weather::WEATHER_PLEASANT,
+            thunder_frequency: 255,
+            ..Default::default()
+        });
+        let mut storm = weather();
+        storm.id = Some(id(2));
+        storm.edid = "Storm".into();
+        storm.sounds = vec![
+            (id(0x20), WEATHER_SOUND_PRECIPITATION),
+            (id(0x21), WEATHER_SOUND_DEFAULT),
+            (id(0x22), WEATHER_SOUND_THUNDER),
+        ];
+        storm.data = Some(sky_records::weather::WeatherData {
+            flags: sky_records::weather::WEATHER_RAINY,
+            // Rain from halfway; thunder from 3/4 of the way.
+            precip_begin_fade_in: 128,
+            thunder_begin_fade_in: 191,
+            // One strike in 0.5 s.
+            thunder_frequency: 5,
+            lightning_color: [255, 255, 255],
+            ..Default::default()
+        });
+        let data = SkyData {
+            climate: climate(),
+            weather: clear.clone(),
+            precipitation: None,
+            timing: Timing::default(),
+        };
+        let mut sky = Sky::new(data, SkyClock::new(12.0, 0.0));
+        let s = sky.take_sounds();
+        assert_eq!(s.loops, vec![(id(0x10), 1.0)]);
+        assert_eq!(s.class, sky_records::sound::REGION_SOUND_PLEASANT);
+        // No lightning in clear weather.
+        for _ in 0..100 {
+            sky.storm(0.1);
+        }
+        assert_eq!(sky.flash(), 0.0);
+        assert!(sky.take_sounds().thunder.is_empty());
+
+        sky.add_weather(storm, None);
+        let mut state = WeatherState::default();
+        state.force_active(id(1), false);
+        state.set_active(id(2), false, false);
+        state.transition = 0.25;
+        assert!(sky.show(&state));
+        let s = sky.take_sounds();
+        // The wind fades out, the storm's own loop in; its rain waits.
+        assert_eq!(s.loops, vec![(id(0x10), 0.75), (id(0x21), 0.25)]);
+        assert_eq!(s.class, sky_records::sound::REGION_SOUND_RAINY);
+        for _ in 0..100 {
+            sky.storm(0.1);
+        }
+        assert!(sky.take_sounds().thunder.is_empty(), "no thunder yet");
+
+        state.transition = 1.0;
+        state.outgoing = None;
+        assert!(sky.show(&state));
+        let s = sky.take_sounds();
+        assert_eq!(s.loops, vec![(id(0x20), 1.0), (id(0x21), 1.0)]);
+        // Strikes: flashes, and thunder after each.
+        let mut flashes = 0;
+        let mut thunder = Vec::new();
+        for _ in 0..300 {
+            sky.storm(0.1);
+            flashes += usize::from(sky.flash() == 1.0);
+            thunder.extend(sky.take_sounds().thunder);
+        }
+        assert!((30..=90).contains(&flashes), "{flashes} strikes in 30 s");
+        assert!(thunder.len() + 3 >= flashes && thunder.iter().all(|t| *t == id(0x22)));
+        // The flash lights the sky.
+        let mut s = sky.state();
+        let before = s.sky_upper;
+        lightning_flash(&mut s, [1.0, 1.0, 1.0], 0.5);
+        assert!((s.sky_upper[0] - before[0] - 0.5).abs() < 1e-6);
     }
 }

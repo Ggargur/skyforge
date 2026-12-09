@@ -696,6 +696,7 @@ fn frame(at: Vec3, cells: &[GlobalFormId], here: Option<GlobalFormId>) -> AudioF
         worldspace: None,
         footsteps: Vec::new(),
         runtime: None,
+        weather: None,
     }
 }
 
@@ -864,9 +865,57 @@ fn cells_read_their_markers_spaces_regions_and_music() {
     let sounds: Vec<_> = field.region_sounds.iter().map(|s| s.sound).collect();
     assert_eq!(
         sounds,
-        vec![gid(CAVE_LOOP), gid(BIRDS)],
-        "pleasant weather only"
+        vec![gid(CAVE_LOOP), gid(BIRDS), gid(FIRE_LOOP)],
+        "every weather class"
     );
+    assert_eq!(field.region_sounds[2].flags, 4, "rainy");
+}
+
+#[test]
+fn region_sounds_follow_the_weather_class_and_the_weather_plays_its_loops_and_thunder() {
+    use sky_records::sound::{REGION_SOUND_PLEASANT, REGION_SOUND_RAINY};
+    let mut a = audio();
+    let cells = [gid(FIELD)];
+    let weather = |class, gain: f32, thunder: bool| crate::sky::WeatherSounds {
+        loops: vec![(gid(ROOM_LOOP), gain)],
+        class,
+        thunder: if thunder {
+            vec![gid(BIRDS)]
+        } else {
+            Vec::new()
+        },
+    };
+    let mut f = frame(Vec3::ZERO, &cells, Some(gid(FIELD)));
+    f.weather = Some(weather(REGION_SOUND_PLEASANT, 1.0, false));
+    a.update(f);
+    a.settle(Duration::from_secs(5));
+    let mut f = frame(Vec3::ZERO, &cells, Some(gid(FIELD)));
+    f.weather = Some(weather(REGION_SOUND_PLEASANT, 1.0, false));
+    a.update(f);
+    assert!(a.out.voice("sound/fx/amb/cave_lp.wav").is_some());
+    assert!(a.out.voice("sound/fx/amb/fire_lp.wav").is_none());
+    let rain = a
+        .out
+        .voice("sound/fx/amb/room_lp.wav")
+        .expect("the weather loop");
+    assert_eq!(a.weather.loops_playing(), 1);
+    // Rain: the rainy region loop plays, the pleasant one stops; the
+    // weather loop follows its gain; a strike's thunder plays.
+    let mut f = frame(Vec3::ZERO, &cells, Some(gid(FIELD)));
+    f.weather = Some(weather(REGION_SOUND_RAINY, 0.5, true));
+    a.update(f);
+    assert!(a.out.voice("sound/fx/amb/cave_lp.wav").is_none());
+    assert!(a.out.voice("sound/fx/amb/fire_lp.wav").is_some());
+    assert_eq!(
+        a.out.volumes.iter().rev().find(|v| v.0 == rain),
+        Some(&(rain, 0.5))
+    );
+    assert_eq!(a.weather.thunder_played, 1);
+    assert!(a.out.voice("sound/fx/amb/birds.wav").is_some());
+    // Indoors (no weather): the loop stops.
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(FIELD))));
+    assert!(!a.out.is_active(rain));
+    assert_eq!(a.weather.loops_playing(), 0);
 }
 
 #[test]

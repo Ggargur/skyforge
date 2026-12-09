@@ -11,6 +11,7 @@ pub mod ambience;
 pub mod bank;
 pub mod music;
 pub mod read;
+pub mod weather;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,6 +29,7 @@ use ambience::Ambience;
 use bank::{Lookup, SoundBank, SoundDef};
 use music::{Music, MusicInput};
 use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, Reader};
+use weather::WeatherAudio;
 
 /// Where voices play: the engine, or a recording fake in tests.
 pub trait AudioOut {
@@ -163,6 +165,8 @@ pub struct AudioFrame<'a> {
     pub worldspace: Option<GlobalFormId>,
     pub footsteps: Vec<Footstep>,
     pub runtime: Option<&'a mut Runtime>,
+    /// The weather's sounds, outdoors.
+    pub weather: Option<crate::sky::WeatherSounds>,
 }
 
 /// What the audio did over the run.
@@ -190,6 +194,7 @@ pub struct GameAudio<O: AudioOut> {
     pub bank: SoundBank,
     pub ambience: Ambience,
     pub music: Music,
+    pub weather: WeatherAudio,
     reader: Reader,
     /// Cells asked of the reader.
     asked: HashSet<GlobalFormId>,
@@ -231,6 +236,7 @@ impl<O: AudioOut> GameAudio<O> {
             bank: SoundBank::new(world).with_reads(reader.sender()),
             ambience: Ambience::default(),
             music: Music::default(),
+            weather: WeatherAudio::default(),
             reader,
             asked: HashSet::new(),
             feet: HashMap::new(),
@@ -314,7 +320,14 @@ impl<O: AudioOut> GameAudio<O> {
             &mut self.rng,
             ear,
             f.here,
+            f.weather.as_ref().map_or(0, |w| w.class),
             f.dt,
+        );
+        self.weather.update(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            f.weather.as_ref(),
         );
         if self.ambience.reverb != self.reverb {
             self.reverb = self.ambience.reverb;
@@ -601,6 +614,7 @@ impl<O: AudioOut> GameAudio<O> {
     /// Stops the ambience (the player left the space).
     pub fn leave(&mut self) {
         self.ambience.stop_all(&mut self.out);
+        self.weather.stop_all(&mut self.out);
     }
 }
 
