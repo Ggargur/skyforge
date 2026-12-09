@@ -980,12 +980,9 @@ impl State {
         p
     }
 
-    /// The general numbers of `actor`'s combat style (`CSTY`): how much
-    /// it likes melee, magic, bows. None without one.
-    pub fn combat_style(
-        &mut self,
-        actor: GlobalFormId,
-    ) -> Option<sky_records::magic::CombatStyleGeneral> {
+    /// `actor`'s combat style (`CSTY`): how much
+    /// it likes melee, magic, bows, and how it fights. None without one.
+    pub fn combat_style(&mut self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
         use sky_world::actors::{ActorRecords, Form};
         let base = self.npc_base(actor)?;
         let world = self.world.clone();

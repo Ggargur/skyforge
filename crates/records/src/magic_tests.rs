@@ -328,3 +328,73 @@ fn a_combat_style_reads_what_it_has_and_defaults_the_rest() {
     let g = Csty::decode(body(&full), false).unwrap().general.unwrap();
     assert_eq!((g.ranged, g.staff, g.avoid_threat_chance), (0.5, 3.0, 0.1));
 }
+
+fn floats(xs: &[f32]) -> Vec<u8> {
+    xs.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+#[test]
+fn a_combat_style_reads_its_melee_ranges_flight_and_flags() {
+    // csHumanMeleeLvl1's numbers, and an old record whose close range
+    // ends after the fallback.
+    let bytes = rec(
+        b"CSTY",
+        5,
+        &[
+            sub(b"EDID", b"csHumanMeleeLvl1\0"),
+            sub(
+                b"CSGD",
+                &floats(&[0.32, 0.11, 0.41, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.2]),
+            ),
+            sub(
+                b"CSME",
+                &floats(&[0.38, 0.0, 0.76, 0.76, 0.76, 0.76, 0.76, 0.1]),
+            ),
+            sub(b"CSCR", &floats(&[0.73, 0.42])),
+            sub(b"CSLR", &floats(&[0.3])),
+            sub(b"CSFL", &floats(&[0.33, 1.0, 0.5])),
+            sub(b"DATA", &5u32.to_le_bytes()),
+        ],
+    );
+    let v = Csty::decode(body(&bytes), false).unwrap();
+    assert!(v.unknown.is_empty());
+    let s = v.style();
+    assert_eq!(s.general.offensive_mult, 0.32);
+    let m = s.melee;
+    assert_eq!(
+        (
+            m.attack_staggered,
+            m.power_attack_staggered,
+            m.power_attack_blocking
+        ),
+        (0.38, 0.0, 0.76)
+    );
+    assert_eq!(
+        (m.bash, m.bash_recoil, m.bash_attack, m.bash_power_attack),
+        (0.76, 0.76, 0.76, 0.76)
+    );
+    assert_eq!(m.special_attack, 0.1);
+    let c = s.close;
+    assert_eq!((c.circle, c.fallback), (0.73, 0.42));
+    let d = CombatStyleClose::default();
+    assert_eq!(
+        (c.flank_distance, c.stalk_time),
+        (d.flank_distance, d.stalk_time)
+    );
+    assert_eq!(s.long.strafe, 0.3);
+    assert_eq!(
+        (s.flight.hover_chance, s.flight.dive_bomb_chance),
+        (0.33, 1.0)
+    );
+    assert_eq!(s.flight.ground_attack_chance, 0.5);
+    assert!(s.dueling() && !s.flanking() && s.allows_dual_wielding());
+    assert_eq!(v.subrecords_raw(), body(&bytes).data());
+}
+
+#[test]
+fn a_combat_style_without_its_parts_reads_the_defaults() {
+    let bytes = rec(b"CSTY", 5, &[sub(b"EDID", b"csEmpty\0")]);
+    let s = Csty::decode(body(&bytes), false).unwrap().style();
+    assert_eq!(s, CombatStyle::default());
+    assert!(!s.allows_dual_wielding());
+}

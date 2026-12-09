@@ -287,7 +287,7 @@ pub enum Form {
     Ammo(AmmoInfo),
     Projectile(ProjectileInfo),
     /// A `CSTY`'s general data.
-    CombatStyle(sky_records::magic::CombatStyleGeneral),
+    CombatStyle(sky_records::magic::CombatStyle),
 }
 
 /// A `WEAP`, reduced to what equipping and fighting with it need.
@@ -1453,11 +1453,7 @@ impl World<'_> {
                         lifetime: d.lifetime,
                     })
                 }
-                b"CSTY" => Form::CombatStyle(
-                    decode::<sky_records::Csty>(body)?
-                        .general
-                        .unwrap_or_default(),
-                ),
+                b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),
                 _ => return None,
             })
         })?

@@ -1242,11 +1242,8 @@ impl Runtime {
         lock(&self.shared).spell_projectile(id)
     }
 
-    /// The general numbers of `actor`'s combat style.
-    pub fn combat_style(
-        &self,
-        actor: GlobalFormId,
-    ) -> Option<sky_records::magic::CombatStyleGeneral> {
+    /// `actor`'s combat style.
+    pub fn combat_style(&self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
         lock(&self.shared).combat_style(actor)
     }
 
