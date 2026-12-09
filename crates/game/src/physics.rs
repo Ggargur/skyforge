@@ -720,11 +720,14 @@ impl Rig {
         self.ragdolls_resting.retain(|k| keys.contains(k));
         for key in keys {
             let resting = self.world.ragdoll_asleep(key);
-            if resting && self.ragdolls_resting.contains(&key) {
-                continue;
-            }
-            if resting {
-                self.ragdolls_resting.push(key);
+            let was = self.ragdolls_resting.contains(&key);
+            match (resting, was) {
+                (true, true) => continue,
+                (true, false) => self.ragdolls_resting.push(key),
+                // Woken (struck, or something fell on it): it moves again
+                // and its next rest is pushed too.
+                (false, true) => self.ragdolls_resting.retain(|&k| k != key),
+                (false, false) => {}
             }
             if let Some(bones) = self.world.ragdoll_bones(key) {
                 scene.set_ragdoll(&crate::adapt::actor_key(GlobalFormId(key)), Some(bones));

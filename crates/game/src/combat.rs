@@ -1272,6 +1272,8 @@ impl Combat {
         self.gear.remove(&actor);
         self.fighters.remove(&actor);
         self.spells.forget(actor);
+        self.tactics.remove(&actor);
+        self.race_attacks.remove(&actor);
         if self.left.len() < MAX_LEFT {
             self.left.push(actor);
         }
@@ -3028,8 +3030,17 @@ impl Combat {
             return None;
         }
         let health = rt.actor_value(target, "health").unwrap_or(0.0);
-        let would_kill =
-            health > 0.0 && self.blow_estimate(rt, attacker, target, swing, power) >= health;
+        // `ShouldAttackKill`: the blow takes the last of its health and
+        // the blow can kill it (an essential actor bleeds out, a
+        // protected one too unless the player strikes).
+        let can_die = may_be_killed(
+            rt.is_essential(target),
+            rt.is_protected(target),
+            attacker == rt.player(),
+        );
+        let would_kill = can_die
+            && health > 0.0
+            && self.blow_estimate(rt, attacker, target, swing, power) >= health;
         if !would_kill {
             return None;
         }
@@ -3684,9 +3695,30 @@ fn reach_of(
     units * scale
 }
 
+/// Whether a blow can kill an actor: an essential one never dies (it
+/// bleeds out), a protected one only to the player.
+pub fn may_be_killed(essential: bool, protected: bool, by_player: bool) -> bool {
+    !essential && (!protected || by_player)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_mortal_blow_can_kill() {
+        assert!(may_be_killed(false, false, false));
+        assert!(
+            may_be_killed(false, true, true),
+            "the player kills the protected"
+        );
+        assert!(!may_be_killed(false, true, false), "an NPC does not");
+        assert!(
+            !may_be_killed(true, false, true),
+            "nobody kills the essential"
+        );
+        assert!(!may_be_killed(true, true, true));
+    }
 
     #[test]
     fn weapon_damage_follows_skill_and_power() {

@@ -1146,3 +1146,21 @@ fn a_blow_that_kills_the_last_enemy_plays_a_killmove() {
     assert!(a.rt.is_dead(npc));
     assert!(a.driver.combat.killmoves().is_empty());
 }
+
+/// `ShouldAttackKill` is false for an actor the blow cannot kill: an
+/// essential one bleeds out, so the blow lands and no pair plays.
+#[test]
+fn an_essential_actor_gets_no_killmove() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    assert!(a.rt.set_essential(npc, true));
+    let left = a.av(npc, "Health");
+    a.rt.damage_actor_value(npc, "Health", left - 1.0);
+    assert!(a.swing(false).is_some(), "a blow, not a pair");
+    assert!(a.driver.combat.take_player_paired().is_empty());
+    assert!(a.driver.combat.killmoves().is_empty());
+    assert!(!a.rt.is_dead(npc));
+}

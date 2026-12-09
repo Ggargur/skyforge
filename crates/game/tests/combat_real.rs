@@ -1046,23 +1046,16 @@ fn the_player_shoots_a_bandit_with_a_hunting_bow() {
     assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
     // UESP: 0.4 s to nock, then 1.66 s / 0.9375 to the full draw.
     let full = 0.4 + 1.66 / 0.9375;
-    for _ in 0..((full - 0.2) / DT) as usize {
-        f.tick();
-    }
-    let chest = |f: &Fight| f.driver.ai.actor(bandit).expect("bandit").feet() + Vec3::Z * 90.0;
-    let toward = (chest(&f) - eye).normalize();
-    let early = f
-        .driver
-        .combat
-        .player_loose(&mut f.rt, eye, toward)
-        .expect("a shot");
-    assert!(early.power < 1.0 && early.power > 0.8, "{early:?}");
-    assert_eq!(early.left, 2);
+    // The full draw first, at the bandit while it does not know of the
+    // player: once it fights, its combat style sidesteps a drawn bow
+    // (`avoid threat`), and a dodged arrow measures nothing.
     assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
     for _ in 0..((full + 0.1) / DT) as usize {
         f.tick();
     }
     f.driver.combat.take_blows();
+    assert_eq!(f.rt.combat_target(bandit), None, "the bandit is unaware");
+    let chest = |f: &Fight| f.driver.ai.actor(bandit).expect("bandit").feet() + Vec3::Z * 90.0;
     let aim = sky_game::archery::aim(eye, chest(&f), proj.speed, proj.gravity * 9.8 * 69.99125);
     let shot = f
         .driver
@@ -1074,10 +1067,10 @@ fn the_player_shoots_a_bandit_with_a_hunting_bow() {
         "shot: {shot:?} (want {raw} raw at {} units/s); Archery {marksman}",
         proj.speed
     );
-    assert_eq!((shot.power, shot.left), (1.0, 1));
+    assert_eq!((shot.power, shot.left), (1.0, 2));
     assert!((shot.raw - raw).abs() < 1e-3);
     assert_eq!(shot.speed, proj.speed);
-    assert_eq!(f.rt.item_count(me, ids[1]), 1);
+    assert_eq!(f.rt.item_count(me, ids[1]), 2);
     let distance = (chest(&f) - eye).length();
     let mut flown = 0;
     let mut hit = None;
@@ -1103,6 +1096,20 @@ fn the_player_shoots_a_bandit_with_a_hunting_bow() {
     // Shot, the bandit fights the player.
     f.tick();
     assert_eq!(f.rt.combat_target(bandit), Some(me));
+    // Let go before the full draw: a weaker shot.
+    assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
+    for _ in 0..((full - 0.2) / DT) as usize {
+        f.tick();
+    }
+    let toward = (chest(&f) - eye).normalize();
+    let early = f
+        .driver
+        .combat
+        .player_loose(&mut f.rt, eye, toward)
+        .expect("a shot");
+    assert!(early.power < 1.0 && early.power > 0.8, "{early:?}");
+    assert!(early.speed < proj.speed, "{early:?}");
+    assert_eq!(early.left, 1);
     // The last arrow, then none.
     assert_eq!(f.driver.combat.player_draw(&f.rt), Ok(()));
     for _ in 0..(1.0 / DT) as usize {

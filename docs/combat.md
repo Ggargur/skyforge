@@ -209,7 +209,8 @@ A killmove is not hard-coded. The attack's action (`ActionRightAttack`,
 tree, and its killmove nodes name a paired event (`pa_KillMoveShortB`,
 `pa_KillMove1HMDecap`, ...). The fight answers the conditions only it knows:
 
-- `ShouldAttackKill`: the blow would kill.
+- `ShouldAttackKill`: the blow would kill, and the victim can die: never an
+  essential actor, and a protected one only to the player.
 - `IsLastHostileActor`: no other living actor fights the attacker within
   2048 units. The vanilla tree asks it only of the player's victims, so the
   player gets no killmove while other enemies are near.

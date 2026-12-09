@@ -1242,13 +1242,13 @@ impl Runtime {
         lock(&self.shared).spell_projectile(id)
     }
 
-    /// `actor`'s combat style.
     /// The attacks of `actor`'s race (see
     /// [`sky_world::actors::RaceAttack`]).
     pub fn race_attacks(&self, actor: GlobalFormId) -> Vec<sky_world::actors::RaceAttack> {
         lock(&self.shared).race_attacks(actor)
     }
 
+    /// `actor`'s combat style.
     pub fn combat_style(&self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
         lock(&self.shared).combat_style(actor)
     }
@@ -1709,6 +1709,28 @@ impl Runtime {
     /// The factions of the player or a placed actor, with ranks.
     pub fn actor_factions(&self, id: GlobalFormId) -> Vec<(GlobalFormId, i8)> {
         lock(&self.shared).actor_factions(id)
+    }
+
+    /// Whether an actor is essential (its base's flag as scripts last set
+    /// it, or an alias's): it bleeds out rather than dies.
+    pub fn is_essential(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_essential(actor).unwrap_or(false)
+    }
+
+    /// Whether an actor is protected: only the player can kill it.
+    pub fn is_protected(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_protected(actor).unwrap_or(false)
+    }
+
+    /// Sets the essential flag of an actor's base, as `SetEssential` on
+    /// its `ActorBase`; false when `actor` is not a placed actor.
+    pub fn set_essential(&mut self, actor: GlobalFormId, essential: bool) -> bool {
+        let mut st = lock(&self.shared);
+        let Some(base) = st.actor_base(actor) else {
+            return false;
+        };
+        st.set_base_essential(base, essential);
+        true
     }
 
     /// Kills `actor` (as `Kill`): false when it survives (essential, or

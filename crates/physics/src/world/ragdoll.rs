@@ -55,6 +55,9 @@ const CHAIN_BONES: &[&str] = &[
 ];
 /// Most capsules a fallback chain gets.
 const MAX_CHAIN: usize = 20;
+/// Most bodies (and joints) a skeleton's own ragdoll may have; the
+/// vanilla ones have a few dozen at most.
+const MAX_BODIES: usize = 128;
 
 fn rest_of(t: &sky_nif::Transform) -> Mat4 {
     let r = glam::Mat3::from_cols_array_2d(&t.rotation).transpose() * t.scale;
@@ -88,13 +91,16 @@ impl SkeletonRig {
             order.push(v.index);
         }
         let mut model = crate::collision::model_collision(nif);
-        let ragdoll = model
+        let dynamic = model
             .parts
             .iter()
             .filter(|p| p.motion == Motion::Dynamic)
-            .count()
-            > 1
-            && !model.joints.is_empty();
+            .count();
+        // More bodies or joints than any skeleton has is a broken (or
+        // hostile) file: the capsule chain instead.
+        let ragdoll = (2..=MAX_BODIES).contains(&dynamic)
+            && !model.joints.is_empty()
+            && model.joints.len() <= MAX_BODIES;
         if !ragdoll {
             // Capsules along the main bones, each joined to its nearest
             // chosen ancestor.

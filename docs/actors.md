@@ -95,10 +95,12 @@ stays on the body.
 - `Kill`, `KillSilent` and `Resurrect` are bound; `KillEssential` runs as the
   vanilla script. Essential actors survive everything else. `OnDying` and
   `OnDeath` go to the actor's scripts.
-- Dead actors leave the AI and lie on their back, unanimated.
+- Dead actors leave the AI and become ragdolls (see
+  [Combat](combat.md#ragdolls)); those that start dead too.
 
-The real ragdoll pose (`XRGD`) is not decoded, so some corpses clip into
-walls (#90).
+The placed ragdoll pose (`XRGD`) is not decoded: a corpse that starts dead
+falls from its skeleton's rest pose where it was placed, so some end up
+otherwise than in the game (#90).
 
 ## Collision
 
