@@ -325,6 +325,15 @@ struct Args {
     /// smoke runs).
     #[arg(long, value_parser = parse_hex)]
     barter_with: Option<u32>,
+    /// Activate this locked door or container once the scripts and menus
+    /// are up (its key, or the lockpicking menu; `--give Lockpick:5`
+    /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
+    #[arg(long, value_parser = parse_hex)]
+    lockpick: Option<u32>,
+    /// Pickpocket this actor once the scripts and menus are up: its form
+    /// id in hex, as `--talk-to` (for smoke runs).
+    #[arg(long, value_parser = parse_hex)]
+    pickpocket: Option<u32>,
     /// Press a menu key at a presented frame, `FRAME:KEY` (repeatable;
     /// `--ui-key-at 400:tab` leaves an item menu): for smoke runs of the
     /// menus.
@@ -784,6 +793,19 @@ struct App {
     open_container: Option<GlobalFormId>,
     /// `--barter-with`, until done.
     barter_with: Option<GlobalFormId>,
+    /// A locked door or container the player activated (or
+    /// `--lockpick`): its key opens it, or the lockpicking menu.
+    lock_activation: Option<GlobalFormId>,
+    /// The lock being picked ([`sky_game::lockpicking`]).
+    lockpicking: Option<sky_game::lockpicking::Lockpicking>,
+    /// Lockpicking's texts and the lock's and pick's models, read once.
+    lock_texts: Option<sky_game::lockpicking::LockTexts>,
+    lock_models: Option<(String, String)>,
+    /// A living actor the player activated sneaking (or `--pickpocket`):
+    /// its pockets open.
+    pickpocket_request: Option<GlobalFormId>,
+    /// The generator that places sweet spots.
+    lock_random: u64,
     /// The game's language (`sLanguage` of `--ini`; `ENGLISH` without):
     /// its strings and interface translations are used.
     language: String,
@@ -2136,15 +2158,25 @@ impl App {
                         a.handlers,
                         describe(&a.action)
                     );
-                    // A body is searched like a container.
-                    let body = sc.host.runtime().is_some_and(|rt| rt.is_dead(a.target));
+                    // A body is searched like a container; a living actor
+                    // the player sneaks up on is pickpocketed.
+                    let rt = sc.host.runtime();
+                    let body = rt.is_some_and(|rt| rt.is_dead(a.target));
+                    let pickpocket = rt.is_some_and(|rt| {
+                        let me = rt.player();
+                        rt.is_sneaking(me) && rt.combat_target(a.target) != Some(me)
+                    });
                     match a.action {
                         _ if body => self.item_activation = Some((a.target, a.action)),
                         DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
+                        DefaultAction::Talk if pickpocket => {
+                            self.pickpocket_request = Some(a.target);
+                        }
                         DefaultAction::Talk => talk_to = Some(a.target),
                         DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
                             self.item_activation = Some((a.target, a.action));
                         }
+                        DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
                         _ => {}
                     }
                 }
@@ -2289,6 +2321,7 @@ impl App {
         self.update_ui_messages();
         self.update_dialogue(dt);
         self.update_items();
+        self.update_lockpicking(dt);
         self.update_ai(dt);
         if self.death.is_dead() {
             // The dead neither talk nor start to.
@@ -2836,6 +2869,15 @@ impl App {
                 eprintln!("items: container menu opened in {t:.2?}");
             }
         }
+        if menus_up && let Some(victim) = self.pickpocket_request.take() {
+            let worn = ai.map_or_else(Vec::new, |ai| ai.driver.combat.worn(victim));
+            let opened = items.open_pickpocket(&mut cx, self.ui.as_mut(), victim, &worn);
+            eprintln!(
+                "items: pickpocket {:08x}: {}",
+                victim.0,
+                if opened { "opened" } else { "refused" }
+            );
+        }
         // `ShowBarterMenu` (a vendor's barter line), and `--barter-with`.
         let mut barter = cx.rt.take_barter_requests();
         if menus_up && let Some(v) = self.barter_with.take() {
@@ -2879,6 +2921,7 @@ impl App {
             }
         }
         let step = items.update(&mut cx, self.ui.as_mut());
+        let caught = step.caught;
         // Dropped references the cell does not list are shown as visitors
         // where they lie. TODO: they are not shown again when the player
         // comes back after the cell unloaded.
@@ -2922,6 +2965,178 @@ impl App {
                 },
             );
             eprintln!("items: dropped {:08x} (shown: {shown})", r.local_id());
+        }
+        // Caught pickpocketing where no crime faction answers: the
+        // victim fights.
+        if let Some((victim, crime)) = caught {
+            eprintln!("pickpocket: caught by {:08x}: {crime:?}", victim.0);
+            if crime.is_none()
+                && let Some(ai) = self.ai.as_mut()
+            {
+                let me = sc.host.runtime().map(Runtime::player);
+                if let Some(me) = me {
+                    ai.driver.combat.start(victim, me);
+                }
+            }
+        }
+    }
+
+    /// A number in 0..1 for the lockpicking game (xorshift).
+    fn lock_random(&mut self) -> f32 {
+        let mut x = self.lock_random;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.lock_random = x;
+        (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// A locked door or container activated, and the lock being picked:
+    /// the menu's input, the runtime's answer, the lock and the pick
+    /// drawn ([`sky_game::lockpicking`]).
+    fn update_lockpicking(&mut self, dt: f32) {
+        use sky_game::lockpicking::{Begin, LockInput, LockStep, LockTexts, Lockpicking};
+        // Not before `--give` gave the picks.
+        let menus_up = (self.ui.is_some() || !self.ui_on) && self.gifts.is_none();
+        let rand = [self.lock_random(), self.lock_random()];
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            return;
+        };
+        let names = self.names.as_ref();
+        let texts = self
+            .lock_texts
+            .get_or_insert_with(|| LockTexts::read(&world, names))
+            .clone();
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let mut reactivate = None;
+        if menus_up
+            && self.lockpicking.is_none()
+            && let Some(target) = self.lock_activation.take()
+        {
+            match Lockpicking::begin(rt, target, &texts, rand) {
+                Begin::Unlocked => reactivate = Some(target),
+                Begin::OpenedWithKey(key) => {
+                    eprintln!("lock {:08x}: opened with {:08x}", target.0, key.0);
+                    reactivate = Some(target);
+                }
+                Begin::Refused(text) => match self.ui.as_mut() {
+                    Some(ui) => ui.notify(&text),
+                    None => eprintln!("notification: {text}"),
+                },
+                Begin::Picking(l) => match self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                    Some(menu) => {
+                        eprintln!(
+                            "lock {:08x}: picking, sweet spot {:.1}° at {:.1}°",
+                            target.0, l.game.geometry.sweet, l.game.center
+                        );
+                        menu.open(&l.info(rt));
+                        self.lockpicking = Some(l);
+                    }
+                    None => eprintln!("lock {:08x}: no lockpicking menu", target.0),
+                },
+            }
+        }
+        let mut done = false;
+        if let Some(l) = self.lockpicking.as_mut() {
+            let ai = self.ai.as_ref();
+            let witnesses =
+                |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.driver.combat.witnesses(rt));
+            let mut input = LockInput::default();
+            if let Some(ui) = self.ui.as_mut() {
+                input.exit = ui
+                    .take_lockpicking_events()
+                    .contains(&sky_ui::LockpickingEvent::Exit);
+                if let Some(menu) = ui.lockpicking() {
+                    input.mouse_dx = menu.take_mouse();
+                    input.arrows = menu.arrow_turn();
+                    input.turning = menu.turning();
+                }
+            }
+            let step = l.step(rt, input, dt, &texts, &witnesses);
+            let mut message = None;
+            match &step {
+                LockStep::Picking => {}
+                LockStep::Broke { picks_left } => {
+                    eprintln!("lock {:08x}: a pick broke, {picks_left} left", l.target.0);
+                    if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                        menu.set_info(&l.info(rt));
+                    }
+                }
+                LockStep::Opened { key, crime } => {
+                    eprintln!(
+                        "lock {:08x}: opened (key {key:?}, crime {crime:?})",
+                        l.target.0
+                    );
+                    done = true;
+                    // A container opens; a door stays as it is, unlocked.
+                    let container = sc
+                        .host
+                        .base_of(l.target)
+                        .and_then(|b| world.with_record(b, |info, _| info.signature.0))
+                        .and_then(Result::ok)
+                        .is_some_and(|sig| &sig == b"CONT");
+                    if container {
+                        reactivate = Some(l.target);
+                    }
+                }
+                LockStep::Left { message: m, crime } => {
+                    eprintln!("lock {:08x}: left (crime {crime:?})", l.target.0);
+                    message = m.clone();
+                    done = true;
+                }
+            }
+            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                if done {
+                    menu.close();
+                } else {
+                    menu.set_state(l.game.pick, l.game.lock, l.game.health);
+                }
+            }
+            if let (Some(text), Some(ui)) = (message, self.ui.as_mut()) {
+                ui.notify(&text);
+            }
+            if let Some(scene) = self.scene.as_mut() {
+                use sky_game::lockpicking::{LOCK_DRAW_KEY, PICK_DRAW_KEY};
+                if done {
+                    scene.remove_moving(LOCK_DRAW_KEY);
+                    scene.remove_moving(PICK_DRAW_KEY);
+                } else {
+                    let (lock_model, pick_model) = self
+                        .lock_models
+                        .get_or_insert_with(|| sky_game::lockpicking::models(&world));
+                    let (lock, pick) = l.transforms(self.camera.position, self.camera.forward());
+                    scene.set_moving(LOCK_DRAW_KEY, lock_model, lock);
+                    scene.set_moving(PICK_DRAW_KEY, pick_model, pick);
+                }
+            }
+        }
+        if done {
+            self.lockpicking = None;
+        }
+        if let Some(target) = reactivate {
+            self.activate_again(target);
+        }
+    }
+
+    /// Activates `target` again for the player (a lock its key or a pick
+    /// opened): the container menu opens, a door opens or leads on.
+    fn activate_again(&mut self, target: GlobalFormId) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let me = rt.player();
+        let action = rt.activate(target, Some(me)).action;
+        eprintln!(
+            "activate {:08x} again: {}",
+            target.local_id(),
+            describe(&action)
+        );
+        match action {
+            DefaultAction::Teleport(t) => self.teleport = Some((t, Instant::now())),
+            DefaultAction::Container => self.item_activation = Some((target, action)),
+            _ => {}
         }
     }
 
@@ -3307,6 +3522,17 @@ impl App {
         // So do the item menus and the favourites (not saved yet).
         self.items = Default::default();
         self.item_activation = None;
+        self.pickpocket_request = None;
+        self.lock_activation = None;
+        if self.lockpicking.take().is_some() {
+            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                menu.close();
+            }
+            if let Some(scene) = self.scene.as_mut() {
+                scene.remove_moving(sky_game::lockpicking::LOCK_DRAW_KEY);
+                scene.remove_moving(sky_game::lockpicking::PICK_DRAW_KEY);
+            }
+        }
         if let Some(ui) = self.ui.as_mut()
             && let Some(kind) = ui.open_item_menu()
             && let Some(m) = ui.item_menu(kind)
@@ -3506,10 +3732,18 @@ impl ApplicationHandler for App {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if let DeviceEvent::MouseMotion { delta } = event
-            && self.looking
-        {
-            self.camera.rotate(delta.0 as f32, delta.1 as f32, 0.003);
+        if let DeviceEvent::MouseMotion { delta } = event {
+            // The lockpicking menu turns the pick with the mouse.
+            if let Some(menu) = self
+                .ui
+                .as_mut()
+                .filter(|u| u.lockpicking_open())
+                .and_then(|u| u.lockpicking())
+            {
+                menu.mouse_moved(delta.0 as f32);
+            } else if self.looking {
+                self.camera.rotate(delta.0 as f32, delta.1 as f32, 0.003);
+            }
         }
     }
 
@@ -3781,6 +4015,19 @@ fn main() -> Result<()> {
         barter_with: args
             .barter_with
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        lock_activation: args
+            .lockpick
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        lockpicking: None,
+        lock_texts: None,
+        lock_models: None,
+        pickpocket_request: args
+            .pickpocket
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        lock_random: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
+            | 1,
         language: args
             .ini
             .as_ref()

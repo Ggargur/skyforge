@@ -1160,6 +1160,24 @@ impl Combat {
         self.gear.get(&actor)
     }
 
+    /// What `actor` wears and holds: its weapons, ammunition and armor
+    /// (pickpocketing keeps them on it).
+    pub fn worn(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        let Some(g) = self.gear.get(&actor) else {
+            return Vec::new();
+        };
+        let mut out: Vec<GlobalFormId> = [&g.weapon, &g.ranged]
+            .into_iter()
+            .flatten()
+            .map(|w| w.form)
+            .chain(g.ammo.as_ref().map(|a| a.form))
+            .chain(g.armor.iter().filter_map(|a| a.form))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Forgets an actor that stopped running; its combat in the runtime
     /// ends on the next [`Combat::think`] unless it runs again by then.
     pub fn forget(&mut self, actor: GlobalFormId) {

@@ -18,6 +18,7 @@ pub mod items;
 pub mod keys;
 pub mod live;
 pub mod load;
+pub mod lockpicking;
 pub mod lod;
 pub mod names;
 pub mod physics;
