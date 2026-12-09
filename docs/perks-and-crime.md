@@ -138,14 +138,23 @@ crime is the faction's own or the game settings' (40 for assault, 1000 for
 murder, 5 for trespass). When the last witness of a crime dies, its gold
 comes off the bounty.
 
+The HUD announces both with the game settings' words and the crime faction's
+name: "5 bounty added to Whiterun" (`sAddCrimeGold`) and "Last witness
+killed. 5 bounty removed from Whiterun" (`sWitnessKilled`,
+`sRemoveCrimeGold`). The order of the parts is unverified.
+
 **Guards.** A guard that detects a player with a bounty in its crime faction
 runs up and starts the arrest dialogue. This is the vanilla dialogue of
 `DialogueCrimeGuards`: its scripts pay the fine, send the player to jail or
 have it resist.
 
 - **Pay.** The gold leaves the player and the bounty is cleared.
-- **Jail.** The bounty is cleared and the player is put at the faction's jail
-  marker.
+- **Jail.** The bounty is cleared and the player goes to jail. The
+  faction's jail marker (`JAIL`) is the prison marker outside; like a load
+  door, it is linked (`XTEL`) to the prison marker in the jail cell, and the
+  player travels through that link. A Whiterun arrest ends in the
+  Dragonsreach dungeon. A marker without a link puts the player at the
+  marker itself.
 - **Resist.** The faction's guards attack the player on sight until the
   bounty is settled.
 
