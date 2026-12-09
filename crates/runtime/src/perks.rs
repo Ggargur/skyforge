@@ -551,6 +551,11 @@ impl State {
     }
 
     /// A number in `0..1` from the runtime's generator.
+    pub(crate) fn random_fraction(&mut self) -> f32 {
+        self.random_unit()
+    }
+
+    /// A number in `0..1` from the runtime's generator.
     fn random_unit(&mut self) -> f32 {
         ((self.next_random() >> 40) as f32) / (1u64 << 24) as f32
     }

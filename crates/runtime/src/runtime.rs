@@ -644,6 +644,9 @@ impl Runtime {
                     let effect = self.activator_value(Some(effect));
                     self.send_event(target, "OnMagicEffectApply", vec![caster, effect]);
                 }
+                Command::LockChanged { target } => {
+                    self.send_event(target, "OnLockStateChanged", Vec::new());
+                }
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),
                     None => self.stage_set(quest, stage),
@@ -1412,6 +1415,15 @@ impl Runtime {
     /// and scripts read it back (`IsSneaking`, `GetDetected`...).
     pub fn set_sneaking(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).set_sneaking(actor, on)
+    }
+
+    /// The game says whether `actor` sleeps ([`State::set_sleeping`]).
+    pub fn set_sleeping(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).set_sleeping(actor, on)
+    }
+
+    pub fn is_sleeping(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_sleeping(actor)
     }
 
     pub fn is_sneaking(&self, actor: GlobalFormId) -> bool {

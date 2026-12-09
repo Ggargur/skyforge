@@ -82,6 +82,9 @@ pub(crate) struct RefState {
     /// `XLOC` lock state, changed by `Lock` and `SetLockLevel`.
     pub locked: bool,
     pub lock_level: u8,
+    /// `XLOC`'s key (`KEYM`) and "leveled lock" flag, from the record.
+    pub lock_key: Option<GlobalFormId>,
+    pub lock_leveled: bool,
     /// `GetOpenState`: 0 none, 1 open, 2 opening, 3 closed, 4 closing.
     pub open_state: i32,
     /// `XTEL`: the linked door, and the position and angles the activator
@@ -152,6 +155,8 @@ impl RefState {
             owner: None,
             owner_rank: None,
             item_count: None,
+            lock_key: None,
+            lock_leveled: false,
         }
     }
 }
@@ -211,6 +216,9 @@ pub(crate) enum Command {
         caster: Option<GlobalFormId>,
         effect: GlobalFormId,
     },
+    /// A reference's lock was locked or unlocked: `OnLockStateChanged`
+    /// to its scripts.
+    LockChanged { target: GlobalFormId },
 }
 
 pub(crate) struct State {
@@ -302,6 +310,10 @@ pub(crate) struct State {
     pub(crate) crime: crate::crime::CrimeData,
     /// Vendors, restocking and skill experience (`barter.rs`).
     pub(crate) barter: crate::barter::BarterData,
+    /// The pick in hand and the locks picked (`lockpicking.rs`).
+    pub(crate) lockpicking: crate::lockpicking::LockpickData,
+    /// Who caught the player pickpocketing (`pickpocket.rs`).
+    pub(crate) pickpocket: crate::pickpocket::PickpocketData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -366,6 +378,8 @@ impl State {
             perks: Default::default(),
             crime: Default::default(),
             barter: Default::default(),
+            lockpicking: Default::default(),
+            pickpocket: Default::default(),
             weather: Default::default(),
         }
     }
@@ -730,6 +744,13 @@ impl State {
                 owner: location(p.owner),
                 owner_rank: p.owner_rank,
                 item_count: p.item_count.and_then(|n| u32::try_from(n).ok()),
+                lock_key: p
+                    .lock
+                    .and_then(|l| res(l.key))
+                    .filter(|g| *g != GlobalFormId::NULL),
+                lock_leveled: p
+                    .lock
+                    .is_some_and(|l| l.flags & sky_records::world::LOCK_LEVELED != 0),
                 // Candidates, filtered to locations below.
                 ..RefState::candidates(
                     location(p.persistent_location),
@@ -779,6 +800,8 @@ impl State {
                 owner: None,
                 owner_rank: None,
                 item_count: None,
+                lock_key: None,
+                lock_leveled: false,
             }),
             _ => None,
         }

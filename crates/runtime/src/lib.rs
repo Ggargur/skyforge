@@ -290,9 +290,9 @@
 //!   call it that way from their own `OnActivate`).
 //! - Default processing ([`DefaultAction`], run by the activate key
 //!   ([`Runtime::activate`]) and by `Activate`), in this order: blocked
-//!   activation does nothing; a locked door or container refuses (there
-//!   is no lockpicking menu and the player has no keys, so a key never
-//!   opens it); a door with `XTEL` gives a [`Teleport`] (only one for the
+//!   activation does nothing; a locked door or container refuses (the
+//!   game then opens it with its key or the lockpicking menu:
+//!   [`lockpicking`]); a door with `XTEL` gives a [`Teleport`] (only one for the
 //!   player is acted on: [`Runtime::activate`] returns it, a script's
 //!   `Activate` queues it for [`Runtime::take_player_teleport`]; an NPC
 //!   going through a load door is not modelled); another door swings open
@@ -345,12 +345,14 @@ mod forms;
 mod handle;
 pub mod inventory;
 pub mod items;
+pub mod lockpicking;
 pub mod magic;
 mod natives;
 mod natives_crime;
 mod natives_items;
 mod natives_world;
 pub mod perks;
+pub mod pickpocket;
 pub mod quest;
 mod runtime;
 mod runtime_items;

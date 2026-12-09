@@ -53,7 +53,9 @@
 //!   whom it attacked first; a save without it has no bounty) and `BRTR`
 //!   (when each vendor chest was last filled and the player's skill
 //!   experience; a save without it fills every chest afresh and has no
-//!   experience). An
+//!   experience) and `THIF` (the strain on the lockpick in hand, the
+//!   locks the player picked and who caught it pickpocketing; a save
+//!   without it has a new pick, no lock picked and no one wary). An
 //!   actor's perks are part of its entry in `RUNT`, as the changes
 //!   against its records' perks: those added, then (appended, so a
 //!   save without them lost none) those removed.
@@ -127,6 +129,7 @@ const INVT_VERSION: u32 = 2;
 const MAGI_VERSION: u32 = 1;
 const CRIM_VERSION: u32 = 1;
 const BRTR_VERSION: u32 = 1;
+const THIF_VERSION: u32 = 1;
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +200,7 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
 }
 
 /// [`write_with_plugins`] leaving out the optional sections in `skip`
-/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`): what a build from before they existed
+/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`): what a build from before they existed
 /// wrote. For tests of reading such saves.
 #[doc(hidden)]
 pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec<u8> {
@@ -213,7 +216,7 @@ pub fn write_with_sky_sections(save: &SaveGame, plugins: &[&str], sky: usize) ->
 }
 
 /// [`write_with_plugins`] with the given number of copies of the
-/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`; one of each
+/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`; one of each
 /// otherwise): for tests of older and of malformed saves.
 #[doc(hidden)]
 pub fn write_with_section_copies(
@@ -279,6 +282,11 @@ pub fn write_with_section_copies(
             sections::write_barter(&mut w, &save.runtime);
             section(out, b"BRTR", BRTR_VERSION, &w.buf);
         }
+        for _ in 0..count(b"THIF") {
+            let mut w = Writer::new(strings);
+            sections::write_thievery(&mut w, &save.runtime);
+            section(out, b"THIF", THIF_VERSION, &w.buf);
+        }
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -333,6 +341,7 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut magi_bytes = None;
     let mut crim_bytes = None;
     let mut brtr_bytes = None;
+    let mut thif_bytes = None;
     // One decoding budget for the whole body.
     let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
@@ -403,6 +412,14 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
                     return Err(Error::Corrupt("two BRTR sections".into()));
                 }
                 brtr_bytes = Some(data);
+                continue;
+            }
+            b"THIF" => {
+                check_version(&tag, version, THIF_VERSION)?;
+                if thif_bytes.is_some() {
+                    return Err(Error::Corrupt("two THIF sections".into()));
+                }
+                thif_bytes = Some(data);
                 continue;
             }
             _ => {
@@ -478,6 +495,14 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_barter(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
+    }
+    if let Some(data) = thif_bytes {
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_thievery(&mut r, &mut runtime)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
     }

@@ -424,6 +424,20 @@ impl Queries for StateQueries<'_> {
             .actor_base(actor)
             .is_some_and(|b| self.st.is_unique_base(b))
     }
+    fn lock_level(&mut self, reference: GlobalFormId) -> Option<u8> {
+        self.st.lock_level_value(reference)
+    }
+    fn sleeping(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_sleeping(actor)
+    }
+    fn is_essential(&mut self, actor: GlobalFormId) -> bool {
+        self.st.is_essential(actor).unwrap_or(false)
+    }
+    fn is_poison(&mut self, form: GlobalFormId) -> bool {
+        self.st
+            .magic_item(form)
+            .is_some_and(|i| i.kind == crate::magic::MagicKind::Poison)
+    }
 }
 
 impl State {

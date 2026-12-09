@@ -314,6 +314,8 @@ pub(crate) struct CrimeData {
     /// Who sneaks and who blocks, as the game last said.
     sneaking: HashSet<GlobalFormId>,
     blocking: HashSet<GlobalFormId>,
+    /// Who sleeps (in a bed), as the game last said.
+    sleeping: HashSet<GlobalFormId>,
     /// Detector and detected, as the game last said.
     detects: HashSet<(GlobalFormId, GlobalFormId)>,
     /// The player is where it may not be.
@@ -352,6 +354,7 @@ impl CrimeData {
             // The game says them again every frame.
             sneaking: _,
             blocking: _,
+            sleeping: _,
             detects: _,
             trespassing: _,
             arresting: _,
@@ -559,11 +562,12 @@ impl State {
     /// TODO(unverified): UESP "Crime" has trespass in a place entered
     /// through a locked door, one that is off limits, or a shop after its
     /// hours, or where the player stays after being told to leave. Only
-    /// the locked door is had here: the door's lock as it is when the
-    /// player arrives (there is no lockpicking yet, which would count a
-    /// picked lock), and no cell flag or hours.
+    /// the locked door is had here: the door locked as the player
+    /// arrives, or one the player picked, and no cell flag or hours.
     pub fn trespass_in(&mut self, cell: GlobalFormId, door: Option<GlobalFormId>) -> bool {
-        door.is_some_and(|d| self.reference(d).is_some_and(|r| r.locked)) && self.private_cell(cell)
+        door.is_some_and(|d| {
+            self.lockpicking.picked.contains(&d) || self.reference(d).is_some_and(|r| r.locked)
+        }) && self.private_cell(cell)
     }
 
     /// Whether interior `cell` is private to the player: someone owns it
@@ -898,6 +902,21 @@ impl State {
 
     pub fn is_sneaking(&self, actor: GlobalFormId) -> bool {
         self.crime.sneaking.contains(&actor)
+    }
+
+    /// The game says whether `actor` sleeps (`GetSleeping`; Night Thief).
+    pub fn set_sleeping(&mut self, actor: GlobalFormId, on: bool) {
+        if on {
+            if self.crime.sleeping.len() < MAX_DETECTIONS {
+                self.crime.sleeping.insert(actor);
+            }
+        } else {
+            self.crime.sleeping.remove(&actor);
+        }
+    }
+
+    pub fn is_sleeping(&self, actor: GlobalFormId) -> bool {
+        self.crime.sleeping.contains(&actor)
     }
 
     /// The game says whether `actor` holds a block.

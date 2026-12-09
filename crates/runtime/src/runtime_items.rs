@@ -190,16 +190,7 @@ impl Runtime {
         form: GlobalFormId,
         count: u32,
     ) -> u32 {
-        let mut st = lock(&self.shared);
-        let moved = st.transfer(from, to, form, count);
-        if moved > 0
-            && let Some(inv) = st.inventories.by_holder.get_mut(&to)
-        {
-            let have = inv.items.get(&form).copied().unwrap_or(0);
-            let s = inv.stolen.entry(form).or_insert(0);
-            *s = s.saturating_add(moved).min(have);
-        }
-        moved
+        lock(&self.shared).transfer_stolen(from, to, form, count)
     }
 
     /// Whom taking from `r` steals from, when `taker` is the player and

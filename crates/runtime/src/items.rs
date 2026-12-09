@@ -396,6 +396,26 @@ impl State {
         last
     }
 
+    /// Like [`State::transfer`], the items marked stolen on the way
+    /// (taken from what someone owns).
+    pub fn transfer_stolen(
+        &mut self,
+        from: GlobalFormId,
+        to: GlobalFormId,
+        form: GlobalFormId,
+        count: u32,
+    ) -> u32 {
+        let moved = self.transfer(from, to, form, count);
+        if moved > 0
+            && let Some(inv) = self.inventories.by_holder.get_mut(&to)
+        {
+            let have = inv.items.get(&form).copied().unwrap_or(0);
+            let s = inv.stolen.entry(form).or_insert(0);
+            *s = s.saturating_add(moved).min(have);
+        }
+        moved
+    }
+
     /// The player stole things worth `value` from `owner` (an `NPC_` or a
     /// `FACT`) and `witnesses` saw it: the crime goes to the owner's
     /// crime faction (its placed reference's, for a unique NPC), to an
@@ -407,8 +427,19 @@ impl State {
         value: f32,
         witnesses: &[GlobalFormId],
     ) -> Option<(GlobalFormId, u32)> {
-        use crate::crime::CrimeKind;
-        let kind = CrimeKind::Theft(value.max(0.0));
+        let kind = crate::crime::CrimeKind::Theft(value.max(0.0));
+        self.report_crime_on(owner, kind, witnesses)
+    }
+
+    /// The player committed `kind` against what `owner` (an `NPC_` or a
+    /// `FACT`) owns, seen by `witnesses`: the crime faction is found as
+    /// for a theft ([`State::report_theft`]).
+    pub fn report_crime_on(
+        &mut self,
+        owner: GlobalFormId,
+        kind: crate::crime::CrimeKind,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
         if self.form_type(owner) == "Faction" {
             if self
                 .crime_faction_def(owner)

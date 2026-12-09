@@ -4,8 +4,7 @@
 //! The decision ([`decide`]) is pure over a few facts of the reference;
 //! [`crate::Runtime::activate`] applies it (open state, `OnOpen` and
 //! `OnClose`) and returns it, so the host can act on what needs the world
-//! (a teleport) or a UI that does not exist yet (lockpicking, containers,
-//! dialogue, pick-up).
+//! (a teleport) or a menu (lockpicking, containers, dialogue, pick-up).
 
 use sky_loadorder::GlobalFormId;
 

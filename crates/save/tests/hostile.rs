@@ -695,3 +695,56 @@ fn hostile_barter_is_refused() {
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
     }
 }
+
+/// A hostile `THIF`: a pick past whole or of no number, a day that is
+/// not a number, a lock or a victim twice are refused.
+#[test]
+fn hostile_thievery_is_refused() {
+    use sky_runtime::lockpicking::LockpickSnapshot;
+    use sky_runtime::pickpocket::PickpocketSnapshot;
+    let order = world();
+    let with = |lock: LockpickSnapshot, pick: PickpocketSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.lockpicking = lock;
+        save.runtime.pickpocket = pick;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let lock = LockpickSnapshot {
+        health: 0.75,
+        picked: vec![gid(LEVER)],
+    };
+    let pick = PickpocketSnapshot {
+        caught: vec![(gid(LEVER), 2.0)],
+    };
+    let back = with(lock.clone(), pick.clone()).expect("fine").0.runtime;
+    assert_eq!(back.lockpicking, lock);
+    assert_eq!(back.pickpocket, pick);
+    let bad_lock = |health: f32, picked: Vec<_>| LockpickSnapshot { health, picked };
+    let bad_pick = |caught: Vec<_>| PickpocketSnapshot { caught };
+    for (what, l, p) in [
+        ("a pick past whole", bad_lock(1.5, vec![]), pick.clone()),
+        (
+            "a pick of no number",
+            bad_lock(f32::NAN, vec![]),
+            pick.clone(),
+        ),
+        (
+            "a lock twice",
+            bad_lock(1.0, vec![gid(LEVER), gid(LEVER)]),
+            pick.clone(),
+        ),
+        (
+            "a day that is not a number",
+            lock.clone(),
+            bad_pick(vec![(gid(LEVER), f64::INFINITY)]),
+        ),
+        (
+            "a victim twice",
+            lock.clone(),
+            bad_pick(vec![(gid(LEVER), 1.0), (gid(LEVER), 2.0)]),
+        ),
+    ] {
+        assert!(matches!(with(l, p), Err(Error::Corrupt(_))), "{what}");
+    }
+}

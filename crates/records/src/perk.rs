@@ -66,7 +66,15 @@ pub mod entry_point {
     pub const APPLY_COMBAT_HIT_SPELL: u8 = 51;
     pub const APPLY_BASHING_SPELL: u8 = 52;
     pub const MOD_DETECTION_SNEAK_SKILL: u8 = 57;
+    pub const MOD_PICKPOCKET_CHANCE: u8 = 56;
+    pub const MOD_LOCKPICK_SWEET_SPOT: u8 = 59;
     pub const MOD_SELL_PRICES: u8 = 60;
+    pub const CAN_PICKPOCKET_EQUIPPED_ITEM: u8 = 61;
+    pub const SET_LOCKPICK_STARTING_ARC: u8 = 63;
+    pub const MAKE_LOCKPICKS_UNBREAKABLE: u8 = 65;
+    pub const SHOULD_APPLY_PLACED_ITEM: u8 = 84;
+    pub const MOD_LOCKPICKING_CRIME_CHANCE: u8 = 86;
+    pub const MOD_LOCKPICKING_KEY_REWARD_CHANCE: u8 = 90;
     pub const APPLY_SNEAKING_SPELL: u8 = 69;
     pub const MOD_ARMOR_RATING: u8 = 85;
 

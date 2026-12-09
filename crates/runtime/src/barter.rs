@@ -235,6 +235,8 @@ pub struct BarterSnapshot {
 #[derive(Debug, Default)]
 pub(crate) struct BarterData {
     settings: Option<BarterSettings>,
+    /// Learning values of the skills other than Speech, read once each.
+    learning: HashMap<String, Option<SkillLearning>>,
     factions: HashMap<GlobalFormId, Option<Arc<VendorFaction>>>,
     /// Game day each chest was last filled (saved).
     pub(crate) restocked: BTreeMap<GlobalFormId, f64>,
@@ -509,11 +511,9 @@ impl State {
             return 0;
         }
         let s = self.barter_settings();
-        // Only Speech's learning values are read so far.
-        if skill != SPEECH {
+        let Some(learn) = self.skill_learning(skill) else {
             return 0;
-        }
-        let learn = s.speech;
+        };
         let gained = learn.use_mult * base_xp + learn.use_offset;
         if !gained.is_finite() || gained <= 0.0 {
             return 0;
@@ -547,9 +547,51 @@ impl State {
         ups
     }
 
+    /// The learning values (`AVSK`) of `skill`: Speech, Lockpicking and
+    /// Pickpocket so far (the defaults UESP lists where the load order
+    /// has none); None for the others.
+    fn skill_learning(&mut self, skill: &str) -> Option<SkillLearning> {
+        let (record, default) = match skill {
+            SPEECH => return Some(self.barter_settings().speech),
+            crate::lockpicking::LOCKPICKING => {
+                ("AVLockpicking", crate::lockpicking::LOCKPICKING_LEARNING)
+            }
+            crate::pickpocket::PICKPOCKET => {
+                ("AVPickpocket", crate::pickpocket::PICKPOCKET_LEARNING)
+            }
+            _ => return None,
+        };
+        if let Some(l) = self.barter.learning.get(skill) {
+            return *l;
+        }
+        let read = sky_world::settings::skill_learning(&self.world, &[record])
+            .into_iter()
+            .flatten()
+            .next()
+            .unwrap_or(default);
+        self.barter.learning.insert(skill.to_string(), Some(read));
+        Some(read)
+    }
+
     /// The player's experience towards `skill`'s next level.
     pub fn skill_xp(&self, skill: &str) -> f32 {
         self.barter.skill_xp.get(skill).copied().unwrap_or(0.0)
+    }
+
+    /// The player's share (0 to 1) of the way to `skill`'s next level
+    /// (the skill meters); 0 for a skill it does not learn by use yet.
+    pub fn skill_progress(&mut self, skill: &str) -> f32 {
+        let Some(learn) = self.skill_learning(skill) else {
+            return 0.0;
+        };
+        let s = self.barter_settings();
+        let player = self.player;
+        let level = self.av_base(player, skill).unwrap_or(15.0).max(0.0);
+        let need = learn.improve_mult * level.powf(s.skill_use_curve) + learn.improve_offset;
+        if level >= MAX_SKILL || !need.is_finite() || need <= 0.0 {
+            return 0.0;
+        }
+        (self.skill_xp(skill) / need).clamp(0.0, 1.0)
     }
 
     /// `ShowBarterMenu` on `actor`: queued for the game.
@@ -642,6 +684,11 @@ impl Runtime {
     /// The player's experience towards `skill`'s next level.
     pub fn skill_xp(&self, skill: &str) -> f32 {
         lock(&self.shared).skill_xp(skill)
+    }
+
+    /// The player's share of the way to `skill`'s next level.
+    pub fn skill_progress(&self, skill: &str) -> f32 {
+        lock(&self.shared).skill_progress(skill)
     }
 
     /// Actors scripts asked to trade with (`ShowBarterMenu`) since the

@@ -245,6 +245,10 @@ pub struct RuntimeSnapshot {
     pub crime: crate::crime::CrimeSnapshot,
     /// Vendor chests' fill days and the player's skill experience.
     pub barter: crate::barter::BarterSnapshot,
+    /// The pick in hand and the locks the player picked.
+    pub lockpicking: crate::lockpicking::LockpickSnapshot,
+    /// Who caught the player pickpocketing, and when.
+    pub pickpocket: crate::pickpocket::PickpocketSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -431,8 +435,12 @@ impl Runtime {
             perks: _,
             crime,
             barter,
+            lockpicking,
+            pickpocket,
         } = &mut *guard;
         let barter = barter.snapshot();
+        let lockpicking = lockpicking.snapshot();
+        let pickpocket = pickpocket.snapshot();
         let magic = magic.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
@@ -564,11 +572,12 @@ impl Runtime {
                 Command::StageSet { quest, stage } => {
                     Some(CommandSnapshot::StageSet { quest, stage })
                 }
-                // Hit and combat events of the frame the save was made in
-                // are not replayed.
+                // Hit, combat and lock events of the frame the save was
+                // made in are not replayed.
                 Command::Hit { .. }
                 | Command::CombatState { .. }
-                | Command::MagicApplied { .. } => None,
+                | Command::MagicApplied { .. }
+                | Command::LockChanged { .. } => None,
             })
             .collect();
         let mut sound_waiting: Vec<_> = waiting.iter().map(|(&i, s)| (i, s.0)).collect();
@@ -715,6 +724,8 @@ impl Runtime {
             magic,
             crime,
             barter,
+            lockpicking,
+            pickpocket,
         }
     }
 
@@ -963,6 +974,8 @@ impl Runtime {
         st.restore_magic(&snap.magic);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);
+        st.lockpicking.restore(&snap.lockpicking);
+        st.pickpocket.restore(&snap.pickpocket);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();
