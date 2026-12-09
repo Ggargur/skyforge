@@ -20,6 +20,8 @@
 //! for violent crimes (assault, murder) and the others, as the script
 //! functions read it. A crime is remembered with its witnesses: when the
 //! last of them dies, its gold comes off again ("Last witness killed").
+//! The runtime announces neither: the game does, from the crime events,
+//! with the game settings' texts and the faction's display name.
 //!
 //! Paying ([`Runtime::pay_crime_gold`](crate::Runtime::pay_crime_gold)) takes the gold from the player and
 //! clears the bounty; jail ([`Runtime::send_player_to_jail`](crate::Runtime::send_player_to_jail)) clears it and
@@ -54,7 +56,7 @@ use sky_records::social::{
 };
 use sky_records::{Fact, RecordView};
 
-use crate::state::{Message, State};
+use crate::state::State;
 
 /// Factions with a bounty, and crimes remembered, at most.
 pub const MAX_BOUNTIES: usize = 4096;
@@ -744,10 +746,8 @@ impl State {
             violent: kind.violent(),
             witnesses: witnesses.iter().copied().take(MAX_WITNESSES).collect(),
         });
-        self.push_message(Message::Notification(format!(
-            "{gold} bounty added in {}",
-            def.edid
-        )));
+        // The game announces it (`sAddCrimeGold` and the faction's name,
+        // which need the string tables): see `CrimeEvent::Committed`.
         self.push_crime_event(CrimeEvent::Committed {
             kind,
             faction,
@@ -783,9 +783,6 @@ impl State {
                 };
                 *part = part.saturating_sub(gold);
             }
-            self.push_message(Message::Notification(format!(
-                "Last witness killed. {gold} bounty removed"
-            )));
             self.push_crime_event(CrimeEvent::WitnessesGone { faction, gold });
         }
     }

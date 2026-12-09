@@ -639,6 +639,9 @@ struct App {
     gifts: Option<Gifts>,
     /// Trespass, alarms and arrests.
     law: sky_game::crime::Law,
+    /// What the HUD says of bounties (the game settings' texts, read with
+    /// the string tables).
+    crime_texts: sky_game::crime::CrimeTexts,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
     /// Whether the log last said the sneaking player was detected.
@@ -977,6 +980,9 @@ impl App {
                 eprintln!("names: string tables of {} plugins", names.plugins());
                 for p in problems {
                     eprintln!("names: {p}");
+                }
+                if let Some(world) = &self.world {
+                    self.crime_texts = sky_game::crime::CrimeTexts::read(&names, world);
                 }
                 self.names = Some(names);
             }
@@ -2010,6 +2016,16 @@ impl App {
             use sky_game::crime::LawEvent;
             match e {
                 LawEvent::Note(text) => eprintln!("crime: {text}"),
+                // "5 bounty added to Whiterun": the faction's name, not
+                // its editor id (#142).
+                LawEvent::Notice(n) => {
+                    let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));
+                    let text = self.crime_texts.text(&n, faction.as_deref());
+                    match self.ui.as_mut() {
+                        Some(ui) => ui.notify(&text),
+                        None => eprintln!("notification: {text}"),
+                    }
+                }
                 LawEvent::Arrest { guard, faction } => {
                     eprintln!(
                         "crime: guard {:08x} of {:08x} asks for the arrest (bounty {})",
@@ -3637,6 +3653,7 @@ fn main() -> Result<()> {
             bounties: args.bounty,
         }),
         law: sky_game::crime::Law::default(),
+        crime_texts: sky_game::crime::CrimeTexts::default(),
         sneaking: false,
         stealth_shown: None,
         spell_lights: Vec::new(),

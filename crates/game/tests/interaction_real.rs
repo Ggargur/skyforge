@@ -14,6 +14,7 @@ use std::time::Duration;
 use glam::Vec3;
 use sky_game::adapt::{self, CellRef};
 use sky_game::boot::GameLog;
+use sky_game::crime::{CrimeTexts, Notice};
 use sky_game::names::{Names, pick_role};
 use sky_game::physics::{collision_layers, vfs_source};
 use sky_game::pick::{self, CollisionRays, PickRole};
@@ -163,4 +164,31 @@ fn whiterun_water_and_nameless_activators_show_no_prompt() {
     }
     eprintln!("{offered} references offered to activate in the inn");
     assert!(offered > 10);
+}
+
+/// #142: a seen theft in Whiterun reads "5 bounty added to Whiterun"
+/// (the game settings' words and the faction's name), not its editor id.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bounty_notice_names_the_hold() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let world = &setup.world;
+    let (names, _) = Names::load(world, &setup.vfs, "english");
+    let texts = CrimeTexts::read(&names, world);
+    assert_eq!(texts, CrimeTexts::default());
+    let whiterun = sk(0x267EA);
+    let name = names.full(world, whiterun);
+    assert_eq!(name.as_deref(), Some("Whiterun"));
+    let added = Notice::BountyAdded {
+        faction: whiterun,
+        gold: 5,
+    };
+    assert_eq!(
+        texts.text(&added, name.as_deref()),
+        "5 bounty added to Whiterun"
+    );
 }
