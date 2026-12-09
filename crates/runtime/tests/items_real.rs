@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{MemoryLog, ScriptSource};
-use sky_runtime::{DialogueLine, Runtime};
+use sky_papyrus::{MemoryLog, ObjRef, ScriptSource, Value};
+use sky_runtime::{DialogueLine, Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -207,6 +207,43 @@ fn taking_an_owned_item_in_the_bannered_mare_is_theft() {
         rt.pick_up(r, me).expect("picked up");
         assert_eq!(rt.report_theft(owner, 10.0, &[]), None);
     }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn what_the_player_drops_in_the_bannered_mare_is_not_the_inns() {
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let all = refs(&world, &rt, "WhiterunBanneredMare");
+    let item = all
+        .iter()
+        .filter(|(_, b)| world.item_info(*b).is_some_and(|i| i.value > 0))
+        .filter(|&&(r, _)| !rt.is_disabled(r))
+        .map(|&(r, _)| r)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .find(|&r| rt.stolen_from(r, me).is_some())
+        .expect("an owned item");
+    // A script gives it to the player: no theft.
+    let player = ObjRef::new(form_handle(me), "Actor");
+    let item_ref = Value::Object(ObjRef::new(form_handle(item), "ObjectReference"));
+    rt.vm_mut().call_method(
+        player,
+        "AddItem",
+        vec![item_ref, Value::Int(1), Value::Bool(true)],
+    );
+    rt.run_ops(1_000_000);
+    assert!(rt.is_held(item), "AddItem took the reference");
+    let form = rt.base_of(item).unwrap();
+    assert_eq!(rt.inventory(me).stolen_count(form), 0);
+    // Dropped in the inn and taken again: still the player's, not the
+    // inn's, so there is no owner to report a theft to, whoever looks.
+    assert_eq!(rt.drop_item(me, form, 1), Some(item));
+    assert_eq!(rt.stolen_from(item, me), None);
+    let p = rt.pick_up(item, me).expect("picked up");
+    assert_eq!((p.owner, p.stolen), (None, 0));
+    assert_eq!(rt.inventory(me).stolen_count(form), 0);
 }
 
 #[test]

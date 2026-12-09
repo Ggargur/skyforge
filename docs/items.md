@@ -51,8 +51,14 @@ lists (`LVLI`). A list is resolved when the container is first filled:
 
 The roll is seeded by a number kept per game and the container's id, so the
 same game always rolls the same chest, and another game rolls it differently.
+A list met again in one container (named twice, or under a "use all" list)
+rolls anew each time.
 An NPC's own items roll as its worn gear does, so a body holds what the actor
-was drawn with. Rolls are bounded in how many items they give.
+was drawn with.
+
+Rolls are bounded whatever the lists hold: a list met again inside itself,
+directly or through others, gives nothing there; one roll looks at no more
+than 10,000 lists and forms, and gives no more than 100,000 items.
 
 ## Containers and bodies
 
@@ -72,6 +78,11 @@ references are held and by whom.
 Dropping an item puts a reference where the player stands: the one it picked
 up for a single item, or a new one standing for the stack. Dropped and moved
 references are saved.
+
+A dropped item is no one's where it lies, so picking it up again is no
+theft, even in an owned cell; an item that was stolen and dropped stays its
+owner's. Items a script moves (`AddItem` of a reference) are never stolen on
+the way.
 
 ## Theft
 
@@ -111,6 +122,7 @@ Using an item:
 
 - weapons, apparel and ammunition are equipped or taken off, by the slot
   rules of [Combat](combat.md);
+- `EquipItem` on a potion or food from a script drinks or eats it;
 - potions and food are drunk or eaten: their effects go on the player;
 - a poison goes on the weapon in hand.
 
@@ -150,7 +162,12 @@ references and the dropped stacks ([Saves](saves.md)).
 - Lockpicking and pickpocketing.
 - Crafting.
 - The book menu: reading a book picks it up.
-- Ingredients and scrolls from the menu.
+- Torches, ingredients and scrolls from the menu.
+- Favourites are not saved: a load forgets them.
+- A picked-up reference goes back into the world only when that single
+  item is dropped. When its items leave another way (moved to a container,
+  removed by a script, eaten, dropped as part of a stack) the reference
+  stays with its old holder, hidden, and scripts are not told it moved.
 - Respawning containers: cells have no reset timer yet, so a container is
   filled once and stays as the player left it.
 - Dropped references show where they fell, but not again after their cell

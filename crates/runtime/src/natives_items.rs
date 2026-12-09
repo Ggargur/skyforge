@@ -56,7 +56,7 @@ fn add_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     let player = st.player;
     // A reference: that very reference goes in.
     if st.form_type(form) == "ObjectReference" || st.reference(form).is_some() {
-        if let Some(p) = st.pick_up(form, holder)
+        if let Some(p) = st.move_reference(form, holder)
             && holder == player
             && !silent
         {
@@ -177,15 +177,38 @@ fn this_actor(st: &mut State, c: &NativeCall<'_>) -> Result<GlobalFormId, String
 }
 
 /// `EquipItem(akItem, abPreventRemoval = false, abSilent = false)`: an
-/// item the actor does not have is given first (CK wiki).
+/// item the actor does not have is given first; a potion or food is
+/// consumed (CK wiki). Nothing else that cannot be worn or held is
+/// marked equipped.
 fn equip_item(st: &mut State, c: &NativeCall<'_>) -> Res {
+    use sky_world::items::ItemType;
     let actor = this_actor(st, c)?;
     let Some(form) = form_arg(c, 0) else {
+        return Ok(Value::None);
+    };
+    let Some(kind) = st.world.item_info(form).map(|i| i.kind) else {
         return Ok(Value::None);
     };
     st.fill_inventory(actor);
     if st.item_count(actor, form) == 0 {
         st.give(actor, form, 1, Move::default());
+    }
+    match kind {
+        ItemType::Weapon | ItemType::Armor | ItemType::Ammo | ItemType::Light => {}
+        ItemType::Potion | ItemType::Food => {
+            if let Some(m) = st.magic_item(form) {
+                st.apply_magic(crate::magic::Cast {
+                    item: &m,
+                    target: actor,
+                    caster: Some(actor),
+                    seconds: None,
+                    splash: false,
+                });
+            }
+            st.take(actor, form, 1, Move::default());
+            return Ok(Value::None);
+        }
+        _ => return Ok(Value::None),
     }
     if st.set_equipped(actor, form, true) {
         st.request_equip(actor, form, true);

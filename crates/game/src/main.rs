@@ -2744,9 +2744,6 @@ impl App {
         });
     }
 
-    /// The conversation goes on: the speaker's lines are shown and
-    /// voiced, the player's choices answered. Lines scripts make actors
-    /// say (`Say`) are voiced where they stand.
     /// Pickups, the item menus and their events, scripts' item notes
     /// and equips, carry weight ([`sky_game::item_menus`]); dropped
     /// references are shown.
@@ -2854,6 +2851,9 @@ impl App {
         }
     }
 
+    /// The conversation goes on: the speaker's lines are shown and
+    /// voiced, the player's choices answered. Lines scripts make actors
+    /// say (`Say`) are voiced where they stand.
     fn update_dialogue(&mut self, dt: f32) {
         if let Some(speaker) = self.talk_to
             && self.names.is_some()
@@ -3230,6 +3230,15 @@ impl App {
         self.talk_request = None;
         self.acts.clear();
         self.death.loaded();
+        // So do the item menus and the favourites (not saved yet).
+        self.items = Default::default();
+        self.item_activation = None;
+        if let Some(ui) = self.ui.as_mut()
+            && let Some(kind) = ui.open_item_menu()
+            && let Some(m) = ui.item_menu(kind)
+        {
+            m.close();
+        }
         if let Some(ai) = self.ai.as_mut() {
             ai.driver.combat.loaded();
         }

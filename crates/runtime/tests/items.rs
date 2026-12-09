@@ -169,7 +169,7 @@ fn drops_put_the_reference_back_or_make_a_stack() {
         Some([500.0, 0.0, 0.0])
     );
 
-    // Stolen arrows dropped: a new reference for the stack, still stolen.
+    // Arrows dropped: a new reference for the stack.
     rt.pick_up(iid(ROOM_ARROWS), player);
     rt.pick_up(iid(ROOM_SWORD), player);
     let stack = rt.drop_item(player, iid(ARROW), 5).expect("dropped");
@@ -192,6 +192,76 @@ fn drops_put_the_reference_back_or_make_a_stack() {
     assert!(copy.is_held(iid(ROOM_ARROWS)) && copy.is_disabled(iid(ROOM_ARROWS)));
     assert_eq!(copy.inventory(player), rt.inventory(player));
     assert_eq!(copy.snapshot().items, snap.items);
+}
+
+#[test]
+fn a_dropped_stack_of_stolen_items_stays_stolen() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let chest = iid(ROOM_CHEST);
+    rt.fill_inventory(chest);
+    assert_eq!(rt.transfer_stolen(chest, player, iid(COIN), 10), 10);
+    let stack = rt.drop_item(player, iid(COIN), 4).expect("dropped");
+    assert_eq!(rt.stack_size(stack), 4);
+    assert_eq!(rt.inventory(player).stolen_count(iid(COIN)), 6);
+    // Through a save, then picked up again: still stolen, no new theft.
+    let snap = rt.snapshot();
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&snap);
+    let back = copy.pick_up(stack, player).expect("again");
+    assert_eq!((back.count, back.stolen, back.owner), (4, 4, None));
+    assert_eq!(copy.inventory(player).stolen_count(iid(COIN)), 10);
+}
+
+#[test]
+fn what_the_player_dropped_is_no_ones_where_it_lies() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    // An unowned potion dropped and taken again is not stolen; the
+    // owned sword the player stole stays its owner's when dropped.
+    let potion = iid(ROOM_POTION);
+    rt.pick_up(potion, player);
+    rt.drop_item(player, iid(POTION), 1);
+    assert_eq!(rt.stolen_from(potion, player), None);
+    rt.pick_up(iid(ROOM_SWORD), player);
+    rt.drop_item(player, iid(SWORD), 1);
+    assert!(rt.stolen_from(iid(ROOM_SWORD), player).is_some());
+}
+
+#[test]
+fn a_script_giving_an_owned_reference_is_no_theft() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    call(
+        &mut rt,
+        obj(player, "Actor"),
+        "AddItem",
+        vec![
+            val(iid(ROOM_SWORD), "ObjectReference"),
+            Value::Int(1),
+            Value::Bool(true),
+        ],
+    );
+    assert!(rt.is_held(iid(ROOM_SWORD)));
+    let inv = rt.inventory(player);
+    assert_eq!(inv.items.get(&iid(SWORD)), Some(&1));
+    assert_eq!(inv.stolen_count(iid(SWORD)), 0, "a script moved it");
+}
+
+#[test]
+fn equipping_a_potion_drinks_it_and_marks_nothing() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    rt.add_item(player, iid(POTION), 2);
+    call(
+        &mut rt,
+        obj(player, "Actor"),
+        "EquipItem",
+        vec![val(iid(POTION), "Potion")],
+    );
+    let inv = rt.inventory(player);
+    assert_eq!(inv.items.get(&iid(POTION)), Some(&1), "one drunk");
+    assert!(!inv.equipped.contains(&iid(POTION)));
 }
 
 #[test]

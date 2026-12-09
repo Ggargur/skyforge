@@ -109,3 +109,122 @@ fn an_npc_carries_its_outfit_and_inventory_rolled() {
     assert_eq!(items.get(&iid(COIN)), Some(&10), "two rolls of five");
     assert!(w.npc_items(iid(SWORD), iid(ROOM_NPC)).is_empty());
 }
+
+/// Resolves `entries` over `lists`, counting the lists looked up; it must
+/// end fast whatever the lists hold.
+fn bounded(
+    lists: impl Fn(GlobalFormId) -> Option<LeveledItems>,
+    entries: &[(GlobalFormId, i32)],
+) -> (Vec<(GlobalFormId, u32)>, u32) {
+    let calls = std::cell::Cell::new(0u32);
+    let t = std::time::Instant::now();
+    let items = resolve_items(
+        &|id| {
+            calls.set(calls.get() + 1);
+            lists(id)
+        },
+        entries,
+        1,
+        9,
+    );
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(calls.get() <= MAX_VISITS, "{} lookups", calls.get());
+    (items, calls.get())
+}
+
+#[test]
+fn a_list_that_holds_itself_gives_only_its_items() {
+    // Use all: four entries that are the list, and a sword.
+    let lists = |id: GlobalFormId| {
+        (id == iid(1)).then(|| LeveledItems {
+            flags: LVL_USE_ALL,
+            chance_none: 0,
+            entries: vec![
+                (1, iid(1), 1),
+                (1, iid(1), 1),
+                (1, iid(1), 1),
+                (1, iid(1), 1),
+                (1, iid(SWORD), 1),
+            ],
+        })
+    };
+    let (items, calls) = bounded(lists, &[(iid(1), 1)]);
+    assert_eq!(items, vec![(iid(SWORD), 1)]);
+    assert!(calls <= 2, "{calls}");
+}
+
+#[test]
+fn two_lists_that_hold_each_other_end() {
+    for flags in [LVL_USE_ALL, LVL_EACH_ITEM, 0] {
+        let lists = move |id: GlobalFormId| {
+            let other = match id.0 & 0xFFFF {
+                1 => iid(2),
+                2 => iid(1),
+                _ => return None,
+            };
+            Some(LeveledItems {
+                flags,
+                chance_none: 0,
+                entries: vec![(1, other, 50), (1, other, 50), (1, iid(COIN), 3)],
+            })
+        };
+        let (items, _) = bounded(lists, &[(iid(1), 100)]);
+        assert!(items.iter().all(|i| i.0 == iid(COIN)), "{items:?}");
+        let total: u32 = items.iter().map(|i| i.1).sum();
+        assert!(total <= MAX_ROLLED, "{total}");
+    }
+}
+
+#[test]
+fn a_deep_fan_out_of_lists_is_cut_short() {
+    // Every list holds eight others one level down, sixteen levels deep:
+    // 8^16 lists if followed to the end.
+    let lists = |id: GlobalFormId| {
+        let depth = id.0 >> 40;
+        (depth < 20).then(|| LeveledItems {
+            flags: LVL_USE_ALL,
+            chance_none: 0,
+            entries: (0..8)
+                .map(|i| {
+                    (
+                        1,
+                        GlobalFormId(((depth + 1) << 40) | ((id.0 & 0xFF_FFFF) * 8 + i)),
+                        2,
+                    )
+                })
+                .collect(),
+        })
+    };
+    let (items, calls) = bounded(lists, &[(GlobalFormId(7), 1)]);
+    assert!(calls <= MAX_VISITS);
+    let total: u32 = items.iter().map(|i| i.1).sum();
+    assert!(total <= MAX_ROLLED, "{total}");
+}
+
+#[test]
+fn a_list_named_twice_rolls_twice() {
+    // Pick one of many swords: the same list twice in a container (or
+    // under a use-all list) rolls each time on its own.
+    let lists = |id: GlobalFormId| {
+        (id == iid(1)).then(|| LeveledItems {
+            flags: 0,
+            chance_none: 0,
+            entries: (0..64).map(|i| (1, iid(0x100 + i), 1)).collect(),
+        })
+    };
+    let differs = (0..8u64).any(|seed| {
+        let items = resolve_items(&lists, &[(iid(1), 1), (iid(1), 1)], 1, seed);
+        items.len() == 2
+    });
+    assert!(differs, "two entries of one list always rolled the same");
+    // The same seed still rolls the same.
+    let once = resolve_items(&lists, &[(iid(1), 1), (iid(1), 1)], 1, 3);
+    assert_eq!(
+        once,
+        resolve_items(&lists, &[(iid(1), 1), (iid(1), 1)], 1, 3)
+    );
+}

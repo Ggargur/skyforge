@@ -37,7 +37,7 @@
 //! for actors) rather than nothing; the global that may stand for a
 //! list's chance none (`LVLG`) is not read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use sky_loadorder::GlobalFormId;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
@@ -69,9 +69,12 @@ pub const ARMO_NON_PLAYABLE: u32 = 0x0000_0004;
 /// Nested lists followed at most.
 const MAX_DEPTH: usize = 16;
 
-/// Items one roll gives at most (a list that names itself, or huge
-/// counts, stop here).
+/// Items one roll gives at most (huge counts stop here).
 pub const MAX_ROLLED: u32 = 100_000;
+
+/// Lists and forms one roll looks at at most (each a record read): what
+/// bounds a fan-out of lists.
+pub const MAX_VISITS: u32 = 10_000;
 
 /// What kind of item a form is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -361,75 +364,86 @@ impl World<'_> {
 /// with `seed` (see the module docs); `leveled` gives a list by id
 /// (`None`: the form is an item). Entries of no count or less are
 /// skipped. Sorted by form, one count each.
+///
+/// The work is bounded whatever the lists hold: a list met again inside
+/// itself (directly or through others) gives nothing there, at most
+/// [`MAX_VISITS`] lists and forms are looked at and [`MAX_ROLLED`] items
+/// given.
 pub fn resolve_items(
     leveled: &impl Fn(GlobalFormId) -> Option<LeveledItems>,
     entries: &[(GlobalFormId, i32)],
     level: u16,
     seed: u64,
 ) -> Vec<(GlobalFormId, u32)> {
-    let mut out = BTreeMap::new();
-    let mut budget = MAX_ROLLED;
+    let mut r = Roller {
+        leveled,
+        level,
+        seed,
+        items: MAX_ROLLED,
+        visits: MAX_VISITS,
+        path: Vec::new(),
+        seen: HashMap::new(),
+        out: BTreeMap::new(),
+    };
     for &(id, count) in entries {
         if let Ok(n) = u32::try_from(count)
             && n > 0
         {
-            roll(leveled, id, n, level, seed, 0, &mut budget, &mut out);
+            r.roll(id, n);
         }
     }
-    out.into_iter().collect()
+    r.out.into_iter().collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn roll(
-    leveled: &impl Fn(GlobalFormId) -> Option<LeveledItems>,
-    id: GlobalFormId,
-    count: u32,
+/// One [`resolve_items`].
+struct Roller<'a, F> {
+    leveled: &'a F,
     level: u16,
     seed: u64,
-    depth: usize,
-    budget: &mut u32,
-    out: &mut BTreeMap<GlobalFormId, u32>,
-) {
-    if depth >= MAX_DEPTH || *budget == 0 {
-        return;
-    }
-    let Some(list) = leveled(id) else {
-        let n = count.min(*budget);
-        *budget -= n;
-        *out.entry(id).or_insert(0) += n;
-        return;
-    };
-    let Some(lowest) = list.entries.iter().map(|e| e.0).min() else {
-        return;
-    };
-    let (rolls, each) = if list.flags & LVL_EACH_ITEM != 0 {
-        (count.min(*budget), 1)
-    } else {
-        (1, count)
-    };
-    let top = list
-        .entries
-        .iter()
-        .map(|e| e.0)
-        .filter(|&l| l <= level)
-        .max();
-    let cap = top.map_or(lowest, |_| level);
-    for r in 0..rolls {
-        // Roll 0 hashes as the actors' appearance does.
-        let salt = u64::from(r).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let chance = mix(seed ^ id.0.rotate_left(17) ^ salt);
-        if (chance % 100) < u64::from(list.chance_none) {
-            continue;
+    /// Items still to give.
+    items: u32,
+    /// Lists and forms still to look at.
+    visits: u32,
+    /// The lists being rolled, outermost first.
+    path: Vec<GlobalFormId>,
+    /// How often each list was rolled so far: a list met again rolls
+    /// anew (the first time hashes as the actors' appearance does).
+    seen: HashMap<GlobalFormId, u64>,
+    out: BTreeMap<GlobalFormId, u32>,
+}
+
+impl<F: Fn(GlobalFormId) -> Option<LeveledItems>> Roller<'_, F> {
+    fn roll(&mut self, id: GlobalFormId, count: u32) {
+        if self.path.len() >= MAX_DEPTH
+            || self.items == 0
+            || self.visits == 0
+            || self.path.contains(&id)
+        {
+            return;
         }
-        if list.flags & LVL_USE_ALL != 0 {
-            for &(l, entry, n) in &list.entries {
-                if l <= cap {
-                    let n = u32::from(n.max(1)).saturating_mul(each);
-                    roll(leveled, entry, n, level, seed, depth + 1, budget, out);
-                }
-            }
-            continue;
-        }
+        self.visits -= 1;
+        let Some(list) = (self.leveled)(id) else {
+            let n = count.min(self.items);
+            self.items -= n;
+            *self.out.entry(id).or_insert(0) += n;
+            return;
+        };
+        let Some(lowest) = list.entries.iter().map(|e| e.0).min() else {
+            return;
+        };
+        let (rolls, each) = if list.flags & LVL_EACH_ITEM != 0 {
+            (count.min(self.items), 1)
+        } else {
+            (1, count)
+        };
+        let level = self.level;
+        let top = list
+            .entries
+            .iter()
+            .map(|e| e.0)
+            .filter(|&l| l <= level)
+            .max();
+        let cap = top.map_or(lowest, |_| level);
         let eligible: Vec<(GlobalFormId, u16)> = list
             .entries
             .iter()
@@ -440,11 +454,35 @@ fn roll(
             })
             .map(|&(_, f, n)| (f, n))
             .collect();
-        let pick = mix(seed ^ id.0 ^ salt) % (eligible.len() as u64).max(1);
-        if let Some(&(entry, n)) = eligible.get(pick as usize) {
-            let n = u32::from(n.max(1)).saturating_mul(each);
-            roll(leveled, entry, n, level, seed, depth + 1, budget, out);
+        let time = self.seen.entry(id).or_insert(0);
+        let again = *time << 32;
+        *time += 1;
+        self.path.push(id);
+        for r in 0..rolls {
+            if self.visits == 0 || self.items == 0 {
+                break;
+            }
+            // Roll 0 of a list's first time hashes as the actors'
+            // appearance does.
+            let salt = (u64::from(r) ^ again).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let chance = mix(self.seed ^ id.0.rotate_left(17) ^ salt);
+            if (chance % 100) < u64::from(list.chance_none) {
+                continue;
+            }
+            if list.flags & LVL_USE_ALL != 0 {
+                for &(l, entry, n) in &list.entries {
+                    if l <= cap {
+                        self.roll(entry, u32::from(n.max(1)).saturating_mul(each));
+                    }
+                }
+                continue;
+            }
+            let pick = mix(self.seed ^ id.0 ^ salt) % (eligible.len() as u64).max(1);
+            if let Some(&(entry, n)) = eligible.get(pick as usize) {
+                self.roll(entry, u32::from(n.max(1)).saturating_mul(each));
+            }
         }
+        self.path.pop();
     }
 }
 

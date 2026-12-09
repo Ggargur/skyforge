@@ -1441,3 +1441,43 @@ pub(crate) fn read_weather(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Resul
     };
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{Slot, Strings};
+
+    /// A version 1 `INVT` (records without stolen counts, no item state
+    /// after them) reads with nothing stolen, filled or held.
+    #[test]
+    fn a_version_1_inventory_section_reads() {
+        let form = |w: &mut Writer<'_>, local: u32| w.form(GlobalFormId::new(0, local));
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        w.records(&[(0x14u32, 0x900u32, 3u32)], |w, &(holder, item, n)| {
+            form(w, holder);
+            w.list(&[(item, n)], |w, &(i, n)| {
+                form(w, i);
+                w.u32(n);
+            });
+            w.list(&[item], |w, &i| form(w, i));
+        });
+        let buf = w.buf;
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let mut r = Reader::new(&buf, &[], &plugins);
+        let mut s = RuntimeSnapshot::default();
+        s.items.seed = 99;
+        read_inventories(&mut r, &mut s).expect("v1");
+        assert_eq!(s.inventories.len(), 1);
+        let inv = &s.inventories[0];
+        assert_eq!(inv.holder, GlobalFormId::new(0, 0x14));
+        assert_eq!(inv.items, [(GlobalFormId::new(0, 0x900), 3)]);
+        assert_eq!(inv.equipped, [GlobalFormId::new(0, 0x900)]);
+        assert!(inv.stolen.is_empty());
+        assert_eq!(s.items.seed, 99, "no item state: left as it was");
+        assert!(s.items.held.is_empty() && s.items.stacks.is_empty());
+    }
+}

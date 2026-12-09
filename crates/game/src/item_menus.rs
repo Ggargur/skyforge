@@ -11,8 +11,11 @@
 //!
 //! Weapons, apparel and ammunition are equipped (or taken off); potions
 //! and food are drunk or eaten (their effects on the player, one taken);
-//! a poison goes on the weapon in hand. TODO: ingredients (their first
-//! effect), scrolls and books (no book menu) are not used yet.
+//! a poison goes on the weapon in hand. TODO: torches (no hand for
+//! them in the equip rules), ingredients (their first effect), scrolls
+//! and books (no book menu) are not used yet.
+//!
+//! TODO: favourites are not saved; a load forgets them.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -375,7 +378,7 @@ impl ItemsView {
             return;
         };
         match item.info.kind {
-            ItemType::Weapon | ItemType::Armor | ItemType::Ammo | ItemType::Light => {
+            ItemType::Weapon | ItemType::Armor | ItemType::Ammo => {
                 if cx.rt.inventory(me).equipped.contains(&form) {
                     crate::inventory::unequip(cx.rt, me, form);
                 } else if let Err(e) = crate::inventory::equip(cx.world, cx.rt, me, form) {
@@ -403,7 +406,8 @@ impl ItemsView {
                     cx.rt.remove_item(me, form, 1);
                 }
             }
-            // TODO: ingredients, scrolls, books (see the module docs).
+            // TODO: torches, ingredients, scrolls, books (see the
+            // module docs).
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
     }

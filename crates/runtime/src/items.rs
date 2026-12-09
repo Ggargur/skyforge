@@ -150,9 +150,15 @@ impl State {
         if r.plugin_index() == CREATED_PLUGIN {
             return None;
         }
+        // Dropped: no one's (the cell it lies in does not own it), unless
+        // it was stolen, when its own owner still does.
+        let dropped = self.inventories.stacks.get(&r).map(|&(_, stolen)| stolen);
         let s = self.reference(r)?;
-        if let Some(o) = s.owner {
+        if let Some(o) = s.owner.filter(|_| dropped != Some(0)) {
             return Some((o, s.owner_rank));
+        }
+        if dropped.is_some() {
+            return None;
         }
         let cell = self.parent_cell(r)?;
         self.cell_owner(cell).map(|o| (o, None))
@@ -230,14 +236,34 @@ impl State {
     /// when this was stealing). None when `r` is no enabled reference to
     /// an item, or is held already.
     pub fn pick_up(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        self.take_reference(r, taker, true)
+    }
+
+    /// Like [`State::pick_up`], but a script moving it (`AddItem` of a
+    /// reference): nothing is stolen on the way, what was stays so.
+    pub fn move_reference(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        self.take_reference(r, taker, false)
+    }
+
+    fn take_reference(
+        &mut self,
+        r: GlobalFormId,
+        taker: GlobalFormId,
+        steal: bool,
+    ) -> Option<PickedUp> {
         if self.is_held(r) || self.is_disabled(r) {
             return None;
         }
         let form = self.reference(r)?.base?;
         self.world.item_info(form)?;
         let count = self.stack_size(r);
+        // Whose it is, before the drop's mark goes.
+        let owner = if steal {
+            self.stolen_from(r, taker)
+        } else {
+            None
+        };
         let (_, stolen_before) = self.inventories.stacks.remove(&r).unwrap_or((count, 0));
-        let owner = self.stolen_from(r, taker);
         let stolen = if owner.is_some() {
             count
         } else {
@@ -320,7 +346,9 @@ impl State {
             s.disabled = false;
             s.enable_parent = None;
         }
-        if (taken > 1 || stolen > 0) && self.inventories.stacks.len() < MAX_HELD {
+        // Kept for every drop: how many it stands for, and that it was
+        // dropped (whose it is, see `owner_of`).
+        if self.inventories.stacks.len() < MAX_HELD || self.inventories.stacks.contains_key(&r) {
             self.inventories.stacks.insert(r, (taken, stolen));
         }
         self.note_enable_flip(r);

@@ -22,7 +22,8 @@
 //!   stop fighting the player; jail puts it at the faction's jail marker
 //!   ([`LawEvent::Jail`]).
 //!   TODO(unverified): jail takes no time, no skill progress and no
-//!   items, and stolen goods are not tracked.
+//!   items; stolen goods are tracked ([`crate::items`]) but not taken
+//!   away.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
