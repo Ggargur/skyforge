@@ -1,4 +1,5 @@
-//! Game settings (`GMST`): the float ones, read by name.
+//! Game settings (`GMST`): the float, integer and string ones, read by
+//! name.
 //!
 //! A read walks only the `GMST` top group of each plugin (a few thousand
 //! small records), in load order so later plugins win. It is still work:
@@ -59,6 +60,87 @@ pub fn raw_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<[u8; 4]>> {
             }
             if let (Some(i), Some(d)) = (at, value) {
                 out[i] = Some(d);
+            }
+        }
+    }
+    out
+}
+
+/// A string setting (`s...`) as its winning plugin stores it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextSetting {
+    /// The plugin's load-order position.
+    pub plugin: usize,
+    /// Whether the plugin is localized: [`TextSetting::data`] is then a
+    /// string id into its `.STRINGS` table.
+    pub localized: bool,
+    /// The `DATA` bytes (at most [`MAX_SETTING_TEXT`]).
+    pub data: Vec<u8>,
+}
+
+/// The longest string setting kept.
+pub const MAX_SETTING_TEXT: usize = 4096;
+
+/// The string settings `names` (editor ids, case-insensitive), in order;
+/// later plugins win. None for a name the load order does not set or
+/// whose text is too long.
+pub fn text_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<TextSetting>> {
+    record_texts(world, *b"GMST", *b"DATA", names)
+}
+
+/// The names (`FULL`) of the actor value records whose editor ids are
+/// `names` (`AVSpeechcraft`; case-insensitive), in order, as
+/// [`text_settings`] gives settings.
+pub fn actor_value_names(world: &World<'_>, names: &[&str]) -> Vec<Option<TextSetting>> {
+    record_texts(world, *b"AVIF", *b"FULL", names)
+}
+
+/// The `field` of the `sig` records whose editor ids are `names`.
+fn record_texts(
+    world: &World<'_>,
+    sig: [u8; 4],
+    field: [u8; 4],
+    names: &[&str],
+) -> Vec<Option<TextSetting>> {
+    world.settings_reads.fetch_add(1, Ordering::Relaxed);
+    let mut out = vec![None; names.len()];
+    for (index, plugin) in world.plugins.iter().enumerate() {
+        let Ok(Some(top)) = plugin.top_group(Signature(sig)) else {
+            continue;
+        };
+        let localized = plugin.header().is_localized();
+        for entry in top.entries() {
+            let Ok(Entry::Record(rec)) = entry else {
+                continue;
+            };
+            let Ok(data) = rec.data() else {
+                continue;
+            };
+            let mut at = None;
+            let mut value = None;
+            for s in sky_esp::Subrecords::new(&data).flatten() {
+                match s.signature.0 {
+                    [b'E', b'D', b'I', b'D'] => {
+                        let edid = s.data.split(|&c| c == 0).next().unwrap_or_default();
+                        at = names
+                            .iter()
+                            .position(|n| n.as_bytes().eq_ignore_ascii_case(edid));
+                        if at.is_none() {
+                            break;
+                        }
+                    }
+                    f if f == field && s.data.len() <= MAX_SETTING_TEXT => {
+                        value = Some(s.data.to_vec());
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(i), Some(data)) = (at, value) {
+                out[i] = Some(TextSetting {
+                    plugin: index,
+                    localized,
+                    data,
+                });
             }
         }
     }
@@ -166,6 +248,65 @@ mod tests {
             [Some(0.15), Some(0.5), None]
         );
         assert_eq!(world.settings_reads(), 1);
+    }
+
+    #[test]
+    fn reads_string_settings_with_their_plugin() {
+        let gmst = |id: u32, name: &str, data: &[u8]| {
+            let mut b = sub(b"EDID", &zstr(name));
+            b.extend(sub(b"DATA", data));
+            record(b"GMST", 0, id, &b)
+        };
+        let mut a = tes4(1, 2, &[], None);
+        a.extend(group(
+            *b"GMST",
+            0,
+            &[
+                gmst(0x800, "sNotEnoughVendorGold", &zstr("Sell anyway?")),
+                gmst(0x801, "sOther", &zstr("Other")),
+            ]
+            .concat(),
+        ));
+        // A localized plugin's string setting is a string id.
+        let mut b = tes4(1 | 0x80, 1, &["A.esm"], None);
+        b.extend(group(
+            *b"GMST",
+            0,
+            &gmst(0x802, "sOther", &7u32.to_le_bytes()),
+        ));
+        let world = world_of(vec![("A.esm", a), ("B.esm", b)]).expect("world");
+        let got = text_settings(&world, &["snotenoughvendorgold", "sOther", "sNone"]);
+        assert_eq!(
+            got[0],
+            Some(TextSetting {
+                plugin: 0,
+                localized: false,
+                data: zstr("Sell anyway?"),
+            })
+        );
+        assert_eq!(
+            got[1],
+            Some(TextSetting {
+                plugin: 1,
+                localized: true,
+                data: 7u32.to_le_bytes().to_vec(),
+            })
+        );
+        assert_eq!(got[2], None);
+        // An actor value's name.
+        let mut c = tes4(1, 1, &[], None);
+        let mut body = sub(b"EDID", &zstr("AVSpeechcraft"));
+        body.extend(sub(b"FULL", &zstr("Speech")));
+        c.extend(group(*b"AVIF", 0, &record(b"AVIF", 0, 0x461, &body)));
+        let world = world_of(vec![("C.esm", c)]).expect("world");
+        assert_eq!(
+            actor_value_names(&world, &["avspeechcraft"]),
+            [Some(TextSetting {
+                plugin: 0,
+                localized: false,
+                data: zstr("Speech"),
+            })]
+        );
     }
 
     #[test]

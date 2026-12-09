@@ -156,6 +156,55 @@ fn localized_names_come_from_the_plugins_string_table() {
 }
 
 #[test]
+fn setting_and_actor_value_texts_come_from_the_string_table() {
+    // `Loc.esp` sets `sNotEnoughVendorGold` (string 8) and names the
+    // Speech skill (string 9); `Doors.esm` sets `sSkillIncreased` inline.
+    let gmst = |id: u32, name: &str, data: &[u8]| {
+        let mut b = sub(b"EDID", &zstr(name));
+        b.extend(sub(b"DATA", data));
+        record(b"GMST", 0, id, &b)
+    };
+    let mut loc = loc_plugin();
+    loc.extend(group(
+        *b"GMST",
+        0,
+        &gmst(0x900, "sNotEnoughVendorGold", &8u32.to_le_bytes()),
+    ));
+    let mut avif = sub(b"EDID", &zstr("AVSpeechcraft"));
+    avif.extend(sub(b"FULL", &9u32.to_le_bytes()));
+    loc.extend(group(*b"AVIF", 0, &record(b"AVIF", 0, 0x901, &avif)));
+    let mut doors = doors_plugin();
+    doors.extend(group(
+        *b"GMST",
+        0,
+        &gmst(0x902, "sSkillIncreased", &zstr("%s increased to %d")),
+    ));
+    let w = world_of(vec![("Doors.esm", doors), ("Loc.esp", loc)]).expect("world");
+    let tables = StringTables::from_bytes(
+        Some(&strings_file(&[
+            (8, "Not enough gold. Sell?"),
+            (9, "Speech"),
+        ])),
+        None,
+        None,
+    )
+    .expect("tables");
+    let n = Names::from_tables(HashMap::from([(1, tables)]));
+    assert_eq!(
+        n.setting_texts(&w, &["sNotEnoughVendorGold", "sSkillIncreased", "sNone"]),
+        [
+            Some("Not enough gold. Sell?".to_string()),
+            Some("%s increased to %d".to_string()),
+            None
+        ]
+    );
+    assert_eq!(
+        n.actor_value_names(&w, &["AVspeechcraft"]),
+        [Some("Speech".to_string())]
+    );
+}
+
+#[test]
 fn string_tables_load_from_the_vfs() {
     let dir = std::env::temp_dir().join(format!("sky-names-{}", std::process::id()));
     let strings = dir.join("strings");

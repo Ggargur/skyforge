@@ -109,6 +109,7 @@ fn trading_with_belethor() {
     let me = rt.player();
     let g = |local: u32| GlobalFormId::new(0, local);
     let belethor = actor(&world, &rt, "WhiterunBelethorsGeneralGoods", "Belethor");
+    eprintln!("Belethor {:08x}", belethor.0);
 
     // His barter line's fragment asks for the menu.
     let info = g(BARTER_INFO);
