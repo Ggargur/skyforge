@@ -333,8 +333,17 @@ impl<'a> Reader<'a> {
             .cloned()
             .ok_or_else(|| Error::Corrupt(format!("string {i} not in the table")))
     }
+    /// A string of the table, copied: its length is charged to the
+    /// budget, so a short save cannot copy a long table entry over and over.
     pub fn string(&mut self) -> Result<String> {
-        Ok(self.pstr()?.to_string())
+        let s = self.pstr()?;
+        if s.len() > self.budget {
+            return Err(Error::TooLarge {
+                limit: MAX_DECODED as u64,
+            });
+        }
+        self.budget -= s.len();
+        Ok(s.to_string())
     }
     pub fn opt<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<Option<T>> {
         match self.u8()? {
@@ -448,6 +457,28 @@ mod tests {
             })
             .expect("read");
         assert_eq!(got, (5, 0));
+    }
+
+    #[test]
+    fn copied_strings_are_charged_to_the_budget() {
+        let long: PStr = PStr::from("x".repeat(1000));
+        let table = [long];
+        let buf = [0u8; 3];
+        let mut r = Reader::new(&buf, &table, &[]);
+        r.budget = 2500;
+        assert_eq!(r.string().expect("first").len(), 1000);
+        assert_eq!(r.budget, 1500);
+        assert!(r.string().is_ok());
+        assert_eq!(
+            r.string().unwrap_err(),
+            Error::TooLarge {
+                limit: MAX_DECODED as u64
+            }
+        );
+        // A shared entry (no copy) is free.
+        let mut r = Reader::new(&buf, &table, &[]);
+        r.budget = 0;
+        assert!(r.pstr().is_ok());
     }
 
     #[test]

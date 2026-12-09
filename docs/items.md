@@ -252,7 +252,8 @@ vendor faction with a chest. A `FACT` record's vendor fields (xEdit):
 What the vendor buys: an item with a keyword of the list (or without one,
 inverted), never gold. Stolen items only a fence buys (it buys clean ones
 too); a merchant is not offered the player's stolen items. An item bought
-from a fence stays stolen.
+from a fence stays stolen here; whether it does in the original is not
+verified.
 
 **Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
 100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`

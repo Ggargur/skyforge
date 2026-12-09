@@ -49,8 +49,9 @@ dropped and reported.
   witnesses, the arrests it resists (section `CRIM`);
 - barter: the game day each vendor chest was last filled (its restock
   counts from it) and the player's experience towards each skill's next
-  level (section `BRTR`); a save without it fills every vendor chest
-  afresh and has no experience; see [Items](items.md#barter);
+  level (section `BRTR`); a save without it keeps what each vendor chest
+  holds (section `INVT`) but restarts every restock clock, and has no
+  experience; see [Items](items.md#barter);
 - thievery: the strain on the lockpick in hand, the locks picked (each
   gives its experience once) and the victims that caught the player
   pickpocketing, with the day (section `THIF`); a save without it has a
@@ -85,7 +86,8 @@ in new sections.
 
 - every length is checked against the bytes left;
 - decoded element memory is charged to a 256 MiB budget before anything is
-  reserved;
+  reserved, and so is every string copied out of the string table (a short
+  list naming a 1 MiB string over and over is refused);
 - the body is capped at 128 MiB;
 - the reader returns errors and never panics.
 
