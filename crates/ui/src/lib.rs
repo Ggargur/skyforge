@@ -17,6 +17,8 @@
 //! - [`item_menu`]: the inventory, container and barter menus.
 //! - [`translations`]: the `$` strings, translated in static text and in
 //!   text the movies set.
+//! - [`lockpicking_menu`]: the lockpicking menu's bar (the lock is the
+//!   game's models).
 //! - [`layer`]: all three over a game frame, with input routing and timing.
 
 pub mod assets;
@@ -27,6 +29,7 @@ pub mod gpu;
 pub mod hud;
 pub mod item_menu;
 pub mod layer;
+pub mod lockpicking_menu;
 pub mod menu;
 pub mod message_box;
 pub mod patch;
@@ -40,6 +43,7 @@ pub use item_menu::{
     BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
 };
 pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};
+pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use translations::Translations;
 

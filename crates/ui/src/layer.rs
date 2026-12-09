@@ -21,6 +21,7 @@ use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
+use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::menu::{Menu, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::{UiAssets, UiError};
@@ -31,6 +32,7 @@ const DIALOGUE: &str = "interface/dialoguemenu.swf";
 const INVENTORY: &str = "interface/inventorymenu.swf";
 const CONTAINER: &str = "interface/containermenu.swf";
 const BARTER: &str = "interface/bartermenu.swf";
+const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 /// The item menus, in the order they are looked at.
 const ITEM_MENUS: [ItemMenuKind; 3] = [
     ItemMenuKind::Inventory,
@@ -89,6 +91,7 @@ pub struct UiLayer {
     inventory: Option<Slot<ItemMenu>>,
     container: Option<Slot<ItemMenu>>,
     barter: Option<Slot<ItemMenu>>,
+    lockpicking: Option<Slot<LockpickingMenu>>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -117,6 +120,7 @@ impl UiLayer {
             inventory: None,
             container: None,
             barter: None,
+            lockpicking: None,
             gpu,
             times: Default::default(),
         };
@@ -155,7 +159,30 @@ impl UiLayer {
                 ItemMenuKind::Barter => layer.barter = slot,
             }
         }
+        layer.lockpicking = layer.open(LOCKPICKING).map(|(menu, texture, origin)| Slot {
+            item: LockpickingMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
         layer
+    }
+
+    /// The lockpicking menu, when it loaded.
+    pub fn lockpicking(&mut self) -> Option<&mut LockpickingMenu> {
+        self.lockpicking.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the lockpicking menu is up.
+    pub fn lockpicking_open(&self) -> bool {
+        self.lockpicking.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the lockpicking menu since the last take.
+    pub fn take_lockpicking_events(&mut self) -> Vec<LockpickingEvent> {
+        self.lockpicking()
+            .map(LockpickingMenu::take_events)
+            .unwrap_or_default()
     }
 
     /// The inventory, container or barter menu, when it loaded.
@@ -236,7 +263,10 @@ impl UiLayer {
 
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
-        self.message_open() || self.dialogue_open() || self.open_item_menu().is_some()
+        self.message_open()
+            || self.dialogue_open()
+            || self.open_item_menu().is_some()
+            || self.lockpicking_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -264,11 +294,16 @@ impl UiLayer {
     }
 
     /// A key, for the open menu (the HUD takes none): the message box
-    /// when one is up, else the dialogue menu.
+    /// when one is up, then the lockpicking menu, an item menu, the
+    /// dialogue menu.
     pub fn key(&mut self, key: UiKey, down: bool) {
         if self.message_open() {
             if let Some(m) = self.message_box() {
                 m.key(key, down);
+            }
+        } else if self.lockpicking_open() {
+            if let Some(l) = self.lockpicking() {
+                l.key(key, down);
             }
         } else if let Some(kind) = self.open_item_menu() {
             if let Some(m) = self.item_menu(kind) {
@@ -311,6 +346,9 @@ impl UiLayer {
                 i.menu_mut().resize(width, height);
             }
         }
+        if let Some(l) = self.lockpicking() {
+            l.menu_mut().resize(width, height);
+        }
     }
 
     /// Advances the menus by `dt` with the game's `state`.
@@ -331,6 +369,9 @@ impl UiLayer {
                 i.update(dt);
             }
         }
+        if let Some(l) = self.lockpicking() {
+            l.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -338,8 +379,13 @@ impl UiLayer {
     /// Draws the menus over `view` (the frame the game just drew).
     pub fn render(&mut self, view: &wgpu::TextureView) {
         let t = Instant::now();
-        if let Some(h) = self.hud() {
+        // The lockpicking menu stands for the HUD while it is up.
+        let picking = self.lockpicking_open();
+        if !picking && let Some(h) = self.hud() {
             h.menu_mut().render();
+        }
+        if let Some(l) = self.lockpicking() {
+            l.render();
         }
         let open = self.message_open();
         let talking = self.dialogue_open();
@@ -357,7 +403,12 @@ impl UiLayer {
         }
         if let Some((g, c)) = &self.gpu {
             let mut menus: Vec<&UiTexture> = Vec::new();
-            if let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
+            let shown = if picking {
+                self.lockpicking.as_ref().and_then(|s| s.texture.as_ref())
+            } else {
+                self.hud.as_ref().and_then(|s| s.texture.as_ref())
+            };
+            if let Some(t) = shown {
                 menus.push(t);
             }
             let item_slot = items.and_then(|k| self.item_slot(k));

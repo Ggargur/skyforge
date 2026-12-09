@@ -201,6 +201,9 @@ pub struct ItemCard {
     pub effects: String,
     /// Books: the description, if any.
     pub description: String,
+    /// Pickpocketing: the chance (percent) to take or place one, shown
+    /// as "TO STEAL" or "TO PLACE".
+    pub pickpocket_chance: Option<f32>,
 }
 
 /// One line of the item list.
@@ -280,6 +283,8 @@ pub struct ItemMenu {
     menu: Menu,
     kind: ItemMenuKind,
     barter: BarterInfo,
+    /// The container menu is on a living actor: pickpocketing.
+    npc_mode: bool,
     open: bool,
     closing: bool,
     initialized: bool,
@@ -307,6 +312,7 @@ impl ItemMenu {
             menu,
             kind,
             barter: BarterInfo::default(),
+            npc_mode: false,
             open: false,
             closing: false,
             initialized: false,
@@ -347,6 +353,19 @@ impl ItemMenu {
             self.set_player_info(info);
             self.refresh_card();
         }
+    }
+
+    /// The container menu on a living actor (pickpocketing, the movie's
+    /// `bNPCMode`): "Give" for storing, no "Take All", the card's chance.
+    /// Set before [`ItemMenu::open`].
+    pub fn set_npc_mode(&mut self, on: bool) {
+        self.npc_mode = on;
+        self.menu.set(&format!("{ROOT}.bNPCMode"), on.into());
+    }
+
+    /// Whether the menu is in pickpocketing mode.
+    pub fn npc_mode(&self) -> bool {
+        self.npc_mode
     }
 
     fn send_multipliers(&mut self) {
@@ -540,6 +559,9 @@ impl ItemMenu {
         if !c.description.is_empty() {
             fields.push(("description", Value::String(c.description.clone())));
         }
+        if let Some(p) = c.pickpocket_chance {
+            fields.push(("pickpocketChance", num(p.round().clamp(0.0, 100.0))));
+        }
         self.menu
             .invoke(&format!("{ROOT}.UpdateItemCardInfo"), &[obj(fields)]);
     }
@@ -670,6 +692,7 @@ impl ItemMenu {
                 }
             }
             (UiKey::Letter('r'), ItemMenuKind::Container) => {
+                // The movie decides (no "Take All" when pickpocketing).
                 if down {
                     self.menu.delegate("XButtonPress", &[]);
                 }
