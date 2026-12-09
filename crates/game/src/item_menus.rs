@@ -13,12 +13,23 @@
 //! and food are drunk or eaten (their effects on the player, one taken);
 //! a poison goes on the weapon in hand; an ingredient is eaten (its
 //! first effect, and the effects it shows learned:
-//! [`sky_runtime::alchemy`]). TODO: torches (no hand for them in the
-//! equip rules), scrolls and books (no book menu) are not used yet.
+//! [`sky_runtime::alchemy`]); a book is read ([`crate::books`]: the game
+//! opens the book menu on [`ItemsView::take_book_requests`]). TODO:
+//! torches (no hand for them in the equip rules) and scrolls are not
+//! used yet.
 //!
 //! Potions and items made at play are listed by the names crafting
 //! gives them, and an improved item with its quality and bonus
 //! ([`crate::crafting`]).
+//!
+//! # Books
+//!
+//! Activating a book where it lies asks for it to be read there
+//! ([`Activated::Reading`]); so does using one in the inventory, or one
+//! of the container's in the container menu. The book menu's Take picks
+//! it up or takes it from the container ([`ItemsView::take_book`]), a
+//! theft when someone owns it. A skill book picked up or taken is read
+//! with it (UESP "Skill Books").
 //!
 //! TODO: favourites are not saved; a load forgets them.
 //!
@@ -50,6 +61,7 @@ use std::time::Instant;
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::barter::Vendor;
+use sky_runtime::books::ReadFrom;
 use sky_runtime::magic::{Cast, MagicKind};
 use sky_runtime::{DefaultAction, Runtime};
 use sky_ui::{BarterInfo, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo, UiLayer};
@@ -92,6 +104,16 @@ pub enum Activated {
     },
     /// The container menu opened on it (or would have, without menus).
     Opened,
+    /// A book to read where it lies: the game opens the book menu
+    /// ([`ItemsView::take_book_requests`]).
+    Reading { book: GlobalFormId },
+}
+
+/// A book the player asked to read (see [`crate::books`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BookRequest {
+    pub book: GlobalFormId,
+    pub from: ReadFrom,
 }
 
 /// What a step changed that the game shows elsewhere.
@@ -123,6 +145,8 @@ pub struct ItemsView {
     texts: Option<BarterTexts>,
     /// How long the last menu took to open.
     pub last_open: Option<std::time::Duration>,
+    /// Books asked to be read, for the game to open.
+    books: Vec<BookRequest>,
 }
 
 /// The game settings' texts barter shows.
@@ -171,28 +195,69 @@ impl ItemsView {
                 self.open_container(cx, ui, target);
                 Activated::Opened
             }
-            DefaultAction::PickUp | DefaultAction::Read => {
-                let me = cx.rt.player();
-                let Some(p) = cx.rt.pick_up(target, me) else {
+            DefaultAction::Read => {
+                let Some(book) = cx.rt.base_of(target).filter(|_| !cx.rt.is_held(target)) else {
                     return Activated::Nothing;
                 };
-                let item = self.catalog.get(cx.world, cx.names, p.form);
-                let theft = p.owner.map(|owner| {
-                    let value = value_of(item.as_deref(), p.stolen);
-                    let seen = (cx.witnesses)(cx.rt);
-                    cx.rt.report_theft(owner, value, &seen)
+                self.books.push(BookRequest {
+                    book,
+                    from: ReadFrom::World(target),
                 });
-                if let Some(ui) = ui {
-                    let name = item.as_ref().map_or("", |i| i.name.as_str());
-                    ui.notify(&note_text(name, p.count, true));
-                }
-                Activated::PickedUp {
-                    form: p.form,
-                    count: p.count,
-                    theft,
-                }
+                Activated::Reading { book }
             }
+            DefaultAction::PickUp => self.pick_up(cx, ui, target),
             _ => Activated::Nothing,
+        }
+    }
+
+    /// The player picks `target` up (stolen when someone owns it, the
+    /// crime reported to who saw it).
+    fn pick_up(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        ui: Option<&mut UiLayer>,
+        target: GlobalFormId,
+    ) -> Activated {
+        let me = cx.rt.player();
+        let Some(p) = cx.rt.pick_up(target, me) else {
+            return Activated::Nothing;
+        };
+        let item = self.catalog.get(cx.world, cx.names, p.form);
+        let theft = p.owner.map(|owner| {
+            let value = value_of(item.as_deref(), p.stolen);
+            let seen = (cx.witnesses)(cx.rt);
+            cx.rt.report_theft(owner, value, &seen)
+        });
+        if let Some(ui) = ui {
+            let name = item.as_ref().map_or("", |i| i.name.as_str());
+            ui.notify(&note_text(name, p.count, true));
+        }
+        read_skill_book(cx, p.form, ReadFrom::World(target));
+        Activated::PickedUp {
+            form: p.form,
+            count: p.count,
+            theft,
+        }
+    }
+
+    /// Books the player asked to read since the last take.
+    pub fn take_book_requests(&mut self) -> Vec<BookRequest> {
+        std::mem::take(&mut self.books)
+    }
+
+    /// The book menu's Take: the book read where it lies or in a
+    /// container goes to the player (stolen when someone owns it).
+    /// Whether it was taken.
+    pub fn take_book(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        ui: Option<&mut UiLayer>,
+        request: BookRequest,
+    ) -> bool {
+        match request.from {
+            ReadFrom::Inventory => false,
+            ReadFrom::World(r) => matches!(self.pick_up(cx, ui, r), Activated::PickedUp { .. }),
+            ReadFrom::Container(c) => self.take(cx, c, request.book, 1) > 0,
         }
     }
 
@@ -704,7 +769,23 @@ impl ItemsView {
     ) {
         let me = cx.rt.player();
         match e {
-            ItemMenuEvent::Use { id } => self.use_item(cx, GlobalFormId(id)),
+            ItemMenuEvent::Use { id } => {
+                let form = GlobalFormId(id);
+                match self.container.filter(|_| kind == ItemMenuKind::Container) {
+                    // A book in the container is read there.
+                    Some(c)
+                        if cx.rt.item_count(me, form) == 0
+                            && cx.rt.item_count(c, form) > 0
+                            && cx.world.book_info(form).is_some() =>
+                    {
+                        self.books.push(BookRequest {
+                            book: form,
+                            from: ReadFrom::Container(c),
+                        });
+                    }
+                    _ => self.use_item(cx, form),
+                }
+            }
             ItemMenuEvent::Drop { id, count } => {
                 if let Some(r) = cx.rt.drop_item(me, GlobalFormId(id), count) {
                     step.dropped.push(r);
@@ -796,7 +877,7 @@ impl ItemsView {
         container: GlobalFormId,
         form: GlobalFormId,
         n: u32,
-    ) {
+    ) -> u32 {
         let t = take_from(cx.rt, container, form, n);
         if let Some(owner) = t.owner.filter(|_| t.count > 0) {
             let item = self.catalog.get(cx.world, cx.names, form);
@@ -806,6 +887,10 @@ impl ItemsView {
                 eprintln!("theft: {gold} gold bounty with {:08x}", faction.0);
             }
         }
+        if t.count > 0 {
+            read_skill_book(cx, form, ReadFrom::Container(container));
+        }
+        t.count
     }
 
     /// Uses the player's `form` (see the module docs).
@@ -854,9 +939,27 @@ impl ItemsView {
             ItemType::Ingredient => {
                 cx.rt.eat_ingredient(form);
             }
-            // TODO: torches, scrolls, books (see the module docs).
+            ItemType::Book => self.books.push(BookRequest {
+                book: form,
+                from: ReadFrom::Inventory,
+            }),
+            // TODO: torches and scrolls (see the module docs).
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
+    }
+}
+
+/// A skill book the player picks up or takes is read with it (UESP
+/// "Skill Books": picking one up "reads" it), unless read before: its
+/// skill goes up. A tome or another book is not.
+fn read_skill_book(cx: &mut ItemsContext<'_>, form: GlobalFormId, from: ReadFrom) {
+    let skill = cx
+        .world
+        .book_info(form)
+        .is_some_and(|b| matches!(b.teaches, sky_world::items::BookLesson::Skill(_)));
+    if skill && !cx.rt.is_book_read(form) {
+        let me = cx.rt.player();
+        cx.rt.read_book(me, form, from);
     }
 }
 
@@ -1058,5 +1161,65 @@ mod tests {
         assert_eq!(cx.rt.item_count(me, iid(SWORD)), 0);
         // It remembers.
         assert!(!view.open_pickpocket(&mut cx, None, npc, &[]));
+    }
+
+    /// Using a book asks for it to be read; one of the container's is
+    /// read in the container; Take takes it; a skill book taken is read
+    /// with it.
+    #[test]
+    fn books_are_read_from_the_inventory_and_containers_and_taken() {
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        rt.set_actor_value(me, "Destruction", 20.0);
+        let chest = iid(ROOM_CHEST);
+        rt.fill_inventory(chest);
+        rt.add_item(chest, iid(SKILL_BOOK), 1);
+        rt.add_item(me, iid(BOOK), 1);
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        let mut view = ItemsView::default();
+        let mut step = ItemsStep::default();
+        let use_it = |id: u32| ItemMenuEvent::Use { id: iid(id).0 };
+        view.menu_event(
+            &mut cx,
+            None,
+            ItemMenuKind::Inventory,
+            use_it(BOOK),
+            &mut step,
+        );
+        let inventory = BookRequest {
+            book: iid(BOOK),
+            from: ReadFrom::Inventory,
+        };
+        assert_eq!(view.take_book_requests(), [inventory]);
+        // In the container menu, the chest's skill book.
+        view.container = Some(chest);
+        let kind = ItemMenuKind::Container;
+        view.menu_event(&mut cx, None, kind, use_it(SKILL_BOOK), &mut step);
+        let there = BookRequest {
+            book: iid(SKILL_BOOK),
+            from: ReadFrom::Container(chest),
+        };
+        assert_eq!(view.take_book_requests(), [there]);
+        // A carried book has no Take; the chest's goes to the player and
+        // is read with it.
+        assert!(!view.take_book(&mut cx, None, inventory));
+        assert!(view.take_book(&mut cx, None, there));
+        assert_eq!(cx.rt.item_count(me, iid(SKILL_BOOK)), 1);
+        assert!(cx.rt.is_book_read(iid(SKILL_BOOK)));
+        assert_eq!(cx.rt.actor_value(me, "Destruction"), Some(21.0));
+        assert!(!view.take_book(&mut cx, None, there));
+        // Activating a book where it lies asks for it read there.
+        assert_eq!(
+            view.activate(&mut cx, None, iid(ROOM_POTION), &DefaultAction::Read),
+            Activated::Reading { book: iid(POTION) }
+        );
+        assert_eq!(view.take_book_requests().len(), 1);
     }
 }

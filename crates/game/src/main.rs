@@ -347,6 +347,11 @@ struct Args {
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
     #[arg(long, value_parser = parse_hex)]
     lockpick: Option<u32>,
+    /// Read this book (a `BOOK`, given when the player has none) from
+    /// the inventory once the scripts and menus are up: its form id in
+    /// hex, as `--talk-to` (for smoke runs and screenshots).
+    #[arg(long, value_parser = parse_hex)]
+    read: Option<u32>,
     /// Pickpocket this actor once the scripts and menus are up: its form
     /// id in hex, as `--talk-to` (for smoke runs).
     #[arg(long, value_parser = parse_hex)]
@@ -595,7 +600,7 @@ fn describe(action: &DefaultAction) -> String {
         DefaultAction::Container => "container".into(),
         DefaultAction::Talk => "talk".into(),
         DefaultAction::PickUp => "pick up".into(),
-        DefaultAction::Read => "read (picked up; no book menu yet)".into(),
+        DefaultAction::Read => "read".into(),
         DefaultAction::UseFurniture => "furniture (not used yet)".into(),
         DefaultAction::Harvest => "harvest (not yet)".into(),
     }
@@ -825,6 +830,13 @@ struct App {
     /// Lockpicking's texts and the lock's and pick's models, read once.
     lock_texts: Option<sky_game::lockpicking::LockTexts>,
     lock_models: Option<(String, String)>,
+    /// `--read`: a book to read once the menus are up.
+    read_request: Option<GlobalFormId>,
+    /// The book being read ([`sky_game::books`]).
+    reading: Option<sky_game::books::Reading>,
+    /// Reading's texts and the papers (a book's, a note's), read once.
+    book_texts: Option<sky_game::books::BookTexts>,
+    book_paper: [Option<Option<sky_game::books::Rgba>>; 2],
     /// A living actor the player activated sneaking (or `--pickpocket`):
     /// its pockets open.
     pickpocket_request: Option<GlobalFormId>,
@@ -2437,6 +2449,7 @@ impl App {
         self.update_dialogue(dt);
         self.update_items();
         self.update_lockpicking(dt);
+        self.update_books(dt);
         self.update_ai(dt);
         if self.death.is_dead() {
             // The dead neither talk nor start to.
@@ -2687,6 +2700,11 @@ impl App {
             .selector
             .select(&self.lighting.points, self.camera.position);
         lighting.points.extend(self.spell_lights.iter().cloned());
+        if self.reading.is_some() {
+            lighting
+                .points
+                .push(sky_game::books::reading_light(self.camera.position));
+        }
         if self.torch {
             lighting.points.push(PointLight {
                 position: self.camera.position,
@@ -3104,6 +3122,240 @@ impl App {
                     ai.driver.combat.start(victim, me);
                 }
             }
+        }
+    }
+
+    /// Reading ([`sky_game::books`]): opens the book menu on a book asked
+    /// for, turns its pages, takes or closes it, and draws the book with
+    /// its pages before the eye.
+    fn update_books(&mut self, dt: f32) {
+        use sky_game::books::{BOOK_KEY, BookMotion, book_transform};
+        use sky_ui::BookEvent;
+        let menus_up = (self.ui.is_some() || !self.ui_on) && self.gifts.is_none();
+        let mut requests = self.items.take_book_requests();
+        if menus_up && let Some(book) = self.read_request.take() {
+            if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+                let me = rt.player();
+                if rt.item_count(me, book) == 0 {
+                    rt.add_item(me, book, 1);
+                }
+            }
+            requests.push(sky_game::item_menus::BookRequest {
+                book,
+                from: sky_runtime::books::ReadFrom::Inventory,
+            });
+        }
+        for request in requests {
+            if self.reading.is_none() {
+                self.open_book(request);
+            }
+        }
+        let Some(r) = self.reading.as_mut() else {
+            return;
+        };
+        let events = self
+            .ui
+            .as_mut()
+            .map(sky_ui::UiLayer::take_book_events)
+            .unwrap_or_default();
+        let mut take = false;
+        for e in events {
+            match e {
+                BookEvent::Turn(d) if !r.closing && !r.view.note => {
+                    let turned = self
+                        .ui
+                        .as_mut()
+                        .and_then(|u| u.book_pages())
+                        .is_some_and(|p| p.turn(2 * d));
+                    if turned {
+                        r.play(if d > 0 {
+                            BookMotion::PageForward
+                        } else {
+                            BookMotion::PageBack
+                        });
+                        r.pages_dirty = true;
+                    }
+                }
+                BookEvent::Take if !r.closing => take = true,
+                BookEvent::Close if !r.closing => {
+                    r.play(BookMotion::Close);
+                    r.closing = true;
+                }
+                _ => {}
+            }
+        }
+        r.pose.advance(dt);
+        let request = r.request;
+        if take {
+            let taken = self.take_book(request);
+            eprintln!("book {:08x}: taken: {taken}", request.book.0);
+            if let (true, Some(r)) = (taken, self.reading.as_mut()) {
+                r.play(BookMotion::Close);
+                r.closing = true;
+            }
+        }
+        let Some(r) = self.reading.as_mut() else {
+            return;
+        };
+        if r.closing && r.pose.done() {
+            self.close_book();
+            return;
+        }
+        if r.pages_dirty {
+            r.pages_dirty = false;
+            let note = r.view.note;
+            let paper = self.book_paper[usize::from(note)]
+                .get_or_insert_with(|| {
+                    self.vfs.as_ref().and_then(|v| {
+                        sky_game::books::load_rgba(v, sky_game::books::paper_texture(note))
+                    })
+                })
+                .clone();
+            let shown = if note { 1 } else { 2 };
+            for k in 0..shown {
+                let Some(px) = self.ui.as_mut().and_then(|u| u.book_page_rgba(k)) else {
+                    continue;
+                };
+                let n = sky_game::books::PAGE_PIXELS;
+                let text = sky_game::books::Rgba {
+                    width: n,
+                    height: n,
+                    pixels: px,
+                };
+                let page = sky_game::books::compose_page(
+                    paper.as_ref(),
+                    &text,
+                    sky_game::books::page_left(note),
+                );
+                if let Some(gfx) = self.gfx.as_mut()
+                    && let Err(e) = gfx.renderer.write_rgba_texture(
+                        sky_game::books::PAGE_TEXTURES[k],
+                        page.width,
+                        page.height,
+                        &page.pixels,
+                    )
+                {
+                    eprintln!("book page {k}: {e}");
+                }
+            }
+        }
+        let Some(r) = self.reading.as_ref() else {
+            return;
+        };
+        let pose = r.clip().map(|c| sky_render::ClipMix::new(&[c]));
+        let at = book_transform(self.camera.position, self.camera.forward(), r.view.note);
+        if let Some(scene) = self.scene.as_mut() {
+            scene.set_actor_motion(BOOK_KEY, at, pose);
+        }
+    }
+
+    /// Opens the book menu on `request` (see [`Self::update_books`]):
+    /// reading it does what it does first (a tome it teaches from the
+    /// inventory is used up and opens nothing).
+    fn open_book(&mut self, request: sky_game::item_menus::BookRequest) {
+        use sky_game::books::{BOOK_KEY, BookClips, BookTexts, Reading, book_transform, book_view};
+        use sky_runtime::books::ReadFrom;
+        let (Some(world), Some(vfs)) = (self.world.clone(), self.vfs.clone()) else {
+            return;
+        };
+        let Some(view) = book_view(&world, self.names.as_ref(), request.book) else {
+            return;
+        };
+        let texts = match (&self.book_texts, &self.names) {
+            (Some(t), _) => t.clone(),
+            (None, Some(n)) => BookTexts::load(&world, n),
+            (None, None) => BookTexts::default(),
+        };
+        self.book_texts = Some(texts.clone());
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let me = rt.player();
+        if rt.combat_target(me).is_some() {
+            if let Some(ui) = self.ui.as_mut() {
+                ui.notify(&texts.in_combat);
+            }
+            return;
+        }
+        let read = rt.read_book(me, request.book, request.from);
+        let take = match request.from {
+            _ if view.cant_be_taken => None,
+            ReadFrom::Inventory => None,
+            ReadFrom::World(r) => Some(rt.stolen_from(r, me).is_some()),
+            ReadFrom::Container(c) => Some(!rt.is_dead(c) && rt.stolen_from(c, me).is_some()),
+        };
+        let names = self.names.as_ref();
+        let notes = texts.notes(&read, |s| {
+            names.and_then(|n| n.full(&world, s)).unwrap_or_default()
+        });
+        eprintln!(
+            "book {:08x} {:?}: {} ({:?}): {read:?}",
+            request.book.0, view.name, view.model, request.from
+        );
+        if let Some(ui) = self.ui.as_mut() {
+            for n in &notes {
+                ui.notify(n);
+            }
+        }
+        if read.consumed {
+            return;
+        }
+        let Some(pages) = self
+            .ui
+            .as_mut()
+            .and_then(|u| u.open_book(&view.text, view.note, take))
+        else {
+            eprintln!("book {:08x}: no book menu", request.book.0);
+            return;
+        };
+        eprintln!("book {:08x}: {pages} pages", request.book.0);
+        let clips = BookClips::load(&vfs, sky_game::books::book_project(view.note), view.note);
+        let reading = Reading::new(request, view, clips);
+        let at = book_transform(
+            self.camera.position,
+            self.camera.forward(),
+            reading.view.note,
+        );
+        if let Some(scene) = self.scene.as_mut() {
+            scene.add_instances([sky_render::Instance {
+                model: BOOK_KEY.to_owned(),
+                transform: at,
+                actor: Some(Arc::new(reading.recipe())),
+            }]);
+        }
+        self.reading = Some(reading);
+    }
+
+    /// The book menu's Take.
+    fn take_book(&mut self, request: sky_game::item_menus::BookRequest) -> bool {
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            return false;
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return false;
+        };
+        let ai = self.ai.as_ref();
+        let witnesses =
+            |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.driver.combat.witnesses(rt));
+        let mut cx = sky_game::item_menus::ItemsContext {
+            rt,
+            world: &world,
+            names: self.names.as_ref(),
+            witnesses: &witnesses,
+        };
+        self.items.take_book(&mut cx, self.ui.as_mut(), request)
+    }
+
+    /// Takes the book menu and the book down.
+    fn close_book(&mut self) {
+        if self.reading.take().is_none() {
+            return;
+        }
+        if let Some(ui) = self.ui.as_mut() {
+            ui.close_book();
+        }
+        if let Some(scene) = self.scene.as_mut() {
+            scene.retain_instances(|key, _| key != sky_game::books::BOOK_KEY);
         }
     }
 
@@ -3649,6 +3901,8 @@ impl App {
         self.items = Default::default();
         self.item_activation = None;
         self.pickpocket_request = None;
+        self.read_request = None;
+        self.close_book();
         self.lock_activation = None;
         if self.lockpicking.take().is_some() {
             if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
@@ -4149,6 +4403,12 @@ fn main() -> Result<()> {
         lockpicking: None,
         lock_texts: None,
         lock_models: None,
+        read_request: args
+            .read
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        reading: None,
+        book_texts: None,
+        book_paper: [None, None],
         pickpocket_request: args
             .pickpocket
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),

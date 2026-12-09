@@ -5,6 +5,7 @@ pub mod ai;
 pub mod animation;
 pub mod archery;
 pub mod audio;
+pub mod books;
 pub mod boot;
 pub mod combat;
 pub mod crafting;
