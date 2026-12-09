@@ -656,6 +656,8 @@ struct App {
     /// What the HUD says of bounties (the game settings' texts, read with
     /// the string tables).
     crime_texts: sky_game::crime::CrimeTexts,
+    /// Bounty notices raised before the string tables were read.
+    held_notices: sky_game::crime::HeldNotices,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
     /// Whether the log last said the sneaking player was detected.
@@ -2043,20 +2045,12 @@ impl App {
             SpaceKey::Interior(c) => Some(c),
             SpaceKey::Exterior(_) => None,
         };
+        let mut fresh = Vec::new();
         for e in self.law.update(rt, &mut ai.driver.combat, cell, dt) {
             use sky_game::crime::LawEvent;
             match e {
                 LawEvent::Note(text) => eprintln!("crime: {text}"),
-                // "5 bounty added to Whiterun": the faction's name, not
-                // its editor id (#142).
-                LawEvent::Notice(n) => {
-                    let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));
-                    let text = self.crime_texts.text(&n, faction.as_deref());
-                    match self.ui.as_mut() {
-                        Some(ui) => ui.notify(&text),
-                        None => eprintln!("notification: {text}"),
-                    }
-                }
+                LawEvent::Notice(n) => fresh.push(n),
                 LawEvent::Arrest { guard, faction } => {
                     eprintln!(
                         "crime: guard {:08x} of {:08x} asks for the arrest (bounty {})",
@@ -2085,6 +2079,21 @@ impl App {
                         faction.local_id()
                     ),
                 },
+            }
+        }
+        // "5 bounty added to Whiterun": the faction's name, not its editor
+        // id (#142), so not before the string tables are read (#145).
+        let loading = self.pending_names.is_some();
+        let mut ready = Vec::new();
+        for n in fresh.into_iter().map(Some).chain([None]) {
+            ready.extend(self.held_notices.offer(n, loading));
+        }
+        for n in ready {
+            let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));
+            let text = self.crime_texts.text(&n, faction.as_deref());
+            match self.ui.as_mut() {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
             }
         }
     }
@@ -2772,7 +2781,9 @@ impl App {
             self.language,
             files.len()
         );
-        assets.set_translations(translations);
+        if !assets.set_translations(translations) {
+            eprintln!("ui: interface translations were read already; the menus keep those");
+        }
         let ui = UiLayer::new(
             assets,
             Some((ui_gpu, gfx.view_format)),
@@ -3907,6 +3918,7 @@ fn main() -> Result<()> {
         }),
         law: sky_game::crime::Law::default(),
         crime_texts: sky_game::crime::CrimeTexts::default(),
+        held_notices: Default::default(),
         sneaking: false,
         stealth_shown: None,
         spell_lights: Vec::new(),
@@ -4013,15 +4025,7 @@ fn main() -> Result<()> {
         item_activation: None,
         inventory_request: false,
         inventory_at: args.inventory_at,
-        ui_keys_at: {
-            let mut keys: Vec<(u64, sky_ui::UiKey, bool)> = args
-                .ui_key_at
-                .iter()
-                .flat_map(|&(f, k)| [(f, k, true), (f + 2, k, false)])
-                .collect();
-            keys.sort_by_key(|k| k.0);
-            keys
-        },
+        ui_keys_at: sky_game::ui::ui_key_schedule(&args.ui_key_at),
         open_container: args
             .open_container
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
