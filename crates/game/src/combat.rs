@@ -2973,7 +2973,11 @@ impl Combat {
         let player = rt.player();
         let dual = self.gear.get(&player).is_some_and(|g| g.dual());
         let swing = if dual { swing } else { Swing::Right };
-        if rt.is_dead(player) || self.shooting(player) || rt.magic_flags(player).paralyzed {
+        if rt.is_dead(player)
+            || self.shooting(player)
+            || rt.magic_flags(player).paralyzed
+            || self.in_killmove(player)
+        {
             return None;
         }
         if self.player.blocking {
@@ -3050,8 +3054,8 @@ impl Combat {
             last_hostile,
             attacker_staggered: phase(attacker) == Some(Phase::Staggered),
             target_staggered: phase(target) == Some(Phase::Staggered),
-            attacker_paired: false,
-            target_paired: false,
+            attacker_paired: self.in_killmove(attacker),
+            target_paired: self.in_killmove(target),
         };
         let behavior = behavior.unwrap_or(killmove::HUMAN_BEHAVIOR);
         let rng = &mut self.rng;
@@ -3132,6 +3136,13 @@ impl Combat {
             ),
             None => 0.0,
         }
+    }
+
+    /// Whether `actor` plays a killmove, either side.
+    fn in_killmove(&self, actor: GlobalFormId) -> bool {
+        self.killmoves
+            .iter()
+            .any(|k| k.attacker == actor || k.victim == actor)
     }
 
     /// The killmoves go on: each victim is lined up in front of its

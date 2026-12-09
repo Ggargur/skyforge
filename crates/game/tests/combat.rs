@@ -1132,6 +1132,10 @@ fn a_blow_that_kills_the_last_enemy_plays_a_killmove() {
     );
     assert_eq!(a.driver.combat.killmoves().len(), 1);
     assert!(!a.rt.is_dead(npc));
+    // Swinging again while the pair plays starts no second one.
+    assert!(a.swing(false).is_none());
+    assert!(a.driver.combat.take_player_paired().is_empty());
+    assert_eq!(a.driver.combat.killmoves().len(), 1);
     // The victim stands in front of the player, facing it, and dies at
     // the end.
     a.tick();
