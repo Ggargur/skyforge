@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use super::{Res, Scene};
 use crate::cache::AssetState;
-use crate::gpu::{LodId, LodMaskUniform, Renderer, TreeLodId};
+use crate::gpu::{LOD_NOISE_TEXTURE, LodId, LodMaskUniform, Renderer, TreeLodId};
 use crate::lod::{Grid, LodMesh, visible_ranges};
 
 /// LOD meshes uploaded per [`Scene::update`], so a burst of arrivals is
@@ -23,19 +23,37 @@ struct ResidentShape {
     id: LodId,
     cells: Vec<(Grid, Range<u32>)>,
     index_count: u32,
-    textures: Vec<String>,
+    /// Its textures: indices into [`ResidentLod::textures`].
+    textures: Vec<usize>,
     /// How many of `textures` were on the GPU when it was last bound.
     bound: usize,
 }
 
 struct ResidentTrees {
     id: TreeLodId,
-    atlas: String,
+    /// Index of the atlas in [`ResidentLod::textures`].
+    atlas: usize,
     /// The atlas was on the GPU when last bound.
     bound: bool,
 }
 
+/// A texture a resident LOD binds: its cache key (built once, so touching
+/// it every frame allocates nothing) and whether it is on the GPU.
+struct LodTexture {
+    key: Res,
+    on_gpu: bool,
+}
+
+impl LodTexture {
+    fn path(&self) -> &str {
+        match &self.key {
+            Res::Texture(p) | Res::Model(p) => p,
+        }
+    }
+}
+
 struct ResidentLod {
+    textures: Vec<LodTexture>,
     shapes: Vec<ResidentShape>,
     trees: Option<ResidentTrees>,
     /// Every texture is on the GPU or failed to load.
@@ -50,6 +68,8 @@ pub(super) struct LodState {
     removed: Vec<u64>,
     shown: HashSet<u64>,
     hidden: HashSet<Grid>,
+    /// Cache key of the noise texture.
+    noise: Option<Res>,
     /// Shown set or hidden cells changed: recompute the draw ranges.
     dirty: bool,
     mask_dirty: bool,
@@ -61,6 +81,9 @@ impl Scene {
     pub fn add_lod(&mut self, key: u64, mesh: LodMesh) {
         for t in mesh.texture_paths() {
             self.textures.request(&t);
+        }
+        if mesh.kind == crate::lod::LodKind::Terrain {
+            self.textures.request(LOD_NOISE_TEXTURE);
         }
         self.lod.queued.retain(|(k, _)| *k != key);
         if self.lod.resident.contains_key(&key) {
@@ -125,13 +148,18 @@ impl Scene {
             let Some((key, mesh)) = self.lod.queued.pop_front() else {
                 break;
             };
+            let paths = mesh.texture_paths();
+            let index = |p: &String| paths.binary_search(p).unwrap_or(0);
             let shapes = mesh
                 .shapes
                 .iter()
                 .map(|s| {
-                    let textures: Vec<String> =
-                        s.diffuse.iter().chain(&s.normal).cloned().collect();
-                    let bound = textures.iter().filter(|t| r.has_texture(t)).count();
+                    let textures: Vec<usize> =
+                        s.diffuse.iter().chain(&s.normal).map(index).collect();
+                    let bound = textures
+                        .iter()
+                        .filter(|&&i| r.has_texture(&paths[i]))
+                        .count();
                     ResidentShape {
                         id: r.upload_lod(s),
                         cells: s.cells.clone(),
@@ -143,12 +171,20 @@ impl Scene {
                 .collect();
             let trees = mesh.trees.as_ref().map(|t| ResidentTrees {
                 id: r.upload_tree_lod(t),
-                atlas: t.atlas.clone(),
+                atlas: index(&t.atlas),
                 bound: r.has_texture(&t.atlas),
             });
+            let textures = paths
+                .into_iter()
+                .map(|p| LodTexture {
+                    key: Res::Texture(p),
+                    on_gpu: false,
+                })
+                .collect();
             self.lod.resident.insert(
                 key,
                 ResidentLod {
+                    textures,
                     shapes,
                     trees,
                     ready: false,
@@ -161,42 +197,32 @@ impl Scene {
         let mut rebind_trees = Vec::new();
         for l in self.lod.resident.values_mut() {
             let mut settled = true;
-            if let Some(t) = &mut l.trees {
-                self.lru.touch(&Res::Texture(t.atlas.clone()), self.frame);
-                let now = r.has_texture(&t.atlas);
-                if !now {
-                    match self.textures.get(&t.atlas) {
-                        AssetState::Failed(_) => {}
-                        AssetState::Unknown => {
-                            self.textures.request(&t.atlas);
-                            settled = false;
-                        }
-                        _ => settled = false,
-                    }
+            for t in &mut l.textures {
+                self.lru.touch(&t.key, self.frame);
+                t.on_gpu = r.has_texture(t.path());
+                if t.on_gpu {
+                    continue;
                 }
+                match self.textures.get(t.path()) {
+                    AssetState::Failed(_) => {}
+                    AssetState::Unknown => {
+                        // Evicted while unused, needed again.
+                        self.textures.request(t.path());
+                        settled = false;
+                    }
+                    _ => settled = false,
+                }
+            }
+            let on = |i: &usize| l.textures.get(*i).is_some_and(|t| t.on_gpu);
+            if let Some(t) = &mut l.trees {
+                let now = on(&t.atlas);
                 if now != t.bound {
                     t.bound = now;
                     rebind_trees.push(t.id);
                 }
             }
             for s in &mut l.shapes {
-                let mut now = 0;
-                for t in &s.textures {
-                    self.lru.touch(&Res::Texture(t.clone()), self.frame);
-                    if r.has_texture(t) {
-                        now += 1;
-                        continue;
-                    }
-                    match self.textures.get(t) {
-                        AssetState::Failed(_) => {}
-                        AssetState::Unknown => {
-                            // Evicted while unused, needed again.
-                            self.textures.request(t);
-                            settled = false;
-                        }
-                        _ => settled = false,
-                    }
-                }
+                let now = s.textures.iter().filter(|i| on(i)).count();
                 if now != s.bound {
                     s.bound = now;
                     rebind.push(s.id);
@@ -204,6 +230,7 @@ impl Scene {
             }
             l.ready = settled;
         }
+        self.update_lod_noise(r);
         r.refresh_lod(rebind);
         r.refresh_tree_lod(rebind_trees);
         if std::mem::take(&mut self.lod.dirty) {
@@ -228,6 +255,33 @@ impl Scene {
                 mask_centre(&self.lod.hidden),
                 self.lod.hidden.iter().copied(),
             ));
+        }
+    }
+}
+
+impl Scene {
+    /// Keeps the landscape noise bound while any LOD is resident.
+    fn update_lod_noise(&mut self, r: &mut Renderer) {
+        if self.lod.resident.is_empty() {
+            return;
+        }
+        let path = LOD_NOISE_TEXTURE;
+        if r.has_texture(path) {
+            let key = self
+                .lod
+                .noise
+                .get_or_insert_with(|| Res::Texture(path.to_owned()));
+            self.lru.touch(key, self.frame);
+            if r.lod_noise().is_none() {
+                r.set_lod_noise(Some(path));
+            }
+        } else {
+            if r.lod_noise().is_some() {
+                r.set_lod_noise(None);
+            }
+            if matches!(self.textures.get(path), AssetState::Unknown) {
+                self.textures.request(path);
+            }
         }
     }
 }

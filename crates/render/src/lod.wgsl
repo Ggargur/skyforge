@@ -27,6 +27,9 @@ struct LodMask {
     bits: array<vec4<u32>, 8>,
 };
 @group(2) @binding(0) var<uniform> mask: LodMask;
+// Landscape noise (`textures/terrain/noise.dds`), when `mask.origin.z` is 1.
+@group(2) @binding(1) var t_noise: texture_2d<f32>;
+@group(2) @binding(2) var s_noise: sampler;
 
 const LOD_MODEL_SPACE: u32 = 1u;
 const LOD_ALPHA_TEST: u32 = 2u;
@@ -34,6 +37,10 @@ const LOD_CLIP: u32 = 4u;
 const LOD_NORMAL_MAP: u32 = 8u;
 const LOD_TWO_SIDED: u32 = 16u;
 const LOD_MASK_SIZE: i32 = 32;
+// Game units per repeat of the noise texture (one cell), and how strongly
+// it varies the terrain's colour around its mean.
+const LOD_NOISE_TILE: f32 = 4096.0;
+const LOD_NOISE_STRENGTH: f32 = 0.35;
 // How far terrain LOD drops at the loaded cells (the depth of the skirts
 // along the edges of the vanilla terrain LOD blocks).
 const LOD_DROP: f32 = 1000.0;
@@ -79,6 +86,15 @@ fn cell_loaded(p: vec2<f32>) -> bool {
 fn touches_loaded(p: vec2<f32>) -> bool {
     return cell_loaded(p + vec2<f32>(-1.0, -1.0)) || cell_loaded(p + vec2<f32>(1.0, -1.0))
         || cell_loaded(p + vec2<f32>(-1.0, 1.0)) || cell_loaded(p + vec2<f32>(1.0, 1.0));
+}
+
+// The noise factor at `p`: 1 on average. The texture is divided by its
+// own mean (its smallest mip), so any replacement is neutral overall;
+// far away the mips blend it to that mean and it fades out.
+fn lod_noise(p: vec2<f32>) -> f32 {
+    let n = textureSample(t_noise, s_noise, p / LOD_NOISE_TILE).r;
+    let mean = max(textureSampleLevel(t_noise, s_noise, vec2<f32>(0.5), 16.0).r, 0.02);
+    return mix(1.0, n / mean, LOD_NOISE_STRENGTH);
 }
 
 @vertex
@@ -129,7 +145,10 @@ fn fs_lod(in: LodOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     var light = ambient_light(n);
     light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0);
-    let albedo = base.rgb * in.color;
+    var albedo = base.rgb * in.color;
+    if lod_has(LOD_CLIP) && mask.origin.z == 1 {
+        albedo = albedo * lod_noise(in.world.xy);
+    }
     return vec4<f32>(apply_fog(albedo * max(light, vec3<f32>(0.0)), in.world), 1.0);
 }
 

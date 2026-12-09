@@ -77,11 +77,15 @@ impl LodShapeUniform {
     }
 }
 
+/// The landscape noise texture terrain LOD is modulated with.
+pub const LOD_NOISE_TEXTURE: &str = "textures/terrain/noise.dds";
+
 /// The cell mask uniform, mirrored by `LodMask` in `lod.wgsl`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct LodMaskUniform {
-    /// South-west cell of the window (x, y), unused, unused.
+    /// South-west cell of the window (x, y), 1 when the noise texture is
+    /// bound, unused.
     pub origin: [i32; 4],
     /// One bit per cell, row-major from the south-west.
     pub bits: [u32; 32],
@@ -164,7 +168,13 @@ pub(super) struct LodPass {
     tree_pipeline: Option<wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
     mask_buffer: wgpu::Buffer,
+    mask_layout: wgpu::BindGroupLayout,
     mask_group: wgpu::BindGroup,
+    /// The last mask written (its noise flag follows `noise`).
+    mask: LodMaskUniform,
+    noise_sampler: wgpu::Sampler,
+    /// The noise texture, once bound.
+    noise: Option<String>,
     shapes: Vec<Option<GpuLod>>,
     free: Vec<u32>,
     trees: Vec<Option<GpuTrees>>,
@@ -178,7 +188,11 @@ pub(super) struct LodPass {
 }
 
 impl LodPass {
-    pub(super) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> LodPass {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        no_noise: &wgpu::TextureView,
+    ) -> LodPass {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lod"),
             entries: &[
@@ -195,7 +209,16 @@ impl LodPass {
         });
         let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lod mask"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                texture_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lod"),
@@ -216,19 +239,24 @@ impl LodPass {
             anisotropy_clamp: 8,
             ..wgpu::SamplerDescriptor::default()
         });
+        let mask = LodMaskUniform::new((0, 0), []);
         let mask_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("lod mask"),
-            contents: bytemuck::bytes_of(&LodMaskUniform::new((0, 0), [])),
+            contents: bytemuck::bytes_of(&mask),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let mask_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("lod mask"),
-            layout: &mask_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: mask_buffer.as_entire_binding(),
-            }],
+        let noise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("lod noise"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..wgpu::SamplerDescriptor::default()
         });
+        let mask_group =
+            mask_bind_group(device, &mask_layout, &mask_buffer, no_noise, &noise_sampler);
         let tree_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("lod trees"),
             contents: bytemuck::bytes_of(&LodShapeUniform {
@@ -245,7 +273,11 @@ impl LodPass {
             tree_pipeline: None,
             sampler,
             mask_buffer,
+            mask_layout,
             mask_group,
+            mask,
+            noise_sampler,
+            noise: None,
             shapes: Vec::new(),
             free: Vec::new(),
             trees: Vec::new(),
@@ -426,6 +458,33 @@ impl LodPass {
     }
 }
 
+fn mask_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    noise: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("lod mask"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(noise),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
 impl Renderer {
     fn lod_bind_group(
         &self,
@@ -568,8 +627,43 @@ impl Renderer {
     /// Sets the cells drawn at full detail, over which terrain LOD is
     /// discarded.
     pub fn set_lod_mask(&mut self, mask: &LodMaskUniform) {
+        self.lod.mask = *mask;
+        self.write_lod_mask();
+    }
+
+    fn write_lod_mask(&mut self) {
+        let mut m = self.lod.mask;
+        m.origin[2] = i32::from(self.lod.noise.is_some());
         self.queue
-            .write_buffer(&self.lod.mask_buffer, 0, bytemuck::bytes_of(mask));
+            .write_buffer(&self.lod.mask_buffer, 0, bytemuck::bytes_of(&m));
+    }
+
+    /// Binds the uploaded texture `path` as the terrain LOD noise (`None`
+    /// or a texture not uploaded: no noise). Returns whether it is bound.
+    pub fn set_lod_noise(&mut self, path: Option<&str>) -> bool {
+        let view = path.and_then(|p| self.textures.get(p).map(|v| (p, v.data.clone())));
+        let (noise, view) = match view {
+            Some((p, v)) => (Some(p.to_owned()), v),
+            None => (None, self.fallbacks.grey.clone()),
+        };
+        if noise == self.lod.noise {
+            return noise.is_some();
+        }
+        self.lod.mask_group = mask_bind_group(
+            &self.device,
+            &self.lod.mask_layout,
+            &self.lod.mask_buffer,
+            &view,
+            &self.lod.noise_sampler,
+        );
+        self.lod.noise = noise;
+        self.write_lod_mask();
+        self.lod.noise.is_some()
+    }
+
+    /// The bound noise texture.
+    pub fn lod_noise(&self) -> Option<&str> {
+        self.lod.noise.as_deref()
     }
 
     /// Live LOD shapes and tree blocks (drawn or not).

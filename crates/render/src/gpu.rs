@@ -27,7 +27,9 @@ mod terrain;
 #[path = "water_gpu.rs"]
 mod water_pass;
 pub use grass_pass::{GrassId, GrassStats, grass_shader_source};
-pub use lod_pass::{LodId, LodMaskUniform, LodStats, TreeLodId, lod_shader_source};
+pub use lod_pass::{
+    LOD_NOISE_TEXTURE, LodId, LodMaskUniform, LodStats, TreeLodId, lod_shader_source,
+};
 pub use precipitation_pass::{PRECIPITATION_SLOTS, precipitation_shader_source};
 pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
@@ -518,7 +520,7 @@ impl Renderer {
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
-        let lod = lod_pass::LodPass::new(&device, &frame_layout);
+        let lod = lod_pass::LodPass::new(&device, &frame_layout, &fallbacks.grey);
         let grass = grass_pass::GrassPass::new(&device, &frame_layout);
         let precipitation = precipitation_pass::PrecipitationPass::new(&device, &frame_layout);
         let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
