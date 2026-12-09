@@ -244,6 +244,7 @@ impl AiAssets {
     /// behavior projects.
     pub fn fill(&self, world: &World<'_>, scene: &sky_world::CellScene, c: &mut CellAi) {
         c.furniture = cell_furniture(world, scene, &self.markers);
+        c.inner_doors = crate::door_use::inner_doors(world, scene);
         for actor in &mut c.actors {
             actor.project = actor
                 .recipe
@@ -1085,6 +1086,7 @@ impl LiveAi {
             actors: run,
             doors: Vec::new(),
             furniture: c.furniture,
+            inner_doors: c.inner_doors,
         });
         if let (Some(h), Some(k)) = (host, key) {
             h.release_cell(k);

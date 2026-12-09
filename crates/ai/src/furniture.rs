@@ -54,6 +54,17 @@ impl MarkerUse {
         }
     }
 
+    /// The `FurniturePosition` animation type of this use (1 sit, 2
+    /// sleep, 4 lean; 0 for an idle marker).
+    pub fn animation_type(self) -> u16 {
+        match self {
+            MarkerUse::Sit => 1,
+            MarkerUse::Sleep => 2,
+            MarkerUse::Lean => 4,
+            MarkerUse::Stand => 0,
+        }
+    }
+
     /// How high above the root the furniture clips of this use hold the
     /// body's seat: a marker that high needs no lift. These are the
     /// standard marker heights of vanilla furniture (chairs and benches 34,
@@ -82,6 +93,18 @@ pub enum Side {
 }
 
 impl Side {
+    /// The entry bit of this side (1 front, 2 behind, 4 right, 8 left,
+    /// 16 up).
+    pub fn bit(self) -> u16 {
+        match self {
+            Side::Front => 1,
+            Side::Behind => 2,
+            Side::Right => 4,
+            Side::Left => 8,
+            Side::Up => 16,
+        }
+    }
+
     /// The first side `bits` allow (1 front, 2 behind, 4 right, 8 left,
     /// 16 up); front when none is set.
     pub fn from_entry_bits(bits: u16) -> Side {
@@ -159,6 +182,10 @@ pub struct Furniture {
     pub markers: Vec<Marker>,
     /// A bedroll (its sleep clips differ from a bed's).
     pub bedroll: bool,
+    /// Its base object's keywords (`FurnitureCounterLeanMarker`,
+    /// `isCookingSpit`...): with the markers, they choose the animations
+    /// its users play.
+    pub keywords: Vec<GlobalFormId>,
     /// Idle markers: seconds a user stays (`IDLT`; 0: the user's choice).
     pub wait: f32,
 }
@@ -203,6 +230,7 @@ impl Furniture {
             reference,
             markers,
             bedroll: false,
+            keywords: Vec::new(),
             wait: 0.0,
         }
     }
@@ -220,6 +248,7 @@ impl Furniture {
             reference,
             markers: vec![Marker::new(position, yaw, MarkerUse::Stand, Side::Front)],
             bedroll: false,
+            keywords: Vec::new(),
             wait,
         }
     }
@@ -422,6 +451,7 @@ mod tests {
                 Side::Front,
             )],
             bedroll: false,
+            keywords: Vec::new(),
             wait: 0.0,
         };
         let cell = GlobalFormId::new(0, 0x100);
@@ -513,6 +543,19 @@ mod tests {
     /// Issue #105: the furniture clips hold the body at a standard seat or
     /// mattress height above the root, so the root goes only as far above
     /// the reference as the marker stands above that height.
+    /// Uses and sides round-trip their `FurniturePosition` numbers.
+    #[test]
+    fn uses_and_sides_give_back_their_numbers() {
+        for t in [1, 2, 4] {
+            let u = MarkerUse::from_animation_type(t).expect("use");
+            assert_eq!(u.animation_type(), t);
+        }
+        assert_eq!(MarkerUse::Stand.animation_type(), 0);
+        for bit in [1, 2, 4, 8, 16] {
+            assert_eq!(Side::from_entry_bits(bit).bit(), bit);
+        }
+    }
+
     #[test]
     fn the_root_rises_by_the_marker_height_above_the_standard_seat() {
         let root = |z: f32, kind: u16, scale: f32| {
@@ -565,6 +608,7 @@ mod tests {
                 Side::Front,
             )],
             bedroll: false,
+            keywords: Vec::new(),
             wait: 0.0,
         };
         set.set_cell(gid(0x100), vec![chair(1, 100.0), chair(2, 300.0)]);

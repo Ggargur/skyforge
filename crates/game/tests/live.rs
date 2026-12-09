@@ -136,6 +136,7 @@ fn records() -> CellReader {
             },
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         })
     })
 }
@@ -197,6 +198,7 @@ fn records_with_floor() -> CellReader {
             actors: if inn { vec![innkeeper()] } else { Vec::new() },
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         })
     })
 }
@@ -227,6 +229,7 @@ fn records_with_doors(delay: Duration) -> CellReader {
             actors: if inn { vec![innkeeper()] } else { Vec::new() },
             doors,
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         })
     })
 }
@@ -1066,6 +1069,7 @@ fn records_dead_innkeeper() -> CellReader {
             actors,
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         })
     })
 }
@@ -1125,6 +1129,7 @@ fn records_armed() -> CellReader {
             },
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         })
     })
 }

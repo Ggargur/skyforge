@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use sky_ai::furniture::MarkerUse;
 use sky_ai::package::{Choice, ProcTree, TreeBranch};
 use sky_ai::{
     ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, NavMeshData, NavWorld,
@@ -33,6 +34,8 @@ use sky_world::{ActorInstance, CellSpace, Transform, World};
 
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::animation::Animator;
+use crate::door_use::{DoorUse, InnerDoor};
+use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::travel::SpaceKey;
 
 /// Longest `PKCU` template chain followed.
@@ -574,6 +577,9 @@ pub struct CellAi {
     /// Its furniture and idle markers ([`crate::furniture`]). Filled by
     /// the caller (it reads models).
     pub furniture: Vec<sky_ai::furniture::Furniture>,
+    /// Its inner doors, which actors open ([`crate::door_use`]). Filled
+    /// by the caller (it has the cell's references).
+    pub inner_doors: Vec<InnerDoor>,
 }
 
 impl CellAi {
@@ -625,6 +631,7 @@ impl CellAi {
             actors,
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         }
     }
 
@@ -941,6 +948,11 @@ pub struct AiDriver {
     footsteps: Vec<Footstep>,
     /// The fights ([`crate::combat`]); they run when a runtime is given.
     pub combat: crate::combat::Combat,
+    /// The idle tree, read on the first tick: it picks the furniture
+    /// animations ([`crate::idles`]).
+    idles: Option<Arc<IdleTree>>,
+    /// The loaded cells' inner doors and the ones actors opened.
+    door_use: DoorUse,
 }
 
 impl AiDriver {
@@ -957,7 +969,15 @@ impl AiDriver {
             departed: Vec::new(),
             footsteps: Vec::new(),
             combat: crate::combat::Combat::default(),
+            idles: None,
+            door_use: DoorUse::default(),
         }
+    }
+
+    /// Uses `idles` for the furniture animations instead of reading the
+    /// world's on the first tick.
+    pub fn set_idles(&mut self, idles: Arc<IdleTree>) {
+        self.idles = Some(idles);
     }
 
     /// Adds a cell read by [`CellAi::read`]. Adding a loaded cell again
@@ -972,6 +992,7 @@ impl AiDriver {
         }
         self.cells.insert(c.cell, ids);
         self.ai.furniture.set_cell(c.cell, c.furniture);
+        self.door_use.set_cell(c.cell, c.inner_doors);
         let keep: std::collections::HashSet<GlobalFormId> =
             c.actors.iter().map(|a| a.spec.reference).collect();
         self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
@@ -1048,6 +1069,7 @@ impl AiDriver {
     pub fn remove_cell(&mut self, cell: GlobalFormId) {
         self.drop_navmeshes(cell);
         self.ai.furniture.remove_cell(cell);
+        self.door_use.remove_cell(cell);
         self.drop_actors(|a| a.cell == Some(cell));
     }
 
@@ -1085,6 +1107,12 @@ impl AiDriver {
         self.refs.len()
     }
 
+    /// Whether an actor opened `door` and it has not closed since
+    /// ([`crate::door_use`]).
+    pub fn door_opened(&self, door: GlobalFormId) -> bool {
+        self.door_use.opened(door)
+    }
+
     pub fn has_cell(&self, cell: GlobalFormId) -> bool {
         self.cells.contains_key(&cell)
     }
@@ -1094,6 +1122,9 @@ impl AiDriver {
     pub fn tick(&mut self, f: AiFrame<'_, '_>) -> (Vec<AiEvent>, TickStats) {
         let mut runtime = f.runtime;
         let mut collision = f.collision;
+        if self.idles.is_none() {
+            self.idles = Some(Arc::new(IdleTree::read(f.world)));
+        }
         let departed = std::mem::take(&mut self.departed);
         if let Some(rt) = runtime.as_deref_mut() {
             rt.forget_actor_packages(&departed);
@@ -1129,7 +1160,13 @@ impl AiDriver {
             },
             &mut host,
         );
-        self.animate(f.dt, f.player);
+        self.use_doors(
+            f.dt,
+            f.player,
+            runtime.as_deref_mut(),
+            collision.as_deref_mut(),
+        );
+        self.animate(f.dt, f.player, runtime.as_deref());
         if let Some(rt) = runtime {
             send_package_events(rt, &events);
             self.combat.resolve(
@@ -1146,18 +1183,92 @@ impl AiDriver {
         (events, stats)
     }
 
+    /// Opens the inner doors walking actors are about to go through and
+    /// closes the ones they left ([`crate::door_use`]): through the
+    /// runtime when it runs (the actor activates the door), else by the
+    /// door's collision.
+    fn use_doors(
+        &mut self,
+        dt: f32,
+        player: Vec3,
+        mut runtime: Option<&mut Runtime>,
+        mut collision: Option<&mut CollisionWorld>,
+    ) {
+        let mut walkers = Vec::new();
+        let mut near = vec![player];
+        for a in self.ai.actors() {
+            near.push(a.feet());
+            if !self.ai.is_held(a.reference)
+                && a.pose().is_none()
+                && let Some(next) = a.next_corner()
+            {
+                walkers.push((a.reference, a.feet(), next));
+            }
+        }
+        let work = {
+            let rt = runtime.as_deref();
+            self.door_use.step(
+                &walkers,
+                &near,
+                &mut |d| {
+                    let info = rt?.reference_info(d.reference)?;
+                    Some((matches!(info.open_state, 1 | 2), info.locked))
+                },
+                dt,
+            )
+        };
+        let opens = work.open.iter().map(|&(d, who)| (d, who, true));
+        let closes = work.close.iter().map(|&(d, who)| (d, who, false));
+        for (door, who, open) in opens.chain(closes) {
+            match runtime.as_deref_mut() {
+                Some(rt) => {
+                    rt.activate(door, Some(who));
+                }
+                None => {
+                    if let Some(c) = collision.as_deref_mut() {
+                        c.set_collision_enabled(door.0, !open);
+                    }
+                }
+            }
+        }
+    }
+
     /// Advances the actors' graphs `dt` seconds from what the AI did:
     /// every frame near `player`, every [`FAR_ANIMATE_EVERY`] frames
     /// farther than [`FULL_ANIMATE_DISTANCE`] (the renderer keeps those
     /// actors' last pose anyway). An actor getting up from furniture is
     /// held by the AI until it is up ([`Animator::busy`]).
-    fn animate(&mut self, dt: f32, player: Vec3) {
+    fn animate(&mut self, dt: f32, player: Vec3, runtime: Option<&Runtime>) {
         self.animate_frame = self.animate_frame.wrapping_add(1);
         let mut held = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
             };
+            // Taking a furniture pose: the idle tree picks its animations.
+            if let Some(pose) = a.pose()
+                && anim.pose() != Some(pose)
+                && pose.0 != MarkerUse::Stand
+            {
+                let events = self.idles.as_deref().and_then(|t| {
+                    let seat = a.using()?;
+                    let f = self.ai.furniture.get(seat.furniture)?;
+                    let ask = FurnitureAsk {
+                        actor: a.reference,
+                        furniture: seat.furniture,
+                        keywords: f.keywords.clone(),
+                        anim_type: pose.0.animation_type(),
+                        entry: pose.1.bit(),
+                        child: runtime.is_some_and(|rt| is_child(rt, a.reference)),
+                    };
+                    let behavior = project_behavior(anim.project());
+                    let (enter, exit) = t.furniture_events(&behavior, &ask)?;
+                    // A graph without the event cannot play it.
+                    let p = anim.project();
+                    (p.event(&enter).is_some() && p.event(&exit).is_some()).then_some((enter, exit))
+                });
+                anim.set_pose_events(events);
+            }
             let near = a.feet().distance(player) <= FULL_ANIMATE_DISTANCE;
             let due = near
                 || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
@@ -1276,6 +1387,25 @@ impl AiDriver {
     }
 }
 
+/// `IsChild`, as the runtime answers it.
+fn is_child(rt: &Runtime, actor: GlobalFormId) -> bool {
+    use sky_conditions::{Against, Param};
+    use sky_records::condition::{Operator, RunOn};
+    let cond = Cond {
+        function: 365,
+        operator: Some(Operator::Equal),
+        or: false,
+        swap_subject_target: false,
+        against: Against::Float(1.0),
+        params: [Param::None, Param::None],
+        run_on: RunOn::Subject,
+        reference: None,
+        param3: -1,
+        link_keyword: None,
+    };
+    rt.conditions_pass(actor, &[cond])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1340,6 +1470,7 @@ mod tests {
                 actors: vec![CellActor::bare(spec(r, c), 1.0)],
                 doors: Vec::new(),
                 furniture: Vec::new(),
+                inner_doors: Vec::new(),
             });
         }
         // The departing actor, the other cell's actor and a marker.
@@ -1391,6 +1522,7 @@ mod tests {
             ],
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         });
         let ready = |_: Vec3| true;
         d.tick(AiFrame {
@@ -1425,6 +1557,7 @@ mod tests {
             ],
             doors: Vec::new(),
             furniture: Vec::new(),
+            inner_doors: Vec::new(),
         });
         let kept = d.ai.actor(id(0x20)).map(|a| a.feet());
         assert_eq!(kept, Some(moved), "the kept actor was not reset");
