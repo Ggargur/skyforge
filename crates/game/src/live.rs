@@ -1314,7 +1314,7 @@ impl LiveAi {
                 light: None,
                 enable_parent: None,
                 initially_disabled: false,
-                activatable: true,
+                pick: crate::pick::PickRole::Activate,
                 base: None,
                 teleport: None,
                 door: false,

@@ -951,8 +951,14 @@ impl App {
         }
     }
 
-    /// Reads the plugins' string tables on a worker.
+    /// Reads the plugins' string tables on a worker, and the activation
+    /// reach (`fActivatePickLength`).
     fn start_names(&mut self, world: &Arc<sky_world::World<'static>>, vfs: &Arc<Vfs>) {
+        let reach = sky_game::pick::activate_reach(world);
+        eprintln!("activate: reach {reach:.0} units (fActivatePickLength)");
+        if let Some(sc) = self.scripts.as_mut() {
+            sc.host.set_activate_reach(reach);
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let (world, vfs) = (Arc::clone(world), Arc::clone(vfs));
         let language = self.language.to_ascii_lowercase();
@@ -2887,7 +2893,7 @@ impl App {
                     light: None,
                     enable_parent: None,
                     initially_disabled: false,
-                    activatable: true,
+                    pick: sky_game::pick::PickRole::Activate,
                     base: Some(base),
                     teleport: None,
                     door: false,

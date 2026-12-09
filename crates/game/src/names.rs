@@ -16,6 +16,16 @@
 //!   the worldspace's name for exterior cells without one.
 //! - Lock level names: Novice up to 1, Apprentice up to 25, Adept up to 50,
 //!   Expert up to 75, Master up to 100, then "Requires Key".
+//!
+//! # What the player can activate (#144)
+//!
+//! A base without a name shows no prompt and cannot be activated by the
+//! player: the CK's activators work that way (an unnamed activator is
+//! for scripts), and every load door vanilla shows has a named base (the
+//! only nameless ones are the prison markers, which are not drawn).
+//! An activator with a water type (`WNAM`: the Whiterun stream, a horse
+//! trough) is water, which the activation pick does not see. Actors are
+//! left out (their name can come from a template).
 
 use std::collections::HashMap;
 
@@ -25,6 +35,66 @@ use sky_records::field::decode_lstring;
 use sky_records::{LString, StringTable, StringTables};
 use sky_vfs::Vfs;
 use sky_world::{CellSpace, DoorLink, World};
+
+use crate::adapt::CellRef;
+use crate::pick::PickRole;
+
+/// Base record types the crosshair has a verb for
+/// ([`Names::activate_text`]).
+const PROMPTED: [&[u8; 4]; 17] = [
+    b"DOOR", b"CONT", b"NPC_", b"BOOK", b"ACTI", b"FLOR", b"TREE", b"FURN", b"MISC", b"WEAP",
+    b"ARMO", b"AMMO", b"ALCH", b"INGR", b"KEYM", b"SLGM", b"SCRL",
+];
+
+/// What a reference of `base` is to the crosshair (see the module docs):
+/// None when the base cannot be read.
+pub fn pick_role(world: &World<'_>, base: GlobalFormId) -> Option<PickRole> {
+    world
+        .with_record(base, |info, body| {
+            let sig = info.signature.0;
+            let (mut named, mut water) = (false, false);
+            for s in Subrecords::new(body.data()).map_while(Result::ok) {
+                match &s.signature.0 {
+                    b"FULL" => {
+                        named = if info.localized {
+                            s.data.get(..4).is_some_and(|id| id != [0; 4])
+                        } else {
+                            s.data.first().is_some_and(|&c| c != 0)
+                        }
+                    }
+                    b"WNAM" if &sig == b"ACTI" => water = true,
+                    _ => {}
+                }
+            }
+            if water {
+                PickRole::Ignore
+            } else if PROMPTED.contains(&&sig) && named {
+                PickRole::Activate
+            } else {
+                PickRole::Occlude
+            }
+        })?
+        .ok()
+}
+
+/// Settles what each of `refs` is to the crosshair from its base record
+/// ([`pick_role`]); statics, trigger volumes and actors keep theirs.
+pub fn set_pick_roles(world: &World<'_>, refs: &mut [CellRef]) {
+    let mut seen: HashMap<GlobalFormId, Option<PickRole>> = HashMap::new();
+    for r in refs.iter_mut() {
+        let actor = r.draw.as_ref().is_some_and(|d| d.actor.is_some());
+        if r.pick != PickRole::Activate || actor {
+            continue;
+        }
+        let Some(base) = r.base else {
+            continue;
+        };
+        let role = *seen.entry(base).or_insert_with(|| pick_role(world, base));
+        if let Some(role) = role {
+            r.pick = role;
+        }
+    }
+}
 
 /// Language of the string tables read by [`Names::load`].
 pub const DEFAULT_LANGUAGE: &str = "english";
@@ -151,7 +221,8 @@ impl Names {
 
     /// The activate prompt for a reference of `base` (its runtime lock and
     /// open state in `lock`/`open`, its `XTEL` in `link`); `None` for
-    /// references that cannot be activated by the player (statics).
+    /// references that cannot be activated by the player (statics, bases
+    /// without a name).
     pub fn activate_text(
         &self,
         world: &World<'_>,
@@ -167,8 +238,8 @@ impl Names {
             b"CONT" => "Search".to_owned(),
             b"NPC_" => "Talk".to_owned(),
             b"BOOK" => "Read".to_owned(),
-            b"ACTI" | b"FLOR" => self.text(world, base, *b"RNAM").unwrap_or_else(|| {
-                if &sig == b"FLOR" {
+            b"ACTI" | b"FLOR" | b"TREE" => self.text(world, base, *b"RNAM").unwrap_or_else(|| {
+                if &sig != b"ACTI" {
                     "Harvest"
                 } else {
                     "Activate"
@@ -180,9 +251,15 @@ impl Names {
             | b"SCRL" => "Take".to_owned(),
             _ => return None,
         };
+        // A base without a name is not for the player (module docs); an
+        // actor's may come from its template.
+        let own = self.full(world, base);
+        if own.is_none() && &sig != b"NPC_" {
+            return None;
+        }
         let name = link
             .and_then(|l| self.destination(world, l))
-            .or_else(|| self.full(world, base))
+            .or(own)
             .unwrap_or_default();
         let mut text = if name.is_empty() {
             verb

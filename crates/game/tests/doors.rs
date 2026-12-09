@@ -276,7 +276,7 @@ fn statics_hide_what_is_behind_them_from_the_crosshair() {
     s.picks.insert(model_of(&data.refs, fx::INN_WALL), quad);
     assert_eq!(h.pick(from, Vec3::X, &s), None);
     // Aiming past the wall's edge reaches the door again.
-    let past = Vec3::new(50.0, 150.0, 0.0);
+    let past = Vec3::new(90.0, 120.0, 0.0);
     let dir = (Vec3::new(200.0, 0.0, 0.0) - past).normalize();
     assert_eq!(
         h.pick(past, dir, &s).map(|p| p.0),
@@ -561,6 +561,23 @@ fn a_door_linked_to_nothing_goes_nowhere() {
         Trip::Nowhere
     );
     assert!(!t.is_waiting());
+}
+
+#[test]
+fn the_activate_key_reaches_the_pick_length_from_the_camera() {
+    let (_, mut h, s, _) = inn_host();
+    let reach = sky_game::pick::DEFAULT_ACTIVATE_REACH;
+    assert_eq!(reach, 180.0);
+    // The swing door at x 200: its box's face is at x 195.
+    let face = 195.0;
+    let at = |d: f32| Vec3::new(face - d, 0.0, 0.0);
+    let swing = Some(gid(fx::INN_SWING_DOOR));
+    assert_eq!(h.pick(at(reach - 1.0), Vec3::X, &s).map(|p| p.0), swing);
+    assert_eq!(h.pick(at(reach + 1.0), Vec3::X, &s), None);
+    // A load order that sets the game setting decides.
+    h.set_activate_reach(100.0);
+    assert_eq!(h.pick(at(99.0), Vec3::X, &s).map(|p| p.0), swing);
+    assert_eq!(h.pick(at(101.0), Vec3::X, &s), None);
 }
 
 #[test]

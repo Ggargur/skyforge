@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use sky_esp::FLAG_LOCALIZED;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
-use sky_game::names::{DEFAULT_LANGUAGE, Names, lock_level_name};
+use sky_game::names::{DEFAULT_LANGUAGE, Names, lock_level_name, pick_role};
+use sky_game::pick::PickRole;
 use sky_loadorder::GlobalFormId;
 use sky_records::StringTables;
 use sky_vfs::Vfs;
@@ -46,6 +47,82 @@ fn strings_file(entries: &[(u32, &str)]) -> Vec<u8> {
     v.extend(dir);
     v.extend(data);
     v
+}
+
+/// `Acti.esp`: a named lever, a nameless activator, a stream (an
+/// activator with a water type) and a nameless chest.
+const LEVER: u32 = 0x0100_0800;
+const NAMELESS: u32 = 0x0100_0801;
+const STREAM: u32 = 0x0100_0802;
+const NAMELESS_CHEST: u32 = 0x0100_0803;
+
+fn acti_plugin() -> Vec<u8> {
+    let mut f = tes4(0, 0, &["Doors.esm"], None);
+    let acti = |id: u32, edid: &str, full: Option<&str>, water: bool| {
+        let mut body = sub(b"EDID", &zstr(edid));
+        if let Some(n) = full {
+            body.extend(sub(b"FULL", &zstr(n)));
+        }
+        body.extend(sub(b"MODL", &zstr("Clutter\\Thing.nif")));
+        if water {
+            body.extend(sub(b"WNAM", &0x18u32.to_le_bytes()));
+        }
+        record(b"ACTI", 0, id, &body)
+    };
+    f.extend(group(
+        *b"ACTI",
+        0,
+        &[
+            acti(LEVER, "Lever", Some("Lever"), false),
+            acti(NAMELESS, "DefaultInvisibleActivator", None, false),
+            acti(STREAM, "WRStairsStreamLACT", None, true),
+        ]
+        .concat(),
+    ));
+    let chest = [
+        sub(b"EDID", &zstr("NamelessChest")),
+        sub(b"MODL", &zstr("Clutter\\Chest.nif")),
+    ]
+    .concat();
+    f.extend(group(
+        *b"CONT",
+        0,
+        &record(b"CONT", 0, NAMELESS_CHEST, &chest),
+    ));
+    f
+}
+
+fn acti_world() -> std::sync::Arc<World<'static>> {
+    world_of(vec![
+        ("Doors.esm", doors_plugin()),
+        ("Acti.esp", acti_plugin()),
+    ])
+    .expect("world")
+}
+
+fn acti(local: u32) -> GlobalFormId {
+    GlobalFormId::new(1, local & 0xFF_FFFF)
+}
+
+#[test]
+fn nameless_bases_show_no_prompt_and_only_stop_the_ray() {
+    let w = acti_world();
+    let n = Names::default();
+    let prompt = |id| n.activate_text(&w, id, None, false, None);
+    assert_eq!(prompt(acti(LEVER)).as_deref(), Some("Activate Lever"));
+    // #144: no lone "Activate" for a nameless activator or the water.
+    assert_eq!(prompt(acti(NAMELESS)), None);
+    assert_eq!(prompt(acti(STREAM)), None);
+    assert_eq!(prompt(acti(NAMELESS_CHEST)), None);
+    assert_eq!(pick_role(&w, acti(LEVER)), Some(PickRole::Activate));
+    assert_eq!(pick_role(&w, acti(NAMELESS)), Some(PickRole::Occlude));
+    assert_eq!(pick_role(&w, acti(NAMELESS_CHEST)), Some(PickRole::Occlude));
+    // Water is not seen by the activation pick at all.
+    assert_eq!(pick_role(&w, acti(STREAM)), Some(PickRole::Ignore));
+    // Statics only stop the ray; a named chest is activated.
+    assert_eq!(pick_role(&w, gid(fx::WALL_BASE)), Some(PickRole::Occlude));
+    assert_eq!(pick_role(&w, gid(fx::CHEST_BASE)), Some(PickRole::Activate));
+    assert_eq!(pick_role(&w, gid(0xFFF)), None);
 }
 
 fn link(door: u32) -> DoorLink {

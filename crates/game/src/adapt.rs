@@ -21,6 +21,7 @@
 //! viewer takes [`cell_refs`] to [`crate::scripts::ScriptHost`], which shows
 //! each reference as the runtime says.
 
+use crate::pick::PickRole;
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use std::sync::Arc;
@@ -324,9 +325,10 @@ pub struct CellRef {
     /// The record's "initially disabled" flag: how it shows until the
     /// runtime says otherwise.
     pub initially_disabled: bool,
-    /// Whether the crosshair can pick it (everything but statics, which
-    /// only stop the crosshair ray).
-    pub activatable: bool,
+    /// What it is to the crosshair: statics only stop the ray, trigger
+    /// volumes do not; [`crate::names::set_pick_roles`] settles the rest
+    /// from the base records (nameless bases, water).
+    pub pick: PickRole,
     /// The base object, when the reference has a model.
     pub base: Option<GlobalFormId>,
     /// `XTEL`: set on load doors.
@@ -343,7 +345,7 @@ impl CellRef {
             light: None,
             enable_parent: None,
             initially_disabled: false,
-            activatable: true,
+            pick: PickRole::Activate,
             base: None,
             teleport: None,
             door: false,
@@ -381,7 +383,13 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
-        r.activatable = !matches!(&i.base_type.0, b"STAT" | b"SCOL");
+        r.pick = if i.is_primitive() {
+            PickRole::Ignore
+        } else if matches!(&i.base_type.0, b"STAT" | b"SCOL") {
+            PickRole::Occlude
+        } else {
+            PickRole::Activate
+        };
         r.base = Some(i.base);
         r.teleport = i.teleport;
         r.door = &i.base_type.0 == b"DOOR";
@@ -906,11 +914,11 @@ mod tests {
         assert!(v[0].statically_visible() && !v[1].statically_visible());
         assert_eq!(v[1].enable_parent, Some(ref_id(0xA1)));
         // Markers keep no draw data but stay listed for their scripts.
-        assert!(v[2].draw.is_none() && v[2].activatable);
+        assert!(v[2].draw.is_none() && v[2].pick == PickRole::Activate);
         assert!(v[3].draw.is_some() && v[3].light.is_some());
         assert!(v[4].draw.is_none() && v[5].draw.is_none());
         // Statics cannot be picked with the crosshair, activators can.
-        assert!(!v[0].activatable);
+        assert_eq!(v[0].pick, PickRole::Occlude);
     }
 
     #[test]

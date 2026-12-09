@@ -13,11 +13,26 @@
 //!
 //! Statics never activate, but their collision (or triangles) stops the
 //! ray: a reference behind a wall is not picked (#55). A static with
-//! neither known yet does not occlude.
+//! neither known yet does not occlude. The same goes for references the
+//! player cannot activate: a base without a name (`FULL`), such as the
+//! practice dummies or an unnamed activator ([`PickRole::Occlude`]).
+//! Water (an activator with a water type) and trigger volumes are not
+//! seen by the ray at all ([`PickRole::Ignore`]), as the original's
+//! activation pick passes through its water and trigger layers (#144).
+//!
+//! # Reach
+//!
+//! The activate key reaches `fActivatePickLength` units (the game
+//! setting; [`DEFAULT_ACTIVATE_REACH`], the engine's default, when no
+//! plugin sets it, which vanilla's masters do not), measured from the
+//! camera, which stands at the player's eye in the first person (#139).
+//! TODO(unverified): the third-person and telekinesis variants are not
+//! used: the viewer has neither.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_render::{Aabb, ray_box};
+use sky_world::World;
 
 use crate::sink::SceneSink;
 
@@ -25,10 +40,34 @@ use crate::sink::SceneSink;
 /// units: a door set flush into its frame is not hidden by the frame.
 pub const OCCLUSION_TOLERANCE: f32 = 1.0;
 
-/// How far the activate key reaches, in units (the original's default
-/// activation range is much shorter; the viewer's camera flies, so this is
-/// a viewer choice, not a game value).
-pub const ACTIVATE_REACH: f32 = 512.0;
+/// How far the activate key reaches, in units, when the load order does
+/// not set `fActivatePickLength`: the engine's default for that setting
+/// (UESP, "Skyrim:Game Settings").
+pub const DEFAULT_ACTIVATE_REACH: f32 = 180.0;
+
+/// The activation reach of the load order: `fActivatePickLength`, else
+/// [`DEFAULT_ACTIVATE_REACH`]. Reads the settings: call once, at boot.
+pub fn activate_reach(world: &World<'_>) -> f32 {
+    sky_world::settings::float_settings(world, &["fActivatePickLength"])
+        .first()
+        .copied()
+        .flatten()
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(DEFAULT_ACTIVATE_REACH)
+}
+
+/// What a reference is to the crosshair (see the module docs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PickRole {
+    /// The player can activate it: the crosshair shows its prompt.
+    #[default]
+    Activate,
+    /// It stops the ray but cannot be activated (statics, nameless
+    /// bases).
+    Occlude,
+    /// The ray passes through it (water, trigger volumes).
+    Ignore,
+}
 
 /// Distance along the ray at which it enters `b`. `None` when it misses,
 /// when the box is behind the origin, or when the origin is inside the box
@@ -75,8 +114,7 @@ pub struct Candidate<'a> {
     pub id: GlobalFormId,
     pub model: &'a str,
     pub transform: Mat4,
-    /// False for statics: they only occlude.
-    pub activatable: bool,
+    pub role: PickRole,
 }
 
 /// The activatable candidate the ray reaches first within `reach`, with
@@ -94,12 +132,16 @@ pub fn first<'a>(
     let mut best: Option<(GlobalFormId, f32)> = None;
     let mut wall = f32::INFINITY;
     for c in candidates {
+        if c.role == PickRole::Ignore {
+            continue;
+        }
+        let activatable = c.role == PickRole::Activate;
         // Collision first, where the reference has some.
         if let Some(hit) = collision.ray(c.id.0, origin, dir, reach) {
             let Some(t) = hit else {
                 continue;
             };
-            if c.activatable {
+            if activatable {
                 if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
                     best = Some((c.id, t));
                 }
@@ -112,7 +154,7 @@ pub fn first<'a>(
             continue;
         };
         let b = local.transformed(&c.transform);
-        if c.activatable {
+        if activatable {
             let Some(at_box) = ray_enters(origin, dir, &b) else {
                 continue;
             };
@@ -181,7 +223,11 @@ mod tests {
             id: GlobalFormId::new(0, n),
             model: "meshes/a.nif",
             transform: Mat4::from_translation(Vec3::new(100.0, 0.0, 0.0)),
-            activatable,
+            role: if activatable {
+                PickRole::Activate
+            } else {
+                PickRole::Occlude
+            },
         }
     }
 
@@ -234,6 +280,25 @@ mod tests {
         // A wall behind it does not.
         let rays = Rays(HashMap::from([(1, Some(130.0)), (9, Some(300.0))]));
         assert_eq!(pick(vec![cand(1, true), wall], &rays).map(|r| r.0), Some(1));
+    }
+
+    #[test]
+    fn water_and_triggers_are_seen_through_and_nameless_ones_occlude() {
+        // Water at 50 in front of a chest at 130: the chest is picked,
+        // and the water itself never is.
+        let rays = Rays(HashMap::from([(1, Some(130.0)), (9, Some(50.0))]));
+        let mut water = cand(9, true);
+        water.role = PickRole::Ignore;
+        assert_eq!(
+            pick(vec![cand(1, true), water], &rays).map(|r| r.0),
+            Some(1)
+        );
+        assert_eq!(pick(vec![water], &rays), None);
+        // A nameless activator there stops the ray, like a wall.
+        let mut dummy = cand(9, true);
+        dummy.role = PickRole::Occlude;
+        assert_eq!(pick(vec![cand(1, true), dummy], &rays), None);
+        assert_eq!(pick(vec![dummy], &rays), None);
     }
 
     fn cube(centre: Vec3, half: f32) -> Aabb {
