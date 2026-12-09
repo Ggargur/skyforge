@@ -306,6 +306,44 @@ fn glob_kywd_txst() {
 }
 
 #[test]
+fn a_book_says_what_it_teaches_and_what_it_is_drawn_as() {
+    let data = |flags: u8, teaches: u32| {
+        let mut bk = vec![flags, 0, 0, 0];
+        bk.extend(teaches.to_le_bytes());
+        bk.extend(50u32.to_le_bytes());
+        bk.extend(f(1.0));
+        bk
+    };
+    let skill = rec(
+        b"BOOK",
+        6,
+        &[
+            sub(b"DATA", &data(0x01, 20)),
+            sub(b"INAM", &0x0001_53D4u32.to_le_bytes()),
+            sub(b"CNAM", &zs("A card")),
+        ],
+    );
+    let b = Book::decode(&body(&skill), false).unwrap();
+    // Actor value 20 is Destruction.
+    assert_eq!(b.data.unwrap().teaches(), BookTeaches::Skill(20));
+    assert_eq!(b.inventory_art, Some(FormRef(0x0001_53D4)));
+    assert_eq!(b.description, Some(LString::Inline("A card".into())));
+    assert!(!b.data.unwrap().cant_be_taken());
+    let tome = rec(b"BOOK", 7, &[sub(b"DATA", &data(0x04, 0x0001_2FD0))]);
+    let b = Book::decode(&body(&tome), false).unwrap();
+    assert_eq!(
+        b.data.unwrap().teaches(),
+        BookTeaches::Spell(FormRef(0x0001_2FD0))
+    );
+    // A skill flag with no skill (-1) teaches nothing; flag 2 is "can't
+    // be taken".
+    let odd = rec(b"BOOK", 8, &[sub(b"DATA", &data(0x03, u32::MAX))]);
+    let b = Book::decode(&body(&odd), false).unwrap();
+    assert_eq!(b.data.unwrap().teaches(), BookTeaches::Nothing);
+    assert!(b.data.unwrap().cant_be_taken());
+}
+
+#[test]
 fn armo_alch_book_ingr() {
     let mut bod2 = 0x4u32.to_le_bytes().to_vec();
     bod2.extend(1u32.to_le_bytes());
@@ -364,6 +402,8 @@ fn armo_alch_book_ingr() {
     assert_eq!(b.data.unwrap().book_type, 255);
     assert_eq!(b.data.unwrap().value, 30);
     assert_eq!(b.text, Some(LString::Inline("text".into())));
+    assert_eq!(b.data.unwrap().teaches(), BookTeaches::Nothing);
+    assert_eq!(b.inventory_art, None);
 
     let mut ienit = 7i32.to_le_bytes().to_vec();
     ienit.extend(0u32.to_le_bytes());

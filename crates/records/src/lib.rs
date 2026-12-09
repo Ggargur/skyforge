@@ -88,8 +88,8 @@ pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, 
 pub use grass::Gras;
 pub use idle::{Furn, Idle};
 pub use items::{
-    Alch, Armo, Book, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc, RecordView, Slgm, Stat, Txst,
-    Weap,
+    Alch, Armo, Book, BookData, BookTeaches, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc,
+    RecordView, Slgm, Stat, Txst, Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Flst, Lvli, Lvln};

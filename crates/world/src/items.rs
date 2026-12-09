@@ -42,8 +42,8 @@ use std::collections::{BTreeMap, HashMap};
 use sky_loadorder::GlobalFormId;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Alch, Ammo, Armo, Book, Cont, FormRef, Ingr, Keym, Ligh, Lvli, Misc, RecordView, Scrl, Slgm,
-    Weap,
+    Alch, Ammo, Armo, Book, BookTeaches, Cont, FormRef, Ingr, Keym, Ligh, Lvli, Misc, RecordView,
+    Scrl, Slgm, Weap,
 };
 
 use crate::World;
@@ -118,6 +118,33 @@ pub struct ItemInfo {
     pub charge: u16,
     /// `KWDA`: its keywords (weapons, apparel, ingredients, soul gems).
     pub keywords: Vec<GlobalFormId>,
+}
+
+/// What reading a book teaches the first time ([`World::book_info`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookLesson {
+    Nothing,
+    /// One level in the skill with this actor value index.
+    Skill(u32),
+    /// The spell (a spell tome).
+    Spell(GlobalFormId),
+}
+
+/// A book as reading it sees it (`BOOK`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookInfo {
+    pub teaches: BookLesson,
+    /// `DATA` flag: it cannot be taken, only read where it lies.
+    pub cant_be_taken: bool,
+    /// `INAM`: the static drawn while it is read.
+    pub inventory_art: Option<GlobalFormId>,
+    /// The load-order position of the winning record's plugin: the
+    /// string tables its texts are ids into.
+    pub plugin: usize,
+    /// `DESC`: the text, in the book markup.
+    pub text: Option<sky_records::LString<'static>>,
+    /// `CNAM`: the item card's description.
+    pub description: Option<sky_records::LString<'static>>,
 }
 
 /// What a container starts with.
@@ -300,6 +327,44 @@ impl World<'_> {
         .ok()
         .flatten()
         .filter(|m| !m.is_empty())
+    }
+
+    /// What reading the book `id` does and what it shows; None when it is
+    /// no `BOOK`.
+    pub fn book_info(&self, id: GlobalFormId) -> Option<BookInfo> {
+        self.with_record(id, |info, body| {
+            if info.signature.0 != *b"BOOK" {
+                return None;
+            }
+            let b = Book::decode(body, info.localized).ok()?;
+            let res = |f: FormRef| {
+                (!f.is_null())
+                    .then(|| self.load_order().resolve(info.plugin, f.raw()).ok())
+                    .flatten()
+            };
+            let d = b.data.unwrap_or_default();
+            let teaches = match d.teaches() {
+                BookTeaches::Nothing => BookLesson::Nothing,
+                BookTeaches::Skill(av) => BookLesson::Skill(av),
+                BookTeaches::Spell(f) => res(f).map_or(BookLesson::Nothing, BookLesson::Spell),
+            };
+            let owned = |s: sky_records::LString<'_>| match s {
+                sky_records::LString::Inline(t) => {
+                    sky_records::LString::Inline(t.into_owned().into())
+                }
+                sky_records::LString::Id { id, table } => sky_records::LString::Id { id, table },
+            };
+            Some(BookInfo {
+                teaches,
+                cant_be_taken: d.cant_be_taken(),
+                inventory_art: b.inventory_art.and_then(res),
+                plugin: info.plugin,
+                text: b.text.map(owned),
+                description: b.description.map(owned),
+            })
+        })?
+        .ok()
+        .flatten()
     }
 
     /// What container base `id` starts with; `None` when it is no

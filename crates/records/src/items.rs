@@ -498,6 +498,44 @@ pub struct BookData {
     pub weight: f32,
 }
 
+/// What a book teaches the first time it is read ([`BookData::teaches`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookTeaches {
+    /// Nothing (a plain book or a note).
+    Nothing,
+    /// One level in a skill: the actor value index (`OneHanded` is 6).
+    Skill(u32),
+    /// The spell (`SPEL`), as a FormID local to the record's plugin.
+    Spell(FormRef),
+}
+
+impl BookData {
+    /// `DATA` flag 0x01: reading it teaches a skill.
+    pub const TEACHES_SKILL: u8 = 0x01;
+    /// `DATA` flag 0x02: it cannot be taken (read where it lies).
+    pub const CANT_BE_TAKEN: u8 = 0x02;
+    /// `DATA` flag 0x04: reading it teaches a spell (a spell tome).
+    pub const TEACHES_SPELL: u8 = 0x04;
+
+    /// What the book teaches. A flag with no skill or spell (`-1`, 0)
+    /// teaches nothing; with both flags set the spell wins.
+    pub fn teaches(&self) -> BookTeaches {
+        let none = self.teaches == u32::MAX;
+        if self.flags & Self::TEACHES_SPELL != 0 && !none && self.teaches != 0 {
+            BookTeaches::Spell(FormRef(self.teaches))
+        } else if self.flags & Self::TEACHES_SKILL != 0 && !none {
+            BookTeaches::Skill(self.teaches)
+        } else {
+            BookTeaches::Nothing
+        }
+    }
+
+    /// The player cannot take it: it is read where it lies.
+    pub fn cant_be_taken(&self) -> bool {
+        self.flags & Self::CANT_BE_TAKEN != 0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Book<'a> {
     pub form_id: u32,
@@ -508,6 +546,11 @@ pub struct Book<'a> {
     /// Book text (DESC, a .DLSTRINGS entry).
     pub text: Option<LString<'a>>,
     pub data: Option<BookData>,
+    /// `INAM`: the static (`STAT`) drawn while it is read, its
+    /// "inventory art" (a book that opens, or a note).
+    pub inventory_art: Option<FormRef>,
+    /// `CNAM`: the item card's description (a .DLSTRINGS entry).
+    pub description: Option<LString<'a>>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -525,6 +568,8 @@ impl<'a> RecordView<'a> for Book<'a> {
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DESC" => v.text = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"INAM" => v.inventory_art = Some(parse(d, |c| c.form())?),
+                b"CNAM" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         let (flags, book_type) = (c.u8()?, c.u8()?);
