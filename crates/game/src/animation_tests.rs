@@ -12,7 +12,7 @@ const TURN: u32 = 2;
 const SIT: u32 = 3;
 const EXIT: u32 = 4;
 
-const EVENTS: [&str; 9] = [
+const EVENTS: [&str; 11] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -22,6 +22,8 @@ const EVENTS: [&str; 9] = [
     "IdleChairFrontExit",
     "IdleBedLeftEnterStart",
     "IdleFurnitureExit",
+    "IdleCounterStart",
+    "IdleChairExitStart",
 ];
 
 fn event(name: &str) -> i32 {
@@ -110,6 +112,8 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
         vec![
             state(0, 1, vec![]),
             state(3, 5, seated),
+            // Leaning on a counter (drawn with the turn clip here).
+            state(5, 4, vec![on("IdleChairExitStart", 4)]),
             state(
                 4,
                 6,
@@ -119,7 +123,7 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
                 }],
             ),
         ],
-        vec![on("IdleChairFrontEnter", 3)],
+        vec![on("IdleChairFrontEnter", 3), on("IdleCounterStart", 5)],
     );
     let locomotion = machine(
         "Locomotion",
@@ -273,6 +277,66 @@ fn furniture_poses_send_enter_and_exit() {
         furniture_events(MarkerUse::Sleep, Side::Right, true),
         Some(("IdleBedRollRightEnterStart", "IdleBedExitStart"))
     );
+}
+
+/// Issue #140: the idle tree's events for the marker replace the table:
+/// a counter lean marker (a "sit" marker) leans on the counter instead of
+/// sitting down on nothing, and gets up with the counter's exit.
+#[test]
+fn chosen_furniture_events_replace_the_table() {
+    let p = project();
+    let mut a = Animator::new(p, 0.0);
+    let counter = Some((MarkerUse::Sit, Side::Behind, false));
+    a.set_pose_events(Some((
+        "IdleCounterStart".to_owned(),
+        "IdleChairExitStart".to_owned(),
+    )));
+    a.update(Vec3::ZERO, 0.0, 0.0, counter, DT);
+    assert_eq!(top(&a), TURN, "{:?}", a.states());
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert_eq!(top(&a), EXIT, "{:?}", a.states());
+    assert!(a.busy());
+    // Events not taken by the next pose: the table again.
+    let mut t = 0.0;
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 3.0);
+    }
+    // Once the fade back is over.
+    for _ in 0..4 {
+        a.update(
+            Vec3::ZERO,
+            0.0,
+            0.0,
+            Some((MarkerUse::Sit, Side::Front, false)),
+            DT,
+        );
+    }
+    assert_eq!(top(&a), SIT);
+}
+
+/// A pose asked while the actor gets up waits until the graph has faded
+/// out of the furniture states: a state machine still fading out is not
+/// entered afresh, so the real counter machine, entered again then,
+/// resumed in its exit state and stayed there.
+#[test]
+fn a_pose_asked_while_getting_up_waits_for_the_fade() {
+    let p = project();
+    let mut a = Animator::new(p, 0.0);
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert_eq!(top(&a), EXIT);
+    let mut t = 0.0;
+    while top(&a) != SIT {
+        a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+        t += DT;
+        assert!(t < 3.0, "never sat again: {:?}", a.states());
+    }
+    // The rest of the exit clip (1 s) and the fade back (0.2 s) first.
+    assert!(t > 1.1, "{t}");
+    assert_eq!(a.pose(), chair);
 }
 
 #[test]

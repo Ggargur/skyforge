@@ -261,6 +261,31 @@ pub trait Queries {
     fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
         false
     }
+    /// What `actor` does with furniture (`GetSitting`, `GetSleeping`,
+    /// `IsFurnitureAnimType`, `IsFurnitureEntryType`,
+    /// `IsEnteringInteractionQuick`, `IsExitingInteractionQuick`): None
+    /// when the game does not say (the functions are then unknown), the
+    /// default when it uses none.
+    fn furniture_use(&mut self, actor: GlobalFormId) -> Option<FurnitureUse> {
+        None
+    }
+}
+
+/// What an actor does with furniture ([`Queries::furniture_use`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FurnitureUse {
+    /// The marker's animation type: 1 sit, 2 sleep, 4 lean (0 none).
+    pub anim_type: u16,
+    /// The side it gets in from, as `IsFurnitureEntryType` takes it:
+    /// `0x10000` front, `0x20000` behind, `0x40000` right, `0x80000`
+    /// left, `0x100000` up (0 none).
+    pub entry_type: u32,
+    /// How far it is in using the marker: 0 not, 2 getting in, 3 in, 4
+    /// getting out. `GetSitting` reads it on sit and lean markers,
+    /// `GetSleeping` on beds (animation type 2); the other reads 0.
+    pub sitting: i32,
+    /// Getting in or out at once, with no enter or exit clip.
+    pub quick: bool,
 }
 
 /// The subject and target of an evaluation.
@@ -281,10 +306,10 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 32, 35, 45, 46, 47, 50, 56, 58, 59, 61, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 109,
-    125, 130, 131, 136, 145, 152, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310, 359, 360, 365,
-    372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563, 565, 566, 567, 569, 580,
-    590, 605, 606, 610, 629, 640, 641, 682, 693, 696, 700, 713,
+    1, 14, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84, 109,
+    125, 130, 131, 136, 145, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310, 359, 360,
+    365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563, 565, 566, 567, 569,
+    580, 590, 605, 606, 610, 613, 614, 629, 631, 640, 641, 682, 693, 696, 700, 703, 713,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -292,6 +317,7 @@ pub const IMPLEMENTED: &[u16] = &[
 pub struct Evaluator {
     unknown: BTreeMap<String, usize>,
     strict: bool,
+    unknown_value: Option<f32>,
 }
 
 impl Evaluator {
@@ -304,6 +330,15 @@ impl Evaluator {
     /// nobody should say is worse than a missing one.
     pub fn set_strict(&mut self, strict: bool) {
         self.strict = strict;
+    }
+
+    /// What a function this crate does not evaluate reads: `Some(v)`
+    /// compares `v` with the condition's value (overriding
+    /// [`set_strict`](Self::set_strict)); `None` passes or fails it. The
+    /// idle tree reads unknown functions as 0: the state nobody asked
+    /// for (not jumping, not carrying, not on a mount).
+    pub fn set_unknown_value(&mut self, value: Option<f32>) {
+        self.unknown_value = value;
     }
 
     /// Unknown functions met, by name, with how often each was evaluated.
@@ -352,8 +387,10 @@ impl Evaluator {
             RunOn::QuestAlias => q.alias_ref(c.param3).or_else(|| q.alias_location(c.param3)),
             RunOn::PackageData | RunOn::EventData | RunOn::Unknown(_) => None,
         };
-        let Some(value) = function(c, on, q) else {
+        let Some(value) = function(c, on, q).or_else(|| {
             *self.unknown.entry(c.function_name()).or_default() += 1;
+            self.unknown_value
+        }) else {
             return !self.strict;
         };
         let against = match c.against {
@@ -437,6 +474,22 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
             None => 0.0,
         },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
+        // The furniture functions: unknown when the game does not say.
+        49 | 159 | 613 | 614 | 631 | 703 => {
+            let u = match on {
+                Some(s) => q.furniture_use(s)?,
+                None => crate::FurnitureUse::default(),
+            };
+            match c.function {
+                49 if u.anim_type == 2 => u.sitting as f32,
+                159 if u.anim_type != 2 => u.sitting as f32,
+                49 | 159 => 0.0,
+                613 => b(u.anim_type != 0 && i32::from(u.anim_type) == number(p1)),
+                614 => b(u.entry_type != 0 && u.entry_type as i32 == number(p1)),
+                // Entering or exiting quickly: the one under way.
+                _ => b(u.quick),
+            }
+        }
         46 => on_ref(q, &|q, s| b(q.is_dead(s))),
         47 => match form(p1) {
             Some(item) => on_ref(q, &|q, s| q.item_count(s, item) as f32),

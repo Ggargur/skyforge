@@ -51,7 +51,7 @@ one crate at a time.
 | Physics | `-p sky-game --test physics_real` |
 | Scripts | `-p sky-pex --test real_data`, `-p sky-papyrus --test real_data`, `-p sky-runtime --test real_data`, `-p sky-game --test scripts_real` |
 | Doors | `-p sky-game --test doors_real` |
-| AI | `-p sky-game --test ai_real`, `--test live_real` |
+| AI | `-p sky-game --test ai_real`, `--test live_real`, `--test mare_real`; `-p sky-records --test idle_data` |
 | Combat | `-p sky-game --test combat_real` |
 | Audio | `-p sky-audio --test real_data`, `-p sky-game --test audio_real` |
 | Saves | `-p sky-save --test real_data` |

@@ -237,6 +237,7 @@ fn blocked_activation_only_sends_on_activate() {
         "BlockActivation",
         vec![Value::Bool(true)],
     );
+    assert!(rt.reference_info(watched()).unwrap().activation_blocked);
     let a = rt.activate(watched(), Some(player));
     assert_eq!(a.action, DefaultAction::Blocked);
     assert_eq!(a.handlers, 1);

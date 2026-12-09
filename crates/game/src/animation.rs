@@ -80,6 +80,9 @@ pub const EXIT_DONE: &str = "IdleFurnitureExit";
 /// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
 /// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
+/// Longest wait, once up, for the graph to fade out of the furniture
+/// states before a new pose is taken.
+pub const SETTLE_TIMEOUT: f32 = 1.0;
 
 /// The events that put an actor into the pose for a marker of `kind`
 /// entered from `side` (`bedroll`: the furniture is a bedroll) and take
@@ -144,10 +147,19 @@ pub struct Animator {
     /// The turn being played: -1 right, 1 left, 0 none.
     turning: i8,
     pose: Option<Pose>,
+    /// The enter and exit events of the pose held; None: the table's
+    /// ([`furniture_events`]).
+    pose_events: Option<(String, String)>,
+    /// The events for the next pose taken ([`Animator::set_pose_events`]).
+    next_events: Option<(String, String)>,
     /// Feet and yaw at the last update.
     last: Option<(Vec3, f32)>,
     /// Getting up from furniture (see [`Animator::busy`]).
     exit: Option<Exit>,
+    /// Seconds since the exit ended while the graph still fades out of
+    /// the furniture states (at most [`SETTLE_TIMEOUT`]): a new pose
+    /// waits for it.
+    settle: Option<f32>,
     /// A move start or stop no state took yet: sent again while it still
     /// holds.
     unsent: Option<u16>,
@@ -182,10 +194,29 @@ impl Animator {
             moving: false,
             turning: 0,
             pose: None,
+            pose_events: None,
+            next_events: None,
             last: None,
             exit: None,
+            settle: None,
             unsent: None,
             owed: 0.0,
+        }
+    }
+
+    /// The enter and exit events of the next furniture pose taken (the
+    /// idles the idle tree picks, [`crate::idles`]), in place of the
+    /// table's ([`furniture_events`]). Used once.
+    pub fn set_pose_events(&mut self, events: Option<(String, String)>) {
+        self.next_events = events;
+    }
+
+    /// The enter and exit events of the pose held.
+    pub fn pose_events(&self) -> Option<(&str, &str)> {
+        let p = self.pose?;
+        match &self.pose_events {
+            Some((enter, exit)) => Some((enter.as_str(), exit.as_str())),
+            None => furniture_events(p.0, p.1, p.2),
         }
     }
 
@@ -256,6 +287,11 @@ impl Animator {
         self.pose.is_some()
     }
 
+    /// The furniture pose the graph holds (as last updated).
+    pub fn pose(&self) -> Option<Pose> {
+        self.pose
+    }
+
     /// Advances the graph `dt` seconds for an actor now at `feet` facing
     /// `yaw` (radians counter-clockwise from +x), moving at `speed`
     /// (units/s), holding `pose`.
@@ -267,9 +303,13 @@ impl Animator {
         };
         self.last = Some((feet, yaw));
 
-        // Furniture first: an actor taking a pose stops walking.
-        if pose != self.pose {
-            if let Some((_, exit)) = self.pose.and_then(|(k, s, b)| furniture_events(k, s, b))
+        // Furniture first: an actor taking a pose stops walking. One
+        // getting up takes a new pose once the graph has faded out of the
+        // old one: a state machine still fading out is not entered
+        // afresh (the counter's would resume in its exit state).
+        let leaving = self.pose.is_none() && (self.exit.is_some() || self.settle.is_some());
+        if pose != self.pose && !(pose.is_some() && leaving) {
+            if let Some((_, exit)) = self.pose_events()
                 && let Some(e) = p.event(exit)
                 && self.vars.exit_done.is_some()
             {
@@ -280,11 +320,16 @@ impl Animator {
                     done: false,
                 });
             }
-            if let Some((enter, _)) = pose.and_then(|(k, s, b)| furniture_events(k, s, b)) {
-                self.instance.send_named(p, enter);
+            self.pose_events = match pose {
+                Some(_) => self.next_events.take(),
+                None => None,
+            };
+            self.pose = pose;
+            if let Some((enter, _)) = self.pose_events() {
+                let enter = enter.to_owned();
+                self.instance.send_named(p, &enter);
                 self.exit = None;
             }
-            self.pose = pose;
         }
         // Seated, lying, or getting up: the graph is in its furniture
         // states, which take no locomotion events (a `moveStart` sent
@@ -372,6 +417,7 @@ impl Animator {
                 // The exit-done event was delivered in this update: the
                 // graph is back in its locomotion states.
                 self.exit = None;
+                self.settle = Some(0.0);
             } else if e.elapsed > EXIT_TIMEOUT || e.asked > EXIT_TIMEOUT * 2.0 {
                 // The graph never got up: start it over, standing.
                 self.restart();
@@ -386,6 +432,12 @@ impl Animator {
                     .is_some_and(|d| self.instance.raised().contains(&d));
             }
         }
+        if let Some(t) = &mut self.settle {
+            *t += dt;
+            if !self.instance.fading() || *t > SETTLE_TIMEOUT {
+                self.settle = None;
+            }
+        }
     }
 
     /// The graph back in its start states (standing), keeping the
@@ -397,6 +449,7 @@ impl Animator {
         fresh.update(p, 0.0);
         self.instance = fresh;
         self.exit = None;
+        self.settle = None;
         self.moving = false;
         self.turning = 0;
         self.unsent = None;

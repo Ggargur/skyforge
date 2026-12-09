@@ -14,6 +14,7 @@ pub mod dialogue;
 pub mod error;
 pub mod field;
 pub mod grass;
+pub mod idle;
 pub mod items;
 pub mod land;
 pub mod lists;
@@ -43,6 +44,8 @@ mod dialogue_tests;
 mod grass_tests;
 #[cfg(test)]
 mod head_tests;
+#[cfg(test)]
+mod idle_tests;
 #[cfg(test)]
 mod location_tests;
 #[cfg(test)]
@@ -79,6 +82,7 @@ pub use dialogue::{Dial, Dlbr, Info, Vtyp};
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
+pub use idle::{Furn, Idle};
 pub use items::{
     Alch, Armo, Book, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc, RecordView, Slgm, Stat, Txst,
     Weap,
@@ -192,6 +196,8 @@ typed! {
     Dial(Dial) = b"DIAL",
     Info(Info) = b"INFO",
     Dlbr(Dlbr) = b"DLBR",
+    Idle(Idle) = b"IDLE",
+    Furn(Furn) = b"FURN",
     Vtyp(Vtyp) = b"VTYP",
     Mgef(Mgef) = b"MGEF",
     Spel(Spel) = b"SPEL",
