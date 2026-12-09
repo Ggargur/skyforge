@@ -341,6 +341,20 @@ fn is_dead(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.is_dead(id).unwrap_or(false)))
 }
 
+/// `TrapSoul`: this actor traps the soul of the dead actor argument in
+/// a gem it carries (`magicSoulTrapFXScript` calls it when its target
+/// dies under Soul Trap).
+fn trap_soul(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let caster = this_actor(st, c)?;
+    let Some(victim) = form_arg(c, 0) else {
+        return Ok(Value::Bool(false));
+    };
+    if !st.is_dead(victim).unwrap_or(false) {
+        return Ok(Value::Bool(false));
+    }
+    Ok(Value::Bool(st.trap_soul(caster, victim)))
+}
+
 /// `Kill` and `KillSilent`. An essential actor survives (it would bleed
 /// out; there is no bleedout yet), and a protected one survives unless
 /// the player is the killer. Both send `OnDying` and `OnDeath` with the
@@ -816,6 +830,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "DamageActorValue") => damage_actor_value,
         ("Actor", "SetCrimeFaction") => set_crime_faction,
         ("Actor", "IsDead") => is_dead,
+        ("Actor", "TrapSoul") => trap_soul,
         ("Actor", "Kill" | "KillSilent") => kill,
         ("ActorBase", "IsUnique") => is_unique,
         ("ActorBase", "SetEssential") => set_essential,

@@ -33,7 +33,10 @@
 //! items with their keyword (`HasKeyword WeapMaterialSteel` on the
 //! item); Fortify Smithing multiplies it by `1 + SmithingMod / 100`
 //! (the skill boost perks). An item improves only to a higher level; an
-//! enchanted one only with Arcane Blacksmith.
+//! enchanted one only with Arcane Blacksmith. An enchanted variant of
+//! the load order is improved by its template's recipe (`WEAP` `CNAM`,
+//! `ARMO` `TNAM`: the Iron Sword of Embers as the Iron Sword), one
+//! enchanted at play by its base's.
 //!
 //! An improved item adds `(3.6 × quality − 1.6) × f` to its damage or
 //! armor rating, with `f` 1 for body armor and 0.5 for the rest, and is
@@ -129,7 +132,8 @@ impl State {
         self.bench_recipes(keywords)
             .into_iter()
             .filter(|r| {
-                (r.components.is_empty() || r.components.iter().any(|c| self.item_count(p, c.0) > 0))
+                (r.components.is_empty()
+                    || r.components.iter().any(|c| self.item_count(p, c.0) > 0))
                     && self.evaluate(GlobalFormId::NULL, &r.conditions, Some(p), None)
             })
             .collect()
@@ -186,10 +190,35 @@ impl State {
         keywords: &[GlobalFormId],
         item: GlobalFormId,
     ) -> Option<Arc<Recipe>> {
-        let base = self.base_item(item);
+        let base = self.temper_base(item);
         self.bench_recipes(keywords)
             .into_iter()
             .find(|r| r.created == base)
+    }
+
+    /// The item whose recipe improves `item`: the base of one made at
+    /// play, then the template of an enchanted variant (once: vanilla
+    /// templates are plain items).
+    pub fn temper_base(&mut self, item: GlobalFormId) -> GlobalFormId {
+        use sky_records::items::{Armo, Weap};
+        use sky_records::{FormRef, RecordView};
+        let base = self.base_item(item);
+        let world = self.world.clone();
+        let order = world.load_order();
+        world
+            .with_record(base, |info, body| {
+                let t: Option<FormRef> = match &info.signature.0 {
+                    b"WEAP" => Weap::decode(body, false).ok()?.template,
+                    b"ARMO" => Armo::decode(body, false).ok()?.template,
+                    _ => None,
+                };
+                order
+                    .resolve(info.plugin, t?.raw())
+                    .ok()
+                    .filter(|t| *t != GlobalFormId::NULL)
+            })
+            .and_then(|r| r.ok().flatten())
+            .unwrap_or(base)
     }
 
     /// The items of the player's that the bench with `keywords` improves:
@@ -203,7 +232,7 @@ impl State {
             .keys()
             .copied()
             .filter(|&f| {
-                let base = self.base_item(f);
+                let base = self.temper_base(f);
                 recipes.iter().any(|r| r.created == base)
                     && self
                         .item_info(f)
@@ -290,13 +319,25 @@ impl crate::Runtime {
     pub fn temper_quality(&self, item: GlobalFormId) -> u16 {
         lock(&self.shared).temper_quality(item)
     }
-    pub fn temper_recipe(&self, keywords: &[GlobalFormId], item: GlobalFormId) -> Option<Arc<Recipe>> {
+    /// `State::temper_base`.
+    pub fn temper_base(&self, item: GlobalFormId) -> GlobalFormId {
+        lock(&self.shared).temper_base(item)
+    }
+    pub fn temper_recipe(
+        &self,
+        keywords: &[GlobalFormId],
+        item: GlobalFormId,
+    ) -> Option<Arc<Recipe>> {
         lock(&self.shared).temper_recipe(keywords, item)
     }
     pub fn temper_items(&self, keywords: &[GlobalFormId]) -> Vec<GlobalFormId> {
         lock(&self.shared).temper_items(keywords)
     }
-    pub fn can_temper(&self, keywords: &[GlobalFormId], item: GlobalFormId) -> Result<u16, TemperBlock> {
+    pub fn can_temper(
+        &self,
+        keywords: &[GlobalFormId],
+        item: GlobalFormId,
+    ) -> Result<u16, TemperBlock> {
         lock(&self.shared).can_temper(keywords, item)
     }
     /// `State::temper`.

@@ -95,7 +95,15 @@ fn value_weight(value: u32, weight: f32) -> Vec<u8> {
     [value.to_le_bytes(), weight.to_le_bytes()].concat()
 }
 
-fn mgef(id: u32, edid: &str, flags: u32, cost: f32, archetype: u32, av: i32, kw: &[u32]) -> Vec<u8> {
+fn mgef(
+    id: u32,
+    edid: &str,
+    flags: u32,
+    cost: f32,
+    archetype: u32,
+    av: i32,
+    kw: &[u32],
+) -> Vec<u8> {
     let mut d = vec![0u8; 152];
     let mut put = |at: usize, b: [u8; 4]| d[at..at + 4].copy_from_slice(&b);
     put(0, flags.to_le_bytes());
@@ -105,7 +113,12 @@ fn mgef(id: u32, edid: &str, flags: u32, cost: f32, archetype: u32, av: i32, kw:
     put(64, archetype.to_le_bytes());
     put(68, av.to_le_bytes());
     put(88, (-1i32).to_le_bytes());
-    let body = [sub(b"EDID", &zstr(edid)), px::keywords(kw), sub(b"DATA", &d)].concat();
+    let body = [
+        sub(b"EDID", &zstr(edid)),
+        px::keywords(kw),
+        sub(b"DATA", &d),
+    ]
+    .concat();
     record(b"MGEF", 0, id, &body)
 }
 
@@ -159,11 +172,7 @@ fn weap(id: u32, edid: &str, kw: &[u32], enchantment: Option<u32>) -> Vec<u8> {
     data.extend(8u16.to_le_bytes());
     let mut dnam = vec![1u8, 0, 0, 0];
     dnam.extend([0u8; 96]);
-    let mut rest = vec![
-        px::keywords(kw),
-        sub(b"DATA", &data),
-        sub(b"DNAM", &dnam),
-    ];
+    let mut rest = vec![px::keywords(kw), sub(b"DATA", &data), sub(b"DNAM", &dnam)];
     if let Some(e) = enchantment {
         rest.push(sub(b"EITM", &e.to_le_bytes()));
         rest.push(sub(b"EAMT", &500u16.to_le_bytes()));
@@ -199,7 +208,13 @@ fn slgm(id: u32, edid: &str, soul: u8, capacity: u8, linked: Option<u32>, kw: &[
     named(b"SLGM", id, edid, &rest)
 }
 
-fn cobj(id: u32, components: &[(u32, i32)], conds: &[Vec<u8>], created: u32, bench: u32) -> Vec<u8> {
+fn cobj(
+    id: u32,
+    components: &[(u32, i32)],
+    conds: &[Vec<u8>],
+    created: u32,
+    bench: u32,
+) -> Vec<u8> {
     let mut b = sub(b"EDID", &zstr(&format!("Recipe{id:X}")));
     b.extend(sub(b"COCT", &(components.len() as u32).to_le_bytes()));
     for &(f, n) in components {
@@ -281,12 +296,18 @@ fn plugin() -> Vec<u8> {
             ingr(
                 BLUE,
                 "BlueMountainFlower",
-                &[efit(RESTORE_HEALTH, 5.0, 0), efit(FORTIFY_SMITHING, 1.0, 30)],
+                &[
+                    efit(RESTORE_HEALTH, 5.0, 0),
+                    efit(FORTIFY_SMITHING, 1.0, 30),
+                ],
             ),
             ingr(
                 WHEAT,
                 "Wheat",
-                &[efit(FORTIFY_SMITHING, 1.0, 60), efit(RESTORE_HEALTH, 4.0, 0)],
+                &[
+                    efit(FORTIFY_SMITHING, 1.0, 60),
+                    efit(RESTORE_HEALTH, 4.0, 0),
+                ],
             ),
             ingr(NIGHTSHADE, "Nightshade", &[efit(DAMAGE_HEALTH, 2.0, 0)]),
             ingr(
@@ -301,7 +322,13 @@ fn plugin() -> Vec<u8> {
         *b"ENCH",
         0,
         &[
-            ench(ENCH_FIRE, "EnchWeaponFireDamage01", 1, 0, &[efit(FIRE_DAMAGE, 10.0, 0)]),
+            ench(
+                ENCH_FIRE,
+                "EnchWeaponFireDamage01",
+                1,
+                0,
+                &[efit(FIRE_DAMAGE, 10.0, 0)],
+            ),
             ench(
                 ENCH_FIRE_02,
                 "EnchWeaponFireDamage02",
@@ -323,8 +350,18 @@ fn plugin() -> Vec<u8> {
         *b"MISC",
         0,
         &[
-            named(b"MISC", INGOT, "IngotSteel", &[sub(b"DATA", &value_weight(20, 1.0))]),
-            named(b"MISC", LEATHER, "LeatherStrips", &[sub(b"DATA", &value_weight(3, 0.1))]),
+            named(
+                b"MISC",
+                INGOT,
+                "IngotSteel",
+                &[sub(b"DATA", &value_weight(20, 1.0))],
+            ),
+            named(
+                b"MISC",
+                LEATHER,
+                "LeatherStrips",
+                &[sub(b"DATA", &value_weight(3, 0.1))],
+            ),
         ]
         .concat(),
     ));
@@ -333,7 +370,12 @@ fn plugin() -> Vec<u8> {
         0,
         &[
             weap(SWORD, "SteelSword", &[KW_STEEL], None),
-            weap(FIRE_SWORD, "SteelSwordFire", &[KW_STEEL], Some(ENCH_FIRE_02)),
+            weap(
+                FIRE_SWORD,
+                "SteelSwordFire",
+                &[KW_STEEL],
+                Some(ENCH_FIRE_02),
+            ),
             weap(BOUND, "BoundSword", &[KW_DISALLOW], None),
         ]
         .concat(),
@@ -344,7 +386,13 @@ fn plugin() -> Vec<u8> {
         &[
             armo(CUIRASS, "SteelCuirass", 1 << 2, &[KW_STEEL], None),
             armo(RING, "GoldRing", 1 << 6, &[KW_RING], None),
-            armo(FORTIFY_RING, "GoldRingFortify", 1 << 6, &[KW_RING], Some(ENCH_FORTIFY)),
+            armo(
+                FORTIFY_RING,
+                "GoldRingFortify",
+                1 << 6,
+                &[KW_RING],
+                Some(ENCH_FORTIFY),
+            ),
         ]
         .concat(),
     ));
@@ -355,7 +403,14 @@ fn plugin() -> Vec<u8> {
             slgm(PETTY, "SoulGemPetty", 0, 1, Some(PETTY_FILLED), &[]),
             slgm(PETTY_FILLED, "SoulGemPettyFilled", 1, 1, None, &[]),
             slgm(GRAND_FILLED, "SoulGemGrandFilled", 5, 5, None, &[]),
-            slgm(STAR, "AzurasStarFilled", 5, 5, Some(STAR_EMPTY), &[KW_REUSABLE]),
+            slgm(
+                STAR,
+                "AzurasStarFilled",
+                5,
+                5,
+                Some(STAR_EMPTY),
+                &[KW_REUSABLE],
+            ),
             slgm(STAR_EMPTY, "AzurasStar", 0, 5, Some(STAR), &[KW_REUSABLE]),
         ]
         .concat(),
@@ -372,7 +427,13 @@ fn plugin() -> Vec<u8> {
                 KW_FORGE,
             ),
             cobj(TEMPER_SWORD, &[(INGOT, 1)], &[], SWORD, KW_GRINDSTONE),
-            cobj(TEMPER_SWORD + 3, &[(INGOT, 1)], &[], FIRE_SWORD, KW_GRINDSTONE),
+            cobj(
+                TEMPER_SWORD + 3,
+                &[(INGOT, 1)],
+                &[],
+                FIRE_SWORD,
+                KW_GRINDSTONE,
+            ),
             cobj(TEMPER_CUIRASS, &[(INGOT, 1)], &[], CUIRASS, KW_WORKBENCH),
         ]
         .concat(),
@@ -467,7 +528,10 @@ fn recipes_follow_their_perks_and_components() {
     assert_eq!(rt.item_count(me, g(LEATHER)), 0);
     // 3 × 45^0.65 + 25 through Smithing's use multiplier (1).
     let gained = rt.skill_xp("smithing") - xp;
-    assert!((gained - (3.0 * 45f32.powf(0.65) + 25.0)).abs() < 0.01, "{gained}");
+    assert!(
+        (gained - (3.0 * 45f32.powf(0.65) + 25.0)).abs() < 0.01,
+        "{gained}"
+    );
     // Out of leather: listed (an ingot is carried), not makeable.
     assert!(!rt.has_components(&recipe));
     assert_eq!(rt.craft(&recipe), 0);
@@ -493,7 +557,10 @@ fn improving_follows_the_skill_the_perks_and_fortify_smithing() {
     // The other sword, then no better.
     assert_eq!(rt.temper(&grindstone, g(SWORD)), Some(3));
     assert_eq!(rt.tempered(me, g(SWORD)), vec![3, 3]);
-    assert_eq!(rt.can_temper(&grindstone, g(SWORD)), Err(TemperBlock::Skill));
+    assert_eq!(
+        rt.can_temper(&grindstone, g(SWORD)),
+        Err(TemperBlock::Skill)
+    );
     // Fortify Smithing (SmithingMod) through the skill boost perks is
     // a perk too; here a raw +100% doubles again.
     rt.set_actor_value(me, "smithing", 100.0);
@@ -570,7 +637,10 @@ fn mixing_makes_potions_and_poisons_by_the_formula() {
     }
     assert!(rt.mix_plan(&[g(BLUE)]).is_none(), "one ingredient");
     assert!(rt.mix_plan(&[g(BLUE), g(BLUE)]).is_none(), "the same twice");
-    assert!(rt.mix_plan(&[g(WHEAT), g(NIGHTSHADE)]).is_none(), "nothing shared");
+    assert!(
+        rt.mix_plan(&[g(WHEAT), g(NIGHTSHADE)]).is_none(),
+        "nothing shared"
+    );
     let power = 4.0 * (1.0 + 0.5 * 0.15);
     let plan = rt.mix_plan(&[g(BLUE), g(WHEAT)]).expect("potion");
     assert!(!plan.poison);
@@ -662,6 +732,41 @@ fn disenchanting_teaches_the_base_enchantment() {
     assert_eq!(rt.can_disenchant(g(BOUND)), Err(EnchantBlock::NotEnchanted));
 }
 
+/// A trapped soul stays on the empty gem's stack (one entry per filled
+/// gem): the gem then enchants with it, the plain gems leave the stack
+/// first, and a filled one carries its soul where it goes.
+#[test]
+fn trapped_souls_stay_on_the_gem() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.set_actor_value(me, "enchanting", 15.0);
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    let fire = rt.disenchant(g(FIRE_SWORD)).unwrap();
+    rt.add_item(me, g(PETTY), 3);
+    assert_eq!(rt.soul_in(g(PETTY)), 0);
+    // A level-1 creature's soul is petty.
+    assert_eq!(rt.soul_of(g(CHEST)), (1, false));
+    assert!(rt.trap_soul(me, g(CHEST)));
+    assert_eq!(rt.tempered(me, g(PETTY)), vec![1]);
+    assert_eq!(rt.soul_in(g(PETTY)), 1);
+    assert!(
+        rt.take_crafting_events()
+            .contains(&CraftingEvent::SoulCaptured { gem: g(PETTY) })
+    );
+    // An empty gem goes first; then the filled one, with its soul.
+    rt.transfer(me, g(CHEST), g(PETTY), 1);
+    assert_eq!(rt.tempered(me, g(PETTY)), vec![1]);
+    assert!(rt.tempered(g(CHEST), g(PETTY)).is_empty());
+    rt.add_item(me, g(SWORD), 1);
+    rt.enchant(g(SWORD), &[fire], g(PETTY), 1.0, "").unwrap();
+    assert_eq!(rt.item_count(me, g(PETTY)), 1);
+    assert!(rt.tempered(me, g(PETTY)).is_empty());
+    assert_eq!(rt.soul_in(g(PETTY)), 0);
+    // Two filled, all gems full: no more room.
+    assert!(rt.trap_soul(me, g(CHEST)));
+    assert!(!rt.trap_soul(me, g(CHEST)), "no empty gem left");
+}
+
 #[test]
 fn enchanting_weapons_and_apparel_and_recharging() {
     let mut rt = runtime();
@@ -709,7 +814,11 @@ fn enchanting_weapons_and_apparel_and_recharging() {
     assert_eq!(plan.charge, 250);
     let base_cost = (0.7f32 * 10f32.powf(1.1)).floor();
     let per_hit = sky_runtime::enchanting::charge_per_use(base_cost, 1.0, 15.0);
-    assert!((plan.cost - per_hit).abs() < 1e-3, "{} {per_hit}", plan.cost);
+    assert!(
+        (plan.cost - per_hit).abs() < 1e-3,
+        "{} {per_hit}",
+        plan.cost
+    );
     assert_eq!(plan.uses, (250.0 / per_hit).floor() as u32);
     // Half strength costs less.
     let half = rt

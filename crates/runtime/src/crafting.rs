@@ -17,8 +17,8 @@
 //! - [`CreatedItem`]: the item enchanted, its enchantment, charge, name
 //!   and value.
 //!
-//! [`State::magic_item`] answers for the potions and enchantments, and
-//! [`State::item_info`] for all three, so that the inventory, the menus,
+//! [`Runtime::magic_item`](crate::Runtime::magic_item) answers for the potions and enchantments, and
+//! [`Runtime::item_info`](crate::Runtime::item_info) for all three, so that the inventory, the menus,
 //! drinking, fighting and the barter menu take them as any other.
 //!
 //! # Improvements
@@ -30,6 +30,10 @@
 //! improvement goes with them); the best is the one worn.
 //! TODO(unverified): the game keeps each improved item apart in the
 //! inventory; here a stack shows its best.
+//!
+//! A soul trapped in an empty soul gem is kept the same way, its soul
+//! size (1 petty .. 5 grand) as the level ([`crate::enchanting`]):
+//! soul gems are never improved.
 //!
 //! # Worn enchantments
 //!
@@ -293,6 +297,8 @@ pub(crate) struct CraftingData {
     /// What a crafting perk entry point is asked about now.
     pub(crate) ep: Option<Crafting>,
     events: Vec<CraftingEvent>,
+    /// Changes whenever a form is made or a save restored.
+    revision: u64,
 }
 
 impl CraftingData {
@@ -317,6 +323,7 @@ impl CraftingData {
             ep: _,
             // Messages of the frame the save was made in are not replayed.
             events: _,
+            revision: _,
         } = self;
         CraftingSnapshot {
             known_effects: known_effects.iter().map(|(&k, &v)| (k, v)).collect(),
@@ -361,6 +368,7 @@ impl State {
         c.popped.clear();
         c.ep = None;
         c.events.clear();
+        c.revision += 1;
         // Made forms are never in the load order: their cached reads go.
         let made: Vec<GlobalFormId> = c
             .potions
@@ -384,6 +392,7 @@ impl State {
 
     /// A new id for a form made at play.
     pub(crate) fn new_created_id(&mut self) -> GlobalFormId {
+        self.crafting.revision += 1;
         self.lookups.created += 1;
         GlobalFormId::new(crate::conditions::CREATED_PLUGIN, self.lookups.created)
     }
@@ -478,24 +487,24 @@ impl State {
 
     /// A potion or enchantment made at play, as a magic item.
     pub(crate) fn created_magic_item(&mut self, id: GlobalFormId) -> Option<MagicItem> {
-        let (kind, effects, weapon, cost, charge) =
-            if let Some(p) = self.crafting.potions.get(&id) {
-                let kind = if p.poison {
-                    MagicKind::Poison
-                } else {
-                    MagicKind::Potion
-                };
-                (kind, p.effects.clone(), false, 0.0, 0.0)
+        let (kind, effects, weapon, cost, charge) = if let Some(p) = self.crafting.potions.get(&id)
+        {
+            let kind = if p.poison {
+                MagicKind::Poison
             } else {
-                let e = self.crafting.enchantments.get(&id)?;
-                (
-                    MagicKind::Enchantment,
-                    e.effects.clone(),
-                    e.weapon,
-                    e.cost,
-                    e.charge as f32,
-                )
+                MagicKind::Potion
             };
+            (kind, p.effects.clone(), false, 0.0, 0.0)
+        } else {
+            let e = self.crafting.enchantments.get(&id)?;
+            (
+                MagicKind::Enchantment,
+                e.effects.clone(),
+                e.weapon,
+                e.cost,
+                e.charge as f32,
+            )
+        };
         let mut item = MagicItem::blank(id, kind);
         if kind == MagicKind::Enchantment {
             use sky_records::magic::{casting, delivery};
@@ -824,5 +833,27 @@ impl crate::Runtime {
     }
     pub fn soul_gem(&self, id: GlobalFormId) -> Option<SoulGem> {
         lock(&self.shared).soul_gem(id)
+    }
+    /// Changes whenever a form is made or a save restored.
+    pub fn crafting_revision(&self) -> u64 {
+        lock(&self.shared).crafting.revision
+    }
+    /// Every item made at play.
+    pub fn created_items(&self) -> Vec<CreatedItem> {
+        lock(&self.shared)
+            .crafting
+            .items
+            .values()
+            .cloned()
+            .collect()
+    }
+    /// Every potion made at play.
+    pub fn created_potions(&self) -> Vec<CreatedPotion> {
+        lock(&self.shared)
+            .crafting
+            .potions
+            .values()
+            .cloned()
+            .collect()
     }
 }

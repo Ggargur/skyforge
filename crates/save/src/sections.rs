@@ -1440,7 +1440,9 @@ fn read_effects(r: &mut Reader<'_>) -> Result<Vec<sky_runtime::crafting::Created
         let area = r.u32()?;
         let duration = r.u32()?;
         if !magnitude.is_finite() || magnitude < 0.0 {
-            return Err(Error::Corrupt(format!("an effect of magnitude {magnitude}")));
+            return Err(Error::Corrupt(format!(
+                "an effect of magnitude {magnitude}"
+            )));
         }
         Ok(effect
             .filter(|e| *e != GlobalFormId::NULL)

@@ -56,7 +56,7 @@ pub struct Inventory {
     /// `items` has).
     pub stolen: BTreeMap<GlobalFormId, u32>,
     /// The quality level of the best improved item of a stack
-    /// ([`crate::smithing`]); filled by [`State::inventory`], saved
+    /// ([`crate::smithing`]); filled by [`Runtime::inventory`](crate::Runtime::inventory), saved
     /// with crafting.
     pub tempered: BTreeMap<GlobalFormId, u16>,
 }

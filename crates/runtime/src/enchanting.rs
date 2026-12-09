@@ -59,8 +59,13 @@
 //! gem of the caster's that holds its soul: by level petty below
 //! `iLesserSoulActorLevel` (4), lesser below 16, common below 28,
 //! greater below 38, else grand. People (`ActorTypeNPC`) have grand
-//! black souls, which only black soul gems hold. The empty gem becomes
-//! its filled form (`NAM0`).
+//! black souls, which only black soul gems hold. The soul is kept on
+//! the gem's stack, as the game keeps it on the inventory entry (no
+//! vanilla empty gem names a filled form): by holder and form, one
+//! entry per filled gem, with the improvements
+//! ([`crate::crafting`]), so that a filled gem moves, is saved and is
+//! used up the same way. A gem filled in the load order (`SoulGemPettyFilled`)
+//! holds its record's soul.
 //! TODO(unverified): that a creature's soul goes to a black soul gem
 //! only when no other fits.
 
@@ -71,8 +76,8 @@ use sky_records::perk::entry_point as ep;
 use sky_world::items::ItemType;
 
 use crate::crafting::{
-    CraftingEvent, CreatedEffect, CreatedEnchantment, CreatedItem, ENCHANTING,
-    KW_ACTOR_TYPE_NPC, MAX_CREATED, SOUL_CHARGE, SoulGem,
+    CraftingEvent, CreatedEffect, CreatedEnchantment, CreatedItem, ENCHANTING, KW_ACTOR_TYPE_NPC,
+    MAX_CREATED, SOUL_CHARGE, SoulGem,
 };
 use crate::inventory::Move;
 use crate::magic::ItemEffect;
@@ -190,9 +195,9 @@ impl State {
         };
         // A staff's or a made enchantment teaches nothing.
         if self.crafting.items.contains_key(&item)
-            || self.item_info(item).is_none_or(|i| {
-                !matches!(i.kind, ItemType::Weapon | ItemType::Armor)
-            })
+            || self
+                .item_info(item)
+                .is_none_or(|i| !matches!(i.kind, ItemType::Weapon | ItemType::Armor))
             || self.magic_item(ench).is_some_and(|m| m.staff)
             || self.disallowed(item)
         {
@@ -234,9 +239,7 @@ impl State {
             return false;
         };
         match info.kind {
-            ItemType::Weapon => {
-                weapon && !self.magic_item(ench).is_some_and(|m| m.staff)
-            }
+            ItemType::Weapon => weapon && !self.magic_item(ench).is_some_and(|m| m.staff),
             ItemType::Armor => {
                 if weapon {
                     return false;
@@ -255,10 +258,18 @@ impl State {
         }
     }
 
-    /// The soul in `gem` (1 petty .. 5 grand; a black soul is grand); 0
-    /// for none or not a gem.
+    /// The best soul in the player's `gem`s (1 petty .. 5 grand; a
+    /// black soul is grand): the record's, or one trapped in an empty
+    /// gem; 0 for none or not a gem.
     pub fn soul_in(&mut self, gem: GlobalFormId) -> u8 {
-        self.soul_gem(gem).map_or(0, |g| g.soul.min(5))
+        let Some(g) = self.soul_gem(gem) else {
+            return 0;
+        };
+        if g.soul > 0 {
+            return g.soul.min(5);
+        }
+        let trapped = self.best_temper(self.player, gem);
+        u8::try_from(trapped.min(5)).unwrap_or(0)
     }
 
     /// How many enchantments one item may take.
@@ -378,9 +389,26 @@ impl State {
         })
     }
 
-    /// Uses up `gem` (a reusable one empties).
+    /// Uses up `gem` (a reusable one empties): its best trapped soul,
+    /// else one filled in the load order.
     fn spend_gem(&mut self, holder: GlobalFormId, gem: GlobalFormId) {
         let g = self.soul_gem(gem);
+        if g.is_some_and(|g| g.soul == 0) {
+            let reusable = g.is_some_and(|g| g.reusable);
+            if let Some(list) = self.crafting.tempered.get_mut(&(holder, gem))
+                && !list.is_empty()
+            {
+                list.remove(0);
+                if list.is_empty() {
+                    self.crafting.tempered.remove(&(holder, gem));
+                }
+            }
+            if !reusable {
+                self.take(holder, gem, 1, Move::default());
+                self.crafting.popped.clear();
+            }
+            return;
+        }
         self.take(holder, gem, 1, Move::default());
         self.crafting.popped.clear();
         if let Some(SoulGem {
@@ -436,7 +464,7 @@ impl State {
                 enchantment: ench,
                 charge: plan.charge,
                 name: name.chars().take(256).collect(),
-                value: base_value.saturating_add(worth.max(0.0).min(1e9) as i32),
+                value: base_value.saturating_add(worth.clamp(0.0, 1e9) as i32),
             },
         );
         // The improvement stays with the item.
@@ -527,7 +555,9 @@ impl State {
         (size.min(5), false)
     }
 
-    /// `actor` died: a Soul Trap effect on it fills a gem of its caster.
+    /// `actor` died: an effect of the Soul Trap archetype on it fills a
+    /// gem of its caster (vanilla's own Soul Trap is a script effect
+    /// that calls [`State::trap_soul`]).
     pub(crate) fn soul_trap(&mut self, actor: GlobalFormId) {
         let casters: Vec<GlobalFormId> = self
             .active_effects(actor)
@@ -541,17 +571,24 @@ impl State {
             })
             .map(|(_, c)| c)
             .collect();
-        let Some(&caster) = casters.first() else {
-            return;
-        };
-        let (size, black) = self.soul_of(actor);
+        if let Some(&caster) = casters.first() {
+            self.trap_soul(caster, actor);
+        }
+    }
+
+    /// `Actor.TrapSoul`: `caster` traps the soul of `victim` in the
+    /// smallest empty gem it carries that holds it; whether one did.
+    pub fn trap_soul(&mut self, caster: GlobalFormId, victim: GlobalFormId) -> bool {
+        let (size, black) = self.soul_of(victim);
         let inv = self.inventory(caster);
         let mut best: Option<(bool, u8, SoulGem)> = None;
         for &f in inv.items.keys() {
             let Some(g) = self.soul_gem(f) else {
                 continue;
             };
-            if g.soul != 0 || g.capacity < size || g.linked.is_none() || (black && !g.black) {
+            let filled = self.tempered(caster, f).len();
+            let empty = inv.items[&f] as usize > filled;
+            if g.soul != 0 || !empty || g.capacity < size || (black && !g.black) {
                 continue;
             }
             // Smallest first, black gems last for creatures.
@@ -561,17 +598,13 @@ impl State {
             }
         }
         let Some((_, _, gem)) = best else {
-            return;
+            return false;
         };
-        let Some(filled) = gem.linked else {
-            return;
-        };
-        self.take(caster, gem.id, 1, Move::default());
-        self.crafting.popped.clear();
-        self.give(caster, filled, 1, Move::default());
+        self.add_temper(caster, gem.id, u16::from(size));
         if caster == self.player {
-            self.crafting_event(CraftingEvent::SoulCaptured { gem: filled });
+            self.crafting_event(CraftingEvent::SoulCaptured { gem: gem.id });
         }
+        true
     }
 }
 
@@ -628,6 +661,14 @@ impl crate::Runtime {
     /// `State::recharge`.
     pub fn recharge(&mut self, weapon: GlobalFormId, gem: GlobalFormId) -> Option<f32> {
         lock(&self.shared).recharge(weapon, gem)
+    }
+    /// `State::soul_of`.
+    pub fn soul_of(&self, actor: GlobalFormId) -> (u8, bool) {
+        lock(&self.shared).soul_of(actor)
+    }
+    /// `State::trap_soul`.
+    pub fn trap_soul(&mut self, caster: GlobalFormId, victim: GlobalFormId) -> bool {
+        lock(&self.shared).trap_soul(caster, victim)
     }
 }
 

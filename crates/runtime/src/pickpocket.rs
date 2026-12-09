@@ -249,7 +249,8 @@ impl State {
         } else {
             0
         };
-        let weight = self.item_info(t.form)
+        let weight = self
+            .item_info(t.form)
             .map_or(0.0, |i| i.weight.max(0.0) * t.count as f32);
         let base = s.base_chance(skill, target, gold, weight, t.detected);
         let tabs = [Some(t.victim), Some(t.form)];
@@ -297,7 +298,8 @@ impl State {
         }
         if t.placing {
             let moved = self.transfer(player, t.victim, t.form, t.count);
-            let poison = self.item_info(t.form)
+            let poison = self
+                .item_info(t.form)
                 .is_some_and(|i| i.kind == sky_world::items::ItemType::Poison);
             let tabs = [Some(t.victim), Some(t.form)];
             if poison

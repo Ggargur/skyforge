@@ -54,8 +54,7 @@ use std::sync::Arc;
 use sky_conditions::Crafting;
 use sky_loadorder::GlobalFormId;
 use sky_records::magic::{
-    MGEF_NO_DURATION, MGEF_NO_MAGNITUDE, MGEF_POWER_AFFECTS_DURATION,
-    MGEF_POWER_AFFECTS_MAGNITUDE,
+    MGEF_NO_DURATION, MGEF_NO_MAGNITUDE, MGEF_POWER_AFFECTS_DURATION, MGEF_POWER_AFFECTS_MAGNITUDE,
 };
 use sky_records::perk::entry_point as ep;
 
@@ -208,16 +207,19 @@ impl State {
                     .iter()
                     .flat_map(|o| o.effects.iter().filter(|x| x.effect == e.effect))
                     .max_by(|a, b| {
-                        effect_cost(&def, a.magnitude, a.duration)
-                            .total_cmp(&effect_cost(&def, b.magnitude, b.duration))
+                        effect_cost(&def, a.magnitude, a.duration).total_cmp(&effect_cost(
+                            &def,
+                            b.magnitude,
+                            b.duration,
+                        ))
                     })?;
                 shared.push((def, best.magnitude, best.area, best.duration));
             }
         }
         // The costliest names it and decides potion or poison.
-        let first = shared.iter().max_by(|a, b| {
-            effect_cost(&a.0, a.1, a.3).total_cmp(&effect_cost(&b.0, b.1, b.3))
-        })?;
+        let first = shared
+            .iter()
+            .max_by(|a, b| effect_cost(&a.0, a.1, a.3).total_cmp(&effect_cost(&b.0, b.1, b.3)))?;
         let (name_effect, poison) = (first.0.id, first.0.hostile());
         let pure = self.crafting_perk(ep::PURIFY_ALCHEMY_INGREDIENTS, 0.0, None, None) > 0.0;
         if pure {
@@ -239,7 +241,11 @@ impl State {
                         poison,
                     }),
                 );
-            let power = if power.is_finite() { power.max(0.0) } else { 0.0 };
+            let power = if power.is_finite() {
+                power.max(0.0)
+            } else {
+                0.0
+            };
             let magnitude = if def.flags & MGEF_NO_MAGNITUDE != 0 {
                 0.0
             } else if def.flags & MGEF_POWER_AFFECTS_MAGNITUDE != 0 {
@@ -304,7 +310,9 @@ impl State {
         }
         self.crafting.popped.clear();
         let id = match self.crafting.potions.values().find(|c| {
-            c.poison == plan.poison && c.effects == plan.effects && c.name_effect == plan.name_effect
+            c.poison == plan.poison
+                && c.effects == plan.effects
+                && c.name_effect == plan.name_effect
         }) {
             Some(c) => c.id,
             None => {
