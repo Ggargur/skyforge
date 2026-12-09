@@ -81,7 +81,7 @@ Parsed and mapped: ball and socket, hinge, limited hinge, ragdoll, prismatic,
 stiff spring, ball chain, and the malleable and breakable wrappers. A
 breakable joint is removed past its threshold.
 
-Skinned constrained models and ragdoll corpses are not simulated (#95, #90).
+Skinned constrained models are not simulated (#95). Dead actors become ragdolls (see [Combat](combat.md#ragdolls)); pre-placed corpses keep a fixed pose (#90).
 
 ## Triggers
 

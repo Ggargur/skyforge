@@ -133,7 +133,7 @@ fn fight(data: &Path) -> Fight {
         ],
     );
     let block = [0, 1, 2, 3, 4].map(|i| gmst[i].expect("GMST"));
-    // The player's level is fixed at 1 (#103), so the leveled bandit is
+    // The player's level is fixed at 1 (#156), so the leveled bandit is
     // level 1 with 35 health against a level 8 guard with 252: it falls to
     // two power attacks before it can swing. Tougher (as `ModActorValue`
     // makes it), it lasts long enough to fight back.

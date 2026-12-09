@@ -1,8 +1,9 @@
 # Combat
 
 Combat so far: actor values, weapons and armor, melee, blocking with weapon
-or shield, bashes, bows and crossbows, the player's gear and death, difficulty
-and a simple brain. Spells, enchantments and staves are in [Magic](magic.md).
+or shield, bashes, bows and crossbows, dual wielding, the player's gear and
+death, difficulty, a brain shaped by each NPC's combat style, killmoves and
+ragdolls. Spells, enchantments and staves are in [Magic](magic.md).
 Perks, detection, sneak attacks and crime are in
 [Perks, stealth and crime](perks-and-crime.md).
 
@@ -16,14 +17,17 @@ files and the game settings in the load order (`GMST`).
 |---|---|
 | R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
 | T | Power attack |
-| Q (hold) | Block. R while blocking is a bash |
+| Q (hold) | Block. R while blocking is a bash. With a weapon in each hand, Q attacks with the left |
+| G | With a weapon in each hand: swing both |
+| B | With a weapon in each hand: the dual power attack |
 | X | Change to the next weapon carried, then bare hands |
 | Z | Put the next spell known in the right hand. See [Magic](magic.md) |
 | Left Ctrl | Start or stop sneaking. See [Perks, stealth and crime](perks-and-crime.md) |
 | E on a body | Take back the arrows stuck in it |
 
-There is no inventory menu yet. `--give EDID[:N]` and `--equip EDID` put gear
-on the player at the start, and `--difficulty` sets the difficulty. See
+There is no inventory menu yet. `--give EDID[:N]`, `--equip EDID` and
+`--equip-left EDID` put gear on the player at the start, and `--difficulty`
+sets the difficulty. See
 [Getting started](getting-started.md#fights).
 
 ## Base stats
@@ -64,14 +68,37 @@ equipped forms. It is saved with the game (see [Saves](saves.md)). What an
 item is, and what equipping it takes off, comes from the records:
 
 - a weapon replaces the weapon in hand; one held in both hands (two-handed,
-  bow, crossbow) also takes off the shield;
-- a shield takes off a weapon held in both hands;
+  bow, crossbow) also takes off the shield and the left hand's weapon;
+- a one-handed weapon equipped in the left hand takes the shield's place
+  (and a weapon held in both hands); anything else cannot go there. The
+  same weapon goes in both hands only when two are carried;
+- a shield takes off a weapon held in both hands and the left hand's
+  weapon;
 - armor takes off whatever covers one of its biped slots;
 - ammunition replaces the ammunition equipped.
 
 The gear the player fights with is worked out from the equipped forms, again
-after every load. The Papyrus item natives (`AddItem`, `EquipItem`, ...) are
+after every load. Which hand holds what is saved too. The Papyrus item natives (`AddItem`, `EquipItem`, ...) are
 not bound to it yet.
+
+## Dual wielding
+
+With a one-handed weapon in each hand an actor attacks with the right, the
+left or both. Each attack is the event the race's attack data (`ATKD`/`ATKE`)
+names: `attackStart`, `attackStartLeftHand`, `attackStartDualWield` and the
+power attacks `attackPowerStartInPlace`,
+`attackPowerStartInPlaceLeftHand` and `attackPowerStartDualWield`. The `ATKD`
+gives the damage multiplier (2 for a power attack, 1.5 for each weapon of the
+dual power attack), the stamina multiplier and the attack type keyword that
+`IsAttackType` tests. Dual Savagery asks for the dual power attack's.
+A swing sets the graph's `weaponSpeedMult` and `leftWeaponSpeedMult` from
+the actor values that Dual Flurry raises.
+
+An NPC holds a second weapon when its combat style allows dual wielding (the
+`CSTY` `DATA` flag): the best other one-handed weapon it carries, or a second
+copy of the first. It swings the right, the left or both (40/40/20, not
+documented), and a power attack is the dual power attack.
+`GetEquippedItemType` and `GetEquippedWeapon` read the left hand as well.
 
 ## Damage
 
@@ -150,6 +177,70 @@ The animations are the behavior graph's own: `blockStart`/`blockStop` and
 `attackRelease` for a bow. The bow hangs from the back and is held in the
 left hand.
 
+## Combat styles
+
+Each NPC fights by the combat style (`CSTY`) of its base or class. The
+fields are documented (CK wiki "CombatStyle", UESP), but how the engine uses
+them is not, so each one scales the brain's own rhythm. The default style
+(offensive and defensive 0.5, every melee multiplier 1) fights exactly as an
+NPC without one.
+
+| Field | What it changes |
+|---|---|
+| Offensive | The pause between attacks, by 0.5 / offensive. Group offensive divides it again while an ally fights the same foe |
+| Defensive | The chance to block a swing, by defensive / 0.5 |
+| Power attack (staggered, blocking) | The power attack chance against such a foe |
+| Attack staggered | A staggered foe cuts the pause short |
+| Bash, bash attack, bash power attack | The bash chance, for the swing it answers |
+| Circle, fallback | Between attacks it circles its foe or falls back |
+| Flank distance (flanking flag) | With an ally on the same foe it comes from the side |
+| Stalk time | Seconds it stays out of reach before it first closes in |
+| Dueling (flag) | Circles twice as often and never flanks |
+| Melee, ranged | The distances it changes weapon at |
+| Avoid threat | The chance it sidesteps a drawn bow or a charged spell |
+
+An NPC flees by its `Confidence`; the style has no flee field. Every mapping
+here is unverified.
+
+## Killmoves
+
+A killmove is not hard-coded. The attack's action (`ActionRightAttack`,
+`ActionRightPowerAttack`, `ActionDualAttack`, ...) is the root of the idle
+tree, and its killmove nodes name a paired event (`pa_KillMoveShortB`,
+`pa_KillMove1HMDecap`, ...). The fight answers the conditions only it knows:
+
+- `ShouldAttackKill`: the blow would kill.
+- `IsLastHostileActor`: no other living actor fights the attacker within
+  2048 units. The vanilla tree asks it only of the player's victims, so the
+  player gets no killmove while other enemies are near.
+- `GetRelativeAngle` and `GetTargetHeight`: the two face each other on level
+  ground.
+- `GetPairedAnimation`, `IsWeaponMagicOut`, `GetAttackState`, `IsStaggered`.
+
+The runtime answers the rest: keywords (an actor has its race's, such as
+`ActorTypeNPC`), perks, the `KillMove` and `DecapitationChance` globals,
+`GetRandomPercent` and the weapon types. A decapitation needs Savage Strike
+or Devastating Blow and a roll under `DecapitationChance` (40), as the tree
+asks.
+
+A killmove puts the victim 70 units in front of the attacker, facing it, and
+holds both. It sends the event and kills the victim with the attacker's
+weapon after 2.5 s. Each actor plays one killmove at a time, and the player
+cannot swing during one.
+
+## Ragdolls
+
+A dead actor becomes a ragdoll. Its bodies and joints come from the
+skeleton's collision: the human `skeleton.nif` has 18 `bhkRigidBody` bones
+and 17 ragdoll and limited hinge constraints. A skeleton without them gets a
+chain of capsules along its spine and limbs. The bodies collide with the
+world but not with one another or with the actors' capsules. They fall from
+the rest pose and the drawn skeleton follows them until they sleep. A corpse
+stays lootable where it lies.
+
+The pose is not saved: after a load the corpse falls again from where the
+actor stood.
+
 ## The player's death
 
 The player is not essential: at 0 health it dies. It can no longer move, act
@@ -192,6 +283,28 @@ The player's arrow covers 3006 units in 0.82 s. The guard's graph plays
 the player in three blows and then leaves combat.
 
 All 54 `AMMO` and 236 `PROJ` records of the vanilla masters decode.
+
+The guard and the bandit fight by their combat styles. The guard's has
+offensive 0.5 and defensive 0.24, the bandit's offensive 0.32 and defensive
+0.11. Both circle (0.73) and fall back (0.42), and each style's tactics match
+its numbers. In a two-minute fight there were 35 blows, both ways, and one of
+them died.
+
+The bandit's sword on the guard (an `ActorTypeNPC`) picks from the vanilla
+tree only the short-blade killmoves under `KillMoveShortBlade00`:
+`pa_KillMoveShortB`, `pa_KillMoveShortD`, `pa_KillMoveD`, `pa_KillMoveI`,
+`pa_KillMove1HMStabUpFace` and the others. It never picks a decapitation
+without the perk, and picks nothing for a blow that would not kill.
+
+In the viewer, Jenassa (a dual-wielding hireling in the Drunken Huntsman)
+fights with a sword and a dagger. The player's battleaxe kills her with
+`pa_KillMove2HWChopKick`, and she falls as a ragdoll:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --difficulty novice --equip DaedricBattleaxe --meet-ref e1ba9 \
+  --act 60:meet --act 62:provoke --act 70:draw --act 120:power ...
+```
 
 Cost: two melee fighters take 0.004 ms per AI tick on average, an archer and
 its arrows 0.002 ms. Game settings are read once, never in a frame.
