@@ -160,6 +160,7 @@ struct Mock {
     trespassing: HashSet<GlobalFormId>,
     alarmed: HashSet<GlobalFormId>,
     can_pay: HashSet<GlobalFormId>,
+    furniture: HashMap<GlobalFormId, FurnitureUse>,
 }
 
 impl Queries for Mock {
@@ -313,6 +314,9 @@ impl Queries for Mock {
     }
     fn can_pay_crime_gold(&mut self, a: GlobalFormId) -> bool {
         self.can_pay.contains(&a)
+    }
+    fn furniture_use(&mut self, a: GlobalFormId) -> Option<FurnitureUse> {
+        self.furniture.get(&a).copied()
     }
     fn base_actor_value(&mut self, a: GlobalFormId, v: i32) -> Option<f32> {
         self.base_values.get(&(a, v)).copied()
@@ -831,4 +835,81 @@ fn strict_evaluation_fails_unknown_functions() {
     assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&1));
     e.set_strict(false);
     assert!(e.evaluate(&conds, Subjects::default(), &mut m));
+}
+
+/// An evaluator told what unknown functions read compares that value
+/// instead of passing or failing: the idle tree reads them as 0 (the
+/// actor is not jumping, carrying or swimming).
+#[test]
+fn unknown_functions_can_read_a_value() {
+    let mut m = Mock::default();
+    let mut e = Evaluator::new();
+    e.set_unknown_value(Some(0.0));
+    assert!(e.evaluate(&[c(0, EQ, 0.0).build()], Subjects::default(), &mut m));
+    assert!(!e.evaluate(&[c(0, EQ, 1.0).build()], Subjects::default(), &mut m));
+    assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&2));
+    e.set_unknown_value(None);
+    assert!(e.evaluate(&[c(0, EQ, 1.0).build()], Subjects::default(), &mut m));
+}
+
+/// The furniture functions the idle tree asks: what the subject's
+/// furniture is for, the side it gets in from, how far it is in sitting
+/// down, and whether it gets in or out at once. Without furniture they
+/// are 0; a game that does not say is unknown (passes, counted).
+#[test]
+fn furniture_functions() {
+    let mut m = Mock::default();
+    let a = Some(ACTOR);
+    // IsFurnitureAnimType, IsFurnitureEntryType, GetSitting,
+    // IsEnteringInteractionQuick, IsExitingInteractionQuick.
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    let subjects = Subjects::subject(Some(g(ACTOR)));
+    assert!(!e.evaluate(&[c(613, EQ, 1.0).p1(1).build()], subjects, &mut m));
+    assert_eq!(e.unknown_functions().get("IsFurnitureAnimType"), Some(&1));
+    m.furniture.insert(
+        g(ACTOR),
+        FurnitureUse {
+            anim_type: 1,
+            entry_type: 0x80000,
+            sitting: 2,
+            quick: false,
+        },
+    );
+    assert!(eval(
+        &mut m,
+        a,
+        &[c(613, EQ, 1.0).p1(1), c(613, EQ, 0.0).p1(2)]
+    ));
+    assert!(eval(
+        &mut m,
+        a,
+        &[c(614, EQ, 1.0).p1(0x80000), c(614, EQ, 0.0).p1(0x10000)]
+    ));
+    assert!(eval(
+        &mut m,
+        a,
+        &[c(159, EQ, 2.0), c(631, EQ, 0.0), c(703, EQ, 0.0)]
+    ));
+    // Getting up: GetSitting 3 to 4.
+    m.furniture.get_mut(&g(ACTOR)).expect("seat").sitting = 4;
+    assert!(eval(&mut m, a, &[c(159, GE, 3.0), c(159, 0xA0, 4.0)]));
+    m.furniture.get_mut(&g(ACTOR)).expect("seat").quick = true;
+    assert!(eval(&mut m, a, &[c(631, EQ, 1.0), c(703, EQ, 1.0)]));
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    let conds = [
+        c(613, EQ, 1.0).p1(1).build(),
+        c(614, EQ, 1.0).p1(0x80000).build(),
+        c(159, EQ, 4.0).build(),
+        c(631, EQ, 1.0).build(),
+        c(703, EQ, 1.0).build(),
+    ];
+    assert!(e.evaluate(&conds, subjects, &mut m));
+    assert!(e.unknown_functions().is_empty());
+    // A bed: GetSleeping says how far, GetSitting is 0.
+    m.furniture.get_mut(&g(ACTOR)).expect("bed").anim_type = 2;
+    assert!(eval(&mut m, a, &[c(49, EQ, 4.0), c(159, EQ, 0.0)]));
+    m.furniture.get_mut(&g(ACTOR)).expect("bed").anim_type = 1;
+    assert!(eval(&mut m, a, &[c(49, EQ, 0.0), c(159, EQ, 4.0)]));
 }
