@@ -234,6 +234,7 @@ fn fake_block(b: LodBlock) -> LoadedLod {
             kind: LodKind::Terrain,
             shapes: vec![shape],
             water,
+            trees: None,
         }],
         errors: Vec::new(),
     }
@@ -399,6 +400,7 @@ fn keys_do_not_collide() {
     for b in blocks {
         assert!(keys.insert(mesh_key(b, LodKind::Terrain)));
         assert!(keys.insert(mesh_key(b, LodKind::Objects)));
+        assert!(keys.insert(mesh_key(b, LodKind::Trees)));
         for i in [0, 1, 999] {
             let k = water_key(b, i);
             assert!(keys.insert(k));
@@ -408,4 +410,97 @@ fn keys_do_not_collide() {
             }
         }
     }
+}
+
+fn tree_list(types: &[(i32, f32, f32)]) -> Vec<u8> {
+    let mut b = (types.len() as i32).to_le_bytes().to_vec();
+    for (i, w, h) in types {
+        b.extend(i.to_le_bytes());
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        for v in [0.0f32, 0.0, 0.5, 0.5] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend(0u32.to_le_bytes());
+    }
+    b
+}
+
+fn tree_block(trees: &[(i32, [f32; 3])]) -> Vec<u8> {
+    let mut b = (trees.len() as i32).to_le_bytes().to_vec();
+    for (kind, p) in trees {
+        b.extend(kind.to_le_bytes());
+        b.extend(1i32.to_le_bytes());
+        for v in p.iter().chain(&[0.0, 1.0]) {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend([0; 12]);
+    }
+    b
+}
+
+/// Generated LOD (xLODGen, DynDOLOD) ships loose files over the archives:
+/// tree LOD loads from them, a broken block is a failure and not a crash,
+/// and a tree of a type the list lacks is left out.
+#[test]
+fn tree_lod_loads_from_loose_files() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let trees = dir.path().join("meshes/terrain/test/trees");
+    std::fs::create_dir_all(&trees).expect("mkdir");
+    std::fs::write(
+        trees.join("test.lst"),
+        tree_list(&[(0, 300.0, 900.0), (3, 500.0, 1500.0)]),
+    )
+    .expect("lst");
+    std::fs::write(
+        trees.join("test.4.0.0.btt"),
+        tree_block(&[
+            (0, [100.0, 100.0, 50.0]),
+            (9, [200.0, 100.0, 50.0]),
+            (3, [5000.0, 9000.0, 70.0]),
+        ]),
+    )
+    .expect("btt");
+    std::fs::write(trees.join("test.4.4.0.btt"), [1, 0, 0, 0, 7]).expect("btt");
+    let vfs = Vfs::builder().loose_dir(dir.path()).build().expect("vfs");
+
+    let l = load_block(&vfs, "Test", LodBlock::new(4, 0, 0));
+    assert!(l.errors.is_empty(), "{:?}", l.errors);
+    assert_eq!(l.meshes.len(), 1);
+    let m = &l.meshes[0];
+    assert_eq!(m.kind, LodKind::Trees);
+    let t = m.trees.as_ref().expect("trees");
+    assert_eq!(t.atlas, "textures/terrain/test/trees/testtreelod.dds");
+    assert_eq!(t.instances.len(), 2, "type 9 is not in the list");
+    assert_eq!(t.instances[1].size, [500.0, 1500.0]);
+    assert_eq!(m.texture_paths(), vec![t.atlas.clone()]);
+
+    let broken = load_block(&vfs, "Test", LodBlock::new(4, 4, 0));
+    assert!(broken.meshes.is_empty());
+    assert_eq!(broken.errors.len(), 1, "{:?}", broken.errors);
+    assert!(
+        load_block(&vfs, "Test", LodBlock::new(4, 8, 0))
+            .meshes
+            .is_empty()
+    );
+
+    // The stream reads the list once and shows the trees with the block.
+    let vfs = Arc::new(vfs);
+    let settings = LodSettings {
+        south_west: (0, 0),
+        stride: 8,
+        min_level: 4,
+        max_level: 8,
+    };
+    let mut s = LodStream::new(vfs, "Test", settings, None, LodConfig::default(), 1);
+    let mut sink = FakeSink::default();
+    settle(
+        &mut s,
+        &mut sink,
+        Vec3::new(100.0, 100.0, 0.0),
+        &HashSet::new(),
+    );
+    let key = mesh_key(LodBlock::new(4, 0, 0), LodKind::Trees);
+    assert_eq!(sink.meshes.get(&key), Some(&true));
+    assert_eq!(s.failures().len(), 1, "the broken block");
 }

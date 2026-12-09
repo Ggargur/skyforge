@@ -27,7 +27,7 @@ mod terrain;
 #[path = "water_gpu.rs"]
 mod water_pass;
 pub use grass_pass::{GrassId, GrassStats, grass_shader_source};
-pub use lod_pass::{LodId, LodMaskUniform, lod_shader_source};
+pub use lod_pass::{LodId, LodMaskUniform, LodStats, TreeLodId, lod_shader_source};
 pub use precipitation_pass::{PRECIPITATION_SLOTS, precipitation_shader_source};
 pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
@@ -1015,6 +1015,7 @@ impl Renderer {
         if self.lod.live() {
             self.lod.ensure_pipeline(&self.device, self.color_format);
         }
+        self.lod.prepare(&camera.view_projection(aspect));
         if self.terrain.live() {
             self.terrain
                 .ensure_pipeline(&self.device, self.color_format);

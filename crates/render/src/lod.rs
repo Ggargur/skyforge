@@ -33,6 +33,7 @@ use std::ops::Range;
 use glam::{Mat4, Vec2, Vec3};
 use sky_nif::{Block, Mesh, Nif, SegmentData, TriShapeKind};
 
+use crate::lod_trees::TreeBillboards;
 use crate::mesh::{Aabb, PackedMesh, pack_mesh};
 use crate::{Material, Result};
 
@@ -185,6 +186,8 @@ pub enum LodKind {
     Terrain,
     /// `.bto`: shapes carry their own world transform.
     Objects,
+    /// `.btt`: tree billboards (see [`crate::lod_trees`]).
+    Trees,
 }
 
 /// One drawable LOD shape in world space.
@@ -255,24 +258,44 @@ pub struct LodMesh {
     pub kind: LodKind,
     pub shapes: Vec<LodShape>,
     pub water: Vec<LodWater>,
+    /// Tree billboards (`.btt` only).
+    pub trees: Option<TreeBillboards>,
 }
 
 impl LodMesh {
-    /// Every texture the shapes bind (deduplicated).
+    /// The tree billboards of `block`.
+    pub fn trees(block: LodBlock, trees: TreeBillboards) -> LodMesh {
+        LodMesh {
+            block,
+            kind: LodKind::Trees,
+            shapes: Vec::new(),
+            water: Vec::new(),
+            trees: Some(trees),
+        }
+    }
+
+    /// Nothing to draw (water aside).
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty() && self.trees.is_none()
+    }
+
+    /// Every texture the shapes and trees bind (deduplicated).
     pub fn texture_paths(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .shapes
             .iter()
             .flat_map(|s| s.diffuse.iter().chain(&s.normal).cloned())
+            .chain(self.trees.iter().map(|t| t.atlas.clone()))
             .collect();
         v.sort_unstable();
         v.dedup();
         v
     }
 
-    /// Vertex and index bytes on the GPU.
+    /// Vertex, index and instance bytes on the GPU.
     pub fn gpu_bytes(&self) -> u64 {
-        self.shapes.iter().map(|s| s.mesh.gpu_bytes()).sum()
+        self.shapes.iter().map(|s| s.mesh.gpu_bytes()).sum::<u64>()
+            + self.trees.as_ref().map_or(0, TreeBillboards::gpu_bytes)
     }
 }
 
@@ -317,13 +340,14 @@ pub fn parse_lod(bytes: &[u8], kind: LodKind, block: LodBlock) -> Result<LodMesh
 pub fn build_lod(shapes: Vec<SourceShape>, kind: LodKind, block: LodBlock) -> Result<LodMesh> {
     let offset = match kind {
         LodKind::Terrain => block.origin().extend(0.0),
-        LodKind::Objects => Vec3::ZERO,
+        LodKind::Objects | LodKind::Trees => Vec3::ZERO,
     };
     let mut out = LodMesh {
         block,
         kind,
         shapes: Vec::new(),
         water: Vec::new(),
+        trees: None,
     };
     for s in shapes {
         let xf = Mat4::from_translation(offset) * crate::mesh::transform_to_mat4(&s.mesh.transform);

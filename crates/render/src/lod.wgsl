@@ -132,3 +132,69 @@ fn fs_lod(in: LodOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let albedo = base.rgb * in.color;
     return vec4<f32>(apply_fog(albedo * max(light, vec3<f32>(0.0)), in.world), 1.0);
 }
+
+// Tree LOD: one camera-facing quad per instance, standing on its base and
+// turned about z only. Six vertices per instance, no vertex buffer.
+struct TreeIn {
+    @location(0) position: vec3<f32>,
+    // Width and height (game units).
+    @location(1) size: vec2<f32>,
+    // Atlas rectangle: u min, v min (top), u max, v max (bottom).
+    @location(2) uv: vec4<f32>,
+};
+
+struct TreeOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    // Horizontal direction from the tree to the eye.
+    @location(2) facing: vec2<f32>,
+};
+
+@vertex
+fn vs_tree(@builtin(vertex_index) vi: u32, t: TreeIn) -> TreeOut {
+    var o: TreeOut;
+    // Trees of cells drawn at full detail are drawn by those cells.
+    if cell_loaded(t.position.xy) {
+        o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+        return o;
+    }
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    );
+    let c = corners[vi % 6u];
+    var to_eye = frame.eye.xy - t.position.xy;
+    let len = length(to_eye);
+    if len > 0.001 {
+        to_eye = to_eye / len;
+    } else {
+        to_eye = vec2<f32>(0.0, -1.0);
+    }
+    let right = vec3<f32>(-to_eye.y, to_eye.x, 0.0);
+    let p = t.position + right * ((c.x - 0.5) * t.size.x) + vec3<f32>(0.0, 0.0, c.y * t.size.y);
+    o.clip = frame.view_proj * vec4<f32>(p, 1.0);
+    o.world = p;
+    o.uv = vec2<f32>(mix(t.uv.x, t.uv.z, c.x), mix(t.uv.w, t.uv.y, c.y));
+    o.facing = to_eye;
+    return o;
+}
+
+@fragment
+fn fs_tree(in: TreeOut) -> @location(0) vec4<f32> {
+    let base = textureSample(t_diffuse, s_lod, in.uv);
+    // Mips average the leaves' alpha toward the background's: scale alpha
+    // up with the mip level so distant trees keep their outline.
+    let texel = in.uv * vec2<f32>(textureDimensions(t_diffuse));
+    let footprint = max(length(dpdx(texel)), length(dpdy(texel)));
+    let mip = max(log2(max(footprint, 1e-6)), 0.0);
+    let alpha = base.a * (1.0 + mip * 0.25);
+    if alpha < shape.params.x {
+        discard;
+    }
+    // A rounded crown: the normal leans from up toward the viewer.
+    let n = normalize(vec3<f32>(in.facing * 0.7, 1.0));
+    var light = ambient_light(n);
+    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0);
+    return vec4<f32>(apply_fog(base.rgb * max(light, vec3<f32>(0.0)), in.world), 1.0);
+}

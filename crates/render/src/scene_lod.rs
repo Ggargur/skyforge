@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use super::{Res, Scene};
 use crate::cache::AssetState;
-use crate::gpu::{LodId, LodMaskUniform, Renderer};
+use crate::gpu::{LodId, LodMaskUniform, Renderer, TreeLodId};
 use crate::lod::{Grid, LodMesh, visible_ranges};
 
 /// LOD meshes uploaded per [`Scene::update`], so a burst of arrivals is
@@ -28,8 +28,16 @@ struct ResidentShape {
     bound: usize,
 }
 
+struct ResidentTrees {
+    id: TreeLodId,
+    atlas: String,
+    /// The atlas was on the GPU when last bound.
+    bound: bool,
+}
+
 struct ResidentLod {
     shapes: Vec<ResidentShape>,
+    trees: Option<ResidentTrees>,
     /// Every texture is on the GPU or failed to load.
     ready: bool,
 }
@@ -102,14 +110,14 @@ impl Scene {
 
     pub(super) fn update_lod(&mut self, r: &mut Renderer) {
         for key in std::mem::take(&mut self.lod.removed) {
-            for s in self
-                .lod
-                .resident
-                .remove(&key)
-                .map(|l| l.shapes)
-                .unwrap_or_default()
-            {
+            let Some(l) = self.lod.resident.remove(&key) else {
+                continue;
+            };
+            for s in l.shapes {
                 r.remove_lod(s.id);
+            }
+            if let Some(t) = l.trees {
+                r.remove_tree_lod(t.id);
             }
         }
         let mut uploaded = 0;
@@ -133,10 +141,16 @@ impl Scene {
                     }
                 })
                 .collect();
+            let trees = mesh.trees.as_ref().map(|t| ResidentTrees {
+                id: r.upload_tree_lod(t),
+                atlas: t.atlas.clone(),
+                bound: r.has_texture(&t.atlas),
+            });
             self.lod.resident.insert(
                 key,
                 ResidentLod {
                     shapes,
+                    trees,
                     ready: false,
                 },
             );
@@ -144,8 +158,27 @@ impl Scene {
             uploaded += 1;
         }
         let mut rebind = Vec::new();
+        let mut rebind_trees = Vec::new();
         for l in self.lod.resident.values_mut() {
             let mut settled = true;
+            if let Some(t) = &mut l.trees {
+                self.lru.touch(&Res::Texture(t.atlas.clone()), self.frame);
+                let now = r.has_texture(&t.atlas);
+                if !now {
+                    match self.textures.get(&t.atlas) {
+                        AssetState::Failed(_) => {}
+                        AssetState::Unknown => {
+                            self.textures.request(&t.atlas);
+                            settled = false;
+                        }
+                        _ => settled = false,
+                    }
+                }
+                if now != t.bound {
+                    t.bound = now;
+                    rebind_trees.push(t.id);
+                }
+            }
             for s in &mut l.shapes {
                 let mut now = 0;
                 for t in &s.textures {
@@ -172,6 +205,7 @@ impl Scene {
             l.ready = settled;
         }
         r.refresh_lod(rebind);
+        r.refresh_tree_lod(rebind_trees);
         if std::mem::take(&mut self.lod.dirty) {
             let hidden = &self.lod.hidden;
             for (key, l) in &self.lod.resident {
@@ -183,6 +217,9 @@ impl Scene {
                         Vec::new()
                     };
                     r.set_lod_ranges(s.id, ranges);
+                }
+                if let Some(t) = &l.trees {
+                    r.show_tree_lod(t.id, shown);
                 }
             }
         }

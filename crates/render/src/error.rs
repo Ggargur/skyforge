@@ -23,6 +23,8 @@ pub enum RenderError {
     UnsupportedTexture(String),
     #[error("instance list line {line}: {msg}")]
     InstanceLine { line: usize, msg: String },
+    #[error("tree LOD: {0}")]
+    TreeLod(String),
     #[error("gpu: {0}")]
     Gpu(String),
 }
