@@ -15,8 +15,9 @@ Skyforge ships no game data. You need a legal copy of Skyrim Special Edition.
 Skyforge is not playable yet. The viewer loads the vanilla masters, streams
 interiors and exteriors without loading screens, and runs the game's own
 Papyrus scripts, NPC packages, physics, sound and HUD. You can walk through
-Skyrim, open doors, talk, fight with sword, shield and bow, die and save.
-There is no magic, inventory screen or main quest progress yet. The [roadmap](docs/roadmap.md)
+Skyrim, open doors, talk, fight with sword, shield and bow, pick things up,
+loot chests and bodies, steal, use the inventory, die and save. There is no
+main quest progress yet. The [roadmap](docs/roadmap.md)
 has the details.
 
 ## Goals
@@ -60,6 +61,7 @@ every flag and every key.
 | [Perks, stealth and crime](docs/perks-and-crime.md) | Perk entry points, detection, sneak attacks, bounties, guards and arrests |
 | [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
+| [Items](docs/items.md) | Pickups, containers, leveled lists, theft, carry weight, the inventory and container menus |
 | [Audio](docs/audio.md) | Decoders, mixer, ambience, music, footsteps |
 | [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |
 | [UI](docs/ui.md) | The vanilla Scaleform menus through Ruffle |

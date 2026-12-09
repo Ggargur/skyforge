@@ -13,7 +13,7 @@
 //! and what equipping it takes off, is the game's to decide
 //! (`sky-game`'s `inventory` module). Here an equipped form is only one
 //! the holder has at least one of; `EquipItem` from a script is passed
-//! on as a request ([`State::take_equip_requests`]).
+//! on as a request (`take_equip_requests`).
 //!
 //! Every change is told to the scripts of the holder (`OnItemAdded`,
 //! `OnItemRemoved`, `OnObjectEquipped`, `OnObjectUnequipped`, through

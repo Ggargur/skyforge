@@ -143,7 +143,7 @@ impl Runtime {
         lock(&self.shared).fill_inventory(holder)
     }
 
-    /// `taker` picks up the placed item `r` ([`State::pick_up`]).
+    /// `taker` picks up the placed item `r` (see [`crate::items`]).
     pub fn pick_up(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
         lock(&self.shared).pick_up(r, taker)
     }
@@ -229,7 +229,7 @@ impl Runtime {
     }
 
     /// The player stole things worth `value` from `owner` and
-    /// `witnesses` saw it ([`State::report_theft`]): the faction and the
+    /// `witnesses` saw it (see [`crate::items`]): the faction and the
     /// bounty added.
     pub fn report_theft(
         &mut self,

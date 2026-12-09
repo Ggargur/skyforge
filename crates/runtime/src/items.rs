@@ -6,7 +6,7 @@
 //!
 //! A container's `CNTO` (and an actor's: outfit and `CNTO` through its
 //! template chain) moves into its runtime inventory the first time
-//! anything asks what it holds ([`State::fill_inventory`]): the menu that
+//! anything asks what it holds (`fill_inventory`): the menu that
 //! opens it, or a script's `GetItemCount`, `AddItem` or `RemoveItem`.
 //! Leveled lists are rolled then, at the player's level, with a seed made
 //! of the game's item seed (saved) and the reference, so the same

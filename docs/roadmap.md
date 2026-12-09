@@ -49,7 +49,8 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Physics | Static collision, player, clutter, joints, triggers | Skinned constraints, motors (#95); ragdolls (#90) |
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
 | AI | Packages, procedures, furniture, travel through doors | Door animation, ownership (#84) |
-| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The inventory and perk menus, theft, jail time, killmoves (#103) |
+| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves (#103) |
+| Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events | Barter, lockpicking, pickpocketing, crafting, books, respawning containers |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#103) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 
@@ -58,7 +59,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | System | Done | Open |
 |---|---|---|
 | Audio | Decoders, mixer, ambience, music, footsteps | Reverb, ground materials, combat music (#98) |
-| UI | HUD, notifications, message boxes | Every other menu; modded menus by default (#117) |
+| UI | HUD, notifications, message boxes, dialogue, inventory and container menus | Every other menu; translations; modded menus by default (#117) |
 | Saves | Own format, quicksave, autosave | State not restored yet, hitches (#101) |
 
 ## 6. Optimiser and SKSE

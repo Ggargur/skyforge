@@ -4,8 +4,9 @@ Skyrim's menus are Flash movies (`Interface/*.swf`) that the original plays
 with Scaleform. Skyforge plays the same files with
 [Ruffle](https://ruffle.rs), an open-source Flash player (MIT OR Apache-2.0).
 
-So far three menus run: the HUD, the message box and the dialogue menu (see
-[Dialogue](dialogue.md)). Inventory, map and the rest are not done.
+So far five menus run: the HUD, the message box, the dialogue menu (see
+[Dialogue](dialogue.md)), and the inventory and container menus (see
+[Items](items.md)). The map, the magic menu and the rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
 come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,
@@ -18,7 +19,8 @@ and mods' `UI.Invoke` calls.
 - Compass heading, from the camera yaw.
 - Health, magicka and stamina meters, from the runtime's actor values.
 - Crosshair and activate prompt.
-- `Debug.Notification` lines.
+- `Debug.Notification` lines, and "Iron Sword added" when the player gets
+  an item.
 
 **Message box**
 
@@ -26,13 +28,36 @@ and mods' `UI.Invoke` calls.
 - Answer with the mouse, or with keys: Enter or Space click the focused
   button, Escape the last one, Tab and the arrows move focus.
 
+## Item menus
+
+`inventorymenu.swf` and `containermenu.swf` (`sky_ui::item_menu`). The game
+fills them as the original does, through the movies' own functions:
+
+- `SetCategoriesList` with the categories (the container menu's first is the
+  container, named after it);
+- the item list's `entryList`, then `InvalidateListData`;
+- `UpdatePlayerInfo` for the bar and `UpdateItemCardInfo` for the card.
+
+The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,
+`TakeAllItems`, `RequestItemCardInfo` and `CloseMenu`. Keys go to the movie,
+so its lists, focus and quantity slider work as in the original. R (drop,
+take all) and F (favourite) are the game's.
+
+For these movies `sky-ui` waits for their imports before running them,
+defines the imported components' fonts in place of their `gfxfontlib`
+imports, and gives `Selection` Scaleform's controller focus groups.
+
+An open item menu takes the input over the dialogue menu. Opening one takes
+about 3 ms.
+
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
 
 ## Input routing
 
-An open message box takes the keys it knows and the mouse. Other keys are
-dropped, and movement and look input are reset.
+An open message box takes the keys it knows and the mouse, then an open item
+menu, then the dialogue menu. Other keys are dropped, and movement and look
+input are reset.
 
 A key a menu took stays out of the game until it is released, so holding
 Escape on the last box does not quit.
@@ -81,7 +106,7 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 
 ## Not done
 
-- The other menus.
+- The other menus (map, magic, skills, journal, barter, lockpicking, books).
 - Button art for the activate prompt.
 - `$` translation strings (`Interface/Translations`).
 - Returning `Message.Show` answers to Papyrus.
