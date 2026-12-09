@@ -1,6 +1,7 @@
-//! The menus a game frame shows: the HUD under the inventory and
-//! container menus, under the dialogue menu, under the message box;
-//! their input, drawing and timing.
+//! The menus a game frame shows: the HUD under the inventory, container
+//! and barter menus, under the dialogue menu, under the message box;
+//! their input, drawing and timing. An item menu opened from dialogue
+//! (barter) hides the dialogue menu while it is up.
 //!
 //! Each menu loads on its own, so one that fails leaves the others up.
 //! Mods replace menu movies routinely, and a replacement may rely on
@@ -29,6 +30,13 @@ const MESSAGE_BOX: &str = "interface/messagebox.swf";
 const DIALOGUE: &str = "interface/dialoguemenu.swf";
 const INVENTORY: &str = "interface/inventorymenu.swf";
 const CONTAINER: &str = "interface/containermenu.swf";
+const BARTER: &str = "interface/bartermenu.swf";
+/// The item menus, in the order they are looked at.
+const ITEM_MENUS: [ItemMenuKind; 3] = [
+    ItemMenuKind::Inventory,
+    ItemMenuKind::Container,
+    ItemMenuKind::Barter,
+];
 
 /// Wall time spent in the UI per frame (advance and render, CPU side,
 /// including submitting Ruffle's GPU work), over the last frames.
@@ -80,6 +88,7 @@ pub struct UiLayer {
     dialogue: Option<Slot<DialogueMenu>>,
     inventory: Option<Slot<ItemMenu>>,
     container: Option<Slot<ItemMenu>>,
+    barter: Option<Slot<ItemMenu>>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -107,6 +116,7 @@ impl UiLayer {
             dialogue: None,
             inventory: None,
             container: None,
+            barter: None,
             gpu,
             times: Default::default(),
         };
@@ -131,6 +141,7 @@ impl UiLayer {
         for (path, kind) in [
             (INVENTORY, ItemMenuKind::Inventory),
             (CONTAINER, ItemMenuKind::Container),
+            (BARTER, ItemMenuKind::Barter),
         ] {
             let slot = layer.open(path).map(|(menu, texture, origin)| Slot {
                 item: ItemMenu::new(menu, kind),
@@ -141,23 +152,33 @@ impl UiLayer {
             match kind {
                 ItemMenuKind::Inventory => layer.inventory = slot,
                 ItemMenuKind::Container => layer.container = slot,
+                ItemMenuKind::Barter => layer.barter = slot,
             }
         }
         layer
     }
 
-    /// The inventory or the container menu, when it loaded.
+    /// The inventory, container or barter menu, when it loaded.
     pub fn item_menu(&mut self, kind: ItemMenuKind) -> Option<&mut ItemMenu> {
         match kind {
             ItemMenuKind::Inventory => self.inventory.as_mut(),
             ItemMenuKind::Container => self.container.as_mut(),
+            ItemMenuKind::Barter => self.barter.as_mut(),
         }
         .map(|s| &mut s.item)
     }
 
+    fn item_slot(&self, kind: ItemMenuKind) -> Option<&Slot<ItemMenu>> {
+        match kind {
+            ItemMenuKind::Inventory => self.inventory.as_ref(),
+            ItemMenuKind::Container => self.container.as_ref(),
+            ItemMenuKind::Barter => self.barter.as_ref(),
+        }
+    }
+
     /// The item menu that is open, if any.
     pub fn open_item_menu(&self) -> Option<ItemMenuKind> {
-        [&self.inventory, &self.container]
+        [&self.inventory, &self.container, &self.barter]
             .into_iter()
             .flatten()
             .find(|s| s.item.is_open())
@@ -167,7 +188,7 @@ impl UiLayer {
     /// What the player did in the item menus since the last take.
     pub fn take_item_events(&mut self) -> Vec<(ItemMenuKind, ItemMenuEvent)> {
         let mut out = Vec::new();
-        for kind in [ItemMenuKind::Inventory, ItemMenuKind::Container] {
+        for kind in ITEM_MENUS {
             if let Some(m) = self.item_menu(kind) {
                 out.extend(m.take_events().into_iter().map(|e| (kind, e)));
             }
@@ -285,7 +306,7 @@ impl UiLayer {
         if let Some(d) = self.dialogue() {
             d.menu_mut().resize(width, height);
         }
-        for kind in [ItemMenuKind::Inventory, ItemMenuKind::Container] {
+        for kind in ITEM_MENUS {
             if let Some(i) = self.item_menu(kind) {
                 i.menu_mut().resize(width, height);
             }
@@ -305,7 +326,7 @@ impl UiLayer {
         if let Some(d) = self.dialogue() {
             d.update(dt);
         }
-        for kind in [ItemMenuKind::Inventory, ItemMenuKind::Container] {
+        for kind in ITEM_MENUS {
             if let Some(i) = self.item_menu(kind) {
                 i.update(dt);
             }
@@ -326,7 +347,9 @@ impl UiLayer {
         if let Some(m) = self.message_box() {
             m.render();
         }
-        if let Some(d) = self.dialogue() {
+        if items.is_none()
+            && let Some(d) = self.dialogue()
+        {
             d.render();
         }
         if let Some(i) = items.and_then(|k| self.item_menu(k)) {
@@ -337,15 +360,14 @@ impl UiLayer {
             if let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
                 menus.push(t);
             }
-            let item_slot = match items {
-                Some(ItemMenuKind::Inventory) => self.inventory.as_ref(),
-                Some(ItemMenuKind::Container) => self.container.as_ref(),
-                None => None,
-            };
+            let item_slot = items.and_then(|k| self.item_slot(k));
             if let Some(t) = item_slot.and_then(|s| s.texture.as_ref()) {
                 menus.push(t);
             }
-            if talking && let Some(t) = self.dialogue.as_ref().and_then(|s| s.texture.as_ref()) {
+            if talking
+                && items.is_none()
+                && let Some(t) = self.dialogue.as_ref().and_then(|s| s.texture.as_ref())
+            {
                 menus.push(t);
             }
             if open && let Some(t) = self.message.as_ref().and_then(|s| s.texture.as_ref()) {
