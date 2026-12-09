@@ -57,6 +57,11 @@ pub trait SceneSink {
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
 
+    /// Poses the actor drawn under `key` by its ragdoll's bones (world
+    /// transforms by lowercase name), or (`None`) as before. Nothing by
+    /// default.
+    fn set_ragdoll(&mut self, _key: &str, _bones: Option<HashMap<String, Mat4>>) {}
+
     /// Turns the collision of the reference `key` on or off (a door's
     /// follows its open state). Nothing by default.
     fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
@@ -159,6 +164,10 @@ impl SceneSink for Scene {
 
     fn remove_moving(&mut self, key: u64) {
         Scene::remove_moving(self, key);
+    }
+
+    fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+        Scene::set_ragdoll(self, key, bones);
     }
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {

@@ -492,6 +492,9 @@ pub struct Scene {
     pose_buf: Vec<Mat4>,
     /// Camera position for the animation distance.
     anim_eye: Option<Vec3>,
+    /// Ragdolled actors' bones, world transforms by lowercase bone name
+    /// ([`Scene::set_ragdoll`]).
+    ragdolls: HashMap<String, HashMap<String, Mat4>>,
     /// Actors the AI drives: transform and clips, by key
     /// ([`Scene::set_actor_motion`]).
     motion: HashMap<String, (Mat4, Option<ClipMix>)>,
@@ -601,6 +604,7 @@ impl Scene {
             world: Vec::new(),
             pose_buf: Vec::new(),
             anim_eye: None,
+            ragdolls: HashMap::new(),
             motion: HashMap::new(),
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
@@ -1010,6 +1014,25 @@ impl Scene {
         self.anim_eye = eye;
     }
 
+    /// Poses the actor drawn under `key` by its ragdoll: `bones` are
+    /// world transforms (game units) by lowercase bone name; the bones
+    /// not named follow their parents at rest. `None` lets the actor be
+    /// posed as before.
+    pub fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+        match bones {
+            Some(b) => {
+                self.ragdolls.insert(key.to_owned(), b);
+            }
+            None => {
+                if self.ragdolls.remove(key).is_none() {
+                    return;
+                }
+            }
+        }
+        // Every actor is posed again: the one going back to its rig too.
+        self.posed_at = None;
+    }
+
     /// Poses the drawn actors at the animation clock and uploads what
     /// changed. After a rebuild (`full`) every actor is posed (the rest
     /// pose without a rig) and the whole palette uploaded; otherwise only
@@ -1029,47 +1052,63 @@ impl Scene {
                 continue;
             }
             let motion = self.motion.get(&a.key).and_then(|m| m.1);
-            match (&a.rig, motion) {
-                // The idle's first frame, once.
-                (Some(rig), _) if a.dead => {
-                    rig.pose(&a.skeleton, 0.0, &mut self.scratch, &mut self.world)
+            if let Some(bones) = self.ragdolls.get(&a.key) {
+                // Bones in the frame the actor is drawn in.
+                let inv = a.transform.inverse();
+                self.world.clear();
+                for n in &a.skeleton.nodes {
+                    let w = match bones.get(&n.name).filter(|_| !n.name.is_empty()) {
+                        Some(b) => inv * *b,
+                        None => match n.parent.and_then(|p| self.world.get(p)) {
+                            Some(parent) => *parent * n.local,
+                            None => n.local,
+                        },
+                    };
+                    self.world.push(w);
                 }
-                (Some(rig), Some(m)) => {
-                    let mut layers = [(&*self.empty_clip, 0.0, 0.0); MAX_CLIPS];
-                    let mut n = 0;
-                    for c in m.clips() {
-                        match a.clips.get(&c.animation) {
-                            Some(clip) => {
-                                layers[n] = (&**clip, c.time, c.weight);
-                                n += 1;
+            } else {
+                match (&a.rig, motion) {
+                    // The idle's first frame, once.
+                    (Some(rig), _) if a.dead => {
+                        rig.pose(&a.skeleton, 0.0, &mut self.scratch, &mut self.world)
+                    }
+                    (Some(rig), Some(m)) => {
+                        let mut layers = [(&*self.empty_clip, 0.0, 0.0); MAX_CLIPS];
+                        let mut n = 0;
+                        for c in m.clips() {
+                            match a.clips.get(&c.animation) {
+                                Some(clip) => {
+                                    layers[n] = (&**clip, c.time, c.weight);
+                                    n += 1;
+                                }
+                                None => missing.push((index, c.animation)),
                             }
-                            None => missing.push((index, c.animation)),
+                        }
+                        if n == 0 {
+                            // Nothing resident yet: the idle stands in.
+                            rig.pose(
+                                &a.skeleton,
+                                self.anim_time,
+                                &mut self.scratch,
+                                &mut self.world,
+                            );
+                        } else {
+                            rig.blend(
+                                &a.skeleton,
+                                &layers[..n],
+                                &mut self.scratch,
+                                &mut self.world,
+                            );
                         }
                     }
-                    if n == 0 {
-                        // Nothing resident yet: the idle stands in.
-                        rig.pose(
-                            &a.skeleton,
-                            self.anim_time,
-                            &mut self.scratch,
-                            &mut self.world,
-                        );
-                    } else {
-                        rig.blend(
-                            &a.skeleton,
-                            &layers[..n],
-                            &mut self.scratch,
-                            &mut self.world,
-                        );
-                    }
+                    (Some(rig), None) => rig.pose(
+                        &a.skeleton,
+                        self.anim_time,
+                        &mut self.scratch,
+                        &mut self.world,
+                    ),
+                    (None, _) => a.skeleton.world(&[], &mut self.world),
                 }
-                (Some(rig), None) => rig.pose(
-                    &a.skeleton,
-                    self.anim_time,
-                    &mut self.scratch,
-                    &mut self.world,
-                ),
-                (None, _) => a.skeleton.world(&[], &mut self.world),
             }
             posed += 1;
             // Unskinned parts follow their nodes.
