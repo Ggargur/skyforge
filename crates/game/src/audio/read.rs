@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use glam::{Mat3, Vec3};
+use sky_audio::ReverbParams;
 use sky_loadorder::GlobalFormId;
 use sky_records::sound::{REGION_SOUND_PLEASANT, RegionSound};
 use sky_records::world::{Primitive, PrimitiveKind, rotation_matrix};
 use sky_records::{
     Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, RecordBody, RecordView, Refr, Regn,
+    Revb,
 };
 use sky_world::{PartKind, World};
 
@@ -49,6 +51,8 @@ pub struct SpaceBox {
     pub volume: Volume,
     /// The space's ambient `SNDR`.
     pub ambient: Option<GlobalFormId>,
+    /// The space's reverb.
+    pub reverb: Option<ReverbParams>,
 }
 
 impl SpaceBox {
@@ -80,6 +84,8 @@ pub struct CellSounds {
     pub spaces: Vec<SpaceBox>,
     /// The ambient `SNDR` of the cell's acoustic space (`XCAS`).
     pub ambient: Option<GlobalFormId>,
+    /// The reverb of the cell's acoustic space.
+    pub reverb: Option<ReverbParams>,
     /// The sounds of the regions the cell is in (`XCLR`), for the weather
     /// classes in [`AMBIENT_WEATHER`].
     pub region_sounds: Vec<AmbientSound>,
@@ -138,20 +144,36 @@ fn primitive(p: &Primitive) -> Option<Volume> {
     }
 }
 
-/// The ambient loop of an `ASPC`.
-fn aspc_ambient(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
-    aspc(world, id).and_then(|a| a.0)
+/// What an acoustic space (`ASPC`) gives.
+#[derive(Debug, Clone, Copy, Default)]
+struct Space {
+    ambient: Option<GlobalFormId>,
+    /// The region whose sounds it uses (`RDAT`, "use sound from region",
+    /// interiors only).
+    region: Option<GlobalFormId>,
+    reverb: Option<ReverbParams>,
 }
 
-/// The ambient loop of an `ASPC` and the region whose sounds it uses
-/// (`RDAT`, "use sound from region", interiors only).
-fn aspc(
-    world: &World<'_>,
-    id: GlobalFormId,
-) -> Option<(Option<GlobalFormId>, Option<GlobalFormId>)> {
-    with(world, id, b"ASPC", |b, l, r, _| {
+fn aspc(world: &World<'_>, id: GlobalFormId) -> Option<Space> {
+    let (ambient, region, reverb) = with(world, id, b"ASPC", |b, l, r, _| {
         let a = Aspc::decode(b, l).ok()?;
-        Some((a.ambient.and_then(r), a.region.and_then(r)))
+        Some((
+            a.ambient.and_then(r),
+            a.region.and_then(r),
+            a.reverb.and_then(r),
+        ))
+    })?;
+    Some(Space {
+        ambient,
+        region,
+        reverb: reverb.and_then(|v| read_reverb(world, v)),
+    })
+}
+
+/// A `REVB`'s parameters for the mixer.
+pub fn read_reverb(world: &World<'_>, id: GlobalFormId) -> Option<ReverbParams> {
+    with(world, id, b"REVB", |b, l, _, _| {
+        Some(super::bank::reverb_params(&Revb::decode(b, l).ok()?.data?))
     })
 }
 
@@ -163,6 +185,7 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
         emitters: Vec::new(),
         spaces: Vec::new(),
         ambient: None,
+        reverb: None,
         region_sounds: Vec::new(),
         music: None,
     };
@@ -177,8 +200,10 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
     let Some((space, music, regions)) = parts else {
         return out;
     };
-    let (ambient, space_region) = space.and_then(|s| aspc(world, s)).unwrap_or_default();
-    out.ambient = ambient;
+    let space = space.and_then(|s| aspc(world, s)).unwrap_or_default();
+    let space_region = space.region;
+    out.ambient = space.ambient;
+    out.reverb = space.reverb;
     out.music = music;
     let mut region_music: Option<(u8, GlobalFormId)> = None;
     // An interior's acoustic space may take its sounds from a region.
@@ -249,11 +274,13 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
                         radius: radius * scale,
                     },
                 };
+                let space = aspc(world, base).unwrap_or_default();
                 out.spaces.push(SpaceBox {
                     reference,
                     center: position,
                     volume,
-                    ambient: aspc_ambient(world, base),
+                    ambient: space.ambient,
+                    reverb: space.reverb,
                 });
             }
             _ => {}
@@ -445,6 +472,7 @@ pub fn missing(job: Job) -> Done {
             emitters: Vec::new(),
             spaces: Vec::new(),
             ambient: None,
+            reverb: None,
             region_sounds: Vec::new(),
             music: None,
         })),

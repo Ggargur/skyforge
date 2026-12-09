@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use glam::Vec3;
-use sky_audio::{Attenuation, LoopRegion, PlayParams};
+use sky_audio::{Attenuation, LoopRegion, PlayParams, ReverbParams};
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_records::sound::{
@@ -46,6 +46,25 @@ pub fn sound_path(stored: &str) -> String {
 /// Decibels below full to a linear gain.
 pub fn db_to_gain(db: f32) -> f32 {
     10f32.powf(-db / 20.0)
+}
+
+/// A `REVB`'s parameters for the mixer: levels from dB to gains, times
+/// from milliseconds to seconds, percents to fractions.
+pub fn reverb_params(d: &sky_records::sound::ReverbData) -> ReverbParams {
+    let gain = |db: i8| 10f32.powf(f32::from(db) / 20.0);
+    ReverbParams {
+        decay: f32::from(d.decay_time).max(100.0) / 1000.0,
+        hf_ratio: f32::from(d.decay_hf_ratio) / 100.0,
+        hf_reference: f32::from(d.hf_reference).max(20.0),
+        room: gain(d.room_filter),
+        room_hf: gain(d.room_hf_filter),
+        reflections: gain(d.reflections),
+        reflections_delay: f32::from(d.reflect_delay) / 1000.0,
+        reverb: gain(d.reverb_amp),
+        reverb_delay: f32::from(d.reverb_delay) / 1000.0,
+        diffusion: f32::from(d.diffusion).min(100.0) / 100.0,
+        density: f32::from(d.density).min(100.0) / 100.0,
+    }
 }
 
 /// A sound descriptor ready to play.

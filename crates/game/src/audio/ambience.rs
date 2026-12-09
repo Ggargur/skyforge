@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::Vec3;
-use sky_audio::VoiceId;
+use sky_audio::{ReverbParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 
 use super::bank::SoundBank;
@@ -36,6 +36,8 @@ pub struct Ambience {
     /// Region loops by `SNDR`.
     region: HashMap<GlobalFormId, VoiceId>,
     roll: f32,
+    /// The reverb of the acoustic space the listener is in.
+    pub reverb: Option<ReverbParams>,
 }
 
 impl Ambience {
@@ -89,11 +91,14 @@ impl Ambience {
             .values()
             .flat_map(|c| &c.spaces)
             .find(|s| s.contains(ear))
-            .map(|s| s.ambient);
-        let ambient = match placed {
+            .map(|s| (s.ambient, s.reverb));
+        let (ambient, reverb) = match placed {
             Some(a) => a,
-            None => here_sounds.as_ref().and_then(|c| c.ambient),
+            None => here_sounds
+                .as_ref()
+                .map_or((None, None), |c| (c.ambient, c.reverb)),
         };
+        self.reverb = reverb;
         if self.space.map(|s| s.0) != ambient {
             if let Some((_, v)) = self.space.take() {
                 out.stop(v, AMBIENT_FADE);

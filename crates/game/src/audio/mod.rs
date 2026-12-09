@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
-use sky_audio::{Attenuation, Backend, Engine, Event, Listener, PlayParams, VoiceId};
+use sky_audio::{Attenuation, Backend, Engine, Event, Listener, PlayParams, ReverbParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::{Runtime, SoundRequest};
 use sky_vfs::Vfs;
@@ -38,6 +38,8 @@ pub trait AudioOut {
     fn set_category(&mut self, category: u32, volume: f32, paused: bool);
     fn set_listener(&mut self, listener: Listener);
     fn is_active(&self, id: VoiceId) -> bool;
+    /// The reverb sends go to; `None` fades it out.
+    fn set_reverb(&mut self, reverb: Option<ReverbParams>);
     /// Voices that ended since the last call.
     fn update(&mut self) -> Vec<Event>;
 }
@@ -63,6 +65,9 @@ impl AudioOut for Engine {
     }
     fn is_active(&self, id: VoiceId) -> bool {
         Engine::is_active(self, id)
+    }
+    fn set_reverb(&mut self, reverb: Option<ReverbParams>) {
+        Engine::set_reverb(self, reverb);
     }
     fn update(&mut self) -> Vec<Event> {
         Engine::update(self)
@@ -207,6 +212,8 @@ pub struct GameAudio<O: AudioOut> {
     speech_ended: Vec<(VoiceId, bool)>,
     rng: Rng,
     interior: bool,
+    /// The reverb given to the output.
+    reverb: Option<ReverbParams>,
     pub stats: AudioStats,
 }
 
@@ -237,6 +244,7 @@ impl<O: AudioOut> GameAudio<O> {
             speech_ended: Vec::new(),
             rng: Rng::new(0x5EED_A0D1_0000_0001),
             interior: false,
+            reverb: None,
             stats: AudioStats::default(),
         }
     }
@@ -308,6 +316,10 @@ impl<O: AudioOut> GameAudio<O> {
             f.here,
             f.dt,
         );
+        if self.ambience.reverb != self.reverb {
+            self.reverb = self.ambience.reverb;
+            self.out.set_reverb(self.reverb);
+        }
         let location = self.location_music(f.here, f.worldspace);
         let rt = runtime.as_deref();
         // Combat music while anyone attacks the player.

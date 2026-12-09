@@ -20,6 +20,7 @@ struct Fake {
     categories: HashMap<u32, (f32, bool)>,
     listener: Option<Listener>,
     events: Vec<Event>,
+    reverb: Option<sky_audio::ReverbParams>,
 }
 
 impl Fake {
@@ -68,6 +69,9 @@ impl AudioOut for Fake {
     fn update(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
     }
+    fn set_reverb(&mut self, reverb: Option<sky_audio::ReverbParams>) {
+        self.reverb = reverb;
+    }
 }
 
 const CAT_MASTER: u32 = 0x100;
@@ -110,6 +114,8 @@ const FSTS: u32 = 0x177;
 const REGION: u32 = 0x180;
 /// The region the room's acoustic space takes its sounds from.
 const ROOM_REGION: u32 = 0x181;
+const ROOM_REVERB: u32 = 0x182;
+const CAVE_REVERB: u32 = 0x183;
 const ROOM: u32 = 0x900;
 const FIELD: u32 = 0x901;
 const FIRE_REF: u32 = 0xA00;
@@ -254,7 +260,8 @@ fn plugin() -> Vec<u8> {
         SOPM,
         "SOMStandard",
         &[
-            sub(b"NAM1", &[SOPM_ATTENUATES, 0, 0, 0]),
+            // 40% to the reverb.
+            sub(b"NAM1", &[SOPM_ATTENUATES, 0, 0, 40]),
             sub(b"ANAM", &anam),
         ],
     ));
@@ -297,6 +304,7 @@ fn plugin() -> Vec<u8> {
                 sub(b"EDID", &zstr("Room")),
                 sub(b"SNAM", &u32s(&[ROOM_LOOP])),
                 sub(b"RDAT", &u32s(&[ROOM_REGION])),
+                sub(b"BNAM", &u32s(&[ROOM_REVERB])),
             ]
             .concat(),
         ),
@@ -307,12 +315,36 @@ fn plugin() -> Vec<u8> {
             &[
                 sub(b"EDID", &zstr("Cave")),
                 sub(b"SNAM", &u32s(&[CAVE_LOOP])),
+                sub(b"BNAM", &u32s(&[CAVE_REVERB])),
             ]
             .concat(),
         ),
     ]
     .concat();
     f.extend(group(*b"ASPC", 0, &aspc));
+    let revb = |id: u32, edid: &str, decay_ms: u16| {
+        let mut d = decay_ms.to_le_bytes().to_vec();
+        d.extend(5000u16.to_le_bytes());
+        // Room, room HF, reflections, reverb: dB.
+        d.extend([0i8 as u8, (-6i8) as u8, (-20i8) as u8, (-6i8) as u8]);
+        // HF ratio %, delays ms, diffusion %, density %, unknown.
+        d.extend([50, 10, 20, 100, 80, 0]);
+        record(
+            b"REVB",
+            0,
+            id,
+            &[sub(b"EDID", &zstr(edid)), sub(b"DATA", &d)].concat(),
+        )
+    };
+    f.extend(group(
+        *b"REVB",
+        0,
+        &[
+            revb(ROOM_REVERB, "RoomReverb", 1200),
+            revb(CAVE_REVERB, "CaveReverb", 4000),
+        ]
+        .concat(),
+    ));
     let musc = [
         record(
             b"MUSC",
@@ -891,10 +923,37 @@ fn placed_acoustic_spaces_take_over_inside_their_box() {
     assert_eq!(a.ambience.space_loop(), Some(gid(CAVE_LOOP)));
     assert!(a.out.stopped.contains(&room));
     assert!(a.out.voice("sound/fx/amb/cave_lp.wav").is_some());
+    // Its reverb too.
+    assert_eq!(a.out.reverb.map(|r| r.decay), Some(4.0));
+    a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
+    assert_eq!(a.out.reverb.map(|r| r.decay), Some(1.2));
+    a.update(frame(Vec3::new(0.0, 5000.0, 0.0), &cells, Some(gid(ROOM))));
     // Unloading the cell silences everything of it.
     a.update(frame(Vec3::new(0.0, 5000.0, 0.0), &[], None));
     assert_eq!(a.ambience.space_loop(), None);
     assert_eq!(a.ambience.markers_playing(), 0);
+    assert_eq!(a.out.reverb, None);
+}
+
+#[test]
+fn reverbs_and_reverb_sends_are_read() {
+    let w = world();
+    let room = read_cell_sounds(&w, gid(ROOM));
+    let r = room.reverb.expect("the room's reverb");
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+    assert!(near(r.decay, 1.2) && near(r.hf_ratio, 0.5) && near(r.hf_reference, 5000.0));
+    assert!(near(r.room, 1.0) && near(r.room_hf, 0.501_187) && near(r.reflections, 0.1));
+    assert!(near(r.reflections_delay, 0.01) && near(r.reverb_delay, 0.02));
+    assert!(near(r.diffusion, 1.0) && near(r.density, 0.8));
+    assert_eq!(room.spaces[0].reverb.map(|r| r.decay), Some(4.0));
+    assert_eq!(read_cell_sounds(&w, gid(FIELD)).reverb, None);
+    // The output model's send goes with every play.
+    let mut bank = SoundBank::new(w);
+    let fire = bank.sound(gid(FIRE_SOUN)).unwrap();
+    assert!(near(fire.reverb_send, 0.4));
+    let mut rng = Rng::new(1);
+    assert!(near(fire.pick(&mut rng, None).unwrap().1.reverb_send, 0.4));
+    assert_eq!(bank.sound(gid(ROOM_LOOP)).unwrap().reverb_send, 0.0);
 }
 
 #[test]
