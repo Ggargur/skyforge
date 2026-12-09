@@ -11,6 +11,7 @@ pub mod ambience;
 pub mod bank;
 pub mod music;
 pub mod read;
+pub mod strides;
 pub mod weather;
 
 use std::collections::{HashMap, HashSet};
@@ -28,7 +29,7 @@ use crate::ai::Footstep;
 use ambience::Ambience;
 use bank::{Lookup, SoundBank, SoundDef};
 use music::{Music, MusicInput};
-use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, Reader};
+use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, LandKey, LandMaterials, Reader};
 use weather::WeatherAudio;
 
 /// Where voices play: the engine, or a recording fake in tests.
@@ -135,6 +136,23 @@ pub fn vfs_reader(vfs: Arc<Vfs>) -> sky_audio::Reader {
     })
 }
 
+/// What a foot came down on, for its sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ground {
+    /// Not known: the footstep set's default material.
+    #[default]
+    Unknown,
+    /// A placed object's collision, by Havok material id.
+    Havok(u32),
+    /// The landscape: the material of the texture showing most there.
+    Land,
+}
+
+/// Exterior cells whose ground materials are kept at most.
+const MAX_LAND_CELLS: usize = 32;
+/// Game units on a side of an exterior cell.
+const CELL_SIZE: f32 = 4096.0;
+
 /// Speed (units/s) from which footsteps use the run sounds (a guess).
 const RUN_SPEED: f32 = 250.0;
 
@@ -178,6 +196,8 @@ pub struct AudioStats {
     pub footsteps_raised: u64,
     pub footsteps_heard: u64,
     pub footsteps_silent: u64,
+    /// Footsteps whose ground material was known.
+    pub footsteps_on_material: u64,
     pub script_plays: u64,
     pub script_unresolved: u64,
     pub cells_read: u64,
@@ -200,6 +220,9 @@ pub struct GameAudio<O: AudioOut> {
     asked: HashSet<GlobalFormId>,
     /// Actors' footstep sounds (`None`: being read).
     feet: HashMap<GlobalFormId, Option<Arc<FootSounds>>>,
+    /// Exterior cells' ground materials (`None`: being read).
+    land: HashMap<LandKey, Option<Arc<LandMaterials>>>,
+    worldspace: Option<GlobalFormId>,
     /// Script instances and their voices, both ways.
     script_voices: HashMap<i32, VoiceId>,
     script_instances: HashMap<VoiceId, i32>,
@@ -240,6 +263,8 @@ impl<O: AudioOut> GameAudio<O> {
             reader,
             asked: HashSet::new(),
             feet: HashMap::new(),
+            land: HashMap::new(),
+            worldspace: None,
             script_voices: HashMap::new(),
             script_instances: HashMap::new(),
             ended: Vec::new(),
@@ -273,6 +298,7 @@ impl<O: AudioOut> GameAudio<O> {
             .filter(|c| !self.ambience.has_cell(**c))
             .count()
             + self.feet.values().filter(|f| f.is_none()).count()
+            + self.land.values().filter(|l| l.is_none()).count()
             + self.bank.pending()
     }
 
@@ -288,6 +314,11 @@ impl<O: AudioOut> GameAudio<O> {
                 self.feet.insert(a, Some(s));
             }
             Done::Record(a) => self.bank.apply(a),
+            Done::Land(k, l) => {
+                if let Some(e) = self.land.get_mut(&k) {
+                    *e = Some(l);
+                }
+            }
         }
     }
 
@@ -301,6 +332,7 @@ impl<O: AudioOut> GameAudio<O> {
         }
         // Cells: read the new ones, forget the gone.
         let interior = f.worldspace.is_none();
+        self.worldspace = f.worldspace;
         if interior != self.interior {
             self.interior = interior;
             self.feet.clear();
@@ -452,10 +484,18 @@ impl<O: AudioOut> GameAudio<O> {
         } else {
             GAIT_WALK
         };
-        let Some(def) = sounds
-            .sound(&step.event, gait)
-            .and_then(|s| self.bank.sound(s))
-        else {
+        let Some(step_sounds) = sounds.step(&step.event, gait) else {
+            self.stats.footsteps_silent += 1;
+            return;
+        };
+        let materials = self
+            .ground_material(step)
+            .and_then(|m| Some(self.bank.materials()?.chain(m)))
+            .unwrap_or_default();
+        if !materials.is_empty() {
+            self.stats.footsteps_on_material += 1;
+        }
+        let Some(def) = step_sounds.on(&materials).and_then(|s| self.bank.sound(s)) else {
             self.stats.footsteps_silent += 1;
             return;
         };
@@ -470,6 +510,38 @@ impl<O: AudioOut> GameAudio<O> {
         .is_some()
         {
             self.stats.footsteps_heard += 1;
+        }
+    }
+
+    /// The material (`MATT`) under a foot, when known.
+    fn ground_material(&mut self, step: &Footstep) -> Option<GlobalFormId> {
+        match step.ground {
+            Ground::Unknown => None,
+            Ground::Havok(id) => self.bank.materials()?.by_havok.get(&id).copied(),
+            Ground::Land => {
+                let ws = self.worldspace?;
+                let (gx, gy) = (
+                    (step.feet.x / CELL_SIZE).floor(),
+                    (step.feet.y / CELL_SIZE).floor(),
+                );
+                let key = (ws, gx as i32, gy as i32);
+                let land = match self.land.get(&key) {
+                    Some(Some(l)) => Arc::clone(l),
+                    Some(None) => return None,
+                    None => {
+                        if self.land.len() >= MAX_LAND_CELLS {
+                            self.land.retain(|_, l| l.is_none());
+                        }
+                        self.land.insert(key, None);
+                        self.reader.ask(Job::Land(ws, key.1, key.2));
+                        return None;
+                    }
+                };
+                let local = (step.feet.x - gx * CELL_SIZE, step.feet.y - gy * CELL_SIZE);
+                // Land without a material is the default land material.
+                land.at(local.0, local.1)
+                    .or_else(|| self.bank.defaults()?.land_material)
+            }
         }
     }
 

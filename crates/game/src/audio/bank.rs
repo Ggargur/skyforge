@@ -16,9 +16,10 @@ use sky_loadorder::GlobalFormId;
 use sky_records::sound::{
     MUSC_ABRUPT_TRANSITION, MUSC_CYCLE_TRACKS, MUSC_DOES_NOT_QUEUE, MUSC_DUCKS_CURRENT_TRACK,
     MUSC_MAINTAIN_TRACK_ORDER, MUSC_PLAYS_ONE_SELECTION, MUST_PALETTE, MUST_SILENT, MUST_SINGLE,
+    havok_material_id,
 };
 use sky_records::{
-    Dobj, FormRef, Musc, Must, RecordBody, RecordView, Snct, Sndr, Sopm, Soun, Wrld,
+    Dobj, FormRef, Matt, Musc, Must, RecordBody, RecordView, Snct, Sndr, Sopm, Soun, Wrld,
 };
 use sky_world::World;
 
@@ -262,6 +263,49 @@ pub enum Ask {
     WorldMusic(GlobalFormId),
     /// The default objects (`DOBJ`).
     Defaults,
+    /// Every material (`MATT`).
+    Materials,
+}
+
+/// The materials (`MATT`): by Havok material id, and their parents.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Materials {
+    pub by_havok: HashMap<u32, GlobalFormId>,
+    pub parent: HashMap<GlobalFormId, GlobalFormId>,
+}
+
+impl Materials {
+    /// `m` and its parents (at most 8).
+    pub fn chain(&self, m: GlobalFormId) -> Vec<GlobalFormId> {
+        let mut out = vec![m];
+        while out.len() < 8 {
+            match self.parent.get(out.last().expect("not empty")) {
+                Some(p) if !out.contains(p) => out.push(*p),
+                _ => break,
+            }
+        }
+        out
+    }
+}
+
+/// Every `MATT`, by the Havok id of its name (`MNAM`, else its editor
+/// id).
+pub fn read_materials(w: &World<'_>) -> Materials {
+    let mut out = Materials::default();
+    for id in w.ids_with_signature(*b"MATT") {
+        let Some((name, parent)) = read(w, id, b"MATT", |b, l, r| {
+            let m = Matt::decode(b, l).ok()?;
+            let name = m.name.as_deref().unwrap_or(&m.edid).to_string();
+            Some((name, m.parent.and_then(r)))
+        }) else {
+            continue;
+        };
+        out.by_havok.insert(havok_material_id(&name), id);
+        if let Some(p) = parent {
+            out.parent.insert(id, p);
+        }
+    }
+    out
 }
 
 /// The default objects sound uses (`DOBJ`).
@@ -297,6 +341,7 @@ pub enum Answer {
     Track(GlobalFormId, Option<Track>),
     WorldMusic(GlobalFormId, Option<GlobalFormId>),
     Defaults(Defaults),
+    Materials(Arc<Materials>),
 }
 
 impl Answer {
@@ -309,6 +354,7 @@ impl Answer {
             Ask::Track(id) => Answer::Track(id, None),
             Ask::WorldMusic(id) => Answer::WorldMusic(id, None),
             Ask::Defaults => Answer::Defaults(Defaults::default()),
+            Ask::Materials => Answer::Materials(Arc::default()),
         }
     }
 }
@@ -329,6 +375,7 @@ pub fn answer(world: &World<'_>, ask: Ask) -> Answer {
         Ask::Track(id) => Answer::Track(id, read_track(world, id)),
         Ask::WorldMusic(id) => Answer::WorldMusic(id, read_world_music(world, id)),
         Ask::Defaults => Answer::Defaults(read_defaults(world)),
+        Ask::Materials => Answer::Materials(Arc::new(read_materials(world))),
     }
 }
 
@@ -518,6 +565,7 @@ pub struct SoundBank {
     tracks: HashMap<GlobalFormId, Option<Arc<Track>>>,
     world_music: HashMap<GlobalFormId, Option<GlobalFormId>>,
     defaults: Option<Defaults>,
+    materials: Option<Arc<Materials>>,
     /// Category changes from scripts.
     states: HashMap<GlobalFormId, CategoryState>,
     /// Categories whose mixer volume changed since the last
@@ -539,6 +587,7 @@ impl SoundBank {
             tracks: HashMap::new(),
             world_music: HashMap::new(),
             defaults: None,
+            materials: None,
             states: HashMap::new(),
             dirty: false,
             reads: None,
@@ -570,6 +619,7 @@ impl SoundBank {
             Ask::Track(id) => self.tracks.contains_key(&id),
             Ask::WorldMusic(id) => self.world_music.contains_key(&id),
             Ask::Defaults => self.defaults.is_some(),
+            Ask::Materials => self.materials.is_some(),
         }
     }
 
@@ -639,6 +689,10 @@ impl SoundBank {
             Answer::Defaults(d) => {
                 self.asked.remove(&Ask::Defaults);
                 self.defaults = Some(d);
+            }
+            Answer::Materials(m) => {
+                self.asked.remove(&Ask::Materials);
+                self.materials = Some(m);
             }
         }
     }
@@ -741,6 +795,12 @@ impl SoundBank {
 
     pub fn track(&mut self, id: GlobalFormId) -> Option<Arc<Track>> {
         self.lookup_track(id).ready()
+    }
+
+    /// The materials (`None` while being read).
+    pub fn materials(&mut self) -> Option<Arc<Materials>> {
+        self.get(Ask::Materials);
+        self.materials.clone()
     }
 
     /// The default objects (`None` while being read).

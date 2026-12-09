@@ -111,6 +111,8 @@ const IPDS: u32 = 0x174;
 const FOOT_LEFT: u32 = 0x175;
 const FOOT_LEFT_RUN: u32 = 0x176;
 const FSTS: u32 = 0x177;
+/// A material with no impact of its own, under wood.
+const STAIRS: u32 = 0x178;
 const REGION: u32 = 0x180;
 /// The region the room's acoustic space takes its sounds from.
 const ROOM_REGION: u32 = 0x181;
@@ -516,6 +518,17 @@ fn plugin() -> Vec<u8> {
     let matt = [
         record(b"MATT", 0, STONE, &sub(b"EDID", &zstr("MaterialStone"))),
         record(b"MATT", 0, WOOD, &sub(b"EDID", &zstr("MaterialWood"))),
+        record(
+            b"MATT",
+            0,
+            STAIRS,
+            &[
+                sub(b"EDID", &zstr("MaterialWoodStairs")),
+                sub(b"PNAM", &u32s(&[WOOD])),
+                sub(b"MNAM", &zstr("MaterialStairsWood")),
+            ]
+            .concat(),
+        ),
     ]
     .concat();
     f.extend(group(*b"MATT", 0, &matt));
@@ -1081,6 +1094,7 @@ fn footsteps_play_at_the_feet_from_the_actors_set() {
         event: "FootLeft".into(),
         feet: Vec3::new(10.0, 20.0, 0.0),
         speed,
+        ground: Ground::Unknown,
     };
     let mut f = frame(Vec3::ZERO, &[], None);
     f.footsteps = vec![step(100.0)];
@@ -1107,6 +1121,73 @@ fn footsteps_play_at_the_feet_from_the_actors_set() {
     }];
     a.update(f);
     assert_eq!(a.stats.footsteps_silent, 1);
+}
+
+#[test]
+fn footsteps_sound_of_the_material_under_them() {
+    use sky_records::sound::havok_material_id;
+    let mut a = audio();
+    let actor = gid(0xB00);
+    // Indoors first (entering clears the sets read for outdoors).
+    a.update(frame(Vec3::ZERO, &[], None));
+    a.feet.insert(
+        actor,
+        Some(Arc::new(read_foot_sounds(a.bank.world(), gid(FSTS), true))),
+    );
+    let materials = a.bank.materials().expect("read at once");
+    assert_eq!(
+        materials.by_havok.get(&havok_material_id("MaterialWood")),
+        Some(&gid(WOOD))
+    );
+    assert_eq!(
+        materials.chain(gid(STAIRS)),
+        vec![gid(STAIRS), gid(WOOD)],
+        "named by MNAM, under its parent"
+    );
+    let step = |ground| Footstep {
+        actor,
+        event: "FootLeft".into(),
+        feet: Vec3::ZERO,
+        speed: 100.0,
+        ground,
+    };
+    let played = |a: &mut GameAudio<Fake>, ground| {
+        let mut f = frame(Vec3::ZERO, &[], None);
+        f.footsteps = vec![step(ground)];
+        let before = a.out.played.len();
+        a.update(f);
+        a.out.played[before..]
+            .iter()
+            .map(|p| p.1.clone())
+            .collect::<Vec<_>>()
+    };
+    // Wood under the foot: the wood impact's sound, not the stone one
+    // an unknown ground indoors gets.
+    let wood = Ground::Havok(havok_material_id("materialwood"));
+    assert_eq!(played(&mut a, wood), vec!["sound/fx/amb/birds.wav"]);
+    assert_eq!(played(&mut a, Ground::Unknown), vec!["sound/fx/step.wav"]);
+    // A material without an impact takes its parent's.
+    let stairs = Ground::Havok(havok_material_id("MaterialStairsWood"));
+    assert_eq!(played(&mut a, stairs), vec!["sound/fx/amb/birds.wav"]);
+    // A material no record has: the default.
+    assert_eq!(played(&mut a, Ground::Havok(1)), vec!["sound/fx/step.wav"]);
+    assert_eq!(a.stats.footsteps_on_material, 2);
+    // Indoors there is no landscape to look up.
+    assert_eq!(played(&mut a, Ground::Land), vec!["sound/fx/step.wav"]);
+}
+
+#[test]
+fn land_materials_are_looked_up_by_quadrant_and_point() {
+    let mut points = vec![None; 4 * 289];
+    // Quadrant 3 (north-east), row 2, column 1.
+    points[3 * 289 + 2 * 17 + 1] = Some(gid(STONE));
+    points[0] = Some(gid(WOOD));
+    let land = super::read::LandMaterials { points };
+    assert_eq!(land.at(2048.0 + 128.0, 2048.0 + 256.0), Some(gid(STONE)));
+    assert_eq!(land.at(2048.0 + 150.0, 2048.0 + 230.0), Some(gid(STONE)));
+    assert_eq!(land.at(10.0, 10.0), Some(gid(WOOD)));
+    assert_eq!(land.at(300.0, 10.0), None);
+    assert_eq!(super::read::LandMaterials::default().at(0.0, 0.0), None);
 }
 
 #[test]

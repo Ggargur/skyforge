@@ -777,6 +777,8 @@ struct App {
     /// Sound: ambience, music, footsteps and the scripts' sounds.
     audio: Option<GameAudio<Engine>>,
     audio_backend: Backend,
+    /// The player's footfalls (it has no animation graph to raise them).
+    strides: sky_game::audio::strides::Strides,
     saves: Saves,
     /// The menus over the frame; none until the VFS is known, or with
     /// `--no-ui` or after they failed to load.
@@ -839,6 +841,23 @@ struct Talk {
     choices: Vec<sky_runtime::TopicChoice>,
     /// The voice of the line being said.
     voice: Option<sky_audio::VoiceId>,
+}
+
+/// The player's reference (`PlayerRef`).
+const PLAYER_REF: u32 = 0x14;
+
+/// What is under `feet` for a footstep's sound: the landscape, or a
+/// placed object's Havok material.
+fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> sky_game::audio::Ground {
+    use sky_game::audio::Ground;
+    match world.ground_hit_below(feet + Vec3::Z * 40.0, 120.0) {
+        Some(h) => match (h.surface, h.material) {
+            (sky_physics::HitSurface::Terrain(_), _) => Ground::Land,
+            (_, Some(m)) => Ground::Havok(m),
+            _ => Ground::Unknown,
+        },
+        None => Ground::Unknown,
+    }
 }
 
 /// Height of a speaker's mouth over its feet, for where its voice comes
@@ -1499,11 +1518,28 @@ impl App {
                 (cells, world.exterior_id(ws, grid.0, grid.1), Some(ws))
             }
         };
-        let footsteps = self
+        let mut footsteps = self
             .ai
             .as_mut()
             .map(|a| a.driver.take_footsteps())
             .unwrap_or_default();
+        if let Some(rig) = self.rig.as_ref()
+            && rig.mode() == Mode::Walk
+        {
+            let p = rig.player();
+            let me = self
+                .scripts
+                .as_ref()
+                .and_then(|s| s.host.runtime())
+                .map_or(GlobalFormId::new(0, PLAYER_REF), |rt| rt.player());
+            footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), dt));
+        }
+        // What each foot came down on: a ray into the collision.
+        if let Some(rig) = self.rig.as_ref() {
+            for s in &mut footsteps {
+                s.ground = ground_under(&rig.world, s.feet);
+            }
+        }
         let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
         // The weather is heard outdoors only.
         let weather = self
@@ -4083,6 +4119,7 @@ fn main() -> Result<()> {
             failures_logged: 0,
         },
         audio: None,
+        strides: Default::default(),
         audio_backend: if args.no_audio || !cfg!(feature = "audio-device") {
             Backend::Null
         } else {

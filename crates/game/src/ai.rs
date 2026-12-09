@@ -417,6 +417,8 @@ pub struct Footstep {
     pub feet: Vec3,
     /// Units per second.
     pub speed: f32,
+    /// What the foot came down on (filled in by whoever can look).
+    pub ground: crate::audio::Ground,
 }
 
 /// Whether a graph event is a footstep (the tags of the `FSTP` records).
@@ -1336,6 +1338,7 @@ impl AiDriver {
                             event: e.to_owned(),
                             feet: a.feet(),
                             speed: a.speed(),
+                            ground: crate::audio::Ground::Unknown,
                         });
                     }
                 }
