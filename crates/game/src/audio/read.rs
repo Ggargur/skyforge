@@ -428,12 +428,16 @@ pub fn read_foot_sounds(world: &World<'_>, set: GlobalFormId, interior: bool) ->
     out
 }
 
-/// The footstep set of a placed actor: its worn feet's addon, else its
-/// skin's (the first addon with one).
+/// The footstep set of a placed actor, or of an actor base (`NPC_`, as
+/// the player's, whose reference the engine makes): its worn feet's
+/// addon, else its skin's (the first addon with one).
 pub fn actor_footstep_set(world: &World<'_>, actor: GlobalFormId) -> Option<GlobalFormId> {
-    let base = with(world, actor, b"ACHR", |b, l, r, _| {
-        Achr::decode(b, l).ok()?.0.base.and_then(r)
-    })?;
+    let base = match super::bank::signature(world, actor)? {
+        [b'N', b'P', b'C', b'_'] => actor,
+        _ => with(world, actor, b"ACHR", |b, l, r, _| {
+            Achr::decode(b, l).ok()?.0.base.and_then(r)
+        })?,
+    };
     let look = world.actor_appearance(base, actor).ok()?;
     let set_of = |addon: GlobalFormId| {
         with(world, addon, b"ARMA", |b, l, r, _| {

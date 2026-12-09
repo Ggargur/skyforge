@@ -318,7 +318,7 @@ pub struct Defaults {
 }
 
 /// The default object manager (`DOBJ` `DefaultObjectManager`, 0x31 of
-/// the first master).
+/// the first master; tests).
 pub const DEFAULT_OBJECTS: u32 = 0x31;
 
 /// A category record: its parent and volume.
@@ -379,21 +379,32 @@ pub fn answer(world: &World<'_>, ask: Ask) -> Answer {
     }
 }
 
-/// The default objects of the winning `DOBJ`.
+/// The default objects. Every version of every `DOBJ` counts, in load
+/// order, a later one replacing the keys it sets: the DLC versions of
+/// the default object manager leave out keys such as `BTMS`.
 pub fn read_defaults(w: &World<'_>) -> Defaults {
-    read(
-        w,
-        GlobalFormId::new(0, DEFAULT_OBJECTS),
-        b"DOBJ",
-        |b, l, r| {
-            let d = Dobj::decode(b, l).ok()?;
-            Some(Defaults {
-                combat_music: d.get(b"BTMS").and_then(r),
-                land_material: d.get(b"DLMT").and_then(r),
-            })
-        },
-    )
-    .unwrap_or_default()
+    let order = w.load_order();
+    let mut out = Defaults::default();
+    for id in w.ids_with_signature(*b"DOBJ") {
+        let versions = w.with_record_versions(id, |info, body| {
+            let d = Dobj::decode(body, info.localized).ok()?;
+            let resolve = |key: &[u8; 4]| {
+                d.get(key)
+                    .and_then(|f| order.resolve(info.plugin, f.raw()).ok())
+            };
+            Some((resolve(b"BTMS"), resolve(b"DLMT")))
+        });
+        for (music, land) in versions
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+        {
+            out.combat_music = music.or(out.combat_music);
+            out.land_material = land.or(out.land_material);
+        }
+    }
+    out
 }
 
 /// The descriptor of a `SOUN` (through its `SDSC`) or an `SNDR`.

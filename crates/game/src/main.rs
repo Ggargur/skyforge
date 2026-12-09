@@ -843,8 +843,8 @@ struct Talk {
     voice: Option<sky_audio::VoiceId>,
 }
 
-/// The player's reference (`PlayerRef`).
-const PLAYER_REF: u32 = 0x14;
+/// The player's actor base (`Player`, `NPC_`).
+const PLAYER_BASE: u32 = 0x7;
 
 /// What is under `feet` for a footstep's sound: the landscape, or a
 /// placed object's Havok material.
@@ -1527,11 +1527,9 @@ impl App {
             && rig.mode() == Mode::Walk
         {
             let p = rig.player();
-            let me = self
-                .scripts
-                .as_ref()
-                .and_then(|s| s.host.runtime())
-                .map_or(GlobalFormId::new(0, PLAYER_REF), |rt| rt.player());
+            // The player's base: its footstep set comes from its skin and
+            // worn feet.
+            let me = GlobalFormId::new(0, PLAYER_BASE);
             footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), dt));
         }
         // What each foot came down on: a ray into the collision.

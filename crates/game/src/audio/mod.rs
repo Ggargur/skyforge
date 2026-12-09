@@ -223,6 +223,8 @@ pub struct GameAudio<O: AudioOut> {
     /// Exterior cells' ground materials (`None`: being read).
     land: HashMap<LandKey, Option<Arc<LandMaterials>>>,
     worldspace: Option<GlobalFormId>,
+    /// The worldspace's persistent cells.
+    persistent: (Option<GlobalFormId>, Vec<GlobalFormId>),
     /// Script instances and their voices, both ways.
     script_voices: HashMap<i32, VoiceId>,
     script_instances: HashMap<VoiceId, i32>,
@@ -265,6 +267,7 @@ impl<O: AudioOut> GameAudio<O> {
             feet: HashMap::new(),
             land: HashMap::new(),
             worldspace: None,
+            persistent: (None, Vec::new()),
             script_voices: HashMap::new(),
             script_instances: HashMap::new(),
             ended: Vec::new(),
@@ -337,13 +340,23 @@ impl<O: AudioOut> GameAudio<O> {
             self.interior = interior;
             self.feet.clear();
         }
-        for c in f.cells {
+        // Outdoors the worldspace's persistent cell holds sound markers
+        // too.
+        if self.persistent.0 != f.worldspace {
+            let cells = f
+                .worldspace
+                .map_or_else(Vec::new, |ws| self.bank.world().persistent_cells(ws));
+            self.persistent = (f.worldspace, cells);
+        }
+        let mut shown = f.cells.to_vec();
+        shown.extend(&self.persistent.1);
+        for c in &shown {
             if self.asked.insert(*c) {
                 self.reader.ask(Job::Cell(*c));
             }
         }
-        self.asked.retain(|c| f.cells.contains(c));
-        self.ambience.keep_cells(f.cells);
+        self.asked.retain(|c| shown.contains(c));
+        self.ambience.keep_cells(&shown);
         let mut runtime = f.runtime;
         self.scripts(runtime.as_deref_mut());
         self.ambience.update(
@@ -700,8 +713,9 @@ impl GameAudio<Engine> {
             "audio: {:?} backend at {} Hz; mixing {:.2}% of a core ({} blocks, {:.3} ms worst), \
              {} underruns; {} files decoded in {:.0} ms ({:.1} ms worst), {} streamed, \
              {} failed, {:.1} MB cached; game side {:.3} ms mean, {:.3} ms worst over {} frames; \
-             {} cells read, {} foot events, {} heard ({} without a sound), {} script sounds \
-             ({} unresolved), {} music tracks",
+             {} cells read, {} foot events, {} heard ({} without a sound, {} on a known \
+             material), {} script sounds ({} unresolved), {} music tracks ({} finales), \
+             {} thunderclaps",
             e.backend.unwrap_or(Backend::Null),
             e.sample_rate,
             e.mix_load() * 100.0,
@@ -721,9 +735,12 @@ impl GameAudio<Engine> {
             s.footsteps_raised,
             s.footsteps_heard,
             s.footsteps_silent,
+            s.footsteps_on_material,
             s.script_plays,
             s.script_unresolved,
             self.music.tracks_started,
+            self.music.finales_started,
+            self.weather.thunder_played,
         )
     }
 }

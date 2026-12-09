@@ -43,8 +43,8 @@ const PALETTE_DEPTH: usize = 4;
 const CUE_FADE: f32 = 0.5;
 /// Script types kept at most (the oldest dropped).
 const MAX_STACK: usize = 16;
-/// Tracks of a type looked at in one frame, at most.
-const MAX_TRIES: usize = 32;
+/// Tracks (palettes' included) looked at in one frame, at most.
+const MAX_TRIES: usize = 64;
 
 /// What the music hears of the game each frame.
 pub struct MusicInput<'a> {
@@ -403,9 +403,14 @@ impl Music {
         } else {
             rng.below(n)
         };
-        for k in 0..n.min(MAX_TRIES) {
+        let mut budget = MAX_TRIES;
+        for k in 0..n {
+            if budget == 0 {
+                // Looked at enough for a frame: go on in the next.
+                return;
+            }
             let i = (start + k) % n;
-            match pick(bank, rng, input.pass, p.kind.tracks[i], 0) {
+            match pick(bank, rng, input.pass, p.kind.tracks[i], 0, &mut budget) {
                 Picked::Pending => return,
                 Picked::None => continue,
                 Picked::Silence(d) => {
@@ -453,14 +458,20 @@ fn stop(out: &mut dyn AudioOut, p: &Playing, fade: f32) {
 }
 
 /// The file or silence `id` plays: itself, or one of its palette's
-/// tracks whose conditions pass.
+/// tracks whose conditions pass. Each track looked at spends one of
+/// `budget`.
 fn pick(
     bank: &mut SoundBank,
     rng: &mut Rng,
     pass: &dyn Fn(&[Cond]) -> bool,
     id: GlobalFormId,
     depth: usize,
+    budget: &mut usize,
 ) -> Picked {
+    if *budget == 0 {
+        return Picked::None;
+    }
+    *budget -= 1;
     let t: Arc<Track> = match bank.lookup_track(id) {
         Lookup::Ready(t) => t,
         Lookup::Pending => return Picked::Pending,
@@ -475,8 +486,11 @@ fn pick(
         TrackKind::Palette { tracks } if depth < PALETTE_DEPTH && !tracks.is_empty() => {
             let n = tracks.len();
             let start = rng.below(n);
-            for k in 0..n.min(MAX_TRIES) {
-                match pick(bank, rng, pass, tracks[(start + k) % n], depth + 1) {
+            for k in 0..n {
+                if *budget == 0 {
+                    break;
+                }
+                match pick(bank, rng, pass, tracks[(start + k) % n], depth + 1, budget) {
                     Picked::None => continue,
                     other => return other,
                 }
