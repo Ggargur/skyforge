@@ -26,6 +26,7 @@ fn land(dz: f32) -> Landscape {
     let quad = Quadrant {
         base: tex(TEX_A),
         layers: Vec::new(),
+        hidden: false,
     };
     Landscape {
         id: GlobalFormId(1),
@@ -82,6 +83,23 @@ fn full_density_fills_the_grid_inside_the_cell() {
             (i.up, i.scale, i.color),
             ([0.0, 0.0, 1.0], [1.0; 3], [1.0; 3])
         );
+    }
+}
+
+/// A quadrant the cell hides grows nothing (#148).
+#[test]
+fn hidden_quadrants_grow_no_grass() {
+    let g = grass(100, data(100));
+    let mut l = land(0.0);
+    l.hide([false, true, true, false]);
+    let cell = place(&l, None, std::slice::from_ref(&g), &[]);
+    let n = (CELL_SIZE / DEFAULT_MIN_GRASS_SIZE).floor() as usize;
+    assert_eq!(cell.instances.len(), n * n / 2);
+    let (x0, y0) = (2.0 * CELL_SIZE, -3.0 * CELL_SIZE);
+    for i in &cell.instances {
+        let east = i.position[0] - x0 >= CELL_SIZE / 2.0;
+        let north = i.position[1] - y0 >= CELL_SIZE / 2.0;
+        assert_eq!(east, north, "{:?} is in a hidden quadrant", i.position);
     }
 }
 
@@ -331,6 +349,7 @@ fn the_world_resolves_the_grasses_of_a_land_texture() {
                 let q = Quadrant {
                     base: tex(gid(0x810)),
                     layers: Vec::new(),
+                    hidden: false,
                 };
                 [q.clone(), q.clone(), q.clone(), q]
             },

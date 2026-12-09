@@ -299,6 +299,9 @@ pub fn place_grass(
             let (x, y) = ((col as f32 + 0.5) * step, (row as f32 + 0.5) * step);
             let q = usize::from(y >= half) * 2 + usize::from(x >= half);
             let quad = &land.quadrants[q];
+            if quad.hidden {
+                continue;
+            }
             let (qx, qy) = (
                 (x - if x >= half { half } else { 0.0 }) / VERTEX_SPACING,
                 (y - if y >= half { half } else { 0.0 }) / VERTEX_SPACING,

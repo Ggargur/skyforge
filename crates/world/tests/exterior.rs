@@ -19,10 +19,11 @@ fn refr(id: u32, base: u32, flags: u32, pos: [f32; 3]) -> Vec<u8> {
     record(b"REFR", flags, id, &b)
 }
 
-fn xclc(x: i32, y: i32) -> Vec<u8> {
+/// `XCLC` with land flags (the low byte hides quadrants).
+fn xclc_flags(x: i32, y: i32, flags: u32) -> Vec<u8> {
     let mut d = x.to_le_bytes().to_vec();
     d.extend(y.to_le_bytes());
-    d.extend(0u32.to_le_bytes());
+    d.extend(flags.to_le_bytes());
     sub(b"XCLC", &d)
 }
 
@@ -53,7 +54,12 @@ fn land(id: u32, offset: f32, base: u32, layer: u32) -> Vec<u8> {
 
 /// An exterior CELL record plus its temporary children.
 fn ext_cell(id: u32, x: i32, y: i32, temporary: &[Vec<u8>]) -> Vec<u8> {
-    let mut v = record(b"CELL", 0, id, &xclc(x, y));
+    hiding_cell(id, x, y, 0, temporary)
+}
+
+/// [`ext_cell`] with `XCLC` land flags `flags`.
+fn hiding_cell(id: u32, x: i32, y: i32, flags: u32, temporary: &[Vec<u8>]) -> Vec<u8> {
+    let mut v = record(b"CELL", 0, id, &xclc_flags(x, y, flags));
     let label = id.to_le_bytes();
     v.extend(group(label, 6, &group(label, 9, &temporary.concat())));
     v
@@ -330,6 +336,71 @@ fn child_esm(parent_flags: u16) -> Vec<u8> {
     wrld_group.extend(group(0x0100_003Du32.to_le_bytes(), 1, &block(&cells)));
     f.extend(group(*b"WRLD", 0, &wrld_group));
     f
+}
+
+/// Hiding.esm: worldspace "Hiding" (parent Tamriel, use land) whose cell
+/// (0,0) has no LAND and hides its two northern quadrants (with the
+/// garbage upper bytes vanilla has), and whose cell (1,0) has its own LAND
+/// and hides the south-west quadrant.
+fn hiding_esm() -> Vec<u8> {
+    let mut f = tes4(1, 0, &["Base.esm"], None);
+    let wrld = record(
+        b"WRLD",
+        0,
+        0x0100_003E,
+        &[
+            sub(b"EDID", &zstr("Hiding")),
+            sub(b"WNAM", &0x3Cu32.to_le_bytes()),
+            sub(b"PNAM", &PARENT_USE_LAND.to_le_bytes()),
+        ]
+        .concat(),
+    );
+    let cells = [
+        hiding_cell(0x0100_0920, 0, 0, 0x0024_be0c, &[]),
+        hiding_cell(
+            0x0100_0921,
+            1,
+            0,
+            0x0053_d401,
+            &[land(0x0100_0952, 4.0, 0, 0)],
+        ),
+    ]
+    .concat();
+    let mut wrld_group = wrld;
+    wrld_group.extend(group(0x0100_003Eu32.to_le_bytes(), 1, &block(&cells)));
+    f.extend(group(*b"WRLD", 0, &wrld_group));
+    f
+}
+
+fn hidden(land: &sky_world::Landscape) -> [bool; 4] {
+    std::array::from_fn(|q| land.quadrants[q].hidden)
+}
+
+/// Issue #148: the cell's `XCLC` land flags hide quadrants of the land it
+/// shows, its own or the parent's (Whiterun's Plains District shows
+/// Tamriel's land with every quadrant hidden: the city's ground meshes
+/// stand in for it).
+#[test]
+fn the_cell_hides_quadrants_of_the_land_it_shows() {
+    let files = [("Base.esm", base_esm()), ("Hiding.esm", hiding_esm())];
+    let w = build(&files);
+    let hiding = w.worldspace_id("Hiding").expect("Hiding");
+    let tam = w.worldspace_id("Tamriel").expect("Tamriel");
+
+    let c = w.exterior(hiding, 0, 0).unwrap().expect("cell");
+    let land = c.land.expect("Tamriel's land");
+    assert_eq!(land.id, gid(0x950));
+    assert_eq!(hidden(&land), [false, false, true, true]);
+    let land = w.exterior_land(hiding, 0, 0).unwrap().expect("land");
+    assert_eq!(hidden(&land), [false, false, true, true]);
+
+    let land = w.exterior_land(hiding, 1, 0).unwrap().expect("own land");
+    assert_eq!(land.id, GlobalFormId::new(1, 0x952));
+    assert_eq!(hidden(&land), [true, false, false, false]);
+
+    // The parent's own cell hides nothing.
+    let land = w.exterior_land(tam, 0, 0).unwrap().expect("land");
+    assert_eq!(hidden(&land), [false; 4]);
 }
 
 fn heights(c: &sky_world::ExteriorCell) -> Option<Vec<f32>> {

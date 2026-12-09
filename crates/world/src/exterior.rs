@@ -139,6 +139,11 @@ pub struct TextureLayer {
 pub struct Quadrant {
     pub base: LandTexture,
     pub layers: Vec<TextureLayer>,
+    /// The cell hides this quadrant (`XCLC` land flags, see
+    /// [`CellGrid::hidden_quadrants`](sky_records::world::CellGrid::hidden_quadrants)):
+    /// it is neither drawn nor solid, and grows no grass. Walled cities
+    /// hide the land their ground meshes replace.
+    pub hidden: bool,
 }
 
 /// A cell's landscape, owned and resolved.
@@ -153,6 +158,15 @@ pub struct Landscape {
     /// `VCLR` per vertex.
     pub colors: Option<Vec<[u8; 3]>>,
     pub quadrants: [Quadrant; 4],
+}
+
+impl Landscape {
+    /// Marks the quadrants `hidden` says the cell hides.
+    pub fn hide(&mut self, hidden: [bool; 4]) {
+        for (q, h) in self.quadrants.iter_mut().zip(hidden) {
+            q.hidden = h;
+        }
+    }
 }
 
 /// An assembled exterior cell.
@@ -309,12 +323,15 @@ impl World<'_> {
     ///
     /// A child worldspace whose `PNAM` has [`PARENT_USE_LAND`] takes the
     /// `LAND` of the same grid cell from its `WNAM` parent (and so on up)
-    /// for cells that have none of their own (Whiterun's city cells; its
-    /// ground is `wrterrain` meshes with cut-outs over Tamriel's land).
-    /// A cell with a `LAND` of its own keeps it (a choice: the child's
-    /// data wins, as the other `PARENT_USE_*` data does). A parent that
-    /// is missing, or a parent chain that loops, ends the search with no
-    /// land.
+    /// for cells that have none of their own (some of Whiterun's city
+    /// cells). A cell with a `LAND` of its own keeps it (a choice: the
+    /// child's data wins, as the other `PARENT_USE_*` data does). A parent
+    /// that is missing, or a parent chain that loops, ends the search with
+    /// no land.
+    ///
+    /// The cell's `XCLC` land flags then hide quadrants of that land, its
+    /// own or inherited ([`Quadrant::hidden`]): Whiterun hides the land
+    /// its `wrterrain` ground meshes replace.
     ///
     /// TODO: LOD data (#25); cells the child does not define at all stay
     /// absent.
@@ -403,10 +420,13 @@ impl World<'_> {
         spans.sort_unstable();
         self.place_refs(&mut scene, refs, &spans)?;
 
-        let land = match self.landscape(cell_id)? {
+        let mut land = match self.landscape(cell_id)? {
             Some(l) => Some(l),
             None => self.inherited_landscape(world, x, y)?,
         };
+        if let Some(l) = &mut land {
+            l.hide(cell.grid.map_or([false; 4], |g| g.hidden_quadrants()));
+        }
         Ok(Some(ExteriorCell {
             world,
             grid: (x, y),
@@ -417,15 +437,35 @@ impl World<'_> {
 
     /// Only the landscape of grid cell `(x, y)`, as [`World::exterior`]
     /// assembles it (inherited from a parent worldspace when the cell has
-    /// none), without placing references.
+    /// none, with the quadrants the cell hides flagged), without placing
+    /// references.
     pub fn exterior_land(&self, world: GlobalFormId, x: i32, y: i32) -> Result<Option<Landscape>> {
         let Some(cell_id) = self.exterior_id(world, x, y) else {
             return Ok(None);
         };
-        match self.landscape(cell_id)? {
-            Some(l) => Ok(Some(l)),
-            None => self.inherited_landscape(world, x, y),
+        let mut land = match self.landscape(cell_id)? {
+            Some(l) => Some(l),
+            None => self.inherited_landscape(world, x, y)?,
+        };
+        if let Some(l) = &mut land {
+            l.hide(self.hidden_quadrants(cell_id)?);
         }
+        Ok(land)
+    }
+
+    /// The quadrants exterior cell `cell` hides (`XCLC` land flags).
+    fn hidden_quadrants(&self, cell: GlobalFormId) -> Result<[bool; 4]> {
+        let Some(&loc) = self.records.get(&cell) else {
+            return Ok([false; 4]);
+        };
+        let rec = self.record_at(loc)?;
+        let body = RecordBody::new(&rec)?;
+        let localized = self
+            .plugins
+            .get(loc.plugin as usize)
+            .is_some_and(|p| p.header().is_localized());
+        let cell = Cell::decode(&body, localized)?;
+        Ok(cell.grid.map_or([false; 4], |g| g.hidden_quadrants()))
     }
 
     /// The landscape of grid cell `(x, y)` from the nearest ancestor of
@@ -510,6 +550,7 @@ impl World<'_> {
         let mut quadrants: [Quadrant; 4] = std::array::from_fn(|_| Quadrant {
             base: LandTexture::default_texture(),
             layers: Vec::new(),
+            hidden: false,
         });
         for l in &land.layers {
             match l {

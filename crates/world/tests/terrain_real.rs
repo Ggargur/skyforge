@@ -1,4 +1,5 @@
-//! Landscape texture layers of Tamriel (issue #105). Run with:
+//! Landscape texture layers of Tamriel (issue #105) and the land Whiterun's
+//! city cells hide (issue #148). Run with:
 //! `SKYRIM_DATA=/path/to/Data cargo test --release -p sky-world --test terrain_real -- --ignored --nocapture`
 
 use std::collections::{BTreeMap, HashMap};
@@ -254,4 +255,77 @@ fn outer_seams(
         }
     }
     (n, bad)
+}
+
+fn hidden(land: &Landscape) -> [bool; 4] {
+    std::array::from_fn(|q| land.quadrants[q].hidden)
+}
+
+/// Issue #148: Whiterun's city cells hide the land their ground meshes
+/// (`wrterrain`) replace, through the `XCLC` land flags. The Plains
+/// District cell with the Drunken Huntsman has no LAND of its own: it
+/// shows Tamriel's, which rises hundreds of units above the street there
+/// (the dark slab behind the wall), and hides all four quadrants of it.
+/// Other city cells hide part of their own land; the cell under
+/// Dragonsreach hides none (the castle's foundations stand over Tamriel's
+/// land, as in the original). Tamriel itself hides nothing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn whiterun_hides_the_land_under_its_city() {
+    let world = World::open(data_dir(), &MASTERS).expect("world");
+    let wr = world.worldspace_id("WhiterunWorld").expect("WhiterunWorld");
+    let tam = world.worldspace_id("Tamriel").expect("Tamriel");
+    let land = |ws, x, y| world.exterior_land(ws, x, y).expect("land");
+
+    // Plains District 03: Tamriel's land, all of it hidden.
+    let plains = land(wr, 5, -2).expect("(5, -2) shows land");
+    let parent = land(tam, 5, -2).expect("Tamriel (5, -2)");
+    assert_eq!(plains.id, parent.id, "inherited from Tamriel");
+    assert_eq!(hidden(&plains), [true; 4]);
+    assert_eq!(hidden(&parent), [false; 4], "hidden by the city cell only");
+    // The street by the Drunken Huntsman is at about z -3520; the hidden
+    // land rises far above it.
+    let top = plains
+        .heights
+        .as_ref()
+        .expect("heights")
+        .iter()
+        .copied()
+        .fold(f32::MIN, f32::max);
+    println!("Tamriel's land under the Plains District reaches z {top}");
+    assert!(top > -3200.0, "{top}");
+
+    // Plains District 01: its own land, the two northern quadrants hidden
+    // (where the Drunken Huntsman's and Breezehome's bases stand).
+    let own = land(wr, 5, -3).expect("(5, -3)");
+    assert_ne!(Some(own.id), land(tam, 5, -3).map(|l| l.id));
+    assert_eq!(hidden(&own), [false, false, true, true]);
+    // The Skyforge cell hides its western half; Plains District 02 its
+    // north-west quadrant.
+    assert_eq!(hidden(&land(wr, 7, -1).expect("(7, -1)")), [true, false, true, false]);
+    assert_eq!(hidden(&land(wr, 6, -3).expect("(6, -3)")), [false, false, true, false]);
+    // Under Dragonsreach: Tamriel's land, nothing hidden.
+    let castle = land(wr, 6, 0).expect("(6, 0)");
+    assert_eq!(Some(castle.id), land(tam, 6, 0).map(|l| l.id));
+    assert_eq!(hidden(&castle), [false; 4]);
+
+    let mut census = Vec::new();
+    for (x, y) in world.exterior_grids(wr).collect::<Vec<_>>() {
+        if let Some(l) = land(wr, x, y)
+            && l.quadrants.iter().any(|q| q.hidden)
+        {
+            census.push(((x, y), hidden(&l)));
+        }
+    }
+    census.sort();
+    println!("WhiterunWorld cells hiding land: {census:?}");
+    assert_eq!(census.len(), 7);
+    let tamriel_hides = world
+        .exterior_grids(tam)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|(x, y)| land(tam, x, y))
+        .filter(|l| l.quadrants.iter().any(|q| q.hidden))
+        .count();
+    assert_eq!(tamriel_hides, 0);
 }
