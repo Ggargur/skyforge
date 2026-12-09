@@ -48,7 +48,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Game state and natives | Quests, aliases, references, actors, actor values | Remaining natives, fill types, fragments (#47, #55) |
 | Physics | Static collision, player, clutter, joints, triggers | Skinned constraints, motors (#95); ragdolls (#90) |
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
-| AI | Packages, procedures, furniture, travel through doors | Door animation, ownership (#84) |
+| AI | Packages, procedures, furniture animations from the idle tree, travel through doors, inner doors and stairs | Door animation, ownership (#84); furniture and navigation follow-ups (#147) |
 | Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves (#103) |
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter | Lockpicking, pickpocketing, crafting, books, respawning containers, barter follow-ups (#137) |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#103) |

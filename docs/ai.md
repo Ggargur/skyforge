@@ -56,10 +56,46 @@ actor's scripts, and `GetCurrentPackage` answers.
 sit/sleep/lean type and entry bits. `IDLM` idle markers are included. Each
 marker tracks who holds it.
 
+The `FURN` record narrows the model's markers. Only the markers its `MNAM`
+flags are used, and each marker entry's `NAM0` disables entry points. For
+example, `CommonChair02L` can only be entered from the left, and a bench
+against a wall uses one seat.
+
 The actor's root rises only by however far the marker stands above the
 standard height for its use (sit 34, sleep 37.1), so users of bar stools and
 cart benches sit on them and nobody floats. The standard heights come from a
 census of vanilla markers and are unverified against the original.
+
+**The animation comes from the idle tree** (`IDLE` records under
+`ActionActivate`), not from a table (#140). Its conditions test:
+
+- the marker's type (`IsFurnitureAnimType`);
+- the side the actor enters from (`IsFurnitureEntryType`);
+- the furniture's keywords (`isBarCounter`, `isCookingSpit`,
+  `FurnitureCounterLeanMarker`);
+- how far the actor is in sitting down (`GetSitting`, or `GetSleeping` for
+  beds).
+
+In the Bannered Mare this picks:
+
+| Furniture | Enter |
+|---|---|
+| Chair | `IdleChair{Side}Enter` |
+| Bar counter | `IdleBarCounterEnter` (lean) |
+| Bar stool | `IdleStoolEnter` |
+| Bench at a table | `IdleTableEnter` |
+| Bed | `IdleBed{Left,Right}EnterStart` |
+| Cooking spit | `IdleCookingSpitEnter` |
+
+Siblings are walked in load-order insertion order: an idle a later plugin
+adds goes in front of the sibling it names. Condition functions that
+`sky-conditions` does not evaluate read 0 during the pick, so the torch and
+pick-up groups listed before the furniture groups are skipped. Both rules
+are unverified.
+
+An actor asked to sit again while its getting-up animation is still fading
+out waits for the fade to end, at most 1 s. Otherwise the furniture state
+machine would resume in its exit state.
 
 ## Locomotion
 
@@ -68,6 +104,28 @@ census of vanilla markers and are unverified against the original.
 - Further away it slides along the navmesh and ticks every fourth frame.
 - Walkers near the player step around each other.
 - An actor that sinks 128 units under its navmesh is put back.
+- A path corner counts as reached within 24 units across and 64 units in
+  height, so a corner on the floor above is not skipped from below.
+
+**Stairs.** The capsule's autostep fails on steep stairs at walking speed
+(the Bannered Mare's are 21 units high per 16 deep). When a walker is
+blocked, it steps up onto the next tread if all of these hold:
+
+- the tread is at most a step height above its feet;
+- the navmesh is there at that height;
+- there is room above its head.
+
+This stands in for the original's character controller and is unverified.
+
+**Inner doors.** Doors without a teleport are not in the navmesh door list,
+and a closed one blocks the path with its collision. A walker whose next
+stretch goes through a closed, unlocked door opens it:
+
+- through the runtime's activation when scripts run;
+- otherwise by turning the door's collision off.
+
+A door an actor opened closes again after 3 s with nobody within 128 units.
+Locked doors stay shut: keys are not looked up.
 
 **Budgets.** Path searches are resumable: 4 new searches and 4096 triangle
 expansions per frame, and a longer search carries on next frame. The whole AI
@@ -131,10 +189,20 @@ In the viewer the AI costs 0.1 to 0.3 ms a frame.
 ## Not done
 
 Door open and close animation, ownership, and procedure details (#84).
+Furniture and navigation follow-ups (keys for locked doors, the entry side by
+approach, enter and exit root motion, the stair controller) are in #147.
 
 ## Tests
 
 ```sh
 cargo test -p sky-game --release --test ai_real -- --ignored --nocapture --test-threads 1
 cargo test -p sky-game --release --test live_real -- --ignored --nocapture
+cargo test -p sky-game --release --test mare_real -- --ignored --nocapture --test-threads 1
+cargo test -p sky-records --release --test idle_data -- --ignored --nocapture
 ```
+
+`mare_real` checks the furniture idles of every Bannered Mare marker. It also
+checks that a seated actor's pelvis is at seat height inside the chair and
+that Hulda walks from the ground floor to an upstairs bed, opening the inner
+door on the way. `a_walking_capsule_climbs_steep_stairs` (in `sky-ai`) checks
+the stair step on a synthetic staircase.
