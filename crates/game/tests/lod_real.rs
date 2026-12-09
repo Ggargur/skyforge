@@ -142,7 +142,11 @@ impl Harness {
             }
             self.scene.update(&mut self.renderer, 64 << 20);
             let lod_done = self.lod.as_ref().is_none_or(LodStream::settled);
-            if self.stream.grid_resident(eye) && self.stream.in_flight() == 0 && lod_done {
+            if self.stream.grid_resident(eye)
+                && self.stream.in_flight() == 0
+                && lod_done
+                && !self.scene.lod_fading()
+            {
                 break;
             }
             assert!(Instant::now() < deadline, "never settled");
@@ -278,6 +282,21 @@ fn object_lod_barely_touches_the_loaded_cells() {
         f.over
     );
     assert!(f.filled > 1_000, "object LOD shows beyond the grid");
+}
+
+/// Tree billboards stand beyond the loaded cells only (the trees of the
+/// loaded cells are drawn as models), so they barely change what those
+/// cells drew.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn tree_lod_only_draws_beyond_the_loaded_cells() {
+    let f = fill_check(Some(LodKind::Trees), "trees");
+    assert!(
+        f.over < 2_000,
+        "{} pixels of tree LOD over loaded cells",
+        f.over
+    );
+    assert!(f.filled > 1_000, "tree LOD shows beyond the grid");
 }
 
 struct Fill {

@@ -542,6 +542,111 @@ pub fn merge_water(pieces: &[LodWater]) -> Vec<(Vec2, Vec2, f32)> {
     out
 }
 
+/// Frames a LOD block takes to fade in or out (half a second at 60 fps).
+pub const LOD_FADE_FRAMES: u64 = 30;
+
+/// How much of a fading block draws: a screen-door dither keeps
+/// `amount` of its pixels. A block fading out uses the inverted pattern,
+/// so blocks fading in and out together never draw the same pixel and
+/// never both leave one empty.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    pub amount: f32,
+    pub invert: bool,
+}
+
+impl Fade {
+    /// Fully drawn.
+    pub const OPAQUE: Fade = Fade {
+        amount: 1.0,
+        invert: false,
+    };
+}
+
+/// How far (0 to 1) a fade begun at `start` with `done` already done is
+/// at `frame`.
+fn progress(start: u64, done: f32, frame: u64) -> f32 {
+    (done + frame.saturating_sub(start) as f32 / LOD_FADE_FRAMES as f32).min(1.0)
+}
+
+/// The blocks fading in or out, by scene key.
+#[derive(Debug, Clone, Default)]
+pub struct LodFades {
+    /// Key to (first frame, progress then, fading in).
+    active: std::collections::HashMap<u64, (u64, f32, bool)>,
+}
+
+impl LodFades {
+    fn start(&mut self, key: u64, frame: u64, fade_in: bool) {
+        // Carry on from how much draws now, so a reversal does not jump.
+        let drawn = self.get(key, frame).map(|f| f.amount);
+        let done = match (drawn, fade_in) {
+            (Some(a), true) => a,
+            (Some(a), false) => 1.0 - a,
+            (None, _) => 0.0,
+        };
+        self.active.insert(key, (frame, done, fade_in));
+    }
+
+    /// Starts fading `key` in at `frame` (from where it is, if fading out).
+    pub fn fade_in(&mut self, key: u64, frame: u64) {
+        self.start(key, frame, true);
+    }
+
+    /// Starts fading `key` out at `frame` (from where it is, if fading in).
+    pub fn fade_out(&mut self, key: u64, frame: u64) {
+        self.start(key, frame, false);
+    }
+
+    pub fn remove(&mut self, key: u64) {
+        self.active.remove(&key);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    /// Whether `key` is fading out (still drawn while hidden).
+    pub fn fading_out(&self, key: u64) -> bool {
+        self.active.get(&key).is_some_and(|(_, _, i)| !*i)
+    }
+
+    /// The fade of `key` at `frame`; `None` when it is not fading.
+    pub fn get(&self, key: u64, frame: u64) -> Option<Fade> {
+        let &(start, done, fade_in) = self.active.get(&key)?;
+        let t = progress(start, done, frame);
+        Some(if fade_in {
+            Fade {
+                amount: t,
+                invert: false,
+            }
+        } else {
+            Fade {
+                amount: 1.0 - t,
+                invert: true,
+            }
+        })
+    }
+
+    /// Every fade at `frame`, by key.
+    pub fn iter(&self, frame: u64) -> impl Iterator<Item = (u64, Fade)> + '_ {
+        self.active
+            .keys()
+            .filter_map(move |&k| Some((k, self.get(k, frame)?)))
+    }
+
+    /// Ends the fades complete at `frame`, appending `(key, faded in)`.
+    pub fn finish(&mut self, frame: u64, done: &mut Vec<(u64, bool)>) {
+        self.active.retain(|&k, &mut (start, so_far, fade_in)| {
+            let over = progress(start, so_far, frame) >= 1.0;
+            if over {
+                done.push((k, fade_in));
+            }
+            !over
+        });
+    }
+}
+
 #[cfg(test)]
 #[path = "lod_tests.rs"]
 mod tests;

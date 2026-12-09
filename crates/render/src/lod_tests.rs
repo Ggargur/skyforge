@@ -294,3 +294,43 @@ fn merged_water_covers_the_same_cells_with_fewer_rectangles() {
         .sum();
     assert_eq!(area, want);
 }
+
+#[test]
+fn fades_run_over_their_frames_and_finish() {
+    let mut f = LodFades::default();
+    f.fade_in(1, 100);
+    f.fade_out(2, 100);
+    assert!(f.fading_out(2) && !f.fading_out(1));
+    let half = 100 + LOD_FADE_FRAMES / 2;
+    let a = f.get(1, half).expect("fading");
+    let b = f.get(2, half).expect("fading");
+    assert!((a.amount - 0.5).abs() < 0.05 && !a.invert);
+    assert!((b.amount - 0.5).abs() < 0.05 && b.invert);
+    // In and out together cover every pixel once: amounts sum to 1.
+    for frame in 100..=100 + LOD_FADE_FRAMES {
+        let (a, b) = (f.get(1, frame).unwrap(), f.get(2, frame).unwrap());
+        assert!((a.amount + b.amount - 1.0).abs() < 1e-6);
+    }
+    let mut done = Vec::new();
+    f.finish(half, &mut done);
+    assert!(done.is_empty());
+    f.finish(100 + LOD_FADE_FRAMES, &mut done);
+    done.sort_unstable();
+    assert_eq!(done, vec![(1, true), (2, false)]);
+    assert!(f.is_empty() && f.get(1, 0).is_none());
+}
+
+#[test]
+fn a_reversed_fade_carries_on_from_where_it_was() {
+    let mut f = LodFades::default();
+    f.fade_in(7, 0);
+    let at = LOD_FADE_FRAMES / 3;
+    let before = f.get(7, at).unwrap().amount;
+    f.fade_out(7, at);
+    let after = f.get(7, at).unwrap();
+    assert!(after.invert);
+    assert!((after.amount - before).abs() < 0.05, "{before} {after:?}");
+    f.remove(7);
+    assert!(f.is_empty());
+    assert_eq!(f.iter(0).count(), 0);
+}

@@ -15,7 +15,8 @@
 struct LodShape {
     // x: flag bits.
     flags: vec4<u32>,
-    // x: alpha-test threshold.
+    // x: alpha-test threshold; y: fade (share of pixels drawn); z: 1 when
+    // fading out (the inverted dither pattern).
     params: vec4<f32>,
 };
 @group(1) @binding(3) var<uniform> shape: LodShape;
@@ -97,6 +98,21 @@ fn lod_noise(p: vec2<f32>) -> f32 {
     return mix(1.0, n / mean, LOD_NOISE_STRENGTH);
 }
 
+// Whether the screen-door fade leaves out the pixel at `pix`. A block
+// fading in keeps the pixels whose dither value is under its fade; one
+// fading out the others, so the two never overlap.
+fn lod_faded_out(pix: vec2<f32>) -> bool {
+    let fade = shape.params.y;
+    if fade >= 1.0 {
+        return false;
+    }
+    var d = fract(52.9829189 * fract(dot(floor(pix), vec2<f32>(0.06711056, 0.00583715))));
+    if shape.params.z > 0.5 {
+        d = 1.0 - d;
+    }
+    return d >= fade;
+}
+
 @vertex
 fn vs_lod(v: LodIn) -> LodOut {
     var o: LodOut;
@@ -123,7 +139,7 @@ fn vs_lod(v: LodIn) -> LodOut {
 
 @fragment
 fn fs_lod(in: LodOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    if lod_has(LOD_CLIP) && cell_loaded(in.world.xy) {
+    if (lod_has(LOD_CLIP) && cell_loaded(in.world.xy)) || lod_faded_out(in.clip.xy) {
         discard;
     }
     let base = textureSample(t_diffuse, s_lod, in.uv);
@@ -208,7 +224,7 @@ fn fs_tree(in: TreeOut) -> @location(0) vec4<f32> {
     let footprint = max(length(dpdx(texel)), length(dpdy(texel)));
     let mip = max(log2(max(footprint, 1e-6)), 0.0);
     let alpha = base.a * (1.0 + mip * 0.25);
-    if alpha < shape.params.x {
+    if alpha < shape.params.x || lod_faded_out(in.clip.xy) {
         discard;
     }
     // A rounded crown: the normal leans from up toward the viewer.

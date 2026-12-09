@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use super::{Renderer, texture_entry, uniform_entry};
 use crate::grass::{box_in_planes, side_planes};
-use crate::lod::{Grid, LodShape};
+use crate::lod::{Fade, Grid, LodShape};
 use crate::lod_trees::{TreeBillboards, TreeInstance};
 use crate::mesh::{Aabb, Vertex};
 
@@ -72,8 +72,23 @@ impl LodShapeUniform {
         set(s.two_sided, lod_flags::TWO_SIDED);
         LodShapeUniform {
             flags: [f, 0, 0, 0],
-            params: [s.alpha_test.unwrap_or(0.0), 0.0, 0.0, 0.0],
+            params: [s.alpha_test.unwrap_or(0.0), 1.0, 0.0, 0.0],
         }
+    }
+
+    /// The uniform of tree billboards.
+    pub fn trees() -> LodShapeUniform {
+        LodShapeUniform {
+            flags: [lod_flags::ALPHA_TEST, 0, 0, 0],
+            params: [TREE_ALPHA_TEST, 1.0, 0.0, 0.0],
+        }
+    }
+
+    /// With `fade` applied.
+    pub fn faded(mut self, fade: Fade) -> LodShapeUniform {
+        self.params[1] = fade.amount;
+        self.params[2] = if fade.invert { 1.0 } else { 0.0 };
+        self
     }
 }
 
@@ -128,6 +143,8 @@ struct GpuLod {
     format: wgpu::IndexFormat,
     index_count: u32,
     uniform: wgpu::Buffer,
+    /// What `uniform` holds without a fade.
+    base: LodShapeUniform,
     diffuse: Option<String>,
     normal: Option<String>,
     two_sided: bool,
@@ -139,6 +156,7 @@ struct GpuLod {
 
 struct GpuTrees {
     bounds: Aabb,
+    uniform: wgpu::Buffer,
     instances: wgpu::Buffer,
     count: u32,
     atlas: String,
@@ -179,8 +197,6 @@ pub(super) struct LodPass {
     free: Vec<u32>,
     trees: Vec<Option<GpuTrees>>,
     free_trees: Vec<u32>,
-    /// Uniform of every tree block (alpha-test threshold).
-    tree_uniform: wgpu::Buffer,
     /// Shapes and tree blocks in the view this frame (reused buffers).
     visible: Vec<u32>,
     visible_trees: Vec<u32>,
@@ -257,14 +273,6 @@ impl LodPass {
         });
         let mask_group =
             mask_bind_group(device, &mask_layout, &mask_buffer, no_noise, &noise_sampler);
-        let tree_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("lod trees"),
-            contents: bytemuck::bytes_of(&LodShapeUniform {
-                flags: [lod_flags::ALPHA_TEST, 0, 0, 0],
-                params: [TREE_ALPHA_TEST, 0.0, 0.0, 0.0],
-            }),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
         LodPass {
             layout,
             pipeline_layout,
@@ -282,7 +290,6 @@ impl LodPass {
             free: Vec::new(),
             trees: Vec::new(),
             free_trees: Vec::new(),
-            tree_uniform,
             visible: Vec::new(),
             visible_trees: Vec::new(),
             stats: LodStats::default(),
@@ -549,12 +556,13 @@ impl Renderer {
                 contents: &shape.mesh.indices.to_bytes(),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let base = LodShapeUniform::of(shape);
         let uniform = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("lod shape"),
-                contents: bytemuck::bytes_of(&LodShapeUniform::of(shape)),
-                usage: wgpu::BufferUsages::UNIFORM,
+                contents: bytemuck::bytes_of(&base),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let (bind_group, complete) =
             self.lod_bind_group(shape.diffuse.as_ref(), shape.normal.as_ref(), &uniform);
@@ -565,6 +573,7 @@ impl Renderer {
             format: shape.mesh.indices.format(),
             index_count: shape.mesh.indices.len() as u32,
             uniform,
+            base,
             diffuse: shape.diffuse.clone(),
             normal: shape.normal.clone(),
             two_sided: shape.two_sided,
@@ -685,10 +694,17 @@ impl Renderer {
                 contents: bytemuck::cast_slice(&trees.instances),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-        let (bind_group, complete) =
-            self.lod_bind_group(Some(&trees.atlas), None, &self.lod.tree_uniform);
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("lod trees"),
+                contents: bytemuck::bytes_of(&LodShapeUniform::trees()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let (bind_group, complete) = self.lod_bind_group(Some(&trees.atlas), None, &uniform);
         let gpu = GpuTrees {
             bounds: trees.bounds,
+            uniform,
             instances,
             count: trees.instances.len() as u32,
             atlas: trees.atlas.clone(),
@@ -717,6 +733,25 @@ impl Renderer {
         }
     }
 
+    /// Draws a LOD shape dithered by `fade` ([`Fade::OPAQUE`]: whole).
+    pub fn set_lod_fade(&mut self, id: LodId, fade: Fade) {
+        if let Some(Some(s)) = self.lod.shapes.get(id.0 as usize) {
+            self.queue
+                .write_buffer(&s.uniform, 0, bytemuck::bytes_of(&s.base.faded(fade)));
+        }
+    }
+
+    /// Draws the billboards of a block dithered by `fade`.
+    pub fn set_tree_lod_fade(&mut self, id: TreeLodId, fade: Fade) {
+        if let Some(Some(t)) = self.lod.trees.get(id.0 as usize) {
+            self.queue.write_buffer(
+                &t.uniform,
+                0,
+                bytemuck::bytes_of(&LodShapeUniform::trees().faded(fade)),
+            );
+        }
+    }
+
     /// Starts or stops drawing the billboards of a block.
     pub fn show_tree_lod(&mut self, id: TreeLodId, shown: bool) {
         if let Some(Some(t)) = self.lod.trees.get_mut(id.0 as usize) {
@@ -730,8 +765,7 @@ impl Renderer {
             let Some(Some(t)) = self.lod.trees.get(id.0 as usize) else {
                 continue;
             };
-            let (group, complete) =
-                self.lod_bind_group(Some(&t.atlas), None, &self.lod.tree_uniform);
+            let (group, complete) = self.lod_bind_group(Some(&t.atlas), None, &t.uniform);
             if let Some(Some(t)) = self.lod.trees.get_mut(id.0 as usize) {
                 t.bind_group = group;
                 t.complete = complete;

@@ -13,7 +13,7 @@ use std::ops::Range;
 use super::{Res, Scene};
 use crate::cache::AssetState;
 use crate::gpu::{LOD_NOISE_TEXTURE, LodId, LodMaskUniform, Renderer, TreeLodId};
-use crate::lod::{Grid, LodMesh, visible_ranges};
+use crate::lod::{Fade, Grid, LodFades, LodMesh, visible_ranges};
 
 /// LOD meshes uploaded per [`Scene::update`], so a burst of arrivals is
 /// spread over frames instead of stalling one.
@@ -68,6 +68,10 @@ pub(super) struct LodState {
     removed: Vec<u64>,
     shown: HashSet<u64>,
     hidden: HashSet<Grid>,
+    /// Blocks fading in (shown) or out (hidden, still drawn).
+    fades: LodFades,
+    /// Fades finished this update (kept to reuse its allocation).
+    fades_done: Vec<(u64, bool)>,
     /// Cache key of the noise texture.
     noise: Option<Res>,
     /// Shown set or hidden cells changed: recompute the draw ranges.
@@ -97,16 +101,34 @@ impl Scene {
         self.lod.queued.retain(|(k, _)| *k != key);
         self.lod.removed.push(key);
         self.lod.shown.remove(&key);
+        self.lod.fades.remove(key);
     }
 
     /// Starts or stops drawing the LOD under `key` (from the next update).
+    /// It fades in or out over [`crate::lod::LOD_FADE_FRAMES`] updates; a
+    /// block shown while another is hidden in the same update dissolves
+    /// into it.
     pub fn show_lod(&mut self, key: u64, shown: bool) {
         let changed = if shown {
             self.lod.shown.insert(key)
         } else {
             self.lod.shown.remove(&key)
         };
+        if changed {
+            if shown {
+                self.lod.fades.fade_in(key, self.frame);
+            } else if self.lod.resident.contains_key(&key) {
+                self.lod.fades.fade_out(key, self.frame);
+            } else {
+                self.lod.fades.remove(key);
+            }
+        }
         self.lod.dirty |= changed;
+    }
+
+    /// Whether any LOD is still fading in or out.
+    pub fn lod_fading(&self) -> bool {
+        !self.lod.fades.is_empty()
     }
 
     /// Whether the LOD under `key` is uploaded with every texture on the
@@ -230,13 +252,14 @@ impl Scene {
             }
             l.ready = settled;
         }
+        self.update_lod_fades(r);
         self.update_lod_noise(r);
         r.refresh_lod(rebind);
         r.refresh_tree_lod(rebind_trees);
         if std::mem::take(&mut self.lod.dirty) {
             let hidden = &self.lod.hidden;
             for (key, l) in &self.lod.resident {
-                let shown = self.lod.shown.contains(key);
+                let shown = self.lod.shown.contains(key) || self.lod.fades.fading_out(*key);
                 for s in &l.shapes {
                     let ranges = if shown {
                         visible_ranges(&s.cells, s.index_count, |c| hidden.contains(&c))
@@ -260,6 +283,37 @@ impl Scene {
 }
 
 impl Scene {
+    /// Applies this update's fades; a block that faded out stops drawing.
+    fn update_lod_fades(&mut self, r: &mut Renderer) {
+        if self.lod.fades.is_empty() {
+            return;
+        }
+        let set = |r: &mut Renderer, l: &ResidentLod, fade: Fade| {
+            for s in &l.shapes {
+                r.set_lod_fade(s.id, fade);
+            }
+            if let Some(t) = &l.trees {
+                r.set_tree_lod_fade(t.id, fade);
+            }
+        };
+        for (key, fade) in self.lod.fades.iter(self.frame) {
+            if let Some(l) = self.lod.resident.get(&key) {
+                set(r, l, fade);
+            }
+        }
+        let mut done = std::mem::take(&mut self.lod.fades_done);
+        self.lod.fades.finish(self.frame, &mut done);
+        for (key, faded_in) in done.drain(..) {
+            if let Some(l) = self.lod.resident.get(&key) {
+                set(r, l, Fade::OPAQUE);
+            }
+            if !faded_in {
+                self.lod.dirty = true;
+            }
+        }
+        self.lod.fades_done = done;
+    }
+
     /// Keeps the landscape noise bound while any LOD is resident.
     fn update_lod_noise(&mut self, r: &mut Renderer) {
         if self.lod.resident.is_empty() {
