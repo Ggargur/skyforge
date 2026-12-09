@@ -308,12 +308,8 @@ impl ItemsView {
             return;
         };
         let me = cx.rt.player();
-        if placing
-            && cx.rt.inventory(me).equipped.contains(&form)
-            && cx.rt.item_count(me, form) <= count
-        {
-            crate::inventory::unequip(cx.rt, me, form);
-        }
+        // An equipped item placed stays equipped until the plant works:
+        // the last one gone, the runtime unequips it.
         let attempt = sky_runtime::pickpocket::PickpocketTry {
             victim: p.victim,
             form,

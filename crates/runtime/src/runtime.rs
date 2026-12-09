@@ -1454,7 +1454,8 @@ impl Runtime {
     }
 
     /// Whether entering interior `cell` through `door` is a trespass: a
-    /// private cell entered through a locked door.
+    /// private cell entered through a locked door, or one just picked
+    /// open. Asked once each entry: it uses up the picked door.
     pub fn trespass_in(&self, cell: GlobalFormId, door: Option<GlobalFormId>) -> bool {
         lock(&self.shared).trespass_in(cell, door)
     }

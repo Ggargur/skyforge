@@ -103,12 +103,17 @@ pub const DEFAULT_LANGUAGE: &str = "english";
 #[derive(Debug, Default)]
 pub struct Names {
     tables: HashMap<usize, StringTables>,
+    /// `sPickpocket`, read once ([`Names::pickpocket_text`]).
+    pickpocket: std::sync::OnceLock<String>,
 }
 
 impl Names {
     /// Names over the given tables (by plugin position).
     pub fn from_tables(tables: HashMap<usize, StringTables>) -> Names {
-        Names { tables }
+        Names {
+            tables,
+            pickpocket: Default::default(),
+        }
     }
 
     /// Reads the string tables of every plugin of `world` that has them in
@@ -138,7 +143,13 @@ impl Names {
                 Err(e) => problems.push(format!("{} strings: {e}", p.name)),
             }
         }
-        (Names { tables }, problems)
+        (
+            Names {
+                tables,
+                pickpocket: Default::default(),
+            },
+            problems,
+        )
     }
 
     /// Number of plugins with string tables.
@@ -270,6 +281,26 @@ impl Names {
             text.push_str(&format!(" (Locked: {})", lock_level_name(level)));
         }
         Some(text)
+    }
+
+    /// The prompt for an actor of `base` the sneaking player may
+    /// pickpocket: `sPickpocket` and its name, where its prompt would
+    /// otherwise be to talk. None unless `base` is an actor (`NPC_`).
+    pub fn pickpocket_text(&self, world: &World<'_>, base: GlobalFormId) -> Option<String> {
+        if Self::signature(world, base)? != *b"NPC_" {
+            return None;
+        }
+        let verb = self.pickpocket.get_or_init(|| {
+            self.setting_texts(world, &["sPickpocket"])
+                .pop()
+                .flatten()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "Pickpocket".to_owned())
+        });
+        Some(match self.full(world, base) {
+            Some(name) if !name.is_empty() => format!("{verb} {name}"),
+            _ => verb.clone(),
+        })
     }
 }
 

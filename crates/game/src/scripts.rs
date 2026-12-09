@@ -1302,17 +1302,18 @@ impl ScriptHost {
         // A leveled lock shows the level it has risen to.
         let lock = rt.lock_level_of(id).map(|l| l.value());
         let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
-        let mut text = names.activate_text(world, e.base?, lock, open, e.teleport.as_ref())?;
-        // Sneaking up on a living actor: "Pickpocket" (`sPickpocket`)
-        // instead of "Talk".
+        let base = e.base?;
+        // Sneaking up on a living actor (one the player would talk to):
+        // `sPickpocket` instead.
         let me = rt.player();
         if rt.is_sneaking(me)
             && !rt.is_dead(id)
             && rt.combat_target(id) != Some(me)
-            && let Some(rest) = text.strip_prefix("Talk")
+            && let Some(text) = names.pickpocket_text(world, base)
         {
-            text = format!("Pickpocket{rest}");
+            return Some((id, text));
         }
+        let text = names.activate_text(world, base, lock, open, e.teleport.as_ref())?;
         Some((id, text))
     }
 

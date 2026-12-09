@@ -544,6 +544,10 @@ pub(crate) struct LockpickData {
     settings: Option<LockpickSettings>,
     pub(crate) health: f32,
     pub(crate) picked: std::collections::BTreeSet<GlobalFormId>,
+    /// The lock last picked open, while it may still be the way in to a
+    /// trespass: until its lock changes again or the player next comes
+    /// into an interior ([`State::trespass_in`]). Not saved.
+    pub(crate) picked_open: Option<GlobalFormId>,
 }
 
 impl Default for LockpickData {
@@ -552,6 +556,7 @@ impl Default for LockpickData {
             settings: None,
             health: 1.0,
             picked: Default::default(),
+            picked_open: None,
         }
     }
 }
@@ -571,6 +576,7 @@ impl LockpickData {
             1.0
         };
         self.picked = s.picked.iter().copied().take(MAX_PICKED).collect();
+        self.picked_open = None;
     }
 }
 
@@ -596,6 +602,11 @@ impl State {
     /// Locks or unlocks `r`; scripts hear of a change
     /// (`OnLockStateChanged`). False when `r` is no reference.
     pub fn set_locked(&mut self, r: GlobalFormId, on: bool) -> bool {
+        // Locked or unlocked again (by its owner's `Lock`, a key), a
+        // picked lock is no longer the way a trespass came in.
+        if self.lockpicking.picked_open == Some(r) {
+            self.lockpicking.picked_open = None;
+        }
         let Some(s) = self.reference(r) else {
             return false;
         };
@@ -728,6 +739,7 @@ impl State {
         let level = self.lock_level_of(r);
         let player = self.player;
         self.set_locked(r, false);
+        self.lockpicking.picked_open = Some(r);
         let mut out = Picked::default();
         let first = !self.lockpicking.picked.contains(&r);
         if first && self.lockpicking.picked.len() < MAX_PICKED {

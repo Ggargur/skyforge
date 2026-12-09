@@ -8,7 +8,7 @@ mod common;
 use std::sync::Arc;
 
 use common::{game_scripts, library, vmad, world_of};
-use sky_esp::testutil::{group, sub, tes4};
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource};
@@ -357,6 +357,91 @@ fn the_pick_in_hand_and_the_locks_picked_survive_a_save() {
     assert!((other.lockpick_health() - 0.25).abs() < 1e-6);
     assert!(other.lock_was_picked(iid(ROOM_CHEST)));
     assert_eq!(other.lock_level_of(iid(ROOM_CHEST)), None);
+}
+
+/// `Owned.esp`: the item room again, owned by the NPC (`XOWN`), so
+/// coming into it uninvited is a trespass.
+fn owned_room_plugin() -> Vec<u8> {
+    let body = [
+        sub(b"EDID", &zstr("ItemRoom")),
+        sub(b"FULL", &zstr("Item Room")),
+        sub(b"DATA", &[1, 0]),
+        sub(b"XOWN", &NPC.to_le_bytes()),
+    ]
+    .concat();
+    let cell = record(b"CELL", 0, ROOM, &body);
+    let mut f = tes4(0, 0, &["Items.esm"], None);
+    f.extend(group(
+        *b"CELL",
+        0,
+        &group([0; 4], 2, &group([0; 4], 3, &cell)),
+    ));
+    f
+}
+
+/// The item room owned, its chest standing in for a locked door into it.
+fn owned_room() -> Runtime {
+    let chest = [xloc(1, KEY, 0), sub(b"XOWN", &NPC.to_le_bytes())];
+    let world = world_of(vec![
+        ("Items.esm", items_plugin_with(&chest)),
+        ("Perks.esp", px::perk_plugin()),
+        ("Owned.esp", owned_room_plugin()),
+    ]);
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(world, src, MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    rt.reference_loaded(iid(ROOM_CHEST));
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    rt
+}
+
+#[test]
+fn a_picked_door_is_a_trespass_until_its_owner_unlocks_it() {
+    let mut rt = owned_room();
+    let (room, door) = (iid(ROOM), iid(ROOM_CHEST));
+    assert!(rt.private_cell(room));
+    // Locked: coming in through it is a trespass; unlocked, it is not.
+    assert!(rt.trespass_in(room, Some(door)));
+    rt.set_locked(door, false);
+    assert!(!rt.trespass_in(room, Some(door)));
+    // Picked open: coming in through it is a trespass.
+    rt.set_locked(door, true);
+    rt.lockpick_succeeded(door, &[]);
+    assert!(rt.lock_was_picked(door));
+    assert!(rt.trespass_in(room, Some(door)));
+    // Picked, then its owner unlocks it (`Lock(false)`, the door already
+    // open): through it is no trespass, though the lock stays picked.
+    rt.set_locked(door, true);
+    rt.lockpick_succeeded(door, &[]);
+    rt.set_locked(door, false);
+    assert!(rt.lock_was_picked(door));
+    assert!(!rt.trespass_in(room, Some(door)));
+}
+
+#[test]
+fn a_picked_door_counts_for_one_entry_only() {
+    let mut rt = owned_room();
+    let (room, door) = (iid(ROOM), iid(ROOM_CHEST));
+    rt.lockpick_succeeded(door, &[]);
+    assert!(rt.trespass_in(room, Some(door)));
+    // Out and back in through it, still unlocked: no trespass.
+    assert!(!rt.trespass_in(room, Some(door)));
+    // Picked again, then the player comes in some other way first.
+    rt.set_locked(door, true);
+    rt.lockpick_succeeded(door, &[]);
+    assert!(!rt.trespass_in(room, None));
+    assert!(!rt.trespass_in(room, Some(door)));
+    // A save forgets it: a picked lock is never a trespass after a load.
+    rt.set_locked(door, true);
+    rt.lockpick_succeeded(door, &[]);
+    let snap: RuntimeSnapshot = rt.snapshot();
+    let mut other = owned_room();
+    other.restore(&snap);
+    assert!(!other.trespass_in(room, Some(door)));
 }
 
 fn try_take(form: u32, count: u32) -> PickpocketTry {

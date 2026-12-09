@@ -563,11 +563,16 @@ impl State {
     /// through a locked door, one that is off limits, or a shop after its
     /// hours, or where the player stays after being told to leave. Only
     /// the locked door is had here: the door locked as the player
-    /// arrives, or one the player picked, and no cell flag or hours.
+    /// arrives, or one the player picked open and nobody locked or
+    /// unlocked since, and no cell flag or hours.
+    ///
+    /// Called once each time the player comes into an interior: a
+    /// picked lock counts for that entry only. Through it again later,
+    /// unlocked, is no trespass.
     pub fn trespass_in(&mut self, cell: GlobalFormId, door: Option<GlobalFormId>) -> bool {
-        door.is_some_and(|d| {
-            self.lockpicking.picked.contains(&d) || self.reference(d).is_some_and(|r| r.locked)
-        }) && self.private_cell(cell)
+        let picked = self.lockpicking.picked_open.take();
+        door.is_some_and(|d| picked == Some(d) || self.reference(d).is_some_and(|r| r.locked))
+            && self.private_cell(cell)
     }
 
     /// Whether interior `cell` is private to the player: someone owns it

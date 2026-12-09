@@ -322,6 +322,9 @@ impl State {
         }
         let moved = self.transfer_stolen(t.victim, player, t.form, t.count);
         let value = self.world.item_info(t.form).map_or(0, |i| i.value.max(0));
+        // TODO(unverified): Skyrim.esm has `fPickpocketSkillUsesCurve`
+        // (0.8), likely an exponent on the value; not read until checked
+        // against UESP "Leveling" (#150). Linear in the value for now.
         let xp = value as f32 * moved as f32;
         let skill_ups = self.advance_skill(player, PICKPOCKET, xp);
         Pickpocketed::Taken {

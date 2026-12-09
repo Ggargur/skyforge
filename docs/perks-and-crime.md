@@ -128,8 +128,10 @@ A faction with crime data (`FACT`) keeps a bounty on the player
 - **Trespass.** The player came through a locked door into an interior that
   someone else owns and that is not a public area, and someone of a crime
   faction has detected it there for 10 seconds. Walking into a house through
-  its open door is no trespass. Trespass is not saved: after a load it starts
-  again only through a locked door, or a door the player picked.
+  its open door is no trespass. A door the player picked counts as locked
+  for the next entry only, and not once its lock changes again (its owner's
+  `Lock(false)`, say). Trespass is not saved: after a load it starts again
+  only through a locked door.
 - **Lockpicking.** A witness sees the player pick a lock someone else owns
   (5 gold).
 - **Pickpocketing.** A pickpocket roll fails: the victim catches the
