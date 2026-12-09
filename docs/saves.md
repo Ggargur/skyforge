@@ -46,6 +46,10 @@ dropped and reported.
   `MAGI`);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists (section `CRIM`);
+- barter: the game day each vendor chest was last filled (its restock
+  counts from it) and the player's experience towards each skill's next
+  level (section `BRTR`); a save without it fills every vendor chest
+  afresh and has no experience; see [Items](items.md#barter);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;

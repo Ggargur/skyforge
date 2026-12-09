@@ -1,8 +1,9 @@
-//! The inventory and container menus (`interface/inventorymenu.swf`,
-//! `interface/containermenu.swf`): one category list, one item list, the
+//! The inventory, container and barter menus
+//! (`interface/inventorymenu.swf`, `interface/containermenu.swf`,
+//! `interface/bartermenu.swf`): one category list, one item list, the
 //! item card and the player's bar at the bottom.
 //!
-//! Both movies' root clip is `Menu_mc`, an `ItemMenu` (the names are
+//! The movies' root clip is `Menu_mc`, an `ItemMenu` (the names are
 //! those SkyUI's open-source AS2 uses for the same menus, and the ones
 //! seen through the bridge on the base game's movies). What the game
 //! does with them:
@@ -29,6 +30,21 @@
 //! fromContainer)` and `TakeAllItems` in the container menu, `EquipItem`
 //! there for the player's own items, `CloseMenu` when the fade-out ends.
 //!
+//! The barter menu is the container menu's layout with the vendor's
+//! items for the container's (seen through the bridge on the base
+//! game's movie, and in SkyUI's `BarterMenu`):
+//!
+//! - `SetBarterMultipliers(buy, sell)` is a `GameDelegate` callback: the
+//!   movie multiplies the value on the card by one or the other (the
+//!   vendor's items by `buy`).
+//! - `UpdatePlayerInfo(playerGold, vendorGold, vendorName, info)`: the
+//!   bar shows both purses (the vendor's labelled with its name).
+//! - The movie sends `ItemSelect(amount, value, isViewingVendorItems)`
+//!   for a trade (after its quantity slider), and
+//!   `GetRawDealWarningString(price)` first when the vendor cannot pay a
+//!   sale in full; the answer is `ShowRawDealWarning(text)`, a yes/no
+//!   box whose yes sends the `ItemSelect`.
+//!
 //! The keys go to the movie as keys: its own input handling (focus,
 //! lists, the quantity slider) runs on them. R and F are the game's:
 //! R asks for a drop (inventory) or presses the menu's X button (take
@@ -45,6 +61,40 @@ const ITEMS: &str = "_root.Menu_mc.InventoryLists_mc.ItemsListHolder.List_mc";
 pub enum ItemMenuKind {
     Inventory,
     Container,
+    Barter,
+}
+
+impl ItemMenuKind {
+    /// The movie's path.
+    pub fn path(self) -> &'static str {
+        match self {
+            ItemMenuKind::Inventory => "interface/inventorymenu.swf",
+            ItemMenuKind::Container => "interface/containermenu.swf",
+            ItemMenuKind::Barter => "interface/bartermenu.swf",
+        }
+    }
+
+    /// Whether the menu shows a second side (a container's or a
+    /// vendor's items) before the player's.
+    fn two_sided(self) -> bool {
+        self != ItemMenuKind::Inventory
+    }
+}
+
+/// The vendor's side of the barter menu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BarterInfo {
+    /// The vendor's name (its gold's label).
+    pub vendor: String,
+    pub vendor_gold: u32,
+    /// What the vendor's items cost: value times this.
+    pub buy_mult: f32,
+    /// What the player's items fetch: value times this.
+    pub sell_mult: f32,
+    /// The warning shown before a sale the vendor cannot pay in full
+    /// (`sNotEnoughVendorGold`): printf-style, the sale's price then the
+    /// vendor's gold for its `%d`s.
+    pub raw_deal: String,
 }
 
 /// What an item is, for its category and its card.
@@ -165,7 +215,7 @@ pub struct MenuItem {
     pub favorite: bool,
     /// Taking it is stealing (shown in red).
     pub stealing: bool,
-    /// In the container (the container menu's other side is the
+    /// In the container or the vendor's (the menu's other side is the
     /// player's).
     pub in_container: bool,
     pub card: ItemCard,
@@ -207,6 +257,16 @@ pub enum ItemMenuEvent {
         count: u32,
     },
     TakeAll,
+    /// Buy `count` of the vendor's item.
+    Buy {
+        id: u64,
+        count: u32,
+    },
+    /// Sell `count` of the player's item.
+    Sell {
+        id: u64,
+        count: u32,
+    },
     /// Toggle the favourite mark.
     Favorite {
         id: u64,
@@ -215,10 +275,11 @@ pub enum ItemMenuEvent {
     Closed,
 }
 
-/// The inventory or container menu.
+/// The inventory, container or barter menu.
 pub struct ItemMenu {
     menu: Menu,
     kind: ItemMenuKind,
+    barter: BarterInfo,
     open: bool,
     closing: bool,
     initialized: bool,
@@ -245,6 +306,7 @@ impl ItemMenu {
         ItemMenu {
             menu,
             kind,
+            barter: BarterInfo::default(),
             open: false,
             closing: false,
             initialized: false,
@@ -276,8 +338,25 @@ impl ItemMenu {
         &self.items
     }
 
-    /// Opens the menu on `items`. `title` names the container (the
-    /// container menu's first category).
+    /// The barter menu's vendor: its gold, name and prices (shown when
+    /// the menu opens, or at once when open).
+    pub fn set_barter(&mut self, b: BarterInfo, info: &PlayerInfo) {
+        self.barter = b;
+        if self.open {
+            self.send_multipliers();
+            self.set_player_info(info);
+            self.refresh_card();
+        }
+    }
+
+    fn send_multipliers(&mut self) {
+        let b = &self.barter;
+        let args = [num(b.buy_mult), num(b.sell_mult)];
+        self.menu.delegate("SetBarterMultipliers", &args);
+    }
+
+    /// Opens the menu on `items`. `title` names the container or the
+    /// vendor (the menu's first category).
     pub fn open(&mut self, title: &str, items: &[MenuItem], info: &PlayerInfo) {
         if !self.initialized {
             self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
@@ -296,16 +375,26 @@ impl ItemMenu {
         self.open = true;
         self.closing = false;
         self.drawn = None;
+        if self.kind == ItemMenuKind::Barter {
+            self.send_multipliers();
+        }
         self.set_categories(title);
         self.set_items(items, info);
-        if self.kind == ItemMenuKind::Container {
-            // The container's items come up at once (its category is
-            // the first).
+        if self.kind.two_sided() {
+            // The container's (vendor's) items come up at once (its
+            // category is the first).
             self.menu.invoke(
                 &format!("{LISTS}.CategoriesList.__set__selectedIndex"),
                 &[num(0)],
             );
-            self.menu.invoke(&format!("{ROOT}.ShowItemsList"), &[]);
+            // The container menu's root shows them; the barter menu's
+            // has no such function, its lists do.
+            let at = if self.kind == ItemMenuKind::Barter {
+                LISTS
+            } else {
+                ROOT
+            };
+            self.menu.invoke(&format!("{at}.ShowItemsList"), &[]);
         }
     }
 
@@ -322,7 +411,7 @@ impl ItemMenu {
                     push(text, flag, flag == cat::ALL);
                 }
             }
-            ItemMenuKind::Container => {
+            ItemMenuKind::Container | ItemMenuKind::Barter => {
                 // TODO(unverified): the container's side as one category
                 // named after it, then the player's after a divider.
                 push(title, cat::ALL << CONTAINER_SHIFT, true);
@@ -377,7 +466,8 @@ impl ItemMenu {
         self.refresh_card();
     }
 
-    /// Updates the bottom bar.
+    /// Updates the bottom bar (the barter menu's with the vendor's gold
+    /// of [`ItemMenu::set_barter`]).
     pub fn set_player_info(&mut self, p: &PlayerInfo) {
         let info = obj(vec![
             ("encumbrance", num(p.encumbrance)),
@@ -392,8 +482,17 @@ impl ItemMenu {
             ("stamina", num(p.stamina.0)),
             ("maxStamina", num(p.stamina.1)),
         ]);
-        self.menu
-            .invoke(&format!("{ROOT}.UpdatePlayerInfo"), &[info]);
+        let args = if self.kind == ItemMenuKind::Barter {
+            vec![
+                num(p.gold),
+                num(self.barter.vendor_gold),
+                Value::String(self.barter.vendor.clone()),
+                info,
+            ]
+        } else {
+            vec![info]
+        };
+        self.menu.invoke(&format!("{ROOT}.UpdatePlayerInfo"), &args);
     }
 
     /// The index (into [`ItemMenu::items`]) of the highlighted item.
@@ -464,10 +563,24 @@ impl ItemMenu {
         for c in self.menu.take_calls() {
             match parse(&c) {
                 Some(Call::Card) => self.refresh_card(),
-                Some(Call::Select) => {
-                    if let Some(id) = self.selected_id() {
-                        self.events.push(ItemMenuEvent::Use { id });
-                    }
+                Some(Call::Select(amount)) => {
+                    let Some(i) = self.selected() else {
+                        continue;
+                    };
+                    let it = &self.items[i];
+                    let (id, count) = (it.id, amount.min(it.count));
+                    self.events.push(match self.kind {
+                        ItemMenuKind::Barter if count == 0 => continue,
+                        ItemMenuKind::Barter if it.in_container => ItemMenuEvent::Buy { id, count },
+                        ItemMenuKind::Barter => ItemMenuEvent::Sell { id, count },
+                        _ => ItemMenuEvent::Use { id },
+                    });
+                }
+                Some(Call::RawDeal(price)) => {
+                    let args = [price.to_string(), self.barter.vendor_gold.to_string()];
+                    let text = Value::String(printf(&self.barter.raw_deal, &args));
+                    self.menu
+                        .invoke(&format!("{ROOT}.ShowRawDealWarning"), &[text]);
                 }
                 Some(Call::Drop(count)) => {
                     if let Some(id) = self.selected_id() {
@@ -486,7 +599,7 @@ impl ItemMenu {
                 Some(Call::TakeAll) => self.events.push(ItemMenuEvent::TakeAll),
                 Some(Call::Close) => {
                     // The inventory menu fades out by itself on Tab; the
-                    // container menu asks the game.
+                    // container and barter menus ask the game.
                     if self.closing || self.kind == ItemMenuKind::Inventory {
                         self.finish_close();
                     } else {
@@ -550,13 +663,14 @@ impl ItemMenu {
                     self.menu.delegate("XButtonPress", &[]);
                 }
             }
+            (UiKey::Letter('r'), ItemMenuKind::Barter) => {}
             (UiKey::Letter('f'), _) => {
                 if down && let Some(id) = self.selected_id() {
                     self.events.push(ItemMenuEvent::Favorite { id });
                 }
             }
             (UiKey::Letter('e'), _) => self.menu.key(UiKey::Enter, down),
-            (UiKey::Tab, ItemMenuKind::Container) => {
+            (UiKey::Tab, ItemMenuKind::Container | ItemMenuKind::Barter) => {
                 if down {
                     self.close();
                 }
@@ -577,7 +691,10 @@ impl ItemMenu {
 #[derive(Debug, PartialEq)]
 enum Call {
     Card,
-    Select,
+    /// Use the item, or trade this many of it (barter).
+    Select(u32),
+    /// The price of a sale the vendor cannot pay in full.
+    RawDeal(u32),
     Drop(u32),
     Transfer(u32, bool),
     TakeAll,
@@ -592,13 +709,57 @@ fn count_arg(v: Option<&Value>) -> u32 {
     }
 }
 
+/// `text` with its printf-style `%s`, `%d` and `%i` replaced by `args`
+/// in order (`%%` is `%`); those past the arguments are left as they are.
+pub fn printf(text: &str, args: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut next = args.iter();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('%') => {
+                chars.next();
+                out.push('%');
+            }
+            Some('s' | 'd' | 'i') => {
+                let spec = chars.next().unwrap_or('s');
+                match next.next() {
+                    Some(a) => out.push_str(a),
+                    None => {
+                        out.push('%');
+                        out.push(spec);
+                    }
+                }
+            }
+            _ => out.push('%'),
+        }
+    }
+    out
+}
+
+/// A barter amount: a number, 0 for anything else.
+fn amount_arg(v: Option<&Value>) -> u32 {
+    match v {
+        Some(Value::Number(n)) if *n >= 1.0 => n.min(f64::from(u32::MAX)) as u32,
+        _ => 0,
+    }
+}
+
 /// What a `GameDelegate` call means. `GameDelegate.call` sends (name,
 /// request id, args…).
 fn parse(call: &UiCall) -> Option<Call> {
     let arg = |i: usize| call.args.get(i + 1);
     match call.name.as_str() {
         "RequestItemCardInfo" => Some(Call::Card),
-        "ItemSelect" | "EquipItem" => Some(Call::Select),
+        "ItemSelect" if matches!(arg(0), Some(Value::Number(_))) => {
+            Some(Call::Select(amount_arg(arg(0))))
+        }
+        "ItemSelect" | "EquipItem" => Some(Call::Select(1)),
+        "GetRawDealWarningString" => Some(Call::RawDeal(amount_arg(arg(0)))),
         "ItemDrop" => Some(Call::Drop(count_arg(arg(0)))),
         "ItemTransfer" => Some(Call::Transfer(
             count_arg(arg(0)),
@@ -626,7 +787,20 @@ mod tests {
 
     #[test]
     fn movie_calls_map_to_requests() {
-        assert_eq!(parse(&call("ItemSelect", vec![])), Some(Call::Select));
+        assert_eq!(parse(&call("ItemSelect", vec![])), Some(Call::Select(1)));
+        // The barter menu's: amount, value, vendor's side.
+        assert_eq!(
+            parse(&call("ItemSelect", vec![num(3), num(30), true.into()])),
+            Some(Call::Select(3))
+        );
+        assert_eq!(
+            parse(&call("ItemSelect", vec![num(0), num(30), true.into()])),
+            Some(Call::Select(0))
+        );
+        assert_eq!(
+            parse(&call("GetRawDealWarningString", vec![num(400)])),
+            Some(Call::RawDeal(400))
+        );
         assert_eq!(parse(&call("ItemDrop", vec![num(3)])), Some(Call::Drop(3)));
         // A count that is not one is one.
         assert_eq!(parse(&call("ItemDrop", vec![])), Some(Call::Drop(1)));
@@ -641,6 +815,20 @@ mod tests {
         assert_eq!(parse(&call("TakeAllItems", vec![])), Some(Call::TakeAll));
         assert_eq!(parse(&call("CloseMenu", vec![])), Some(Call::Close));
         assert_eq!(parse(&call("PlaySound", vec![])), None);
+    }
+
+    #[test]
+    fn printf_fills_its_arguments_in_order() {
+        let args = ["400".to_string(), "5".to_string()];
+        assert_eq!(
+            printf(
+                "Transaction value: %d gold.\r\nVendor only has %d gold.",
+                &args
+            ),
+            "Transaction value: 400 gold.\r\nVendor only has 5 gold."
+        );
+        assert_eq!(printf("%s at 100%% %i %d", &args), "400 at 100% 5 %d");
+        assert_eq!(printf("50% off %", &[]), "50% off %");
     }
 
     #[test]

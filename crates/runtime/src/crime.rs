@@ -793,7 +793,7 @@ impl State {
         self.item_count(self.player, gold) >= owed
     }
 
-    fn gold_form(&self) -> GlobalFormId {
+    pub(crate) fn gold_form(&self) -> GlobalFormId {
         GlobalFormId::new(self.player.plugin_index(), GOLD)
     }
 

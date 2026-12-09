@@ -54,6 +54,7 @@ Entry points applied:
 | Mod Incoming Spell Magnitude, Mod Incoming Spell Duration | An effect on the one hit |
 | Mod Sneak Attack Mult | A sneak attack |
 | Mod Detection Light, Mod Detection Movement, Mod Player Sneak Skill | Detection |
+| Mod Buy Prices, Mod Sell Prices | Barter prices ([Items](items.md#barter)) |
 
 An effect's conditions sit in tabs. Tab 0 runs on the perk's owner. What
 tabs 1 and 2 run on depends on the entry point (Creation Kit wiki; the tab
@@ -67,9 +68,11 @@ counts are in the records):
 | Mod Spell Cost, Mod Incoming Spell Magnitude and Duration | Spell | |
 | Mod Power Attack Stamina | Weapon | |
 | Mod Armor Rating | Armor piece | |
+| Mod Buy Prices, Mod Sell Prices | Vendor | |
 
 On tab 0 the conditions' target is the entry point's other actor: the target
-of an attack, or the attacker of a hit taken. `HasKeyword` on a spell checks
+of an attack, the attacker of a hit taken, or the vendor of a trade (the
+vanilla Allure checks the vendor's sex on tab 1 and the player's on tab 0). `HasKeyword` on a spell checks
 the keywords of its effects, so Elemental Protection sees fire, frost and
 shock spells.
 

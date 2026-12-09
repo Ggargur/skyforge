@@ -663,6 +663,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "GetEquippedWeapon"),
     ("Actor", "GetEquippedArmorInSlot"),
     ("Actor", "GetEquippedShield"),
+    ("Actor", "ShowBarterMenu"),
     ("ReferenceAlias", "AddInventoryEventFilter"),
     ("ObjectReference", "SetNoFavorAllowed"),
     ("ObjectReference", "IgnoreFriendlyHits"),

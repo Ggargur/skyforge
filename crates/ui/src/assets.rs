@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use sky_vfs::Vfs;
 
 use crate::fonts::{FontConfig, FontLibrary};
+use crate::translations::{DEFAULT_LANGUAGE, Translations, translation_files};
 
 type Reader = dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync;
 
@@ -14,6 +15,7 @@ pub struct UiAssets {
     /// The base game's own files, when known.
     vanilla: Option<Box<Reader>>,
     fonts: OnceLock<Arc<FontLibrary>>,
+    translations: OnceLock<Arc<Translations>>,
 }
 
 impl UiAssets {
@@ -23,6 +25,7 @@ impl UiAssets {
             read: Box::new(read),
             vanilla: None,
             fonts: OnceLock::new(),
+            translations: OnceLock::new(),
         })
     }
 
@@ -36,6 +39,7 @@ impl UiAssets {
             read: Box::new(read),
             vanilla: Some(Box::new(vanilla)),
             fonts: OnceLock::new(),
+            translations: OnceLock::new(),
         })
     }
 
@@ -70,6 +74,23 @@ impl UiAssets {
             Some(vanilla) => self.read(path).is_some_and(|f| f != vanilla),
             None => false,
         }
+    }
+
+    /// Sets the `$` string tables the menus use ([`crate::translations`]);
+    /// false when they were set or read already (menus loaded since keep
+    /// the first ones).
+    pub fn set_translations(&self, t: Translations) -> bool {
+        self.translations.set(Arc::new(t)).is_ok()
+    }
+
+    /// The `$` string tables: those set with
+    /// [`UiAssets::set_translations`], else the base game's English
+    /// file alone.
+    pub fn translations(&self) -> Arc<Translations> {
+        Arc::clone(self.translations.get_or_init(|| {
+            let files = translation_files(DEFAULT_LANGUAGE, &[], std::iter::empty());
+            Arc::new(Translations::load(|p| self.read(p), &files))
+        }))
     }
 
     /// `gfxfontlib.swf`'s stand-in from `interface/fontconfig.txt`; empty
@@ -135,6 +156,21 @@ mod tests {
         let plain = UiAssets::new(|_| Some(b"x".to_vec()));
         assert!(!plain.is_modded("interface/hudmenu.swf"));
         assert_eq!(plain.read_vanilla("interface/hudmenu.swf"), None);
+    }
+
+    #[test]
+    fn translations_default_to_the_base_games_english_file() {
+        let a = UiAssets::new(|p| {
+            (p == "interface/translate_english.txt").then(|| b"$A\tB\n".to_vec())
+        });
+        assert_eq!(a.translations().get("$A"), Some("B"));
+        // Read: setting comes too late.
+        assert!(!a.set_translations(Translations::default()));
+        let b = UiAssets::new(|_| None);
+        let mut t = Translations::default();
+        t.insert("$X", "Y");
+        assert!(b.set_translations(t));
+        assert_eq!(b.translations().get("$X"), Some("Y"));
     }
 
     #[test]

@@ -138,6 +138,45 @@ fn fact_crime_values_and_markers() {
 }
 
 #[test]
+fn fact_vendor_list_chest_and_values() {
+    use crate::social::{FACT_VENDOR, VendorValues};
+    let mut venv = Vec::new();
+    for v in [8u16, 20, 0] {
+        venv.extend(v.to_le_bytes());
+    }
+    venv.extend([0, 0, 1, 0, 1, 0]);
+    let bytes = rec(
+        b"FACT",
+        0x200,
+        &[
+            sub(b"EDID", &zs("ServicesTonilia")),
+            sub(b"DATA", &u32s(&[FACT_VENDOR])),
+            sub(b"VEND", &u32s(&[0x600])),
+            sub(b"VENC", &u32s(&[0x601])),
+            sub(b"VENV", &venv),
+        ],
+    );
+    let b = body(&bytes);
+    let f = Fact::decode(b, false).expect("fact");
+    assert_eq!(f.vendor_list, Some(FormRef(0x600)));
+    assert_eq!(f.vendor_chest, Some(FormRef(0x601)));
+    assert_eq!(
+        f.vendor,
+        Some(VendorValues {
+            start_hour: 8,
+            end_hour: 20,
+            radius: 0,
+            buys_stolen: true,
+            not_in_list: false,
+        })
+    );
+    assert!(f.unknown.is_empty());
+    assert_eq!(f.subrecords_raw(), b.data());
+    let bad = rec(b"FACT", 1, &[sub(b"VENV", &[0; 10])]);
+    assert!(Fact::decode(body(&bad), false).is_err());
+}
+
+#[test]
 fn fact_rejects_a_short_relation() {
     let bytes = rec(b"FACT", 1, &[sub(b"XNAM", &[0; 8])]);
     assert!(Fact::decode(body(&bytes), false).is_err());

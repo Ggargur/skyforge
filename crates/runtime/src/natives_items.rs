@@ -288,6 +288,14 @@ fn get_equipped_shield(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(ref_value(st, a))
 }
 
+/// `ShowBarterMenu()`: the game opens the barter menu on the actor
+/// ([`crate::barter`]); scripts go on at once.
+fn show_barter_menu(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let actor = this_actor(st, c)?;
+    st.request_barter(actor);
+    Ok(Value::None)
+}
+
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
         ("ObjectReference", "AddItem") => add_item,
@@ -302,6 +310,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetEquippedWeapon") => get_equipped_weapon,
         ("Actor", "GetEquippedArmorInSlot") => get_equipped_armor_in_slot,
         ("Actor", "GetEquippedShield") => get_equipped_shield,
+        ("Actor", "ShowBarterMenu") => show_barter_menu,
         _ => return None,
     })
 }

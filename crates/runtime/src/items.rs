@@ -108,6 +108,12 @@ impl State {
     /// (see the module docs). Nothing for the player, a reference that
     /// is not a container or an actor, or one filled already.
     pub fn fill_inventory(&mut self, holder: GlobalFormId) {
+        self.fill_inventory_salted(holder, 0);
+    }
+
+    /// [`State::fill_inventory`] with `salt` in a container's roll (a
+    /// restocked vendor chest rolls anew).
+    pub(crate) fn fill_inventory_salted(&mut self, holder: GlobalFormId, salt: u64) {
         if holder == self.player
             || self.inventories.filled.contains(&holder)
             || self.inventories.filled.len() >= MAX_HOLDERS
@@ -129,7 +135,7 @@ impl State {
             let Some(c) = self.world.container_info(base) else {
                 return;
             };
-            let seed = hash(self.inventories.seed ^ holder.0);
+            let seed = hash(self.inventories.seed ^ holder.0 ^ salt);
             self.roll_items(&c.items, seed)
         };
         for (form, count) in items {

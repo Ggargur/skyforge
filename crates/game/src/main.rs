@@ -64,7 +64,7 @@ use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::keys::{KeyAction, apply_key};
 use sky_game::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
 use sky_game::lod::{LodConfig, LodStream};
-use sky_game::names::{DEFAULT_LANGUAGE, Names};
+use sky_game::names::Names;
 use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
 use sky_game::pick::{CollisionRays, NoCollision};
 use sky_game::player::{Act, DeathStep};
@@ -320,6 +320,11 @@ struct Args {
     /// (for smoke runs).
     #[arg(long, value_parser = parse_hex)]
     open_container: Option<u32>,
+    /// Open the barter menu with this vendor (a placed actor) once the
+    /// scripts and menus are up: its form id in hex, as `--talk-to` (for
+    /// smoke runs).
+    #[arg(long, value_parser = parse_hex)]
+    barter_with: Option<u32>,
 }
 
 /// `--give`, `--equip`, `--spell`, `--spell-left`, `--perk` and
@@ -769,6 +774,11 @@ struct App {
     /// Keys the smoke run presses in the menus: frame, key, down.
     ui_keys_at: Vec<(u64, sky_ui::UiKey, bool)>,
     open_container: Option<GlobalFormId>,
+    /// `--barter-with`, until done.
+    barter_with: Option<GlobalFormId>,
+    /// The game's language (`sLanguage` of `--ini`; `ENGLISH` without):
+    /// its strings and interface translations are used.
+    language: String,
     /// The mouse cursor in window pixels.
     cursor: (f64, f64),
     /// `--screenshot-at` and `--screenshot`.
@@ -945,8 +955,9 @@ impl App {
     fn start_names(&mut self, world: &Arc<sky_world::World<'static>>, vfs: &Arc<Vfs>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let (world, vfs) = (Arc::clone(world), Arc::clone(vfs));
+        let language = self.language.to_ascii_lowercase();
         std::thread::spawn(move || {
-            let _ = tx.send(Names::load(&world, &vfs, DEFAULT_LANGUAGE));
+            let _ = tx.send(Names::load(&world, &vfs, &language));
         });
         self.pending_names = Some(rx);
     }
@@ -2676,6 +2687,34 @@ impl App {
                 UiAssets::from_vfs(Arc::clone(vfs))
             }
         };
+        // The interface translations: the base game's file, then the
+        // plugins' and other mods' (theirs win), in the game's language.
+        let plugins: Vec<String> = self
+            .world
+            .as_ref()
+            .map(|w| {
+                w.load_order()
+                    .plugins()
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
+        let files = sky_ui::translations::translation_files(
+            &self.language,
+            &plugins,
+            vfs.list("interface/translations/"),
+        );
+        let translations =
+            sky_ui::Translations::load(|f| vfs.read(f).ok().map(|d| d.into_owned()), &files);
+        eprintln!(
+            "ui: {} interface translations ({}) from {} files",
+            translations.len(),
+            self.language,
+            files.len()
+        );
+        assets.set_translations(translations);
         let ui = UiLayer::new(
             assets,
             Some((ui_gpu, gfx.view_format)),
@@ -2775,6 +2814,19 @@ impl App {
             if let Some(t) = items.last_open {
                 eprintln!("items: container menu opened in {t:.2?}");
             }
+        }
+        // `ShowBarterMenu` (a vendor's barter line), and `--barter-with`.
+        let mut barter = cx.rt.take_barter_requests();
+        if menus_up && let Some(v) = self.barter_with.take() {
+            barter.push(v);
+        }
+        for vendor in barter {
+            let opened = items.open_barter(&mut cx, self.ui.as_mut(), vendor);
+            eprintln!(
+                "items: barter with {:08x}: {}",
+                vendor.0,
+                if opened { "opened" } else { "no trade" }
+            );
         }
         let at_frame = self.inventory_at.is_some_and(|n| frame >= n);
         if (std::mem::take(&mut self.inventory_request) || at_frame)
@@ -3695,6 +3747,15 @@ fn main() -> Result<()> {
         open_container: args
             .open_container
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        barter_with: args
+            .barter_with
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        language: args
+            .ini
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| sky_ui::translations::language_from_ini(&t))
+            .unwrap_or_else(|| sky_ui::translations::DEFAULT_LANGUAGE.to_string()),
         cursor: (0.0, 0.0),
         screenshot: args
             .screenshot

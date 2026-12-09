@@ -14,7 +14,9 @@
 //! - [`hud`] and [`message_box`]: the HUD (meters, compass, crosshair,
 //!   activate prompt, notifications) and Papyrus message boxes.
 //! - [`dialogue_menu`]: the speaker's subtitle and the player's topics.
-//! - [`item_menu`]: the inventory and container menus.
+//! - [`item_menu`]: the inventory, container and barter menus.
+//! - [`translations`]: the `$` strings, translated in static text and in
+//!   text the movies set.
 //! - [`layer`]: all three over a game frame, with input routing and timing.
 
 pub mod assets;
@@ -28,16 +30,18 @@ pub mod layer;
 pub mod menu;
 pub mod message_box;
 pub mod patch;
+pub mod translations;
 
 pub use assets::UiAssets;
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
 pub use item_menu::{
-    ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
+    BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
 };
 pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
+pub use translations::Translations;
 
 pub use gpu::{UiCompositor, UiGpu, UiTexture};
 pub use menu::{Menu, UiCall, UiKey, UiMouse, Value};

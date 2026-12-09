@@ -89,6 +89,31 @@ impl Names {
             .map(str::to_owned)
     }
 
+    /// The texts of the string settings `names` (`sNotEnoughVendorGold`),
+    /// in order; None for one the load order does not set.
+    pub fn setting_texts(&self, world: &World<'_>, names: &[&str]) -> Vec<Option<String>> {
+        self.resolve(sky_world::settings::text_settings(world, names))
+    }
+
+    /// The names of the actor values `edids` (`AVSpeechcraft`), in
+    /// order; None for one the load order does not name.
+    pub fn actor_value_names(&self, world: &World<'_>, edids: &[&str]) -> Vec<Option<String>> {
+        self.resolve(sky_world::settings::actor_value_names(world, edids))
+    }
+
+    fn resolve(&self, texts: Vec<Option<sky_world::settings::TextSetting>>) -> Vec<Option<String>> {
+        let empty = StringTables::default();
+        texts
+            .into_iter()
+            .map(|s| {
+                let s = s?;
+                let text = decode_lstring(&s.data, s.localized, StringTable::Strings).ok()?;
+                text.resolve(self.tables.get(&s.plugin).unwrap_or(&empty))
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
     /// A localized text field `sig` of the winning record of `id`.
     fn text(&self, world: &World<'_>, id: GlobalFormId, sig: [u8; 4]) -> Option<String> {
         world

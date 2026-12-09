@@ -300,6 +300,8 @@ pub(crate) struct State {
     pub(crate) perks: crate::perks::PerkData,
     /// Bounties, crimes, and who sneaks and detects whom (`crime.rs`).
     pub(crate) crime: crate::crime::CrimeData,
+    /// Vendors, restocking and skill experience (`barter.rs`).
+    pub(crate) barter: crate::barter::BarterData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -363,6 +365,7 @@ impl State {
             magic: Default::default(),
             perks: Default::default(),
             crime: Default::default(),
+            barter: Default::default(),
             weather: Default::default(),
         }
     }

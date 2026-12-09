@@ -635,3 +635,63 @@ fn hostile_crime_is_refused() {
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
     }
 }
+
+/// A hostile `BRTR`: a day or experience that is not a number, a chest
+/// or skill twice and more chests than there can be are refused.
+#[test]
+fn hostile_barter_is_refused() {
+    use sky_runtime::barter::{BarterSnapshot, MAX_RESTOCKS};
+    let order = world();
+    let with = |barter: BarterSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.barter = barter;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = BarterSnapshot {
+        restocked: vec![(gid(LEVER), 2.5)],
+        skill_xp: vec![("speechcraft".into(), 12.0)],
+    };
+    assert_eq!(with(fine.clone()).expect("fine").0.runtime.barter, fine);
+    for (what, bad) in [
+        (
+            "a day that is not a number",
+            BarterSnapshot {
+                restocked: vec![(gid(LEVER), f64::NAN)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a chest twice",
+            BarterSnapshot {
+                restocked: vec![(gid(LEVER), 1.0), (gid(LEVER), 2.0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "too many chests",
+            BarterSnapshot {
+                restocked: (0..=MAX_RESTOCKS as u32)
+                    .map(|i| (gid(0x1000 + i), 1.0))
+                    .collect(),
+                ..Default::default()
+            },
+        ),
+        (
+            "negative experience",
+            BarterSnapshot {
+                skill_xp: vec![("speechcraft".into(), -1.0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a skill twice",
+            BarterSnapshot {
+                skill_xp: vec![("a".into(), 1.0), ("a".into(), 2.0)],
+                ..Default::default()
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+}
