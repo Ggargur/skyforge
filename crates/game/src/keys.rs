@@ -39,6 +39,8 @@ pub enum KeyAction {
     NextSpell,
     /// Left Ctrl, walking: start or stop sneaking.
     Sneak,
+    /// I: open the inventory menu.
+    Inventory,
     Exit,
 }
 
@@ -103,6 +105,7 @@ pub fn apply_key(
         KeyCode::KeyX if once => return KeyAction::NextWeapon,
         KeyCode::KeyZ if once => return KeyAction::NextSpell,
         KeyCode::KeyT if once => return KeyAction::Attack { power: true },
+        KeyCode::KeyI if once => return KeyAction::Inventory,
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
     }
@@ -115,6 +118,16 @@ mod tests {
 
     fn press(i: &mut MoveInput, code: KeyCode, walking: bool) -> KeyAction {
         apply_key(i, code, true, false, walking)
+    }
+
+    #[test]
+    fn i_opens_the_inventory_once_per_press() {
+        let mut i = MoveInput::default();
+        assert_eq!(press(&mut i, KeyCode::KeyI, true), KeyAction::Inventory);
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyI, true, true, true),
+            KeyAction::None
+        );
     }
 
     #[test]

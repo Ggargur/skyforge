@@ -1,0 +1,366 @@
+//! Items between the runtime ([`sky_runtime::items`]) and the menus
+//! (`sky_ui`'s inventory and container menus): what the menus list, the
+//! player's figures in their bottom bar, carry weight, what the HUD says
+//! of an item, and taking with theft.
+//!
+//! # Carry weight (UESP "Skyrim:Carry Weight")
+//!
+//! What the player carries weighs the sum of its items' weights; it may
+//! carry its `CarryWeight` actor value ([`DEFAULT_CARRY_WEIGHT`] when the
+//! runtime has none). Past that it is over-encumbered: it cannot run or
+//! sprint, only walk ([`Encumbrance`]), and the HUD says so once
+//! ([`OVER_ENCUMBERED`]).
+//!
+//! # Lists
+//!
+//! Gold is not listed on the player's side (the bottom bar shows it); a
+//! container's gold is. Items are listed by name.
+//!
+//! TODO(unverified): the HUD's "added" and "removed" lines are written
+//! as "Iron Sword added" and "Iron Arrow (12) added", not read from the
+//! game settings that hold them (`sAddItemtoInventory`,
+//! `sRemoveItemfromInventory`); item cards show no effects or
+//! descriptions yet, and the menus' `$` strings are not translated.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use sky_loadorder::GlobalFormId;
+use sky_runtime::Runtime;
+use sky_runtime::inventory::Inventory;
+use sky_ui::{ItemCard, ItemKind, MenuItem, PlayerInfo};
+use sky_world::World;
+use sky_world::items::{ItemInfo, ItemType};
+
+use crate::names::Names;
+
+/// What the player may carry without a `CarryWeight` actor value.
+pub const DEFAULT_CARRY_WEIGHT: f32 = 300.0;
+
+/// What the HUD says when the player becomes over-encumbered
+/// (`sOverEncumbered` in the vanilla game settings).
+/// TODO(unverified): read from the game setting.
+pub const OVER_ENCUMBERED: &str = "You are carrying too much to be able to run.";
+
+/// The gold form (`Gold001`, `Skyrim.esm`), as the runtime has it.
+pub fn gold_of(rt: &Runtime) -> GlobalFormId {
+    GlobalFormId::new(rt.player().plugin_index(), sky_runtime::crime::GOLD)
+}
+
+/// An item with its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatalogItem {
+    pub info: ItemInfo,
+    pub name: String,
+}
+
+/// Items' records and names, read once each: what a menu or a pickup
+/// looks up again and again.
+#[derive(Debug, Default)]
+pub struct ItemCatalog {
+    items: HashMap<GlobalFormId, Option<Arc<CatalogItem>>>,
+}
+
+impl ItemCatalog {
+    /// The item `id` is (None when it is no item); its name from `names`
+    /// (the editor id without them).
+    pub fn get(
+        &mut self,
+        world: &World<'_>,
+        names: Option<&Names>,
+        id: GlobalFormId,
+    ) -> Option<Arc<CatalogItem>> {
+        self.items
+            .entry(id)
+            .or_insert_with(|| {
+                let info = world.item_info(id)?;
+                let name = names
+                    .and_then(|n| n.full(world, id))
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| info.edid.clone());
+                Some(Arc::new(CatalogItem { info, name }))
+            })
+            .clone()
+    }
+}
+
+/// The menus' kind of an item.
+pub fn ui_kind(t: ItemType) -> ItemKind {
+    match t {
+        ItemType::Weapon => ItemKind::Weapon,
+        ItemType::Armor => ItemKind::Apparel,
+        ItemType::Ammo => ItemKind::Ammo,
+        ItemType::Potion => ItemKind::Potion,
+        ItemType::Poison => ItemKind::Poison,
+        ItemType::Food => ItemKind::Food,
+        ItemType::Ingredient => ItemKind::Ingredient,
+        ItemType::Book => ItemKind::Book,
+        ItemType::Scroll => ItemKind::Scroll,
+        ItemType::Key => ItemKind::Key,
+        ItemType::Misc => ItemKind::Misc,
+        ItemType::SoulGem => ItemKind::SoulGem,
+        ItemType::Light => ItemKind::Light,
+    }
+}
+
+/// The skill apparel of `armor_type` trains, as the item card names it.
+/// TODO(unverified): the names are not read from the skills' records.
+fn armor_skill(armor_type: Option<u32>) -> &'static str {
+    match armor_type {
+        Some(0) => "Light Armor",
+        Some(1) => "Heavy Armor",
+        _ => "",
+    }
+}
+
+/// The menu's line of `count` of `form`, carried by the player or held
+/// by the container.
+fn menu_item(
+    form: GlobalFormId,
+    item: &CatalogItem,
+    count: u32,
+    inv: &Inventory,
+    in_container: bool,
+    stealing: bool,
+    favorite: bool,
+) -> MenuItem {
+    let i = &item.info;
+    MenuItem {
+        id: form.0,
+        name: item.name.clone(),
+        count,
+        kind: ui_kind(i.kind),
+        equipped: !in_container && inv.equipped.contains(&form),
+        favorite,
+        stealing: in_container && stealing,
+        in_container,
+        card: ItemCard {
+            value: i.value,
+            weight: i.weight,
+            damage: i.damage,
+            armor: i.armor,
+            skill: armor_skill(i.armor_type).to_string(),
+            ..ItemCard::default()
+        },
+    }
+}
+
+/// What a menu lists of an inventory: playable items by name, the
+/// player's gold left out; `stealing` marks a container's items as the
+/// owner's, `favorites` the player's favourites.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_items(
+    catalog: &mut ItemCatalog,
+    world: &World<'_>,
+    names: Option<&Names>,
+    inv: &Inventory,
+    in_container: bool,
+    stealing: bool,
+    gold: GlobalFormId,
+    favorites: &std::collections::BTreeSet<GlobalFormId>,
+) -> Vec<MenuItem> {
+    let mut out: Vec<MenuItem> = inv
+        .items
+        .iter()
+        .filter(|&(&f, _)| in_container || f != gold)
+        .filter_map(|(&f, &n)| {
+            let item = catalog.get(world, names, f)?;
+            item.info.playable.then(|| {
+                menu_item(
+                    f,
+                    &item,
+                    n,
+                    inv,
+                    in_container,
+                    stealing,
+                    favorites.contains(&f),
+                )
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    out
+}
+
+/// What the items of `inv` weigh.
+pub fn carried_weight(
+    catalog: &mut ItemCatalog,
+    world: &World<'_>,
+    names: Option<&Names>,
+    inv: &Inventory,
+) -> f32 {
+    inv.items
+        .iter()
+        .filter_map(|(&f, &n)| Some(catalog.get(world, names, f)?.info.weight * n as f32))
+        .sum()
+}
+
+/// What the player may carry (see the module docs).
+pub fn max_carry_weight(rt: &Runtime) -> f32 {
+    rt.actor_value(rt.player(), "CarryWeight")
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(DEFAULT_CARRY_WEIGHT)
+}
+
+/// The bottom bar's figures.
+pub fn player_info(
+    catalog: &mut ItemCatalog,
+    world: &World<'_>,
+    names: Option<&Names>,
+    rt: &Runtime,
+) -> PlayerInfo {
+    let me = rt.player();
+    let inv = rt.inventory(me);
+    let av = |n: &str| {
+        (
+            rt.actor_value(me, n).unwrap_or(100.0),
+            rt.actor_value_max(me, n).unwrap_or(100.0),
+        )
+    };
+    let mut armor = 0.0;
+    let mut damage: f32 = 0.0;
+    for &f in &inv.equipped {
+        if let Some(i) = catalog.get(world, names, f) {
+            armor += i.info.armor.unwrap_or(0.0);
+            if i.info.kind == ItemType::Weapon {
+                damage = damage.max(i.info.damage.unwrap_or(0.0));
+            }
+        }
+    }
+    PlayerInfo {
+        encumbrance: carried_weight(catalog, world, names, &inv),
+        max_encumbrance: max_carry_weight(rt),
+        gold: inv.items.get(&gold_of(rt)).copied().unwrap_or(0),
+        armor,
+        damage,
+        health: av("Health"),
+        magicka: av("Magicka"),
+        stamina: av("Stamina"),
+    }
+}
+
+/// The HUD's line for `count` of an item named `name` added or removed.
+pub fn note_text(name: &str, count: u32, added: bool) -> String {
+    let what = if added { "added" } else { "removed" };
+    if count > 1 {
+        format!("{name} ({count}) {what}")
+    } else {
+        format!("{name} {what}")
+    }
+}
+
+/// Whether the player carries too much, with the HUD's line once when
+/// that starts.
+#[derive(Debug, Default)]
+pub struct Encumbrance {
+    over: bool,
+}
+
+impl Encumbrance {
+    /// The player carries `weight` of `max`: whether it is
+    /// over-encumbered, and the line to show when it just became so.
+    pub fn update(&mut self, weight: f32, max: f32) -> (bool, Option<&'static str>) {
+        let over = weight > max;
+        let said = (over && !self.over).then_some(OVER_ENCUMBERED);
+        self.over = over;
+        (over, said)
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.over
+    }
+}
+
+/// What taking from a container came to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Taken {
+    pub form: GlobalFormId,
+    pub count: u32,
+    /// Whom it was stolen from, when it was stealing.
+    pub owner: Option<GlobalFormId>,
+}
+
+/// The player takes up to `count` of `form` from `container` (a chest or
+/// a body); stolen when someone else owns the container (and it is no
+/// body).
+pub fn take_from(
+    rt: &mut Runtime,
+    container: GlobalFormId,
+    form: GlobalFormId,
+    count: u32,
+) -> Taken {
+    let me = rt.player();
+    let owner = if rt.is_dead(container) {
+        None
+    } else {
+        rt.stolen_from(container, me)
+    };
+    let count = match owner {
+        Some(_) => rt.transfer_stolen(container, me, form, count),
+        None => rt.transfer(container, me, form, count),
+    };
+    Taken { form, count, owner }
+}
+
+/// The value of `count` of an item (for the theft's bounty).
+pub fn value_of(item: Option<&CatalogItem>, count: u32) -> f32 {
+    item.map_or(0.0, |i| i.info.value.max(0) as f32 * count as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_say_the_count_past_one() {
+        assert_eq!(note_text("Iron Sword", 1, true), "Iron Sword added");
+        assert_eq!(note_text("Iron Arrow", 12, true), "Iron Arrow (12) added");
+        assert_eq!(note_text("Gold", 5, false), "Gold (5) removed");
+    }
+
+    #[test]
+    fn over_encumbered_is_said_once_when_it_starts() {
+        let mut e = Encumbrance::default();
+        assert_eq!(e.update(100.0, 300.0), (false, None));
+        assert_eq!(e.update(300.0, 300.0), (false, None), "at the limit");
+        assert_eq!(e.update(301.0, 300.0), (true, Some(OVER_ENCUMBERED)));
+        assert_eq!(e.update(350.0, 300.0), (true, None));
+        assert!(e.is_over());
+        assert_eq!(e.update(10.0, 300.0), (false, None));
+        assert_eq!(e.update(400.0, 300.0), (true, Some(OVER_ENCUMBERED)));
+    }
+
+    #[test]
+    fn menus_list_playable_items_by_name_and_weigh_them() {
+        use sky_world::item_fixture::*;
+        let world = items_world().expect("world");
+        let mut cat = ItemCatalog::default();
+        let mut inv = Inventory::default();
+        for (f, n) in [(SWORD, 1), (POTION, 3), (CLAW, 1), (COIN, 40), (ARROW, 12)] {
+            inv.items.insert(iid(f), n);
+        }
+        inv.equipped.insert(iid(SWORD));
+        let none = Default::default();
+        let mine = menu_items(&mut cat, &world, None, &inv, false, false, iid(COIN), &none);
+        let names: Vec<&str> = mine.iter().map(|m| m.name.as_str()).collect();
+        // Editor ids without string tables; the claw is not playable and
+        // the gold is in the bar.
+        assert_eq!(names, ["IronArrow", "IronSword", "Potion"]);
+        let sword = &mine[1];
+        assert!(sword.equipped && !sword.in_container);
+        assert_eq!(sword.kind, ItemKind::Weapon);
+        assert_eq!(sword.card.damage, Some(7.0));
+        assert_eq!(sword.id, iid(SWORD).0);
+        let theirs = menu_items(&mut cat, &world, None, &inv, true, true, iid(COIN), &none);
+        assert_eq!(theirs.len(), 4, "a container's gold is listed");
+        assert!(
+            theirs
+                .iter()
+                .all(|m| m.in_container && m.stealing && !m.equipped)
+        );
+        // 9 + 3 * 0.5 + 9 (the claw weighs too) + 0 + 0.
+        let w = carried_weight(&mut cat, &world, None, &inv);
+        assert!((w - 19.5).abs() < 1e-4, "{w}");
+        assert_eq!(ui_kind(ItemType::Armor), ItemKind::Apparel);
+    }
+}

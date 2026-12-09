@@ -145,6 +145,8 @@ pub struct ItemCard {
     pub damage: Option<f32>,
     /// Apparel: the armor rating shown.
     pub armor: Option<f32>,
+    /// Apparel: the skill it trains ("Light Armor"), empty for clothing.
+    pub skill: String,
     /// Effects text (enchantments, potions); empty for none.
     pub effects: String,
     /// Books: the description, if any.
@@ -425,6 +427,7 @@ impl ItemMenu {
             ("count", num(it.count)),
             ("favorite", it.favorite.into()),
             ("stolen", it.stealing.into()),
+            ("skillText", Value::String(c.skill.clone())),
         ];
         if let Some(d) = c.damage {
             fields.push(("damage", num(d.round())));
@@ -525,12 +528,13 @@ impl ItemMenu {
     }
 
     /// A key while the menu is open: to the movie, but for the game's own
-    /// (see the module docs). Escape leaves like Tab.
+    /// (see the module docs). Escape (and `I`, the inventory key) leave
+    /// like Tab.
     pub fn key(&mut self, key: UiKey, down: bool) {
         if !self.open || self.closing {
             return;
         }
-        let key = if key == UiKey::Escape {
+        let key = if matches!(key, UiKey::Escape | UiKey::Letter('i')) {
             UiKey::Tab
         } else {
             key

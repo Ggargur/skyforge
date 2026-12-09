@@ -102,6 +102,8 @@ pub struct ItemInfo {
     pub damage: Option<f32>,
     /// Armor rating (`DNAM` / 100).
     pub armor: Option<f32>,
+    /// Apparel: `BOD2`'s armor type (0 light, 1 heavy, 2 clothing).
+    pub armor_type: Option<u32>,
     /// The player may carry and use it (creature weapons and skins may
     /// not).
     pub playable: bool,
@@ -141,6 +143,7 @@ impl World<'_> {
                 weight: w,
                 damage: None,
                 armor: None,
+                armor_type: None,
                 playable: true,
                 edid: String::new(),
             };
@@ -160,6 +163,7 @@ impl World<'_> {
                     let d = a.data.map_or((0, 0.0), |d| (d.value, d.weight));
                     ItemInfo {
                         armor: Some(a.armor_rating.unwrap_or(0) as f32 / 100.0),
+                        armor_type: a.body.map(|b| b.armor_type),
                         playable: flags & ARMO_NON_PLAYABLE == 0,
                         edid: a.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::Armor)
@@ -255,6 +259,20 @@ impl World<'_> {
         })?
         .ok()
         .flatten()
+    }
+
+    /// The normalised model an item (or any base) shows as when it lies
+    /// in the world (an armor's ground model).
+    pub fn world_model_of(&self, id: GlobalFormId) -> Option<String> {
+        self.with_record(id, |_, body| {
+            sky_records::world_model(body)
+                .ok()
+                .flatten()
+                .map(|m| crate::normalize_model_path(&m))
+        })?
+        .ok()
+        .flatten()
+        .filter(|m| !m.is_empty())
     }
 
     /// What container base `id` starts with; `None` when it is no

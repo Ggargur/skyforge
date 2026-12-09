@@ -361,4 +361,42 @@ impl State {
         }
         last
     }
+
+    /// The player stole things worth `value` from `owner` (an `NPC_` or a
+    /// `FACT`) and `witnesses` saw it: the crime goes to the owner's
+    /// crime faction (its placed reference's, for a unique NPC), to an
+    /// owning faction that tracks crime itself, else to a witness's. The faction and the gold added, as
+    /// [`State::commit_crime`] says.
+    pub fn report_theft(
+        &mut self,
+        owner: GlobalFormId,
+        value: f32,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
+        use crate::crime::CrimeKind;
+        let kind = CrimeKind::Theft(value.max(0.0));
+        if self.form_type(owner) == "Faction" {
+            if self
+                .crime_faction_def(owner)
+                .is_some_and(|d| d.tracks_crime())
+            {
+                return self.commit_crime_with(kind, owner, None, witnesses);
+            }
+            // An owning faction that keeps no bounty (an inn's): the crime
+            // goes to the crime faction of who saw it.
+            // TODO(unverified): the original may use the location's.
+            let faction = witnesses
+                .iter()
+                .find_map(|&w| self.actor_crime_faction(w))?;
+            return self.commit_crime_with(kind, faction, None, witnesses);
+        }
+        if let Some(victim) = self.unique_ref(owner) {
+            return self.commit_crime(kind, victim, witnesses);
+        }
+        let world = self.world.clone();
+        let faction = sky_world::actor_stats::base_stats(&*world, owner, owner.0, 1)
+            .ok()?
+            .crime_faction?;
+        self.commit_crime_with(kind, faction, None, witnesses)
+    }
 }

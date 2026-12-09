@@ -1,5 +1,6 @@
-//! The menus a game frame shows: the HUD under the dialogue menu under
-//! the message box, their input, drawing and timing.
+//! The menus a game frame shows: the HUD under the inventory and
+//! container menus, under the dialogue menu, under the message box;
+//! their input, drawing and timing.
 //!
 //! Each menu loads on its own, so one that fails leaves the others up.
 //! Mods replace menu movies routinely, and a replacement may rely on
@@ -18,6 +19,7 @@ use ruffle_render::backend::RenderBackend;
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
+use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::menu::{Menu, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::{UiAssets, UiError};
@@ -25,6 +27,8 @@ use crate::{UiAssets, UiError};
 const HUD: &str = "interface/hudmenu.swf";
 const MESSAGE_BOX: &str = "interface/messagebox.swf";
 const DIALOGUE: &str = "interface/dialoguemenu.swf";
+const INVENTORY: &str = "interface/inventorymenu.swf";
+const CONTAINER: &str = "interface/containermenu.swf";
 
 /// Wall time spent in the UI per frame (advance and render, CPU side,
 /// including submitting Ruffle's GPU work), over the last frames.
@@ -74,6 +78,8 @@ pub struct UiLayer {
     hud: Option<Slot<Hud>>,
     message: Option<Slot<MessageBox>>,
     dialogue: Option<Slot<DialogueMenu>>,
+    inventory: Option<Slot<ItemMenu>>,
+    container: Option<Slot<ItemMenu>>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -99,6 +105,8 @@ impl UiLayer {
             hud: None,
             message: None,
             dialogue: None,
+            inventory: None,
+            container: None,
             gpu,
             times: Default::default(),
         };
@@ -120,7 +128,51 @@ impl UiLayer {
             origin,
             warned: false,
         });
+        for (path, kind) in [
+            (INVENTORY, ItemMenuKind::Inventory),
+            (CONTAINER, ItemMenuKind::Container),
+        ] {
+            let slot = layer.open(path).map(|(menu, texture, origin)| Slot {
+                item: ItemMenu::new(menu, kind),
+                texture,
+                origin,
+                warned: false,
+            });
+            match kind {
+                ItemMenuKind::Inventory => layer.inventory = slot,
+                ItemMenuKind::Container => layer.container = slot,
+            }
+        }
         layer
+    }
+
+    /// The inventory or the container menu, when it loaded.
+    pub fn item_menu(&mut self, kind: ItemMenuKind) -> Option<&mut ItemMenu> {
+        match kind {
+            ItemMenuKind::Inventory => self.inventory.as_mut(),
+            ItemMenuKind::Container => self.container.as_mut(),
+        }
+        .map(|s| &mut s.item)
+    }
+
+    /// The item menu that is open, if any.
+    pub fn open_item_menu(&self) -> Option<ItemMenuKind> {
+        [&self.inventory, &self.container]
+            .into_iter()
+            .flatten()
+            .find(|s| s.item.is_open())
+            .map(|s| s.item.kind())
+    }
+
+    /// What the player did in the item menus since the last take.
+    pub fn take_item_events(&mut self) -> Vec<(ItemMenuKind, ItemMenuEvent)> {
+        let mut out = Vec::new();
+        for kind in [ItemMenuKind::Inventory, ItemMenuKind::Container] {
+            if let Some(m) = self.item_menu(kind) {
+                out.extend(m.take_events().into_iter().map(|e| (kind, e)));
+            }
+        }
+        out
     }
 
     /// The dialogue menu, when it loaded.
@@ -163,7 +215,7 @@ impl UiLayer {
 
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
-        self.message_open() || self.dialogue_open()
+        self.message_open() || self.dialogue_open() || self.open_item_menu().is_some()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -197,6 +249,10 @@ impl UiLayer {
             if let Some(m) = self.message_box() {
                 m.key(key, down);
             }
+        } else if let Some(kind) = self.open_item_menu() {
+            if let Some(m) = self.item_menu(kind) {
+                m.key(key, down);
+            }
         } else if let Some(d) = self.dialogue() {
             d.key(key, down);
         }
@@ -207,6 +263,10 @@ impl UiLayer {
         if self.message_open() {
             if let Some(b) = self.message_box() {
                 b.mouse(m);
+            }
+        } else if let Some(kind) = self.open_item_menu() {
+            if let Some(i) = self.item_menu(kind) {
+                i.mouse(m);
             }
         } else if let Some(d) = self.dialogue() {
             d.mouse(m);
@@ -225,6 +285,11 @@ impl UiLayer {
         if let Some(d) = self.dialogue() {
             d.menu_mut().resize(width, height);
         }
+        for kind in [ItemMenuKind::Inventory, ItemMenuKind::Container] {
+            if let Some(i) = self.item_menu(kind) {
+                i.menu_mut().resize(width, height);
+            }
+        }
     }
 
     /// Advances the menus by `dt` with the game's `state`.
@@ -240,6 +305,11 @@ impl UiLayer {
         if let Some(d) = self.dialogue() {
             d.update(dt);
         }
+        for kind in [ItemMenuKind::Inventory, ItemMenuKind::Container] {
+            if let Some(i) = self.item_menu(kind) {
+                i.update(dt);
+            }
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -252,15 +322,27 @@ impl UiLayer {
         }
         let open = self.message_open();
         let talking = self.dialogue_open();
+        let items = self.open_item_menu();
         if let Some(m) = self.message_box() {
             m.render();
         }
         if let Some(d) = self.dialogue() {
             d.render();
         }
+        if let Some(i) = items.and_then(|k| self.item_menu(k)) {
+            i.render();
+        }
         if let Some((g, c)) = &self.gpu {
             let mut menus: Vec<&UiTexture> = Vec::new();
             if let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
+                menus.push(t);
+            }
+            let item_slot = match items {
+                Some(ItemMenuKind::Inventory) => self.inventory.as_ref(),
+                Some(ItemMenuKind::Container) => self.container.as_ref(),
+                None => None,
+            };
+            if let Some(t) = item_slot.and_then(|s| s.texture.as_ref()) {
                 menus.push(t);
             }
             if talking && let Some(t) = self.dialogue.as_ref().and_then(|s| s.texture.as_ref()) {
@@ -481,7 +563,10 @@ mod tests {
 
     /// The base game's movies for both menus; `mods` replaces some.
     fn assets(mods: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> Arc<UiAssets> {
-        let base = |p: &str| (p == HUD || p == MESSAGE_BOX || p == DIALOGUE).then(empty_movie);
+        let base = |p: &str| {
+            (p == HUD || p == MESSAGE_BOX || p == DIALOGUE || p == INVENTORY || p == CONTAINER)
+                .then(empty_movie)
+        };
         UiAssets::with_vanilla(move |p| mods(p).or_else(|| base(p)), base)
     }
 
@@ -554,6 +639,24 @@ mod tests {
         let only_box = UiAssets::new(|p| (p == MESSAGE_BOX).then(empty_movie));
         let mut l = layer(only_box, false);
         assert!(l.dialogue().is_none());
+        assert!(l.take_dialogue_events().is_empty());
+        assert!(l.item_menu(ItemMenuKind::Inventory).is_none());
+        assert!(l.take_item_events().is_empty());
+    }
+
+    #[test]
+    fn an_open_item_menu_takes_the_input_over_the_dialogue_menu() {
+        use crate::item_menu::PlayerInfo;
+        let mut l = layer(assets(|_| None), false);
+        assert_eq!(l.open_item_menu(), None);
+        l.dialogue().expect("dialogue menu").open("Hulda");
+        l.item_menu(ItemMenuKind::Container)
+            .expect("container menu")
+            .open("Chest", &[], &PlayerInfo::default());
+        assert_eq!(l.open_item_menu(), Some(ItemMenuKind::Container));
+        assert!(l.wants_input());
+        // Tab closes the container menu, not the dialogue menu under it.
+        l.key(UiKey::Tab, true);
         assert!(l.take_dialogue_events().is_empty());
     }
 }

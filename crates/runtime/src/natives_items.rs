@@ -56,10 +56,11 @@ fn add_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     let player = st.player;
     // A reference: that very reference goes in.
     if st.form_type(form) == "ObjectReference" || st.reference(form).is_some() {
-        if let Some(p) = st.pick_up(form, holder) {
-            if holder == player && !silent {
-                st.note_item(p.form, p.count, true);
-            }
+        if let Some(p) = st.pick_up(form, holder)
+            && holder == player
+            && !silent
+        {
+            st.note_item(p.form, p.count, true);
         }
         return Ok(Value::None);
     }

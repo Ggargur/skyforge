@@ -208,6 +208,11 @@ impl Runtime {
         lock(&self.shared).stolen_from(r, taker)
     }
 
+    /// The base object of the reference `r`.
+    pub fn base_of(&self, r: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).reference(r).and_then(|s| s.base)
+    }
+
     /// How many items the placed reference `r` stands for.
     pub fn stack_size(&mut self, r: GlobalFormId) -> u32 {
         lock(&self.shared).stack_size(r)
@@ -221,6 +226,18 @@ impl Runtime {
     /// Whether `holder`'s record contents were moved in.
     pub fn is_filled(&self, holder: GlobalFormId) -> bool {
         lock(&self.shared).is_filled(holder)
+    }
+
+    /// The player stole things worth `value` from `owner` and
+    /// `witnesses` saw it ([`State::report_theft`]): the faction and the
+    /// bounty added.
+    pub fn report_theft(
+        &mut self,
+        owner: GlobalFormId,
+        value: f32,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
+        lock(&self.shared).report_theft(owner, value, witnesses)
     }
 
     /// Sets what containers roll their leveled lists with: once, for a
