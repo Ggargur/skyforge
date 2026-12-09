@@ -273,6 +273,11 @@ struct Args {
     /// not carried.
     #[arg(long)]
     equip: Vec<String>,
+    /// Equip this one-handed weapon in the left hand at the start (editor
+    /// id); given first when not carried (a second when the right hand
+    /// holds the same one).
+    #[arg(long)]
+    equip_left: Option<String>,
     /// Put a spell in the player's right hand at the start, by editor id
     /// (`--spell Firebolt`); it learns it if it has to. R (or `--act
     /// N:cast` and `N:release`) casts it.
@@ -291,7 +296,8 @@ struct Args {
     #[arg(long, value_parser = sky_game::player::parse_bounty)]
     bounty: Vec<(String, u32)>,
     /// Have the player act at a presented frame, `FRAME:ACT` (repeatable;
-    /// for smoke runs of fights): attack, power, block, unblock, draw,
+    /// for smoke runs of fights): attack, power, left, dual, dualpower
+    /// (the left hand and both with a weapon in each), block, unblock, draw,
     /// loose, weapon (the next one carried), face (turn to the nearest
     /// actor fighting the player), provoke (the nearest armed actor
     /// attacks the player), meet (the player is put `--meet-distance`
@@ -346,6 +352,7 @@ struct Args {
 struct Gifts {
     give: Vec<(String, u32)>,
     equip: Vec<String>,
+    equip_left: Option<String>,
     /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
     spells: [Option<String>; 2],
     perks: Vec<String>,
@@ -1574,6 +1581,7 @@ impl App {
         if let Some(Gifts {
             give,
             equip,
+            equip_left,
             spells,
             perks,
             bounties,
@@ -1620,6 +1628,25 @@ impl App {
                 match sky_game::inventory::equip(&**world, rt, me, item) {
                     Ok(off) => eprintln!("equip: {name} (took off {} other)", off.len()),
                     Err(e) => eprintln!("equip: {name}: {e}"),
+                }
+            }
+            if let Some(name) = equip_left {
+                match sky_game::player::find_item(world, &name) {
+                    Some(item) => {
+                        let right = rt.hands_of(me)[sky_runtime::magic::HAND_RIGHT];
+                        let need = if right == Some(item) { 2 } else { 1 };
+                        let have = rt.item_count(me, item);
+                        if have < need {
+                            rt.add_item(me, item, need - have);
+                        }
+                        match sky_game::inventory::equip_left(&**world, rt, me, item) {
+                            Ok(off) => {
+                                eprintln!("equip left: {name} (took off {} other)", off.len())
+                            }
+                            Err(e) => eprintln!("equip left: {name}: {e}"),
+                        }
+                    }
+                    None => eprintln!("equip left: no weapon named {name}"),
                 }
             }
             ai.driver.combat.sync_player(&**world, rt);
@@ -1763,7 +1790,11 @@ impl App {
             // With a spell in the hand (or a staff) the hand's key casts.
             let casting =
                 [HAND_LEFT, HAND_RIGHT].map(|h| ai.driver.combat.player_casting(h).is_some());
+            // A weapon in each hand: the block key swings the left.
+            let dual = ai.driver.combat.gear(me).is_some_and(|g| g.dual());
             let act = match act {
+                Act::Block if dual => Act::Left,
+                Act::Unblock if dual => continue,
                 Act::Attack if ai.driver.combat.player_casts(rt) => Act::Cast,
                 Act::Loose if casting[HAND_RIGHT] => Act::Release,
                 Act::Block if rt.equipped_spell(me, HAND_LEFT).is_some() => Act::CastLeft,
@@ -1771,8 +1802,19 @@ impl App {
                 act => act,
             };
             match act {
-                Act::Attack | Act::Power => {
-                    match ai.driver.player_attack(rt, player, yaw, act == Act::Power) {
+                Act::Attack | Act::Power | Act::Left | Act::Dual | Act::DualPower => {
+                    use sky_game::combat::Swing;
+                    let (swing, power) = match act {
+                        Act::Left => (Swing::Left, false),
+                        Act::Dual => (Swing::Dual, false),
+                        Act::DualPower => (Swing::Dual, true),
+                        _ => (Swing::Right, act == Act::Power),
+                    };
+                    let blow = ai.driver.player_swing(rt, (player, yaw), swing, power);
+                    for event in ai.driver.combat.take_player_paired() {
+                        eprintln!("killmove: {event}");
+                    }
+                    match blow {
                         Some(b) => eprintln!(
                             "{:?} {:08x}: {:.1} damage ({:.1} before armor and block{}) -> {:?}",
                             b.kind,
@@ -3668,6 +3710,10 @@ impl App {
             }
             KeyAction::AttackRelease => self.acts.push(Act::Loose),
             KeyAction::Block(on) => self.acts.push(if on { Act::Block } else { Act::Unblock }),
+            KeyAction::DualAttack { power } => {
+                self.acts
+                    .push(if power { Act::DualPower } else { Act::Dual });
+            }
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::NextSpell => self.acts.push(Act::Spell),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
@@ -3901,6 +3947,7 @@ fn main() -> Result<()> {
         gifts: Some(Gifts {
             give: args.give,
             equip: args.equip,
+            equip_left: args.equip_left,
             spells: [args.spell_left, args.spell],
             perks: args.perk,
             bounties: args.bounty,

@@ -1,0 +1,516 @@
+//! Killmoves: the paired animations an attack plays instead of its
+//! swing when it would kill.
+//!
+//! The game does not hard-code them: the attack's action (`AACT`
+//! `ActionRightAttack`, `ActionRightPowerAttack`, `ActionDualAttack`, ...)
+//! is the root of an idle tree ([`IdleTree`]) whose killmove nodes name a
+//! paired event (`pa_KillMoveShortB`, `pa_KillMove1HMDecap`, ...). Their
+//! conditions ask what only the fight knows, answered here
+//! ([`KillQueries`]):
+//!
+//! - `ShouldAttackKill`: the blow would kill the target ([`KillAsk`]).
+//! - `IsLastHostileActor` on the target: no other living actor fights the
+//!   attacker within [`LAST_HOSTILE_RADIUS`]. The vanilla trees ask it of
+//!   the player's victims only (`GetIsID(Player) == 0 OR ...`): the
+//!   player gets no killmove while other enemies are near.
+//! - `GetRelativeAngle` and `GetTargetHeight`: the two face each other
+//!   (90..270 degrees) on level ground (35 units).
+//! - `GetPairedAnimation`, `IsWeaponMagicOut`, `GetAttackState`,
+//!   `IsStaggered`, the `IsEquipping` graph variable.
+//!
+//! The rest (keywords such as `ActorTypeNPC`, perks, the `KillMove` and
+//! `DecapitationChance` globals, `GetRandomPercent`, the weapon types)
+//! the runtime answers. A decapitating idle (its event or EditorID names
+//! `Decap`) needs the Savage Strike or Devastating Blow perk and a roll
+//! under `DecapitationChance` (40), as the vanilla tree asks.
+//!
+//! A killmove lines the victim up in front of the attacker
+//! ([`PAIRED_DISTANCE`]) facing it, holds both, sends the event to both
+//! graphs, and kills the victim once [`KILLMOVE_TIME`] passes.
+//!
+//! TODO(unverified): the paired animations carry the true offset and
+//! length (read from the paired HKX), and the victim's graph plays its
+//! side of the pair through the attacker's (not sent the same event).
+
+use glam::Vec3;
+use sky_ai::Rng;
+use sky_conditions::{FurnitureUse, Queries, Subjects};
+use sky_loadorder::GlobalFormId;
+
+use super::Swing;
+use crate::idles::{IdleNode, IdleTree};
+
+/// The human behavior graph ([`crate::idles::behavior_key`]): the
+/// player's, and an NPC's without a graph.
+pub const HUMAN_BEHAVIOR: &str = "actors/character/behaviors/0_master.hkx";
+/// How far in front of the attacker the victim stands.
+pub const PAIRED_DISTANCE: f32 = 70.0;
+/// Seconds a killmove lasts before the victim dies.
+pub const KILLMOVE_TIME: f32 = 2.5;
+/// Another enemy of the attacker this near keeps its blow a blow.
+pub const LAST_HOSTILE_RADIUS: f32 = 2048.0;
+
+/// `IsLastHostileActor` of `target` for `attacker` at `feet`: none of
+/// the `others` (each fighter, its target, its feet, whether it is
+/// alive) but the target fights the attacker within
+/// [`LAST_HOSTILE_RADIUS`].
+pub fn last_hostile(
+    attacker: GlobalFormId,
+    target: GlobalFormId,
+    feet: Vec3,
+    others: impl IntoIterator<Item = (GlobalFormId, Option<GlobalFormId>, Vec3, bool)>,
+) -> bool {
+    !others.into_iter().any(|(o, t, at, alive)| {
+        o != target && t == Some(attacker) && alive && at.distance(feet) <= LAST_HOSTILE_RADIUS
+    })
+}
+
+/// The action (`AACT` EditorID) of an attack.
+pub fn action(swing: Swing, power: bool) -> &'static str {
+    match (swing, power) {
+        (Swing::Right, false) => "ActionRightAttack",
+        (Swing::Right, true) => "ActionRightPowerAttack",
+        (Swing::Left, false) => "ActionLeftAttack",
+        (Swing::Left, true) => "ActionLeftPowerAttack",
+        (Swing::Dual, false) => "ActionDualAttack",
+        (Swing::Dual, true) => "ActionDualPowerAttack",
+    }
+}
+
+/// Where a reference faces in the game's degrees (clockwise from north,
+/// +y) from a yaw (radians counterclockwise from +x).
+pub fn heading(yaw: f32) -> f32 {
+    (90.0 - yaw.to_degrees()).rem_euclid(360.0)
+}
+
+/// What the fight knows of an attack about to start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KillAsk {
+    pub attacker: GlobalFormId,
+    pub target: GlobalFormId,
+    pub attacker_feet: Vec3,
+    pub attacker_yaw: f32,
+    pub target_feet: Vec3,
+    pub target_yaw: f32,
+    /// The attack would take all its health.
+    pub would_kill: bool,
+    /// No other enemy of the attacker near.
+    pub last_hostile: bool,
+    pub attacker_staggered: bool,
+    pub target_staggered: bool,
+    /// Either of them plays a paired animation already.
+    pub attacker_paired: bool,
+    pub target_paired: bool,
+}
+
+/// The killmove conditions' queries: the fight's answers over the
+/// runtime's (`inner`).
+pub struct KillQueries<'a> {
+    pub inner: &'a mut dyn Queries,
+    pub ask: &'a KillAsk,
+    pub rng: &'a mut Rng,
+}
+
+impl KillQueries<'_> {
+    fn spot(&self, r: GlobalFormId) -> Option<(Vec3, f32)> {
+        let a = self.ask;
+        if r == a.attacker {
+            Some((a.attacker_feet, a.attacker_yaw))
+        } else if r == a.target {
+            Some((a.target_feet, a.target_yaw))
+        } else {
+            None
+        }
+    }
+}
+
+/// The killmove that `tree` picks for `ask`'s attack, if any: a node
+/// with a paired event (see the module docs). `behavior` is the
+/// attacker's graph ([`crate::idles::behavior_key`]).
+pub fn pick<'t>(
+    tree: &'t IdleTree,
+    behavior: &str,
+    ask: &KillAsk,
+    (swing, power): (Swing, bool),
+    inner: &mut dyn Queries,
+    rng: &mut Rng,
+) -> Option<&'t IdleNode> {
+    if !ask.would_kill || ask.target_paired || ask.attacker_paired {
+        return None;
+    }
+    let root = tree.action(action(swing, power))?;
+    let who = Subjects {
+        subject: Some(ask.attacker),
+        target: Some(ask.target),
+    };
+    let mut q = KillQueries { inner, ask, rng };
+    tree.pick(root, behavior, who, &mut q)
+        .filter(|n| is_paired(&n.event))
+}
+
+/// A paired animation's event (`pa_...`).
+pub fn is_paired(event: &str) -> bool {
+    event
+        .get(..3)
+        .is_some_and(|p| p.eq_ignore_ascii_case("pa_"))
+}
+
+/// Whether the idle cuts the head off.
+pub fn decapitates(node: &IdleNode) -> bool {
+    let has = |s: &str| s.to_ascii_lowercase().contains("decap");
+    has(&node.edid) || has(&node.event)
+}
+
+/// Where the victim stands for a pair: in front of the attacker at
+/// `attacker` facing `yaw`, turned to it.
+pub fn align(attacker: Vec3, yaw: f32) -> (Vec3, f32) {
+    let ahead = Vec3::new(yaw.cos(), yaw.sin(), 0.0) * PAIRED_DISTANCE;
+    let back = (yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
+    (attacker + ahead, back)
+}
+
+/// A killmove playing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Killmove {
+    pub attacker: GlobalFormId,
+    pub victim: GlobalFormId,
+    /// The idle and its paired event.
+    pub idle: GlobalFormId,
+    pub event: String,
+    pub decapitation: bool,
+    /// The weapon the victim dies by.
+    pub weapon: Option<GlobalFormId>,
+    /// Seconds it has played.
+    pub timer: f32,
+    /// The victim stands where the pair wants it.
+    pub aligned: bool,
+}
+
+impl Queries for KillQueries<'_> {
+    fn is_weapon_out(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.spot(actor).map(|_| true)
+    }
+    fn paired_animation(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let a = self.ask;
+        if actor == a.attacker {
+            Some(a.attacker_paired)
+        } else if actor == a.target {
+            Some(a.target_paired)
+        } else {
+            None
+        }
+    }
+    fn attack_state(&mut self, actor: GlobalFormId) -> Option<f32> {
+        self.spot(actor).map(|_| 0.0)
+    }
+    fn heading(&mut self, reference: GlobalFormId) -> Option<f32> {
+        self.spot(reference).map(|(_, yaw)| heading(yaw))
+    }
+    fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
+        match self.spot(reference) {
+            Some((feet, _)) => Some(feet.to_array()),
+            None => self.inner.position(reference),
+        }
+    }
+    fn is_last_hostile_actor(&mut self, actor: GlobalFormId) -> Option<bool> {
+        (actor == self.ask.target).then_some(self.ask.last_hostile)
+    }
+    fn graph_variable(&mut self, actor: GlobalFormId, _name: &str) -> Option<f32> {
+        // `IsEquipping`: it is not drawing its weapon mid-fight.
+        self.spot(actor).map(|_| 0.0)
+    }
+    fn should_attack_kill(&mut self, attacker: GlobalFormId, target: GlobalFormId) -> Option<bool> {
+        let a = self.ask;
+        Some(attacker == a.attacker && target == a.target && a.would_kill)
+    }
+    fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
+        self.inner.is_attack_type(actor, keyword)
+    }
+    fn is_staggered(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let a = self.ask;
+        if actor == a.attacker {
+            Some(a.attacker_staggered)
+        } else if actor == a.target {
+            Some(a.target_staggered)
+        } else {
+            None
+        }
+    }
+    fn random_percent(&mut self) -> i32 {
+        self.rng.range(0.0, 100.0) as i32
+    }
+    fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_blocking(actor)
+    }
+    fn furniture_use(&mut self, actor: GlobalFormId) -> Option<FurnitureUse> {
+        // In a fight, on no furniture.
+        self.spot(actor)
+            .map(|_| FurnitureUse::default())
+            .or_else(|| self.inner.furniture_use(actor))
+    }
+    // The rest: the runtime's.
+    fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
+        self.inner.global_value(global)
+    }
+    fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
+        self.inner.quest_stage(quest)
+    }
+    fn quest_stage_done(&mut self, quest: GlobalFormId, stage: i32) -> bool {
+        self.inner.quest_stage_done(quest, stage)
+    }
+    fn quest_running(&mut self, quest: GlobalFormId) -> bool {
+        self.inner.quest_running(quest)
+    }
+    fn quest_completed(&mut self, quest: GlobalFormId) -> bool {
+        self.inner.quest_completed(quest)
+    }
+    fn quest_variable(&mut self, quest: GlobalFormId, name: &str) -> Option<f32> {
+        self.inner.quest_variable(quest, name)
+    }
+    fn alias_ref(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.inner.alias_ref(alias)
+    }
+    fn alias_location(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.inner.alias_location(alias)
+    }
+    fn base_object(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.base_object(reference)
+    }
+    fn is_disabled(&mut self, reference: GlobalFormId) -> bool {
+        self.inner.is_disabled(reference)
+    }
+    fn is_dead(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_dead(actor)
+    }
+    fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
+        self.inner.faction_rank(actor, faction)
+    }
+    fn race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.race(actor)
+    }
+    fn is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
+        self.inner.is_female(actor)
+    }
+    fn is_child(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_child(actor)
+    }
+    fn level(&mut self, actor: GlobalFormId) -> Option<i32> {
+        self.inner.level(actor)
+    }
+    fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.inner.has_keyword(form, keyword)
+    }
+    fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
+        self.inner.ref_types(reference)
+    }
+    fn location_has_ref_type(&mut self, location: GlobalFormId, ref_type: GlobalFormId) -> bool {
+        self.inner.location_has_ref_type(location, ref_type)
+    }
+    fn item_count(&mut self, reference: GlobalFormId, item: GlobalFormId) -> i32 {
+        self.inner.item_count(reference, item)
+    }
+    fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        self.inner.actor_value(actor, value)
+    }
+    fn dead_count(&mut self, base: GlobalFormId) -> i32 {
+        self.inner.dead_count(base)
+    }
+    fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {
+        self.inner.in_cell(reference, cell)
+    }
+    fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.current_location(reference)
+    }
+    fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.editor_location(reference)
+    }
+    fn parent_location(&mut self, location: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.parent_location(location)
+    }
+    fn linked_ref(
+        &mut self,
+        reference: GlobalFormId,
+        keyword: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        self.inner.linked_ref(reference, keyword)
+    }
+    fn combat_target(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.combat_target(actor)
+    }
+    fn player(&mut self) -> Option<GlobalFormId> {
+        self.inner.player()
+    }
+    fn talked_to_player(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.talked_to_player(actor)
+    }
+    fn current_package(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.current_package(actor)
+    }
+    fn in_dialogue_with_player(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.in_dialogue_with_player(actor)
+    }
+    fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        self.inner.has_spell(actor, spell)
+    }
+    fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        self.inner.has_perk(actor, perk)
+    }
+    fn base_actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        self.inner.base_actor_value(actor, value)
+    }
+    fn in_combat(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.in_combat(actor)
+    }
+    fn is_in_interior(&mut self, reference: GlobalFormId) -> bool {
+        self.inner.is_in_interior(reference)
+    }
+    fn parent_cell(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.parent_cell(reference)
+    }
+    fn worldspace(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.worldspace(reference)
+    }
+    fn form_list(&mut self, list: GlobalFormId) -> Option<Vec<GlobalFormId>> {
+        self.inner.form_list(list)
+    }
+    fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
+        self.inner.relationship_rank(a, b)
+    }
+    fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.voice_type(actor)
+    }
+    fn keyword_data(&mut self, location: GlobalFormId, keyword: GlobalFormId) -> f32 {
+        self.inner.keyword_data(location, keyword)
+    }
+    fn is_bleeding_out(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_bleeding_out(actor)
+    }
+    fn is_unique(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_unique(actor)
+    }
+    fn is_sneaking(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_sneaking(actor)
+    }
+    fn detects(&mut self, detector: GlobalFormId, target: GlobalFormId) -> bool {
+        self.inner.detects(detector, target)
+    }
+    fn weapon_skill(&mut self, weapon: GlobalFormId) -> Option<i32> {
+        self.inner.weapon_skill(weapon)
+    }
+    fn spell_skill(&mut self, spell: GlobalFormId) -> Option<i32> {
+        self.inner.spell_skill(spell)
+    }
+    fn spell_has_keyword(&mut self, spell: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.inner.spell_has_keyword(spell, keyword)
+    }
+    fn spell_casting_perk(&mut self, spell: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.spell_casting_perk(spell)
+    }
+    fn worn_has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.inner.worn_has_keyword(actor, keyword)
+    }
+    fn has_magic_effect(&mut self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
+        self.inner.has_magic_effect(actor, effect)
+    }
+    fn actor_value_percent(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
+        self.inner.actor_value_percent(actor, value)
+    }
+    fn is_guard(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_guard(actor)
+    }
+    fn crime_gold(&mut self, faction: GlobalFormId, kind: u8) -> f32 {
+        self.inner.crime_gold(faction, kind)
+    }
+    fn crime_faction(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.inner.crime_faction(actor)
+    }
+    fn is_alarmed(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_alarmed(actor)
+    }
+    fn can_pay_crime_gold(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.can_pay_crime_gold(actor)
+    }
+    fn is_trespassing(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_trespassing(actor)
+    }
+    fn lock_level(&mut self, reference: GlobalFormId) -> Option<u8> {
+        self.inner.lock_level(reference)
+    }
+    fn sleeping(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.sleeping(actor)
+    }
+    fn is_essential(&mut self, actor: GlobalFormId) -> bool {
+        self.inner.is_essential(actor)
+    }
+    fn is_poison(&mut self, form: GlobalFormId) -> bool {
+        self.inner.is_poison(form)
+    }
+    fn equipped_item_type(&mut self, actor: GlobalFormId, hand: i32) -> Option<f32> {
+        self.inner.equipped_item_type(actor, hand)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_enemy_near_is_not_the_last() {
+        let g = |n| GlobalFormId::new(0, n);
+        let (me, victim, other) = (g(7), g(1), g(2));
+        let near = Vec3::new(300.0, 0.0, 0.0);
+        let far = Vec3::new(LAST_HOSTILE_RADIUS + 10.0, 0.0, 0.0);
+        assert!(last_hostile(
+            me,
+            victim,
+            Vec3::ZERO,
+            [(victim, Some(me), near, true)]
+        ));
+        assert!(!last_hostile(
+            me,
+            victim,
+            Vec3::ZERO,
+            [(other, Some(me), near, true)]
+        ));
+        // Far, dead, or fighting someone else: it does not count.
+        assert!(last_hostile(
+            me,
+            victim,
+            Vec3::ZERO,
+            [(other, Some(me), far, true)]
+        ));
+        assert!(last_hostile(
+            me,
+            victim,
+            Vec3::ZERO,
+            [(other, Some(me), near, false)]
+        ));
+        assert!(last_hostile(
+            me,
+            victim,
+            Vec3::ZERO,
+            [(other, Some(victim), near, true)]
+        ));
+    }
+
+    #[test]
+    fn each_attack_has_its_action() {
+        assert_eq!(action(Swing::Right, true), "ActionRightPowerAttack");
+        assert_eq!(action(Swing::Dual, false), "ActionDualAttack");
+        assert!(is_paired("pa_KillMoveShortB"));
+        assert!(!is_paired("attackStart"));
+    }
+
+    #[test]
+    fn the_victim_faces_the_attacker_in_front_of_it() {
+        // Facing north (+y): heading 0; east: 90.
+        assert!((heading(std::f32::consts::FRAC_PI_2) - 0.0).abs() < 1e-3);
+        assert!((heading(0.0) - 90.0).abs() < 1e-3);
+        let (at, yaw) = align(Vec3::ZERO, 0.0);
+        assert!((at - Vec3::new(PAIRED_DISTANCE, 0.0, 0.0)).length() < 1e-3);
+        assert!((yaw - std::f32::consts::PI).abs() < 1e-5);
+        // Facing each other: 180 degrees apart.
+        let rel = (heading(yaw) - heading(0.0)).rem_euclid(360.0);
+        assert!((rel - 180.0).abs() < 1e-3);
+    }
+}

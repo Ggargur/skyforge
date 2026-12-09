@@ -5,22 +5,30 @@
 //! ([`sky_runtime::inventory`]); what an item is and what equipping it
 //! takes off is decided here, from the records:
 //!
-//! - A weapon takes the place of the weapon in hand. One held in both
-//!   hands (two-handed, bow, crossbow) also takes off the shield.
+//! - A weapon takes the place of the weapon in the right hand. One held
+//!   in both hands (two-handed, bow, crossbow) also takes off the shield
+//!   and what the left hand holds.
+//! - A one-handed weapon (sword, dagger, war axe, mace) can go in the left
+//!   hand ([`equip_left`]): it takes the place of the shield and of a
+//!   weapon held in both hands. The same weapon in both hands needs two
+//!   of it.
 //! - A shield (an `ARMO` on biped slot 39) takes off a weapon held in both
-//!   hands.
+//!   hands and the left hand's weapon.
 //! - Armor takes off whatever else covers one of its biped slots.
 //! - Ammunition takes the place of the ammunition equipped.
 //!
 //! The equipped forms are saved with the game, and the gear is worked out
 //! from them again after a load ([`gear_of`]).
 //!
-//! Not done: the left hand (dual wielding, spells, torches), enchantments
-//! and what armor adds beyond its rating.
+//! Which hand holds a weapon is kept with the inventory
+//! ([`Inventory::hands`]).
+//!
+//! Not done: torches in the left hand (spells are the magic module's),
+//! enchantments and what armor adds beyond its rating.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
-use sky_runtime::inventory::Inventory;
+use sky_runtime::inventory::{HAND_LEFT, HAND_RIGHT, Inventory};
 use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, Form, SHIELD_SLOT, WornArmor};
 
 use crate::combat::Gear;
@@ -32,6 +40,8 @@ pub enum EquipError {
     NotCarried,
     /// Not a weapon, armor or ammunition.
     NotEquippable,
+    /// Not something the left hand holds (see [`equip_left`]).
+    NotOneHanded,
 }
 
 impl std::fmt::Display for EquipError {
@@ -39,6 +49,7 @@ impl std::fmt::Display for EquipError {
         f.write_str(match self {
             EquipError::NotCarried => "not carried",
             EquipError::NotEquippable => "not something to equip",
+            EquipError::NotOneHanded => "not a one-handed weapon",
         })
     }
 }
@@ -87,9 +98,15 @@ pub fn displaced(
             off.push(other);
             continue;
         };
+        let left_only = inv.hands[HAND_LEFT] == Some(other) && inv.hands[HAND_RIGHT] != Some(other);
         let clash = match (new, old) {
-            (Slot::Weapon { .. }, Slot::Weapon { .. }) | (Slot::Ammo, Slot::Ammo) => true,
+            // The left hand's weapon stays beside a one-handed one.
+            (Slot::Weapon { both_hands }, Slot::Weapon { .. }) => both_hands || !left_only,
+            (Slot::Ammo, Slot::Ammo) => true,
             (Slot::Armor(a), Slot::Armor(b)) => a & b != 0,
+            (Slot::Armor(s), Slot::Weapon { .. }) if inv.hands[HAND_LEFT] == Some(other) => {
+                s & SHIELD_SLOT != 0
+            }
             (Slot::Weapon { both_hands }, Slot::Armor(s))
             | (Slot::Armor(s), Slot::Weapon { both_hands }) => both_hands && s & SHIELD_SLOT != 0,
             _ => false,
@@ -101,42 +118,147 @@ pub fn displaced(
     Ok(off)
 }
 
-/// Equips `form` on `holder` from its inventory; returns what that took
-/// off.
+/// Equips `form` on `holder` from its inventory (a weapon in the right
+/// hand); returns what that took off.
 pub fn equip(
     db: &impl ActorRecords,
     rt: &mut Runtime,
     holder: GlobalFormId,
     form: GlobalFormId,
 ) -> Result<Vec<GlobalFormId>, EquipError> {
-    let off = displaced(db, &rt.inventory(holder), form)?;
-    for &o in &off {
-        rt.set_equipped(holder, o, false);
+    let inv = rt.inventory(holder);
+    let mut off = displaced(db, &inv, form)?;
+    let weapon = matches!(slot_of(db, form), Some(Slot::Weapon { .. }));
+    if weapon && inv.hands[HAND_LEFT] == Some(form) && inv.items.get(&form) < Some(&2) {
+        // The one there is moves to the right hand.
+        rt.set_hand(holder, HAND_LEFT, None);
     }
-    if !rt.set_equipped(holder, form, true) {
+    let shield = matches!(slot_of(db, form), Some(Slot::Armor(s)) if s & SHIELD_SLOT != 0);
+    for &o in &off {
+        if shield && inv.hands[HAND_LEFT] == Some(o) {
+            // Out of the left hand only.
+            rt.set_hand(holder, HAND_LEFT, None);
+        } else {
+            take_off(rt, holder, o);
+        }
+    }
+    let on = if weapon {
+        rt.set_hand(holder, HAND_RIGHT, Some(form))
+    } else {
+        rt.set_equipped(holder, form, true)
+    };
+    if !on {
+        return Err(EquipError::NotCarried);
+    }
+    off.dedup();
+    Ok(off)
+}
+
+/// Equips the one-handed weapon `form` in `holder`'s left hand; returns
+/// what that took off: a shield, a weapon held in both hands, what the
+/// left hand held, and the right hand's when there is one of `form` and
+/// the right holds it.
+pub fn equip_left(
+    db: &impl ActorRecords,
+    rt: &mut Runtime,
+    holder: GlobalFormId,
+    form: GlobalFormId,
+) -> Result<Vec<GlobalFormId>, EquipError> {
+    let inv = rt.inventory(holder);
+    let count = inv.items.get(&form).copied().unwrap_or(0);
+    if count == 0 {
+        return Err(EquipError::NotCarried);
+    }
+    let Some(Form::Weapon(w)) = db.form(form) else {
+        return Err(EquipError::NotOneHanded);
+    };
+    if !(1..=4).contains(&w.animation_type) {
+        return Err(EquipError::NotOneHanded);
+    }
+    let mut off = Vec::new();
+    for &other in &inv.equipped {
+        let in_right = inv.hands[HAND_RIGHT] == Some(other)
+            || (inv.hands[HAND_RIGHT].is_none() && inv.hands[HAND_LEFT] != Some(other));
+        let clash = match slot_of(db, other) {
+            Some(Slot::Armor(s)) => s & SHIELD_SLOT != 0,
+            Some(Slot::Weapon { both_hands }) if in_right => {
+                both_hands || (other == form && count < 2)
+            }
+            Some(Slot::Weapon { .. }) => other != form,
+            _ => false,
+        };
+        if clash {
+            off.push(other);
+        }
+    }
+    for &o in &off {
+        take_off(rt, holder, o);
+    }
+    // An older inventory's weapon in no hand is the right hand's.
+    let right = rt
+        .inventory(holder)
+        .equipped
+        .iter()
+        .copied()
+        .find(|&f| f != form && matches!(slot_of(db, f), Some(Slot::Weapon { .. })));
+    if let Some(r) = right.filter(|_| rt.inventory(holder).hands[HAND_RIGHT].is_none()) {
+        rt.set_hand(holder, HAND_RIGHT, Some(r));
+    }
+    if !rt.set_hand(holder, HAND_LEFT, Some(form)) {
         return Err(EquipError::NotCarried);
     }
     Ok(off)
 }
 
-/// Takes `form` off `holder`; false when it was not equipped.
+/// Takes `form` off, out of both hands.
+fn take_off(rt: &mut Runtime, holder: GlobalFormId, form: GlobalFormId) {
+    let hands = rt.inventory(holder).hands;
+    for (h, held) in hands.into_iter().enumerate() {
+        if held == Some(form) {
+            rt.set_hand(holder, h, None);
+        }
+    }
+    rt.set_equipped(holder, form, false);
+}
+
+/// Takes `form` off `holder` (out of both hands); false when it was not
+/// equipped.
 pub fn unequip(rt: &mut Runtime, holder: GlobalFormId, form: GlobalFormId) -> bool {
-    rt.inventory(holder).equipped.contains(&form) && rt.set_equipped(holder, form, false)
+    if !rt.inventory(holder).equipped.contains(&form) {
+        return false;
+    }
+    take_off(rt, holder, form);
+    true
 }
 
 /// The gear of what `inv` has equipped. An equipped form that is no
-/// longer a weapon, armor or ammunition counts for nothing; of two
-/// weapons (a save from elsewhere) the first by form is held.
+/// longer a weapon, armor or ammunition counts for nothing; the left
+/// hand's one-handed weapon is [`Gear::left`]; of two other weapons (a
+/// save from elsewhere) the right hand's, else the first by form, is
+/// held.
 pub fn gear_of(db: &impl ActorRecords, inv: &Inventory) -> Gear {
     let mut gear = Gear::default();
     let mut worn_slots = 0;
-    for &form in &inv.equipped {
+    let left = inv.hands[HAND_LEFT]
+        .filter(|&f| inv.hands[HAND_RIGHT] != Some(f) || inv.items.get(&f) >= Some(&2));
+    if let Some(f) = left.filter(|f| inv.equipped.contains(f))
+        && let Some(Form::Weapon(info)) = db.form(f)
+        && (1..=4).contains(&info.animation_type)
+    {
+        gear.left = Some(EquippedWeapon { form: f, info });
+    }
+    let right = inv.hands[HAND_RIGHT].filter(|f| inv.equipped.contains(f));
+    let order = right.into_iter().chain(inv.equipped.iter().copied());
+    for form in order {
         if !inv.items.contains_key(&form) {
             continue;
         }
         match db.form(form) {
             Some(Form::Weapon(info)) => {
                 if gear.weapon.is_some() || gear.ranged.is_some() {
+                    continue;
+                }
+                if left == Some(form) && right != Some(form) {
                     continue;
                 }
                 let w = EquippedWeapon { form, info };
@@ -180,6 +302,10 @@ pub fn gear_of(db: &impl ActorRecords, inv: &Inventory) -> Gear {
     // carried into the fight.
     let both = gear.ranged.is_some() || gear.weapon.as_ref().is_some_and(|w| w.info.two_handed());
     if both {
+        gear.armor.retain(|a| !a.is_shield());
+        gear.left = None;
+    }
+    if gear.left.is_some() {
         gear.armor.retain(|a| !a.is_shield());
     }
     gear
@@ -314,6 +440,25 @@ mod tests {
         // An equipped form that stopped being equippable comes off.
         let odd = carrying(&[GOLD]);
         assert_eq!(displaced(&db, &odd, SWORD), Ok(vec![GOLD]));
+    }
+
+    #[test]
+    fn the_left_hands_weapon_stays_beside_a_one_handed_one() {
+        let db = db();
+        let mut inv = carrying(&[SWORD, AXE, CUIRASS]);
+        inv.hands = [Some(AXE), Some(SWORD)];
+        let g = gear_of(&db, &inv);
+        assert_eq!(g.weapon.as_ref().map(|w| w.form), Some(SWORD));
+        assert_eq!(g.left.as_ref().map(|w| w.form), Some(AXE));
+        assert!(g.dual());
+        // Another one-handed weapon replaces the right one only.
+        assert_eq!(displaced(&db, &inv, SWORD), Ok(vec![]));
+        assert_eq!(displaced(&db, &inv, GREATSWORD), Ok(vec![SWORD, AXE]));
+        // A shield takes the left one off.
+        assert_eq!(displaced(&db, &inv, SHIELD), Ok(vec![AXE]));
+        // A save with a shield beside it: the shield is not raised.
+        inv.equipped.insert(SHIELD);
+        assert!(gear_of(&db, &inv).shield().is_none());
     }
 
     #[test]

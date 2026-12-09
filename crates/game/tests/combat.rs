@@ -756,6 +756,7 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
         ranged: Some(weapon(&w, BOW)),
         ammo: Some(arrows(&w, ARROW)),
         armor: Vec::new(),
+        left: None,
     };
     assert!(gear.can_shoot());
     let mut a = arena(gear, Vec3::new(1500.0, 0.0, 0.0));
@@ -819,6 +820,7 @@ fn an_npc_without_arrows_or_with_the_wrong_ones_does_not_shoot() {
             ranged: Some(weapon(&w, BOW)),
             ammo,
             armor: Vec::new(),
+            left: None,
         };
         assert!(!gear.can_shoot());
         let mut a = arena(gear, Vec3::new(100.0, 0.0, 0.0));
@@ -1012,4 +1014,131 @@ fn the_armor_skill_factors_are_settings() {
     a.driver.combat.config.armor_skill.0 = 0.0;
     let b = a.swing(false).expect("in reach");
     close(b.damage, 7.7 * (1.0 - (25.0 * 0.12 + 3.0) / 100.0));
+}
+
+#[test]
+fn the_player_dual_wields_and_swings_either_hand_or_both() {
+    use sky_game::combat::Swing;
+    use sky_game::inventory::equip_left;
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.give(SWORD, 1);
+    a.give(SHIELD, 1);
+    a.give(GREATSWORD, 1);
+    a.equip(SWORD).expect("carried");
+    a.equip(SHIELD).expect("carried");
+    let left = |a: &mut Arena| {
+        let r = equip_left(&*a.world, &mut a.rt, player, gear_id(SWORD));
+        a.tick();
+        r
+    };
+    // One sword: it moves to the left hand, the shield comes off.
+    assert_eq!(left(&mut a), Ok(vec![gear_id(SWORD), gear_id(SHIELD)]));
+    assert_eq!(a.rt.hands_of(player), [Some(gear_id(SWORD)), None]);
+    // Two: one in each hand.
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    assert_eq!(a.rt.hands_of(player), [Some(gear_id(SWORD)); 2]);
+    assert_eq!(a.rt.equipped_item_type(player, 0), 1);
+    let gear = a.driver.combat.gear(player).expect("gear").clone();
+    assert!(gear.dual() && gear.shield().is_none());
+    // Not a one-handed weapon: not for the left hand.
+    assert_eq!(
+        equip_left(&*a.world, &mut a.rt, player, gear_id(GREATSWORD)),
+        Err(EquipError::NotOneHanded)
+    );
+    let swing = |a: &mut Arena, s: Swing, power: bool| {
+        a.driver.player_swing(&mut a.rt, (a.player, 0.0), s, power);
+        a.driver.combat.take_blows()
+    };
+    // Both swing: a blow from each sword (7 × 1.1).
+    let both = swing(&mut a, Swing::Dual, false);
+    assert_eq!(both.len(), 2);
+    for b in &both {
+        close(b.raw, 7.0 * 1.1);
+    }
+    assert_eq!(swing(&mut a, Swing::Left, false).len(), 1);
+    // No race attack data here: a dual power attack doubles each blow.
+    let power = swing(&mut a, Swing::Dual, true);
+    assert_eq!(power.len(), 2);
+    close(power[0].raw, 2.0 * 7.0 * 1.1);
+    // The shield takes the left sword off, the greatsword both.
+    assert_eq!(a.equip(SHIELD), Ok(vec![gear_id(SWORD)]));
+    assert_eq!(a.rt.hands_of(player), [None, Some(gear_id(SWORD))]);
+    assert_eq!(swing(&mut a, Swing::Dual, false).len(), 1, "the right only");
+    assert!(unequip(&mut a.rt, player, gear_id(SHIELD)));
+    assert_eq!(left(&mut a), Ok(vec![]));
+    let mut off = a.equip(GREATSWORD).expect("carried");
+    off.sort_unstable();
+    off.dedup();
+    assert_eq!(off, vec![gear_id(SWORD)]);
+    assert_eq!(a.rt.hands_of(player), [None, Some(gear_id(GREATSWORD))]);
+    assert!(a.driver.combat.gear(player).expect("gear").left.is_none());
+}
+
+/// A killmove tree as vanilla's: under the right attack, a paired idle
+/// for a blow that kills the last enemy.
+fn killmove_tree() -> sky_game::idles::IdleTree {
+    use sky_conditions::{Against, Cond, Param};
+    use sky_records::condition::{Operator, RunOn};
+    let cond = |function: u16, on_target: bool| Cond {
+        function,
+        operator: Some(Operator::Equal),
+        or: false,
+        swap_subject_target: false,
+        against: Against::Float(1.0),
+        params: [Param::None, Param::None],
+        run_on: if on_target {
+            RunOn::Target
+        } else {
+            RunOn::Subject
+        },
+        reference: None,
+        param3: -1,
+        link_keyword: None,
+    };
+    let action = GlobalFormId::new(0, 0x13005);
+    let node = sky_game::idles::IdleNode {
+        id: GlobalFormId::new(0, 0x9001),
+        edid: "KillMoveShortB".into(),
+        event: "pa_KillMoveShortB".into(),
+        behavior: String::new(),
+        // ShouldAttackKill, IsLastHostileActor on the target.
+        conditions: vec![cond(678, false), cond(674, true)],
+    };
+    sky_game::idles::IdleTree::from_nodes(
+        vec![(node, action, None)],
+        [("ActionRightAttack".to_owned(), action)].into(),
+    )
+}
+
+#[test]
+fn a_blow_that_kills_the_last_enemy_plays_a_killmove() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    // A blow that does not kill is a blow.
+    assert!(a.swing(false).is_some());
+    assert!(a.driver.combat.take_player_paired().is_empty());
+    // Nearly dead: the next blow kills, and plays the pair instead.
+    let left = a.av(npc, "Health");
+    a.rt.damage_actor_value(npc, "Health", left - 1.0);
+    assert!(a.swing(false).is_none(), "no blow yet");
+    assert_eq!(
+        a.driver.combat.take_player_paired(),
+        vec!["pa_KillMoveShortB".to_owned()]
+    );
+    assert_eq!(a.driver.combat.killmoves().len(), 1);
+    assert!(!a.rt.is_dead(npc));
+    // The victim stands in front of the player, facing it, and dies at
+    // the end.
+    a.tick();
+    let victim = a.driver.ai.actor(npc).expect("running");
+    assert!((victim.feet().truncate() - glam::Vec2::new(70.0, 0.0)).length() < 1.0);
+    assert!((victim.yaw().rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs() < 1e-3);
+    a.run(4.0, |a, _| a.rt.is_dead(a.npc));
+    assert!(a.rt.is_dead(npc));
+    assert!(a.driver.combat.killmoves().is_empty());
 }
