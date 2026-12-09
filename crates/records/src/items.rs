@@ -246,6 +246,9 @@ pub struct Weap<'a> {
     pub enchantment: Option<FormRef>,
     /// `EAMT`: the charge it holds.
     pub enchantment_amount: Option<u16>,
+    /// `CNAM`: the weapon it is made from (an enchanted variant's plain
+    /// one), which smithing improves it as.
+    pub template: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -266,6 +269,7 @@ impl<'a> RecordView<'a> for Weap<'a> {
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
                 b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
+                b"CNAM" => v.template = Some(parse(d, |c| c.form())?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(WeaponData {
