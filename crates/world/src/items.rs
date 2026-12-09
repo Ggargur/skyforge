@@ -112,6 +112,12 @@ pub struct ItemInfo {
     pub playable: bool,
     /// `EDID`.
     pub edid: String,
+    /// Weapons and apparel: `EITM`, the enchantment it carries.
+    pub enchantment: Option<GlobalFormId>,
+    /// Weapons and apparel: `EAMT`, the charge it holds.
+    pub charge: u16,
+    /// `KWDA`: its keywords (weapons, apparel, ingredients, soul gems).
+    pub keywords: Vec<GlobalFormId>,
 }
 
 /// What a container starts with.
@@ -137,9 +143,16 @@ impl World<'_> {
     /// cannot be carried). Decodes the record: for a menu or a pickup,
     /// not every frame.
     pub fn item_info(&self, id: GlobalFormId) -> Option<ItemInfo> {
+        let order = self.load_order();
         self.with_record(id, |info, body| {
             let loc = info.localized;
             let flags = info.flags;
+            let res = |f: FormRef| {
+                f.resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            };
+            let kw = |k: &sky_records::Keywords| k.forms.iter().filter_map(|f| res(*f)).collect();
             let vw = |v: i64, w: f32, kind: ItemType| ItemInfo {
                 kind,
                 value: v.clamp(i32::MIN.into(), i32::MAX.into()) as i32,
@@ -149,6 +162,9 @@ impl World<'_> {
                 armor_type: None,
                 playable: true,
                 edid: String::new(),
+                enchantment: None,
+                charge: 0,
+                keywords: Vec::new(),
             };
             let item = match &info.signature.0 {
                 b"WEAP" => {
@@ -157,6 +173,9 @@ impl World<'_> {
                     ItemInfo {
                         damage: Some(f32::from(d.damage)),
                         playable: w.stats.is_none_or(|s| s.flags & WEAP_NON_PLAYABLE == 0),
+                        enchantment: w.enchantment.and_then(res),
+                        charge: w.enchantment_amount.unwrap_or(0),
+                        keywords: kw(&w.keywords),
                         edid: w.edid.into_owned(),
                         ..vw(d.value.into(), d.weight, ItemType::Weapon)
                     }
@@ -168,6 +187,9 @@ impl World<'_> {
                         armor: Some(a.armor_rating.unwrap_or(0) as f32 / 100.0),
                         armor_type: a.body.map(|b| b.armor_type),
                         playable: flags & ARMO_NON_PLAYABLE == 0,
+                        enchantment: a.enchantment.and_then(res),
+                        charge: a.enchantment_amount.unwrap_or(0),
+                        keywords: kw(&a.keywords),
                         edid: a.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::Armor)
                     }
@@ -201,6 +223,7 @@ impl World<'_> {
                     let i = Ingr::decode(body, loc).ok()?;
                     let d = i.data.map_or((0, 0.0), |d| (d.value, d.weight));
                     ItemInfo {
+                        keywords: kw(&i.keywords),
                         edid: i.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::Ingredient)
                     }
@@ -241,6 +264,7 @@ impl World<'_> {
                     let g = Slgm::decode(body, loc).ok()?;
                     let d = g.data.map_or((0, 0.0), |d| (d.value, d.weight));
                     ItemInfo {
+                        keywords: kw(&g.keywords),
                         edid: g.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::SoulGem)
                     }
