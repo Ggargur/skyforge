@@ -61,6 +61,21 @@ pub struct CrimeValues {
     pub werewolf: Option<u16>,
 }
 
+/// `FACT` `VENV` (12 bytes): when and where the faction's members
+/// trade, and what they buy. Layout from the xEdit definitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VendorValues {
+    pub start_hour: u16,
+    pub end_hour: u16,
+    pub radius: u16,
+    /// Byte 8, xEdit's "Only Buys Stolen Items". Vanilla sets it on the
+    /// Thieves Guild fences only, who buy what is not stolen too (UESP
+    /// "Skyrim:Fence"): read as "buys stolen items".
+    pub buys_stolen: bool,
+    /// Byte 9: the `VEND` list names what it does *not* trade in.
+    pub not_in_list: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Fact<'a> {
     pub form_id: u32,
@@ -83,6 +98,12 @@ pub struct Fact<'a> {
     pub crime_group: Option<FormRef>,
     /// `JOUT`: what a prisoner wears.
     pub jail_outfit: Option<FormRef>,
+    /// `VEND`: the form list of keywords its vendors buy and sell.
+    pub vendor_list: Option<FormRef>,
+    /// `VENC`: the merchant chest (a placed container).
+    pub vendor_chest: Option<FormRef>,
+    /// `VENV`.
+    pub vendor: Option<VendorValues>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -131,6 +152,26 @@ impl<'a> RecordView<'a> for Fact<'a> {
                 b"PLCN" => v.player_inventory = Some(parse(d, |c| c.form())?),
                 b"CRGR" => v.crime_group = Some(parse(d, |c| c.form())?),
                 b"JOUT" => v.jail_outfit = Some(parse(d, |c| c.form())?),
+                b"VEND" => v.vendor_list = Some(parse(d, |c| c.form())?),
+                b"VENC" => v.vendor_chest = Some(parse(d, |c| c.form())?),
+                b"VENV" => {
+                    check_size(d, &[12])?;
+                    v.vendor = Some(parse(d, |c| {
+                        let start_hour = c.u16()?;
+                        let end_hour = c.u16()?;
+                        let radius = c.u16()?;
+                        c.skip(2)?;
+                        let v = VendorValues {
+                            start_hour,
+                            end_hour,
+                            radius,
+                            buys_stolen: c.u8()? != 0,
+                            not_in_list: c.u8()? != 0,
+                        };
+                        c.skip(2)?;
+                        Ok(v)
+                    })?);
+                }
                 _ => return Ok(false),
             }
             Ok(true)

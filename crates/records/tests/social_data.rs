@@ -30,6 +30,17 @@ fn social_records_decode_and_round_trip() {
             let (raw, extra) = match sig.as_str() {
                 "FACT" => {
                     let v = Fact::decode(&body, false).expect("FACT");
+                    if let Some(vv) = v.vendor.filter(|_| v.vendor_chest.is_some()) {
+                        *counts
+                            .entry(format!(
+                                "VENV stolen={} invert={}",
+                                vv.buys_stolen, vv.not_in_list
+                            ))
+                            .or_default() += 1;
+                        if vv.buys_stolen {
+                            eprintln!("fence {:08X} {}", rec.form_id(), v.edid);
+                        }
+                    }
                     (v.subrecords_raw(), v.relations.len())
                 }
                 "RELA" => {

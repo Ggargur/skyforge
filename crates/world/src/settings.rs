@@ -65,6 +65,72 @@ pub fn raw_settings(world: &World<'_>, names: &[&str]) -> Vec<Option<[u8; 4]>> {
     out
 }
 
+/// How a skill learns (`AVIF` `AVSK`, xEdit; UESP "Skyrim:Leveling").
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SkillLearning {
+    /// Experience a use gives: base × this ...
+    pub use_mult: f32,
+    /// ... + this.
+    pub use_offset: f32,
+    /// Experience to go up from level L: this × L^`fSkillUseCurve` ...
+    pub improve_mult: f32,
+    /// ... + this.
+    pub improve_offset: f32,
+}
+
+/// The learning values (`AVSK`) of the actor value records whose editor
+/// ids are `names` (case-insensitive), in order; later plugins win.
+pub fn skill_learning(world: &World<'_>, names: &[&str]) -> Vec<Option<SkillLearning>> {
+    let mut out = vec![None; names.len()];
+    for plugin in &world.plugins {
+        let Ok(Some(top)) = plugin.top_group(Signature(*b"AVIF")) else {
+            continue;
+        };
+        for entry in top.entries() {
+            let Ok(Entry::Record(rec)) = entry else {
+                continue;
+            };
+            let Ok(data) = rec.data() else {
+                continue;
+            };
+            let mut at = None;
+            let mut value = None;
+            for s in sky_esp::Subrecords::new(&data).flatten() {
+                match &s.signature.0 {
+                    b"EDID" => {
+                        let edid = s.data.split(|&c| c == 0).next().unwrap_or_default();
+                        at = names
+                            .iter()
+                            .position(|n| n.as_bytes().eq_ignore_ascii_case(edid));
+                        if at.is_none() {
+                            break;
+                        }
+                    }
+                    b"AVSK" if s.data.len() >= 16 => {
+                        let f = |i: usize| {
+                            let v = f32::from_le_bytes(
+                                s.data[i * 4..i * 4 + 4].try_into().unwrap_or_default(),
+                            );
+                            if v.is_finite() { v } else { 0.0 }
+                        };
+                        value = Some(SkillLearning {
+                            use_mult: f(0),
+                            use_offset: f(1),
+                            improve_mult: f(2),
+                            improve_offset: f(3),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            if let (Some(i), Some(v)) = (at, value) {
+                out[i] = Some(v);
+            }
+        }
+    }
+    out
+}
+
 impl World<'_> {
     /// How many times [`float_settings`] read the settings.
     pub fn settings_reads(&self) -> usize {
@@ -100,5 +166,33 @@ mod tests {
             [Some(0.15), Some(0.5), None]
         );
         assert_eq!(world.settings_reads(), 1);
+    }
+
+    #[test]
+    fn reads_a_skills_learning_values() {
+        let mut f = tes4(1, 2, &[], None);
+        let mut body = sub(b"EDID", &zstr("AVSpeechcraft"));
+        let mut avsk = Vec::new();
+        for v in [0.36f32, 0.0, 2.0, 0.0] {
+            avsk.extend(v.to_le_bytes());
+        }
+        body.extend(sub(b"AVSK", &avsk));
+        let mut avif = record(b"AVIF", 0, 0x461, &body);
+        avif.extend(record(b"AVIF", 0, 0x462, &sub(b"EDID", &zstr("AVOther"))));
+        f.extend(group(*b"AVIF", 0, &avif));
+        let world = world_of(vec![("Test.esm", f)]).expect("world");
+        assert_eq!(
+            skill_learning(&world, &["avspeechcraft", "AVOther", "AVNone"]),
+            [
+                Some(SkillLearning {
+                    use_mult: 0.36,
+                    use_offset: 0.0,
+                    improve_mult: 2.0,
+                    improve_offset: 0.0,
+                }),
+                None,
+                None
+            ]
+        );
     }
 }
