@@ -1,7 +1,7 @@
 //! The player's side of items in a running game: picking up what it
 //! activates, the container menu on a chest or a body, the inventory
-//! menu, what the HUD says of items, and carry weight
-//! ([`crate::items`] for the pieces).
+//! menu, the barter menu with a vendor, what the HUD says of items, and
+//! carry weight ([`crate::items`] for the pieces).
 //!
 //! Nothing here runs per frame but [`ItemsView::update`], which looks at
 //! the inventories only when the runtime says one changed (its
@@ -16,14 +16,24 @@
 //! and books (no book menu) are not used yet.
 //!
 //! TODO: favourites are not saved; a load forgets them.
+//!
+//! # Barter ([`sky_runtime::barter`])
+//!
+//! A vendor's barter line (`ShowBarterMenu`) opens the barter menu over
+//! the dialogue: the vendor's chest (restocked when due; its gold is the
+//! vendor's purse, not for sale) on one side, the player's items the
+//! vendor buys on the other, priced by the runtime. A trade that goes
+//! through moves the items and the gold; the lists and purses follow.
+//! Skills raised by trading are announced (`sSkillIncreased`).
 
 use std::collections::BTreeSet;
 use std::time::Instant;
 
 use sky_loadorder::GlobalFormId;
+use sky_runtime::barter::Vendor;
 use sky_runtime::magic::{Cast, MagicKind};
 use sky_runtime::{DefaultAction, Runtime};
-use sky_ui::{ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo, UiLayer};
+use sky_ui::{BarterInfo, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo, UiLayer};
 use sky_world::World;
 use sky_world::items::ItemType;
 
@@ -74,8 +84,21 @@ pub struct ItemsView {
     revision: Option<u64>,
     /// The container (or body) the container menu is open on.
     container: Option<GlobalFormId>,
+    /// The vendor the barter menu is open on, and its name.
+    vendor: Option<(Vendor, String)>,
+    /// The barter texts, read once.
+    texts: Option<BarterTexts>,
     /// How long the last menu took to open.
     pub last_open: Option<std::time::Duration>,
+}
+
+/// The game settings' texts barter shows.
+#[derive(Debug, Clone, Default)]
+struct BarterTexts {
+    /// `sNotEnoughVendorGold`: asked before a sale the vendor cannot pay.
+    raw_deal: String,
+    /// `sSkillIncreased`: a skill went up.
+    skill_increased: String,
 }
 
 impl ItemsView {
@@ -181,6 +204,130 @@ impl ItemsView {
         }
     }
 
+    /// The vendor whose barter menu is open.
+    pub fn vendor(&self) -> Option<GlobalFormId> {
+        self.vendor.as_ref().map(|(v, _)| v.actor)
+    }
+
+    /// Opens the barter menu on `actor`'s wares (see the module docs);
+    /// false when it does not trade or another item menu is up.
+    pub fn open_barter(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        ui: Option<&mut UiLayer>,
+        actor: GlobalFormId,
+    ) -> bool {
+        let t = Instant::now();
+        let Some(vendor) = cx.rt.vendor_of(actor) else {
+            return false;
+        };
+        let Some(chest) = cx.rt.stock_vendor(&vendor) else {
+            return false;
+        };
+        let Some(ui) = ui else {
+            let p = cx.rt.barter_prices(&vendor);
+            eprintln!(
+                "barter {:08x}: chest {:08x}, {} gold, buy x{:.2}, sell x{:.2}",
+                actor.0,
+                chest.0,
+                cx.rt.vendor_gold(&vendor),
+                p.buy,
+                p.sell
+            );
+            return true;
+        };
+        if ui.open_item_menu().is_some() {
+            return false;
+        }
+        let name = cx
+            .rt
+            .base_of(actor)
+            .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
+            .unwrap_or_default();
+        self.vendor = Some((vendor, name.clone()));
+        let (items, info, barter) = self.barter_lists(cx);
+        let Some(m) = ui.item_menu(ItemMenuKind::Barter) else {
+            self.vendor = None;
+            return false;
+        };
+        m.set_barter(barter, &info);
+        m.open(&name, &items, &info);
+        self.last_open = Some(t.elapsed());
+        true
+    }
+
+    fn texts(&mut self, cx: &ItemsContext<'_>) -> &BarterTexts {
+        self.texts.get_or_insert_with(|| {
+            let Some(names) = cx.names else {
+                return BarterTexts::default();
+            };
+            let mut t = names
+                .setting_texts(cx.world, &["sNotEnoughVendorGold", "sSkillIncreased"])
+                .into_iter();
+            BarterTexts {
+                raw_deal: t.next().flatten().unwrap_or_default(),
+                skill_increased: t.next().flatten().unwrap_or_default(),
+            }
+        })
+    }
+
+    /// What the barter menu lists: the vendor's wares, then what of the
+    /// player's the vendor buys (as many as it would take); the bottom
+    /// bar; the vendor's side.
+    fn barter_lists(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+    ) -> (Vec<MenuItem>, PlayerInfo, BarterInfo) {
+        let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
+        let raw_deal = self.texts(cx).raw_deal.clone();
+        let Some((v, name)) = self.vendor.clone() else {
+            return (Vec::new(), info, BarterInfo::default());
+        };
+        let gold = gold_of(cx.rt);
+        let mut items = Vec::new();
+        if let Some(chest) = v.chest() {
+            let mut wares = cx.rt.inventory(chest);
+            wares.items.remove(&gold);
+            items = menu_items(
+                &mut self.catalog,
+                cx.world,
+                cx.names,
+                &wares,
+                true,
+                false,
+                gold,
+                &self.favorites,
+            );
+        }
+        let mut mine = cx.rt.inventory(cx.rt.player());
+        let forms: Vec<GlobalFormId> = mine.items.keys().copied().collect();
+        for f in forms {
+            match cx.rt.sellable(&v, f) {
+                0 => mine.items.remove(&f),
+                n => mine.items.insert(f, n),
+            };
+        }
+        items.extend(menu_items(
+            &mut self.catalog,
+            cx.world,
+            cx.names,
+            &mine,
+            false,
+            false,
+            gold,
+            &self.favorites,
+        ));
+        let p = cx.rt.barter_prices(&v);
+        let barter = BarterInfo {
+            vendor: name,
+            vendor_gold: cx.rt.vendor_gold(&v),
+            buy_mult: p.buy,
+            sell_mult: p.sell,
+            raw_deal,
+        };
+        (items, info, barter)
+    }
+
     /// What the open menu lists: the player's items, and `container`'s
     /// when there is one; the bottom bar.
     fn lists(
@@ -240,6 +387,28 @@ impl ItemsView {
                 }
             }
         }
+        for up in cx.rt.take_skill_ups() {
+            let template = self.texts(cx).skill_increased.clone();
+            let skill = cx
+                .names
+                .and_then(|n| {
+                    n.actor_value_names(cx.world, &[&format!("AV{}", up.skill)])
+                        .pop()
+                        .flatten()
+                })
+                .unwrap_or_else(|| up.skill.clone());
+            // `%s Increased to %i`; without the setting, the name and level.
+            let template = if template.is_empty() {
+                "%s %i"
+            } else {
+                &template
+            };
+            let text = sky_ui::item_menu::printf(template, &[skill, up.level.to_string()]);
+            match ui.as_deref_mut() {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
+            }
+        }
         for n in cx.rt.take_item_notes() {
             let name = self
                 .catalog
@@ -279,6 +448,14 @@ impl ItemsView {
         let container = match kind {
             ItemMenuKind::Inventory => None,
             ItemMenuKind::Container => self.container,
+            ItemMenuKind::Barter => {
+                let (items, info, barter) = self.barter_lists(cx);
+                if let Some(m) = ui.item_menu(kind) {
+                    m.set_barter(barter, &info);
+                    m.set_items(&items, &info);
+                }
+                return;
+            }
         };
         let (items, info) = self.lists(cx, container);
         if let Some(m) = ui.item_menu(kind) {
@@ -332,6 +509,27 @@ impl ItemsView {
                     }
                 }
             }
+            ItemMenuEvent::Buy { id, count } => {
+                if let Some((v, _)) = self.vendor.clone() {
+                    let p = cx.rt.barter_prices(&v);
+                    let t = cx.rt.buy_from(&v, p, GlobalFormId(id), count);
+                    eprintln!("barter: buy {count} of {id:08x}: {t:?}");
+                }
+            }
+            ItemMenuEvent::Sell { id, count } => {
+                if let Some((v, _)) = self.vendor.clone() {
+                    let form = GlobalFormId(id);
+                    let p = cx.rt.barter_prices(&v);
+                    let sold = cx.rt.sellable(&v, form).min(count);
+                    if cx.rt.inventory(me).equipped.contains(&form)
+                        && cx.rt.item_count(me, form) <= sold
+                    {
+                        crate::inventory::unequip(cx.rt, me, form);
+                    }
+                    let t = cx.rt.sell_to(&v, p, form, count);
+                    eprintln!("barter: sell {count} of {id:08x}: {t:?}");
+                }
+            }
             ItemMenuEvent::Favorite { id } => {
                 let form = GlobalFormId(id);
                 if !self.favorites.remove(&form) {
@@ -341,11 +539,11 @@ impl ItemsView {
                     self.refresh(cx, ui);
                 }
             }
-            ItemMenuEvent::Closed => {
-                if kind == ItemMenuKind::Container {
-                    self.container = None;
-                }
-            }
+            ItemMenuEvent::Closed => match kind {
+                ItemMenuKind::Container => self.container = None,
+                ItemMenuKind::Barter => self.vendor = None,
+                ItemMenuKind::Inventory => {}
+            },
         }
     }
 
@@ -467,5 +665,78 @@ mod tests {
         let inv = cx.rt.inventory(me);
         assert_eq!(inv.items.get(&iid(SWORD)), Some(&1));
         assert_eq!(inv.stolen_count(iid(SWORD)), 1);
+    }
+
+    #[test]
+    fn barter_trades_through_the_vendors_chest() {
+        use sky_world::barter_fixture::*;
+        let world = barter_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        rt.add_to_faction(bid(MERCHANT_REF), bid(MERCHANT_FACTION));
+        rt.set_actor_value(me, sky_runtime::barter::SPEECH, 15.0);
+        rt.add_item(me, bid(GOLD), 400);
+        rt.add_item(me, bid(SWORD), 1);
+        rt.add_item(me, bid(GEM), 1);
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        let mut view = ItemsView::default();
+        // Without menus it only stocks the chest.
+        assert!(!view.open_barter(&mut cx, None, bid(FENCE_REF)));
+        assert!(view.open_barter(&mut cx, None, bid(MERCHANT_REF)));
+        assert!(cx.rt.is_filled(bid(MERCHANT_CHEST)));
+        view.vendor = cx
+            .rt
+            .vendor_of(bid(MERCHANT_REF))
+            .map(|v| (v, "Merchant".into()));
+        let (items, info, barter) = view.barter_lists(&mut cx);
+        // The chest's wares without its gold, then the player's sword
+        // (the gem the merchant does not buy; gold is never listed).
+        let listed: Vec<(u64, bool)> = items.iter().map(|i| (i.id, i.in_container)).collect();
+        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert!(listed.contains(&(bid(SWORD).0, true)));
+        assert!(listed.contains(&(bid(POTION).0, true)));
+        assert!(listed.contains(&(bid(SWORD).0, false)));
+        assert_eq!(info.gold, 400);
+        assert_eq!(barter.vendor_gold, 500);
+        assert!((barter.buy_mult - 3.105).abs() < 1e-3);
+        let mut step = ItemsStep::default();
+        let sword = bid(SWORD).0;
+        view.menu_event(
+            &mut cx,
+            None,
+            ItemMenuKind::Barter,
+            ItemMenuEvent::Sell {
+                id: sword,
+                count: 1,
+            },
+            &mut step,
+        );
+        assert_eq!(cx.rt.item_count(me, bid(GOLD)), 400 + 32);
+        view.menu_event(
+            &mut cx,
+            None,
+            ItemMenuKind::Barter,
+            ItemMenuEvent::Buy {
+                id: sword,
+                count: 1,
+            },
+            &mut step,
+        );
+        assert_eq!(cx.rt.item_count(me, bid(SWORD)), 1);
+        assert_eq!(cx.rt.item_count(me, bid(GOLD)), 400 + 32 - 311);
+        view.menu_event(
+            &mut cx,
+            None,
+            ItemMenuKind::Barter,
+            ItemMenuEvent::Closed,
+            &mut step,
+        );
+        assert_eq!(view.vendor(), None);
     }
 }
