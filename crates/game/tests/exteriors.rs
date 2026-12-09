@@ -71,8 +71,10 @@ fn render_views(gpu: &Gpu, at: (i32, i32), views: &[View]) {
 fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
     let data = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA not set"));
     let t0 = Instant::now();
-    let setup = open_worldspace(&data, None, None, "Tamriel", at).expect("open Tamriel");
-    println!("Tamriel opened in {:.2?}", setup.elapsed);
+    // `SKY_WORLDSPACE` (EditorID) renders another worldspace than Tamriel.
+    let ws = std::env::var("SKY_WORLDSPACE").unwrap_or_else(|_| "Tamriel".to_owned());
+    let setup = open_worldspace(&data, None, None, &ws, at).expect("open worldspace");
+    println!("{ws} opened in {:.2?}", setup.elapsed);
     let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
     // Streams and pools (`BSWaterShaderProperty` meshes), as the viewer
@@ -93,7 +95,7 @@ fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
     } else {
         let data = open_sky(&setup.world, setup.worldspace, None)
             .expect("sky")
-            .expect("Tamriel has a climate");
+            .expect("the worldspace has a climate");
         println!(
             "climate {}, weather {}",
             data.climate.edid, data.weather.edid
@@ -347,7 +349,8 @@ fn renders_whiterun_sky_at_hours() {
 }
 
 /// Renders the views in `$SKY_VIEWS` (`;`-separated `name x y z heading
-/// pitch`) of Tamriel at noon, for looking at a spot found in the data.
+/// pitch`) of Tamriel (or the worldspace `$SKY_WORLDSPACE` names) at noon,
+/// for looking at a spot found in the data.
 #[test]
 #[ignore = "needs a GPU, SKYRIM_DATA and SKY_VIEWS"]
 fn renders_tamriel_views_from_env() {

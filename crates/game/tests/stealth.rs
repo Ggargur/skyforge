@@ -253,7 +253,7 @@ fn ground(ridge: bool) -> CollisionWorld {
             heights[row * 33 + 12] = 600.0;
         }
     }
-    w.add_terrain(1, Vec2::new(-1024.0, -2048.0), heights);
+    w.add_terrain(1, Vec2::new(-1024.0, -2048.0), heights, [false; 4]);
     assert!(w.settle(Duration::from_secs(5)));
     w
 }

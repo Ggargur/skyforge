@@ -50,8 +50,21 @@ pub struct CellLightingExtra {
 pub struct CellGrid {
     pub x: i32,
     pub y: i32,
-    /// Absent in 8-byte files.
+    /// Absent in 8-byte files. Only the low byte means anything: see
+    /// [`CellGrid::hidden_quadrants`].
     pub flags: Option<u32>,
+}
+
+impl CellGrid {
+    /// The `LAND` quadrants this cell hides (xEdit's `Force Hide Land`
+    /// flags `Quad 1`..`Quad 4`: bit n hides quadrant n, in `LAND` order
+    /// 0 south-west, 1 south-east, 2 north-west, 3 north-east). The flags
+    /// are one byte followed by three unused ones, which vanilla files
+    /// fill with garbage (`0x0024be0c` hides the two northern quadrants).
+    pub fn hidden_quadrants(&self) -> [bool; 4] {
+        let f = self.flags.unwrap_or(0) & 0xff;
+        std::array::from_fn(|q| f & (1 << q) != 0)
+    }
 }
 
 /// `CELL` `DATA` flags (UESP).
