@@ -177,6 +177,7 @@ struct Mock {
     essential: HashSet<GlobalFormId>,
     poisons: HashSet<GlobalFormId>,
     furniture: HashMap<GlobalFormId, FurnitureUse>,
+    crafting: Option<Crafting>,
 }
 
 impl Queries for Mock {
@@ -375,6 +376,12 @@ impl Queries for Mock {
     }
     fn is_unique(&mut self, a: GlobalFormId) -> bool {
         self.unique.contains(&a)
+    }
+    fn crafting(&mut self) -> Option<Crafting> {
+        self.crafting
+    }
+    fn form_has_keyword(&mut self, f: GlobalFormId, k: GlobalFormId) -> bool {
+        self.keywords.contains(&(f, k))
     }
 }
 
@@ -967,6 +974,41 @@ fn furniture_functions() {
     assert!(eval(&mut m, a, &[c(49, EQ, 4.0), c(159, EQ, 0.0)]));
     m.furniture.get_mut(&g(ACTOR)).expect("bed").anim_type = 1;
     assert!(eval(&mut m, a, &[c(49, EQ, 0.0), c(159, EQ, 4.0)]));
+}
+
+/// The crafting entry points' functions read what is being crafted:
+/// Physician's `EPAlchemyEffectHasKeyword`, Benefactor's
+/// `EPAlchemyGetMakingPoison`, the smithing perks'
+/// `EPTemperingItemHasKeyword`. Outside crafting they are unknown.
+#[test]
+fn crafting_functions() {
+    let mut m = Mock::default();
+    let (effect, item, kw) = (g(0x60), g(0x61), 0x62);
+    m.keywords.insert((effect, g(kw)));
+    let strict = |m: &mut Mock, list: &[C]| {
+        let conds: Vec<Cond> = list.iter().map(C::build).collect();
+        let mut e = Evaluator::new();
+        e.set_strict(true);
+        e.evaluate(&conds, Subjects::default(), m)
+    };
+    // Unknown outside crafting: strict fails.
+    assert!(!strict(&mut m, &[c(500, EQ, 0.0)]));
+    m.crafting = Some(Crafting::Alchemy {
+        effect,
+        poison: true,
+    });
+    assert!(strict(&mut m, &[c(500, EQ, 1.0)]));
+    assert!(strict(&mut m, &[c(501, EQ, 1.0).p1(kw)]));
+    assert!(strict(&mut m, &[c(501, EQ, 0.0).p1(0x63)]));
+    assert!(strict(&mut m, &[c(660, EQ, 0.0).p1(kw)]), "not tempering");
+    m.crafting = Some(Crafting::Tempering {
+        item,
+        enchanted: true,
+    });
+    m.keywords.insert((item, g(0x63)));
+    assert!(strict(&mut m, &[c(659, EQ, 1.0)]));
+    assert!(strict(&mut m, &[c(660, EQ, 1.0).p1(0x63)]));
+    assert!(strict(&mut m, &[c(500, EQ, 0.0)]));
 }
 
 /// The game in a fight, as the attack and killmove idles ask it.

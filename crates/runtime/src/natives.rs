@@ -691,6 +691,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "DamageActorValue"),
     ("Actor", "SetCrimeFaction"),
     ("Actor", "IsDead"),
+    ("Actor", "TrapSoul"),
     ("Actor", "Kill"),
     ("Actor", "KillSilent"),
     ("Actor", "Resurrect"),

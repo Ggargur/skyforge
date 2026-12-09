@@ -246,6 +246,9 @@ pub struct Weap<'a> {
     pub enchantment: Option<FormRef>,
     /// `EAMT`: the charge it holds.
     pub enchantment_amount: Option<u16>,
+    /// `CNAM`: the weapon it is made from (an enchanted variant's plain
+    /// one), which smithing improves it as.
+    pub template: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -266,6 +269,7 @@ impl<'a> RecordView<'a> for Weap<'a> {
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
                 b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
+                b"CNAM" => v.template = Some(parse(d, |c| c.form())?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(WeaponData {
@@ -377,6 +381,10 @@ pub struct Armo<'a> {
     pub addons: Vec<FormRef>,
     /// `TNAM`: template armor.
     pub template: Option<FormRef>,
+    /// `EITM`: its enchantment (`ENCH`).
+    pub enchantment: Option<FormRef>,
+    /// `EAMT`: enchantment amount (unused by apparel).
+    pub enchantment_amount: Option<u16>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -414,6 +422,8 @@ impl<'a> RecordView<'a> for Armo<'a> {
                 b"DNAM" => v.armor_rating = Some(parse(d, |c| c.i32())?),
                 b"MODL" => v.addons.push(parse(d, |c| c.form())?),
                 b"TNAM" => v.template = Some(parse(d, |c| c.form())?),
+                b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
+                b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
                 _ => return Ok(false),
             }
             Ok(true)
@@ -631,6 +641,9 @@ pub struct Slgm<'a> {
     pub soul: Option<u8>,
     /// `SLCP`: the largest soul it takes.
     pub capacity: Option<u8>,
+    /// `NAM0`: the gem it becomes when filled (an empty gem names its
+    /// filled form).
+    pub linked: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -651,6 +664,7 @@ impl<'a> RecordView<'a> for Slgm<'a> {
                 b"DATA" => v.data = Some(value_weight(d)?),
                 b"SOUL" => v.soul = Some(parse(d, |c| c.u8())?),
                 b"SLCP" => v.capacity = Some(parse(d, |c| c.u8())?),
+                b"NAM0" => v.linked = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)

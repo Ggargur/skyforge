@@ -400,6 +400,7 @@ mod tests {
             items: all.into_iter().map(|f| (f, 1)).collect(),
             equipped: equipped.iter().copied().collect(),
             stolen: Default::default(),
+            tempered: Default::default(),
             hands: [None; 2],
         }
     }

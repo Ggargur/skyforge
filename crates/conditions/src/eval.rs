@@ -337,6 +337,28 @@ pub trait Queries {
     fn is_staggered(&mut self, actor: GlobalFormId) -> Option<bool> {
         None
     }
+
+    /// What is being crafted while a crafting perk entry point is asked
+    /// (`EPAlchemyGetMakingPoison`, `EPAlchemyEffectHasKeyword`,
+    /// `EPTemperingItemIsEnchanted`, `EPTemperingItemHasKeyword`): None
+    /// outside one (the functions are then unknown).
+    fn crafting(&mut self) -> Option<Crafting> {
+        None
+    }
+    /// Whether `form` (an effect or an item) has `keyword`, for the
+    /// crafting functions.
+    fn form_has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
+        false
+    }
+}
+
+/// What a crafting entry point is asked about ([`Queries::crafting`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crafting {
+    /// Mixing a potion or poison: the effect being worked out.
+    Alchemy { effect: GlobalFormId, poison: bool },
+    /// Improving an item at a grindstone or workbench.
+    Tempering { item: GlobalFormId, enchanted: bool },
 }
 
 /// What an actor does with furniture ([`Queries::furniture_use`]).
@@ -376,9 +398,9 @@ impl Subjects {
 pub const IMPLEMENTED: &[u16] = &[
     1, 14, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84,
     101, 109, 125, 130, 131, 136, 145, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310,
-    313, 354, 359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563,
-    565, 566, 567, 569, 574, 580, 584, 590, 597, 605, 606, 610, 613, 614, 629, 631, 640, 641, 674,
-    675, 678, 682, 693, 696, 697, 700, 701, 703, 713, 720, 721,
+    313, 354, 359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 500, 501, 543, 560, 561,
+    562, 563, 565, 566, 567, 569, 574, 580, 584, 590, 597, 605, 606, 610, 613, 614, 629, 631, 640,
+    641, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 713, 720, 721,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -669,6 +691,27 @@ fn function(
         696 => b(on
             .and_then(|s| q.spell_skill(s))
             .is_some_and(|skill| skill == number(p1))),
+        // The crafting entry points' own functions, on what is being
+        // crafted (unknown outside one).
+        500 => match q.crafting()? {
+            Crafting::Alchemy { poison, .. } => b(poison),
+            Crafting::Tempering { .. } => 0.0,
+        },
+        659 => match q.crafting()? {
+            Crafting::Tempering { enchanted, .. } => b(enchanted),
+            Crafting::Alchemy { .. } => 0.0,
+        },
+        501 | 660 => {
+            let subject = match (c.function, q.crafting()?) {
+                (501, Crafting::Alchemy { effect, .. }) => Some(effect),
+                (660, Crafting::Tempering { item, .. }) => Some(item),
+                _ => None,
+            };
+            b(match (subject, form(p1)) {
+                (Some(s), Some(k)) => q.form_has_keyword(s, k),
+                _ => false,
+            })
+        }
         693 => match form(p1) {
             Some(k) => on_ref(q, &|q, s| b(q.spell_has_keyword(s, k))),
             None => 0.0,
