@@ -143,7 +143,7 @@ impl PerkData {
 /// | Mod Power Attack Stamina | weapon | |
 /// | Mod Armor Rating, Mod Armor Weight | armor piece | |
 /// | Mod Percent Blocked, the detection entry points | | |
-/// | Mod Buy Prices, Mod Sell Prices | item | vendor |
+/// | Mod Buy Prices, Mod Sell Prices | vendor | |
 pub type PerkTabs = [Option<GlobalFormId>; 2];
 
 /// Which of [`PerkTabs`] holds the other actor of `entry_point` (the
@@ -165,10 +165,11 @@ fn other_actor_tab(entry_point: u8) -> Option<usize> {
         | ep::APPLY_COMBAT_HIT_SPELL
         | ep::APPLY_BASHING_SPELL
         | ep::MOD_SPELL_MAGNITUDE
-        | ep::MOD_SPELL_DURATION
+        | ep::MOD_SPELL_DURATION => Some(1),
+        ep::MOD_INCOMING_DAMAGE
+        | ep::MOD_INCOMING_STAGGER
         | ep::MOD_BUY_PRICES
-        | ep::MOD_SELL_PRICES => Some(1),
-        ep::MOD_INCOMING_DAMAGE | ep::MOD_INCOMING_STAGGER => Some(0),
+        | ep::MOD_SELL_PRICES => Some(0),
         _ => None,
     }
 }

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 
-use crate::perk_fixture::{entry, keywords, perk};
+use crate::perk_fixture::{ctda, entry, keywords, perk};
 use crate::testutil::world_of;
 use crate::{Result, World};
 
@@ -39,6 +39,9 @@ pub const MERCHANT: u32 = 0x950;
 pub const FENCE: u32 = 0x951;
 /// Buy prices × 0.8, sell prices × 1.25.
 pub const HAGGLING: u32 = 0x960;
+/// Buy prices × 0.5 from a vendor (the entry point's second tab) in
+/// [`OTHER_FACTION`], like Allure's conditions on the vendor's sex.
+pub const CHARMER: u32 = 0x961;
 pub const ROOM: u32 = 0xB00;
 pub const MERCHANT_CHEST: u32 = 0xA10;
 pub const FENCE_CHEST: u32 = 0xA11;
@@ -49,6 +52,8 @@ pub const FENCE_REF: u32 = 0xA21;
 const EP_MOD_BUY_PRICES: u8 = 8;
 const EP_MOD_SELL_PRICES: u8 = 60;
 const FN_MULTIPLY: u8 = 3;
+/// `GetInFaction`.
+const GET_IN_FACTION: u16 = 71;
 
 /// The global id of a `Barter.esm` local id.
 pub fn bid(local: u32) -> GlobalFormId {
@@ -251,15 +256,30 @@ pub fn barter_plugin() -> Vec<u8> {
     f.extend(group(
         *b"PERK",
         0,
-        &perk(
-            HAGGLING,
-            "Haggling",
-            true,
-            &[
-                entry(EP_MOD_BUY_PRICES, FN_MULTIPLY, 0, 0.8, &[]),
-                entry(EP_MOD_SELL_PRICES, FN_MULTIPLY, 0, 1.25, &[]),
-            ],
-        ),
+        &[
+            perk(
+                HAGGLING,
+                "Haggling",
+                true,
+                &[
+                    entry(EP_MOD_BUY_PRICES, FN_MULTIPLY, 0, 0.8, &[]),
+                    entry(EP_MOD_SELL_PRICES, FN_MULTIPLY, 0, 1.25, &[]),
+                ],
+            ),
+            perk(
+                CHARMER,
+                "Charmer",
+                true,
+                &[entry(
+                    EP_MOD_BUY_PRICES,
+                    FN_MULTIPLY,
+                    0,
+                    0.5,
+                    &[(1, ctda(false, 1.0, GET_IN_FACTION, OTHER_FACTION))],
+                )],
+            ),
+        ]
+        .concat(),
     ));
     let refs = [
         placed(MERCHANT_CHEST, CHEST, false),

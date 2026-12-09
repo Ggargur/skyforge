@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use common::{game_scripts, library};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef};
-use sky_runtime::barter::{BarterPrices, SPEECH, Trade, Vendor};
+use sky_runtime::barter::{SPEECH, Trade, Vendor};
 use sky_runtime::{Runtime, form_handle};
 use sky_world::World;
 use sky_world::barter_fixture::*;
@@ -105,20 +105,20 @@ fn prices_follow_speech_and_the_barter_perks_within_their_caps() {
     let p = rt.barter_prices(&m);
     assert!(close(p.buy, 3.105 * 0.8), "{p:?}");
     assert!(close(p.sell, 1.25 / 3.105), "{p:?}");
-    // Speech 100 (and past it): factor 2.
+    // A perk whose conditions are on the vendor: the merchant is in the
+    // faction, the fence is not.
+    rt.add_perk(me, bid(CHARMER));
+    let p = rt.barter_prices(&m);
+    assert!(close(p.buy, 3.105 * 0.8 * 0.5), "{p:?}");
+    let f = rt.vendor_of(bid(FENCE_REF)).expect("fence");
+    let p = rt.barter_prices(&f);
+    assert!(close(p.buy, 3.105 * 0.8), "{p:?}");
+    // Speech 100 (and past it): factor 2; 2 × 0.8 × 0.5 is under the
+    // floor of 1.05.
     rt.set_actor_value(me, SPEECH, 150.0);
     let p = rt.barter_prices(&m);
-    assert!(close(p.buy, 1.6) && close(p.sell, 0.625), "{p:?}");
-    // The caps: never under 1.05 to buy, never over 1 to sell.
-    let capped = BarterPrices {
-        buy: 1.05,
-        sell: 1.0,
-    };
-    for _ in 0..3 {
-        rt.add_perk(me, bid(HAGGLING));
-    }
-    let p = rt.barter_prices(&m);
-    assert!(p.buy >= capped.buy && p.sell <= capped.sell, "{p:?}");
+    assert_eq!(p.buy, 1.05, "{p:?}");
+    assert!(close(p.sell, 0.625), "{p:?}");
 }
 
 #[test]

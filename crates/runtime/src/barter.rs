@@ -365,7 +365,9 @@ impl State {
             .unwrap_or(15.0)
             .clamp(0.0, MAX_SKILL);
         let factor = (s.barter_max - (s.barter_max - s.barter_min) * speech / 100.0).max(0.01);
-        let tabs = [None, Some(vendor.actor)];
+        // The entry points' second tab is the vendor (Allure's sex
+        // conditions run on it in the vanilla data).
+        let tabs = [Some(vendor.actor), None];
         let buy_mod = self.perk_value(player, ep::MOD_BUY_PRICES, 1.0, tabs);
         let sell_mod = self.perk_value(player, ep::MOD_SELL_PRICES, 1.0, tabs);
         BarterPrices {
