@@ -302,6 +302,48 @@ fn heat_shimmer_planes_are_not_drawn_as_colour() {
     }
 }
 
+/// Issue #105: every drawn shape of the nirnroot models (the plain plant,
+/// the Blackreach crimson one and their variants) has a diffuse texture
+/// that exists in the vanilla archives and decodes, as does every other
+/// texture it binds. The pure white look was the `Own_Emit` colour drawn
+/// over the texture (fixed in #108), not a texture that failed to load.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn nirnroot_materials_resolve_their_textures() {
+    let vfs = vanilla_with_dlc();
+    let models: Vec<String> = vfs
+        .list("meshes/")
+        .filter(|p| p.ends_with(".nif") && p.contains("nirnroot"))
+        .map(str::to_owned)
+        .collect();
+    println!("{models:?}");
+    assert!(models.iter().any(|p| p == "meshes/plants/nirnroot01.nif"));
+    let mut shapes = 0;
+    for p in &models {
+        let bytes = vfs.read(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let model = Model::from_nif_bytes(&bytes).unwrap_or_else(|e| panic!("{p}: {e}"));
+        for s in &model.shapes {
+            let name = s.name.as_deref().unwrap_or("?");
+            let diffuse = s
+                .material
+                .textures
+                .diffuse
+                .as_deref()
+                .unwrap_or_else(|| panic!("{p} {name}: no diffuse"));
+            for t in s.material.textures.iter() {
+                let data = vfs.read(t).unwrap_or_else(|e| panic!("{p} {name}: {t}: {e}"));
+                Dds::parse(&data).unwrap_or_else(|e| panic!("{p} {name}: {t}: {e}"));
+            }
+            println!(
+                "{p} {name}: {diffuse} own_emit {} glow_map {}",
+                s.material.own_emit, s.material.glow_map
+            );
+            shapes += 1;
+        }
+    }
+    assert!(shapes >= models.len(), "{shapes} shapes");
+}
+
 /// Effect meshes draw nothing by default and something with
 /// `draw_effects`; `EditorMarker` subtrees never draw; ordinary geometry
 /// is unaffected.
