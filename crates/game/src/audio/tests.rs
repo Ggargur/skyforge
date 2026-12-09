@@ -1,7 +1,7 @@
 //! The game audio over a synthetic plugin and a recording output.
 
 use super::bank::{Answer, Ask};
-use super::bank::{MUSIC_CATEGORY, Track, sound_path};
+use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, sound_path};
 use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
@@ -89,6 +89,16 @@ const EXPLORE_TRACK: u32 = 0x160;
 const DREAD_PALETTE: u32 = 0x161;
 const DREAD_TRACK: u32 = 0x162;
 const QUIET: u32 = 0x163;
+const COMBAT: u32 = 0x152;
+const STINGER: u32 = 0x153;
+const QUEUELESS: u32 = 0x154;
+const ABRUPT: u32 = 0x155;
+const COMBAT_TRACK: u32 = 0x164;
+const BOSS_TRACK: u32 = 0x165;
+const STINGER_TRACK: u32 = 0x166;
+/// The condition function the boss track runs
+/// (`GetCombatTargetHasKeyword`).
+const BOSS_FUNCTION: u16 = 707;
 const STONE: u32 = 0x170;
 const WOOD: u32 = 0x171;
 const STONE_STEP: u32 = 0x172;
@@ -169,6 +179,44 @@ fn cell(id: u32, edid: &str, subs: &[Vec<u8>], refs: &[u8]) -> Vec<u8> {
     let label = id.to_le_bytes();
     v.extend(group(label, 6, &group(label, 9, refs)));
     v
+}
+
+/// A condition item: `function == value`.
+fn ctda(function: u16, value: f32) -> Vec<u8> {
+    let mut d = vec![0u8; 32];
+    d[4..8].copy_from_slice(&value.to_le_bytes());
+    d[8..10].copy_from_slice(&function.to_le_bytes());
+    sub(b"CTDA", &d)
+}
+
+/// `PNAM`: priority and ducking in dB.
+fn musc_pnam(priority: u16, ducking_db: f32) -> Vec<u8> {
+    let mut d = priority.to_le_bytes().to_vec();
+    d.extend(((ducking_db * 100.0) as u16).to_le_bytes());
+    sub(b"PNAM", &d)
+}
+
+fn music_type(
+    id: u32,
+    edid: &str,
+    flags: u32,
+    pnam: Vec<u8>,
+    fade: f32,
+    tracks: &[u32],
+) -> Vec<u8> {
+    record(
+        b"MUSC",
+        0,
+        id,
+        &[
+            sub(b"EDID", &zstr(edid)),
+            sub(b"FNAM", &u32s(&[flags])),
+            pnam,
+            sub(b"WNAM", &f32s(&[fade])),
+            sub(b"TNAM", &u32s(tracks)),
+        ]
+        .concat(),
+    )
 }
 
 fn plugin() -> Vec<u8> {
@@ -291,6 +339,46 @@ fn plugin() -> Vec<u8> {
         ),
     ]
     .concat();
+    use sky_records::sound::{
+        MUSC_ABRUPT_TRANSITION, MUSC_CYCLE_TRACKS, MUSC_DOES_NOT_QUEUE, MUSC_DUCKS_CURRENT_TRACK,
+        MUSC_PLAYS_ONE_SELECTION,
+    };
+    let musc = [
+        musc,
+        music_type(
+            COMBAT,
+            "MUSCombat",
+            MUSC_DUCKS_CURRENT_TRACK | MUSC_CYCLE_TRACKS,
+            musc_pnam(2, 100.0),
+            9.0,
+            &[BOSS_TRACK, COMBAT_TRACK],
+        ),
+        music_type(
+            STINGER,
+            "MUSDiscovery",
+            MUSC_DUCKS_CURRENT_TRACK | MUSC_PLAYS_ONE_SELECTION,
+            musc_pnam(3, 6.0),
+            1.0,
+            &[STINGER_TRACK],
+        ),
+        music_type(
+            QUEUELESS,
+            "MUSQueueless",
+            MUSC_DOES_NOT_QUEUE,
+            musc_pnam(60, 0.0),
+            1.0,
+            &[EXPLORE_TRACK],
+        ),
+        music_type(
+            ABRUPT,
+            "MUSAbrupt",
+            MUSC_ABRUPT_TRANSITION,
+            musc_pnam(1, 0.0),
+            1.0,
+            &[DREAD_TRACK],
+        ),
+    ]
+    .concat();
     f.extend(group(*b"MUSC", 0, &musc));
     let must = [
         record(
@@ -339,7 +427,60 @@ fn plugin() -> Vec<u8> {
         ),
     ]
     .concat();
+    let mut lnam = f32s(&[2.0, 4.0]);
+    lnam.extend(3u32.to_le_bytes());
+    let must = [
+        must,
+        record(
+            b"MUST",
+            0,
+            COMBAT_TRACK,
+            &[
+                sub(b"EDID", &zstr("MUSCombatA")),
+                sub(b"CNAM", &u32s(&[MUST_SINGLE])),
+                sub(b"ANAM", &zstr("Data\\Music\\Combat\\combat_a.wav")),
+                sub(b"BNAM", &zstr("Data\\Music\\Combat\\combat_a_finale.wav")),
+                sub(b"FNAM", &f32s(&[3.0, 6.0])),
+                sub(b"LNAM", &lnam),
+            ]
+            .concat(),
+        ),
+        record(
+            b"MUST",
+            0,
+            BOSS_TRACK,
+            &[
+                sub(b"EDID", &zstr("MUSCombatBoss")),
+                sub(b"CNAM", &u32s(&[MUST_SINGLE])),
+                sub(b"ANAM", &zstr("Data\\Music\\Combat\\boss.wav")),
+                sub(b"CITC", &u32s(&[1])),
+                ctda(BOSS_FUNCTION, 1.0),
+            ]
+            .concat(),
+        ),
+        record(
+            b"MUST",
+            0,
+            STINGER_TRACK,
+            &[
+                sub(b"EDID", &zstr("MUSDiscoveryA")),
+                sub(b"CNAM", &u32s(&[MUST_SINGLE])),
+                sub(b"ANAM", &zstr("Data\\Music\\Special\\discovery.wav")),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
     f.extend(group(*b"MUST", 0, &must));
+    // The default objects: the combat music.
+    let mut dnam = b"BTMS".to_vec();
+    dnam.extend(COMBAT.to_le_bytes());
+    f.extend(rec(
+        b"DOBJ",
+        super::bank::DEFAULT_OBJECTS,
+        "DefaultObjectManager",
+        &[sub(b"DNAM", &dnam)],
+    ));
     let matt = [
         record(b"MATT", 0, STONE, &sub(b"EDID", &zstr("MaterialStone"))),
         record(b"MATT", 0, WOOD, &sub(b"EDID", &zstr("MaterialWood"))),
@@ -606,21 +747,57 @@ fn music_types_and_tracks_resolve() {
     assert!(!m.in_order());
     assert!(bank.music_type(gid(DREAD)).unwrap().in_order());
     assert_eq!(
-        *bank.track(gid(EXPLORE_TRACK)).unwrap(),
-        Track::Single {
+        bank.track(gid(EXPLORE_TRACK)).unwrap().kind,
+        TrackKind::Single(SingleTrack {
             file: "music/explore/explore_a.wav".into(),
-            fade_out: 0.0
-        }
+            fade_out: 0.0,
+            cues: Vec::new(),
+            finale: None,
+            loop_region: None,
+        })
     );
     assert_eq!(
-        *bank.track(gid(DREAD_PALETTE)).unwrap(),
-        Track::Palette {
+        bank.track(gid(DREAD_PALETTE)).unwrap().kind,
+        TrackKind::Palette {
             tracks: vec![gid(DREAD_TRACK)]
         }
     );
     assert_eq!(
-        *bank.track(gid(QUIET)).unwrap(),
-        Track::Silent { duration: 5.0 }
+        bank.track(gid(QUIET)).unwrap().kind,
+        TrackKind::Silent { duration: 5.0 }
+    );
+    // Cue points, a finale, a loop region and conditions.
+    let combat = bank.music_type(gid(COMBAT)).unwrap();
+    assert_eq!(
+        (combat.priority, combat.ducking, combat.fade),
+        (2, 100.0, 9.0)
+    );
+    assert!(combat.ducks() && combat.in_order() && !combat.abrupt());
+    assert!(bank.music_type(gid(QUEUELESS)).unwrap().does_not_queue());
+    assert!(bank.music_type(gid(ABRUPT)).unwrap().abrupt());
+    assert!(bank.music_type(gid(STINGER)).unwrap().plays_one());
+    let TrackKind::Single(t) = bank.track(gid(COMBAT_TRACK)).unwrap().kind.clone() else {
+        panic!("a file track");
+    };
+    assert_eq!(t.cues, vec![3.0, 6.0]);
+    assert_eq!(
+        t.finale.as_deref(),
+        Some("music/combat/combat_a_finale.wav")
+    );
+    assert_eq!(
+        t.loop_region,
+        Some(sky_audio::LoopRegion {
+            begin: 2.0,
+            end: 4.0,
+            count: 3
+        })
+    );
+    let boss = bank.track(gid(BOSS_TRACK)).unwrap();
+    assert_eq!(boss.conditions.len(), 1);
+    assert_eq!(boss.conditions[0].function, BOSS_FUNCTION);
+    assert_eq!(
+        bank.defaults().and_then(|d| d.combat_music),
+        Some(gid(COMBAT))
     );
 }
 
@@ -1099,4 +1276,160 @@ fn speech_plays_at_the_speaker_and_reports_how_it_ended() {
     a.update(frame(Vec3::ZERO, &[], None));
     assert_eq!(a.out.stopped, vec![cut]);
     assert_eq!(a.take_speech_ended(), vec![]);
+}
+
+/// Music over the synthetic plugin, records read at once.
+struct MusicRig {
+    music: Music,
+    out: Fake,
+    bank: SoundBank,
+    rng: Rng,
+}
+
+impl MusicRig {
+    fn new() -> MusicRig {
+        MusicRig {
+            music: Music::default(),
+            out: Fake::default(),
+            bank: SoundBank::new(world()),
+            rng: Rng::new(7),
+        }
+    }
+
+    /// `frames` frames of 0.1 s; the boss track's condition fails.
+    fn run(&mut self, frames: usize, location: Option<u32>, combat: Option<u32>) {
+        let pass = |c: &[sky_conditions::Cond]| c.iter().all(|c| c.function != BOSS_FUNCTION);
+        for _ in 0..frames {
+            self.music.update(
+                &mut self.out,
+                &mut self.bank,
+                &mut self.rng,
+                &music::MusicInput {
+                    location: location.map(gid),
+                    combat: combat.map(gid),
+                    pass: &pass,
+                    dt: 0.1,
+                },
+            );
+        }
+    }
+
+    /// The last volume set on `v`, else the one it started with.
+    fn volume(&self, v: VoiceId) -> f32 {
+        self.out
+            .volumes
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == v)
+            .map(|x| x.1)
+            .unwrap_or_else(|| self.out.playing[&v].1.volume)
+    }
+}
+
+#[test]
+fn a_track_is_heard_through_its_loop_region() {
+    use music::file_position;
+    let r = Some(sky_audio::LoopRegion {
+        begin: 2.0,
+        end: 4.0,
+        count: 3,
+    });
+    assert_eq!(file_position(3.0, r), 3.0);
+    assert_eq!(file_position(5.0, r), 3.0, "once back to the start");
+    assert_eq!(file_position(9.5, r), 3.5, "the third time round");
+    assert_eq!(file_position(11.0, r), 5.0, "then on");
+    assert_eq!(file_position(11.0, None), 11.0);
+}
+
+#[test]
+fn combat_music_ducks_the_location_then_hands_back_at_a_cue_with_its_finale() {
+    let mut m = MusicRig::new();
+    m.run(2, Some(EXPLORE), None);
+    let explore = m.out.voice("music/explore/explore_a.wav").expect("explore");
+    // Combat: the explore track goes on, lowered by the combat type's
+    // ducking; the boss track's condition fails, the next track plays
+    // with its loop region.
+    m.run(2, Some(EXPLORE), Some(COMBAT));
+    assert_eq!(m.music.current(), Some(gid(COMBAT)));
+    assert_eq!(m.music.ducked(), Some(gid(EXPLORE)));
+    assert!((m.volume(explore) - music::MUSIC_VOLUME * bank::db_to_gain(100.0)).abs() < 1e-9);
+    assert!(m.out.voice("music/combat/boss.wav").is_none());
+    let combat = m.out.voice("music/combat/combat_a.wav").expect("combat");
+    assert_eq!(
+        m.out.playing[&combat].1.loop_region.map(|r| r.count),
+        Some(3)
+    );
+    // Combat ends: the track plays on to its next cue point (3 s in)...
+    m.run(10, Some(EXPLORE), None);
+    assert_eq!(m.music.current(), Some(gid(COMBAT)));
+    assert_eq!(m.music.switching_to(), Some(gid(EXPLORE)));
+    assert!(m.out.is_active(combat));
+    // ...where it stops, its finale plays and the explore track comes
+    // back up.
+    m.run(25, Some(EXPLORE), None);
+    assert!(!m.out.is_active(combat));
+    assert!(m.out.voice("music/combat/combat_a_finale.wav").is_some());
+    assert_eq!(m.music.finales_started, 1);
+    assert_eq!(m.music.current(), Some(gid(EXPLORE)));
+    assert_eq!(m.music.ducked(), None);
+    assert!(m.out.is_active(explore));
+    assert_eq!(m.volume(explore), music::MUSIC_VOLUME);
+}
+
+#[test]
+fn a_ducking_stinger_plays_once_over_the_track_then_leaves() {
+    let mut m = MusicRig::new();
+    m.run(2, Some(EXPLORE), None);
+    let explore = m.out.voice("music/explore/explore_a.wav").expect("explore");
+    m.music.add(gid(STINGER));
+    m.run(2, Some(EXPLORE), None);
+    assert_eq!(m.music.current(), Some(gid(STINGER)));
+    assert!((m.volume(explore) - music::MUSIC_VOLUME * bank::db_to_gain(6.0)).abs() < 1e-6);
+    let sting = m.out.voice("music/special/discovery.wav").expect("stinger");
+    m.out.finish(sting);
+    m.run(2, Some(EXPLORE), None);
+    assert_eq!(m.music.current(), Some(gid(EXPLORE)));
+    assert!(m.out.is_active(explore), "the same track goes on");
+    assert_eq!(m.volume(explore), music::MUSIC_VOLUME);
+    m.run(30, Some(EXPLORE), None);
+    assert_eq!(
+        m.out
+            .played
+            .iter()
+            .filter(|(_, p)| p.ends_with("discovery.wav"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_abrupt_type_cuts_in_and_a_type_that_does_not_queue_is_dropped() {
+    let mut m = MusicRig::new();
+    m.run(2, Some(EXPLORE), Some(COMBAT));
+    m.run(2, Some(EXPLORE), Some(COMBAT));
+    let combat = m.out.voice("music/combat/combat_a.wav").expect("combat");
+    // Priority 1 beats combat, at once: no cue point, no finale.
+    m.music.add(gid(ABRUPT));
+    m.run(1, Some(EXPLORE), Some(COMBAT));
+    assert_eq!(m.music.current(), Some(gid(ABRUPT)));
+    assert!(!m.out.is_active(combat));
+    assert_eq!(m.music.finales_started, 0);
+    m.music.remove(gid(ABRUPT));
+    m.run(1, Some(EXPLORE), None);
+    assert_eq!(m.music.current(), Some(gid(EXPLORE)));
+    // Priority 60 loses to the location's 50: dropped, it does not play
+    // once the location has no music.
+    m.music.add(gid(QUEUELESS));
+    m.run(1, Some(EXPLORE), None);
+    m.run(1, None, None);
+    assert_eq!(m.music.current(), None);
+    // A type that queues waits for its turn.
+    m.music.add(gid(DREAD));
+    m.run(1, None, Some(COMBAT));
+    assert_eq!(m.music.current(), Some(gid(COMBAT)));
+    // It is not abrupt: it waits for the combat track's cue point.
+    m.run(1, None, None);
+    assert_eq!(m.music.switching_to(), Some(gid(DREAD)));
+    m.run(40, None, None);
+    assert_eq!(m.music.current(), Some(gid(DREAD)));
 }

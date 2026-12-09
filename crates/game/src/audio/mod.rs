@@ -26,7 +26,7 @@ use sky_world::World;
 use crate::ai::Footstep;
 use ambience::Ambience;
 use bank::{Lookup, SoundBank, SoundDef};
-use music::Music;
+use music::{Music, MusicInput};
 use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, Reader};
 
 /// Where voices play: the engine, or a recording fake in tests.
@@ -309,8 +309,26 @@ impl<O: AudioOut> GameAudio<O> {
             f.dt,
         );
         let location = self.location_music(f.here, f.worldspace);
-        self.music
-            .update(&mut self.out, &mut self.bank, &mut self.rng, location, f.dt);
+        let rt = runtime.as_deref();
+        // Combat music while anyone attacks the player.
+        let combat = rt
+            .filter(|rt| !rt.attackers_of(rt.player()).is_empty())
+            .and_then(|_| self.bank.defaults())
+            .and_then(|d| d.combat_music);
+        // Without a runtime no track is held back by its conditions.
+        let pass =
+            |c: &[sky_conditions::Cond]| rt.is_none_or(|rt| rt.conditions_pass(rt.player(), c));
+        self.music.update(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            &MusicInput {
+                location,
+                combat,
+                pass: &pass,
+                dt: f.dt,
+            },
+        );
         self.stats.footsteps_raised += f.footsteps.len() as u64;
         for step in f.footsteps {
             self.footstep(&step);

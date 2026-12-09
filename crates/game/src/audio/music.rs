@@ -1,16 +1,35 @@
-//! Music: the music type scripts pushed last (`MusicType.Add`), else the
-//! location's (cell, region, worldspace), plays its tracks one after
-//! another; a change of type fades the playing track out.
+//! Music, after the Creation Kit's description of music types: the
+//! types that may play are the ones scripts added (`MusicType.Add`), the
+//! combat type while the player is attacked and the location's (cell,
+//! region, worldspace); the one of the lowest priority number plays, a
+//! newer one winning a tie.
 //!
-//! Not yet: track conditions, combat music, ducking, cue points and loops
-//! inside a track.
+//! - A type that *ducks* plays over the track playing, which goes on
+//!   lowered by the type's ducking until the type is done.
+//! - Otherwise a change waits for the playing track's next cue point
+//!   (`MUST` `FNAM`), where the track's finale (`BNAM`) plays as it
+//!   fades; an *abrupt* type, or a track without cue points ahead, is
+//!   replaced at once.
+//! - A type that *does not queue* is dropped when added while another
+//!   wins; a type that *plays one selection* leaves the stack after one
+//!   track.
+//! - A track plays only when its conditions pass on the player (day and
+//!   night tracks, dragon fights); a track's loop region (`LNAM`) is
+//!   played again as many times as it says.
+//!
+//! Guesses: where in a track the playing position is (counted from the
+//! frames the track is heard, not read back from the mixer), the fade of
+//! a track cut at a cue point, and the seconds between tracks.
 
 use std::sync::Arc;
 
-use sky_audio::{PlayParams, VoiceId};
+use sky_audio::{LoopRegion, PlayParams, VoiceId};
+use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 
-use super::bank::{Lookup, MUSIC_CATEGORY, MusicType, SoundBank, Track};
+use super::bank::{
+    Lookup, MUSIC_CATEGORY, MusicType, SingleTrack, SoundBank, Track, TrackKind, db_to_gain,
+};
 use super::{AudioOut, Rng};
 
 /// Linear gain of music.
@@ -20,37 +39,144 @@ pub const MUSIC_VOLUME: f32 = 0.6;
 const TRACK_GAP: f32 = 1.0;
 /// Palettes nested deeper than this are not followed.
 const PALETTE_DEPTH: usize = 4;
+/// Seconds a track cut at a cue point fades over (its finale takes over).
+const CUE_FADE: f32 = 0.5;
+/// Script types kept at most (the oldest dropped).
+const MAX_STACK: usize = 16;
+/// Tracks of a type looked at in one frame, at most.
+const MAX_TRIES: usize = 32;
 
-/// What plays now.
+/// What the music hears of the game each frame.
+pub struct MusicInput<'a> {
+    /// The music type of where the player is.
+    pub location: Option<GlobalFormId>,
+    /// The combat music type, while the player is in combat.
+    pub combat: Option<GlobalFormId>,
+    /// Whether a track's conditions pass on the player.
+    pub pass: &'a dyn Fn(&[Cond]) -> bool,
+    pub dt: f32,
+}
+
+/// A type a script added.
+struct Pushed {
+    id: GlobalFormId,
+    /// Not yet weighed against the others (see
+    /// [`MusicType::does_not_queue`]).
+    fresh: bool,
+}
+
+/// A type playing (or ducked).
 struct Playing {
     kind: Arc<MusicType>,
     voice: Option<VoiceId>,
+    /// The file track `voice` plays.
+    track: Option<SingleTrack>,
+    /// Seconds of the track heard.
+    elapsed: f32,
     /// Seconds of silence left before the next track.
     wait: f32,
     /// Index of the next track for types that keep their order.
     next: usize,
     /// Tracks played of this type.
     played: usize,
+    /// A finale to let end before the first track.
+    finale: Option<VoiceId>,
+}
+
+impl Playing {
+    fn new(kind: Arc<MusicType>, finale: Option<VoiceId>) -> Playing {
+        Playing {
+            kind,
+            voice: None,
+            track: None,
+            elapsed: 0.0,
+            wait: 0.0,
+            next: 0,
+            played: 0,
+            finale,
+        }
+    }
+
+    /// Whether a cue point of the track playing is still ahead.
+    fn cue_ahead(&self) -> bool {
+        let (Some(_), Some(t)) = (self.voice, &self.track) else {
+            return false;
+        };
+        let pos = file_position(self.elapsed, t.loop_region);
+        let looping = t
+            .loop_region
+            .is_some_and(|r| self.elapsed < r.end + r.count as f32 * (r.end - r.begin));
+        t.cues.iter().any(|c| *c > pos) || (looping && !t.cues.is_empty())
+    }
+}
+
+/// Where in its file a track is after `elapsed` seconds heard, its loop
+/// region played again `count` times.
+pub fn file_position(elapsed: f32, region: Option<LoopRegion>) -> f32 {
+    let Some(r) = region.filter(|r| r.end > r.begin) else {
+        return elapsed;
+    };
+    if elapsed <= r.end {
+        return elapsed;
+    }
+    let len = r.end - r.begin;
+    let extra = elapsed - r.end;
+    if extra < r.count as f32 * len {
+        r.begin + extra % len
+    } else {
+        elapsed - r.count as f32 * len
+    }
+}
+
+/// Whether going from `from` to `to` in the file passed cue `cue` (a
+/// jump back is a pass through the loop's end).
+fn crossed(from: f32, to: f32, cue: f32) -> bool {
+    if to >= from {
+        cue > from && cue <= to
+    } else {
+        cue > from || cue <= to
+    }
+}
+
+/// A track picked to play.
+enum Picked {
+    File(SingleTrack),
+    Silence(f32),
+    /// Nothing may play.
+    None,
+    /// A record is being read: try again next frame.
+    Pending,
 }
 
 #[derive(Default)]
 pub struct Music {
     /// Types scripts added, the last on top.
-    stack: Vec<GlobalFormId>,
+    stack: Vec<Pushed>,
     playing: Option<Playing>,
+    /// The type a ducking type plays over.
+    under: Option<Playing>,
+    /// The type that takes over at the playing track's next cue point.
+    switch_to: Option<GlobalFormId>,
     /// The file of the track playing, for the exit report and tests.
     pub track: Option<String>,
     pub tracks_started: usize,
+    pub finales_started: usize,
 }
 
 impl Music {
     pub fn add(&mut self, kind: GlobalFormId) {
-        self.stack.retain(|k| *k != kind);
-        self.stack.push(kind);
+        self.stack.retain(|k| k.id != kind);
+        self.stack.push(Pushed {
+            id: kind,
+            fresh: true,
+        });
+        if self.stack.len() > MAX_STACK {
+            self.stack.remove(0);
+        }
     }
 
     pub fn remove(&mut self, kind: GlobalFormId) {
-        self.stack.retain(|k| *k != kind);
+        self.stack.retain(|k| k.id != kind);
     }
 
     /// The music type playing.
@@ -58,103 +184,305 @@ impl Music {
         self.playing.as_ref().map(|p| p.kind.id)
     }
 
-    /// One frame: `location` is the music type of where the player is.
+    /// The music type ducked under the one playing.
+    pub fn ducked(&self) -> Option<GlobalFormId> {
+        self.under.as_ref().map(|p| p.kind.id)
+    }
+
+    /// The type that takes over at the next cue point.
+    pub fn switching_to(&self) -> Option<GlobalFormId> {
+        self.switch_to
+    }
+
+    /// The type that should play: the lowest priority number among the
+    /// types that may play (a newer script type, then combat, then the
+    /// location winning ties). Drops fresh types that do not queue and
+    /// lose.
+    fn choose(&mut self, bank: &mut SoundBank, input: &MusicInput<'_>) -> Option<Arc<MusicType>> {
+        let mut best: Option<(u16, usize, Arc<MusicType>)> = None;
+        let mut consider = |bank: &mut SoundBank, id: GlobalFormId, rank: usize| {
+            if let Lookup::Ready(t) = bank.lookup_music_type(id)
+                && best
+                    .as_ref()
+                    .is_none_or(|(p, r, _)| (t.priority, usize::MAX - rank) < (*p, usize::MAX - r))
+            {
+                best = Some((t.priority, rank, t));
+            }
+        };
+        if let Some(l) = input.location {
+            consider(bank, l, 0);
+        }
+        if let Some(c) = input.combat {
+            consider(bank, c, 1);
+        }
+        for (i, p) in self.stack.iter().enumerate() {
+            consider(bank, p.id, 2 + i);
+        }
+        let best = best.map(|b| b.2);
+        let winner = best.as_ref().map(|b| b.id);
+        let mut dropped = Vec::new();
+        for p in self.stack.iter_mut().filter(|p| p.fresh) {
+            let Some(t) = bank.lookup_music_type(p.id).ready() else {
+                continue;
+            };
+            p.fresh = false;
+            if Some(p.id) != winner && t.does_not_queue() {
+                dropped.push(p.id);
+            }
+        }
+        self.stack.retain(|p| !dropped.contains(&p.id));
+        best
+    }
+
+    /// One frame.
     pub fn update(
         &mut self,
         out: &mut dyn AudioOut,
         bank: &mut SoundBank,
         rng: &mut Rng,
-        location: Option<GlobalFormId>,
-        dt: f32,
+        input: &MusicInput<'_>,
     ) {
-        let want = self.stack.last().copied().or(location);
-        if self.current() != want {
-            let fade = want
-                .and_then(|w| bank.music_type(w))
-                .map_or(3.0, |m| m.fade);
-            if let Some(v) = self.playing.take().and_then(|p| p.voice) {
-                out.stop(v, fade);
-            }
-            self.track = None;
-            self.playing = want.and_then(|w| bank.music_type(w)).map(|kind| Playing {
-                kind,
-                voice: None,
-                wait: 0.0,
-                next: 0,
-                played: 0,
-            });
+        let want = self.choose(bank, input);
+        // A ducked type that may no longer play stops.
+        let may = |id: GlobalFormId| {
+            input.location == Some(id)
+                || input.combat == Some(id)
+                || self.stack.iter().any(|p| p.id == id)
+        };
+        if let Some(u) = &self.under
+            && !may(u.kind.id)
+        {
+            let u = self.under.take().expect("checked");
+            stop(out, &u, u.kind.fade);
         }
+        let dt = input.dt;
+        // Hear the track: where it was and is.
+        let mut cue_passed = false;
+        if let Some(p) = self.playing.as_mut()
+            && let Some(v) = p.voice
+            && out.is_active(v)
+        {
+            let region = p.track.as_ref().and_then(|t| t.loop_region);
+            let from = file_position(p.elapsed, region);
+            p.elapsed += dt;
+            let to = file_position(p.elapsed, region);
+            cue_passed = p
+                .track
+                .as_ref()
+                .is_some_and(|t| t.cues.iter().any(|c| crossed(from, to, *c)));
+        }
+        match (want, self.current()) {
+            (None, Some(_)) => {
+                self.switch_to = None;
+                if let Some(p) = self.playing.take() {
+                    stop(out, &p, p.kind.fade);
+                }
+                if let Some(u) = self.under.take() {
+                    stop(out, &u, u.kind.fade);
+                }
+                self.track = None;
+            }
+            (Some(w), cur) if cur != Some(w.id) => {
+                let now = cur.is_none()
+                    || w.abrupt()
+                    || (w.ducks() && self.under.is_none())
+                    || !self.playing.as_ref().is_some_and(Playing::cue_ahead);
+                if now {
+                    self.take_over(out, w, false);
+                } else if cue_passed {
+                    self.take_over(out, w, true);
+                } else {
+                    self.switch_to = Some(w.id);
+                }
+            }
+            _ => self.switch_to = None,
+        }
+        self.play_tracks(out, bank, rng, input);
+    }
+
+    /// `w` takes over from the type playing: ducks it, or ends it (with
+    /// its track's finale at a cue point).
+    fn take_over(&mut self, out: &mut dyn AudioOut, w: Arc<MusicType>, at_cue: bool) {
+        self.switch_to = None;
+        let mut finale = None;
+        if let Some(old) = self.playing.take() {
+            if w.ducks() && self.under.is_none() && !at_cue {
+                if let Some(v) = old.voice {
+                    out.set_volume(v, MUSIC_VOLUME * db_to_gain(w.ducking));
+                }
+                self.under = Some(old);
+                self.playing = Some(Playing::new(w, None));
+                self.track = None;
+                return;
+            }
+            let fade = if at_cue {
+                CUE_FADE
+            } else {
+                old.track.as_ref().map_or(0.0, |t| t.fade_out).max(w.fade)
+            };
+            stop(out, &old, fade);
+            if at_cue && let Some(f) = old.track.as_ref().and_then(|t| t.finale.clone()) {
+                finale = Some(out.play(
+                    &f,
+                    PlayParams {
+                        volume: MUSIC_VOLUME,
+                        category: MUSIC_CATEGORY,
+                        ..PlayParams::default()
+                    },
+                ));
+                self.finales_started += 1;
+            }
+        }
+        self.track = None;
+        if self.under_id() == Some(w.id) {
+            let mut u = self.under.take().expect("checked");
+            if let Some(v) = u.voice {
+                out.set_volume(v, MUSIC_VOLUME);
+                self.track = u.track.as_ref().map(|t| t.file.clone());
+            }
+            u.finale = finale;
+            self.playing = Some(u);
+        } else {
+            self.playing = Some(Playing::new(w, finale));
+        }
+    }
+
+    fn under_id(&self) -> Option<GlobalFormId> {
+        self.under.as_ref().map(|u| u.kind.id)
+    }
+
+    /// Starts the next track of the type playing when its last ended.
+    fn play_tracks(
+        &mut self,
+        out: &mut dyn AudioOut,
+        bank: &mut SoundBank,
+        rng: &mut Rng,
+        input: &MusicInput<'_>,
+    ) {
         let Some(p) = self.playing.as_mut() else {
             return;
         };
+        if let Some(f) = p.finale {
+            if out.is_active(f) {
+                return;
+            }
+            p.finale = None;
+        }
         if let Some(v) = p.voice {
             if out.is_active(v) {
                 return;
             }
             p.voice = None;
+            p.track = None;
             self.track = None;
             p.wait = TRACK_GAP;
+            // A type that plays one selection is done.
+            if p.kind.plays_one() {
+                let id = p.kind.id;
+                self.stack.retain(|s| s.id != id);
+            }
+            // A change waiting for a cue point happens now.
+            if self.switch_to.is_some() {
+                self.switch_to = None;
+                if let Some(old) = self.playing.take() {
+                    stop(out, &old, 0.0);
+                }
+                return;
+            }
         }
         if p.wait > 0.0 {
-            p.wait -= dt;
+            p.wait -= input.dt;
             return;
         }
         if p.kind.tracks.is_empty() || (p.kind.plays_one() && p.played > 0) {
             return;
         }
-        let pick = if p.kind.in_order() {
-            p.next % p.kind.tracks.len()
+        let n = p.kind.tracks.len();
+        let start = if p.kind.in_order() {
+            p.next % n
         } else {
-            rng.below(p.kind.tracks.len())
+            rng.below(n)
         };
-        let mut track = p.kind.tracks[pick];
-        // The pick is spent once a track (or nothing) is chosen; a record
-        // still being read leaves it for the next frame.
-        p.next = pick + 1;
-        p.played += 1;
-        for _ in 0..PALETTE_DEPTH {
-            let t = match bank.lookup_track(track) {
-                Lookup::Ready(t) => t,
-                // Read on the reader thread: try again next frame (the
-                // order index is not spent).
-                Lookup::Pending => {
-                    p.next = pick;
-                    p.played -= 1;
+        for k in 0..n.min(MAX_TRIES) {
+            let i = (start + k) % n;
+            match pick(bank, rng, input.pass, p.kind.tracks[i], 0) {
+                Picked::Pending => return,
+                Picked::None => continue,
+                Picked::Silence(d) => {
+                    p.next = i + 1;
+                    p.played += 1;
+                    p.wait = d.max(TRACK_GAP);
                     return;
                 }
-                Lookup::Missing => {
-                    p.wait = TRACK_GAP;
-                    break;
-                }
-            };
-            match &*t {
-                Track::Palette { tracks } if !tracks.is_empty() => {
-                    track = tracks[rng.below(tracks.len())];
-                }
-                Track::Palette { .. } => {
-                    p.wait = TRACK_GAP;
-                    return;
-                }
-                Track::Silent { duration } => {
-                    p.wait = duration.max(TRACK_GAP);
-                    return;
-                }
-                Track::Single { file, .. } => {
+                Picked::File(t) => {
+                    p.next = i + 1;
+                    p.played += 1;
                     p.voice = Some(out.play(
-                        file,
+                        &t.file,
                         PlayParams {
                             volume: MUSIC_VOLUME,
                             category: MUSIC_CATEGORY,
                             fade_in: p.kind.fade.min(2.0),
+                            loop_region: t.loop_region,
                             ..PlayParams::default()
                         },
                     ));
-                    self.track = Some(file.clone());
+                    p.elapsed = 0.0;
+                    self.track = Some(t.file.clone());
+                    p.track = Some(t);
                     self.tracks_started += 1;
                     return;
                 }
             }
         }
+        // Nothing may play now: look again after a gap.
         p.wait = TRACK_GAP;
+        if p.kind.plays_one() {
+            p.played += 1;
+            let id = p.kind.id;
+            self.stack.retain(|s| s.id != id);
+        }
+    }
+}
+
+/// Stops a type's voices.
+fn stop(out: &mut dyn AudioOut, p: &Playing, fade: f32) {
+    for v in [p.voice, p.finale].into_iter().flatten() {
+        out.stop(v, fade);
+    }
+}
+
+/// The file or silence `id` plays: itself, or one of its palette's
+/// tracks whose conditions pass.
+fn pick(
+    bank: &mut SoundBank,
+    rng: &mut Rng,
+    pass: &dyn Fn(&[Cond]) -> bool,
+    id: GlobalFormId,
+    depth: usize,
+) -> Picked {
+    let t: Arc<Track> = match bank.lookup_track(id) {
+        Lookup::Ready(t) => t,
+        Lookup::Pending => return Picked::Pending,
+        Lookup::Missing => return Picked::None,
+    };
+    if !t.conditions.is_empty() && !pass(&t.conditions) {
+        return Picked::None;
+    }
+    match &t.kind {
+        TrackKind::Single(s) => Picked::File(s.clone()),
+        TrackKind::Silent { duration } => Picked::Silence(*duration),
+        TrackKind::Palette { tracks } if depth < PALETTE_DEPTH && !tracks.is_empty() => {
+            let n = tracks.len();
+            let start = rng.below(n);
+            for k in 0..n.min(MAX_TRIES) {
+                match pick(bank, rng, pass, tracks[(start + k) % n], depth + 1) {
+                    Picked::None => continue,
+                    other => return other,
+                }
+            }
+            Picked::None
+        }
+        TrackKind::Palette { .. } => Picked::None,
     }
 }
