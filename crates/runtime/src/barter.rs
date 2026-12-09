@@ -577,15 +577,20 @@ impl State {
         }
         if ups > 0 {
             self.av_set_base(actor, skill, level);
-            if self.barter.skill_ups.len() >= MAX_REQUESTS {
-                self.barter.skill_ups.pop_front();
-            }
-            self.barter.skill_ups.push_back(SkillUp {
+            self.push_skill_up(SkillUp {
                 skill: skill.to_string(),
                 level: level as u32,
             });
         }
         ups
+    }
+
+    /// Queues `up` for the game to announce ([`crate::Runtime::take_skill_ups`]).
+    pub(crate) fn push_skill_up(&mut self, up: SkillUp) {
+        if self.barter.skill_ups.len() >= MAX_REQUESTS {
+            self.barter.skill_ups.pop_front();
+        }
+        self.barter.skill_ups.push_back(up);
     }
 
     /// The learning values (`AVSK`) of `skill`: Speech, Lockpicking,

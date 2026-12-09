@@ -822,6 +822,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         lockpicking: Default::default(),
         crafting: Default::default(),
         pickpocket: Default::default(),
+        // In `BOOK` ([`read_books`]).
+        books: Default::default(),
     })
 }
 
@@ -1700,6 +1702,31 @@ pub(crate) fn read_crafting(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Resu
         tempered,
         worn,
     };
+    Ok(())
+}
+
+// -------------------------------------------------------------- books
+
+/// The `BOOK` section: the books the player has read (a skill book
+/// read raises its skill once).
+pub(crate) fn write_books(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    w.records(&s.books.read, |w, &b| w.form(b));
+}
+
+/// Reads `BOOK` into `s` (a save without it has read nothing). Books
+/// whose plugin is gone are dropped; one listed twice, and more than
+/// there can be, are refused.
+pub(crate) fn read_books(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    use sky_runtime::books::{BooksSnapshot, MAX_READ};
+    let mut read = r.records_some(|r| r.form())?;
+    if read.len() > MAX_READ {
+        return Err(Error::Corrupt(format!("{} books read", read.len())));
+    }
+    read.sort_unstable();
+    if read.windows(2).any(|w| w[0] == w[1]) {
+        return Err(Error::Corrupt("a book read twice".into()));
+    }
+    s.books = BooksSnapshot { read };
     Ok(())
 }
 

@@ -856,3 +856,22 @@ fn hostile_crafting_is_refused() {
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
     }
 }
+
+/// A hostile `BOOK`: a book listed twice is refused.
+#[test]
+fn hostile_books_are_refused() {
+    use sky_runtime::books::BooksSnapshot;
+    let order = world();
+    let with = |read: Vec<_>| {
+        let mut save = SaveGame::default();
+        save.runtime.books = BooksSnapshot { read };
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let back = with(vec![gid(LEVER)]).expect("fine").0.runtime;
+    assert_eq!(back.books.read, vec![gid(LEVER)]);
+    assert!(matches!(
+        with(vec![gid(LEVER), gid(LEVER)]),
+        Err(Error::Corrupt(_))
+    ));
+}

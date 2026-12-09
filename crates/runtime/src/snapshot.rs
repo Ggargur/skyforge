@@ -253,6 +253,8 @@ pub struct RuntimeSnapshot {
     pub pickpocket: crate::pickpocket::PickpocketSnapshot,
     /// What the player made and learned crafting.
     pub crafting: crate::crafting::CraftingSnapshot,
+    /// The books the player has read.
+    pub books: crate::books::BooksSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -442,11 +444,13 @@ impl Runtime {
             lockpicking,
             pickpocket,
             crafting,
+            books,
         } = &mut *guard;
         let crafting = crafting.snapshot();
         let barter = barter.snapshot();
         let lockpicking = lockpicking.snapshot();
         let pickpocket = pickpocket.snapshot();
+        let books = books.snapshot();
         let magic = magic.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
@@ -739,6 +743,7 @@ impl Runtime {
             lockpicking,
             pickpocket,
             crafting,
+            books,
         }
     }
 
@@ -991,6 +996,7 @@ impl Runtime {
         st.lockpicking.restore(&snap.lockpicking);
         st.pickpocket.restore(&snap.pickpocket);
         st.restore_crafting(&snap.crafting);
+        st.books.restore(&snap.books);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();

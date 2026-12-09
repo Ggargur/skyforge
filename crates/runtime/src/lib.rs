@@ -338,6 +338,7 @@ pub mod actor_values;
 mod actors;
 pub mod alchemy;
 pub mod barter;
+pub mod books;
 mod conditions;
 pub mod crafting;
 pub mod crime;
