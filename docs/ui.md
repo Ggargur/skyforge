@@ -143,7 +143,7 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 
 ## Not done
 
-- The other menus (map, magic, skills, journal, lockpicking, books).
+- The other menus (map, magic, skills, journal, books).
 - Button art for the activate prompt.
 - Translation of text a movie builds from parts after a `$` key (a key
   must start the string set).

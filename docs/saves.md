@@ -32,7 +32,8 @@ dropped and reported.
 
 - quests, stages, objectives and aliases;
 - globals and game time;
-- changed and created references: position, cell, flags, open state;
+- changed and created references: position, cell, flags, open state,
+  lock state and level;
 - factions, spells, reactions, essential flags;
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
@@ -50,6 +51,10 @@ dropped and reported.
   counts from it) and the player's experience towards each skill's next
   level (section `BRTR`); a save without it fills every vendor chest
   afresh and has no experience; see [Items](items.md#barter);
+- thievery: the strain on the lockpick in hand, the locks picked (each
+  gives its experience once) and the victims that caught the player
+  pickpocketing, with the day (section `THIF`); a save without it has a
+  new pick; see [Items](items.md#lockpicking);
 - AI packages;
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;

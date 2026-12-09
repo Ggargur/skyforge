@@ -55,6 +55,8 @@ Entry points applied:
 | Mod Sneak Attack Mult | A sneak attack |
 | Mod Detection Light, Mod Detection Movement, Mod Player Sneak Skill | Detection |
 | Mod Buy Prices, Mod Sell Prices | Barter prices ([Items](items.md#barter)) |
+| Mod Lockpick Sweet Spot, Mod Lockpicking Crime Chance, Mod Lockpicking Key Reward Chance, Set Lockpick Starting Arc, Make Lockpicks Unbreakable | Lockpicking ([Items](items.md#lockpicking)) |
+| Mod Pickpocket Chance, Can Pickpocket Equipped Item, Should Apply Placed Item | Pickpocketing ([Items](items.md#pickpocketing)) |
 
 An effect's conditions sit in tabs. Tab 0 runs on the perk's owner. What
 tabs 1 and 2 run on depends on the entry point (Creation Kit wiki; the tab
@@ -127,7 +129,11 @@ A faction with crime data (`FACT`) keeps a bounty on the player
   someone else owns and that is not a public area, and someone of a crime
   faction has detected it there for 10 seconds. Walking into a house through
   its open door is no trespass. Trespass is not saved: after a load it starts
-  again only through a locked door.
+  again only through a locked door, or a door the player picked.
+- **Lockpicking.** A witness sees the player pick a lock someone else owns
+  (5 gold).
+- **Pickpocketing.** A pickpocket roll fails: the victim catches the
+  player (25 gold).
 
 A crime counts when a witness has detected the player. The one hit by a
 blow that is not a sneak attack knows who hit it and is a witness itself. An
@@ -233,7 +239,6 @@ The first two run in a synthetic world. The others need `SKYRIM_DATA`.
 - The perk menu and levelling up. `--perk` gives perks.
 - The stealth eye on the HUD. The engine has the value
   (`Combat::stealth_meter`).
-- Theft, pickpocketing, lockpicking and stolen items.
 - Jail time, the loss of skill progress and the taking of the player's
   things.
 - Actors searching for a player they lost, and NPCs that sneak.

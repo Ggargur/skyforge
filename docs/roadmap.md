@@ -50,7 +50,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
 | AI | Packages, procedures, furniture, travel through doors | Door animation, ownership (#84) |
 | Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves (#103) |
-| Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter | Lockpicking, pickpocketing, crafting, books, respawning containers, barter follow-ups (#137) |
+| Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing | Crafting, books, respawning containers, barter follow-ups (#137) |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#103) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 

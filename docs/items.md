@@ -70,8 +70,8 @@ A container is filled from its record the first time it is opened (or a
 script asks for its items), once. A body is searched the same way: its record
 items and what the runtime holds for it (arrows stuck in it).
 
-Locked containers stay locked: there is no lockpicking yet, and the activate
-prompt says what lock it has.
+A locked container opens with its key or a lockpick
+([Lockpicking](#lockpicking)); the activate prompt says what lock it has.
 
 ## Pickups and drops
 
@@ -104,6 +104,86 @@ containers and saves. A theft goes to the crime system
 
 The bounty follows the faction's crime gold for theft. Nobody saw it: no
 crime. Taking from a body is never theft.
+
+## Lockpicking
+
+A door or container with a lock (`XLOC`: level, key, flags) is locked until
+its key or a pick opens it, or a script unlocks it (`sky_runtime::lockpicking`,
+`sky_game::lockpicking`). Activating it:
+
+- with its key in the inventory: it unlocks and opens;
+- a lock only its key opens (level over 100): `sImpossibleLock`;
+- no lockpicks (`Lockpick`, `MISC` 0x0A): `sOutOfLockpicks`;
+- else the vanilla `LockpickingMenu` opens, with the lock and pick models
+  (`HighPolyLock`, `HighPolyLockpick`) drawn before the eye.
+
+The lock levels are Novice (up to 1), Apprentice (25), Adept (50), Expert
+(75) and Master (100). A leveled lock (flag 0x04) rises with the player's
+level from its own band.
+
+The mouse or the arrow keys turn the pick; A or D turns the lock. Somewhere
+in the pick's 180° is the sweet spot, sized by the lock's level, the
+Lockpicking skill and the perks (UESP's formula, with the masters'
+`fLockpickSkillSweetSpotMult`, `fPartialPick*` and
+`fLockpickSkillPartialPick*` settings). In the sweet spot the lock turns all
+the way and opens; near it, partly; beyond, the pick strains and breaks
+after a time set by the level and skill. A broken pick costs a lockpick and
+gives `fSkillUsageLockPickBroken` experience; a lock picked the first time
+gives `fSkillUsageLockPick<level>`.
+
+| Perk | Entry point | Effect |
+|---|---|---|
+| Novice to Master Locks | Mod Lockpick Sweet Spot | Sweet spot ×2 to ×3 for its band |
+| Quick Hands | Mod Lockpicking Crime Chance | Picking is never a crime |
+| Wax Key | Mod Lockpicking Key Reward Chance | The lock's key on success |
+| Locksmith | Set Lockpick Starting Arc | A new pick starts within 45° of the sweet spot |
+| Unbreakable | Make Lockpicks Unbreakable | Picks never break |
+
+Picking a lock someone else owns, seen, is a crime of 5 gold with the
+owner's crime faction. An opened container then opens its menu; a door
+stays shut but unlocked.
+
+`ObjectReference.Lock`, `IsLocked`, `GetLockLevel` and `SetLockLevel` work,
+and `OnLockStateChanged` goes to the reference's scripts when a key, a pick
+or a script locks or unlocks it.
+
+## Pickpocketing
+
+Activating a living actor while sneaking (the prompt says "Pickpocket"),
+when it is not fighting the player, opens the container menu in its
+pickpocket mode (`sky_runtime::pickpocket`). Each item's card shows the
+chance to take it:
+
+```text
+chance = (fPickPocketActorSkillBase + skill) × fPickPocketActorSkillMult
+       + (fPickPocketTargetSkillBase + victim's skill) × fPickPocketTargetSkillMult
+       + fPickPocketAmountMult × gold + fPickPocketWeightMult × weight
+       − fPickPocketDetected (the victim has detected the player)
+```
+
+then the perks, held to 0..90. Success takes the items, stolen from the
+victim, and gives Pickpocket experience by their value. Failure closes the
+menu and is a crime of 25 gold with the victim's crime faction
+(`sPickpocketFail`); with no crime faction to report to, the victim attacks.
+A victim that caught the player refuses it for two days
+(`sNoPickPocketAgain`).
+
+Items the victim wears are not listed unless a perk lets them be taken.
+Items can be placed on the victim the same way (reverse pickpocketing).
+
+| Perk | Entry point | Effect |
+|---|---|---|
+| Light Fingers (1 to 5) | Mod Pickpocket Chance | +20 to +100 |
+| Night Thief | Mod Pickpocket Chance | +25 when the victim sleeps |
+| Cutpurse | Mod Pickpocket Chance | +50 for gold |
+| Keymaster | Mod Pickpocket Chance | 100 for keys |
+| Misdirection | Can Pickpocket Equipped Item | Worn weapons |
+| Perfect Touch | Can Pickpocket Equipped Item | Any worn item of a victim that is not essential |
+| Poisoned | Should Apply Placed Item | A poison placed on the victim takes effect |
+
+A lock's state and level are saved with its reference. The strain on the
+pick in hand, the locks picked (for their experience) and the victims that
+remember the player are saved in section `THIF` ([Saves](saves.md)).
 
 ## Carry weight
 
@@ -214,7 +294,8 @@ references and the dropped stacks ([Saves](saves.md)).
   radius (`VENV`), the Merchant perk (sell anything to anyone), Speech
   experience raising the player's level, other skills' experience, and a
   message when the player cannot afford an item.
-- Lockpicking and pickpocketing.
+- Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
+  core's turn, guards' crime alert, the player's level, sleeping NPCs.
 - Crafting.
 - The book menu: reading a book picks it up.
 - Torches, ingredients and scrolls from the menu.

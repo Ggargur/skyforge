@@ -30,9 +30,10 @@
 //! plants them. Equipped items stay unless "Can Pickpocket Equipped
 //! Item" lets them go (Misdirection for weapons, Perfect Touch for the
 //! rest of a victim that is not essential) and the victim has not
-//! detected the player (UESP). A planted poison with "Should Apply Placed Item" (Poisoned) goes
-//! on the victim. TODO(unverified): the original's equip check for
-//! actors; the game says what an actor wears.
+//! detected the player (UESP). A planted poison with "Should Apply
+//! Placed Item" (Poisoned) goes on the victim. TODO(unverified): the
+//! original's equip check for actors; the game says what an actor
+//! wears.
 //!
 //! A take gives `value × count` base Pickpocket experience (UESP); a
 //! plant gives none. TODO(unverified): UESP says experience comes only

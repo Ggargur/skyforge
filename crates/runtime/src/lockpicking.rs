@@ -17,7 +17,7 @@
 //! lock needs its key. A leveled lock (`XLOC` flag 0x04) rises one band
 //! per [`LEVELED_LOCK_STEP`] player levels from its own, up to Master.
 //! TODO(unverified): the Creation Kit wiki says only that a leveled lock
-//! "gets harder as the player levels up"; the step is a guess (#147).
+//! "gets harder as the player levels up"; the step is a guess (#150).
 //!
 //! # Opening
 //!
