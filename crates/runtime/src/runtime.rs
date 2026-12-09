@@ -1243,6 +1243,12 @@ impl Runtime {
     }
 
     /// `actor`'s combat style.
+    /// The attacks of `actor`'s race (see
+    /// [`sky_world::actors::RaceAttack`]).
+    pub fn race_attacks(&self, actor: GlobalFormId) -> Vec<sky_world::actors::RaceAttack> {
+        lock(&self.shared).race_attacks(actor)
+    }
+
     pub fn combat_style(&self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
         lock(&self.shared).combat_style(actor)
     }
@@ -1431,6 +1437,24 @@ impl Runtime {
 
     pub fn set_blocking(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).set_blocking(actor, on)
+    }
+
+    /// Which type of attack `actor` makes (see
+    /// [`crate::state::State::set_attack_type`]).
+    pub fn set_attack_type(&mut self, actor: GlobalFormId, kind: Option<GlobalFormId>) {
+        lock(&self.shared).set_attack_type(actor, kind)
+    }
+
+    /// Runs `f` with the condition queries of the state (no quest): for
+    /// the game to answer some functions itself and leave the rest to
+    /// the state.
+    pub fn with_queries<R>(&self, f: impl FnOnce(&mut dyn sky_conditions::Queries) -> R) -> R {
+        let mut st = lock(&self.shared);
+        f(&mut crate::conditions::StateQueries {
+            st: &mut st,
+            quest: GlobalFormId::NULL,
+            vm: Some(&self.vm),
+        })
     }
 
     pub fn set_detected(&mut self, detector: GlobalFormId, target: GlobalFormId, on: bool) {

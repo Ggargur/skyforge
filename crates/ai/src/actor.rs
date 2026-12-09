@@ -565,6 +565,14 @@ impl Ai {
         }
     }
 
+    /// Turns an actor to face `yaw` at once (a paired animation lines
+    /// the two actors up).
+    pub fn set_yaw(&mut self, reference: GlobalFormId, yaw: f32) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.yaw = yaw;
+        }
+    }
+
     /// One frame. See the module docs.
     pub fn tick(&mut self, mut f: Frame<'_>, host: &mut dyn AiHost) -> (Vec<AiEvent>, TickStats) {
         let t0 = Instant::now();

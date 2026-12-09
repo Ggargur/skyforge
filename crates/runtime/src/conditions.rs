@@ -323,6 +323,9 @@ impl Queries for StateQueries<'_> {
     fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_blocking(actor)
     }
+    fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
+        Some(self.st.attack_type(actor) == Some(keyword))
+    }
     fn equipped_item_type(&mut self, actor: GlobalFormId, hand: i32) -> Option<f32> {
         let hand = usize::try_from(hand).ok()?;
         Some(self.st.equipped_item_type(actor, hand) as f32)
