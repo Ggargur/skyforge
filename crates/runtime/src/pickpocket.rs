@@ -372,7 +372,7 @@ impl crate::Runtime {
         lock(&self.shared).pickpocket_refused(victim)
     }
 
-    /// The player tries `t` ([`State::pickpocket`]).
+    /// The player tries `t` (`State::pickpocket`).
     pub fn pickpocket(&mut self, t: &PickpocketTry, witnesses: &[GlobalFormId]) -> Pickpocketed {
         lock(&self.shared).pickpocket(t, witnesses)
     }

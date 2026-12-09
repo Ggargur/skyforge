@@ -799,7 +799,7 @@ impl crate::Runtime {
         lock(&self.shared).set_locked(r, on)
     }
 
-    /// The player activated the locked `r` ([`State::begin_lockpick`]).
+    /// The player activated the locked `r` (`State::begin_lockpick`).
     pub fn begin_lockpick(&mut self, r: GlobalFormId, center: f32, t: f32) -> LockAttempt {
         lock(&self.shared).begin_lockpick(r, center, t)
     }
@@ -814,12 +814,12 @@ impl crate::Runtime {
         lock(&self.shared).set_lockpick_health(health);
     }
 
-    /// A pick broke in `r`'s lock ([`State::lockpick_broke`]).
+    /// A pick broke in `r`'s lock (`State::lockpick_broke`).
     pub fn lockpick_broke(&mut self, r: GlobalFormId, witnesses: &[GlobalFormId]) -> Broken {
         lock(&self.shared).lockpick_broke(r, witnesses)
     }
 
-    /// The player picked `r`'s lock ([`State::lockpick_succeeded`]).
+    /// The player picked `r`'s lock (`State::lockpick_succeeded`).
     pub fn lockpick_succeeded(&mut self, r: GlobalFormId, witnesses: &[GlobalFormId]) -> Picked {
         lock(&self.shared).lockpick_succeeded(r, witnesses)
     }

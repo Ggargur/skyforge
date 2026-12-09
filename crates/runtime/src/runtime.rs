@@ -1417,7 +1417,7 @@ impl Runtime {
         lock(&self.shared).set_sneaking(actor, on)
     }
 
-    /// The game says whether `actor` sleeps ([`State::set_sleeping`]).
+    /// The game says whether `actor` sleeps (`State::set_sleeping`).
     pub fn set_sleeping(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).set_sleeping(actor, on)
     }
