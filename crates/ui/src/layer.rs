@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use ruffle_render::backend::RenderBackend;
 
+use crate::book_menu::{BookEvent, BookMenu, BookPages, PAGE_PIXELS};
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
@@ -33,6 +34,8 @@ const INVENTORY: &str = "interface/inventorymenu.swf";
 const CONTAINER: &str = "interface/containermenu.swf";
 const BARTER: &str = "interface/bartermenu.swf";
 const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
+const BOOK_BAR: &str = "interface/bookmenu.swf";
+const BOOK_PAGES: &str = "interface/book.swf";
 /// The item menus, in the order they are looked at.
 const ITEM_MENUS: [ItemMenuKind; 3] = [
     ItemMenuKind::Inventory,
@@ -92,6 +95,9 @@ pub struct UiLayer {
     container: Option<Slot<ItemMenu>>,
     barter: Option<Slot<ItemMenu>>,
     lockpicking: Option<Slot<LockpickingMenu>>,
+    book: Option<Slot<BookMenu>>,
+    /// The pages of the book being read (a movie per book).
+    pages: Option<(BookPages, Option<UiTexture>)>,
     gpu: Option<(UiGpu, UiCompositor)>,
     times: std::collections::VecDeque<Duration>,
 }
@@ -121,6 +127,8 @@ impl UiLayer {
             container: None,
             barter: None,
             lockpicking: None,
+            book: None,
+            pages: None,
             gpu,
             times: Default::default(),
         };
@@ -165,6 +173,12 @@ impl UiLayer {
             origin,
             warned: false,
         });
+        layer.book = layer.open(BOOK_BAR).map(|(menu, texture, origin)| Slot {
+            item: BookMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
         layer
     }
 
@@ -183,6 +197,99 @@ impl UiLayer {
         self.lockpicking()
             .map(LockpickingMenu::take_events)
             .unwrap_or_default()
+    }
+
+    /// Opens the book menu on a book's text (`note`: one page): the bar,
+    /// with the Take button for `take` (`Some(steal)`), and a fresh page
+    /// movie. The number of pages; None when the menus cannot load.
+    pub fn open_book(&mut self, text: &str, note: bool, take: Option<bool>) -> Option<usize> {
+        let (menu, texture) =
+            match self.load_sized(BOOK_PAGES, MenuOrigin::Base, (PAGE_PIXELS, PAGE_PIXELS)) {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("ui: {BOOK_PAGES} off: {e}");
+                    return None;
+                }
+            };
+        let bar = &mut self.book.as_mut()?.item;
+        bar.open(take);
+        let mut pages = BookPages::new(menu);
+        // The stage drawn 1:1 from the texture's top left (the page
+        // shapes' layout, see `sky_game::books`).
+        pages.menu_mut().set("Stage.scaleMode", "noScale".into());
+        pages.menu_mut().set("Stage.align", "TL".into());
+        // And the stage area shown is the square from there (a note's page
+        // goes 20 in from its left).
+        let rect = [
+            ("x", 0.0),
+            ("y", 0.0),
+            ("width", f64::from(PAGE_PIXELS)),
+            ("height", f64::from(PAGE_PIXELS)),
+        ]
+        .map(|(k, v)| (k.to_string(), crate::Value::Number(v)));
+        pages
+            .menu_mut()
+            .set("Stage.visibleRect", crate::Value::Object(rect.into()));
+        pages.update(Duration::from_millis(33));
+        let count = pages.set_text(text, note);
+        self.pages = Some((pages, texture));
+        Some(count)
+    }
+
+    /// Whether the book menu is up.
+    pub fn book_open(&self) -> bool {
+        self.book.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// The book's pages, while the book menu is up.
+    pub fn book_pages(&mut self) -> Option<&mut BookPages> {
+        self.pages.as_mut().map(|(p, _)| p)
+    }
+
+    /// Shows or hides the book menu's Take button.
+    pub fn set_book_take(&mut self, take: Option<bool>) {
+        if let Some(b) = self.book.as_mut() {
+            b.item.set_take(take);
+        }
+    }
+
+    /// Closes the book menu.
+    pub fn close_book(&mut self) {
+        if let Some((p, _)) = self.pages.as_mut() {
+            p.prep_for_close();
+        }
+        self.pages = None;
+        if let Some(b) = self.book.as_mut() {
+            b.item.close();
+        }
+    }
+
+    /// What the player did in the book menu since the last take.
+    pub fn take_book_events(&mut self) -> Vec<BookEvent> {
+        self.book
+            .as_mut()
+            .map(|s| s.item.take_events())
+            .unwrap_or_default()
+    }
+
+    /// The page at `left + offset` as the movie draws it: `PAGE_PIXELS`
+    /// square, premultiplied RGBA8, the stage from the top left. None
+    /// without a GPU or a book.
+    pub fn book_page_rgba(&mut self, offset: usize) -> Option<Vec<u8>> {
+        let (g, _) = self.gpu.as_ref()?;
+        let (pages, texture) = self.pages.as_mut()?;
+        let texture = texture.as_ref()?;
+        pages.show(offset);
+        pages.update(Duration::ZERO);
+        pages.render();
+        let t = texture.lock().unwrap_or_else(|e| e.into_inner());
+        match crate::gpu::read_rgba(g.device(), g.queue(), &t) {
+            Ok(px) => Some(px),
+            Err(e) => {
+                eprintln!("ui: book page: {e}");
+                None
+            }
+        }
     }
 
     /// The inventory, container or barter menu, when it loaded.
@@ -267,6 +374,7 @@ impl UiLayer {
             || self.dialogue_open()
             || self.open_item_menu().is_some()
             || self.lockpicking_open()
+            || self.book_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -301,6 +409,10 @@ impl UiLayer {
             if let Some(m) = self.message_box() {
                 m.key(key, down);
             }
+        } else if self.book_open() {
+            if let Some(b) = self.book.as_mut() {
+                b.item.key(key, down);
+            }
         } else if self.lockpicking_open() {
             if let Some(l) = self.lockpicking() {
                 l.key(key, down);
@@ -316,6 +428,9 @@ impl UiLayer {
     }
 
     pub fn mouse(&mut self, m: UiMouse) {
+        if self.book_open() && !self.message_open() {
+            return;
+        }
         if self.message_open() {
             if let Some(b) = self.message_box() {
                 b.mouse(m);
@@ -349,6 +464,9 @@ impl UiLayer {
         if let Some(l) = self.lockpicking() {
             l.menu_mut().resize(width, height);
         }
+        if let Some(b) = self.book.as_mut() {
+            b.item.menu_mut().resize(width, height);
+        }
     }
 
     /// Advances the menus by `dt` with the game's `state`.
@@ -372,6 +490,12 @@ impl UiLayer {
         if let Some(l) = self.lockpicking() {
             l.update(dt);
         }
+        if let Some(b) = self.book.as_mut() {
+            b.item.update(dt);
+        }
+        if let Some((p, _)) = self.pages.as_mut() {
+            p.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -379,17 +503,25 @@ impl UiLayer {
     /// Draws the menus over `view` (the frame the game just drew).
     pub fn render(&mut self, view: &wgpu::TextureView) {
         let t = Instant::now();
-        // The lockpicking menu stands for the HUD while it is up.
+        // The lockpicking menu and the book menu stand for the HUD while
+        // they are up; the book hides the item menu it was read from.
         let picking = self.lockpicking_open();
-        if !picking && let Some(h) = self.hud() {
+        let reading = self.book_open();
+        if !picking
+            && !reading
+            && let Some(h) = self.hud()
+        {
             h.menu_mut().render();
         }
         if let Some(l) = self.lockpicking() {
             l.render();
         }
+        if let Some(b) = self.book.as_mut() {
+            b.item.render();
+        }
         let open = self.message_open();
         let talking = self.dialogue_open();
-        let items = self.open_item_menu();
+        let items = self.open_item_menu().filter(|_| !reading);
         if let Some(m) = self.message_box() {
             m.render();
         }
@@ -405,6 +537,8 @@ impl UiLayer {
             let mut menus: Vec<&UiTexture> = Vec::new();
             let shown = if picking {
                 self.lockpicking.as_ref().and_then(|s| s.texture.as_ref())
+            } else if reading {
+                self.book.as_ref().and_then(|s| s.texture.as_ref())
             } else {
                 self.hud.as_ref().and_then(|s| s.texture.as_ref())
             };
@@ -417,6 +551,7 @@ impl UiLayer {
             }
             if talking
                 && items.is_none()
+                && !reading
                 && let Some(t) = self.dialogue.as_ref().and_then(|s| s.texture.as_ref())
             {
                 menus.push(t);
@@ -437,17 +572,20 @@ impl UiLayer {
     }
 
     /// A renderer (and its texture) for one menu.
-    fn renderer(&self) -> Result<(Box<dyn RenderBackend>, Option<UiTexture>), UiError> {
+    fn renderer(
+        &self,
+        size: (u32, u32),
+    ) -> Result<(Box<dyn RenderBackend>, Option<UiTexture>), UiError> {
         match &self.gpu {
             Some((g, _)) => {
-                let (renderer, texture) = g.renderer(self.size)?;
+                let (renderer, texture) = g.renderer(size)?;
                 Ok((renderer, Some(texture)))
             }
             None => Ok((
                 Box::new(ruffle_render::backend::null::NullRenderer::new(
                     ruffle_render::backend::ViewportDimensions {
-                        width: self.size.0,
-                        height: self.size.1,
+                        width: size.0,
+                        height: size.1,
                         scale_factor: 1.0,
                     },
                 )),
@@ -458,6 +596,16 @@ impl UiLayer {
 
     /// Loads `path`'s movie from `origin`.
     fn load(&self, path: &str, origin: MenuOrigin) -> Result<(Menu, Option<UiTexture>), UiError> {
+        self.load_sized(path, origin, self.size)
+    }
+
+    /// [`UiLayer::load`] into a `size` viewport.
+    fn load_sized(
+        &self,
+        path: &str,
+        origin: MenuOrigin,
+        size: (u32, u32),
+    ) -> Result<(Menu, Option<UiTexture>), UiError> {
         let bytes = match origin {
             MenuOrigin::Mod => self.assets.read(path),
             MenuOrigin::Base => self
@@ -466,8 +614,8 @@ impl UiLayer {
                 .or_else(|| self.assets.read(path)),
         }
         .ok_or_else(|| UiError::NotFound(path.to_string()))?;
-        let (renderer, texture) = self.renderer()?;
-        let menu = Menu::from_bytes(Arc::clone(&self.assets), path, &bytes, renderer, self.size)?;
+        let (renderer, texture) = self.renderer(size)?;
+        let menu = Menu::from_bytes(Arc::clone(&self.assets), path, &bytes, renderer, size)?;
         Ok((menu, texture))
     }
 

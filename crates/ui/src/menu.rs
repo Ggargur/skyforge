@@ -644,6 +644,12 @@ impl Menu {
         }
     }
 
+    /// Draws the current frame through the renderer now, changed or not
+    /// (a frame drawn into a texture the game reads back).
+    pub fn render_now(&mut self) {
+        self.player().render();
+    }
+
     /// Resizes the viewport (window pixels).
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = (width, height);

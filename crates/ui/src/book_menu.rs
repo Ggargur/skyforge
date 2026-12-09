@@ -41,6 +41,10 @@ use crate::menu::{Menu, UiKey, Value};
 const BAR: &str = "_root";
 const PAGES: &str = "_root.BookMenu_mc";
 const REFERENCE: &str = "_root.BookMenu_mc.ReferenceTextField";
+/// The square the page movie draws into, its stage 1:1 from the top
+/// left: as tall as the stage (300×475), so a page fills the left
+/// 0.632 of it and a note (400 wide, 20 in) most of it.
+pub const PAGE_PIXELS: u32 = 475;
 /// The text that ends a page where it starts a line.
 pub const PAGE_BREAK: &str = "[pagebreak]";
 
@@ -216,8 +220,10 @@ impl BookPages {
     /// the pages; returns how many there are.
     pub fn set_text(&mut self, html: &str, note: bool) -> usize {
         self.note = note;
-        self.menu
-            .delegate("SetBookText", &[Value::String(html.into()), note.into()]);
+        self.menu.delegate(
+            "SetBookText",
+            &[Value::String(one_newline(html)), note.into()],
+        );
         // The movie's own pagination finds no lines in Ruffle: stop it.
         let interval = self.menu.get(&format!("{PAGES}.iPaginationIndex"));
         self.menu.invoke("_global.clearInterval", &[interval]);
@@ -313,10 +319,26 @@ impl BookPages {
         )
     }
 
-    /// Shows page `left + offset` alone, for drawing it.
+    /// Shows page `left + offset` alone, for drawing it. The movie's
+    /// `ShowPageAtOffset` counts from the first page it keeps made
+    /// (`iPageSetIndex`), which a turn moves only past its cache.
     pub fn show(&mut self, offset: usize) {
+        let set = number(&self.menu.get(&format!("{PAGES}.iPageSetIndex"))).unwrap_or(0.0);
+        let at = (self.left_page() + offset) as f64 - set;
         self.menu
-            .invoke(&format!("{PAGES}.ShowPageAtOffset"), &[num(offset as f64)]);
+            .invoke(&format!("{PAGES}.ShowPageAtOffset"), &[num(at)]);
+    }
+
+    /// The page the movie shows now (tests): its number, None when it
+    /// shows none.
+    pub fn shown_page(&mut self) -> Option<usize> {
+        let count = number(&self.menu.get(&format!("{PAGES}.BookPages.length")))? as usize;
+        (0..count).find_map(|i| {
+            let page = format!("{PAGES}.BookPages.{i}");
+            let visible = self.menu.get(&format!("{page}._visible")) == Value::Bool(true);
+            let n = number(&self.menu.get(&format!("{page}.pageNum")))?;
+            visible.then_some(n as usize)
+        })
     }
 
     /// The text of the page shown at `left + offset` (tests).
@@ -346,10 +368,18 @@ impl BookPages {
         self.menu.take_calls();
     }
 
-    /// Draws the page shown.
+    /// Draws the page shown (now: the movie does not know a page it
+    /// was told to show changed the frame).
     pub fn render(&mut self) {
-        self.menu.render();
+        self.menu.render_now();
     }
+}
+
+/// `text` with each CR LF (the data files' line ends) as one LF: a Flash
+/// player breaks a line at each of the two. TODO(unverified): that
+/// Scaleform breaks once.
+pub fn one_newline(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 fn is_space(c: u16) -> bool {
@@ -476,6 +506,11 @@ mod tests {
         let pages = paginate(&u(text), holds(4));
         assert_eq!(texts(text, &pages), ["abcdefghij ", "kl\r"]);
         assert_eq!(paginate(&u(""), holds(4)), [(0, 0)]);
+    }
+
+    #[test]
+    fn a_line_end_is_one_break() {
+        assert_eq!(one_newline("a\r\n\r\nb\nc\r"), "a\n\nb\nc\r");
     }
 
     #[test]
