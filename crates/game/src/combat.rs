@@ -1165,6 +1165,9 @@ pub struct Combat {
     player_paired: Vec<String>,
     /// Those killed by a decapitating killmove, for the host.
     decapitated: Vec<GlobalFormId>,
+    /// NPCs whose hands the runtime is yet to be told of
+    /// ([`Runtime::set_held`]: `GetEquippedItemType` reads them).
+    held_owed: Vec<GlobalFormId>,
     /// Each NPC's combat style's tactics, read once.
     tactics: HashMap<GlobalFormId, Tactics>,
     /// Each attacker's race's attacks, read once.
@@ -1204,6 +1207,7 @@ impl Combat {
             rng: Rng::new(0xc0ba7),
             race_attacks: HashMap::new(),
             tactics: HashMap::new(),
+            held_owed: Vec::new(),
             idles: None,
             killmoves: Vec::new(),
             player_paired: Vec::new(),
@@ -1235,6 +1239,9 @@ impl Combat {
     /// What `actor` fights with.
     pub fn set_gear(&mut self, actor: GlobalFormId, gear: Gear) {
         self.gear.insert(actor, gear);
+        if self.held_owed.len() < MAX_LEFT {
+            self.held_owed.push(actor);
+        }
     }
 
     pub fn gear(&self, actor: GlobalFormId) -> Option<&Gear> {
@@ -1547,6 +1554,18 @@ impl Combat {
                 }
                 rt.forget_detection(id);
             }
+        }
+        for id in std::mem::take(&mut self.held_owed) {
+            let hands = self.gear.get(&id).map_or([None; 2], |g| {
+                let right = g.weapon.as_ref().or(g.ranged.as_ref()).map(|w| w.form);
+                let left = g
+                    .left
+                    .as_ref()
+                    .map(|w| w.form)
+                    .or_else(|| g.shield().and_then(|s| s.form));
+                [left, right]
+            });
+            rt.set_held(id, hands);
         }
         self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
         // Who fought whom last frame, for those who help.

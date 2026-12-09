@@ -1766,3 +1766,164 @@ fn a_guard_attacks_the_player_that_resists_arrest() {
     );
     assert!(hit, "the guard struck");
 }
+
+/// The guard's and the bandit's combat styles (`CSTY`, from their class
+/// or base) shape how they fight: each one's tactics follow its record's
+/// numbers, and they fight it out.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guard_and_a_bandit_fight_by_their_combat_styles() {
+    use sky_game::combat::Tactics;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    let styles = [guard, bandit].map(|a| f.rt.combat_style(a).expect("a combat style"));
+    for (who, s) in ["guard", "bandit"].iter().zip(&styles) {
+        eprintln!(
+            "{who}: offensive {} defensive {} melee {} ranged {} circle {} fallback {} \
+             flank {} stalk {} flags {:#x}",
+            s.general.offensive_mult,
+            s.general.defensive_mult,
+            s.general.melee,
+            s.general.ranged,
+            s.close.circle,
+            s.close.fallback,
+            s.close.flank_distance,
+            s.close.stalk_time,
+            s.flags
+        );
+    }
+    let [g, b] = styles.map(|s| Tactics::of(Some(&s)));
+    for (t, s) in [(&g, &styles[0]), (&b, &styles[1])] {
+        let pause = (0.5 / s.general.offensive_mult.max(0.05)).clamp(0.25, 4.0);
+        let want = sky_game::combat::ATTACK_PAUSE.0 * pause;
+        assert!((t.attack_pause.0 - want).abs() < 1e-5);
+        let block =
+            (sky_game::combat::BLOCK_CHANCE * s.general.defensive_mult / 0.5).clamp(0.0, 0.9);
+        assert!((t.block_chance - block).abs() < 1e-5);
+        assert!(t.moves, "a style record moves about its foe");
+    }
+    assert_ne!(styles[0], styles[1], "a guard does not fight as a bandit");
+    f.driver.combat.start(guard, bandit);
+    let mut blows = Vec::new();
+    let mut moved = 0usize;
+    let mut last = [Vec3::ZERO; 2];
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        blows.extend(f.driver.combat.take_blows());
+        // Between swings they move about (circle, fall back, flank).
+        for (i, a) in [guard, bandit].into_iter().enumerate() {
+            if let Some(p) = f.driver.ai.actor(a).map(|x| x.feet()) {
+                if p.distance(last[i]) > 0.5 {
+                    moved += 1;
+                }
+                last[i] = p;
+            }
+        }
+        if f.rt.is_dead(guard) || f.rt.is_dead(bandit) {
+            break;
+        }
+    }
+    eprintln!("{} blows, {moved} frames moving", blows.len());
+    assert!(blows.iter().any(|b| b.attacker == guard));
+    assert!(blows.iter().any(|b| b.attacker == bandit));
+    assert!(
+        f.rt.is_dead(guard) || f.rt.is_dead(bandit),
+        "one of them died"
+    );
+}
+
+/// The bandit's sword against the guard (an `ActorTypeNPC`): a blow that
+/// would kill picks a sword killmove from the vanilla idle tree under the
+/// attack's action, facing each other at arm's length; one that would not
+/// picks none.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_sword_picks_a_killmove_on_a_humanoid() {
+    use sky_game::combat::Swing;
+    use sky_game::combat::killmove::{self, KillAsk};
+    use sky_game::idles::IdleTree;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    // The runtime learns what each holds at the first tick.
+    f.tick();
+    assert_eq!(f.rt.equipped_item_type(bandit, 1), 1, "the bandit's sword");
+    let tree = IdleTree::read(&f.setup.world);
+    // The sword killmoves: under KillMoveShortBlade00.
+    let group = f
+        .setup
+        .world
+        .ids_with_signature(*b"IDLE")
+        .into_iter()
+        .find(|&id| edid(&f.setup.world, id) == "KillMoveShortBlade00")
+        .expect("the short blade killmoves");
+    let mut events = Vec::new();
+    let mut stack = vec![group];
+    while let Some(id) = stack.pop() {
+        for n in tree.children(id) {
+            if !n.event.is_empty() {
+                events.push(n.event.clone());
+            }
+            stack.push(n.id);
+        }
+    }
+    eprintln!("sword killmoves: {events:?}");
+    assert!(events.iter().any(|e| e == "pa_KillMoveShortB"));
+    let at = Vec3::new(0.0, 0.0, 0.0);
+    let (victim_at, victim_yaw) = killmove::align(at, 0.0);
+    let ask = |would_kill| KillAsk {
+        attacker: bandit,
+        target: guard,
+        attacker_feet: at,
+        attacker_yaw: 0.0,
+        target_feet: victim_at,
+        target_yaw: victim_yaw,
+        would_kill,
+        last_hostile: true,
+        attacker_staggered: false,
+        target_staggered: false,
+        attacker_paired: false,
+        target_paired: false,
+    };
+    let mut rng = sky_ai::Rng::new(7);
+    let mut picked = std::collections::BTreeSet::new();
+    for power in [false, true] {
+        for _ in 0..20 {
+            let node = f.rt.with_queries(|q| {
+                killmove::pick(
+                    &tree,
+                    killmove::HUMAN_BEHAVIOR,
+                    &ask(true),
+                    (Swing::Right, power),
+                    q,
+                    &mut rng,
+                )
+                .cloned()
+            });
+            let node = node.expect("a killmove");
+            assert!(
+                events.contains(&node.event),
+                "{} ({}) is not a sword killmove",
+                node.edid,
+                node.event
+            );
+            // The bandit has no Savage Strike: no decapitation.
+            assert!(!killmove::decapitates(&node), "{}", node.edid);
+            picked.insert(node.event);
+        }
+    }
+    eprintln!("picked: {picked:?}");
+    let none = f.rt.with_queries(|q| {
+        killmove::pick(
+            &tree,
+            killmove::HUMAN_BEHAVIOR,
+            &ask(false),
+            (Swing::Right, false),
+            q,
+            &mut rng,
+        )
+        .is_some()
+    });
+    assert!(!none, "a blow that does not kill is a blow");
+}

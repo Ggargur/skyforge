@@ -250,6 +250,13 @@ impl Queries for StateQueries<'_> {
         if self.st.keywords(form).contains(&keyword) {
             return true;
         }
+        // An actor has its race's keywords too: the killmoves ask
+        // `HasKeyword ActorTypeNPC` of their victim, a keyword of the race.
+        if let Some(race) = self.st.actor_race(form)
+            && self.st.keywords(race).contains(&keyword)
+        {
+            return true;
+        }
         // A spell (or scroll, enchantment, potion) has the keywords of its
         // effects: Elemental Protection checks `HasKeyword
         // MagicDamageFire` on the spell that hits.
