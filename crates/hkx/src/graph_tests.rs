@@ -410,11 +410,15 @@ fn a_condition_gates_an_event_and_the_blend_fades_in() {
     assert_eq!(a.active_states(&p), ["Move"]);
     // Fading over 0.5 s: the idle is still all there on the first update.
     assert!(approx(weight(&c, IDLE), 1.0), "{c:?}");
+    assert!(a.fading());
     a.update(&p, 0.25);
     assert!(approx(weight(a.clips(), IDLE), 0.5), "{:?}", a.clips());
     assert!(approx(weight(a.clips(), WALK), 0.5));
+    assert!(a.fading());
     a.update(&p, 0.25);
     assert!(approx(weight(a.clips(), WALK), 1.0));
+    a.update(&p, 0.1);
+    assert!(!a.fading());
     assert!(!a.send_named(&p, "noSuchEvent"));
 }
 
