@@ -598,6 +598,10 @@ impl State {
         };
         if changed {
             self.note_changed(actor);
+            if !dead {
+                // Alive again: a soul to trap again.
+                self.crafting.souls_taken.remove(&actor);
+            }
         }
         changed
     }

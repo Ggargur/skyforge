@@ -441,7 +441,11 @@ impl State {
             return "Enchantment";
         }
         if self.crafting.items.contains_key(&id) {
+            // The base is a record of the load order, never made at play.
             let base = self.base_item(id);
+            if base.plugin_index() == crate::conditions::CREATED_PLUGIN {
+                return "Form";
+            }
             return self.form_type(base);
         }
         let t = match self.world.with_record(id, |info, _| info.signature.0) {

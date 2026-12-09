@@ -751,7 +751,8 @@ fn hostile_thievery_is_refused() {
 
 /// A hostile `CRFT`: a made form whose id is not a made one, an id
 /// twice, a cost that is not a number, more effects known than an
-/// ingredient has, a quality of 0 are refused.
+/// ingredient has, a quality of 0, an item made from a made form are
+/// refused.
 #[test]
 fn hostile_crafting_is_refused() {
     use sky_runtime::CREATED_PLUGIN;
@@ -776,8 +777,17 @@ fn hostile_crafting_is_refused() {
         cost,
         charge: 0,
     };
+    let item = |id, base| CreatedItem {
+        id,
+        base,
+        enchantment: made(1),
+        charge: 0,
+        name: String::new(),
+        value: 1,
+    };
     let fine = CraftingSnapshot {
         enchantments: vec![ench(made(1), 0.0)],
+        items: vec![item(made(2), gid(LEVER))],
         tempered: vec![(gid(LEVER), gid(LEVER), vec![1])],
         ..Default::default()
     };
@@ -815,6 +825,22 @@ fn hostile_crafting_is_refused() {
             "quality 0",
             CraftingSnapshot {
                 tempered: vec![(gid(LEVER), gid(LEVER), vec![0])],
+                ..Default::default()
+            },
+        ),
+        (
+            "an item made from itself",
+            CraftingSnapshot {
+                enchantments: vec![ench(made(1), 0.0)],
+                items: vec![item(made(2), made(2))],
+                ..Default::default()
+            },
+        ),
+        (
+            "two items made from each other",
+            CraftingSnapshot {
+                enchantments: vec![ench(made(1), 0.0)],
+                items: vec![item(made(2), made(3)), item(made(3), made(2))],
                 ..Default::default()
             },
         ),

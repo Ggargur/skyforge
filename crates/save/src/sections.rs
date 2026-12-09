@@ -1580,7 +1580,9 @@ pub(crate) fn read_crafting(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Resu
         if !cost.is_finite() || cost < 0.0 {
             return Err(Error::Corrupt(format!("a hit costing {cost}")));
         }
-        let Some(id) = id else {
+        // As a potion: with every effect gone, nothing is left of it (and
+        // the items carrying it go below).
+        let Some(id) = id.filter(|_| !effects.is_empty()) else {
             return Ok(None);
         };
         Ok(Some(CreatedEnchantment {
@@ -1604,6 +1606,11 @@ pub(crate) fn read_crafting(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Resu
         };
         if name.len() > 1024 {
             return Err(Error::Corrupt("a long item name".into()));
+        }
+        // Items are made from records of the load order: one made from a
+        // made form (itself, or one naming another) has no record to be.
+        if base.plugin_index() == sky_runtime::CREATED_PLUGIN {
+            return Err(Error::Corrupt(format!("an item made from {base:?}")));
         }
         Ok(Some(CreatedItem {
             id: made(id)?,

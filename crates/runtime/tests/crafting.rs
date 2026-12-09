@@ -748,6 +748,9 @@ fn trapped_souls_stay_on_the_gem() {
     assert_eq!(rt.soul_of(g(CHEST)), (1, false));
     assert!(rt.trap_soul(me, g(CHEST)));
     assert_eq!(rt.tempered(me, g(PETTY)), vec![1]);
+    // One body, one soul: a second Soul Trap at its death fills nothing.
+    assert!(!rt.trap_soul(me, g(CHEST)));
+    assert_eq!(rt.tempered(me, g(PETTY)), vec![1]);
     assert_eq!(rt.soul_in(g(PETTY)), 1);
     assert!(
         rt.take_crafting_events()
@@ -762,9 +765,10 @@ fn trapped_souls_stay_on_the_gem() {
     assert_eq!(rt.item_count(me, g(PETTY)), 1);
     assert!(rt.tempered(me, g(PETTY)).is_empty());
     assert_eq!(rt.soul_in(g(PETTY)), 0);
-    // Two filled, all gems full: no more room.
-    assert!(rt.trap_soul(me, g(CHEST)));
-    assert!(!rt.trap_soul(me, g(CHEST)), "no empty gem left");
+    // Two filled, all gems full: no more room (other bodies: the ids
+    // stand for level-1 creatures).
+    assert!(rt.trap_soul(me, g(0x8F1)));
+    assert!(!rt.trap_soul(me, g(0x8F2)), "no empty gem left");
 }
 
 #[test]
@@ -812,8 +816,9 @@ fn enchanting_weapons_and_apparel_and_recharging() {
     assert!(plan.weapon);
     assert_eq!(plan.effects[0].magnitude, (10.0 * mult).floor());
     assert_eq!(plan.charge, 250);
+    // The ^1.1 once, on the magnitude chosen.
     let base_cost = (0.7f32 * 10f32.powf(1.1)).floor();
-    let per_hit = sky_runtime::enchanting::charge_per_use(base_cost, 1.0, 15.0);
+    let per_hit = sky_runtime::enchanting::charge_per_use(base_cost, 15.0);
     assert!(
         (plan.cost - per_hit).abs() < 1e-3,
         "{} {per_hit}",
@@ -825,7 +830,12 @@ fn enchanting_weapons_and_apparel_and_recharging() {
         .enchant_plan(g(SWORD), &[fire], g(PETTY_FILLED), 0.5)
         .unwrap();
     assert_eq!(half.effects[0].magnitude, 5.0);
-    assert!(half.cost < plan.cost);
+    let half_cost = (0.7f32 * 5f32.powf(1.1)).floor();
+    assert!(
+        (half.cost - sky_runtime::enchanting::charge_per_use(half_cost, 15.0)).abs() < 1e-3,
+        "{}",
+        half.cost
+    );
     // Apparel: the soul scales the strength; Enchanter too.
     let petty = rt
         .enchant_plan(g(CUIRASS), &[fortify], g(PETTY_FILLED), 1.0)
@@ -903,6 +913,34 @@ fn enchanting_weapons_and_apparel_and_recharging() {
 }
 
 #[test]
+fn worn_enchantments_leave_with_the_item() {
+    let mut rt = runtime();
+    let me = rt.player();
+    let fortified = |rt: &Runtime| {
+        rt.active_effects(me)
+            .iter()
+            .any(|e| e.effect == g(FORTIFY_HEALTH))
+    };
+    // Removed by a script.
+    rt.add_item(me, g(FORTIFY_RING), 1);
+    rt.set_equipped(me, g(FORTIFY_RING), true);
+    assert!(fortified(&rt));
+    rt.remove_item(me, g(FORTIFY_RING), 1);
+    assert!(!fortified(&rt), "removed, its enchantment goes");
+    // Given away.
+    rt.add_item(me, g(FORTIFY_RING), 1);
+    rt.set_equipped(me, g(FORTIFY_RING), true);
+    assert!(fortified(&rt));
+    rt.transfer(me, g(CHEST), g(FORTIFY_RING), 1);
+    assert!(!fortified(&rt), "given away, its enchantment goes");
+    // One of two gone: the other is still worn.
+    rt.add_item(me, g(FORTIFY_RING), 2);
+    rt.set_equipped(me, g(FORTIFY_RING), true);
+    rt.remove_item(me, g(FORTIFY_RING), 1);
+    assert!(fortified(&rt));
+}
+
+#[test]
 fn what_was_made_and_learned_is_saved() {
     let world = world_of(vec![("Crafting.esm", plugin())]);
     let (mut rt, _) = runtime_over(world.clone());
@@ -938,4 +976,33 @@ fn what_was_made_and_learned_is_saved() {
     other.add_item(me, g(MIXED), 1);
     let (next, _) = other.mix(&[g(BLUE), g(MIXED)]).unwrap();
     assert!(next.local_id() > blade.local_id());
+}
+
+#[test]
+fn an_item_made_from_a_made_form_is_not_restored() {
+    use sky_runtime::CREATED_PLUGIN;
+    use sky_runtime::crafting::CreatedItem;
+    let mut rt = runtime();
+    let made = |n| GlobalFormId::new(CREATED_PLUGIN, n);
+    let item = |id, base| CreatedItem {
+        id,
+        base,
+        enchantment: g(ENCH_FORTIFY),
+        charge: 0,
+        name: String::new(),
+        value: 1,
+    };
+    let mut snap = rt.snapshot();
+    snap.crafting.items = vec![
+        item(made(0x900), made(0x900)),
+        item(made(0x901), made(0x902)),
+        item(made(0x902), made(0x901)),
+        item(made(0x903), g(CUIRASS)),
+    ];
+    rt.restore(&snap);
+    for n in [0x900, 0x901, 0x902] {
+        assert!(rt.created_item(made(n)).is_none(), "{n:#x}");
+        assert_eq!(rt.base_item(made(n)), made(n));
+    }
+    assert_eq!(rt.base_item(made(0x903)), g(CUIRASS));
 }

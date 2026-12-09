@@ -1197,6 +1197,7 @@ fn crafting_round_trips() {
     let c = back.runtime.crafting;
     assert!(c.known_effects.is_empty() && c.known_enchantments.is_empty());
     assert!(c.potions.is_empty(), "its only effect is gone");
+    assert!(c.enchantments.is_empty(), "its only effect is gone");
     assert!(c.items.is_empty(), "its base is gone");
     assert!(c.tempered.is_empty());
     assert!(report.dropped_forms > 0);

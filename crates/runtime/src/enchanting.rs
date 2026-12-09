@@ -38,10 +38,12 @@
 //! costs
 //!
 //! ```text
-//! 3 × (base cost × magnitude / max)^1.1 × (1 − √(skill / 200))
+//! 3 × base cost × (magnitude × duration / 10)^1.1 × (1 − √(skill / 200))
 //! ```
 //!
-//! summed over the effects. A gem whose charge does not pay one hit
+//! (the effect's cost, [`crate::magic`], at the record's magnitude times
+//! the share chosen: the perks raise the strength, not the cost) summed
+//! over the effects. A gem whose charge does not pay one hit
 //! cannot be used. The gem is used up, or a reusable one (Azura's Star)
 //! empties. Experience: 1 per item.
 //! TODO(unverified): the value of an enchanted item, here the base's
@@ -65,7 +67,9 @@
 //! entry per filled gem, with the improvements
 //! ([`crate::crafting`]), so that a filled gem moves, is saved and is
 //! used up the same way. A gem filled in the load order (`SoulGemPettyFilled`)
-//! holds its record's soul.
+//! holds its record's soul. A body gives one soul: two Soul Trap
+//! effects at its death fill one gem (it is free again if it lives
+//! again).
 //! TODO(unverified): that a creature's soul goes to a black soul gem
 //! only when no other fits.
 
@@ -95,11 +99,12 @@ pub fn skill_mult(skill: f32) -> f32 {
     1.0 + s * (s - 0.14) / 3.4
 }
 
-/// What a hit costs of an enchanted weapon's charge, for an effect worth
-/// `base_cost` at its maximum, at `share` of it, with `skill`.
-pub fn charge_per_use(base_cost: f32, share: f32, skill: f32) -> f32 {
+/// What a hit costs of an enchanted weapon's charge, for an effect
+/// costing `cost` at the share chosen (its `^1.1` already in), with
+/// `skill`.
+pub fn charge_per_use(cost: f32, skill: f32) -> f32 {
     let skill = skill.clamp(0.0, 199.0);
-    3.0 * (base_cost.max(0.0) * share.clamp(0.0, 1.0)).powf(1.1) * (1.0 - (skill / 200.0).sqrt())
+    3.0 * cost.max(0.0) * (1.0 - (skill / 200.0).sqrt())
 }
 
 /// Why something cannot be enchanted or disenchanted.
@@ -352,8 +357,14 @@ impl State {
                     max
                 };
                 if weapon {
+                    // The record's magnitude at the share chosen: the
+                    // perks raise the strength, not the cost.
                     let r = if max > 0.0 { magnitude / max } else { 1.0 };
-                    cost += charge_per_use(x.cost(false), r, skill);
+                    let chosen = ItemEffect {
+                        magnitude: x.magnitude * r,
+                        ..x.clone()
+                    };
+                    cost += charge_per_use(chosen.cost(false), skill);
                 }
                 effects.push(CreatedEffect {
                     effect: x.def.id,
@@ -577,8 +588,12 @@ impl State {
     }
 
     /// `Actor.TrapSoul`: `caster` traps the soul of `victim` in the
-    /// smallest empty gem it carries that holds it; whether one did.
+    /// smallest empty gem it carries that holds it; whether one did. A
+    /// body gives one soul: once trapped, no other gem takes it.
     pub fn trap_soul(&mut self, caster: GlobalFormId, victim: GlobalFormId) -> bool {
+        if self.crafting.souls_taken.contains(&victim) {
+            return false;
+        }
         let (size, black) = self.soul_of(victim);
         let inv = self.inventory(caster);
         let mut best: Option<(bool, u8, SoulGem)> = None;
@@ -601,6 +616,11 @@ impl State {
             return false;
         };
         self.add_temper(caster, gem.id, u16::from(size));
+        let taken = &mut self.crafting.souls_taken;
+        if taken.len() >= MAX_CREATED {
+            taken.pop_first();
+        }
+        taken.insert(victim);
         if caster == self.player {
             self.crafting_event(CraftingEvent::SoulCaptured { gem: gem.id });
         }
@@ -682,11 +702,10 @@ mod tests {
     fn skill_multiplier_and_charge_cost_follow_uesp() {
         assert!((skill_mult(100.0) - 1.2529).abs() < 1e-3);
         assert!((skill_mult(15.0) - 1.0003).abs() < 1e-3);
-        let low = charge_per_use(10.0, 1.0, 15.0);
-        let high = charge_per_use(10.0, 1.0, 100.0);
-        assert!((low - 3.0 * 10f32.powf(1.1) * (1.0 - 0.075f32.sqrt())).abs() < 1e-3);
+        let low = charge_per_use(10.0, 15.0);
+        let high = charge_per_use(10.0, 100.0);
+        assert!((low - 3.0 * 10.0 * (1.0 - 0.075f32.sqrt())).abs() < 1e-3);
         assert!(high < low);
-        assert!(charge_per_use(10.0, 0.5, 15.0) < low);
-        assert!(charge_per_use(10.0, 1.0, 500.0) > 0.0, "clamped below 200");
+        assert!(charge_per_use(10.0, 500.0) > 0.0, "clamped below 200");
     }
 }

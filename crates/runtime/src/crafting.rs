@@ -26,10 +26,12 @@
 //! An improved (tempered) weapon or armor keeps its form; the quality
 //! level ([`crate::smithing`]) is kept by holder and form, one entry per
 //! improved item. The ones not improved go first when some of a stack
-//! leave (taken, sold, dropped, moved to a container: then the
-//! improvement goes with them); the best is the one worn.
+//! leave. Moved to another holder (sold, bought, given, put in a
+//! container, pickpocketed) the improvement goes with them; otherwise
+//! (dropped in the world, removed by a script, used up) it is lost.
+//! The stack shows its best.
 //! TODO(unverified): the game keeps each improved item apart in the
-//! inventory; here a stack shows its best.
+//! inventory, and a dropped one keeps its improvement on the reference.
 //!
 //! A soul trapped in an empty soul gem is kept the same way, its soul
 //! size (1 petty .. 5 grand) as the level ([`crate::enchanting`]):
@@ -294,6 +296,9 @@ pub(crate) struct CraftingData {
     /// with them by `transfer`).
     pub(crate) popped: Vec<u16>,
     pub(crate) worn: BTreeMap<GlobalFormId, Vec<GlobalFormId>>,
+    /// The dead whose soul was trapped: one body gives one soul (until
+    /// it lives again).
+    pub(crate) souls_taken: BTreeSet<GlobalFormId>,
     /// What a crafting perk entry point is asked about now.
     pub(crate) ep: Option<Crafting>,
     events: Vec<CraftingEvent>,
@@ -320,6 +325,9 @@ impl CraftingData {
             // Within a call.
             popped: _,
             worn,
+            // TODO(unverified): not saved; a body trapped before a load
+            // can be trapped again after it.
+            souls_taken: _,
             ep: _,
             // Messages of the frame the save was made in are not replayed.
             events: _,
@@ -358,7 +366,14 @@ impl State {
         c.known_enchantments = s.known_enchantments.iter().copied().collect();
         c.potions = s.potions.iter().map(|p| (p.id, p.clone())).collect();
         c.enchantments = s.enchantments.iter().map(|e| (e.id, e.clone())).collect();
-        c.items = s.items.iter().map(|i| (i.id, i.clone())).collect();
+        // An item is made from a record of the load order, never from
+        // another made form.
+        c.items = s
+            .items
+            .iter()
+            .filter(|i| i.base.plugin_index() != crate::conditions::CREATED_PLUGIN)
+            .map(|i| (i.id, i.clone()))
+            .collect();
         c.tempered = s
             .tempered
             .iter()
@@ -366,6 +381,7 @@ impl State {
             .collect();
         c.worn = s.worn.iter().cloned().collect();
         c.popped.clear();
+        c.souls_taken.clear();
         c.ep = None;
         c.events.clear();
         c.revision += 1;

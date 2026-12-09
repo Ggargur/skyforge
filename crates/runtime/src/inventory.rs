@@ -268,7 +268,8 @@ impl State {
 
     /// Takes up to `count` of `form` from `holder`, the ones not stolen
     /// first; returns how many were taken and how many of those were
-    /// stolen. Scripts are told.
+    /// stolen. Scripts are told; the last one gone, its worn
+    /// enchantment leaves the holder.
     pub fn take(
         &mut self,
         holder: GlobalFormId,
@@ -330,6 +331,9 @@ impl State {
                 item_ref: how.item_ref,
                 dest: how.other,
             });
+            if unequipped {
+                self.sync_worn_enchantments(holder);
+            }
         }
         (taken, stolen_taken)
     }
