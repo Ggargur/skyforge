@@ -135,6 +135,12 @@ charge.
 
 A poison put on a weapon lands with its next hit, once.
 
+Potions and poisons made by alchemy, and enchantments and enchanted items made
+at the enchanter, are made forms. They are cast, worn, drunk and charged like
+any other. The player can recharge a weapon with a soul gem, and trap a soul
+with Soul Trap, including through the vanilla `magicSoulTrapFXScript` and the
+`TrapSoul` native. See [Crafting](crafting.md#enchanting).
+
 ## NPCs
 
 An NPC that knows a spell restoring its own health casts it below half its

@@ -208,7 +208,14 @@ Using an item:
   rules of [Combat](combat.md);
 - `EquipItem` on a potion or food from a script drinks or eats it;
 - potions and food are drunk or eaten: their effects go on the player;
-- a poison goes on the weapon in hand.
+- a poison goes on the weapon in hand;
+- an ingredient is eaten: its first effect, and the effects it shows are
+  learned ([Crafting](crafting.md#alchemy)).
+
+Improved items show their quality ("Iron Sword (Fine)") with the bonus and
+value. Potions and items made at play show the names crafting gives them, and
+a soul gem holding a trapped soul shows the soul
+([Crafting](crafting.md).
 
 The container menu lists the container's items (red when taking them is
 stealing) above the player's.
@@ -296,9 +303,10 @@ references and the dropped stacks ([Saves](saves.md)).
   message when the player cannot afford an item.
 - Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
   core's turn, guards' crime alert, the player's level, sleeping NPCs.
-- Crafting.
+- The crafting menu at the benches (#155); the rules and saves are done
+  ([Crafting](crafting.md)).
 - The book menu: reading a book picks it up.
-- Torches, ingredients and scrolls from the menu.
+- Torches and scrolls from the menu.
 - Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
   item is dropped. When its items leave another way (moved to a container,

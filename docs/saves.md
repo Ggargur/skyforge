@@ -51,6 +51,11 @@ dropped and reported.
   counts from it) and the player's experience towards each skill's next
   level (section `BRTR`); a save without it fills every vendor chest
   afresh and has no experience; see [Items](items.md#barter);
+- crafting: the effects known of each ingredient, the enchantments known,
+  the potions, enchantments and items made, the improvements and trapped
+  souls of each stack, and the enchantments worn apparel applied (section
+  `CRFT`); a save without it knows nothing; see
+  [Crafting](crafting.md#saves);
 - thievery: the strain on the lockpick in hand, the locks picked (each
   gives its experience once) and the victims that caught the player
   pickpocketing, with the day (section `THIF`); a save without it has a
