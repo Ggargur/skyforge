@@ -310,6 +310,11 @@ struct Args {
     /// How far from the actor `--act N:meet` puts the player, in units.
     #[arg(long, default_value_t = 200.0)]
     meet_distance: f32,
+    /// Have `--act N:meet`, `provoke` and `behind` pick this actor (a
+    /// placed reference, its form id in hex) instead of the nearest armed
+    /// one.
+    #[arg(long, value_parser = parse_hex)]
+    meet_ref: Option<u32>,
     /// Write the presented frames with these numbers to `--screenshot`
     /// (with more than one, the frame number goes into the file name).
     #[arg(long, requires = "screenshot", num_args = 1..)]
@@ -656,6 +661,8 @@ struct App {
     act_script: Vec<(u64, Act)>,
     /// `--meet-distance`.
     meet_distance: f32,
+    /// `--meet-ref`.
+    meet_ref: Option<GlobalFormId>,
     /// `--give` and `--equip`, until the scripts run.
     gifts: Option<Gifts>,
     /// Trespass, alarms and arrests.
@@ -1896,6 +1903,7 @@ impl App {
                         .actors()
                         .iter()
                         .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+                        .filter(|a| self.meet_ref.is_none_or(|r| r == a.reference))
                         .map(|a| {
                             // The armed before the rest (horses, chickens).
                             let armed = ai
@@ -1907,9 +1915,20 @@ impl App {
                         })
                         .min_by(|a, b| a.2.cmp(&b.2).then(a.1.total_cmp(&b.1)))
                         .map(|(id, d, _)| (id, d));
+                    // `--meet-ref` names one to meet even dead: its corpse.
+                    let nearest = nearest.or_else(|| {
+                        let r = self.meet_ref.filter(|_| act == Act::Meet)?;
+                        let at = self.rig.as_ref()?.corpse_at(r)?;
+                        Some((r, at.distance(player)))
+                    });
                     match nearest {
                         Some((id, d)) if act == Act::Meet => {
-                            let Some(at) = ai.driver.ai.actor(id).map(|a| a.feet()) else {
+                            // A corpse lies where its ragdoll fell.
+                            let corpse = self.rig.as_ref().and_then(|r| r.corpse_at(id));
+                            let Some(at) = corpse
+                                .map(|p| Vec3::new(p.x, p.y, p.z - 10.0))
+                                .or_else(|| ai.driver.ai.actor(id).map(|a| a.feet()))
+                            else {
                                 continue;
                             };
                             let toward = (player - at).truncate().normalize_or(glam::Vec2::X);
@@ -1941,8 +1960,21 @@ impl App {
                             }
                             self.camera.position = feet + Vec3::Z * (EYE_HEIGHT + 8.0);
                             self.camera.yaw = (-away.y).atan2(-away.x);
-                            self.camera.pitch = 0.0;
-                            eprintln!("meet: {:08x}", id.local_id());
+                            // Looking down at a corpse.
+                            self.camera.pitch = if corpse.is_some() {
+                                -(EYE_HEIGHT + 8.0).atan2(reach)
+                            } else {
+                                0.0
+                            };
+                            eprintln!(
+                                "meet: {:08x}{}",
+                                id.local_id(),
+                                if corpse.is_some() {
+                                    " (its corpse)"
+                                } else {
+                                    ""
+                                }
+                            );
                         }
                         Some((id, d)) => {
                             ai.driver.combat.start(id, me);
@@ -1971,6 +2003,7 @@ impl App {
                         .actors()
                         .iter()
                         .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+                        .filter(|a| self.meet_ref.is_none_or(|r| r == a.reference))
                         .map(|a| {
                             let armed = ai
                                 .driver
@@ -3944,6 +3977,9 @@ fn main() -> Result<()> {
         acts: Vec::new(),
         act_script: args.act,
         meet_distance: args.meet_distance,
+        meet_ref: args
+            .meet_ref
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
         gifts: Some(Gifts {
             give: args.give,
             equip: args.equip,
