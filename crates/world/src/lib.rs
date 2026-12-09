@@ -34,6 +34,8 @@
 
 pub mod actor_stats;
 pub mod actors;
+#[cfg(any(test, feature = "testutil"))]
+pub mod barter_fixture;
 mod cells;
 mod error;
 mod exterior;

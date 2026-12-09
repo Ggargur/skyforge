@@ -336,6 +336,7 @@
 mod activation;
 pub mod actor_values;
 mod actors;
+pub mod barter;
 mod conditions;
 pub mod crime;
 pub mod dialogue;

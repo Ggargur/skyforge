@@ -243,6 +243,8 @@ pub struct RuntimeSnapshot {
     pub magic: crate::magic::MagicSnapshot,
     /// The player's bounties and the crimes behind them.
     pub crime: crate::crime::CrimeSnapshot,
+    /// Vendor chests' fill days and the player's skill experience.
+    pub barter: crate::barter::BarterSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -428,7 +430,9 @@ impl Runtime {
             // (the perks themselves are saved with the actors).
             perks: _,
             crime,
+            barter,
         } = &mut *guard;
+        let barter = barter.snapshot();
         let magic = magic.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
@@ -710,6 +714,7 @@ impl Runtime {
             items,
             magic,
             crime,
+            barter,
         }
     }
 
@@ -957,6 +962,7 @@ impl Runtime {
 
         st.restore_magic(&snap.magic);
         st.restore_crime(&snap.crime);
+        st.restore_barter(&snap.barter);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();

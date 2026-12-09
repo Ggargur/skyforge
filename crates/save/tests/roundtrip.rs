@@ -1044,3 +1044,50 @@ fn perks_and_crime_round_trip() {
     assert!(copy.actor_perks(player).is_empty());
     assert!(copy.bounties().is_empty());
 }
+
+/// When each vendor chest was last filled and the player's skill
+/// experience survive a save; a save from before the section loads
+/// with every chest to fill and no experience, one with two of it is
+/// refused.
+#[test]
+fn barter_state_round_trips() {
+    use sky_runtime::barter::SPEECH;
+    use sky_world::barter_fixture::*;
+    let world = world_of(vec![("Barter.esm", barter_plugin())]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        rt.add_to_faction(bid(MERCHANT_REF), bid(MERCHANT_FACTION));
+        rt
+    };
+    let mut rt = fresh();
+    let player = rt.player();
+    let vendor = rt.vendor_of(bid(MERCHANT_REF)).expect("a vendor");
+    rt.advance_time(Duration::ZERO, false, 12.0);
+    rt.stock_vendor(&vendor);
+    rt.advance_skill(player, SPEECH, 50.0);
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+    };
+    assert_eq!(save.runtime.barter.restocked, [(bid(MERCHANT_CHEST), 0.5)]);
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert!(back.runtime == save.runtime, "the runtime differs");
+    assert_eq!(report.dropped_forms, 0);
+    let mut copy = fresh();
+    copy.restore(&back.runtime);
+    assert_eq!(copy.skill_xp(SPEECH), rt.skill_xp(SPEECH));
+
+    let names = ["Barter.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"BRTR"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.barter, Default::default());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"BRTR", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
