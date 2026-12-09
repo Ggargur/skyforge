@@ -174,7 +174,7 @@ Items can be placed on the victim the same way (reverse pickpocketing).
 | Perk | Entry point | Effect |
 |---|---|---|
 | Light Fingers (1 to 5) | Mod Pickpocket Chance | +20 to +100 |
-| Night Thief | Mod Pickpocket Chance | +25 when the victim sleeps; not applied yet: no actor is put to sleep by the game (#150) |
+| Night Thief | Mod Pickpocket Chance | +25 when the victim sleeps (lies on a bed's or bedroll's marker) |
 | Cutpurse | Mod Pickpocket Chance | +50 for gold |
 | Keymaster | Mod Pickpocket Chance | 100 for keys |
 | Misdirection | Can Pickpocket Equipped Item | Worn weapons |

@@ -76,6 +76,11 @@ census of vanilla markers and are unverified against the original.
 - how far the actor is in sitting down (`GetSitting`, or `GetSleeping` for
   beds).
 
+Outside the idle tree (dialogue, perks such as Night Thief) the runtime
+answers `GetSleeping` from the AI: an actor lying on a bed's or bedroll's
+marker sleeps (3), any other is awake (0). The other furniture functions
+are still unknown there (#150).
+
 In the Bannered Mare this picks:
 
 | Furniture | Enter |

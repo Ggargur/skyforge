@@ -12,7 +12,7 @@
 //! never runs (the conditions cannot be evaluated), so actors fall back to
 //! their unconditional packages until scripts are up.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
@@ -953,6 +953,8 @@ pub struct AiDriver {
     idles: Option<Arc<IdleTree>>,
     /// The loaded cells' inner doors and the ones actors opened.
     door_use: DoorUse,
+    /// The actors the runtime was told sleep ([`AiDriver::tell_sleepers`]).
+    sleepers: HashSet<GlobalFormId>,
 }
 
 impl AiDriver {
@@ -971,6 +973,7 @@ impl AiDriver {
             combat: crate::combat::Combat::default(),
             idles: None,
             door_use: DoorUse::default(),
+            sleepers: HashSet::new(),
         }
     }
 
@@ -1168,6 +1171,7 @@ impl AiDriver {
         );
         self.animate(f.dt, f.player, runtime.as_deref());
         if let Some(rt) = runtime {
+            self.tell_sleepers(rt);
             send_package_events(rt, &events);
             self.combat.resolve(
                 &self.ai,
@@ -1181,6 +1185,28 @@ impl AiDriver {
             self.combat.send_pending(&mut self.animators);
         }
         (events, stats)
+    }
+
+    /// Tells the runtime which actors sleep (`GetSleeping` in dialogue and
+    /// perk conditions, Night Thief): those lying on a bed's or bedroll's
+    /// marker. An actor that got up or is no longer run wakes (#150).
+    pub fn tell_sleepers(&mut self, rt: &mut Runtime) {
+        let now: HashSet<GlobalFormId> = self
+            .ai
+            .actors()
+            .iter()
+            .filter(|a| a.pose().is_some_and(|p| p.0 == MarkerUse::Sleep))
+            .map(|a| a.reference)
+            .collect();
+        for &a in self.sleepers.difference(&now) {
+            rt.set_sleeping(a, false);
+        }
+        // Every tick, not only on a change: a loaded save starts the
+        // runtime over.
+        for &a in &now {
+            rt.set_sleeping(a, true);
+        }
+        self.sleepers = now;
     }
 
     /// Opens the inner doors walking actors are about to go through and

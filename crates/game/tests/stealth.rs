@@ -777,3 +777,67 @@ fn a_sneak_attack_that_kills_unseen_costs_nothing() {
     a.run(2.0);
     assert_eq!(a.rt.crime_gold(faction), bounty(0, 0));
 }
+
+/// #150: an actor lying in a bed sleeps for the runtime (`GetSleeping`,
+/// Night Thief), and wakes when it gets up.
+#[test]
+fn an_actor_in_bed_sleeps_for_the_runtime() {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat, Side};
+    use sky_ai::procedure::Order;
+    let mut a = arena(Vec3::new(300.0, 0.0, 0.0), PI);
+    let bed = GlobalFormId::new(1, 0xBED);
+    let marker = Marker::new(
+        Vec3::new(300.0, 100.0, 0.0),
+        0.0,
+        MarkerUse::Sleep,
+        Side::Left,
+    );
+    a.driver.ai.teleport(a.npc, marker.entry);
+    a.driver.ai.furniture.set_cell(
+        fx::gid(fx::INN),
+        vec![Furniture {
+            reference: bed,
+            markers: vec![marker],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    assert!(!a.rt.is_sleeping(a.npc));
+    let seat = Seat {
+        furniture: bed,
+        marker: 0,
+    };
+    // Ticked without the runtime (whose fights would take the order
+    // back), then told to it as a tick with the runtime does.
+    let ready = |_: Vec3| true;
+    let tick = |a: &mut Arena, order: Order| {
+        a.driver.ai.set_combat(a.npc, Some(order));
+        for _ in 0..30 {
+            a.driver.tick(AiFrame {
+                world: &a.world,
+                runtime: None,
+                collision: None,
+                player: a.player,
+                dt: DT,
+                time: GameTime::from_days_since_start(0.5),
+                ground_ready: &ready,
+                ways: None,
+            });
+        }
+        a.driver.tell_sleepers(&mut a.rt);
+    };
+    tick(&mut a, Order::Use(seat));
+    let npc = a.driver.ai.actor(a.npc).expect("actor");
+    assert_eq!(npc.using(), Some(seat));
+    assert!(a.rt.is_sleeping(a.npc), "lying in bed");
+    tick(&mut a, Order::Stand);
+    assert!(a.driver.ai.actor(a.npc).expect("actor").pose().is_none());
+    assert!(!a.rt.is_sleeping(a.npc), "got up");
+    // Gone from the AI: awake for the runtime too.
+    tick(&mut a, Order::Use(seat));
+    assert!(a.rt.is_sleeping(a.npc));
+    a.driver.remove_actor(a.npc);
+    a.driver.tell_sleepers(&mut a.rt);
+    assert!(!a.rt.is_sleeping(a.npc), "unloaded");
+}
