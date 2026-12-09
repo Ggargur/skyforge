@@ -381,3 +381,90 @@ fn typed_decode_dispatches_sound_records() {
     let b = rec(b"MUSC", &[sub(b"EDID", &zs("X"))]);
     assert!(matches!(decode(b, false), Ok(Some(Typed::Musc(_)))));
 }
+
+#[test]
+fn havok_material_ids_are_the_crc_of_the_lowercase_material_name() {
+    // nif.xml's SkyrimHavokMaterial values.
+    assert_eq!(havok_material_id("Broken Stone"), 131_151_687);
+    assert_eq!(havok_material_id("Stone"), 3_741_512_247);
+    assert_eq!(havok_material_id("Grass"), 1_848_600_814);
+    assert_eq!(havok_material_id("MaterialBlade1HandSmall"), 2_617_944_780);
+}
+
+#[test]
+fn matt_has_its_name_parent_and_impacts() {
+    let b = rec(
+        b"MATT",
+        &[
+            sub(b"EDID", &zs("MaterialStairsStone")),
+            sub(b"PNAM", &u32s(&[0x12F34])),
+            sub(b"MNAM", &zs("StairsStone")),
+            sub(
+                b"CNAM",
+                &[0, 0, 0x80, 0x3f, 0, 0, 0x80, 0x3f, 0, 0, 0x80, 0x3f],
+            ),
+            sub(b"BNAM", &(-1.0f32).to_le_bytes()),
+            sub(b"FNAM", &u32s(&[MATT_STAIR_MATERIAL])),
+            sub(b"HNAM", &u32s(&[0x5A286])),
+        ],
+    );
+    let m = Matt::decode(b, false).unwrap();
+    assert_eq!(m.parent, Some(FormRef(0x12F34)));
+    assert_eq!(m.name.as_deref(), Some("StairsStone"));
+    assert_eq!(m.color, Some([1.0; 3]));
+    assert_eq!(m.flags, Some(MATT_STAIR_MATERIAL));
+    assert_eq!(m.impacts, Some(FormRef(0x5A286)));
+    round_trips(&m, b);
+}
+
+#[test]
+fn revb_reads_its_i3dl2_parameters() {
+    // IntRoomStoneLargeReverb.
+    let data = [
+        0x3d, 0x0b, 0xb2, 0x0b, 0xfd, 0xfc, 0xf9, 0x00, 0x64, 0x23, 0x2f, 0x53, 0x53, 0x00,
+    ];
+    let b = rec(
+        b"REVB",
+        &[
+            sub(b"EDID", &zs("IntRoomStoneLargeReverb")),
+            sub(b"DATA", &data),
+        ],
+    );
+    let r = Revb::decode(b, false).unwrap();
+    let d = r.data.unwrap();
+    assert_eq!((d.decay_time, d.hf_reference), (2877, 2994));
+    assert_eq!(
+        (d.room_filter, d.room_hf_filter, d.reflections, d.reverb_amp),
+        (-3, -4, -7, 0)
+    );
+    assert_eq!(
+        (d.decay_hf_ratio, d.reflect_delay, d.reverb_delay),
+        (100, 35, 47)
+    );
+    assert_eq!((d.diffusion, d.density), (83, 83));
+    round_trips(&r, b);
+}
+
+#[test]
+fn dobj_maps_keys_to_forms() {
+    let mut dnam = Vec::new();
+    for (k, f) in [(b"BTMS", 0x3418Eu32), (b"MORP", 0), (b"DLMT", 0x12F38)] {
+        dnam.extend(k);
+        dnam.extend(f.to_le_bytes());
+    }
+    let b = rec(
+        b"DOBJ",
+        &[
+            sub(b"EDID", &zs("DefaultObjectManager")),
+            sub(b"DNAM", &dnam),
+        ],
+    );
+    let d = crate::Dobj::decode(b, false).unwrap();
+    assert_eq!(d.objects.len(), 3);
+    assert_eq!(d.get(b"BTMS"), Some(FormRef(0x3418E)));
+    assert_eq!(d.get(b"DLMT"), Some(FormRef(0x12F38)));
+    // A null form is not set.
+    assert_eq!(d.get(b"MORP"), None);
+    assert_eq!(d.get(b"XXXX"), None);
+    round_trips(&d, b);
+}

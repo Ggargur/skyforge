@@ -88,7 +88,7 @@ pub use items::{
     Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
-pub use lists::{Flst, Lvli, Lvln};
+pub use lists::{Dobj, Flst, Lvli, Lvln};
 pub use location::Lctn;
 pub use magic::{CombatStyle, Csty, EffectItem, Ench, Mgef, Scrl, Spel};
 pub use model::world_model;
@@ -98,7 +98,9 @@ pub use perk::Perk;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
 pub use social::{Fact, Rela};
-pub use sound::{Aspc, Fstp, Fsts, Ipct, Ipds, Musc, Must, Regn, Snct, Sndr, Sopm, Soun};
+pub use sound::{
+    Aspc, Fstp, Fsts, Ipct, Ipds, Matt, Musc, Must, Regn, Revb, Snct, Sndr, Sopm, Soun,
+};
 pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
 pub use water::Watr;
@@ -193,6 +195,9 @@ typed! {
     Fstp(Fstp) = b"FSTP",
     Ipds(Ipds) = b"IPDS",
     Ipct(Ipct) = b"IPCT",
+    Matt(Matt) = b"MATT",
+    Revb(Revb) = b"REVB",
+    Dobj(Dobj) = b"DOBJ",
     Dial(Dial) = b"DIAL",
     Info(Info) = b"INFO",
     Dlbr(Dlbr) = b"DLBR",
