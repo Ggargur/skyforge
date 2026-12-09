@@ -26,9 +26,24 @@ pub const INVOKE: &str = "__skyforge_invoke";
 pub const GET: &str = "__skyforge_get";
 pub const BOUNDS: &str = "__skyforge_bounds";
 pub const SET: &str = "__skyforge_set";
+/// The `ExternalInterface.call` name text fields translate `$` strings
+/// through ([`crate::translations`]); answered by the player's
+/// interface provider, never passed to the game.
+pub const TRANSLATE: &str = "__skyforge_tr";
+/// `_global` members holding the text field prototypes: the one with the
+/// player's own `text`/`htmlText` (see [`translation_hooks`]) and the
+/// movies' own.
+const NATIVE_PROTO: &str = "__skyforge_tf";
+const MOVIE_PROTO: &str = "__skyforge_tp";
 
 // Action codes (SWF spec chapter 5).
+const NOT: u8 = 0x12;
 const POP: u8 = 0x17;
+const SET_VARIABLE: u8 = 0x1d;
+const NEW_OBJECT: u8 = 0x40;
+const TYPE_OF: u8 = 0x44;
+const EQUALS2: u8 = 0x49;
+const JUMP_IF: u8 = 0x9d;
 const GET_VARIABLE: u8 = 0x1c;
 pub(crate) const SET_MEMBER: u8 = 0x4f;
 const DEFINE_LOCAL: u8 = 0x3c;
@@ -95,6 +110,13 @@ impl Asm {
         self.long_op(DEFINE_FUNCTION, &p);
         self.0.extend_from_slice(body);
         self
+    }
+
+    /// `If`: pops a condition and, when true, skips the next `skip`
+    /// bytes.
+    pub(crate) fn skip_if(&mut self, skip: usize) -> &mut Self {
+        let skip = i16::try_from(skip).expect("a short branch");
+        self.long_op(JUMP_IF, &skip.to_le_bytes())
     }
 
     /// `flash.external.ExternalInterface.addCallback(name, null, <fn on stack>)`.
@@ -204,6 +226,157 @@ fn text_field_extensions(a: &mut Asm) {
         .op(POP);
 }
 
+/// `var s = this.__proto__; this.__proto__ = _global.<NATIVE_PROTO>;`:
+/// the player's own `text`/`htmlText` answer for `this` until
+/// [`restore_proto`].
+fn swap_to_native_proto(a: &mut Asm) {
+    a.push_str("s");
+    this_member(a, "__proto__");
+    a.op(DEFINE_LOCAL);
+    a.var("this")
+        .push_str("__proto__")
+        .var("_global")
+        .push_str(NATIVE_PROTO)
+        .op(GET_MEMBER)
+        .op(SET_MEMBER);
+}
+
+/// `this.__proto__ = s;`
+fn restore_proto(a: &mut Asm) {
+    a.var("this").push_str("__proto__").var("s").op(SET_MEMBER);
+}
+
+/// The getter of `prop` over the player's own: `swap; var r =
+/// this[prop]; restore; return r;`.
+fn text_getter(prop: &str) -> Vec<u8> {
+    let mut a = Asm::default();
+    swap_to_native_proto(&mut a);
+    a.push_str("r");
+    this_member(&mut a, prop);
+    a.op(DEFINE_LOCAL);
+    restore_proto(&mut a);
+    a.var("r").op(RETURN);
+    a.0
+}
+
+/// The setter of `prop` over the player's own:
+///
+/// ```text
+/// if (typeof v == "string" && v.charAt(0) == "$" && !this.noTranslate)
+///     v = flash.external.ExternalInterface.call(TRANSLATE, v);
+/// swap; this[prop] = v; restore;
+/// ```
+fn text_setter(prop: &str) -> Vec<u8> {
+    // v = ExternalInterface.call(TRANSLATE, v)
+    let mut call = Asm::default();
+    call.push_str("v")
+        .var("v")
+        .push_str(TRANSLATE)
+        .push_int(2)
+        .var("flash")
+        .push_str("external")
+        .op(GET_MEMBER)
+        .push_str("ExternalInterface")
+        .op(GET_MEMBER)
+        .push_str("call")
+        .op(CALL_METHOD)
+        .op(SET_VARIABLE);
+    // if (this.noTranslate) skip the call
+    let mut no_translate = Asm::default();
+    this_member(&mut no_translate, "noTranslate");
+    no_translate.skip_if(call.0.len());
+    no_translate.0.extend_from_slice(&call.0);
+    // if (v.charAt(0) != "$") skip
+    let mut dollar = Asm::default();
+    dollar
+        .push_int(0)
+        .push_int(1)
+        .var("v")
+        .push_str("charAt")
+        .op(CALL_METHOD)
+        .push_str("$")
+        .op(EQUALS2)
+        .op(NOT)
+        .skip_if(no_translate.0.len());
+    dollar.0.extend_from_slice(&no_translate.0);
+    // if (typeof v != "string") skip
+    let mut a = Asm::default();
+    a.var("v")
+        .op(TYPE_OF)
+        .push_str("string")
+        .op(EQUALS2)
+        .op(NOT)
+        .skip_if(dollar.0.len());
+    a.0.extend_from_slice(&dollar.0);
+    swap_to_native_proto(&mut a);
+    a.var("this").push_str(prop).var("v").op(SET_MEMBER);
+    restore_proto(&mut a);
+    a.0
+}
+
+/// Scaleform translates a text field's text that starts with `$` when
+/// a script sets it (`text`, `htmlText`), unless the field's
+/// `noTranslate` is set. A Flash player does not, so `TextField`'s
+/// `text` and `htmlText` are wrapped:
+///
+/// - The player defines its own `text`/`htmlText` on a text field
+///   prototype the first time a `TextField` is made with it. Making one
+///   with a spare object as the prototype puts a copy of them there
+///   (`_global.__skyforge_tf`); making one with the real prototype puts
+///   them on it, so the wrappers below are not overwritten later.
+/// - The wrappers, set with `addProperty` on the real prototype,
+///   translate what is set through [`TRANSLATE`], then point the field's
+///   `__proto__` at the spare prototype for the moment the player's own
+///   property is read or written.
+fn translation_hooks(a: &mut Asm) {
+    let text_field_proto = |a: &mut Asm| {
+        a.var("TextField").push_str("prototype");
+    };
+    // _global.MOVIE_PROTO = TextField.prototype;
+    a.var("_global").push_str(MOVIE_PROTO);
+    text_field_proto(a);
+    a.op(GET_MEMBER).op(SET_MEMBER);
+    // _global.NATIVE_PROTO = new Object();
+    a.var("_global")
+        .push_str(NATIVE_PROTO)
+        .push_int(0)
+        .push_str("Object")
+        .op(NEW_OBJECT)
+        .op(SET_MEMBER);
+    // TextField.prototype = _global.NATIVE_PROTO; new TextField();
+    text_field_proto(a);
+    a.var("_global")
+        .push_str(NATIVE_PROTO)
+        .op(GET_MEMBER)
+        .op(SET_MEMBER)
+        .push_int(0)
+        .push_str("TextField")
+        .op(NEW_OBJECT)
+        .op(POP);
+    // TextField.prototype = _global.MOVIE_PROTO; new TextField();
+    text_field_proto(a);
+    a.var("_global")
+        .push_str(MOVIE_PROTO)
+        .op(GET_MEMBER)
+        .op(SET_MEMBER)
+        .push_int(0)
+        .push_str("TextField")
+        .op(NEW_OBJECT)
+        .op(POP);
+    for prop in ["text", "htmlText"] {
+        // TextField.prototype.addProperty(prop, getter, setter);
+        a.function(&["v"], &text_setter(prop))
+            .function(&[], &text_getter(prop))
+            .push_str(prop)
+            .push_int(3);
+        text_field_proto(a);
+        a.op(GET_MEMBER)
+            .push_str("addProperty")
+            .op(CALL_METHOD)
+            .op(POP);
+    }
+}
+
 /// Scaleform's per-controller focus groups on `Selection`, as one
 /// controller in group 0. `gfx.managers.FocusHandler` routes a key to the
 /// focused clip's `handleInput` through the group of the controller that
@@ -251,6 +424,7 @@ pub fn init_action_tag(movie: (i32, i32), safe: (i32, i32)) -> Vec<u8> {
     a.function(&["objPath", "member", "value"], &set_body())
         .add_callback(SET);
     text_field_extensions(&mut a);
+    translation_hooks(&mut a);
     selection_extensions(&mut a);
     a.0.push(0); // ActionEndFlag
     // The sprite id an init action is for: none in particular.

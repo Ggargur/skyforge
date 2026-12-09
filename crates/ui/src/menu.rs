@@ -32,6 +32,7 @@ pub use ruffle_core::external::Value;
 
 use crate::assets::UiAssets;
 use crate::patch::SwfFile;
+use crate::translations::Translations;
 use crate::{UiError, bridge};
 
 /// Frames a movie may take to read itself and its imports at load (each
@@ -133,10 +134,19 @@ pub enum UiMouse {
 
 type Shared<T> = Rc<RefCell<T>>;
 
-struct Calls(Shared<Vec<UiCall>>);
+/// The movie's calls to the game; [`bridge::TRANSLATE`] is answered
+/// here from the `$` string tables.
+struct Calls(Shared<Vec<UiCall>>, Arc<Translations>);
 
 impl ExternalInterfaceProvider for Calls {
     fn call_method(&self, _: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+        if name == bridge::TRANSLATE {
+            return match args.first() {
+                Some(Value::String(s)) => Value::String(self.1.text(s)),
+                Some(v) => v.clone(),
+                None => Value::Undefined,
+            };
+        }
         self.0.borrow_mut().push(UiCall {
             name: name.to_string(),
             args: args.to_vec(),
@@ -212,8 +222,11 @@ impl Navigator {
                 swf.replace_tag(i.tag, &lib.inline(&i.assets));
             }
         }
+        let translated = swf
+            .translate_texts(&self.assets.translations())
+            .unwrap_or(0);
         match swf.imports_last() {
-            Ok(moved) if moved || changed => swf.to_bytes(),
+            Ok(moved) if moved || changed || translated > 0 => swf.to_bytes(),
             _ => bytes,
         }
     }
@@ -404,6 +417,8 @@ impl Menu {
             .filter(|(url, _)| url.to_ascii_lowercase().ends_with("gfxfontlib.swf"))
             .flat_map(|(_, names)| names)
             .collect();
+        let translations = assets.translations();
+        swf.translate_texts(&translations)?;
         let safe = (SAFE_INSET.0 as i32, SAFE_INSET.1 as i32);
         swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);
@@ -422,8 +437,14 @@ impl Menu {
             .with_boxed_renderer(renderer)
             .with_navigator(navigator)
             .with_log(Log(Rc::clone(&log)))
-            .with_external_interface(Box::new(Calls(Rc::clone(&calls))))
-            .with_fs_commands(Box::new(Calls(Rc::clone(&calls))))
+            .with_external_interface(Box::new(Calls(
+                Rc::clone(&calls),
+                Arc::clone(&translations),
+            )))
+            .with_fs_commands(Box::new(Calls(
+                Rc::clone(&calls),
+                Arc::clone(&translations),
+            )))
             .with_letterbox(Letterbox::Off)
             .with_quality(StageQuality::High)
             .with_viewport_dimensions(size.0, size.1, 1.0)
@@ -763,6 +784,66 @@ mod tests {
         let mut m = synthetic(&code);
         assert_eq!(m.get("_root.sawGfx"), Value::Bool(true));
         assert_eq!(m.get("_root.sawWidth"), Value::Number(640.0));
+    }
+
+    #[test]
+    fn text_a_script_sets_is_translated_unless_the_field_says_not() {
+        // _root.createTextField("t", 1, 0, 0, 200, 20); and "u" at depth 2.
+        let mut code = Asm::default();
+        for (name, depth) in [("t", 1), ("u", 2)] {
+            code.push_int(20)
+                .push_int(200)
+                .push_int(0)
+                .push_int(0)
+                .push_int(depth)
+                .push_str(name)
+                .push_int(6)
+                .var("_root")
+                .push_str("createTextField")
+                .op(0x52)
+                .op(0x17);
+        }
+        // _root.u.noTranslate = true;
+        code.var("_root")
+            .push_str("u")
+            .op(GET_MEMBER)
+            .push_str("noTranslate")
+            .push_bool(true)
+            .op(SET_MEMBER);
+        let movie = {
+            let mut action = code.0.clone();
+            action.push(0);
+            build_movie(10, 640, 480, &[tag(TAG_DO_ACTION, &action)])
+        };
+        let assets = UiAssets::new(move |p| (p == "interface/test.swf").then(|| movie.clone()));
+        let mut t = Translations::default();
+        t.insert("$Gold", "Septims");
+        t.insert("$Pay{}", "Pay {} gold");
+        assert!(assets.set_translations(t));
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: 640,
+            height: 480,
+            scale_factor: 1.0,
+        });
+        let mut m =
+            Menu::load(assets, "interface/test.swf", Box::new(renderer), (640, 480)).expect("load");
+        m.set("_root.t.text", Value::String("$Gold".into()));
+        assert_eq!(m.get("_root.t.text"), Value::String("Septims".into()));
+        m.set("_root.t.text", Value::String("$Pay{12}".into()));
+        assert_eq!(m.get("_root.t.text"), Value::String("Pay 12 gold".into()));
+        m.set("_root.t.text", Value::String("$Unknown".into()));
+        assert_eq!(m.get("_root.t.text"), Value::String("$Unknown".into()));
+        m.set("_root.t.text", Value::Number(5.0));
+        assert_eq!(m.get("_root.t.text"), Value::String("5".into()));
+        m.set("_root.t.htmlText", Value::String("$Gold".into()));
+        assert_eq!(m.get("_root.t.text"), Value::String("Septims".into()));
+        m.set("_root.u.text", Value::String("$Gold".into()));
+        assert_eq!(m.get("_root.u.text"), Value::String("$Gold".into()));
+        // The field keeps its own prototype.
+        assert_eq!(m.get("_root.t.__proto__"), m.get("TextField.prototype"));
+        // The translation is answered, not passed to the game.
+        assert!(m.take_calls().is_empty());
+        assert!(!m.overran());
     }
 
     #[test]

@@ -593,3 +593,55 @@ fn the_dialogue_menu_lists_topics_and_reports_the_one_chosen() {
     let log = d.menu_mut().take_log();
     assert!(!log.iter().any(|l| l.contains("Error")), "{log:?}");
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_vanilla_menus_dollar_texts_are_translated() {
+    let a = assets();
+    let t = a.translations();
+    eprintln!("{} translations", t.len());
+    assert!(t.len() > 500, "{}", t.len());
+    assert_eq!(t.get("$Carry Weight"), Some("Carry Weight"));
+    let mut fields = 0;
+    let mut translated = 0;
+    let mut left = std::collections::BTreeSet::new();
+    for path in [
+        "interface/inventorymenu.swf",
+        "interface/containermenu.swf",
+        "interface/bartermenu.swf",
+        "interface/hudmenu.swf",
+        "interface/dialoguemenu.swf",
+        "interface/messagebox.swf",
+        "interface/inventory components/bottombar.swf",
+        "interface/inventory components/itemcard.swf",
+        "interface/inventory components/inventorylists.swf",
+    ] {
+        let Some(bytes) = a.read(path) else {
+            eprintln!("{path}: missing");
+            continue;
+        };
+        let mut swf = sky_ui::patch::SwfFile::parse(&bytes).expect("swf");
+        let before = swf.edit_texts().unwrap();
+        let n = swf.translate_texts(&t).unwrap();
+        let after = swf.edit_texts().unwrap();
+        let dollars = before.iter().filter(|s| s.contains('$')).count();
+        eprintln!(
+            "{path}: {} fields, {dollars} with $, {n} translated",
+            before.len()
+        );
+        fields += dollars;
+        translated += n;
+        for s in after {
+            // HTML font names (`face="$EverywhereFont"`) stay.
+            let plain: String = s
+                .split('<')
+                .map(|run| run.split_once('>').map_or(run, |(_, r)| r))
+                .collect();
+            if plain.trim_start().starts_with('$') {
+                left.insert(plain);
+            }
+        }
+    }
+    eprintln!("{translated} of {fields} translated; left: {left:?}");
+    assert!(translated > 0);
+}

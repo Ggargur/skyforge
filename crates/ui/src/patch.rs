@@ -19,6 +19,18 @@ const TAG_FILE_ATTRIBUTES: u16 = 69;
 const TAG_METADATA: u16 = 77;
 pub const TAG_IMPORT_ASSETS: u16 = 57;
 pub const TAG_IMPORT_ASSETS2: u16 = 71;
+pub const TAG_DEFINE_EDIT_TEXT: u16 = 37;
+
+/// `DefineEditText` flags (SWF spec, as the bytes read little-endian).
+mod edit_text {
+    pub const HAS_FONT: u16 = 1 << 0;
+    pub const HAS_MAX_LENGTH: u16 = 1 << 1;
+    pub const HAS_TEXT_COLOR: u16 = 1 << 2;
+    pub const HAS_TEXT: u16 = 1 << 7;
+    pub const HTML: u16 = 1 << 9;
+    pub const HAS_LAYOUT: u16 = 1 << 13;
+    pub const HAS_FONT_CLASS: u16 = 1 << 15;
+}
 
 /// A decompressed movie.
 #[derive(Debug, Clone, PartialEq)]
@@ -269,6 +281,39 @@ impl SwfFile {
         Ok(true)
     }
 
+    /// Translates the `$` strings of the movie's text fields
+    /// (`DefineEditText` initial text) with `t`; returns how many
+    /// changed. Text fields are definitions, which only the main timeline
+    /// holds. A field whose text is not UTF-8 is left alone.
+    pub fn translate_texts(&mut self, t: &crate::Translations) -> Result<usize, UiError> {
+        let tags = self.tags()?;
+        let mut changed = Vec::new();
+        for span in tags.iter().filter(|s| s.code == TAG_DEFINE_EDIT_TEXT) {
+            if let Some(data) = translate_edit_text(&self.body[span.data..span.end], t) {
+                changed.push((*span, tag(TAG_DEFINE_EDIT_TEXT, &data)));
+            }
+        }
+        // From the last, so the earlier spans stay valid.
+        for (span, new) in changed.iter().rev() {
+            self.replace_tag(*span, new);
+        }
+        Ok(changed.len())
+    }
+
+    /// The initial texts of the movie's text fields, in file order.
+    pub fn edit_texts(&self) -> Result<Vec<String>, UiError> {
+        Ok(self
+            .tags()?
+            .iter()
+            .filter(|s| s.code == TAG_DEFINE_EDIT_TEXT)
+            .filter_map(|s| {
+                let d = &self.body[s.data..s.end];
+                let (start, end, _) = edit_text_range(d)?;
+                Some(String::from_utf8_lossy(&d[start..end]).into_owned())
+            })
+            .collect())
+    }
+
     /// The movie as an uncompressed file.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.body.len() + 8);
@@ -278,6 +323,59 @@ impl SwfFile {
         out.extend_from_slice(&self.body);
         out
     }
+}
+
+/// Where a `DefineEditText` tag's data holds its initial text (start,
+/// end), and whether it is HTML; None without one, or when it does not
+/// parse.
+fn edit_text_range(d: &[u8]) -> Option<(usize, usize, bool)> {
+    use edit_text::*;
+    let mut pos = 2; // character id
+    // RECT: 5-bit field size, four fields, byte aligned.
+    let nbits = usize::from(*d.get(pos)? >> 3);
+    pos += (5 + 4 * nbits).div_ceil(8);
+    let flags = u16::from_le_bytes(d.get(pos..pos + 2)?.try_into().ok()?);
+    pos += 2;
+    if flags & HAS_TEXT == 0 {
+        return None;
+    }
+    let cstr_end = |from: usize| -> Option<usize> {
+        Some(from + d.get(from..)?.iter().position(|&b| b == 0)? + 1)
+    };
+    if flags & HAS_FONT != 0 {
+        pos += 2;
+    }
+    if flags & HAS_FONT_CLASS != 0 {
+        pos = cstr_end(pos)?;
+    }
+    if flags & (HAS_FONT | HAS_FONT_CLASS) != 0 {
+        pos += 2; // height
+    }
+    if flags & HAS_TEXT_COLOR != 0 {
+        pos += 4;
+    }
+    if flags & HAS_MAX_LENGTH != 0 {
+        pos += 2;
+    }
+    if flags & HAS_LAYOUT != 0 {
+        pos += 9;
+    }
+    let start = cstr_end(pos)?; // past the variable name
+    let end = d.get(start..)?.iter().position(|&b| b == 0)? + start;
+    Some((start, end, flags & HTML != 0))
+}
+
+/// A `DefineEditText` tag's data with its initial text translated; None
+/// when it has no `$` text the tables have, or does not parse.
+fn translate_edit_text(d: &[u8], t: &crate::Translations) -> Option<Vec<u8>> {
+    let (start, end, html) = edit_text_range(d)?;
+    let text = std::str::from_utf8(&d[start..end]).ok()?;
+    let new = t.translate_static(text, html)?;
+    let mut out = Vec::with_capacity(d.len() + new.len());
+    out.extend_from_slice(&d[..start]);
+    out.extend_from_slice(new.replace('\0', "").as_bytes());
+    out.extend_from_slice(&d[end..]);
+    Some(out)
 }
 
 /// A tag with the long header (always valid; short only fits < 63 bytes).
@@ -474,6 +572,66 @@ mod tests {
                     vec!["$B".to_string(), "$C".to_string()]
                 ),
             ]
+        );
+    }
+
+    /// `DefineEditText` data: id 7, an empty RECT, a font and a layout,
+    /// variable `v`, and `text` (HTML when `html`).
+    fn edit_text_tag(text: &str, html: bool) -> Vec<u8> {
+        use edit_text::*;
+        let mut d = 7u16.to_le_bytes().to_vec();
+        d.push(0); // RECT with 0-bit fields
+        let mut flags = HAS_TEXT | HAS_FONT | HAS_LAYOUT | HAS_TEXT_COLOR;
+        if html {
+            flags |= HTML;
+        }
+        d.extend_from_slice(&flags.to_le_bytes());
+        d.extend_from_slice(&3u16.to_le_bytes()); // font
+        d.extend_from_slice(&240u16.to_le_bytes()); // height
+        d.extend_from_slice(&[255, 255, 255, 255]); // colour
+        d.extend_from_slice(&[0; 9]); // layout
+        d.extend_from_slice(b"v\0");
+        d.extend_from_slice(text.as_bytes());
+        d.push(0);
+        d
+    }
+
+    #[test]
+    fn text_fields_get_their_dollar_text_translated() {
+        let mut t = crate::Translations::default();
+        t.insert("$Gold", "Septims");
+        let bytes = build_movie(
+            10,
+            8,
+            8,
+            &[
+                tag(TAG_DEFINE_EDIT_TEXT, &edit_text_tag("$Gold", false)),
+                tag(TAG_DEFINE_EDIT_TEXT, &edit_text_tag("Plain", false)),
+                tag(
+                    TAG_DEFINE_EDIT_TEXT,
+                    &edit_text_tag("<p><font face=\"$Font\">$Gold</font></p>", true),
+                ),
+            ],
+        );
+        let mut swf = SwfFile::parse(&bytes).unwrap();
+        assert_eq!(swf.translate_texts(&t).unwrap(), 2);
+        let texts: Vec<Vec<u8>> = swf
+            .tags()
+            .unwrap()
+            .iter()
+            .filter(|s| s.code == TAG_DEFINE_EDIT_TEXT)
+            .map(|s| swf.body[s.data..s.end].to_vec())
+            .collect();
+        assert_eq!(texts[0], edit_text_tag("Septims", false));
+        assert_eq!(texts[1], edit_text_tag("Plain", false));
+        assert_eq!(
+            texts[2],
+            edit_text_tag("<p><font face=\"$Font\">Septims</font></p>", true)
+        );
+        // Truncated tags are left alone.
+        assert_eq!(
+            translate_edit_text(&edit_text_tag("$Gold", false)[..8], &t),
+            None
         );
     }
 
