@@ -1,7 +1,8 @@
 //! Moving an actor along a path, and the clip blend that animates it.
 //!
 //! [`Mover`] follows a [`crate::navmesh::Path`]: it heads for the next
-//! corner, passes it when within [`CORNER_RADIUS`], and reports arrival
+//! corner, passes it when within [`CORNER_RADIUS`] in plan and
+//! [`CORNER_HEIGHT`] in height, and reports arrival
 //! within the goal tolerance; the facing turns toward the heading at
 //! [`TURN_RATE`]. An actor that makes less than [`STUCK_PROGRESS`] units of
 //! progress over [`STUCK_TIME`] seconds is stuck: the mover asks for a new
@@ -15,7 +16,7 @@
 //! `speed / its own speed`. The speed is smoothed over [`BLEND_TIME`].
 //!
 //! Unverified (the original drives this from its behavior graphs, #69):
-//! the turn rate, corner radius, stuck rule, the blend shape and time,
+//! the turn rate, corner radius and height, stuck rule, the blend shape and time,
 //! and taking the movement type's speeds as the speeds the clips were
 //! authored for.
 
@@ -28,6 +29,9 @@ use crate::navmesh::Path;
 pub const TURN_RATE: f32 = 4.7;
 /// A path corner counts as reached within this distance (game units).
 pub const CORNER_RADIUS: f32 = 24.0;
+/// ... and within this height of the feet: a corner on the floor above
+/// or below (a stair top over the actor's head) is not reached.
+pub const CORNER_HEIGHT: f32 = 64.0;
 /// Seconds over which progress is measured for the stuck rule.
 pub const STUCK_TIME: f32 = 2.0;
 /// Units of progress toward the next corner expected over [`STUCK_TIME`].
@@ -99,6 +103,11 @@ impl Mover {
         self.path.as_ref()
     }
 
+    /// The corner of the path the actor heads for.
+    pub fn next_corner(&self) -> Option<Vec3> {
+        self.path.as_ref()?.points.get(self.next).copied()
+    }
+
     /// Hands the mover a path (from a search for [`Steer::Repath`]).
     pub fn set_path(&mut self, path: Path) {
         self.path = Some(path);
@@ -135,7 +144,10 @@ impl Mover {
         // Pass the corners already reached.
         while let Some(c) = path.points.get(self.next) {
             let last = self.next + 1 == path.points.len();
-            if !last && flat(*c - at).length() <= CORNER_RADIUS {
+            if !last
+                && flat(*c - at).length() <= CORNER_RADIUS
+                && (c.z - at.z).abs() < CORNER_HEIGHT
+            {
                 self.next += 1;
                 self.window_start = f32::MAX;
             } else {
@@ -317,6 +329,20 @@ mod tests {
         assert_eq!(last, Steer::Stop);
         assert!(m.arrived());
         assert!(at.distance(goal) <= 16.0 + 2.0);
+    }
+
+    /// Issue #140: a corner on the floor above (the stair top) is not
+    /// passed by walking under it; the actor keeps heading for it.
+    #[test]
+    fn a_corner_above_is_not_passed_from_below() {
+        let mut m = Mover::new(Vec3::new(-300.0, 0.0, 300.0), Gait::Walk, 16.0);
+        m.set_path(path(&[[10.0, 0.0, 300.0], [-300.0, 0.0, 300.0]]));
+        // Right under the first corner, on the floor below.
+        m.steer(Vec3::new(12.0, 0.0, 34.0), 1.0 / 60.0);
+        assert_eq!(m.next_corner(), Some(Vec3::new(10.0, 0.0, 300.0)));
+        // On the floor above it passes as before.
+        m.steer(Vec3::new(12.0, 0.0, 300.0), 1.0 / 60.0);
+        assert_eq!(m.next_corner(), Some(Vec3::new(-300.0, 0.0, 300.0)));
     }
 
     /// A stall marks the mover stuck until a window of progress passes.

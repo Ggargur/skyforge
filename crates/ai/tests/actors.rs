@@ -603,6 +603,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
             reference: gid(0x300),
             markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            keywords: Vec::new(),
             wait: 0.0,
         }],
     );
@@ -739,6 +740,7 @@ fn a_held_actor_stands_still_until_let_go() {
             reference: gid(0x300),
             markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            keywords: Vec::new(),
             wait: 0.0,
         }],
     );
@@ -964,5 +966,75 @@ fn actors_meeting_in_a_narrow_corridor_squeeze_past() {
         near(1, Vec3::new(1100.0, 2400.0, 0.0)),
         "{:?}",
         ai.actors()[1].feet()
+    );
+}
+
+/// Issue #140: a capsule walks up steep stairs (the Bannered Mare's: 21
+/// units up every 16 along) to the landing at their top. The navmesh is a
+/// ramp over them, as the game's are.
+#[test]
+fn a_walking_capsule_climbs_steep_stairs() {
+    use rapier3d::prelude::SharedShape;
+    use sky_physics::units::to_havok;
+    const STEPS: u32 = 12;
+    const TREAD: f32 = 16.0;
+    const RISER: f32 = 21.0;
+    let foot = 1000.0;
+    let top = STEPS as f32 * RISER;
+    let landing = foot + STEPS as f32 * TREAD;
+    let mut mesh = floor_mesh(1, Vec3::ZERO, 30, |_, _| false);
+    for v in &mut mesh.vertices {
+        v.z = ((v.x - foot) / TREAD * RISER).clamp(0.0, top);
+    }
+    let mut nav = NavWorld::new();
+    nav.add(Arc::new(mesh));
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+    let block = |w: &mut CollisionWorld, x0: f32, x1: f32, z1: f32| {
+        let (half_x, half_z) = ((x1 - x0) / 2.0, z1 / 2.0 + 50.0);
+        w.insert_shape(
+            SharedShape::cuboid(to_havok(half_x), to_havok(300.0), to_havok(half_z)),
+            Vec3::new(x0 + half_x, 1500.0, z1 - half_z),
+        );
+    };
+    block(&mut world, 0.0, foot, 0.0);
+    for i in 0..STEPS {
+        let x = foot + i as f32 * TREAD;
+        block(&mut world, x, x + TREAD, (i + 1) as f32 * RISER);
+    }
+    block(&mut world, landing, 3000.0, top);
+    assert!(world.settle(std::time::Duration::from_secs(5)));
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(800.0, 1500.0, 0.0));
+    s.packages = Vec::new();
+    ai.add(s);
+    let goal = Vec3::new(landing + 300.0, 1500.0, top);
+    ai.detour(gid(0x50), Some(goal));
+    let ready = |_: Vec3| true;
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    for _ in 0..60 * 30 {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: GameTime::from_days_since_start(0.5),
+                nav: &nav,
+                collision: Some(&mut world),
+                player: Vec3::new(1000.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        if !ai.on_detour(gid(0x50)) {
+            break;
+        }
+    }
+    let a = &ai.actors()[0];
+    assert!(a.has_capsule());
+    assert!(
+        a.feet().distance(goal) < 64.0,
+        "stopped on the stairs at {}",
+        a.feet()
     );
 }
