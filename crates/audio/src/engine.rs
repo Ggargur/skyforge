@@ -19,8 +19,10 @@ use std::time::{Duration, Instant};
 
 use crate::clip::{Clip, Decoder, probe};
 use crate::mixer::{
-    Command, Listener, MixEvent, MixStats, Mixer, PlayParams, Source, StreamSource, VoiceId,
+    Command, Listener, LoopRegion, MixEvent, MixStats, Mixer, PlayParams, Source, StreamSource,
+    VoiceId,
 };
+use crate::reverb::ReverbParams;
 
 /// Reads a file by path (from the VFS); `None` when missing.
 pub type Reader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
@@ -113,8 +115,18 @@ enum Job {
     Stream {
         id: VoiceId,
         bytes: Arc<[u8]>,
-        looping: bool,
+        play: StreamPlay,
     },
+}
+
+/// Where a stream starts and what it loops.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StreamPlay {
+    /// The whole file, again and again.
+    looping: bool,
+    /// Seconds in.
+    start: f32,
+    region: Option<LoopRegion>,
 }
 
 /// What a loader sends back.
@@ -359,6 +371,11 @@ impl Engine {
         let _ = self.tx.send(Command::SetListener(listener));
     }
 
+    /// The room reverb voices send to (`None`: none, the tail fades).
+    pub fn set_reverb(&mut self, params: Option<ReverbParams>) {
+        let _ = self.tx.send(Command::SetReverb(params));
+    }
+
     pub fn set_category(&mut self, category: u32, volume: f32, paused: bool) {
         let _ = self.tx.send(Command::SetCategory {
             category,
@@ -424,7 +441,11 @@ impl Engine {
                         let job = Job::Stream {
                             id: p.id,
                             bytes: bytes.clone(),
-                            looping: p.params.looping,
+                            play: StreamPlay {
+                                looping: p.params.looping,
+                                start: p.params.start,
+                                region: p.params.loop_region,
+                            },
                         };
                         self.opening.insert(p.id, p);
                         if let Some(jobs) = &self.jobs {
@@ -548,9 +569,9 @@ fn loader(
                 .unwrap_or_else(|_| Loaded::Failed("the decoder panicked".into()));
                 Done::Loaded(path, r)
             }
-            Job::Stream { id, bytes, looping } => {
+            Job::Stream { id, bytes, play } => {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    spawn_stream(bytes, looping)
+                    spawn_stream(bytes, play)
                 }))
                 .unwrap_or_else(|_| Err("the decoder panicked".into()));
                 Done::Stream(id, r)
@@ -584,7 +605,7 @@ const STREAM_BLOCK: usize = 4096;
 const STREAM_AHEAD: usize = 8;
 
 /// Starts a decode thread for one voice; it ends when the voice is gone.
-fn spawn_stream(bytes: Arc<[u8]>, looping: bool) -> Result<StreamSource, String> {
+fn spawn_stream(bytes: Arc<[u8]>, play: StreamPlay) -> Result<StreamSource, String> {
     let mut dec = Decoder::open(bytes).map_err(|e| e.to_string())?;
     let (channels, rate) = (dec.channels(), dec.sample_rate());
     let (tx, rx) = sync_channel::<Vec<f32>>(STREAM_AHEAD);
@@ -597,16 +618,27 @@ fn spawn_stream(bytes: Arc<[u8]>, looping: bool) -> Result<StreamSource, String>
         }
         Err(_) => Vec::with_capacity(STREAM_BLOCK * channels * 2),
     };
+    let mut cursor = StreamCursor::new(play, rate);
     std::thread::Builder::new()
         .name("audio-stream".into())
         .spawn(move || {
             let mut block = Vec::with_capacity(STREAM_BLOCK * channels * 2);
-            let mut produced_any = false;
+            let mut decoded = Vec::with_capacity(STREAM_BLOCK * channels * 2);
             loop {
-                match dec.next_block(&mut block) {
-                    Ok(true) => produced_any = true,
-                    Ok(false) if looping && produced_any => dec.restart(),
-                    Ok(false) | Err(_) => break,
+                decoded.clear();
+                let more = match dec.next_block(&mut decoded) {
+                    Ok(m) => m,
+                    Err(_) => break,
+                };
+                match cursor.take(decoded.len() / channels, more) {
+                    Take::Frames(a, b) => {
+                        block.extend_from_slice(&decoded[a * channels..b * channels]);
+                    }
+                    Take::Jump(a, b) => {
+                        block.extend_from_slice(&decoded[a * channels..b * channels]);
+                        dec.restart();
+                    }
+                    Take::End => break,
                 }
                 if block.len() >= STREAM_BLOCK * channels {
                     let full = std::mem::replace(&mut block, fresh());
@@ -621,6 +653,79 @@ fn spawn_stream(bytes: Arc<[u8]>, looping: bool) -> Result<StreamSource, String>
         })
         .map_err(|e| e.to_string())?;
     Ok(StreamSource::new(rx, channels, rate).with_recycle(back))
+}
+
+/// What to keep of a decoded block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Take {
+    /// Frames `a..b` of the block.
+    Frames(usize, usize),
+    /// Frames `a..b`, then decode again from the file's start.
+    Jump(usize, usize),
+    /// Nothing more.
+    End,
+}
+
+/// Where a stream's decoder is in its file, and what of each block plays:
+/// it skips to the start, jumps back at a loop region's end and over the
+/// file's end when looping.
+#[derive(Debug, Clone)]
+struct StreamCursor {
+    /// Frame of the file the next block starts at.
+    at: usize,
+    /// Frames before this one are dropped.
+    skip_to: usize,
+    region: Option<(usize, usize, u32)>,
+    looping: bool,
+    produced_any: bool,
+}
+
+impl StreamCursor {
+    fn new(play: StreamPlay, rate: u32) -> StreamCursor {
+        let start = play.start.max(0.0);
+        StreamCursor {
+            at: 0,
+            skip_to: if start.is_finite() {
+                (start * rate as f32) as usize
+            } else {
+                0
+            },
+            region: play.region.and_then(|r| r.frames(rate)),
+            looping: play.looping,
+            produced_any: false,
+        }
+    }
+
+    /// A block of `n` frames came out (`more`: the file goes on).
+    fn take(&mut self, n: usize, more: bool) -> Take {
+        let begin = self.at;
+        let end = begin + n;
+        self.at = end;
+        let from = self.skip_to.saturating_sub(begin).min(n);
+        if let Some((b, e, left)) = &mut self.region
+            && *left > 0
+            && end >= *e
+            && begin < *e
+        {
+            *left -= 1;
+            self.skip_to = *b;
+            self.at = 0;
+            self.produced_any = true;
+            return Take::Jump(from.min(*e - begin), *e - begin);
+        }
+        if n == 0 && !more {
+            if self.looping && self.produced_any {
+                self.at = 0;
+                self.skip_to = 0;
+                return Take::Jump(0, 0);
+            }
+            return Take::End;
+        }
+        if from < n {
+            self.produced_any = true;
+        }
+        Take::Frames(from, n)
+    }
 }
 
 /// Block length of the null output.
@@ -911,5 +1016,70 @@ mod tests {
         assert!(done, "a 1 s clip finishes in real time");
         assert!(t.elapsed() >= Duration::from_millis(900));
         assert!(e.stats().mixed_frames >= 8000 * 9 / 10);
+    }
+
+    /// Plays a cursor over a file of `len` frames decoded `block` at a
+    /// time: the file frames that come out, in order (at most `cap`).
+    fn played(play: StreamPlay, rate: u32, len: usize, block: usize, cap: usize) -> Vec<usize> {
+        let mut c = StreamCursor::new(play, rate);
+        let mut pos = 0;
+        let mut out = Vec::new();
+        while out.len() < cap {
+            let n = block.min(len - pos);
+            let more = pos + n < len;
+            match c.take(n, more) {
+                Take::Frames(a, b) => {
+                    out.extend(pos + a..pos + b);
+                    pos += n;
+                }
+                Take::Jump(a, b) => {
+                    out.extend(pos + a..pos + b);
+                    pos = 0;
+                }
+                Take::End => break,
+            }
+        }
+        out.truncate(cap);
+        out
+    }
+
+    #[test]
+    fn a_stream_starts_late_and_loops_its_region() {
+        let plain = StreamPlay {
+            looping: false,
+            start: 0.0,
+            region: None,
+        };
+        assert_eq!(played(plain, 10, 10, 3, 100), (0..10).collect::<Vec<_>>());
+        let late = StreamPlay {
+            start: 0.45,
+            ..plain
+        };
+        assert_eq!(played(late, 10, 10, 3, 100), (4..10).collect::<Vec<_>>());
+        // Frames 2..6 twice more, then on.
+        let region = StreamPlay {
+            region: Some(LoopRegion {
+                begin: 0.2,
+                end: 0.6,
+                count: 2,
+            }),
+            ..plain
+        };
+        let want: Vec<usize> = (0..6).chain(2..6).chain(2..10).collect();
+        assert_eq!(played(region, 10, 10, 4, 100), want);
+        // The whole file, again and again.
+        let looping = StreamPlay {
+            looping: true,
+            ..plain
+        };
+        let want: Vec<usize> = (0..10).chain(0..10).chain(0..5).collect();
+        assert_eq!(played(looping, 10, 10, 3, 25), want);
+        // Starting past the end plays nothing, even looping.
+        let past = StreamPlay {
+            start: 5.0,
+            looping: true,
+            ..plain
+        };
+        assert!(played(past, 10, 10, 3, 100).is_empty());
     }
 }
