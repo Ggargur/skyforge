@@ -74,9 +74,11 @@ impl Scene {
             }
         }
         while let Some((key, mesh)) = self.terrain.queued.pop_front() {
+            // Hidden quadrants are not drawn: nothing to upload.
             let quads = mesh
                 .quads
                 .iter()
+                .filter(|q| !q.hidden)
                 .map(|q| {
                     let textures = quad_textures(&q.textures);
                     let bound = textures.iter().filter(|t| r.has_texture(t)).count();

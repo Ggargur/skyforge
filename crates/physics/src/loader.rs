@@ -45,6 +45,7 @@ pub(crate) enum Job {
         key: u64,
         origin: glam::Vec2,
         heights: Vec<f32>,
+        hidden: [bool; 4],
     },
 }
 
@@ -116,8 +117,9 @@ fn run(job: Job, source: &ModelSource, cache: &Cache, layers: Layers) -> Done {
             key,
             origin,
             heights,
+            hidden,
         } => {
-            let shape = std::panic::catch_unwind(|| terrain_shape(origin, &heights))
+            let shape = std::panic::catch_unwind(|| terrain_shape(origin, &heights, hidden))
                 .ok()
                 .flatten();
             Done::Terrain {

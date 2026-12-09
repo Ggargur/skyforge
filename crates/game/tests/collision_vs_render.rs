@@ -20,7 +20,7 @@ use std::time::Duration;
 use glam::{Mat4, Vec2, Vec3};
 use sky_game::adapt;
 use sky_game::exterior::{open_worldspace, terrain_input, terrain_key};
-use sky_game::physics::{collision_layers, terrain_heights, vfs_source};
+use sky_game::physics::{collision_layers, terrain_heights, terrain_hidden, vfs_source};
 use sky_physics::layers::layer;
 use sky_physics::{CollisionWorld, HAVOK_SCALE, HitSurface, Piece, model_collision};
 use sky_render::terrain::{
@@ -52,20 +52,22 @@ fn input(origin: Vec2, heights: Vec<f32>) -> TerrainInput {
         quadrants: std::array::from_fn(|_| TerrainQuadInput {
             base: tex(),
             layers: Vec::<TerrainLayer>::new(),
+            hidden: false,
         }),
     }
 }
 
 /// Height of the *drawn* landscape of `mesh` (whose cell has its south-west
 /// corner at `origin`) at world `(x, y)`: the triangle of the mesh's own
-/// index buffer that contains the point.
+/// index buffer that contains the point. `None` where the cell hides the
+/// quadrant (it is not drawn).
 fn drawn_height(mesh: &TerrainMesh, origin: Vec2, x: f32, y: f32) -> Option<f32> {
     let col = (((x - origin.x) / SPACING).floor() as i32).clamp(0, 31) as usize;
     let row = (((y - origin.y) / SPACING).floor() as i32).clamp(0, 31) as usize;
     let q = (row / 16) * 2 + col / 16;
     let (r0, c0) = quadrant_origin(q);
     let (qr, qc) = (row - r0, col - c0);
-    let quad = mesh.quads.get(q)?;
+    let quad = mesh.quads.get(q).filter(|q| !q.hidden)?;
     let idx = quad_indices();
     let base = (qr * (QUAD_GRID - 1) + qc) * 6;
     for tri in idx.get(base..base + 6)?.chunks(3) {
@@ -114,7 +116,7 @@ fn landscape_collision_has_the_drawn_triangulation() {
     let (o, h) = terrain_heights(&mesh).expect("heights read back from the mesh");
     assert_eq!(o, origin);
     let mut w = world_for_tests();
-    w.add_terrain(1, o, h);
+    w.add_terrain(1, o, h, [false; 4]);
     assert!(w.settle(Duration::from_secs(10)));
     let mut checked = 0;
     for ix in 0..64 {
@@ -336,7 +338,7 @@ fn scan(worldspace: &str, centre: (i32, i32), radius: i32, step: f32) -> ScanRep
             if let Some(input) = cell.land.as_ref().and_then(|l| terrain_input(l, (gx, gy))) {
                 let mesh = build_terrain(&input);
                 if let Some((o, h)) = terrain_heights(&mesh) {
-                    cw.add_terrain(terrain_key((gx, gy)), o, h);
+                    cw.add_terrain(terrain_key((gx, gy)), o, h, terrain_hidden(&mesh));
                 }
                 meshes.insert((gx, gy), mesh);
             }

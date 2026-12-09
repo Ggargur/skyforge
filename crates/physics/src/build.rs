@@ -464,8 +464,15 @@ pub fn model_shapes(
 /// units), from its 33 × 33 absolute heights (`row * 33 + col`, row 0
 /// south), as a triangle mesh in Havok units. Squares are split along the
 /// south-west to north-east diagonal, like the drawn landscape, so the
-/// ground stood on is the ground seen. `None` for a wrong height count.
-pub fn terrain_shape(origin: glam::Vec2, heights: &[f32]) -> Option<SharedShape> {
+/// ground stood on is the ground seen. The quadrants `hidden` flags (0
+/// south-west, 1 south-east, 2 north-west, 3 north-east; the cell's
+/// `XCLC` land flags) are left out, as they are not drawn. `None` for a
+/// wrong height count, or with every quadrant hidden.
+pub fn terrain_shape(
+    origin: glam::Vec2,
+    heights: &[f32],
+    hidden: [bool; 4],
+) -> Option<SharedShape> {
     if heights.len() != LAND_GRID * LAND_GRID || !heights.iter().all(|h| h.is_finite()) {
         return None;
     }
@@ -480,9 +487,13 @@ pub fn terrain_shape(origin: glam::Vec2, heights: &[f32]) -> Option<SharedShape>
         }
     }
     let n = LAND_GRID as u32;
+    let half = (n - 1) / 2;
     let mut tris = Vec::with_capacity(32 * 32 * 2);
     for r in 0..n - 1 {
         for c in 0..n - 1 {
+            if hidden[usize::from(r >= half) * 2 + usize::from(c >= half)] {
+                continue;
+            }
             let sw = r * n + c;
             let se = sw + 1;
             let nw = sw + n;
@@ -490,6 +501,9 @@ pub fn terrain_shape(origin: glam::Vec2, heights: &[f32]) -> Option<SharedShape>
             tris.push([sw, se, ne]);
             tris.push([sw, ne, nw]);
         }
+    }
+    if tris.is_empty() {
+        return None;
     }
     SharedShape::trimesh_with_flags(vertices, tris, TriMeshFlags::FIX_INTERNAL_EDGES).ok()
 }
@@ -790,12 +804,26 @@ mod tests {
         // the south-east triangle, so the north-west half stays flat.
         let mut h = vec![0.0f32; LAND_GRID * LAND_GRID];
         h[1] = 128.0;
-        let t = terrain_shape(glam::Vec2::new(4096.0, 0.0), &h).unwrap();
+        let t = terrain_shape(glam::Vec2::new(4096.0, 0.0), &h, [false; 4]).unwrap();
         let at = |x: f32, y: f32| down_hit(&t, to_havok(x), to_havok(y)).unwrap();
         // Inside the SE triangle near the SE corner: high.
         assert!(at(4096.0 + 120.0, 4.0) > to_havok(100.0));
         // Inside the NW triangle: flat.
         assert!(at(4096.0 + 8.0, 120.0).abs() < 1e-4);
-        assert!(terrain_shape(glam::Vec2::ZERO, &h[1..]).is_none());
+        assert!(terrain_shape(glam::Vec2::ZERO, &h[1..], [false; 4]).is_none());
+    }
+
+    /// A quadrant the cell hides has no ground (#148); with all four
+    /// hidden there is no shape at all.
+    #[test]
+    fn hidden_quadrants_are_left_out_of_the_terrain() {
+        let h = vec![64.0f32; LAND_GRID * LAND_GRID];
+        let t = terrain_shape(glam::Vec2::ZERO, &h, [false, true, true, false]).unwrap();
+        let at = |x: f32, y: f32| down_hit(&t, to_havok(x), to_havok(y));
+        assert!(at(1000.0, 1000.0).is_some(), "south-west is solid");
+        assert!(at(3000.0, 1000.0).is_none(), "south-east is hidden");
+        assert!(at(1000.0, 3000.0).is_none(), "north-west is hidden");
+        assert!(at(3000.0, 3000.0).is_some(), "north-east is solid");
+        assert!(terrain_shape(glam::Vec2::ZERO, &h, [true; 4]).is_none());
     }
 }

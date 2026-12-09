@@ -297,6 +297,12 @@ pub fn terrain_heights(mesh: &TerrainMesh) -> Option<(Vec2, Vec<f32>)> {
     Some((origin, h))
 }
 
+/// The quadrants of a cell's drawn landscape the cell hides (0 south-west,
+/// 1 south-east, 2 north-west, 3 north-east): they are not solid either.
+pub fn terrain_hidden(mesh: &TerrainMesh) -> [bool; 4] {
+    std::array::from_fn(|q| mesh.quads.get(q).is_some_and(|quad| quad.hidden))
+}
+
 /// The capsule of an actor drawn at `transform` (its feet, uniform scale):
 /// the character controller's size at that scale.
 pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4) {
@@ -439,7 +445,7 @@ impl SceneSink for PhysicsSink<'_> {
         if let Some(w) = self.world.as_deref_mut()
             && let Some((origin, heights)) = terrain_heights(&mesh)
         {
-            w.add_terrain(key, origin, heights);
+            w.add_terrain(key, origin, heights, terrain_hidden(&mesh));
         }
         self.scene.add_terrain(key, mesh);
     }
@@ -815,17 +821,23 @@ mod tests {
                 normal: None,
             },
             layers: Vec::new(),
+            hidden: false,
+        };
+        let hidden = TerrainQuadInput {
+            hidden: true,
+            ..tex.clone()
         };
         let mesh = build_terrain(&TerrainInput {
             origin: Vec2::new(-4096.0, 8192.0),
             heights: heights.clone(),
             normals: None,
             colors: None,
-            quadrants: [tex.clone(), tex.clone(), tex.clone(), tex],
+            quadrants: [tex.clone(), hidden, tex.clone(), tex],
         });
         let (origin, h) = terrain_heights(&mesh).unwrap();
         assert_eq!(origin, Vec2::new(-4096.0, 8192.0));
-        assert_eq!(h, heights);
+        assert_eq!(h, heights, "a hidden quadrant keeps its heights");
+        assert_eq!(terrain_hidden(&mesh), [false, true, false, false]);
     }
 
     fn empty_world() -> CollisionWorld {
@@ -869,7 +881,12 @@ mod tests {
     #[test]
     fn rig_holds_the_player_until_the_space_is_ready() {
         let mut world = empty_world();
-        world.add_terrain(1, Vec2::new(-2048.0, -2048.0), vec![0.0; 33 * 33]);
+        world.add_terrain(
+            1,
+            Vec2::new(-2048.0, -2048.0),
+            vec![0.0; 33 * 33],
+            [false; 4],
+        );
         let mut rig = Rig::new(world, PlayerConfig::default(), Vec3::new(0.0, 0.0, 100.0));
         let idle = MoveInput::default();
         for _ in 0..30 {

@@ -1115,8 +1115,11 @@ impl CollisionWorld {
     }
 
     /// Adds the landscape of a cell (`key` chosen by the caller) whose
-    /// south-west corner is `origin`, from 33 × 33 heights (game units).
-    pub fn add_terrain(&mut self, key: u64, origin: Vec2, heights: Vec<f32>) {
+    /// south-west corner is `origin`, from 33 × 33 heights (game units),
+    /// without the quadrants `hidden` flags (0 south-west, 1 south-east,
+    /// 2 north-west, 3 north-east): the cell hides them, so nothing stands
+    /// on them.
+    pub fn add_terrain(&mut self, key: u64, origin: Vec2, heights: Vec<f32>, hidden: [bool; 4]) {
         self.remove_terrain(key);
         self.terrain.insert(
             key,
@@ -1131,6 +1134,7 @@ impl CollisionWorld {
             key,
             origin,
             heights,
+            hidden,
         });
     }
 
@@ -2621,7 +2625,7 @@ mod tests {
     #[test]
     fn a_ground_hit_names_the_terrain_cell_or_the_instance_under_the_ray() {
         let mut w = world();
-        w.add_terrain(7, Vec2::new(0.0, 0.0), vec![-200.0; 33 * 33]);
+        w.add_terrain(7, Vec2::new(0.0, 0.0), vec![-200.0; 33 * 33], [false; 4]);
         w.add_instance("meshes/box.nif", at(1000.0, 0.0, 0.0));
         assert!(w.settle(Duration::from_secs(5)));
         let hit = w
@@ -2656,14 +2660,14 @@ mod tests {
     fn terrain_is_built_on_workers_and_replaced_by_key() {
         let mut w = world();
         let flat = vec![-200.0f32; 33 * 33];
-        w.add_terrain(7, Vec2::new(0.0, 0.0), flat);
+        w.add_terrain(7, Vec2::new(0.0, 0.0), flat, [false; 4]);
         assert!(!w.resident_around(Vec3::new(100.0, 100.0, 0.0), 10.0));
         assert!(w.settle(Duration::from_secs(5)));
         let g = w
             .ground_below(Vec3::new(100.0, 100.0, 0.0), 1000.0)
             .unwrap();
         assert!((g + 200.0).abs() < 0.1, "{g}");
-        w.add_terrain(7, Vec2::new(0.0, 0.0), vec![50.0; 33 * 33]);
+        w.add_terrain(7, Vec2::new(0.0, 0.0), vec![50.0; 33 * 33], [false; 4]);
         assert!(w.settle(Duration::from_secs(5)));
         let g = w
             .ground_below(Vec3::new(100.0, 100.0, 1000.0), 2000.0)
@@ -2678,7 +2682,12 @@ mod tests {
     fn built_terrain_is_inserted_within_the_budget() {
         let mut w = world();
         for k in 0..12 {
-            w.add_terrain(k, Vec2::new(k as f32 * 4096.0, 0.0), vec![0.0; 33 * 33]);
+            w.add_terrain(
+                k,
+                Vec2::new(k as f32 * 4096.0, 0.0),
+                vec![0.0; 33 * 33],
+                [false; 4],
+            );
         }
         let t = Instant::now();
         while w.terrain_ready.len() < 12 && t.elapsed() < Duration::from_secs(10) {

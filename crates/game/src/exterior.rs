@@ -64,6 +64,7 @@ pub fn terrain_input(land: &Landscape, grid: Grid) -> Option<TerrainInput> {
                         opacity: l.opacity.clone(),
                     })
                     .collect(),
+                hidden: q.hidden,
             }
         }),
     })
@@ -719,6 +720,7 @@ mod tests {
             quadrants: std::array::from_fn(|_| Quadrant {
                 base: lt("dirt02"),
                 layers: Vec::new(),
+                hidden: false,
             }),
         };
         land.quadrants[2].layers.push(TextureLayer {
@@ -733,6 +735,11 @@ mod tests {
             "textures/landscape/snow.dds"
         );
         assert_eq!(i.quadrants[0].base.diffuse, "textures/landscape/dirt02.dds");
+        assert!(i.quadrants.iter().all(|q| !q.hidden));
+        land.hide([false, false, true, false]);
+        let i = terrain_input(&land, (4, -3)).expect("input");
+        let hidden: Vec<bool> = i.quadrants.iter().map(|q| q.hidden).collect();
+        assert_eq!(hidden, [false, false, true, false]);
         land.heights = None;
         assert!(terrain_input(&land, (0, 0)).is_none());
     }

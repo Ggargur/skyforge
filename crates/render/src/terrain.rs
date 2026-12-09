@@ -28,6 +28,13 @@
 //! TODO(unverified): that orientation is a guess; no public source settles
 //! it (the repeat count and the SW/SE/NW/NE quadrant order are sourced).
 //! Terrain LOD (#25) must use the same convention.
+//!
+//! # Hidden quadrants
+//!
+//! A cell can hide quadrants of its land (`XCLC` land flags): walled
+//! cities hide the land their ground meshes replace. A hidden quadrant is
+//! still built (the collision reads the whole height grid back) but is
+//! flagged [`TerrainQuad::hidden`]: it is not drawn and binds no texture.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
@@ -67,6 +74,8 @@ pub struct TerrainLayer {
 pub struct TerrainQuadInput {
     pub base: TerrainTexture,
     pub layers: Vec<TerrainLayer>,
+    /// The cell hides this quadrant: not drawn, not solid.
+    pub hidden: bool,
 }
 
 /// Everything needed to build one cell's landscape.
@@ -124,6 +133,8 @@ pub struct TerrainQuad {
     pub vertices: Vec<TerrainVertex>,
     pub textures: Vec<TerrainTexture>,
     pub bounds: Aabb,
+    /// The cell hides this quadrant: it is not drawn (nor solid).
+    pub hidden: bool,
 }
 
 /// A cell's four quadrants.
@@ -133,11 +144,12 @@ pub struct TerrainMesh {
 }
 
 impl TerrainMesh {
-    /// Every texture path the quadrants bind (deduplicated).
+    /// Every texture path the drawn quadrants bind (deduplicated).
     pub fn texture_paths(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .quads
             .iter()
+            .filter(|q| !q.hidden)
             .flat_map(|q| q.textures.iter())
             .flat_map(|t| std::iter::once(t.diffuse.clone()).chain(t.normal.clone()))
             .collect();
@@ -259,6 +271,7 @@ pub fn build_terrain(input: &TerrainInput) -> TerrainMesh {
                 vertices,
                 textures,
                 bounds,
+                hidden: quad.hidden,
             }
         })
         .collect();
@@ -285,8 +298,32 @@ mod tests {
             quadrants: std::array::from_fn(|_| TerrainQuadInput {
                 base: tex("dirt02"),
                 layers: Vec::new(),
+                hidden: false,
             }),
         }
+    }
+
+    /// A hidden quadrant keeps its vertices (the collision reads the
+    /// heights back) but is flagged, and binds no texture.
+    #[test]
+    fn hidden_quadrants_are_flagged_and_bind_no_texture() {
+        let mut input = flat_input(7.0);
+        input.quadrants[0].base = tex("snow01");
+        input.quadrants[0].hidden = true;
+        input.quadrants[3].hidden = true;
+        let m = build_terrain(&input);
+        assert_eq!(m.quads.len(), 4);
+        let hidden: Vec<bool> = m.quads.iter().map(|q| q.hidden).collect();
+        assert_eq!(hidden, [true, false, false, true]);
+        assert_eq!(m.quads[0].vertices.len(), QUAD_GRID * QUAD_GRID);
+        assert_eq!(m.quads[0].vertices[0].position[2], 7.0);
+        assert_eq!(
+            m.texture_paths(),
+            [
+                "textures/landscape/dirt02.dds",
+                "textures/landscape/dirt02_n.dds"
+            ]
+        );
     }
 
     #[test]
