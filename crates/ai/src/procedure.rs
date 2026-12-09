@@ -1084,6 +1084,7 @@ mod tests {
             reference: gid(id),
             markers: vec![Marker::new(at, 0.0, kind, Side::Front)],
             bedroll: false,
+            keywords: Vec::new(),
             wait: 0.0,
         }
     }

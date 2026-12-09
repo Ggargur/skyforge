@@ -122,8 +122,8 @@ struct Args {
     /// Do not draw landscape grass.
     #[arg(long)]
     no_grass: bool,
-    /// Camera yaw and pitch in degrees at the start of `--worldspace` (yaw
-    /// 0 looks east, 90 north), for screenshots.
+    /// Camera yaw and pitch in degrees at the start of `--worldspace` or
+    /// `--cell` (yaw 0 looks east, 90 north), for screenshots.
     #[arg(long, num_args = 2, value_names = ["YAW", "PITCH"], allow_negative_numbers = true)]
     look: Option<Vec<f32>>,
     /// Present without waiting for the display (for timing runs).
@@ -939,6 +939,10 @@ impl App {
         self.physics = Some(setup.physics);
         self.camera.position = setup.spawn.position;
         self.camera.yaw = setup.spawn.yaw;
+        if let Some((yaw, pitch)) = self.look {
+            self.camera.yaw = yaw.to_radians();
+            self.camera.pitch = pitch.to_radians();
+        }
         self.camera.speed = 400.0;
         self.spawn = Some(setup.spawn);
         // The AI reads the actors' behavior graphs through it.

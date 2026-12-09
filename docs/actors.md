@@ -69,8 +69,10 @@ plays.
 
 - The AI sets `Speed`, `Direction` and `TurnDelta` and sends `moveStart`,
   `moveStop` and the turn events.
-- Furniture use sends the enter and exit events per marker; the enter, loop
-  and exit clips chain through the graph's own triggers.
+- Furniture use sends the enter and exit events that the idle tree picks
+  for the marker and the furniture's keywords (see
+  [AI](ai.md#furniture)). The enter, loop and exit clips chain through the
+  graph's own triggers.
 - Combat sends the equip and attack events. See [Combat](combat.md).
 - Walk speed is matched to the clip's pace so feet stay on the ground.
 

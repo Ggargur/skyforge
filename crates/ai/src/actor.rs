@@ -346,6 +346,11 @@ impl AiActor {
     pub fn path(&self) -> Option<&crate::navmesh::Path> {
         self.mover.as_ref().and_then(Mover::path)
     }
+
+    /// The corner of its path the actor heads for.
+    pub fn next_corner(&self) -> Option<Vec3> {
+        self.mover.as_ref().and_then(Mover::next_corner)
+    }
 }
 
 /// One frame of the world, for [`Ai::tick`].
@@ -981,6 +986,12 @@ fn tick_actor(
                 for _ in 0..steps {
                     p.step(w, &input, sdt);
                 }
+                let m = &a.capsule.movement;
+                let speed = match want_gait {
+                    sky_physics::Gait::Walk => m.walk.forward,
+                    _ => m.run.forward,
+                };
+                stair_assist(p, w, f.nav, before, along * speed * dt, &a.capsule);
             }
         }
         (body @ Body::Kinematic(_), true) => {
@@ -1056,6 +1067,68 @@ fn tick_actor(
     a.stats.walked += moved;
     let speed = if dt > 0.0 { moved / dt } else { 0.0 };
     a.blend.update(speed, dt);
+}
+
+/// A capsule that made less than this share of the move it was asked for
+/// counts as blocked (the stair step).
+pub const STAIR_BLOCKED: f32 = 0.25;
+/// The step ahead must rise at least this much for the stair step.
+pub const STAIR_MIN_RISE: f32 = 4.0;
+
+/// Issue #140: the capsule controller stops at some steps of steep
+/// stairs at walking speed (the Bannered Mare's: 21-unit risers on
+/// 16-unit treads; its autostep finds no room to rise against the riser
+/// it presses on), though it runs up them. A capsule that was asked to
+/// move by `want` from `before` and made less than [`STAIR_BLOCKED`] of
+/// it, with the navmesh just ahead risen by [`STAIR_MIN_RISE`] to the
+/// step height, is lifted onto the step, if its head has the room.
+/// Unverified: the original's controller climbs them on its own; this
+/// only stands in for it.
+fn stair_assist(
+    p: &mut Player,
+    w: &CollisionWorld,
+    nav: &NavWorld,
+    before: Vec3,
+    want: Vec2,
+    capsule: &PlayerConfig,
+) {
+    let wanted = want.length();
+    let at = p.feet();
+    if wanted <= 0.0 || (at - before).truncate().length() >= wanted * STAIR_BLOCKED {
+        return;
+    }
+    let Some(dir) = want.try_normalize() else {
+        return;
+    };
+    // The step ahead, as the collision has it; the navmesh must go there
+    // (stairs, not a table or a sill).
+    let ahead = at.truncate() + dir * (capsule.radius + STAIR_MIN_RISE);
+    let Some(ground) = w.ground_below(
+        ahead.extend(at.z + capsule.step_height + 1.0),
+        capsule.step_height + 1.0,
+    ) else {
+        return;
+    };
+    let rise = ground - at.z;
+    if !(STAIR_MIN_RISE..=capsule.step_height).contains(&rise) {
+        return;
+    }
+    let on_nav = nav
+        .locate(ahead.extend(ground + STAIR_MIN_RISE))
+        .is_some_and(|(t, q)| {
+            q.truncate().distance(ahead) < 1.0
+                && nav
+                    .height_on(t, ahead)
+                    .is_some_and(|z| (z - ground).abs() <= capsule.step_height)
+        });
+    if !on_nav {
+        return;
+    }
+    let head = at + Vec3::Z * capsule.height;
+    if w.world_ray(head, Vec3::Z, rise + 1.0).is_some() {
+        return;
+    }
+    p.teleport(at + Vec3::Z * (rise + 1.0));
 }
 
 /// The reference a package's choice names as its place (else its

@@ -772,6 +772,14 @@ impl Instance {
         &self.out
     }
 
+    /// Whether a state machine walked in the last update is still fading
+    /// from one state to another (its old state still plays).
+    pub fn fading(&self) -> bool {
+        self.slots
+            .values()
+            .any(|s| s.seen == self.tick && matches!(s.rt, Rt::Machine { fade: Some(_), .. }))
+    }
+
     /// Names of the current states of the active state machines, root
     /// first (for tests and debugging).
     pub fn active_states(&self, p: &Project) -> Vec<String> {

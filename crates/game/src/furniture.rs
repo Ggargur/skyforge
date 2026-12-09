@@ -3,6 +3,12 @@
 //! model's `BSFurnitureMarkerNode`, and `IDLM` references (which have no
 //! model to draw) with their idle time (`IDLT`).
 //!
+//! The `FURN` record narrows its model's markers ([`sky_records::Furn`]):
+//! only the markers its `MNAM` flags are used, and each marker entry's
+//! `NAM0` disables entry points (a chair against a table is entered from
+//! its free side). Its keywords go with it: they choose the animation
+//! (a counter lean marker is a "sit" marker, see [`crate::idles`]).
+//!
 //! Model markers are read from the NIF through a [`MarkerSource`]
 //! ([`vfs_markers`] caches them by model path). This runs on the cell
 //! reader's worker.
@@ -13,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use glam::Vec3;
 use sky_ai::furniture::{Furniture, ModelMarker};
 use sky_loadorder::GlobalFormId;
-use sky_records::{Achr, RecordView, Refr};
+use sky_records::{Achr, Furn, RecordView, Refr};
 use sky_vfs::Vfs;
 use sky_world::{CellScene, World};
 
@@ -80,6 +86,71 @@ fn subrecord(world: &World<'_>, id: GlobalFormId, sig: &[u8; 4]) -> Option<Vec<u
         .map(|s| s.data.to_vec())
 }
 
+/// What a `FURN` record says of its model's markers: its keywords, the
+/// markers it uses, and the entry points each one disables.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FurnitureRecord {
+    pub keywords: Vec<GlobalFormId>,
+    /// `MNAM`: bit `i` when marker `i` is used.
+    pub flags: u32,
+    /// Entry points disabled, by marker index.
+    pub disabled: Vec<(usize, u16)>,
+}
+
+impl FurnitureRecord {
+    /// Reads the `FURN` `base`; None when it is not one.
+    pub fn read(world: &World<'_>, base: GlobalFormId) -> Option<FurnitureRecord> {
+        world
+            .with_record(base, |info, body| {
+                if &info.signature.0 != b"FURN" {
+                    return None;
+                }
+                let f = Furn::decode(body, false).ok()?;
+                let order = world.load_order();
+                Some(FurnitureRecord {
+                    keywords: f
+                        .keywords
+                        .forms
+                        .iter()
+                        .filter_map(|k| order.resolve(info.plugin, k.raw()).ok())
+                        .collect(),
+                    flags: f.flags,
+                    disabled: f
+                        .markers
+                        .iter()
+                        .filter_map(|m| Some((usize::try_from(m.index).ok()?, m.disabled)))
+                        .collect(),
+                })
+            })?
+            .ok()
+            .flatten()
+    }
+
+    /// The model's markers as this furniture uses them: those `MNAM`
+    /// leaves out are dropped, and each keeps the entry points its marker
+    /// entry does not disable (all of its model's when it would keep
+    /// none).
+    pub fn markers(&self, model: &[ModelMarker]) -> Vec<ModelMarker> {
+        model
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i >= 24 || self.flags & (1 << i) != 0)
+            .map(|(i, m)| {
+                let off = self
+                    .disabled
+                    .iter()
+                    .filter(|(k, _)| *k == i)
+                    .fold(0, |a, (_, d)| a | d);
+                let bits = m.entry_bits & !off;
+                ModelMarker {
+                    entry_bits: if bits == 0 { m.entry_bits } else { bits },
+                    ..*m
+                }
+            })
+            .collect()
+    }
+}
+
 /// Where a reference is placed: position and stored rotation.
 fn placement(world: &World<'_>, id: GlobalFormId) -> Option<(Vec3, [f32; 3])> {
     world
@@ -108,10 +179,15 @@ pub fn cell_furniture(
         if &i.base_type.0 != b"FURN" || i.flags.initially_disabled {
             continue;
         }
-        let m = markers(&i.model);
-        if m.is_empty() {
+        let model = markers(&i.model);
+        if model.is_empty() {
             continue;
         }
+        let record = FurnitureRecord::read(world, i.base);
+        let m = match &record {
+            Some(r) => r.markers(&model),
+            None => model.to_vec(),
+        };
         let mut f = Furniture::place(
             i.reference,
             Vec3::from(i.transform.position),
@@ -123,6 +199,7 @@ pub fn cell_furniture(
             continue;
         }
         f.bedroll = i.model.contains("bedroll");
+        f.keywords = record.map(|r| r.keywords).unwrap_or_default();
         out.push(f);
     }
     for s in &scene.skipped {
@@ -140,4 +217,45 @@ pub fn cell_furniture(
         out.push(Furniture::idle_marker(s.reference, at, rotation, wait));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marker(x: f32, entry_bits: u16) -> ModelMarker {
+        ModelMarker {
+            offset: Vec3::new(x, 0.0, 34.0),
+            heading: 0.0,
+            animation_type: 1,
+            entry_bits,
+        }
+    }
+
+    /// `CommonChair02L`: the chair model can be entered from the front,
+    /// left and right; the record disables all but the left.
+    /// `NobleBench01` placed against a wall uses one of its two seats.
+    #[test]
+    fn the_record_narrows_the_models_markers() {
+        let chair = FurnitureRecord {
+            keywords: Vec::new(),
+            flags: 0x4000_0001,
+            disabled: vec![(0, 0x07)],
+        };
+        assert_eq!(chair.markers(&[marker(0.0, 0x0D)]), vec![marker(0.0, 0x08)]);
+        let bench = FurnitureRecord {
+            keywords: Vec::new(),
+            flags: 0x2,
+            disabled: Vec::new(),
+        };
+        let model = [marker(-48.0, 3), marker(48.0, 3)];
+        assert_eq!(bench.markers(&model), vec![marker(48.0, 3)]);
+        // Every entry disabled: the model's stay.
+        let shut = FurnitureRecord {
+            keywords: Vec::new(),
+            flags: 1,
+            disabled: vec![(0, 0x1F)],
+        };
+        assert_eq!(shut.markers(&[marker(0.0, 2)]), vec![marker(0.0, 2)]);
+    }
 }
