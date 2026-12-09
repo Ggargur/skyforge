@@ -19,6 +19,15 @@ pub trait Queries {
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         None
     }
+    /// `GetCurrentTime`: the game hour, 0 to 24 (`None`: not known).
+    fn game_hour(&mut self) -> Option<f32> {
+        None
+    }
+    /// `GetIsCurrentWeather`: the weather the sky shows (`None`: not
+    /// known, or no sky).
+    fn current_weather(&mut self) -> Option<GlobalFormId> {
+        None
+    }
     /// A quest's current stage (0 before any).
     fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
         0
@@ -374,11 +383,11 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84,
-    101, 109, 125, 130, 131, 136, 145, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310,
-    313, 354, 359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563,
-    565, 566, 567, 569, 574, 580, 584, 590, 597, 605, 606, 610, 613, 614, 629, 631, 640, 641, 674,
-    675, 678, 682, 693, 696, 697, 700, 701, 703, 713, 720, 721,
+    1, 14, 18, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77, 80,
+    84, 101, 109, 125, 130, 131, 136, 145, 149, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289,
+    300, 310, 313, 354, 359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561,
+    562, 563, 565, 566, 567, 569, 574, 580, 584, 590, 597, 605, 606, 610, 613, 614, 629, 631, 640,
+    641, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -628,6 +637,17 @@ fn function(
             _ => -1.0,
         },
         74 => form(p1).and_then(|g| q.global_value(g)).unwrap_or(0.0),
+        18 => q.game_hour()?,
+        149 => {
+            let w = q.current_weather()?;
+            b(form(p1) == Some(w))
+        }
+        // GetCombatTargetHasKeyword: the subject's combat target has it (0
+        // out of combat).
+        707 => b(match (on.and_then(|s| q.combat_target(s)), form(p1)) {
+            (Some(t), Some(k)) => q.has_keyword(t, k),
+            _ => false,
+        }),
         77 => q.random_percent() as f32,
         80 => on_ref(q, &|q, s| q.level(s).unwrap_or(0) as f32),
         84 => form(p1).map_or(0.0, |base| q.dead_count(base) as f32),

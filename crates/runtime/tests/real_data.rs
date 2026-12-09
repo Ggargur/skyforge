@@ -226,3 +226,51 @@ fn vanilla_kill_essential_kills_an_essential_unique_actor() {
         .collect();
     assert!(unbound.is_empty(), "{unbound:?}");
 }
+
+/// The day and night conditions of vanilla music tracks follow the
+/// host's `GameHour`.
+#[test]
+#[ignore]
+fn vanilla_music_track_conditions_follow_the_game_hour() {
+    use sky_loadorder::GlobalFormId;
+    use sky_records::{Must, RecordView};
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let conditions = |local: u32| {
+        let id = GlobalFormId(u64::from(local));
+        world
+            .with_record(id, |info, body| {
+                let t = Must::decode(body, false).expect("MUST");
+                t.conditions
+                    .iter()
+                    .map(|c| {
+                        sky_conditions::Cond::resolve(c, |r| {
+                            world.load_order().resolve(info.plugin, r.raw()).ok()
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .expect("record")
+            .expect("read")
+    };
+    // MUSExploreDay09 (8 to 18) and the night spacer
+    // `_MUSExploreSILENT15TypeSpacerNIGHT` (22 to 5); Dawnguard adds "not
+    // during the eclipse" (`GetIsCurrentWeather`) to both.
+    let (day, night) = (conditions(0xDCF), conditions(0xEA4));
+    assert_eq!((day.len(), night.len()), (3, 3));
+    let mut rt = Runtime::new(
+        world.clone(),
+        VfsScripts(Vfs::builder().build().expect("vfs")),
+        MemoryLog::default(),
+    );
+    let player = rt.player();
+    let hour = GlobalFormId::new(player.plugin_index(), 0x38);
+    for (h, is_day) in [(12.0, true), (23.5, false), (3.0, false), (8.0, true)] {
+        assert!(rt.set_global(hour, h));
+        assert_eq!(rt.conditions_pass(player, &day), is_day, "day at {h}");
+        assert_eq!(rt.conditions_pass(player, &night), !is_day, "night at {h}");
+    }
+}

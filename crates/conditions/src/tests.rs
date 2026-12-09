@@ -117,6 +117,9 @@ impl C {
 #[derive(Default)]
 struct Mock {
     globals: HashMap<GlobalFormId, f32>,
+    hour: Option<f32>,
+    weather: Option<GlobalFormId>,
+    combat: HashMap<GlobalFormId, GlobalFormId>,
     stages: HashMap<GlobalFormId, i32>,
     done: HashSet<(GlobalFormId, i32)>,
     running: HashSet<GlobalFormId>,
@@ -182,6 +185,15 @@ struct Mock {
 impl Queries for Mock {
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         self.globals.get(&global).copied()
+    }
+    fn game_hour(&mut self) -> Option<f32> {
+        self.hour
+    }
+    fn current_weather(&mut self) -> Option<GlobalFormId> {
+        self.weather
+    }
+    fn combat_target(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.combat.get(&actor).copied()
     }
     fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
         self.stages.get(&quest).copied().unwrap_or(0)
@@ -1107,4 +1119,48 @@ fn combat_functions_of_the_attack_and_killmove_idles() {
             c(675, EQ, 0.0).cis1("iTempSwitch")
         ]
     ));
+}
+
+/// The functions vanilla music tracks (`MUST`) use.
+#[test]
+fn music_track_functions() {
+    let (dragon, npc, actor_type_dragon, eclipse) = (g(0x50), g(0x51), g(0x35D59), g(0x6AEC));
+    let mut m = Mock {
+        player: Some(g(PLAYER)),
+        ..Default::default()
+    };
+    // MUSExploreDay09: 8 <= GetCurrentTime <= 18.
+    let day = [c(18, GE, 8.0), c(18, LE, 18.0)];
+    // _MUSExploreSILENT15TypeSpacerNIGHT: >= 22 OR <= 5.
+    let night = [c(18, GE, 22.0).or(), c(18, LE, 5.0)];
+    m.hour = Some(12.5);
+    assert!(eval(&mut m, Some(PLAYER), &day));
+    assert!(!eval(&mut m, Some(PLAYER), &night));
+    m.hour = Some(23.0);
+    assert!(!eval(&mut m, Some(PLAYER), &day));
+    assert!(eval(&mut m, Some(PLAYER), &night));
+    // MUSCombatBoss01: the player's combat target is a dragon.
+    let boss = [c(707, EQ, 1.0).p1(0x35D59).run_on(2, PLAYER, -1)];
+    let combat = [c(707, EQ, 0.0).p1(0x35D59).run_on(2, PLAYER, -1)];
+    m.keywords.insert((dragon, actor_type_dragon));
+    assert!(!eval(&mut m, None, &boss));
+    assert!(eval(&mut m, None, &combat));
+    m.combat.insert(g(PLAYER), npc);
+    assert!(!eval(&mut m, None, &boss));
+    m.combat.insert(g(PLAYER), dragon);
+    assert!(eval(&mut m, None, &boss));
+    assert!(!eval(&mut m, None, &combat));
+    // Dawnguard's eclipse tracks: GetIsCurrentWeather.
+    let eclipse_on = [c(149, EQ, 1.0).p1(0x6AEC)];
+    m.weather = Some(eclipse);
+    assert!(eval(&mut m, None, &eclipse_on));
+    m.weather = Some(g(0x81A));
+    assert!(!eval(&mut m, None, &eclipse_on));
+    // Without a clock or a sky the evaluator does not know: the
+    // condition passes, counted as unknown.
+    let mut e = Evaluator::new();
+    let mut blind = Mock::default();
+    let conds: Vec<Cond> = day.iter().map(C::build).collect();
+    assert!(e.evaluate(&conds, Subjects::default(), &mut blind));
+    assert_eq!(e.unknown_functions().get("GetCurrentTime"), Some(&2));
 }

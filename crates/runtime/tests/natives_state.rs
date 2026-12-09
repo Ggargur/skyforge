@@ -1099,6 +1099,8 @@ fn combat_state_follows_the_ai_and_scripts_request_combat() {
     // The AI says who fights whom.
     assert!(rt.set_combat_target(gid(GUARD), Some(gid(PAL))));
     assert!(!rt.set_combat_target(gid(GUARD), Some(gid(PAL))));
+    assert_eq!(rt.attackers_of(gid(PAL)), [gid(GUARD)]);
+    assert!(rt.attackers_of(gid(GUARD)).is_empty());
     assert!(flag(call(&mut rt, guard(), "IsInCombat", vec![])));
     assert_eq!(int(call(&mut rt, guard(), "GetCombatState", vec![])), 1);
     let t = call(&mut rt, guard(), "GetCombatTarget", vec![]);

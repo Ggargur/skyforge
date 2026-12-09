@@ -1683,6 +1683,12 @@ impl Runtime {
         lock(&self.shared).inventories.revision
     }
 
+    /// The actors in combat with `target` (whose combat target it is),
+    /// in no order.
+    pub fn attackers_of(&self, target: GlobalFormId) -> Vec<GlobalFormId> {
+        lock(&self.shared).attackers_of(target)
+    }
+
     /// The AI's combat target of `id` (`GetCombatTarget`).
     pub fn combat_target(&self, id: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).combat_target(id)
