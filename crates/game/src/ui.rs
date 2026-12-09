@@ -69,6 +69,9 @@ pub fn ui_key(code: KeyCode) -> Option<UiKey> {
         KeyCode::KeyR => UiKey::Letter('r'),
         KeyCode::KeyF => UiKey::Letter('f'),
         KeyCode::KeyI => UiKey::Letter('i'),
+        // The lockpicking menu's: turn the lock.
+        KeyCode::KeyA => UiKey::Letter('a'),
+        KeyCode::KeyD => UiKey::Letter('d'),
         _ => return None,
     })
 }

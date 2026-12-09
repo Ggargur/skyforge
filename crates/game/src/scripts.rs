@@ -1297,10 +1297,23 @@ impl ScriptHost {
     ) -> Option<(GlobalFormId, String)> {
         let (id, _) = self.pick_with(origin, dir, scene, collision)?;
         let e = self.table.entries.get(&id)?;
-        let info = self.runtime.as_ref()?.reference_info(id);
-        let lock = info.as_ref().filter(|i| i.locked).map(|i| i.lock_level);
+        let rt = self.runtime.as_ref()?;
+        let info = rt.reference_info(id);
+        // A leveled lock shows the level it has risen to.
+        let lock = rt.lock_level_of(id).map(|l| l.value());
         let open = info.is_some_and(|i| matches!(i.open_state, 1 | 2));
-        let text = names.activate_text(world, e.base?, lock, open, e.teleport.as_ref())?;
+        let base = e.base?;
+        // Sneaking up on a living actor (one the player would talk to):
+        // `sPickpocket` instead.
+        let me = rt.player();
+        if rt.is_sneaking(me)
+            && !rt.is_dead(id)
+            && rt.combat_target(id) != Some(me)
+            && let Some(text) = names.pickpocket_text(world, base)
+        {
+            return Some((id, text));
+        }
+        let text = names.activate_text(world, base, lock, open, e.teleport.as_ref())?;
         Some((id, text))
     }
 

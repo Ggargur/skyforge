@@ -211,9 +211,7 @@ fn activate(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn lock(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let on = boolean(c, 0, true);
-    if let Some(r) = st.reference(id) {
-        r.locked = on;
-    }
+    st.set_locked(id, on);
     Ok(Value::None)
 }
 

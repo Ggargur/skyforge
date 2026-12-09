@@ -235,6 +235,9 @@ pub struct DoorTeleport {
     pub extra: Option<FormRef>,
 }
 
+/// `XLOC` flag: the lock's level rises with the player's ([`LockData`]).
+pub const LOCK_LEVELED: u8 = 0x04;
+
 /// `XLOC` lock data (20 bytes in SSE, 12 in older files): level, 3 unused
 /// bytes, key (`KEYM`), flags (UESP, xEdit). Level 255 means "requires
 /// key"; flag `0x04` is "leveled lock". The rest stays in the raw subrecord.

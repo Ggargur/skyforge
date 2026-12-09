@@ -1091,3 +1091,41 @@ fn barter_state_round_trips() {
         Err(sky_save::Error::Corrupt(_))
     ));
 }
+
+/// The strain on the pick in hand, the locks the player picked and who
+/// caught it pickpocketing survive a save; a save from before the
+/// section loads with a new pick and nothing remembered, one with two
+/// of it is refused.
+#[test]
+fn thievery_round_trips() {
+    use sky_runtime::lockpicking::LockpickSnapshot;
+    use sky_runtime::pickpocket::PickpocketSnapshot;
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    save.runtime.lockpicking = LockpickSnapshot {
+        health: 0.5,
+        picked: vec![iid(ROOM_CHEST)],
+    };
+    save.runtime.pickpocket = PickpocketSnapshot {
+        caught: vec![(iid(ROOM_NPC), 3.5)],
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.lockpicking, save.runtime.lockpicking);
+    assert_eq!(back.runtime.pickpocket, save.runtime.pickpocket);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"THIF"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.lockpicking, LockpickSnapshot::default());
+    assert_eq!(back.runtime.lockpicking.health, 1.0, "a new pick");
+    assert_eq!(back.runtime.pickpocket, PickpocketSnapshot::default());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"THIF", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}

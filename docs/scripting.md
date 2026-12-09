@@ -109,7 +109,9 @@ In order:
 
 1. The default processing runs:
    - doors open and close and keep their state;
-   - locked doors refuse;
+   - a locked door or container opens with its key, else the lockpicking
+     menu opens ([Items](items.md#lockpicking));
+   - a living actor activated while sneaking is pickpocketed;
    - [load doors](load-doors.md) move the player;
    - containers, actors and items are logged.
 2. `OnActivate` is sent.

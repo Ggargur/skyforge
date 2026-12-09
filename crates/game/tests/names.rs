@@ -282,6 +282,35 @@ fn setting_and_actor_value_texts_come_from_the_string_table() {
 }
 
 #[test]
+fn a_sneaking_players_prompt_for_an_actor_is_spickpocket() {
+    let n = Names::default();
+    // No `sPickpocket` in the load order: the original's English.
+    let w = doors_world().expect("world");
+    assert_eq!(
+        n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE)).as_deref(),
+        Some("Pickpocket Hulda")
+    );
+    // Only actors are pickpocketed.
+    assert_eq!(n.pickpocket_text(&w, gid(fx::CHEST_BASE)), None);
+    assert_eq!(n.pickpocket_text(&w, gid(fx::WALL_BASE)), None);
+    // The load order's `sPickpocket`, read once.
+    let mut doors = doors_plugin();
+    let mut b = sub(b"EDID", &zstr("sPickpocket"));
+    b.extend(sub(b"DATA", &zstr("Taschendiebstahl")));
+    doors.extend(group(*b"GMST", 0, &record(b"GMST", 0, 0x902, &b)));
+    let w = world_of(vec![("Doors.esm", doors)]).expect("world");
+    let n = Names::default();
+    let reads = w.settings_reads();
+    for _ in 0..3 {
+        assert_eq!(
+            n.pickpocket_text(&w, gid(fx::INNKEEPER_BASE)).as_deref(),
+            Some("Taschendiebstahl Hulda")
+        );
+    }
+    assert_eq!(w.settings_reads(), reads + 1);
+}
+
+#[test]
 fn string_tables_load_from_the_vfs() {
     let dir = std::env::temp_dir().join(format!("sky-names-{}", std::process::id()));
     let strings = dir.join("strings");

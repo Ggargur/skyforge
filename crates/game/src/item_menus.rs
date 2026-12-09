@@ -25,6 +25,20 @@
 //! vendor buys on the other, priced by the runtime. A trade that goes
 //! through moves the items and the gold; the lists and purses follow.
 //! Skills raised by trading are announced (`sSkillIncreased`).
+//!
+//! # Pickpocketing ([`sky_runtime::pickpocket`])
+//!
+//! Activating a living actor while sneaking opens the container menu on
+//! it in the movie's NPC mode: the actor's items (what it wears only
+//! when a perk lets it go) and the player's, each card with the chance
+//! to steal or to place one (all of a stack of gold). Taking or giving
+//! is one try at that chance: a success moves the items (taken ones are
+//! stolen), a failure closes the menu with `sPickpocketFail` and is a
+//! crime ([`ItemsStep::caught`]: the game makes a victim no crime faction
+//! answers for attack). An actor that caught the player lately refuses
+//! (`<name> has already caught you.`, `sNoPickPocketAgain`).
+//! TODO(unverified): that worn items are hidden rather than listed and
+//! refused.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -52,6 +66,13 @@ pub struct ItemsContext<'a> {
     pub witnesses: &'a dyn Fn(&Runtime) -> Vec<GlobalFormId>,
 }
 
+/// The actor being pickpocketed and what it wears.
+#[derive(Debug, Clone, PartialEq)]
+struct Pocket {
+    victim: GlobalFormId,
+    worn: BTreeSet<GlobalFormId>,
+}
+
 /// What activating a reference came to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Activated {
@@ -72,6 +93,10 @@ pub enum Activated {
 pub struct ItemsStep {
     /// References dropped into the world: to show.
     pub dropped: Vec<GlobalFormId>,
+    /// The player was caught pickpocketing this actor: the crime's
+    /// faction and bounty, None when no crime faction took it (the
+    /// victim attacks).
+    pub caught: Option<(GlobalFormId, Option<(GlobalFormId, u32)>)>,
 }
 
 /// The player's items as the viewer shows them.
@@ -84,6 +109,8 @@ pub struct ItemsView {
     revision: Option<u64>,
     /// The container (or body) the container menu is open on.
     container: Option<GlobalFormId>,
+    /// The actor the container menu pickpockets.
+    pocket: Option<Pocket>,
     /// The vendor the barter menu is open on, and its name.
     vendor: Option<(Vendor, String)>,
     /// The barter texts, read once.
@@ -99,6 +126,10 @@ struct BarterTexts {
     raw_deal: String,
     /// `sSkillIncreased`: a skill went up.
     skill_increased: String,
+    /// `sPickpocketFail`: caught.
+    caught: String,
+    /// `sNoPickPocketAgain`: after the victim's name.
+    caught_already: String,
 }
 
 impl ItemsView {
@@ -196,11 +227,113 @@ impl ItemsView {
             .base_of(container)
             .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
             .unwrap_or_default();
+        self.pocket = None;
         let (items, info) = self.lists(cx, Some(container));
         if let Some(m) = ui.item_menu(ItemMenuKind::Container) {
+            m.set_npc_mode(false);
             m.open(&title, &items, &info);
             self.container = Some(container);
             self.last_open = Some(t.elapsed());
+        }
+    }
+
+    /// The actor the container menu pickpockets.
+    pub fn pickpocket_victim(&self) -> Option<GlobalFormId> {
+        self.pocket.as_ref().map(|p| p.victim)
+    }
+
+    /// Opens the container menu on the living `victim` to pickpocket it
+    /// (see the module docs); `worn` is what it wears. False when it
+    /// refuses or another item menu is up.
+    pub fn open_pickpocket(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        ui: Option<&mut UiLayer>,
+        victim: GlobalFormId,
+        worn: &[GlobalFormId],
+    ) -> bool {
+        let t = Instant::now();
+        let name = cx
+            .rt
+            .base_of(victim)
+            .and_then(|b| cx.names.and_then(|n| n.full(cx.world, b)))
+            .unwrap_or_default();
+        if cx.rt.pickpocket_refused(victim) {
+            let again = self.texts(cx).caught_already.clone();
+            let text = format!("{name}{again}");
+            match ui {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
+            }
+            return false;
+        }
+        cx.rt.fill_inventory(victim);
+        let pocket = Pocket {
+            victim,
+            worn: worn.iter().copied().collect(),
+        };
+        let Some(ui) = ui else {
+            self.pocket = Some(pocket);
+            self.container = Some(victim);
+            return true;
+        };
+        if ui.open_item_menu().is_some() {
+            return false;
+        }
+        self.pocket = Some(pocket);
+        let (items, info) = self.lists(cx, Some(victim));
+        let Some(m) = ui.item_menu(ItemMenuKind::Container) else {
+            self.pocket = None;
+            return false;
+        };
+        m.set_npc_mode(true);
+        m.open(&name, &items, &info);
+        self.container = Some(victim);
+        self.last_open = Some(t.elapsed());
+        true
+    }
+
+    /// A try at the pocket: taking the victim's `form` or placing the
+    /// player's.
+    fn pickpocket(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        ui: Option<&mut UiLayer>,
+        form: GlobalFormId,
+        count: u32,
+        placing: bool,
+        step: &mut ItemsStep,
+    ) {
+        let Some(p) = self.pocket.clone() else {
+            return;
+        };
+        let me = cx.rt.player();
+        // An equipped item placed stays equipped until the plant works:
+        // the last one gone, the runtime unequips it.
+        let attempt = sky_runtime::pickpocket::PickpocketTry {
+            victim: p.victim,
+            form,
+            count,
+            placing,
+            detected: cx.rt.detects(p.victim, me),
+            equipped: !placing && p.worn.contains(&form),
+        };
+        let seen = (cx.witnesses)(cx.rt);
+        let r = cx.rt.pickpocket(&attempt, &seen);
+        eprintln!("pickpocket {:08x}: {r:?}", form.0);
+        if let sky_runtime::pickpocket::Pickpocketed::Caught { crime } = r {
+            step.caught = Some((p.victim, crime));
+            let text = self.texts(cx).caught.clone();
+            if let Some(ui) = ui {
+                if !text.is_empty() {
+                    ui.notify(&text);
+                }
+                if let Some(m) = ui.item_menu(ItemMenuKind::Container) {
+                    m.close();
+                }
+            }
+            self.pocket = None;
+            self.container = None;
         }
     }
 
@@ -262,11 +395,22 @@ impl ItemsView {
                 return BarterTexts::default();
             };
             let mut t = names
-                .setting_texts(cx.world, &["sNotEnoughVendorGold", "sSkillIncreased"])
+                .setting_texts(
+                    cx.world,
+                    &[
+                        "sNotEnoughVendorGold",
+                        "sSkillIncreased",
+                        "sPickpocketFail",
+                        "sNoPickPocketAgain",
+                    ],
+                )
                 .into_iter();
+            let mut next = || t.next().flatten().unwrap_or_default();
             BarterTexts {
-                raw_deal: t.next().flatten().unwrap_or_default(),
-                skill_increased: t.next().flatten().unwrap_or_default(),
+                raw_deal: next(),
+                skill_increased: next(),
+                caught: next(),
+                caught_already: next(),
             }
         })
     }
@@ -339,6 +483,9 @@ impl ItemsView {
         let gold = gold_of(cx.rt);
         let mine = cx.rt.inventory(me);
         let mut items = Vec::new();
+        if let Some(p) = self.pocket.clone().filter(|p| Some(p.victim) == container) {
+            return self.pocket_lists(cx, &p);
+        }
         if let Some(c) = container {
             let stealing = !cx.rt.is_dead(c) && cx.rt.stolen_from(c, me).is_some();
             let theirs = cx.rt.inventory(c);
@@ -363,6 +510,65 @@ impl ItemsView {
             gold,
             &self.favorites,
         ));
+        let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
+        (items, info)
+    }
+
+    /// What the pickpocket menu lists: what of the victim's may be tried
+    /// for, then the player's, each with its chance.
+    fn pocket_lists(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        p: &Pocket,
+    ) -> (Vec<MenuItem>, PlayerInfo) {
+        use sky_runtime::pickpocket::PickpocketTry;
+        let me = cx.rt.player();
+        let gold = gold_of(cx.rt);
+        let detected = cx.rt.detects(p.victim, me);
+        let mut theirs = cx.rt.inventory(p.victim);
+        let forms: Vec<GlobalFormId> = theirs.items.keys().copied().collect();
+        for f in forms {
+            if p.worn.contains(&f) && (detected || !cx.rt.can_pickpocket_equipped(p.victim, f)) {
+                theirs.items.remove(&f);
+            }
+        }
+        let mut items = menu_items(
+            &mut self.catalog,
+            cx.world,
+            cx.names,
+            &theirs,
+            true,
+            true,
+            gold,
+            &self.favorites,
+        );
+        items.extend(menu_items(
+            &mut self.catalog,
+            cx.world,
+            cx.names,
+            &cx.rt.inventory(me),
+            false,
+            false,
+            gold,
+            &self.favorites,
+        ));
+        for i in &mut items {
+            let form = GlobalFormId(i.id);
+            let placing = !i.in_container;
+            if !placing {
+                i.equipped = p.worn.contains(&form);
+            }
+            let count = if form == gold { i.count } else { 1 };
+            let chance = cx.rt.pickpocket_chance(&PickpocketTry {
+                victim: p.victim,
+                form,
+                count,
+                placing,
+                detected,
+                equipped: i.equipped && !placing,
+            });
+            i.card.pickpocket_chance = Some(chance);
+        }
         let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
         (items, info)
     }
@@ -479,6 +685,14 @@ impl ItemsView {
                     step.dropped.push(r);
                 }
             }
+            ItemMenuEvent::Take { id, count } if self.pocket.is_some() => {
+                self.pickpocket(cx, ui, GlobalFormId(id), count, false, step);
+            }
+            ItemMenuEvent::Store { id, count } if self.pocket.is_some() => {
+                self.pickpocket(cx, ui, GlobalFormId(id), count, true, step);
+            }
+            // Not from a person's pockets (the movie sends none either).
+            ItemMenuEvent::TakeAll if self.pocket.is_some() => {}
             ItemMenuEvent::Take { id, count } => {
                 if let Some(c) = self.container {
                     self.take(cx, c, GlobalFormId(id), count);
@@ -540,7 +754,10 @@ impl ItemsView {
                 }
             }
             ItemMenuEvent::Closed => match kind {
-                ItemMenuKind::Container => self.container = None,
+                ItemMenuKind::Container => {
+                    self.container = None;
+                    self.pocket = None;
+                }
                 ItemMenuKind::Barter => self.vendor = None,
                 ItemMenuKind::Inventory => {}
             },
@@ -738,5 +955,52 @@ mod tests {
             &mut step,
         );
         assert_eq!(view.vendor(), None);
+    }
+
+    #[test]
+    fn pickpocketing_lists_the_chances_and_a_failure_is_reported() {
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        let npc = iid(ROOM_NPC);
+        rt.set_actor_value(me, sky_runtime::pickpocket::PICKPOCKET, 0.0);
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        let mut view = ItemsView::default();
+        // It wears the sword: not listed without a perk.
+        assert!(view.open_pickpocket(&mut cx, None, npc, &[iid(SWORD)]));
+        assert_eq!(view.pickpocket_victim(), Some(npc));
+        let (items, _) = view.lists(&mut cx, Some(npc));
+        let theirs: Vec<&MenuItem> = items.iter().filter(|i| i.in_container).collect();
+        assert!(!theirs.is_empty());
+        assert!(!theirs.iter().any(|i| i.id == iid(SWORD).0));
+        assert!(
+            items.iter().all(|i| i.card.pickpocket_chance.is_some()),
+            "every card has its chance"
+        );
+        // Not worn, the sword is listed; it weighs too much to take.
+        assert!(view.open_pickpocket(&mut cx, None, npc, &[]));
+        let mut step = ItemsStep::default();
+        view.menu_event(
+            &mut cx,
+            None,
+            ItemMenuKind::Container,
+            ItemMenuEvent::Take {
+                id: iid(SWORD).0,
+                count: 1,
+            },
+            &mut step,
+        );
+        // No crime faction answers for the owner: the victim will fight.
+        assert_eq!(step.caught, Some((npc, None)));
+        assert_eq!(view.pickpocket_victim(), None);
+        assert_eq!(cx.rt.item_count(me, iid(SWORD)), 0);
+        // It remembers.
+        assert!(!view.open_pickpocket(&mut cx, None, npc, &[]));
     }
 }

@@ -160,6 +160,10 @@ struct Mock {
     trespassing: HashSet<GlobalFormId>,
     alarmed: HashSet<GlobalFormId>,
     can_pay: HashSet<GlobalFormId>,
+    locks: HashMap<GlobalFormId, u8>,
+    sleeping: HashSet<GlobalFormId>,
+    essential: HashSet<GlobalFormId>,
+    poisons: HashSet<GlobalFormId>,
     furniture: HashMap<GlobalFormId, FurnitureUse>,
 }
 
@@ -308,6 +312,18 @@ impl Queries for Mock {
     }
     fn is_trespassing(&mut self, a: GlobalFormId) -> bool {
         self.trespassing.contains(&a)
+    }
+    fn lock_level(&mut self, r: GlobalFormId) -> Option<u8> {
+        self.locks.get(&r).copied()
+    }
+    fn sleeping(&mut self, a: GlobalFormId) -> bool {
+        self.sleeping.contains(&a)
+    }
+    fn is_essential(&mut self, a: GlobalFormId) -> bool {
+        self.essential.contains(&a)
+    }
+    fn is_poison(&mut self, f: GlobalFormId) -> bool {
+        self.poisons.contains(&f)
     }
     fn is_alarmed(&mut self, a: GlobalFormId) -> bool {
         self.alarmed.contains(&a)
@@ -835,6 +851,33 @@ fn strict_evaluation_fails_unknown_functions() {
     assert_eq!(e.unknown_functions().get("GetWantBlocking"), Some(&1));
     e.set_strict(false);
     assert!(e.evaluate(&conds, Subjects::default(), &mut m));
+}
+
+/// What the lockpicking and pickpocketing perks ask: `GetLockLevel` of
+/// the lock, `GetSleeping` and `IsEssential` of the mark, `IsPoison` of
+/// the item placed.
+#[test]
+fn thievery_functions() {
+    let mut m = Mock::default();
+    let a = Some(ACTOR);
+    for f in [49, 65, 354, 721] {
+        assert!(eval(&mut m, a, &[c(f, EQ, 0.0)]), "{f}");
+    }
+    m.locks.insert(g(ACTOR), 50);
+    m.sleeping.insert(g(ACTOR));
+    m.essential.insert(g(ACTOR));
+    m.poisons.insert(g(ACTOR));
+    assert!(eval(&mut m, a, &[c(65, GE, 50.0), c(65, LT, 75.0)]));
+    assert!(eval(
+        &mut m,
+        a,
+        &[c(49, EQ, 3.0), c(354, EQ, 1.0), c(721, EQ, 1.0)]
+    ));
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    let conds = [c(49, NE, 0.0).build(), c(65, LT, 75.0).build()];
+    assert!(e.evaluate(&conds, Subjects::subject(Some(g(ACTOR))), &mut m));
+    assert!(e.unknown_functions().is_empty());
 }
 
 /// An evaluator told what unknown functions read compares that value
