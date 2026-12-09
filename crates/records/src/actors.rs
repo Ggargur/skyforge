@@ -473,8 +473,61 @@ pub struct Race<'a> {
     pub head_data: [RaceHeadData; 2],
     /// `HCLF`: default hair colour (`CLFM`), male then female.
     pub hair_colors: [Option<FormRef>; 2],
+    /// `ATKD` + `ATKE`: the race's attacks, in order.
+    pub attacks: Vec<AttackData>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
+}
+
+/// One of a race's attacks: `ATKD` and the graph event of the `ATKE`
+/// after it (UESP "RACE").
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AttackData {
+    /// The behavior-graph event that starts it (`attackStart`,
+    /// `attackPowerStartDualWield`, ...).
+    pub event: String,
+    pub damage_mult: f32,
+    pub chance: f32,
+    pub spell: Option<FormRef>,
+    /// [`attack_flags`].
+    pub flags: u32,
+    pub attack_angle: f32,
+    pub strike_angle: f32,
+    pub stagger: f32,
+    /// Its attack type (a `KYWD`; `IsAttackType` tests it).
+    pub attack_type: Option<FormRef>,
+    pub knockdown: f32,
+    pub recovery_time: f32,
+    pub stamina_mult: f32,
+}
+
+/// [`AttackData::flags`].
+pub mod attack_flags {
+    pub const IGNORE_WEAPON: u32 = 1;
+    pub const BASH: u32 = 2;
+    pub const POWER: u32 = 4;
+    pub const LEFT: u32 = 8;
+    pub const ROTATING: u32 = 16;
+}
+
+impl AttackData {
+    fn read(c: &mut Cursor<'_>) -> std::result::Result<AttackData, crate::ErrorKind> {
+        let nonzero = |f: FormRef| (f.0 != 0).then_some(f);
+        Ok(AttackData {
+            event: String::new(),
+            damage_mult: c.f32()?,
+            chance: c.f32()?,
+            spell: nonzero(c.form()?),
+            flags: c.u32()?,
+            attack_angle: c.f32()?,
+            strike_angle: c.f32()?,
+            stagger: c.f32()?,
+            attack_type: nonzero(c.form()?),
+            knockdown: c.f32()?,
+            recovery_time: c.f32()?,
+            stamina_mult: c.f32()?,
+        })
+    }
 }
 
 /// A race's head data for one sex.
@@ -595,6 +648,11 @@ impl<'a> RecordView<'a> for Race<'a> {
                 b"HCLF" => {
                     v.hair_colors = parse(d, |c| Ok([Some(c.form()?), Some(c.form()?)]))?;
                 }
+                b"ATKD" => v.attacks.push(parse(d, AttackData::read)?),
+                b"ATKE" => match v.attacks.last_mut() {
+                    Some(a) if a.event.is_empty() => a.event = text(d).into_owned(),
+                    _ => return Ok(false),
+                },
                 b"WNAM" => v.skin = Some(parse(d, |c| c.form())?),
                 b"RNAM" => v.armor_race = Some(parse(d, |c| c.form())?),
                 b"NAM8" => v.morph_race = Some(parse(d, |c| c.form())?),

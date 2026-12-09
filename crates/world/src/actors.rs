@@ -215,6 +215,22 @@ pub struct RaceInfo {
     pub data: Option<sky_records::actors::RaceData>,
     /// `SPLO`: the abilities and powers of the race.
     pub spells: Vec<GlobalFormId>,
+    /// `ATKD`/`ATKE`: its attacks.
+    pub attacks: Vec<RaceAttack>,
+}
+
+/// One of a race's attacks (`ATKD` + `ATKE`), resolved.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RaceAttack {
+    /// The graph event that starts it.
+    pub event: String,
+    pub damage_mult: f32,
+    /// `sky_records::actors::attack_flags`.
+    pub flags: u32,
+    pub stagger: f32,
+    /// Its attack type keyword (`IsAttackType`).
+    pub attack_type: Option<GlobalFormId>,
+    pub stamina_mult: f32,
 }
 
 /// An `ARMO`, reduced.
@@ -1381,6 +1397,18 @@ impl World<'_> {
                         }),
                         data: r.data,
                         spells: spells(),
+                        attacks: r
+                            .attacks
+                            .iter()
+                            .map(|a| RaceAttack {
+                                event: a.event.clone(),
+                                damage_mult: a.damage_mult,
+                                flags: a.flags,
+                                stagger: a.stagger,
+                                attack_type: a.attack_type.and_then(resolve),
+                                stamina_mult: a.stamina_mult,
+                            })
+                            .collect(),
                     })
                 }
                 b"ARMO" => {
