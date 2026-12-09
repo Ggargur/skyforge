@@ -17,7 +17,13 @@ fn assets() -> Arc<UiAssets> {
         .archive(dir.join("Skyrim - Interface.bsa"))
         .build()
         .expect("vfs");
-    UiAssets::from_vfs(Arc::new(vfs))
+    let assets = UiAssets::from_vfs(Arc::new(vfs));
+    // An unoptimised build runs the menus' honest scripts past the
+    // game's 50 ms limit (#145); a runaway one still stops.
+    if cfg!(debug_assertions) {
+        assets.set_script_time_limit(Duration::from_secs(1));
+    }
+    assets
 }
 
 fn item(id: u64, name: &str, count: u32, kind: ItemKind, card: ItemCard) -> MenuItem {
@@ -236,6 +242,50 @@ fn assert_translated(m: &mut ItemMenu) {
     assert!(raw.is_empty(), "untranslated: {raw:?}");
 }
 
+/// The item card's labels (each item kind shows its own): the ones the
+/// card shows read as text, none a raw `$` key (#145).
+fn card_labels(m: &mut ItemMenu) -> Vec<(String, String)> {
+    let card = "_root.Menu_mc.ItemCardFadeHolder_mc.ItemCard_mc";
+    let mut out = Vec::new();
+    for l in [
+        "WeaponDamageLabel",
+        "WeaponWeightLabel",
+        "WeaponValueLabel",
+        "ApparelArmorLabel",
+        "ApparelWeightLabel",
+        "ApparelValueLabel",
+        "PotionWeightLabel",
+        "PotionValueLabel",
+        "MiscWeightLabel",
+        "MiscValueLabel",
+    ] {
+        let path = format!("{card}.{l}");
+        if m.menu_mut().get(&format!("{path}._visible")) != Value::Bool(true) {
+            continue;
+        }
+        if let Value::String(s) = m.menu_mut().get(&format!("{path}.text")) {
+            out.push((l.to_owned(), s));
+        }
+    }
+    eprintln!("card labels: {out:?}");
+    out
+}
+
+fn assert_card_labels(m: &mut ItemMenu, want: &[&str]) {
+    let labels = card_labels(m);
+    for (l, t) in &labels {
+        assert!(!t.trim().is_empty(), "{l} is empty");
+        assert!(!t.trim_start().starts_with('$'), "{l} untranslated: {t:?}");
+    }
+    let shown: Vec<String> = labels
+        .iter()
+        .map(|(_, t)| t.trim().to_uppercase())
+        .collect();
+    for w in want {
+        assert!(shown.iter().any(|s| s == w), "no {w} label: {labels:?}");
+    }
+}
+
 fn run_menu(m: &mut ItemMenu, frames: usize) {
     for _ in 0..frames {
         m.update(Duration::from_millis(16));
@@ -286,6 +336,7 @@ fn the_inventory_menu_lists_items_and_equips_the_one_chosen() {
                 );
             }
             assert_eq!(m.selected(), Some(0));
+            assert_card_labels(m, &["DAMAGE", "WEIGHT"]);
         },
         "inventory_menu.png",
     );
