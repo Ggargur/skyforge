@@ -444,7 +444,8 @@ fn paying_jail_and_resisting() {
         rt.take_crime_events(),
         vec![CrimeEvent::Jailed {
             faction,
-            marker: None
+            marker: None,
+            arrival: None,
         }]
     );
     // Resisting marks the faction until the bounty is settled.

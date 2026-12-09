@@ -256,10 +256,15 @@ pub enum CrimeEvent {
     WitnessesGone { faction: GlobalFormId, gold: u32 },
     /// The player paid its bounty.
     Paid { faction: GlobalFormId, gold: u32 },
-    /// The player went to jail; it is put at `marker`.
+    /// The player went to jail. `marker` is the faction's jail marker
+    /// (`JAIL`, outside the jail in vanilla); `arrival` is where the
+    /// player goes: through the marker's `XTEL` into the jail (vanilla's
+    /// exterior prison markers are linked to the prison marker in the
+    /// jail cell, as load doors are), else at the marker itself.
     Jailed {
         faction: GlobalFormId,
         marker: Option<GlobalFormId>,
+        arrival: Option<crate::Teleport>,
     },
     /// The player refused arrest (`SetPlayerResistingArrest`): the
     /// faction's guards attack.
@@ -814,12 +819,37 @@ impl State {
     }
 
     /// `SendPlayerToJail`: the bounty is cleared and the player is to be
-    /// put at the faction's jail marker.
+    /// put in the faction's jail (see [`CrimeEvent::Jailed`]).
     pub fn send_player_to_jail(&mut self, faction: GlobalFormId) {
         self.clear_bounty(faction);
         let marker = self.crime_faction_def(faction).and_then(|f| f.jail_marker);
         self.crime.jail_marker = marker;
-        self.push_crime_event(CrimeEvent::Jailed { faction, marker });
+        let arrival = marker.and_then(|m| self.jail_arrival(m));
+        self.push_crime_event(CrimeEvent::Jailed {
+            faction,
+            marker,
+            arrival,
+        });
+    }
+
+    /// Where jail puts the player for the jail marker `marker`: through
+    /// its `XTEL`, else at the marker. None for a marker not placed.
+    fn jail_arrival(&mut self, marker: GlobalFormId) -> Option<crate::Teleport> {
+        let r = self.reference(marker)?;
+        Some(match r.teleport {
+            Some((destination, position, rotation)) => crate::Teleport {
+                door: marker,
+                destination,
+                position,
+                rotation,
+            },
+            None => crate::Teleport {
+                door: marker,
+                destination: marker,
+                position: r.position,
+                rotation: r.angle,
+            },
+        })
     }
 
     /// `SetPlayerResistingArrest` on a guard: its crime faction's guards

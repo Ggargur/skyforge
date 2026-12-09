@@ -19,8 +19,8 @@
 //!   after [`ARREST_WAIT`] seconds is given up, as is one whose guard or
 //!   the player dies or whose guard is disabled; a load ends it
 //!   ([`Law::loaded`]). The guard asks again later. Paid or served, the faction's actors
-//!   stop fighting the player; jail puts it at the faction's jail marker
-//!   ([`LawEvent::Jail`]).
+//!   stop fighting the player; jail takes it through the faction's jail
+//!   marker into the jail cell, as a load door would ([`LawEvent::Jail`]).
 //!   TODO(unverified): jail takes no time, no skill progress and no
 //!   items; stolen goods are tracked ([`crate::items`]) but not taken
 //!   away.
@@ -46,10 +46,13 @@ pub enum LawEvent {
         guard: GlobalFormId,
         faction: GlobalFormId,
     },
-    /// The player goes to the jail marker (when the faction has one).
+    /// The player goes to jail: through the faction's jail marker into
+    /// its jail (`arrival`, when the faction has a marker; see
+    /// [`CrimeEvent::Jailed`]).
     Jail {
         faction: GlobalFormId,
         marker: Option<GlobalFormId>,
+        arrival: Option<sky_runtime::Teleport>,
     },
     /// For the log.
     Note(String),
@@ -183,9 +186,17 @@ impl Law {
                         faction.local_id()
                     )));
                 }
-                CrimeEvent::Jailed { faction, marker } => {
+                CrimeEvent::Jailed {
+                    faction,
+                    marker,
+                    arrival,
+                } => {
                     combat.crime_settled(rt, faction);
-                    out.push(LawEvent::Jail { faction, marker });
+                    out.push(LawEvent::Jail {
+                        faction,
+                        marker,
+                        arrival,
+                    });
                 }
                 CrimeEvent::Resisted { faction } => out.push(LawEvent::Note(format!(
                     "resisting arrest by {:08x}",

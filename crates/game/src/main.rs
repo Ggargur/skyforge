@@ -2013,31 +2013,25 @@ impl App {
                     );
                     self.talk_request = self.talk_request.or(Some(guard));
                 }
-                LawEvent::Jail { faction, marker } => {
-                    let place = marker.and_then(|m| Some((m, rt.placement(m)?)));
-                    match place {
-                        Some((m, p)) => {
-                            eprintln!(
-                                "crime: to the jail of {:08x} at {:08x}",
-                                faction.local_id(),
-                                m.local_id()
-                            );
-                            self.teleport = Some((
-                                sky_runtime::Teleport {
-                                    door: m,
-                                    destination: m,
-                                    position: p.position,
-                                    rotation: p.angle,
-                                },
-                                Instant::now(),
-                            ));
-                        }
-                        None => eprintln!(
-                            "crime: jailed by {:08x}, which has no jail marker in reach",
-                            faction.local_id()
-                        ),
+                LawEvent::Jail {
+                    faction,
+                    marker,
+                    arrival,
+                } => match arrival {
+                    Some(t) => {
+                        eprintln!(
+                            "crime: to the jail of {:08x} through {:08x}, at {:08x}",
+                            faction.local_id(),
+                            marker.map_or(0, |m| m.local_id()),
+                            t.destination.local_id()
+                        );
+                        self.teleport = Some((t, Instant::now()));
                     }
-                }
+                    None => eprintln!(
+                        "crime: jailed by {:08x}, which has no jail marker in reach",
+                        faction.local_id()
+                    ),
+                },
             }
         }
     }

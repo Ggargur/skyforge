@@ -10,6 +10,7 @@ use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::crime::CrimeEvent;
 use sky_runtime::{DefaultAction, Message, Runtime, Teleport, form_handle};
 use sky_world::World;
 use sky_world::testutil::{self as doors, doors_plugin, world_of};
@@ -39,8 +40,24 @@ fn watch_plugin() -> Vec<u8> {
     cell.extend(group(label, 6, &group(label, 9, &door)));
     let subblock = group(0i32.to_le_bytes(), 3, &cell);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    // A crime faction whose (exterior) jail marker is the town's inn door:
+    // its `XTEL` leads into the inn, as vanilla's prison markers lead
+    // into the jail.
+    f.extend(group(
+        *b"FACT",
+        0,
+        &sky_world::perk_fixture::crime_faction(
+            WATCH_FACTION,
+            "CrimeFactionWatch",
+            0,
+            Some(doors::TOWN_INN_DOOR),
+        ),
+    ));
     f
 }
+
+/// `Watch.esp`'s crime faction.
+const WATCH_FACTION: u32 = 0x0100_0B00;
 
 fn watched() -> GlobalFormId {
     GlobalFormId::new(1, 0xA00)
@@ -130,6 +147,27 @@ fn a_door_swings_open_and_shut_and_tells_its_scripts() {
     assert_eq!(open_state(&rt, watched()), 3);
     assert_eq!(traces(&mut rt), ["activate", "close"]);
     assert!(log.entries().is_empty(), "{}", log.text());
+}
+
+#[test]
+fn jail_goes_through_the_jail_markers_link_into_the_jail() {
+    let (mut rt, _) = runtime();
+    let faction = GlobalFormId::new(1, WATCH_FACTION & 0xFF_FFFF);
+    rt.send_player_to_jail(faction);
+    let (position, rotation) = doors::INN_ARRIVAL;
+    assert_eq!(
+        rt.take_crime_events(),
+        vec![CrimeEvent::Jailed {
+            faction,
+            marker: Some(d(doors::TOWN_INN_DOOR)),
+            arrival: Some(Teleport {
+                door: d(doors::TOWN_INN_DOOR),
+                destination: d(doors::INN_FRONT_DOOR),
+                position,
+                rotation,
+            }),
+        }]
+    );
 }
 
 #[test]
