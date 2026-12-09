@@ -302,8 +302,14 @@ fn whiterun_hides_the_land_under_its_city() {
     assert_eq!(hidden(&own), [false, false, true, true]);
     // The Skyforge cell hides its western half; Plains District 02 its
     // north-west quadrant.
-    assert_eq!(hidden(&land(wr, 7, -1).expect("(7, -1)")), [true, false, true, false]);
-    assert_eq!(hidden(&land(wr, 6, -3).expect("(6, -3)")), [false, false, true, false]);
+    assert_eq!(
+        hidden(&land(wr, 7, -1).expect("(7, -1)")),
+        [true, false, true, false]
+    );
+    assert_eq!(
+        hidden(&land(wr, 6, -3).expect("(6, -3)")),
+        [false, false, true, false]
+    );
     // Under Dragonsreach: Tamriel's land, nothing hidden.
     let castle = land(wr, 6, 0).expect("(6, 0)");
     assert_eq!(Some(castle.id), land(tam, 6, 0).map(|l| l.id));

@@ -41,6 +41,21 @@ Landscape is drawn from `LAND`: heights, normals, vertex colours, and the base
 and alpha texture layers per quadrant through `LTEX` → `TXST`. Quadrants
 without a base texture use `dirt02`.
 
+A child worldspace that uses its parent's land data (`WRLD` `PNAM` bit 0)
+takes the parent's `LAND` for cells that have none of their own. A cell can
+hide quadrants of the land it shows: the low byte of its `XCLC` flags is
+xEdit's `Force Hide Land` (bit n hides quadrant n; the three bytes after it
+are unused and hold garbage in vanilla). A hidden quadrant is not drawn, has
+no collision and grows no grass. Whiterun uses this under its city: the
+Plains District cell by the Drunken Huntsman shows Tamriel's land and hides
+all four quadrants of it, because the `wrterrain` ground meshes replace it
+(#148). Most of the hidden land lies under the city's ground; where it does
+not (west of the smithy, up to almost 1000 units, and by Arcadia's
+Cauldron, under 100) it is now gone, and it no longer collides. Seven
+WhiterunWorld cells hide land; no Tamriel cell does. The cell under
+Dragonsreach hides none, so Tamriel's land stays inside the castle's
+foundations, as in the original.
+
 Grass grows where the landscape textures say (`LTEX` `GNAM` → `GRAS`):
 density, slope and water limits, height and colour range, fit to slope. A
 cell's grass is placed with the cell on the loader threads, the same every

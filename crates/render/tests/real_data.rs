@@ -331,7 +331,9 @@ fn nirnroot_materials_resolve_their_textures() {
                 .as_deref()
                 .unwrap_or_else(|| panic!("{p} {name}: no diffuse"));
             for t in s.material.textures.iter() {
-                let data = vfs.read(t).unwrap_or_else(|e| panic!("{p} {name}: {t}: {e}"));
+                let data = vfs
+                    .read(t)
+                    .unwrap_or_else(|e| panic!("{p} {name}: {t}: {e}"));
                 Dds::parse(&data).unwrap_or_else(|e| panic!("{p} {name}: {t}: {e}"));
             }
             println!(

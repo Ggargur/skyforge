@@ -62,12 +62,20 @@ fn input(origin: Vec2, heights: Vec<f32>) -> TerrainInput {
 /// index buffer that contains the point. `None` where the cell hides the
 /// quadrant (it is not drawn).
 fn drawn_height(mesh: &TerrainMesh, origin: Vec2, x: f32, y: f32) -> Option<f32> {
+    land_height(mesh, origin, x, y)
+        .filter(|&(_, hidden)| !hidden)
+        .map(|(z, _)| z)
+}
+
+/// [`drawn_height`] whether the quadrant is drawn or not, and whether the
+/// cell hides it.
+fn land_height(mesh: &TerrainMesh, origin: Vec2, x: f32, y: f32) -> Option<(f32, bool)> {
     let col = (((x - origin.x) / SPACING).floor() as i32).clamp(0, 31) as usize;
     let row = (((y - origin.y) / SPACING).floor() as i32).clamp(0, 31) as usize;
     let q = (row / 16) * 2 + col / 16;
     let (r0, c0) = quadrant_origin(q);
     let (qr, qc) = (row - r0, col - c0);
-    let quad = mesh.quads.get(q).filter(|q| !q.hidden)?;
+    let quad = mesh.quads.get(q)?;
     let idx = quad_indices();
     let base = (qr * (QUAD_GRID - 1) + qc) * 6;
     for tri in idx.get(base..base + 6)?.chunks(3) {
@@ -86,7 +94,7 @@ fn drawn_height(mesh: &TerrainMesh, origin: Vec2, x: f32, y: f32) -> Option<f32>
         let l3 = 1.0 - l1 - l2;
         let eps = -1e-3;
         if l1 >= eps && l2 >= eps && l3 >= eps {
-            return Some(l1 * a.z + l2 * b.z + l3 * c.z);
+            return Some((l1 * a.z + l2 * b.z + l3 * c.z, quad.hidden));
         }
     }
     None
@@ -433,8 +441,15 @@ fn settle(cw: &mut CollisionWorld) {
     cw.step();
 }
 
+/// How far hidden land must rise over the ground to count as poking
+/// through it.
+const HIDDEN_ABOVE: f32 = 16.0;
+
 #[derive(Default)]
 struct ScanReport {
+    /// Rays over land the cell hides that rises more than
+    /// [`HIDDEN_ABOVE`] over the topmost collision: (x, y, how far).
+    hidden_above: Vec<Vec3>,
     rays: usize,
     terrain_hits: usize,
     terrain_mismatch: Vec<String>,
@@ -460,6 +475,13 @@ fn cast(
         return;
     };
     let point = Vec3::new(p.x, p.y, hit.z);
+    if let Some((z, true)) = meshes
+        .get(&area.grid)
+        .and_then(|m| land_height(m, area.origin, p.x, p.y))
+        && z > hit.z + HIDDEN_ABOVE
+    {
+        report.hidden_above.push(Vec3::new(p.x, p.y, z - hit.z));
+    }
     match hit.surface {
         HitSurface::Terrain(_) => {
             report.terrain_hits += 1;
@@ -527,6 +549,15 @@ fn print_report(name: &str, r: &ScanReport) {
     for m in r.terrain_mismatch.iter().take(10) {
         println!("  TERRAIN {m}");
     }
+    if !r.hidden_above.is_empty() {
+        let mut by_height = r.hidden_above.clone();
+        by_height.sort_by(|a, b| b.z.total_cmp(&a.z));
+        println!(
+            "  {} rays over hidden land that would stand over the ground, highest: {:?}",
+            r.hidden_above.len(),
+            &by_height[..by_height.len().min(10)]
+        );
+    }
     for (model, n) in &r.by_design {
         println!("  {n:>4} x {model}: invisible by design (barrier layer or collision-only)");
     }
@@ -561,8 +592,11 @@ fn riverwood_collides_where_it_draws() {
     assert!(r.unexplained.is_empty(), "collision with nothing drawn");
 }
 
-/// The city: its ground is `wrterrain` meshes over the land it inherits
-/// from Tamriel, which collides too.
+/// The city: its ground is `wrterrain` meshes over the land, its own or
+/// Tamriel's, which collides too where the cell does not hide it. The land
+/// the city cells hide would stand over the city's ground in places, up
+/// to almost 1000 units behind the Plains District wall west of the
+/// smithy (the dark slab of #148).
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn whiterun_city_collides_where_it_draws() {
@@ -571,7 +605,11 @@ fn whiterun_city_collides_where_it_draws() {
     }
     let r = scan("WhiterunWorld", (5, -2), 2, 128.0);
     print_report("WhiterunWorld core", &r);
-    assert!(r.terrain_hits > 100, "the inherited land collides");
+    assert!(r.terrain_hits > 100, "the unhidden land collides");
+    assert!(
+        r.hidden_above.len() > 20,
+        "the hidden land would poke through the city's ground"
+    );
     assert!(r.terrain_mismatch.is_empty(), "landscape collision differs");
     assert!(r.unexplained.is_empty(), "collision with nothing drawn");
 }
