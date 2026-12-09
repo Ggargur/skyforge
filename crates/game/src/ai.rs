@@ -29,7 +29,7 @@ use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_records::package::PackageSchedule;
 use sky_records::{FormRef, Navm, Pack, RecordView};
 use sky_render::{ActorRecipe, ClipMix};
-use sky_runtime::Runtime;
+use sky_runtime::{DefaultAction, Runtime};
 use sky_world::{ActorInstance, CellSpace, Transform, World};
 
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
@@ -1212,21 +1212,40 @@ impl AiDriver {
                 &near,
                 &mut |d| {
                     let info = rt?.reference_info(d.reference)?;
-                    Some((matches!(info.open_state, 1 | 2), info.locked))
+                    // A blocked door would only send `OnActivate`.
+                    Some((
+                        matches!(info.open_state, 1 | 2),
+                        info.locked || info.activation_blocked,
+                    ))
                 },
                 dt,
             )
         };
-        let opens = work.open.iter().map(|&(d, who)| (d, who, true));
-        let closes = work.close.iter().map(|&(d, who)| (d, who, false));
-        for (door, who, open) in opens.chain(closes) {
+        for (door, who) in work.open {
+            match runtime.as_deref_mut() {
+                Some(rt) => {
+                    if rt.activate(door, Some(who)).action == DefaultAction::Opened {
+                        self.door_use.opened_by(door, who);
+                    } else {
+                        self.door_use.refused(door);
+                    }
+                }
+                None => {
+                    if let Some(c) = collision.as_deref_mut() {
+                        c.set_collision_enabled(door.0, false);
+                    }
+                    self.door_use.opened_by(door, who);
+                }
+            }
+        }
+        for (door, who) in work.close {
             match runtime.as_deref_mut() {
                 Some(rt) => {
                     rt.activate(door, Some(who));
                 }
                 None => {
                     if let Some(c) = collision.as_deref_mut() {
-                        c.set_collision_enabled(door.0, !open);
+                        c.set_collision_enabled(door.0, true);
                     }
                 }
             }
@@ -1246,11 +1265,13 @@ impl AiDriver {
                 continue;
             };
             // Taking a furniture pose: the idle tree picks its animations.
+            // An idle marker (stand) has none: a chair's events picked
+            // earlier and not taken must not play there.
             if let Some(pose) = a.pose()
                 && anim.pose() != Some(pose)
-                && pose.0 != MarkerUse::Stand
             {
-                let events = self.idles.as_deref().and_then(|t| {
+                let tree = self.idles.as_deref().filter(|_| pose.0 != MarkerUse::Stand);
+                let events = tree.and_then(|t| {
                     let seat = a.using()?;
                     let f = self.ai.furniture.get(seat.furniture)?;
                     let ask = FurnitureAsk {

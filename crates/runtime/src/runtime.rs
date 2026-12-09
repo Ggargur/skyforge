@@ -92,6 +92,8 @@ pub struct RefInfo {
     pub open_state: i32,
     /// `GetEditorLocation`.
     pub editor_location: Option<GlobalFormId>,
+    /// `BlockActivation` is on: activating it only sends `OnActivate`.
+    pub activation_blocked: bool,
 }
 
 /// What [`Runtime::start_new_game`] did.
@@ -1670,6 +1672,7 @@ impl Runtime {
             lock_level: r.lock_level,
             open_state: r.open_state,
             editor_location: r.editor_location,
+            activation_blocked: r.activation_blocked,
         })
     }
 

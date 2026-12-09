@@ -15,6 +15,13 @@
 //! once nobody (actor or player) has been within [`REACH`] for
 //! [`CLOSE_AFTER`] seconds.
 //!
+//! A door counts as opened by an actor only once the opening took
+//! ([`DoorUse::opened_by`]). One that refused ([`DoorUse::refused`]:
+//! `BlockActivation`, a lock the runtime knows of) or that something
+//! else shut again right after (its `OnActivate` script closing or
+//! relocking it) is left alone for [`RETRY_AFTER`] seconds, so a stuck
+//! actor does not activate it every tick.
+//!
 //! The driver opens a door through the runtime when it runs (an
 //! activation by the actor: the default processing swings it, the
 //! door's scripts get `OnActivate`, and the host follows the open state
@@ -47,6 +54,9 @@ pub const DOOR_HEIGHT: f32 = 160.0;
 pub const DOOR_BELOW: f32 = 32.0;
 /// Seconds with nobody near before a door an actor opened closes.
 pub const CLOSE_AFTER: f32 = 3.0;
+/// Seconds a door that refused to open, or was shut again by someone
+/// else, is not asked to open.
+pub const RETRY_AFTER: f32 = 5.0;
 
 /// A door inside a cell. See the module docs.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,6 +146,8 @@ pub struct DoorUse {
     /// Doors actors opened: who opened each, and the seconds nobody has
     /// been near.
     opened: HashMap<GlobalFormId, (GlobalFormId, f32)>,
+    /// Doors not to ask to open: the seconds left.
+    waiting: HashMap<GlobalFormId, f32>,
 }
 
 impl DoorUse {
@@ -147,6 +159,7 @@ impl DoorUse {
         if let Some(doors) = self.cells.remove(&cell) {
             for d in doors {
                 self.opened.remove(&d.reference);
+                self.waiting.remove(&d.reference);
             }
         }
     }
@@ -156,11 +169,26 @@ impl DoorUse {
         self.opened.contains_key(&door)
     }
 
+    /// `who` opened `door`, as [`DoorUse::step`] asked: it closes once
+    /// nobody is near.
+    pub fn opened_by(&mut self, door: GlobalFormId, who: GlobalFormId) {
+        self.waiting.remove(&door);
+        self.opened.insert(door, (who, 0.0));
+    }
+
+    /// `door` did not open when asked: it is not asked again for
+    /// [`RETRY_AFTER`] seconds.
+    pub fn refused(&mut self, door: GlobalFormId) {
+        self.opened.remove(&door);
+        self.waiting.insert(door, RETRY_AFTER);
+    }
+
     /// One tick of `dt` seconds: `walkers` are the moving actors (feet,
     /// next corner), `near` everyone who keeps a door open (actors and
     /// the player), `state(door)` the door's (open, locked) now; None
     /// when nobody else moves doors (no runtime): open when an actor
-    /// opened it, locked as placed.
+    /// opened it, locked as placed. The caller opens each door asked for
+    /// and reports it with [`DoorUse::opened_by`] or [`DoorUse::refused`].
     pub fn step(
         &mut self,
         walkers: &[(GlobalFormId, Vec3, Vec3)],
@@ -169,13 +197,19 @@ impl DoorUse {
         dt: f32,
     ) -> DoorWork {
         let mut work = DoorWork::default();
+        self.waiting.retain(|_, left| {
+            *left -= dt;
+            *left > 0.0
+        });
         for d in self.cells.values().flatten() {
             let (open, locked) =
                 state(d).unwrap_or((self.opened.contains_key(&d.reference), d.locked));
             if let Some((who, idle)) = self.opened.get_mut(&d.reference) {
                 if !open {
-                    // Shut by someone else.
+                    // Shut by someone else (perhaps its own script
+                    // as it opened): not asked again for a while.
                     self.opened.remove(&d.reference);
+                    self.waiting.insert(d.reference, RETRY_AFTER);
                 } else {
                     let anyone = near
                         .iter()
@@ -188,14 +222,13 @@ impl DoorUse {
                     continue;
                 }
             }
-            if open || locked {
+            if open || locked || self.waiting.contains_key(&d.reference) {
                 continue;
             }
             if let Some(&(who, ..)) = walkers
                 .iter()
                 .find(|(_, feet, next)| in_the_way(d.middle, *feet, *next))
             {
-                self.opened.insert(d.reference, (who, 0.0));
                 work.open.push((d.reference, who));
             }
         }
@@ -268,6 +301,8 @@ mod tests {
         let mut open = false;
         let w = u.step(&[walker], &[walker.1], &mut |_| Some((open, false)), 0.1);
         assert_eq!(w.open, [(g(0xD), g(0xA))]);
+        assert!(!u.opened(g(0xD)), "not until it took");
+        u.opened_by(g(0xD), g(0xA));
         assert!(u.opened(g(0xD)));
         open = true;
         // Passing through: kept open.
@@ -315,6 +350,7 @@ mod tests {
         );
         let w = u.step(&[walker], &[walker.1], &mut |_| None, 0.1);
         assert_eq!(w.open.len(), 1);
+        u.opened_by(g(0xD), g(0xA));
         let w = u.step(&[walker], &[walker.1], &mut |_| None, 0.1);
         assert_eq!(w, DoorWork::default());
         let mut locked = door();
@@ -348,5 +384,76 @@ mod tests {
             u.step(&[walker], &[], &mut |_| Some((false, false)), 0.1),
             DoorWork::default()
         );
+    }
+
+    /// PR #149 review: a door that refuses (`BlockActivation`) is not
+    /// asked again every tick while the actor stands stuck at it.
+    #[test]
+    fn a_refused_door_waits_before_it_is_asked_again() {
+        let mut u = DoorUse::default();
+        u.set_cell(g(1), vec![door()]);
+        let walker = (
+            g(0xA),
+            Vec3::new(-100.0, 0.0, 0.0),
+            Vec3::new(200.0, 0.0, 0.0),
+        );
+        let mut asked = 0;
+        // One second at 60 frames a second, the door refusing each time.
+        for _ in 0..60 {
+            let w = u.step(
+                &[walker],
+                &[walker.1],
+                &mut |_| Some((false, false)),
+                1.0 / 60.0,
+            );
+            for (d, _) in w.open {
+                asked += 1;
+                u.refused(d);
+            }
+        }
+        assert_eq!(asked, 1);
+        assert!(!u.opened(g(0xD)));
+        // After the wait it is tried again.
+        let mut again = false;
+        for _ in 0..(RETRY_AFTER * 60.0) as usize + 2 {
+            let w = u.step(
+                &[walker],
+                &[walker.1],
+                &mut |_| Some((false, false)),
+                1.0 / 60.0,
+            );
+            again |= !w.open.is_empty();
+        }
+        assert!(again);
+    }
+
+    /// PR #149 review: a door whose own script shuts it again as it opens
+    /// is not reopened every tick either.
+    #[test]
+    fn a_door_shut_again_by_its_script_waits_too() {
+        let mut u = DoorUse::default();
+        u.set_cell(g(1), vec![door()]);
+        let walker = (
+            g(0xA),
+            Vec3::new(-100.0, 0.0, 0.0),
+            Vec3::new(200.0, 0.0, 0.0),
+        );
+        let mut asked = 0;
+        for _ in 0..60 {
+            // The opening takes, then the script closes it before the
+            // next tick reads it.
+            let w = u.step(
+                &[walker],
+                &[walker.1],
+                &mut |_| Some((false, false)),
+                1.0 / 60.0,
+            );
+            for (d, who) in w.open {
+                asked += 1;
+                u.opened_by(d, who);
+            }
+        }
+        assert_eq!(asked, 1);
+        assert!(!u.opened(g(0xD)));
     }
 }

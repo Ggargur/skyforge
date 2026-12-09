@@ -540,9 +540,6 @@ mod tests {
         assert!(none.markers.is_empty());
     }
 
-    /// Issue #105: the furniture clips hold the body at a standard seat or
-    /// mattress height above the root, so the root goes only as far above
-    /// the reference as the marker stands above that height.
     /// Uses and sides round-trip their `FurniturePosition` numbers.
     #[test]
     fn uses_and_sides_give_back_their_numbers() {
@@ -556,6 +553,9 @@ mod tests {
         }
     }
 
+    /// Issue #105: the furniture clips hold the body at a standard seat or
+    /// mattress height above the root, so the root goes only as far above
+    /// the reference as the marker stands above that height.
     #[test]
     fn the_root_rises_by_the_marker_height_above_the_standard_seat() {
         let root = |z: f32, kind: u16, scale: f32| {

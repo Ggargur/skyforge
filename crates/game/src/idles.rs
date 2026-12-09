@@ -100,7 +100,16 @@ impl IdleTree {
             // sibling, the later plugin's was inserted last, right after
             // it, so it comes first.
             kids.sort_by_key(|(i, _)| std::cmp::Reverse(list[*i].id));
-            let is_sibling = |id: GlobalFormId| kids.iter().any(|(i, _)| list[*i].id == id);
+            let siblings: std::collections::HashSet<GlobalFormId> =
+                kids.iter().map(|&(i, _)| list[i].id).collect();
+            let is_sibling = |id: GlobalFormId| siblings.contains(&id);
+            // The kids naming each previous sibling, in `kids` order.
+            let mut followers: HashMap<GlobalFormId, Vec<usize>> = HashMap::new();
+            for (k, &(_, previous)) in kids.iter().enumerate() {
+                if let Some(p) = previous {
+                    followers.entry(p).or_default().push(k);
+                }
+            }
             let mut ordered: Vec<usize> = Vec::with_capacity(kids.len());
             let mut placed = vec![false; kids.len()];
             // Depth first from the first children (no previous sibling),
@@ -124,11 +133,9 @@ impl IdleTree {
                     let (i, _) = kids[k];
                     ordered.push(i);
                     let id = list[i].id;
-                    stack.extend(
-                        (0..kids.len())
-                            .filter(|&j| !placed[j] && kids[j].1 == Some(id))
-                            .rev(),
-                    );
+                    if let Some(next) = followers.get(&id) {
+                        stack.extend(next.iter().copied().filter(|&j| !placed[j]).rev());
+                    }
                 }
             }
             children.insert(parent, ordered);
@@ -579,6 +586,33 @@ mod tests {
         let t = IdleTree::from_nodes(nodes, HashMap::new());
         let order: Vec<&str> = t.children(p).map(|k| k.edid.as_str()).collect();
         assert_eq!(order, ["First", "A", "AfterA", "B", "C", "D", "Lost"]);
+    }
+
+    /// PR #149 review: many siblings under one parent order in linear
+    /// time (40k took a second when each step scanned them all).
+    #[test]
+    fn a_long_chain_of_siblings_orders_quickly() {
+        let n = |id: u32| IdleNode {
+            id: g(id),
+            edid: String::new(),
+            event: String::new(),
+            behavior: String::new(),
+            conditions: Vec::new(),
+        };
+        let p = g(0x10);
+        let count = 40_000u32;
+        // Each names the one before as its previous sibling, listed
+        // backwards.
+        let nodes: Vec<_> = (0..count)
+            .rev()
+            .map(|k| (n(0x100 + k), p, k.checked_sub(1).map(|j| g(0x100 + j))))
+            .collect();
+        let start = std::time::Instant::now();
+        let t = IdleTree::from_nodes(nodes, HashMap::new());
+        let took = start.elapsed();
+        let ids: Vec<GlobalFormId> = t.children(p).map(|k| k.id).collect();
+        assert_eq!(ids, (0..count).map(|k| g(0x100 + k)).collect::<Vec<_>>());
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
 
     #[test]
