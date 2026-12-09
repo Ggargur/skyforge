@@ -2869,13 +2869,22 @@ impl App {
                 eprintln!("items: container menu opened in {t:.2?}");
             }
         }
-        if menus_up && let Some(victim) = self.pickpocket_request.take() {
+        // What the victim wears comes from the AI, which may not run it
+        // yet in the first frames (`--pickpocket`): wait for it a while.
+        let victim_unknown = |v: GlobalFormId| {
+            frame < PICKPOCKET_WAIT_FRAMES
+                && ai.is_some_and(|ai| ai.driver.combat.gear(v).is_none())
+        };
+        if menus_up
+            && let Some(victim) = self.pickpocket_request.take_if(|&mut v| !victim_unknown(v))
+        {
             let worn = ai.map_or_else(Vec::new, |ai| ai.driver.combat.worn(victim));
             let opened = items.open_pickpocket(&mut cx, self.ui.as_mut(), victim, &worn);
             eprintln!(
-                "items: pickpocket {:08x}: {}",
+                "items: pickpocket {:08x}: {} ({} worn)",
                 victim.0,
-                if opened { "opened" } else { "refused" }
+                if opened { "opened" } else { "refused" },
+                worn.len(),
             );
         }
         // `ShowBarterMenu` (a vendor's barter line), and `--barter-with`.
@@ -4117,3 +4126,6 @@ fn screenshot(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) -> Res
     e.write_header()?.write_image_data(&rgba)?;
     Ok(())
 }
+
+/// Frames a pickpocket request waits for the AI to run its victim.
+const PICKPOCKET_WAIT_FRAMES: u64 = 1200;
