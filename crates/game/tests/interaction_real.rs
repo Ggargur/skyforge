@@ -166,6 +166,40 @@ fn whiterun_water_and_nameless_activators_show_no_prompt() {
     assert!(offered > 10);
 }
 
+/// #145: of the vanilla trees with a name, those without an ingredient
+/// (the ice vines, the Soul Cairn shrubs) show no "Harvest" prompt.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn trees_without_an_ingredient_show_no_harvest_prompt() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let world = &setup.world;
+    let (names, _) = Names::load(world, &setup.vfs, "english");
+    let (mut harvested, mut bare) = (0, Vec::new());
+    for tree in world.ids_with_signature(*b"TREE") {
+        let named = names.full(world, tree).is_some_and(|n| !n.is_empty());
+        if !named {
+            continue;
+        }
+        match names.activate_text(world, tree, None, false, None) {
+            Some(t) => {
+                assert!(t.starts_with("Harvest "), "{tree:?}: {t:?}");
+                harvested += 1;
+            }
+            None => {
+                assert_eq!(pick_role(world, tree), Some(PickRole::Occlude));
+                bare.push(tree);
+            }
+        }
+    }
+    eprintln!("{harvested} named trees harvested, {} not", bare.len());
+    assert_eq!(harvested, 77, "the named trees with an ingredient");
+    assert_eq!(bare.len(), 21, "{bare:?}");
+}
+
 /// #142: a seen theft in Whiterun reads "5 bounty added to Whiterun"
 /// (the game settings' words and the faction's name), not its editor id.
 #[test]
