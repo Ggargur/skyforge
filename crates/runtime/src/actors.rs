@@ -568,6 +568,7 @@ impl State {
         if !self.set_dead(actor, true) {
             return false;
         }
+        self.soul_trap(actor);
         self.commands
             .push_back(crate::state::Command::Died { actor, killer });
         self.set_combat_target(actor, None);

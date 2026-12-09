@@ -130,9 +130,11 @@ impl StateQueries<'_> {
 /// The name of the actor value with index `value` (condition parameters
 /// carry the index).
 pub(crate) fn actor_value_name(value: i32) -> Option<&'static str> {
-    /// Indices 45 to 77, after [`crate::actor_values::NAMES`] (xEdit's
-    /// actor value enumeration).
-    const MORE: [&str; 33] = [
+    /// Indices 45 to 163, after [`crate::actor_values::NAMES`] (xEdit's
+    /// actor value enumeration; UESP "Skyrim Mod:Actor Value Indices"
+    /// from 78: the skill `Mod`, `PowerMod` and `SkillAdvance` values
+    /// that Fortify Smithing, Alchemy and Enchanting change).
+    const MORE: [&str; 119] = [
         "diseaseresist",
         "perceptioncondition",
         "endurancecondition",
@@ -166,6 +168,92 @@ pub(crate) fn actor_value_name(value: i32) -> Option<&'static str> {
         "variable08",
         "variable09",
         "variable10",
+        "bowspeedbonus",
+        "favoractive",
+        "favorsperday",
+        "favorsperdaytimer",
+        "leftitemcharge",
+        "absorbchance",
+        "blindness",
+        "weaponspeedmult",
+        "shoutrecoverymult",
+        "bowstaggerbonus",
+        "telekinesis",
+        "favorpointsbonus",
+        "lastbribedintimidated",
+        "lastflattered",
+        "movementnoisemult",
+        "bypassvendorstolencheck",
+        "bypassvendorkeywordcheck",
+        "waitingforplayer",
+        "onehandedmod",
+        "twohandedmod",
+        "marksmanmod",
+        "blockmod",
+        "smithingmod",
+        "heavyarmormod",
+        "lightarmormod",
+        "pickpocketmod",
+        "lockpickingmod",
+        "sneakmod",
+        "alchemymod",
+        "speechcraftmod",
+        "alterationmod",
+        "conjurationmod",
+        "destructionmod",
+        "illusionmod",
+        "restorationmod",
+        "enchantingmod",
+        "onehandedskilladvance",
+        "twohandedskilladvance",
+        "marksmanskilladvance",
+        "blockskilladvance",
+        "smithingskilladvance",
+        "heavyarmorskilladvance",
+        "lightarmorskilladvance",
+        "pickpocketskilladvance",
+        "lockpickingskilladvance",
+        "sneakskilladvance",
+        "alchemyskilladvance",
+        "speechcraftskilladvance",
+        "alterationskilladvance",
+        "conjurationskilladvance",
+        "destructionskilladvance",
+        "illusionskilladvance",
+        "restorationskilladvance",
+        "enchantingskilladvance",
+        "leftweaponspeedmult",
+        "dragonsouls",
+        "combathealthregenmult",
+        "onehandedpowermod",
+        "twohandedpowermod",
+        "marksmanpowermod",
+        "blockpowermod",
+        "smithingpowermod",
+        "heavyarmorpowermod",
+        "lightarmorpowermod",
+        "pickpocketpowermod",
+        "lockpickingpowermod",
+        "sneakpowermod",
+        "alchemypowermod",
+        "speechcraftpowermod",
+        "alterationpowermod",
+        "conjurationpowermod",
+        "destructionpowermod",
+        "illusionpowermod",
+        "restorationpowermod",
+        "enchantingpowermod",
+        "dragonrend",
+        "attackdamagemult",
+        "healratemult",
+        "magickaratemult",
+        "staminaratemult",
+        "werewolfperks",
+        "vampireperks",
+        "grabactoroffset",
+        "grabbed",
+        "deprecated05",
+        "reflectdamage",
     ];
     let i = usize::try_from(value).ok()?;
     let names = &crate::actor_values::NAMES;
@@ -177,10 +265,16 @@ pub(crate) fn actor_value_name(value: i32) -> Option<&'static str> {
 
 /// The index of the actor value named `name` (canonical, lowercase).
 pub(crate) fn actor_value_index(name: &str) -> Option<i32> {
-    (0..78).find(|&i| actor_value_name(i) == Some(name))
+    (0..164).find(|&i| actor_value_name(i) == Some(name))
 }
 
 impl Queries for StateQueries<'_> {
+    fn crafting(&mut self) -> Option<sky_conditions::Crafting> {
+        self.st.crafting.ep
+    }
+    fn form_has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
+        self.st.keywords(form).contains(&keyword)
+    }
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         self.st.global(global)
     }

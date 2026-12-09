@@ -748,3 +748,77 @@ fn hostile_thievery_is_refused() {
         assert!(matches!(with(l, p), Err(Error::Corrupt(_))), "{what}");
     }
 }
+
+/// A hostile `CRFT`: a made form whose id is not a made one, an id
+/// twice, a cost that is not a number, more effects known than an
+/// ingredient has, a quality of 0 are refused.
+#[test]
+fn hostile_crafting_is_refused() {
+    use sky_runtime::CREATED_PLUGIN;
+    use sky_runtime::crafting::*;
+    let order = world();
+    let with = |c: CraftingSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.crafting = c;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let made = |n: u32| sky_loadorder::GlobalFormId::new(CREATED_PLUGIN, n);
+    let ench = |id, cost| CreatedEnchantment {
+        id,
+        weapon: false,
+        effects: vec![CreatedEffect {
+            effect: gid(LEVER),
+            magnitude: 5.0,
+            area: 0,
+            duration: 0,
+        }],
+        cost,
+        charge: 0,
+    };
+    let fine = CraftingSnapshot {
+        enchantments: vec![ench(made(1), 0.0)],
+        tempered: vec![(gid(LEVER), gid(LEVER), vec![1])],
+        ..Default::default()
+    };
+    assert_eq!(with(fine.clone()).expect("fine").0.runtime.crafting, fine);
+    for (what, bad) in [
+        (
+            "not a made id",
+            CraftingSnapshot {
+                enchantments: vec![ench(gid(LEVER), 0.0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "an id twice",
+            CraftingSnapshot {
+                enchantments: vec![ench(made(1), 0.0), ench(made(1), 1.0)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a cost of no number",
+            CraftingSnapshot {
+                enchantments: vec![ench(made(1), f32::NAN)],
+                ..Default::default()
+            },
+        ),
+        (
+            "five effects known",
+            CraftingSnapshot {
+                known_effects: vec![(gid(LEVER), 0x1F)],
+                ..Default::default()
+            },
+        ),
+        (
+            "quality 0",
+            CraftingSnapshot {
+                tempered: vec![(gid(LEVER), gid(LEVER), vec![0])],
+                ..Default::default()
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+}

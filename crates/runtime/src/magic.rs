@@ -325,7 +325,31 @@ pub struct MagicItem {
     pub effects: Vec<ItemEffect>,
 }
 
+/// What a potion made at play weighs (UESP "Skyrim:Alchemy").
+pub const CREATED_ITEM_WEIGHT: f32 = 0.5;
+
 impl MagicItem {
+    /// An item of `kind` with no effects, fired and forgotten on self.
+    pub(crate) fn blank(id: GlobalFormId, kind: MagicKind) -> MagicItem {
+        MagicItem {
+            id,
+            edid: String::new(),
+            kind,
+            spell_type: spell_type::SPELL,
+            flags: 0,
+            stored_cost: 0.0,
+            manual_cost: false,
+            casting: casting::FIRE_AND_FORGET,
+            delivery: sky_records::magic::delivery::SELF,
+            charge_time: 0.0,
+            range: 0.0,
+            charge: 0.0,
+            staff: false,
+            casting_perk: None,
+            effects: Vec::new(),
+        }
+    }
+
     /// What it costs before the caster's skill: per cast, or per second
     /// for a concentration spell.
     pub fn base_cost(&self) -> f32 {
@@ -530,6 +554,14 @@ pub(crate) struct MagicData {
 }
 
 impl MagicData {
+    /// Drops what was read of `ids` (forms made at play, read again from
+    /// what crafting keeps).
+    pub(crate) fn forget_items(&mut self, ids: &[GlobalFormId]) {
+        for id in ids {
+            self.items.remove(id);
+        }
+    }
+
     pub(crate) fn new(settings: MagicSettings) -> MagicData {
         MagicData {
             settings,
@@ -785,6 +817,13 @@ impl State {
     pub fn magic_item(&mut self, id: GlobalFormId) -> Option<Arc<MagicItem>> {
         if let Some(i) = self.magic.items.get(&id) {
             return i.clone();
+        }
+        if id.plugin_index() == crate::conditions::CREATED_PLUGIN {
+            let made = self.created_magic_item(id).map(Arc::new);
+            if made.is_some() {
+                self.magic.items.insert(id, made.clone());
+            }
+            return made;
         }
         /// An item before its effects' `MGEF`s are looked up.
         struct Raw {

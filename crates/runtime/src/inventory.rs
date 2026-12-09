@@ -55,6 +55,10 @@ pub struct Inventory {
     /// How many of an item are stolen (never 0, never more than
     /// `items` has).
     pub stolen: BTreeMap<GlobalFormId, u32>,
+    /// The quality level of the best improved item of a stack
+    /// ([`crate::smithing`]); filled by [`State::inventory`], saved
+    /// with crafting.
+    pub tempered: BTreeMap<GlobalFormId, u16>,
 }
 
 impl Inventory {
@@ -293,6 +297,13 @@ impl State {
                 inv.stolen.insert(form, s);
             }
         }
+        if taken > 0 {
+            self.trim_tempered(holder, form, left);
+        }
+        let all = &mut self.inventories;
+        let Some(inv) = all.by_holder.get_mut(&holder) else {
+            return (0, 0);
+        };
         let mut unequipped = false;
         if left == 0 {
             inv.items.remove(&form);
@@ -346,6 +357,7 @@ impl State {
                 MAX_COUNT - inv.and_then(|i| i.items.get(&form)).copied().unwrap_or(0)
             }
         };
+        self.crafting.popped.clear();
         let (taken, stolen) = self.take(
             from,
             form,
@@ -355,7 +367,7 @@ impl State {
                 ..Move::default()
             },
         );
-        self.give(
+        let given = self.give(
             to,
             form,
             taken,
@@ -364,7 +376,10 @@ impl State {
                 item_ref: None,
                 stolen,
             },
-        )
+        );
+        // Improved items keep their improvement.
+        self.give_popped(to, form);
+        given
     }
 
     /// How many of `form` `holder` has.
@@ -401,17 +416,27 @@ impl State {
                 item_ref,
                 on,
             });
+            self.sync_worn_enchantments(holder);
         }
         true
     }
 
     /// The inventory of `holder` (empty when it has none).
     pub fn inventory(&self, holder: GlobalFormId) -> Inventory {
-        self.inventories
+        let mut inv = self
+            .inventories
             .by_holder
             .get(&holder)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        inv.tempered = self
+            .crafting
+            .tempered
+            .range((holder, GlobalFormId::NULL)..)
+            .take_while(|((h, _), _)| *h == holder)
+            .filter_map(|((_, f), q)| Some((*f, *q.first()?)))
+            .collect();
+        inv
     }
 
     /// A reference of `form` that `holder` holds, if any.

@@ -186,7 +186,7 @@ fn equip_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     let Some(form) = form_arg(c, 0) else {
         return Ok(Value::None);
     };
-    let Some(kind) = st.world.item_info(form).map(|i| i.kind) else {
+    let Some(kind) = st.item_info(form).map(|i| i.kind) else {
         return Ok(Value::None);
     };
     st.fill_inventory(actor);
