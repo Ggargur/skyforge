@@ -343,13 +343,16 @@ mod error;
 mod forms;
 mod handle;
 pub mod inventory;
+pub mod items;
 pub mod magic;
 mod natives;
 mod natives_crime;
+mod natives_items;
 mod natives_world;
 pub mod perks;
 pub mod quest;
 mod runtime;
+mod runtime_items;
 pub mod scripts;
 mod snapshot;
 mod sound;
@@ -375,7 +378,7 @@ pub use runtime::{
 };
 pub use snapshot::{
     ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, InventorySnapshot,
-    RefSnapshot, RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
+    ItemsSnapshot, RefSnapshot, RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
 };
 pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};

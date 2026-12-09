@@ -783,3 +783,76 @@ fn form_refs_resolve_through_load_order() {
 
 #[path = "land_tests.rs"]
 mod land_tests;
+
+#[test]
+fn containers_keys_and_soul_gems_decode() {
+    let mut data = vec![crate::items::CONT_RESPAWNS];
+    data.extend(f(30.0));
+    let bytes = rec(
+        b"CONT",
+        2,
+        &[
+            sub(b"EDID", &zs("Chest")),
+            sub(
+                b"CNTO",
+                &[le(&[0x10]), (-2i32).to_le_bytes().to_vec()].concat(),
+            ),
+            sub(b"COED", &[0; 12]),
+            sub(b"CNTO", &le(&[0x11, 3])),
+            sub(b"DATA", &data),
+            sub(b"SNAM", &le(&[0x20])),
+        ],
+    );
+    let b = body(&bytes);
+    let c = Cont::decode(&b, false).unwrap();
+    assert_eq!(c.subrecords_raw(), b.data());
+    assert_eq!(c.items, vec![(FormRef(0x10), -2), (FormRef(0x11), 3)]);
+    assert_eq!(c.flags, Some(crate::items::CONT_RESPAWNS));
+    assert_eq!(c.weight, Some(30.0));
+    assert_eq!(c.open_sound, Some(FormRef(0x20)));
+    assert_eq!(c.unknown.len(), 1, "COED stays raw");
+    let bad = rec(b"CONT", 2, &[sub(b"CNTO", &[0; 7])]);
+    assert!(Cont::decode(&body(&bad), false).is_err());
+
+    let vw = [5u32.to_le_bytes(), f(0.5)].concat();
+    let k = rec(b"KEYM", 3, &[sub(b"DATA", &vw)]);
+    let kb = body(&k);
+    let key = Keym::decode(&kb, false).unwrap();
+    assert_eq!(key.data.map(|d| (d.value, d.weight)), Some((5, 0.5)));
+    let g = rec(
+        b"SLGM",
+        4,
+        &[sub(b"DATA", &vw), sub(b"SOUL", &[2]), sub(b"SLCP", &[3])],
+    );
+    let gb = body(&g);
+    let gem = Slgm::decode(&gb, false).unwrap();
+    assert_eq!((gem.soul, gem.capacity), (Some(2), Some(3)));
+    for bytes in [bytes, k, g] {
+        assert_round_trip(&bytes);
+    }
+}
+
+#[test]
+fn placed_items_keep_owner_and_count() {
+    let bytes = rec(
+        b"REFR",
+        5,
+        &[
+            sub(b"NAME", &le(&[0x55])),
+            sub(b"XOWN", &le(&[0x1234, 0, 0])),
+            sub(b"XRNK", &2i32.to_le_bytes()),
+            sub(b"XCNT", &12i32.to_le_bytes()),
+        ],
+    );
+    let b = body(&bytes);
+    let r = Refr::decode(&b, false).unwrap();
+    assert_eq!(r.subrecords_raw(), b.data());
+    assert_eq!(r.0.owner, Some(FormRef(0x1234)));
+    assert_eq!(r.0.owner_rank, Some(2));
+    assert_eq!(r.0.item_count, Some(12));
+    let four = rec(b"REFR", 5, &[sub(b"XOWN", &le(&[0x9]))]);
+    assert_eq!(
+        Refr::decode(&body(&four), false).unwrap().0.owner,
+        Some(FormRef(0x9))
+    );
+}

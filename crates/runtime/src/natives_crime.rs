@@ -218,6 +218,6 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Faction", "GetInfamy") => get_infamy,
         ("Faction", "GetInfamyViolent") => get_infamy_violent,
         ("Faction", "GetInfamyNonViolent") => get_infamy_non_violent,
-        _ => return None,
+        _ => return crate::natives_items::function(class, name),
     })
 }

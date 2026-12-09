@@ -362,12 +362,22 @@ fn inventories_round_trip() {
     rt.add_item(player, gid(OTHER_SPELL), 1);
     rt.set_equipped(player, gid(OTHER_SPELL), true);
     rt.add_item(gid(GUARD), gid(SPELL), 2);
+    // Two of them stolen, moved to the player: still stolen.
+    rt.transfer_stolen(gid(GUARD), player, gid(SPELL), 2);
+    rt.add_item(gid(GUARD), gid(SPELL), 2);
+    rt.set_item_seed(99);
     let world = common::social::world();
-    let save = save_of(&mut rt);
+    let mut save = save_of(&mut rt);
     assert_eq!(save.runtime.inventories.len(), 2);
+    assert_eq!(rt.inventory(player).stolen_count(gid(SPELL)), 2);
+    save.runtime.items.filled = vec![gid(GUARD)];
+    save.runtime.items.held = vec![(gid(LEVER), player)];
+    save.runtime.items.stacks = vec![(gid(MARKER), 3, 1)];
     let bytes = sky_save::write(&save, world.load_order());
     let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
     assert_eq!(back.runtime.inventories, save.runtime.inventories);
+    assert_eq!(back.runtime.items, save.runtime.items);
+    assert_eq!(back.runtime.items.seed, 99);
     let (mut copy, _) = runtime_over(Arc::clone(&world));
     copy.restore(&back.runtime);
     assert_eq!(copy.inventory(player), rt.inventory(player));

@@ -858,7 +858,7 @@ impl Runtime {
         let mut first = true;
         loop {
             self.apply_commands();
-            let mut queued = self.sync_flipped() + self.sync_effects();
+            let mut queued = self.sync_flipped() + self.sync_effects() + self.sync_inventory();
             self.reap_fragments();
             if total.ops >= max_ops || deadline.is_some_and(|(t, b)| t.elapsed() >= b) {
                 break;
@@ -875,7 +875,7 @@ impl Runtime {
             total.stacks_finished += s.stacks_finished;
             // A native called by a stack costs no instructions, so look at
             // what it flipped before deciding the VM is idle.
-            queued += self.sync_flipped() + self.sync_effects();
+            queued += self.sync_flipped() + self.sync_effects() + self.sync_inventory();
             if s.ops == 0 && queued == 0 && !self.has_commands() {
                 self.reap_fragments();
                 if !self.has_commands() {

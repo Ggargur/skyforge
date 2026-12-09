@@ -811,6 +811,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         weather: Default::default(),
         // In `INVT` ([`read_inventories`]).
         inventories: Vec::new(),
+        items: Default::default(),
         // In `MAGI` ([`read_magic`]).
         magic: Default::default(),
         // In `CRIM` ([`read_crime`]).
@@ -821,7 +822,10 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
 // -------------------------------------------------------- inventories
 
 /// The `INVT` section: per holder (the player, or a reference the game
-/// gave items), the items with their counts and the equipped items.
+/// gave items), the items with their counts, the equipped items and
+/// (version 2) how many of each are stolen; then (version 2) the holders
+/// filled from their records, the item seed, the picked-up references
+/// with their holders and the references standing for stacks.
 pub(crate) fn write_inventories(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     w.records(&s.inventories, |w, inv| {
         w.form(inv.holder);
@@ -830,6 +834,22 @@ pub(crate) fn write_inventories(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
             w.u32(count);
         });
         w.list(&inv.equipped, |w, &item| w.form(item));
+        w.list(&inv.stolen, |w, &(item, count)| {
+            w.form(item);
+            w.u32(count);
+        });
+    });
+    let items = &s.items;
+    w.list(&items.filled, |w, &h| w.form(h));
+    w.u64(items.seed);
+    w.list(&items.held, |w, &(r, h)| {
+        w.form(r);
+        w.form(h);
+    });
+    w.list(&items.stacks, |w, &(r, n, stolen)| {
+        w.form(r);
+        w.u32(n);
+        w.u32(stolen);
     });
 }
 
@@ -871,12 +891,39 @@ pub(crate) fn read_inventories(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> R
         {
             return Err(Error::Corrupt(format!("{e:?} equipped but not carried")));
         }
+        // Version 2: the stolen counts (none in a version 1 record).
+        let stolen = if r.at_end() {
+            Vec::new()
+        } else {
+            let listed = r.list(|r| Ok((r.form()?, r.u32()?)))?;
+            if listed.len() > MAX_STACKS {
+                return Err(Error::Corrupt(format!("{} stolen stacks", listed.len())));
+            }
+            let mut stolen: Vec<(GlobalFormId, u32)> = listed
+                .into_iter()
+                .filter_map(|(f, n)| Some((f?, n)))
+                .collect();
+            stolen.sort_unstable();
+            if stolen.windows(2).any(|w| w[0].0 == w[1].0) {
+                return Err(Error::Corrupt("a stolen item listed twice".into()));
+            }
+            if let Some(&(f, n)) = stolen.iter().find(|&&(f, n)| {
+                n == 0
+                    || items
+                        .binary_search_by_key(&f, |i| i.0)
+                        .map_or(true, |i| items[i].1 < n)
+            }) {
+                return Err(Error::Corrupt(format!("{n} of {f:?} stolen")));
+            }
+            stolen
+        };
         Ok(holder
             .filter(|_| !items.is_empty())
             .map(|holder| sky_runtime::InventorySnapshot {
                 holder,
                 items,
                 equipped,
+                stolen,
             }))
     })?;
     if all.len() > MAX_HOLDERS {
@@ -888,6 +935,56 @@ pub(crate) fn read_inventories(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> R
         return Err(Error::Corrupt("a holder with two inventories".into()));
     }
     s.inventories = all;
+    if r.at_end() {
+        // Version 1: nothing filled, no references held.
+        return Ok(());
+    }
+    use sky_runtime::inventory::MAX_HELD;
+    let mut filled: Vec<GlobalFormId> = r.list(|r| r.form())?.into_iter().flatten().collect();
+    if filled.len() > MAX_HOLDERS {
+        return Err(Error::Corrupt(format!("{} filled holders", filled.len())));
+    }
+    filled.sort_unstable();
+    filled.dedup();
+    let seed = r.u64()?;
+    let held = r.list(|r| Ok((r.form()?, r.form()?)))?;
+    if held.len() > MAX_HELD {
+        return Err(Error::Corrupt(format!("{} held references", held.len())));
+    }
+    // A reference whose plugin is gone goes; one whose holder is gone is
+    // given to nobody and so stays hidden, as its items went with it.
+    let mut held: Vec<(GlobalFormId, GlobalFormId)> = held
+        .into_iter()
+        .filter_map(|(r, h)| Some((r?, h.unwrap_or(GlobalFormId::NULL))))
+        .collect();
+    held.sort_unstable();
+    if held.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::Corrupt("a reference held twice".into()));
+    }
+    let stacks = r.list(|r| Ok((r.form()?, r.u32()?, r.u32()?)))?;
+    if stacks.len() > MAX_HELD {
+        return Err(Error::Corrupt(format!("{} stacks", stacks.len())));
+    }
+    let mut stacks: Vec<(GlobalFormId, u32, u32)> = stacks
+        .into_iter()
+        .filter_map(|(r, n, st)| Some((r?, n, st)))
+        .collect();
+    if let Some(&(_, n, st)) = stacks
+        .iter()
+        .find(|&&(_, n, st)| n == 0 || n > MAX_COUNT || st > n)
+    {
+        return Err(Error::Corrupt(format!("a stack of {n}, {st} stolen")));
+    }
+    stacks.sort_unstable();
+    if stacks.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::Corrupt("a stack listed twice".into()));
+    }
+    s.items = sky_runtime::ItemsSnapshot {
+        filled,
+        seed,
+        held,
+        stacks,
+    };
     Ok(())
 }
 

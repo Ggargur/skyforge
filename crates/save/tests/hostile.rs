@@ -340,6 +340,7 @@ fn hostile_inventories_are_refused() {
         holder: gid(LEVER),
         items: items.into_iter().map(|(f, c)| (gid(f), c)).collect(),
         equipped: equipped.into_iter().map(gid).collect(),
+        stolen: Vec::new(),
     };
     let ok = with(vec![inv(vec![(0x900, 2), (0x901, MAX_COUNT)], vec![0x901])]).expect("fine");
     assert_eq!(ok.0.runtime.inventories.len(), 1);
@@ -366,6 +367,73 @@ fn hostile_inventories_are_refused() {
     // An inventory with nothing in it is dropped, not an error.
     let empty = with(vec![inv(vec![], vec![])]).expect("empty");
     assert!(empty.0.runtime.inventories.is_empty());
+    // Stolen counts: more than carried, none, or of what is not carried.
+    let stolen = |s: Vec<(u32, u32)>| InventorySnapshot {
+        stolen: s.into_iter().map(|(f, c)| (gid(f), c)).collect(),
+        ..inv(vec![(0x900, 2)], vec![])
+    };
+    assert!(with(vec![stolen(vec![(0x900, 2)])]).is_ok());
+    for (what, bad) in [
+        ("more than carried", stolen(vec![(0x900, 3)])),
+        ("none", stolen(vec![(0x900, 0)])),
+        ("not carried", stolen(vec![(0x901, 1)])),
+        ("twice", stolen(vec![(0x900, 1), (0x900, 1)])),
+    ] {
+        assert!(matches!(with(vec![bad]), Err(Error::Corrupt(_))), "{what}");
+    }
+}
+
+/// Item state a hostile `INVT` gives: an empty stack, more stolen than
+/// in it, a stack or held reference listed twice are refused.
+#[test]
+fn hostile_item_state_is_refused() {
+    use sky_runtime::ItemsSnapshot;
+    let order = world();
+    let with = |items: ItemsSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.items = items;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let good = ItemsSnapshot {
+        filled: vec![gid(LEVER)],
+        seed: 7,
+        held: vec![(gid(0x900), gid(LEVER))],
+        stacks: vec![(gid(0x901), 5, 2)],
+    };
+    assert_eq!(with(good.clone()).expect("fine").0.runtime.items, good);
+    for (what, bad) in [
+        (
+            "empty stack",
+            ItemsSnapshot {
+                stacks: vec![(gid(0x901), 0, 0)],
+                ..good.clone()
+            },
+        ),
+        (
+            "more stolen",
+            ItemsSnapshot {
+                stacks: vec![(gid(0x901), 2, 3)],
+                ..good.clone()
+            },
+        ),
+        (
+            "stack twice",
+            ItemsSnapshot {
+                stacks: vec![(gid(0x901), 1, 0), (gid(0x901), 2, 0)],
+                ..good.clone()
+            },
+        ),
+        (
+            "held twice",
+            ItemsSnapshot {
+                held: vec![(gid(0x900), gid(LEVER)), (gid(0x900), gid(LEVER))],
+                ..good.clone()
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
 }
 
 /// A hostile `DLOG` with an hour that is not finite is refused.

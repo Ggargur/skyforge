@@ -127,6 +127,22 @@ pub struct InventorySnapshot {
     pub items: Vec<(GlobalFormId, u32)>,
     /// Equipped items, sorted.
     pub equipped: Vec<GlobalFormId>,
+    /// How many of an item are stolen, by item.
+    pub stolen: Vec<(GlobalFormId, u32)>,
+}
+
+/// Items in the world ([`crate::items`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ItemsSnapshot {
+    /// Holders whose records' contents were moved in, sorted.
+    pub filled: Vec<GlobalFormId>,
+    /// What containers roll their leveled lists with.
+    pub seed: u64,
+    /// Picked-up references and their holders, by reference.
+    pub held: Vec<(GlobalFormId, GlobalFormId)>,
+    /// References standing for a stack: count and stolen count, by
+    /// reference.
+    pub stacks: Vec<(GlobalFormId, u32, u32)>,
 }
 
 /// An update registration.
@@ -221,6 +237,8 @@ pub struct RuntimeSnapshot {
     /// What the player carries and wears, and what the game gave other
     /// references, by holder.
     pub inventories: Vec<InventorySnapshot>,
+    /// Containers filled, picked-up and dropped references.
+    pub items: ItemsSnapshot,
     /// The effects on actors, spells in hands, weapon charges.
     pub magic: crate::magic::MagicSnapshot,
     /// The player's bounties and the crimes behind them.
@@ -417,15 +435,37 @@ impl Runtime {
             by_holder,
             // A counter for the host, not game state.
             revision: _,
+            filled,
+            seed,
+            held,
+            stacks,
+            // Sent at the next update, or for the game to take; a load
+            // starts without them.
+            events: _,
+            notes: _,
+            equip_requests: _,
+            // Read from the records again.
+            cell_owners: _,
         } = inventories;
+        let items = ItemsSnapshot {
+            filled: filled.iter().copied().collect(),
+            seed: *seed,
+            held: held.iter().map(|(&r, &h)| (r, h)).collect(),
+            stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
+        };
         let mut inventories: Vec<_> = by_holder
             .iter()
             .map(|(&holder, inv)| {
-                let crate::inventory::Inventory { items, equipped } = inv;
+                let crate::inventory::Inventory {
+                    items,
+                    equipped,
+                    stolen,
+                } = inv;
                 InventorySnapshot {
                     holder,
                     items: items.iter().map(|(&f, &c)| (f, c)).collect(),
                     equipped: equipped.iter().copied().collect(),
+                    stolen: stolen.iter().map(|(&f, &c)| (f, c)).collect(),
                 }
             })
             .collect();
@@ -667,6 +707,7 @@ impl Runtime {
             dialogue_talked,
             weather: *weather,
             inventories,
+            items,
             magic,
             crime,
         }
@@ -888,12 +929,31 @@ impl Runtime {
                     crate::inventory::Inventory::sanitized(
                         i.items.iter().copied(),
                         i.equipped.iter().copied(),
+                        i.stolen.iter().copied(),
                     ),
                 )
             })
             .filter(|(_, inv)| !inv.items.is_empty())
             .collect();
         st.inventories.revision = crate::inventory::next_revision();
+        let max = crate::inventory::MAX_HELD;
+        st.inventories.filled = snap
+            .items
+            .filled
+            .iter()
+            .copied()
+            .take(crate::inventory::MAX_HOLDERS)
+            .collect();
+        st.inventories.seed = snap.items.seed;
+        st.inventories.held = snap.items.held.iter().copied().take(max).collect();
+        st.inventories.stacks = snap
+            .items
+            .stacks
+            .iter()
+            .filter(|s| s.1 > 0)
+            .map(|&(r, n, s)| (r, (n.min(crate::inventory::MAX_COUNT), s.min(n))))
+            .take(max)
+            .collect();
 
         st.restore_magic(&snap.magic);
         st.restore_crime(&snap.crime);

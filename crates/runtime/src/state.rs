@@ -106,6 +106,12 @@ pub(crate) struct RefState {
     pub linked: Vec<(Option<GlobalFormId>, GlobalFormId)>,
     /// `XLCN` and `XLRL` while loading.
     pub location_candidates: Option<(Option<GlobalFormId>, Option<GlobalFormId>)>,
+    /// `XOWN`: who owns it (an `NPC_` or a `FACT`), from the record.
+    pub owner: Option<GlobalFormId>,
+    /// `XRNK`: the rank in the owning faction that may take it.
+    pub owner_rank: Option<i32>,
+    /// `XCNT`: how many items it stands for, from the record.
+    pub item_count: Option<u32>,
 }
 
 impl RefState {
@@ -143,6 +149,9 @@ impl RefState {
             ref_types: Vec::new(),
             linked: Vec::new(),
             location_candidates: None,
+            owner: None,
+            owner_rank: None,
+            item_count: None,
         }
     }
 }
@@ -715,6 +724,9 @@ impl State {
                     .iter()
                     .filter_map(|&(k, r)| location(Some(r)).map(|r| (location(k), r)))
                     .collect(),
+                owner: location(p.owner),
+                owner_rank: p.owner_rank,
+                item_count: p.item_count.and_then(|n| u32::try_from(n).ok()),
                 // Candidates, filtered to locations below.
                 ..RefState::candidates(
                     location(p.persistent_location),
@@ -761,6 +773,9 @@ impl State {
                 ref_types: Vec::new(),
                 linked: Vec::new(),
                 location_candidates: None,
+                owner: None,
+                owner_rank: None,
+                item_count: None,
             }),
             _ => None,
         }
@@ -778,6 +793,10 @@ impl State {
     /// Whether a reference is disabled: its own flag, or its enable
     /// parent's state (inverted for opposite children).
     pub fn is_disabled(&mut self, id: GlobalFormId) -> bool {
+        // Picked up: in an inventory, not in the world.
+        if self.inventories.held.contains_key(&id) {
+            return true;
+        }
         let mut cur = id;
         let mut invert = false;
         for _ in 0..MAX_PARENT_DEPTH {

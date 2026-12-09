@@ -291,6 +291,13 @@ pub struct Placed<'a> {
     pub primitive: Option<Primitive>,
     /// `XTRI`: the primitive's collision layer (as `COLL` `BNAM`).
     pub collision_layer: Option<u32>,
+    /// `XOWN`: who owns the reference (an `NPC_` or a `FACT`).
+    pub owner: Option<FormRef>,
+    /// `XRNK`: the faction rank that may take it, with a faction owner.
+    pub owner_rank: Option<i32>,
+    /// `XCNT`: how many items the reference stands for (a pile of
+    /// arrows).
+    pub item_count: Option<i32>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -335,6 +342,16 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
                 })?);
             }
             b"XLCN" => v.persistent_location = Some(parse(d, |c| c.form())?),
+            b"XOWN" => {
+                check_size(d, &[4, 12])?;
+                v.owner = Some(parse(d, |c| {
+                    let f = c.form()?;
+                    c.skip(c.remaining())?;
+                    Ok(f)
+                })?);
+            }
+            b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
+            b"XCNT" => v.item_count = Some(parse(d, |c| c.i32())?),
             b"XLRL" => v.location_reference = Some(parse(d, |c| c.form())?),
             b"XLKR" => {
                 check_size(d, &[4, 8])?;

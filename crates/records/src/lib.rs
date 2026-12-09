@@ -80,7 +80,8 @@ pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
 pub use items::{
-    Alch, Armo, Book, Glob, Gmst, Ingr, Kywd, Ligh, Misc, RecordView, Stat, Txst, Weap,
+    Alch, Armo, Book, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc, RecordView, Slgm, Stat, Txst,
+    Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Flst, Lvli, Lvln};
@@ -142,6 +143,9 @@ typed! {
     Book(Book) = b"BOOK",
     Misc(Misc) = b"MISC",
     Ingr(Ingr) = b"INGR",
+    Keym(Keym) = b"KEYM",
+    Slgm(Slgm) = b"SLGM",
+    Cont(Cont) = b"CONT",
     Npc(Npc) = b"NPC_",
     Race(Race) = b"RACE",
     Hdpt(Hdpt) = b"HDPT",
