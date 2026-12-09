@@ -195,6 +195,47 @@ fn draw_item_menu(
     m.take_events()
 }
 
+/// The texts the player reads on the bottom bar (its labels and its
+/// buttons, which the movie sets at run time) and the category list:
+/// none is a raw `$` key (#141).
+fn shown_texts(m: &mut ItemMenu) -> Vec<String> {
+    let bar = "_root.Menu_mc.BottomBar_mc";
+    let card = format!("{bar}.PlayerInfoCard_mc");
+    let mut paths: Vec<String> = [
+        "CarryWeightLabel",
+        "PlayerGoldLabel",
+        "VendorGoldLabel",
+        "ArmorRatingLabel",
+        "DamageLabel",
+    ]
+    .iter()
+    .map(|l| format!("{card}.{l}.text"))
+    .collect();
+    paths.extend((0..8).map(|i| format!("{bar}.Buttons.{i}.textField.text")));
+    paths.extend(
+        (0..20)
+            .map(|i| format!("_root.Menu_mc.InventoryLists_mc.CategoriesList.entryList.{i}.text")),
+    );
+    let mut out = Vec::new();
+    for p in paths {
+        if let Value::String(s) = m.menu_mut().get(&p) {
+            eprintln!("{p} = {s:?}");
+            out.push(s);
+        }
+    }
+    out
+}
+
+fn assert_translated(m: &mut ItemMenu) {
+    let texts = shown_texts(m);
+    assert!(texts.len() >= 4, "{texts:?}");
+    let raw: Vec<&String> = texts
+        .iter()
+        .filter(|t| t.trim_start().starts_with('$'))
+        .collect();
+    assert!(raw.is_empty(), "untranslated: {raw:?}");
+}
+
 fn run_menu(m: &mut ItemMenu, frames: usize) {
     for _ in 0..frames {
         m.update(Duration::from_millis(16));
@@ -215,6 +256,7 @@ fn the_inventory_menu_lists_items_and_equips_the_one_chosen() {
         ItemMenuKind::Inventory,
         |m| {
             run_menu(m, 40);
+            assert_translated(m);
             // "All", then into the item list: the second item.
             press(m, UiKey::Down);
             press(m, UiKey::Right);
@@ -258,6 +300,7 @@ fn the_container_menu_takes_stores_and_takes_all() {
         ItemMenuKind::Container,
         |m| {
             run_menu(m, 40);
+            assert_translated(m);
             // The container's side opens with its first item.
             eprintln!("selected {:?}", m.selected());
             press(m, UiKey::Down);
@@ -303,6 +346,7 @@ fn the_barter_menu_buys_and_sells_at_the_vendors_prices() {
         ItemMenuKind::Barter,
         |m| {
             run_menu(m, 40);
+            assert_translated(m);
             let card = "_root.Menu_mc.ItemCardFadeHolder_mc.ItemCard_mc";
             let bar = "_root.Menu_mc.BottomBar_mc.PlayerInfoCard_mc";
             // The vendor's side opens with its dagger, at its price (the
@@ -366,4 +410,42 @@ fn the_barter_menu_buys_and_sells_at_the_vendors_prices() {
     assert_eq!(first, [ItemMenuEvent::Buy { id: 12, count: 1 }]);
     assert!(asked.is_empty(), "sold without asking");
     assert_eq!(events, [ItemMenuEvent::Sell { id: 1, count: 1 }]);
+}
+
+/// #141: Tab, Escape and the inventory key leave the container, barter
+/// and inventory menus, and a closed menu opens again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn tab_escape_and_i_leave_the_item_menus() {
+    for kind in [
+        ItemMenuKind::Container,
+        ItemMenuKind::Barter,
+        ItemMenuKind::Inventory,
+    ] {
+        for (key, name) in [
+            (UiKey::Tab, "tab"),
+            (UiKey::Escape, "escape"),
+            (UiKey::Letter('i'), "i"),
+        ] {
+            let mut closed = false;
+            let png = format!("close_{kind:?}_{name}.png").to_lowercase();
+            draw_item_menu(
+                kind,
+                |m| {
+                    run_menu(m, 40);
+                    assert!(m.is_open());
+                    press(m, key);
+                    run_menu(m, 60);
+                    closed = !m.is_open() && m.take_events().contains(&ItemMenuEvent::Closed);
+                    // Open again: the lists come back.
+                    let items = sample_items(kind != ItemMenuKind::Inventory);
+                    m.open("Chest", &items, &player_info());
+                    run_menu(m, 40);
+                    assert!(m.is_open());
+                },
+                &png,
+            );
+            assert!(closed, "{kind:?} did not close on {name}");
+        }
+    }
 }

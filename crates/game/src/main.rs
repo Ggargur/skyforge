@@ -325,6 +325,11 @@ struct Args {
     /// smoke runs).
     #[arg(long, value_parser = parse_hex)]
     barter_with: Option<u32>,
+    /// Press a menu key at a presented frame, `FRAME:KEY` (repeatable;
+    /// `--ui-key-at 400:tab` leaves an item menu): for smoke runs of the
+    /// menus.
+    #[arg(long, value_parser = sky_game::ui::parse_ui_key_at)]
+    ui_key_at: Vec<(u64, sky_ui::UiKey)>,
 }
 
 /// `--give`, `--equip`, `--spell`, `--spell-left`, `--perk` and
@@ -2855,12 +2860,13 @@ impl App {
                 self.inventory_at = None;
                 // "All", then into its list (as the player would), a
                 // few frames apart for the movie to follow.
-                self.ui_keys_at = vec![
+                self.ui_keys_at.extend([
                     (frame + 30, sky_ui::UiKey::Down, true),
                     (frame + 32, sky_ui::UiKey::Down, false),
                     (frame + 40, sky_ui::UiKey::Right, true),
                     (frame + 42, sky_ui::UiKey::Right, false),
-                ];
+                ]);
+                self.ui_keys_at.sort_by_key(|k| k.0);
             }
             if let Some(t) = items.last_open {
                 eprintln!("items: inventory menu opened in {t:.2?}");
@@ -3760,7 +3766,15 @@ fn main() -> Result<()> {
         item_activation: None,
         inventory_request: false,
         inventory_at: args.inventory_at,
-        ui_keys_at: Vec::new(),
+        ui_keys_at: {
+            let mut keys: Vec<(u64, sky_ui::UiKey, bool)> = args
+                .ui_key_at
+                .iter()
+                .flat_map(|&(f, k)| [(f, k, true), (f + 2, k, false)])
+                .collect();
+            keys.sort_by_key(|k| k.0);
+            keys
+        },
         open_container: args
             .open_container
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),

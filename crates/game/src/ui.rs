@@ -73,6 +73,35 @@ pub fn ui_key(code: KeyCode) -> Option<UiKey> {
     })
 }
 
+/// `FRAME:KEY` of `--ui-key-at`: a menu key pressed at a presented frame
+/// (for smoke runs): `tab`, `escape`, `enter`, `space`, the arrows
+/// (`up`, `down`, `left`, `right`) or a letter.
+pub fn parse_ui_key_at(s: &str) -> Result<(u64, UiKey), String> {
+    let (frame, key) = s
+        .split_once(':')
+        .ok_or_else(|| format!("`{s}`: expected FRAME:KEY"))?;
+    let frame = frame
+        .trim()
+        .parse()
+        .map_err(|_| format!("`{frame}`: not a frame number"))?;
+    let key = key.trim().to_ascii_lowercase();
+    let k = match key.as_str() {
+        "tab" => UiKey::Tab,
+        "escape" | "esc" => UiKey::Escape,
+        "enter" => UiKey::Enter,
+        "space" => UiKey::Space,
+        "up" => UiKey::Up,
+        "down" => UiKey::Down,
+        "left" => UiKey::Left,
+        "right" => UiKey::Right,
+        l if l.len() == 1 && l.chars().all(|c| c.is_ascii_lowercase()) => {
+            UiKey::Letter(l.chars().next().unwrap_or('a'))
+        }
+        _ => return Err(format!("`{key}`: not a menu key")),
+    };
+    Ok((frame, k))
+}
+
 /// Where a key goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyRoute {
@@ -153,6 +182,16 @@ mod tests {
         ]);
         assert_eq!(m.notifications, vec!["one", "two"]);
         assert_eq!(m.message_boxes, vec!["box"]);
+    }
+
+    #[test]
+    fn smoke_runs_press_menu_keys_by_name() {
+        assert_eq!(parse_ui_key_at("120:tab"), Ok((120, UiKey::Tab)));
+        assert_eq!(parse_ui_key_at("5:Escape"), Ok((5, UiKey::Escape)));
+        assert_eq!(parse_ui_key_at("7:r"), Ok((7, UiKey::Letter('r'))));
+        assert!(parse_ui_key_at("7").is_err());
+        assert!(parse_ui_key_at("x:tab").is_err());
+        assert!(parse_ui_key_at("7:f12").is_err());
     }
 
     #[test]
