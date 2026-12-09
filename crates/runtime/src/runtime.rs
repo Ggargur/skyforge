@@ -1439,8 +1439,8 @@ impl Runtime {
         lock(&self.shared).set_blocking(actor, on)
     }
 
-    /// Which type of attack `actor` makes (see
-    /// [`crate::state::State::set_attack_type`]).
+    /// Which type of attack `actor` makes: the attack type keyword of its
+    /// race's attack data that `IsAttackType` tests (None once it ends).
     pub fn set_attack_type(&mut self, actor: GlobalFormId, kind: Option<GlobalFormId>) {
         lock(&self.shared).set_attack_type(actor, kind)
     }
@@ -1663,7 +1663,7 @@ impl Runtime {
         lock(&self.shared).set_held(actor, hands)
     }
 
-    /// What `actor`'s hands hold (see [`crate::state::State::hands_of`]).
+    /// What `actor`'s hands hold: the left hand's form, then the right's.
     pub fn hands_of(&self, actor: GlobalFormId) -> [Option<GlobalFormId>; 2] {
         lock(&self.shared).hands_of(actor)
     }
