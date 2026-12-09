@@ -86,6 +86,18 @@ fn vendors_buy_by_keyword_and_only_fences_buy_stolen_goods() {
     rt.transfer_stolen(bid(FENCE_CHEST), me, bid(SWORD), 1);
     assert_eq!(rt.inventory(me).stolen_count(bid(SWORD)), 1);
     assert_eq!(rt.sellable(&m, bid(SWORD)), 3, "four, one stolen");
+    // The whole inventory at once (the barter menu's list) agrees.
+    rt.add_item(me, bid(GEM), 2);
+    rt.add_item(me, bid(POTION), 5);
+    rt.add_item(me, bid(GOLD), 100);
+    assert_eq!(
+        rt.sellable_items(&m),
+        vec![(bid(SWORD), 3), (bid(POTION), 5)]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    );
+    let f = rt.vendor_of(bid(FENCE_REF)).expect("fence");
+    assert_eq!(rt.sellable_items(&f), [(bid(GEM), 2)].into_iter().collect());
 }
 
 #[test]
