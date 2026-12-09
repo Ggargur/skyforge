@@ -1,0 +1,397 @@
+//! Items in the world: containers filled from their records, pickups,
+//! theft, drops, the item natives and the inventory events, over
+//! `sky_world::item_fixture`.
+mod common;
+
+use std::sync::Arc;
+
+use common::{P, game_scripts, library, vmad};
+use sky_esp::testutil::sub;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::testutil::{Func, Script};
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::{Message, Runtime, form_handle};
+use sky_world::World;
+use sky_world::item_fixture::*;
+
+fn chest_script() -> Script {
+    let handler = |what: &str| {
+        Func::new("None")
+            .params(&[
+                ("f", "Form"),
+                ("n", "Int"),
+                ("r", "ObjectReference"),
+                ("o", "ObjectReference"),
+            ])
+            .locals(&[("::NoneVar", "None"), ("s", "String")])
+            .code(&format!(
+                "Cast s n\nStrCat s \"{what} \" s\nCallStatic Debug Trace ::NoneVar s 0"
+            ))
+    };
+    Script::new("ChestScript")
+        .extends("ObjectReference")
+        .func("", "OnItemAdded", handler("added"))
+        .func("", "OnItemRemoved", handler("removed"))
+}
+
+fn world() -> Arc<World<'static>> {
+    let script = sub(b"VMAD", &vmad(&[("ChestScript", Vec::<(&str, P)>::new())]));
+    common::world_of(vec![("Items.esm", items_plugin_with(&[script]))])
+}
+
+fn runtime_over(world: Arc<World<'static>>) -> (Runtime, MemoryLog) {
+    let mut src = MemorySource::default();
+    for s in library()
+        .iter()
+        .chain(game_scripts().iter())
+        .chain([chest_script()].iter())
+    {
+        src.insert(s.name(), s.build());
+    }
+    let log = MemoryLog::default();
+    let mut rt = Runtime::new(world, src, log.clone());
+    rt.start_new_game().expect("startup");
+    rt.reference_loaded(iid(ROOM_CHEST));
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    (rt, log)
+}
+
+fn booted() -> (Runtime, MemoryLog) {
+    runtime_over(world())
+}
+
+fn traces(rt: &mut Runtime) -> Vec<String> {
+    rt.take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn obj(id: GlobalFormId, class: &str) -> ObjRef {
+    ObjRef::new(form_handle(id), class)
+}
+
+fn val(id: GlobalFormId, class: &str) -> Value {
+    Value::Object(obj(id, class))
+}
+
+fn call(rt: &mut Runtime, this: ObjRef, name: &str, args: Vec<Value>) -> Value {
+    common::call(rt, this, name, args)
+}
+
+#[test]
+fn a_chest_is_filled_once_from_its_record_and_the_same_after_a_load() {
+    let (mut rt, _) = booted();
+    rt.set_item_seed(42);
+    let chest = iid(ROOM_CHEST);
+    assert!(!rt.is_filled(chest));
+    assert!(rt.inventory(chest).items.is_empty(), "not filled yet");
+    rt.fill_inventory(chest);
+    assert!(rt.is_filled(chest));
+    let inv = rt.inventory(chest);
+    assert_eq!(inv.items.get(&iid(COIN)), Some(&25));
+    assert_eq!(inv.items.get(&iid(POTION)), Some(&2));
+    // Taken out, it does not fill again.
+    let coins = rt.remove_item(chest, iid(COIN), 25);
+    assert_eq!(coins, 25);
+    rt.fill_inventory(chest);
+    assert_eq!(rt.item_count(chest, iid(COIN)), 0);
+
+    // A load keeps what is in it and that it was filled; the same seed
+    // rolls the same items in another chest.
+    let snap = rt.snapshot();
+    assert_eq!(snap.items.seed, 42);
+    assert_eq!(snap.items.filled, vec![chest]);
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&snap);
+    copy.fill_inventory(chest);
+    assert_eq!(copy.item_count(chest, iid(COIN)), 0);
+    assert_eq!(copy.inventory(chest), rt.inventory(chest));
+    assert_eq!(copy.snapshot().items, snap.items);
+}
+
+#[test]
+fn a_dead_actor_carries_its_outfit_and_inventory() {
+    let (mut rt, _) = booted();
+    let npc = iid(ROOM_NPC);
+    rt.fill_inventory(npc);
+    let inv = rt.inventory(npc);
+    assert_eq!(inv.items.get(&iid(CUIRASS)), Some(&1));
+    assert_eq!(inv.items.get(&iid(SWORD)), Some(&1));
+    assert_eq!(inv.items.get(&iid(COIN)), Some(&10));
+    // The player is never filled from a record.
+    let player = rt.player();
+    rt.fill_inventory(player);
+    assert!(!rt.is_filled(player));
+}
+
+#[test]
+fn picking_up_hides_the_reference_and_an_owned_item_is_stolen() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let potion = iid(ROOM_POTION);
+    let p = rt.pick_up(potion, player).expect("picked up");
+    assert_eq!(
+        (p.form, p.count, p.stolen, p.owner),
+        (iid(POTION), 1, 0, None)
+    );
+    assert!(rt.is_disabled(potion) && rt.is_held(potion));
+    assert_eq!(rt.pick_up(potion, player), None, "held already");
+
+    let sword = rt.pick_up(iid(ROOM_SWORD), player).expect("sword");
+    assert_eq!(sword.owner, Some(iid(NPC)), "the NPC owns it");
+    assert_eq!(sword.stolen, 1);
+    assert_eq!(rt.inventory(player).stolen_count(iid(SWORD)), 1);
+
+    let arrows = rt.pick_up(iid(ROOM_ARROWS), player).expect("arrows");
+    assert_eq!(arrows.count, 12, "XCNT");
+    assert_eq!(rt.pick_up(iid(ROOM_CHEST), player), None, "no item");
+    let changed = rt.take_changed_references();
+    assert!(changed.contains(&potion) && changed.contains(&iid(ROOM_ARROWS)));
+}
+
+#[test]
+fn drops_put_the_reference_back_or_make_a_stack() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let potion = iid(ROOM_POTION);
+    rt.pick_up(potion, player);
+    rt.set_player_placement([500.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    // The one potion it picked up goes back as the same reference.
+    assert_eq!(rt.drop_item(player, iid(POTION), 1), Some(potion));
+    assert!(!rt.is_disabled(potion) && !rt.is_held(potion));
+    assert_eq!(
+        rt.placement(potion).map(|p| p.position),
+        Some([500.0, 0.0, 0.0])
+    );
+
+    // Arrows dropped: a new reference for the stack.
+    rt.pick_up(iid(ROOM_ARROWS), player);
+    rt.pick_up(iid(ROOM_SWORD), player);
+    let stack = rt.drop_item(player, iid(ARROW), 5).expect("dropped");
+    assert_ne!(stack, iid(ROOM_ARROWS));
+    assert_eq!(rt.stack_size(stack), 5);
+    assert_eq!(rt.item_count(player, iid(ARROW)), 7);
+    let back = rt.pick_up(stack, player).expect("again");
+    assert_eq!(back.count, 5);
+    assert_eq!(rt.item_count(player, iid(ARROW)), 12);
+    let sword = rt.drop_item(player, iid(SWORD), 1).expect("sword");
+    assert_eq!(sword, iid(ROOM_SWORD));
+    let again = rt.pick_up(sword, player).expect("sword again");
+    assert_eq!(again.stolen, 1, "still the NPC's");
+    assert_eq!(rt.drop_item(player, iid(BOOK), 1), None, "has none");
+
+    // A load keeps the held references and the stacks.
+    let snap = rt.snapshot();
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&snap);
+    assert!(copy.is_held(iid(ROOM_ARROWS)) && copy.is_disabled(iid(ROOM_ARROWS)));
+    assert_eq!(copy.inventory(player), rt.inventory(player));
+    assert_eq!(copy.snapshot().items, snap.items);
+}
+
+#[test]
+fn a_dropped_stack_of_stolen_items_stays_stolen() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let chest = iid(ROOM_CHEST);
+    rt.fill_inventory(chest);
+    assert_eq!(rt.transfer_stolen(chest, player, iid(COIN), 10), 10);
+    let stack = rt.drop_item(player, iid(COIN), 4).expect("dropped");
+    assert_eq!(rt.stack_size(stack), 4);
+    assert_eq!(rt.inventory(player).stolen_count(iid(COIN)), 6);
+    // Through a save, then picked up again: still stolen, no new theft.
+    let snap = rt.snapshot();
+    let (mut copy, _) = runtime_over(world());
+    copy.restore(&snap);
+    let back = copy.pick_up(stack, player).expect("again");
+    assert_eq!((back.count, back.stolen, back.owner), (4, 4, None));
+    assert_eq!(copy.inventory(player).stolen_count(iid(COIN)), 10);
+}
+
+#[test]
+fn what_the_player_dropped_is_no_ones_where_it_lies() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    // An unowned potion dropped and taken again is not stolen; the
+    // owned sword the player stole stays its owner's when dropped.
+    let potion = iid(ROOM_POTION);
+    rt.pick_up(potion, player);
+    rt.drop_item(player, iid(POTION), 1);
+    assert_eq!(rt.stolen_from(potion, player), None);
+    rt.pick_up(iid(ROOM_SWORD), player);
+    rt.drop_item(player, iid(SWORD), 1);
+    assert!(rt.stolen_from(iid(ROOM_SWORD), player).is_some());
+}
+
+#[test]
+fn a_script_giving_an_owned_reference_is_no_theft() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    call(
+        &mut rt,
+        obj(player, "Actor"),
+        "AddItem",
+        vec![
+            val(iid(ROOM_SWORD), "ObjectReference"),
+            Value::Int(1),
+            Value::Bool(true),
+        ],
+    );
+    assert!(rt.is_held(iid(ROOM_SWORD)));
+    let inv = rt.inventory(player);
+    assert_eq!(inv.items.get(&iid(SWORD)), Some(&1));
+    assert_eq!(inv.stolen_count(iid(SWORD)), 0, "a script moved it");
+}
+
+#[test]
+fn equipping_a_potion_drinks_it_and_marks_nothing() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    rt.add_item(player, iid(POTION), 2);
+    call(
+        &mut rt,
+        obj(player, "Actor"),
+        "EquipItem",
+        vec![val(iid(POTION), "Potion")],
+    );
+    let inv = rt.inventory(player);
+    assert_eq!(inv.items.get(&iid(POTION)), Some(&1), "one drunk");
+    assert!(!inv.equipped.contains(&iid(POTION)));
+}
+
+#[test]
+fn item_natives_fill_count_move_and_tell_the_container() {
+    let (mut rt, log) = booted();
+    let player = rt.player();
+    let chest = || obj(iid(ROOM_CHEST), "ObjectReference");
+    let n = call(
+        &mut rt,
+        chest(),
+        "GetItemCount",
+        vec![val(iid(COIN), "Form")],
+    );
+    assert!(matches!(n, Value::Int(25)), "filled on asking: {n:?}");
+    traces(&mut rt);
+    let swords = rt.item_count(iid(ROOM_CHEST), iid(SWORD));
+    call(
+        &mut rt,
+        chest(),
+        "AddItem",
+        vec![val(iid(SWORD), "Form"), Value::Int(2), Value::Bool(false)],
+    );
+    assert_eq!(rt.item_count(iid(ROOM_CHEST), iid(SWORD)), swords + 2);
+    assert_eq!(traces(&mut rt), ["added 2"]);
+    // Out of the chest into the player's inventory.
+    call(
+        &mut rt,
+        chest(),
+        "RemoveItem",
+        vec![
+            val(iid(COIN), "Form"),
+            Value::Int(10),
+            Value::Bool(false),
+            val(player, "ObjectReference"),
+        ],
+    );
+    assert_eq!(rt.item_count(player, iid(COIN)), 10);
+    assert_eq!(rt.item_count(iid(ROOM_CHEST), iid(COIN)), 15);
+    assert_eq!(traces(&mut rt), ["removed 10"]);
+    let notes = rt.take_item_notes();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].added && notes[0].count == 10 && notes[0].form == iid(COIN));
+    // A leveled list is rolled; a silent add says nothing.
+    let me = || obj(player, "Actor");
+    call(
+        &mut rt,
+        me(),
+        "AddItem",
+        vec![
+            val(iid(LVL_COINS), "Form"),
+            Value::Int(2),
+            Value::Bool(true),
+        ],
+    );
+    assert_eq!(rt.item_count(player, iid(COIN)), 20);
+    assert!(rt.take_item_notes().is_empty());
+    // Equip: given when missing, marked, passed to the game.
+    call(
+        &mut rt,
+        me(),
+        "EquipItem",
+        vec![
+            val(iid(CUIRASS), "Form"),
+            Value::Bool(false),
+            Value::Bool(false),
+        ],
+    );
+    assert!(rt.inventory(player).equipped.contains(&iid(CUIRASS)));
+    assert_eq!(rt.take_equip_requests(), [(player, iid(CUIRASS), true)]);
+    let worn = call(
+        &mut rt,
+        me(),
+        "GetEquippedArmorInSlot",
+        vec![Value::Int(32)],
+    );
+    assert_eq!(target(&worn), Some(iid(CUIRASS)));
+    // Dropped: a reference comes back.
+    let dropped = call(
+        &mut rt,
+        me(),
+        "DropObject",
+        vec![val(iid(COIN), "Form"), Value::Int(3)],
+    );
+    assert!(matches!(dropped, Value::Object(_)), "{dropped:?}");
+    assert_eq!(rt.item_count(player, iid(COIN)), 17);
+    let placed = call(
+        &mut rt,
+        chest(),
+        "PlaceAtMe",
+        vec![
+            val(iid(POTION), "Form"),
+            Value::Int(4),
+            Value::Bool(false),
+            Value::Bool(false),
+        ],
+    );
+    let r = target(&placed).expect("placed");
+    assert_eq!(rt.stack_size(r), 4);
+    assert_eq!(rt.placement(r).map(|p| p.position), Some(CHEST_AT));
+    assert_eq!(summarize_errors(&log), 0, "{}", log.text());
+}
+
+fn target(v: &Value) -> Option<GlobalFormId> {
+    match v {
+        Value::Object(o) => match sky_runtime::handle_target(o.handle) {
+            sky_runtime::Target::Form(id) => Some(id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn summarize_errors(log: &MemoryLog) -> usize {
+    sky_runtime::summarize_log(&log.entries()).errors
+}
+
+#[test]
+fn inventory_filters_keep_events_away() {
+    let (mut rt, _) = booted();
+    let chest = || obj(iid(ROOM_CHEST), "ChestScript");
+    call(
+        &mut rt,
+        chest(),
+        "AddInventoryEventFilter",
+        vec![val(iid(SWORD), "Form")],
+    );
+    rt.fill_inventory(iid(ROOM_CHEST));
+    traces(&mut rt);
+    rt.add_item(iid(ROOM_CHEST), iid(BOOK), 1);
+    rt.add_item(iid(ROOM_CHEST), iid(SWORD), 3);
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["added 3"], "the book is filtered out");
+}

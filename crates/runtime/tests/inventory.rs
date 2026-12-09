@@ -97,11 +97,14 @@ fn inventories_survive_a_snapshot_and_a_hostile_one_is_put_right() {
                 (gid(SHIELD), u32::MAX),
             ],
             equipped: vec![gid(SWORD), gid(SHIELD), gid(SHIELD), gid(PERK)],
+            // More stolen than carried, and of what is not carried.
+            stolen: vec![(gid(SHIELD), u32::MAX), (gid(PERK), 1)],
         },
         InventorySnapshot {
             holder: gid(GUARD),
             items: vec![(gid(SWORD), 0)],
             equipped: vec![gid(SWORD)],
+            stolen: Vec::new(),
         },
     ];
     let (mut copy, _) = runtime_over(common::social::world());
@@ -109,6 +112,8 @@ fn inventories_survive_a_snapshot_and_a_hostile_one_is_put_right() {
     let inv = copy.inventory(player);
     assert_eq!(inv.items.len(), 1);
     assert_eq!(inv.items.get(&gid(SHIELD)), Some(&MAX_COUNT));
+    assert_eq!(inv.stolen_count(gid(SHIELD)), MAX_COUNT);
+    assert_eq!(inv.stolen.len(), 1);
     assert_eq!(inv.equipped.into_iter().collect::<Vec<_>>(), [gid(SHIELD)]);
     assert_eq!(
         copy.snapshot().inventories.len(),

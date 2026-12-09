@@ -40,6 +40,9 @@ mod exterior;
 pub mod grass;
 mod index;
 #[cfg(any(test, feature = "testutil"))]
+pub mod item_fixture;
+pub mod items;
+#[cfg(any(test, feature = "testutil"))]
 pub mod magic_fixture;
 #[cfg(any(test, feature = "testutil"))]
 pub mod perk_fixture;

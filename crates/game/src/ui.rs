@@ -65,6 +65,10 @@ pub fn ui_key(code: KeyCode) -> Option<UiKey> {
         KeyCode::KeyE => UiKey::Letter('e'),
         KeyCode::KeyY => UiKey::Letter('y'),
         KeyCode::KeyN => UiKey::Letter('n'),
+        // The item menus': drop or take all, favourite, leave.
+        KeyCode::KeyR => UiKey::Letter('r'),
+        KeyCode::KeyF => UiKey::Letter('f'),
+        KeyCode::KeyI => UiKey::Letter('i'),
         _ => return None,
     })
 }
@@ -149,6 +153,24 @@ mod tests {
         ]);
         assert_eq!(m.notifications, vec!["one", "two"]);
         assert_eq!(m.message_boxes, vec!["box"]);
+    }
+
+    #[test]
+    fn the_item_menus_keys_reach_an_open_menu() {
+        let mut r = KeyRouter::default();
+        for (code, c) in [
+            (KeyCode::KeyR, 'r'),
+            (KeyCode::KeyF, 'f'),
+            (KeyCode::KeyI, 'i'),
+        ] {
+            assert_eq!(
+                r.route(true, code, true, false),
+                KeyRoute::Menu(UiKey::Letter(c))
+            );
+            r.route(true, code, false, false);
+        }
+        // Without a menu they stay the game's (I opens the inventory).
+        assert_eq!(r.route(false, KeyCode::KeyI, true, false), KeyRoute::Game);
     }
 
     #[test]

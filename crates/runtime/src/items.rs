@@ -1,0 +1,430 @@
+//! Items in the world: filling a container or an actor from its record,
+//! picking up a placed item, dropping one and placing new ones, and who
+//! owns what.
+//!
+//! # Filling
+//!
+//! A container's `CNTO` (and an actor's: outfit and `CNTO` through its
+//! template chain) moves into its runtime inventory the first time
+//! anything asks what it holds (`fill_inventory`): the menu that
+//! opens it, or a script's `GetItemCount`, `AddItem` or `RemoveItem`.
+//! Leveled lists are rolled then, at the player's level, with a seed made
+//! of the game's item seed (saved) and the reference, so the same
+//! container in the same game always rolls the same items; additions of
+//! `LeveledItem.AddForm` take part. An actor's lists roll as its
+//! appearance does (`sky_world::items`). Only playable items move in.
+//!
+//! TODO: containers that respawn (`CONT` flag) do not: cells have no
+//! reset timer yet, so a respawning container is filled once and stays
+//! as the player left it.
+//!
+//! # Ownership (UESP "Skyrim:Crime", "Skyrim:Stealing")
+//!
+//! A placed item or container is owned by its `XOWN` (with the faction
+//! rank of `XRNK`), else by the owner of its cell. Taking from what an
+//! NPC owns, or a faction the player is not in (or not at the rank),
+//! is stealing: the items are marked stolen whoever saw it. Created
+//! references (dropped, placed by scripts) have no owner. The bounty is
+//! the game's to add, with the witnesses it knows (`Runtime::commit_crime`
+//! with [`crate::crime::CrimeKind::Theft`]).
+//!
+//! TODO(unverified): an item in an owned cell is the cell owner's even
+//! in an exterior cell; followers' and spouses' things are not told
+//! apart.
+//!
+//! # References
+//!
+//! A picked-up reference is kept with its holder (and so is hidden: it
+//! counts as disabled) and a drop of one item of its base puts that very
+//! reference back, so its scripts and identity survive the trip. Other
+//! drops create a reference standing for the whole stack, with how many
+//! of them are stolen.
+
+use sky_loadorder::GlobalFormId;
+use sky_records::RecordView;
+use sky_world::items::{LeveledItems, resolve_items};
+
+use crate::conditions::CREATED_PLUGIN;
+use crate::inventory::{InventoryEvent, MAX_HELD, MAX_HOLDERS, Move};
+use crate::state::State;
+
+/// References one `PlaceAtMe` creates at most.
+pub const MAX_PLACED: u32 = 64;
+
+/// What picking up an item came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PickedUp {
+    /// The item (the reference's base).
+    pub form: GlobalFormId,
+    /// How many the taker got.
+    pub count: u32,
+    /// How many of those are stolen.
+    pub stolen: u32,
+    /// Whom it was stolen from, when this was stealing: an `NPC_` or a
+    /// `FACT`.
+    pub owner: Option<GlobalFormId>,
+}
+
+fn hash(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+impl State {
+    /// The leveled list `id` with what scripts added to it.
+    fn leveled_with_additions(&self, id: GlobalFormId) -> Option<LeveledItems> {
+        let mut l = self.world.leveled_items(id)?;
+        if let Some(adds) = self.forms.leveled.get(&id) {
+            for a in adds {
+                l.entries.push((
+                    a.level.clamp(1, i32::from(u16::MAX)) as u16,
+                    a.form,
+                    a.count.clamp(1, i32::from(u16::MAX)) as u16,
+                ));
+            }
+        }
+        Some(l)
+    }
+
+    /// Rolls `entries` (item or leveled list, count) at the player's
+    /// level with `seed`: playable items only.
+    pub(crate) fn roll_items(
+        &mut self,
+        entries: &[(GlobalFormId, i32)],
+        seed: u64,
+    ) -> Vec<(GlobalFormId, u32)> {
+        let player = self.player;
+        let level = self.actor_level(player).unwrap_or(1).clamp(1, 65_535) as u16;
+        let rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
+        rolled
+            .into_iter()
+            .filter(|&(f, _)| self.world.item_info(f).is_some_and(|i| i.playable))
+            .collect()
+    }
+
+    /// Moves what `holder`'s record gives it into its inventory, once
+    /// (see the module docs). Nothing for the player, a reference that
+    /// is not a container or an actor, or one filled already.
+    pub fn fill_inventory(&mut self, holder: GlobalFormId) {
+        if holder == self.player
+            || self.inventories.filled.contains(&holder)
+            || self.inventories.filled.len() >= MAX_HOLDERS
+        {
+            return;
+        }
+        let Some((signature, Some(base))) = self.reference(holder).map(|r| (r.signature, r.base))
+        else {
+            return;
+        };
+        self.inventories.filled.insert(holder);
+        let items = if signature == *b"ACHR" {
+            let rolled = self.world.npc_items(base, holder);
+            rolled
+                .into_iter()
+                .filter(|&(f, _)| self.world.item_info(f).is_some_and(|i| i.playable))
+                .collect()
+        } else {
+            let Some(c) = self.world.container_info(base) else {
+                return;
+            };
+            let seed = hash(self.inventories.seed ^ holder.0);
+            self.roll_items(&c.items, seed)
+        };
+        for (form, count) in items {
+            self.give_quietly(holder, form, count, 0);
+        }
+    }
+
+    /// Whether `holder`'s record contents were moved in.
+    pub fn is_filled(&self, holder: GlobalFormId) -> bool {
+        self.inventories.filled.contains(&holder)
+    }
+
+    // ------------------------------------------------------------ owners
+
+    /// Who owns the reference `r` (see the module docs), with the faction
+    /// rank that may take it.
+    pub fn owner_of(&mut self, r: GlobalFormId) -> Option<(GlobalFormId, Option<i32>)> {
+        if r.plugin_index() == CREATED_PLUGIN {
+            return None;
+        }
+        // Dropped: no one's (the cell it lies in does not own it), unless
+        // it was stolen, when its own owner still does.
+        let dropped = self.inventories.stacks.get(&r).map(|&(_, stolen)| stolen);
+        let s = self.reference(r)?;
+        if let Some(o) = s.owner.filter(|_| dropped != Some(0)) {
+            return Some((o, s.owner_rank));
+        }
+        if dropped.is_some() {
+            return None;
+        }
+        let cell = self.parent_cell(r)?;
+        self.cell_owner(cell).map(|o| (o, None))
+    }
+
+    /// `XOWN` of `cell`, read once.
+    fn cell_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
+        if let Some(o) = self.inventories.cell_owners.get(&cell) {
+            return *o;
+        }
+        let world = self.world.clone();
+        let order = world.load_order();
+        let owner = world
+            .with_record(cell, |info, body| {
+                if info.signature.0 != *b"CELL" {
+                    return None;
+                }
+                let c = sky_records::Cell::decode(body, info.localized).ok()?;
+                c.owner?.resolve(order, info.plugin).ok()
+            })
+            .and_then(Result::ok)
+            .flatten()
+            .filter(|o| *o != GlobalFormId::NULL);
+        if self.inventories.cell_owners.len() < MAX_HOLDERS {
+            self.inventories.cell_owners.insert(cell, owner);
+        }
+        owner
+    }
+
+    /// Whether taking what `owner` owns (with faction rank `rank`) is
+    /// stealing for the player.
+    pub fn is_theft(&mut self, owner: GlobalFormId, rank: Option<i32>) -> bool {
+        if owner == self.player_base || owner == self.player {
+            return false;
+        }
+        if self.form_type(owner) == "Faction" {
+            let player = self.player;
+            return self
+                .faction_rank(player, owner)
+                .is_none_or(|r| r < rank.unwrap_or(0).max(0));
+        }
+        true
+    }
+
+    /// The owner taking from `r` steals from, if `taker` is the player
+    /// and it is stealing.
+    pub fn stolen_from(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<GlobalFormId> {
+        if taker != self.player {
+            return None;
+        }
+        let (owner, rank) = self.owner_of(r)?;
+        self.is_theft(owner, rank).then_some(owner)
+    }
+
+    // ---------------------------------------------------------- pickups
+
+    /// Whether `r` is held in an inventory (picked up): hidden.
+    pub fn is_held(&self, r: GlobalFormId) -> bool {
+        self.inventories.held.contains_key(&r)
+    }
+
+    /// How many items the placed reference `r` stands for.
+    pub fn stack_size(&mut self, r: GlobalFormId) -> u32 {
+        if let Some(&(n, _)) = self.inventories.stacks.get(&r) {
+            return n;
+        }
+        self.reference(r)
+            .and_then(|s| s.item_count)
+            .unwrap_or(1)
+            .max(1)
+    }
+
+    /// `taker` picks up the placed item `r`: the reference is hidden and
+    /// kept with the taker, its items go to the taker's inventory (stolen
+    /// when this was stealing). None when `r` is no enabled reference to
+    /// an item, or is held already.
+    pub fn pick_up(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        self.take_reference(r, taker, true)
+    }
+
+    /// Like [`State::pick_up`], but a script moving it (`AddItem` of a
+    /// reference): nothing is stolen on the way, what was stays so.
+    pub fn move_reference(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        self.take_reference(r, taker, false)
+    }
+
+    fn take_reference(
+        &mut self,
+        r: GlobalFormId,
+        taker: GlobalFormId,
+        steal: bool,
+    ) -> Option<PickedUp> {
+        if self.is_held(r) || self.is_disabled(r) {
+            return None;
+        }
+        let form = self.reference(r)?.base?;
+        self.world.item_info(form)?;
+        let count = self.stack_size(r);
+        // Whose it is, before the drop's mark goes.
+        let owner = if steal {
+            self.stolen_from(r, taker)
+        } else {
+            None
+        };
+        let (_, stolen_before) = self.inventories.stacks.remove(&r).unwrap_or((count, 0));
+        let stolen = if owner.is_some() {
+            count
+        } else {
+            stolen_before
+        };
+        if self.inventories.held.len() < MAX_HELD {
+            self.inventories.held.insert(r, taker);
+        } else if let Some(s) = self.reference(r) {
+            // No room to remember it: it goes, as an item does.
+            s.disabled = true;
+            s.enable_parent = None;
+        }
+        self.note_enable_flip(r);
+        let count = self.give(
+            taker,
+            form,
+            count,
+            Move {
+                other: None,
+                item_ref: Some(r),
+                stolen,
+            },
+        );
+        self.queue_inventory_event(InventoryEvent::ContainerChanged {
+            item_ref: r,
+            new: Some(taker),
+            old: None,
+        });
+        Some(PickedUp {
+            form,
+            count,
+            stolen: stolen.min(count),
+            owner,
+        })
+    }
+
+    /// `holder` drops `count` of `form`: a reference stands for them where
+    /// the holder is (the one it picked up, for a single item it held,
+    /// else a new one for the stack). None when it has none.
+    pub fn drop_item(
+        &mut self,
+        holder: GlobalFormId,
+        form: GlobalFormId,
+        count: u32,
+    ) -> Option<GlobalFormId> {
+        let held = self.held_ref(holder, form);
+        let (taken, stolen) = self.take(
+            holder,
+            form,
+            count,
+            Move {
+                other: None,
+                item_ref: held.filter(|_| count == 1),
+                stolen: 0,
+            },
+        );
+        if taken == 0 {
+            return None;
+        }
+        let at = self.reference(holder).map(|s| (s.position, s.angle));
+        let cell = self.parent_cell(holder);
+        let r = match held.filter(|_| taken == 1) {
+            Some(r) => {
+                self.inventories.held.remove(&r);
+                self.queue_inventory_event(InventoryEvent::ContainerChanged {
+                    item_ref: r,
+                    new: None,
+                    old: Some(holder),
+                });
+                r
+            }
+            None => self.create_ref(form, Some(holder)),
+        };
+        if let Some(s) = self.reference(r) {
+            if let Some((p, a)) = at {
+                s.position = p;
+                s.angle = [0.0, 0.0, a[2]];
+            }
+            s.cell = cell.or(s.cell);
+            s.disabled = false;
+            s.enable_parent = None;
+        }
+        // Kept for every drop: how many it stands for, and that it was
+        // dropped (whose it is, see `owner_of`).
+        if self.inventories.stacks.len() < MAX_HELD || self.inventories.stacks.contains_key(&r) {
+            self.inventories.stacks.insert(r, (taken, stolen));
+        }
+        self.note_enable_flip(r);
+        Some(r)
+    }
+
+    /// `PlaceAtMe`: new references to `form` at `at`; an item is one
+    /// reference standing for all `count`, anything else `count` of them
+    /// (at most [`MAX_PLACED`]). Returns the last. TODO(unverified): the
+    /// original may place items one by one.
+    pub fn place_at(
+        &mut self,
+        form: GlobalFormId,
+        at: GlobalFormId,
+        count: u32,
+        disabled: bool,
+    ) -> Option<GlobalFormId> {
+        if !self.exists(form) || self.reference(at).is_none() {
+            return None;
+        }
+        let item = self.world.item_info(form).is_some();
+        let refs = if item { 1 } else { count.clamp(1, MAX_PLACED) };
+        let cell = self.parent_cell(at);
+        let angle = self.reference(at).map_or([0.0; 3], |s| s.angle);
+        let mut last = None;
+        for _ in 0..refs {
+            let r = self.create_ref(form, Some(at));
+            if let Some(s) = self.reference(r) {
+                s.cell = cell;
+                s.angle = angle;
+                s.disabled = disabled;
+            }
+            if item && count > 1 && self.inventories.stacks.len() < MAX_HELD {
+                self.inventories.stacks.insert(r, (count, 0));
+            }
+            self.note_enable_flip(r);
+            last = Some(r);
+        }
+        last
+    }
+
+    /// The player stole things worth `value` from `owner` (an `NPC_` or a
+    /// `FACT`) and `witnesses` saw it: the crime goes to the owner's
+    /// crime faction (its placed reference's, for a unique NPC), to an
+    /// owning faction that tracks crime itself, else to a witness's. The faction and the gold added, as
+    /// [`State::commit_crime`] says.
+    pub fn report_theft(
+        &mut self,
+        owner: GlobalFormId,
+        value: f32,
+        witnesses: &[GlobalFormId],
+    ) -> Option<(GlobalFormId, u32)> {
+        use crate::crime::CrimeKind;
+        let kind = CrimeKind::Theft(value.max(0.0));
+        if self.form_type(owner) == "Faction" {
+            if self
+                .crime_faction_def(owner)
+                .is_some_and(|d| d.tracks_crime())
+            {
+                return self.commit_crime_with(kind, owner, None, witnesses);
+            }
+            // An owning faction that keeps no bounty (an inn's): the crime
+            // goes to the crime faction of who saw it.
+            // TODO(unverified): the original may use the location's.
+            let faction = witnesses
+                .iter()
+                .find_map(|&w| self.actor_crime_faction(w))?;
+            return self.commit_crime_with(kind, faction, None, witnesses);
+        }
+        if let Some(victim) = self.unique_ref(owner) {
+            return self.commit_crime(kind, victim, witnesses);
+        }
+        let world = self.world.clone();
+        let faction = sky_world::actor_stats::base_stats(&*world, owner, owner.0, 1)
+            .ok()?
+            .crime_faction?;
+        self.commit_crime_with(kind, faction, None, witnesses)
+    }
+}

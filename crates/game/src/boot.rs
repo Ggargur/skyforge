@@ -138,6 +138,12 @@ pub fn boot(world: Arc<World<'static>>, vfs: Arc<Vfs>, log: GameLog) -> Result<B
     let t0 = Instant::now();
     let mut runtime = Runtime::new(world, VfsScripts(vfs), log);
     let report = runtime.start_new_game().map_err(|e| e.to_string())?;
+    // Containers' leveled lists roll differently in each game, the same
+    // in its saves.
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    runtime.set_item_seed(seed);
     Ok(Booted {
         runtime,
         report,

@@ -42,6 +42,15 @@ pub struct TagSpan {
     pub end: usize,
 }
 
+/// One `ImportAssets`/`ImportAssets2` tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    pub tag: TagSpan,
+    pub url: String,
+    /// The importing movie's character id and the exported name.
+    pub assets: Vec<(u16, String)>,
+}
+
 impl SwfFile {
     /// Reads an `FWS`/`GFX` (stored) or `CWS`/`CFX` (zlib) movie.
     pub fn parse(bytes: &[u8]) -> Result<SwfFile, UiError> {
@@ -152,6 +161,15 @@ impl SwfFile {
     /// `ImportAssets`/`ImportAssets2` of the main timeline: each source
     /// URL with the names imported from it.
     pub fn imports(&self) -> Result<Vec<(String, Vec<String>)>, UiError> {
+        Ok(self
+            .import_tags()?
+            .into_iter()
+            .map(|i| (i.url, i.assets.into_iter().map(|(_, n)| n).collect()))
+            .collect())
+    }
+
+    /// The main timeline's import tags with what each imports.
+    pub fn import_tags(&self) -> Result<Vec<Import>, UiError> {
         let mut out = Vec::new();
         for t in self.tags()? {
             if t.code != TAG_IMPORT_ASSETS && t.code != TAG_IMPORT_ASSETS2 {
@@ -174,17 +192,30 @@ impl SwfFile {
             };
             let count = u16::from_le_bytes([c[0], c[1]]);
             pos += 2;
-            let mut names = Vec::new();
+            let mut assets = Vec::new();
             for _ in 0..count {
-                pos += 2; // character id
+                let Some(&[a, b]) = d.get(pos..pos + 2) else {
+                    break;
+                };
+                pos += 2;
                 match cstr(&mut pos) {
-                    Some(n) => names.push(n),
+                    Some(n) => assets.push((u16::from_le_bytes([a, b]), n)),
                     None => break,
                 }
             }
-            out.push((url, names));
+            out.push(Import {
+                tag: t,
+                url,
+                assets,
+            });
         }
         Ok(out)
+    }
+
+    /// Replaces the tag at `span` (from [`SwfFile::tags`] of this body)
+    /// with `tags` (complete tags, any number).
+    pub fn replace_tag(&mut self, span: TagSpan, tags: &[u8]) {
+        self.body.splice(span.start..span.end, tags.iter().copied());
     }
 
     /// Inserts `tag` (a complete tag, header included) as the first tag
@@ -199,6 +230,43 @@ impl SwfFile {
             .ok_or_else(|| UiError::Swf("no frame".into()))?;
         self.body.splice(at..at, tag.iter().copied());
         Ok(())
+    }
+
+    /// Moves the main timeline's `ImportAssets`/`ImportAssets2` tags to
+    /// just before `End`; returns whether any moved.
+    ///
+    /// For a movie that is itself imported (the inventory menus import
+    /// their lists from `Inventory components/*.swf`): Ruffle stops
+    /// preloading a movie at its first import until that import loads,
+    /// and does not resume preloading an imported movie, so a component
+    /// that imports its fonts first would never reach the `ExportAssets`
+    /// that hand its parts to the menu. Scaleform loads it all at once.
+    pub fn imports_last(&mut self) -> Result<bool, UiError> {
+        let tags = self.tags()?;
+        let Some(end) = tags.iter().find(|t| t.code == TAG_END).map(|t| t.start) else {
+            return Ok(false);
+        };
+        let imports: Vec<TagSpan> = tags
+            .iter()
+            .filter(|t| t.code == TAG_IMPORT_ASSETS || t.code == TAG_IMPORT_ASSETS2)
+            .copied()
+            .collect();
+        if imports.is_empty() {
+            return Ok(false);
+        }
+        let mut moved = Vec::new();
+        let mut body = Vec::with_capacity(self.body.len());
+        let mut pos = 0;
+        for t in &imports {
+            body.extend_from_slice(&self.body[pos..t.start]);
+            moved.extend_from_slice(&self.body[t.start..t.end]);
+            pos = t.end;
+        }
+        body.extend_from_slice(&self.body[pos..end]);
+        body.extend_from_slice(&moved);
+        body.extend_from_slice(&self.body[end..]);
+        self.body = body;
+        Ok(true)
     }
 
     /// The movie as an uncompressed file.
@@ -326,6 +394,33 @@ mod tests {
             u32::from_le_bytes(out[4..8].try_into().unwrap()) as usize,
             out.len()
         );
+    }
+
+    #[test]
+    fn imports_move_to_the_end_in_their_order() {
+        let a = tag(TAG_IMPORT_ASSETS2, b"a.swf\0\x01\0\0\0");
+        let b = tag(TAG_IMPORT_ASSETS, b"b.swf\0\0\0");
+        let bytes = build_movie(10, 8, 8, &[a, tag(9, &[1]), b, tag(56, &[0, 0])]);
+        let mut swf = SwfFile::parse(&bytes).unwrap();
+        let before = swf.imports().unwrap();
+        assert!(swf.imports_last().unwrap());
+        let codes: Vec<u16> = swf.tags().unwrap().iter().map(|t| t.code).collect();
+        assert_eq!(
+            codes,
+            vec![
+                9,
+                56,
+                TAG_SHOW_FRAME,
+                TAG_IMPORT_ASSETS2,
+                TAG_IMPORT_ASSETS,
+                TAG_END
+            ]
+        );
+        assert_eq!(swf.imports().unwrap(), before);
+        assert_eq!(swf.body.len(), SwfFile::parse(&bytes).unwrap().body.len());
+        // Nothing to move.
+        let mut plain = SwfFile::parse(&build_movie(10, 8, 8, &[tag(9, &[1])])).unwrap();
+        assert!(!plain.imports_last().unwrap());
     }
 
     #[test]

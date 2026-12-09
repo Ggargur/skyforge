@@ -1,6 +1,7 @@
 //! The player's side of a fight in the viewer: what the keys and the
-//! smoke-run flags ask for, items by editor id, changing weapons, looting
-//! and what happens after it dies.
+//! smoke-run flags ask for, items by editor id, changing weapons and
+//! what happens after it dies (bodies are searched through
+//! [`crate::item_menus`]).
 //!
 //! The fighting itself is [`crate::combat`]'s; this is the part between
 //! it and the window, kept here so it can be tested without one.
@@ -8,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use sky_loadorder::GlobalFormId;
-use sky_runtime::Runtime;
 use sky_runtime::inventory::Inventory;
 use sky_world::World;
 use sky_world::actors::{ActorRecords, Form};
@@ -207,20 +207,6 @@ pub fn ammo_for(
         })
         .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
         .map(|(f, _)| f)
-}
-
-/// Moves what the runtime holds for `from` (the arrows stuck in a body)
-/// to `to`; returns what was taken.
-pub fn loot(rt: &mut Runtime, from: GlobalFormId, to: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
-    let mut taken = Vec::new();
-    for (form, count) in rt.inventory(from).items {
-        let n = rt.remove_item(from, form, count);
-        let n = rt.add_item(to, form, n);
-        if n > 0 {
-            taken.push((form, n));
-        }
-    }
-    taken
 }
 
 /// What the player's death asks of the frame.

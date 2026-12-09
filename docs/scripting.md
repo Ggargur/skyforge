@@ -53,6 +53,13 @@ actor, and the faction's bounty functions (`GetCrimeGold`, `ModCrimeGold`,
 `IsGuard` and `GetCrimeGold` are evaluated. See
 [Perks, stealth and crime](perks-and-crime.md#scripts-and-conditions).
 
+Items: `AddItem`, `RemoveItem`, `RemoveAllItems`, `GetItemCount`,
+`DropObject`, `PlaceAtMe`, `EquipItem`, `UnequipItem`, `IsEquipped`,
+`GetEquippedWeapon`, `GetEquippedArmorInSlot` and `GetEquippedShield`, with
+the events `OnItemAdded`, `OnItemRemoved` (through
+`AddInventoryEventFilter`), `OnContainerChanged`, `OnEquipped` and
+`OnUnequipped`. See [Items](items.md#scripts).
+
 A native that is not bound logs as unbound and is counted by name. The viewer
 prints the count on exit, which is the to-do list (#47).
 

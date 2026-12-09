@@ -1,0 +1,661 @@
+//! The inventory and container menus (`interface/inventorymenu.swf`,
+//! `interface/containermenu.swf`): one category list, one item list, the
+//! item card and the player's bar at the bottom.
+//!
+//! Both movies' root clip is `Menu_mc`, an `ItemMenu` (the names are
+//! those SkyUI's open-source AS2 uses for the same menus, and the ones
+//! seen through the bridge on the base game's movies). What the game
+//! does with them:
+//!
+//! - `InitExtensions()` once, `SetPlatform(0, false)` (keyboard and
+//!   mouse).
+//! - `InventoryLists_mc.SetCategoriesList(text, flag, dontHide, …)`: three
+//!   values per category. A category shows the items whose `filterFlag`
+//!   has a bit of its `flag`; a flag of 0 is a divider.
+//! - The items go into the item list's `entryList` (cleared and filled in
+//!   place: the list's filter holds the same array), then
+//!   `InventoryLists_mc.InvalidateListData()`. An entry has `text`,
+//!   `count`, `equipState` (0 none, 1 worn), `filterFlag`, `favorite`,
+//!   `enabled` and `isStealing`.
+//! - `UpdatePlayerInfo(info)` fills the bar (`encumbrance`,
+//!   `maxEncumbrance`, `gold`, `armor`, `damage`, the meters) and
+//!   `UpdateItemCardInfo(card)` the card (`type`, `value`, `weight`,
+//!   `damage`, `armor`, `effects`, `description`).
+//!
+//! And what the movies send through `GameDelegate.call`:
+//! `RequestItemCardInfo` when the highlighted item changes, `ItemSelect`
+//! (use or equip the highlighted item), `ItemDrop(amount)` after the game
+//! asked for a drop with the `DropItem` callback, `ItemTransfer(amount,
+//! fromContainer)` and `TakeAllItems` in the container menu, `EquipItem`
+//! there for the player's own items, `CloseMenu` when the fade-out ends.
+//!
+//! The keys go to the movie as keys: its own input handling (focus,
+//! lists, the quantity slider) runs on them. R and F are the game's:
+//! R asks for a drop (inventory) or presses the menu's X button (take
+//! all, or store), F toggles a favourite.
+
+use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
+
+const ROOT: &str = "_root.Menu_mc";
+const LISTS: &str = "_root.Menu_mc.InventoryLists_mc";
+const ITEMS: &str = "_root.Menu_mc.InventoryLists_mc.ItemsListHolder.List_mc";
+
+/// Which movie a menu runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemMenuKind {
+    Inventory,
+    Container,
+}
+
+/// What an item is, for its category and its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    Weapon,
+    /// Armor and clothing.
+    Apparel,
+    Potion,
+    Poison,
+    Scroll,
+    Food,
+    Ingredient,
+    Book,
+    Key,
+    Misc,
+    SoulGem,
+    Ammo,
+    Light,
+}
+
+impl ItemKind {
+    /// The category bit (on the player's side; a container's are
+    /// shifted by [`CONTAINER_SHIFT`]).
+    pub fn category(self) -> u32 {
+        match self {
+            ItemKind::Weapon | ItemKind::Ammo => cat::WEAPONS,
+            ItemKind::Apparel | ItemKind::Light => cat::APPAREL,
+            ItemKind::Potion | ItemKind::Poison => cat::POTIONS,
+            ItemKind::Scroll => cat::SCROLLS,
+            ItemKind::Food => cat::FOOD,
+            ItemKind::Ingredient => cat::INGREDIENTS,
+            ItemKind::Book => cat::BOOKS,
+            ItemKind::Key => cat::KEYS,
+            ItemKind::Misc | ItemKind::SoulGem => cat::MISC,
+        }
+    }
+
+    /// The card's type (`InventoryDefines.ICT_*`).
+    fn card_type(self) -> f64 {
+        match self {
+            ItemKind::Apparel | ItemKind::Light => 1.0,
+            ItemKind::Weapon | ItemKind::Ammo => 2.0,
+            ItemKind::Misc => 3.0,
+            ItemKind::Book | ItemKind::Scroll => 4.0,
+            ItemKind::Food => 5.0,
+            ItemKind::Potion | ItemKind::Poison => 6.0,
+            ItemKind::Ingredient => 8.0,
+            ItemKind::Key => 9.0,
+            ItemKind::SoulGem => 12.0,
+        }
+    }
+}
+
+/// The category flags of the player's side. The flag values are the
+/// game's to choose (the movie only tests bits); these follow the order
+/// of the categories.
+pub mod cat {
+    pub const FAVORITES: u32 = 1;
+    pub const WEAPONS: u32 = 1 << 1;
+    pub const APPAREL: u32 = 1 << 2;
+    pub const POTIONS: u32 = 1 << 3;
+    pub const SCROLLS: u32 = 1 << 4;
+    pub const FOOD: u32 = 1 << 5;
+    pub const INGREDIENTS: u32 = 1 << 6;
+    pub const BOOKS: u32 = 1 << 7;
+    pub const KEYS: u32 = 1 << 8;
+    pub const MISC: u32 = 1 << 9;
+    /// Every kind (not the favourites bit).
+    pub const ALL: u32 = 0x3FE;
+}
+
+/// A container's items carry their category bits this far up, so one
+/// list holds both sides of the container menu.
+pub const CONTAINER_SHIFT: u32 = 10;
+
+/// The player's categories in list order (text, flag).
+const PLAYER_CATEGORIES: [(&str, u32); 11] = [
+    ("Favorites", cat::FAVORITES),
+    ("All", cat::ALL),
+    ("Weapons", cat::WEAPONS),
+    ("Apparel", cat::APPAREL),
+    ("Potions", cat::POTIONS),
+    ("Scrolls", cat::SCROLLS),
+    ("Food", cat::FOOD),
+    ("Ingredients", cat::INGREDIENTS),
+    ("Books", cat::BOOKS),
+    ("Keys", cat::KEYS),
+    ("Misc", cat::MISC),
+];
+
+/// What the item card shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemCard {
+    pub value: i32,
+    pub weight: f32,
+    /// Weapons: the damage shown.
+    pub damage: Option<f32>,
+    /// Apparel: the armor rating shown.
+    pub armor: Option<f32>,
+    /// Apparel: the skill it trains ("Light Armor"), empty for clothing.
+    pub skill: String,
+    /// Effects text (enchantments, potions); empty for none.
+    pub effects: String,
+    /// Books: the description, if any.
+    pub description: String,
+}
+
+/// One line of the item list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuItem {
+    /// The game's id for it, given back in [`ItemMenuEvent`]s.
+    pub id: u64,
+    pub name: String,
+    pub count: u32,
+    pub kind: ItemKind,
+    pub equipped: bool,
+    pub favorite: bool,
+    /// Taking it is stealing (shown in red).
+    pub stealing: bool,
+    /// In the container (the container menu's other side is the
+    /// player's).
+    pub in_container: bool,
+    pub card: ItemCard,
+}
+
+/// The player's figures in the bottom bar.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlayerInfo {
+    pub encumbrance: f32,
+    pub max_encumbrance: f32,
+    pub gold: u32,
+    pub armor: f32,
+    pub damage: f32,
+    pub health: (f32, f32),
+    pub magicka: (f32, f32),
+    pub stamina: (f32, f32),
+}
+
+/// What the player did in an item menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemMenuEvent {
+    /// Equip (or take off), eat, drink or read the item.
+    Use {
+        id: u64,
+    },
+    /// Drop `count` of it into the world.
+    Drop {
+        id: u64,
+        count: u32,
+    },
+    /// Take `count` of a container's item.
+    Take {
+        id: u64,
+        count: u32,
+    },
+    /// Put `count` of the player's item into the container.
+    Store {
+        id: u64,
+        count: u32,
+    },
+    TakeAll,
+    /// Toggle the favourite mark.
+    Favorite {
+        id: u64,
+    },
+    /// The menu closed (the fade-out ended).
+    Closed,
+}
+
+/// The inventory or container menu.
+pub struct ItemMenu {
+    menu: Menu,
+    kind: ItemMenuKind,
+    open: bool,
+    closing: bool,
+    initialized: bool,
+    items: Vec<MenuItem>,
+    events: Vec<ItemMenuEvent>,
+    drawn: Option<std::time::Instant>,
+}
+
+fn obj(fields: Vec<(&str, Value)>) -> Value {
+    Value::Object(
+        fields
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
+}
+
+fn num(n: impl Into<f64>) -> Value {
+    Value::Number(n.into())
+}
+
+impl ItemMenu {
+    pub fn new(menu: Menu, kind: ItemMenuKind) -> ItemMenu {
+        ItemMenu {
+            menu,
+            kind,
+            open: false,
+            closing: false,
+            initialized: false,
+            items: Vec::new(),
+            events: Vec::new(),
+            drawn: None,
+        }
+    }
+
+    pub fn kind(&self) -> ItemMenuKind {
+        self.kind
+    }
+
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        &mut self.menu
+    }
+
+    /// Whether the menu is up (it takes the keyboard and mouse).
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The items shown.
+    pub fn items(&self) -> &[MenuItem] {
+        &self.items
+    }
+
+    /// Opens the menu on `items`. `title` names the container (the
+    /// container menu's first category).
+    pub fn open(&mut self, title: &str, items: &[MenuItem], info: &PlayerInfo) {
+        if !self.initialized {
+            self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
+            self.menu
+                .invoke(&format!("{ROOT}.SetPlatform"), &[num(0), false.into()]);
+            self.initialized = true;
+        } else {
+            // The movie stays loaded between openings: back to the
+            // category list, faded in.
+            self.menu.set(&format!("{ROOT}.bMenuClosing"), false.into());
+            self.menu.invoke(&format!("{ROOT}.ToggleMenuFade"), &[]);
+            self.menu
+                .invoke(&format!("{LISTS}.ShowCategoriesList"), &[false.into()]);
+        }
+        self.menu.set(&format!("{ROOT}._visible"), true.into());
+        self.open = true;
+        self.closing = false;
+        self.drawn = None;
+        self.set_categories(title);
+        self.set_items(items, info);
+        if self.kind == ItemMenuKind::Container {
+            // The container's items come up at once (its category is
+            // the first).
+            self.menu.invoke(
+                &format!("{LISTS}.CategoriesList.__set__selectedIndex"),
+                &[num(0)],
+            );
+            self.menu.invoke(&format!("{ROOT}.ShowItemsList"), &[]);
+        }
+    }
+
+    fn set_categories(&mut self, title: &str) {
+        let mut args = Vec::new();
+        let mut push = |text: &str, flag: u32, dont_hide: bool| {
+            args.push(Value::String(text.to_string()));
+            args.push(num(flag));
+            args.push(dont_hide.into());
+        };
+        match self.kind {
+            ItemMenuKind::Inventory => {
+                for (text, flag) in PLAYER_CATEGORIES {
+                    push(text, flag, flag == cat::ALL);
+                }
+            }
+            ItemMenuKind::Container => {
+                // TODO(unverified): the container's side as one category
+                // named after it, then the player's after a divider.
+                push(title, cat::ALL << CONTAINER_SHIFT, true);
+                push("", 0, true);
+                for (text, flag) in PLAYER_CATEGORIES.iter().skip(1) {
+                    push(text, *flag, *flag == cat::ALL);
+                }
+            }
+        }
+        self.menu
+            .invoke(&format!("{LISTS}.SetCategoriesList"), &args);
+    }
+
+    /// Shows `items` (after a change), keeping the selection where the
+    /// movie keeps it.
+    pub fn set_items(&mut self, items: &[MenuItem], info: &PlayerInfo) {
+        let entries: Vec<Value> = items
+            .iter()
+            .enumerate()
+            .map(|(i, it)| {
+                let mut flag = it.kind.category();
+                if it.favorite && !it.in_container {
+                    flag |= cat::FAVORITES;
+                }
+                if it.in_container {
+                    flag <<= CONTAINER_SHIFT;
+                }
+                obj(vec![
+                    ("text", Value::String(it.name.clone())),
+                    ("count", num(it.count)),
+                    ("equipState", num(u8::from(it.equipped))),
+                    ("filterFlag", num(flag)),
+                    ("favorite", it.favorite.into()),
+                    ("enabled", true.into()),
+                    ("isStealing", it.stealing.into()),
+                    ("skyforgeIndex", num(i as u32)),
+                ])
+            })
+            .collect();
+        self.menu.invoke(
+            &format!("{ITEMS}.EntriesA.splice"),
+            &[num(0), num(1_000_000)],
+        );
+        if !entries.is_empty() {
+            self.menu
+                .invoke(&format!("{ITEMS}.EntriesA.push"), &entries);
+        }
+        self.items = items.to_vec();
+        self.menu
+            .invoke(&format!("{LISTS}.InvalidateListData"), &[]);
+        self.set_player_info(info);
+        self.refresh_card();
+    }
+
+    /// Updates the bottom bar.
+    pub fn set_player_info(&mut self, p: &PlayerInfo) {
+        let info = obj(vec![
+            ("encumbrance", num(p.encumbrance)),
+            ("maxEncumbrance", num(p.max_encumbrance)),
+            ("gold", num(p.gold)),
+            ("armor", num(p.armor)),
+            ("damage", num(p.damage)),
+            ("health", num(p.health.0)),
+            ("maxHealth", num(p.health.1)),
+            ("magicka", num(p.magicka.0)),
+            ("maxMagicka", num(p.magicka.1)),
+            ("stamina", num(p.stamina.0)),
+            ("maxStamina", num(p.stamina.1)),
+        ]);
+        self.menu
+            .invoke(&format!("{ROOT}.UpdatePlayerInfo"), &[info]);
+    }
+
+    /// The index (into [`ItemMenu::items`]) of the highlighted item.
+    pub fn selected(&mut self) -> Option<usize> {
+        match self
+            .menu
+            .get(&format!("{ITEMS}.selectedEntry.skyforgeIndex"))
+        {
+            Value::Number(n) if n >= 0.0 && (n as usize) < self.items.len() => Some(n as usize),
+            _ => None,
+        }
+    }
+
+    fn selected_id(&mut self) -> Option<u64> {
+        self.selected().map(|i| self.items[i].id)
+    }
+
+    /// Shows the highlighted item on the card.
+    fn refresh_card(&mut self) {
+        let Some(i) = self.selected() else {
+            return;
+        };
+        let it = &self.items[i];
+        let c = &it.card;
+        let mut fields = vec![
+            ("type", num(it.kind.card_type())),
+            ("name", Value::String(it.name.clone())),
+            ("value", num(c.value)),
+            ("weight", num(c.weight)),
+            ("effects", Value::String(c.effects.clone())),
+            ("count", num(it.count)),
+            ("favorite", it.favorite.into()),
+            ("stolen", it.stealing.into()),
+            ("skillText", Value::String(c.skill.clone())),
+        ];
+        if let Some(d) = c.damage {
+            fields.push(("damage", num(d.round())));
+        }
+        if let Some(a) = c.armor {
+            fields.push(("armor", num(a.round())));
+        }
+        if !c.description.is_empty() {
+            fields.push(("description", Value::String(c.description.clone())));
+        }
+        self.menu
+            .invoke(&format!("{ROOT}.UpdateItemCardInfo"), &[obj(fields)]);
+    }
+
+    /// Starts the fade-out; [`ItemMenuEvent::Closed`] comes when it ends.
+    pub fn close(&mut self) {
+        if self.open && !self.closing {
+            self.closing = true;
+            self.menu.invoke(&format!("{ROOT}.StartMenuFade"), &[]);
+            self.handle_calls();
+        }
+    }
+
+    /// Runs the movie and handles its calls; call once per frame.
+    pub fn update(&mut self, dt: std::time::Duration) {
+        if !self.open {
+            return;
+        }
+        self.menu.advance(dt);
+        self.handle_calls();
+    }
+
+    fn handle_calls(&mut self) {
+        for c in self.menu.take_calls() {
+            match parse(&c) {
+                Some(Call::Card) => self.refresh_card(),
+                Some(Call::Select) => {
+                    if let Some(id) = self.selected_id() {
+                        self.events.push(ItemMenuEvent::Use { id });
+                    }
+                }
+                Some(Call::Drop(count)) => {
+                    if let Some(id) = self.selected_id() {
+                        self.events.push(ItemMenuEvent::Drop { id, count });
+                    }
+                }
+                Some(Call::Transfer(count, from_container)) => {
+                    if let Some(id) = self.selected_id() {
+                        self.events.push(if from_container {
+                            ItemMenuEvent::Take { id, count }
+                        } else {
+                            ItemMenuEvent::Store { id, count }
+                        });
+                    }
+                }
+                Some(Call::TakeAll) => self.events.push(ItemMenuEvent::TakeAll),
+                Some(Call::Close) => {
+                    // The inventory menu fades out by itself on Tab; the
+                    // container menu asks the game.
+                    if self.closing || self.kind == ItemMenuKind::Inventory {
+                        self.finish_close();
+                    } else {
+                        self.close();
+                    }
+                }
+                Some(Call::Closing) => self.closing = true,
+                None => {}
+            }
+        }
+    }
+
+    fn finish_close(&mut self) {
+        if self.open {
+            self.open = false;
+            self.closing = false;
+            self.menu.set(&format!("{ROOT}._visible"), false.into());
+            self.events.push(ItemMenuEvent::Closed);
+        }
+    }
+
+    /// What the player did since the last take.
+    pub fn take_events(&mut self) -> Vec<ItemMenuEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Draws the menu (nothing when closed), at most at the movie's frame
+    /// rate.
+    pub fn render(&mut self) {
+        if !self.open {
+            return;
+        }
+        let interval = std::time::Duration::from_secs_f64(1.0 / self.menu.frame_rate().max(1.0));
+        if self.drawn.is_some_and(|t| t.elapsed() < interval) {
+            return;
+        }
+        self.drawn = Some(std::time::Instant::now());
+        self.menu.render();
+    }
+
+    /// A key while the menu is open: to the movie, but for the game's own
+    /// (see the module docs). Escape (and `I`, the inventory key) leave
+    /// like Tab.
+    pub fn key(&mut self, key: UiKey, down: bool) {
+        if !self.open || self.closing {
+            return;
+        }
+        let key = if matches!(key, UiKey::Escape | UiKey::Letter('i')) {
+            UiKey::Tab
+        } else {
+            key
+        };
+        match (key, self.kind) {
+            (UiKey::Letter('r'), ItemMenuKind::Inventory) => {
+                if down {
+                    self.menu.delegate("DropItem", &[]);
+                }
+            }
+            (UiKey::Letter('r'), ItemMenuKind::Container) => {
+                if down {
+                    self.menu.delegate("XButtonPress", &[]);
+                }
+            }
+            (UiKey::Letter('f'), _) => {
+                if down && let Some(id) = self.selected_id() {
+                    self.events.push(ItemMenuEvent::Favorite { id });
+                }
+            }
+            (UiKey::Letter('e'), _) => self.menu.key(UiKey::Enter, down),
+            (UiKey::Tab, ItemMenuKind::Container) => {
+                if down {
+                    self.close();
+                }
+            }
+            _ => self.menu.key(key, down),
+        }
+        self.handle_calls();
+    }
+
+    pub fn mouse(&mut self, m: UiMouse) {
+        if self.open && !self.closing {
+            self.menu.mouse(m);
+            self.handle_calls();
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Call {
+    Card,
+    Select,
+    Drop(u32),
+    Transfer(u32, bool),
+    TakeAll,
+    Close,
+    Closing,
+}
+
+fn count_arg(v: Option<&Value>) -> u32 {
+    match v {
+        Some(Value::Number(n)) if *n >= 1.0 => n.min(f64::from(u32::MAX)) as u32,
+        _ => 1,
+    }
+}
+
+/// What a `GameDelegate` call means. `GameDelegate.call` sends (name,
+/// request id, args…).
+fn parse(call: &UiCall) -> Option<Call> {
+    let arg = |i: usize| call.args.get(i + 1);
+    match call.name.as_str() {
+        "RequestItemCardInfo" => Some(Call::Card),
+        "ItemSelect" | "EquipItem" => Some(Call::Select),
+        "ItemDrop" => Some(Call::Drop(count_arg(arg(0)))),
+        "ItemTransfer" => Some(Call::Transfer(
+            count_arg(arg(0)),
+            matches!(arg(1), Some(Value::Bool(true))),
+        )),
+        "TakeAllItems" => Some(Call::TakeAll),
+        "CloseMenu" => Some(Call::Close),
+        "CloseTweenMenu" | "ShowTweenMenu" => Some(Call::Closing),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(name: &str, args: Vec<Value>) -> UiCall {
+        let mut all = vec![num(1)];
+        all.extend(args);
+        UiCall {
+            name: name.into(),
+            args: all,
+        }
+    }
+
+    #[test]
+    fn movie_calls_map_to_requests() {
+        assert_eq!(parse(&call("ItemSelect", vec![])), Some(Call::Select));
+        assert_eq!(parse(&call("ItemDrop", vec![num(3)])), Some(Call::Drop(3)));
+        // A count that is not one is one.
+        assert_eq!(parse(&call("ItemDrop", vec![])), Some(Call::Drop(1)));
+        assert_eq!(
+            parse(&call("ItemTransfer", vec![num(2), true.into()])),
+            Some(Call::Transfer(2, true))
+        );
+        assert_eq!(
+            parse(&call("ItemTransfer", vec![num(1), false.into()])),
+            Some(Call::Transfer(1, false))
+        );
+        assert_eq!(parse(&call("TakeAllItems", vec![])), Some(Call::TakeAll));
+        assert_eq!(parse(&call("CloseMenu", vec![])), Some(Call::Close));
+        assert_eq!(parse(&call("PlaySound", vec![])), None);
+    }
+
+    #[test]
+    fn categories_cover_every_kind_and_container_items_sit_apart() {
+        use ItemKind::*;
+        for k in [
+            Weapon, Apparel, Potion, Poison, Scroll, Food, Ingredient, Book, Key, Misc, SoulGem,
+            Ammo, Light,
+        ] {
+            assert_ne!(k.category() & cat::ALL, 0, "{k:?}");
+            assert_eq!(k.category() & cat::FAVORITES, 0);
+            assert_eq!(
+                (k.category() << CONTAINER_SHIFT) & (cat::ALL | cat::FAVORITES),
+                0
+            );
+        }
+    }
+}

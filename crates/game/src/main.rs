@@ -311,6 +311,15 @@ struct Args {
     /// PNG file for `--screenshot-at`.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    /// Open the inventory menu at this presented frame, on its item list
+    /// (for smoke runs).
+    #[arg(long)]
+    inventory_at: Option<u64>,
+    /// Open the container menu on this reference (a chest or a body) once
+    /// the scripts and menus are up: its form id in hex, as `--talk-to`
+    /// (for smoke runs).
+    #[arg(long, value_parser = parse_hex)]
+    open_container: Option<u32>,
 }
 
 /// `--give`, `--equip`, `--spell`, `--spell-left`, `--perk` and
@@ -544,10 +553,10 @@ fn describe(action: &DefaultAction) -> String {
         DefaultAction::Opened => "opened".into(),
         DefaultAction::Closed => "closed".into(),
         DefaultAction::Teleport(t) => format!("load door to {:?}", t.destination),
-        DefaultAction::Container => "container (no inventory menu yet)".into(),
+        DefaultAction::Container => "container".into(),
         DefaultAction::Talk => "talk".into(),
-        DefaultAction::PickUp => "pick up (no inventory yet)".into(),
-        DefaultAction::Read => "read (no book menu yet)".into(),
+        DefaultAction::PickUp => "pick up".into(),
+        DefaultAction::Read => "read (picked up; no book menu yet)".into(),
         DefaultAction::UseFurniture => "furniture (not used yet)".into(),
         DefaultAction::Harvest => "harvest (not yet)".into(),
     }
@@ -748,6 +757,18 @@ struct App {
     talk_topic: Option<usize>,
     /// The actor the player activated this frame, to talk to.
     talk_request: Option<GlobalFormId>,
+    /// The player's items: pickups, the item menus, carry weight.
+    items: sky_game::item_menus::ItemsView,
+    /// What the player activated this frame that is an item, a
+    /// container or a body.
+    item_activation: Option<(GlobalFormId, DefaultAction)>,
+    /// I was pressed: the inventory menu opens.
+    inventory_request: bool,
+    /// `--inventory-at` and `--open-container`, until done.
+    inventory_at: Option<u64>,
+    /// Keys the smoke run presses in the menus: frame, key, down.
+    ui_keys_at: Vec<(u64, sky_ui::UiKey, bool)>,
+    open_container: Option<GlobalFormId>,
     /// The mouse cursor in window pixels.
     cursor: (f64, f64),
     /// `--screenshot-at` and `--screenshot`.
@@ -2083,23 +2104,15 @@ impl App {
                         a.handlers,
                         describe(&a.action)
                     );
-                    // A body: what is stuck in it (arrows) is taken back.
-                    let body = sc
-                        .host
-                        .runtime_mut()
-                        .filter(|rt| rt.is_dead(a.target))
-                        .map(|rt| {
-                            let me = rt.player();
-                            sky_game::player::loot(rt, a.target, me)
-                        });
-                    match (a.action, body) {
-                        (_, Some(taken)) => {
-                            for (item, n) in taken {
-                                eprintln!("loot: {n} of {:08x}", item.local_id());
-                            }
+                    // A body is searched like a container.
+                    let body = sc.host.runtime().is_some_and(|rt| rt.is_dead(a.target));
+                    match a.action {
+                        _ if body => self.item_activation = Some((a.target, a.action)),
+                        DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
+                        DefaultAction::Talk => talk_to = Some(a.target),
+                        DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
+                            self.item_activation = Some((a.target, a.action));
                         }
-                        (DefaultAction::Teleport(t), _) => self.teleport = Some((t, pressed)),
-                        (DefaultAction::Talk, _) => talk_to = Some(a.target),
                         _ => {}
                     }
                 }
@@ -2243,6 +2256,7 @@ impl App {
         self.update_scripts(dt);
         self.update_ui_messages();
         self.update_dialogue(dt);
+        self.update_items();
         self.update_ai(dt);
         if self.death.is_dead() {
             // The dead neither talk nor start to.
@@ -2304,6 +2318,10 @@ impl App {
         if self.sneaking {
             // TODO(unverified): the sneaking movement type's own speeds.
             input.wish *= SNEAK_SPEED;
+            input.gait = sky_physics::Gait::Walk;
+        }
+        if self.items.over_encumbered() {
+            // Carrying too much: no running (UESP "Skyrim:Carry Weight").
             input.gait = sky_physics::Gait::Walk;
         }
         if self.death.is_dead() {
@@ -2726,6 +2744,113 @@ impl App {
         });
     }
 
+    /// Pickups, the item menus and their events, scripts' item notes
+    /// and equips, carry weight ([`sky_game::item_menus`]); dropped
+    /// references are shown.
+    fn update_items(&mut self) {
+        let frame = self.total_frames;
+        let menus_up = self.ui.is_some() || !self.ui_on;
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            return;
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let ai = self.ai.as_ref();
+        let witnesses =
+            |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.driver.combat.witnesses(rt));
+        let mut cx = sky_game::item_menus::ItemsContext {
+            rt,
+            world: &world,
+            names: self.names.as_ref(),
+            witnesses: &witnesses,
+        };
+        let items = &mut self.items;
+        if let Some((target, action)) = self.item_activation.take() {
+            let done = items.activate(&mut cx, self.ui.as_mut(), target, &action);
+            eprintln!("items: {:08x}: {done:?}", target.local_id());
+        }
+        if menus_up && let Some(c) = self.open_container.take() {
+            items.open_container(&mut cx, self.ui.as_mut(), c);
+            if let Some(t) = items.last_open {
+                eprintln!("items: container menu opened in {t:.2?}");
+            }
+        }
+        let at_frame = self.inventory_at.is_some_and(|n| frame >= n);
+        if (std::mem::take(&mut self.inventory_request) || at_frame)
+            && let Some(ui) = self.ui.as_mut()
+        {
+            items.open_inventory(&mut cx, ui);
+            if at_frame {
+                // The smoke run goes on into the item list once the menu
+                // has come up:
+                self.inventory_at = None;
+                // "All", then into its list (as the player would), a
+                // few frames apart for the movie to follow.
+                self.ui_keys_at = vec![
+                    (frame + 30, sky_ui::UiKey::Down, true),
+                    (frame + 32, sky_ui::UiKey::Down, false),
+                    (frame + 40, sky_ui::UiKey::Right, true),
+                    (frame + 42, sky_ui::UiKey::Right, false),
+                ];
+            }
+            if let Some(t) = items.last_open {
+                eprintln!("items: inventory menu opened in {t:.2?}");
+            }
+        }
+        if let Some(ui) = self.ui.as_mut() {
+            while self.ui_keys_at.first().is_some_and(|k| frame >= k.0) {
+                let (_, k, down) = self.ui_keys_at.remove(0);
+                ui.key(k, down);
+            }
+        }
+        let step = items.update(&mut cx, self.ui.as_mut());
+        // Dropped references the cell does not list are shown as visitors
+        // where they lie. TODO: they are not shown again when the player
+        // comes back after the cell unloaded.
+        let mut shown = Vec::new();
+        for r in step.dropped {
+            let (Some(base), Some(p)) = (cx.rt.base_of(r), cx.rt.placement(r)) else {
+                continue;
+            };
+            let draw = world
+                .world_model_of(base)
+                .map(|model| sky_game::adapt::Draw {
+                    model,
+                    transform: sky_world::Transform {
+                        position: p.position,
+                        rotation: p.angle,
+                        scale: 1.0,
+                    },
+                    actor: None,
+                });
+            shown.push((r, base, draw, p.position));
+        }
+        let exterior = self.travel.as_ref().and_then(Travel::exterior).is_some();
+        for (r, base, draw, at) in shown {
+            let cell = if exterior {
+                CellKey::Grid(sky_game::stream::grid_of(glam::Vec2::new(at[0], at[1])))
+            } else {
+                CellKey::Interior
+            };
+            let shown = sc.host.visit(
+                cell,
+                sky_game::adapt::CellRef {
+                    id: r,
+                    draw,
+                    light: None,
+                    enable_parent: None,
+                    initially_disabled: false,
+                    activatable: true,
+                    base: Some(base),
+                    teleport: None,
+                    door: false,
+                },
+            );
+            eprintln!("items: dropped {:08x} (shown: {shown})", r.local_id());
+        }
+    }
+
     /// The conversation goes on: the speaker's lines are shown and
     /// voiced, the player's choices answered. Lines scripts make actors
     /// say (`Say`) are voiced where they stand.
@@ -3105,6 +3230,15 @@ impl App {
         self.talk_request = None;
         self.acts.clear();
         self.death.loaded();
+        // So do the item menus and the favourites (not saved yet).
+        self.items = Default::default();
+        self.item_activation = None;
+        if let Some(ui) = self.ui.as_mut()
+            && let Some(kind) = ui.open_item_menu()
+            && let Some(m) = ui.item_menu(kind)
+        {
+            m.close();
+        }
         if let Some(ai) = self.ai.as_mut() {
             ai.driver.combat.loaded();
         }
@@ -3224,6 +3358,7 @@ impl App {
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::NextSpell => self.acts.push(Act::Spell),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
+            KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Exit => el.exit(),
         }
     }
@@ -3552,6 +3687,14 @@ fn main() -> Result<()> {
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
         talk_topic: args.talk_topic,
         talk_request: None,
+        items: Default::default(),
+        item_activation: None,
+        inventory_request: false,
+        inventory_at: args.inventory_at,
+        ui_keys_at: Vec::new(),
+        open_container: args
+            .open_container
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
         cursor: (0.0, 0.0),
         screenshot: args
             .screenshot

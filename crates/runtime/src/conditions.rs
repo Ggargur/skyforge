@@ -901,7 +901,11 @@ impl State {
 
     /// A runtime-only reference to `object`, placed at the reference `at`
     /// (the origin without one). Nothing is spawned yet.
-    fn create_ref(&mut self, object: GlobalFormId, at: Option<GlobalFormId>) -> GlobalFormId {
+    pub(crate) fn create_ref(
+        &mut self,
+        object: GlobalFormId,
+        at: Option<GlobalFormId>,
+    ) -> GlobalFormId {
         self.lookups.created += 1;
         let id = GlobalFormId::new(CREATED_PLUGIN, self.lookups.created);
         let actor = self.form_type(object) == "ActorBase";

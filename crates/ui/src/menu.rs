@@ -21,6 +21,7 @@ use ruffle_core::events::{
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider};
 use ruffle_core::indexmap::IndexMap;
 use ruffle_core::loader::Error as LoadError;
+use ruffle_core::loader::LoadBehavior;
 use ruffle_core::socket::{ConnectionState, SocketAction, SocketHandle};
 use ruffle_core::tag_utils::SwfMovieData;
 use ruffle_core::{FloatDuration, Player, PlayerBuilder, PlayerEvent, ViewportDimensions};
@@ -32,6 +33,10 @@ pub use ruffle_core::external::Value;
 use crate::assets::UiAssets;
 use crate::patch::SwfFile;
 use crate::{UiError, bridge};
+
+/// Frames a movie may take to read itself and its imports at load (each
+/// frame reads up to 10000 tags; the inventory menu takes a dozen).
+const MAX_LOAD_FRAMES: usize = 240;
 
 /// Where movies are served from: `file:///interface/<name>.swf`.
 const BASE_URL: &str = "file:///interface/";
@@ -178,6 +183,42 @@ struct Navigator {
     fonts: Vec<String>,
 }
 
+impl Navigator {
+    /// Another movie than the font library (one the menu imports or
+    /// loads), as the player is to get it: its fonts are defined in it
+    /// in place of its `gfxfontlib.swf` imports, and its other imports go
+    /// last ([`SwfFile::imports_last`]).
+    ///
+    /// Ruffle lets the importing menu run as soon as the imported movie
+    /// is read, before that movie's own imports load: text fields placed
+    /// then would have no font, and the exports after an import would
+    /// never be read. Scaleform loads everything first.
+    fn serve_movie(&self, bytes: Vec<u8>) -> Vec<u8> {
+        let Ok(mut swf) = SwfFile::parse(&bytes) else {
+            return bytes;
+        };
+        let Ok(imports) = swf.import_tags() else {
+            return bytes;
+        };
+        let fonts: Vec<_> = imports
+            .into_iter()
+            .filter(|i| i.url.to_ascii_lowercase().ends_with("gfxfontlib.swf"))
+            .collect();
+        let changed = !fonts.is_empty();
+        if changed {
+            let lib = self.assets.font_library();
+            // From the last, so the earlier spans stay valid.
+            for i in fonts.iter().rev() {
+                swf.replace_tag(i.tag, &lib.inline(&i.assets));
+            }
+        }
+        match swf.imports_last() {
+            Ok(moved) if moved || changed => swf.to_bytes(),
+            _ => bytes,
+        }
+    }
+}
+
 struct Response {
     url: String,
     body: Vec<u8>,
@@ -273,6 +314,8 @@ impl NavigatorBackend for Navigator {
         let path = url_to_path(&url);
         let body = if path.rsplit('/').next() == Some("gfxfontlib.swf") {
             Some(self.assets.font_library().subset(&self.fonts))
+        } else if path.ends_with(".swf") {
+            self.assets.read(&path).map(|b| self.serve_movie(b))
         } else {
             self.assets.read(&path)
         };
@@ -385,6 +428,10 @@ impl Menu {
             .with_quality(StageQuality::High)
             .with_viewport_dimensions(size.0, size.1, 1.0)
             .with_autoplay(true)
+            // Scaleform loads a movie's imports (the inventory menus import
+            // their lists and bottom bar from `Inventory components/`) before
+            // it runs; streaming, frame 1 would place them before they exist.
+            .with_load_behavior(LoadBehavior::Delayed)
             .with_max_execution_duration(MAX_SCRIPT_TIME)
             .with_movie(movie)
             .build();
@@ -409,6 +456,14 @@ impl Menu {
         }
         if !menu.bridge_ready() {
             return Err(UiError::Swf(format!("{path}: the bridge did not start")));
+        }
+        // The movie waits for its imports (the whole file is read
+        // first): frame 1 runs once they are in.
+        for _ in 0..MAX_LOAD_FRAMES {
+            if matches!(menu.get("_root._currentframe"), Value::Number(n) if n >= 1.0) {
+                break;
+            }
+            menu.advance(frame);
         }
         // Imported fonts land a frame or two after their load finishes;
         // text measured before that (message box sizes) would be wrong.

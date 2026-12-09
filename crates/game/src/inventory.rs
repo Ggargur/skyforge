@@ -273,6 +273,7 @@ mod tests {
         Inventory {
             items: all.into_iter().map(|f| (f, 1)).collect(),
             equipped: equipped.iter().copied().collect(),
+            stolen: Default::default(),
         }
     }
 

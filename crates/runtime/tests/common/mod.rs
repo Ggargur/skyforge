@@ -652,13 +652,49 @@ pub fn library() -> Vec<Script> {
             .func("", "SetOpen", nat("None", &[b]))
             .func("", "SetDestroyed", nat("None", &[b]))
             .func("", "ClearDestruction", nat("None", &[]))
-            .func("", "AddInventoryEventFilter", nat("None", &[("a", "Form")])),
+            .func("", "AddInventoryEventFilter", nat("None", &[("a", "Form")]))
+            .func("", "AddItem", nat("None", &[("a", "Form"), i, b]))
+            .func(
+                "",
+                "RemoveItem",
+                nat("None", &[("a", "Form"), i, b, ("o", "ObjectReference")]),
+            )
+            .func("", "GetItemCount", nat("Int", &[("a", "Form")]))
+            .func(
+                "",
+                "RemoveAllItems",
+                nat("None", &[("o", "ObjectReference"), b, ("c", "Bool")]),
+            )
+            .func(
+                "",
+                "DropObject",
+                nat("ObjectReference", &[("a", "Form"), i]),
+            )
+            .func(
+                "",
+                "PlaceAtMe",
+                nat("ObjectReference", &[("a", "Form"), i, b, ("c", "Bool")]),
+            ),
         Script::new("ActorBase")
             .extends("Form")
             .func("", "IsUnique", nat("Bool", &[]))
             .func("", "SetEssential", nat("None", &[b])),
         Script::new("Actor")
             .extends("ObjectReference")
+            .func(
+                "",
+                "EquipItem",
+                nat("None", &[("a", "Form"), b, ("c", "Bool")]),
+            )
+            .func(
+                "",
+                "UnequipItem",
+                nat("None", &[("a", "Form"), b, ("c", "Bool")]),
+            )
+            .func("", "IsEquipped", nat("Bool", &[("a", "Form")]))
+            .func("", "GetEquippedWeapon", nat("Form", &[b]))
+            .func("", "GetEquippedArmorInSlot", nat("Form", &[i]))
+            .func("", "GetEquippedShield", nat("Form", &[]))
             .func("", "IsInDialogueWithPlayer", nat("Bool", &[]))
             .func("", "IsInFaction", nat("Bool", &[("a", "Faction")]))
             .func("", "GetFactionRank", nat("Int", &[("a", "Faction")]))

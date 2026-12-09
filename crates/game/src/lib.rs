@@ -13,6 +13,8 @@ pub mod doors;
 pub mod exterior;
 pub mod furniture;
 pub mod inventory;
+pub mod item_menus;
+pub mod items;
 pub mod keys;
 pub mod live;
 pub mod load;

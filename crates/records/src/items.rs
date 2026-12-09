@@ -582,6 +582,136 @@ impl<'a> RecordView<'a> for Misc<'a> {
     }
 }
 
+/// `KEYM`: a key.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Keym<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    pub keywords: Keywords,
+    pub data: Option<ValueWeight>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Keym<'a> {
+    const SIGNATURE: [u8; 4] = *b"KEYM";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Keym, b"KEYM", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"DATA" => v.data = Some(value_weight(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `SLGM`: a soul gem.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Slgm<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    pub keywords: Keywords,
+    pub data: Option<ValueWeight>,
+    /// `SOUL`: the soul it holds (0 none .. 5 grand).
+    pub soul: Option<u8>,
+    /// `SLCP`: the largest soul it takes.
+    pub capacity: Option<u8>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Slgm<'a> {
+    const SIGNATURE: [u8; 4] = *b"SLGM";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Slgm, b"SLGM", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"DATA" => v.data = Some(value_weight(d)?),
+                b"SOUL" => v.soul = Some(parse(d, |c| c.u8())?),
+                b"SLCP" => v.capacity = Some(parse(d, |c| c.u8())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `CONT` `DATA` flag: the container's contents come back when its cell
+/// resets (UESP "Respawns").
+pub const CONT_RESPAWNS: u8 = 0x02;
+
+/// `CONT`: a container and what it starts with.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cont<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    /// `CNTO`: item (or leveled item) and count, in file order.
+    pub items: Vec<(FormRef, i32)>,
+    /// `DATA` flags ([`CONT_RESPAWNS`]).
+    pub flags: Option<u8>,
+    /// `DATA` weight.
+    pub weight: Option<f32>,
+    /// `SNAM`, `QNAM`: open and close sounds.
+    pub open_sound: Option<FormRef>,
+    pub close_sound: Option<FormRef>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Cont<'a> {
+    const SIGNATURE: [u8; 4] = *b"CONT";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Cont, b"CONT", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"CNTO" => {
+                    check_size(d, &[8])?;
+                    v.items.push(parse(d, |c| Ok((c.form()?, c.i32()?)))?);
+                }
+                b"DATA" => {
+                    check_size(d, &[5])?;
+                    let (flags, weight) = parse(d, |c| Ok((c.u8()?, c.f32()?)))?;
+                    v.flags = Some(flags);
+                    v.weight = Some(weight);
+                }
+                b"SNAM" => v.open_sound = Some(parse(d, |c| c.form())?),
+                b"QNAM" => v.close_sound = Some(parse(d, |c| c.form())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Ingr<'a> {
     pub form_id: u32,

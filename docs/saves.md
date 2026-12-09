@@ -37,8 +37,10 @@ dropped and reported.
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
 - actor values;
-- inventories: what the player carries and has equipped, and the arrows
-  stuck in actors (section `INVT`);
+- items (section `INVT`, version 2): every inventory with its equipped and
+  stolen items (the player's, containers', bodies'), the containers already
+  filled, the seed their leveled lists roll with, the references picked up
+  and who holds them, and dropped stacks; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands, weapon charge used and poisons on weapons (section
   `MAGI`);
