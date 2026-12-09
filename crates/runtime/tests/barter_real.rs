@@ -187,3 +187,42 @@ fn trading_with_belethor() {
     eprintln!("speech xp {}", rt.skill_xp(SPEECH));
     assert!(rt.skill_xp(SPEECH) > 0.0);
 }
+
+/// #150: Night Thief's +25 holds on a victim the game says sleeps (the AI
+/// says so of an actor lying in a bed).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn night_thief_adds_to_the_chance_on_a_sleeping_victim() {
+    use sky_runtime::pickpocket::PickpocketTry;
+    let Some((world, vfs)) = open() else { return };
+    let mut rt = new_game(&world, &vfs);
+    let me = rt.player();
+    let belethor = actor(&world, &rt, "WhiterunBelethorsGeneralGoods", "Belethor");
+    rt.set_actor_value(me, "Pickpocket", 15.0);
+    let t = PickpocketTry {
+        victim: belethor,
+        form: GlobalFormId::new(0, IRON_SWORD),
+        count: 1,
+        placing: false,
+        detected: false,
+        equipped: false,
+    };
+    let base = rt.pickpocket_chance(&PickpocketTry {
+        form: GlobalFormId::new(0, GOLD),
+        ..t
+    });
+    let perk = rt.find_perk("NightThief").expect("NightThief");
+    assert!(rt.add_perk(me, perk));
+    let gold = PickpocketTry {
+        form: GlobalFormId::new(0, GOLD),
+        ..t
+    };
+    let awake = rt.pickpocket_chance(&gold);
+    assert!((awake - base).abs() < 1e-3, "awake {awake}, base {base}");
+    rt.set_sleeping(belethor, true);
+    let asleep = rt.pickpocket_chance(&gold);
+    eprintln!("Night Thief: {awake} awake, {asleep} asleep");
+    assert!((asleep - awake - 25.0).abs() < 1e-3, "{awake} -> {asleep}");
+    rt.set_sleeping(belethor, false);
+    assert!((rt.pickpocket_chance(&gold) - awake).abs() < 1e-3);
+}

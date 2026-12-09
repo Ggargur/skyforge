@@ -137,6 +137,27 @@ impl CrimeTexts {
     }
 }
 
+/// Bounty notices waiting for the string tables: a notice raised while
+/// they are still being read would lack the faction's name ("5 bounty
+/// added to"), so it is held until they are in (or failed to load) (#145).
+#[derive(Debug, Default)]
+pub struct HeldNotices {
+    held: Vec<Notice>,
+}
+
+impl HeldNotices {
+    /// The notices to show now, `notice` after any held before it; none
+    /// while `loading` (the string tables are still being read).
+    pub fn offer(&mut self, notice: Option<Notice>, loading: bool) -> Vec<Notice> {
+        self.held.extend(notice);
+        if loading {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.held)
+        }
+    }
+}
+
 /// The law's state between frames.
 #[derive(Debug, Default)]
 pub struct Law {
@@ -335,6 +356,20 @@ pub fn light_on_player(exterior: bool, hour: f32, torch: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_wait_for_the_string_tables() {
+        let f = GlobalFormId::new(0, 0x267EA);
+        let n = |gold| Notice::BountyAdded { faction: f, gold };
+        let mut h = HeldNotices::default();
+        assert!(h.offer(Some(n(5)), true).is_empty());
+        assert!(h.offer(None, true).is_empty());
+        assert!(h.offer(Some(n(40)), true).is_empty());
+        // In order, once the names are read.
+        assert_eq!(h.offer(None, false), vec![n(5), n(40)]);
+        assert!(h.offer(None, false).is_empty());
+        assert_eq!(h.offer(Some(n(1)), false), vec![n(1)]);
+    }
 
     #[test]
     fn bounty_notices_read_as_vanilla_with_the_factions_name() {

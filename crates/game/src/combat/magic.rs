@@ -147,7 +147,7 @@ pub struct SpellBook {
 impl SpellBook {
     fn of(rt: &Runtime, actor: GlobalFormId) -> SpellBook {
         let mut book = SpellBook {
-            magic: rt.combat_style(actor).map_or(1.0, |s| s.magic),
+            magic: rt.combat_style(actor).map_or(1.0, |s| s.general.magic),
             ..SpellBook::default()
         };
         for id in rt.actor_spells(actor) {

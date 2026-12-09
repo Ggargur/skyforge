@@ -14,6 +14,7 @@ const NE: u8 = 0x20;
 const GT: u8 = 0x40;
 const GE: u8 = 0x60;
 const LT: u8 = 0x80;
+const LE: u8 = 0xA0;
 
 fn g(local: u32) -> GlobalFormId {
     GlobalFormId::new(0, local)
@@ -29,6 +30,7 @@ struct C {
     run_on: u32,
     reference: u32,
     p3: i32,
+    cis1: Option<&'static str>,
     cis2: Option<&'static str>,
 }
 
@@ -43,6 +45,7 @@ fn c(function: u16, kind: u8, value: f32) -> C {
         run_on: 0,
         reference: 0,
         p3: -1,
+        cis1: None,
         cis2: None,
     }
 }
@@ -75,6 +78,10 @@ impl C {
         self.global = Some(glob);
         self
     }
+    fn cis1(mut self, s: &'static str) -> C {
+        self.cis1 = Some(s);
+        self
+    }
     fn cis2(mut self, s: &'static str) -> C {
         self.cis2 = Some(s);
         self
@@ -93,6 +100,11 @@ impl C {
         d.extend(self.reference.to_le_bytes());
         d.extend(self.p3.to_le_bytes());
         let mut cond = Condition::decode(&d).expect("ctda");
+        if let Some(s) = self.cis1 {
+            let mut v = s.as_bytes().to_vec();
+            v.push(0);
+            cond.cis1 = Some(v.into());
+        }
         if let Some(s) = self.cis2 {
             let mut v = s.as_bytes().to_vec();
             v.push(0);
@@ -997,4 +1009,144 @@ fn crafting_functions() {
     assert!(strict(&mut m, &[c(659, EQ, 1.0)]));
     assert!(strict(&mut m, &[c(660, EQ, 1.0).p1(0x63)]));
     assert!(strict(&mut m, &[c(500, EQ, 0.0)]));
+}
+
+/// The game in a fight, as the attack and killmove idles ask it.
+#[derive(Default)]
+struct Fight {
+    hands: HashMap<(GlobalFormId, i32), f32>,
+    drawn: HashSet<GlobalFormId>,
+    paired: HashSet<GlobalFormId>,
+    staggered: HashSet<GlobalFormId>,
+    last: HashSet<GlobalFormId>,
+    kills: HashSet<(GlobalFormId, GlobalFormId)>,
+    headings: HashMap<GlobalFormId, f32>,
+    heights: HashMap<GlobalFormId, f32>,
+    attack_types: HashSet<(GlobalFormId, GlobalFormId)>,
+    attack_state: f32,
+    graph: HashMap<(GlobalFormId, String), f32>,
+}
+
+impl Queries for Fight {
+    fn equipped_item_type(&mut self, actor: GlobalFormId, hand: i32) -> Option<f32> {
+        Some(self.hands.get(&(actor, hand)).copied().unwrap_or(0.0))
+    }
+    fn is_weapon_out(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.drawn.contains(&actor))
+    }
+    fn paired_animation(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.paired.contains(&actor))
+    }
+    fn attack_state(&mut self, _: GlobalFormId) -> Option<f32> {
+        Some(self.attack_state)
+    }
+    fn heading(&mut self, actor: GlobalFormId) -> Option<f32> {
+        self.headings.get(&actor).copied()
+    }
+    fn is_last_hostile_actor(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.last.contains(&actor))
+    }
+    fn graph_variable(&mut self, actor: GlobalFormId, name: &str) -> Option<f32> {
+        Some(
+            self.graph
+                .get(&(actor, name.to_owned()))
+                .copied()
+                .unwrap_or(0.0),
+        )
+    }
+    fn should_attack_kill(&mut self, attacker: GlobalFormId, target: GlobalFormId) -> Option<bool> {
+        Some(self.kills.contains(&(attacker, target)))
+    }
+    fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
+        Some(self.attack_types.contains(&(actor, keyword)))
+    }
+    fn is_staggered(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.staggered.contains(&actor))
+    }
+    fn position(&mut self, r: GlobalFormId) -> Option<[f32; 3]> {
+        Some([0.0, 0.0, self.heights.get(&r).copied().unwrap_or(0.0)])
+    }
+}
+
+/// What the killmove idles ask (#103): the weapons in each hand, whether
+/// the blow would kill the target and whether it is the last one
+/// hostile, where the two face, how high the target stands, and the
+/// state of the attacker's attack and graph.
+#[test]
+fn combat_functions_of_the_attack_and_killmove_idles() {
+    const FOE: u32 = 0xF00;
+    const KEYWORD: u32 = 0x914E5;
+    let (me, foe) = (g(ACTOR), g(FOE));
+    let mut m = Fight::default();
+    let run = |m: &mut Fight, list: &[C]| {
+        let conds: Vec<Cond> = list.iter().map(C::build).collect();
+        let mut e = Evaluator::new();
+        e.set_strict(true);
+        let who = Subjects {
+            subject: Some(me),
+            target: Some(foe),
+        };
+        let ok = e.evaluate(&conds, who, m);
+        assert!(
+            e.unknown_functions().is_empty(),
+            "{:?}",
+            e.unknown_functions()
+        );
+        ok
+    };
+    // GetEquippedItemType: 0 (fists) until a sword is in the right hand
+    // (1) and a dagger in the left (0).
+    assert!(run(&mut m, &[c(597, EQ, 0.0).p1(1), c(597, EQ, 0.0).p1(0)]));
+    m.hands.insert((me, 1), 1.0);
+    m.hands.insert((me, 0), 2.0);
+    assert!(run(&mut m, &[c(597, EQ, 1.0).p1(1), c(597, EQ, 2.0).p1(0)]));
+    // IsWeaponMagicOut, IsStaggered, GetPairedAnimation, on the target
+    // too.
+    assert!(run(&mut m, &[c(101, EQ, 0.0), c(701, EQ, 0.0)]));
+    m.drawn.insert(me);
+    m.staggered.insert(foe);
+    m.paired.insert(foe);
+    assert!(run(
+        &mut m,
+        &[
+            c(101, EQ, 1.0),
+            c(701, EQ, 1.0).run_on(1, 0, 0),
+            c(313, EQ, 1.0).run_on(1, 0, 0),
+            c(313, EQ, 0.0),
+        ]
+    ));
+    // ShouldAttackKill with no reference: the target.
+    assert!(run(&mut m, &[c(678, EQ, 0.0)]));
+    m.kills.insert((me, foe));
+    assert!(run(&mut m, &[c(678, EQ, 1.0)]));
+    // IsLastHostileActor, run on the target.
+    assert!(run(&mut m, &[c(674, EQ, 0.0).run_on(1, 0, 0)]));
+    m.last.insert(foe);
+    assert!(run(&mut m, &[c(674, EQ, 1.0).run_on(1, 0, 0)]));
+    // GetRelativeAngle about Z: the target's heading less the subject's,
+    // in degrees within 0..360. Facing each other: 180.
+    m.headings.insert(me, 0.0);
+    m.headings.insert(foe, 180.0);
+    assert!(run(
+        &mut m,
+        &[c(584, LE, 270.0).p2(0x5A), c(584, GE, 90.0).p2(0x5A)]
+    ));
+    m.headings.insert(foe, -10.0);
+    assert!(run(&mut m, &[c(584, GT, 270.0).p2(0x5A)]));
+    // GetTargetHeight: how much higher the target stands.
+    m.heights.insert(foe, 20.0);
+    assert!(run(&mut m, &[c(720, GE, 19.0), c(720, LE, 21.0)]));
+    // GetAttackState, IsAttackType, GetGraphVariableInt.
+    m.attack_state = 6.0;
+    assert!(run(&mut m, &[c(574, EQ, 6.0), c(697, EQ, 0.0).p1(KEYWORD)]));
+    m.attack_types.insert((me, g(KEYWORD)));
+    assert!(run(&mut m, &[c(697, EQ, 1.0).p1(KEYWORD)]));
+    m.graph.insert((me, "IsEquipping".to_owned()), 1.0);
+    assert!(run(
+        &mut m,
+        &[
+            c(675, EQ, 1.0).cis1("IsEquipping"),
+            c(675, EQ, 0.0).cis1("iTempSwitch")
+        ]
+    ));
 }

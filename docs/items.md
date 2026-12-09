@@ -174,7 +174,7 @@ Items can be placed on the victim the same way (reverse pickpocketing).
 | Perk | Entry point | Effect |
 |---|---|---|
 | Light Fingers (1 to 5) | Mod Pickpocket Chance | +20 to +100 |
-| Night Thief | Mod Pickpocket Chance | +25 when the victim sleeps; not applied yet: no actor is put to sleep by the game (#150) |
+| Night Thief | Mod Pickpocket Chance | +25 when the victim sleeps (lies on a bed's or bedroll's marker) |
 | Cutpurse | Mod Pickpocket Chance | +50 for gold |
 | Keymaster | Mod Pickpocket Chance | 100 for keys |
 | Misdirection | Can Pickpocket Equipped Item | Worn weapons |
@@ -259,7 +259,8 @@ vendor faction with a chest. A `FACT` record's vendor fields (xEdit):
 What the vendor buys: an item with a keyword of the list (or without one,
 inverted), never gold. Stolen items only a fence buys (it buys clean ones
 too); a merchant is not offered the player's stolen items. An item bought
-from a fence stays stolen.
+from a fence stays stolen here; whether it does in the original is not
+verified.
 
 **Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
 100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`

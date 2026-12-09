@@ -31,8 +31,13 @@ pub enum KeyAction {
     },
     /// R let go: the drawn bow shoots, the charged spell goes.
     AttackRelease,
-    /// Q held (true) or let go: the block, or the left hand's spell.
+    /// Q held (true) or let go: the block, or the left hand's spell
+    /// (with a weapon in each hand, a swing of the left).
     Block(bool),
+    /// G: swing both weapons; B: the dual power attack.
+    DualAttack {
+        power: bool,
+    },
     /// X: change to the next weapon carried.
     NextWeapon,
     /// Z: put the next spell known in the right hand.
@@ -105,6 +110,8 @@ pub fn apply_key(
         KeyCode::KeyX if once => return KeyAction::NextWeapon,
         KeyCode::KeyZ if once => return KeyAction::NextSpell,
         KeyCode::KeyT if once => return KeyAction::Attack { power: true },
+        KeyCode::KeyG if once => return KeyAction::DualAttack { power: false },
+        KeyCode::KeyB if once => return KeyAction::DualAttack { power: true },
         KeyCode::KeyI if once => return KeyAction::Inventory,
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}

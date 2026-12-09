@@ -472,3 +472,44 @@ fn race_regeneration_and_unarmed_fields() {
     );
     assert_eq!((d.unarmed_damage, d.unarmed_reach), (4.0, 96.0));
 }
+
+#[test]
+fn race_attacks_pair_their_data_with_the_event_after() {
+    let atkd = |mult: f32, flags: u32, kind: u32| {
+        let mut d = Vec::new();
+        d.extend(f(mult));
+        d.extend(f(1.0)); // chance
+        d.extend(id(0)); // spell
+        d.extend(flags.to_le_bytes());
+        d.extend(f(35.0));
+        d.extend(f(35.0));
+        d.extend(f(0.0));
+        d.extend(id(kind));
+        d.extend(f(0.0));
+        d.extend(f(0.0));
+        d.extend(f(0.5));
+        d
+    };
+    let r = rec(
+        b"RACE",
+        1,
+        &[
+            sub(b"ATKD", &atkd(1.0, 0, 0)),
+            sub(b"ATKE", &zs("attackStart")),
+            sub(
+                b"ATKD",
+                &atkd(1.5, crate::actors::attack_flags::POWER, 0x914e5),
+            ),
+            sub(b"ATKE", &zs("attackPowerStartDualWield")),
+        ],
+    );
+    let r = Race::decode(body(&r), false).unwrap();
+    assert_eq!(r.attacks.len(), 2);
+    assert_eq!(r.attacks[0].event, "attackStart");
+    assert_eq!(r.attacks[0].attack_type, None);
+    let dual = &r.attacks[1];
+    assert_eq!(dual.event, "attackPowerStartDualWield");
+    assert_eq!((dual.damage_mult, dual.stamina_mult), (1.5, 0.5));
+    assert_eq!(dual.flags, crate::actors::attack_flags::POWER);
+    assert_eq!(dual.attack_type, Some(FormRef(0x914e5)));
+}

@@ -1,6 +1,8 @@
 //! The files menus load: movies, sub-movies and fonts, from the VFS.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use sky_vfs::Vfs;
 
@@ -16,6 +18,9 @@ pub struct UiAssets {
     vanilla: Option<Box<Reader>>,
     fonts: OnceLock<Arc<FontLibrary>>,
     translations: OnceLock<Arc<Translations>>,
+    /// The scripts' time limit of the menus loaded from now on, in
+    /// microseconds; 0 for the default ([`crate::menu`]).
+    script_limit: AtomicU64,
 }
 
 impl UiAssets {
@@ -26,6 +31,7 @@ impl UiAssets {
             vanilla: None,
             fonts: OnceLock::new(),
             translations: OnceLock::new(),
+            script_limit: AtomicU64::new(0),
         })
     }
 
@@ -40,6 +46,7 @@ impl UiAssets {
             vanilla: Some(Box::new(vanilla)),
             fonts: OnceLock::new(),
             translations: OnceLock::new(),
+            script_limit: AtomicU64::new(0),
         })
     }
 
@@ -73,6 +80,22 @@ impl UiAssets {
         match self.read_vanilla(path) {
             Some(vanilla) => self.read(path).is_some_and(|f| f != vanilla),
             None => false,
+        }
+    }
+
+    /// Lets the menus loaded from now on run their scripts for up to
+    /// `limit` at a time instead of the default (50 ms): for tests of the
+    /// real menus in unoptimised builds, whose honest scripts take longer.
+    pub fn set_script_time_limit(&self, limit: Duration) {
+        let us = u64::try_from(limit.as_micros()).unwrap_or(u64::MAX).max(1);
+        self.script_limit.store(us, Ordering::Relaxed);
+    }
+
+    /// The limit set with [`UiAssets::set_script_time_limit`], if any.
+    pub fn script_time_limit(&self) -> Option<Duration> {
+        match self.script_limit.load(Ordering::Relaxed) {
+            0 => None,
+            us => Some(Duration::from_micros(us)),
         }
     }
 
@@ -135,6 +158,17 @@ pub fn decode_text(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_script_time_limit_is_the_default_until_set() {
+        let a = UiAssets::new(|_| None);
+        assert_eq!(a.script_time_limit(), None);
+        a.set_script_time_limit(Duration::from_secs(1));
+        assert_eq!(a.script_time_limit(), Some(Duration::from_secs(1)));
+        // Zero would read as unset: the least is a microsecond.
+        a.set_script_time_limit(Duration::ZERO);
+        assert_eq!(a.script_time_limit(), Some(Duration::from_micros(1)));
+    }
 
     #[test]
     fn a_menu_is_modded_when_it_differs_from_the_base_game() {

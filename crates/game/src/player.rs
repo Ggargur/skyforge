@@ -24,6 +24,12 @@ pub enum Act {
     Attack,
     /// A power attack.
     Power,
+    /// A swing of the left hand's weapon (the block key while dual
+    /// wielding).
+    Left,
+    /// Both weapons at once, and the dual power attack.
+    Dual,
+    DualPower,
     /// Raise the block.
     Block,
     /// Lower it.
@@ -67,6 +73,9 @@ impl std::str::FromStr for Act {
         Ok(match s.to_ascii_lowercase().as_str() {
             "attack" => Act::Attack,
             "power" => Act::Power,
+            "left" => Act::Left,
+            "dual" => Act::Dual,
+            "dualpower" => Act::DualPower,
             "block" => Act::Block,
             "unblock" => Act::Unblock,
             "draw" => Act::Draw,
@@ -85,7 +94,7 @@ impl std::str::FromStr for Act {
             "behind" => Act::Behind,
             _ => {
                 return Err(format!(
-                    "`{s}`: not one of attack, power, block, unblock, draw, loose, weapon, face, \
+                    "`{s}`: not one of attack, power, left, dual, dualpower, block, unblock, draw, loose, weapon, face, \
                      provoke, meet, torch, cast, release, castleft, releaseleft, spell, sneak, \
                      behind"
                 ));
@@ -327,6 +336,8 @@ mod tests {
         assert_eq!(parse_act(" 12 : LOOSE "), Ok((12, Act::Loose)));
         for (name, act) in [
             ("power", Act::Power),
+            ("left", Act::Left),
+            ("dualpower", Act::DualPower),
             ("block", Act::Block),
             ("unblock", Act::Unblock),
             ("draw", Act::Draw),

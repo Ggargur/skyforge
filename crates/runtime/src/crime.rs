@@ -314,6 +314,9 @@ pub(crate) struct CrimeData {
     /// Who sneaks and who blocks, as the game last said.
     sneaking: HashSet<GlobalFormId>,
     blocking: HashSet<GlobalFormId>,
+    /// The type (an attack data's keyword) of the attack each actor
+    /// makes, as the game last said.
+    attacks: HashMap<GlobalFormId, GlobalFormId>,
     /// Who sleeps (in a bed), as the game last said.
     sleeping: HashSet<GlobalFormId>,
     /// Detector and detected, as the game last said.
@@ -354,6 +357,7 @@ impl CrimeData {
             // The game says them again every frame.
             sneaking: _,
             blocking: _,
+            attacks: _,
             sleeping: _,
             detects: _,
             trespassing: _,
@@ -391,6 +395,7 @@ impl State {
         c.jail_marker = None;
         c.sneaking.clear();
         c.blocking.clear();
+        c.attacks.clear();
         c.detects.clear();
         c.trespassing = false;
         c.arresting = None;
@@ -939,6 +944,27 @@ impl State {
         self.crime.blocking.contains(&actor)
     }
 
+    /// The game says which type of attack `actor` makes (none between
+    /// attacks): `IsAttackType` reads it.
+    pub fn set_attack_type(&mut self, actor: GlobalFormId, kind: Option<GlobalFormId>) {
+        match kind {
+            Some(k)
+                if self.crime.attacks.len() < MAX_DETECTIONS
+                    || self.crime.attacks.contains_key(&actor) =>
+            {
+                self.crime.attacks.insert(actor, k);
+            }
+            _ => {
+                self.crime.attacks.remove(&actor);
+            }
+        }
+    }
+
+    /// The type of the attack `actor` makes.
+    pub fn attack_type(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.crime.attacks.get(&actor).copied()
+    }
+
     /// The game says whether `detector` has detected `target`.
     pub fn set_detected(&mut self, detector: GlobalFormId, target: GlobalFormId, on: bool) {
         if on {
@@ -963,6 +989,7 @@ impl State {
             .retain(|&(d, t)| d != actor && t != actor);
         self.crime.sneaking.remove(&actor);
         self.crime.blocking.remove(&actor);
+        self.crime.attacks.remove(&actor);
     }
 
     /// The game says which guard asks for the player's arrest (none once

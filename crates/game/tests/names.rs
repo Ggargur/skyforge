@@ -89,8 +89,34 @@ fn acti_plugin() -> Vec<u8> {
         0,
         &record(b"CONT", 0, NAMELESS_CHEST, &chest),
     ));
+    let tree = |id: u32, edid: &str, ingredient: Option<u32>| {
+        let mut body = sub(b"EDID", &zstr(edid));
+        body.extend(sub(b"MODL", &zstr("Plants\\Tree.nif")));
+        if let Some(i) = ingredient {
+            body.extend(sub(b"PFIG", &i.to_le_bytes()));
+        }
+        body.extend(sub(b"FULL", &zstr(edid)));
+        record(b"TREE", 0, id, &body)
+    };
+    f.extend(group(
+        *b"TREE",
+        0,
+        &[
+            tree(JUNIPER, "Juniper", Some(0x0100_0900)),
+            tree(ICE_VINE, "IceVine", None),
+            tree(SHRUB, "Shrub", Some(0)),
+        ]
+        .concat(),
+    ));
     f
 }
+
+/// Trees of `Acti.esp`: one with an ingredient to harvest, a named one
+/// without `PFIG` and a named one whose `PFIG` is null (vanilla's
+/// `TreeIceVine*`, `TreeSoulCairnShrub*`).
+const JUNIPER: u32 = 0x0100_0810;
+const ICE_VINE: u32 = 0x0100_0811;
+const SHRUB: u32 = 0x0100_0812;
 
 fn acti_world() -> std::sync::Arc<World<'static>> {
     world_of(vec![
@@ -123,6 +149,20 @@ fn nameless_bases_show_no_prompt_and_only_stop_the_ray() {
     assert_eq!(pick_role(&w, gid(fx::WALL_BASE)), Some(PickRole::Occlude));
     assert_eq!(pick_role(&w, gid(fx::CHEST_BASE)), Some(PickRole::Activate));
     assert_eq!(pick_role(&w, gid(0xFFF)), None);
+}
+
+#[test]
+fn only_trees_with_an_ingredient_are_harvested() {
+    let w = acti_world();
+    let n = Names::default();
+    let prompt = |id| n.activate_text(&w, id, None, false, None);
+    assert_eq!(prompt(acti(JUNIPER)).as_deref(), Some("Harvest Juniper"));
+    assert_eq!(pick_role(&w, acti(JUNIPER)), Some(PickRole::Activate));
+    // #145: a named tree with nothing to harvest has no prompt.
+    for tree in [ICE_VINE, SHRUB] {
+        assert_eq!(prompt(acti(tree)), None);
+        assert_eq!(pick_role(&w, acti(tree)), Some(PickRole::Occlude));
+    }
 }
 
 fn link(door: u32) -> DoorLink {

@@ -52,8 +52,8 @@
 //!   crimes behind it with their witnesses, whose arrest it resists and
 //!   whom it attacked first; a save without it has no bounty) and `BRTR`
 //!   (when each vendor chest was last filled and the player's skill
-//!   experience; a save without it fills every chest afresh and has no
-//!   experience) and `THIF` (the strain on the lockpick in hand, the
+//!   experience; a save without it keeps what each chest holds, from
+//!   `INVT`, but restarts every restock clock, and has no experience) and `THIF` (the strain on the lockpick in hand, the
 //!   locks the player picked and who caught it pickpocketing; a save
 //!   without it has a new pick, no lock picked and no one wary) and
 //!   `CRFT` (the ingredient effects and enchantments the player learned,
@@ -94,7 +94,9 @@
 //! into a buffer of the declared size, every count is checked against the
 //! bytes left, the memory the decoded elements take is charged to a budget
 //! before anything is reserved ([`MAX_DECODED`]: a count of large
-//! elements in a small, highly compressible file is refused), every index
+//! elements in a small, highly compressible file is refused; so is every
+//! string-table entry copied out, so a short list cannot copy a 1 MiB
+//! string hundreds of times), every index
 //! (strings, plugins, arrays, instances, stacks) is checked, and the VM
 //! validates what it restores ([`sky_papyrus::Vm::restore`]). A local id
 //! that cannot exist in its plugin (a light plugin's above 0xFFF) is
@@ -129,7 +131,7 @@ const RUNT_VERSION: u32 = 1;
 const AVAL_VERSION: u32 = 1;
 const DLOG_VERSION: u32 = 1;
 const SKY_VERSION: u32 = 1;
-const INVT_VERSION: u32 = 2;
+const INVT_VERSION: u32 = 3;
 const MAGI_VERSION: u32 = 1;
 const CRIM_VERSION: u32 = 1;
 const BRTR_VERSION: u32 = 1;

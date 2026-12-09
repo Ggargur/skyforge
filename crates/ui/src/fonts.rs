@@ -294,6 +294,43 @@ impl FontLibrary {
         out
     }
 
+    /// The whole `DefineFont2`/`DefineFont3` tag of the font exported as
+    /// `alias`; None when no font is.
+    pub fn font_tag(&self, alias: &str) -> Option<&[u8]> {
+        let (font, _) = self.export_ids.iter().find(|(_, a)| a == alias)?;
+        self.font_tags
+            .iter()
+            .filter(|(f, _)| f == font)
+            .map(|(_, t)| t.as_slice())
+            .find(|t| {
+                t.get(..2).is_some_and(|c| {
+                    let code = u16::from_le_bytes([c[0], c[1]]) >> 6;
+                    code == TAG_DEFINE_FONT2 || code == TAG_DEFINE_FONT3
+                })
+            })
+    }
+
+    /// The aliases `movie` (its uncompressed bytes) names without
+    /// importing them (`imported`): a script that sets
+    /// `<FONT FACE="$EverywhereBoldFont">` in a movie importing only
+    /// `$EverywhereMediumFont`, as the container menu's steal chance does.
+    /// Scaleform's font library serves every movie every alias; the
+    /// player has to be given these ([`crate::Menu`]).
+    pub fn named_not_imported(&self, movie: &[u8], imported: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, alias) in &self.export_ids {
+            if alias.is_empty()
+                || imported.contains(alias)
+                || out.contains(alias)
+                || !movie.windows(alias.len()).any(|w| w == alias.as_bytes())
+            {
+                continue;
+            }
+            out.push(alias.clone());
+        }
+        out
+    }
+
     fn movie(&self, wanted: impl Fn(&str) -> bool) -> Vec<u8> {
         let exports: Vec<&(u16, String)> =
             self.export_ids.iter().filter(|(_, a)| wanted(a)).collect();
@@ -387,6 +424,35 @@ validNameChars "abc"
             "[FontConfig \"English\"]\nfontlib \"a.swf\"\n[FontConfig \"Other\"]\nfontlib \"b.swf\"\n",
         );
         assert_eq!(cfg.libs, vec!["a.swf"]);
+    }
+
+    #[test]
+    fn aliases_a_movie_names_without_importing_them_are_found() {
+        let cfg = FontConfig::parse(CONFIG);
+        let lib_swf = build_movie(
+            10,
+            16,
+            16,
+            &[
+                font(1, "Futura Condensed", false),
+                font(2, "Futura Condensed", true),
+            ],
+        );
+        let lib = FontLibrary::build(&cfg, |p| {
+            (p == "interface/fonts_en.swf").then(|| lib_swf.clone())
+        });
+        let movie = b"..push '<FONT FACE=\"$EverywhereBoldFont\">' ... $EverywhereMediumFont";
+        let imported = vec!["$EverywhereMediumFont".to_string()];
+        assert_eq!(
+            lib.named_not_imported(movie, &imported),
+            vec!["$EverywhereBoldFont".to_string()]
+        );
+        // The bold face's own tag.
+        let t = lib.font_tag("$EverywhereBoldFont").expect("tag");
+        let code = u16::from_le_bytes([t[0], t[1]]) >> 6;
+        assert_eq!(code, TAG_DEFINE_FONT3);
+        assert_eq!(font_header(&t[6..]).map(|h| h.1), Some(true), "bold");
+        assert!(lib.font_tag("$ConsoleFont").is_none());
     }
 
     /// A DefineFont3 with no glyphs.

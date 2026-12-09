@@ -661,6 +661,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "UnequipItem"),
     ("Actor", "IsEquipped"),
     ("Actor", "GetEquippedWeapon"),
+    ("Actor", "GetEquippedItemType"),
     ("Actor", "GetEquippedArmorInSlot"),
     ("Actor", "GetEquippedShield"),
     ("Actor", "ShowBarterMenu"),

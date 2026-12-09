@@ -828,8 +828,9 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
 // -------------------------------------------------------- inventories
 
 /// The `INVT` section: per holder (the player, or a reference the game
-/// gave items), the items with their counts, the equipped items and
-/// (version 2) how many of each are stolen; then (version 2) the holders
+/// gave items), the items with their counts, the equipped items,
+/// (version 2) how many of each are stolen and (version 3) what each
+/// hand holds; then (version 2) the holders
 /// filled from their records, the item seed, the picked-up references
 /// with their holders and the references standing for stacks.
 pub(crate) fn write_inventories(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
@@ -844,6 +845,9 @@ pub(crate) fn write_inventories(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
             w.form(item);
             w.u32(count);
         });
+        for h in inv.hands {
+            w.opt_form(h);
+        }
     });
     let items = &s.items;
     w.list(&items.filled, |w, &h| w.form(h));
@@ -923,6 +927,13 @@ pub(crate) fn read_inventories(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> R
             }
             stolen
         };
+        // Version 3: the hands (empty in an older record). What a hand
+        // may hold is the runtime's to put right.
+        let hands = if r.at_end() {
+            [None; 2]
+        } else {
+            [r.opt_form()?, r.opt_form()?]
+        };
         Ok(holder
             .filter(|_| !items.is_empty())
             .map(|holder| sky_runtime::InventorySnapshot {
@@ -930,6 +941,7 @@ pub(crate) fn read_inventories(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> R
                 items,
                 equipped,
                 stolen,
+                hands,
             }))
     })?;
     if all.len() > MAX_HOLDERS {

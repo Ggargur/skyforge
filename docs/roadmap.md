@@ -46,12 +46,12 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 |---|---|---|
 | Papyrus VM | All opcodes, scheduler, snapshots | Review follow-ups (#45) |
 | Game state and natives | Quests, aliases, references, actors, actor values | Remaining natives, fill types, fragments (#47, #55) |
-| Physics | Static collision, player, clutter, joints, triggers | Skinned constraints, motors (#95); ragdolls (#90) |
+| Physics | Static collision, player, clutter, joints, triggers, ragdolls | Skinned constraints, motors (#95); saving a ragdoll's pose (#156) |
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
 | AI | Packages, procedures, furniture animations from the idle tree, travel through doors, inner doors and stairs | Door animation, ownership (#84); furniture and navigation follow-ups (#147) |
-| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves (#103) |
+| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves on the player, decapitation drawn (#156) |
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting rules (smithing, improving, alchemy, enchanting, soul trap) and their saves | The crafting menu (#155), books, respawning containers, barter follow-ups (#137) |
-| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#103) |
+| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#156) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 
 ## 5. Audio, UI, saves — first parts done

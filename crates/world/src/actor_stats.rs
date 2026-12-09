@@ -328,6 +328,52 @@ pub fn pick_weapon(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Option
     best.map(|(form, info)| EquippedWeapon { form, info })
 }
 
+/// Whether a weapon of `animation_type` is held in one hand and can go in
+/// the left: a sword, dagger, war axe or mace.
+pub fn is_one_handed(animation_type: u8) -> bool {
+    (1..=4).contains(&animation_type)
+}
+
+/// The weapon an NPC whose inventory comes from `stock` holds in its left
+/// hand beside `right`, when its combat style allows dual wielding: the
+/// best other one-handed weapon it carries, or a second one of `right`.
+/// None beside a weapon held in both hands.
+pub fn pick_left_weapon(
+    db: &impl ActorRecords,
+    stock: &NpcInfo,
+    seed: u64,
+    right: &EquippedWeapon,
+) -> Option<EquippedWeapon> {
+    if !is_one_handed(right.info.animation_type) {
+        return None;
+    }
+    let items = carried(db, stock, seed);
+    let copies = items.iter().filter(|(id, _)| *id == right.form).count() as u32;
+    let counted: u32 = stock
+        .inventory
+        .iter()
+        .filter(|(id, _)| *id == right.form)
+        .map(|(_, n)| (*n).max(0) as u32)
+        .sum();
+    let mut best: Option<(GlobalFormId, WeaponInfo)> =
+        (copies.max(counted) >= 2).then(|| (right.form, right.info.clone()));
+    for (id, f) in items {
+        let Form::Weapon(w) = f else {
+            continue;
+        };
+        if id == right.form || !is_one_handed(w.animation_type) {
+            continue;
+        }
+        let better = best
+            .as_ref()
+            .is_none_or(|(_, b)| (w.damage, w.value) > (b.damage, b.value));
+        if better {
+            best = Some((id, w));
+        }
+    }
+    best.map(|(form, info)| EquippedWeapon { form, info })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

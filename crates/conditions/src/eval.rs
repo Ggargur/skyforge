@@ -287,6 +287,57 @@ pub trait Queries {
     fn furniture_use(&mut self, actor: GlobalFormId) -> Option<FurnitureUse> {
         None
     }
+
+    // A fight, as the attack and killmove idles ask it. None: the game
+    // does not say (the function is then unknown).
+
+    /// `GetEquippedItemType(hand)` (0 left, 1 right): 0 fists, 1 sword,
+    /// 2 dagger, 3 war axe, 4 mace, 5 greatsword, 6 battleaxe or
+    /// warhammer, 7 bow, 8 staff, 9 spell, 10 shield, 11 torch, 12
+    /// crossbow (the CK wiki).
+    fn equipped_item_type(&mut self, actor: GlobalFormId, hand: i32) -> Option<f32> {
+        None
+    }
+    /// `IsWeaponMagicOut`.
+    fn is_weapon_out(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `GetPairedAnimation`: it plays a paired animation (a killmove).
+    fn paired_animation(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `GetAttackState`: 0 none, 1 drawing, 2 swinging, 3 hitting, 6
+    /// bashing, 8.. the bow's states (as the engine numbers them).
+    fn attack_state(&mut self, actor: GlobalFormId) -> Option<f32> {
+        None
+    }
+    /// Where a reference faces, in degrees (for `GetRelativeAngle`).
+    fn heading(&mut self, reference: GlobalFormId) -> Option<f32> {
+        None
+    }
+    /// `IsLastHostileActor`: the actor is the last one fighting the
+    /// player.
+    fn is_last_hostile_actor(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// A variable of the actor's behavior graph (`GetGraphVariableInt`).
+    fn graph_variable(&mut self, actor: GlobalFormId, name: &str) -> Option<f32> {
+        None
+    }
+    /// `ShouldAttackKill`: the attacker's blow would kill the target.
+    fn should_attack_kill(&mut self, attacker: GlobalFormId, target: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `IsAttackType`: the attack the actor makes is of this type (its
+    /// attack data's keyword).
+    fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `IsStaggered`.
+    fn is_staggered(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+
     /// What is being crafted while a crafting perk entry point is asked
     /// (`EPAlchemyGetMakingPoison`, `EPAlchemyEffectHasKeyword`,
     /// `EPTemperingItemIsEnchanted`, `EPTemperingItemHasKeyword`): None
@@ -346,10 +397,10 @@ impl Subjects {
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
     1, 14, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77, 80, 84,
-    109, 125, 130, 131, 136, 145, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310, 354,
-    359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 543, 560, 561, 562, 563, 565, 566,
-    567, 569, 580, 590, 605, 606, 610, 613, 614, 629, 631, 640, 641, 682, 693, 696, 700, 703, 713,
-    721, 500, 501, 659, 660,
+    101, 109, 125, 130, 131, 136, 145, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289, 300, 310,
+    313, 354, 359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 500, 501, 543, 560, 561,
+    562, 563, 565, 566, 567, 569, 574, 580, 584, 590, 597, 605, 606, 610, 613, 614, 629, 631, 640,
+    641, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 713, 720, 721,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -427,7 +478,15 @@ impl Evaluator {
             RunOn::QuestAlias => q.alias_ref(c.param3).or_else(|| q.alias_location(c.param3)),
             RunOn::PackageData | RunOn::EventData | RunOn::Unknown(_) => None,
         };
-        let Some(value) = function(c, on, q).or_else(|| {
+        // The other one of the two: what a reference parameter left
+        // empty stands for (`ShouldAttackKill`, `GetRelativeAngle`,
+        // `GetTargetHeight` in the killmove idles).
+        let other = if on.is_some() && on == target {
+            subject
+        } else {
+            target
+        };
+        let Some(value) = function(c, on, other, q).or_else(|| {
             *self.unknown.entry(c.function_name()).or_default() += 1;
             self.unknown_value
         }) else {
@@ -487,7 +546,12 @@ fn within(q: &mut dyn Queries, loc: Option<GlobalFormId>, target: Option<GlobalF
 
 /// The function's value on `on`; None for a function this crate does not
 /// evaluate. Functions of the subject give 0 when there is none.
-fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f32> {
+fn function(
+    c: &Cond,
+    on: Option<GlobalFormId>,
+    other: Option<GlobalFormId>,
+    q: &mut dyn Queries,
+) -> Option<f32> {
     let [p1, p2] = &c.params;
     let on_ref = |q: &mut dyn Queries, f: &dyn Fn(&mut dyn Queries, GlobalFormId) -> f32| {
         on.map_or(0.0, |s| f(q, s))
@@ -517,11 +581,15 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
         354 => on_ref(q, &|q, s| b(q.is_essential(s))),
         721 => on_ref(q, &|q, s| b(q.is_poison(s))),
-        // The furniture functions: unknown when the game does not say.
+        // The furniture functions: unknown when the game does not say,
+        // except `GetSleeping`. The idle tree's queries know the furniture
+        // use; the runtime's only whether the actor sleeps (lying in a
+        // bed, as the AI tells it), which is enough for `GetSleeping`.
         49 | 159 | 613 | 614 | 631 | 703 => {
             let u = match on {
-                // Asleep by the game's word (`GetSleeping` 3) when it
-                // does not say what the actor does with furniture.
+                // Asleep by the game's word (`GetSleeping` 3); the
+                // furniture use, when known, says whether it is still
+                // getting into the bed.
                 Some(s) if c.function == 49 && q.sleeping(s) => {
                     return Some(match q.furniture_use(s) {
                         Some(u) if u.anim_type == 2 => u.sitting as f32,
@@ -530,7 +598,8 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
                 }
                 Some(s) => match q.furniture_use(s) {
                     Some(u) => u,
-                    // GetSleeping without the furniture: awake.
+                    // Not asleep by the game's word and no furniture
+                    // use known: awake.
                     None if c.function == 49 => crate::FurnitureUse::default(),
                     None => return None,
                 },
@@ -765,6 +834,58 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         },
         629 => match (form(p1), p2) {
             (Some(quest), Param::String(name)) => q.quest_variable(quest, name).unwrap_or(0.0),
+            _ => 0.0,
+        },
+        597 => match on {
+            Some(s) => q.equipped_item_type(s, number(p1))?,
+            None => 0.0,
+        },
+        101 => b(match on {
+            Some(s) => q.is_weapon_out(s)?,
+            None => false,
+        }),
+        313 => b(match on {
+            Some(s) => q.paired_animation(s)?,
+            None => false,
+        }),
+        574 => match on {
+            Some(s) => q.attack_state(s)?,
+            None => 0.0,
+        },
+        674 => b(match on {
+            Some(s) => q.is_last_hostile_actor(s)?,
+            None => false,
+        }),
+        701 => b(match on {
+            Some(s) => q.is_staggered(s)?,
+            None => false,
+        }),
+        675 => match (on, p1) {
+            (Some(s), Param::String(name)) => q.graph_variable(s, name)?,
+            _ => 0.0,
+        },
+        697 => b(match (on, form(p1)) {
+            (Some(s), Some(k)) => q.is_attack_type(s, k)?,
+            _ => false,
+        }),
+        // An empty reference parameter: the other one of the two.
+        678 => b(match (on, reference(p1, q).or(other)) {
+            (Some(s), Some(t)) => q.should_attack_kill(s, t)?,
+            _ => false,
+        }),
+        // The other's heading less the subject's, in degrees within
+        // 0..360 (180: they face each other).
+        // TODO(unverified): the CK wiki only says "the relative angle";
+        // this reading puts the killmoves' "front side" (90..270) where
+        // the two face each other. The axis (X, Y, Z) is taken as Z.
+        584 => match (on, reference(p1, q).or(other)) {
+            (Some(s), Some(r)) => (q.heading(r)? - q.heading(s)?).rem_euclid(360.0),
+            _ => 0.0,
+        },
+        // How much higher the other stands, in units.
+        // TODO(unverified): feet to feet.
+        720 => match (on, reference(p1, q).or(other)) {
+            (Some(s), Some(r)) => q.position(r)?[2] - q.position(s)?[2],
             _ => 0.0,
         },
         _ => return None,

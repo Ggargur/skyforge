@@ -38,8 +38,8 @@ dropped and reported.
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
 - actor values;
-- items (section `INVT`, version 2): every inventory with its equipped and
-  stolen items (the player's, containers', bodies'), the containers already
+- items (section `INVT`, version 3): every inventory with its equipped and
+  stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
   and who holds them, and dropped stacks; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
@@ -49,8 +49,9 @@ dropped and reported.
   witnesses, the arrests it resists (section `CRIM`);
 - barter: the game day each vendor chest was last filled (its restock
   counts from it) and the player's experience towards each skill's next
-  level (section `BRTR`); a save without it fills every vendor chest
-  afresh and has no experience; see [Items](items.md#barter);
+  level (section `BRTR`); a save without it keeps what each vendor chest
+  holds (section `INVT`) but restarts every restock clock, and has no
+  experience; see [Items](items.md#barter);
 - crafting: the effects known of each ingredient, the enchantments known,
   the potions, enchantments and items made, the improvements and trapped
   souls of each stack, and the enchantments worn apparel applied (section
@@ -90,7 +91,8 @@ in new sections.
 
 - every length is checked against the bytes left;
 - decoded element memory is charged to a 256 MiB budget before anything is
-  reserved;
+  reserved, and so is every string copied out of the string table (a short
+  list naming a 1 MiB string over and over is refused);
 - the body is capped at 128 MiB;
 - the reader returns errors and never panics.
 

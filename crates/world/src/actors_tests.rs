@@ -1414,3 +1414,71 @@ fn base_stats_auto_calculate_from_race_class_and_level() {
     assert_eq!(s.health, 210.0);
     assert_eq!(s.skills[0], 40.0);
 }
+
+#[test]
+fn a_style_that_allows_dual_wielding_takes_a_second_one_handed_weapon() {
+    use sky_records::magic::{CombatStyle, style_flags};
+    let mut db = world();
+    weapon(&mut db, 0x500, 1, 7, 25); // iron sword
+    weapon(&mut db, 0x510, 3, 8, 30); // steel war axe
+    weapon(&mut db, 0x511, 2, 4, 10); // iron dagger
+    weapon(&mut db, 0x512, 5, 15, 50); // greatsword: both hands
+    let dual = CombatStyle {
+        flags: style_flags::ALLOW_DUAL_WIELDING,
+        ..CombatStyle::default()
+    };
+    db.0.insert(id(0x700), Form::CombatStyle(dual));
+    db.0.insert(id(0x701), Form::CombatStyle(CombatStyle::default()));
+    set_npc(&mut db, |n| {
+        n.combat_style = Some(id(0x700));
+        n.inventory = vec![
+            (id(0x500), 1),
+            (id(0x510), 1),
+            (id(0x511), 1),
+            (id(0x512), 1),
+        ];
+    });
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    // The greatsword hits hardest, and takes both hands.
+    assert_eq!(a.weapon.as_ref().map(|w| w.form), Some(id(0x512)));
+    assert!(a.left.is_none());
+    // Without it: the axe in the right hand, the sword in the left.
+    set_npc(&mut db, |n| n.inventory.retain(|i| i.0 != id(0x512)));
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.weapon.as_ref().map(|w| w.form), Some(id(0x510)));
+    assert_eq!(a.left.as_ref().map(|w| w.form), Some(id(0x500)));
+    // Two of one sword: one in each hand.
+    set_npc(&mut db, |n| n.inventory = vec![(id(0x500), 2)]);
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(a.left.as_ref().map(|w| w.form), Some(id(0x500)));
+    // One alone stays in the right hand.
+    set_npc(&mut db, |n| n.inventory = vec![(id(0x500), 1)]);
+    assert!(
+        resolve_appearance(&db, id(0x100), 0)
+            .unwrap()
+            .left
+            .is_none()
+    );
+    // A shield takes the left hand.
+    armor(&mut db, 0x200, SHIELD_SLOT, "shield", 2000, 50);
+    set_npc(&mut db, |n| {
+        n.inventory = vec![(id(0x500), 1), (id(0x510), 1), (id(0x200), 1)]
+    });
+    assert!(
+        resolve_appearance(&db, id(0x100), 0)
+            .unwrap()
+            .left
+            .is_none()
+    );
+    // A style that does not allow it: one weapon.
+    set_npc(&mut db, |n| {
+        n.combat_style = Some(id(0x701));
+        n.inventory = vec![(id(0x500), 1), (id(0x510), 1)];
+    });
+    assert!(
+        resolve_appearance(&db, id(0x100), 0)
+            .unwrap()
+            .left
+            .is_none()
+    );
+}

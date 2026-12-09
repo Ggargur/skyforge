@@ -1040,6 +1040,7 @@ fn records_dead_innkeeper() -> CellReader {
                     face_morphs: None,
                     weapon: None,
                     ranged: None,
+                    left: None,
                     armor: Vec::new(),
                 }),
                 transform: Transform {

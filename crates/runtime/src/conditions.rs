@@ -344,6 +344,13 @@ impl Queries for StateQueries<'_> {
         if self.st.keywords(form).contains(&keyword) {
             return true;
         }
+        // An actor has its race's keywords too: the killmoves ask
+        // `HasKeyword ActorTypeNPC` of their victim, a keyword of the race.
+        if let Some(race) = self.st.actor_race(form)
+            && self.st.keywords(race).contains(&keyword)
+        {
+            return true;
+        }
         // A spell (or scroll, enchantment, potion) has the keywords of its
         // effects: Elemental Protection checks `HasKeyword
         // MagicDamageFire` on the spell that hits.
@@ -416,6 +423,13 @@ impl Queries for StateQueries<'_> {
     }
     fn is_blocking(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_blocking(actor)
+    }
+    fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
+        Some(self.st.attack_type(actor) == Some(keyword))
+    }
+    fn equipped_item_type(&mut self, actor: GlobalFormId, hand: i32) -> Option<f32> {
+        let hand = usize::try_from(hand).ok()?;
+        Some(self.st.equipped_item_type(actor, hand) as f32)
     }
     fn detects(&mut self, detector: GlobalFormId, target: GlobalFormId) -> bool {
         self.st.detects(detector, target)

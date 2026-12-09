@@ -129,6 +129,8 @@ pub struct InventorySnapshot {
     pub equipped: Vec<GlobalFormId>,
     /// How many of an item are stolen, by item.
     pub stolen: Vec<(GlobalFormId, u32)>,
+    /// What each hand holds (left, right).
+    pub hands: [Option<GlobalFormId>; 2],
 }
 
 /// Items in the world ([`crate::items`]).
@@ -462,6 +464,8 @@ impl Runtime {
             equip_requests: _,
             // Read from the records again.
             cell_owners: _,
+            // The game says it again.
+            gear_hands: _,
         } = inventories;
         let items = ItemsSnapshot {
             filled: filled.iter().copied().collect(),
@@ -478,12 +482,14 @@ impl Runtime {
                     stolen,
                     // Saved with crafting.
                     tempered: _,
+                    hands,
                 } = inv;
                 InventorySnapshot {
                     holder,
                     items: items.iter().map(|(&f, &c)| (f, c)).collect(),
                     equipped: equipped.iter().copied().collect(),
                     stolen: stolen.iter().map(|(&f, &c)| (f, c)).collect(),
+                    hands: *hands,
                 }
             })
             .collect();
@@ -953,6 +959,7 @@ impl Runtime {
                         i.items.iter().copied(),
                         i.equipped.iter().copied(),
                         i.stolen.iter().copied(),
+                        i.hands,
                     ),
                 )
             })

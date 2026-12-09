@@ -584,13 +584,178 @@ impl Default for CombatStyleGeneral {
     }
 }
 
+/// `CSTY` `CSME`: how a melee fighter weighs its moves against what its
+/// foe does (the CK's "Melee" tab). Older files end early.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CombatStyleMelee {
+    /// Attacking a staggered foe.
+    pub attack_staggered: f32,
+    /// A power attack on a staggered foe.
+    pub power_attack_staggered: f32,
+    /// A power attack on a blocking foe.
+    pub power_attack_blocking: f32,
+    /// Bashing at all.
+    pub bash: f32,
+    /// Bashing a foe that recoils.
+    pub bash_recoil: f32,
+    /// Bashing a foe that attacks.
+    pub bash_attack: f32,
+    /// Bashing a foe that power attacks.
+    pub bash_power_attack: f32,
+    /// A special (race) attack.
+    pub special_attack: f32,
+}
+
+impl Default for CombatStyleMelee {
+    fn default() -> Self {
+        CombatStyleMelee {
+            attack_staggered: 1.0,
+            power_attack_staggered: 1.0,
+            power_attack_blocking: 1.0,
+            bash: 1.0,
+            bash_recoil: 1.0,
+            bash_attack: 1.0,
+            bash_power_attack: 1.0,
+            special_attack: 1.0,
+        }
+    }
+}
+
+/// `CSTY` `CSCR`: how it moves about a foe close by (the CK's "Close
+/// Range" tab).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CombatStyleClose {
+    /// Circling the foe.
+    pub circle: f32,
+    /// Falling back from it.
+    pub fallback: f32,
+    /// How far out it flanks.
+    pub flank_distance: f32,
+    /// How long it stalks.
+    pub stalk_time: f32,
+}
+
+impl Default for CombatStyleClose {
+    fn default() -> Self {
+        CombatStyleClose {
+            circle: 0.2,
+            fallback: 0.2,
+            flank_distance: 0.2,
+            stalk_time: 0.2,
+        }
+    }
+}
+
+/// `CSTY` `CSLR`: the "Long Range" tab.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CombatStyleLong {
+    /// Strafing while it shoots.
+    pub strafe: f32,
+}
+
+impl Default for CombatStyleLong {
+    fn default() -> Self {
+        CombatStyleLong { strafe: 0.2 }
+    }
+}
+
+/// `CSTY` `CSFL`: the "Flight" tab (dragons).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CombatStyleFlight {
+    pub hover_chance: f32,
+    pub dive_bomb_chance: f32,
+    pub ground_attack_chance: f32,
+    pub hover_time: f32,
+    pub ground_attack_time: f32,
+    pub perch_attack_chance: f32,
+    pub perch_attack_time: f32,
+    pub flying_attack_chance: f32,
+}
+
+impl Default for CombatStyleFlight {
+    fn default() -> Self {
+        CombatStyleFlight {
+            hover_chance: 0.5,
+            dive_bomb_chance: 1.0,
+            ground_attack_chance: 0.5,
+            hover_time: 0.5,
+            ground_attack_time: 0.5,
+            perch_attack_chance: 0.5,
+            perch_attack_time: 0.5,
+            flying_attack_chance: 0.75,
+        }
+    }
+}
+
+/// `CSTY` `DATA` flags.
+pub mod style_flags {
+    pub const DUELING: u32 = 0x1;
+    pub const FLANKING: u32 = 0x2;
+    pub const ALLOW_DUAL_WIELDING: u32 = 0x4;
+}
+
+/// A whole combat style: what a record has, the defaults (those of
+/// `DefaultCombatstyle` where the parts end early) for what it lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CombatStyle {
+    pub general: CombatStyleGeneral,
+    pub melee: CombatStyleMelee,
+    pub close: CombatStyleClose,
+    pub long: CombatStyleLong,
+    pub flight: CombatStyleFlight,
+    /// [`style_flags`].
+    pub flags: u32,
+}
+
+impl CombatStyle {
+    pub fn dueling(&self) -> bool {
+        self.flags & style_flags::DUELING != 0
+    }
+    pub fn flanking(&self) -> bool {
+        self.flags & style_flags::FLANKING != 0
+    }
+    pub fn allows_dual_wielding(&self) -> bool {
+        self.flags & style_flags::ALLOW_DUAL_WIELDING != 0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Csty<'a> {
     pub form_id: u32,
     pub edid: Cow<'a, str>,
     pub general: Option<CombatStyleGeneral>,
+    pub melee: Option<CombatStyleMelee>,
+    pub close: Option<CombatStyleClose>,
+    pub long: Option<CombatStyleLong>,
+    pub flight: Option<CombatStyleFlight>,
+    pub flags: Option<u32>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
+}
+
+impl Csty<'_> {
+    /// The style, with the defaults for the parts it lacks.
+    pub fn style(&self) -> CombatStyle {
+        CombatStyle {
+            general: self.general.unwrap_or_default(),
+            melee: self.melee.unwrap_or_default(),
+            close: self.close.unwrap_or_default(),
+            long: self.long.unwrap_or_default(),
+            flight: self.flight.unwrap_or_default(),
+            flags: self.flags.unwrap_or(0),
+        }
+    }
+}
+
+/// Reads as many floats of `d` into `slots` as it holds.
+fn fill(d: &[u8], slots: &mut [&mut f32]) {
+    let mut c = Cursor::new(d);
+    for slot in slots {
+        match c.f32() {
+            Ok(x) => **slot = x,
+            Err(_) => break,
+        }
+    }
 }
 
 impl<'a> RecordView<'a> for Csty<'a> {
@@ -601,27 +766,77 @@ impl<'a> RecordView<'a> for Csty<'a> {
             match sig {
                 b"EDID" => v.edid = text(d),
                 b"CSGD" => {
-                    let mut c = Cursor::new(d);
                     let mut g = CombatStyleGeneral::default();
-                    for slot in [
-                        &mut g.offensive_mult,
-                        &mut g.defensive_mult,
-                        &mut g.group_offensive_mult,
-                        &mut g.melee,
-                        &mut g.magic,
-                        &mut g.ranged,
-                        &mut g.shout,
-                        &mut g.unarmed,
-                        &mut g.staff,
-                        &mut g.avoid_threat_chance,
-                    ] {
-                        match c.f32() {
-                            Ok(x) => *slot = x,
-                            Err(_) => break,
-                        }
-                    }
+                    fill(
+                        d,
+                        &mut [
+                            &mut g.offensive_mult,
+                            &mut g.defensive_mult,
+                            &mut g.group_offensive_mult,
+                            &mut g.melee,
+                            &mut g.magic,
+                            &mut g.ranged,
+                            &mut g.shout,
+                            &mut g.unarmed,
+                            &mut g.staff,
+                            &mut g.avoid_threat_chance,
+                        ],
+                    );
                     v.general = Some(g);
                 }
+                b"CSME" => {
+                    let mut m = CombatStyleMelee::default();
+                    fill(
+                        d,
+                        &mut [
+                            &mut m.attack_staggered,
+                            &mut m.power_attack_staggered,
+                            &mut m.power_attack_blocking,
+                            &mut m.bash,
+                            &mut m.bash_recoil,
+                            &mut m.bash_attack,
+                            &mut m.bash_power_attack,
+                            &mut m.special_attack,
+                        ],
+                    );
+                    v.melee = Some(m);
+                }
+                b"CSCR" => {
+                    let mut c = CombatStyleClose::default();
+                    fill(
+                        d,
+                        &mut [
+                            &mut c.circle,
+                            &mut c.fallback,
+                            &mut c.flank_distance,
+                            &mut c.stalk_time,
+                        ],
+                    );
+                    v.close = Some(c);
+                }
+                b"CSLR" => {
+                    let mut l = CombatStyleLong::default();
+                    fill(d, &mut [&mut l.strafe]);
+                    v.long = Some(l);
+                }
+                b"CSFL" => {
+                    let mut f = CombatStyleFlight::default();
+                    fill(
+                        d,
+                        &mut [
+                            &mut f.hover_chance,
+                            &mut f.dive_bomb_chance,
+                            &mut f.ground_attack_chance,
+                            &mut f.hover_time,
+                            &mut f.ground_attack_time,
+                            &mut f.perch_attack_chance,
+                            &mut f.perch_attack_time,
+                            &mut f.flying_attack_chance,
+                        ],
+                    );
+                    v.flight = Some(f);
+                }
+                b"DATA" => v.flags = Some(Cursor::new(d).u32()?),
                 _ => return Ok(false),
             }
             Ok(true)

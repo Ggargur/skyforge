@@ -342,6 +342,8 @@ impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
         let made = self.items.get(&id);
         let mut f = self.db.form(made.map_or(id, |m| m.base))?;
+        // TODO(#155): the stack's best improvement, for each hand; with
+        // two of one weapon held, the left hand's is the second best.
         let q = self.tempered.get(&id).copied().unwrap_or(0);
         match &mut f {
             Form::Weapon(w) => {

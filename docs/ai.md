@@ -76,6 +76,11 @@ census of vanilla markers and are unverified against the original.
 - how far the actor is in sitting down (`GetSitting`, or `GetSleeping` for
   beds).
 
+Outside the idle tree (dialogue, perks such as Night Thief) the runtime
+answers `GetSleeping` from the AI: an actor lying on a bed's or bedroll's
+marker sleeps (3), any other is awake (0). The other furniture functions
+are still unknown there (#150).
+
 In the Bannered Mare this picks:
 
 | Furniture | Enter |
@@ -125,7 +130,9 @@ stretch goes through a closed, unlocked door opens it:
 - otherwise by turning the door's collision off.
 
 A door an actor opened closes again after 3 s with nobody within 128 units.
-Locked doors stay shut: keys are not looked up.
+Locked doors stay shut: keys are not looked up. A door that refuses to open,
+or whose script shuts it again as it opens, is not asked again for 5 s; a
+door the player shuts behind an actor is opened again at once.
 
 **Budgets.** Path searches are resumable: 4 new searches and 4096 triangle
 expansions per frame, and a longer search carries on next frame. The whole AI

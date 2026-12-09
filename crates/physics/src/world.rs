@@ -102,6 +102,9 @@ use rapier3d::prelude::{
     SpringCoefficients,
 };
 
+mod ragdoll;
+pub use ragdoll::{RagdollBone, capsule_chain};
+
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
 use crate::collision::JointKind;
 use crate::layers::{LayerMask, Layers};
@@ -316,6 +319,10 @@ struct Entry {
     /// Whether the fixed colliders and the sensor take part (a door's
     /// collision goes while it is open).
     enabled: bool,
+    /// The placed bodies that rested on the instance this one replaced:
+    /// they wake once this one is in the world (or turns out to have no
+    /// collision), not while it is still loading.
+    wake_on_insert: Vec<RigidBodyHandle>,
 }
 
 struct Terrain {
@@ -568,6 +575,12 @@ pub struct CollisionWorld {
     /// Lists [`CollisionWorld::after_step`] fills every step, kept so as
     /// not to allocate them anew.
     after_step_scratch: AfterStepScratch,
+    /// The actors' ragdolls by key ([`CollisionWorld::add_ragdoll`]).
+    ragdolls: HashMap<u64, ragdoll::Ragdoll>,
+    /// Skeletons' ragdolls by path, read once.
+    skeletons: HashMap<String, Arc<ragdoll::SkeletonRig>>,
+    /// Where models are read from (the skeletons, read here).
+    source: ModelSource,
 }
 
 /// A character's capsule (see [`CollisionWorld::set_actor`]).
@@ -782,7 +795,8 @@ impl CollisionWorld {
         physics.integration_parameters.dt = STEP;
         CollisionWorld {
             physics,
-            loader: Loader::new(source, threads, layers),
+            loader: Loader::new(Arc::clone(&source), threads, layers),
+            source,
             models: HashMap::new(),
             entries: Vec::new(),
             by_key: HashMap::new(),
@@ -812,6 +826,8 @@ impl CollisionWorld {
             breakers: Vec::new(),
             after_step_budget: AFTER_STEP_BUDGET,
             after_step_scratch: AfterStepScratch::default(),
+            ragdolls: HashMap::new(),
+            skeletons: HashMap::new(),
         }
     }
 
@@ -836,9 +852,35 @@ impl CollisionWorld {
     /// the caller has to drop).
     pub fn add_reference(&mut self, key: u64, model: &str, xf: Mat4) -> Vec<u64> {
         let key = instance_of(key & !ANONYMOUS);
-        let replaced = self.remove_references(&[key]);
+        let (replaced, wake) = self.remove_keys(&[key]);
         self.insert_instance(key, model, xf);
+        // What rested on the old instance wakes once the new one collides.
+        match self.by_key.get(&key).and_then(|&i| self.entries.get_mut(i)) {
+            Some(e) if e.state == EntryState::Waiting => e.wake_on_insert = wake,
+            _ => self.wake_handles(wake),
+        }
         replaced
+    }
+
+    /// Wakes the placed bodies that waited for entry `i` to be inserted.
+    fn wake_waiting_on(&mut self, i: usize) {
+        let wake = self
+            .entries
+            .get_mut(i)
+            .map(|e| std::mem::take(&mut e.wake_on_insert))
+            .unwrap_or_default();
+        self.wake_handles(wake);
+    }
+
+    /// Wakes `handles`: a placed body is activated, a sleeping one woken.
+    fn wake_handles(&mut self, handles: Vec<RigidBodyHandle>) {
+        for h in handles {
+            match self.physics.bodies.get_mut(h) {
+                Some(b) if b.is_fixed() => self.activate_handle(h),
+                Some(b) => b.wake_up(true),
+                None => {}
+            }
+        }
     }
 
     fn insert_instance(&mut self, key: u64, model: &str, xf: Mat4) {
@@ -873,6 +915,7 @@ impl CollisionWorld {
             anchor: None,
             rest: None,
             enabled: true,
+            wake_on_insert: Vec::new(),
         });
         self.by_key.insert(key, i);
         if finite {
@@ -990,12 +1033,21 @@ impl CollisionWorld {
     /// unless more than [`MAX_SUPPORT_WAKE`] references go at once (a
     /// cell unloading).
     pub fn remove_references(&mut self, keys: &[u64]) -> Vec<u64> {
+        let (bodies, wake) = self.remove_keys(keys);
+        self.wake_handles(wake);
+        bodies
+    }
+
+    /// Removes the instances `keys`: the keys of those that were simulated
+    /// bodies, and the placed bodies that have to wake now they are gone
+    /// ([`CollisionWorld::remove_references`]).
+    fn remove_keys(&mut self, keys: &[u64]) -> (Vec<u64>, Vec<RigidBodyHandle>) {
         if !keys.iter().any(|k| self.by_key.contains_key(k)) {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let keys: HashSet<u64> = keys.iter().copied().collect();
         // A cell unloading takes what rests on its references with it.
-        let wake = if keys.len() <= MAX_SUPPORT_WAKE {
+        let mut wake = if keys.len() <= MAX_SUPPORT_WAKE {
             self.supported_by(&keys)
         } else {
             Vec::new()
@@ -1007,19 +1059,14 @@ impl CollisionWorld {
                 return true;
             }
             bodies.extend(self.drawn_ids(e));
+            // A replacement that never got in still owes its wakes.
+            wake.append(&mut e.wake_on_insert);
             self.remove_physics(e);
             false
         });
         self.entries = entries;
         self.reindex();
-        for h in wake {
-            match self.physics.bodies.get_mut(h) {
-                Some(b) if b.is_fixed() => self.activate_handle(h),
-                Some(b) => b.wake_up(true),
-                None => {}
-            }
-        }
-        bodies
+        (bodies, wake)
     }
 
     /// The placed bodies of other references that touch the solid
@@ -1479,12 +1526,14 @@ impl CollisionWorld {
                 Some(ModelState::Ready(s)) => {
                     let s = Arc::clone(s);
                     self.insert_entry(i, &s);
+                    self.wake_waiting_on(i);
                     n += 1;
                 }
                 Some(ModelState::Failed) | None => {
                     if let Some(e) = self.entries.get_mut(i) {
                         e.state = EntryState::Empty;
                     }
+                    self.wake_waiting_on(i);
                 }
                 Some(ModelState::Pending) if self.strict_order => {
                     // Nothing after it goes in first.
@@ -2544,7 +2593,7 @@ mod tests {
     }
 
     /// A wide floor whose top is at game z = 0.
-    fn floor(w: &mut CollisionWorld) {
+    pub(in crate::world) fn floor(w: &mut CollisionWorld) {
         w.insert_shape(
             SharedShape::cuboid(50.0, 50.0, 1.0),
             Vec3::new(0.0, 0.0, -crate::HAVOK_SCALE),
@@ -2560,7 +2609,7 @@ mod tests {
         }
     }
 
-    fn steps(w: &mut CollisionWorld, n: usize) {
+    pub(in crate::world) fn steps(w: &mut CollisionWorld, n: usize) {
         for _ in 0..n {
             w.step();
         }
@@ -2970,6 +3019,47 @@ mod tests {
         assert!(z(2).is_some_and(|z| z < 530.0), "the wedge fell: {ups:?}");
         assert!(z(3).is_some(), "the one beside it woke: {ups:?}");
         assert!(z(4).is_none(), "the far one was not woken");
+    }
+
+    #[test]
+    fn replacing_a_reference_wakes_what_rests_on_it_only_once_the_new_one_collides() {
+        let mut w = world();
+        // No floor: a wedge (2) rests on a wheel (1), held as placed.
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 535.6));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 5);
+        assert!(w.take_pose_updates(1.0).is_empty(), "all held as placed");
+        // The wheel is replaced (its model reloads): until the new one is
+        // in the world the wedge stays put instead of falling unsupported.
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        steps(&mut w, 30);
+        let ups = w.take_pose_updates(1.0);
+        assert!(ups.iter().all(|u| u.key != 2), "woke early: {ups:?}");
+        // Once it collides the wedge wakes.
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 1);
+        let wedge = w.by_key[&instance_of(2)];
+        let h = w.entries[wedge].bodies[0];
+        assert!(
+            w.physics.bodies[h].is_dynamic(),
+            "the wedge woke once its support was back"
+        );
+    }
+
+    #[test]
+    fn a_replaced_reference_whose_model_fails_still_wakes_what_rested_on_it() {
+        let mut w = world();
+        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 535.6));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 5);
+        w.add_reference(1, "meshes/missing.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 30);
+        let ups = w.take_pose_updates(1.0);
+        let z = |k: u64| ups.iter().find(|u| u.key == k).map(|u| u.position.z);
+        assert!(z(2).is_some_and(|z| z < 530.0), "the wedge fell: {ups:?}");
     }
 
     #[test]

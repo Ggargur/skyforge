@@ -197,4 +197,4 @@ The last three need `SKYRIM_DATA`.
 Summons, wards, scrolls and potions for the player, shouts, perks, dual
 casting, spell models and shaders, casting animations, and the guesses marked
 `TODO(unverified)` in `sky_runtime::magic` and `sky_game::combat::magic`
-(#103).
+(#156).

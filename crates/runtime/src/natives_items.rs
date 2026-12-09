@@ -5,8 +5,11 @@
 //! the CK wiki says for `AddItem`, `RemoveItem` and `GetItemCount`), or a
 //! reference (`AddItem` takes the reference into the container).
 //!
+//! What each hand holds is the inventory's hands, or what the game
+//! equipped an NPC with ([`crate::inventory`]).
+//!
 //! TODO(unverified): `RemoveAllItems`' ownership and quest-item flags are
-//! ignored; `GetEquippedWeapon(true)` (the left hand) is always None.
+//! ignored.
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
@@ -240,15 +243,25 @@ fn is_equipped(st: &mut State, c: &NativeCall<'_>) -> Res {
     ))
 }
 
-/// `GetEquippedWeapon(abLeftHand = false)`.
+/// `GetEquippedWeapon(abLeftHand = false)`: the weapon in that hand.
 fn get_equipped_weapon(st: &mut State, c: &NativeCall<'_>) -> Res {
+    use crate::inventory::{HAND_LEFT, HAND_RIGHT};
     let actor = this_actor(st, c)?;
-    if boolean(c, 0, false) {
-        return Ok(Value::None);
-    }
-    let equipped: Vec<GlobalFormId> = st.inventory(actor).equipped.into_iter().collect();
-    let w = equipped.into_iter().find(|&f| st.form_type(f) == "Weapon");
+    let hand = if boolean(c, 0, false) {
+        HAND_LEFT
+    } else {
+        HAND_RIGHT
+    };
+    let w = st.hands_of(actor)[hand].filter(|&f| st.form_type(f) == "Weapon");
     Ok(ref_value(st, w))
+}
+
+/// `GetEquippedItemType(aiHand)`: 0 the left hand, 1 the right
+/// ([`State::equipped_item_type`]).
+fn get_equipped_item_type(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let actor = this_actor(st, c)?;
+    let hand = usize::try_from(int(c, 0, 1)).unwrap_or(usize::MAX);
+    Ok(Value::Int(st.equipped_item_type(actor, hand)))
 }
 
 /// The biped slots (bit `n` is slot `30 + n`) of armor `form`.
@@ -308,6 +321,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "UnequipItem") => unequip_item,
         ("Actor", "IsEquipped") => is_equipped,
         ("Actor", "GetEquippedWeapon") => get_equipped_weapon,
+        ("Actor", "GetEquippedItemType") => get_equipped_item_type,
         ("Actor", "GetEquippedArmorInSlot") => get_equipped_armor_in_slot,
         ("Actor", "GetEquippedShield") => get_equipped_shield,
         ("Actor", "ShowBarterMenu") => show_barter_menu,

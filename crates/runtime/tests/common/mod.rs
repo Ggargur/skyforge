@@ -693,6 +693,7 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "IsEquipped", nat("Bool", &[("a", "Form")]))
             .func("", "GetEquippedWeapon", nat("Form", &[b]))
+            .func("", "GetEquippedItemType", nat("Int", &[i]))
             .func("", "GetEquippedArmorInSlot", nat("Form", &[i]))
             .func("", "GetEquippedShield", nat("Form", &[]))
             .func("", "ShowBarterMenu", nat("None", &[]))

@@ -148,11 +148,12 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
 }
 
 /// The melee weapon and the bow, each as a part hung from its sheath
-/// node (see [`sky_render::WeaponAttach`]); none for one without a model.
+/// node, and the left hand's weapon, shown only drawn (see
+/// [`sky_render::WeaponAttach`]); none for one without a model.
 fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
     let melee = a.weapon.as_ref();
     let ranged = a.ranged.as_ref().map(|(bow, _)| bow);
-    [melee, ranged].into_iter().flatten().filter_map(|w| {
+    let right = [melee, ranged].into_iter().flatten().filter_map(|w| {
         Some(ActorPart {
             model: w.info.model.clone()?,
             attach: Some(sky_render::WeaponAttach::for_animation_type(
@@ -160,7 +161,15 @@ fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
             )?),
             ..ActorPart::default()
         })
-    })
+    });
+    let left = a.left.as_ref().and_then(|w| {
+        Some(ActorPart {
+            model: w.info.model.clone()?,
+            attach: Some(sky_render::WeaponAttach::left_hand(w.info.animation_type)?),
+            ..ActorPart::default()
+        })
+    });
+    right.chain(left)
 }
 
 /// Placement of an actor: the reference's, scaled by the actor's height.
@@ -533,6 +542,7 @@ mod tests {
             skin_tone: Some([0.4, 0.3, 0.2]),
             hair_color: Some([0.9, 0.8, 0.1]),
             face_morphs: None,
+            left: None,
             weapon: Some(sky_world::actors::EquippedWeapon {
                 form: GlobalFormId(9),
                 info: sky_world::actors::WeaponInfo {
