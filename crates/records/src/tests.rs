@@ -435,6 +435,25 @@ fn cell_data_and_xclc_keep_their_length() {
     assert!(Cell::decode(&body(&bad), false).is_err());
 }
 
+/// `XCLC` land flags: the low byte hides quadrants (bit n, quadrant n);
+/// the other three bytes are left-over garbage in vanilla (`0x24be0c`).
+#[test]
+fn xclc_low_byte_hides_land_quadrants() {
+    let grid = |flags: Option<u32>| world::CellGrid { x: 5, y: -3, flags };
+    assert_eq!(grid(None).hidden_quadrants(), [false; 4]);
+    assert_eq!(grid(Some(0)).hidden_quadrants(), [false; 4]);
+    assert_eq!(
+        grid(Some(0x0024_be0c)).hidden_quadrants(),
+        [false, false, true, true]
+    );
+    assert_eq!(
+        grid(Some(0x0053_d405)).hidden_quadrants(),
+        [true, false, true, false]
+    );
+    assert_eq!(grid(Some(0x0053_d400)).hidden_quadrants(), [false; 4]);
+    assert_eq!(grid(Some(0xf)).hidden_quadrants(), [true; 4]);
+}
+
 #[test]
 fn race_cell_refr_stat_ligh() {
     let mut rd = Vec::new();
