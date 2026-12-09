@@ -59,6 +59,9 @@ pub struct CatalogItem {
 #[derive(Debug, Default)]
 pub struct ItemCatalog {
     items: HashMap<GlobalFormId, Option<Arc<CatalogItem>>>,
+    /// The crafting revision the made forms were read at.
+    made_revision: Option<u64>,
+    texts: Option<crate::crafting::CraftTexts>,
 }
 
 impl ItemCatalog {
@@ -82,6 +85,75 @@ impl ItemCatalog {
             })
             .clone()
     }
+
+    /// The crafting texts (read once).
+    pub fn crafting_texts(
+        &mut self,
+        world: &World<'_>,
+        names: Option<&Names>,
+    ) -> &crate::crafting::CraftTexts {
+        self.texts
+            .get_or_insert_with(|| crate::crafting::CraftTexts::read(world, names))
+    }
+
+    /// Reads again the potions and items made at play when crafting
+    /// made or loaded any ([`crate::crafting::made_names`]).
+    pub fn sync_made(&mut self, world: &World<'_>, names: Option<&Names>, rt: &Runtime) {
+        let rev = rt.crafting_revision();
+        if self.made_revision == Some(rev) {
+            return;
+        }
+        self.made_revision = Some(rev);
+        let texts = self.crafting_texts(world, names).clone();
+        let made = sky_runtime::CREATED_PLUGIN;
+        self.items.retain(|id, _| id.plugin_index() != made);
+        for (id, name) in crate::crafting::made_names(rt, world, names, &texts) {
+            if let Some(info) = rt.item_info(id) {
+                self.items
+                    .insert(id, Some(Arc::new(CatalogItem { info, name })));
+            }
+        }
+    }
+}
+
+/// `item` improved to quality `q` (0 none): its name with the quality's
+/// ("Iron Sword (Fine)") and its damage or armor rating with the bonus
+/// ([`crate::crafting::MadeRecords`]); for a soul gem, `q` is the soul
+/// trapped in it ("Grand Soul Gem (Petty)").
+fn improved(
+    world: &World<'_>,
+    texts: &crate::crafting::CraftTexts,
+    form: GlobalFormId,
+    item: &CatalogItem,
+    q: u16,
+) -> CatalogItem {
+    use sky_runtime::smithing::{BODY_SLOT, temper_bonus};
+    use sky_world::actors::{ActorRecords, Form};
+    let mut out = item.clone();
+    let weapon = item.info.kind == ItemType::Weapon;
+    let level = match item.info.kind {
+        ItemType::Weapon | ItemType::Armor => texts.quality(q, weapon),
+        ItemType::SoulGem => texts.soul(q),
+        _ => None,
+    };
+    let Some(quality) = level else {
+        return out;
+    };
+    out.name = format!("{} ({quality})", item.name);
+    if matches!(item.info.kind, ItemType::Weapon | ItemType::Armor) {
+        let v = item.info.value as f32 * sky_runtime::smithing::temper_value_mult(q);
+        out.info.value = v.round() as i32;
+    }
+    if weapon {
+        out.info.damage = item
+            .info
+            .damage
+            .map(|d| (d + temper_bonus(q, false)).round());
+    } else if item.info.kind == ItemType::Armor {
+        let body = matches!(world.form(form), Some(Form::Armor(a)) if a.slots & BODY_SLOT != 0);
+        out.info.armor = item.info.armor.map(|a| a + temper_bonus(q, body).ceil());
+    }
+    out
 }
 
 /// The menus' kind of an item.
@@ -164,7 +236,11 @@ pub fn menu_items(
         .iter()
         .filter(|&(&f, _)| in_container || f != gold)
         .filter_map(|(&f, &n)| {
-            let item = catalog.get(world, names, f)?;
+            let mut item = catalog.get(world, names, f)?;
+            if let Some(&q) = inv.tempered.get(&f) {
+                let texts = catalog.crafting_texts(world, names);
+                item = Arc::new(improved(world, texts, f, &item, q));
+            }
             item.info.playable.then(|| {
                 menu_item(
                     f,
@@ -220,7 +296,11 @@ pub fn player_info(
     let mut armor = 0.0;
     let mut damage: f32 = 0.0;
     for &f in &inv.equipped {
-        if let Some(i) = catalog.get(world, names, f) {
+        if let Some(mut i) = catalog.get(world, names, f) {
+            if let Some(&q) = inv.tempered.get(&f) {
+                let texts = catalog.crafting_texts(world, names);
+                i = Arc::new(improved(world, texts, f, &i, q));
+            }
             armor += i.info.armor.unwrap_or(0.0);
             if i.info.kind == ItemType::Weapon {
                 damage = damage.max(i.info.damage.unwrap_or(0.0));

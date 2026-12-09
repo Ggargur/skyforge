@@ -264,9 +264,9 @@ struct Args {
     /// setting).
     #[arg(long, default_value = "adept")]
     difficulty: sky_game::combat::Difficulty,
-    /// Put this in the player's inventory at the start: a weapon, armor
-    /// or ammunition by editor id, `EDID[:COUNT]` (repeatable), e.g.
-    /// `--give IronArrow:40`.
+    /// Put this in the player's inventory at the start: a weapon, armor,
+    /// ammunition, ingredient, soul gem or potion by editor id,
+    /// `EDID[:COUNT]` (repeatable), e.g. `--give IronArrow:40`.
     #[arg(long, value_parser = sky_game::player::parse_give)]
     give: Vec<(String, u32)>,
     /// Equip this at the start (editor id, repeatable); given first when
@@ -285,6 +285,12 @@ struct Args {
     /// `--perk Armsman00 --perk Backstab`).
     #[arg(long)]
     perk: Vec<String>,
+    /// Debug: after `--give`, improve each weapon and armor carried once
+    /// at the load order's grindstones and workbenches, and mix the
+    /// ingredients carried into a potion (for smoke runs of crafting with
+    /// `--inventory-at`).
+    #[arg(long)]
+    craft_smoke: bool,
     /// Start with a bounty, `FACTION:GOLD` by the faction's editor id
     /// (repeatable; `--bounty CrimeFactionWhiterun:40`): its guards come
     /// to arrest the player.
@@ -350,6 +356,8 @@ struct Gifts {
     spells: [Option<String>; 2],
     perks: Vec<String>,
     bounties: Vec<(String, u32)>,
+    /// `--craft-smoke`.
+    craft: bool,
 }
 
 /// How much of its walking pace the player keeps while sneaking.
@@ -1577,6 +1585,7 @@ impl App {
             spells,
             perks,
             bounties,
+            craft,
         }) = self.gifts.take()
         {
             for name in perks {
@@ -1606,7 +1615,12 @@ impl App {
                         let n = rt.add_item(me, item, count);
                         eprintln!("give: {n} {name} ({:08x})", item.local_id());
                     }
-                    None => eprintln!("give: no weapon, armor or ammunition named {name}"),
+                    None => eprintln!("give: no item named {name}"),
+                }
+            }
+            if craft {
+                for line in sky_game::crafting::smoke(world, rt) {
+                    eprintln!("craft: {line}");
                 }
             }
             for name in equip {
@@ -1833,12 +1847,12 @@ impl App {
                         }
                         Some(Some(w)) => {
                             let ammo = sky_game::player::ammo_for(&**world, &inv, w);
-                            let r =
-                                sky_game::inventory::equip(&**world, rt, me, w).and_then(|_| {
-                                    ammo.map_or(Ok(Vec::new()), |a| {
-                                        sky_game::inventory::equip(&**world, rt, me, a)
-                                    })
-                                });
+                            let db = sky_game::crafting::MadeRecords::new(&**world, rt, me);
+                            let r = sky_game::inventory::equip(&db, rt, me, w).and_then(|_| {
+                                ammo.map_or(Ok(Vec::new()), |a| {
+                                    sky_game::inventory::equip(&db, rt, me, a)
+                                })
+                            });
                             match r {
                                 Ok(_) => eprintln!("weapon: {:08x}", w.local_id()),
                                 Err(e) => eprintln!("weapon: {e}"),
@@ -2181,6 +2195,19 @@ impl App {
                             self.item_activation = Some((a.target, a.action));
                         }
                         DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
+                        // A workbench: its type and keywords pick the
+                        // recipes. TODO(#155): the crafting menu.
+                        DefaultAction::UseFurniture => {
+                            let bench = self.world.as_ref().zip(rt).and_then(|(w, rt)| {
+                                sky_game::crafting::bench_of(w, rt.base_of(a.target)?)
+                            });
+                            if let Some((bench, keywords)) = bench {
+                                eprintln!(
+                                    "workbench {bench:?} ({} keywords): no crafting menu yet",
+                                    keywords.len()
+                                );
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -3904,6 +3931,7 @@ fn main() -> Result<()> {
             spells: [args.spell_left, args.spell],
             perks: args.perk,
             bounties: args.bounty,
+            craft: args.craft_smoke,
         }),
         law: sky_game::crime::Law::default(),
         crime_texts: sky_game::crime::CrimeTexts::default(),

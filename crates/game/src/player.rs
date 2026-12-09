@@ -142,31 +142,33 @@ pub fn parse_give(s: &str) -> Result<(String, u32), String> {
     Ok((name.to_owned(), count))
 }
 
-/// The weapon, armor, ammunition or other item (`MISC`) with this editor id
-/// (case-insensitive). Reads the records of those types: for the start
-/// of a run, not a frame.
+/// The weapon, armor, ammunition, other item (`MISC`), ingredient,
+/// soul gem or potion with this editor id (case-insensitive). Reads the
+/// records of those types: for the start of a run, not a frame.
 pub fn find_item(world: &World<'_>, edid: &str) -> Option<GlobalFormId> {
-    [*b"WEAP", *b"ARMO", *b"AMMO", *b"MISC"]
-        .into_iter()
-        .find_map(|sig| {
-            world.ids_with_signature(sig).into_iter().find(|&id| {
-                world
-                    .with_record(id, |_, body| {
-                        // The editor id is a record's first field.
-                        let d = body.data();
-                        d.len() >= 6 && &d[..4] == b"EDID" && {
-                            let n = usize::from(u16::from_le_bytes([d[4], d[5]]));
-                            d.get(6..6 + n).is_some_and(|name| {
-                                name.strip_suffix(&[0])
-                                    .unwrap_or(name)
-                                    .eq_ignore_ascii_case(edid.as_bytes())
-                            })
-                        }
-                    })
-                    .and_then(Result::ok)
-                    .unwrap_or(false)
-            })
+    [
+        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH",
+    ]
+    .into_iter()
+    .find_map(|sig| {
+        world.ids_with_signature(sig).into_iter().find(|&id| {
+            world
+                .with_record(id, |_, body| {
+                    // The editor id is a record's first field.
+                    let d = body.data();
+                    d.len() >= 6 && &d[..4] == b"EDID" && {
+                        let n = usize::from(u16::from_le_bytes([d[4], d[5]]));
+                        d.get(6..6 + n).is_some_and(|name| {
+                            name.strip_suffix(&[0])
+                                .unwrap_or(name)
+                                .eq_ignore_ascii_case(edid.as_bytes())
+                        })
+                    }
+                })
+                .and_then(Result::ok)
+                .unwrap_or(false)
         })
+    })
 }
 
 /// The weapon to change to from the one equipped: the next weapon

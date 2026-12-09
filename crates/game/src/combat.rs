@@ -1380,7 +1380,8 @@ impl Combat {
         }
         self.player.revision = Some(rev);
         let player = rt.player();
-        let gear = crate::inventory::gear_of(db, &rt.inventory(player));
+        let made = crate::crafting::MadeRecords::new(db, rt, player);
+        let gear = crate::inventory::gear_of(&made, &rt.inventory(player));
         if !gear.can_shoot() {
             self.player.draw = None;
         }

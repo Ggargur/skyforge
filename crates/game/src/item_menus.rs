@@ -11,9 +11,14 @@
 //!
 //! Weapons, apparel and ammunition are equipped (or taken off); potions
 //! and food are drunk or eaten (their effects on the player, one taken);
-//! a poison goes on the weapon in hand. TODO: torches (no hand for
-//! them in the equip rules), ingredients (their first effect), scrolls
-//! and books (no book menu) are not used yet.
+//! a poison goes on the weapon in hand; an ingredient is eaten (its
+//! first effect, and the effects it shows learned:
+//! [`sky_runtime::alchemy`]). TODO: torches (no hand for them in the
+//! equip rules), scrolls and books (no book menu) are not used yet.
+//!
+//! Potions and items made at play are listed by the names crafting
+//! gives them, and an improved item with its quality and bonus
+//! ([`crate::crafting`]).
 //!
 //! TODO: favourites are not saved; a load forgets them.
 //!
@@ -51,6 +56,7 @@ use sky_ui::{BarterInfo, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo, UiLa
 use sky_world::World;
 use sky_world::items::ItemType;
 
+use crate::crafting::MadeRecords;
 use crate::items::{
     Encumbrance, ItemCatalog, carried_weight, gold_of, max_carry_weight, menu_items, note_text,
     player_info, take_from, value_of,
@@ -578,16 +584,15 @@ impl ItemsView {
     /// player's carry weight.
     pub fn update(&mut self, cx: &mut ItemsContext<'_>, mut ui: Option<&mut UiLayer>) -> ItemsStep {
         let mut step = ItemsStep::default();
+        self.catalog.sync_made(cx.world, cx.names, cx.rt);
         let events = ui.as_deref_mut().map(UiLayer::take_item_events);
         for (kind, e) in events.into_iter().flatten() {
             self.menu_event(cx, ui.as_deref_mut(), kind, e, &mut step);
         }
         for (actor, form, on) in cx.rt.take_equip_requests() {
             // The runtime marked it; what it takes off follows the rules.
-            if on
-                && let Ok(off) =
-                    crate::inventory::displaced(cx.world, &cx.rt.inventory(actor), form)
-            {
+            let db = MadeRecords::new(cx.world, cx.rt, actor);
+            if on && let Ok(off) = crate::inventory::displaced(&db, &cx.rt.inventory(actor), form) {
                 for o in off {
                     cx.rt.set_equipped(actor, o, false);
                 }
@@ -610,6 +615,16 @@ impl ItemsView {
                 &template
             };
             let text = sky_ui::item_menu::printf(template, &[skill, up.level.to_string()]);
+            match ui.as_deref_mut() {
+                Some(ui) => ui.notify(&text),
+                None => eprintln!("notification: {text}"),
+            }
+        }
+        for e in cx.rt.take_crafting_events() {
+            let texts = self.catalog.crafting_texts(cx.world, cx.names);
+            let Some(text) = texts.event_text(&e, cx.world, cx.names) else {
+                continue;
+            };
             match ui.as_deref_mut() {
                 Some(ui) => ui.notify(&text),
                 None => eprintln!("notification: {text}"),
@@ -796,8 +811,11 @@ impl ItemsView {
             ItemType::Weapon | ItemType::Armor | ItemType::Ammo => {
                 if cx.rt.inventory(me).equipped.contains(&form) {
                     crate::inventory::unequip(cx.rt, me, form);
-                } else if let Err(e) = crate::inventory::equip(cx.world, cx.rt, me, form) {
-                    eprintln!("equip {:08x}: {e}", form.0);
+                } else {
+                    let db = MadeRecords::new(cx.world, cx.rt, me);
+                    if let Err(e) = crate::inventory::equip(&db, cx.rt, me, form) {
+                        eprintln!("equip {:08x}: {e}", form.0);
+                    }
                 }
             }
             ItemType::Potion | ItemType::Food => {
@@ -821,8 +839,12 @@ impl ItemsView {
                     cx.rt.remove_item(me, form, 1);
                 }
             }
-            // TODO: torches, ingredients, scrolls, books (see the
-            // module docs).
+            // Eating one shows its first unknown effect
+            // (`Runtime::eat_ingredient`).
+            ItemType::Ingredient => {
+                cx.rt.eat_ingredient(form);
+            }
+            // TODO: torches, scrolls, books (see the module docs).
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
     }
