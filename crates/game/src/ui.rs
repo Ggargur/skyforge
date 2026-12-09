@@ -105,6 +105,18 @@ pub fn parse_ui_key_at(s: &str) -> Result<(u64, UiKey), String> {
     Ok((frame, k))
 }
 
+/// The presses and releases of `--ui-key-at` keys by frame: each key
+/// goes down at its frame and up two frames later (the last frame for a
+/// key pressed at the end of the count).
+pub fn ui_key_schedule(keys: &[(u64, UiKey)]) -> Vec<(u64, UiKey, bool)> {
+    let mut v: Vec<(u64, UiKey, bool)> = keys
+        .iter()
+        .flat_map(|&(f, k)| [(f, k, true), (f.saturating_add(2), k, false)])
+        .collect();
+    v.sort_by_key(|k| k.0);
+    v
+}
+
 /// Where a key goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyRoute {
@@ -195,6 +207,22 @@ mod tests {
         assert!(parse_ui_key_at("7").is_err());
         assert!(parse_ui_key_at("x:tab").is_err());
         assert!(parse_ui_key_at("7:f12").is_err());
+    }
+
+    #[test]
+    fn smoke_run_keys_are_released_two_frames_later_without_overflowing() {
+        let s = ui_key_schedule(&[(9, UiKey::Tab), (3, UiKey::Enter), (u64::MAX, UiKey::Up)]);
+        assert_eq!(
+            s,
+            vec![
+                (3, UiKey::Enter, true),
+                (5, UiKey::Enter, false),
+                (9, UiKey::Tab, true),
+                (11, UiKey::Tab, false),
+                (u64::MAX, UiKey::Up, true),
+                (u64::MAX, UiKey::Up, false),
+            ]
+        );
     }
 
     #[test]

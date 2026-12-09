@@ -320,7 +320,6 @@ impl ItemsView {
         };
         let seen = (cx.witnesses)(cx.rt);
         let r = cx.rt.pickpocket(&attempt, &seen);
-        eprintln!("pickpocket {:08x}: {r:?}", form.0);
         if let sky_runtime::pickpocket::Pickpocketed::Caught { crime } = r {
             step.caught = Some((p.victim, crime));
             let text = self.texts(cx).caught.clone();
@@ -351,10 +350,8 @@ impl ItemsView {
         actor: GlobalFormId,
     ) -> bool {
         let t = Instant::now();
-        let Some(vendor) = cx.rt.vendor_of(actor) else {
-            return false;
-        };
-        let Some(chest) = cx.rt.stock_vendor(&vendor) else {
+        let busy = ui.as_ref().is_some_and(|ui| ui.open_item_menu().is_some());
+        let Some((vendor, chest)) = Self::stock_for_barter(cx, actor, busy) else {
             return false;
         };
         let Some(ui) = ui else {
@@ -369,9 +366,6 @@ impl ItemsView {
             );
             return true;
         };
-        if ui.open_item_menu().is_some() {
-            return false;
-        }
         let name = cx
             .rt
             .base_of(actor)
@@ -387,6 +381,22 @@ impl ItemsView {
         m.open(&name, &items, &info);
         self.last_open = Some(t.elapsed());
         true
+    }
+
+    /// `actor`'s vendor and its chest, stocked for a barter; nothing (and
+    /// no restock) when it does not trade or another item menu is up
+    /// (`busy`).
+    fn stock_for_barter(
+        cx: &mut ItemsContext<'_>,
+        actor: GlobalFormId,
+        busy: bool,
+    ) -> Option<(sky_runtime::barter::Vendor, GlobalFormId)> {
+        if busy {
+            return None;
+        }
+        let vendor = cx.rt.vendor_of(actor)?;
+        let chest = cx.rt.stock_vendor(&vendor)?;
+        Some((vendor, chest))
     }
 
     fn texts(&mut self, cx: &ItemsContext<'_>) -> &BarterTexts {
@@ -444,13 +454,14 @@ impl ItemsView {
             );
         }
         let mut mine = cx.rt.inventory(cx.rt.player());
-        let forms: Vec<GlobalFormId> = mine.items.keys().copied().collect();
-        for f in forms {
-            match cx.rt.sellable(&v, f) {
-                0 => mine.items.remove(&f),
-                n => mine.items.insert(f, n),
-            };
-        }
+        let sellable = cx.rt.sellable_items(&v);
+        mine.items.retain(|f, n| match sellable.get(f) {
+            Some(&k) => {
+                *n = k;
+                true
+            }
+            None => false,
+        });
         items.extend(menu_items(
             &mut self.catalog,
             cx.world,
@@ -903,6 +914,9 @@ mod tests {
             witnesses: &nobody,
         };
         let mut view = ItemsView::default();
+        // With another item menu up nothing is stocked (#137).
+        assert!(ItemsView::stock_for_barter(&mut cx, bid(MERCHANT_REF), true).is_none());
+        assert!(!cx.rt.is_filled(bid(MERCHANT_CHEST)));
         // Without menus it only stocks the chest.
         assert!(!view.open_barter(&mut cx, None, bid(FENCE_REF)));
         assert!(view.open_barter(&mut cx, None, bid(MERCHANT_REF)));

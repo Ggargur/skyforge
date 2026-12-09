@@ -184,6 +184,27 @@ impl LogBackend for Log {
     }
 }
 
+/// Gives the player the fonts of `aliases` under those names, for every
+/// movie (see [`crate::FontLibrary::named_not_imported`]): a text run in
+/// a face its movie does not have falls back to them by name.
+fn register_alias_fonts(player: &mut Player, lib: &crate::FontLibrary, aliases: &[String]) {
+    for alias in aliases {
+        let Some(tag) = lib.font_tag(alias) else {
+            continue;
+        };
+        let mut reader = swf::read::Reader::new(tag, 10);
+        let Ok(swf::Tag::DefineFont2(font)) = reader.read_tag() else {
+            continue;
+        };
+        let mut font = *font;
+        font.name = swf::SwfStr::from_bytes(alias.as_bytes());
+        player.register_device_font(ruffle_core::backend::ui::FontDefinition::SwfTag(
+            font,
+            swf::UTF_8,
+        ));
+    }
+}
+
 /// Serves `interface/…` from the game's files; `gfxfontlib.swf` is the
 /// [`crate::FontLibrary`] built from `fontconfig.txt`.
 struct Navigator {
@@ -384,6 +405,9 @@ pub struct Menu {
     visible: (f64, f64, f64, f64),
     /// Whether a script ran into the time limit.
     overran: bool,
+    /// The scripts' time limit ([`MAX_SCRIPT_TIME`] unless the assets set
+    /// another).
+    script_limit: Duration,
 }
 
 impl Menu {
@@ -422,9 +446,13 @@ impl Menu {
         let safe = (SAFE_INSET.0 as i32, SAFE_INSET.1 as i32);
         swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);
-        let movie =
-            SwfMovieData::from_data(&swf.to_bytes(), format!("{BASE_URL}{file}"), None, None)
-                .map_err(|e| UiError::Swf(e.to_string()))?;
+        let script_limit = assets.script_time_limit().unwrap_or(MAX_SCRIPT_TIME);
+        let movie_bytes = swf.to_bytes();
+        let unimported = assets
+            .font_library()
+            .named_not_imported(&movie_bytes, &fonts);
+        let movie = SwfMovieData::from_data(&movie_bytes, format!("{BASE_URL}{file}"), None, None)
+            .map_err(|e| UiError::Swf(e.to_string()))?;
         let pool = LocalPool::new();
         let calls: Shared<Vec<UiCall>> = Rc::default();
         let log: Shared<Vec<String>> = Rc::default();
@@ -453,10 +481,11 @@ impl Menu {
             // their lists and bottom bar from `Inventory components/`) before
             // it runs; streaming, frame 1 would place them before they exist.
             .with_load_behavior(LoadBehavior::Delayed)
-            .with_max_execution_duration(MAX_SCRIPT_TIME)
+            .with_max_execution_duration(script_limit)
             .with_movie(movie)
             .build();
         lock(&player).set_window_mode("transparent");
+        register_alias_fonts(&mut lock(&player), &assets.font_library(), &unimported);
         let mut menu = Menu {
             name: file.trim_end_matches(".swf").to_string(),
             player,
@@ -466,6 +495,7 @@ impl Menu {
             size,
             visible: (0.0, 0.0, f64::from(size.0), f64::from(size.1)),
             overran: false,
+            script_limit,
         };
         // Frame 1 (with the bridge) runs and imports start loading.
         let frame = Duration::from_secs_f64(1.0 / menu.player().frame_rate().max(1.0));
@@ -586,7 +616,7 @@ impl Menu {
     fn run<R>(&mut self, f: impl FnOnce(&mut Player) -> R) -> R {
         let t = Instant::now();
         let r = f(&mut lock(&self.player));
-        if t.elapsed() >= MAX_SCRIPT_TIME {
+        if t.elapsed() >= self.script_limit {
             self.overran = true;
         }
         r

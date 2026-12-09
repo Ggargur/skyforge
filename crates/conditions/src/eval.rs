@@ -496,11 +496,15 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
         65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
         354 => on_ref(q, &|q, s| b(q.is_essential(s))),
         721 => on_ref(q, &|q, s| b(q.is_poison(s))),
-        // The furniture functions: unknown when the game does not say.
+        // The furniture functions: unknown when the game does not say,
+        // except `GetSleeping`. The idle tree's queries know the furniture
+        // use; the runtime's only whether the actor sleeps (lying in a
+        // bed, as the AI tells it), which is enough for `GetSleeping`.
         49 | 159 | 613 | 614 | 631 | 703 => {
             let u = match on {
-                // Asleep by the game's word (`GetSleeping` 3) when it
-                // does not say what the actor does with furniture.
+                // Asleep by the game's word (`GetSleeping` 3); the
+                // furniture use, when known, says whether it is still
+                // getting into the bed.
                 Some(s) if c.function == 49 && q.sleeping(s) => {
                     return Some(match q.furniture_use(s) {
                         Some(u) if u.anim_type == 2 => u.sitting as f32,
@@ -509,7 +513,8 @@ fn function(c: &Cond, on: Option<GlobalFormId>, q: &mut dyn Queries) -> Option<f
                 }
                 Some(s) => match q.furniture_use(s) {
                     Some(u) => u,
-                    // GetSleeping without the furniture: awake.
+                    // Not asleep by the game's word and no furniture
+                    // use known: awake.
                     None if c.function == 49 => crate::FurnitureUse::default(),
                     None => return None,
                 },

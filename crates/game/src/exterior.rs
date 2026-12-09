@@ -70,6 +70,29 @@ pub fn terrain_input(land: &Landscape, grid: Grid) -> Option<TerrainInput> {
     })
 }
 
+/// The lowest and highest heights of `land`'s vertices that belong to a
+/// quadrant the cell shows (a vertex on a quadrant's edge belongs to
+/// both sides); `None` without heights or with every quadrant hidden.
+pub fn visible_height_range(land: &Landscape) -> Option<(f32, f32)> {
+    const SIDE: usize = 33;
+    const MID: usize = SIDE / 2;
+    let heights = land.heights.as_ref()?;
+    let shown = |q: usize| land.quadrants.get(q).is_some_and(|q| !q.hidden);
+    let mut range: Option<(f32, f32)> = None;
+    for (i, &h) in heights.iter().enumerate().take(SIDE * SIDE) {
+        let (row, col) = (i / SIDE, i % SIDE);
+        let rows = [(row <= MID, 0), (row >= MID, 2)];
+        let cols = [(col <= MID, 0), (col >= MID, 1)];
+        let visible = rows
+            .iter()
+            .any(|&(r, rq)| r && cols.iter().any(|&(c, cq)| c && shown(rq + cq)));
+        if visible {
+            range = Some(range.map_or((h, h), |(lo, hi)| (lo.min(h), hi.max(h))));
+        }
+    }
+    range
+}
+
 /// Sway speed (radians per second) of a grass with `GRAS` wave period
 /// `period`. The period's unit is not documented; reading it as frames at
 /// 60 per second gives vanilla grass a cycle of 1 to 10 seconds.
@@ -181,16 +204,11 @@ pub fn load_cell_full(
         .as_ref()
         .and_then(|l| terrain_input(l, (x, y)))
         .map(|i| build_terrain(&i));
-    let max_height = cell
-        .land
-        .as_ref()
-        .and_then(|l| l.heights.as_ref())
-        .and_then(|h| h.iter().copied().reduce(f32::max));
-    let land_min = cell
-        .land
-        .as_ref()
-        .and_then(|l| l.heights.as_ref())
-        .and_then(|h| h.iter().copied().reduce(f32::min));
+    // Hidden quadrants are not there: they neither carry the spawn nor
+    // hide the water (#151).
+    let range = cell.land.as_ref().and_then(visible_height_range);
+    let max_height = range.map(|r| r.1);
+    let land_min = range.map(|r| r.0);
     let water = cell.scene.water.and_then(|w| {
         if !crate::water::plane_visible(w.height, land_min) {
             return None;
@@ -700,6 +718,40 @@ mod tests {
             diffuse: format!("textures/landscape/{name}.dds"),
             normal: None,
         }
+    }
+
+    #[test]
+    fn hidden_quadrants_do_not_count_towards_the_land_height_range() {
+        // South-west quadrant low (-500), north-east high (900), the rest
+        // at 100; the shared edges at 100.
+        let heights: Vec<f32> = (0..1089)
+            .map(|i| match (i / 33, i % 33) {
+                (r, c) if r < 16 && c < 16 => -500.0,
+                (r, c) if r > 16 && c > 16 => 900.0,
+                _ => 100.0,
+            })
+            .collect();
+        let mut land = Landscape {
+            id: GlobalFormId::new(0, 1),
+            heights: Some(heights),
+            normals: None,
+            colors: None,
+            quadrants: std::array::from_fn(|_| Quadrant {
+                base: lt("dirt02"),
+                layers: Vec::new(),
+                hidden: false,
+            }),
+        };
+        assert_eq!(visible_height_range(&land), Some((-500.0, 900.0)));
+        land.hide([true, false, false, true]);
+        assert_eq!(visible_height_range(&land), Some((100.0, 100.0)));
+        land.hide([true, false, false, false]);
+        assert_eq!(visible_height_range(&land), Some((100.0, 900.0)));
+        land.hide([true; 4]);
+        assert_eq!(visible_height_range(&land), None);
+        land.hide([false; 4]);
+        land.heights = None;
+        assert_eq!(visible_height_range(&land), None);
     }
 
     #[test]

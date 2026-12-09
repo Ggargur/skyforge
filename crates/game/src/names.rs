@@ -25,7 +25,11 @@
 //! only nameless ones are the prison markers, which are not drawn).
 //! An activator with a water type (`WNAM`: the Whiterun stream, a horse
 //! trough) is water, which the activation pick does not see. Actors are
-//! left out (their name can come from a template).
+//! left out (their name can come from a template). A tree (`TREE`) is
+//! harvested only when its `PFIG` names an ingredient: 21 of the 263
+//! vanilla trees are named but have none (`TreeIceVine*`,
+//! `TreeSoulCairnShrub01`-`03`, `TreeDeadVineHallway`) and only stop the
+//! ray (#145).
 
 use std::collections::HashMap;
 
@@ -53,6 +57,8 @@ pub fn pick_role(world: &World<'_>, base: GlobalFormId) -> Option<PickRole> {
         .with_record(base, |info, body| {
             let sig = info.signature.0;
             let (mut named, mut water) = (false, false);
+            // A tree is harvested only when it names an ingredient.
+            let mut harvest = &sig != b"TREE";
             for s in Subrecords::new(body.data()).map_while(Result::ok) {
                 match &s.signature.0 {
                     b"FULL" => {
@@ -63,12 +69,15 @@ pub fn pick_role(world: &World<'_>, base: GlobalFormId) -> Option<PickRole> {
                         }
                     }
                     b"WNAM" if &sig == b"ACTI" => water = true,
+                    b"PFIG" if &sig == b"TREE" => {
+                        harvest = s.data.get(..4).is_some_and(|id| id != [0; 4]);
+                    }
                     _ => {}
                 }
             }
             if water {
                 PickRole::Ignore
-            } else if PROMPTED.contains(&&sig) && named {
+            } else if PROMPTED.contains(&&sig) && named && harvest {
                 PickRole::Activate
             } else {
                 PickRole::Occlude
@@ -266,6 +275,10 @@ impl Names {
         // actor's may come from its template.
         let own = self.full(world, base);
         if own.is_none() && &sig != b"NPC_" {
+            return None;
+        }
+        // Nor is a tree with nothing to harvest (no or a null `PFIG`).
+        if &sig == b"TREE" && pick_role(world, base) != Some(PickRole::Activate) {
             return None;
         }
         let name = link

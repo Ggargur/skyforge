@@ -20,7 +20,13 @@ fn assets() -> Arc<UiAssets> {
         .loose_dir(&dir)
         .build()
         .expect("vfs");
-    UiAssets::from_vfs(Arc::new(vfs))
+    let assets = UiAssets::from_vfs(Arc::new(vfs));
+    // An unoptimised build runs the menus' honest scripts past the
+    // game's 50 ms limit (#145); a runaway one still stops.
+    if cfg!(debug_assertions) {
+        assets.set_script_time_limit(Duration::from_secs(1));
+    }
+    assets
 }
 
 fn load(path: &str) -> Menu {
@@ -134,6 +140,32 @@ fn the_container_menu_pickpockets_with_the_chance_and_without_take_all() {
     eprintln!("{shown:?} {chance:?}");
     assert_eq!(shown, Value::Bool(true));
     assert!(chance.contains("45%"), "{chance:?}");
+    // #150: the percent is in `$EverywhereBoldFont`, which the container
+    // menu does not import: it is laid out all the same (as Scaleform's
+    // font library serves every movie), wider than "TO STEAL" alone.
+    let width = |m: &mut ItemMenu, html: &str| {
+        let field = format!("{steal}.PercentTextInstance");
+        m.menu_mut()
+            .set(&format!("{field}.htmlText"), Value::String(html.into()));
+        match m.menu_mut().get(&format!("{field}.textWidth")) {
+            Value::Number(w) => w,
+            other => panic!("{other:?}"),
+        }
+    };
+    let bold = width(
+        &mut m,
+        "<FONT FACE=\"$EverywhereBoldFont\" SIZE=\"30\">45%</FONT>",
+    );
+    let medium = width(
+        &mut m,
+        "<FONT FACE=\"$EverywhereMediumFont\" SIZE=\"30\">45%</FONT>",
+    );
+    eprintln!("45% is {bold} wide in bold, {medium} in medium");
+    assert!(bold > 20.0, "the bold face has no glyphs: {bold}");
+    m.menu_mut().set(
+        &format!("{steal}.PercentTextInstance.htmlText"),
+        Value::String(chance.clone()),
+    );
     // R takes nothing all at once from a person; Enter takes one.
     press(&mut m, UiKey::Letter('r'));
     press(&mut m, UiKey::Enter);

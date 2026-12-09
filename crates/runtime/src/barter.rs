@@ -343,14 +343,30 @@ impl State {
 
     /// Whether `vendor` buys `form`, stolen or not.
     pub fn vendor_buys(&mut self, vendor: &Vendor, form: GlobalFormId, stolen: bool) -> bool {
+        let list = self.vendor_list(vendor);
+        self.buys_with(vendor, list.as_deref(), form, stolen)
+    }
+
+    /// The keywords of `vendor`'s buy/sell list.
+    fn vendor_list(&mut self, vendor: &Vendor) -> Option<Vec<GlobalFormId>> {
+        vendor.faction.list.and_then(|l| self.form_list(l))
+    }
+
+    /// [`State::vendor_buys`] with the vendor's list read already.
+    fn buys_with(
+        &mut self,
+        vendor: &Vendor,
+        list: Option<&[GlobalFormId]>,
+        form: GlobalFormId,
+        stolen: bool,
+    ) -> bool {
         if form == self.gold_form() || (stolen && !vendor.faction.buys_stolen) {
             return false;
         }
         if !self.world.item_info(form).is_some_and(|i| i.playable) {
             return false;
         }
-        let listed = vendor.faction.list.and_then(|l| self.form_list(l));
-        let in_list = listed.is_some_and(|list| {
+        let in_list = list.is_some_and(|list| {
             let kws = self.keywords(form);
             kws.iter().any(|k| list.contains(k))
         });
@@ -449,16 +465,41 @@ impl State {
     /// How many of the player's `form` `vendor` would buy: all of them
     /// for a fence, else those not stolen.
     pub fn sellable(&mut self, vendor: &Vendor, form: GlobalFormId) -> u32 {
-        let player = self.player;
-        let inv = self.inventory(player);
+        let inv = self.inventory(self.player);
+        let list = self.vendor_list(vendor);
+        self.sellable_in(vendor, list.as_deref(), &inv, form)
+    }
+
+    /// [`State::sellable`] for every item of the player's `vendor` buys
+    /// any of, reading the inventory and the vendor's list once.
+    pub fn sellable_items(&mut self, vendor: &Vendor) -> BTreeMap<GlobalFormId, u32> {
+        let inv = self.inventory(self.player);
+        let list = self.vendor_list(vendor);
+        let mut out = BTreeMap::new();
+        for &form in inv.items.keys() {
+            let n = self.sellable_in(vendor, list.as_deref(), &inv, form);
+            if n > 0 {
+                out.insert(form, n);
+            }
+        }
+        out
+    }
+
+    fn sellable_in(
+        &mut self,
+        vendor: &Vendor,
+        list: Option<&[GlobalFormId]>,
+        inv: &crate::inventory::Inventory,
+        form: GlobalFormId,
+    ) -> u32 {
         let have = inv.items.get(&form).copied().unwrap_or(0);
         let stolen = inv.stolen_count(form);
         let clean = have - stolen.min(have);
         let mut n = 0;
-        if clean > 0 && self.vendor_buys(vendor, form, false) {
+        if clean > 0 && self.buys_with(vendor, list, form, false) {
             n += clean;
         }
-        if stolen > 0 && self.vendor_buys(vendor, form, true) {
+        if stolen > 0 && self.buys_with(vendor, list, form, true) {
             n += stolen.min(have);
         }
         n
@@ -642,6 +683,13 @@ impl Runtime {
     /// How many of the player's `form` `vendor` would buy.
     pub fn sellable(&mut self, vendor: &Vendor, form: GlobalFormId) -> u32 {
         lock(&self.shared).sellable(vendor, form)
+    }
+
+    /// How many of each of the player's items `vendor` would buy (those
+    /// it buys none of left out): [`Runtime::sellable`] for the whole
+    /// inventory at once.
+    pub fn sellable_items(&mut self, vendor: &Vendor) -> BTreeMap<GlobalFormId, u32> {
+        lock(&self.shared).sellable_items(vendor)
     }
 
     /// The prices the player gets from `vendor` now.

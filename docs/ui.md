@@ -130,7 +130,16 @@ itself.
 - **Fonts.** The menus import fonts from `gfxfontlib.swf`, which the game
   assembles from `Interface/fontconfig.txt`. `sky-ui` builds that stand-in
   from fontconfig and the `fonts_*.swf` libraries, and serves each movie only
-  the subset it imports.
+  the subset it imports. In Scaleform every movie can use every alias of the
+  library, imported or not: the container menu imports only
+  `$EverywhereMediumFont` and `$EverywhereFont` but writes the steal chance
+  in `$EverywhereBoldFont`. So the aliases a movie names without importing
+  them are given to the player as fonts under those names, which a text run
+  falls back to (#150).
+- **Script time limit.** A menu's scripts may run 50 ms at a time before the
+  player stops them. Tests of the real menus in unoptimised builds raise it
+  (`UiAssets::set_script_time_limit`), since honest scripts take longer
+  there.
 - **Drawing.** Ruffle uses the same wgpu version as the renderer and shares
   its device. Each menu is drawn into its own texture and blended over the
   frame with premultiplied alpha.

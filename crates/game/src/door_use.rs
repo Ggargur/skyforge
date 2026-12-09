@@ -17,10 +17,12 @@
 //!
 //! A door counts as opened by an actor only once the opening took
 //! ([`DoorUse::opened_by`]). One that refused ([`DoorUse::refused`]:
-//! `BlockActivation`, a lock the runtime knows of) or that something
-//! else shut again right after (its `OnActivate` script closing or
-//! relocking it) is left alone for [`RETRY_AFTER`] seconds, so a stuck
-//! actor does not activate it every tick.
+//! `BlockActivation`, a lock the runtime knows of) or that was shut
+//! again before it was ever seen open (its `OnActivate` script closing
+//! or relocking it) is left alone for [`RETRY_AFTER`] seconds, so a
+//! stuck actor does not activate it every tick. A door seen open and then
+//! closed by someone else (the player shutting it behind an actor) is
+//! opened again right away, as the original's actors do (#147).
 //!
 //! The driver opens a door through the runtime when it runs (an
 //! activation by the actor: the default processing swings it, the
@@ -143,9 +145,9 @@ pub struct DoorWork {
 #[derive(Debug, Clone, Default)]
 pub struct DoorUse {
     cells: HashMap<GlobalFormId, Vec<InnerDoor>>,
-    /// Doors actors opened: who opened each, and the seconds nobody has
-    /// been near.
-    opened: HashMap<GlobalFormId, (GlobalFormId, f32)>,
+    /// Doors actors opened: who opened each, the seconds nobody has been
+    /// near, and whether it was seen open since.
+    opened: HashMap<GlobalFormId, (GlobalFormId, f32, bool)>,
     /// Doors not to ask to open: the seconds left.
     waiting: HashMap<GlobalFormId, f32>,
 }
@@ -173,7 +175,7 @@ impl DoorUse {
     /// nobody is near.
     pub fn opened_by(&mut self, door: GlobalFormId, who: GlobalFormId) {
         self.waiting.remove(&door);
-        self.opened.insert(door, (who, 0.0));
+        self.opened.insert(door, (who, 0.0, false));
     }
 
     /// `door` did not open when asked: it is not asked again for
@@ -204,13 +206,18 @@ impl DoorUse {
         for d in self.cells.values().flatten() {
             let (open, locked) =
                 state(d).unwrap_or((self.opened.contains_key(&d.reference), d.locked));
-            if let Some((who, idle)) = self.opened.get_mut(&d.reference) {
+            if let Some((who, idle, seen)) = self.opened.get_mut(&d.reference) {
                 if !open {
-                    // Shut by someone else (perhaps its own script
-                    // as it opened): not asked again for a while.
+                    // Shut again before it was ever seen open: its own
+                    // script, which would shut it each time; not asked
+                    // again for a while. Shut later by someone else
+                    // (the player): opened again when in the way.
+                    if !*seen {
+                        self.waiting.insert(d.reference, RETRY_AFTER);
+                    }
                     self.opened.remove(&d.reference);
-                    self.waiting.insert(d.reference, RETRY_AFTER);
                 } else {
+                    *seen = true;
                     let anyone = near
                         .iter()
                         .any(|p| p.truncate().distance(d.middle.truncate()) <= REACH);
@@ -425,6 +432,30 @@ mod tests {
             again |= !w.open.is_empty();
         }
         assert!(again);
+    }
+
+    /// #147: a door the player shuts behind an actor that opened it is
+    /// opened again at once, not after the script case's wait.
+    #[test]
+    fn a_door_the_player_shuts_is_reopened_at_once() {
+        let mut u = DoorUse::default();
+        u.set_cell(g(1), vec![door()]);
+        let walker = (
+            g(0xA),
+            Vec3::new(-100.0, 0.0, 0.0),
+            Vec3::new(200.0, 0.0, 0.0),
+        );
+        let w = u.step(&[walker], &[walker.1], &mut |_| Some((false, false)), 0.1);
+        assert_eq!(w.open, [(g(0xD), g(0xA))]);
+        u.opened_by(g(0xD), g(0xA));
+        // Seen open for a while.
+        for _ in 0..5 {
+            let w = u.step(&[], &[walker.1], &mut |_| Some((true, false)), 0.1);
+            assert_eq!(w, DoorWork::default());
+        }
+        // The player shuts it: the actor still in its way opens it again.
+        let w = u.step(&[walker], &[walker.1], &mut |_| Some((false, false)), 0.1);
+        assert_eq!(w.open, [(g(0xD), g(0xA))]);
     }
 
     /// PR #149 review: a door whose own script shuts it again as it opens
