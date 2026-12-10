@@ -7,6 +7,7 @@ pub mod archery;
 pub mod audio;
 pub mod boot;
 pub mod combat;
+pub mod crafting;
 pub mod crime;
 pub mod dialogue;
 pub mod door_use;

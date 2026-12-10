@@ -39,6 +39,27 @@ damage" on the HUD.
 An actor has the perks of its `NPC_` record and those that scripts gave it
 (`Actor.AddPerk`, `RemovePerk`, `HasPerk`).
 
+Crafting asks these entry points ([Crafting](crafting.md)):
+
+| # | Entry point | Perks |
+|---|---|---|
+| 49 | Mod Soul Gem Recharge | Soul Squeezer |
+| 66 | Mod Alchemy Effectiveness | Alchemist, Physician, Benefactor, Poisoner |
+| 72 | Mod Initial Ingredient Effects Learned | Experimenter |
+| 73 | Purify Alchemy Ingredients | Purity |
+| 76 | Mod Tempering Health | The smithing material perks |
+| 77 | Mod Enchantment Power | Enchanter, Fire/Frost/Storm Enchanter, Insightful, Corpus |
+| 79 | Mod Soul Gem Enchanting | |
+| 80 | Mod Applied Enchantments Allowed | Extra Effect |
+| 89 | Mod Potions Created | |
+
+The conditions on them see the crafting context:
+- `EPAlchemyGetMakingPoison` and `EPAlchemyEffectHasKeyword` for alchemy;
+- `EPTemperingItemIsEnchanted` and `EPTemperingItemHasKeyword` for improving.
+
+Fortify Smithing, Alchemy and Enchanting work through the skill-boost perks'
+conditions on the `...Mod` and `...PowerMod` actor values.
+
 Entry points applied:
 
 | Entry point | Where |

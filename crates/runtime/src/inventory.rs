@@ -57,6 +57,10 @@ pub struct Inventory {
     /// How many of an item are stolen (never 0, never more than
     /// `items` has).
     pub stolen: BTreeMap<GlobalFormId, u32>,
+    /// The quality level of the best improved item of a stack
+    /// ([`crate::smithing`]); filled by [`Runtime::inventory`](crate::Runtime::inventory), saved
+    /// with crafting.
+    pub tempered: BTreeMap<GlobalFormId, u16>,
     /// What each hand holds ([`HAND_LEFT`], [`HAND_RIGHT`]): an equipped
     /// item, the same one in both only when there are two of it. Which
     /// items go in a hand is the game's to decide. A weapon equipped in
@@ -296,7 +300,8 @@ impl State {
 
     /// Takes up to `count` of `form` from `holder`, the ones not stolen
     /// first; returns how many were taken and how many of those were
-    /// stolen. Scripts are told.
+    /// stolen. Scripts are told; the last one gone, its worn
+    /// enchantment leaves the holder.
     pub fn take(
         &mut self,
         holder: GlobalFormId,
@@ -325,6 +330,13 @@ impl State {
                 inv.stolen.insert(form, s);
             }
         }
+        if taken > 0 {
+            self.trim_tempered(holder, form, left);
+        }
+        let all = &mut self.inventories;
+        let Some(inv) = all.by_holder.get_mut(&holder) else {
+            return (0, 0);
+        };
         let mut unequipped = false;
         if left == 0 {
             inv.items.remove(&form);
@@ -352,6 +364,9 @@ impl State {
                 item_ref: how.item_ref,
                 dest: how.other,
             });
+            if unequipped {
+                self.sync_worn_enchantments(holder);
+            }
         }
         (taken, stolen_taken)
     }
@@ -379,6 +394,7 @@ impl State {
                 MAX_COUNT - inv.and_then(|i| i.items.get(&form)).copied().unwrap_or(0)
             }
         };
+        self.crafting.popped.clear();
         let (taken, stolen) = self.take(
             from,
             form,
@@ -388,7 +404,7 @@ impl State {
                 ..Move::default()
             },
         );
-        self.give(
+        let given = self.give(
             to,
             form,
             taken,
@@ -397,7 +413,10 @@ impl State {
                 item_ref: None,
                 stolen,
             },
-        )
+        );
+        // Improved items keep their improvement.
+        self.give_popped(to, form);
+        given
     }
 
     /// How many of `form` `holder` has.
@@ -438,6 +457,7 @@ impl State {
                 item_ref,
                 on,
             });
+            self.sync_worn_enchantments(holder);
         }
         true
     }
@@ -584,11 +604,20 @@ impl State {
 
     /// The inventory of `holder` (empty when it has none).
     pub fn inventory(&self, holder: GlobalFormId) -> Inventory {
-        self.inventories
+        let mut inv = self
+            .inventories
             .by_holder
             .get(&holder)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        inv.tempered = self
+            .crafting
+            .tempered
+            .range((holder, GlobalFormId::NULL)..)
+            .take_while(|((h, _), _)| *h == holder)
+            .filter_map(|((_, f), q)| Some((*f, *q.first()?)))
+            .collect();
+        inv
     }
 
     /// A reference of `form` that `holder` holds, if any.

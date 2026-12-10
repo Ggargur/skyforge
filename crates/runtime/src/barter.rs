@@ -363,7 +363,7 @@ impl State {
         if form == self.gold_form() || (stolen && !vendor.faction.buys_stolen) {
             return false;
         }
-        if !self.world.item_info(form).is_some_and(|i| i.playable) {
+        if !self.item_info(form).is_some_and(|i| i.playable) {
             return false;
         }
         let in_list = list.is_some_and(|list| {
@@ -439,7 +439,7 @@ impl State {
         let Some(chest) = vendor.chest() else {
             return Trade::Nothing;
         };
-        let Some(info) = self.world.item_info(form) else {
+        let Some(info) = self.item_info(form) else {
             return Trade::Nothing;
         };
         let gold = self.gold_form();
@@ -517,7 +517,7 @@ impl State {
         let Some(chest) = vendor.chest() else {
             return Trade::Nothing;
         };
-        let Some(info) = self.world.item_info(form) else {
+        let Some(info) = self.item_info(form) else {
             return Trade::Nothing;
         };
         let player = self.player;
@@ -588,8 +588,8 @@ impl State {
         ups
     }
 
-    /// The learning values (`AVSK`) of `skill`: Speech, Lockpicking and
-    /// Pickpocket so far (the defaults UESP lists where the load order
+    /// The learning values (`AVSK`) of `skill`: Speech, Lockpicking,
+    /// Pickpocket, Smithing, Alchemy and Enchanting so far (the defaults UESP lists where the load order
     /// has none); None for the others.
     fn skill_learning(&mut self, skill: &str) -> Option<SkillLearning> {
         let (record, default) = match skill {
@@ -600,6 +600,11 @@ impl State {
             crate::pickpocket::PICKPOCKET => {
                 ("AVPickpocket", crate::pickpocket::PICKPOCKET_LEARNING)
             }
+            // UESP "Skyrim:Leveling": use 1, 0.75, 900; improve 0.25 + 300,
+            // 1.6 + 65, 1 + 170.
+            crate::crafting::SMITHING => ("AVSmithing", learning(1.0, 0.25, 300.0)),
+            crate::crafting::ALCHEMY => ("AVAlchemy", learning(0.75, 1.6, 65.0)),
+            crate::crafting::ENCHANTING => ("AVEnchanting", learning(900.0, 1.0, 170.0)),
             _ => return None,
         };
         if let Some(l) = self.barter.learning.get(skill) {
@@ -749,5 +754,15 @@ impl Runtime {
     /// 16").
     pub fn take_skill_ups(&mut self) -> Vec<SkillUp> {
         lock(&self.shared).barter.skill_ups.drain(..).collect()
+    }
+}
+
+/// `AVSK` values with no use offset.
+const fn learning(use_mult: f32, improve_mult: f32, improve_offset: f32) -> SkillLearning {
+    SkillLearning {
+        use_mult,
+        use_offset: 0.0,
+        improve_mult,
+        improve_offset,
     }
 }
