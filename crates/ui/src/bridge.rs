@@ -228,7 +228,7 @@ fn text_field_extensions(a: &mut Asm) {
 }
 
 /// The text field member holding the character offsets the host laid
-/// the lines out at (see [`line_extensions`]).
+/// the lines out at (see the `line_extensions` shim the bridge installs).
 pub const LINES: &str = "__skyforge_lines";
 
 /// Scaleform's `getLineOffset(line)` and `getLineIndexAtPoint(x, y)`,
