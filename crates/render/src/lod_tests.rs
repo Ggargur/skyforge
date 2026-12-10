@@ -1,4 +1,5 @@
 use super::*;
+use crate::mesh::Indices;
 use sky_nif::{SegmentData, Transform};
 
 fn settings() -> LodSettings {
@@ -183,6 +184,62 @@ fn level_four_segments_map_to_cells_column_major() {
     assert!(shape.visible_ranges(|_| true).is_empty());
 }
 
+/// Generated LOD whose level-4 shapes have no per-cell segments is still
+/// hidden per cell: the triangles are regrouped by the cell under them.
+#[test]
+fn level_four_objects_without_segments_are_regrouped_by_cell() {
+    let b = LodBlock::new(4, 0, 0);
+    // Two quads: one in cell (2, 1), one in cell (0, 0), interleaved.
+    let mut mesh = Mesh::default();
+    let quad = |x: f32, y: f32| {
+        [
+            [x, y, 0.0],
+            [x + 100.0, y, 0.0],
+            [x, y + 100.0, 0.0],
+            [x + 100.0, y + 100.0, 0.0],
+        ]
+    };
+    mesh.positions
+        .extend(quad(2.0 * CELL_SIZE + 10.0, CELL_SIZE + 10.0));
+    mesh.positions.extend(quad(10.0, 10.0));
+    mesh.uvs = vec![[0.0, 0.0]; 8];
+    mesh.indices = vec![0, 1, 2, 4, 5, 6, 1, 3, 2, 5, 7, 6];
+    let m = build_lod(vec![shape(mesh, false)], LodKind::Objects, b).expect("build");
+    let s = &m.shapes[0];
+    assert_eq!(s.cells, vec![((0, 0), 0..6), ((2, 1), 6..12)]);
+    let Indices::U16(ix) = &s.mesh.indices else {
+        panic!("u16")
+    };
+    assert_eq!(ix, &vec![4, 5, 6, 5, 7, 6, 0, 1, 2, 1, 3, 2]);
+    assert_eq!(s.visible_ranges(|c| c == (0, 0)), vec![6..12]);
+    // A coarser block is never under loaded cells: left as it is.
+    let mut mesh = quad_mesh(10.0, 0.0, Transform::IDENTITY);
+    mesh.indices = vec![0, 1, 2, 1, 3, 2];
+    let m = build_lod(
+        vec![shape(mesh, false)],
+        LodKind::Objects,
+        LodBlock::new(8, 0, 0),
+    )
+    .expect("build");
+    assert!(m.shapes[0].cells.is_empty());
+}
+
+#[test]
+fn segments_past_the_end_do_not_overflow() {
+    let b = LodBlock::new(4, 0, 0);
+    let mut s = shape(quad_mesh(10.0, 0.0, Transform::IDENTITY), false);
+    s.segments = vec![
+        SegmentData {
+            flags: 0,
+            index: u32::MAX - 2,
+            num_triangles: u32::MAX,
+        };
+        16
+    ];
+    let m = build_lod(vec![s], LodKind::Objects, b).expect("build");
+    assert!(m.shapes[0].cells.iter().all(|(_, r)| r.is_empty()));
+}
+
 #[test]
 fn a_single_segment_is_not_per_cell() {
     let b = LodBlock::new(8, 0, -8);
@@ -293,4 +350,44 @@ fn merged_water_covers_the_same_cells_with_fewer_rectangles() {
         .map(|w| (w.max - w.min).x * (w.max - w.min).y)
         .sum();
     assert_eq!(area, want);
+}
+
+#[test]
+fn fades_run_over_their_frames_and_finish() {
+    let mut f = LodFades::default();
+    f.fade_in(1, 100);
+    f.fade_out(2, 100);
+    assert!(f.fading_out(2) && !f.fading_out(1));
+    let half = 100 + LOD_FADE_FRAMES / 2;
+    let a = f.get(1, half).expect("fading");
+    let b = f.get(2, half).expect("fading");
+    assert!((a.amount - 0.5).abs() < 0.05 && !a.invert);
+    assert!((b.amount - 0.5).abs() < 0.05 && b.invert);
+    // In and out together cover every pixel once: amounts sum to 1.
+    for frame in 100..=100 + LOD_FADE_FRAMES {
+        let (a, b) = (f.get(1, frame).unwrap(), f.get(2, frame).unwrap());
+        assert!((a.amount + b.amount - 1.0).abs() < 1e-6);
+    }
+    let mut done = Vec::new();
+    f.finish(half, &mut done);
+    assert!(done.is_empty());
+    f.finish(100 + LOD_FADE_FRAMES, &mut done);
+    done.sort_unstable();
+    assert_eq!(done, vec![(1, true), (2, false)]);
+    assert!(f.is_empty() && f.get(1, 0).is_none());
+}
+
+#[test]
+fn a_reversed_fade_carries_on_from_where_it_was() {
+    let mut f = LodFades::default();
+    f.fade_in(7, 0);
+    let at = LOD_FADE_FRAMES / 3;
+    let before = f.get(7, at).unwrap().amount;
+    f.fade_out(7, at);
+    let after = f.get(7, at).unwrap();
+    assert!(after.invert);
+    assert!((after.amount - before).abs() < 0.05, "{before} {after:?}");
+    f.remove(7);
+    assert!(f.is_empty());
+    assert_eq!(f.iter(0).count(), 0);
 }

@@ -54,3 +54,4 @@ sky-world = { path = "../world", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }
 sky-physics = { path = "../physics", features = ["testutil"] }
 sky-dds = { path = "../dds", features = ["decode"] }
+tempfile = "3"

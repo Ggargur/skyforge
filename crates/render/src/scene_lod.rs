@@ -12,8 +12,8 @@ use std::ops::Range;
 
 use super::{Res, Scene};
 use crate::cache::AssetState;
-use crate::gpu::{LodId, LodMaskUniform, Renderer};
-use crate::lod::{Grid, LodMesh, visible_ranges};
+use crate::gpu::{LOD_NOISE_TEXTURE, LodId, LodMaskUniform, Renderer, TreeLodId};
+use crate::lod::{Fade, Grid, LodFades, LodMesh, visible_ranges};
 
 /// LOD meshes uploaded per [`Scene::update`], so a burst of arrivals is
 /// spread over frames instead of stalling one.
@@ -23,13 +23,39 @@ struct ResidentShape {
     id: LodId,
     cells: Vec<(Grid, Range<u32>)>,
     index_count: u32,
-    textures: Vec<String>,
+    /// Its textures: indices into [`ResidentLod::textures`].
+    textures: Vec<usize>,
     /// How many of `textures` were on the GPU when it was last bound.
     bound: usize,
 }
 
+struct ResidentTrees {
+    id: TreeLodId,
+    /// Index of the atlas in [`ResidentLod::textures`].
+    atlas: usize,
+    /// The atlas was on the GPU when last bound.
+    bound: bool,
+}
+
+/// A texture a resident LOD binds: its cache key (built once, so touching
+/// it every frame allocates nothing) and whether it is on the GPU.
+struct LodTexture {
+    key: Res,
+    on_gpu: bool,
+}
+
+impl LodTexture {
+    fn path(&self) -> &str {
+        match &self.key {
+            Res::Texture(p) | Res::Model(p) => p,
+        }
+    }
+}
+
 struct ResidentLod {
+    textures: Vec<LodTexture>,
     shapes: Vec<ResidentShape>,
+    trees: Option<ResidentTrees>,
     /// Every texture is on the GPU or failed to load.
     ready: bool,
 }
@@ -42,6 +68,12 @@ pub(super) struct LodState {
     removed: Vec<u64>,
     shown: HashSet<u64>,
     hidden: HashSet<Grid>,
+    /// Blocks fading in (shown) or out (hidden, still drawn).
+    fades: LodFades,
+    /// Fades finished this update (kept to reuse its allocation).
+    fades_done: Vec<(u64, bool)>,
+    /// Cache key of the noise texture.
+    noise: Option<Res>,
     /// Shown set or hidden cells changed: recompute the draw ranges.
     dirty: bool,
     mask_dirty: bool,
@@ -53,6 +85,9 @@ impl Scene {
     pub fn add_lod(&mut self, key: u64, mesh: LodMesh) {
         for t in mesh.texture_paths() {
             self.textures.request(&t);
+        }
+        if mesh.kind == crate::lod::LodKind::Terrain {
+            self.textures.request(LOD_NOISE_TEXTURE);
         }
         self.lod.queued.retain(|(k, _)| *k != key);
         if self.lod.resident.contains_key(&key) {
@@ -66,16 +101,34 @@ impl Scene {
         self.lod.queued.retain(|(k, _)| *k != key);
         self.lod.removed.push(key);
         self.lod.shown.remove(&key);
+        self.lod.fades.remove(key);
     }
 
     /// Starts or stops drawing the LOD under `key` (from the next update).
+    /// It fades in or out over [`crate::lod::LOD_FADE_FRAMES`] updates; a
+    /// block shown while another is hidden in the same update dissolves
+    /// into it.
     pub fn show_lod(&mut self, key: u64, shown: bool) {
         let changed = if shown {
             self.lod.shown.insert(key)
         } else {
             self.lod.shown.remove(&key)
         };
+        if changed {
+            if shown {
+                self.lod.fades.fade_in(key, self.frame);
+            } else if self.lod.resident.contains_key(&key) {
+                self.lod.fades.fade_out(key, self.frame);
+            } else {
+                self.lod.fades.remove(key);
+            }
+        }
         self.lod.dirty |= changed;
+    }
+
+    /// Whether any LOD is still fading in or out.
+    pub fn lod_fading(&self) -> bool {
+        !self.lod.fades.is_empty()
     }
 
     /// Whether the LOD under `key` is uploaded with every texture on the
@@ -102,14 +155,14 @@ impl Scene {
 
     pub(super) fn update_lod(&mut self, r: &mut Renderer) {
         for key in std::mem::take(&mut self.lod.removed) {
-            for s in self
-                .lod
-                .resident
-                .remove(&key)
-                .map(|l| l.shapes)
-                .unwrap_or_default()
-            {
+            let Some(l) = self.lod.resident.remove(&key) else {
+                continue;
+            };
+            for s in l.shapes {
                 r.remove_lod(s.id);
+            }
+            if let Some(t) = l.trees {
+                r.remove_tree_lod(t.id);
             }
         }
         let mut uploaded = 0;
@@ -117,13 +170,18 @@ impl Scene {
             let Some((key, mesh)) = self.lod.queued.pop_front() else {
                 break;
             };
+            let paths = mesh.texture_paths();
+            let index = |p: &String| paths.binary_search(p).unwrap_or(0);
             let shapes = mesh
                 .shapes
                 .iter()
                 .map(|s| {
-                    let textures: Vec<String> =
-                        s.diffuse.iter().chain(&s.normal).cloned().collect();
-                    let bound = textures.iter().filter(|t| r.has_texture(t)).count();
+                    let textures: Vec<usize> =
+                        s.diffuse.iter().chain(&s.normal).map(index).collect();
+                    let bound = textures
+                        .iter()
+                        .filter(|&&i| r.has_texture(&paths[i]))
+                        .count();
                     ResidentShape {
                         id: r.upload_lod(s),
                         cells: s.cells.clone(),
@@ -133,10 +191,24 @@ impl Scene {
                     }
                 })
                 .collect();
+            let trees = mesh.trees.as_ref().map(|t| ResidentTrees {
+                id: r.upload_tree_lod(t),
+                atlas: index(&t.atlas),
+                bound: r.has_texture(&t.atlas),
+            });
+            let textures = paths
+                .into_iter()
+                .map(|p| LodTexture {
+                    key: Res::Texture(p),
+                    on_gpu: false,
+                })
+                .collect();
             self.lod.resident.insert(
                 key,
                 ResidentLod {
+                    textures,
                     shapes,
+                    trees,
                     ready: false,
                 },
             );
@@ -144,26 +216,35 @@ impl Scene {
             uploaded += 1;
         }
         let mut rebind = Vec::new();
+        let mut rebind_trees = Vec::new();
         for l in self.lod.resident.values_mut() {
             let mut settled = true;
-            for s in &mut l.shapes {
-                let mut now = 0;
-                for t in &s.textures {
-                    self.lru.touch(&Res::Texture(t.clone()), self.frame);
-                    if r.has_texture(t) {
-                        now += 1;
-                        continue;
-                    }
-                    match self.textures.get(t) {
-                        AssetState::Failed(_) => {}
-                        AssetState::Unknown => {
-                            // Evicted while unused, needed again.
-                            self.textures.request(t);
-                            settled = false;
-                        }
-                        _ => settled = false,
-                    }
+            for t in &mut l.textures {
+                self.lru.touch(&t.key, self.frame);
+                t.on_gpu = r.has_texture(t.path());
+                if t.on_gpu {
+                    continue;
                 }
+                match self.textures.get(t.path()) {
+                    AssetState::Failed(_) => {}
+                    AssetState::Unknown => {
+                        // Evicted while unused, needed again.
+                        self.textures.request(t.path());
+                        settled = false;
+                    }
+                    _ => settled = false,
+                }
+            }
+            let on = |i: &usize| l.textures.get(*i).is_some_and(|t| t.on_gpu);
+            if let Some(t) = &mut l.trees {
+                let now = on(&t.atlas);
+                if now != t.bound {
+                    t.bound = now;
+                    rebind_trees.push(t.id);
+                }
+            }
+            for s in &mut l.shapes {
+                let now = s.textures.iter().filter(|i| on(i)).count();
                 if now != s.bound {
                     s.bound = now;
                     rebind.push(s.id);
@@ -171,11 +252,14 @@ impl Scene {
             }
             l.ready = settled;
         }
+        self.update_lod_fades(r);
+        self.update_lod_noise(r);
         r.refresh_lod(rebind);
+        r.refresh_tree_lod(rebind_trees);
         if std::mem::take(&mut self.lod.dirty) {
             let hidden = &self.lod.hidden;
             for (key, l) in &self.lod.resident {
-                let shown = self.lod.shown.contains(key);
+                let shown = self.lod.shown.contains(key) || self.lod.fades.fading_out(*key);
                 for s in &l.shapes {
                     let ranges = if shown {
                         visible_ranges(&s.cells, s.index_count, |c| hidden.contains(&c))
@@ -184,6 +268,9 @@ impl Scene {
                     };
                     r.set_lod_ranges(s.id, ranges);
                 }
+                if let Some(t) = &l.trees {
+                    r.show_tree_lod(t.id, shown);
+                }
             }
         }
         if std::mem::take(&mut self.lod.mask_dirty) {
@@ -191,6 +278,64 @@ impl Scene {
                 mask_centre(&self.lod.hidden),
                 self.lod.hidden.iter().copied(),
             ));
+        }
+    }
+}
+
+impl Scene {
+    /// Applies this update's fades; a block that faded out stops drawing.
+    fn update_lod_fades(&mut self, r: &mut Renderer) {
+        if self.lod.fades.is_empty() {
+            return;
+        }
+        let set = |r: &mut Renderer, l: &ResidentLod, fade: Fade| {
+            for s in &l.shapes {
+                r.set_lod_fade(s.id, fade);
+            }
+            if let Some(t) = &l.trees {
+                r.set_tree_lod_fade(t.id, fade);
+            }
+        };
+        for (key, fade) in self.lod.fades.iter(self.frame) {
+            if let Some(l) = self.lod.resident.get(&key) {
+                set(r, l, fade);
+            }
+        }
+        let mut done = std::mem::take(&mut self.lod.fades_done);
+        self.lod.fades.finish(self.frame, &mut done);
+        for (key, faded_in) in done.drain(..) {
+            if let Some(l) = self.lod.resident.get(&key) {
+                set(r, l, Fade::OPAQUE);
+            }
+            if !faded_in {
+                self.lod.dirty = true;
+            }
+        }
+        self.lod.fades_done = done;
+    }
+
+    /// Keeps the landscape noise bound while any LOD is resident.
+    fn update_lod_noise(&mut self, r: &mut Renderer) {
+        if self.lod.resident.is_empty() {
+            return;
+        }
+        let path = LOD_NOISE_TEXTURE;
+        if r.has_texture(path) {
+            let key = self
+                .lod
+                .noise
+                .get_or_insert_with(|| Res::Texture(path.to_owned()));
+            self.lru.touch(key, self.frame);
+            if r.lod_noise().is_none() {
+                r.set_lod_noise(Some(path));
+            }
+        } else {
+            if r.lod_noise().is_some() {
+                r.set_lod_noise(None);
+            }
+            if matches!(self.textures.get(path), AssetState::Unknown) {
+                self.textures.request(path);
+            }
         }
     }
 }

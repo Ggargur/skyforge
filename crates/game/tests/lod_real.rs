@@ -11,12 +11,15 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
 use sky_game::lod::{LodConfig, LodStream};
 use sky_game::sky::{Sky, SkyClock, open_sky};
 use sky_game::stream::StreamConfig;
 use sky_render::lod::{LodBlock, LodKind, LodSettings, parse_lod};
+use sky_render::lod_trees::{
+    TreeTypes, parse_tree_block, parse_tree_list, tree_atlas_path, tree_list_path,
+};
 use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
 
 const SIZE: (u32, u32) = (1280, 720);
@@ -139,7 +142,11 @@ impl Harness {
             }
             self.scene.update(&mut self.renderer, 64 << 20);
             let lod_done = self.lod.as_ref().is_none_or(LodStream::settled);
-            if self.stream.grid_resident(eye) && self.stream.in_flight() == 0 && lod_done {
+            if self.stream.grid_resident(eye)
+                && self.stream.in_flight() == 0
+                && lod_done
+                && !self.scene.lod_fading()
+            {
                 break;
             }
             assert!(Instant::now() < deadline, "never settled");
@@ -275,6 +282,21 @@ fn object_lod_barely_touches_the_loaded_cells() {
         f.over
     );
     assert!(f.filled > 1_000, "object LOD shows beyond the grid");
+}
+
+/// Tree billboards stand beyond the loaded cells only (the trees of the
+/// loaded cells are drawn as models), so they barely change what those
+/// cells drew.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn tree_lod_only_draws_beyond_the_loaded_cells() {
+    let f = fill_check(Some(LodKind::Trees), "trees");
+    assert!(
+        f.over < 2_000,
+        "{} pixels of tree LOD over loaded cells",
+        f.over
+    );
+    assert!(f.filled > 1_000, "tree LOD shows beyond the grid");
 }
 
 struct Fill {
@@ -415,6 +437,97 @@ fn lod_terrain_heights_match_the_landscape() {
         .flat_map(|s| s.cells.iter().map(|c| c.0))
         .collect();
     assert!(cells.iter().all(|c| b.contains_cell(*c)));
+}
+
+/// Every vanilla Tamriel tree LOD file parses: the type list, each
+/// level-4 `.btt` with its trees in the block and of a listed type.
+/// The trees of a block are the cells' tree references, at the same
+/// position and scale.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn vanilla_tamriel_tree_lod_parses_and_matches_the_references() {
+    let setup = open_worldspace(&data_dir(), None, None, "Tamriel", (5, -3)).expect("open");
+    let vfs = &setup.vfs;
+    let list = parse_tree_list(&vfs.read(&tree_list_path("Tamriel")).expect("lst")).expect("lst");
+    println!("{} tree types", list.len());
+    assert_eq!(list.len(), 34);
+    for t in &list {
+        assert!(t.width > 0.0 && t.height > t.width * 0.5, "{t:?}");
+        // A few rectangles reach a hair past the atlas edge.
+        assert!(
+            t.uv_min.cmpge(Vec2::splat(-0.01)).all() && t.uv_max.cmple(Vec2::splat(1.01)).all()
+        );
+        assert!(t.uv_min.cmplt(t.uv_max).all(), "{t:?}");
+    }
+    let types = TreeTypes::new(&list);
+    assert!(vfs.exists(&tree_atlas_path("Tamriel")));
+    let (mut files, mut trees) = (0, 0);
+    for path in vfs.list("meshes/terrain/tamriel/trees/") {
+        if !path.ends_with(".btt") {
+            continue;
+        }
+        let name = path.rsplit('/').next().expect("name");
+        let parts: Vec<i32> = name
+            .trim_end_matches(".btt")
+            .split('.')
+            .skip(1)
+            .map(|p| p.parse().expect("number"))
+            .collect();
+        assert_eq!(parts[0], 4, "vanilla tree LOD is level 4 only: {path}");
+        let block = LodBlock::new(4, parts[1], parts[2]);
+        let refs = parse_tree_block(&vfs.read(path).expect("read")).expect(path);
+        for r in &refs {
+            assert!(types.get(r.kind).is_some(), "{path}: type {}", r.kind);
+            // A tree is in its reference's cell, which may sit a little
+            // past the cell's edge.
+            let near = r.position.truncate().clamp(
+                block.origin() - Vec2::splat(64.0),
+                block.origin() + Vec2::splat(block.size() + 64.0),
+            );
+            assert_eq!(near, r.position.truncate(), "{path}: {r:?}");
+            assert!(r.scale > 0.0 && r.scale < 10.0, "{path}: {r:?}");
+        }
+        files += 1;
+        trees += refs.len();
+    }
+    println!("{files} blocks, {trees} trees");
+    assert_eq!(files, 329);
+    assert!(trees > 40_000);
+
+    // A forest in the Rift.
+    let block = LodBlock::new(4, 28, -24);
+    let refs =
+        parse_tree_block(&vfs.read(&block.trees_path("Tamriel")).expect("btt")).expect("btt");
+    let mut placed = std::collections::HashMap::new();
+    for x in block.x..block.x + 4 {
+        for y in block.y..block.y + 4 {
+            let Some(cell) = setup.world.exterior(setup.worldspace, x, y).expect("cell") else {
+                continue;
+            };
+            for i in cell.scene.instances {
+                if i.reference.plugin_index() == 0 {
+                    placed.insert(i.reference.local_id(), i);
+                }
+            }
+        }
+    }
+    let (mut found, mut worst) = (0, 0.0f32);
+    for r in &refs {
+        let Some(i) = placed.get(&(r.form_id & 0x00FF_FFFF)) else {
+            continue;
+        };
+        found += 1;
+        assert_eq!(&i.base_type.0, b"TREE", "{:08x}", r.form_id);
+        worst = worst.max((Vec3::from(i.transform.position) - r.position).length());
+        assert!((i.transform.scale - r.scale).abs() < 0.01, "{r:?}");
+    }
+    println!(
+        "block {block:?}: {} trees, {found} found as references, off by up to {worst:.2}",
+        refs.len()
+    );
+    assert!(refs.len() > 500);
+    assert!(found * 10 >= refs.len() * 9, "{found} of {}", refs.len());
+    assert!(worst < 1.0);
 }
 
 /// Terrain LOD normal maps are model space with x, z, y in r, g, b: flat

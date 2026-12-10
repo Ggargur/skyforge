@@ -10,6 +10,7 @@ pub mod grass;
 pub mod instances;
 pub mod lights;
 pub mod lod;
+pub mod lod_trees;
 pub mod material;
 pub mod mesh;
 pub mod model;
@@ -40,7 +41,9 @@ pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};
 pub use water::{WaterLayer, WaterPlane, WaterStyle};
 pub mod gpu;
-pub use gpu::{Gpu, GrassId, GrassStats, LodId, Offscreen, Renderer, TerrainId, WaterId};
+pub use gpu::{
+    Gpu, GrassId, GrassStats, LodId, LodStats, Offscreen, Renderer, TerrainId, TreeLodId, WaterId,
+};
 pub mod scene;
 pub use scene::Scene;
 pub mod residency;

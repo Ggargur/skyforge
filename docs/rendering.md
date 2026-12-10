@@ -175,6 +175,14 @@ turns this off.
 | `lodsettings/<world>.lod` | South-west cell, stride, min and max level |
 | `.btr` | Terrain blocks with a model-space normal map, plus per-cell water quads |
 | `.bto` | Object blocks |
+| `trees/<world>.lst` | Tree types: size and rectangle in the tree atlas |
+| `trees/<world>.4.<x>.<y>.btt` | The trees of a level-4 block: type, position, scale, reference |
+| `textures/terrain/<world>/trees/<world>treelod.dds` | Tree LOD atlas |
+| `textures/terrain/noise.dds` | Landscape noise for terrain LOD |
+
+The `.lst` and `.btt` layouts are in `sky_render::lod_trees`. In vanilla
+Tamriel the trees of the 329 `.btt` files (40 839 trees) are the cells' tree
+references at the same position and scale.
 
 **Level selection.** A quadtree over the LOD grid with the default ini
 distances:
@@ -189,21 +197,52 @@ distances:
 **Streaming.** Blocks load on two worker threads, nearest first, with up to 8
 loads in flight and 48 blocks kept in an LRU cache. Overlapping blocks are
 swapped only once every arriving block is uploaded and its textures are
-resident, so moving never opens a hole or draws two levels on top of each
-other.
+resident, so moving never opens a hole. Dropping the stream (leaving the
+worldspace) does not wait for loads in progress.
+
+**Fades.** A block shown or hidden dissolves over 30 frames (half a second at
+60 fps) with a screen-door dither. Blocks swapped together use complementary
+patterns, so a level change never draws both levels on one pixel and never
+leaves a pixel empty.
+
+**Trees.** Like the original, tree LOD exists only at level 4, so trees show
+as far as level 4 does. Each tree is a quad standing on its position,
+`width × scale` by `height × scale`, turned about z to face the camera and
+cut out of the atlas with an alpha test. The alpha is raised with the mip
+level so distant trees keep their outline. A level-4 block's trees are one
+instanced draw (28 bytes per tree, no vertex buffer). A tree is hidden in
+the vertex shader when the cell under it is loaded, where the model is drawn
+instead.
+
+**Noise.** Terrain LOD multiplies its colour by the noise texture, repeated
+once per cell. The texture is divided by its own mean (its smallest mip), so
+any replacement is neutral on average. The strength (0.35) was set by eye.
+
+**Culling.** LOD shapes and tree blocks outside the view frustum are not
+drawn. `Renderer::lod_stats` reports what the last frame drew.
 
 **Meeting the loaded cells.** LOD hides under the cells drawn at full detail:
-objects and water per cell, terrain per pixel through a 32×32 cell mask.
-Terrain LOD vertices on loaded cells drop 1000 units so the LOD slopes under
-the loaded land's edge.
+objects and water per cell, terrain per pixel through a 32×32 cell mask,
+trees per tree. Terrain LOD vertices on loaded cells drop 1000 units so the
+LOD slopes under the loaded land's edge. Level-4 object shapes without one
+segment per cell (generated LOD may write them so) have their triangles
+regrouped by cell when they load, so they still hide per cell.
+
+**Generated LOD.** xLODGen and DynDOLOD write the same files as loose files,
+and the VFS lets loose files override the archives. A broken file is
+reported as a failure of its block and skipped. A tree of a type missing
+from the `.lst` is left out.
 
 **Inheritance.** A child worldspace that uses its parent's LOD data draws the
 parent's. WhiterunWorld draws Tamriel's.
 
 Cost on an RX 9060 XT at 1280×720: about 0.4 to 0.6 ms more GPU time per
-frame and 270 MB more memory at Tamriel 4,-3.
+frame and 270 MB more memory at Tamriel 4,-3. Tree LOD adds well under 1 MB
+of instances near Whiterun. With frustum culling, the viewer's render time
+over the Whiterun plains went from 3.4 to 2.1 ms with trees on.
 
-Not done: tree LOD, noise, large references, fades (#86).
+Not done: large references (`uLargeRefLODGridSize`), fades between LOD and
+the loaded cells, and a run against real DynDOLOD output (#160).
 
 ## Not done in the renderer
 

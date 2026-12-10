@@ -15,6 +15,8 @@
 //!   same frame. So moving never opens a hole and two levels never draw
 //!   the same ground.
 //! * [`LodStream`] runs both every frame; loads never block the caller.
+//!   A block's `.btr`, `.bto` and `.btt` (tree billboards) load together;
+//!   the scene dissolves swapped blocks into each other.
 //!
 //! LOD under the cells loaded at full detail is hidden: level-4 object
 //! and water segments per cell, terrain per pixel (see
@@ -30,6 +32,9 @@ use std::thread::JoinHandle;
 use glam::{Vec2, Vec3};
 use sky_render::lod::{
     CELL_SIZE, Grid, LodBlock, LodKind, LodMesh, LodSettings, LodWater, merge_water, parse_lod,
+};
+use sky_render::lod_trees::{
+    TreeBillboards, TreeTypes, parse_tree_block, parse_tree_list, tree_atlas_path, tree_list_path,
 };
 use sky_render::{Scene, WaterPlane, WaterStyle};
 use sky_vfs::Vfs;
@@ -209,7 +214,12 @@ impl LodSink for Scene {
 
 /// Scene key of one file of a block.
 pub fn mesh_key(b: LodBlock, kind: LodKind) -> u64 {
-    (b.key() << 1) | u64::from(kind == LodKind::Objects)
+    let k = match kind {
+        LodKind::Terrain => 0,
+        LodKind::Objects => 1,
+        LodKind::Trees => 2,
+    };
+    (b.key() << 2) | k
 }
 
 /// Scene water key of piece `i` of a block's LOD water. The top bit keeps
@@ -273,9 +283,61 @@ pub fn source(
     })
 }
 
-/// Reads and converts a block's `.btr` and `.bto` (whichever exist).
+/// The tree types of `world` (`<world>.lst`); `None` when it has no tree
+/// LOD.
+pub fn tree_types(vfs: &Vfs, world: &str) -> Result<Option<TreeTypes>, String> {
+    let path = tree_list_path(world);
+    if !vfs.exists(&path) {
+        return Ok(None);
+    }
+    let bytes = vfs.read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let list = parse_tree_list(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    Ok(Some(TreeTypes::new(&list)))
+}
+
+/// Reads and converts a block's `.btr`, `.bto` and `.btt` (whichever
+/// exist), reading the tree types for the `.btt` (see [`load_block_with`]).
 pub fn load_block(vfs: &Vfs, world: &str, b: LodBlock) -> LoadedLod {
+    let mut errors = Vec::new();
+    let types = if vfs.exists(&b.trees_path(world)) {
+        tree_types(vfs, world).unwrap_or_else(|e| {
+            errors.push(e);
+            None
+        })
+    } else {
+        None
+    };
+    let mut out = load_block_with(vfs, world, b, types.as_ref());
+    out.errors.extend(errors);
+    out
+}
+
+/// [`load_block`] with the worldspace's tree types already read; without
+/// them the `.btt` is skipped.
+pub fn load_block_with(
+    vfs: &Vfs,
+    world: &str,
+    b: LodBlock,
+    trees: Option<&TreeTypes>,
+) -> LoadedLod {
     let mut out = LoadedLod::default();
+    if let Some(types) = trees {
+        let path = b.trees_path(world);
+        if vfs.exists(&path) {
+            let r = vfs
+                .read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| parse_tree_block(&bytes).map_err(|e| e.to_string()));
+            match r {
+                Ok(refs) => {
+                    if let Some(t) = TreeBillboards::build(&refs, types, &tree_atlas_path(world)) {
+                        out.meshes.push(LodMesh::trees(b, t));
+                    }
+                }
+                Err(e) => out.errors.push(format!("{path}: {e}")),
+            }
+        }
+    }
     for (kind, path) in [
         (LodKind::Terrain, b.terrain_path(world)),
         (LodKind::Objects, b.objects_path(world)),
@@ -359,8 +421,13 @@ impl LodStream {
         threads: usize,
     ) -> LodStream {
         let w = world.to_lowercase();
+        // The tree types are read once; a broken list only loses the trees.
+        let trees = tree_types(&vfs, &w).unwrap_or_else(|e| {
+            eprintln!("lod: {e}");
+            None
+        });
         LodStream::with_loader(&w.clone(), settings, water, cfg, threads, move |b| {
-            load_block(&vfs, &w, b)
+            load_block_with(&vfs, &w, b, trees.as_ref())
         })
     }
 
@@ -493,7 +560,7 @@ impl LodStream {
             let mut water = Vec::new();
             for m in loaded.meshes {
                 water.extend(m.water.iter().copied());
-                if !m.shapes.is_empty() {
+                if !m.is_empty() {
                     let k = mesh_key(b, m.kind);
                     keys.push(k);
                     sink.add_lod(k, m);
@@ -660,11 +727,12 @@ impl LodStream {
 }
 
 impl Drop for LodStream {
+    /// Closes the job queue and detaches the workers: each finishes the
+    /// load it is on, finds the queue closed and exits, so dropping the
+    /// stream (leaving the worldspace) never waits for loads.
     fn drop(&mut self) {
         self.jobs = None;
-        for w in self.workers.drain(..) {
-            let _ = w.join();
-        }
+        self.workers.clear();
     }
 }
 
