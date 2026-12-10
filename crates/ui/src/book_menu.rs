@@ -190,6 +190,69 @@ pub struct BookPages {
     menu: Menu,
     pages: Vec<(usize, usize)>,
     note: bool,
+    loaded: usize,
+}
+
+/// Windows of the book's HTML for the layout to judge pages in, so that
+/// judging one costs about a page and not the whole book.
+///
+/// Level 0 is the text from some offset on, [`WINDOW`] long (longer when
+/// a page asks for more); each level is cut from the next one up, which
+/// is [`WINDOW_STEP`] times as long, and the last from the whole text.
+/// A level is cut again only when the page leaves it, so cutting them
+/// all costs a few times the text's length.
+struct Windows {
+    full: Value,
+    len: usize,
+    /// Per level: its HTML and the text offsets it holds.
+    levels: Vec<Option<(Value, usize, usize)>>,
+}
+
+/// The UTF-16 units in the smallest window: some pages.
+const WINDOW: usize = 2048;
+/// How much longer each window is than the one below it.
+const WINDOW_STEP: usize = 16;
+
+impl Windows {
+    fn new(full: Value, len: usize) -> Windows {
+        let mut levels = 0;
+        let mut size = WINDOW;
+        while size < len {
+            levels += 1;
+            size = size.saturating_mul(WINDOW_STEP);
+        }
+        Windows {
+            full,
+            len,
+            levels: vec![None; levels],
+        }
+    }
+
+    /// A window that holds `s..e`: its HTML and the offset it starts at.
+    fn cover(&mut self, pages: &mut BookPages, s: usize, e: usize) -> (Value, usize) {
+        self.level(pages, 0, s, e)
+    }
+
+    fn level(&mut self, pages: &mut BookPages, k: usize, s: usize, e: usize) -> (Value, usize) {
+        if k >= self.levels.len() {
+            return (self.full.clone(), 0);
+        }
+        if let Some((html, a, b)) = &self.levels[k]
+            && *a <= s
+            && e <= *b
+        {
+            return (html.clone(), *a);
+        }
+        let size = WINDOW
+            .saturating_mul(WINDOW_STEP.saturating_pow(k as u32))
+            .max(2 * (e - s));
+        let end = s.saturating_add(size).min(self.len);
+        let (html, start) = self.level(pages, k + 1, s, end);
+        pages.cut(html, s - start, end - start);
+        let html = pages.menu.get(&format!("{REFERENCE}.htmlText"));
+        self.levels[k] = Some((html.clone(), s, end));
+        (html, s)
+    }
 }
 
 impl BookPages {
@@ -200,6 +263,7 @@ impl BookPages {
             menu,
             pages: Vec::new(),
             note: false,
+            loaded: 0,
         }
     }
 
@@ -220,6 +284,7 @@ impl BookPages {
     /// the pages; returns how many there are.
     pub fn set_text(&mut self, html: &str, note: bool) -> usize {
         self.note = note;
+        self.loaded = 0;
         self.menu.delegate(
             "SetBookText",
             &[Value::String(one_newline(html)), note.into()],
@@ -244,7 +309,8 @@ impl BookPages {
                 Value::String("none".into()),
             );
             self.menu.set(&format!("{REFERENCE}._height"), height);
-            let pages = paginate(&text, |s, e| self.fits(&full, s, e));
+            let mut windows = Windows::new(full.clone(), text.len());
+            let pages = paginate(&text, |s, e| self.fits(&mut windows, s, e));
             self.menu.set(&format!("{REFERENCE}.htmlText"), full);
             pages
         };
@@ -273,10 +339,22 @@ impl BookPages {
         self.pages.len()
     }
 
-    /// Whether the text from `s` to `e` (UTF-16 offsets) fits one page.
-    fn fits(&mut self, full: &Value, s: usize, e: usize) -> bool {
-        self.menu
-            .set(&format!("{REFERENCE}.htmlText"), full.clone());
+    /// Whether the text from `s` to `e` (UTF-16 offsets) fits one page:
+    /// the reference field gets a window of the text around it (see
+    /// [`Windows`]), cut down to the page.
+    fn fits(&mut self, windows: &mut Windows, s: usize, e: usize) -> bool {
+        let (html, start) = windows.cover(self, s, e);
+        self.cut(html, s - start, e - start);
+        number(&self.menu.get(&format!("{REFERENCE}.maxscroll"))).is_none_or(|m| m <= 1.0)
+    }
+
+    /// Puts `html` in the reference field and cuts its text down to
+    /// `s..e` (UTF-16 offsets into it).
+    fn cut(&mut self, html: Value, s: usize, e: usize) {
+        if let Value::String(h) = &html {
+            self.loaded += h.len();
+        }
+        self.menu.set(&format!("{REFERENCE}.htmlText"), html);
         let length = number(&self.menu.get(&format!("{REFERENCE}.length"))).unwrap_or(0.0);
         let replace = format!("{REFERENCE}.replaceText");
         if (e as f64) < length {
@@ -291,7 +369,13 @@ impl BookPages {
                 &[num(0), num(s as f64), Value::String(String::new())],
             );
         }
-        number(&self.menu.get(&format!("{REFERENCE}.maxscroll"))).is_none_or(|m| m <= 1.0)
+    }
+
+    /// The HTML loaded into the reference field while laying out the last
+    /// text, in bytes: the layout's cost, which grows with the text's
+    /// length and not with its square (tests).
+    pub fn layout_cost(&self) -> usize {
+        self.loaded
     }
 
     /// The pages laid out, as UTF-16 offsets into the text.
@@ -427,18 +511,79 @@ pub fn paginate(text: &[u16], mut fits: impl FnMut(usize, usize) -> bool) -> Vec
         e
     };
     let mut pages = Vec::new();
+    let mut hint: usize = 0;
     for (mut s, end) in parts {
         loop {
-            if s >= end || trim(end, s) == s || fits(s, trim(end, s)) {
+            if s >= end || trim(end, s) == s {
                 pages.push((s, end.max(s)));
                 break;
             }
-            // Word ends: positions after whitespace, before `end`.
-            let ends: Vec<usize> = (s + 1..end)
-                .filter(|&b| is_space(text[b - 1]) && !is_space(text[b]))
-                .collect();
-            // The last end that fits (fitting is monotonic in the end).
-            let (mut lo, mut hi) = (0, ends.len());
+            // Where the page may end: after each word (a position after
+            // whitespace, before `end`), then at `end`; found only as
+            // far as the search looks.
+            let mut ends: Vec<usize> = Vec::new();
+            let mut next = s + 1;
+            let mut candidate = |k: usize, ends: &mut Vec<usize>| {
+                while ends.len() <= k && next <= end {
+                    if next == end || (is_space(text[next - 1]) && !is_space(text[next])) {
+                        ends.push(next);
+                    }
+                    next += 1;
+                }
+                ends.get(k).copied()
+            };
+            // The last that fits (fitting is monotonic in the end): from
+            // as many words as the last page took, gallop out until one
+            // does not fit (or in until one does), then search between
+            // the last two tried. A page like the last costs two
+            // judgements, any page about twice the log of its words,
+            // each over at most about twice the page.
+            let (mut lo, mut hi) = (0, 0);
+            let up = match hint.checked_sub(1).map(|k| (k, candidate(k, &mut ends))) {
+                None => true,
+                Some((_, None)) => {
+                    hi = ends.len();
+                    false
+                }
+                Some((k, Some(b))) if fits(s, trim(b, s)) => {
+                    lo = k + 1;
+                    true
+                }
+                Some((k, Some(_))) => {
+                    hi = k;
+                    let mut step = 1;
+                    while hi > 0 {
+                        let probe = hi.saturating_sub(step);
+                        if fits(s, trim(ends[probe], s)) {
+                            lo = probe + 1;
+                            break;
+                        }
+                        hi = probe;
+                        step *= 2;
+                    }
+                    false
+                }
+            };
+            if up {
+                let mut step = 1;
+                loop {
+                    let k = lo + step - 1;
+                    match candidate(k, &mut ends) {
+                        Some(b) if fits(s, trim(b, s)) => {
+                            lo = k + 1;
+                            step *= 2;
+                        }
+                        Some(_) => {
+                            hi = k;
+                            break;
+                        }
+                        None => {
+                            hi = ends.len();
+                            break;
+                        }
+                    }
+                }
+            }
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 if fits(s, trim(ends[mid], s)) {
@@ -447,11 +592,9 @@ pub fn paginate(text: &[u16], mut fits: impl FnMut(usize, usize) -> bool) -> Vec
                     hi = mid;
                 }
             }
-            let e = if lo > 0 {
-                ends[lo - 1]
-            } else {
-                ends.first().copied().unwrap_or(end)
-            };
+            // A word longer than a page gets one to itself.
+            let e = ends[lo.max(1) - 1];
+            hint = lo.max(1);
             pages.push((s, e));
             if e >= end {
                 break;
@@ -517,5 +660,56 @@ mod tests {
     fn a_break_inside_a_line_is_text() {
         let text = "see [pagebreak] here";
         assert_eq!(paginate(&u(text), holds(100)), [(0, text.len())]);
+    }
+
+    #[test]
+    fn a_long_text_costs_a_few_judgements_a_page_each_near_the_page() {
+        // 180K characters of words, 44 (396 characters) to a page: every
+        // judgement looks
+        // at most about two pages past the page's start, and a page
+        // takes a few judgements, however long the text.
+        let words: Vec<String> = (0..20_000).map(|i| format!("w{:07}", i)).collect();
+        let text = u(&words.join(" "));
+        let (mut calls, mut widest) = (0, 0);
+        let pages = paginate(&text, |s, e| {
+            calls += 1;
+            widest = widest.max(e - s);
+            e - s <= 400
+        });
+        assert_eq!(pages.len(), text.len().div_ceil(396), "{:?}", &pages[..3]);
+        assert!(pages[..pages.len() - 1].iter().all(|&(s, e)| e - s == 396));
+        assert!(widest <= 2 * 400 + 16, "{widest}");
+        // Pages alike: two judgements each (the last page's words fit,
+        // one more does not).
+        assert!(calls <= 2 * pages.len() + 16, "{calls}");
+        // The pages cover the text in order with nothing lost.
+        assert_eq!(pages[0].0, 0);
+        assert_eq!(pages.last().unwrap().1, text.len());
+        assert!(pages.windows(2).all(|w| w[0].1 == w[1].0));
+    }
+
+    #[test]
+    fn pages_of_any_length_are_the_longest_that_fit() {
+        // Pages that hold 3 to 40 characters by turns, over words of
+        // varied length: each page is the most words that fit (one word
+        // when none does), whatever the last page took.
+        let words: Vec<String> = (0..400).map(|i| "x".repeat(1 + i * 7 % 11)).collect();
+        let text = u(&words.join(" "));
+        let caps = [3, 40, 9, 25, 4, 33, 12];
+        let cap_at = |s: usize| caps[s % caps.len()];
+        let pages = paginate(&text, |s, e| e - s <= cap_at(s));
+        assert_eq!(pages.last().unwrap().1, text.len());
+        for w in pages.windows(2) {
+            let (s, e) = w[0];
+            assert_eq!(e, w[1].0);
+            let page = String::from_utf16_lossy(&text[s..e]);
+            let fit = page.trim_end().len();
+            let words = page.split_whitespace().count();
+            assert!(fit <= cap_at(s) || words == 1, "{page:?}");
+            // One more word would not fit.
+            let more = String::from_utf16_lossy(&text[s..w[1].1]);
+            let next: Vec<&str> = more.split_whitespace().take(words + 1).collect();
+            assert!(next.join(" ").len() > cap_at(s), "{page:?}");
+        }
     }
 }

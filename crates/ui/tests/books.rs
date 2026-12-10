@@ -92,6 +92,54 @@ fn a_book_is_laid_out_into_pages_the_movie_shows() {
     book.prep_for_close();
 }
 
+/// `paragraphs` paragraphs of a few hundred characters, some in bold.
+fn paragraphs(paragraphs: usize) -> String {
+    (0..paragraphs)
+        .map(|p| {
+            let words: Vec<String> = (0..40 + p % 23).map(|w| format!("p{p}w{w}")).collect();
+            if p % 5 == 0 {
+                format!("<p><b>{}</b></p>", words.join(" "))
+            } else {
+                format!("<p>{}</p>", words.join(" "))
+            }
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_long_book_is_laid_out_in_time_that_grows_with_its_length() {
+    // A short text is judged whole; a long one in windows. The long
+    // one's first pages are the short one's.
+    let mut short = pages();
+    let n = short.set_text(&paragraphs(8), false);
+    assert!(n >= 3, "{:?}", short.pages());
+    let mut long = pages();
+    let pages_40k = long.set_text(&paragraphs(110), false);
+    assert_eq!(long.pages()[..n - 1], short.pages()[..n - 1]);
+    let cost_40k = long.layout_cost();
+    let len_40k = long.pages().last().unwrap().1;
+    assert!(len_40k > 35_000, "{len_40k}");
+
+    // Four times the text: about four times the pages and the cost (it
+    // was sixteen, every judgement loading the whole book).
+    let mut longer = pages();
+    let started = std::time::Instant::now();
+    let pages_160k = longer.set_text(&paragraphs(440), false);
+    let took = started.elapsed();
+    assert!(pages_160k >= 4 * pages_40k - 4, "{pages_160k} {pages_40k}");
+    let cost_160k = longer.layout_cost();
+    assert!(cost_160k < 5 * cost_40k, "{cost_160k} vs {cost_40k}");
+    assert_eq!(
+        longer.pages()[..pages_40k - 1],
+        long.pages()[..pages_40k - 1]
+    );
+    eprintln!("{pages_160k} pages in {took:?}, {cost_160k} bytes loaded");
+    if !cfg!(debug_assertions) {
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_note_is_one_page() {

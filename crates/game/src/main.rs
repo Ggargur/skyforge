@@ -3204,13 +3204,13 @@ impl App {
         if r.pages_dirty {
             r.pages_dirty = false;
             let note = r.view.note;
-            let paper = self.book_paper[usize::from(note)]
+            let vfs = &self.vfs;
+            let paper: &Option<sky_game::books::Rgba> = self.book_paper[usize::from(note)]
                 .get_or_insert_with(|| {
-                    self.vfs.as_ref().and_then(|v| {
+                    vfs.as_ref().and_then(|v| {
                         sky_game::books::load_rgba(v, sky_game::books::paper_texture(note))
                     })
-                })
-                .clone();
+                });
             let shown = if note { 1 } else { 2 };
             for k in 0..shown {
                 let Some(px) = self.ui.as_mut().and_then(|u| u.book_page_rgba(k)) else {

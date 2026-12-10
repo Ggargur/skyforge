@@ -216,3 +216,23 @@ fn a_note_is_one_page_on_the_note_model() {
     assert_eq!(count, 1);
     assert!(!pages[0].trim().is_empty());
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_longest_book_opens_quickly() {
+    let Some(d) = data() else {
+        return;
+    };
+    // The longest text of a book (The Real Barenziah, v5, about 40K
+    // characters) used to take seconds to lay out, all on the frame.
+    let view = find(&d, |v| !v.note && v.text.len() > 35_000);
+    let started = std::time::Instant::now();
+    let (count, pages) = first_pages(&d, &view, 2);
+    let took = started.elapsed();
+    eprintln!("{}: {count} pages in {took:?}", view.name);
+    assert!(count > 50, "{count}");
+    assert!(!pages[1].trim().is_empty(), "{pages:?}");
+    if !cfg!(debug_assertions) {
+        assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+}

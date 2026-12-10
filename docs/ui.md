@@ -87,7 +87,13 @@ lines and every page came out empty. `BookPages` stops that interval and
 lays the pages out itself. The movie's reference field, held at a page's
 height, judges whether a stretch of text fits: it fits when the field does
 not scroll (`maxscroll` 1). A page ends after the last word that fits, or
-where a line starts with `[pagebreak]`. The page tops it gives the movie
+where a line starts with `[pagebreak]`. The search for that word starts
+at as many words as the last page took, and the field gets only a window
+of the text a few pages long (cut from larger windows, the largest from
+the whole book), not the whole book for every try. So laying out a book
+takes time in proportion to its length: The Real Barenziah, v5 (40K
+characters) opens in well under a second, and 160K characters take about
+one. The page tops it gives the movie
 are line numbers into a table of the pages' character offsets. The
 bridge's `getLineOffset` and `getLineIndexAtPoint` read that table, so the
 movie's own `UpdatePages`, `CreateDisplayPage`, `TurnPage` and

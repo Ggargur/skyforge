@@ -257,6 +257,9 @@ impl ItemsView {
         match request.from {
             ReadFrom::Inventory => false,
             ReadFrom::World(r) => matches!(self.pick_up(cx, ui, r), Activated::PickedUp { .. }),
+            // Taking from a person's pockets is a pickpocket's try, not
+            // the book menu's (which is never opened on one).
+            ReadFrom::Container(_) if self.pocket.is_some() => false,
             ReadFrom::Container(c) => self.take(cx, c, request.book, 1) > 0,
         }
     }
@@ -769,12 +772,15 @@ impl ItemsView {
     ) {
         let me = cx.rt.player();
         match e {
-            ItemMenuEvent::Use { id } => {
+            ItemMenuEvent::Use { id, in_container } => {
                 let form = GlobalFormId(id);
                 match self.container.filter(|_| kind == ItemMenuKind::Container) {
+                    // Nothing is read or used from a person's pockets (in
+                    // vanilla the pickpocket menu reads no books either).
+                    _ if in_container && self.pocket.is_some() => {}
                     // A book in the container is read there.
                     Some(c)
-                        if cx.rt.item_count(me, form) == 0
+                        if in_container
                             && cx.rt.item_count(c, form) > 0
                             && cx.world.book_info(form).is_some() =>
                     {
@@ -783,6 +789,8 @@ impl ItemsView {
                             from: ReadFrom::Container(c),
                         });
                     }
+                    // The container's item is not the player's to use.
+                    _ if in_container => {}
                     _ => self.use_item(cx, form),
                 }
             }
@@ -1185,7 +1193,14 @@ mod tests {
         };
         let mut view = ItemsView::default();
         let mut step = ItemsStep::default();
-        let use_it = |id: u32| ItemMenuEvent::Use { id: iid(id).0 };
+        let use_it = |id: u32| ItemMenuEvent::Use {
+            id: iid(id).0,
+            in_container: false,
+        };
+        let use_theirs = |id: u32| ItemMenuEvent::Use {
+            id: iid(id).0,
+            in_container: true,
+        };
         view.menu_event(
             &mut cx,
             None,
@@ -1201,12 +1216,27 @@ mod tests {
         // In the container menu, the chest's skill book.
         view.container = Some(chest);
         let kind = ItemMenuKind::Container;
-        view.menu_event(&mut cx, None, kind, use_it(SKILL_BOOK), &mut step);
+        view.menu_event(&mut cx, None, kind, use_theirs(SKILL_BOOK), &mut step);
         let there = BookRequest {
             book: iid(SKILL_BOOK),
             from: ReadFrom::Container(chest),
         };
         assert_eq!(view.take_book_requests(), [there]);
+        // The chest's copy of a book the player carries too is read from
+        // the chest; the player's from the inventory.
+        cx.rt.add_item(chest, iid(BOOK), 1);
+        view.menu_event(&mut cx, None, kind, use_theirs(BOOK), &mut step);
+        view.menu_event(&mut cx, None, kind, use_it(BOOK), &mut step);
+        assert_eq!(
+            view.take_book_requests(),
+            [
+                BookRequest {
+                    book: iid(BOOK),
+                    from: ReadFrom::Container(chest),
+                },
+                inventory
+            ]
+        );
         // A carried book has no Take; the chest's goes to the player and
         // is read with it.
         assert!(!view.take_book(&mut cx, None, inventory));
@@ -1221,5 +1251,47 @@ mod tests {
             Activated::Reading { book: iid(POTION) }
         );
         assert_eq!(view.take_book_requests().len(), 1);
+    }
+
+    /// The pickpocket menu reads no book: its Take is the pickpocket's
+    /// try, never the book menu's.
+    #[test]
+    fn a_pocketed_book_is_not_read_or_taken_past_the_pickpocket_roll() {
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let mut rt = Runtime::new(world.clone(), MemorySource::default(), MemoryLog::default());
+        let me = rt.player();
+        let npc = iid(ROOM_NPC);
+        rt.add_item(npc, iid(SKILL_BOOK), 1);
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        let mut view = ItemsView::default();
+        assert!(view.open_pickpocket(&mut cx, None, npc, &[]));
+        let mut step = ItemsStep::default();
+        view.menu_event(
+            &mut cx,
+            None,
+            ItemMenuKind::Container,
+            ItemMenuEvent::Use {
+                id: iid(SKILL_BOOK).0,
+                in_container: true,
+            },
+            &mut step,
+        );
+        assert_eq!(view.take_book_requests(), []);
+        // Nor does a request made up anyway take it.
+        let from_pocket = BookRequest {
+            book: iid(SKILL_BOOK),
+            from: ReadFrom::Container(npc),
+        };
+        assert!(!view.take_book(&mut cx, None, from_pocket));
+        assert_eq!(cx.rt.item_count(me, iid(SKILL_BOOK)), 0);
+        assert_eq!(cx.rt.item_count(npc, iid(SKILL_BOOK)), 1);
+        assert!(!cx.rt.is_book_read(iid(SKILL_BOOK)));
+        assert_eq!(step.caught, None);
     }
 }

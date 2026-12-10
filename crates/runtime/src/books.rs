@@ -186,12 +186,13 @@ impl crate::runtime::Runtime {
     ) -> BookRead {
         let (read, item_ref, player) = {
             let mut st = lock(&self.shared);
-            let read = st.read_book(reader, book, from);
+            // Before the read: a tome that teaches is used up by it.
             let item_ref = match from {
                 ReadFrom::World(r) => Some(r),
                 ReadFrom::Inventory => st.held_ref(reader, book),
                 ReadFrom::Container(c) => st.held_ref(c, book),
             };
+            let read = st.read_book(reader, book, from);
             (read, item_ref, st.player)
         };
         if reader != player {
