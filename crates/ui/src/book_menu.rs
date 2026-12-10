@@ -200,7 +200,8 @@ pub struct BookPages {
 /// a page asks for more); each level is cut from the next one up, which
 /// is [`WINDOW_STEP`] times as long, and the last from the whole text.
 /// A level is cut again only when the page leaves it, so cutting them
-/// all costs a few times the text's length.
+/// all costs a few times the text's length. A window's text is the
+/// book's from its start on (see [`BookPages::html`]).
 struct Windows {
     full: Value,
     len: usize,
@@ -214,10 +215,12 @@ const WINDOW: usize = 2048;
 const WINDOW_STEP: usize = 16;
 
 impl Windows {
-    fn new(full: Value, len: usize) -> Windows {
+    /// Windows of `full`, `len` long; none (every page judged on the
+    /// whole text) unless `windowed`.
+    fn new(full: Value, len: usize, windowed: bool) -> Windows {
         let mut levels = 0;
         let mut size = WINDOW;
-        while size < len {
+        while windowed && size < len {
             levels += 1;
             size = size.saturating_mul(WINDOW_STEP);
         }
@@ -249,10 +252,31 @@ impl Windows {
         let end = s.saturating_add(size).min(self.len);
         let (html, start) = self.level(pages, k + 1, s, end);
         pages.cut(html, s - start, end - start);
-        let html = pages.menu.get(&format!("{REFERENCE}.htmlText"));
+        let html = pages.html();
         self.levels[k] = Some((html.clone(), s, end));
         (html, s)
     }
+}
+
+/// `html` as read back from a text field, less the space Ruffle writes
+/// after each `<IMG>` tag. The image is one character of the field's
+/// text (a space) and its tag makes it anew when the HTML is read in,
+/// but the getter writes that character out too, so the text read back
+/// in would have one space more per image each time.
+fn without_image_spaces(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find("<IMG ") {
+        let Some(close) = rest[i..].find('>') else {
+            break;
+        };
+        let after = i + close + 1;
+        out.push_str(&rest[..after]);
+        rest = &rest[after..];
+        rest = rest.strip_prefix(' ').unwrap_or(rest);
+    }
+    out.push_str(rest);
+    out
 }
 
 impl BookPages {
@@ -294,25 +318,16 @@ impl BookPages {
         self.menu.invoke("_global.clearInterval", &[interval]);
         self.menu.set(&format!("{PAGES}.iPaginationIndex"), num(-1));
 
-        let text = match self.menu.get(&format!("{REFERENCE}.text")) {
-            Value::String(s) => s,
-            _ => String::new(),
-        };
-        let text: Vec<u16> = text.encode_utf16().collect();
         self.pages = if note {
-            vec![(0, text.len())]
+            vec![(0, self.text().len())]
         } else {
-            let full = self.menu.get(&format!("{REFERENCE}.htmlText"));
             let height = self.menu.get(&format!("{PAGES}.iMaxPageHeight"));
             self.menu.set(
                 &format!("{REFERENCE}.autoSize"),
                 Value::String("none".into()),
             );
             self.menu.set(&format!("{REFERENCE}._height"), height);
-            let mut windows = Windows::new(full.clone(), text.len());
-            let pages = paginate(&text, |s, e| self.fits(&mut windows, s, e));
-            self.menu.set(&format!("{REFERENCE}.htmlText"), full);
-            pages
+            self.layout(true)
         };
 
         let info = (0..self.pages.len())
@@ -339,6 +354,40 @@ impl BookPages {
         self.pages.len()
     }
 
+    /// The reference field's text, UTF-16.
+    fn text(&mut self) -> Vec<u16> {
+        match self.menu.get(&format!("{REFERENCE}.text")) {
+            Value::String(s) => s.encode_utf16().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The pages of the text in the reference field (held at a page's
+    /// height), judged in windows of it or on all of it; the field keeps
+    /// the text.
+    fn layout(&mut self, windowed: bool) -> Vec<(usize, usize)> {
+        // The text as the windows give it: the HTML read back (which ends
+        // its last paragraph, `\r`, where the book's text may not).
+        let full = self.html();
+        self.menu
+            .set(&format!("{REFERENCE}.htmlText"), full.clone());
+        let text = self.text();
+        let mut windows = Windows::new(full.clone(), text.len(), windowed);
+        let pages = paginate(&text, |s, e| self.fits(&mut windows, s, e));
+        self.menu.set(&format!("{REFERENCE}.htmlText"), full);
+        pages
+    }
+
+    /// The book's pages judged each on the whole text, as the layout did
+    /// before it judged them in windows (tests: the pages it gives must
+    /// be these).
+    pub fn whole_text_pages(&mut self) -> Vec<(usize, usize)> {
+        if self.note {
+            return self.pages.clone();
+        }
+        self.layout(false)
+    }
+
     /// Whether the text from `s` to `e` (UTF-16 offsets) fits one page:
     /// the reference field gets a window of the text around it (see
     /// [`Windows`]), cut down to the page.
@@ -351,10 +400,7 @@ impl BookPages {
     /// Puts `html` in the reference field and cuts its text down to
     /// `s..e` (UTF-16 offsets into it).
     fn cut(&mut self, html: Value, s: usize, e: usize) {
-        if let Value::String(h) = &html {
-            self.loaded += h.len();
-        }
-        self.menu.set(&format!("{REFERENCE}.htmlText"), html);
+        self.load(html);
         let length = number(&self.menu.get(&format!("{REFERENCE}.length"))).unwrap_or(0.0);
         let replace = format!("{REFERENCE}.replaceText");
         if (e as f64) < length {
@@ -369,6 +415,23 @@ impl BookPages {
                 &[num(0), num(s as f64), Value::String(String::new())],
             );
         }
+    }
+
+    /// The reference field's HTML, which gives its text back when put in
+    /// a field (see [`without_image_spaces`]).
+    fn html(&mut self) -> Value {
+        match self.menu.get(&format!("{REFERENCE}.htmlText")) {
+            Value::String(h) => Value::String(without_image_spaces(&h)),
+            v => v,
+        }
+    }
+
+    /// Puts `html` in the reference field.
+    fn load(&mut self, html: Value) {
+        if let Value::String(h) = &html {
+            self.loaded += h.len();
+        }
+        self.menu.set(&format!("{REFERENCE}.htmlText"), html);
     }
 
     /// The HTML loaded into the reference field while laying out the last
@@ -711,5 +774,17 @@ mod tests {
             let next: Vec<&str> = more.split_whitespace().take(words + 1).collect();
             assert!(next.join(" ").len() > cap_at(s), "{page:?}");
         }
+    }
+
+    #[test]
+    fn the_space_after_an_image_tag_read_back_is_dropped() {
+        let read = "<P>ab<FONT SIZE=\"2\"><IMG SRC=\"img://a.png\">  </FONT>cd \
+                    <IMG SRC=\"img://b.png\"></P>";
+        assert_eq!(
+            without_image_spaces(read),
+            "<P>ab<FONT SIZE=\"2\"><IMG SRC=\"img://a.png\"> </FONT>cd \
+             <IMG SRC=\"img://b.png\"></P>"
+        );
+        assert_eq!(without_image_spaces("<P>a  b</P>"), "<P>a  b</P>");
     }
 }

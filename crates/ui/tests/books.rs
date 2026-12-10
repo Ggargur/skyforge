@@ -92,15 +92,20 @@ fn a_book_is_laid_out_into_pages_the_movie_shows() {
     book.prep_for_close();
 }
 
-/// `paragraphs` paragraphs of a few hundred characters, some in bold.
+/// `paragraphs` paragraphs of a few hundred characters, some in bold,
+/// some opening on an illuminated letter as the game's books do.
 fn paragraphs(paragraphs: usize) -> String {
     (0..paragraphs)
         .map(|p| {
             let words: Vec<String> = (0..40 + p % 23).map(|w| format!("p{p}w{w}")).collect();
-            if p % 5 == 0 {
-                format!("<p><b>{}</b></p>", words.join(" "))
-            } else {
-                format!("<p>{}</p>", words.join(" "))
+            let words = words.join(" ");
+            match p % 5 {
+                0 => format!("<p><b>{words}</b></p>"),
+                2 => format!(
+                    "<p><img src='img://Textures/Interface/Books/Illuminated_Letters/A_letter.png'>\
+                     <font size='22'>{words}</font></p>"
+                ),
+                _ => format!("<p>{words}</p>"),
             }
         })
         .collect()
@@ -108,15 +113,27 @@ fn paragraphs(paragraphs: usize) -> String {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
+fn a_book_judged_in_windows_is_laid_out_as_on_the_whole_text() {
+    // Several windows' worth of text, with images: each page as it
+    // fits on the whole text (the windows once judged a page an image
+    // off, a space Ruffle writes back after each).
+    let mut book = pages();
+    let n = book.set_text(&paragraphs(30), false);
+    assert!(
+        book.pages().last().unwrap().1 > 4 * 2048,
+        "{:?}",
+        book.pages()
+    );
+    assert!(n > 10, "{n}");
+    let windowed = book.pages().to_vec();
+    assert_eq!(windowed, book.whole_text_pages());
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
 fn a_long_book_is_laid_out_in_time_that_grows_with_its_length() {
-    // A short text is judged whole; a long one in windows. The long
-    // one's first pages are the short one's.
-    let mut short = pages();
-    let n = short.set_text(&paragraphs(8), false);
-    assert!(n >= 3, "{:?}", short.pages());
     let mut long = pages();
     let pages_40k = long.set_text(&paragraphs(110), false);
-    assert_eq!(long.pages()[..n - 1], short.pages()[..n - 1]);
     let cost_40k = long.layout_cost();
     let len_40k = long.pages().last().unwrap().1;
     assert!(len_40k > 35_000, "{len_40k}");

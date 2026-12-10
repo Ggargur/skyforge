@@ -236,3 +236,29 @@ fn the_longest_book_opens_quickly() {
         assert!(took < Duration::from_secs(2), "{took:?}");
     }
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn illustrated_books_are_laid_out_as_judged_on_the_whole_text() {
+    let Some(d) = data() else {
+        return;
+    };
+    // Books with illuminated letters (`<IMG>`), which the windows once
+    // judged off by a space a letter: their pages, some clipped.
+    for id in [
+        0x1ACC8, 0x1ACE3, 0x1ACE4, 0x1ACE5, 0x1AF94, 0x1AFC8, 0x1B22B, 0xB7736,
+    ] {
+        let view = book_view(&d.world, Some(&d.names), GlobalFormId(id)).expect("book");
+        assert!(
+            view.text.contains("<IMG") || view.text.contains("<img"),
+            "{id:#x}"
+        );
+        let mut ui = layer(&d);
+        ui.open_book(&view.text, view.note, None)
+            .expect("book menu");
+        let pages = ui.book_pages().expect("pages");
+        let windowed = pages.pages().to_vec();
+        assert_eq!(windowed, pages.whole_text_pages(), "{id:#x} {}", view.name);
+        ui.close_book();
+    }
+}
