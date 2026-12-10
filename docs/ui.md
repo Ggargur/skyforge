@@ -200,7 +200,7 @@ Ruffle is not on crates.io. It is pinned to a git revision in
   and only the placeholder layout shows (#155). The bold-font gap of #150
   cannot be checked on it until it runs.
 - In books: pictures (`<img>`), and the mouse buttons the bar shows for
-  turning pages.
+  turning pages (#164).
 - Button art for the activate prompt.
 - Translation of text a movie builds from parts after a `$` key (a key
   must start the string set).

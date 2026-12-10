@@ -363,7 +363,7 @@ Section `BOOK` (version 1) holds the books the player has read.
   ([Crafting](crafting.md)).
 - Book follow-ups: the pictures some books show (`<img>`, which Ruffle
   does not lay out), mouse buttons for turning pages, and the page shapes
-  showing the turning page's own text during a turn.
+  showing the turning page's own text during a turn (#164).
 - Torches and scrolls from the menu.
 - Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
