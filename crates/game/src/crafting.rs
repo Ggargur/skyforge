@@ -19,15 +19,15 @@
 //! [`MadeRecords`] reads an item enchanted at play as its base with the
 //! enchantment and charge made, and adds an improved item's bonus to
 //! its damage or armor rating (rounded to the nearest for a weapon, up
-//! for armor, as UESP says the game shows them).
+//! for armor, as UESP says the game shows them). A stack's best item is
+//! the one worn; with one of a weapon in each hand, the left holds the
+//! second best.
 //!
 //! # Workbenches
 //!
 //! A furniture whose `WBDT` names a bench type is a workbench
-//! ([`Bench`]); its keywords pick the recipes.
-//! TODO(#155): the vanilla `CraftingMenu` movie does not start under
-//! the Flash player (its classes are not defined), so activating a
-//! bench says so instead of opening it.
+//! ([`Bench`]); its keywords pick the recipes. Using one opens the
+//! crafting menu ([`crate::crafting_menu`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -316,12 +316,19 @@ pub struct MadeRecords<'a, D: ?Sized> {
     db: &'a D,
     items: HashMap<GlobalFormId, CreatedItem>,
     tempered: BTreeMap<GlobalFormId, u16>,
+    /// The second best of each stack (0: not improved).
+    second: BTreeMap<GlobalFormId, u16>,
 }
 
 impl<'a, D: ActorRecords + ?Sized> MadeRecords<'a, D> {
     /// `db` with `rt`'s made items and `holder`'s improvements.
     pub fn new(db: &'a D, rt: &Runtime, holder: GlobalFormId) -> MadeRecords<'a, D> {
-        MadeRecords::of(db, rt.created_items(), rt.inventory(holder).tempered)
+        let tempered = rt.inventory(holder).tempered;
+        let second = tempered
+            .keys()
+            .map(|&f| (f, rt.tempered(holder, f).get(1).copied().unwrap_or(0)))
+            .collect();
+        MadeRecords::of(db, rt.created_items(), tempered).with_second(second)
     }
 
     /// `db` with the items made and the quality of each form improved.
@@ -334,17 +341,21 @@ impl<'a, D: ActorRecords + ?Sized> MadeRecords<'a, D> {
             db,
             items: items.into_iter().map(|i| (i.id, i)).collect(),
             tempered,
+            second: BTreeMap::new(),
         }
     }
-}
 
-impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
-    fn form(&self, id: GlobalFormId) -> Option<Form> {
+    /// With the quality of the second best item of each stack (what
+    /// the left hand holds when both hold one of it).
+    pub fn with_second(mut self, second: BTreeMap<GlobalFormId, u16>) -> Self {
+        self.second = second;
+        self
+    }
+
+    /// `id` made and improved to quality `q`.
+    fn made_form(&self, id: GlobalFormId, q: u16) -> Option<Form> {
         let made = self.items.get(&id);
         let mut f = self.db.form(made.map_or(id, |m| m.base))?;
-        // TODO(#155): the stack's best improvement, for each hand; with
-        // two of one weapon held, the left hand's is the second best.
-        let q = self.tempered.get(&id).copied().unwrap_or(0);
         match &mut f {
             Form::Weapon(w) => {
                 if let Some(m) = made {
@@ -363,6 +374,19 @@ impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
             _ => {}
         }
         Some(f)
+    }
+}
+
+impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
+    /// The stack's best: the one worn, or held in the right hand.
+    fn form(&self, id: GlobalFormId) -> Option<Form> {
+        self.made_form(id, self.tempered.get(&id).copied().unwrap_or(0))
+    }
+
+    /// The stack's second best: held in the left hand when both hands
+    /// hold one.
+    fn second_of_stack(&self, id: GlobalFormId) -> Option<Form> {
+        self.made_form(id, self.second.get(&id).copied().unwrap_or(0))
     }
 
     fn exists(&self, path: &str) -> bool {
@@ -458,5 +482,42 @@ mod tests {
         };
         assert_eq!((w.enchantment, w.charge, w.damage), (Some(ENCH), 1500, 7));
         assert!(r.form(GlobalFormId(9)).is_none());
+    }
+
+    /// Two of one sword, a Legendary one and a Fine one, held one in each
+    /// hand: the right hand holds the best, the left the second best.
+    #[test]
+    fn with_a_sword_in_each_hand_the_left_holds_the_second_best() {
+        use sky_runtime::inventory::Inventory;
+        use sky_world::actors::WeaponInfo;
+        const SWORD: GlobalFormId = GlobalFormId(1);
+        let db = Db(HashMap::from([(
+            SWORD,
+            Form::Weapon(WeaponInfo {
+                animation_type: 1,
+                damage: 7,
+                ..WeaponInfo::default()
+            }),
+        )]));
+        let r = MadeRecords::of(&db, Vec::new(), BTreeMap::from([(SWORD, 6)]))
+            .with_second(BTreeMap::from([(SWORD, 1)]));
+        let inv = Inventory {
+            items: BTreeMap::from([(SWORD, 2)]),
+            equipped: [SWORD].into_iter().collect(),
+            stolen: Default::default(),
+            tempered: BTreeMap::from([(SWORD, 6)]),
+            hands: [Some(SWORD), Some(SWORD)],
+        };
+        let g = crate::inventory::gear_of(&r, &inv);
+        // A weapon gets half of 3.6 × quality − 1.6: 10 at Legendary, 1
+        // at Fine.
+        assert_eq!(g.weapon.map(|w| w.info.damage), Some(17));
+        assert_eq!(g.left.map(|w| w.info.damage), Some(8));
+        // One in hand, the other carried: the one held is the best.
+        let mut one = inv.clone();
+        one.hands = [None, Some(SWORD)];
+        let g = crate::inventory::gear_of(&r, &one);
+        assert_eq!(g.weapon.map(|w| w.info.damage), Some(17));
+        assert!(g.left.is_none());
     }
 }

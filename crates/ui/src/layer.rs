@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use ruffle_render::backend::RenderBackend;
 
 use crate::book_menu::{BookEvent, BookMenu, BookPages, PAGE_PIXELS};
+use crate::crafting_menu::{CraftingEvent, CraftingMenu};
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
@@ -36,6 +37,7 @@ const BARTER: &str = "interface/bartermenu.swf";
 const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 const BOOK_BAR: &str = "interface/bookmenu.swf";
 const BOOK_PAGES: &str = "interface/book.swf";
+const CRAFTING: &str = crate::crafting_menu::PATH;
 /// The item menus, in the order they are looked at.
 const ITEM_MENUS: [ItemMenuKind; 3] = [
     ItemMenuKind::Inventory,
@@ -96,6 +98,7 @@ pub struct UiLayer {
     barter: Option<Slot<ItemMenu>>,
     lockpicking: Option<Slot<LockpickingMenu>>,
     book: Option<Slot<BookMenu>>,
+    crafting: Option<Slot<CraftingMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     gpu: Option<(UiGpu, UiCompositor)>,
@@ -128,6 +131,7 @@ impl UiLayer {
             barter: None,
             lockpicking: None,
             book: None,
+            crafting: None,
             pages: None,
             gpu,
             times: Default::default(),
@@ -179,7 +183,30 @@ impl UiLayer {
             origin,
             warned: false,
         });
+        layer.crafting = layer.open(CRAFTING).map(|(menu, texture, origin)| Slot {
+            item: CraftingMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
         layer
+    }
+
+    /// The crafting menu, when it loaded.
+    pub fn crafting(&mut self) -> Option<&mut CraftingMenu> {
+        self.crafting.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the crafting menu is up.
+    pub fn crafting_open(&self) -> bool {
+        self.crafting.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the crafting menu since the last take.
+    pub fn take_crafting_events(&mut self) -> Vec<CraftingEvent> {
+        self.crafting()
+            .map(CraftingMenu::take_events)
+            .unwrap_or_default()
     }
 
     /// The lockpicking menu, when it loaded.
@@ -375,6 +402,7 @@ impl UiLayer {
             || self.open_item_menu().is_some()
             || self.lockpicking_open()
             || self.book_open()
+            || self.crafting_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -417,6 +445,10 @@ impl UiLayer {
             if let Some(l) = self.lockpicking() {
                 l.key(key, down);
             }
+        } else if self.crafting_open() {
+            if let Some(c) = self.crafting() {
+                c.key(key, down);
+            }
         } else if let Some(kind) = self.open_item_menu() {
             if let Some(m) = self.item_menu(kind) {
                 m.key(key, down);
@@ -434,6 +466,10 @@ impl UiLayer {
         if self.message_open() {
             if let Some(b) = self.message_box() {
                 b.mouse(m);
+            }
+        } else if self.crafting_open() {
+            if let Some(c) = self.crafting() {
+                c.mouse(m);
             }
         } else if let Some(kind) = self.open_item_menu() {
             if let Some(i) = self.item_menu(kind) {
@@ -467,6 +503,9 @@ impl UiLayer {
         if let Some(b) = self.book.as_mut() {
             b.item.menu_mut().resize(width, height);
         }
+        if let Some(c) = self.crafting() {
+            c.menu_mut().resize(width, height);
+        }
     }
 
     /// Advances the menus by `dt` with the game's `state`.
@@ -496,6 +535,9 @@ impl UiLayer {
         if let Some((p, _)) = self.pages.as_mut() {
             p.update(dt);
         }
+        if let Some(c) = self.crafting() {
+            c.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -503,15 +545,21 @@ impl UiLayer {
     /// Draws the menus over `view` (the frame the game just drew).
     pub fn render(&mut self, view: &wgpu::TextureView) {
         let t = Instant::now();
-        // The lockpicking menu and the book menu stand for the HUD while
-        // they are up; the book hides the item menu it was read from.
+        // The lockpicking menu, the book menu and the crafting menu stand
+        // for the HUD while they are up; the book hides the item menu it
+        // was read from.
         let picking = self.lockpicking_open();
         let reading = self.book_open();
+        let crafting = self.crafting_open();
         if !picking
             && !reading
+            && !crafting
             && let Some(h) = self.hud()
         {
             h.menu_mut().render();
+        }
+        if let Some(c) = self.crafting() {
+            c.render();
         }
         if let Some(l) = self.lockpicking() {
             l.render();
@@ -537,6 +585,8 @@ impl UiLayer {
             let mut menus: Vec<&UiTexture> = Vec::new();
             let shown = if picking {
                 self.lockpicking.as_ref().and_then(|s| s.texture.as_ref())
+            } else if crafting {
+                self.crafting.as_ref().and_then(|s| s.texture.as_ref())
             } else if reading {
                 self.book.as_ref().and_then(|s| s.texture.as_ref())
             } else {

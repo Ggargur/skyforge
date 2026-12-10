@@ -21,11 +21,14 @@
 //!   game's models).
 //! - [`book_menu`]: the book menu's bar and its pages (the book is the
 //!   game's model).
+//! - [`crafting_menu`]: the crafting menu of the forge, grindstone,
+//!   workbench, alchemy lab and arcane enchanter.
 //! - [`layer`]: all three over a game frame, with input routing and timing.
 
 pub mod assets;
 pub mod book_menu;
 pub mod bridge;
+pub mod crafting_menu;
 pub mod dialogue_menu;
 pub mod fonts;
 pub mod gpu;
@@ -40,6 +43,10 @@ pub mod translations;
 
 pub use assets::UiAssets;
 pub use book_menu::{BookEvent, BookMenu, BookPages};
+pub use crafting_menu::{
+    CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
+    CraftingView, Requirement,
+};
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};

@@ -13,7 +13,8 @@ game side (`sky-game::crafting`) does four things:
 - finds the workbenches;
 - tells the player what happened.
 
-The vanilla crafting menu does not run yet (#155).
+At a bench the game opens the vanilla crafting menu (`sky-game::crafting_menu`
+fills it, `sky-ui::crafting_menu` plays it; see [UI](ui.md#crafting-menu)).
 
 Sources:
 
@@ -39,8 +40,48 @@ including its damage or armor bonus and the higher value. A made potion is
 named after its main effect ("Potion of Fortify Health"). A soul gem that holds
 a trapped soul shows the soul ("Grand Soul Gem (Petty)").
 
-Activating a forge, grindstone, workbench, alchemy lab or enchanter logs the
-bench type and its keywords; the crafting menu is #155.
+Activating a forge, tanning rack, smelter, grindstone, workbench, alchemy lab
+or arcane enchanter opens the crafting menu. `--craft <ref>` (a placed bench's
+form id in hex) uses one once the scripts and menus are up, after `--give`:
+
+```sh
+skyforge-viewer --data <Data> --worldspace WhiterunWorld --at 4 -3 \
+  --give IngotIron:4 --give LeatherStrips:2 --craft C430A
+skyforge-viewer --data <Data> --cell WhiterunArcadiasCauldron \
+  --give Wheat:2 --give MountainFlower01Blue:2 --craft C6E45
+```
+
+(`C430A` is the forge outside Warmaiden's, `C6E45` the alchemy lab of
+Arcadia's Cauldron.)
+
+## The menu
+
+What each bench lists, in the menu's categories:
+
+- **Forge, tanning rack, smelter**: the recipes of the bench's keywords
+  whose conditions pass, under their material (IRON, STEEL, LEATHER and so
+  on, from the made item's material keyword; the rest under MISC). A
+  recipe the player lacks parts for is greyed. The card shows the item
+  made, and the line under it the parts and how many the player has.
+  E makes it.
+- **Grindstone, workbench**: the player's weapons (or armor) the bench
+  improves. The card shows the item at the quality it would reach, and the
+  line the temper recipe's parts. E improves it; when it cannot be, the HUD
+  says why (`sLackRequiredToImprove`, `sLackRequiredSkillToImprove`,
+  `sLackRequiredPerkToImproveMagical`).
+- **Alchemy lab**: the ingredients carried, under each effect the player
+  knows of them (the first category, `sIngredients`, holds all). The card
+  shows the effects known, the rest as unknown. E picks up to three, and
+  the card shows the potion they make; R mixes it.
+- **Arcane enchanter**: four categories, `sDisenchant`, `sItem`,
+  `sEnchantment` and `sSoulGem`. E on an item to disenchant destroys it
+  and teaches its enchantment; E on an item, a known enchantment (up to
+  two with Extra Effect) and a filled gem picks them, and the card shows
+  the item they make; R enchants it at full power.
+
+The titles, descriptions and button labels are the game settings
+(`sCraft`, `sSmithingMenuDescription`, `sCreate`, `sImprovement`, `sCraft`
+and so on); the skill meter on the bar is the bench's skill.
 
 ## Records
 
@@ -99,7 +140,8 @@ one entry per improved item, best first:
 - The items not improved leave a stack first: when taken, sold, dropped or
   moved to a container.
 - After those, the worst improved ones leave, and their quality goes with them.
-- The best one is the one worn, and the one the menus show.
+- The best one is the one worn, and the one the menus show. With the same
+  weapon in both hands, the left hand holds the second best.
 
 ## Alchemy
 
@@ -269,11 +311,16 @@ is left.
 - The black soul gem is identified by its editor id, not a `DATA` flag. A
   creature's soul goes to a black gem only when no other fits.
 - The value of an enchanted item.
+- In the crafting menu: the forge's category names and order (the
+  materials, then MISC), and the grindstone's E label (`sImprovement`,
+  "Improvement").
 
-## Not done (#155)
+## Not done (#173)
 
-- The vanilla `CraftingMenu` movie: its classes are not defined under Ruffle.
-  So there is no menu at the benches, no naming, and no picking a gem.
+- In the crafting menu: naming an enchanted item, the 3D preview, the power
+  slider of weapon enchantments, and the confirmation boxes (disenchanting,
+  leaving with picks).
+- The furniture's animation at a bench: the menu opens at once.
 - Recharging from the inventory menu.
 - An NPC's improved gear (only the player's is read).
 - The `sSoulGemTooSmall` notification.
@@ -287,4 +334,6 @@ cargo test -p sky-save crafting
 cargo test -p sky-game crafting
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test crafting_real -- --ignored --nocapture
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test crafting_real -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test crafting_menu_real -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --release --test crafting_menu -- --ignored --nocapture
 ```

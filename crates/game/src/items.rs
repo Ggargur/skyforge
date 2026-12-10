@@ -120,7 +120,7 @@ impl ItemCatalog {
 /// ("Iron Sword (Fine)") and its damage or armor rating with the bonus
 /// ([`crate::crafting::MadeRecords`]); for a soul gem, `q` is the soul
 /// trapped in it ("Grand Soul Gem (Petty)").
-fn improved(
+pub(crate) fn improved(
     world: &World<'_>,
     texts: &crate::crafting::CraftTexts,
     form: GlobalFormId,

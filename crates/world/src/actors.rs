@@ -438,6 +438,13 @@ pub trait ActorRecords {
     /// type, or undecodable.
     fn form(&self, id: GlobalFormId) -> Option<Form>;
 
+    /// `id` as the second of a stack: the left hand's when both hands
+    /// hold one of it. Items of one form may differ (crafting improves
+    /// them one at a time); by default they do not.
+    fn second_of_stack(&self, id: GlobalFormId) -> Option<Form> {
+        self.form(id)
+    }
+
     /// Whether the asset `path` (normalised) exists; used to tell NPCs with
     /// a FaceGen head from those without. Without a way to know, every
     /// path exists.
@@ -1225,7 +1232,7 @@ impl World<'_> {
     }
 
     /// The `EDID` of the winning record `id`.
-    fn edid_of(&self, id: GlobalFormId) -> Option<String> {
+    pub fn edid_of(&self, id: GlobalFormId) -> Option<String> {
         self.with_record(id, |_, body| {
             sky_esp::Subrecords::new(body.data())
                 .map_while(Result::ok)

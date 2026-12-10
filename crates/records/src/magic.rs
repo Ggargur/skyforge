@@ -256,7 +256,8 @@ pub struct Mgef<'a> {
     pub keywords: Keywords,
     pub data: Option<MagicEffectData>,
     /// `DNAM`: the description, with `<mag>`, `<dur>` and `<area>` to
-    /// fill in.
+    /// fill in. Localized plugins keep it in `STRINGS` (checked against
+    /// Skyrim.esm), not `DLSTRINGS` as `DESC`.
     pub description: Option<LString<'a>>,
     /// The conditions its target has to meet.
     pub conditions: Vec<Condition<'a>>,
@@ -276,7 +277,7 @@ impl<'a> RecordView<'a> for Mgef<'a> {
                 b"EDID" => v.edid = text(d),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DATA" => v.data = Some(MagicEffectData::decode(d)?),
-                b"DNAM" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"DNAM" => v.description = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 _ => return condition_field(&mut v.conditions, sig, d),
             }
             Ok(true)

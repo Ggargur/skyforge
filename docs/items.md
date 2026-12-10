@@ -346,9 +346,10 @@ with the menu's page laid over it.
 
 ## Saves
 
-Section `INVT` (version 2) holds every inventory with its equipped and
-stolen items, the containers already filled, the roll seed, the held
-references and the dropped stacks ([Saves](saves.md)).
+Section `INVT` (version 3) holds every inventory with its equipped and
+stolen items and what each hand holds, the containers already filled,
+the roll seed, the held references and the dropped stacks
+([Saves](saves.md)).
 Section `BOOK` (version 1) holds the books the player has read.
 
 ## Not done
@@ -359,7 +360,8 @@ Section `BOOK` (version 1) holds the books the player has read.
   message when the player cannot afford an item.
 - Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
   core's turn, guards' crime alert, the player's level, sleeping NPCs.
-- The crafting menu at the benches (#155); the rules and saves are done
+- Crafting menu follow-ups (#173): naming an enchanted item, the power
+  slider, the 3D preview, confirmations, and recharging from the inventory
   ([Crafting](crafting.md)).
 - Book follow-ups: the pictures some books show (`<img>`, which Ruffle
   does not lay out), mouse buttons for turning pages, and the page shapes

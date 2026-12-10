@@ -4,9 +4,10 @@ Skyrim's menus are Flash movies (`Interface/*.swf`) that the original plays
 with Scaleform. Skyforge plays the same files with
 [Ruffle](https://ruffle.rs), an open-source Flash player (MIT OR Apache-2.0).
 
-So far six menus run: the HUD, the message box, the dialogue menu (see
-[Dialogue](dialogue.md)), and the inventory, container and barter menus (see
-[Items](items.md)). The map, the magic menu and the rest are not done.
+So far these menus run: the HUD, the message box, the dialogue menu (see
+[Dialogue](dialogue.md)), the inventory, container and barter menus (see
+[Items](items.md)), the book and lockpicking menus, and the crafting menu
+(see [Crafting](crafting.md)). The map, the magic menu and the rest are not done.
 
 No Scaleform or Bethesda code is used. The menus' ActionScript interface names
 come from public sources: SkyUI's open-source AS2, the SKSE Scaleform docs,
@@ -99,9 +100,6 @@ bridge's `getLineOffset` and `getLineIndexAtPoint` read that table, so the
 movie's own `UpdatePages`, `CreateDisplayPage`, `TurnPage` and
 `ShowPageAtOffset` run unchanged.
 
-This is not what stops `CraftingMenu` (#155). Crafting fails earlier: a
-class its `DoInitAction` needs is not defined when the action runs.
-
 Ruffle does not lay out `<img>`, so the pictures some books show
 (`img://Textures/Interface/Books/…`) are missing. Each image still takes one
 character of the field's text (a space), and Ruffle's `htmlText` getter
@@ -111,11 +109,48 @@ such a copy, so its pages would drift from the layout's. The bridge's
 `htmlText` getter drops that space (`bridge::without_image_spaces`), so the
 HTML reads back as it was read in.
 
+## Crafting menu
+
+`craftingmenu.swf` (`sky_ui::crafting_menu`) is the one menu of the forge,
+the grindstone and workbench, the arcane enchanter and the alchemy lab. Its
+root clip `Menu` has a frame per kind: `ConstructibleObject`, `Smithing`,
+`EnchantConstruct` and `Alchemy`. The game goes to the bench's frame, then
+fills the menu through the movie's own functions:
+
+- `Initialize` and `SetPlatform` once;
+- `SetPartitionedFilterMode` (alchemy: an ingredient is in up to four
+  effect categories, a byte each of its `filterFlag`);
+- `InventoryLists.SetCategoriesList` with the categories (the forge's
+  materials, alchemy's known effects, the enchanter's Disenchant, Item,
+  Enchantment and Soul Gem);
+- the item list's `entryList`, then `UpdateItemList`;
+- the card through `ItemInfo.itemInfo` and `FadeInfoCard`, and the
+  requirements line through `UpdateIngredients` ("Requirements: Iron Ingot
+  (2), Leather Strips (1)", greyed where the player has too few);
+- `ButtonText` and `bCanCraft` for the bar's buttons, and
+  `BottomBarInfo.UpdateCraftingInfo` for the skill meter.
+
+The movie calls back with `SetSelectedItem`, `ChooseItem`,
+`CraftSelectedItem`, `CraftButtonPress`, `AuxButtonPress` and `CloseMenu`.
+E chooses (makes, improves, picks an ingredient or a part of an
+enchantment), R crafts the picks (alchemy, enchanting), and Tab or Escape
+close the menu. After each choice the game sends the lists again; when the
+categories changed (a new effect or enchantment learned) it rebuilds them
+between `PreRebuildList` and `PostRebuildList`.
+
+**Why it "did not start".** The movie runs under Ruffle: its
+`DoInitAction` defines `CraftingMenu`, `_root.Menu` is one and `Initialize`
+runs. What showed only the placeholder layout was the host: nothing went
+to the bench's frame or filled the lists. One shim was needed. The title
+(`MenuName`) is an instance of the item menus' `CategoryLabel` clip, not a
+text field, and the movie never sets its text (the original's engine
+does), so the host writes it to `MenuName.textField.text`.
+
 ## Input routing
 
 An open message box takes the keys it knows and the mouse, then an open book
-(the keys only), the lockpicking menu, an open item menu, then the dialogue
-menu. Other keys are dropped, and movement and look
+(the keys only), the lockpicking menu, the crafting menu, an open item menu,
+then the dialogue menu. Other keys are dropped, and movement and look
 input are reset.
 
 A key a menu took stays out of the game until it is released, so holding
@@ -208,10 +243,9 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 ## Not done
 
 - The other menus (map, magic, skills, journal).
-- The crafting menu (`craftingmenu.swf`). Its `CraftingMenu` class
-  (`DoInitAction`) is not defined under Ruffle, so `Initialize` does nothing
-  and only the placeholder layout shows (#155). The bold-font gap of #150
-  cannot be checked on it until it runs.
+- In the crafting menu: the 3D item preview (`ShowItem3D`), naming an
+  enchanted item (`EditItemName`), the power slider of weapon enchantments
+  (`ShowSlider`), and the confirmation boxes.
 - In books: pictures (`<img>`), and the mouse buttons the bar shows for
   turning pages (#164).
 - Button art for the activate prompt.
@@ -225,4 +259,5 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 ```sh
 cargo test -p sky-ui --release --test real_data -- --ignored --nocapture
 cargo test -p sky-ui --release --test books -- --ignored --nocapture
+cargo test -p sky-ui --release --test crafting_menu -- --ignored --nocapture
 ```
