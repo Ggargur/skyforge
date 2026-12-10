@@ -58,7 +58,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 
 | System | Done | Open |
 |---|---|---|
-| Audio | Decoders, mixer, ambience, music, footsteps | Reverb, ground materials, combat music (#98) |
+| Audio | Decoders, mixer, reverb, ambience, weather, music with combat and conditions, footsteps by ground material | Speaker matrices, HRTF, lip sync (#163) |
 | UI | HUD, notifications, message boxes, dialogue, inventory, container and barter menus, interface translations | Every other menu; modded menus by default (#117) |
 | Saves | Own format, quicksave, autosave | State not restored yet, hitches (#101) |
 

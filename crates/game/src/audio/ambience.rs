@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::Vec3;
-use sky_audio::VoiceId;
+use sky_audio::{ReverbParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 
 use super::bank::SoundBank;
@@ -20,6 +20,8 @@ const HYSTERESIS: f32 = 256.0;
 const AMBIENT_FADE: f32 = 1.5;
 /// Region one-shots roll their chance every this many seconds (a guess).
 const REGION_ROLL: f32 = 10.0;
+/// The weather class region sounds play in when the weather has none.
+pub const DEFAULT_CLASS: u32 = sky_records::sound::REGION_SOUND_PLEASANT;
 /// Region one-shots play this far from the listener (a guess).
 const REGION_SPOT: (f32, f32) = (512.0, 1536.0);
 
@@ -36,6 +38,10 @@ pub struct Ambience {
     /// Region loops by `SNDR`.
     region: HashMap<GlobalFormId, VoiceId>,
     roll: f32,
+    /// The reverb of the acoustic space the listener is in.
+    pub reverb: Option<ReverbParams>,
+    /// The weather class as region sound flags (0: [`DEFAULT_CLASS`]).
+    pub weather_class: u32,
 }
 
 impl Ambience {
@@ -89,11 +95,14 @@ impl Ambience {
             .values()
             .flat_map(|c| &c.spaces)
             .find(|s| s.contains(ear))
-            .map(|s| s.ambient);
-        let ambient = match placed {
+            .map(|s| (s.ambient, s.reverb));
+        let (ambient, reverb) = match placed {
             Some(a) => a,
-            None => here_sounds.as_ref().and_then(|c| c.ambient),
+            None => here_sounds
+                .as_ref()
+                .map_or((None, None), |c| (c.ambient, c.reverb)),
         };
+        self.reverb = reverb;
         if self.space.map(|s| s.0) != ambient {
             if let Some((_, v)) = self.space.take() {
                 out.stop(v, AMBIENT_FADE);
@@ -167,7 +176,15 @@ impl Ambience {
         here: Option<&CellSounds>,
         dt: f32,
     ) {
+        let class = match self.weather_class {
+            0 => DEFAULT_CLASS,
+            c => c,
+        };
         let sounds = here.map(|c| c.region_sounds.as_slice()).unwrap_or_default();
+        // A sound without a class plays in every weather.
+        let sounds = sounds
+            .iter()
+            .filter(|s| s.flags & 0xF == 0 || s.flags & class != 0);
         let mut wanted = Vec::new();
         self.roll += dt;
         let roll = self.roll >= REGION_ROLL;

@@ -126,3 +126,48 @@ fn leveled_entry(d: &[u8]) -> std::result::Result<LeveledEntry, crate::error::Er
         Ok(LeveledEntry { level, form, count })
     })
 }
+
+/// `DOBJ`: the default objects, a table of (`DNAM` key, form): `BTMS`
+/// the combat music, `DLMT` the default land material, and so on.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Dobj<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub objects: Vec<([u8; 4], FormRef)>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl Dobj<'_> {
+    /// The form of `key` (a null form is not set).
+    pub fn get(&self, key: &[u8; 4]) -> Option<FormRef> {
+        self.objects
+            .iter()
+            .find(|(k, f)| k == key && !f.is_null())
+            .map(|(_, f)| *f)
+    }
+}
+
+impl<'a> RecordView<'a> for Dobj<'a> {
+    const SIGNATURE: [u8; 4] = *b"DOBJ";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Dobj, b"DOBJ", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"DNAM" => {
+                    v.objects = parse(d, |c| {
+                        let mut out = Vec::new();
+                        while c.remaining() > 0 {
+                            let k = c.u32()?.to_le_bytes();
+                            out.push((k, c.form()?));
+                        }
+                        Ok(out)
+                    })?
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}

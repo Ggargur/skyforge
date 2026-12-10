@@ -4,7 +4,8 @@
 //!   and FUZ voice files ([`fuz`]), through [`clip::decode`] (whole files)
 //!   or [`clip::Decoder`] (block by block, for streaming).
 //! - Mixing: [`mixer`] resamples, attenuates by distance (a `SOPM`-style
-//!   five-point curve), pans and sums voices on the output thread.
+//!   five-point curve), pans and sums voices on the output thread, with a
+//!   room [`reverb`] on a send bus.
 //! - [`Engine`]: the game-thread API (play, stop, move, categories), with
 //!   loading and decoding on worker threads and output to the sound device
 //!   (feature `device`), a real-time null output, or manual rendering.
@@ -16,6 +17,7 @@ pub mod engine;
 pub mod error;
 pub mod fuz;
 pub mod mixer;
+pub mod reverb;
 pub mod riff;
 pub mod wav;
 pub mod xwm;
@@ -23,4 +25,5 @@ pub mod xwm;
 pub use clip::{Clip, Decoder, Info, Kind, decode, probe, sniff};
 pub use engine::{Backend, Engine, EngineConfig, EngineStats, Event, Reader};
 pub use error::{AudioError, Result};
-pub use mixer::{Attenuation, Listener, MixEvent, PlayParams, VoiceId};
+pub use mixer::{Attenuation, Listener, LoopRegion, MixEvent, PlayParams, VoiceId};
+pub use reverb::ReverbParams;

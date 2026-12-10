@@ -10,13 +10,17 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use glam::Vec3;
-use sky_audio::{Attenuation, PlayParams};
+use sky_audio::{Attenuation, LoopRegion, PlayParams, ReverbParams};
+use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_records::sound::{
-    MUSC_CYCLE_TRACKS, MUSC_MAINTAIN_TRACK_ORDER, MUSC_PLAYS_ONE_SELECTION, MUST_PALETTE,
-    MUST_SILENT, MUST_SINGLE,
+    MUSC_ABRUPT_TRANSITION, MUSC_CYCLE_TRACKS, MUSC_DOES_NOT_QUEUE, MUSC_DUCKS_CURRENT_TRACK,
+    MUSC_MAINTAIN_TRACK_ORDER, MUSC_PLAYS_ONE_SELECTION, MUST_PALETTE, MUST_SILENT, MUST_SINGLE,
+    havok_material_id,
 };
-use sky_records::{FormRef, Musc, Must, RecordBody, RecordView, Snct, Sndr, Sopm, Soun, Wrld};
+use sky_records::{
+    Dobj, FormRef, Matt, Musc, Must, RecordBody, RecordView, Snct, Sndr, Sopm, Soun, Wrld,
+};
 use sky_world::World;
 
 use super::Rng;
@@ -45,6 +49,25 @@ pub fn db_to_gain(db: f32) -> f32 {
     10f32.powf(-db / 20.0)
 }
 
+/// A `REVB`'s parameters for the mixer: levels from dB to gains, times
+/// from milliseconds to seconds, percents to fractions.
+pub fn reverb_params(d: &sky_records::sound::ReverbData) -> ReverbParams {
+    let gain = |db: i8| 10f32.powf(f32::from(db) / 20.0);
+    ReverbParams {
+        decay: f32::from(d.decay_time).max(100.0) / 1000.0,
+        hf_ratio: f32::from(d.decay_hf_ratio) / 100.0,
+        hf_reference: f32::from(d.hf_reference).max(20.0),
+        room: gain(d.room_filter),
+        room_hf: gain(d.room_hf_filter),
+        reflections: gain(d.reflections),
+        reflections_delay: f32::from(d.reflect_delay) / 1000.0,
+        reverb: gain(d.reverb_amp),
+        reverb_delay: f32::from(d.reverb_delay) / 1000.0,
+        diffusion: f32::from(d.diffusion).min(100.0) / 100.0,
+        density: f32::from(d.density).min(100.0) / 100.0,
+    }
+}
+
 /// A sound descriptor ready to play.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoundDef {
@@ -63,6 +86,8 @@ pub struct SoundDef {
     /// Distance attenuation; `None` plays unpositioned.
     pub attenuation: Option<Attenuation>,
     pub category: Option<GlobalFormId>,
+    /// Share sent to the reverb, 0 to 1 (`SOPM` reverb send).
+    pub reverb_send: f32,
 }
 
 impl SoundDef {
@@ -87,6 +112,8 @@ impl SoundDef {
                 attenuation,
                 category: 0,
                 fade_in: if self.looping { 0.5 } else { 0.0 },
+                reverb_send: self.reverb_send,
+                ..PlayParams::default()
             },
         ))
     }
@@ -98,7 +125,11 @@ pub struct MusicType {
     pub id: GlobalFormId,
     pub edid: String,
     pub flags: u32,
+    /// Lower wins.
     pub priority: u16,
+    /// How far the track playing is lowered under this type when it
+    /// ducks it, dB.
+    pub ducking: f32,
     /// Fade duration, seconds.
     pub fade: f32,
     pub tracks: Vec<GlobalFormId>,
@@ -112,13 +143,52 @@ impl MusicType {
     pub fn in_order(&self) -> bool {
         self.flags & (MUSC_CYCLE_TRACKS | MUSC_MAINTAIN_TRACK_ORDER) != 0
     }
+
+    /// Plays over the track playing, which goes on lowered by
+    /// [`MusicType::ducking`], instead of replacing it.
+    pub fn ducks(&self) -> bool {
+        self.flags & MUSC_DUCKS_CURRENT_TRACK != 0
+    }
+
+    /// Takes over at once instead of at the playing track's next cue
+    /// point.
+    pub fn abrupt(&self) -> bool {
+        self.flags & MUSC_ABRUPT_TRANSITION != 0
+    }
+
+    /// Dropped when added while it cannot play, instead of waiting.
+    pub fn does_not_queue(&self) -> bool {
+        self.flags & MUSC_DOES_NOT_QUEUE != 0
+    }
 }
 
-/// A music track (`MUST`).
+/// A music track (`MUST`): what it is, and when it may play.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Track {
+pub struct Track {
+    pub kind: TrackKind,
+    /// Run on the player; a track whose conditions fail is not picked.
+    pub conditions: Vec<Cond>,
+}
+
+/// A file track (`MUST` of type single).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingleTrack {
+    pub file: String,
+    /// Seconds the track fades out over when another takes over.
+    pub fade_out: f32,
+    /// Seconds into the file where another type may take over.
+    pub cues: Vec<f32>,
+    /// A file played when another type takes over at a cue point.
+    pub finale: Option<String>,
+    /// A stretch played again before the track goes on.
+    pub loop_region: Option<LoopRegion>,
+}
+
+/// What a track plays.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackKind {
     /// A file streamed once.
-    Single { file: String, fade_out: f32 },
+    Single(SingleTrack),
     /// Silence for `duration` seconds.
     Silent { duration: f32 },
     /// One of these tracks.
@@ -191,7 +261,65 @@ pub enum Ask {
     Track(GlobalFormId),
     /// A worldspace's music type (`WRLD` `ZNAM`).
     WorldMusic(GlobalFormId),
+    /// The default objects (`DOBJ`).
+    Defaults,
+    /// Every material (`MATT`).
+    Materials,
 }
+
+/// The materials (`MATT`): by Havok material id, and their parents.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Materials {
+    pub by_havok: HashMap<u32, GlobalFormId>,
+    pub parent: HashMap<GlobalFormId, GlobalFormId>,
+}
+
+impl Materials {
+    /// `m` and its parents (at most 8).
+    pub fn chain(&self, m: GlobalFormId) -> Vec<GlobalFormId> {
+        let mut out = vec![m];
+        while out.len() < 8 {
+            match self.parent.get(out.last().expect("not empty")) {
+                Some(p) if !out.contains(p) => out.push(*p),
+                _ => break,
+            }
+        }
+        out
+    }
+}
+
+/// Every `MATT`, by the Havok id of its name (`MNAM`, else its editor
+/// id).
+pub fn read_materials(w: &World<'_>) -> Materials {
+    let mut out = Materials::default();
+    for id in w.ids_with_signature(*b"MATT") {
+        let Some((name, parent)) = read(w, id, b"MATT", |b, l, r| {
+            let m = Matt::decode(b, l).ok()?;
+            let name = m.name.as_deref().unwrap_or(&m.edid).to_string();
+            Some((name, m.parent.and_then(r)))
+        }) else {
+            continue;
+        };
+        out.by_havok.insert(havok_material_id(&name), id);
+        if let Some(p) = parent {
+            out.parent.insert(id, p);
+        }
+    }
+    out
+}
+
+/// The default objects sound uses (`DOBJ`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Defaults {
+    /// `BTMS`: the music type of combat.
+    pub combat_music: Option<GlobalFormId>,
+    /// `DLMT`: the material of land without one (`MATT`).
+    pub land_material: Option<GlobalFormId>,
+}
+
+/// The default object manager (`DOBJ` `DefaultObjectManager`, 0x31 of
+/// the first master; tests).
+pub const DEFAULT_OBJECTS: u32 = 0x31;
 
 /// A category record: its parent and volume.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -212,6 +340,8 @@ pub enum Answer {
     Music(GlobalFormId, Option<MusicType>),
     Track(GlobalFormId, Option<Track>),
     WorldMusic(GlobalFormId, Option<GlobalFormId>),
+    Defaults(Defaults),
+    Materials(Arc<Materials>),
 }
 
 impl Answer {
@@ -223,6 +353,8 @@ impl Answer {
             Ask::Music(id) => Answer::Music(id, None),
             Ask::Track(id) => Answer::Track(id, None),
             Ask::WorldMusic(id) => Answer::WorldMusic(id, None),
+            Ask::Defaults => Answer::Defaults(Defaults::default()),
+            Ask::Materials => Answer::Materials(Arc::default()),
         }
     }
 }
@@ -242,7 +374,37 @@ pub fn answer(world: &World<'_>, ask: Ask) -> Answer {
         Ask::Music(id) => Answer::Music(id, read_music_type(world, id)),
         Ask::Track(id) => Answer::Track(id, read_track(world, id)),
         Ask::WorldMusic(id) => Answer::WorldMusic(id, read_world_music(world, id)),
+        Ask::Defaults => Answer::Defaults(read_defaults(world)),
+        Ask::Materials => Answer::Materials(Arc::new(read_materials(world))),
     }
+}
+
+/// The default objects. Every version of every `DOBJ` counts, in load
+/// order, a later one replacing the keys it sets: the DLC versions of
+/// the default object manager leave out keys such as `BTMS`.
+pub fn read_defaults(w: &World<'_>) -> Defaults {
+    let order = w.load_order();
+    let mut out = Defaults::default();
+    for id in w.ids_with_signature(*b"DOBJ") {
+        let versions = w.with_record_versions(id, |info, body| {
+            let d = Dobj::decode(body, info.localized).ok()?;
+            let resolve = |key: &[u8; 4]| {
+                d.get(key)
+                    .and_then(|f| order.resolve(info.plugin, f.raw()).ok())
+            };
+            Some((resolve(b"BTMS"), resolve(b"DLMT")))
+        });
+        for (music, land) in versions
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+        {
+            out.combat_music = music.or(out.combat_music);
+            out.land_material = land.or(out.land_material);
+        }
+    }
+    out
 }
 
 /// The descriptor of a `SOUN` (through its `SDSC`) or an `SNDR`.
@@ -268,6 +430,7 @@ pub fn read_sound(w: &World<'_>, id: GlobalFormId) -> Option<SoundDef> {
                 db_variance: f32::from(v.db_variance),
                 attenuation: None,
                 category: s.category.and_then(r),
+                reverb_send: 0.0,
             },
             s.output_model.and_then(r),
         ))
@@ -278,9 +441,10 @@ pub fn read_sound(w: &World<'_>, id: GlobalFormId) -> Option<SoundDef> {
     if let Some(m) = model {
         let sopm = read(w, m, b"SOPM", |b, l, _| {
             let s = Sopm::decode(b, l).ok()?;
-            Some((s.attenuates(), s.attenuation))
+            Some((s.attenuates(), s.attenuation, s.reverb_send))
         });
-        if let Some((attenuates, a)) = sopm {
+        if let Some((attenuates, a, send)) = sopm {
+            def.reverb_send = f32::from(send.unwrap_or(0)).min(100.0) / 100.0;
             def.attenuation = match (attenuates, a) {
                 (false, _) => None,
                 (true, Some(a)) => Some(Attenuation {
@@ -326,6 +490,7 @@ pub fn read_music_type(w: &World<'_>, id: GlobalFormId) -> Option<MusicType> {
             edid: m.edid.to_string(),
             flags: m.flags.unwrap_or(0),
             priority: m.priority.unwrap_or(50),
+            ducking: m.ducking_db.unwrap_or(0.0),
             fade: m.fade.unwrap_or(3.0),
             tracks: m.tracks.iter().filter_map(|t| r(*t)).collect(),
         })
@@ -335,19 +500,35 @@ pub fn read_music_type(w: &World<'_>, id: GlobalFormId) -> Option<MusicType> {
 pub fn read_track(w: &World<'_>, id: GlobalFormId) -> Option<Track> {
     read(w, id, b"MUST", |b, l, r| {
         let t = Must::decode(b, l).ok()?;
-        Some(match t.kind? {
-            MUST_SINGLE => Track::Single {
+        let kind = match t.kind? {
+            MUST_SINGLE => TrackKind::Single(SingleTrack {
                 file: sound_path(t.file.as_deref()?),
                 fade_out: t.fade_out.unwrap_or(0.0),
-            },
-            MUST_SILENT => Track::Silent {
+                cues: t.cue_points.clone(),
+                finale: t
+                    .finale
+                    .as_deref()
+                    .filter(|f| !f.is_empty())
+                    .map(sound_path),
+                loop_region: t
+                    .loop_data
+                    .filter(|l| l.ends > l.begins)
+                    .map(|l| LoopRegion {
+                        begin: l.begins,
+                        end: l.ends,
+                        count: l.count,
+                    }),
+            }),
+            MUST_SILENT => TrackKind::Silent {
                 duration: t.duration.unwrap_or(0.0),
             },
-            MUST_PALETTE => Track::Palette {
+            MUST_PALETTE => TrackKind::Palette {
                 tracks: t.tracks.iter().filter_map(|x| r(*x)).collect(),
             },
             _ => return None,
-        })
+        };
+        let conditions = t.conditions.iter().map(|c| Cond::resolve(c, r)).collect();
+        Some(Track { kind, conditions })
     })
 }
 
@@ -394,6 +575,8 @@ pub struct SoundBank {
     music: HashMap<GlobalFormId, Option<Arc<MusicType>>>,
     tracks: HashMap<GlobalFormId, Option<Arc<Track>>>,
     world_music: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    defaults: Option<Defaults>,
+    materials: Option<Arc<Materials>>,
     /// Category changes from scripts.
     states: HashMap<GlobalFormId, CategoryState>,
     /// Categories whose mixer volume changed since the last
@@ -414,6 +597,8 @@ impl SoundBank {
             music: HashMap::new(),
             tracks: HashMap::new(),
             world_music: HashMap::new(),
+            defaults: None,
+            materials: None,
             states: HashMap::new(),
             dirty: false,
             reads: None,
@@ -444,6 +629,8 @@ impl SoundBank {
             Ask::Music(id) => self.music.contains_key(&id),
             Ask::Track(id) => self.tracks.contains_key(&id),
             Ask::WorldMusic(id) => self.world_music.contains_key(&id),
+            Ask::Defaults => self.defaults.is_some(),
+            Ask::Materials => self.materials.is_some(),
         }
     }
 
@@ -509,6 +696,14 @@ impl SoundBank {
             Answer::WorldMusic(id, m) => {
                 self.asked.remove(&Ask::WorldMusic(id));
                 self.world_music.insert(id, m);
+            }
+            Answer::Defaults(d) => {
+                self.asked.remove(&Ask::Defaults);
+                self.defaults = Some(d);
+            }
+            Answer::Materials(m) => {
+                self.asked.remove(&Ask::Materials);
+                self.materials = Some(m);
             }
         }
     }
@@ -611,6 +806,18 @@ impl SoundBank {
 
     pub fn track(&mut self, id: GlobalFormId) -> Option<Arc<Track>> {
         self.lookup_track(id).ready()
+    }
+
+    /// The materials (`None` while being read).
+    pub fn materials(&mut self) -> Option<Arc<Materials>> {
+        self.get(Ask::Materials);
+        self.materials.clone()
+    }
+
+    /// The default objects (`None` while being read).
+    pub fn defaults(&mut self) -> Option<Defaults> {
+        self.get(Ask::Defaults);
+        self.defaults
     }
 
     /// The music type of a worldspace (`None` also while being read).

@@ -451,6 +451,11 @@ pub enum HitSurface {
 pub struct GroundHit {
     pub z: f32,
     pub surface: HitSurface,
+    /// The Havok material of the triangle or primitive hit
+    /// (`SkyrimHavokMaterial`, the CRC32 of the lowercase material name);
+    /// `None` on the landscape, a simulated body, or a piece whose
+    /// material is not known.
+    pub material: Option<u32>,
 }
 
 /// Fixed-step accumulator: how many [`STEP`]s a frame of `dt` runs and
@@ -2448,11 +2453,42 @@ impl CollisionWorld {
     /// Like [`CollisionWorld::ground_below`], also saying what was hit.
     pub fn ground_hit_below(&self, from: Vec3, max: f32) -> Option<GroundHit> {
         let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
-        let (handle, toi) = self.queries().cast_ray(&ray, to_havok(max), true)?;
+        let (handle, hit) = self
+            .queries()
+            .cast_ray_and_get_normal(&ray, to_havok(max), true)?;
         Some(GroundHit {
-            z: from.z - to_game(toi),
+            z: from.z - to_game(hit.time_of_impact),
             surface: self.surface_of(handle)?,
+            material: self.material_of(handle, hit.subshape),
         })
+    }
+
+    /// The Havok material of the part `subshape` (a triangle of the mesh,
+    /// a child of the compound) of a placed instance's fixed collider.
+    fn material_of(&self, handle: ColliderHandle, subshape: u32) -> Option<u32> {
+        let c = self.physics.colliders.get(handle)?;
+        if c.user_data & (TERRAIN_TAG | ACTOR_TAG) != 0 {
+            return None;
+        }
+        let key = u64::try_from(c.user_data).ok()?;
+        let e = self.entries.get(*self.by_key.get(&key)?)?;
+        let at = e.handles.iter().position(|h| *h == handle)?;
+        let Some(ModelState::Ready(shapes)) = self.models.get(&e.mk) else {
+            return None;
+        };
+        // The fixed colliders are the mesh, then the primitives.
+        let mesh = at == 0 && shapes.mesh.is_some();
+        let list = if mesh {
+            &shapes.mesh_materials
+        } else {
+            &shapes.convex_materials
+        };
+        let m = match list.len() {
+            0 => return None,
+            1 => list[0],
+            _ => *list.get(subshape as usize)?,
+        };
+        (m != 0).then_some(m)
     }
 
     /// The landscape cell or placed instance a collider belongs to.
@@ -2541,6 +2577,44 @@ mod tests {
         w.bytes()
     }
 
+    /// `SKY_HAV_MAT_STONE` and `SKY_HAV_MAT_WOOD` (nif.xml).
+    const STONE: u32 = 3_741_512_247;
+    const WOOD: u32 = 500_811_281;
+
+    /// A stone box and a wooden one beside it, in one list.
+    fn stone_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+        w.list(&[4, 5]);
+        w.box_shape_of([1.0, 1.0, 1.0], 0.0, STONE);
+        let mut m = [0.0f32; 16];
+        (m[0], m[5], m[10], m[15]) = (1.0, 1.0, 1.0, 1.0);
+        m[12] = 3.0;
+        w.transform_shape(6, m);
+        w.box_shape_of([1.0, 1.0, 1.0], 0.0, WOOD);
+        w.bytes()
+    }
+
+    /// A wooden floor of one compressed-mesh quad, 1 m square.
+    fn planks_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+        w.mopp(4);
+        w.cms(5);
+        w.cms_data_grid_of(
+            &[[0, 0, 0], [1000, 0, 0], [0, 1000, 0], [1000, 1000, 0]],
+            &[4],
+            &[0, 1, 2, 3],
+            (1, 0),
+            WOOD,
+        );
+        w.bytes()
+    }
+
     /// The same box on the trigger layer.
     fn trigger_model() -> Vec<u8> {
         let mut w = NifWriter::new();
@@ -2583,6 +2657,8 @@ mod tests {
             "meshes/trigger.nif" => Ok(trigger_model()),
             "meshes/clutter.nif" => Ok(clutter_model()),
             "meshes/drifter.nif" => Ok(drifter_model()),
+            "meshes/stone.nif" => Ok(stone_model()),
+            "meshes/planks.nif" => Ok(planks_model()),
             _ => jointed_model(p).ok_or_else(|| format!("{p}: not found")),
         });
         CollisionWorld::new(source, 2, LayerMask::CHARACTER_DEFAULT)
@@ -2669,6 +2745,26 @@ mod tests {
             (top - (100.0 + 2.0 * crate::HAVOK_SCALE)).abs() < 0.2,
             "{top}"
         );
+    }
+
+    #[test]
+    fn a_ground_hit_gives_the_havok_material_of_the_piece_under_the_ray() {
+        let mut w = world();
+        w.add_terrain(7, Vec2::new(0.0, 0.0), vec![-200.0; 33 * 33], [false; 4]);
+        w.add_instance("meshes/stone.nif", at(1000.0, 0.0, 0.0));
+        w.add_instance("meshes/planks.nif", at(-2000.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let below = |x: f32, y: f32| w.ground_hit_below(Vec3::new(x, y, 500.0), 2000.0);
+        // The landscape has no Havok material (its LTEX says it).
+        assert_eq!(below(100.0, 100.0).unwrap().material, None);
+        // The stone box, then the wooden one 3 m along x.
+        assert_eq!(below(1000.0, 0.0).unwrap().material, Some(STONE));
+        let wood_x = 1000.0 + 3.0 * crate::HAVOK_SCALE;
+        assert_eq!(below(wood_x, 0.0).unwrap().material, Some(WOOD));
+        // The compressed mesh's chunk material.
+        let floor = below(-2000.0 + 30.0, 30.0).unwrap();
+        assert!(matches!(floor.surface, HitSurface::Instance { .. }));
+        assert_eq!(floor.material, Some(WOOD));
     }
 
     #[test]

@@ -173,8 +173,17 @@ impl NifWriter {
     }
 
     pub fn box_shape(&mut self, half: [f32; 3], radius: f32) -> i32 {
+        self.box_shape_of(half, radius, 0)
+    }
+
+    /// A `bhkBoxShape` of the Havok material `material`.
+    pub fn box_shape_of(&mut self, half: [f32; 3], radius: f32, material: u32) -> i32 {
         let mut w = Bytes::default();
-        w.u32(0).f32s(&[radius]).zeros(8).f32s(&half).f32s(&[0.0]);
+        w.u32(material)
+            .f32s(&[radius])
+            .zeros(8)
+            .f32s(&half)
+            .f32s(&[0.0]);
         self.block("bhkBoxShape", w.0)
     }
 
@@ -295,11 +304,24 @@ impl NifWriter {
         layer: u8,
         flags: u8,
     ) -> i32 {
+        self.cms_data_grid_of(verts, strips, indices, (layer, flags), 0)
+    }
+
+    /// Like [`NifWriter::cms_data_grid_layer`] with the chunk's Havok
+    /// material.
+    pub fn cms_data_grid_of(
+        &mut self,
+        verts: &[[u16; 3]],
+        strips: &[u16],
+        indices: &[u16],
+        (layer, flags): (u8, u8),
+        material: u32,
+    ) -> i32 {
         let mut w = Bytes::default();
         w.u32(17).u32(18).u32(0x3ffff).u32(0x1ffff).f32s(&[0.001]);
         w.f32s(&[0.0; 4]).f32s(&[1.0; 4]).u8(0).u8(1);
         w.u32(0).u32(0).u32(0);
-        w.u32(1).u32(0).u8(layer).u8(flags).u16(0);
+        w.u32(1).u32(material).u8(layer).u8(flags).u16(0);
         w.u32(0);
         w.u32(1).f32s(&[0.0; 4]).f32s(&[0.0, 0.0, 0.0, 1.0]);
         w.u32(0).u32(0);

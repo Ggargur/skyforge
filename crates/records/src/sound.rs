@@ -1,8 +1,9 @@
 //! Typed views for sound records: sound markers (`SOUN`), descriptors
 //! (`SNDR`), categories (`SNCT`), output models (`SOPM`), music types and
-//! tracks (`MUSC`, `MUST`), acoustic spaces (`ASPC`), regions (`REGN`, the
-//! sound, music and weather entries) and footsteps (`FSTS`, `FSTP`,
-//! `IPDS`, `IPCT`).
+//! tracks (`MUSC`, `MUST`), acoustic spaces (`ASPC`) and reverbs
+//! (`REVB`), regions (`REGN`, the sound, music and weather entries) and
+//! footsteps (`FSTS`, `FSTP`, `IPDS`, `IPCT`, and the `MATT` material
+//! types they name).
 //!
 //! Layouts follow xEdit's TES5 definitions and the UESP "Mod File Format"
 //! pages; the sizes handled are the ones the five vanilla masters contain
@@ -695,6 +696,143 @@ impl<'a> RecordView<'a> for Ipct<'a> {
                 b"EDID" => v.edid = text(d),
                 b"SNAM" => v.sound = Some(parse(d, |c| c.form())?),
                 b"NAM1" => v.sound2 = Some(parse(d, |c| c.form())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+// ------------------------------------------------------------------ MATT
+
+/// `MATT` `FNAM` flags.
+pub const MATT_STAIR_MATERIAL: u32 = 0x1;
+pub const MATT_ARROWS_STICK: u32 = 0x2;
+
+/// `MATT`: a material type. Havok shapes name theirs by a CRC of the
+/// lowercase `MNAM` ([`havok_material_id`]); impact data sets (`IPDS`)
+/// pair materials with impacts.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Matt<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    /// `PNAM`: the parent material.
+    pub parent: Option<FormRef>,
+    /// `MNAM`: the material's name.
+    pub name: Option<Cow<'a, str>>,
+    /// `CNAM`: the Havok display colour.
+    pub color: Option<[f32; 3]>,
+    /// `BNAM`: buoyancy.
+    pub buoyancy: Option<f32>,
+    pub flags: Option<u32>,
+    /// `HNAM`: the Havok impact data set (`IPDS`).
+    pub impacts: Option<FormRef>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Matt<'a> {
+    const SIGNATURE: [u8; 4] = *b"MATT";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Matt, b"MATT", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"PNAM" => v.parent = Some(parse(d, |c| c.form())?),
+                b"MNAM" => v.name = Some(text(d)),
+                b"CNAM" => v.color = Some(parse(d, |c| c.f32x3())?),
+                b"BNAM" => v.buoyancy = Some(parse(d, |c| c.f32())?),
+                b"FNAM" => v.flags = Some(parse(d, |c| c.u32())?),
+                b"HNAM" => v.impacts = Some(parse(d, |c| c.form())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// The id a Havok shape gives material `name` (a `MATT` `MNAM`): the
+/// CRC-32 (reflected, polynomial `0xEDB88320`) of the lowercase name,
+/// started at 0 and not inverted at the end. nif.xml's
+/// `SkyrimHavokMaterial` values are these (`SKY_HAV_MAT_STONE` is
+/// "stone").
+pub fn havok_material_id(name: &str) -> u32 {
+    let mut c: u32 = 0;
+    for b in name.bytes() {
+        c ^= u32::from(b.to_ascii_lowercase());
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
+        }
+    }
+    c
+}
+
+// ------------------------------------------------------------------ REVB
+
+/// `REVB` `DATA`: reverb parameters in the I3DL2 style (xEdit, UESP).
+/// Levels are in dB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReverbData {
+    /// Milliseconds.
+    pub decay_time: u16,
+    /// Hz.
+    pub hf_reference: u16,
+    pub room_filter: i8,
+    pub room_hf_filter: i8,
+    pub reflections: i8,
+    pub reverb_amp: i8,
+    /// Percent.
+    pub decay_hf_ratio: u8,
+    /// Milliseconds (xEdit calls it "scaled"; read as is, a guess).
+    pub reflect_delay: u8,
+    /// Milliseconds.
+    pub reverb_delay: u8,
+    /// Percent.
+    pub diffusion: u8,
+    /// Percent.
+    pub density: u8,
+    pub unknown: u8,
+}
+
+/// `REVB`: reverb parameters, named by acoustic spaces (`ASPC` `BNAM`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Revb<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub data: Option<ReverbData>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Revb<'a> {
+    const SIGNATURE: [u8; 4] = *b"REVB";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, _: bool) -> Result<Self> {
+        decode_with!(Revb, b"REVB", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"DATA" => {
+                    v.data = Some(parse(d, |c| {
+                        Ok(ReverbData {
+                            decay_time: c.u16()?,
+                            hf_reference: c.u16()?,
+                            room_filter: c.i8()?,
+                            room_hf_filter: c.i8()?,
+                            reflections: c.i8()?,
+                            reverb_amp: c.i8()?,
+                            decay_hf_ratio: c.u8()?,
+                            reflect_delay: c.u8()?,
+                            reverb_delay: c.u8()?,
+                            diffusion: c.u8()?,
+                            density: c.u8()?,
+                            unknown: c.u8()?,
+                        })
+                    })?)
+                }
                 _ => return Ok(false),
             }
             Ok(true)

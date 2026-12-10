@@ -11,13 +11,15 @@ pub mod ambience;
 pub mod bank;
 pub mod music;
 pub mod read;
+pub mod strides;
+pub mod weather;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
-use sky_audio::{Attenuation, Backend, Engine, Event, Listener, PlayParams, VoiceId};
+use sky_audio::{Attenuation, Backend, Engine, Event, Listener, PlayParams, ReverbParams, VoiceId};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::{Runtime, SoundRequest};
 use sky_vfs::Vfs;
@@ -26,8 +28,9 @@ use sky_world::World;
 use crate::ai::Footstep;
 use ambience::Ambience;
 use bank::{Lookup, SoundBank, SoundDef};
-use music::Music;
-use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, Reader};
+use music::{Music, MusicInput};
+use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, LandKey, LandMaterials, Reader};
+use weather::WeatherAudio;
 
 /// Where voices play: the engine, or a recording fake in tests.
 pub trait AudioOut {
@@ -38,6 +41,8 @@ pub trait AudioOut {
     fn set_category(&mut self, category: u32, volume: f32, paused: bool);
     fn set_listener(&mut self, listener: Listener);
     fn is_active(&self, id: VoiceId) -> bool;
+    /// The reverb sends go to; `None` fades it out.
+    fn set_reverb(&mut self, reverb: Option<ReverbParams>);
     /// Voices that ended since the last call.
     fn update(&mut self) -> Vec<Event>;
 }
@@ -63,6 +68,9 @@ impl AudioOut for Engine {
     }
     fn is_active(&self, id: VoiceId) -> bool {
         Engine::is_active(self, id)
+    }
+    fn set_reverb(&mut self, reverb: Option<ReverbParams>) {
+        Engine::set_reverb(self, reverb);
     }
     fn update(&mut self) -> Vec<Event> {
         Engine::update(self)
@@ -128,6 +136,23 @@ pub fn vfs_reader(vfs: Arc<Vfs>) -> sky_audio::Reader {
     })
 }
 
+/// What a foot came down on, for its sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ground {
+    /// Not known: the footstep set's default material.
+    #[default]
+    Unknown,
+    /// A placed object's collision, by Havok material id.
+    Havok(u32),
+    /// The landscape: the material of the texture showing most there.
+    Land,
+}
+
+/// Exterior cells whose ground materials are kept at most.
+const MAX_LAND_CELLS: usize = 32;
+/// Game units on a side of an exterior cell.
+const CELL_SIZE: f32 = 4096.0;
+
 /// Speed (units/s) from which footsteps use the run sounds (a guess).
 const RUN_SPEED: f32 = 250.0;
 
@@ -158,6 +183,8 @@ pub struct AudioFrame<'a> {
     pub worldspace: Option<GlobalFormId>,
     pub footsteps: Vec<Footstep>,
     pub runtime: Option<&'a mut Runtime>,
+    /// The weather's sounds, outdoors.
+    pub weather: Option<crate::sky::WeatherSounds>,
 }
 
 /// What the audio did over the run.
@@ -169,6 +196,8 @@ pub struct AudioStats {
     pub footsteps_raised: u64,
     pub footsteps_heard: u64,
     pub footsteps_silent: u64,
+    /// Footsteps whose ground material was known.
+    pub footsteps_on_material: u64,
     pub script_plays: u64,
     pub script_unresolved: u64,
     pub cells_read: u64,
@@ -185,11 +214,17 @@ pub struct GameAudio<O: AudioOut> {
     pub bank: SoundBank,
     pub ambience: Ambience,
     pub music: Music,
+    pub weather: WeatherAudio,
     reader: Reader,
     /// Cells asked of the reader.
     asked: HashSet<GlobalFormId>,
     /// Actors' footstep sounds (`None`: being read).
     feet: HashMap<GlobalFormId, Option<Arc<FootSounds>>>,
+    /// Exterior cells' ground materials (`None`: being read).
+    land: HashMap<LandKey, Option<Arc<LandMaterials>>>,
+    worldspace: Option<GlobalFormId>,
+    /// The worldspace's persistent cells.
+    persistent: (Option<GlobalFormId>, Vec<GlobalFormId>),
     /// Script instances and their voices, both ways.
     script_voices: HashMap<i32, VoiceId>,
     script_instances: HashMap<VoiceId, i32>,
@@ -207,6 +242,8 @@ pub struct GameAudio<O: AudioOut> {
     speech_ended: Vec<(VoiceId, bool)>,
     rng: Rng,
     interior: bool,
+    /// The reverb given to the output.
+    reverb: Option<ReverbParams>,
     pub stats: AudioStats,
 }
 
@@ -224,9 +261,13 @@ impl<O: AudioOut> GameAudio<O> {
             bank: SoundBank::new(world).with_reads(reader.sender()),
             ambience: Ambience::default(),
             music: Music::default(),
+            weather: WeatherAudio::default(),
             reader,
             asked: HashSet::new(),
             feet: HashMap::new(),
+            land: HashMap::new(),
+            worldspace: None,
+            persistent: (None, Vec::new()),
             script_voices: HashMap::new(),
             script_instances: HashMap::new(),
             ended: Vec::new(),
@@ -237,6 +278,7 @@ impl<O: AudioOut> GameAudio<O> {
             speech_ended: Vec::new(),
             rng: Rng::new(0x5EED_A0D1_0000_0001),
             interior: false,
+            reverb: None,
             stats: AudioStats::default(),
         }
     }
@@ -259,6 +301,7 @@ impl<O: AudioOut> GameAudio<O> {
             .filter(|c| !self.ambience.has_cell(**c))
             .count()
             + self.feet.values().filter(|f| f.is_none()).count()
+            + self.land.values().filter(|l| l.is_none()).count()
             + self.bank.pending()
     }
 
@@ -274,6 +317,11 @@ impl<O: AudioOut> GameAudio<O> {
                 self.feet.insert(a, Some(s));
             }
             Done::Record(a) => self.bank.apply(a),
+            Done::Land(k, l) => {
+                if let Some(e) = self.land.get_mut(&k) {
+                    *e = Some(l);
+                }
+            }
         }
     }
 
@@ -287,19 +335,31 @@ impl<O: AudioOut> GameAudio<O> {
         }
         // Cells: read the new ones, forget the gone.
         let interior = f.worldspace.is_none();
+        self.worldspace = f.worldspace;
         if interior != self.interior {
             self.interior = interior;
             self.feet.clear();
         }
-        for c in f.cells {
+        // Outdoors the worldspace's persistent cell holds sound markers
+        // too.
+        if self.persistent.0 != f.worldspace {
+            let cells = f
+                .worldspace
+                .map_or_else(Vec::new, |ws| self.bank.world().persistent_cells(ws));
+            self.persistent = (f.worldspace, cells);
+        }
+        let mut shown = f.cells.to_vec();
+        shown.extend(&self.persistent.1);
+        for c in &shown {
             if self.asked.insert(*c) {
                 self.reader.ask(Job::Cell(*c));
             }
         }
-        self.asked.retain(|c| f.cells.contains(c));
-        self.ambience.keep_cells(f.cells);
+        self.asked.retain(|c| shown.contains(c));
+        self.ambience.keep_cells(&shown);
         let mut runtime = f.runtime;
         self.scripts(runtime.as_deref_mut());
+        self.ambience.weather_class = f.weather.as_ref().map_or(0, |w| w.class);
         self.ambience.update(
             &mut self.out,
             &mut self.bank,
@@ -308,9 +368,37 @@ impl<O: AudioOut> GameAudio<O> {
             f.here,
             f.dt,
         );
+        self.weather.update(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            f.weather.as_ref(),
+        );
+        if self.ambience.reverb != self.reverb {
+            self.reverb = self.ambience.reverb;
+            self.out.set_reverb(self.reverb);
+        }
         let location = self.location_music(f.here, f.worldspace);
-        self.music
-            .update(&mut self.out, &mut self.bank, &mut self.rng, location, f.dt);
+        let rt = runtime.as_deref();
+        // Combat music while anyone attacks the player.
+        let combat = rt
+            .filter(|rt| !rt.attackers_of(rt.player()).is_empty())
+            .and_then(|_| self.bank.defaults())
+            .and_then(|d| d.combat_music);
+        // Without a runtime no track is held back by its conditions.
+        let pass =
+            |c: &[sky_conditions::Cond]| rt.is_none_or(|rt| rt.conditions_pass(rt.player(), c));
+        self.music.update(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            &MusicInput {
+                location,
+                combat,
+                pass: &pass,
+                dt: f.dt,
+            },
+        );
         self.stats.footsteps_raised += f.footsteps.len() as u64;
         for step in f.footsteps {
             self.footstep(&step);
@@ -409,10 +497,18 @@ impl<O: AudioOut> GameAudio<O> {
         } else {
             GAIT_WALK
         };
-        let Some(def) = sounds
-            .sound(&step.event, gait)
-            .and_then(|s| self.bank.sound(s))
-        else {
+        let Some(step_sounds) = sounds.step(&step.event, gait) else {
+            self.stats.footsteps_silent += 1;
+            return;
+        };
+        let materials = self
+            .ground_material(step)
+            .and_then(|m| Some(self.bank.materials()?.chain(m)))
+            .unwrap_or_default();
+        if !materials.is_empty() {
+            self.stats.footsteps_on_material += 1;
+        }
+        let Some(def) = step_sounds.on(&materials).and_then(|s| self.bank.sound(s)) else {
             self.stats.footsteps_silent += 1;
             return;
         };
@@ -427,6 +523,38 @@ impl<O: AudioOut> GameAudio<O> {
         .is_some()
         {
             self.stats.footsteps_heard += 1;
+        }
+    }
+
+    /// The material (`MATT`) under a foot, when known.
+    fn ground_material(&mut self, step: &Footstep) -> Option<GlobalFormId> {
+        match step.ground {
+            Ground::Unknown => None,
+            Ground::Havok(id) => self.bank.materials()?.by_havok.get(&id).copied(),
+            Ground::Land => {
+                let ws = self.worldspace?;
+                let (gx, gy) = (
+                    (step.feet.x / CELL_SIZE).floor(),
+                    (step.feet.y / CELL_SIZE).floor(),
+                );
+                let key = (ws, gx as i32, gy as i32);
+                let land = match self.land.get(&key) {
+                    Some(Some(l)) => Arc::clone(l),
+                    Some(None) => return None,
+                    None => {
+                        if self.land.len() >= MAX_LAND_CELLS {
+                            self.land.retain(|_, l| l.is_none());
+                        }
+                        self.land.insert(key, None);
+                        self.reader.ask(Job::Land(ws, key.1, key.2));
+                        return None;
+                    }
+                };
+                let local = (step.feet.x - gx * CELL_SIZE, step.feet.y - gy * CELL_SIZE);
+                // Land without a material is the default land material.
+                land.at(local.0, local.1)
+                    .or_else(|| self.bank.defaults()?.land_material)
+            }
         }
     }
 
@@ -571,6 +699,7 @@ impl<O: AudioOut> GameAudio<O> {
     /// Stops the ambience (the player left the space).
     pub fn leave(&mut self) {
         self.ambience.stop_all(&mut self.out);
+        self.weather.stop_all(&mut self.out);
     }
 }
 
@@ -584,8 +713,9 @@ impl GameAudio<Engine> {
             "audio: {:?} backend at {} Hz; mixing {:.2}% of a core ({} blocks, {:.3} ms worst), \
              {} underruns; {} files decoded in {:.0} ms ({:.1} ms worst), {} streamed, \
              {} failed, {:.1} MB cached; game side {:.3} ms mean, {:.3} ms worst over {} frames; \
-             {} cells read, {} foot events, {} heard ({} without a sound), {} script sounds \
-             ({} unresolved), {} music tracks",
+             {} cells read, {} foot events, {} heard ({} without a sound, {} on a known \
+             material), {} script sounds ({} unresolved), {} music tracks ({} finales), \
+             {} thunderclaps",
             e.backend.unwrap_or(Backend::Null),
             e.sample_rate,
             e.mix_load() * 100.0,
@@ -605,9 +735,12 @@ impl GameAudio<Engine> {
             s.footsteps_raised,
             s.footsteps_heard,
             s.footsteps_silent,
+            s.footsteps_on_material,
             s.script_plays,
             s.script_unresolved,
             self.music.tracks_started,
+            self.music.finales_started,
+            self.weather.thunder_played,
         )
     }
 }

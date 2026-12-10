@@ -59,7 +59,9 @@
 //!   bounty, plays a scene or is summoned yet.
 //! - `GetIsVoiceType` and `IsInList` take the form itself or a form list
 //!   holding it; `IsInList` also matches the subject's base object.
-//! - `GetDistance` is unknown (see above) while either position is.
+//! - `GetDistance` is unknown (see above) while either position is, and
+//!   so are `GetCurrentTime` without a clock ([`Queries::game_hour`]) and
+//!   `GetIsCurrentWeather` without a sky ([`Queries::current_weather`]).
 //! - `LocationHasKeyword` checks the subject's keywords (the subject is a
 //!   location when location aliases are matched).
 //! - Run on a linked reference: parameter 3 is the link keyword (0 or

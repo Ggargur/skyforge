@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use glam::{Mat3, Vec3};
+use sky_audio::ReverbParams;
 use sky_loadorder::GlobalFormId;
-use sky_records::sound::{REGION_SOUND_PLEASANT, RegionSound};
+use sky_records::sound::RegionSound;
 use sky_records::world::{Primitive, PrimitiveKind, rotation_matrix};
 use sky_records::{
-    Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, RecordBody, RecordView, Refr, Regn,
+    Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, Ltex, RecordBody, RecordView, Refr,
+    Regn, Revb,
 };
 use sky_world::{PartKind, World};
 
@@ -49,6 +51,8 @@ pub struct SpaceBox {
     pub volume: Volume,
     /// The space's ambient `SNDR`.
     pub ambient: Option<GlobalFormId>,
+    /// The space's reverb.
+    pub reverb: Option<ReverbParams>,
 }
 
 impl SpaceBox {
@@ -80,16 +84,14 @@ pub struct CellSounds {
     pub spaces: Vec<SpaceBox>,
     /// The ambient `SNDR` of the cell's acoustic space (`XCAS`).
     pub ambient: Option<GlobalFormId>,
-    /// The sounds of the regions the cell is in (`XCLR`), for the weather
-    /// classes in [`AMBIENT_WEATHER`].
+    /// The reverb of the cell's acoustic space.
+    pub reverb: Option<ReverbParams>,
+    /// The sounds of the regions the cell is in (`XCLR`), each with the
+    /// weather classes it plays in.
     pub region_sounds: Vec<AmbientSound>,
     /// The cell's music (`XCMO`), else its highest priority region's.
     pub music: Option<GlobalFormId>,
 }
-
-/// Region sounds are kept for this weather class: the weather does not
-/// pick them yet.
-pub const AMBIENT_WEATHER: u32 = REGION_SOUND_PLEASANT;
 
 fn resolver<'w>(
     world: &'w World<'_>,
@@ -138,20 +140,36 @@ fn primitive(p: &Primitive) -> Option<Volume> {
     }
 }
 
-/// The ambient loop of an `ASPC`.
-fn aspc_ambient(world: &World<'_>, id: GlobalFormId) -> Option<GlobalFormId> {
-    aspc(world, id).and_then(|a| a.0)
+/// What an acoustic space (`ASPC`) gives.
+#[derive(Debug, Clone, Copy, Default)]
+struct Space {
+    ambient: Option<GlobalFormId>,
+    /// The region whose sounds it uses (`RDAT`, "use sound from region",
+    /// interiors only).
+    region: Option<GlobalFormId>,
+    reverb: Option<ReverbParams>,
 }
 
-/// The ambient loop of an `ASPC` and the region whose sounds it uses
-/// (`RDAT`, "use sound from region", interiors only).
-fn aspc(
-    world: &World<'_>,
-    id: GlobalFormId,
-) -> Option<(Option<GlobalFormId>, Option<GlobalFormId>)> {
-    with(world, id, b"ASPC", |b, l, r, _| {
+fn aspc(world: &World<'_>, id: GlobalFormId) -> Option<Space> {
+    let (ambient, region, reverb) = with(world, id, b"ASPC", |b, l, r, _| {
         let a = Aspc::decode(b, l).ok()?;
-        Some((a.ambient.and_then(r), a.region.and_then(r)))
+        Some((
+            a.ambient.and_then(r),
+            a.region.and_then(r),
+            a.reverb.and_then(r),
+        ))
+    })?;
+    Some(Space {
+        ambient,
+        region,
+        reverb: reverb.and_then(|v| read_reverb(world, v)),
+    })
+}
+
+/// A `REVB`'s parameters for the mixer.
+pub fn read_reverb(world: &World<'_>, id: GlobalFormId) -> Option<ReverbParams> {
+    with(world, id, b"REVB", |b, l, _, _| {
+        Some(super::bank::reverb_params(&Revb::decode(b, l).ok()?.data?))
     })
 }
 
@@ -163,6 +181,7 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
         emitters: Vec::new(),
         spaces: Vec::new(),
         ambient: None,
+        reverb: None,
         region_sounds: Vec::new(),
         music: None,
     };
@@ -177,8 +196,10 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
     let Some((space, music, regions)) = parts else {
         return out;
     };
-    let (ambient, space_region) = space.and_then(|s| aspc(world, s)).unwrap_or_default();
-    out.ambient = ambient;
+    let space = space.and_then(|s| aspc(world, s)).unwrap_or_default();
+    let space_region = space.region;
+    out.ambient = space.ambient;
+    out.reverb = space.reverb;
     out.music = music;
     let mut region_music: Option<(u8, GlobalFormId)> = None;
     // An interior's acoustic space may take its sounds from a region.
@@ -204,13 +225,11 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
             region_music = Some((priority, m));
         }
         for (s, id) in sounds {
-            if s.flags == 0 || s.flags & AMBIENT_WEATHER != 0 {
-                out.region_sounds.push(AmbientSound {
-                    sound: id,
-                    flags: s.flags,
-                    chance: s.chance,
-                });
-            }
+            out.region_sounds.push(AmbientSound {
+                sound: id,
+                flags: s.flags,
+                chance: s.chance,
+            });
         }
     }
     if out.music.is_none() {
@@ -249,11 +268,13 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
                         radius: radius * scale,
                     },
                 };
+                let space = aspc(world, base).unwrap_or_default();
                 out.spaces.push(SpaceBox {
                     reference,
                     center: position,
                     volume,
-                    ambient: aspc_ambient(world, base),
+                    ambient: space.ambient,
+                    reverb: space.reverb,
                 });
             }
             _ => {}
@@ -267,29 +288,52 @@ pub const GAITS: usize = 5;
 pub const GAIT_WALK: usize = 0;
 pub const GAIT_RUN: usize = 1;
 
-/// What an actor's feet sound like: by lowercase `FSTP` tag, the sound
+/// The sounds of one footstep (`FSTP`): its impact data set's sound per
+/// ground material (`MATT` -> `SNDR`), and the one for an unknown ground.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StepSounds {
+    pub impacts: Vec<(GlobalFormId, GlobalFormId)>,
+    pub fallback: Option<GlobalFormId>,
+}
+
+impl StepSounds {
+    /// The sound on the first material of `materials` (a material, then
+    /// its parents) the set has one for, else the fallback.
+    pub fn on(&self, materials: &[GlobalFormId]) -> Option<GlobalFormId> {
+        materials
+            .iter()
+            .find_map(|m| self.impacts.iter().find(|i| i.0 == *m).map(|i| i.1))
+            .or(self.fallback)
+    }
+}
+
+/// What an actor's feet sound like: by lowercase `FSTP` tag, the sounds
 /// for each gait (walk, run, sprint, sneak, swim).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FootSounds {
     pub set: Option<GlobalFormId>,
-    pub tags: HashMap<String, [Option<GlobalFormId>; GAITS]>,
+    pub tags: HashMap<String, [Option<Arc<StepSounds>>; GAITS]>,
 }
 
 impl FootSounds {
-    /// The sound for the foot event `event` at `gait`, else another
+    /// The sounds for the foot event `event` at `gait`, else another
     /// gait's.
-    pub fn sound(&self, event: &str, gait: usize) -> Option<GlobalFormId> {
+    pub fn step(&self, event: &str, gait: usize) -> Option<&StepSounds> {
         let by_gait = self.tags.get(&event.to_ascii_lowercase())?;
         by_gait
             .get(gait)
-            .copied()
-            .flatten()
-            .or_else(|| by_gait.iter().flatten().next().copied())
+            .and_then(|s| s.as_deref())
+            .or_else(|| by_gait.iter().flatten().next().map(|s| &**s))
+    }
+
+    /// The sound for `event` at `gait` on an unknown ground.
+    pub fn sound(&self, event: &str, gait: usize) -> Option<GlobalFormId> {
+        self.step(event, gait)?.fallback
     }
 }
 
-/// Impact data sets give a sound per material; the ground's material is
-/// not known yet, so these are preferred by `MATT` editor id.
+/// Impact data sets give a sound per material; on a ground whose
+/// material is not known these are preferred by `MATT` editor id.
 const EXTERIOR_MATERIALS: [&str; 2] = ["MaterialDirt", "MaterialGrass"];
 const INTERIOR_MATERIALS: [&str; 2] = ["MaterialStone", "MaterialWood"];
 
@@ -308,8 +352,9 @@ fn edid(world: &World<'_>, id: GlobalFormId) -> Option<String> {
         .ok()?
 }
 
-/// The `SNDR` of an impact data set for the default material.
-fn impact_sound(world: &World<'_>, ipds: GlobalFormId, interior: bool) -> Option<GlobalFormId> {
+/// The sounds of an impact data set by material, and for the default
+/// material.
+fn impact_sounds(world: &World<'_>, ipds: GlobalFormId, interior: bool) -> Option<StepSounds> {
     let pairs = with(world, ipds, b"IPDS", |b, l, r, _| {
         let s = Ipds::decode(b, l).ok()?;
         Some(
@@ -333,10 +378,19 @@ fn impact_sound(world: &World<'_>, ipds: GlobalFormId, interior: bool) -> Option
                 .position(|n| n.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(want)))
         })
         .unwrap_or(0);
-    let impact = pairs.get(pick)?.1;
-    with(world, impact, b"IPCT", |b, l, r, _| {
-        Ipct::decode(b, l).ok()?.sound.and_then(r)
-    })
+    let sound = |impact: GlobalFormId| {
+        with(world, impact, b"IPCT", |b, l, r, _| {
+            Ipct::decode(b, l).ok()?.sound.and_then(r)
+        })
+    };
+    let mut out = StepSounds::default();
+    for (m, i) in &pairs {
+        if let Some(s) = sound(*i) {
+            out.impacts.push((*m, s));
+        }
+    }
+    out.fallback = pairs.get(pick).and_then(|p| sound(p.1));
+    (out.fallback.is_some() || !out.impacts.is_empty()).then_some(out)
 }
 
 /// The footstep sounds of a footstep set (`FSTS`).
@@ -366,20 +420,24 @@ pub fn read_foot_sounds(world: &World<'_>, set: GlobalFormId, interior: bool) ->
             }) else {
                 continue;
             };
-            if let Some(sound) = impact_sound(world, ipds, interior) {
-                out.tags.entry(tag).or_default()[gait.min(GAITS - 1)] = Some(sound);
+            if let Some(sounds) = impact_sounds(world, ipds, interior) {
+                out.tags.entry(tag).or_default()[gait.min(GAITS - 1)] = Some(Arc::new(sounds));
             }
         }
     }
     out
 }
 
-/// The footstep set of a placed actor: its worn feet's addon, else its
-/// skin's (the first addon with one).
+/// The footstep set of a placed actor, or of an actor base (`NPC_`, as
+/// the player's, whose reference the engine makes): its worn feet's
+/// addon, else its skin's (the first addon with one).
 pub fn actor_footstep_set(world: &World<'_>, actor: GlobalFormId) -> Option<GlobalFormId> {
-    let base = with(world, actor, b"ACHR", |b, l, r, _| {
-        Achr::decode(b, l).ok()?.0.base.and_then(r)
-    })?;
+    let base = match super::bank::signature(world, actor)? {
+        [b'N', b'P', b'C', b'_'] => actor,
+        _ => with(world, actor, b"ACHR", |b, l, r, _| {
+            Achr::decode(b, l).ok()?.0.base.and_then(r)
+        })?,
+    };
     let look = world.actor_appearance(base, actor).ok()?;
     let set_of = |addon: GlobalFormId| {
         with(world, addon, b"ARMA", |b, l, r, _| {
@@ -395,6 +453,107 @@ pub fn actor_footstep_set(world: &World<'_>, actor: GlobalFormId) -> Option<Glob
     })
 }
 
+/// Points of a quadrant's texture grid on a side.
+const QUAD_GRID: usize = 17;
+/// Game units between texture grid points (a quadrant is 2048 wide).
+const QUAD_SPACING: f32 = 128.0;
+const QUAD_SIZE: f32 = 2048.0;
+
+/// The material (`MATT`, from the land texture's `MNAM`) of the texture
+/// that shows most at each point of a cell's landscape: four quadrants
+/// of 17 x 17 points.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LandMaterials {
+    /// `quadrant * 289 + row * 17 + col`; empty without a landscape.
+    pub points: Vec<Option<GlobalFormId>>,
+}
+
+impl LandMaterials {
+    /// The material at cell-local `(x, y)` (0 to 4096): the nearest
+    /// point's.
+    pub fn at(&self, x: f32, y: f32) -> Option<GlobalFormId> {
+        if self.points.len() < 4 * QUAD_GRID * QUAD_GRID {
+            return None;
+        }
+        let (qx, qy) = (usize::from(x >= QUAD_SIZE), usize::from(y >= QUAD_SIZE));
+        let local = |v: f32, q: usize| {
+            let p = ((v - q as f32 * QUAD_SIZE) / QUAD_SPACING).round();
+            (p.max(0.0) as usize).min(QUAD_GRID - 1)
+        };
+        let (col, row) = (local(x, qx), local(y, qy));
+        self.points[(qy * 2 + qx) * QUAD_GRID * QUAD_GRID + row * QUAD_GRID + col]
+    }
+}
+
+/// The layer that shows most at a point: 0 is the base texture, `k` the
+/// `k`th alpha layer, given the layers' opacities there bottom to top.
+///
+/// Later layers cover earlier ones by their opacity, so layer `k` shows by
+/// its own opacity times the uncovered share of every layer above it (the
+/// base by that share alone). Walked from the top with a running coverage
+/// product, this is linear in the layer count: a LAND record can carry any
+/// number of layers. Ties go to the lowest layer.
+pub(crate) fn top_layer<I>(opacities: I) -> usize
+where
+    I: DoubleEndedIterator<Item = f32> + ExactSizeIterator,
+{
+    let mut k = opacities.len();
+    let (mut best, mut best_w) = (0, f32::NEG_INFINITY);
+    // The share of the current layer left uncovered by those above it.
+    let mut uncovered = 1.0f32;
+    for a in opacities.rev() {
+        // Nothing below can show more than what is left uncovered.
+        if uncovered < best_w {
+            return best;
+        }
+        let a = if a.is_nan() { 0.0 } else { a.clamp(0.0, 1.0) };
+        let w = a * uncovered;
+        if w >= best_w {
+            (best, best_w) = (k, w);
+        }
+        uncovered *= 1.0 - a;
+        k -= 1;
+    }
+    if uncovered >= best_w { 0 } else { best }
+}
+
+/// The ground materials of exterior cell `(x, y)` of `worldspace`.
+pub fn read_land_materials(
+    world: &World<'_>,
+    worldspace: GlobalFormId,
+    x: i32,
+    y: i32,
+) -> LandMaterials {
+    let Ok(Some(land)) = world.exterior_land(worldspace, x, y) else {
+        return LandMaterials::default();
+    };
+    let mut matt: HashMap<GlobalFormId, Option<GlobalFormId>> = HashMap::new();
+    let mut material = |ltex: Option<GlobalFormId>| {
+        let ltex = ltex?;
+        *matt.entry(ltex).or_insert_with(|| {
+            with(world, ltex, b"LTEX", |b, l, r, _| {
+                Ltex::decode(b, l).ok()?.material.and_then(r)
+            })
+        })
+    };
+    let mut points = Vec::with_capacity(4 * QUAD_GRID * QUAD_GRID);
+    for q in &land.quadrants {
+        let textures: Vec<Option<GlobalFormId>> = std::iter::once(q.base.ltex)
+            .chain(q.layers.iter().map(|l| l.texture.ltex))
+            .map(&mut material)
+            .collect();
+        for i in 0..QUAD_GRID * QUAD_GRID {
+            let top = top_layer(
+                q.layers
+                    .iter()
+                    .map(|l| l.opacity.get(i).copied().unwrap_or(0.0)),
+            );
+            points.push(textures[top]);
+        }
+    }
+    LandMaterials { points }
+}
+
 /// A read for the [`Reader`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Job {
@@ -403,13 +562,19 @@ pub enum Job {
     Feet(GlobalFormId, bool),
     /// A sound bank record.
     Record(Ask),
+    /// The ground materials of an exterior cell: worldspace, grid.
+    Land(GlobalFormId, i32, i32),
 }
+
+/// An exterior cell: worldspace, grid.
+pub type LandKey = (GlobalFormId, i32, i32);
 
 #[derive(Debug, Clone)]
 pub enum Done {
     Cell(Arc<CellSounds>),
     Feet(GlobalFormId, Arc<FootSounds>),
     Record(Answer),
+    Land(LandKey, Arc<LandMaterials>),
 }
 
 /// Reads cells and actors on a worker thread.
@@ -424,6 +589,9 @@ pub fn reading(world: Arc<World<'static>>) -> impl FnMut(Job) -> Done + Send + '
     move |job| match job {
         Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
         Job::Record(ask) => Done::Record(answer(&world, ask)),
+        Job::Land(ws, x, y) => {
+            Done::Land((ws, x, y), Arc::new(read_land_materials(&world, ws, x, y)))
+        }
         Job::Feet(a, interior) => {
             let sounds = match actor_footstep_set(&world, a) {
                 Some(set) => sets
@@ -445,11 +613,13 @@ pub fn missing(job: Job) -> Done {
             emitters: Vec::new(),
             spaces: Vec::new(),
             ambient: None,
+            reverb: None,
             region_sounds: Vec::new(),
             music: None,
         })),
         Job::Feet(a, _) => Done::Feet(a, Arc::new(FootSounds::default())),
         Job::Record(ask) => Done::Record(Answer::missing(ask)),
+        Job::Land(ws, x, y) => Done::Land((ws, x, y), Arc::new(LandMaterials::default())),
     }
 }
 

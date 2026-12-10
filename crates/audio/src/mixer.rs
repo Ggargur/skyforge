@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::time::Instant;
 
 use crate::clip::Clip;
+use crate::reverb::{Reverb, ReverbParams};
 
 pub type VoiceId = u64;
 
@@ -70,6 +71,27 @@ impl Default for Listener {
     }
 }
 
+/// A stretch of a voice's file played again before it goes on (`MUST`
+/// `LNAM`): from `end` back to `begin`, `count` times.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoopRegion {
+    /// Seconds into the file.
+    pub begin: f32,
+    pub end: f32,
+    pub count: u32,
+}
+
+impl LoopRegion {
+    /// The region in frames at `rate`; `None` when it is empty or
+    /// backwards.
+    pub fn frames(&self, rate: u32) -> Option<(usize, usize, u32)> {
+        let f = |s: f32| (s.max(0.0) * rate as f32) as usize;
+        let (b, e) = (f(self.begin), f(self.end));
+        (e > b && self.count > 0 && self.begin.is_finite() && self.end.is_finite())
+            .then_some((b, e, self.count))
+    }
+}
+
 /// How a voice plays.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayParams {
@@ -85,6 +107,11 @@ pub struct PlayParams {
     pub category: u32,
     /// Seconds to fade in from silence.
     pub fade_in: f32,
+    /// Seconds into the file to start at.
+    pub start: f32,
+    pub loop_region: Option<LoopRegion>,
+    /// How much goes to the reverb (0 to 1; `SOPM` reverb send).
+    pub reverb_send: f32,
 }
 
 impl Default for PlayParams {
@@ -97,6 +124,9 @@ impl Default for PlayParams {
             attenuation: Attenuation::default(),
             category: 0,
             fade_in: 0.0,
+            start: 0.0,
+            loop_region: None,
+            reverb_send: 0.0,
         }
     }
 }
@@ -222,6 +252,8 @@ pub enum Command {
         volume: f32,
     },
     SetListener(Listener),
+    /// The reverb of the send bus (`None`: fade it out).
+    SetReverb(Option<ReverbParams>),
     /// Volume and pause state of every voice of `category`.
     SetCategory {
         category: u32,
@@ -271,6 +303,8 @@ struct Voice {
     /// Gains used at the end of the last block.
     last: [f32; 2],
     started: bool,
+    /// The clip's loop region in frames and the repeats left.
+    region: Option<(usize, usize, u32)>,
 }
 
 pub struct Mixer {
@@ -286,10 +320,15 @@ pub struct Mixer {
     /// Per-block scratch, kept so rendering does not allocate.
     gains_scratch: Vec<[f32; 2]>,
     finished: Vec<VoiceId>,
+    reverb: Reverb,
+    /// The reverb send of the block (mono).
+    wet: Vec<f32>,
 }
 
 /// Voices preallocated for (more grow the list once).
 const VOICES: usize = 256;
+/// Frames of reverb send preallocated for (a longer block grows it once).
+const WET_BLOCK: usize = 8192;
 
 impl Mixer {
     pub fn new(
@@ -309,6 +348,8 @@ impl Mixer {
             trash: None,
             gains_scratch: Vec::with_capacity(VOICES),
             finished: Vec::with_capacity(VOICES),
+            reverb: Reverb::new(rate),
+            wet: vec![0.0; WET_BLOCK],
         }
     }
 
@@ -337,11 +378,25 @@ impl Mixer {
                 } else {
                     (1.0, 0.0)
                 };
+                // A stream starts and loops on its decode thread.
+                let (pos, region) = match &source {
+                    Source::Clip(c) => {
+                        let pos = f64::from(params.start.max(0.0)) * f64::from(c.sample_rate);
+                        // A start past the region's end never plays it.
+                        let region = params
+                            .loop_region
+                            .and_then(|r| r.frames(c.sample_rate))
+                            .filter(|r| r.1 <= c.frames() && pos < r.1 as f64);
+                        (pos, region)
+                    }
+                    Source::Stream(_) => (0.0, None),
+                };
                 self.voices.push(Voice {
                     id,
                     source,
                     params,
-                    pos: 0.0,
+                    region,
+                    pos: if pos.is_finite() { pos } else { 0.0 },
                     env,
                     env_step,
                     stopping: false,
@@ -371,6 +426,7 @@ impl Mixer {
                 }
             }
             Command::SetListener(l) => self.listener = l,
+            Command::SetReverb(p) => self.reverb.set(p),
             Command::SetCategory {
                 category,
                 volume,
@@ -433,6 +489,13 @@ impl Mixer {
         }
         out.fill(0.0);
         let frames = out.len() / 2;
+        let reverb = self.reverb.is_active();
+        if reverb && self.wet.len() < frames {
+            self.wet.resize(frames, 0.0);
+        }
+        if reverb {
+            self.wet[..frames].fill(0.0);
+        }
         let mut finished = std::mem::take(&mut self.finished);
         finished.clear();
         let mut underruns = 0u64;
@@ -454,6 +517,7 @@ impl Mixer {
             let step = f64::from(v.source.rate()) * f64::from(v.params.pitch.max(0.01))
                 / f64::from(self.rate);
             let positional = v.params.position.is_some();
+            let send = if reverb { v.params.reverb_send } else { 0.0 };
             let mut done = false;
             for f in 0..frames {
                 let k = (f + 1) as f32 / frames as f32;
@@ -500,6 +564,9 @@ impl Mixer {
                 }
                 out[2 * f] += l * gl * v.env;
                 out[2 * f + 1] += r * gr * v.env;
+                if send > 0.0 {
+                    self.wet[f] += 0.5 * (l * gl + r * gr) * v.env * send;
+                }
                 v.env = (v.env + v.env_step).clamp(0.0, 1.0);
                 if v.env_step > 0.0 && v.env >= 1.0 {
                     v.env_step = 0.0;
@@ -511,6 +578,13 @@ impl Mixer {
                 v.pos += step;
                 if let Source::Clip(c) = &v.source {
                     let n = c.frames() as f64;
+                    if let Some((b, e, left)) = &mut v.region
+                        && *left > 0
+                        && v.pos >= *e as f64
+                    {
+                        v.pos -= (*e - *b) as f64;
+                        *left -= 1;
+                    }
                     if v.params.looping && v.pos >= n && n > 0.0 {
                         v.pos -= n;
                     }
@@ -522,6 +596,9 @@ impl Mixer {
             }
         }
         self.gains_scratch = gains;
+        if reverb {
+            self.reverb.process(&self.wet[..frames], out);
+        }
         if !finished.is_empty() {
             let mut i = 0;
             while i < self.voices.len() {
@@ -820,5 +897,187 @@ mod tests {
         let out = render(&mut m, 8);
         assert!(out.chunks(2).any(|f| (f[0] - 0.2).abs() < 1e-6));
         assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(4)));
+    }
+
+    /// A ramp clip: frame `i` is `i / 100`.
+    fn ramp(rate: u32, n: usize) -> Source {
+        clip(rate, 1, (0..n).map(|i| i as f32 / 100.0).collect())
+    }
+
+    #[test]
+    fn a_voice_starts_where_it_is_told() {
+        let (mut m, tx, _ev) = mixer(100);
+        tx.send(Command::Play {
+            id: 1,
+            source: ramp(100, 50),
+            params: PlayParams {
+                start: 0.25,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let out = render(&mut m, 4);
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        for (k, s) in left.iter().enumerate() {
+            assert!((s - (25 + k) as f32 / 100.0).abs() < 1e-5, "{left:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_region_repeats_its_count_then_plays_on() {
+        let (mut m, tx, ev) = mixer(100);
+        tx.send(Command::Play {
+            id: 1,
+            source: ramp(100, 12),
+            params: PlayParams {
+                loop_region: Some(LoopRegion {
+                    begin: 0.04,
+                    end: 0.08,
+                    count: 2,
+                }),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let out = render(&mut m, 24);
+        let heard: Vec<u32> = out
+            .iter()
+            .step_by(2)
+            .map(|s| (s * 100.0).round() as u32)
+            .collect();
+        // 0..8, twice more 4..8, then on to the end.
+        let want: Vec<u32> = (0..8).chain(4..8).chain(4..12).chain([0; 4]).collect();
+        assert_eq!(heard, want);
+        assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(1)));
+    }
+
+    #[test]
+    fn a_start_past_the_loop_region_skips_it() {
+        let (mut m, tx, ev) = mixer(100);
+        tx.send(Command::Play {
+            id: 1,
+            source: ramp(100, 12),
+            params: PlayParams {
+                start: 0.09,
+                loop_region: Some(LoopRegion {
+                    begin: 0.04,
+                    end: 0.08,
+                    count: 2,
+                }),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let out = render(&mut m, 6);
+        let heard: Vec<u32> = out
+            .iter()
+            .step_by(2)
+            .map(|s| (s * 100.0).round() as u32)
+            .collect();
+        let want: Vec<u32> = (9..12).chain([0; 3]).collect();
+        assert_eq!(heard, want);
+        assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(1)));
+    }
+
+    /// Energy of the interleaved stereo `out`.
+    fn energy(out: &[f32]) -> f32 {
+        out.iter().map(|s| s * s).sum()
+    }
+
+    #[test]
+    fn the_reverb_rings_on_after_a_sent_voice_ends_and_fades_out() {
+        let rate = 8000;
+        let click = || clip(rate, 1, vec![1.0; 40]);
+        let room = ReverbParams {
+            decay: 0.5,
+            ..Default::default()
+        };
+        // No reverb: silence once the click ends.
+        let (mut m, tx, _ev) = mixer(rate);
+        tx.send(Command::Play {
+            id: 1,
+            source: click(),
+            params: PlayParams {
+                reverb_send: 1.0,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        render(&mut m, 40);
+        assert_eq!(energy(&render(&mut m, 800)), 0.0);
+        // With a reverb, a tail that decays.
+        let (mut m, tx, _ev) = mixer(rate);
+        tx.send(Command::SetReverb(Some(room))).unwrap();
+        tx.send(Command::Play {
+            id: 1,
+            source: click(),
+            params: PlayParams {
+                reverb_send: 1.0,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        render(&mut m, 40);
+        let early = energy(&render(&mut m, 800));
+        render(&mut m, 2400);
+        let late = energy(&render(&mut m, 800));
+        assert!(early > 1e-4, "{early}");
+        assert!(late < early * 0.05, "{late} vs {early}");
+        // A voice that sends nothing has no tail.
+        let (mut m, tx, _ev) = mixer(rate);
+        tx.send(Command::SetReverb(Some(room))).unwrap();
+        tx.send(Command::Play {
+            id: 1,
+            source: click(),
+            params: PlayParams::default(),
+        })
+        .unwrap();
+        render(&mut m, 40);
+        assert_eq!(energy(&render(&mut m, 800)), 0.0);
+        // Switched off, the tail fades out within the ramp.
+        let (mut m, tx, _ev) = mixer(rate);
+        tx.send(Command::SetReverb(Some(ReverbParams {
+            decay: 5.0,
+            ..room
+        })))
+        .unwrap();
+        tx.send(Command::Play {
+            id: 1,
+            source: click(),
+            params: PlayParams {
+                reverb_send: 1.0,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        render(&mut m, 40);
+        tx.send(Command::SetReverb(None)).unwrap();
+        render(&mut m, rate as usize / 2);
+        assert_eq!(energy(&render(&mut m, 800)), 0.0);
+    }
+
+    #[test]
+    fn a_longer_decay_rings_longer() {
+        let rate = 8000;
+        let tail = |decay: f32| {
+            let (mut m, tx, _ev) = mixer(rate);
+            tx.send(Command::SetReverb(Some(ReverbParams {
+                decay,
+                ..Default::default()
+            })))
+            .unwrap();
+            tx.send(Command::Play {
+                id: 1,
+                source: clip(rate, 1, vec![1.0; 40]),
+                params: PlayParams {
+                    reverb_send: 1.0,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+            render(&mut m, 4000);
+            energy(&render(&mut m, 2000))
+        };
+        assert!(tail(3.0) > tail(0.5) * 10.0);
     }
 }

@@ -18,6 +18,9 @@ use crate::handle::form_handle;
 use crate::quest::{AliasDef, AliasFill, QuestDef};
 use crate::state::{RefState, State};
 
+/// Local id of `GameHour` in `Skyrim.esm`.
+const GAME_HOUR: u32 = 0x38;
+
 /// Plugin index of references created at runtime (created reference
 /// aliases): never a load-order position, and below the alias handle tag.
 pub const CREATED_PLUGIN: u32 = 0x3FFF_FFFF;
@@ -277,6 +280,15 @@ impl Queries for StateQueries<'_> {
     }
     fn global_value(&mut self, global: GlobalFormId) -> Option<f32> {
         self.st.global(global)
+    }
+    fn game_hour(&mut self) -> Option<f32> {
+        // `GameHour` of the player's plugin (Skyrim.esm), which the host
+        // keeps up to date.
+        let hour = GlobalFormId::new(self.st.player.plugin_index(), GAME_HOUR);
+        self.st.global(hour)
+    }
+    fn current_weather(&mut self) -> Option<GlobalFormId> {
+        self.st.weather.state.current
     }
     fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
         self.st.quests.get(&quest).map_or(0, |q| q.stage)

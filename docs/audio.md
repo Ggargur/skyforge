@@ -19,7 +19,14 @@ under 1e-9 relative error on the sampled files.
 - **Decoding** runs on loader threads, with an LRU clip cache. Files over 12 s
   stream from their own decode thread.
 - **Mixer:** resampling, pitch, equal-power pan, 3D attenuation on a
-  five-point curve, fades, and categories with volume and pause.
+  five-point curve, fades, and categories with volume and pause. A voice
+  can start part way into its file and replay a loop region (`MUST` `LNAM`).
+- **Reverb:** one send bus. Each voice sends its output model's share
+  (`SOPM` reverb send) to it. The reverb has early reflections, then eight
+  damped comb filters per side and four allpasses (a Schroeder/Freeverb
+  design). It is driven by the I3DL2-style `REVB` fields: decay, HF ratio,
+  room, reflections and reverb levels, delays, diffusion and density.
+  Switching the reverb off fades its tail out over 0.25 s.
 - **Output** runs on its own thread, to one of three backends:
 
   | Backend | When |
@@ -32,23 +39,67 @@ under 1e-9 relative error on the sampled files.
 
 **Ambience**
 
-- Looping sound markers play near the listener, with hysteresis.
-- The acoustic space plays its ambient loop: a placed box or sphere first,
-  else the cell's `XCAS`.
-- Exterior region sounds: loops play; one-shots roll their chance.
+- Looping sound markers play near the listener, with hysteresis. Outdoors
+  the worldspace's persistent cell's markers count too.
+- The acoustic space plays its ambient loop and sets the reverb: a placed
+  box or sphere first, else the cell's `XCAS` (`ASPC` `BNAM` names the
+  `REVB`).
+- Exterior region sounds: loops play; one-shots roll their chance. Each
+  sound plays only in the weather classes its flags name (pleasant,
+  cloudy, rainy, snow); a sound without a class plays in any weather.
 
-**Music.** The first of these that names a track wins:
+**Weather.** Outdoors, the weathers shown play their `SNAM` loops: default,
+precipitation and wind. Through a transition the old weather's loops fade
+out and the new one's fade in. Precipitation follows the weather's
+precipitation fade points. Lightning strikes at the weather's thunder
+frequency, and only once the thunder has faded in. A strike flashes the
+lightning colour on the sky and the ambient light. One of the weather's
+thunder sounds follows 0.4 to 3 s later.
 
-1. the script stack (`MusicType.Add`);
-2. the cell (`XCMO`);
-3. the region (`RDMO`);
-4. the worldspace (`ZNAM`).
+**Music.** These music types may play:
 
-Single, Silent and Palette tracks are handled, with their fades.
+- the types scripts added (`MusicType.Add`);
+- the combat type (`DOBJ` `BTMS`, `MUSCombat`), while anyone attacks the
+  player;
+- the location's: the cell's (`XCMO`), else its region's (`RDMO`), else
+  the worldspace's (`ZNAM`).
+
+The type with the lowest `PNAM` priority number plays. On a tie the newer
+one wins: a script type, then combat, then the location. The type flags
+then decide what happens:
+
+| Flag | Effect |
+|---|---|
+| Ducks current track | Plays over the track, which goes on lowered by the type's ducking (dB); it comes back up when the type is done |
+| Abrupt transition | Takes over at once |
+| (neither) | Waits for the playing track's next cue point (`FNAM`); there the track's finale (`BNAM`) plays as it fades |
+| Does not queue | Dropped when added while another type wins |
+| Plays one selection | Leaves the stack after one track |
+| Cycle / maintain order | Tracks in order, else at random |
+
+A track is picked only if its conditions pass on the player. Vanilla
+uses this for day and night tracks (`GetCurrentTime`), dragon fights
+(`GetCombatTargetHasKeyword ActorTypeDragon`) and the Dawnguard eclipse
+(`GetIsCurrentWeather`). Single, Silent and Palette tracks are handled,
+with their fades and loop regions.
 
 **Footsteps.** Actors within 2048 units play a sound on their behavior
-graph's foot events, at their feet. The sound is looked up through the armor
-addon's footstep set, then the gait, the default material and the impact data.
+graph's foot events, at their feet. The player has no graph yet. Its
+footfalls are timed from its movement on the ground: alternate feet, about
+two a second walking and three running.
+
+The sound is looked up through the armor addon's footstep set, then the
+gait, then the impact data set's entry for the ground's material. To find
+the material, a ray is cast down into the collision under the foot:
+
+- On a placed object, the Havok material of the triangle or primitive hit
+  names a `MATT`. The id is the CRC-32 of the lowercase `MATT` name, as in
+  nif.xml's `SkyrimHavokMaterial`.
+- On the landscape, the texture that shows most at that point gives its
+  `LTEX` `MNAM`, else the `DOBJ` default land material.
+
+A material with no entry in the set uses its parent's (`MATT` `PNAM`). An
+unknown ground uses stone or wood indoors and dirt or grass outdoors.
 
 **Scripts.** `Sound.Play`, `PlayAndWait`, `StopInstance`, `SetInstanceVolume`,
 `MusicType.Add` and `Remove`, and the `SoundCategory` functions are bound.
@@ -58,10 +109,19 @@ addon's footstep set, then the gait, the default material and the impact data.
 Mixing takes about 0.3% of a core, with no underruns in the test runs. The
 main thread spends about 0.01 ms a frame on audio.
 
+## Guesses
+
+- The thunder frequency is read as tenths of a second between strikes.
+- The flash brightness, the thunder delay and the player's cadence.
+- Where in a music track the playing position is: counted from the
+  frames it is heard, not read back from the mixer.
+- The fade of a track cut at a cue point.
+
 ## Not done
 
-Ground material for footsteps, music conditions and combat music, reverb,
-weather-driven sounds, speaker matrices and HRTF, lip sync (#98).
+See #163: speaker matrices and HRTF, lip sync, `SNDR` conditions and
+alternates, one-shots on sound markers, the boss music type
+(`MUSCombatBoss`), checking the attenuation curve against the game.
 
 ## Tests
 

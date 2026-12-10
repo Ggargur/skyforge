@@ -587,6 +587,17 @@ impl State {
         self.actors.settings
     }
 
+    /// The actors whose combat target is `target`.
+    pub fn attackers_of(&self, target: GlobalFormId) -> Vec<GlobalFormId> {
+        self.actors
+            .combat
+            .targets
+            .iter()
+            .filter(|(_, t)| **t == target)
+            .map(|(a, _)| *a)
+            .collect()
+    }
+
     /// The combat target of `id`, if it is in combat.
     pub fn combat_target(&self, id: GlobalFormId) -> Option<GlobalFormId> {
         self.actors.combat.targets.get(&id).copied()
