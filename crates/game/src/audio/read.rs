@@ -485,6 +485,38 @@ impl LandMaterials {
     }
 }
 
+/// The layer that shows most at a point: 0 is the base texture, `k` the
+/// `k`th alpha layer, given the layers' opacities there bottom to top.
+///
+/// Later layers cover earlier ones by their opacity, so layer `k` shows by
+/// its own opacity times the uncovered share of every layer above it (the
+/// base by that share alone). Walked from the top with a running coverage
+/// product, this is linear in the layer count: a LAND record can carry any
+/// number of layers. Ties go to the lowest layer.
+pub(crate) fn top_layer<I>(opacities: I) -> usize
+where
+    I: DoubleEndedIterator<Item = f32> + ExactSizeIterator,
+{
+    let mut k = opacities.len();
+    let (mut best, mut best_w) = (0, f32::NEG_INFINITY);
+    // The share of the current layer left uncovered by those above it.
+    let mut uncovered = 1.0f32;
+    for a in opacities.rev() {
+        // Nothing below can show more than what is left uncovered.
+        if uncovered < best_w {
+            return best;
+        }
+        let a = if a.is_nan() { 0.0 } else { a.clamp(0.0, 1.0) };
+        let w = a * uncovered;
+        if w >= best_w {
+            (best, best_w) = (k, w);
+        }
+        uncovered *= 1.0 - a;
+        k -= 1;
+    }
+    if uncovered >= best_w { 0 } else { best }
+}
+
 /// The ground materials of exterior cell `(x, y)` of `worldspace`.
 pub fn read_land_materials(
     world: &World<'_>,
@@ -505,28 +537,16 @@ pub fn read_land_materials(
         })
     };
     let mut points = Vec::with_capacity(4 * QUAD_GRID * QUAD_GRID);
-    let mut weights = Vec::new();
     for q in &land.quadrants {
         let textures: Vec<Option<GlobalFormId>> = std::iter::once(q.base.ltex)
             .chain(q.layers.iter().map(|l| l.texture.ltex))
             .map(&mut material)
             .collect();
         for i in 0..QUAD_GRID * QUAD_GRID {
-            // Later layers cover earlier ones by their opacity.
-            weights.clear();
-            weights.push(1.0f32);
-            for l in &q.layers {
-                let a = l.opacity.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-                for w in weights.iter_mut() {
-                    *w *= 1.0 - a;
-                }
-                weights.push(a);
-            }
-            let top = (0..weights.len()).fold(
-                0,
-                |best, k| {
-                    if weights[k] > weights[best] { k } else { best }
-                },
+            let top = top_layer(
+                q.layers
+                    .iter()
+                    .map(|l| l.opacity.get(i).copied().unwrap_or(0.0)),
             );
             points.push(textures[top]);
         }

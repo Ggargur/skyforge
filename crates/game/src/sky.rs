@@ -753,6 +753,17 @@ impl Sky {
             let extra = l.due.len() - MAX_THUNDER;
             l.due.drain(..extra);
         }
+        // Most weather never strikes: skip the clones below for it.
+        let strikes = |w: &Weather| {
+            w.data
+                .and_then(|d| strike_interval(d.thunder_frequency))
+                .is_some()
+        };
+        if !strikes(self.current_weather())
+            && !self.outgoing_weather().is_some_and(|(w, _)| strikes(w))
+        {
+            return;
+        }
         let out = self.outgoing_weather().map(|(w, t)| (w.clone(), t));
         let t = out.as_ref().map(|o| o.1);
         let cur = self.current_weather().clone();

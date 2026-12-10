@@ -380,13 +380,15 @@ impl Mixer {
                 };
                 // A stream starts and loops on its decode thread.
                 let (pos, region) = match &source {
-                    Source::Clip(c) => (
-                        f64::from(params.start.max(0.0)) * f64::from(c.sample_rate),
-                        params
+                    Source::Clip(c) => {
+                        let pos = f64::from(params.start.max(0.0)) * f64::from(c.sample_rate);
+                        // A start past the region's end never plays it.
+                        let region = params
                             .loop_region
                             .and_then(|r| r.frames(c.sample_rate))
-                            .filter(|r| r.1 <= c.frames()),
-                    ),
+                            .filter(|r| r.1 <= c.frames() && pos < r.1 as f64);
+                        (pos, region)
+                    }
                     Source::Stream(_) => (0.0, None),
                 };
                 self.voices.push(Voice {
@@ -945,6 +947,34 @@ mod tests {
             .collect();
         // 0..8, twice more 4..8, then on to the end.
         let want: Vec<u32> = (0..8).chain(4..8).chain(4..12).chain([0; 4]).collect();
+        assert_eq!(heard, want);
+        assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(1)));
+    }
+
+    #[test]
+    fn a_start_past_the_loop_region_skips_it() {
+        let (mut m, tx, ev) = mixer(100);
+        tx.send(Command::Play {
+            id: 1,
+            source: ramp(100, 12),
+            params: PlayParams {
+                start: 0.09,
+                loop_region: Some(LoopRegion {
+                    begin: 0.04,
+                    end: 0.08,
+                    count: 2,
+                }),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        let out = render(&mut m, 6);
+        let heard: Vec<u32> = out
+            .iter()
+            .step_by(2)
+            .map(|s| (s * 100.0).round() as u32)
+            .collect();
+        let want: Vec<u32> = (9..12).chain([0; 3]).collect();
         assert_eq!(heard, want);
         assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(1)));
     }

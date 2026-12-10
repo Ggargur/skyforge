@@ -683,14 +683,19 @@ struct StreamCursor {
 impl StreamCursor {
     fn new(play: StreamPlay, rate: u32) -> StreamCursor {
         let start = play.start.max(0.0);
+        let skip_to = if start.is_finite() {
+            (start * rate as f32) as usize
+        } else {
+            0
+        };
         StreamCursor {
             at: 0,
-            skip_to: if start.is_finite() {
-                (start * rate as f32) as usize
-            } else {
-                0
-            },
-            region: play.region.and_then(|r| r.frames(rate)),
+            skip_to,
+            // A start past the region's end never plays it.
+            region: play
+                .region
+                .and_then(|r| r.frames(rate))
+                .filter(|r| skip_to < r.1),
             looping: play.looping,
             produced_any: false,
         }
@@ -1067,6 +1072,12 @@ mod tests {
         };
         let want: Vec<usize> = (0..6).chain(2..6).chain(2..10).collect();
         assert_eq!(played(region, 10, 10, 4, 100), want);
+        // Starting past the region skips it.
+        let past = StreamPlay {
+            start: 0.7,
+            ..region
+        };
+        assert_eq!(played(past, 10, 10, 4, 100), (7..10).collect::<Vec<_>>());
         // The whole file, again and again.
         let looping = StreamPlay {
             looping: true,

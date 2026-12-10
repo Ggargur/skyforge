@@ -459,13 +459,15 @@ pub fn model_shapes(
     let mesh = if triangles.is_empty() {
         None
     } else {
-        SharedShape::trimesh_with_flags(
-            vertices,
-            triangles,
-            TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES,
-        )
-        .ok()
+        // No DELETE_DEGENERATE_TRIANGLES: the loop above already drops
+        // them, and a second filter could get out of step with
+        // `mesh_materials`.
+        SharedShape::trimesh_with_flags(vertices, triangles, TriMeshFlags::FIX_INTERNAL_EDGES).ok()
     };
+    debug_assert!(mesh.as_ref().is_none_or(|m| {
+        m.as_trimesh()
+            .is_some_and(|t| t.indices().len() == mesh_materials.len())
+    }));
     let primitives = prims.len();
     let convex = combine(prims);
     let (bodies, joints) = bodies_and_joints(model, &dynamic, scale);
