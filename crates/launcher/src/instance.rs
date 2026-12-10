@@ -8,7 +8,7 @@ use crate::config::{
     ProfileConfig,
 };
 use crate::error::{Error, Result, io};
-use crate::fsutil::{copy_dir, find_ignoring_case, subdirs, validate_name};
+use crate::fsutil::{absolute, copy_dir, find_ignoring_case, subdirs, validate_name};
 
 /// One isolated setup: the game's Data folder, a mods folder, an
 /// Overwrite folder, profiles, saves and INIs, and how to launch it.
@@ -45,9 +45,10 @@ impl Instance {
         config::save(&profile.join(PROFILE_FILE), &ProfileConfig::default())
     }
 
-    /// Opens the instance in folder `dir`.
+    /// Opens the instance in folder `dir` (made absolute, so the paths it
+    /// hands out work from any current folder).
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
-        let dir = dir.as_ref().to_path_buf();
+        let dir = absolute(dir.as_ref());
         let config: InstanceConfig = config::load(&dir.join(INSTANCE_FILE))?;
         let name = dir
             .file_name()

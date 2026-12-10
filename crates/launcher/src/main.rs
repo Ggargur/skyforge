@@ -11,6 +11,35 @@ use sky_launcher::{
 };
 use sky_loadorder::Issue;
 
+/// `println!` that ends the program quietly when stdout is closed (the
+/// reader of a pipe, such as `| head`, has gone), instead of panicking.
+macro_rules! out {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if let Err(e) = writeln!(std::io::stdout().lock(), $($arg)*) {
+            stdout_failed(&e);
+        }
+    }};
+}
+
+fn stdout_failed(e: &std::io::Error) -> ! {
+    if e.kind() == std::io::ErrorKind::BrokenPipe {
+        std::process::exit(0);
+    }
+    eprintln!("error: writing to stdout: {e}");
+    std::process::exit(1);
+}
+
+/// A path typed relative to where the command runs, made absolute so it
+/// means the same thing when saved and used from elsewhere. A bare program
+/// name (no folder) is left to the `PATH` search.
+fn absolute_path(p: PathBuf, keep_bare: bool) -> PathBuf {
+    if keep_bare && p.components().count() == 1 && !p.is_absolute() {
+        return p;
+    }
+    std::path::absolute(&p).unwrap_or(p)
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "skyforge-launcher",
@@ -260,7 +289,7 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
         }) => {
             let i = home.find(&instance)?;
             i.create_profile(&name, from.as_deref())?;
-            println!("created profile {name}");
+            out!("created profile {name}");
         }
         Cmd::Profile(ProfileCmd::List { instance }) => {
             let i = home.find(&instance)?;
@@ -270,7 +299,7 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
                 } else {
                     ""
                 };
-                println!("{p}{mark}");
+                out!("{p}{mark}");
             }
         }
         Cmd::Mod(c) => mod_cmd(home, c)?,
@@ -302,15 +331,15 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
                     .as_deref()
                     .map(|e| format!("  [{e}]"))
                     .unwrap_or_default();
-                println!("{idx} {state} {flags} {}  ({from}){err}", row.name);
+                out!("{idx} {state} {flags} {}  ({from}){err}", row.name);
             }
             for issue in &report.issues {
                 match issue {
                     Issue::MissingMaster { plugin, master } => {
-                        println!("warning: {plugin} needs master {master}, which is not loaded");
+                        out!("warning: {plugin} needs master {master}, which is not loaded");
                     }
                     Issue::MisorderedMaster { plugin, master } => {
-                        println!("warning: {plugin} loads before its master {master}");
+                        out!("warning: {plugin} loads before its master {master}");
                     }
                 }
             }
@@ -340,7 +369,7 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
                 } else {
                     ""
                 };
-                println!(
+                out!(
                     "{origin}: {} files, wins {}, loses {}{redundant}",
                     c.files,
                     c.wins.len(),
@@ -350,10 +379,10 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
                     for f in &c.wins {
                         let losers: Vec<String> =
                             f.losers.iter().map(ToString::to_string).collect();
-                        println!("  + {}  over {}", f.path, losers.join(", "));
+                        out!("  + {}  over {}", f.path, losers.join(", "));
                     }
                     for f in &c.loses {
-                        println!("  - {}  to {}", f.path, f.winner);
+                        out!("  - {}  to {}", f.path, f.winner);
                     }
                 }
             }
@@ -376,10 +405,10 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
             let here = std::env::current_exe()
                 .ok()
                 .and_then(|e| e.parent().map(PathBuf::from));
-            let program = viewer_program(&i, here.as_deref());
+            let program = absolute_path(viewer_program(&i, here.as_deref()), true);
             let mut cmd = launch_command(&i, p.name(), &program, &extra);
             if dry_run {
-                println!("{}", describe(&cmd));
+                out!("{}", describe(&cmd));
                 return Ok(ExitCode::SUCCESS);
             }
             let status = cmd.status().map_err(|source| Error::Io {
@@ -404,7 +433,7 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
                 copy,
             };
             let (i, report) = import_mo2(home, &profile_dir, &opts)?;
-            println!(
+            out!(
                 "imported {} as {}: {} mods, {} plugins, {} INIs, {} saves",
                 profile_dir.display(),
                 i.name(),
@@ -428,40 +457,40 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
                 eprintln!("warning: {} is not a folder", data.display());
             }
             let i = home.create(&name, data)?;
-            println!("created {} in {}", i.name(), i.dir().display());
+            out!("created {} in {}", i.name(), i.dir().display());
         }
         InstanceCmd::List => {
             for l in home.list()? {
                 match l.instance {
-                    Ok(i) => println!("{}  ({})", l.name, i.game_data().display()),
-                    Err(e) => println!("{}  [broken: {e}]", l.name),
+                    Ok(i) => out!("{}  ({})", l.name, i.game_data().display()),
+                    Err(e) => out!("{}  [broken: {e}]", l.name),
                 }
             }
         }
         InstanceCmd::Show { name } => {
             let i = home.find(&name)?;
             let c = i.config();
-            println!("name: {}", i.name());
-            println!("folder: {}", i.dir().display());
-            println!("game data: {}", c.game_data.display());
-            println!("mods: {}", i.mods_dir().display());
-            println!("overwrite: {}", i.overwrite_dir().display());
-            println!("default profile: {}", c.default_profile);
+            out!("name: {}", i.name());
+            out!("folder: {}", i.dir().display());
+            out!("game data: {}", c.game_data.display());
+            out!("mods: {}", i.mods_dir().display());
+            out!("overwrite: {}", i.overwrite_dir().display());
+            out!("default profile: {}", c.default_profile);
             if let Some(e) = &c.launch.executable {
-                println!("executable: {}", e.display());
+                out!("executable: {}", e.display());
             }
-            println!("launch args: {:?}", c.launch.args);
+            out!("launch args: {:?}", c.launch.args);
             for (k, v) in &c.launch.env {
-                println!("env: {k}={v}");
+                out!("env: {k}={v}");
             }
         }
         InstanceCmd::Clone { from, to } => {
             let i = home.clone_instance(&from, &to)?;
-            println!("cloned {from} to {}", i.name());
+            out!("cloned {from} to {}", i.name());
         }
         InstanceCmd::Rename { from, to } => {
             let i = home.rename(&from, &to)?;
-            println!("renamed {from} to {}", i.name());
+            out!("renamed {from} to {}", i.name());
         }
         InstanceCmd::Delete { name, yes } => {
             if !yes {
@@ -470,7 +499,7 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
                 )));
             }
             home.delete(&name)?;
-            println!("deleted {name}");
+            out!("deleted {name}");
         }
         InstanceCmd::Set {
             name,
@@ -490,7 +519,7 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
             }
             let c = i.config_mut();
             if let Some(d) = data {
-                c.game_data = d;
+                c.game_data = absolute_path(d, false);
             }
             if let Some(p) = default_profile {
                 c.default_profile = p;
@@ -499,7 +528,7 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
                 c.launch.executable = None;
             }
             if let Some(e) = executable {
-                c.launch.executable = Some(e);
+                c.launch.executable = Some(absolute_path(e, true));
             }
             if clear_args {
                 c.launch.args.clear();
@@ -515,7 +544,7 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
                 c.launch.env.remove(&k);
             }
             i.save()?;
-            println!("saved {}", i.name());
+            out!("saved {}", i.name());
         }
     }
     Ok(())
@@ -541,7 +570,7 @@ fn mod_cmd(home: &Home, cmd: ModCmd) -> Result<()> {
             let p = i.profile(profile.as_deref())?;
             for (n, m) in p.mods(&i.installed_mods()?).iter().enumerate() {
                 let state = if m.enabled { "+" } else { "-" };
-                println!("{n:3} {state} {}", m.name);
+                out!("{n:3} {state} {}", m.name);
             }
         }
         ModCmd::Install {
@@ -567,7 +596,7 @@ fn mod_cmd(home: &Home, cmd: ModCmd) -> Result<()> {
             } else {
                 format!(" (from {})", installed.data_root.display())
             };
-            println!(
+            out!(
                 "installed {}: {} files{from}, plugins: {}",
                 installed.name,
                 installed.files,

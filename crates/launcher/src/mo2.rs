@@ -16,7 +16,7 @@ use sky_loadorder::{parse_loadorder_txt, parse_plugins_txt};
 
 use crate::config::{ModEntry, PluginEntry};
 use crate::error::{Error, Result, io};
-use crate::fsutil::{copy_dir, find_ignoring_case, validate_name};
+use crate::fsutil::{absolute, copy_dir, find_ignoring_case, validate_name};
 use crate::home::Home;
 use crate::instance::Instance;
 
@@ -56,16 +56,24 @@ pub fn parse_modlist(text: &str) -> Vec<Mo2Mod> {
     out
 }
 
-/// Reads `key` from an INI's text (any section, key case-insensitive).
-fn ini_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+/// Reads `key` of `[section]` from an INI's text (section and key
+/// case-insensitive). Keys of the same name in other sections, such as a
+/// plugin's settings, are not taken.
+fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let mut inside = false;
     text.lines().find_map(|l| {
+        let l = l.trim();
+        if let Some(s) = l.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            inside = s.trim().eq_ignore_ascii_case(section);
+            return None;
+        }
         let (k, v) = l.split_once('=')?;
-        k.trim().eq_ignore_ascii_case(key).then(|| v.trim())
+        (inside && k.trim().eq_ignore_ascii_case(key)).then(|| v.trim())
     })
 }
 
-fn ini_flag(text: &str, key: &str) -> bool {
-    ini_value(text, key).is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+fn ini_flag(text: &str, section: &str, key: &str) -> bool {
+    ini_value(text, section, key).is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
 }
 
 /// A path value from `ModOrganizer.ini`: `@ByteArray(...)` unwrapped,
@@ -111,12 +119,16 @@ pub struct Mo2Report {
 }
 
 /// Imports the MO2 profile in `profile_dir` (`<MO2>/profiles/<name>`) as
-/// a new instance with one profile of the same name.
+/// a new instance with one profile of the same name. Relative paths are
+/// taken from the current folder; the instance stores them absolute.
 pub fn import_mo2(
     home: &Home,
     profile_dir: &Path,
     opts: &Mo2Options,
 ) -> Result<(Instance, Mo2Report)> {
+    // Made absolute first: `<MO2>` and the folders found from it are saved
+    // in the instance, which reads relative paths against its own folder.
+    let profile_dir = &absolute(profile_dir);
     let err = |m: String| Error::Mo2(m);
     let read = |p: &Path| fs::read_to_string(p).map_err(io(p));
     let modlist_path = profile_dir.join("modlist.txt");
@@ -140,16 +152,18 @@ pub fn import_mo2(
         })?
         .to_path_buf();
     let mo2_ini = fs::read_to_string(root.join("ModOrganizer.ini")).unwrap_or_default();
-    let base =
-        ini_value(&mo2_ini, "base_directory").map_or_else(|| root.clone(), |v| ini_path(v, &root));
+    // A relative folder in the INI is relative to the MO2 instance.
+    let base = ini_value(&mo2_ini, "Settings", "base_directory")
+        .map_or_else(|| root.clone(), |v| root.join(ini_path(v, &root)));
     let dir_setting = |key: &str, default: &str| {
-        ini_value(&mo2_ini, key).map_or_else(|| base.join(default), |v| ini_path(v, &base))
+        ini_value(&mo2_ini, "Settings", key)
+            .map_or_else(|| base.join(default), |v| base.join(ini_path(v, &base)))
     };
     let mods_dir = dir_setting("mod_directory", "mods");
     let overwrite_dir = dir_setting("overwrite_directory", "overwrite");
     let game_data = match &opts.game_data {
-        Some(d) => d.clone(),
-        None => ini_value(&mo2_ini, "gamePath")
+        Some(d) => absolute(d),
+        None => ini_value(&mo2_ini, "General", "gamePath")
             .map(|v| ini_path(v, &root).join("Data"))
             .filter(|d| d.is_dir())
             .ok_or_else(|| {
@@ -196,8 +210,8 @@ pub fn import_mo2(
     report.plugins = plugins.len();
 
     let settings = fs::read_to_string(profile_dir.join("settings.ini")).unwrap_or_default();
-    let local_saves = ini_flag(&settings, "LocalSaves");
-    let local_inis = ini_flag(&settings, "LocalSettings");
+    let local_saves = ini_flag(&settings, "General", "LocalSaves");
+    let local_inis = ini_flag(&settings, "General", "LocalSettings");
 
     let mut instance = home.create(&opts.name, game_data)?;
     let built = (|| {
@@ -292,10 +306,26 @@ mod tests {
         );
         assert_eq!(ini_path("%BASE_DIR%/mods", base), base.join("mods"));
         assert_eq!(
-            ini_value("[General]\nLocalSaves = true\n", "localsaves"),
+            ini_value("[General]\nLocalSaves = true\n", "general", "localsaves"),
             Some("true")
         );
-        assert!(ini_flag("LocalSettings=true", "LocalSettings"));
-        assert!(!ini_flag("LocalSettings=false", "LocalSettings"));
+        assert!(ini_flag(
+            "[General]\nLocalSettings=true",
+            "General",
+            "LocalSettings"
+        ));
+        assert!(!ini_flag(
+            "[General]\nLocalSettings=false",
+            "General",
+            "LocalSettings"
+        ));
+        // Outside any section, or in another one, the key is not taken.
+        assert!(!ini_flag("LocalSettings=true", "General", "LocalSettings"));
+        let ini = "[Plugins]\nmod_directory=elsewhere\n[Settings]\nmod_directory=here\n";
+        assert_eq!(ini_value(ini, "Settings", "mod_directory"), Some("here"));
+        assert_eq!(
+            ini_value("[Plugins]\ngamePath=x\n", "General", "gamePath"),
+            None
+        );
     }
 }

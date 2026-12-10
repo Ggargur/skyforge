@@ -68,7 +68,8 @@ pub fn vanilla_archive_names(ini_text: Option<&str>) -> Vec<String> {
 /// The top level of a merged Data folder: loose roots layered lowest
 /// first (the game's Data, then mod folders in priority order). A file name
 /// that several roots hold resolves to the highest root, ignoring case;
-/// inside one root, the first name in byte order wins.
+/// inside one root, the last name in byte order wins, as it does in the
+/// loose-file index a [`VfsBuilder`] builds.
 ///
 /// This is where plugins and archives are found, and what
 /// [`vfs_builder`](Self::vfs_builder) mounts, so the game and any tool that
@@ -102,8 +103,9 @@ impl DataView {
                 .map_err(io)?
                 .filter_map(std::result::Result::ok)
                 .collect();
+            // Byte order, the order the loose-file walk visits names in: a
+            // later name (and a later root) replaces an earlier one.
             entries.sort_by_key(fs::DirEntry::file_name);
-            let mut seen = HashMap::new();
             for e in entries {
                 let path = e.path();
                 // Files, and links to files.
@@ -111,9 +113,7 @@ impl DataView {
                     continue;
                 }
                 let key = e.file_name().to_string_lossy().to_lowercase();
-                if seen.insert(key.clone(), ()).is_none() {
-                    files.insert(key, (i, path));
-                }
+                files.insert(key, (i, path));
             }
         }
         Ok(DataView { roots, files })

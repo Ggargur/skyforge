@@ -39,16 +39,21 @@ pub fn validate_name(name: &str) -> Result<()> {
     }) {
         return bad("contains one of < > : \" / \\ | ? * or a control character");
     }
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    let upper = stem.to_ascii_uppercase();
-    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-            && upper.len() == 4
-            && upper.as_bytes()[3].is_ascii_digit());
-    if reserved {
+    if is_device_name(name) {
         return bad("reserved device name on Windows");
     }
     Ok(())
+}
+
+/// Whether Windows opens a device for a file of this name (`CON`,
+/// `aux.txt`, `com1`, ...) instead of a file.
+pub(crate) fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit())
 }
 
 /// A name for a temporary sibling of `path`, unique in this process.
@@ -104,18 +109,26 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<usize> {
     Ok(count)
 }
 
-/// Whether `dir` holds an entry named `name`, ignoring case (folder names
-/// must not collide on case-insensitive file systems). Returns the real
-/// name.
+/// Whether `dir` holds an entry named `name`, ignoring ASCII case (folder
+/// names must not collide on case-insensitive file systems). Returns the
+/// real name. ASCII case, as profiles match mod and plugin names, so the
+/// two never disagree on whether names are the same.
 pub fn find_ignoring_case(dir: &Path, name: &str) -> Option<String> {
-    let lower = name.to_lowercase();
     fs::read_dir(dir)
         .ok()?
         .filter_map(std::result::Result::ok)
         .find_map(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            (n.to_lowercase() == lower).then_some(n)
+            n.eq_ignore_ascii_case(name).then_some(n)
         })
+}
+
+/// `path` made absolute against the current folder, so a path typed
+/// relative to where a command ran still names the same place when it is
+/// saved or used from elsewhere. Left as it is if the current folder is
+/// unknown.
+pub fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Sorted names of the visible subfolders of `dir` (names starting with

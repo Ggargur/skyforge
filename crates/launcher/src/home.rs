@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::INSTANCE_FILE;
 use crate::error::{Error, Result, io};
-use crate::fsutil::{copy_dir, find_ignoring_case, subdirs, temp_sibling, validate_name};
+use crate::fsutil::{absolute, copy_dir, find_ignoring_case, subdirs, temp_sibling, validate_name};
 use crate::instance::Instance;
 
 /// Environment variable that overrides the launcher's data folder.
@@ -33,9 +33,12 @@ pub struct Listed {
 }
 
 impl Home {
-    /// A data folder at `root`.
+    /// A data folder at `root`; a relative `root` is taken from the
+    /// current folder, now, so instance paths stay valid from anywhere.
     pub fn at(root: impl Into<PathBuf>) -> Self {
-        Home { root: root.into() }
+        Home {
+            root: absolute(&root.into()),
+        }
     }
 
     /// Finds the data folder: [`HOME_ENV`] if set; else the launcher's own
@@ -113,13 +116,14 @@ impl Home {
     }
 
     /// Creates an instance over the game's `Data` folder, with an empty
-    /// default profile.
+    /// default profile. A relative `game_data` is taken from the current
+    /// folder and saved absolute.
     pub fn create(&self, name: &str, game_data: impl Into<PathBuf>) -> Result<Instance> {
         self.check_free(name)?;
         let dir = self.dir_of(name);
         // Built aside and renamed in, so a failure leaves no half instance.
         let tmp = temp_sibling(&dir, "new");
-        let built = Instance::init(&tmp, game_data.into());
+        let built = Instance::init(&tmp, absolute(&game_data.into()));
         let built = built.and_then(|_| fs::rename(&tmp, &dir).map_err(io(&dir)));
         if let Err(e) = built {
             let _ = fs::remove_dir_all(&tmp);
@@ -151,7 +155,7 @@ impl Home {
         let src = self.instance(from)?;
         validate_name(to)?;
         // Changing only the case of the name is allowed.
-        if from.to_lowercase() != to.to_lowercase() {
+        if !from.eq_ignore_ascii_case(to) {
             self.check_free(to)?;
         }
         let dir = self.dir_of(to);
@@ -173,7 +177,8 @@ impl Home {
 }
 
 /// The per-user data folder for the launcher: `$XDG_DATA_HOME` (or
-/// `~/.local/share`) on Linux and other Unix, `%APPDATA%` on Windows,
+/// `~/.local/share`) on Linux and other Unix, `%LOCALAPPDATA%` on Windows
+/// (mods are large and belong to this machine, not the roaming profile),
 /// `~/Library/Application Support` on macOS; with [`APP_DIR`] appended.
 pub fn platform_dir() -> Option<PathBuf> {
     let env = |k: &str| {
@@ -183,7 +188,7 @@ pub fn platform_dir() -> Option<PathBuf> {
             .filter(|p| p.is_absolute())
     };
     let base = if cfg!(windows) {
-        env("APPDATA")
+        env("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
         env("HOME").map(|h| h.join("Library/Application Support"))
     } else {

@@ -331,6 +331,39 @@ fn the_merged_view_follows_priority_with_loose_files_over_archives() {
 }
 
 #[test]
+fn plugin_archives_mount_in_load_order_with_masters_first() {
+    let f = fixture();
+    let i = f.home.create("Main", &f.data).expect("create");
+    let m = i.mods_dir().join("Pack");
+    put(&m, "Early.esp", &tes4(0, 0, &["Skyrim.esm"], None));
+    bsa(&m, "Early.bsa", &[("meshes/x.nif", b"esp bsa")]);
+    put(&m, "Late.esm", &tes4(ESM, 0, &["Skyrim.esm"], None));
+    bsa(&m, "Late.bsa", &[("meshes/x.nif", b"esm bsa")]);
+    let mut p = i.profile(None).expect("profile");
+    p.sync_mods(&i.installed_mods().expect("mods"));
+    p.set_mod_enabled("Pack", true).expect("enable");
+    // The profile lists the ESP before the ESM; the game loads the ESM
+    // first, so its archive mounts first and the ESP's archive wins.
+    p.set_plugin_enabled("Early.esp", true);
+    p.set_plugin_enabled("Late.esm", true);
+    p.save().expect("save");
+    let r = i.resolve(None).expect("resolve");
+    assert_eq!(r.plugins[5..], ["Late.esm", "Early.esp"]);
+    let vfs = r.vfs_builder().expect("builder").build().expect("vfs");
+    assert_eq!(&*vfs.read("meshes/x.nif").expect("read"), b"esp bsa");
+}
+
+#[test]
+fn relative_folders_are_made_absolute() {
+    let home = Home::at("some/relative/home");
+    assert!(home.root().is_absolute());
+    assert!(home.root().ends_with("some/relative/home"));
+    let f = fixture();
+    let i = f.home.create("Main", &f.data).expect("create");
+    assert!(i.dir().is_absolute() && i.game_data().is_absolute());
+}
+
+#[test]
 fn conflicts_say_who_wins_and_who_loses() {
     let f = fixture();
     let i = modded(&f);
@@ -530,6 +563,65 @@ fn installing_a_zip_extracts_it_safely() {
         install(&i, &seven, &InstallOptions::default()),
         Err(Error::Install(_))
     ));
+}
+
+/// Sets the uncompressed size of the only entry of a zip, in its local
+/// header and its central directory entry, to `size`.
+fn lie_about_size(zip: &mut [u8], size: u32) {
+    let find = |zip: &[u8], sig: &[u8]| {
+        zip.windows(4)
+            .position(|w| w == sig)
+            .expect("zip signature")
+    };
+    let local = find(zip, b"PK\x03\x04");
+    zip[local + 22..local + 26].copy_from_slice(&size.to_le_bytes());
+    let central = find(zip, b"PK\x01\x02");
+    zip[central + 24..central + 28].copy_from_slice(&size.to_le_bytes());
+}
+
+#[test]
+fn zip_entries_are_streamed_and_held_to_their_declared_size() {
+    let f = fixture();
+    let i = f.home.create("Main", &f.data).expect("create");
+    // A large entry arrives whole.
+    let big: Vec<u8> = (0..6_000_000u32).map(|n| (n % 251) as u8).collect();
+    let zip = f.root.join("Big.zip");
+    {
+        let mut z = zip::ZipWriter::new(fs::File::create(&zip).expect("create"));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("textures/big.dds", opts).expect("start");
+        z.write_all(&big).expect("write");
+        z.finish().expect("finish");
+    }
+    install(&i, &zip, &InstallOptions::default()).expect("install");
+    assert_eq!(
+        fs::read(i.mods_dir().join("Big/textures/big.dds")).expect("read"),
+        big
+    );
+
+    // An entry that inflates past the size the archive declares (a zip
+    // bomb's trick) is refused, and nothing is left behind.
+    let bomb = f.root.join("Bomb.zip");
+    {
+        let mut z = zip::ZipWriter::new(fs::File::create(&bomb).expect("create"));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("textures/bomb.dds", opts).expect("start");
+        z.write_all(&vec![0u8; 4_000_000]).expect("write");
+        z.finish().expect("finish");
+    }
+    let mut bytes = fs::read(&bomb).expect("read");
+    lie_about_size(&mut bytes, 1000);
+    fs::write(&bomb, &bytes).expect("write");
+    let r = install(&i, &bomb, &InstallOptions::default());
+    assert!(matches!(r, Err(Error::Install(_))), "{r:?}");
+    assert_eq!(i.installed_mods().expect("mods"), ["Big"]);
+    let leftovers: Vec<_> = fs::read_dir(i.mods_dir())
+        .expect("ls")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(leftovers, ["Big"]);
 }
 
 #[test]

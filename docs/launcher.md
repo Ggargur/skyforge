@@ -30,7 +30,7 @@ The launcher's data folder holds `instances/<name>/`. It is, in order:
 3. the folder of the launcher binary, when a file named `portable.txt` is
    next to it (portable mode);
 4. the per-user data folder: `$XDG_DATA_HOME/skyforge-launcher` (default
-   `~/.local/share/skyforge-launcher`) on Linux, `%APPDATA%\skyforge-launcher`
+   `~/.local/share/skyforge-launcher`) on Linux, `%LOCALAPPDATA%\skyforge-launcher`
    on Windows, `~/Library/Application Support/skyforge-launcher` on macOS.
 
 Instance, profile and mod names are folder names, so they must be valid on
@@ -73,7 +73,9 @@ Both files are TOML. Every file starts with `format_version`.
 format_version = 1
 game_data = "/home/me/.local/share/Steam/steamapps/common/Skyrim Special Edition/Data"
 default_profile = "Default"
-# Optional. Relative paths are relative to the instance folder.
+# Optional. Relative paths are relative to the instance folder. Folders
+# given on the command line (--data, --home, the MO2 profile) are made
+# absolute before they are saved, so they work from any folder.
 # mods_dir = "mods"
 # overwrite_dir = "overwrite"
 
@@ -214,9 +216,15 @@ folder name or the archive's file stem unless `--name` is given.
   `Data` subfolder; else the only subfolder. Up to four levels deep.
 - The mod is staged in a hidden folder in the mods folder and renamed into
   place, so a failed install leaves nothing behind.
-- An existing mod of the same name is an error unless `--replace`.
+- An existing mod of the same name is an error unless `--replace`. If the
+  new copy cannot be moved in, the old one is put back.
 - Zip entries that would land outside the mod (`..`, absolute paths, drive
-  letters) fail the install. `\` and `/` both separate folders.
+  letters) fail the install. `\` and `/` both separate folders. On Windows,
+  entries named after devices (`CON`, `aux.txt`) or ending in `.` or a space
+  fail it too.
+- Entries are streamed to disk, never held in memory whole. An entry that
+  decompresses to more than the size the archive declares fails the
+  install.
 - A mod with a FOMOD installer (`fomod/ModuleConfig.xml`) is refused until
   the FOMOD wizard exists; `--ignore-fomod` installs the files as they are.
 - The mod is added to every profile at the top priority. In the chosen
@@ -242,8 +250,9 @@ with one profile of the same name:
 - The game's Data folder comes from `gamePath` in `ModOrganizer.ini` when it
   exists on this machine, else `--data` is needed.
 - By default the instance uses MO2's mods and Overwrite folders in place
-  (`mod_directory` and `overwrite_directory` from `ModOrganizer.ini` are
-  honoured). `--copy` copies them into the instance instead.
+  (`base_directory`, `mod_directory` and `overwrite_directory` from the
+  `[Settings]` section of `ModOrganizer.ini` are honoured; `gamePath` is
+  read from `[General]`). `--copy` copies them into the instance instead.
 
 ## Not done yet
 

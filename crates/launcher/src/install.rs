@@ -1,11 +1,11 @@
 //! Installing a mod from a folder or a zip archive into an instance.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result, io};
-use crate::fsutil::{copy_dir, find_ignoring_case, temp_sibling, validate_name};
+use crate::fsutil::{copy_dir, find_ignoring_case, is_device_name, temp_sibling, validate_name};
 use crate::instance::Instance;
 
 /// Top-level folders a mod's data has (any of them marks a data root).
@@ -143,14 +143,18 @@ fn default_name(source: &Path) -> String {
 }
 
 /// A zip entry name as a safe relative path: `\` and `/` separate, and
-/// absolute paths, drive letters and `..` are refused.
-fn safe_relative(name: &str) -> Option<PathBuf> {
+/// absolute paths, drive letters and `..` are refused. With `windows`,
+/// parts Windows would not create as named are refused too: device names
+/// (`CON`, `aux.txt`), which open the device, and names ending in `.` or a
+/// space, which lose that ending and could merge with another entry.
+fn safe_relative(name: &str, windows: bool) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for part in name.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => return None,
             p if p.contains(':') => return None,
+            p if windows && (is_device_name(p) || p.ends_with(['.', ' '])) => return None,
             p => out.push(p),
         }
     }
@@ -163,6 +167,10 @@ fn safe_relative(name: &str) -> Option<PathBuf> {
 
 /// Extracts the zip at `archive` into the (new) folder `to`. Returns the
 /// number of files.
+///
+/// Entries are streamed to disk, never held in memory, and an entry that
+/// decompresses to more than its declared size is refused (a zip bomb
+/// cannot grow past what the archive's directory says).
 pub fn extract_zip(archive: &Path, to: &Path) -> Result<usize> {
     let bad = |m: String| Error::Install(format!("{}: {m}", archive.display()));
     let file = fs::File::open(archive).map_err(io(archive))?;
@@ -176,7 +184,7 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<usize> {
         if entry.is_symlink() {
             continue;
         }
-        let Some(rel) = safe_relative(&name) else {
+        let Some(rel) = safe_relative(&name, cfg!(windows)) else {
             return Err(bad(format!("unsafe path {name:?} in the archive")));
         };
         let dst = to.join(&rel);
@@ -187,12 +195,17 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<usize> {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(io(parent))?;
         }
-        let mut out = fs::File::create(&dst).map_err(io(&dst))?;
-        let mut buf = Vec::new();
-        entry
-            .read_to_end(&mut buf)
-            .map_err(|e| bad(format!("{name}: {e}")))?;
-        std::io::Write::write_all(&mut out, &buf).map_err(io(&dst))?;
+        let declared = entry.size();
+        let mut out = std::io::BufWriter::new(fs::File::create(&dst).map_err(io(&dst))?);
+        let mut limited = (&mut entry).take(declared.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out)
+            .map_err(|e| bad(format!("{name} -> {}: {e}", dst.display())))?;
+        if written > declared {
+            return Err(bad(format!(
+                "{name} holds more than its declared {declared} bytes"
+            )));
+        }
+        out.flush().map_err(io(&dst))?;
         count += 1;
     }
     Ok(count)
@@ -273,7 +286,12 @@ pub fn install(instance: &Instance, source: &Path, opts: &InstallOptions) -> Res
         if target.exists() {
             let old = temp_sibling(&target, "old");
             fs::rename(&target, &old).map_err(io(&target))?;
-            fs::rename(&content, &target).map_err(io(&target))?;
+            if let Err(e) = fs::rename(&content, &target) {
+                // Put the old mod back, or it would vanish from the mods
+                // folder and the next profile sync would drop it.
+                let _ = fs::rename(&old, &target);
+                return Err(io(&target)(e));
+            }
             let _ = fs::remove_dir_all(&old);
         } else {
             fs::rename(&content, &target).map_err(io(&target))?;
@@ -345,17 +363,40 @@ mod tests {
     #[test]
     fn zip_names_outside_the_target_are_refused() {
         assert_eq!(
-            safe_relative("meshes\\a.nif"),
+            safe_relative("meshes\\a.nif", false),
             Some(PathBuf::from("meshes").join("a.nif"))
         );
-        assert_eq!(safe_relative("./x//y/"), Some(PathBuf::from("x").join("y")));
+        assert_eq!(
+            safe_relative("./x//y/", false),
+            Some(PathBuf::from("x").join("y"))
+        );
         for bad in ["../x", "a/../../x", "C:\\x", "/", ""] {
-            assert_eq!(safe_relative(bad), None, "{bad}");
+            assert_eq!(safe_relative(bad, false), None, "{bad}");
         }
         // A leading separator is dropped, not followed to the root.
         assert_eq!(
-            safe_relative("/etc/passwd"),
+            safe_relative("/etc/passwd", false),
             Some(PathBuf::from("etc").join("passwd"))
+        );
+    }
+
+    #[test]
+    fn names_windows_would_change_are_refused_there() {
+        for bad in [
+            "CON",
+            "meshes/aux.txt",
+            "nul/x.dds",
+            "COM1.nif",
+            "a./b",
+            "x/foo.",
+            "dir /f",
+        ] {
+            assert_eq!(safe_relative(bad, true), None, "{bad}");
+            assert!(safe_relative(bad, false).is_some(), "{bad}");
+        }
+        assert_eq!(
+            safe_relative("console/con2.nif", true),
+            Some(PathBuf::from("console").join("con2.nif"))
         );
     }
 }

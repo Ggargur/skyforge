@@ -101,6 +101,26 @@ fn data_view_merges_the_top_level_later_root_wins() {
     assert_eq!(names, ["extra.esl", "mod.esp", "skyrim.esm"]);
 }
 
+/// Two names that differ only by case in one root (possible on Linux):
+/// the top-level view picks the same file the loose-file index does.
+#[cfg(target_os = "linux")]
+#[test]
+fn data_view_and_loose_index_agree_on_case_duplicates() {
+    let t = TempDir::new().expect("tmp");
+    let data = t.path().join("Data");
+    make_bsa(&data, "Skyrim - Misc.bsa", &[("a", b"x")]);
+    put(&data, "Foo.esp", b"upper");
+    put(&data, "foo.esp", b"lower");
+    let view = DataView::new([&data]).expect("view");
+    let vfs = view
+        .vfs_builder(&[], None)
+        .expect("builder")
+        .build()
+        .expect("build");
+    let chosen = std::fs::read(view.file("FOO.ESP").expect("file")).expect("read");
+    assert_eq!(chosen, &*vfs.read("foo.esp").expect("read"));
+}
+
 #[test]
 fn data_view_of_a_missing_root_is_an_io_error() {
     let t = TempDir::new().expect("tmp");

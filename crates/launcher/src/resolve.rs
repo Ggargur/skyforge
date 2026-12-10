@@ -59,7 +59,9 @@ pub struct Resolved {
     /// Loose roots, lowest priority first.
     pub roots: Vec<Root>,
     /// Plugins to load in order: the official masters, then the profile's
-    /// enabled plugins that exist in the merged view.
+    /// enabled plugins that exist in the merged view, masters before other
+    /// plugins (the order [`LoadOrder::build`] gives, so plugin archives
+    /// mount in the order their plugins load).
     pub plugins: Vec<String>,
     /// The INI with the archive list (`Skyrim.ini` in the INI folder), if
     /// it exists.
@@ -121,6 +123,16 @@ impl Instance {
                 missing_plugins.push(p.name.clone());
             }
         }
+        // Masters first, as the game loads them; a stable sort keeps the
+        // profile's order otherwise. A header that cannot be read counts by
+        // its extension.
+        plugins.sort_by_cached_key(|n| {
+            let info = view
+                .file(n)
+                .and_then(|p| PluginInfo::from_path(p).ok())
+                .unwrap_or_else(|| PluginInfo::new(n.as_str(), Vec::new(), false, false));
+            !info.is_master
+        });
         let ini = Some(self.ini_dir(profile).join("Skyrim.ini")).filter(|p| p.is_file());
         Ok(Resolved {
             instance: self.name().to_owned(),
