@@ -42,8 +42,8 @@ use std::collections::{BTreeMap, HashMap};
 use sky_loadorder::GlobalFormId;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Alch, Ammo, Armo, Book, Cont, FormRef, Ingr, Keym, Ligh, Lvli, Misc, RecordView, Scrl, Slgm,
-    Weap,
+    Alch, Ammo, Armo, Book, BookTeaches, Cont, FormRef, Ingr, Keym, Ligh, Lvli, Misc, RecordView,
+    Scrl, Slgm, Weap,
 };
 
 use crate::World;
@@ -112,6 +112,39 @@ pub struct ItemInfo {
     pub playable: bool,
     /// `EDID`.
     pub edid: String,
+    /// Weapons and apparel: `EITM`, the enchantment it carries.
+    pub enchantment: Option<GlobalFormId>,
+    /// Weapons and apparel: `EAMT`, the charge it holds.
+    pub charge: u16,
+    /// `KWDA`: its keywords (weapons, apparel, ingredients, soul gems).
+    pub keywords: Vec<GlobalFormId>,
+}
+
+/// What reading a book teaches the first time ([`World::book_info`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookLesson {
+    Nothing,
+    /// One level in the skill with this actor value index.
+    Skill(u32),
+    /// The spell (a spell tome).
+    Spell(GlobalFormId),
+}
+
+/// A book as reading it sees it (`BOOK`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookInfo {
+    pub teaches: BookLesson,
+    /// `DATA` flag: it cannot be taken, only read where it lies.
+    pub cant_be_taken: bool,
+    /// `INAM`: the static drawn while it is read.
+    pub inventory_art: Option<GlobalFormId>,
+    /// The load-order position of the winning record's plugin: the
+    /// string tables its texts are ids into.
+    pub plugin: usize,
+    /// `DESC`: the text, in the book markup.
+    pub text: Option<sky_records::LString<'static>>,
+    /// `CNAM`: the item card's description.
+    pub description: Option<sky_records::LString<'static>>,
 }
 
 /// What a container starts with.
@@ -137,9 +170,16 @@ impl World<'_> {
     /// cannot be carried). Decodes the record: for a menu or a pickup,
     /// not every frame.
     pub fn item_info(&self, id: GlobalFormId) -> Option<ItemInfo> {
+        let order = self.load_order();
         self.with_record(id, |info, body| {
             let loc = info.localized;
             let flags = info.flags;
+            let res = |f: FormRef| {
+                f.resolve(order, info.plugin)
+                    .ok()
+                    .filter(|g| *g != GlobalFormId::NULL)
+            };
+            let kw = |k: &sky_records::Keywords| k.forms.iter().filter_map(|f| res(*f)).collect();
             let vw = |v: i64, w: f32, kind: ItemType| ItemInfo {
                 kind,
                 value: v.clamp(i32::MIN.into(), i32::MAX.into()) as i32,
@@ -149,6 +189,9 @@ impl World<'_> {
                 armor_type: None,
                 playable: true,
                 edid: String::new(),
+                enchantment: None,
+                charge: 0,
+                keywords: Vec::new(),
             };
             let item = match &info.signature.0 {
                 b"WEAP" => {
@@ -157,6 +200,9 @@ impl World<'_> {
                     ItemInfo {
                         damage: Some(f32::from(d.damage)),
                         playable: w.stats.is_none_or(|s| s.flags & WEAP_NON_PLAYABLE == 0),
+                        enchantment: w.enchantment.and_then(res),
+                        charge: w.enchantment_amount.unwrap_or(0),
+                        keywords: kw(&w.keywords),
                         edid: w.edid.into_owned(),
                         ..vw(d.value.into(), d.weight, ItemType::Weapon)
                     }
@@ -168,6 +214,9 @@ impl World<'_> {
                         armor: Some(a.armor_rating.unwrap_or(0) as f32 / 100.0),
                         armor_type: a.body.map(|b| b.armor_type),
                         playable: flags & ARMO_NON_PLAYABLE == 0,
+                        enchantment: a.enchantment.and_then(res),
+                        charge: a.enchantment_amount.unwrap_or(0),
+                        keywords: kw(&a.keywords),
                         edid: a.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::Armor)
                     }
@@ -201,6 +250,7 @@ impl World<'_> {
                     let i = Ingr::decode(body, loc).ok()?;
                     let d = i.data.map_or((0, 0.0), |d| (d.value, d.weight));
                     ItemInfo {
+                        keywords: kw(&i.keywords),
                         edid: i.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::Ingredient)
                     }
@@ -241,6 +291,7 @@ impl World<'_> {
                     let g = Slgm::decode(body, loc).ok()?;
                     let d = g.data.map_or((0, 0.0), |d| (d.value, d.weight));
                     ItemInfo {
+                        keywords: kw(&g.keywords),
                         edid: g.edid.into_owned(),
                         ..vw(d.0.into(), d.1, ItemType::SoulGem)
                     }
@@ -276,6 +327,44 @@ impl World<'_> {
         .ok()
         .flatten()
         .filter(|m| !m.is_empty())
+    }
+
+    /// What reading the book `id` does and what it shows; None when it is
+    /// no `BOOK`.
+    pub fn book_info(&self, id: GlobalFormId) -> Option<BookInfo> {
+        self.with_record(id, |info, body| {
+            if info.signature.0 != *b"BOOK" {
+                return None;
+            }
+            let b = Book::decode(body, info.localized).ok()?;
+            let res = |f: FormRef| {
+                (!f.is_null())
+                    .then(|| self.load_order().resolve(info.plugin, f.raw()).ok())
+                    .flatten()
+            };
+            let d = b.data.unwrap_or_default();
+            let teaches = match d.teaches() {
+                BookTeaches::Nothing => BookLesson::Nothing,
+                BookTeaches::Skill(av) => BookLesson::Skill(av),
+                BookTeaches::Spell(f) => res(f).map_or(BookLesson::Nothing, BookLesson::Spell),
+            };
+            let owned = |s: sky_records::LString<'_>| match s {
+                sky_records::LString::Inline(t) => {
+                    sky_records::LString::Inline(t.into_owned().into())
+                }
+                sky_records::LString::Id { id, table } => sky_records::LString::Id { id, table },
+            };
+            Some(BookInfo {
+                teaches,
+                cant_be_taken: d.cant_be_taken(),
+                inventory_art: b.inventory_art.and_then(res),
+                plugin: info.plugin,
+                text: b.text.map(owned),
+                description: b.description.map(owned),
+            })
+        })?
+        .ok()
+        .flatten()
     }
 
     /// What container base `id` starts with; `None` when it is no

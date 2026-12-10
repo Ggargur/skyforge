@@ -35,7 +35,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Terrain | Skirt and decal blending (#107, #111) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
 | Water | Reflections and refraction (#35); issues #110, #115, #116 |
-| Distant LOD | Tree LOD, fades (#86) |
+| Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |
 | | Environment maps, parallax (#17); refraction (#40) |
@@ -50,7 +50,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
 | AI | Packages, procedures, furniture animations from the idle tree, travel through doors, inner doors and stairs | Door animation, ownership (#84); furniture and navigation follow-ups (#147) |
 | Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves on the player, decapitation drawn (#156) |
-| Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing | Crafting, books, respawning containers, barter follow-ups (#137) |
+| Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting rules (smithing, improving, alchemy, enchanting, soul trap) and their saves, books (skill books, spell tomes, notes, the book menu and model) | The crafting menu (#155), book pictures and mouse page turns (#164), respawning containers, barter follow-ups (#137) |
 | Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#156) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 

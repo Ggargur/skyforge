@@ -310,20 +310,17 @@ impl FontLibrary {
             })
     }
 
-    /// The aliases `movie` (its uncompressed bytes) names without
-    /// importing them (`imported`): a script that sets
-    /// `<FONT FACE="$EverywhereBoldFont">` in a movie importing only
-    /// `$EverywhereMediumFont`, as the container menu's steal chance does.
-    /// Scaleform's font library serves every movie every alias; the
-    /// player has to be given these ([`crate::Menu`]).
-    pub fn named_not_imported(&self, movie: &[u8], imported: &[String]) -> Vec<String> {
+    /// The aliases a movie does not import (`imported`). Scaleform's
+    /// font library serves every movie every alias, and a script or the
+    /// game can name any of them at run time: the container menu's steal
+    /// chance sets `<FONT FACE="$EverywhereBoldFont">` in a movie
+    /// importing only `$EverywhereMediumFont`, and a book's text names
+    /// `$HandwrittenFont` or `$DaedricFont`, which `book.swf` never does.
+    /// The player has to be given these ([`crate::Menu`]).
+    pub fn not_imported(&self, imported: &[String]) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for (_, alias) in &self.export_ids {
-            if alias.is_empty()
-                || imported.contains(alias)
-                || out.contains(alias)
-                || !movie.windows(alias.len()).any(|w| w == alias.as_bytes())
-            {
+            if alias.is_empty() || imported.contains(alias) || out.contains(alias) {
                 continue;
             }
             out.push(alias.clone());
@@ -427,7 +424,7 @@ validNameChars "abc"
     }
 
     #[test]
-    fn aliases_a_movie_names_without_importing_them_are_found() {
+    fn every_alias_a_movie_does_not_import_is_found() {
         let cfg = FontConfig::parse(CONFIG);
         let lib_swf = build_movie(
             10,
@@ -436,17 +433,17 @@ validNameChars "abc"
             &[
                 font(1, "Futura Condensed", false),
                 font(2, "Futura Condensed", true),
+                font(3, "Futura CondensedLight", false),
             ],
         );
         let lib = FontLibrary::build(&cfg, |p| {
             (p == "interface/fonts_en.swf").then(|| lib_swf.clone())
         });
-        let movie = b"..push '<FONT FACE=\"$EverywhereBoldFont\">' ... $EverywhereMediumFont";
+        // Named by the movie or not (a book's text names its face).
         let imported = vec!["$EverywhereMediumFont".to_string()];
-        assert_eq!(
-            lib.named_not_imported(movie, &imported),
-            vec!["$EverywhereBoldFont".to_string()]
-        );
+        let mut aliases = lib.not_imported(&imported);
+        aliases.sort();
+        assert_eq!(aliases, ["$EverywhereBoldFont", "$EverywhereFont"]);
         // The bold face's own tag.
         let t = lib.font_tag("$EverywhereBoldFont").expect("tag");
         let code = u16::from_le_bytes([t[0], t[1]]) >> 6;

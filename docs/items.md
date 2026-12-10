@@ -30,6 +30,11 @@ end of this page.
 | `--open-container <ID>` | Open the container menu on a reference once the menus are up |
 | E (in the barter menu) | Buy the vendor's item, or sell the player's |
 | `--barter-with <ID>` | Open the barter menu with a vendor once the menus are up |
+| E on a book | Read it where it lies |
+| Left, Right (A, D) (reading) | Turn the pages |
+| E (reading) | Take the book (or steal it) |
+| Tab, Escape (reading) | Close the book |
+| `--read <ID>` | Read a book (a `BOOK`, given if the player has none) from the inventory once the menus are up |
 
 The log has `items:` lines for pickups, menus opening (with the time it took),
 drops and thefts.
@@ -208,7 +213,15 @@ Using an item:
   rules of [Combat](combat.md);
 - `EquipItem` on a potion or food from a script drinks or eats it;
 - potions and food are drunk or eaten: their effects go on the player;
-- a poison goes on the weapon in hand.
+- a poison goes on the weapon in hand;
+- an ingredient is eaten: its first effect, and the effects it shows are
+  learned ([Crafting](crafting.md#alchemy));
+- a book is read ([Books](#books)).
+
+Improved items show their quality ("Iron Sword (Fine)") with the bonus and
+value. Potions and items made at play show the names crafting gives them, and
+a soul gem holding a trapped soul shows the soul
+([Crafting](crafting.md).
 
 The container menu lists the container's items (red when taking them is
 stealing) above the player's.
@@ -283,11 +296,60 @@ rest kept. The HUD says so (`sSkillIncreased`). Speech stops at 100.
 The days the chests were filled and the experience are saved (section
 `BRTR`, [Saves](saves.md)).
 
+## Books
+
+`sky_runtime::books` decides what reading does, `sky_game::books` shows it.
+The menus are in [UI](ui.md#book-menu).
+
+Reading a book:
+
+- **Activating one where it lies** opens the book menu on it. The book stays
+  where it is.
+- **Using one in the inventory** opens it there.
+- **Using one of a container's** in the container menu opens it there.
+  TODO(unverified): which key the vanilla container menu reads with.
+- **In combat** the player cannot read: `sCanNotReadBook`.
+
+What a read does (UESP "Skyrim:Books", "Skill Books", "Spell Tomes"):
+
+- A **skill book** (`DATA` flag 0x01) raises its skill one level the first
+  time it is read; later reads give nothing. The HUD says so
+  (`sSkillIncreased`). Picking a skill book up or taking it from a container
+  also counts as reading it.
+- A **spell tome** (flag 0x04) read from the inventory teaches its spell and
+  is used up: `sSpellAdded` ("New Spell Learned: Frostbite"), and no book
+  menu opens. If the player already knows the spell, the tome stays and the
+  HUD says `sAlreadyKnown`. Read where it lies or in a container, a tome
+  only shows its text.
+- **Notes and other books** only show their text.
+
+Every read marks the book as read. The read books are saved in section
+`BOOK` ([Saves](saves.md)).
+
+Scripts hear of a read through `OnRead()` on the book's reference. A book
+read from the inventory also counts as equipped for the moment:
+`OnObjectEquipped` goes to the reader and `OnEquipped` to the reference.
+
+The book menu's **Take** (E) picks the book up, or takes it from the
+container. That is a theft when someone owns it, and the bar says `$Steal`.
+A carried book has no Take button, and neither does a book flagged "can't
+be taken" (`DATA` 0x02).
+
+**The model.** `INAM` names the static drawn while the book is read. A note
+is told by its model, one under `clutter/books/note`: every vanilla `BOOK`,
+notes included, has `DATA` type 0. The model is drawn as an actor of its
+behavior project (`book01project.hkx`, `note01.hkx`), placed before the eye
+and lit by a reading light. It opens with `bookopen` and plays
+`bookpagef`/`bookpageb` on each turn. Its page shapes are drawn with page
+textures made from the paper (`LargeBookPaper01.dds`, `LargeNote01.dds`)
+with the menu's page laid over it.
+
 ## Saves
 
 Section `INVT` (version 2) holds every inventory with its equipped and
 stolen items, the containers already filled, the roll seed, the held
 references and the dropped stacks ([Saves](saves.md)).
+Section `BOOK` (version 1) holds the books the player has read.
 
 ## Not done
 
@@ -297,9 +359,12 @@ references and the dropped stacks ([Saves](saves.md)).
   message when the player cannot afford an item.
 - Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
   core's turn, guards' crime alert, the player's level, sleeping NPCs.
-- Crafting.
-- The book menu: reading a book picks it up.
-- Torches, ingredients and scrolls from the menu.
+- The crafting menu at the benches (#155); the rules and saves are done
+  ([Crafting](crafting.md)).
+- Book follow-ups: the pictures some books show (`<img>`, which Ruffle
+  does not lay out), mouse buttons for turning pages, and the page shapes
+  showing the turning page's own text during a turn (#164).
+- Torches and scrolls from the menu.
 - Favourites are not saved: a load forgets them.
 - A picked-up reference goes back into the world only when that single
   item is dropped. When its items leave another way (moved to a container,
@@ -327,6 +392,11 @@ references and the dropped stacks ([Saves](saves.md)).
   `GetEquippedWeapon` is always None.
 - The container menu's categories: the container's side as one category
   named after it.
+- Books: a note is told by its model; a tome read where it lies or in a
+  container teaches nothing; the equip events of a book read from the
+  inventory; the reading light; a skill-up keeps the experience the skill
+  had towards its next level; a CR LF in a book's text is one line break;
+  which page shape shows which page.
 
 ## Tests
 
@@ -335,6 +405,7 @@ cargo test -p sky-runtime --test items
 cargo test -p sky-world items
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --release --test items_real -- --ignored --nocapture
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --release --test item_menus -- --ignored --nocapture
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --release --test books_real -- --ignored --nocapture
 ```
 
 The real-data tests roll the Embershard Mine boss chest (the same in one game,

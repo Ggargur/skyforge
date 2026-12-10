@@ -3542,6 +3542,7 @@ dependencies = [
  "sky-ui",
  "sky-vfs",
  "sky-world",
+ "tempfile",
  "wgpu",
  "winit",
 ]

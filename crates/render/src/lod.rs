@@ -19,6 +19,8 @@
 //! * `meshes/terrain/<world>/objects/<world>.<level>.<x>.<y>.bto`: object
 //!   LOD of the same block, levels 4 to 16. Shapes carry a world
 //!   transform (translation = block origin) and use the object atlas.
+//! * `meshes/terrain/<world>/trees/<world>.4.<x>.<y>.btt`: tree billboards
+//!   of level-4 blocks (see [`crate::lod_trees`]).
 //!
 //! # Hiding under loaded cells
 //!
@@ -33,6 +35,7 @@ use std::ops::Range;
 use glam::{Mat4, Vec2, Vec3};
 use sky_nif::{Block, Mesh, Nif, SegmentData, TriShapeKind};
 
+use crate::lod_trees::TreeBillboards;
 use crate::mesh::{Aabb, PackedMesh, pack_mesh};
 use crate::{Material, Result};
 
@@ -185,6 +188,8 @@ pub enum LodKind {
     Terrain,
     /// `.bto`: shapes carry their own world transform.
     Objects,
+    /// `.btt`: tree billboards (see [`crate::lod_trees`]).
+    Trees,
 }
 
 /// One drawable LOD shape in world space.
@@ -255,24 +260,44 @@ pub struct LodMesh {
     pub kind: LodKind,
     pub shapes: Vec<LodShape>,
     pub water: Vec<LodWater>,
+    /// Tree billboards (`.btt` only).
+    pub trees: Option<TreeBillboards>,
 }
 
 impl LodMesh {
-    /// Every texture the shapes bind (deduplicated).
+    /// The tree billboards of `block`.
+    pub fn trees(block: LodBlock, trees: TreeBillboards) -> LodMesh {
+        LodMesh {
+            block,
+            kind: LodKind::Trees,
+            shapes: Vec::new(),
+            water: Vec::new(),
+            trees: Some(trees),
+        }
+    }
+
+    /// Nothing to draw (water aside).
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty() && self.trees.is_none()
+    }
+
+    /// Every texture the shapes and trees bind (deduplicated).
     pub fn texture_paths(&self) -> Vec<String> {
         let mut v: Vec<String> = self
             .shapes
             .iter()
             .flat_map(|s| s.diffuse.iter().chain(&s.normal).cloned())
+            .chain(self.trees.iter().map(|t| t.atlas.clone()))
             .collect();
         v.sort_unstable();
         v.dedup();
         v
     }
 
-    /// Vertex and index bytes on the GPU.
+    /// Vertex, index and instance bytes on the GPU.
     pub fn gpu_bytes(&self) -> u64 {
-        self.shapes.iter().map(|s| s.mesh.gpu_bytes()).sum()
+        self.shapes.iter().map(|s| s.mesh.gpu_bytes()).sum::<u64>()
+            + self.trees.as_ref().map_or(0, TreeBillboards::gpu_bytes)
     }
 }
 
@@ -317,13 +342,14 @@ pub fn parse_lod(bytes: &[u8], kind: LodKind, block: LodBlock) -> Result<LodMesh
 pub fn build_lod(shapes: Vec<SourceShape>, kind: LodKind, block: LodBlock) -> Result<LodMesh> {
     let offset = match kind {
         LodKind::Terrain => block.origin().extend(0.0),
-        LodKind::Objects => Vec3::ZERO,
+        LodKind::Objects | LodKind::Trees => Vec3::ZERO,
     };
     let mut out = LodMesh {
         block,
         kind,
         shapes: Vec::new(),
         water: Vec::new(),
+        trees: None,
     };
     for s in shapes {
         let xf = Mat4::from_translation(offset) * crate::mesh::transform_to_mat4(&s.mesh.transform);
@@ -353,7 +379,10 @@ pub fn build_lod(shapes: Vec<SourceShape>, kind: LodKind, block: LodBlock) -> Re
             continue;
         };
         packed.bounds = Some(bounds);
-        let cells = segment_cells(&s.segments, block, packed.indices.len() as u32);
+        let mut cells = segment_cells(&s.segments, block, packed.indices.len() as u32);
+        if cells.is_empty() && kind == LodKind::Objects && block.level <= REGROUP_MAX_LEVEL {
+            cells = regroup_by_cell(&packed.vertices, &mut packed.indices, block);
+        }
         let m = &s.material;
         out.shapes.push(LodShape {
             cells,
@@ -387,11 +416,72 @@ fn segment_cells(
         .filter(|(_, s)| s.num_triangles > 0)
         .map(|(i, s)| {
             let start = s.index.min(index_count);
-            let end = (s.index + s.num_triangles * 3).min(index_count);
+            let end = s
+                .index
+                .saturating_add(s.num_triangles.saturating_mul(3))
+                .min(index_count);
             let cell = (block.x + (i / l) as i32, block.y + (i % l) as i32);
             (cell, start..end)
         })
         .collect()
+}
+
+/// Finest level whose object shapes are regrouped by cell when their file
+/// has no per-cell segments (only the finest level lies under loaded
+/// cells).
+const REGROUP_MAX_LEVEL: u32 = 4;
+
+/// Per-cell index ranges for an object shape without per-cell segments
+/// (generated LOD may split or omit them): its triangles reordered by the
+/// block cell under their centre. Vertices are in world space.
+fn regroup_by_cell(
+    vertices: &[crate::mesh::Vertex],
+    indices: &mut crate::mesh::Indices,
+    block: LodBlock,
+) -> Vec<(Grid, Range<u32>)> {
+    use crate::mesh::Indices;
+    let l = block.level as i32;
+    if l < 2 {
+        return Vec::new();
+    }
+    let flat: Vec<u32> = match indices {
+        Indices::U16(v) => v.iter().map(|&i| u32::from(i)).collect(),
+        Indices::U32(v) => v.clone(),
+    };
+    let tris = flat.as_chunks::<3>().0;
+    let cell_of = |t: &[u32; 3]| -> i32 {
+        let c = t
+            .iter()
+            .filter_map(|&i| vertices.get(i as usize))
+            .map(|v| Vec2::new(v.position[0], v.position[1]))
+            .sum::<Vec2>()
+            / 3.0;
+        let g = (c / CELL_SIZE).floor().as_ivec2();
+        let dx = (g.x - block.x).clamp(0, l - 1);
+        let dy = (g.y - block.y).clamp(0, l - 1);
+        dx * l + dy
+    };
+    let mut order: Vec<(i32, usize)> = tris
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (cell_of(t), i))
+        .collect();
+    order.sort_by_key(|&(c, i)| (c, i));
+    let sorted = order.iter().flat_map(|&(_, i)| tris[i]);
+    match indices {
+        Indices::U16(v) => *v = sorted.map(|i| i as u16).collect(),
+        Indices::U32(v) => *v = sorted.collect(),
+    }
+    let mut out: Vec<(Grid, Range<u32>)> = Vec::new();
+    for (k, &(c, _)) in order.iter().enumerate() {
+        let cell = (block.x + c / l, block.y + c % l);
+        let at = (k * 3) as u32;
+        match out.last_mut() {
+            Some((last, r)) if *last == cell => r.end = at + 3,
+            _ => out.push((cell, at..at + 3)),
+        }
+    }
+    out
 }
 
 /// Water rectangles of a water shape, split at cell borders. Triangles are
@@ -516,6 +606,111 @@ pub fn merge_water(pieces: &[LodWater]) -> Vec<(Vec2, Vec2, f32)> {
         }
     }
     out
+}
+
+/// Frames a LOD block takes to fade in or out (half a second at 60 fps).
+pub const LOD_FADE_FRAMES: u64 = 30;
+
+/// How much of a fading block draws: a screen-door dither keeps
+/// `amount` of its pixels. A block fading out uses the inverted pattern,
+/// so blocks fading in and out together never draw the same pixel and
+/// never both leave one empty.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    pub amount: f32,
+    pub invert: bool,
+}
+
+impl Fade {
+    /// Fully drawn.
+    pub const OPAQUE: Fade = Fade {
+        amount: 1.0,
+        invert: false,
+    };
+}
+
+/// How far (0 to 1) a fade begun at `start` with `done` already done is
+/// at `frame`.
+fn progress(start: u64, done: f32, frame: u64) -> f32 {
+    (done + frame.saturating_sub(start) as f32 / LOD_FADE_FRAMES as f32).min(1.0)
+}
+
+/// The blocks fading in or out, by scene key.
+#[derive(Debug, Clone, Default)]
+pub struct LodFades {
+    /// Key to (first frame, progress then, fading in).
+    active: std::collections::HashMap<u64, (u64, f32, bool)>,
+}
+
+impl LodFades {
+    fn start(&mut self, key: u64, frame: u64, fade_in: bool) {
+        // Carry on from how much draws now, so a reversal does not jump.
+        let drawn = self.get(key, frame).map(|f| f.amount);
+        let done = match (drawn, fade_in) {
+            (Some(a), true) => a,
+            (Some(a), false) => 1.0 - a,
+            (None, _) => 0.0,
+        };
+        self.active.insert(key, (frame, done, fade_in));
+    }
+
+    /// Starts fading `key` in at `frame` (from where it is, if fading out).
+    pub fn fade_in(&mut self, key: u64, frame: u64) {
+        self.start(key, frame, true);
+    }
+
+    /// Starts fading `key` out at `frame` (from where it is, if fading in).
+    pub fn fade_out(&mut self, key: u64, frame: u64) {
+        self.start(key, frame, false);
+    }
+
+    pub fn remove(&mut self, key: u64) {
+        self.active.remove(&key);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    /// Whether `key` is fading out (still drawn while hidden).
+    pub fn fading_out(&self, key: u64) -> bool {
+        self.active.get(&key).is_some_and(|(_, _, i)| !*i)
+    }
+
+    /// The fade of `key` at `frame`; `None` when it is not fading.
+    pub fn get(&self, key: u64, frame: u64) -> Option<Fade> {
+        let &(start, done, fade_in) = self.active.get(&key)?;
+        let t = progress(start, done, frame);
+        Some(if fade_in {
+            Fade {
+                amount: t,
+                invert: false,
+            }
+        } else {
+            Fade {
+                amount: 1.0 - t,
+                invert: true,
+            }
+        })
+    }
+
+    /// Every fade at `frame`, by key.
+    pub fn iter(&self, frame: u64) -> impl Iterator<Item = (u64, Fade)> + '_ {
+        self.active
+            .keys()
+            .filter_map(move |&k| Some((k, self.get(k, frame)?)))
+    }
+
+    /// Ends the fades complete at `frame`, appending `(key, faded in)`.
+    pub fn finish(&mut self, frame: u64, done: &mut Vec<(u64, bool)>) {
+        self.active.retain(|&k, &mut (start, so_far, fade_in)| {
+            let over = progress(start, so_far, frame) >= 1.0;
+            if over {
+                done.push((k, fade_in));
+            }
+            !over
+        });
+    }
 }
 
 #[cfg(test)]

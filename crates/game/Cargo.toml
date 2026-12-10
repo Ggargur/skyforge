@@ -27,7 +27,7 @@ sky-records = { path = "../records" }
 sky-world = { path = "../world" }
 sky-render = { path = "../render" }
 sky-vfs = { path = "../vfs" }
-sky-dds = { path = "../dds" }
+sky-dds = { path = "../dds", features = ["decode"] }
 sky-papyrus = { path = "../papyrus" }
 sky-runtime = { path = "../runtime" }
 sky-physics = { path = "../physics" }
@@ -54,3 +54,4 @@ sky-world = { path = "../world", features = ["testutil"] }
 sky-papyrus = { path = "../papyrus", features = ["testutil"] }
 sky-physics = { path = "../physics", features = ["testutil"] }
 sky-dds = { path = "../dds", features = ["decode"] }
+tempfile = "3"

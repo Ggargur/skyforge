@@ -100,7 +100,7 @@ impl State {
         let rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
         rolled
             .into_iter()
-            .filter(|&(f, _)| self.world.item_info(f).is_some_and(|i| i.playable))
+            .filter(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable))
             .collect()
     }
 
@@ -129,7 +129,7 @@ impl State {
             let rolled = self.world.npc_items(base, holder);
             rolled
                 .into_iter()
-                .filter(|&(f, _)| self.world.item_info(f).is_some_and(|i| i.playable))
+                .filter(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable))
                 .collect()
         } else {
             let Some(c) = self.world.container_info(base) else {
@@ -261,7 +261,7 @@ impl State {
             return None;
         }
         let form = self.reference(r)?.base?;
-        self.world.item_info(form)?;
+        self.item_info(form)?;
         let count = self.stack_size(r);
         // Whose it is, before the drop's mark goes.
         let owner = if steal {
@@ -375,7 +375,7 @@ impl State {
         if !self.exists(form) || self.reference(at).is_none() {
             return None;
         }
-        let item = self.world.item_info(form).is_some();
+        let item = self.item_info(form).is_some();
         let refs = if item { 1 } else { count.clamp(1, MAX_PLACED) };
         let cell = self.parent_cell(at);
         let angle = self.reference(at).map_or([0.0; 3], |s| s.angle);

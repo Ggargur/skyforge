@@ -19,9 +19,12 @@
 //!   text the movies set.
 //! - [`lockpicking_menu`]: the lockpicking menu's bar (the lock is the
 //!   game's models).
+//! - [`book_menu`]: the book menu's bar and its pages (the book is the
+//!   game's model).
 //! - [`layer`]: all three over a game frame, with input routing and timing.
 
 pub mod assets;
+pub mod book_menu;
 pub mod bridge;
 pub mod dialogue_menu;
 pub mod fonts;
@@ -36,6 +39,7 @@ pub mod patch;
 pub mod translations;
 
 pub use assets::UiAssets;
+pub use book_menu::{BookEvent, BookMenu, BookPages};
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};

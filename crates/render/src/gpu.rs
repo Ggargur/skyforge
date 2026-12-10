@@ -27,7 +27,9 @@ mod terrain;
 #[path = "water_gpu.rs"]
 mod water_pass;
 pub use grass_pass::{GrassId, GrassStats, grass_shader_source};
-pub use lod_pass::{LodId, LodMaskUniform, lod_shader_source};
+pub use lod_pass::{
+    LOD_NOISE_TEXTURE, LodId, LodMaskUniform, LodStats, TreeLodId, lod_shader_source,
+};
 pub use precipitation_pass::{PRECIPITATION_SLOTS, precipitation_shader_source};
 pub use sky_pass::sky_shader_source;
 pub use terrain::{TerrainId, terrain_shader_source};
@@ -123,6 +125,9 @@ struct GpuTexture {
     color: wgpu::TextureView,
     /// Raw view for data slots (normal maps).
     data: wgpu::TextureView,
+    /// The texture itself, for one written in place
+    /// ([`Renderer::write_rgba_texture`]).
+    texture: wgpu::Texture,
 }
 
 struct Fallbacks {
@@ -518,7 +523,7 @@ impl Renderer {
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
-        let lod = lod_pass::LodPass::new(&device, &frame_layout);
+        let lod = lod_pass::LodPass::new(&device, &frame_layout, &fallbacks.grey);
         let grass = grass_pass::GrassPass::new(&device, &frame_layout);
         let precipitation = precipitation_pass::PrecipitationPass::new(&device, &frame_layout);
         let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
@@ -670,9 +675,71 @@ impl Renderer {
         let views = GpuTexture {
             color: view(up.color_format(self.space)),
             data: view(up.linear_format()),
+            texture: tex.clone(),
         };
         self.textures.insert(path.to_owned(), Arc::new(views));
         Ok(up.byte_len() as u64)
+    }
+
+    /// Puts a `width`×`height` sRGB RGBA8 image (one level, rows packed)
+    /// under `path`, for a texture the game draws itself (a book's
+    /// pages). When one of that size is there already it is written in
+    /// place, so the materials bound to it show the change; otherwise a
+    /// new one is uploaded. Returns whether it was written in place.
+    pub fn write_rgba_texture(
+        &mut self,
+        path: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<bool> {
+        let (width, height) = (width.max(1), height.max(1));
+        let row = width as usize * 4;
+        if rgba.len() < row * height as usize {
+            return Err(RenderError::UnsupportedTexture(format!(
+                "{path}: {} bytes for {width}x{height}",
+                rgba.len()
+            )));
+        }
+        let padded =
+            row.div_ceil(crate::texture::ROW_ALIGN as usize) * crate::texture::ROW_ALIGN as usize;
+        let mut data = vec![0; padded * height as usize];
+        for (y, src) in rgba.chunks_exact(row).take(height as usize).enumerate() {
+            data[y * padded..y * padded + row].copy_from_slice(src);
+        }
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let level = crate::texture::UploadLevel {
+            mip: 0,
+            layer: 0,
+            size,
+            bytes_per_row: padded as u32,
+            rows_per_image: height,
+            data,
+        };
+        if let Some(t) = self.textures.get(path)
+            && t.texture.size() == size
+            && t.texture.format() == wgpu::TextureFormat::Rgba8UnormSrgb
+        {
+            self.queue
+                .write_texture(t.texture.as_image_copy(), &level.data, level.layout(), size);
+            return Ok(true);
+        }
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let up = TextureUpload {
+            format,
+            view_formats: vec![format.remove_srgb_suffix()],
+            size,
+            dimension: wgpu::TextureDimension::D2,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            mip_level_count: 1,
+            levels: vec![level],
+        };
+        self.upload_texture(path, &up)?;
+        Ok(false)
     }
 
     pub fn has_texture(&self, path: &str) -> bool {
@@ -1015,6 +1082,7 @@ impl Renderer {
         if self.lod.live() {
             self.lod.ensure_pipeline(&self.device, self.color_format);
         }
+        self.lod.prepare(&camera.view_projection(aspect));
         if self.terrain.live() {
             self.terrain
                 .ensure_pipeline(&self.device, self.color_format);

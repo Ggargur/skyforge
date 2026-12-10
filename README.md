@@ -62,7 +62,8 @@ every flag and every key.
 | [Perks, stealth and crime](docs/perks-and-crime.md) | Perk entry points, detection, sneak attacks, bounties, guards and arrests |
 | [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
-| [Items](docs/items.md) | Pickups, containers, leveled lists, theft, lockpicking, pickpocketing, carry weight, barter, the inventory, container, barter and lockpicking menus |
+| [Crafting](docs/crafting.md) | Smithing and improving, alchemy, enchanting, soul trap |
+| [Items](docs/items.md) | Pickups, containers, leveled lists, theft, lockpicking, pickpocketing, carry weight, barter, books, the inventory, container, barter, lockpicking and book menus |
 | [Audio](docs/audio.md) | Decoders, mixer, reverb, ambience, weather, music, footsteps |
 | [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |
 | [UI](docs/ui.md) | The vanilla Scaleform menus through Ruffle, interface translations |

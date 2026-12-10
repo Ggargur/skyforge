@@ -8,6 +8,26 @@ fn world() -> std::sync::Arc<World<'static>> {
 }
 
 #[test]
+fn a_book_tells_its_text_and_what_reading_it_teaches() {
+    let w = world();
+    let book = w.book_info(iid(BOOK)).expect("book");
+    assert_eq!(book.teaches, BookLesson::Nothing);
+    assert_eq!(
+        book.text,
+        Some(sky_records::LString::Inline(
+            "<p>Page one.</p>[pagebreak]<p>Page two.</p>".into()
+        ))
+    );
+    assert_eq!(book.plugin, 0);
+    assert!(!book.cant_be_taken);
+    let skill = w.book_info(iid(SKILL_BOOK)).expect("skill book");
+    assert_eq!(skill.teaches, BookLesson::Skill(20));
+    let tome = w.book_info(iid(TOME)).expect("tome");
+    assert_eq!(tome.teaches, BookLesson::Spell(iid(FLAMES)));
+    assert_eq!(w.book_info(iid(SWORD)), None, "no book");
+}
+
+#[test]
 fn each_kind_of_item_is_told_with_its_numbers() {
     let w = world();
     let info = |id| w.item_info(iid(id));

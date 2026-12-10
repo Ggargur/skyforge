@@ -240,9 +240,12 @@ pub struct PlayerInfo {
 /// What the player did in an item menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemMenuEvent {
-    /// Equip (or take off), eat, drink or read the item.
+    /// Equip (or take off), eat, drink or read the item; `in_container`
+    /// when it is the container's (or the pickpocket victim's) and not
+    /// the player's.
     Use {
         id: u64,
+        in_container: bool,
     },
     /// Drop `count` of it into the world.
     Drop {
@@ -606,7 +609,10 @@ impl ItemMenu {
                         ItemMenuKind::Barter if count == 0 => continue,
                         ItemMenuKind::Barter if it.in_container => ItemMenuEvent::Buy { id, count },
                         ItemMenuKind::Barter => ItemMenuEvent::Sell { id, count },
-                        _ => ItemMenuEvent::Use { id },
+                        _ => ItemMenuEvent::Use {
+                            id,
+                            in_container: it.in_container,
+                        },
                     });
                 }
                 Some(Call::RawDeal(price)) => {

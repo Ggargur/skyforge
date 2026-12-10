@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod armature;
 pub mod condition;
+pub mod crafting;
 pub mod dialogue;
 pub mod error;
 pub mod field;
@@ -38,6 +39,8 @@ pub mod world;
 pub(crate) mod actor_tests;
 #[cfg(test)]
 mod condition_tests;
+#[cfg(test)]
+mod crafting_tests;
 #[cfg(test)]
 mod dialogue_tests;
 #[cfg(test)]
@@ -78,14 +81,15 @@ mod weather_tests;
 pub use actors::{Clas, Clfm, Hdpt, Npc, Race};
 pub use armature::{Arma, Otft};
 pub use condition::Condition;
+pub use crafting::Cobj;
 pub use dialogue::{Dial, Dlbr, Info, Vtyp};
 pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
 pub use idle::{Furn, Idle};
 pub use items::{
-    Alch, Armo, Book, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc, RecordView, Slgm, Stat, Txst,
-    Weap,
+    Alch, Armo, Book, BookData, BookTeaches, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc,
+    RecordView, Slgm, Stat, Txst, Weap,
 };
 pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Dobj, Flst, Lvli, Lvln};
@@ -209,4 +213,5 @@ typed! {
     Ench(Ench) = b"ENCH",
     Scrl(Scrl) = b"SCRL",
     Csty(Csty) = b"CSTY",
+    Cobj(Cobj) = b"COBJ",
 }

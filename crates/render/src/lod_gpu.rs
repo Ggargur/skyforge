@@ -9,12 +9,21 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::{Renderer, texture_entry, uniform_entry};
-use crate::lod::{Grid, LodShape};
-use crate::mesh::Vertex;
+use crate::grass::{box_in_planes, side_planes};
+use crate::lod::{Fade, Grid, LodShape};
+use crate::lod_trees::{TreeBillboards, TreeInstance};
+use crate::mesh::{Aabb, Vertex};
 
 /// Identifies an uploaded LOD shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LodId(pub u32);
+
+/// Identifies the uploaded tree billboards of one block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TreeLodId(pub u32);
+
+/// Alpha-test threshold of tree billboards.
+pub const TREE_ALPHA_TEST: f32 = 0.5;
 
 /// WGSL body of the LOD shader (see [`lod_shader_source`]).
 pub const LOD_SHADER_BODY: &str = include_str!("lod.wgsl");
@@ -63,16 +72,35 @@ impl LodShapeUniform {
         set(s.two_sided, lod_flags::TWO_SIDED);
         LodShapeUniform {
             flags: [f, 0, 0, 0],
-            params: [s.alpha_test.unwrap_or(0.0), 0.0, 0.0, 0.0],
+            params: [s.alpha_test.unwrap_or(0.0), 1.0, 0.0, 0.0],
         }
     }
+
+    /// The uniform of tree billboards.
+    pub fn trees() -> LodShapeUniform {
+        LodShapeUniform {
+            flags: [lod_flags::ALPHA_TEST, 0, 0, 0],
+            params: [TREE_ALPHA_TEST, 1.0, 0.0, 0.0],
+        }
+    }
+
+    /// With `fade` applied.
+    pub fn faded(mut self, fade: Fade) -> LodShapeUniform {
+        self.params[1] = fade.amount;
+        self.params[2] = if fade.invert { 1.0 } else { 0.0 };
+        self
+    }
 }
+
+/// The landscape noise texture terrain LOD is modulated with.
+pub const LOD_NOISE_TEXTURE: &str = "textures/terrain/noise.dds";
 
 /// The cell mask uniform, mirrored by `LodMask` in `lod.wgsl`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct LodMaskUniform {
-    /// South-west cell of the window (x, y), unused, unused.
+    /// South-west cell of the window (x, y), 1 when the noise texture is
+    /// bound, unused.
     pub origin: [i32; 4],
     /// One bit per cell, row-major from the south-west.
     pub bits: [u32; 32],
@@ -109,11 +137,14 @@ impl LodMaskUniform {
 }
 
 struct GpuLod {
+    bounds: Aabb,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     format: wgpu::IndexFormat,
     index_count: u32,
     uniform: wgpu::Buffer,
+    /// What `uniform` holds without a fade.
+    base: LodShapeUniform,
     diffuse: Option<String>,
     normal: Option<String>,
     two_sided: bool,
@@ -123,21 +154,61 @@ struct GpuLod {
     ranges: Vec<Range<u32>>,
 }
 
+struct GpuTrees {
+    bounds: Aabb,
+    uniform: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    count: u32,
+    atlas: String,
+    bind_group: wgpu::BindGroup,
+    complete: bool,
+    shown: bool,
+}
+
+/// What the last frame drew.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LodStats {
+    /// Shapes with something to draw, and those in the view.
+    pub shapes: u32,
+    pub shapes_drawn: u32,
+    /// Tree blocks shown, those in the view, and their billboards.
+    pub tree_blocks: u32,
+    pub tree_blocks_drawn: u32,
+    pub trees_drawn: u64,
+}
+
 pub(super) struct LodPass {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     /// Back-face culled and two-sided.
     pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    tree_pipeline: Option<wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
     mask_buffer: wgpu::Buffer,
+    mask_layout: wgpu::BindGroupLayout,
     mask_group: wgpu::BindGroup,
+    /// The last mask written (its noise flag follows `noise`).
+    mask: LodMaskUniform,
+    noise_sampler: wgpu::Sampler,
+    /// The noise texture, once bound.
+    noise: Option<String>,
     shapes: Vec<Option<GpuLod>>,
     free: Vec<u32>,
+    trees: Vec<Option<GpuTrees>>,
+    free_trees: Vec<u32>,
+    /// Shapes and tree blocks in the view this frame (reused buffers).
+    visible: Vec<u32>,
+    visible_trees: Vec<u32>,
+    stats: LodStats,
 }
 
 impl LodPass {
-    pub(super) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> LodPass {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        no_noise: &wgpu::TextureView,
+    ) -> LodPass {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lod"),
             entries: &[
@@ -154,7 +225,16 @@ impl LodPass {
         });
         let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lod mask"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                texture_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lod"),
@@ -175,34 +255,82 @@ impl LodPass {
             anisotropy_clamp: 8,
             ..wgpu::SamplerDescriptor::default()
         });
+        let mask = LodMaskUniform::new((0, 0), []);
         let mask_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("lod mask"),
-            contents: bytemuck::bytes_of(&LodMaskUniform::new((0, 0), [])),
+            contents: bytemuck::bytes_of(&mask),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let mask_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("lod mask"),
-            layout: &mask_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: mask_buffer.as_entire_binding(),
-            }],
+        let noise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("lod noise"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..wgpu::SamplerDescriptor::default()
         });
+        let mask_group =
+            mask_bind_group(device, &mask_layout, &mask_buffer, no_noise, &noise_sampler);
         LodPass {
             layout,
             pipeline_layout,
             shader,
             pipelines: None,
+            tree_pipeline: None,
             sampler,
             mask_buffer,
+            mask_layout,
             mask_group,
+            mask,
+            noise_sampler,
+            noise: None,
             shapes: Vec::new(),
             free: Vec::new(),
+            trees: Vec::new(),
+            free_trees: Vec::new(),
+            visible: Vec::new(),
+            visible_trees: Vec::new(),
+            stats: LodStats::default(),
         }
     }
 
     pub(super) fn live(&self) -> bool {
         self.shapes.iter().flatten().any(|s| !s.ranges.is_empty())
+            || self.trees.iter().flatten().any(|t| t.shown)
+    }
+
+    /// Picks the shapes and tree blocks in the view of `view_proj`.
+    pub(super) fn prepare(&mut self, view_proj: &glam::Mat4) {
+        let planes = side_planes(view_proj);
+        self.visible.clear();
+        self.visible_trees.clear();
+        let mut stats = LodStats::default();
+        for (i, s) in self.shapes.iter().enumerate() {
+            let Some(s) = s else { continue };
+            if s.ranges.is_empty() {
+                continue;
+            }
+            stats.shapes += 1;
+            if box_in_planes(&planes, &s.bounds) {
+                self.visible.push(i as u32);
+            }
+        }
+        for (i, t) in self.trees.iter().enumerate() {
+            let Some(t) = t else { continue };
+            if !t.shown {
+                continue;
+            }
+            stats.tree_blocks += 1;
+            if box_in_planes(&planes, &t.bounds) {
+                self.visible_trees.push(i as u32);
+                stats.trees_drawn += u64::from(t.count);
+            }
+        }
+        stats.shapes_drawn = self.visible.len() as u32;
+        stats.tree_blocks_drawn = self.visible_trees.len() as u32;
+        self.stats = stats;
     }
 
     pub(super) fn ensure_pipeline(&mut self, device: &wgpu::Device, color: wgpu::TextureFormat) {
@@ -248,16 +376,65 @@ impl LodPass {
             })
         };
         self.pipelines = Some([make(Some(wgpu::Face::Back)), make(None)]);
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: TreeInstance::STRIDE,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x2,
+                2 => Unorm16x4,
+            ],
+        };
+        self.tree_pipeline = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("lod trees"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_tree"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(instance_layout)],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: super::DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_tree"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            }),
+        );
     }
 
-    /// Records every shape with something to draw into `pass` (frame
-    /// group already set).
+    /// Records every shape and tree block in the view (see
+    /// [`Self::prepare`]) into `pass` (frame group already set).
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(pipes) = &self.pipelines else { return };
         pass.set_bind_group(2, &self.mask_group, &[]);
         for two_sided in [false, true] {
             pass.set_pipeline(&pipes[usize::from(two_sided)]);
-            for s in self.shapes.iter().flatten() {
+            for &i in &self.visible {
+                let Some(Some(s)) = self.shapes.get(i as usize) else {
+                    continue;
+                };
                 if s.two_sided != two_sided || s.ranges.is_empty() {
                     continue;
                 }
@@ -272,7 +449,47 @@ impl LodPass {
                 }
             }
         }
+        if let Some(pipe) = &self.tree_pipeline
+            && !self.visible_trees.is_empty()
+        {
+            pass.set_pipeline(pipe);
+            for &i in &self.visible_trees {
+                let Some(Some(t)) = self.trees.get(i as usize) else {
+                    continue;
+                };
+                pass.set_bind_group(1, &t.bind_group, &[]);
+                pass.set_vertex_buffer(0, t.instances.slice(..));
+                pass.draw(0..6, 0..t.count);
+            }
+        }
     }
+}
+
+fn mask_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    noise: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("lod mask"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(noise),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 impl Renderer {
@@ -339,21 +556,24 @@ impl Renderer {
                 contents: &shape.mesh.indices.to_bytes(),
                 usage: wgpu::BufferUsages::INDEX,
             });
+        let base = LodShapeUniform::of(shape);
         let uniform = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("lod shape"),
-                contents: bytemuck::bytes_of(&LodShapeUniform::of(shape)),
-                usage: wgpu::BufferUsages::UNIFORM,
+                contents: bytemuck::bytes_of(&base),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let (bind_group, complete) =
             self.lod_bind_group(shape.diffuse.as_ref(), shape.normal.as_ref(), &uniform);
         let gpu = GpuLod {
+            bounds: shape.bounds,
             vertices,
             indices,
             format: shape.mesh.indices.format(),
             index_count: shape.mesh.indices.len() as u32,
             uniform,
+            base,
             diffuse: shape.diffuse.clone(),
             normal: shape.normal.clone(),
             two_sided: shape.two_sided,
@@ -416,13 +636,141 @@ impl Renderer {
     /// Sets the cells drawn at full detail, over which terrain LOD is
     /// discarded.
     pub fn set_lod_mask(&mut self, mask: &LodMaskUniform) {
-        self.queue
-            .write_buffer(&self.lod.mask_buffer, 0, bytemuck::bytes_of(mask));
+        self.lod.mask = *mask;
+        self.write_lod_mask();
     }
 
-    /// Live LOD shapes (drawn or not).
+    fn write_lod_mask(&mut self) {
+        let mut m = self.lod.mask;
+        m.origin[2] = i32::from(self.lod.noise.is_some());
+        self.queue
+            .write_buffer(&self.lod.mask_buffer, 0, bytemuck::bytes_of(&m));
+    }
+
+    /// Binds the uploaded texture `path` as the terrain LOD noise (`None`
+    /// or a texture not uploaded: no noise). Returns whether it is bound.
+    pub fn set_lod_noise(&mut self, path: Option<&str>) -> bool {
+        let view = path.and_then(|p| self.textures.get(p).map(|v| (p, v.data.clone())));
+        let (noise, view) = match view {
+            Some((p, v)) => (Some(p.to_owned()), v),
+            None => (None, self.fallbacks.grey.clone()),
+        };
+        if noise == self.lod.noise {
+            return noise.is_some();
+        }
+        self.lod.mask_group = mask_bind_group(
+            &self.device,
+            &self.lod.mask_layout,
+            &self.lod.mask_buffer,
+            &view,
+            &self.lod.noise_sampler,
+        );
+        self.lod.noise = noise;
+        self.write_lod_mask();
+        self.lod.noise.is_some()
+    }
+
+    /// The bound noise texture.
+    pub fn lod_noise(&self) -> Option<&str> {
+        self.lod.noise.as_deref()
+    }
+
+    /// Live LOD shapes and tree blocks (drawn or not).
     pub fn lod_count(&self) -> usize {
-        self.lod.shapes.iter().flatten().count()
+        self.lod.shapes.iter().flatten().count() + self.lod.trees.iter().flatten().count()
+    }
+
+    /// What the last frame's LOD pass drew.
+    pub fn lod_stats(&self) -> LodStats {
+        self.lod.stats
+    }
+
+    /// Uploads the tree billboards of one block, not drawn until shown.
+    pub fn upload_tree_lod(&mut self, trees: &TreeBillboards) -> TreeLodId {
+        let instances = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("lod tree instances"),
+                contents: bytemuck::cast_slice(&trees.instances),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("lod trees"),
+                contents: bytemuck::bytes_of(&LodShapeUniform::trees()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let (bind_group, complete) = self.lod_bind_group(Some(&trees.atlas), None, &uniform);
+        let gpu = GpuTrees {
+            bounds: trees.bounds,
+            uniform,
+            instances,
+            count: trees.instances.len() as u32,
+            atlas: trees.atlas.clone(),
+            bind_group,
+            complete,
+            shown: false,
+        };
+        match self.lod.free_trees.pop() {
+            Some(i) => {
+                self.lod.trees[i as usize] = Some(gpu);
+                TreeLodId(i)
+            }
+            None => {
+                self.lod.trees.push(Some(gpu));
+                TreeLodId(self.lod.trees.len() as u32 - 1)
+            }
+        }
+    }
+
+    /// Frees the billboards of a block.
+    pub fn remove_tree_lod(&mut self, id: TreeLodId) {
+        if let Some(slot) = self.lod.trees.get_mut(id.0 as usize)
+            && slot.take().is_some()
+        {
+            self.lod.free_trees.push(id.0);
+        }
+    }
+
+    /// Draws a LOD shape dithered by `fade` ([`Fade::OPAQUE`]: whole).
+    pub fn set_lod_fade(&mut self, id: LodId, fade: Fade) {
+        if let Some(Some(s)) = self.lod.shapes.get(id.0 as usize) {
+            self.queue
+                .write_buffer(&s.uniform, 0, bytemuck::bytes_of(&s.base.faded(fade)));
+        }
+    }
+
+    /// Draws the billboards of a block dithered by `fade`.
+    pub fn set_tree_lod_fade(&mut self, id: TreeLodId, fade: Fade) {
+        if let Some(Some(t)) = self.lod.trees.get(id.0 as usize) {
+            self.queue.write_buffer(
+                &t.uniform,
+                0,
+                bytemuck::bytes_of(&LodShapeUniform::trees().faded(fade)),
+            );
+        }
+    }
+
+    /// Starts or stops drawing the billboards of a block.
+    pub fn show_tree_lod(&mut self, id: TreeLodId, shown: bool) {
+        if let Some(Some(t)) = self.lod.trees.get_mut(id.0 as usize) {
+            t.shown = shown;
+        }
+    }
+
+    /// Rebinds tree blocks whose atlas arrived or was evicted.
+    pub fn refresh_tree_lod(&mut self, ids: impl IntoIterator<Item = TreeLodId>) {
+        for id in ids {
+            let Some(Some(t)) = self.lod.trees.get(id.0 as usize) else {
+                continue;
+            };
+            let (group, complete) = self.lod_bind_group(Some(&t.atlas), None, &t.uniform);
+            if let Some(Some(t)) = self.lod.trees.get_mut(id.0 as usize) {
+                t.bind_group = group;
+                t.complete = complete;
+            }
+        }
     }
 }
 

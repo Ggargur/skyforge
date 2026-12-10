@@ -53,9 +53,14 @@
 //!   whom it attacked first; a save without it has no bounty) and `BRTR`
 //!   (when each vendor chest was last filled and the player's skill
 //!   experience; a save without it keeps what each chest holds, from
-//!   `INVT`, but restarts every restock clock, and has no experience) and `THIF` (the strain on the lockpick in hand, the
+//!   `INVT`, but restarts every restock clock, and has no experience), `THIF` (the strain on the lockpick in hand, the
 //!   locks the player picked and who caught it pickpocketing; a save
-//!   without it has a new pick, no lock picked and no one wary). An
+//!   without it has a new pick, no lock picked and no one wary),
+//!   `CRFT` (the ingredient effects and enchantments the player learned,
+//!   the potions, enchantments and items it made, the improved items
+//!   and the worn enchantments applied; a save without it knows and
+//!   made nothing) and `BOOK` (the books the player has read; a save
+//!   without it has read none). An
 //!   actor's perks are part of its entry in `RUNT`, as the changes
 //!   against its records' perks: those added, then (appended, so a
 //!   save without them lost none) those removed.
@@ -132,6 +137,8 @@ const MAGI_VERSION: u32 = 1;
 const CRIM_VERSION: u32 = 1;
 const BRTR_VERSION: u32 = 1;
 const THIF_VERSION: u32 = 1;
+const CRFT_VERSION: u32 = 1;
+const BOOK_VERSION: u32 = 1;
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,7 +209,7 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
 }
 
 /// [`write_with_plugins`] leaving out the optional sections in `skip`
-/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`): what a build from before they existed
+/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`, `CRFT`, `BOOK`): what a build from before they existed
 /// wrote. For tests of reading such saves.
 #[doc(hidden)]
 pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec<u8> {
@@ -218,7 +225,7 @@ pub fn write_with_sky_sections(save: &SaveGame, plugins: &[&str], sky: usize) ->
 }
 
 /// [`write_with_plugins`] with the given number of copies of the
-/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`; one of each
+/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`, `CRFT`, `BOOK`; one of each
 /// otherwise): for tests of older and of malformed saves.
 #[doc(hidden)]
 pub fn write_with_section_copies(
@@ -289,6 +296,16 @@ pub fn write_with_section_copies(
             sections::write_thievery(&mut w, &save.runtime);
             section(out, b"THIF", THIF_VERSION, &w.buf);
         }
+        for _ in 0..count(b"CRFT") {
+            let mut w = Writer::new(strings);
+            sections::write_crafting(&mut w, &save.runtime);
+            section(out, b"CRFT", CRFT_VERSION, &w.buf);
+        }
+        for _ in 0..count(b"BOOK") {
+            let mut w = Writer::new(strings);
+            sections::write_books(&mut w, &save.runtime);
+            section(out, b"BOOK", BOOK_VERSION, &w.buf);
+        }
     });
     let stored = lz4_flex::block::compress(&body);
     let mut out = Vec::with_capacity(64 + header.len() + stored.len());
@@ -344,6 +361,8 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
     let mut crim_bytes = None;
     let mut brtr_bytes = None;
     let mut thif_bytes = None;
+    let mut crft_bytes = None;
+    let mut book_bytes = None;
     // One decoding budget for the whole body.
     let mut budget = codec::MAX_DECODED;
     for (tag, version, data) in secs {
@@ -422,6 +441,22 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
                     return Err(Error::Corrupt("two THIF sections".into()));
                 }
                 thif_bytes = Some(data);
+                continue;
+            }
+            b"CRFT" => {
+                check_version(&tag, version, CRFT_VERSION)?;
+                if crft_bytes.is_some() {
+                    return Err(Error::Corrupt("two CRFT sections".into()));
+                }
+                crft_bytes = Some(data);
+                continue;
+            }
+            b"BOOK" => {
+                check_version(&tag, version, BOOK_VERSION)?;
+                if book_bytes.is_some() {
+                    return Err(Error::Corrupt("two BOOK sections".into()));
+                }
+                book_bytes = Some(data);
                 continue;
             }
             _ => {
@@ -505,6 +540,22 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
         sections::read_thievery(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
+    }
+    if let Some(data) = book_bytes {
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_books(&mut r, &mut runtime)?;
+        report.dropped_forms += r.dropped;
+        report.out_of_range_forms += r.out_of_range;
+        budget = r.budget;
+    }
+    if let Some(data) = crft_bytes {
+        let mut r = Reader::new(data, &strings, &plugins);
+        r.budget = budget;
+        sections::read_crafting(&mut r, &mut runtime)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
     }

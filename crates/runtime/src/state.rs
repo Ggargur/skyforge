@@ -314,6 +314,10 @@ pub(crate) struct State {
     pub(crate) lockpicking: crate::lockpicking::LockpickData,
     /// Who caught the player pickpocketing (`pickpocket.rs`).
     pub(crate) pickpocket: crate::pickpocket::PickpocketData,
+    /// What the player made and learned crafting (`crafting.rs`).
+    pub(crate) crafting: crate::crafting::CraftingData,
+    /// The books the player has read (`books.rs`).
+    pub(crate) books: crate::books::BooksData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -380,6 +384,8 @@ impl State {
             barter: Default::default(),
             lockpicking: Default::default(),
             pickpocket: Default::default(),
+            crafting: Default::default(),
+            books: Default::default(),
             weather: Default::default(),
         }
     }
@@ -430,6 +436,20 @@ impl State {
         }
         if let Some(t) = self.types.get(&id) {
             return t;
+        }
+        if self.crafting.potions.contains_key(&id) {
+            return "Potion";
+        }
+        if self.crafting.enchantments.contains_key(&id) {
+            return "Enchantment";
+        }
+        if self.crafting.items.contains_key(&id) {
+            // The base is a record of the load order, never made at play.
+            let base = self.base_item(id);
+            if base.plugin_index() == crate::conditions::CREATED_PLUGIN {
+                return "Form";
+            }
+            return self.form_type(base);
         }
         let t = match self.world.with_record(id, |info, _| info.signature.0) {
             Some(Ok(sig)) => papyrus_type(sig),
@@ -903,6 +923,8 @@ impl State {
             Some(Some(base)) => base,
             _ => id,
         };
+        // An item enchanted at play has its base's keywords.
+        let id = self.base_item(id);
         if let Some(k) = self.keywords.get(&id) {
             return k.clone();
         }

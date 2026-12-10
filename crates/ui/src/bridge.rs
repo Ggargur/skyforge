@@ -30,6 +30,10 @@ pub const SET: &str = "__skyforge_set";
 /// through ([`crate::translations`]); answered by the player's
 /// interface provider, never passed to the game.
 pub const TRANSLATE: &str = "__skyforge_tr";
+/// The `ExternalInterface.call` name a text field's `htmlText` goes
+/// through when it has an `<IMG>` ([`without_image_spaces`]); answered
+/// by the player's interface provider, never passed to the game.
+pub const IMAGE_SPACES: &str = "__skyforge_img";
 /// `_global` members holding the text field prototypes: the one with the
 /// player's own `text`/`htmlText` (see [`translation_hooks`]) and the
 /// movies' own.
@@ -224,6 +228,38 @@ fn text_field_extensions(a: &mut Asm) {
         .push_str("addProperty")
         .op(CALL_METHOD)
         .op(POP);
+    line_extensions(a);
+}
+
+/// The text field member holding the character offsets the host laid
+/// the lines out at (see the `line_extensions` shim the bridge installs).
+pub const LINES: &str = "__skyforge_lines";
+
+/// Scaleform's `getLineOffset(line)` and `getLineIndexAtPoint(x, y)`,
+/// which a Flash player lacks, answered from a table the host lays out
+/// instead: `getLineIndexAtPoint` takes `y` as the line's index and
+/// `getLineOffset(i)` reads `this.__skyforge_lines[i]`. The book's page
+/// renderer cuts its pages with them ([`crate::book_menu`]); the host
+/// sets the table and the page tops it asks about.
+fn line_extensions(a: &mut Asm) {
+    // getLineOffset = function (i) { return this.__skyforge_lines[i]; }
+    let mut offset = Asm::default();
+    this_member(&mut offset, LINES);
+    offset.var("i").op(GET_MEMBER).op(RETURN);
+    // getLineIndexAtPoint = function (x, y) { return y; }
+    let mut index = Asm::default();
+    index.var("y").op(RETURN);
+    for (name, params, body) in [
+        ("getLineOffset", &["i"][..], offset.0),
+        ("getLineIndexAtPoint", &["x", "y"][..], index.0),
+    ] {
+        a.var("TextField")
+            .push_str("prototype")
+            .op(GET_MEMBER)
+            .push_str(name)
+            .function(params, &body)
+            .op(SET_MEMBER);
+    }
 }
 
 /// `var s = this.__proto__; this.__proto__ = _global.<NATIVE_PROTO>;`:
@@ -247,7 +283,12 @@ fn restore_proto(a: &mut Asm) {
 }
 
 /// The getter of `prop` over the player's own: `swap; var r =
-/// this[prop]; restore; return r;`.
+/// this[prop]; restore; return r;`. For `htmlText`, before the return:
+///
+/// ```text
+/// if (r.indexOf("<IMG ") != -1)
+///     r = flash.external.ExternalInterface.call(IMAGE_SPACES, r);
+/// ```
 fn text_getter(prop: &str) -> Vec<u8> {
     let mut a = Asm::default();
     swap_to_native_proto(&mut a);
@@ -255,8 +296,70 @@ fn text_getter(prop: &str) -> Vec<u8> {
     this_member(&mut a, prop);
     a.op(DEFINE_LOCAL);
     restore_proto(&mut a);
+    if prop == "htmlText" {
+        let mut call = Asm::default();
+        call.push_str("r")
+            .var("r")
+            .push_str(IMAGE_SPACES)
+            .push_int(2)
+            .var("flash")
+            .push_str("external")
+            .op(GET_MEMBER)
+            .push_str("ExternalInterface")
+            .op(GET_MEMBER)
+            .push_str("call")
+            .op(CALL_METHOD)
+            .op(SET_VARIABLE);
+        a.push_str("<IMG ")
+            .push_int(1)
+            .var("r")
+            .push_str("indexOf")
+            .op(CALL_METHOD)
+            .push_int(-1)
+            .op(EQUALS2)
+            .skip_if(call.0.len());
+        a.0.extend_from_slice(&call.0);
+    }
     a.var("r").op(RETURN);
     a.0
+}
+
+/// `html` as a text field's `htmlText` getter gives it, less the space
+/// Ruffle writes after each `<IMG>` tag. The image is one character of
+/// the field's text (a space) and its tag makes it anew when the HTML is
+/// read in, but Ruffle's getter writes that character out too, so text
+/// read back in would have one space more per image each time (a book's
+/// pages, copied out of one field into another, would drift). Scaleform
+/// reads back what was read in.
+pub fn without_image_spaces(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find("<IMG ") {
+        let Some(close) = tag_end(&rest[i..]) else {
+            break;
+        };
+        let after = i + close + 1;
+        out.push_str(&rest[..after]);
+        rest = &rest[after..];
+        rest = rest.strip_prefix(' ').unwrap_or(rest);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The offset of the `>` that ends the tag `tag` starts with, past any
+/// `>` in a quoted attribute value (a `SRC` is written unescaped).
+fn tag_end(tag: &str) -> Option<usize> {
+    let mut quote = None;
+    for (i, c) in tag.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), _) if c == q => quote = None,
+            (None, '>') => return Some(i),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The setter of `prop` over the player's own:
@@ -436,6 +539,29 @@ pub fn init_action_tag(movie: (i32, i32), safe: (i32, i32)) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_space_written_after_an_image_is_dropped() {
+        let html = "<P><IMG SRC=\"a.png\" WIDTH=\"4\"> <FONT>Ab <IMG SRC='b>c.png'>  x</FONT></P>";
+        assert_eq!(
+            without_image_spaces(html),
+            "<P><IMG SRC=\"a.png\" WIDTH=\"4\"><FONT>Ab <IMG SRC='b>c.png'> x</FONT></P>"
+        );
+        assert_eq!(without_image_spaces("no images "), "no images ");
+        assert_eq!(without_image_spaces("<IMG SRC=\"x>"), "<IMG SRC=\"x>");
+    }
+
+    #[test]
+    fn the_space_after_an_image_tag_read_back_is_dropped() {
+        let read = "<P>ab<FONT SIZE=\"2\"><IMG SRC=\"img://a.png\">  </FONT>cd \
+                    <IMG SRC=\"img://b.png\"></P>";
+        assert_eq!(
+            without_image_spaces(read),
+            "<P>ab<FONT SIZE=\"2\"><IMG SRC=\"img://a.png\"> </FONT>cd \
+             <IMG SRC=\"img://b.png\"></P>"
+        );
+        assert_eq!(without_image_spaces("<P>a  b</P>"), "<P>a  b</P>");
+    }
 
     #[test]
     fn push_encodes_strings_null_terminated() {
