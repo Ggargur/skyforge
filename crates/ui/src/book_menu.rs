@@ -258,27 +258,6 @@ impl Windows {
     }
 }
 
-/// `html` as read back from a text field, less the space Ruffle writes
-/// after each `<IMG>` tag. The image is one character of the field's
-/// text (a space) and its tag makes it anew when the HTML is read in,
-/// but the getter writes that character out too, so the text read back
-/// in would have one space more per image each time.
-fn without_image_spaces(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(i) = rest.find("<IMG ") {
-        let Some(close) = rest[i..].find('>') else {
-            break;
-        };
-        let after = i + close + 1;
-        out.push_str(&rest[..after]);
-        rest = &rest[after..];
-        rest = rest.strip_prefix(' ').unwrap_or(rest);
-    }
-    out.push_str(rest);
-    out
-}
-
 impl BookPages {
     /// The movie loaded fresh for one book (the movie keeps the pages it
     /// made, so a new book takes a new movie).
@@ -367,14 +346,28 @@ impl BookPages {
     /// the text.
     fn layout(&mut self, windowed: bool) -> Vec<(usize, usize)> {
         // The text as the windows give it: the HTML read back (which ends
-        // its last paragraph, `\r`, where the book's text may not).
-        let full = self.html();
-        self.menu
-            .set(&format!("{REFERENCE}.htmlText"), full.clone());
+        // its last paragraph, `\r`, where the book's text may not), read
+        // in and back until it reads back the same (the first read-back
+        // can have a paragraph end more or less than the text it makes).
+        let mut full = self.html();
+        for _ in 0..4 {
+            self.load(full.clone());
+            let again = self.html();
+            if again == full {
+                break;
+            }
+            full = again;
+        }
+        self.load(full.clone());
         let text = self.text();
         let mut windows = Windows::new(full.clone(), text.len(), windowed);
-        let pages = paginate(&text, |s, e| self.fits(&mut windows, s, e));
-        self.menu.set(&format!("{REFERENCE}.htmlText"), full);
+        let mut pages = paginate(&text, |s, e| self.fits(&mut windows, s, e));
+        self.load(full);
+        // Offsets into the text the field holds.
+        let len = self.text().len();
+        for page in &mut pages {
+            *page = (page.0.min(len), page.1.min(len));
+        }
         pages
     }
 
@@ -418,20 +411,20 @@ impl BookPages {
     }
 
     /// The reference field's HTML, which gives its text back when put in
-    /// a field (see [`without_image_spaces`]).
+    /// a field (see [`crate::bridge::without_image_spaces`]).
     fn html(&mut self) -> Value {
-        match self.menu.get(&format!("{REFERENCE}.htmlText")) {
-            Value::String(h) => Value::String(without_image_spaces(&h)),
-            v => v,
-        }
+        self.menu.get(&format!("{REFERENCE}.htmlText"))
     }
 
-    /// Puts `html` in the reference field.
+    /// Puts `html` in the reference field, emptied first: the same HTML
+    /// put over other text can make a paragraph end (`\r`) more.
     fn load(&mut self, html: Value) {
         if let Value::String(h) = &html {
             self.loaded += h.len();
         }
-        self.menu.set(&format!("{REFERENCE}.htmlText"), html);
+        let field = format!("{REFERENCE}.htmlText");
+        self.menu.set(&field, Value::String(String::new()));
+        self.menu.set(&field, html);
     }
 
     /// The HTML loaded into the reference field while laying out the last
@@ -774,17 +767,5 @@ mod tests {
             let next: Vec<&str> = more.split_whitespace().take(words + 1).collect();
             assert!(next.join(" ").len() > cap_at(s), "{page:?}");
         }
-    }
-
-    #[test]
-    fn the_space_after_an_image_tag_read_back_is_dropped() {
-        let read = "<P>ab<FONT SIZE=\"2\"><IMG SRC=\"img://a.png\">  </FONT>cd \
-                    <IMG SRC=\"img://b.png\"></P>";
-        assert_eq!(
-            without_image_spaces(read),
-            "<P>ab<FONT SIZE=\"2\"><IMG SRC=\"img://a.png\"> </FONT>cd \
-             <IMG SRC=\"img://b.png\"></P>"
-        );
-        assert_eq!(without_image_spaces("<P>a  b</P>"), "<P>a  b</P>");
     }
 }

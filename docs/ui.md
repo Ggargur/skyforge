@@ -103,7 +103,13 @@ This is not what stops `CraftingMenu` (#155). Crafting fails earlier: a
 class its `DoInitAction` needs is not defined when the action runs.
 
 Ruffle does not lay out `<img>`, so the pictures some books show
-(`img://Textures/Interface/Books/…`) are missing.
+(`img://Textures/Interface/Books/…`) are missing. Each image still takes one
+character of the field's text (a space), and Ruffle's `htmlText` getter
+writes that space out after the `<IMG>` tag, so every copy of the HTML into
+another field would gain a space per image. The movie cuts each page out of
+such a copy, so its pages would drift from the layout's. The bridge's
+`htmlText` getter drops that space (`bridge::without_image_spaces`), so the
+HTML reads back as it was read in.
 
 ## Input routing
 
@@ -181,9 +187,10 @@ itself.
   the subset it imports. In Scaleform every movie can use every alias of the
   library, imported or not: the container menu imports only
   `$EverywhereMediumFont` and `$EverywhereFont` but writes the steal chance
-  in `$EverywhereBoldFont`. So the aliases a movie names without importing
-  them are given to the player as fonts under those names, which a text run
-  falls back to (#150).
+  in `$EverywhereBoldFont`, and a book's text names `$HandwrittenFont` or
+  `$DaedricFont`, which `book.swf` itself never does. So every alias a movie
+  does not import is given to the player as a font under that name, which a
+  text run falls back to (#150).
 - **Script time limit.** A menu's scripts may run 50 ms at a time before the
   player stops them. Tests of the real menus in unoptimised builds raise it
   (`UiAssets::set_script_time_limit`), since honest scripts take longer
