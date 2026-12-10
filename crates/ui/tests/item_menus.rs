@@ -341,7 +341,13 @@ fn the_inventory_menu_lists_items_and_equips_the_one_chosen() {
         "inventory_menu.png",
     );
     eprintln!("events {events:?}");
-    assert!(events.contains(&ItemMenuEvent::Use { id: 4 }), "{events:?}");
+    assert!(
+        events.contains(&ItemMenuEvent::Use {
+            id: 4,
+            in_container: false
+        }),
+        "{events:?}"
+    );
 }
 
 #[test]
@@ -382,7 +388,10 @@ fn the_container_menu_takes_stores_and_takes_all() {
         [
             ItemMenuEvent::Take { id: 12, count: 1 },
             ItemMenuEvent::TakeAll,
-            ItemMenuEvent::Use { id: 1 },
+            ItemMenuEvent::Use {
+                id: 1,
+                in_container: false
+            },
             ItemMenuEvent::Store { id: 1, count: 1 },
         ]
     );

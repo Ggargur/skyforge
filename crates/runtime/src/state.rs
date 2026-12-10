@@ -316,6 +316,8 @@ pub(crate) struct State {
     pub(crate) pickpocket: crate::pickpocket::PickpocketData,
     /// What the player made and learned crafting (`crafting.rs`).
     pub(crate) crafting: crate::crafting::CraftingData,
+    /// The books the player has read (`books.rs`).
+    pub(crate) books: crate::books::BooksData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -383,6 +385,7 @@ impl State {
             lockpicking: Default::default(),
             pickpocket: Default::default(),
             crafting: Default::default(),
+            books: Default::default(),
             weather: Default::default(),
         }
     }

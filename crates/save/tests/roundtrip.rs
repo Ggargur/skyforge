@@ -1202,3 +1202,43 @@ fn crafting_round_trips() {
     assert!(c.tempered.is_empty());
     assert!(report.dropped_forms > 0);
 }
+
+/// The books the player read survive a save; a save from before the
+/// section loads with none read, one with two of it is refused, and a
+/// book of a plugin no longer loaded is dropped.
+#[test]
+fn books_read_round_trip() {
+    use sky_runtime::books::BooksSnapshot;
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    save.runtime.books = BooksSnapshot {
+        read: vec![iid(BOOK), iid(SKILL_BOOK)],
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.books, save.runtime.books);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"BOOK"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.books, BooksSnapshot::default());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"BOOK", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+    // Saved with another plugin's book: that one is dropped on load.
+    let mut other = save.clone();
+    other
+        .runtime
+        .books
+        .read
+        .push(sky_loadorder::GlobalFormId::new(1, 0x800));
+    let bytes = sky_save::write_with_plugins(&other, &["Items.esm", "Gone.esp"]);
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.books, save.runtime.books);
+    assert_eq!(report.dropped_forms, 1);
+}

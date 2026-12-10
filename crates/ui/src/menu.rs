@@ -134,12 +134,20 @@ pub enum UiMouse {
 
 type Shared<T> = Rc<RefCell<T>>;
 
-/// The movie's calls to the game; [`bridge::TRANSLATE`] is answered
+/// The movie's calls to the game; [`bridge::TRANSLATE`] and
+/// [`bridge::IMAGE_SPACES`] are answered
 /// here from the `$` string tables.
 struct Calls(Shared<Vec<UiCall>>, Arc<Translations>);
 
 impl ExternalInterfaceProvider for Calls {
     fn call_method(&self, _: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+        if name == bridge::IMAGE_SPACES {
+            return match args.first() {
+                Some(Value::String(s)) => Value::String(bridge::without_image_spaces(s)),
+                Some(v) => v.clone(),
+                None => Value::Undefined,
+            };
+        }
         if name == bridge::TRANSLATE {
             return match args.first() {
                 Some(Value::String(s)) => Value::String(self.1.text(s)),
@@ -185,7 +193,7 @@ impl LogBackend for Log {
 }
 
 /// Gives the player the fonts of `aliases` under those names, for every
-/// movie (see [`crate::FontLibrary::named_not_imported`]): a text run in
+/// movie (see [`crate::FontLibrary::not_imported`]): a text run in
 /// a face its movie does not have falls back to them by name.
 fn register_alias_fonts(player: &mut Player, lib: &crate::FontLibrary, aliases: &[String]) {
     for alias in aliases {
@@ -448,9 +456,7 @@ impl Menu {
         let file = path.rsplit('/').next().unwrap_or(path);
         let script_limit = assets.script_time_limit().unwrap_or(MAX_SCRIPT_TIME);
         let movie_bytes = swf.to_bytes();
-        let unimported = assets
-            .font_library()
-            .named_not_imported(&movie_bytes, &fonts);
+        let unimported = assets.font_library().not_imported(&fonts);
         let movie = SwfMovieData::from_data(&movie_bytes, format!("{BASE_URL}{file}"), None, None)
             .map_err(|e| UiError::Swf(e.to_string()))?;
         let pool = LocalPool::new();
@@ -642,6 +648,12 @@ impl Menu {
         if p.needs_render() {
             p.render();
         }
+    }
+
+    /// Draws the current frame through the renderer now, changed or not
+    /// (a frame drawn into a texture the game reads back).
+    pub fn render_now(&mut self) {
+        self.player().render();
     }
 
     /// Resizes the viewport (window pixels).

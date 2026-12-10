@@ -28,6 +28,12 @@ pub const ARROW: u32 = 0x81A;
 pub const GEM: u32 = 0x81B;
 /// A creature's weapon: not playable.
 pub const CLAW: u32 = 0x81C;
+/// A skill book: one level in Destruction (actor value 20).
+pub const SKILL_BOOK: u32 = 0x81D;
+/// A spell tome teaching [`FLAMES`].
+pub const TOME: u32 = 0x81E;
+/// A spell (`SPEL`).
+pub const FLAMES: u32 = 0x81F;
 
 /// One of [`SWORD`] and [`CUIRASS`].
 pub const LVL_GEAR: u32 = 0x820;
@@ -216,12 +222,54 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
         ]
         .concat(),
     ));
-    let mut book = vec![0u8; 8];
-    book.extend(vw(30, 1.0));
+    let book_data = |flags: u8, teaches: u32, value: u32| {
+        let mut d = vec![flags, 0, 0, 0];
+        d.extend(teaches.to_le_bytes());
+        d.extend(vw(value, 1.0));
+        d
+    };
     f.extend(group(
         *b"BOOK",
         0,
-        &rec(b"BOOK", 0, BOOK, "Book", "A Book", &[sub(b"DATA", &book)]),
+        &[
+            rec(
+                b"BOOK",
+                0,
+                BOOK,
+                "Book",
+                "A Book",
+                &[
+                    sub(
+                        b"DESC",
+                        &zstr("<p>Page one.</p>[pagebreak]<p>Page two.</p>"),
+                    ),
+                    sub(b"DATA", &book_data(0, u32::MAX, 30)),
+                ],
+            ),
+            // Actor value 20: Destruction.
+            rec(
+                b"BOOK",
+                0,
+                SKILL_BOOK,
+                "SkillBook",
+                "A Skill Book",
+                &[sub(b"DATA", &book_data(1, 20, 50))],
+            ),
+            rec(
+                b"BOOK",
+                0,
+                TOME,
+                "SpellTomeFlames",
+                "Spell Tome: Flames",
+                &[sub(b"DATA", &book_data(4, FLAMES, 25))],
+            ),
+        ]
+        .concat(),
+    ));
+    f.extend(group(
+        *b"SPEL",
+        0,
+        &rec(b"SPEL", 0, FLAMES, "Flames", "Flames", &[]),
     ));
     f.extend(group(
         *b"KEYM",

@@ -60,10 +60,62 @@ about 3 ms.
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
 
+## Book menu
+
+The book menu is two vanilla movies (`sky_ui::book_menu`). The book itself
+is the game's model, with the pages drawn on it ([Items](items.md#books)).
+
+- `bookmenu.swf` is the bottom bar: "Turn Pages", and Take (`$Take`, or
+  `$Steal` when taking is a theft) when the book can be taken. It stands in
+  for the HUD while the book is open. The left and right arrows (and A, D)
+  turn the pages, E takes the book, and Tab or Escape close it.
+- `book.swf` (a 300×475 stage) lays one page out. The game gives it the
+  book's `DESC` (`SetBookText`), turns its pages (`TurnPage`) and shows one
+  page at a time to draw it. The movie is drawn 1:1 from its top left into
+  a 475-pixel square: the left 0.632 of the book's page shapes, and most of
+  the note's.
+
+The text is the record's, from the language's `DLSTRINGS`. The movie keeps
+its markup: `<p>`, `<font>`, and `[pagebreak]` at the start of a line,
+which ends the page.
+
+**Why `book.swf` showed no text under Ruffle.** The movie paginates on an
+interval with Scaleform's line extensions to `TextField`: `numLines`,
+`getLineOffset`, `getLineIndexAtPoint`, `getCharBoundaries` and
+`getLineMetrics(i).leading`. Ruffle has none of them, so the movie found no
+lines and every page came out empty. `BookPages` stops that interval and
+lays the pages out itself. The movie's reference field, held at a page's
+height, judges whether a stretch of text fits: it fits when the field does
+not scroll (`maxscroll` 1). A page ends after the last word that fits, or
+where a line starts with `[pagebreak]`. The search for that word starts
+at as many words as the last page took, and the field gets only a window
+of the text a few pages long (cut from larger windows, the largest from
+the whole book), not the whole book for every try. So laying out a book
+takes time in proportion to its length: The Real Barenziah, v5 (40K
+characters) opens in well under a second, and 160K characters take about
+one. The page tops it gives the movie
+are line numbers into a table of the pages' character offsets. The
+bridge's `getLineOffset` and `getLineIndexAtPoint` read that table, so the
+movie's own `UpdatePages`, `CreateDisplayPage`, `TurnPage` and
+`ShowPageAtOffset` run unchanged.
+
+This is not what stops `CraftingMenu` (#155). Crafting fails earlier: a
+class its `DoInitAction` needs is not defined when the action runs.
+
+Ruffle does not lay out `<img>`, so the pictures some books show
+(`img://Textures/Interface/Books/…`) are missing. Each image still takes one
+character of the field's text (a space), and Ruffle's `htmlText` getter
+writes that space out after the `<IMG>` tag, so every copy of the HTML into
+another field would gain a space per image. The movie cuts each page out of
+such a copy, so its pages would drift from the layout's. The bridge's
+`htmlText` getter drops that space (`bridge::without_image_spaces`), so the
+HTML reads back as it was read in.
+
 ## Input routing
 
-An open message box takes the keys it knows and the mouse, then an open item
-menu, then the dialogue menu. Other keys are dropped, and movement and look
+An open message box takes the keys it knows and the mouse, then an open book
+(the keys only), the lockpicking menu, an open item menu, then the dialogue
+menu. Other keys are dropped, and movement and look
 input are reset.
 
 A key a menu took stays out of the game until it is released, so holding
@@ -125,17 +177,20 @@ itself.
   movie members. Calls from the movie to the game come back through Ruffle's
   ExternalInterface and FSCommand providers.
 - **Scaleform extensions.** The menus rely on `_global.gfxExtensions`,
-  `Stage.visibleRect` and `safeRect`, and `TextField.numLines` and
-  `getLineMetrics`. The bridge sets or polyfills them before frame 1.
+  `Stage.visibleRect` and `safeRect`, and `TextField.numLines`,
+  `getLineMetrics`, `getLineOffset` and `getLineIndexAtPoint`. The bridge
+  sets or polyfills them before frame 1 (the last two from a table the host
+  lays out, see [Book menu](#book-menu)).
 - **Fonts.** The menus import fonts from `gfxfontlib.swf`, which the game
   assembles from `Interface/fontconfig.txt`. `sky-ui` builds that stand-in
   from fontconfig and the `fonts_*.swf` libraries, and serves each movie only
   the subset it imports. In Scaleform every movie can use every alias of the
   library, imported or not: the container menu imports only
   `$EverywhereMediumFont` and `$EverywhereFont` but writes the steal chance
-  in `$EverywhereBoldFont`. So the aliases a movie names without importing
-  them are given to the player as fonts under those names, which a text run
-  falls back to (#150).
+  in `$EverywhereBoldFont`, and a book's text names `$HandwrittenFont` or
+  `$DaedricFont`, which `book.swf` itself never does. So every alias a movie
+  does not import is given to the player as a font under that name, which a
+  text run falls back to (#150).
 - **Script time limit.** A menu's scripts may run 50 ms at a time before the
   player stops them. Tests of the real menus in unoptimised builds raise it
   (`UiAssets::set_script_time_limit`), since honest scripts take longer
@@ -152,11 +207,13 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 
 ## Not done
 
-- The other menus (map, magic, skills, journal, books).
+- The other menus (map, magic, skills, journal).
 - The crafting menu (`craftingmenu.swf`). Its `CraftingMenu` class
   (`DoInitAction`) is not defined under Ruffle, so `Initialize` does nothing
   and only the placeholder layout shows (#155). The bold-font gap of #150
   cannot be checked on it until it runs.
+- In books: pictures (`<img>`), and the mouse buttons the bar shows for
+  turning pages (#164).
 - Button art for the activate prompt.
 - Translation of text a movie builds from parts after a `$` key (a key
   must start the string set).
@@ -167,4 +224,5 @@ Ruffle is not on crates.io. It is pinned to a git revision in
 
 ```sh
 cargo test -p sky-ui --release --test real_data -- --ignored --nocapture
+cargo test -p sky-ui --release --test books -- --ignored --nocapture
 ```

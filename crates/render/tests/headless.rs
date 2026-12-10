@@ -294,3 +294,29 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
     assert_eq!(back.models_resident, 2);
     assert_eq!(back.gpu_bytes, full.gpu_bytes);
 }
+
+/// A texture the game draws (a book's page) is written in place while
+/// its size holds, so materials bound to it see each new page.
+#[test]
+#[ignore = "needs a GPU"]
+fn a_drawn_texture_is_written_in_place() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let page = vec![200u8; 4 * 4 * 4];
+    let path = "skyforge/book/page0.dds";
+    assert!(!renderer.has_texture(path));
+    assert!(!renderer.write_rgba_texture(path, 4, 4, &page).expect("new"));
+    assert!(renderer.has_texture(path));
+    assert!(
+        renderer
+            .write_rgba_texture(path, 4, 4, &page)
+            .expect("in place")
+    );
+    // Another size is a new texture; too few bytes is refused.
+    assert!(
+        !renderer
+            .write_rgba_texture(path, 2, 2, &page)
+            .expect("resized")
+    );
+    assert!(renderer.write_rgba_texture(path, 8, 8, &page).is_err());
+}
