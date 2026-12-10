@@ -471,7 +471,7 @@ fn model_path_normalisation() {
 }
 
 #[test]
-fn rotation_is_clockwise_positive_rz_ry_rx_of_negated_angles() {
+fn rotation_is_clockwise_positive_rx_ry_rz_of_negated_angles() {
     let close = |v: [f32; 3], w: [f32; 3]| v.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-6);
     let col = |m: [[f32; 3]; 3], c: usize| [m[0][c], m[1][c], m[2][c]];
     let half = std::f32::consts::FRAC_PI_2;
@@ -480,12 +480,22 @@ fn rotation_is_clockwise_positive_rz_ry_rx_of_negated_angles() {
     let m = rotation_matrix([0.0, 0.0, half]);
     assert!(close(col(m, 1), [1.0, 0.0, 0.0]));
     assert!(close(col(m, 0), [0.0, -1.0, 0.0]));
-    // X is applied first: +Y goes to -Z (clockwise about +X), Z leaves it.
+    // Z is applied first, then X about the world axis: +Y turns east to
+    // +X, which X leaves alone; +X turns to -Y, which X (clockwise about
+    // +X) takes up to +Z.
     let m = rotation_matrix([half, 0.0, half]);
-    assert!(close(col(m, 1), [0.0, 0.0, -1.0]));
+    assert!(close(col(m, 1), [1.0, 0.0, 0.0]));
+    assert!(close(col(m, 0), [0.0, 0.0, 1.0]));
+    // Y after Z: +X turns to -Y, which Y leaves alone; +Z tips clockwise
+    // about +Y, to -X.
+    let m = rotation_matrix([0.0, half, half]);
     assert!(close(col(m, 0), [0.0, -1.0, 0.0]));
+    assert!(close(col(m, 2), [-1.0, 0.0, 0.0]));
+    // X after Y: +Z tips to -X under Y, which X leaves alone.
+    let m = rotation_matrix([half, half, 0.0]);
+    assert!(close(col(m, 2), [-1.0, 0.0, 0.0]));
     let t = sky_world::Transform {
-        rotation: [half, 0.0, half],
+        rotation: [half, half, 0.0],
         ..Default::default()
     };
     assert_eq!(t.rotation_matrix(), m);

@@ -239,7 +239,7 @@ pub fn normalize_model_path(raw: &str) -> String {
 }
 
 /// Row-major rotation matrix for stored Euler angles (clockwise-positive,
-/// `R = Rz(-z) * Ry(-y) * Rx(-x)`); see
+/// `R = Rx(-x) * Ry(-y) * Rz(-z)`); see
 /// [`sky_records::world::rotation_matrix`] for the exact convention.
 pub fn rotation_matrix(rot: [f32; 3]) -> [[f32; 3]; 3] {
     sky_records::world::rotation_matrix(rot)

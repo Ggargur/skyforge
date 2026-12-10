@@ -93,6 +93,7 @@ the mouse.
 | `--cell <EditorID>` | Interior cell to load |
 | `--worldspace <EditorID>` | Exterior worldspace to stream |
 | `--at <X> <Y>` | Start cell for `--worldspace` |
+| `--pos <X> <Y> <Z>` | Start camera position for `--worldspace`, in game units. Its cell is the start cell unless `--at` is given |
 | `--mesh <PATH>` | Mesh to show at the origin (repeatable) |
 | `--instances <FILE>` | Instance list |
 | `--plugins <FILE>` | `plugins.txt` with extra plugins |

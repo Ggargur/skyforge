@@ -83,6 +83,25 @@ With `--no-scripts` only the initially-disabled flag hides a reference.
 
 Markers are hidden by their record flag.
 
+## Placing references
+
+A reference's model matrix is `T * R * S` from its `DATA` position and
+angles and its `XSCL` scale; the drawn model and its collision use the same
+matrix. The stored angles are clockwise-positive radians, and the heading is
+applied first: `R = Rx(-x) * Ry(-y) * Rz(-z)` (Z, then Y, then X about the
+world axes), the transpose of the counter-clockwise `Rz(z) * Ry(y) * Rx(x)`.
+The order was checked on vanilla ground pieces (roads, tundra land, rocks),
+which are authored to sit on the landscape: around Whiterun this order brings
+their vertices closest to the land heights, while the opposite order
+(`Rz * Ry * Rx`, used before #148 and #161) did no better than dropping the
+tilt altogether, and lifted whole slabs of tundra land and
+rocks hundreds of units off the ground. `--pos X Y Z` puts the camera at an
+exact spot to look at one.
+
+A NIF root's own transform is not applied: the reference's placement
+replaces it (several hundred vanilla wall and floor pieces store a stray
+turn there).
+
 ## Fog
 
 Cell fog (`XCLL` near and far, colours, power, max) is drawn in every pass.
@@ -259,4 +278,5 @@ cargo test -p sky-render --release --test headless -- --ignored
 cargo test -p sky-game --release --test cells -- --ignored --nocapture
 cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture
 cargo test -p sky-game --release --test lod_real -- --ignored --nocapture
+cargo test -p sky-game --release --test placement_real -- --ignored --nocapture
 ```

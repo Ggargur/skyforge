@@ -26,11 +26,12 @@
 //!
 //! A placed reference stores three Euler angles in radians (`DATA`), in a
 //! right-handed, Z-up space. They are clockwise-positive (Z is a compass
-//! heading), so a renderer builds `R = Rz(-z) * Ry(-y) * Rx(-x)` with
+//! heading), so a renderer builds `R = Rx(-x) * Ry(-y) * Rz(-z)` with
 //! standard counter-clockwise elementary matrices, applied as `R * p`
-//! (X first, then Y, then Z, about fixed world axes).
+//! (Z first, then Y, then X, about fixed world axes).
 //! [`Transform::rotation_matrix`] / [`rotation_matrix`] do exactly that. The
-//! Z sign is checked against vanilla door teleports in the real-data tests.
+//! Z sign is checked against vanilla door teleports, the order against
+//! ground pieces that sit on the landscape, in the real-data tests.
 
 pub mod actor_stats;
 pub mod actors;
