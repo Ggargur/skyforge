@@ -115,6 +115,11 @@ struct Args {
     /// Start cell grid coordinates for `--worldspace`, e.g. `--at 4 -3`.
     #[arg(long, num_args = 2, value_names = ["X", "Y"], allow_negative_numbers = true)]
     at: Option<Vec<i32>>,
+    /// Start camera position for `--worldspace` in game units (the eye),
+    /// e.g. `--pos 19000 -10600 -4300`; its cell is the start cell unless
+    /// `--at` is given.
+    #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_negative_numbers = true)]
+    pos: Option<Vec<f32>>,
     /// Cells loaded around the camera per side, as the original's
     /// `uGridsToLoad` (odd; 5 loads a 5×5 grid).
     #[arg(long, default_value_t = 5)]
@@ -713,6 +718,8 @@ struct App {
     grass_fade: f32,
     /// `--look`, radians applied when the worldspace opens.
     look: Option<(f32, f32)>,
+    /// `--pos`, the camera position applied when the worldspace opens.
+    start_pos: Option<Vec3>,
     first_frame: bool,
     all_resident: bool,
     cell: Option<String>,
@@ -1258,7 +1265,7 @@ impl App {
         let Some(rx) = &self.pending_exterior else {
             return;
         };
-        let setup = match rx.try_recv() {
+        let mut setup = match rx.try_recv() {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
                 self.error = Some(e);
@@ -1273,6 +1280,9 @@ impl App {
             }
         };
         self.pending_exterior = None;
+        if let Some(p) = self.start_pos {
+            setup.spawn.position = p;
+        }
         eprintln!(
             "worldspace {}: opened in {:.2?}, camera at {:?}",
             setup.edid, setup.elapsed, setup.spawn.position
@@ -4221,10 +4231,11 @@ fn main() -> Result<()> {
     };
     let mut pending_exterior = None;
     let (vfs, pending) = if let Some(ws) = args.worldspace.clone() {
-        let at = match args.at.as_deref() {
-            Some(&[x, y]) => (x, y),
-            Some(_) => bail!("--at takes two numbers"),
-            None => (0, 0),
+        let at = match (args.at.as_deref(), args.pos.as_deref()) {
+            (Some(&[x, y]), _) => (x, y),
+            (Some(_), _) => bail!("--at takes two numbers"),
+            (None, Some(&[x, y, _])) => sky_world::grid_of(x, y),
+            (None, _) => (0, 0),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
@@ -4343,6 +4354,10 @@ fn main() -> Result<()> {
             .look
             .as_deref()
             .and_then(|l| Some((*l.first()?, *l.get(1)?))),
+        start_pos: args
+            .pos
+            .as_deref()
+            .and_then(|p| Some(Vec3::new(*p.first()?, *p.get(1)?, *p.get(2)?))),
         first_frame: false,
         all_resident: false,
         cell: args.cell,

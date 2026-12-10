@@ -54,11 +54,11 @@ pub fn model_matrix(t: &Transform) -> Mat4 {
 }
 
 /// The stored Euler angles (see [`model_matrix`]; clockwise-positive,
-/// `R = Rz(-z) * Ry(-y) * Rx(-x)`) of an orientation: the inverse of the
+/// `R = Rx(-x) * Ry(-y) * Rz(-z)`) of an orientation: the inverse of the
 /// rotation part of [`model_matrix`].
 pub fn angle_of(q: glam::Quat) -> [f32; 3] {
-    let (a, b, c) = q.to_euler(glam::EulerRot::ZYX);
-    [-c, -b, -a]
+    let (a, b, c) = q.to_euler(glam::EulerRot::XYZ);
+    [-a, -b, -c]
 }
 
 /// Whether a reference is drawn: only the initially-disabled flag is

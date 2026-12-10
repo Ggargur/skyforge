@@ -203,23 +203,29 @@ impl Placement {
 ///
 /// The stored angles are **clockwise-positive** when looking down the
 /// rotation axis (a compass heading for Z: +Y is north, Z = pi/2 faces
-/// +X). The matrix is therefore `R = Rz(-z) * Ry(-y) * Rx(-x)` with the
-/// usual counter-clockwise-positive elementary rotations: X is applied
-/// first, then Y, then Z, about the fixed world axes.
+/// +X). The matrix is `R = Rx(-x) * Ry(-y) * Rz(-z)` with the usual
+/// counter-clockwise-positive elementary rotations: Z (the heading) is
+/// applied first, then Y, then X, about the fixed world axes. It is the
+/// transpose of the counter-clockwise `Rz(z) * Ry(y) * Rx(x)`.
 ///
-/// Verified on vanilla data for Z: for 1196 door teleports the player's
-/// spawn offset from the destination door lies along `(sin z, cos z)` in 94%
-/// of cases, against 26% for the opposite sign. X and Y follow the same
-/// convention as documented by the community; they are not independently
-/// verified here.
+/// Verified on vanilla data. Z: for 1196 door teleports the player's
+/// spawn offset from the destination door lies along `(sin z, cos z)` in
+/// 94% of cases, against 26% for the opposite sign. X and Y (issues #148,
+/// #161): ground pieces (roads, tundra land, rocks) are authored to sit on
+/// the landscape, and of the 488 around Whiterun tilted by more than 20
+/// degrees about both X and Y, this order puts their vertices nearest the
+/// land heights for 172, against 81 for the next best of the six orders
+/// (`Ry * Rx * Rz`) and 56 for `Rz * Ry * Rx`, which lifted whole slabs of
+/// tundra hundreds of units off the ground. The `placement_real` test of
+/// `sky-game` keeps the check.
 pub fn rotation_matrix(rot: [f32; 3]) -> [[f32; 3]; 3] {
-    let (sx, cx) = (-rot[0]).sin_cos();
-    let (sy, cy) = (-rot[1]).sin_cos();
-    let (sz, cz) = (-rot[2]).sin_cos();
+    let (sa, ca) = (-rot[0]).sin_cos();
+    let (sb, cb) = (-rot[1]).sin_cos();
+    let (sc, cc) = (-rot[2]).sin_cos();
     [
-        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
-        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
-        [-sy, cy * sx, cy * cx],
+        [cb * cc, -cb * sc, sb],
+        [sa * sb * cc + ca * sc, ca * cc - sa * sb * sc, -sa * cb],
+        [sa * sc - ca * sb * cc, sa * cc + ca * sb * sc, ca * cb],
     ]
 }
 
