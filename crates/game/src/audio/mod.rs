@@ -359,13 +359,13 @@ impl<O: AudioOut> GameAudio<O> {
         self.ambience.keep_cells(&shown);
         let mut runtime = f.runtime;
         self.scripts(runtime.as_deref_mut());
+        self.ambience.weather_class = f.weather.as_ref().map_or(0, |w| w.class);
         self.ambience.update(
             &mut self.out,
             &mut self.bank,
             &mut self.rng,
             ear,
             f.here,
-            f.weather.as_ref().map_or(0, |w| w.class),
             f.dt,
         );
         self.weather.update(

@@ -40,6 +40,8 @@ pub struct Ambience {
     roll: f32,
     /// The reverb of the acoustic space the listener is in.
     pub reverb: Option<ReverbParams>,
+    /// The weather class as region sound flags (0: [`DEFAULT_CLASS`]).
+    pub weather_class: u32,
 }
 
 impl Ambience {
@@ -74,9 +76,7 @@ impl Ambience {
     }
 
     /// One frame at listener position `ear`; `here` is the cell the
-    /// player is in, `class` the weather class as region sound flags (0:
-    /// [`DEFAULT_CLASS`]).
-    #[allow(clippy::too_many_arguments)]
+    /// player is in.
     pub fn update(
         &mut self,
         out: &mut dyn AudioOut,
@@ -84,7 +84,6 @@ impl Ambience {
         rng: &mut Rng,
         ear: Vec3,
         here: Option<GlobalFormId>,
-        class: u32,
         dt: f32,
     ) {
         self.update_markers(out, bank, rng, ear);
@@ -114,8 +113,7 @@ impl Ambience {
                 Some((a, v))
             });
         }
-        let class = if class == 0 { DEFAULT_CLASS } else { class };
-        self.update_region(out, bank, rng, ear, here_sounds.as_deref(), class, dt);
+        self.update_region(out, bank, rng, ear, here_sounds.as_deref(), dt);
     }
 
     fn update_markers(
@@ -176,9 +174,12 @@ impl Ambience {
         rng: &mut Rng,
         ear: Vec3,
         here: Option<&CellSounds>,
-        class: u32,
         dt: f32,
     ) {
+        let class = match self.weather_class {
+            0 => DEFAULT_CLASS,
+            c => c,
+        };
         let sounds = here.map(|c| c.region_sounds.as_slice()).unwrap_or_default();
         // A sound without a class plays in every weather.
         let sounds = sounds
