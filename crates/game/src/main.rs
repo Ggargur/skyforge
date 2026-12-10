@@ -6,7 +6,13 @@
 //! skyforge-viewer --data <Data> --instances placed.txt
 //! skyforge-viewer --data <Data> --cell WhiterunBanneredMare [--plugins plugins.txt]
 //! skyforge-viewer --data <Data> --worldspace Tamriel --at 4 -3
+//! skyforge-viewer --instance <name> [--profile <p>] --worldspace Tamriel
 //! ```
+//!
+//! `--instance` starts from a `skyforge-launcher` instance instead of
+//! `--data`: the game's Data with the profile's enabled mods and Overwrite
+//! layered over it, the profile's plugins, INI and saves folder
+//! (`docs/launcher.md`).
 //!
 //! With `--cell` or `--worldspace`, Papyrus scripts run in the game loop
 //! (`--no-scripts` turns them off, `--papyrus-log <file>` writes the VM
@@ -60,7 +66,7 @@ use sky_game::audio::{AudioFrame, GameAudio, vfs_reader};
 use sky_game::boot::{Booted, GameLog, spawn_boot};
 use sky_game::dialogue::{self, Conversation, Step};
 use sky_game::doors::faded;
-use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace};
+use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace, open_worldspace_from};
 use sky_game::keys::{KeyAction, apply_key};
 use sky_game::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
 use sky_game::lod::{LodConfig, LodStream};
@@ -99,8 +105,21 @@ use winit::window::{Window, WindowId};
 #[command(about = "Skyforge mesh viewer")]
 struct Args {
     /// Skyrim `Data` directory; every `Skyrim - *.bsa` in it is mounted.
+    #[arg(
+        long,
+        required_unless_present = "instance",
+        conflicts_with = "instance"
+    )]
+    data: Option<PathBuf>,
+    /// Start from a `skyforge-launcher` instance (its name, or the path of
+    /// its folder) instead of `--data`: its Data folder with the profile's
+    /// enabled mods and Overwrite over it, the profile's plugins, INI and
+    /// saves folder.
     #[arg(long)]
-    data: PathBuf,
+    instance: Option<String>,
+    /// The instance's profile (default: the instance's default profile).
+    #[arg(long, requires = "instance")]
+    profile: Option<String>,
     /// Mesh to show at the origin (repeatable), e.g. `meshes/clutter/barrel01.nif`.
     #[arg(long)]
     mesh: Vec<String>,
@@ -138,7 +157,7 @@ struct Args {
     #[arg(long, default_value_t = sky_world::grass::DEFAULT_MIN_GRASS_SIZE)]
     grass_size: f32,
     /// `plugins.txt` listing extra plugins for `--cell`/`--worldspace` (`*Name` is active).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "instance")]
     plugins: Option<PathBuf>,
     /// `Skyrim.ini` (or SkyrimPrefs) whose `sResourceArchiveList`/`2` give the
     /// vanilla archive order; defaults to the SSE order.
@@ -219,9 +238,9 @@ struct Args {
     #[arg(long)]
     no_audio: bool,
     /// Where quicksaves (F5/F9) and autosaves (on going through a load
-    /// door) are kept.
-    #[arg(long, default_value = "saves")]
-    save_dir: PathBuf,
+    /// door) are kept (default: `saves`, or the instance's saves folder).
+    #[arg(long)]
+    save_dir: Option<PathBuf>,
     /// Press F5 (quicksave) at this presented frame (for timing runs).
     #[arg(long)]
     quicksave_at: Option<u64>,
@@ -4192,6 +4211,35 @@ impl ApplicationHandler for App {
 fn main() -> Result<()> {
     let args = Args::parse();
     let started = Instant::now();
+    // A launcher instance: its merged view replaces `--data`.
+    let resolved = args
+        .instance
+        .as_deref()
+        .map(|i| sky_game::load::resolve_instance(i, args.profile.as_deref()))
+        .transpose()?;
+    let instance_sources = resolved
+        .as_ref()
+        .map(|r| sky_game::load::Sources::from_resolved(r, args.ini.as_deref()))
+        .transpose()?;
+    let data_dir = match (&instance_sources, &args.data) {
+        (Some(s), _) => s.data.clone(),
+        (None, Some(d)) => d.clone(),
+        (None, None) => bail!("pass --data or --instance"),
+    };
+    let save_dir = args.save_dir.clone().unwrap_or_else(|| {
+        resolved
+            .as_ref()
+            .map_or_else(|| PathBuf::from("saves"), |r| r.saves.clone())
+    });
+    if let Some(r) = &resolved {
+        eprintln!(
+            "instance {} profile {}: {} folders, {} plugins",
+            r.instance,
+            r.profile,
+            r.roots.len(),
+            r.plugins.len()
+        );
+    }
 
     let mut instances: Vec<Instance> = args
         .mesh
@@ -4227,42 +4275,51 @@ fn main() -> Result<()> {
             None => (0, 0),
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
+        let (data, plugins, ini) = (data_dir.clone(), args.plugins.clone(), args.ini.clone());
+        let sources = instance_sources.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(open_worldspace(
-                &data,
-                plugins.as_deref(),
-                ini.as_deref(),
-                &ws,
-                at,
-            ));
+            let _ = tx.send(match sources {
+                Some(s) => open_worldspace_from(&s, &ws, at),
+                None => open_worldspace(&data, plugins.as_deref(), ini.as_deref(), &ws, at),
+            });
         });
         pending_exterior = Some(rx);
         (None, None)
     } else if let Some(cell) = args.cell.clone() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (data, plugins, ini) = (args.data.clone(), args.plugins.clone(), args.ini.clone());
+        let (data, plugins, ini) = (data_dir.clone(), args.plugins.clone(), args.ini.clone());
+        let sources = instance_sources.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(sky_game::setup::load_cell_with(
-                &data,
-                plugins.as_deref(),
-                ini.as_deref(),
-                &cell,
-                water_options,
-            ));
+            let _ = tx.send(match sources {
+                Some(s) => sky_game::setup::load_cell_from(&s, &cell, water_options),
+                None => sky_game::setup::load_cell_with(
+                    &data,
+                    plugins.as_deref(),
+                    ini.as_deref(),
+                    &cell,
+                    water_options,
+                ),
+            });
         });
         (None, Some(rx))
     } else {
         if instances.is_empty() {
             bail!("nothing to show: pass --worldspace, --cell, --mesh or --instances");
         }
-        let ini_text = args
-            .ini
-            .as_ref()
-            .map(std::fs::read_to_string)
-            .transpose()
-            .context("reading --ini")?;
-        let archives = sky_game::load::archive_paths(&args.data, &[], ini_text.as_deref())?;
+        let archives = match &instance_sources {
+            Some(s) => s
+                .data_view()?
+                .archive_order(&[], s.ini_text()?.as_deref())?,
+            None => {
+                let ini_text = args
+                    .ini
+                    .as_ref()
+                    .map(std::fs::read_to_string)
+                    .transpose()
+                    .context("reading --ini")?;
+                sky_game::load::archive_paths(&data_dir, &[], ini_text.as_deref())?
+            }
+        };
         eprintln!("mounting {} archives", archives.len());
         let vfs = Arc::new(Vfs::builder().archives(archives).build()?);
         for i in &instances {
@@ -4406,7 +4463,7 @@ fn main() -> Result<()> {
             Backend::Device
         },
         saves: Saves {
-            dir: args.save_dir,
+            dir: save_dir,
             autosave: !args.no_autosave,
             writing: None,
             loading: None,
@@ -4420,7 +4477,7 @@ fn main() -> Result<()> {
         ui_options: UiOptions {
             modded_menus: args.modded_menus,
         },
-        data_dir: args.data.clone(),
+        data_dir,
         ui_message: args.ui_message,
         talk: None,
         talk_to: args

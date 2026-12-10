@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sky_esp::{Entries, Entry, Group, GroupLabel, GroupType, Plugin, Record, Signature};
@@ -811,15 +811,25 @@ impl World<'static> {
     /// as in the original game.
     pub fn open(data_dir: impl AsRef<Path>, names: &[&str]) -> Result<Self> {
         let dir = data_dir.as_ref();
-        let opened = par_map(names.len(), |i| Plugin::open(dir.join(names[i])));
-        let mut infos = Vec::with_capacity(names.len());
+        let files: Vec<(&str, PathBuf)> = names.iter().map(|n| (*n, dir.join(n))).collect();
+        Self::open_files(&files)
+    }
+
+    /// [`open`](Self::open) with each plugin at its own path, as
+    /// `(name, path)` in preferred load order: plugins from mod folders
+    /// layered over the Data folder. Names are what masters refer to.
+    pub fn open_files<N: AsRef<str> + Sync, P: AsRef<Path> + Sync>(
+        files: &[(N, P)],
+    ) -> Result<Self> {
+        let opened = par_map(files.len(), |i| Plugin::open(files[i].1.as_ref()));
+        let mut infos = Vec::with_capacity(files.len());
         let mut by_name = HashMap::new();
-        for (name, p) in names.iter().zip(opened) {
-            let p = p?;
-            infos.push(PluginInfo::from_header(*name, p.header()));
+        for ((name, _), p) in files.iter().zip(opened) {
+            let (name, p) = (name.as_ref(), p?);
+            infos.push(PluginInfo::from_header(name, p.header()));
             by_name.insert(name.to_ascii_lowercase(), p);
         }
-        let preferred: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        let preferred: Vec<String> = files.iter().map(|(n, _)| n.as_ref().to_owned()).collect();
         let (order, report) = LoadOrder::build(infos, &preferred);
         if !report.is_clean() {
             return Err(Error::BadLoadOrder(format!("{:?}", report.issues)));

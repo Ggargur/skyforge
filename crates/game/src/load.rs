@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use sky_loadorder::{IMPLICIT_PLUGINS, parse_plugins_txt};
-use sky_vfs::{Vfs, archives_for_plugin};
+use sky_vfs::{DataView, Vfs};
 
 /// The five masters, then the active plugins of `plugins_txt` (if given)
 /// that satisfy `exists`, without duplicates (case-insensitive).
@@ -47,63 +47,7 @@ pub fn resolve_plugins(data: &Path, plugins_txt: Option<&Path>) -> Result<Vec<St
     Ok(out)
 }
 
-/// SSE `Skyrim_Default.ini` `sResourceArchiveList`, then
-/// `sResourceArchiveList2`, in the game's order (later archives win).
-pub const DEFAULT_ARCHIVES: [&str; 18] = [
-    "Skyrim - Misc.bsa",
-    "Skyrim - Shaders.bsa",
-    "Skyrim - Interface.bsa",
-    "Skyrim - Animations.bsa",
-    "Skyrim - Meshes0.bsa",
-    "Skyrim - Meshes1.bsa",
-    "Skyrim - Sounds.bsa",
-    "Skyrim - Voices_en0.bsa",
-    "Skyrim - Textures0.bsa",
-    "Skyrim - Textures1.bsa",
-    "Skyrim - Textures2.bsa",
-    "Skyrim - Textures3.bsa",
-    "Skyrim - Textures4.bsa",
-    "Skyrim - Textures5.bsa",
-    "Skyrim - Textures6.bsa",
-    "Skyrim - Textures7.bsa",
-    "Skyrim - Textures8.bsa",
-    "Skyrim - Patch.bsa",
-];
-
-/// Reads `sResourceArchiveList` and `sResourceArchiveList2` from an INI's
-/// text (any section; keys case-insensitive), concatenated in that order.
-/// `None` when neither key is present.
-pub fn parse_ini_archives(text: &str) -> Option<Vec<String>> {
-    let mut lists: [Option<Vec<String>>; 2] = [None, None];
-    for line in text.lines() {
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let slot = match k.trim().to_ascii_lowercase().as_str() {
-            "sresourcearchivelist" => 0,
-            "sresourcearchivelist2" => 1,
-            _ => continue,
-        };
-        lists[slot] = Some(
-            v.split(',')
-                .map(|n| n.trim().to_owned())
-                .filter(|n| !n.is_empty())
-                .collect(),
-        );
-    }
-    if lists.iter().all(Option::is_none) {
-        return None;
-    }
-    Some(lists.into_iter().flatten().flatten().collect())
-}
-
-/// Vanilla archive names in mount order: the INI's lists when `ini_text`
-/// has them, else [`DEFAULT_ARCHIVES`].
-pub fn vanilla_archive_names(ini_text: Option<&str>) -> Vec<String> {
-    ini_text
-        .and_then(parse_ini_archives)
-        .unwrap_or_else(|| DEFAULT_ARCHIVES.iter().map(|s| (*s).to_owned()).collect())
-}
+pub use sky_vfs::{DEFAULT_ARCHIVES, parse_ini_archives, vanilla_archive_names};
 
 /// Archive mount order, lowest priority first: the vanilla list in the
 /// game's INI order (files that do not exist are skipped), then each
@@ -113,32 +57,95 @@ pub fn archive_paths(
     plugins: &[String],
     ini_text: Option<&str>,
 ) -> Result<Vec<PathBuf>> {
-    let files: Vec<(String, PathBuf)> = std::fs::read_dir(data)
-        .with_context(|| format!("reading {}", data.display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
-        .collect();
-    let mut out: Vec<PathBuf> = vanilla_archive_names(ini_text)
-        .iter()
-        .filter_map(|n| {
-            let n = n.to_lowercase();
-            files.iter().find(|(f, _)| *f == n).map(|(_, p)| p.clone())
+    Ok(DataView::new([data])?.archive_order(plugins, ini_text)?)
+}
+
+/// Where the game's files come from: the Data folder alone, or a launcher
+/// instance's Data with its enabled mods and Overwrite layered over it.
+#[derive(Debug, Clone)]
+pub struct Sources {
+    /// The game's own Data folder.
+    pub data: PathBuf,
+    /// Loose roots, lowest priority first; the first is `data`.
+    pub roots: Vec<PathBuf>,
+    /// Plugins in load order, masters first.
+    pub plugins: Vec<String>,
+    /// INI whose archive list gives the vanilla archive order.
+    pub ini: Option<PathBuf>,
+}
+
+impl Sources {
+    /// The Data folder alone, with the active plugins of `plugins_txt`
+    /// (see [`resolve_plugins`]).
+    pub fn from_data(data: &Path, plugins_txt: Option<&Path>, ini: Option<&Path>) -> Result<Self> {
+        Ok(Sources {
+            data: data.to_path_buf(),
+            roots: vec![data.to_path_buf()],
+            plugins: resolve_plugins(data, plugins_txt)?,
+            ini: ini.map(Path::to_path_buf),
         })
-        .collect();
-    if out.is_empty() {
-        bail!(
-            "no vanilla archives from the archive list found in {}",
-            data.display()
-        );
     }
-    for p in plugins {
-        for a in archives_for_plugin(data, p) {
-            if !out.contains(&a) {
-                out.push(a);
+
+    /// A launcher instance's merged view: the same roots, plugins and INI
+    /// the launcher shows. `ini` overrides the instance's INI.
+    pub fn from_resolved(r: &sky_launcher::Resolved, ini: Option<&Path>) -> Result<Self> {
+        let s = Sources {
+            data: r.game_data.clone(),
+            roots: r.root_paths(),
+            plugins: r.plugins.clone(),
+            ini: ini.map(Path::to_path_buf).or_else(|| r.ini.clone()),
+        };
+        let view = s.data_view()?;
+        for m in IMPLICIT_PLUGINS {
+            if view.file(m).is_none() {
+                bail!("{m} not found in {} or its mods", s.data.display());
             }
         }
+        Ok(s)
     }
-    Ok(out)
+
+    /// The top level of the merged Data folder.
+    pub fn data_view(&self) -> Result<DataView> {
+        Ok(DataView::new(&self.roots)?)
+    }
+
+    /// The text of [`ini`](Self::ini), if any.
+    pub fn ini_text(&self) -> Result<Option<String>> {
+        self.ini
+            .as_ref()
+            .map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display())))
+            .transpose()
+    }
+
+    /// Mounts the archives for the plugins, then the loose files of every
+    /// root over them (as the game does).
+    pub fn build_vfs(&self) -> Result<Vfs> {
+        let builder = self
+            .data_view()?
+            .vfs_builder(&self.plugins, self.ini_text()?.as_deref())?;
+        Ok(builder.build()?)
+    }
+
+    /// Each plugin with the file the merged Data folder has for it.
+    pub fn plugin_files(&self) -> Result<Vec<(String, PathBuf)>> {
+        let view = self.data_view()?;
+        Ok(self
+            .plugins
+            .iter()
+            .map(|n| {
+                let path = view
+                    .file(n)
+                    .map_or_else(|| self.data.join(n), Path::to_path_buf);
+                (n.clone(), path)
+            })
+            .collect())
+    }
+
+    /// Opens and indexes the plugins.
+    pub fn open_world(&self) -> Result<sky_world::World<'static>> {
+        let files = self.plugin_files()?;
+        sky_world::World::open_files(&files).context("indexing plugins")
+    }
 }
 
 /// The asset probe of a world (see `sky_world::World::with_asset_probe`):
@@ -148,14 +155,37 @@ pub fn asset_probe(vfs: &std::sync::Arc<Vfs>) -> sky_world::AssetProbe {
     std::sync::Arc::new(move |path: &str| vfs.exists(path))
 }
 
+/// Opens a launcher instance (by name, or the path of its folder) and
+/// resolves `profile` (default: the instance's), warning about enabled
+/// mods and plugins that are missing.
+pub fn resolve_instance(
+    name_or_path: &str,
+    profile: Option<&str>,
+) -> Result<sky_launcher::Resolved> {
+    let instance = sky_launcher::find_instance(name_or_path)
+        .with_context(|| format!("opening instance {name_or_path}"))?;
+    let r = instance
+        .resolve(profile)
+        .with_context(|| format!("resolving instance {}", instance.name()))?;
+    for m in &r.missing_mods {
+        eprintln!("warning: enabled mod {m} is not installed");
+    }
+    for p in &r.missing_plugins {
+        eprintln!("warning: enabled plugin {p} is in no enabled mod or Data");
+    }
+    Ok(r)
+}
+
 /// Mounts the archives for `plugins`, then loose files from `data` over
 /// them (as the game does).
 pub fn build_vfs(data: &Path, plugins: &[String], ini: Option<&Path>) -> Result<Vfs> {
-    let text = ini
-        .map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display())))
-        .transpose()?;
-    let archives = archive_paths(data, plugins, text.as_deref())?;
-    Ok(Vfs::builder().archives(archives).loose_dir(data).build()?)
+    Sources {
+        data: data.to_path_buf(),
+        roots: vec![data.to_path_buf()],
+        plugins: plugins.to_vec(),
+        ini: ini.map(Path::to_path_buf),
+    }
+    .build_vfs()
 }
 
 #[cfg(test)]

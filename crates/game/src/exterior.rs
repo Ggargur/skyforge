@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use glam::{Mat4, Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_render::terrain::{
@@ -268,12 +268,21 @@ pub fn open_worldspace(
     worldspace: &str,
     at: Grid,
 ) -> Result<ExteriorSetup> {
+    let sources = load::Sources::from_data(data, plugins_txt, ini)?;
+    open_worldspace_from(&sources, worldspace, at)
+}
+
+/// [`open_worldspace`] from any [`Sources`](load::Sources), such as a
+/// launcher instance's merged view.
+pub fn open_worldspace_from(
+    sources: &load::Sources,
+    worldspace: &str,
+    at: Grid,
+) -> Result<ExteriorSetup> {
     let t0 = Instant::now();
-    let plugins = load::resolve_plugins(data, plugins_txt)?;
-    let names: Vec<&str> = plugins.iter().map(String::as_str).collect();
     let (world, vfs) = std::thread::scope(|s| {
-        let vfs = s.spawn(|| load::build_vfs(data, &plugins, ini));
-        let world = World::open(data, &names).context("indexing plugins");
+        let vfs = s.spawn(|| sources.build_vfs());
+        let world = sources.open_world();
         (world, vfs.join())
     });
     let vfs = Arc::new(vfs.map_err(|_| anyhow!("vfs thread panicked"))??);
