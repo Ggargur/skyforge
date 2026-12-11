@@ -735,7 +735,12 @@ fn loading_a_save_shows_the_saved_state_again() {
     }]);
     let (rt, days) = through_the_file(&save, &log);
     assert!(host.load_runtime(rt, Some(days), true).is_some());
+    // The swap only queues the work: the frames after it show the
+    // references again.
+    assert_eq!(host.reshow_pending(), host.reference_ids().len());
+    assert_ne!(shown(&scene), before, "nothing shown in the swap itself");
     settle(&mut host, &mut scene);
+    assert_eq!(host.reshow_pending(), 0);
     assert_eq!(shown(&scene), before, "the saved visibility is back");
     assert_eq!(scene.instances.len(), count, "nothing duplicated or lost");
     let rt = host.runtime().expect("runtime");
