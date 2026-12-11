@@ -930,7 +930,7 @@ const DEATH_FORCE_MASS: f32 = 8.0;
 /// the blow's damage ([`DeathForce`], linear between the two ends) as
 /// an impulse on the body, along `toward` level. A spell's is the
 /// melee one. TODO(unverified): the force taken as an impulse in
-/// Havok units (N s) on [`DEATH_FORCE_MASS`].
+/// Havok units (N s) on one ragdoll body's mass (8 kg).
 pub fn death_push(config: &CombatConfig, blow: &Blow, toward: Vec3) -> Vec3 {
     let f = config.death_force;
     let (lo, hi) = f.damage;

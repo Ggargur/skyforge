@@ -127,6 +127,9 @@ impl Pairing {
 /// Reads a paired animation file (a VFS path); `None` when it cannot.
 pub type PairedFiles = Arc<dyn Fn(&str) -> Option<AnimationContainer> + Send + Sync>;
 
+/// The pairings found so far, by project and lowercase event.
+type PairingCache = HashMap<(String, String), Option<Pairing>>;
+
 /// The pairings of the killmove events, read once per project and
 /// event ([`Pairing::of`] the clip [`Project::paired`] finds).
 #[derive(Clone)]
@@ -135,7 +138,7 @@ pub struct Pairings {
     /// Where the human project comes from, for a killer without a graph
     /// of its own (the player).
     projects: Option<crate::animation::ProjectSource>,
-    cache: Arc<Mutex<HashMap<(String, String), Option<Pairing>>>>,
+    cache: Arc<Mutex<PairingCache>>,
 }
 
 impl std::fmt::Debug for Pairings {
