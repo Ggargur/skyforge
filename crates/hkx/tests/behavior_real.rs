@@ -101,7 +101,6 @@ fn load(vfs: &Vfs, path: &str) -> Project {
     p
 }
 
-/// The heaviest clip's file name and weight.
 /// The heaviest pose: its animation and weight (summed over the samples
 /// of that animation at that time: one clip under several bone weights
 /// comes as several samples).

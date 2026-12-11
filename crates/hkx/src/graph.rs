@@ -1043,17 +1043,20 @@ impl Instance {
                     .sum()
             })
             .collect();
+        // Each sample's pose by its first sample's index.
+        let first: Vec<usize> = (0..self.out.len())
+            .map(|i| {
+                self.out
+                    .iter()
+                    .position(|o| same(o, &self.out[i]))
+                    .unwrap_or(i)
+            })
+            .collect();
         let mut order: Vec<usize> = (0..self.out.len()).collect();
-        let first = |i: usize| {
-            self.out
-                .iter()
-                .position(|o| same(o, &self.out[i]))
-                .unwrap_or(i)
-        };
         let by = |w: f32, v: f32| v.partial_cmp(&w).unwrap_or(std::cmp::Ordering::Equal);
         order.sort_by(|&a, &b| {
             by(pose_weight[a], pose_weight[b])
-                .then(first(a).cmp(&first(b)))
+                .then(first[a].cmp(&first[b]))
                 .then(by(self.out[a].weight, self.out[b].weight))
         });
         let sorted: Vec<ClipSample> = order.iter().map(|&i| self.out[i]).collect();
