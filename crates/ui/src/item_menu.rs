@@ -292,6 +292,10 @@ pub struct ItemMenu {
     closing: bool,
     initialized: bool,
     items: Vec<MenuItem>,
+    /// The title and player figures last shown (to show them again on
+    /// another movie, [`ItemMenu::replace_menu`]).
+    title: String,
+    info: PlayerInfo,
     events: Vec<ItemMenuEvent>,
     drawn: Option<std::time::Instant>,
 }
@@ -320,9 +324,27 @@ impl ItemMenu {
             closing: false,
             initialized: false,
             items: Vec::new(),
+            title: String::new(),
+            info: PlayerInfo::default(),
             events: Vec::new(),
             drawn: None,
         }
+    }
+
+    /// Runs the menu on another movie (the base game's, when a mod's
+    /// misbehaves): an open menu opens again on it with the same items.
+    /// Returns the old movie.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        self.initialized = false;
+        if self.npc_mode {
+            self.set_npc_mode(true);
+        }
+        if self.open {
+            let (title, items, info) = (self.title.clone(), self.items.clone(), self.info);
+            self.open(&title, &items, &info);
+        }
+        old
     }
 
     pub fn kind(&self) -> ItemMenuKind {
@@ -380,6 +402,7 @@ impl ItemMenu {
     /// Opens the menu on `items`. `title` names the container or the
     /// vendor (the menu's first category).
     pub fn open(&mut self, title: &str, items: &[MenuItem], info: &PlayerInfo) {
+        self.title = title.to_string();
         if !self.initialized {
             self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
             self.menu
@@ -494,6 +517,7 @@ impl ItemMenu {
     /// Updates the bottom bar (the barter menu's with the vendor's gold
     /// of [`ItemMenu::set_barter`]).
     pub fn set_player_info(&mut self, p: &PlayerInfo) {
+        self.info = *p;
         let info = obj(vec![
             ("encumbrance", num(p.encumbrance)),
             ("maxEncumbrance", num(p.max_encumbrance)),

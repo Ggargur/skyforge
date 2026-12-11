@@ -2,7 +2,7 @@
 //! the font library wired in.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ pub use ruffle_core::external::Value;
 use crate::assets::UiAssets;
 use crate::patch::SwfFile;
 use crate::translations::Translations;
-use crate::{UiError, bridge};
+use crate::{UiError, bridge, heap};
 
 /// Frames a movie may take to read itself and its imports at load (each
 /// frame reads up to 10000 tags; the inventory menu takes a dozen).
@@ -47,15 +47,133 @@ const BASE_URL: &str = "file:///interface/";
 /// settings; this keeps the HUD off the very edge.
 const SAFE_INSET: (f64, f64) = (24.0, 18.0);
 
-/// The longest a movie's scripts may run in one go before the player
-/// stops them: a few frames, so a runaway script costs a hitch, not a
-/// hang.
+/// The longest the base game's scripts may run in one go before the
+/// player stops them: a few frames, so a runaway script costs a hitch,
+/// not a hang.
 #[cfg(not(test))]
 const MAX_SCRIPT_TIME: Duration = Duration::from_millis(50);
 /// Unit tests run debug builds on shared CI runners, where an honest
 /// script can take longer than 50 ms; a runaway one still hits this.
 #[cfg(test)]
 const MAX_SCRIPT_TIME: Duration = Duration::from_secs(1);
+
+/// The wall-clock limit of a mod's scripts, which run under a
+/// [`ScriptBudget`] instead: only a stall that runs no script actions
+/// (native code) gets this far, so a system hitch cannot trip it.
+const MOD_SCRIPT_TIME: Duration = Duration::from_secs(5);
+
+/// What one call into a mod's menu (an update, an invoke, a key) may
+/// spend before its scripts are stopped. Both are checked before every
+/// script action, so a runaway script is stopped within one action of
+/// the limit, whatever the machine's speed or load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptBudget {
+    /// Script actions (AVM1 actions, AVM2 instructions) per call.
+    pub actions: u64,
+    /// Bytes the scripts may grow the heap by in one call (net, garbage
+    /// included: the player collects only between calls). Needs
+    /// [`heap::CountingAlloc`]; without it only `actions` holds.
+    pub heap: u64,
+}
+
+impl ScriptBudget {
+    /// The budget of a mod's menu: far above what the base game's menus
+    /// take in one call (see docs/ui.md#modded-menus for the measures).
+    pub const MOD: ScriptBudget = ScriptBudget {
+        actions: 10_000_000,
+        heap: 256 << 20,
+    };
+}
+
+/// Why a menu's scripts were stopped (the movie is not run again).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptStop {
+    /// One call ran past [`ScriptBudget::actions`].
+    Actions(u64),
+    /// One call grew the heap past [`ScriptBudget::heap`] (bytes).
+    Heap(i64),
+    /// One call ran past the wall-clock limit.
+    Time(Duration),
+}
+
+impl std::fmt::Display for ScriptStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ScriptStop::Actions(n) => write!(f, "ran past its budget of {n} script actions"),
+            ScriptStop::Heap(b) => write!(
+                f,
+                "grew the heap by {} MiB in one call, past its cap",
+                b >> 20
+            ),
+            ScriptStop::Time(d) => write!(f, "ran for {d:.1?} in one call"),
+        }
+    }
+}
+
+/// The most one call into a menu took, while it runs under a
+/// [`ScriptBudget`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScriptPeaks {
+    pub actions: u64,
+    /// Bytes, as seen at script actions.
+    pub heap: i64,
+}
+
+/// The [`ScriptBudget`] check the player runs before every action
+/// (`Player::set_script_guard`, our Ruffle patch).
+struct Guard {
+    budget: ScriptBudget,
+    actions: Cell<u64>,
+    /// [`heap::thread_net`] when the current call began.
+    heap_start: Cell<Option<i64>>,
+    /// Latched: once tripped, every later action is refused too.
+    stop: Cell<Option<ScriptStop>>,
+    peaks: Cell<ScriptPeaks>,
+}
+
+impl Guard {
+    fn new(budget: ScriptBudget) -> Guard {
+        Guard {
+            budget,
+            actions: Cell::new(0),
+            heap_start: Cell::new(None),
+            stop: Cell::new(None),
+            peaks: Cell::new(ScriptPeaks::default()),
+        }
+    }
+
+    /// A call into the player begins: its budget is whole again.
+    fn begin(&self) {
+        self.actions.set(0);
+        self.heap_start.set(heap::thread_net());
+    }
+
+    /// Whether the action about to run must not (the script is stopped).
+    fn refuse(&self) -> bool {
+        if self.stop.get().is_some() {
+            return true;
+        }
+        let n = self.actions.get() + 1;
+        self.actions.set(n);
+        let mut peaks = self.peaks.get();
+        peaks.actions = peaks.actions.max(n);
+        let grown = match (self.heap_start.get(), heap::thread_net()) {
+            (Some(start), Some(now)) => now - start,
+            _ => 0,
+        };
+        peaks.heap = peaks.heap.max(grown);
+        self.peaks.set(peaks);
+        let stop = if n > self.budget.actions {
+            ScriptStop::Actions(self.budget.actions)
+        } else if grown > i64::try_from(self.budget.heap).unwrap_or(i64::MAX) {
+            ScriptStop::Heap(grown)
+        } else {
+            return false;
+        };
+        self.stop.set(Some(stop));
+        true
+    }
+}
 
 /// A call from the movie to the game: `ExternalInterface.call(name, …)`
 /// (which `gfx.io.GameDelegate.call` uses) or `fscommand(name, args)`.
@@ -411,11 +529,13 @@ pub struct Menu {
     size: (u32, u32),
     /// `Stage.visibleRect`: the stage area the window shows.
     visible: (f64, f64, f64, f64),
-    /// Whether a script ran into the time limit.
-    overran: bool,
-    /// The scripts' time limit ([`MAX_SCRIPT_TIME`] unless the assets set
-    /// another).
+    /// Why the scripts were stopped, once they were.
+    stop: Option<ScriptStop>,
+    /// The scripts' wall-clock limit ([`MAX_SCRIPT_TIME`] unless the
+    /// assets set another; [`MOD_SCRIPT_TIME`] under a budget).
     script_limit: Duration,
+    /// The budget's check, for a menu run under one.
+    guard: Option<Rc<Guard>>,
 }
 
 impl Menu {
@@ -442,6 +562,21 @@ impl Menu {
         renderer: Box<dyn RenderBackend>,
         size: (u32, u32),
     ) -> Result<Menu, UiError> {
+        Menu::with_budget(assets, path, bytes, renderer, size, None)
+    }
+
+    /// [`Menu::from_bytes`], with the scripts run under `budget` (a mod's
+    /// menu) instead of the wall-clock limit alone. A script that runs
+    /// past it is stopped at once and the movie runs no more scripts
+    /// ([`Menu::stopped`]), loading included.
+    pub fn with_budget(
+        assets: Arc<UiAssets>,
+        path: &str,
+        bytes: &[u8],
+        renderer: Box<dyn RenderBackend>,
+        size: (u32, u32),
+        budget: Option<ScriptBudget>,
+    ) -> Result<Menu, UiError> {
         let mut swf = SwfFile::parse(bytes)?;
         let fonts: Vec<String> = swf
             .imports()?
@@ -454,7 +589,12 @@ impl Menu {
         let safe = (SAFE_INSET.0 as i32, SAFE_INSET.1 as i32);
         swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);
-        let script_limit = assets.script_time_limit().unwrap_or(MAX_SCRIPT_TIME);
+        let base_limit = assets.script_time_limit().unwrap_or(MAX_SCRIPT_TIME);
+        let script_limit = match budget {
+            Some(_) => base_limit.max(MOD_SCRIPT_TIME),
+            None => base_limit,
+        };
+        let guard = budget.map(|b| Rc::new(Guard::new(b)));
         let movie_bytes = swf.to_bytes();
         let unimported = assets.font_library().not_imported(&fonts);
         let movie = SwfMovieData::from_data(&movie_bytes, format!("{BASE_URL}{file}"), None, None)
@@ -491,6 +631,10 @@ impl Menu {
             .with_movie(movie)
             .build();
         lock(&player).set_window_mode("transparent");
+        if let Some(g) = &guard {
+            let g = Rc::clone(g);
+            lock(&player).set_script_guard(Some(Box::new(move || g.refuse())));
+        }
         register_alias_fonts(&mut lock(&player), &assets.font_library(), &unimported);
         let mut menu = Menu {
             name: file.trim_end_matches(".swf").to_string(),
@@ -500,8 +644,9 @@ impl Menu {
             log,
             size,
             visible: (0.0, 0.0, f64::from(size.0), f64::from(size.1)),
-            overran: false,
+            stop: None,
             script_limit,
+            guard,
         };
         // Frame 1 (with the bridge) runs and imports start loading.
         let frame = Duration::from_secs_f64(1.0 / menu.player().frame_rate().max(1.0));
@@ -616,22 +761,40 @@ impl Menu {
         lock(&self.player)
     }
 
-    /// Runs `f` (which may run the movie's scripts) on the player, noting
-    /// when it took the scripts' whole time limit: the player stopped a
-    /// runaway script, which may have been in the middle of anything.
+    /// Runs `f` (which may run the movie's scripts) on the player as one
+    /// call: the budget starts whole, and a script stopped by it or by the
+    /// wall-clock limit is noted (the player stopped it mid-way, so the
+    /// movie cannot be trusted from then on).
     fn run<R>(&mut self, f: impl FnOnce(&mut Player) -> R) -> R {
+        if let Some(g) = &self.guard {
+            g.begin();
+        }
         let t = Instant::now();
         let r = f(&mut lock(&self.player));
-        if t.elapsed() >= self.script_limit {
-            self.overran = true;
+        let elapsed = t.elapsed();
+        if self.stop.is_none() {
+            self.stop = match self.guard.as_ref().and_then(|g| g.stop.get()) {
+                Some(s) => Some(s),
+                None => (elapsed >= self.script_limit).then_some(ScriptStop::Time(elapsed)),
+            };
         }
         r
     }
 
-    /// Whether one of the movie's scripts ran into the time limit (the
-    /// player stops it there, so the movie may be broken from then on).
+    /// Whether the movie's scripts were stopped ([`Menu::stopped`]): the
+    /// movie may be broken from then on.
     pub fn overran(&self) -> bool {
-        self.overran
+        self.stop.is_some()
+    }
+
+    /// Why the movie's scripts were stopped, if they were.
+    pub fn stopped(&self) -> Option<ScriptStop> {
+        self.stop
+    }
+
+    /// The most one call took so far, for a menu run under a budget.
+    pub fn script_peaks(&self) -> Option<ScriptPeaks> {
+        self.guard.as_ref().map(|g| g.peaks.get())
     }
 
     /// Runs the movie for `dt` and finishes pending loads (font imports).
@@ -886,6 +1049,118 @@ mod tests {
         // The translation is answered, not passed to the game.
         assert!(m.take_calls().is_empty());
         assert!(!m.overran());
+    }
+
+    /// `movie` loaded headless as a mod's menu, under `budget`.
+    fn budgeted(movie: Vec<u8>, budget: ScriptBudget) -> Result<Menu, UiError> {
+        let assets = UiAssets::new(|_| None);
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: 640,
+            height: 480,
+            scale_factor: 1.0,
+        });
+        Menu::with_budget(
+            assets,
+            "interface/test.swf",
+            &movie,
+            Box::new(renderer),
+            (640, 480),
+            Some(budget),
+        )
+    }
+
+    const BUDGET: ScriptBudget = ScriptBudget {
+        actions: 100_000,
+        heap: 32 << 20,
+    };
+
+    /// Runs `script` from `_root.InitExtensions` (as a menu's set-up),
+    /// then a few frames; why it stopped, the heap's peak growth over
+    /// that and the time it took.
+    fn run_away(script: &Asm) -> (Option<ScriptStop>, i64, Duration) {
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "InitExtensions", script);
+        let mut m = budgeted(crate::runaway::movie(&code), BUDGET).expect("load");
+        assert_eq!(m.stopped(), None, "an idle movie is not stopped");
+        let t = Instant::now();
+        heap::reset_peak();
+        let base = heap::thread_net().expect("CountingAlloc in tests");
+        m.invoke("_root.InitExtensions", &[]);
+        for _ in 0..3 {
+            m.advance(Duration::from_millis(16));
+        }
+        let peak = heap::thread_peak().unwrap() - base;
+        (m.stopped(), peak, t.elapsed())
+    }
+
+    #[test]
+    fn a_script_that_never_ends_is_stopped_by_its_action_budget() {
+        let (stop, _, took) = run_away(&crate::runaway::spin());
+        eprintln!("{} actions in {took:?}", BUDGET.actions);
+        assert_eq!(stop, Some(ScriptStop::Actions(BUDGET.actions)));
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+
+    #[test]
+    fn a_script_that_hoards_memory_is_stopped_at_its_heap_cap() {
+        let (stop, peak, took) = run_away(&crate::runaway::hoard());
+        assert!(matches!(stop, Some(ScriptStop::Heap(_))), "{stop:?}");
+        // Stopped within an action of the cap (30 KB an iteration).
+        let cap = BUDGET.heap as i64;
+        assert!(peak < cap + (4 << 20), "peak {} MiB", peak >> 20);
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+
+    #[test]
+    fn a_script_that_doubles_a_string_is_stopped_near_its_heap_cap() {
+        let (stop, peak, _) = run_away(&crate::runaway::double());
+        let Some(ScriptStop::Heap(grown)) = stop else {
+            panic!("{stop:?}");
+        };
+        // The action that crossed the cap at most doubled what was there.
+        let cap = BUDGET.heap as i64;
+        assert!(grown > cap && grown < 3 * cap, "{} MiB", grown >> 20);
+        assert!(peak < 3 * cap + (4 << 20), "peak {} MiB", peak >> 20);
+    }
+
+    #[test]
+    fn a_stopped_movie_runs_no_more_scripts() {
+        let mut code = Asm::default();
+        crate::runaway::define(&mut code, "InitExtensions", &crate::runaway::spin());
+        let mut m = budgeted(crate::runaway::movie(&code), BUDGET).expect("load");
+        m.invoke("_root.InitExtensions", &[]);
+        assert!(m.overran());
+        // Even the bridge's own calls are refused from then on.
+        m.set("_root.probe", Value::Number(1.0));
+        assert_ne!(m.get("_root.probe"), Value::Number(1.0));
+    }
+
+    #[test]
+    fn honest_work_within_the_budget_is_not_stopped_however_long_it_runs() {
+        // 2 000 strings a frame, collected between frames.
+        let mut m = budgeted(
+            crate::runaway::interval_movie(&crate::runaway::honest(2_000)),
+            BUDGET,
+        )
+        .expect("load");
+        for _ in 0..200 {
+            m.advance(Duration::from_millis(16));
+        }
+        assert_eq!(m.stopped(), None);
+        let peaks = m.script_peaks().expect("a budget");
+        assert!(
+            peaks.actions > 10_000 && peaks.actions < BUDGET.actions,
+            "{peaks:?}"
+        );
+        assert!(peaks.heap < (8 << 20), "{peaks:?}");
+    }
+
+    #[test]
+    fn the_base_games_menus_run_without_a_budget() {
+        let mut m = synthetic(&Asm::default());
+        assert_eq!(m.script_peaks(), None);
+        m.advance(Duration::from_millis(16));
+        assert_eq!(m.stopped(), None);
     }
 
     #[test]

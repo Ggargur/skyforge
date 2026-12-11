@@ -50,6 +50,11 @@
 //! scripts' sounds, heard from the camera. `--no-audio` mixes without a
 //! sound device (as when none opens); the exit report has its cost.
 
+/// The system allocator, counting each thread's allocations: the heap
+/// cap of mods' menus needs it (`sky_ui::heap`).
+#[global_allocator]
+static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -263,13 +268,12 @@ struct Args {
     /// notifications or message boxes (they are logged instead).
     #[arg(long)]
     no_ui: bool,
-    /// Use the menus mods replace (`Interface/*.swf` from loose files or
-    /// mod archives). Off by default: some rely on Scaleform behaviour the
-    /// player lacks and can hang or exhaust memory, so the base game's
-    /// menus run instead. A mod's menu that fails to load or whose script
-    /// runs into the time limit falls back to the base game's.
+    /// Run the base game's menus even where a mod replaces them
+    /// (`Interface/*.swf` from loose files or mod archives). By default a
+    /// mod's menu runs, under a script budget: one that fails to load or
+    /// whose script runs past the budget falls back to the base game's.
     #[arg(long)]
-    modded_menus: bool,
+    no_modded_menus: bool,
     /// Show a message box with this text once the menus are up (for smoke
     /// runs of the message box and its input).
     #[arg(long)]
@@ -4490,7 +4494,8 @@ fn main() -> Result<()> {
         ui: None,
         ui_on: !args.no_ui,
         ui_options: UiOptions {
-            modded_menus: args.modded_menus,
+            modded_menus: !args.no_modded_menus,
+            ..UiOptions::default()
         },
         data_dir,
         ui_message: args.ui_message,

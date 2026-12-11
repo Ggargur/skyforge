@@ -12,16 +12,19 @@ sky-vfs = { path = "../vfs" }
 thiserror = { workspace = true }
 flate2 = { workspace = true }
 wgpu = "30.0.2"
-# Ruffle is not on crates.io: pinned to the nightly-2026-12-07 tag, which
-# uses our wgpu (30.0.2). MIT OR Apache-2.0.
-ruffle_core = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed", default-features = false }
-ruffle_render = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed" }
-ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed" }
+# Ruffle is not on crates.io: pinned to the nightly-2026-12-07 tag
+# (a13674d2, which uses our wgpu 30.0.2) plus one commit of ours,
+# `Player::set_script_guard` (a check run before every script action, see
+# docs/ui.md#modded-menus), on the `skyforge/script-guard` branch of a fork.
+# MIT OR Apache-2.0, as upstream.
+ruffle_core = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e", default-features = false }
+ruffle_render = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e" }
+ruffle_render_wgpu = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e" }
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 url = "2"
 async-channel = "2"
 encoding_rs = "0.8"
-swf = { git = "https://github.com/ruffle-rs/ruffle", rev = "a13674d2bcdde00dedb3756eaf6a9f31f10c31ed" }
+swf = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e" }
 
 [dev-dependencies]
 pollster = "0.4"

@@ -22,6 +22,8 @@
 //! - [`book_menu`]: the book menu's bar and its pages (the book is the
 //!   game's model).
 //! - [`layer`]: all three over a game frame, with input routing and timing.
+//! - [`heap`]: the allocation count behind the script budget of mods'
+//!   menus ([`ScriptBudget`]).
 
 pub mod assets;
 pub mod book_menu;
@@ -29,6 +31,7 @@ pub mod bridge;
 pub mod dialogue_menu;
 pub mod fonts;
 pub mod gpu;
+pub mod heap;
 pub mod hud;
 pub mod item_menu;
 pub mod layer;
@@ -36,6 +39,8 @@ pub mod lockpicking_menu;
 pub mod menu;
 pub mod message_box;
 pub mod patch;
+#[cfg(test)]
+mod runaway;
 pub mod translations;
 
 pub use assets::UiAssets;
@@ -46,13 +51,19 @@ pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
 pub use item_menu::{
     BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
 };
-pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};
+pub use layer::{MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use translations::Translations;
 
 pub use gpu::{UiCompositor, UiGpu, UiTexture};
-pub use menu::{Menu, UiCall, UiKey, UiMouse, Value};
+pub use heap::CountingAlloc;
+pub use menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiCall, UiKey, UiMouse, Value};
+
+/// The unit tests count allocations as the game does, for the heap cap.
+#[cfg(test)]
+#[global_allocator]
+static HEAP: CountingAlloc = CountingAlloc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UiError {
