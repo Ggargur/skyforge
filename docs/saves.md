@@ -67,9 +67,27 @@ dropped and reported.
 - registrations for updates and events, and timers;
 - form lists, leveled lists and keyword data;
 - the weather: current and outgoing, the transition, the script override;
-- the RNG state.
+- the RNG state;
+- sounds a script waits on (`Sound.PlayAndWait`, section `SOND`): a load
+  plays each again from the start and the script waits for its end. A save
+  without them lets the call return at once.
 
-Not everything is restored yet, and saving and loading can hitch (#101).
+**What the game keeps itself** (`WorldState`, saved by the viewer):
+
+- AI (section `AIPR`): for each running actor, the package it runs, the
+  procedure's phase (going somewhere, sitting, sleeping, wandering), its
+  patrol trail, its seat or bed, its facing, its random state and when it
+  next re-evaluates. A load resumes each procedure where it was instead of
+  restarting the package; an actor whose package changed meanwhile starts
+  the new one. A save without it restarts every procedure.
+- Physics (section `PHYS`): every body something moved (clutter knocked
+  over, thrown, picked up and dropped), with its pose, velocity, spin and
+  whether it was asleep. The body takes that state as its reference comes
+  into the world, so a cup in flight lands where it would have.
+- Ragdolls (section `RGDL`): the pose, velocity and sleep of each bone of
+  every corpse, so a body lies as it fell instead of falling again.
+
+A save without these sections (one written before them) loads as before.
 
 ## The file format
 
@@ -100,29 +118,56 @@ in new sections.
 
 ## How saving and loading run
 
-**Saving.** The snapshot is taken on the main thread. Encoding and writing run
-on a worker, through a temporary file and a rename, so a crash never leaves a
-half-written save.
+**Saving.** The snapshot is taken on the main thread, with what the AI and
+the physics hold. Encoding and writing run on a worker, through a temporary
+file and a rename, so a crash never leaves a half-written save. The snapshot
+keeps its cost low by not reading records: an actor's perks from its records
+are kept from when its state was first made, and the references are gone over
+once, sorting only those that changed.
 
 **Loading.** Decoding and restoring run on a worker. The main thread then
-swaps the runtime in, re-shows every reference, puts physics-moved bodies
-back, syncs doors and re-sends cell load events. The player travels to the
-saved spot, across spaces if needed.
+swaps the runtime in; the game it replaces is dropped on a worker. The swap
+only queues the work of showing the references again: the frames after it
+re-show every reference (enabled, placement, dead, door open or shut, a
+physics-moved body back where the save has it), at most 4 ms a frame, then
+re-send the cells' load events, a few per frame. The AI reads its cells again
+and each actor resumes from its memory; bodies and ragdolls take their saved
+state as they come into the world. The player travels to the saved spot,
+across spaces if needed.
+
+## What is not saved
+
+- An actor's trip between cells while away from the player: it re-routes
+  from where the runtime places it.
+- A sound is played again from its start, not from where it was.
+- Sounds started without `PlayAndWait`, debug messages, and the requests
+  the host had not taken yet in the frame of the save.
+- Containers do not respawn (not modelled), except vendor chests, whose
+  restock clock is saved.
+- The menus, the conversation, an arrest under way and the favourites: a
+  load closes them.
+
+These are tracked in #184. Reading the original's `.ess` saves is #183.
 
 ## Numbers
 
-Vanilla, release build, saved in the Bannered Mare:
+Vanilla, release build, on a busy machine (other builds running). The viewer
+starts in the Bannered Mare, autosaves on the door out to Whiterun (frame
+700), quicksaves (1600) and quickloads (1800). Two runs each:
 
-| Step | Thread | Time |
-|---|---|---|
-| Snapshot | main | 17–19 ms |
-| Encode | worker | 18–23 ms |
-| Write | worker | 0.2 ms |
-| Decode | worker | 9.4 ms |
-| Restore | worker | 85 ms |
-| Swap | main | 27.6 ms |
+| Step | Thread | Before (main, 958d63f) | Now |
+|---|---|---|---|
+| Snapshot | main | 51–54 ms | 18–21 ms |
+| Encode | worker | 27–64 ms | 24–44 ms |
+| Write | worker | 0.2–0.5 ms | 0.2–0.7 ms |
+| Decode | worker | 13–14 ms | 10–11 ms |
+| Restore | worker | 149–150 ms | 139–145 ms |
+| Swap | main | 36–37 ms | 0.7–1.0 ms |
+| Re-showing the references | main, after the swap | (in the swap) | 1 frame, 1.2 ms script frame |
 
-The file is about 1 MiB.
+Most of the swap was dropping the replaced game. Most of what is left of the
+snapshot is the script VM's copy (about 10 ms, #184). The
+file is about 1 MiB.
 
 ## Tests
 
@@ -133,3 +178,31 @@ then run both on and compare them every 600 frames.
 ```sh
 cargo test -p sky-save --release --test real_data -- --ignored --nocapture
 ```
+
+The audit of what a save keeps (`sky-game`'s `saves_real`) plays a session
+in Whiterun: clutter knocked loose (one item in flight when saved), items
+given, dropped, eaten and read, a container opened and taken from, health
+damaged, a lasting spell cast, a theft, a conversation and a kill. It saves,
+loads into a fresh game (runtime, AI and collision) and compares every
+runtime field, each running actor's package and procedure, the moved
+clutter and the ragdolls. `SKY_SAVE_AUDIT_LEGACY=1` saves without the game's
+own sections instead and lists what such a save loses: every actor restarts
+its procedure, every moved body comes back fixed and every corpse falls
+again.
+
+```sh
+cargo test -p sky-game --release --test saves_real -- --ignored --nocapture --test-threads 1
+```
+
+`viewer_saves_real` runs the viewer through the Mare's door (autosave),
+quicksaves and quickloads outside, and reads the autosave back. It opens a
+window; run it in a memory scope:
+
+```sh
+systemd-run --user --scope -p MemoryMax=6G \
+    cargo test -p sky-game --release --test viewer_saves_real -- --ignored --nocapture
+```
+
+A save written by main at 958d63f (`sky-save/tests/fixtures`) must keep
+loading (`old_saves`). Hostile and duplicated sections are refused
+(`hostile`).
