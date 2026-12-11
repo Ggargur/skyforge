@@ -408,9 +408,9 @@ impl UiLayer {
     }
 
     /// Whether [`UiLayer::render`] draws the HUD: not while the
-    /// lockpicking or the book menu stands for it. Under the crafting
-    /// menu it is drawn in its crafting mode ([`Hud::mode`]), so what
-    /// crafting tells the player shows.
+    /// lockpicking or the book menu stands for it. While crafting it is
+    /// drawn in its crafting mode ([`Hud::mode`]) over the crafting menu,
+    /// so what crafting tells the player shows.
     pub fn hud_drawn(&self) -> bool {
         self.hud.is_some() && !self.lockpicking_open() && !self.book_open()
     }
@@ -563,7 +563,8 @@ impl UiLayer {
         let t = Instant::now();
         // The lockpicking menu and the book menu stand for the HUD while
         // they are up; the book hides the item menu it was read from.
-        // The crafting menu is drawn over the HUD (in its crafting mode).
+        // Under the crafting menu the HUD shows only its notifications,
+        // drawn over the menu ([`composite_order`]).
         let picking = self.lockpicking_open();
         let reading = self.book_open();
         let crafting = self.crafting_open();
@@ -595,36 +596,31 @@ impl UiLayer {
             i.render();
         }
         if let Some((g, c)) = &self.gpu {
-            let mut menus: Vec<&UiTexture> = Vec::new();
-            if hud && let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
-                menus.push(t);
-            }
-            let shown = if picking {
-                self.lockpicking.as_ref().and_then(|s| s.texture.as_ref())
-            } else if crafting {
-                self.crafting.as_ref().and_then(|s| s.texture.as_ref())
-            } else if reading {
-                self.book.as_ref().and_then(|s| s.texture.as_ref())
-            } else {
-                None
+            let shown = Shown {
+                hud,
+                picking,
+                crafting,
+                reading,
+                items: items.is_some(),
+                talking,
+                message: open,
             };
-            if let Some(t) = shown {
-                menus.push(t);
-            }
-            let item_slot = items.and_then(|k| self.item_slot(k));
-            if let Some(t) = item_slot.and_then(|s| s.texture.as_ref()) {
-                menus.push(t);
-            }
-            if talking
-                && items.is_none()
-                && !reading
-                && let Some(t) = self.dialogue.as_ref().and_then(|s| s.texture.as_ref())
-            {
-                menus.push(t);
-            }
-            if open && let Some(t) = self.message.as_ref().and_then(|s| s.texture.as_ref()) {
-                menus.push(t);
-            }
+            let menus: Vec<&UiTexture> = composite_order(shown)
+                .into_iter()
+                .filter_map(|drawn| match drawn {
+                    Drawn::Hud => self.hud.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Lockpicking => {
+                        self.lockpicking.as_ref().and_then(|s| s.texture.as_ref())
+                    }
+                    Drawn::Crafting => self.crafting.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Book => self.book.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Item => items
+                        .and_then(|k| self.item_slot(k))
+                        .and_then(|s| s.texture.as_ref()),
+                    Drawn::Dialogue => self.dialogue.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
+                })
+                .collect();
             let mut enc = g
                 .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ui") });
@@ -787,6 +783,67 @@ impl UiLayer {
     }
 }
 
+/// A menu's texture in [`UiLayer::render`]'s composite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    Hud,
+    Lockpicking,
+    Crafting,
+    Book,
+    Item,
+    Dialogue,
+    Message,
+}
+
+/// Which menus are up for one frame's composite.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shown {
+    /// [`UiLayer::hud_drawn`].
+    hud: bool,
+    picking: bool,
+    crafting: bool,
+    reading: bool,
+    /// An item menu is up (and not hidden by the book read from it).
+    items: bool,
+    talking: bool,
+    message: bool,
+}
+
+/// The textures [`UiLayer::render`] composites, bottom first. The
+/// lockpicking, crafting and book menus take the place of one another
+/// (in that priority) over the HUD, except that under the crafting menu
+/// the HUD, in its inventory mode, shows only the notifications and quest
+/// updates and goes over the menu, so what crafting tells the player is
+/// not hidden by it. An item menu hides the dialogue menu; the message
+/// box is on top.
+fn composite_order(s: Shown) -> Vec<Drawn> {
+    let mut order = Vec::new();
+    let hud_over = s.crafting && !s.picking;
+    if s.hud && !hud_over {
+        order.push(Drawn::Hud);
+    }
+    if s.picking {
+        order.push(Drawn::Lockpicking);
+    } else if s.crafting {
+        order.push(Drawn::Crafting);
+    } else if s.reading {
+        order.push(Drawn::Book);
+    }
+    if s.hud && hud_over {
+        order.push(Drawn::Hud);
+    }
+    if s.items {
+        order.push(Drawn::Item);
+    }
+    if s.talking && !s.items && !s.reading {
+        order.push(Drawn::Dialogue);
+    }
+    if s.message {
+        order.push(Drawn::Message);
+    }
+    order
+}
+
 /// Whether `menu` (from `origin`) must be swapped for the base game's:
 /// `Some(true)` for a mod's movie that ran into the script time limit.
 /// The base game's own is only warned about, once.
@@ -859,6 +916,56 @@ mod tests {
 
     fn layer(assets: Arc<UiAssets>, modded_menus: bool) -> UiLayer {
         UiLayer::new(assets, None, (640, 480), UiOptions { modded_menus })
+    }
+
+    #[test]
+    fn the_hud_goes_over_the_crafting_menu() {
+        let crafting = Shown {
+            hud: true,
+            crafting: true,
+            ..Shown::default()
+        };
+        assert_eq!(composite_order(crafting), [Drawn::Crafting, Drawn::Hud]);
+        let message = Shown {
+            message: true,
+            ..crafting
+        };
+        assert_eq!(
+            composite_order(message),
+            [Drawn::Crafting, Drawn::Hud, Drawn::Message]
+        );
+    }
+
+    #[test]
+    fn the_hud_stays_under_the_other_menus() {
+        let hud = Shown {
+            hud: true,
+            ..Shown::default()
+        };
+        assert_eq!(composite_order(hud), [Drawn::Hud]);
+        let items = Shown {
+            items: true,
+            talking: true,
+            ..hud
+        };
+        assert_eq!(composite_order(items), [Drawn::Hud, Drawn::Item]);
+        let talking = Shown {
+            talking: true,
+            ..hud
+        };
+        assert_eq!(composite_order(talking), [Drawn::Hud, Drawn::Dialogue]);
+        let picking = Shown {
+            picking: true,
+            crafting: true,
+            ..Shown::default()
+        };
+        assert_eq!(composite_order(picking), [Drawn::Lockpicking]);
+        let reading = Shown {
+            reading: true,
+            talking: true,
+            ..Shown::default()
+        };
+        assert_eq!(composite_order(reading), [Drawn::Book]);
     }
 
     #[test]

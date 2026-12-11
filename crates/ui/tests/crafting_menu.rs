@@ -398,7 +398,8 @@ fn hud_part_visible(layer: &mut sky_ui::UiLayer, name: &str) -> bool {
 /// What crafting tells the player ("You lack the materials…", skill
 /// increases) is a notification: the HUD stays drawn under the crafting
 /// menu, showing only its notifications, and the meters and compass come
-/// back when the menu closes.
+/// back when the menu closes. That the HUD is composited over the menu is
+/// the layer's `the_hud_goes_over_the_crafting_menu` unit test.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn notifications_show_over_the_crafting_menu() {

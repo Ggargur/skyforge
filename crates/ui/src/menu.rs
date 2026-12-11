@@ -715,7 +715,7 @@ impl Menu {
     /// has more than one font size, are left as they are. Only the size
     /// changes (colours on parts of the text stay), and only until the
     /// movie next sets the text, which takes the field's own size again.
-    /// The new size, when it changed.
+    /// Returns the new size when it changed.
     pub fn fit_text(&mut self, path: &str) -> Option<f64> {
         if !matches!(self.get(&format!("{path}.textAutoSize")), Value::String(s) if s == "shrink") {
             return None;

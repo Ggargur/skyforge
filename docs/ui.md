@@ -22,10 +22,10 @@ and mods' `UI.Invoke` calls.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
   an item.
-- Under the crafting menu the HUD is still drawn, in the movie's
-  `InventoryMode` (`ShowElements`): only the notifications and quest
-  updates show, so what crafting tells the player (missing parts, skill
-  increases) is seen. The movie has no crafting mode; each of its parts
+- While crafting the HUD is still drawn, over the crafting menu, in the
+  movie's `InventoryMode` (`ShowElements`): only the notifications and
+  quest updates show, so what crafting tells the player (missing parts,
+  skill increases) is seen on top of the menu's panels. The movie has no crafting mode; each of its parts
   carries a flag per mode, and `InventoryMode` is the one that keeps
   just those two.
 
