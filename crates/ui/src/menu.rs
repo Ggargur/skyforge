@@ -770,11 +770,17 @@ impl Menu {
     /// wall-clock limit is noted (the player stopped it mid-way, so the
     /// movie cannot be trusted from then on).
     fn run<R>(&mut self, f: impl FnOnce(&mut Player) -> R) -> R {
+        self.call(|m| f(&mut m.player()))
+    }
+
+    /// [`Menu::run`] for `f` on the whole menu (which locks the player
+    /// itself, as the loads' futures do).
+    fn call<R>(&mut self, f: impl FnOnce(&mut Menu) -> R) -> R {
         if let Some(g) = &self.guard {
             g.begin();
         }
         let t = Instant::now();
-        let r = f(&mut lock(&self.player));
+        let r = f(self);
         let elapsed = t.elapsed();
         if self.stop.is_none() {
             self.stop = match self.guard.as_ref().and_then(|g| g.stop.get()) {
@@ -803,9 +809,29 @@ impl Menu {
 
     /// Runs the movie for `dt` and finishes pending loads (font imports).
     pub fn advance(&mut self, dt: Duration) {
-        self.pool.run_until_stalled();
+        self.run_loads();
         self.run(|p| p.tick(FloatDuration::from_std(dt)));
-        self.pool.run_until_stalled();
+        self.run_loads();
+    }
+
+    /// Finishes pending loads, which run their scripts as they finish
+    /// (`MovieClipLoader.onLoadInit`, `LoadVars.onData`, `XML.onLoad`).
+    fn run_loads(&mut self) {
+        self.outside_a_call(|m| m.pool.run_until_stalled());
+    }
+
+    /// Runs `f`, which may run scripts the game did not call
+    /// (load callbacks, `Stage.onResize`). Under a budget it is a call of
+    /// its own, so the budget is whole and the heap is measured from its
+    /// start, not from the last call's. A base game's menu runs it as it
+    /// is: what it does besides scripts (parsing the movies it imports,
+    /// resizing the target) is not held to the scripts' time limit.
+    fn outside_a_call(&mut self, f: impl FnOnce(&mut Menu)) {
+        if self.guard.is_some() {
+            self.call(f);
+        } else {
+            f(self);
+        }
     }
 
     /// Draws the current frame through the renderer, when anything
@@ -826,10 +852,13 @@ impl Menu {
     /// Resizes the viewport (window pixels).
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = (width, height);
-        self.player().set_viewport_dimensions(ViewportDimensions {
-            width,
-            height,
-            scale_factor: 1.0,
+        // A movie in `noScale` hears `Stage.onResize` here.
+        self.outside_a_call(|m| {
+            m.player().set_viewport_dimensions(ViewportDimensions {
+                width,
+                height,
+                scale_factor: 1.0,
+            })
         });
         self.update_stage_rects();
     }
@@ -1112,7 +1141,19 @@ mod tests {
 
     /// `movie` loaded headless as a mod's menu, under `budget`.
     fn budgeted(movie: Vec<u8>, budget: ScriptBudget) -> Result<Menu, UiError> {
-        let assets = UiAssets::new(|_| None);
+        budgeted_with(movie, budget, None)
+    }
+
+    /// [`budgeted`], with `file` (path, bytes) in the menu's assets.
+    fn budgeted_with(
+        movie: Vec<u8>,
+        budget: ScriptBudget,
+        file: Option<(&'static str, Vec<u8>)>,
+    ) -> Result<Menu, UiError> {
+        let assets = UiAssets::new(move |p| match &file {
+            Some((path, bytes)) if p == *path => Some(bytes.clone()),
+            _ => None,
+        });
         let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
             width: 640,
             height: 480,
@@ -1212,6 +1253,125 @@ mod tests {
             "{peaks:?}"
         );
         assert!(peaks.heap < (8 << 20), "{peaks:?}");
+    }
+
+    const CALL_METHOD: u8 = 0x52;
+    const NEW_OBJECT: u8 = 0x40;
+
+    /// A mod's menu with `_root.startLoad = function () { … }`, which
+    /// loads `interface/data.txt` through a `LoadVars` whose `onData`
+    /// runs `on_data` (the text in `s`): the callback runs when the load
+    /// finishes, in [`Menu::advance`], outside any call of the game's.
+    fn loading_menu(on_data: &Asm) -> Menu {
+        // _root.lv = new LoadVars();
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("lv")
+            .push_int(0)
+            .push_str("LoadVars")
+            .op(NEW_OBJECT)
+            .op(SET_MEMBER);
+        // _root.lv.onData = function (s) { on_data };
+        code.var("_root")
+            .push_str("lv")
+            .op(GET_MEMBER)
+            .push_str("onData")
+            .function(&["s"], &on_data.0)
+            .op(SET_MEMBER);
+        // _root.startLoad = function () { _root.lv.load("data.txt"); };
+        let mut start = Asm::default();
+        start
+            .push_str("data.txt")
+            .push_int(1)
+            .var("_root")
+            .push_str("lv")
+            .op(GET_MEMBER)
+            .push_str("load")
+            .op(CALL_METHOD)
+            .op(crate::runaway::POP);
+        crate::runaway::define(&mut code, "startLoad", &start);
+        budgeted_with(
+            crate::runaway::movie(&code),
+            BUDGET,
+            Some(("interface/data.txt", b"a=1".to_vec())),
+        )
+        .expect("load")
+    }
+
+    /// Holds `bytes` on the test's thread, as the game's main thread holds
+    /// what it loads between two calls into a menu.
+    fn hold(bytes: usize) -> Vec<u8> {
+        std::hint::black_box(vec![1u8; bytes])
+    }
+
+    #[test]
+    fn a_load_callback_is_not_charged_for_what_the_game_allocated_since_the_last_call() {
+        // _root.got = s;
+        let mut on_data = Asm::default();
+        on_data.var("_root").push_str("got").var("s").op(SET_MEMBER);
+        let mut m = loading_menu(&on_data);
+        m.invoke("_root.startLoad", &[]);
+        let held = hold(2 * BUDGET.heap as usize);
+        for _ in 0..3 {
+            m.advance(Duration::from_millis(16));
+        }
+        drop(held);
+        assert_eq!(m.stopped(), None);
+        assert_eq!(m.get("_root.got"), Value::String("a=1".into()));
+    }
+
+    #[test]
+    fn a_load_callback_gets_no_headroom_from_what_the_game_freed_since_the_last_call() {
+        let held = hold(2 * BUDGET.heap as usize);
+        let mut m = loading_menu(&crate::runaway::hoard());
+        m.invoke("_root.startLoad", &[]);
+        drop(held);
+        heap::reset_peak();
+        let base = heap::thread_net().expect("CountingAlloc in tests");
+        for _ in 0..3 {
+            m.advance(Duration::from_millis(16));
+        }
+        assert!(
+            matches!(m.stopped(), Some(ScriptStop::Heap(_))),
+            "{:?}",
+            m.stopped()
+        );
+        let peak = heap::thread_peak().unwrap() - base;
+        let cap = BUDGET.heap as i64;
+        assert!(peak < cap + (4 << 20), "peak {} MiB", peak >> 20);
+    }
+
+    #[test]
+    fn stage_on_resize_is_not_charged_for_what_the_game_allocated_since_the_last_call() {
+        // Stage.scaleMode = "noScale"; (only then does the stage resize)
+        // Stage.addListener({onResize: function () { _root.resized = true; }});
+        let mut on_resize = Asm::default();
+        on_resize
+            .var("_root")
+            .push_str("resized")
+            .push_bool(true)
+            .op(SET_MEMBER);
+        let mut code = Asm::default();
+        code.var("Stage")
+            .push_str("scaleMode")
+            .push_str("noScale")
+            .op(SET_MEMBER);
+        code.push_str("onResize")
+            .function(&[], &on_resize.0)
+            .push_int(1)
+            .op(crate::runaway::INIT_OBJECT)
+            .push_int(1)
+            .var("Stage")
+            .push_str("addListener")
+            .op(CALL_METHOD)
+            .op(crate::runaway::POP);
+        let mut m = budgeted(crate::runaway::movie(&code), BUDGET).expect("load");
+        m.invoke("Math.max", &[]);
+        let held = hold(2 * BUDGET.heap as usize);
+        m.resize(800, 600);
+        drop(held);
+        assert_eq!(m.stopped(), None);
+        assert_eq!(m.get("_root.resized"), Value::Bool(true));
     }
 
     #[test]

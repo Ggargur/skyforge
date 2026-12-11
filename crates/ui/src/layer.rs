@@ -106,8 +106,20 @@ impl Swap for Hud {
         Hud::menu(self)
     }
     fn swap(&mut self, menu: Menu) {
-        // The HUD's state comes from the game every frame.
+        // The HUD's state comes from the game every frame; its mode (the
+        // crafting menu's) is the layer's, so it stays.
+        let mode = self.mode();
         *self = Hud::new(menu);
+        self.set_mode(mode);
+    }
+}
+
+impl Swap for CraftingMenu {
+    fn menu(&self) -> &Menu {
+        CraftingMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
     }
 }
 
@@ -170,7 +182,7 @@ struct Slot<T> {
     item: T,
     texture: Option<UiTexture>,
     origin: MenuOrigin,
-    /// The base game's movie had a script stopped (warned once).
+    /// Its script was stopped and that was dealt with (warned once).
     warned: bool,
 }
 
@@ -503,6 +515,7 @@ impl UiLayer {
             status(CONTAINER, &self.container),
             status(BARTER, &self.barter),
             status(LOCKPICKING, &self.lockpicking),
+            status(CRAFTING, &self.crafting),
             status(BOOK_BAR, &self.book),
         ]
         .into_iter()
@@ -873,22 +886,44 @@ impl UiLayer {
         let mut lockpicking = self.lockpicking.take();
         self.swap_if_stopped(&mut lockpicking, LOCKPICKING);
         self.lockpicking = lockpicking;
+        let mut crafting = self.crafting.take();
+        self.swap_if_stopped(&mut crafting, CRAFTING);
+        self.crafting = crafting;
         let mut book = self.book.take();
         self.swap_if_stopped(&mut book, BOOK_BAR);
         self.book = book;
     }
 
-    /// [`UiLayer::check_overruns`] for one slot (taken out of the layer).
+    /// [`UiLayer::check_overruns`] for one slot (taken out of the layer):
+    /// a mod's movie whose script was stopped is swapped for the base
+    /// game's. The base game's own is only warned about, once, and so is
+    /// a mod's when the base game's does not load (nothing to swap to).
     fn swap_if_stopped<T: Swap>(&self, slot: &mut Option<Slot<T>>, path: &str) {
         let Some(s) = slot.as_mut() else {
             return;
         };
-        if stopped(path, s.item.menu(), s.origin, &mut s.warned)
-            && let Some((menu, texture, origin)) = self.open_base(path)
-        {
-            s.item.swap(menu);
-            s.texture = texture;
-            s.origin = origin;
+        let Some(why) = s.item.menu().stopped() else {
+            return;
+        };
+        if s.warned {
+            return;
+        }
+        s.warned = true;
+        if s.origin == MenuOrigin::Base {
+            eprintln!("ui: a script in {path} {why}; stopped");
+            return;
+        }
+        match self.open_base(path) {
+            Some((menu, texture, origin)) => {
+                eprintln!("ui: a script in the mod's {path} {why}; stopped, using the base game's");
+                s.item.swap(menu);
+                s.texture = texture;
+                s.origin = origin;
+                s.warned = false;
+            }
+            None => eprintln!(
+                "ui: a script in the mod's {path} {why}; stopped, with nothing to swap to"
+            ),
         }
     }
 
@@ -980,28 +1015,6 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     order
 }
 
-/// Whether `menu` (from `origin`) must be swapped for the base game's:
-/// a mod's movie whose script was stopped. The base game's own is only
-/// warned about, once.
-fn stopped(path: &str, menu: &Menu, origin: MenuOrigin, warned: &mut bool) -> bool {
-    let Some(why) = menu.stopped() else {
-        return false;
-    };
-    match origin {
-        MenuOrigin::Mod => {
-            eprintln!("ui: a script in the mod's {path} {why}; stopped, using the base game's");
-            true
-        }
-        MenuOrigin::Base => {
-            if !*warned {
-                eprintln!("ui: a script in {path} {why}; stopped");
-                *warned = true;
-            }
-            false
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1032,7 +1045,8 @@ mod tests {
     /// The base game's movies for both menus; `mods` replaces some.
     fn assets(mods: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> Arc<UiAssets> {
         let base = |p: &str| {
-            (p == HUD || p == MESSAGE_BOX || p == DIALOGUE || p == INVENTORY || p == CONTAINER)
+            [HUD, MESSAGE_BOX, DIALOGUE, INVENTORY, CONTAINER, CRAFTING]
+                .contains(&p)
                 .then(empty_movie)
         };
         UiAssets::with_vanilla(move |p| mods(p).or_else(|| base(p)), base)
@@ -1261,6 +1275,85 @@ mod tests {
         let menu = l.item_menu(ItemMenuKind::Container).unwrap();
         assert!(menu.is_open());
         assert_eq!(menu.items(), &items[..]);
+    }
+
+    /// `<object> = {<method>: function () { for (;;) {} }}`: a movie
+    /// whose `object.method` never returns once the game calls it.
+    fn spinning(object: &str, method: &str) -> Vec<u8> {
+        let (parent, name) = object.rsplit_once('.').expect("_root.X");
+        let mut code = Asm::default();
+        code.var(parent)
+            .push_str(name)
+            .push_str(method)
+            .function(&[], &crate::runaway::spin().0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        movie(&code)
+    }
+
+    fn origin_of(l: &UiLayer, path: &str) -> Option<MenuOrigin> {
+        l.statuses()
+            .into_iter()
+            .find(|s| s.path == path)
+            .map(|s| s.origin)
+    }
+
+    #[test]
+    fn an_open_crafting_menu_opens_again_on_the_base_games_movie() {
+        use crate::crafting_menu::{CraftingItem, CraftingKind, CraftingView};
+        use crate::item_menu::ItemKind;
+        // The mod's crafting menu spins once opened.
+        let spin = spinning("_root.Menu", "Initialize");
+        let a = assets(move |p| (p == CRAFTING).then(|| spin.clone()));
+        let mut l = layer(a, true);
+        assert_eq!(origin_of(&l, CRAFTING), Some(MenuOrigin::Mod));
+        let view = CraftingView {
+            title: "Smithing".into(),
+            items: vec![CraftingItem {
+                id: 7,
+                name: "Iron Dagger".into(),
+                count: 1,
+                kind: ItemKind::Weapon,
+                filter: 1,
+                enabled: true,
+                chosen: false,
+                card: Default::default(),
+                requirements: Vec::new(),
+                extra: Default::default(),
+            }],
+            ..Default::default()
+        };
+        l.crafting()
+            .expect("crafting menu")
+            .open(CraftingKind::Smithing, view.clone());
+        assert!(l.crafting().unwrap().menu().overran());
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(origin_of(&l, CRAFTING), Some(MenuOrigin::Base));
+        let c = l.crafting().unwrap();
+        assert!(!c.menu().overran());
+        assert!(c.is_open());
+        assert_eq!(c.kind(), CraftingKind::Smithing);
+        assert_eq!(c.items(), &view.items[..]);
+        assert!(l.crafting_open());
+    }
+
+    #[test]
+    fn a_swapped_hud_keeps_its_mode() {
+        // The mod's HUD spins on its first update, under the crafting menu.
+        let spin = spinning("_root.HUDMovieBaseInstance", "SetCompassAngle");
+        let a = assets(move |p| (p == HUD).then(|| spin.clone()));
+        let mut l = layer(a, true);
+        assert_eq!(l.origins().0, Some(MenuOrigin::Mod));
+        l.crafting().expect("crafting menu").open(
+            crate::crafting_menu::CraftingKind::Construct,
+            Default::default(),
+        );
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(l.origins().0, Some(MenuOrigin::Base));
+        let h = l.hud().unwrap();
+        assert!(!h.menu().overran());
+        assert_eq!(h.mode(), Some(HUD_CRAFTING_MODE));
     }
 
     #[test]

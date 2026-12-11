@@ -203,6 +203,23 @@ impl CraftingMenu {
         }
     }
 
+    /// Runs on `menu` instead (another movie of the same menu); an open
+    /// menu opens again on it for the same bench, with its items and the
+    /// card's result. Returns the old movie.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        self.initialized = false;
+        if self.open {
+            let result = self.result.take();
+            let view = std::mem::take(&mut self.view);
+            self.open(self.kind, view);
+            if result.is_some() {
+                self.show_result(result);
+            }
+        }
+        old
+    }
+
     pub fn menu(&self) -> &Menu {
         &self.menu
     }

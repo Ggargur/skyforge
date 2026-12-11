@@ -15,7 +15,8 @@ wgpu = "30.0.2"
 # Ruffle is not on crates.io: pinned to the nightly-2026-12-07 tag
 # (a13674d2, which uses our wgpu 30.0.2) plus one commit of ours,
 # `Player::set_script_guard` (a check run before every script action, see
-# docs/ui.md#modded-menus), on the `skyforge/script-guard` branch of a fork.
+# docs/ui.md#modded-menus), on the `skyforge/script-guard` branch of a fork
+# and tagged `skyforge-script-guard-1` there, so the rev outlives the branch.
 # MIT OR Apache-2.0, as upstream.
 ruffle_core = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e", default-features = false }
 ruffle_render = { git = "https://github.com/Ggargur/ruffle", rev = "a6273f28a6d6daaec3b9c2c8c485a5abac311c0e" }

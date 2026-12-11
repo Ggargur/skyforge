@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sky_ui::{
-    DialogueTopic, HudState, ItemCard, ItemKind, ItemMenuKind, LockInfo, MenuItem, MenuOrigin,
-    PlayerInfo, ScriptBudget, UiAssets, UiKey, UiLayer, UiOptions,
+    CraftingCategory, CraftingItem, CraftingKind, CraftingView, DialogueTopic, HudState, ItemCard,
+    ItemKind, ItemMenuKind, LockInfo, MenuItem, MenuOrigin, PlayerInfo, Requirement, ScriptBudget,
+    UiAssets, UiKey, UiLayer, UiOptions,
 };
 use sky_vfs::Vfs;
 
@@ -75,6 +76,62 @@ fn items(n: u64) -> Vec<MenuItem> {
             },
         })
         .collect()
+}
+
+/// A bench's view: `n` items in four categories, each needing two parts.
+fn bench(n: u64) -> CraftingView {
+    let categories = (0..4)
+        .map(|i| CraftingCategory {
+            text: format!("Category {i}"),
+            flag: 1 << i,
+        })
+        .collect();
+    let items = (0..n)
+        .map(|i| CraftingItem {
+            id: i,
+            name: format!("Item {i}"),
+            count: 1,
+            kind: ItemKind::Weapon,
+            filter: 1 << (i % 4),
+            enabled: i % 3 != 0,
+            chosen: false,
+            card: ItemCard {
+                value: 25,
+                weight: 9.0,
+                damage: Some(7.0),
+                ..Default::default()
+            },
+            requirements: vec![
+                Requirement {
+                    name: "Iron Ingot".into(),
+                    needed: 1,
+                    have: 3,
+                },
+                Requirement {
+                    name: "Leather Strips".into(),
+                    needed: 1,
+                    have: 2,
+                },
+            ],
+            extra: Default::default(),
+        })
+        .collect();
+    CraftingView {
+        title: "Crafting".into(),
+        description: "Choose an item to create".into(),
+        categories,
+        items,
+        buttons: [
+            "Create".into(),
+            "Exit".into(),
+            String::new(),
+            "Craft".into(),
+        ],
+        can_craft: true,
+        requirements_title: "Requirements".into(),
+        skill: Some(("Smithing".into(), 15, 40.0)),
+        ..Default::default()
+    }
 }
 
 fn run(l: &mut UiLayer, frames: usize, state: &HudState) {
@@ -181,6 +238,31 @@ fn the_base_games_menus_run_as_mods_are_never_stopped_by_the_budget() {
     l.lockpicking().expect("lockpicking").open(&lock);
     run(&mut l, 30, &state);
     l.lockpicking().unwrap().close();
+    // The crafting menu at every bench, the HUD in its crafting mode.
+    let view = bench(200);
+    for kind in [
+        CraftingKind::Construct,
+        CraftingKind::Smithing,
+        CraftingKind::Enchanting,
+        CraftingKind::Alchemy,
+    ] {
+        l.crafting()
+            .expect("crafting menu")
+            .open(kind, view.clone());
+        run(&mut l, 30, &state);
+        for key in [UiKey::Down, UiKey::Enter, UiKey::Down, UiKey::Down] {
+            l.key(key, true);
+            l.key(key, false);
+            run(&mut l, 5, &state);
+        }
+        l.notify("Iron Dagger created");
+        let mut fewer = view.clone();
+        fewer.items.truncate(150);
+        l.crafting().unwrap().update_view(fewer);
+        run(&mut l, 10, &state);
+        l.crafting().unwrap().close();
+        run(&mut l, 10, &state);
+    }
     if l.open_book("<p>A page.</p>", false, Some(false)).is_some() {
         run(&mut l, 30, &state);
         l.close_book();
