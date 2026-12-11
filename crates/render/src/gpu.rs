@@ -128,6 +128,8 @@ struct GpuTexture {
     /// The texture itself, for one written in place
     /// ([`Renderer::write_rgba_texture`]).
     texture: wgpu::Texture,
+    /// 2D or cube.
+    dimension: wgpu::TextureViewDimension,
 }
 
 struct Fallbacks {
@@ -138,6 +140,8 @@ struct Fallbacks {
     blank_detail: wgpu::TextureView,
     flat_normal: wgpu::TextureView,
     black: wgpu::TextureView,
+    /// No reflection (a cube map not loaded yet, or none).
+    black_cube: wgpu::TextureView,
 }
 
 /// Owns pipelines and uploaded resources; draws [`FramePlan`]s.
@@ -214,6 +218,39 @@ fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> w
         },
     );
     tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// A 1×1 cube map of one colour.
+fn solid_cube(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 6,
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fallback cube"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        tex.as_image_copy(),
+        &rgba.repeat(6),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        size,
+    );
+    tex.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::Cube),
+        ..wgpu::TextureViewDescriptor::default()
+    })
 }
 
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -446,12 +483,19 @@ impl SkinnedPass {
 }
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    texture_entry_of(binding, wgpu::TextureViewDimension::D2)
+}
+
+fn texture_entry_of(
+    binding: u32,
+    view_dimension: wgpu::TextureViewDimension,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
+            view_dimension,
             multisampled: false,
         },
         count: None,
@@ -486,6 +530,9 @@ impl Renderer {
                 texture_entry(3),
                 texture_entry(5),
                 texture_entry(6),
+                texture_entry_of(7, wgpu::TextureViewDimension::Cube),
+                texture_entry(8),
+                texture_entry(9),
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -519,6 +566,7 @@ impl Renderer {
             blank_detail: solid_texture(&device, &queue, DETAIL_FALLBACK),
             flat_normal: solid_texture(&device, &queue, [128, 128, 255, 255]),
             black: solid_texture(&device, &queue, [0, 0, 0, 255]),
+            black_cube: solid_cube(&device, &queue, [0, 0, 0, 255]),
         };
         let terrain = terrain::TerrainPass::new(&device, &frame_layout);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
@@ -635,16 +683,24 @@ impl Renderer {
 
     /// Uploads every level of a texture under its (normalised) path and
     /// returns the bytes written.
+    ///
+    /// Block-compressed textures are decoded to RGBA8 first when the
+    /// adapter cannot sample BC formats (see [`TextureUpload::decompressed`]).
     pub fn upload_texture(&mut self, path: &str, up: &TextureUpload) -> Result<u64> {
-        if up.format.is_compressed() && !self.bc_supported {
-            return Err(RenderError::Gpu(
-                "adapter lacks BC texture compression".into(),
-            ));
-        }
-        if up.view_dimension != wgpu::TextureViewDimension::D2 {
-            // Cubemaps/arrays/volumes are not bound by this first pass.
+        let decoded;
+        let up = if up.format.is_compressed() && !self.bc_supported {
+            decoded = up.decompressed()?;
+            &decoded
+        } else {
+            up
+        };
+        if !matches!(
+            up.view_dimension,
+            wgpu::TextureViewDimension::D2 | wgpu::TextureViewDimension::Cube
+        ) {
+            // Arrays and volumes are not bound by any material.
             return Err(RenderError::UnsupportedTexture(format!(
-                "{path}: {:?} views are not bound yet",
+                "{path}: {:?} views are not bound",
                 up.view_dimension
             )));
         }
@@ -669,6 +725,7 @@ impl Renderer {
         let view = |format| {
             tex.create_view(&wgpu::TextureViewDescriptor {
                 format: Some(format),
+                dimension: Some(up.view_dimension),
                 ..wgpu::TextureViewDescriptor::default()
             })
         };
@@ -676,6 +733,7 @@ impl Renderer {
             color: view(up.color_format(self.space)),
             data: view(up.linear_format()),
             texture: tex.clone(),
+            dimension: up.view_dimension,
         };
         self.textures.insert(path.to_owned(), Arc::new(views));
         Ok(up.byte_len() as u64)
@@ -771,17 +829,26 @@ impl Renderer {
     ) -> (wgpu::BindGroup, bool) {
         let sampler = self.sampler(m.clamp);
         let mut complete = true;
-        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, color: bool| match path
-        {
-            Some(p) => match self.textures.get(p) {
-                Some(v) if color => v.color.clone(),
-                Some(v) => v.data.clone(),
-                None => {
-                    complete = false;
-                    fallback.clone()
-                }
-            },
-            None => fallback.clone(),
+        // A texture of the wrong kind (a 2D map where a cube belongs)
+        // binds the fallback for good.
+        let mut pick_of =
+            |path: &Option<String>,
+             fallback: &wgpu::TextureView,
+             color: bool,
+             dimension: wgpu::TextureViewDimension| match path {
+                Some(p) => match self.textures.get(p) {
+                    Some(v) if v.dimension != dimension => fallback.clone(),
+                    Some(v) if color => v.color.clone(),
+                    Some(v) => v.data.clone(),
+                    None => {
+                        complete = false;
+                        fallback.clone()
+                    }
+                },
+                None => fallback.clone(),
+            };
+        let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, color: bool| {
+            pick_of(path, fallback, color, wgpu::TextureViewDimension::D2)
         };
         let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white, true);
         let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal, false);
@@ -799,6 +866,23 @@ impl Renderer {
             &m.face_detail_texture().map(str::to_owned),
             &self.fallbacks.blank_detail,
             false,
+        );
+        let env = m.env_map();
+        let env_mask = pick(
+            &env.and_then(|(_, mask)| mask).map(str::to_owned),
+            &self.fallbacks.white,
+            false,
+        );
+        let height = pick(
+            &m.height_texture().map(str::to_owned),
+            &self.fallbacks.grey,
+            false,
+        );
+        let cube = pick_of(
+            &env.map(|(cube, _)| cube.to_owned()),
+            &self.fallbacks.black_cube,
+            true,
+            wgpu::TextureViewDimension::Cube,
         );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
@@ -831,6 +915,18 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&detail),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&cube),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&env_mask),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&height),
                 },
             ],
         });
@@ -1379,8 +1475,28 @@ mod tests {
             ("SPEC_MAP", f::SPEC_MAP),
             ("FACE_TINT", f::FACE_TINT),
             ("SKIN_TINT", f::SKIN_TINT),
+            ("FACE_DETAIL", f::FACE_DETAIL),
+            ("BLENDED", f::BLENDED),
+            ("EXTERNAL_EMITTANCE", f::EXTERNAL_EMITTANCE),
+            ("ENV_MAP", f::ENV_MAP),
+            ("ENV_MASK", f::ENV_MASK),
+            ("PARALLAX", f::PARALLAX),
+            ("PARALLAX_OCCLUSION", f::PARALLAX_OCCLUSION),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
+            assert!(SHADER.contains(&decl), "missing `{decl}`");
+        }
+    }
+
+    #[test]
+    fn shader_float_constants_match_rust() {
+        use crate::material as m;
+        for (name, v) in [
+            ("PARALLAX_SCALE", m::PARALLAX_SCALE),
+            ("PARALLAX_BIAS", m::PARALLAX_BIAS),
+            ("ALPHA_MIP_SCALE", m::ALPHA_MIP_SCALE),
+        ] {
+            let decl = format!("const {name}: f32 = {v:?};");
             assert!(SHADER.contains(&decl), "missing `{decl}`");
         }
     }

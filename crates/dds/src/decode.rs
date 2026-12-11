@@ -26,7 +26,10 @@ impl Dds<'_> {
     }
 }
 
-fn decode_surface(format: Format, w: u32, h: u32, src: &[u8]) -> Result<Vec<u8>> {
+/// Decodes one tightly packed `w`×`h` surface of `format` (block rows of
+/// whole blocks for compressed formats) to RGBA8, with the channel
+/// conventions of [`Dds::decode_rgba8`].
+pub fn decode_surface(format: Format, w: u32, h: u32, src: &[u8]) -> Result<Vec<u8>> {
     let (w, h) = (w as usize, h as usize);
     let need = format.surface_size(w as u32, h as u32);
     if (src.len() as u64) < need {

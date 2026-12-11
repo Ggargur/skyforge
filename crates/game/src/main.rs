@@ -1002,7 +1002,7 @@ impl App {
         surface.configure(&gpu.device, &config);
         let renderer = Renderer::new(&gpu, view_format, self.space);
         if !renderer.bc_supported {
-            eprintln!("warning: adapter lacks BC textures; meshes will be untextured");
+            eprintln!("warning: adapter lacks BC textures; decoding them on the CPU");
         }
         self.gfx = Some(Gfx {
             window,
