@@ -319,9 +319,59 @@ over the Whiterun plains went from 3.4 to 2.1 ms with trees on.
 Not done: large references (`uLargeRefLODGridSize`), fades between LOD and
 the loaded cells, and a run against real DynDOLOD output (#160).
 
+## Materials
+
+Lit shapes (`BSLightingShaderProperty`) are drawn by one shader; the
+shader type picks the technique, as in the original, and the flags and
+texture slots feed it (slot names from nif.xml's `BSShaderTextureSet`).
+
+**Environment maps.** The `EnvironmentMap` (1) and `EyeEnvmap` (16) types
+reflect the cube map of slot 4: the view direction reflected about the
+shading normal, in world space with Z up, scaled by the type's strength
+(the envmap scale, or the eye cube map scale) and masked by slot 5's red
+channel. Without a mask the normal map's alpha (the specular mask) masks
+it, as NifSkope does. The reflection is added to the lit colour.
+Unverified against the original: the additive blend, the fallback mask,
+and the Z-up lookup (vanilla's `quicksky_e` holds its sky on the +Z face,
+which fits it). The `Environment_Mapping` flag alone picks nothing: around
+Whiterun every type-1 shape has it and no other shape does. The eye type's
+reflection centres are not used (#194).
+
+**Parallax.** The `Parallax` (3) type moves the texture coordinates along
+the tangent-space view direction by `height × 0.08 − 0.04`, one sample of
+slot 3's height map (the classic offset parallax; the constants are
+unverified). `ParallaxOcc` (7) marches the height field instead, in up to
+its `max passes` steps (4 to 32), its depth scaled by its `scale`.
+Vanilla barely uses either: 11 shapes in 10 meshes have the parallax type
+(Markarth's Dwemer buildings and two rune effects), none the occlusion
+type, and none near Whiterun. `MultiLayerParallax` (11, 683 shapes: frost
+atronachs, Riften's glass, ice) is not drawn as such (#194).
+
+**Census.** `materials_real` counts the lit shapes the references around
+Whiterun place (the cells `textures_real` checks, with the Creation Club
+plugins): Default 5960 unique shapes (43 563 placed), EnvironmentMap 231
+(3087), GlowShader 97 (365), SparkleSnow 3 (5). 230 of the 231 environment
+shapes name a cube map (26 different ones, all six-face cubes); 138 have a
+mask. The steel weapons in Warmaiden's, Irileth's armour, glass, glazed
+pottery and Markarth's Dwemer metal (golden only with its reflection;
+before, its panels were nearly black) are such shapes.
+
+**BC fallback.** On an adapter without `TEXTURE_COMPRESSION_BC` the
+texture loaders decode BC1 to BC7 to RGBA8 on the worker threads
+(`TextureUpload::decompressed`), with the same channels the shaders read
+(BC4 as grey, BC5 as red and green). Uploads still compressed (a texture
+asked for before the renderer was known) are decoded at upload. It costs
+four to eight times the memory of the compressed texture.
+
+**Alpha-tested coverage at distance.** Mips average the alpha of foliage
+cards toward the test threshold, so trees, plants and grass thinned out
+and vanished with distance. The lighting and grass shaders raise the alpha
+of a minified texture by `1 + mip × 0.25` before the test, as the tree LOD
+shader already did. Unverified: the factor was set by eye.
+
 ## Not done in the renderer
 
-Environment maps, parallax, a fallback for missing BC support (#17);
+Multilayer parallax and the eye type's reflection centres (#194);
 screen-space refraction (#40); effect shaders and particles (hidden by
 default; `--draw-effects` shows them as plain geometry).
 
@@ -337,4 +387,6 @@ cargo test -p sky-game --release --test lod_real -- --ignored --nocapture
 cargo test -p sky-game --release --test placement_real -- --ignored --nocapture
 cargo test -p sky-game --release --test models_real -- --ignored --nocapture
 cargo test -p sky-game --release --test textures_real -- --ignored --nocapture
+cargo test -p sky-game --release --test materials_real -- --ignored --nocapture
+cargo test -p sky-render --release --test materials_gpu -- --ignored --nocapture
 ```
