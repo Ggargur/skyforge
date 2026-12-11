@@ -388,7 +388,16 @@ pub struct LiveAi {
     detours: HashMap<GlobalFormId, Vec3>,
     /// For detour points.
     rng: sky_ai::Rng,
+    /// Corpses whose severed head a save made again, to be drawn
+    /// beheaded, and the frames left to wait for them to be drawn.
+    heads_restored: Vec<(GlobalFormId, u32)>,
 }
+
+/// Frames a corpse whose head a save made again is waited for to be
+/// drawn (its head is cut off it in the scene then).
+const HEAD_RESTORE_FRAMES: u32 = 600;
+/// Corpses waited for at most ([`HEAD_RESTORE_FRAMES`]).
+const MAX_HEADS_RESTORED: usize = 256;
 
 /// An actor waiting (for a door, or for a way in) since `since`, for
 /// `package`, last seen waiting at `seen` (all real seconds of
@@ -660,7 +669,38 @@ impl LiveAi {
             trips: HashMap::new(),
             detours: HashMap::new(),
             rng: sky_ai::Rng::new(0x5eed_1ea5),
+            heads_restored: Vec::new(),
         })
+    }
+
+    /// What each running actor's AI is doing, for a save (see
+    /// [`sky_ai::ActorMemory`]).
+    pub fn memories(&self) -> Vec<sky_ai::ActorMemory> {
+        self.driver.ai.memories()
+    }
+
+    /// A save was loaded: everything the AI knew of the game left behind
+    /// goes (cells, actors, who is away, trips and waits), so the cells
+    /// shown are read again over the new runtime, and each actor takes
+    /// what it was doing in the save (`memories`) as it is added.
+    pub fn loaded(&mut self, memories: Vec<sky_ai::ActorMemory>) {
+        self.driver.reset(memories);
+        self.held.clear();
+        self.active.clear();
+        self.pending.clear();
+        self.cell_actors.clear();
+        self.known.clear();
+        self.away.clear();
+        self.visiting.clear();
+        self.written.clear();
+        self.ways_for = None;
+        self.toward_for = None;
+        self.cursor = None;
+        self.dirty = true;
+        self.leave_waits.clear();
+        self.arrive_waits.clear();
+        self.trips.clear();
+        self.detours.clear();
     }
 
     /// Has `host` hold back the actors of the cells that load until the
@@ -779,6 +819,7 @@ impl LiveAi {
         for id in self.driver.combat.take_decapitated() {
             self.behead(id, host.as_deref_mut(), scene, collision.as_deref_mut());
         }
+        self.restore_heads(host.as_deref_mut(), scene, collision);
         // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
             if a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
@@ -825,6 +866,40 @@ impl LiveAi {
             .with_z(0.0)
             .normalize_or_zero();
         world.add_head(id.0, at, away * HEAD_THROW.0 + Vec3::Z * HEAD_THROW.1);
+    }
+
+    /// Draws beheaded the corpses whose head a save made again (see
+    /// [`CollisionWorld::take_restored_heads`]): the host draws each
+    /// without its head and the scene cuts it off, once each is drawn;
+    /// the body there already moves it ([`crate::physics::Rig`]).
+    fn restore_heads(
+        &mut self,
+        mut host: Option<&mut ScriptHost>,
+        scene: &mut dyn SceneSink,
+        collision: Option<&mut CollisionWorld>,
+    ) {
+        if let Some(world) = collision {
+            for key in world.take_restored_heads() {
+                if self.heads_restored.len() < MAX_HEADS_RESTORED {
+                    self.heads_restored
+                        .push((GlobalFormId(key), HEAD_RESTORE_FRAMES));
+                }
+            }
+        }
+        if self.heads_restored.is_empty() {
+            return;
+        }
+        self.heads_restored.retain_mut(|(id, left)| {
+            *left = left.saturating_sub(1);
+            let Some(h) = host.as_deref_mut() else {
+                return false;
+            };
+            if !h.is_beheaded(*id) && !h.behead(*id) {
+                return *left > 0;
+            }
+            let key = crate::adapt::actor_key(*id);
+            scene.sever_head(&key, HEAD_NODE).is_none() && *left > 0
+        });
     }
 
     /// Releases actors the host holds in cells whose read was applied

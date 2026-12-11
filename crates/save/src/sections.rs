@@ -785,6 +785,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         rng,
         next_sound_instance,
         sound_waiting,
+        // Section `SOND`.
+        sound_plays: Vec::new(),
         timers,
         clock_real,
         clock_game,

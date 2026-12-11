@@ -861,6 +861,8 @@ pub struct Shot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoShot {
     Dead,
+    /// Playing a killmove (either side).
+    InKillmove,
     /// No bow or crossbow in hand.
     NoBow,
     /// No ammunition equipped that fits it (none left, too).
@@ -1299,6 +1301,13 @@ impl Combat {
     /// The killmoves playing.
     pub fn killmoves(&self) -> &[killmove::Killmove] {
         &self.killmoves
+    }
+
+    /// The killmove `victim` plays, to change its pairing (tests stand in
+    /// for a paired clip with it).
+    #[doc(hidden)]
+    pub fn killmove_of_mut(&mut self, victim: GlobalFormId) -> Option<&mut killmove::Killmove> {
+        self.killmoves.iter_mut().find(|k| k.victim == victim)
     }
 
     /// Where the killmoves' paired clips put the victim and when it dies
@@ -3038,7 +3047,7 @@ impl Combat {
         let can = self.gear.get(&player).is_some_and(|g| {
             g.ranged.is_none() && (g.weapon.is_some() || g.raised_shield(false).is_some())
         });
-        self.player.blocking = on && can && !rt.is_dead(player);
+        self.player.blocking = on && can && !rt.is_dead(player) && !self.in_killmove(player);
         self.player.blocking
     }
 
@@ -3202,6 +3211,11 @@ impl Combat {
         if let Some(f) = self.fighters.get_mut(&target) {
             f.enter(Phase::Paired);
         }
+        if target == player {
+            // Held by the pair: what the player drew, raised or charged
+            // is let go.
+            self.release_player();
+        }
         Some(node.event)
     }
 
@@ -3261,8 +3275,16 @@ impl Combat {
         }
     }
 
+    /// The player lets go of its draw, its block and what it casts (a
+    /// killmove holds it).
+    fn release_player(&mut self) {
+        self.player.draw = None;
+        self.player.blocking = false;
+        self.drop_player_casts();
+    }
+
     /// Whether `actor` plays a killmove, either side.
-    fn in_killmove(&self, actor: GlobalFormId) -> bool {
+    pub(crate) fn in_killmove(&self, actor: GlobalFormId) -> bool {
         self.killmoves
             .iter()
             .any(|k| k.attacker == actor || k.victim == actor)
@@ -3323,9 +3345,20 @@ impl Combat {
                 && !gone
                 && k.pairing.decapitate_at.is_some_and(|t| k.timer >= t)
             {
-                k.beheaded = true;
-                if self.decapitated.len() < MAX_BLOWS {
-                    self.decapitated.push(k.victim);
+                // A victim that can no longer die (made essential since
+                // the pair began) keeps its head.
+                let by_player = k.attacker == player.0;
+                if may_be_killed(
+                    rt.is_essential(k.victim),
+                    rt.is_protected(k.victim),
+                    by_player,
+                ) {
+                    k.beheaded = true;
+                    if self.decapitated.len() < MAX_BLOWS {
+                        self.decapitated.push(k.victim);
+                    }
+                } else {
+                    k.decapitation = false;
                 }
             }
             if k.timer >= k.pairing.kill_at || gone {
@@ -3348,7 +3381,17 @@ impl Combat {
                     f.enter(Phase::Ready);
                 }
             }
-            if rt.is_dead(k.attacker) || rt.is_dead(k.victim) {
+            if rt.is_dead(k.victim) {
+                continue;
+            }
+            let killer_there = !rt.is_dead(k.attacker)
+                && (k.attacker == player.0 || Self::spot(ai, scales, k.attacker).is_some());
+            if !killer_there {
+                // The killer died (or left) before the blow: a victim
+                // whose head is off dies all the same; the others live.
+                if k.beheaded {
+                    Self::kill_headless(rt, k.victim, k.attacker);
+                }
                 continue;
             }
             let blow = self.apply(
@@ -3372,7 +3415,17 @@ impl Combat {
             {
                 self.decapitated.push(k.victim);
             }
+            // A victim without its head does not walk away.
+            if k.beheaded && blow.outcome != HitOutcome::Killed {
+                Self::kill_headless(rt, k.victim, k.attacker);
+            }
         }
+    }
+
+    /// Kills `victim`, whose head `killer`'s killmove cut off, even if it
+    /// was made essential since: no actor lives without its head.
+    fn kill_headless(rt: &mut Runtime, victim: GlobalFormId, killer: GlobalFormId) {
+        rt.kill_outright(victim, Some(killer));
     }
 
     /// The nearest living running actor within `reach` in front of the
@@ -3408,6 +3461,7 @@ impl Combat {
         let cost = self.config.bash.stamina;
         if rt.is_dead(player)
             || self.shooting(player)
+            || self.in_killmove(player)
             || rt.actor_value(player, "stamina").unwrap_or(0.0) < cost
         {
             return None;
@@ -3436,6 +3490,9 @@ impl Combat {
         if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
             return Err(NoShot::Dead);
         }
+        if self.in_killmove(player) {
+            return Err(NoShot::InKillmove);
+        }
         let gear = self.gear.get(&player).ok_or(NoShot::NoBow)?;
         if gear.ranged.is_none() {
             return Err(NoShot::NoBow);
@@ -3463,6 +3520,9 @@ impl Combat {
         let held = self.player.draw.take().ok_or(NoShot::NotDrawn)?;
         if rt.is_dead(player) {
             return Err(NoShot::Dead);
+        }
+        if self.in_killmove(player) {
+            return Err(NoShot::InKillmove);
         }
         let gear = self.gear.get(&player).ok_or(NoShot::NoBow)?;
         let bow = gear.ranged.as_ref().ok_or(NoShot::NoBow)?;

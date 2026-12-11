@@ -81,6 +81,8 @@ const PROJ_INSTANT: u16 = 0x04 | 0x08 | 0x10;
 pub enum NoCast {
     Dead,
     Paralyzed,
+    /// Playing a killmove (either side).
+    InKillmove,
     /// Nothing to cast in that hand.
     NoSpell,
     NoMagicka,
@@ -387,6 +389,12 @@ impl Combat {
             .map(|c| c.item.id)
     }
 
+    /// The player stops charging or keeping up its spells (a killmove
+    /// holds it): nothing is cast.
+    pub(crate) fn drop_player_casts(&mut self) {
+        self.spells.player = [None, None];
+    }
+
     /// Summons scripts or spells asked for that the game does not do.
     pub fn summons_ignored(&self) -> u32 {
         self.spells.summons_ignored
@@ -465,6 +473,9 @@ impl Combat {
         }
         if rt.magic_flags(player).paralyzed {
             return Err(NoCast::Paralyzed);
+        }
+        if self.in_killmove(player) {
+            return Err(NoCast::InKillmove);
         }
         if hand > HAND_RIGHT {
             return Err(NoCast::NoSpell);

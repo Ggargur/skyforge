@@ -54,6 +54,10 @@ pub(crate) struct ActorState {
     pub spells: BTreeSet<GlobalFormId>,
     /// Its base's perks, then those added, in order (`perks.rs`).
     pub perks: Vec<GlobalFormId>,
+    /// The perks its records give (`State::base_perks`), kept so that a
+    /// save, which holds only the changes against them, need not read the
+    /// records again.
+    pub base_perks: Arc<[GlobalFormId]>,
 }
 
 #[derive(Default)]
@@ -176,12 +180,14 @@ impl State {
                     Err(_) => (npc.factions.clone(), npc.spells.clone(), Vec::new()),
                 };
             let mut seen = HashSet::new();
+            let perks: Vec<GlobalFormId> = perks.into_iter().filter(|p| seen.insert(*p)).collect();
             self.actors.states.insert(
                 id,
                 ActorState {
                     factions: factions.into_iter().collect(),
                     spells: spells.into_iter().collect(),
-                    perks: perks.into_iter().filter(|p| seen.insert(*p)).collect(),
+                    base_perks: perks.as_slice().into(),
+                    perks,
                 },
             );
         }
@@ -576,6 +582,12 @@ impl State {
         if self.is_protected(actor).unwrap_or(false) && killer != Some(self.player) {
             return false;
         }
+        self.die(actor, killer)
+    }
+
+    /// Kills `actor` whatever its essential and protected flags (its head
+    /// is off): as [`Self::kill`] otherwise. Returns whether it died now.
+    pub fn die(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
         if !self.set_dead(actor, true) {
             return false;
         }

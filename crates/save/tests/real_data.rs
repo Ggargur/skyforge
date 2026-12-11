@@ -212,6 +212,7 @@ fn save_load_and_compare(dir: &Path, world: &Arc<World<'static>>, n: usize, minu
             flying: false,
         }),
         runtime: snap,
+        world: Default::default(),
     };
     let t = Instant::now();
     let bytes = sky_save::write(&save, world.load_order());

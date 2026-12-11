@@ -249,7 +249,14 @@ victim dies at the clip's end, as it does without a trigger; without a paired
 clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
 `pa_2HWKillMoveA` have none in the vanilla project) the old guesses stand in:
 70 units ahead, facing the attacker, dead after 2.5 s. Each actor plays one
-killmove at a time, and the player cannot swing during one.
+killmove at a time. The player, on either side, cannot swing, bash, block,
+draw, loose or cast during one; a draw, block or spell it held when it became
+the victim is let go.
+
+A victim whose head is off dies at the end whatever happens meanwhile: if the
+killer dies first, or the killing blow does not kill (the victim was made
+essential since), it dies all the same. A victim that can no longer die when
+`2_Decapitate` comes (made essential since the pair began) keeps its head.
 
 The player can be the victim too, as in the original (UESP, "Skyrim:
 Combat"): its body is held where the clip puts it, turned as it says, and it
@@ -268,10 +275,15 @@ partitions (the eyes, the mouth) go with the head. The head is cut where it
 is when the clip says, keeps that pose, and falls as a body of its own (a
 ball, thrown away from the attacker).
 
+A save keeps the head with its corpse: the head's ball is saved as one more
+body of the corpse's ragdoll, and when the corpse's ragdoll is made again
+after a load, the head is made where it lay and the corpse is drawn beheaded.
+
 TODO(unverified): both graphs are sent the attacker's event, the victim is
 placed once from the clip's first frame, the head's ball and throw are
-guesses, and a beheading is not saved (the head is back after a reload or
-when the cell is loaded again).
+guesses, and a beheading is lost when its cell is unloaded and loaded again
+(the corpse's ragdoll is too). Whether a helmet goes with the head is not
+checked: partitions on its biped slots (30 to 43) stay with the body (#190).
 
 ## Ragdolls
 
@@ -290,14 +302,15 @@ The killing blow throws the corpse away from the killer:
 vanilla: damage 1 to 40 gives a force of 4 to 12, 10 to 30 for a shot),
 taken as an impulse on an 8 kg body, one body of the ragdoll
 (TODO(unverified): how the engine applies it). A push that lands before the
-ragdoll exists waits for it.
+ragdoll exists waits two seconds for it. A corpse drawn again while it
+falls (beheaded at its death) keeps moving as it was.
 
 A corpse is picked, looted and named where its ragdoll lies: the crosshair's
 ray is cast against the ragdoll's bodies. Only the moving ragdoll's actor is
 posed again: the others keep their palette.
 
-The pose is not saved: after a load the corpse falls again from where the
-actor stood.
+A save keeps each ragdoll's pose (see [Saves](saves.md)): after a load the
+corpse lies as it fell, whatever pose it died in or blow it took.
 
 ## The player's death
 

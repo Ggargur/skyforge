@@ -60,7 +60,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 |---|---|---|
 | Audio | Decoders, mixer, reverb, ambience, weather, music with combat and conditions, footsteps by ground material | Speaker matrices, HRTF, lip sync (#163) |
 | UI | HUD, notifications, message boxes, dialogue, inventory, container and barter menus, interface translations, mods' menus by default under a script budget | Every other menu; CLIK keys and `Message.Show` answers (#177) |
-| Saves | Own format, quicksave, autosave | State not restored yet, hitches (#101) |
+| Saves | Own format, quicksave, autosave; AI procedures, physics, ragdolls and waiting sounds restored; 1 ms load swap | Reading the original's `.ess` (#183), VM snapshot cost and other gaps (#184) |
 
 ## 6. Optimiser and SKSE
 
