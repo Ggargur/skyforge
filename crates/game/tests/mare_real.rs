@@ -26,7 +26,7 @@ use sky_hkx::AnimationContainer;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_records::{Furn, RecordView};
-use sky_render::anim::{PoseScratch, Rig};
+use sky_render::anim::{Layer, PoseScratch, Rig};
 use sky_render::skin::Skeleton;
 use sky_world::World;
 
@@ -211,8 +211,15 @@ fn pelvis(
         .collect();
     let first = Arc::clone(&clips.first().expect("a clip plays").0);
     let rig = Rig::new(&nif, rig, first, "pelvis").expect("rig binds");
-    let layers: Vec<(&AnimationContainer, f32, f32)> =
-        clips.iter().map(|(c, t, w)| (&**c, *t, *w)).collect();
+    let layers: Vec<Layer<'_>> = clips
+        .iter()
+        .map(|(c, t, w)| Layer {
+            clip: c,
+            time: *t,
+            weight: *w,
+            bones: None,
+        })
+        .collect();
     let mut world = Vec::new();
     rig.blend(&nif, &layers, &mut PoseScratch::default(), &mut world);
     let key = sky_game::adapt::actor_key(who);
