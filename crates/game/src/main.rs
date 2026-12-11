@@ -434,6 +434,9 @@ struct Saves {
     load_at: Option<u64>,
     /// `--door-at`.
     door_at: Option<u64>,
+    /// Frames spent showing the references again after a load, and the
+    /// longest script frame among them (logged when done).
+    reshow: Option<(u32, Duration)>,
 }
 
 /// A save captured while another was being written.
@@ -2308,6 +2311,8 @@ impl App {
             player: self.camera.position,
             yaw: self.camera.yaw,
         };
+        let reshowing = sc.host.reshow_pending() > 0;
+        let t = Instant::now();
         sc.host.frame(
             &mut PhysicsSink {
                 scene,
@@ -2315,6 +2320,18 @@ impl App {
             },
             &input,
         );
+        if reshowing {
+            let (frames, longest) = self.saves.reshow.get_or_insert_default();
+            *frames += 1;
+            *longest = (*longest).max(t.elapsed());
+            if sc.host.reshow_pending() == 0
+                && let Some((frames, longest)) = self.saves.reshow.take()
+            {
+                eprintln!(
+                    "load: references shown again over {frames} frames, longest script frame {longest:.2?}"
+                );
+            }
+        }
         let timeouts = sc.host.stats().held_timeouts;
         if timeouts > self.held_timeouts {
             eprintln!(
@@ -4132,8 +4149,14 @@ impl App {
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
-        sc.host
+        let old = sc
+            .host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);
+        // The game left behind is large (its record caches): it is
+        // dropped on a worker, not in this frame.
+        if let Some(old) = old {
+            std::thread::spawn(move || drop(old));
+        }
         // An arrest or a trespass under way belongs to the game left
         // behind.
         if let Some(rt) = sc.host.runtime_mut() {
@@ -4623,6 +4646,7 @@ fn main() -> Result<()> {
             save_at: args.quicksave_at,
             load_at: args.quickload_at,
             door_at: args.door_at,
+            reshow: None,
         },
         ui: None,
         ui_on: !args.no_ui,

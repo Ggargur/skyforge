@@ -568,7 +568,16 @@ fn play(
 
 fn save(t: &mut Town) -> SaveGame {
     let days = t.host.game_days().unwrap_or_default();
+    // What the viewer's save costs its frame.
+    let started = std::time::Instant::now();
     let runtime = t.rt().snapshot();
+    let snapshot = started.elapsed();
+    let started = std::time::Instant::now();
+    let world = sky_game::saves::world_state(Some(&t.ai), Some(&t.collision));
+    println!(
+        "snapshot: runtime {snapshot:.2?}, AI and physics {:.2?}",
+        started.elapsed()
+    );
     SaveGame {
         info: SaveInfo {
             description: "audit".into(),
@@ -584,7 +593,7 @@ fn save(t: &mut Town) -> SaveGame {
             flying: false,
         }),
         runtime,
-        world: sky_game::saves::world_state(Some(&t.ai), Some(&t.collision)),
+        world,
     }
 }
 
