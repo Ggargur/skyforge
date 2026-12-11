@@ -38,14 +38,19 @@
 //!   walk at a tenth of its speed and playback rate for slow walking, so
 //!   that the pace follows the speed between the two (unverified against
 //!   the original; it is what makes the feet match the ground).
+//! * **Bone weights**: a blender's child that blends only some bones
+//!   (`boneWeights`: a creature's idle is a body clip with a head and a
+//!   tail layer over it) keeps its weight, and its clips carry its bone
+//!   weights ([`ClipSample::mask`], [`Project::bone_weights`]); one under
+//!   another such child carries the product of both. Whoever poses the
+//!   rig blends each bone over the clips that weigh it.
 //! * **Selectors** play the generator their (bound) index picks;
 //!   **references** play the other graph's root; **wrappers** their
 //!   generator (`BSCyclicBlendTransitionGenerator` passes its bound
 //!   `fBlendParameter` to its blender).
 //!
 //! Not done (unverified simplifications): modifiers (foot IK, look-at,
-//! offsets, event-driven modifiers...), bone weights (a non-parametric
-//! blender's children that blend only some bones are left out), transition
+//! offsets, event-driven modifiers...), additive blending, transition
 //! intervals and delays, `isActive` bindings, character properties,
 //! ragdoll and the Bethesda generators' own behaviour beyond handing on
 //! their generator (bone switches play their default generator).
@@ -81,6 +86,9 @@ pub struct ClipSample {
     /// Local time in the animation (seconds).
     pub time: f32,
     pub weight: f32,
+    /// The bones it blends ([`Project::bone_weights`]); `None`: all of
+    /// them at full weight.
+    pub mask: Option<u32>,
 }
 
 /// A variable of a [`Project`].
@@ -329,6 +337,9 @@ struct GraphData {
     /// Node → `(local time, project event)` of the clip's animation data
     /// triggers (the animation's annotations; empty when unknown).
     annotations: Vec<Vec<(f32, u16)>>,
+    /// Node → the bone weights ([`Project::bone_weights`]) of each child
+    /// (blenders only; `None`: every bone).
+    masks: Vec<Vec<Option<u32>>>,
 }
 
 /// The static part of a behavior project (see the module docs).
@@ -353,6 +364,11 @@ pub struct Project {
     pub folder: String,
     /// Root motion of each animation, when known ([`Project::load`]).
     motions: Vec<Option<Arc<Motion>>>,
+    /// Bone weight arrays of the blenders' children, one of each.
+    masks: Vec<Arc<[f32]>>,
+    /// `(outer, inner)` → the product of two bone weight arrays, for a
+    /// child with bone weights under another one's.
+    nested_masks: HashMap<(u32, u32), u32>,
 }
 
 /// Behavior graphs a project may load at most.
@@ -476,16 +492,145 @@ impl Project {
         }
         p.bad_conditions = exprs.values().filter(|e| e.is_none()).count();
         p.data = data;
+        p.read_masks();
         p
+    }
+
+    /// Collects the blenders' bone weights ([`GraphData::masks`]) and the
+    /// products of the nested ones.
+    fn read_masks(&mut self) {
+        let mut index: HashMap<Vec<u32>, u32> = HashMap::new();
+        let mut masks: Vec<Arc<[f32]>> = Vec::new();
+        let mut intern = |w: &[f32], masks: &mut Vec<Arc<[f32]>>| -> u32 {
+            let key: Vec<u32> = w.iter().map(|v| v.to_bits()).collect();
+            *index.entry(key).or_insert_with(|| {
+                masks.push(w.into());
+                (masks.len() - 1) as u32
+            })
+        };
+        for (g, d) in self.graphs.iter().zip(&mut self.data) {
+            d.masks = g
+                .nodes
+                .iter()
+                .map(|n| match &n.kind {
+                    NodeKind::Blender(b) => b
+                        .children
+                        .iter()
+                        .map(|c| {
+                            c.bone_weights
+                                .as_deref()
+                                // An empty array weighs every bone.
+                                .filter(|w| !w.is_empty())
+                                .map(|w| intern(w, &mut masks))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .collect();
+        }
+        // Children with bone weights below one with bone weights: walk
+        // down from each, through references, carrying the mask.
+        let mut nested: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut stack: Vec<(u16, NodeId, u32)> = Vec::new();
+        for (gi, d) in self.data.iter().enumerate() {
+            for (ni, children) in d.masks.iter().enumerate() {
+                for (ci, m) in children.iter().enumerate() {
+                    let (Some(m), Some(NodeKind::Blender(b))) =
+                        (m, self.graphs[gi].node(ni as NodeId).map(|n| &n.kind))
+                    else {
+                        continue;
+                    };
+                    if let Some(c) = b.children.get(ci).and_then(|c| c.generator) {
+                        stack.push((gi as u16, c, *m));
+                    }
+                }
+            }
+        }
+        let mut seen: std::collections::HashSet<(u16, NodeId, u32)> = Default::default();
+        while let Some((g, id, outer)) = stack.pop() {
+            if !seen.insert((g, id, outer)) || seen.len() > 1 << 16 {
+                continue;
+            }
+            let Some(node) = self.node(g, id) else {
+                continue;
+            };
+            match &node.kind {
+                NodeKind::Blender(b) => {
+                    let inner = &self.data[usize::from(g)].masks[id as usize];
+                    for (c, m) in b.children.iter().zip(inner) {
+                        let carried = match m {
+                            Some(m) => {
+                                let key = (outer, *m);
+                                match nested.get(&key) {
+                                    Some(&k) => k,
+                                    None => {
+                                        let (a, b) = (&masks[outer as usize], &masks[*m as usize]);
+                                        let product: Vec<f32> = (0..a.len().min(b.len()))
+                                            .map(|i| a[i] * b[i])
+                                            .collect();
+                                        let k = intern(&product, &mut masks);
+                                        nested.insert(key, k);
+                                        k
+                                    }
+                                }
+                            }
+                            None => outer,
+                        };
+                        if let Some(c) = c.generator {
+                            stack.push((g, c, carried));
+                        }
+                    }
+                }
+                NodeKind::StateMachine(sm) => {
+                    stack.extend(
+                        sm.states
+                            .iter()
+                            .filter_map(|s| Some((g, s.generator?, outer))),
+                    );
+                }
+                NodeKind::Selector { generators, .. } => {
+                    stack.extend(generators.iter().flatten().map(|&c| (g, c, outer)));
+                }
+                NodeKind::Wrapper { generator: Some(c) } => stack.push((g, *c, outer)),
+                NodeKind::Reference { .. } => {
+                    let target = self.data[usize::from(g)].references[id as usize];
+                    if let Some(t) = target
+                        && let Some(root) = self.graphs.get(usize::from(t)).and_then(|x| x.root)
+                    {
+                        stack.push((t, root, outer));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.masks = masks;
+        self.nested_masks = nested;
+    }
+
+    /// The weight of each bone of the rig for the bone weights `mask` of
+    /// a [`ClipSample`] (bones past the end weigh 0).
+    pub fn bone_weights(&self, mask: u32) -> &[f32] {
+        self.masks.get(mask as usize).map_or(&[], |m| m)
+    }
+
+    /// The bone weights of a child (`inner`) under a child with bone
+    /// weights (`outer`).
+    fn nested_mask(&self, outer: Option<u32>, inner: Option<u32>) -> Option<u32> {
+        match (outer, inner) {
+            (Some(o), Some(i)) => Some(self.nested_masks.get(&(o, i)).copied().unwrap_or(i)),
+            (o, None) => o,
+            (None, i) => i,
+        }
     }
 
     /// Loads the project file `path` (a VFS path such as
     /// `meshes/actors/character/defaultmale.hkx`) with `read`: its first
     /// character, the character's root behavior and every behavior it
     /// references, and the clip lengths and root motion of the
-    /// project's animation data ([`crate::animdata`];
+    /// project's animation data ([`crate::animdata`], optional: the
+    /// project's section of `meshes/animationdatasinglefile.txt`, else
     /// `meshes/animationdata/<project>.txt` and
-    /// `boundanims/anims_<project>.txt`, optional).
+    /// `boundanims/anims_<project>.txt`).
     /// [`Project::load`], shared: while any holder keeps the project of
     /// `path` (normalised) alive, loading it again hands out the same
     /// one (the AI and the renderer each want every actor's project).
@@ -544,14 +689,28 @@ impl Project {
             .next()
             .and_then(|f| f.strip_suffix(".hkx"))
             .unwrap_or_default();
-        let text = |p: String| read(&p).map(|b| String::from_utf8_lossy(&b).into_owned());
-        if let (Some(clips), Some(motion)) = (
-            text(format!("meshes/animationdata/{stem}.txt")),
-            text(format!("meshes/animationdata/boundanims/anims_{stem}.txt")),
-        ) {
-            let clips = crate::animdata::parse_project(&clips)?;
+        let text = |p: &str| read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
+        // The single file first (it lists every project, the DLC ones
+        // too), else the project's own files.
+        let single = match text("meshes/animationdatasinglefile.txt") {
+            Some(t) => crate::animdata::single_file_project(&t, stem)?,
+            None => None,
+        };
+        let data = match single {
+            Some(d) => Some(d),
+            None => match (
+                text(&format!("meshes/animationdata/{stem}.txt")),
+                text(&format!("meshes/animationdata/boundanims/anims_{stem}.txt")),
+            ) {
+                (Some(clips), Some(motion)) => Some((
+                    crate::animdata::parse_project(&clips)?,
+                    crate::animdata::parse_motion(&motion)?,
+                )),
+                _ => None,
+            },
+        };
+        if let Some((clips, motion)) = data {
             let by_name = clips.by_name();
-            let motion = crate::animdata::parse_motion(&motion)?;
             let mut shared: HashMap<u32, Arc<Motion>> = HashMap::new();
             let mut found = Vec::new();
             let mut notes = Vec::new();
@@ -611,6 +770,16 @@ impl Project {
     /// gives it.
     pub fn motion(&self, index: u32) -> Option<&Motion> {
         self.motions.get(index as usize)?.as_deref()
+    }
+
+    /// Sets the root motion (and with it the length) of the animation
+    /// `index`.
+    pub fn set_motion(&mut self, index: usize, motion: Motion) {
+        if index < self.character.animations.len() {
+            self.motions.resize(self.character.animations.len(), None);
+            self.set_length(index, motion.duration);
+            self.motions[index] = Some(Arc::new(motion));
+        }
     }
 
     /// Sets the length (seconds at speed 1) of the animation `index`.
@@ -713,6 +882,8 @@ struct Ctx {
     sync: Option<f32>,
     /// Blend parameter set by a wrapper above.
     param: Option<f32>,
+    /// Bone weights of a blender's child above.
+    mask: Option<u32>,
     depth: usize,
 }
 
@@ -818,6 +989,7 @@ impl Instance {
                 weight: 1.0,
                 sync: None,
                 param: None,
+                mask: None,
                 depth: 0,
             };
             self.walk(p, 0, root, ctx);
@@ -825,15 +997,14 @@ impl Instance {
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
         self.nested.clear();
-        // One sample per animation and time (synchronised clips of one
-        // animation at several speeds play it at one time).
+        // One sample per animation, time and bones (synchronised clips of
+        // one animation at several speeds play it at one time).
         let mut i = 0;
         while i < self.out.len() {
             let c = self.out[i];
-            if let Some(j) = self.out[..i]
-                .iter()
-                .position(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
-            {
+            if let Some(j) = self.out[..i].iter().position(|o| {
+                o.animation == c.animation && o.mask == c.mask && (o.time - c.time).abs() < 1e-4
+            }) {
                 self.out[j].weight += c.weight;
                 self.out.swap_remove(i);
             } else {
@@ -870,7 +1041,11 @@ impl Instance {
     fn slot(&mut self, k: u64, fresh: Rt) -> (&mut Slot, bool) {
         let tick = self.tick;
         let prev = tick.wrapping_sub(1);
-        let e = self.slots.entry(k).or_insert(Slot { seen: 0, rt: fresh });
+        // A new slot was never seen: not active, whatever the tick.
+        let e = self.slots.entry(k).or_insert(Slot {
+            seen: tick.wrapping_sub(2),
+            rt: fresh,
+        });
         let active = e.seen == tick || e.seen == prev;
         if !active {
             e.rt = fresh;
@@ -1218,6 +1393,7 @@ impl Instance {
                     animation,
                     time: c.crop_start.max(0.0) + time,
                     weight: ctx.weight,
+                    mask: ctx.mask,
                 });
             }
             return;
@@ -1300,6 +1476,7 @@ impl Instance {
                 animation,
                 time: c.crop_start.max(0.0) + time,
                 weight: ctx.weight,
+                mask: ctx.mask,
             });
         }
     }
@@ -1373,14 +1550,10 @@ impl Instance {
                 out[order[hi].1] += f;
             }
         } else {
-            // Children blending only some bones are left out (see the
-            // module docs).
+            // Children blending only some bones keep their weight: their
+            // clips carry the bones ([`ClipSample::mask`]).
             for (o, c) in out.iter_mut().zip(&b.children) {
-                *o = if c.bone_weights {
-                    0.0
-                } else {
-                    weight_of(c).max(0.0)
-                };
+                *o = weight_of(c).max(0.0);
             }
             if out.iter().all(|w| *w <= 0.0) {
                 out[0] = 1.0;
@@ -1429,6 +1602,7 @@ impl Instance {
                     weight: 1.0,
                     sync: None,
                     param,
+                    mask: None,
                     depth: 0,
                 };
                 let x = self.param(p, graph, node, b, &ctx);
@@ -1556,10 +1730,16 @@ impl Instance {
             s.rt = Rt::Blend { phase };
         }
         let child_sync = if sync { Some(phase) } else { ctx.sync };
-        for (c, w) in b.children.iter().zip(weights) {
+        let masks = p
+            .data
+            .get(usize::from(graph))
+            .and_then(|d| d.masks.get(id as usize))
+            .map_or(&[][..], Vec::as_slice);
+        for (i, (c, w)) in b.children.iter().zip(weights).enumerate() {
             if w > MIN_WEIGHT
                 && let Some(g) = c.generator
             {
+                let mask = p.nested_mask(ctx.mask, masks.get(i).copied().flatten());
                 self.walk(
                     p,
                     graph,
@@ -1568,6 +1748,7 @@ impl Instance {
                         weight: ctx.weight * w,
                         sync: child_sync,
                         param: None,
+                        mask,
                         ..ctx
                     },
                 );

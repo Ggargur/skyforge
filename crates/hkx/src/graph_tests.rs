@@ -100,7 +100,7 @@ fn child(generator: u32, weight: f32) -> BlenderChild {
         generator: Some(generator),
         weight,
         world_from_model_weight: 1.0,
-        bone_weights: false,
+        bone_weights: None,
         bindings: Vec::new(),
     }
 }
@@ -987,4 +987,146 @@ fn a_fade_into_a_nested_state_takes_it() {
     a.send_named(&p, "moveStop");
     a.update(&p, 0.1);
     assert!(a.taken().is_empty());
+}
+
+fn layer(generator: u32, bones: Vec<f32>) -> BlenderChild {
+    BlenderChild {
+        bone_weights: Some(bones),
+        ..child(generator, 1.0)
+    }
+}
+
+fn plain_blender(name: &str, children: Vec<BlenderChild>) -> Node {
+    node(
+        "hkbBlenderGenerator",
+        name,
+        NodeKind::Blender(Blender {
+            blend_parameter: 0.0,
+            min_cyclic: 0.0,
+            max_cyclic: 1.0,
+            sync_master: -1,
+            flags: 0,
+            children,
+        }),
+    )
+}
+
+/// A creature's idle: a body clip and a head clip, each over its own
+/// bones (`boneWeights`), both play, each with its bone weights; a layer
+/// nested in a layer plays with the product of both.
+#[test]
+fn bone_weighted_layers_play_together_with_their_bones() {
+    let idle = clip(
+        "Body",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let walk = clip(
+        "Head",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let run = clip(
+        "Tail",
+        "Animations\\male\\Run.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let p = bare(
+        vec![
+            plain_blender(
+                "Idle",
+                vec![
+                    layer(1, vec![1.0, 1.0, 0.0, 0.0]),
+                    layer(2, vec![0.0, 0.0, 1.0, 1.0]),
+                ],
+            ),
+            idle,
+            // The head layer: its head clip, and a tail layer within it.
+            plain_blender(
+                "HeadAndTail",
+                vec![child(3, 1.0), layer(4, vec![0.0, 0.0, 0.5, 0.5])],
+            ),
+            walk,
+            run,
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    let clips = a.clips().to_vec();
+    let mask = |anim: u32| {
+        let c = clips.iter().find(|c| c.animation == anim).expect("plays");
+        c.mask.map(|m| p.bone_weights(m).to_vec())
+    };
+    assert_eq!(mask(IDLE), Some(vec![1.0, 1.0, 0.0, 0.0]));
+    assert_eq!(mask(WALK), Some(vec![0.0, 0.0, 1.0, 1.0]));
+    assert_eq!(mask(RUN), Some(vec![0.0, 0.0, 0.5, 0.5]));
+    // The weights still sum to 1 over the clips.
+    let total: f32 = clips.iter().map(|c| c.weight).sum();
+    assert!(approx(total, 1.0), "{clips:?}");
+    // An empty bone weight array weighs every bone.
+    let p = bare(
+        vec![
+            plain_blender("Match", vec![layer(1, vec![])]),
+            clip(
+                "Body",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                vec![],
+            ),
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert_eq!(a.clips()[0].mask, None);
+}
+
+#[test]
+fn a_trigger_at_the_start_of_the_first_clip_fires_on_the_first_update() {
+    // The ice wraith and the wisp start in an "Initialize" state whose
+    // single-play clip says "InitializeStop" at time 0.
+    let init = clip(
+        "Initialize",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::SinglePlay,
+        vec![ClipTrigger {
+            local_time: 0.0,
+            event: 0,
+            relative_to_end: false,
+        }],
+    );
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "Initialize", 1, vec![on(0, 1)]),
+                state(1, "Idle", 2, vec![]),
+            ],
+            wildcard: vec![],
+        }),
+    );
+    let idle = clip(
+        "Idle",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    let p = bare(
+        vec![root, init, idle],
+        Vec::new(),
+        vec!["InitializeStop".into()],
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    assert_eq!(a.raised(), [0]);
+    a.update(&p, 1.0 / 30.0);
+    assert_eq!(a.active_states(&p), ["Idle"]);
 }

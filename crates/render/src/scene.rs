@@ -34,7 +34,7 @@ use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
 use crate::actor::ClipMix;
-use crate::anim::{PoseScratch, Rig, RigProject};
+use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
 };
@@ -1134,12 +1134,24 @@ impl Scene {
                         rig.pose(&a.skeleton, 0.0, &mut self.scratch, &mut self.world)
                     }
                     (Some(rig), Some(m)) => {
-                        let mut layers = [(&*self.empty_clip, 0.0, 0.0); MAX_CLIPS];
+                        let mut layers = [Layer {
+                            clip: &self.empty_clip,
+                            time: 0.0,
+                            weight: 0.0,
+                            bones: None,
+                        }; MAX_CLIPS];
                         let mut n = 0;
                         for c in m.clips() {
                             match a.clips.get(&c.animation) {
                                 Some(clip) => {
-                                    layers[n] = (&**clip, c.time, c.weight);
+                                    layers[n] = Layer {
+                                        clip,
+                                        time: c.time,
+                                        weight: c.weight,
+                                        bones: c.mask.and_then(|k| {
+                                            Some(a.project.as_ref()?.project.bone_weights(k))
+                                        }),
+                                    };
                                     n += 1;
                                 }
                                 None => missing.push((index, c.animation)),

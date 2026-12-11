@@ -255,8 +255,11 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                         }
                         w.set_f32(ch + 64, c.weight);
                         w.set_f32(ch + 68, c.world_from_model_weight);
-                        if c.bone_weights {
-                            let bw = w.object("hkbBoneWeightArray", 32);
+                        if let Some(weights) = &c.bone_weights {
+                            let bw = w.object("hkbBoneWeightArray", 64);
+                            let bytes: Vec<u8> =
+                                weights.iter().flat_map(|v| v.to_le_bytes()).collect();
+                            w.array(bw + 48, &bytes, weights.len());
                             w.pointer(ch + 56, bw);
                         }
                         write_bindings(&mut w, ch, &c.bindings);

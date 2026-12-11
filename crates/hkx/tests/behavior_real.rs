@@ -259,3 +259,54 @@ fn the_human_project_walks_runs_turns_and_sits() {
         );
     }
 }
+
+/// The single animation data file reads; its `defaultmale` section is
+/// compared with the separate `defaultmale` files (they differ).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_single_animation_data_file_matches_the_separate_files() {
+    use sky_hkx::animdata::{parse_motion, parse_project, single_file_project};
+    let vfs = vfs();
+    let text = |p: &str| String::from_utf8_lossy(&vfs.read(p).expect(p)).into_owned();
+    let single = text("meshes/animationdatasinglefile.txt");
+    let t = Instant::now();
+    let (clips, motion) = single_file_project(&single, "DefaultMale")
+        .expect("reads")
+        .expect("listed");
+    println!("defaultmale's section found in {:.0?}", t.elapsed());
+    let own = parse_project(&text("meshes/animationdata/defaultmale.txt")).unwrap();
+    let own_motion = parse_motion(&text(
+        "meshes/animationdata/boundanims/anims_defaultmale.txt",
+    ))
+    .unwrap();
+    let by_name = own.by_name();
+    let same = clips
+        .clips
+        .iter()
+        .filter(|c| {
+            by_name
+                .get(&c.name.to_ascii_lowercase())
+                .map(|&i| &own.clips[i])
+                == Some(*c)
+        })
+        .count();
+    let same_motion = motion
+        .iter()
+        .filter(|(id, m)| own_motion.get(id) == Some(*m))
+        .count();
+    println!(
+        "single: {} files, {} clips, {} motions; own: {} files, {} clips, {} motions; {same} clips and {same_motion} motions the same",
+        clips.files.len(),
+        clips.clips.len(),
+        motion.len(),
+        own.files.len(),
+        own.clips.len(),
+        own_motion.len()
+    );
+    // The last project and a DLC creature read too.
+    for name in ["VampireBruteProject", "WoodenBow", "BenthicLurkerProject"] {
+        let (c, m) = single_file_project(&single, name).unwrap().expect(name);
+        println!("{name}: {} clips, {} motions", c.clips.len(), m.len());
+        assert!(name == "WoodenBow" || !m.is_empty(), "{name}");
+    }
+}

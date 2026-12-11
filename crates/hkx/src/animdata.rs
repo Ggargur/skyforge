@@ -23,11 +23,22 @@
 //! count of root translations then `time x y z` lines, a count of root
 //! rotations then `time x y z w` lines, an empty line.
 //!
-//! The layout is the one the community tools that edit these files
-//! document (the Nemesis and FNIS notes on `animationdatasinglefile.txt`,
-//! whose per-project sections the SSE archive keeps as separate files);
-//! it was checked on `defaultmale.txt` (2 480 clips, every id has a
-//! motion block).
+//! The **single file** (`meshes/animationdatasinglefile.txt`) holds every
+//! project: a count of projects and their names (`ChickenProject.txt`),
+//! then per project a line count and that many lines of its project
+//! file, and, when that file has clip data, a line count and that many
+//! lines of its motion file ([`single_file_project`]). The single file
+//! lists all 429 vanilla projects; the archives keep separate files for
+//! only some of them (none of the DLC creatures'), and those differ:
+//! `defaultmale.txt` has 2 135 clips, the single file's section 2 520,
+//! numbered otherwise. The single file is the one the community's
+//! animation generators (FNIS, Nemesis) write for SSE, so it is the one
+//! the game reads, and the one read here first.
+//!
+//! The layout is the one those tools document (their notes on
+//! `animationdatasinglefile.txt`); it was checked on `defaultmale.txt`
+//! (every clip id has a motion block) and on the vanilla single file
+//! (every line of it read).
 
 use std::collections::HashMap;
 
@@ -232,6 +243,65 @@ pub fn parse_motion(text: &str) -> Result<HashMap<u32, Motion>> {
     Ok(out)
 }
 
+/// The project file and motion file of `project` (its file name, with
+/// or without `.txt`, any case) in the single file `text` (see the module
+/// docs); `None` when the single file does not list it.
+pub fn single_file_project(
+    text: &str,
+    project: &str,
+) -> Result<Option<(ProjectClips, HashMap<u32, Motion>)>> {
+    let want = project.to_ascii_lowercase();
+    let want = want.strip_suffix(".txt").unwrap_or(&want);
+    let mut l = Lines::new(text);
+    let n = l.count("projects")?;
+    let mut index = None;
+    for i in 0..n {
+        let name = l.need("project name")?.to_ascii_lowercase();
+        if name.strip_suffix(".txt").unwrap_or(&name) == want && index.is_none() {
+            index = Some(i);
+        }
+    }
+    let Some(index) = index else {
+        return Ok(None);
+    };
+    // The lines of the next `count` block, joined.
+    let block = |l: &mut Lines<'_>, what: &str, keep: bool| -> Result<Option<String>> {
+        let count = l.count(what)?;
+        let mut out = keep.then(String::new);
+        for _ in 0..count {
+            let line = l.need(what)?;
+            if let Some(o) = &mut out {
+                o.push_str(line);
+                o.push('\n');
+            }
+        }
+        Ok(out)
+    };
+    for i in 0..=index {
+        let keep = i == index;
+        let head = block(&mut l, "project lines", true)?.unwrap_or_default();
+        // The motion block follows when the project has clip data.
+        let clips = parse_project(&head)?;
+        let has_clips = head
+            .lines()
+            .nth(2 + clips.files.len())
+            .is_some_and(|f| f.trim() != "0");
+        let motion = if has_clips {
+            block(&mut l, "motion lines", keep)?
+        } else {
+            None
+        };
+        if keep {
+            let motion = match motion {
+                Some(m) => parse_motion(&m)?,
+                None => HashMap::new(),
+            };
+            return Ok(Some((clips, motion)));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,6 +339,39 @@ mod tests {
         assert_eq!(walk.translations[1], (1.2, [0.0, 99.0, 0.0]));
         assert!((walk.speed() - 82.5).abs() < 1e-4);
         assert_eq!(m[&8].speed(), 0.0);
+    }
+
+    /// Two projects: a trap without clip data (no motion block) and the
+    /// walker of [`PROJECT`] and [`MOTION`].
+    fn single() -> String {
+        let lines = |t: &str| t.lines().count();
+        let trap = "1\n1\nBehaviors\\Trap.hkx\n0\n";
+        format!(
+            "2\nTrapProject.txt\nWalkerProject.txt\n{}\n{trap}{}\n{}{}\n{}",
+            lines(trap),
+            lines(PROJECT),
+            PROJECT.replace("\r\n", "\n"),
+            lines(MOTION),
+            MOTION
+        )
+    }
+
+    #[test]
+    fn the_single_file_gives_each_projects_sections() {
+        let text = single();
+        let (clips, motion) = single_file_project(&text, "walkerproject")
+            .unwrap()
+            .unwrap();
+        assert_eq!(clips, parse_project(PROJECT).unwrap());
+        assert_eq!(motion, parse_motion(MOTION).unwrap());
+        let (trap, none) = single_file_project(&text, "TrapProject.txt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(trap.files, ["Behaviors\\Trap.hkx"]);
+        assert!(trap.clips.is_empty() && none.is_empty());
+        assert_eq!(single_file_project(&text, "other").unwrap(), None);
+        // Cut short: an error, not a panic.
+        assert!(single_file_project(&text[..text.len() - 40], "walkerproject").is_err());
     }
 
     #[test]
