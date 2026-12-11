@@ -98,6 +98,15 @@ the Tamriel cells around the city, every WhiterunWorld cell, the Bannered
 Mare and the 32 interiors their load doors lead to, about 2500 model files.
 None fails, and nothing is on its allow-list of models that vanilla lacks.
 
+`--test textures_real` (`sky-game`) does the same for textures: those of
+the same models, the texture sets actor parts and the bases' alternate
+textures (`MODS`) swap in, the landscape's (`LTEX` → `TXST`), and the sky's
+(the climates' dome, sun and glare, and every cloud layer and precipitation
+of every weather the climates and regions there can pick), about 1900
+paths. Each one must resolve and decode. A miss is put down to a path
+normalisation slip, an archive the load order does not mount, or a file
+vanilla never shipped. None misses (#175, #178).
+
 ## Glow and external emittance
 
 A glow shape (`Glow_Map` with a `_g` map, or `Own_Emit`) adds its emissive
@@ -323,4 +332,6 @@ cargo test -p sky-game --release --test cells -- --ignored --nocapture
 cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture
 cargo test -p sky-game --release --test lod_real -- --ignored --nocapture
 cargo test -p sky-game --release --test placement_real -- --ignored --nocapture
+cargo test -p sky-game --release --test models_real -- --ignored --nocapture
+cargo test -p sky-game --release --test textures_real -- --ignored --nocapture
 ```
