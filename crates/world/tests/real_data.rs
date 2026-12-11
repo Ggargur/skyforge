@@ -605,9 +605,10 @@ fn topic_infos_follow_pnam_over_the_official_masters() {
     assert!(wrong.is_empty());
 }
 
-/// Every vanilla race with a decapitation armor (`RACE` `DNAM`) gets its
-/// blood caps for both sexes, and their models ship; the ten playable
-/// races have both the neck's and the head's.
+/// The blood caps of every vanilla race with a decapitation armor
+/// (`RACE` `DNAM`) ship; the ten playable races have both the neck's and
+/// the head's for both sexes. Races whose armor has no addon for them
+/// (the vampire variants, the Dremora, ...) get none: listed.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn every_race_decapitation_resolves() {
@@ -617,6 +618,7 @@ fn every_race_decapitation_resolves() {
     let vfs = vanilla_vfs(&dir);
     let mut with = 0;
     let mut missing = Vec::new();
+    let mut none = Vec::new();
     let mut whole = Vec::new();
     for id in world.ids_with_signature(*b"RACE") {
         let Some(Form::Race(r)) = world.form(id) else {
@@ -629,7 +631,7 @@ fn every_race_decapitation_resolves() {
         let edid = world.edid_of(id).unwrap_or_default();
         for female in [false, true] {
             let Some(d) = decapitation(&world, id, female) else {
-                missing.push(format!("{edid} female={female}: none"));
+                none.push(format!("{edid} female={female}"));
                 continue;
             };
             if d.neck.is_some() && d.head.is_some() {
@@ -642,7 +644,7 @@ fn every_race_decapitation_resolves() {
             }
         }
     }
-    println!("{with} races with a decapitation armor; problems: {missing:#?}");
+    println!("{with} races with a decapitation armor; without caps: {none:?}");
     assert!(with >= 10, "{with}");
     assert!(missing.is_empty(), "{missing:#?}");
     for race in [

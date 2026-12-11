@@ -356,6 +356,32 @@ pub struct ArmorBody {
     pub armor_type: u32,
 }
 
+impl ArmorBody {
+    /// Decodes `BOD2` (slots, armor type) or the older `BODT` (slots,
+    /// a flags byte and three unused bytes, then the armor type when the
+    /// field is 12 bytes; 8-byte `BODT`s have none, read as 0). Vanilla
+    /// still carries `BODT` on some addons: the decapitation caps
+    /// (`DecapitatedNeckAA`, slot 51) have no `BOD2`.
+    pub(crate) fn decode(sig: &[u8; 4], d: &[u8]) -> Result<ArmorBody, ErrorKind> {
+        parse(d, |c| {
+            let slots = c.u32()?;
+            if sig == b"BODT" {
+                c.skip(4)?;
+                if c.remaining() == 0 {
+                    return Ok(ArmorBody {
+                        slots,
+                        armor_type: 0,
+                    });
+                }
+            }
+            Ok(ArmorBody {
+                slots,
+                armor_type: c.u32()?,
+            })
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmorData {
     pub value: i32,
@@ -403,14 +429,9 @@ impl<'a> RecordView<'a> for Armo<'a> {
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"RNAM" => v.race = Some(parse(d, |c| c.form())?),
-                b"BOD2" => {
-                    v.body = Some(parse(d, |c| {
-                        Ok(ArmorBody {
-                            slots: c.u32()?,
-                            armor_type: c.u32()?,
-                        })
-                    })?)
-                }
+                b"BOD2" => v.body = Some(ArmorBody::decode(b"BOD2", d)?),
+                // The older form; a `BOD2` wins.
+                b"BODT" if v.body.is_none() => v.body = Some(ArmorBody::decode(b"BODT", d)?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(ArmorData {
