@@ -149,6 +149,13 @@ The weather's colours per time of day drive:
 - the sky dome: atmosphere gradient, scrolling cloud layers, stars, sun and
   glare.
 
+A weather's `NAM1` bits turn its cloud layers off (bit n, layer n; UESP
+and xEdit's "Disabled Cloud Layers"): a disabled layer is not drawn and its
+texture is never read. Vanilla weathers name textures that were never
+shipped (`skyrimclouds04.dds`, `oblivioncloudcloudyupper01.dds`,
+`wastelandcloudhorizon01.dds` and six more) only in disabled layers, apart
+from the unused `TESTCloudyRain` (#175).
+
 `--hour` sets the start hour and `--time-scale` the clock speed.
 
 The time-of-day model is `sky_world::sky`. Its module docs list the parts
