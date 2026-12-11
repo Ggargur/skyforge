@@ -137,7 +137,10 @@ fn mods_names_are_sized_and_counts_exact() {
         alternates_of(b"STAT", &[modl.clone(), sub(b"MODS", &alt(&[]))]),
         Ok(vec![])
     );
-    assert_eq!(alternates_of(b"STAT", &[modl.clone()]), Ok(vec![]));
+    assert_eq!(
+        alternates_of(b"STAT", std::slice::from_ref(&modl)),
+        Ok(vec![])
+    );
     // A count beyond the entries, a name longer than the field, trailing
     // bytes: errors, not guesses.
     let mut over = alt(&[("x", 1, 0)]);

@@ -481,13 +481,17 @@ impl ModelLoader {
     }
 }
 
+/// A placed instance as the scene keeps it: model key, transform,
+/// emittance source, and the key of the variant drawn in place of the
+/// model (alternate textures).
+type Placed = (String, Mat4, Option<u64>, Option<Arc<str>>);
+
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
     models: AssetCache<LoadedModel>,
     textures: AssetCache<TextureUpload>,
-    /// Placed instances: model key, transform, emittance source, and the
-    /// key of the variant drawn in place of the model (alternate textures).
-    instances: Vec<(String, Mat4, Option<u64>, Option<Arc<str>>)>,
+    /// Placed instances.
+    instances: Vec<Placed>,
     /// Variants the instances draw (by variant key): their model and
     /// textures. Built once the model is resident.
     instance_variants: HashMap<Arc<str>, (String, Arc<AlternateTextures>)>,

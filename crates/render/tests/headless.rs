@@ -403,13 +403,14 @@ fn a_drawn_texture_is_written_in_place() {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn alternate_textures_retexture_the_shape_they_name() {
     use sky_render::{AlternateTextures, ShapeTextureSet};
-    const SNOW: &str = "textures/landscape/snow01.dds";
-    assert!(vanilla_vfs().exists(SNOW), "{SNOW} ships with the game");
+    // The trim's `MountainTrim01:4` is its snowy top; dirt darkens it.
+    const DIRT: &str = "textures/landscape/dirt02.dds";
+    assert!(vanilla_vfs().exists(DIRT), "{DIRT} ships with the game");
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let swap = |shape: &str| {
         let mut textures: [Option<String>; 8] = Default::default();
-        textures[0] = Some(SNOW.into());
-        textures[1] = Some("textures/landscape/snow01_n.dds".into());
+        textures[0] = Some(DIRT.into());
+        textures[1] = Some("textures/landscape/dirt02_n.dds".into());
         Arc::new(AlternateTextures {
             sets: vec![ShapeTextureSet {
                 shape: shape.into(),
@@ -441,13 +442,13 @@ fn alternate_textures_retexture_the_shape_they_name() {
         lit.iter().sum::<u32>() as f64 / lit.len().max(1) as f64
     };
     let plain = shot(None, "trim-plain");
-    let snow = shot(Some(swap("MountainTrim01:4")), "trim-snow");
+    let dirt = shot(Some(swap("MountainTrim01:4")), "trim-dirt");
     let stray = shot(Some(swap("NoSuchShape")), "trim-stray");
-    let (p, s) = (brightness(&plain), brightness(&snow));
-    println!("mean brightness: plain {p:.0}, snow {s:.0}");
+    let (p, d) = (brightness(&plain), brightness(&dirt));
+    println!("mean brightness: plain {p:.0}, dirt {d:.0}");
     assert!(
-        s > p * 1.3,
-        "the snow set whitens the trim ({p:.0} -> {s:.0})"
+        d * 1.3 < p,
+        "the dirt set darkens the trim ({p:.0} -> {d:.0})"
     );
     assert_eq!(plain, stray, "an entry naming no shape changes nothing");
 }
