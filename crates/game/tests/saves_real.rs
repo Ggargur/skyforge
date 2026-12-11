@@ -393,11 +393,31 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         crafting,
         books,
     } = a;
+    let sky_papyrus::VmSnapshot {
+        arrays,
+        objects,
+        instances,
+        stacks,
+        queue,
+        next_stack,
+        clock,
+    } = vm;
     let mut o = Vec::new();
-    list("vm.instances", &vm.instances, &b.vm.instances, &mut o);
-    list("vm.stacks", &vm.stacks, &b.vm.stacks, &mut o);
-    list("vm.arrays", &vm.arrays, &b.vm.arrays, &mut o);
-    list("vm.objects", &vm.objects, &b.vm.objects, &mut o);
+    list("vm.instances", instances, &b.vm.instances, &mut o);
+    list("vm.stacks", stacks, &b.vm.stacks, &mut o);
+    list("vm.arrays", arrays, &b.vm.arrays, &mut o);
+    list("vm.objects", objects, &b.vm.objects, &mut o);
+    list("vm.queue", queue, &b.vm.queue, &mut o);
+    // Restore sets the counter, and the fresh game starts more stacks while
+    // it settles, so it only moves on; a counter behind the saved one could
+    // hand out an id a saved stack holds.
+    if b.vm.next_stack < *next_stack {
+        o.push(format!(
+            "vm.next_stack: {next_stack} | {} (behind)",
+            b.vm.next_stack
+        ));
+    }
+    one("vm.clock", clock, &b.vm.clock, &mut o);
     list("attached", attached, &b.attached, &mut o);
     list("fragments", fragments, &b.fragments, &mut o);
     list("teleports", teleports, &b.teleports, &mut o);

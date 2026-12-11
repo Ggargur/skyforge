@@ -864,13 +864,18 @@ impl Runtime {
             .collect();
         // A waited-on sound plays again from its start; one whose play is
         // unknown (a save from before plays were kept) returns at once.
+        // Looked up by instance, so restoring stays linear however many
+        // waits a (hostile) save lists; the first play of an instance wins.
         st.sounds.plays.clear();
         st.sounds.dropped_plays.clear();
+        let mut saved_plays: HashMap<i32, crate::sound::SoundPlay> =
+            HashMap::with_capacity(snap.sound_plays.len());
+        for p in &snap.sound_plays {
+            saved_plays.entry(p.instance).or_insert(*p);
+        }
         for &(instance, _) in &snap.sound_waiting {
-            let play = snap
-                .sound_plays
-                .iter()
-                .find(|p| p.instance == instance)
+            let play = saved_plays
+                .get(&instance)
                 .copied()
                 .filter(|p| st.form_type(p.sound) == "Sound");
             match play {

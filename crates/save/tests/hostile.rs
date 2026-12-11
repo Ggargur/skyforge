@@ -1048,3 +1048,33 @@ fn every_section_listed_twice_is_refused() {
         );
     }
 }
+
+/// A save listing many waits on sounds: each wait finds its play by
+/// instance, so restoring stays linear (a scan per wait took minutes on a
+/// file of a few MiB).
+#[test]
+fn many_sound_waits_restore_in_linear_time() {
+    const N: i32 = 200_000;
+    let w = world();
+    let mut save = SaveGame::default();
+    save.runtime.sound_waiting = (0..N).map(|i| (i, i as u64 + 1)).collect();
+    // Listed backwards; the reader sorts them.
+    save.runtime.sound_plays = (0..N)
+        .rev()
+        .map(|instance| sky_runtime::SoundPlay {
+            instance,
+            sound: gid(MARKER),
+            source: None,
+        })
+        .collect();
+    let bytes = sky_save::write(&save, w.load_order());
+    let (back, _) = sky_save::read(&bytes, w.load_order()).expect("read");
+    assert_eq!(back.runtime.sound_plays.len(), N as usize);
+    let (mut rt, _) = runtime_over(w);
+    let t = std::time::Instant::now();
+    rt.restore(&back.runtime);
+    let took = t.elapsed();
+    // A marker is not a sound: every wait returns at once.
+    assert!(rt.take_sound_requests().is_empty());
+    assert!(took < Duration::from_secs(5), "restore took {took:?}");
+}

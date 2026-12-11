@@ -1193,3 +1193,35 @@ fn a_memory_of_a_package_no_longer_chosen_starts_the_new_one() {
         "{events:?}"
     );
 }
+
+#[test]
+fn a_memory_not_taken_yet_survives_the_actor_being_replaced_or_removed() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let memories = ai.memories();
+    let (mut fresh, mut s2, _) = chair_ai();
+    s2.feet = ai.actors()[0].feet();
+    fresh.add(s2.clone());
+    fresh.restore(memories.clone());
+    // Replaced, removed and dropped before its first evaluation: the
+    // memory waits for the actor each time.
+    fresh.add(s2.clone());
+    assert_eq!(fresh.memories(), memories);
+    fresh.remove(s2.reference);
+    assert!(fresh.actors().is_empty());
+    assert_eq!(fresh.memories(), memories);
+    fresh.add(s2.clone());
+    fresh.retain(|_| false);
+    assert_eq!(fresh.memories(), memories);
+    fresh.add(s2);
+    let events = tick_noon(&mut fresh, &nav, chair, 1);
+    assert!(events.is_empty(), "no package start: {events:?}");
+    assert!(fresh.actors()[0].using().is_some(), "seated at once");
+}

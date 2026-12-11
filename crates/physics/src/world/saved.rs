@@ -304,6 +304,9 @@ impl CollisionWorld {
 
     /// Drops the states applied more than [`RESTORE_GRACE_STEPS`] ago.
     pub(super) fn expire_restored(&mut self) {
+        if self.restored_bodies.is_empty() && self.restored_ragdolls.is_empty() {
+            return;
+        }
         let now = self.steps;
         let live = |a: Option<u64>| a.is_none_or(|a| now <= a + RESTORE_GRACE_STEPS);
         self.restored_bodies.retain(|_, r| live(r.applied));

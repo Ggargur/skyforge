@@ -428,6 +428,17 @@ pub struct Ai {
 /// Memories kept at most for actors not added yet.
 pub const MAX_MEMORIES: usize = 1 << 14;
 
+/// Keeps the memory `a` had not taken yet among those of actors not
+/// added (within [`MAX_MEMORIES`]).
+fn park(memories: &mut HashMap<GlobalFormId, ActorMemory>, a: &AiActor) {
+    let Some(m) = &a.memory else {
+        return;
+    };
+    if memories.len() < MAX_MEMORIES || memories.contains_key(&m.reference) {
+        memories.insert(m.reference, m.clone());
+    }
+}
+
 fn heading(yaw: f32) -> Vec2 {
     Vec2::new(yaw.cos(), yaw.sin())
 }
@@ -544,18 +555,30 @@ impl Ai {
         });
     }
 
+    /// Drops the actor `reference`. A memory of a save it had not taken
+    /// yet is kept for when it is added again.
     pub fn remove(&mut self, reference: GlobalFormId) {
-        self.actors.retain(|a| a.reference != reference);
+        let memories = &mut self.memories;
+        self.actors.retain(|a| {
+            if a.reference != reference {
+                return true;
+            }
+            park(memories, a);
+            false
+        });
         self.furniture.release(reference);
     }
 
-    /// Drops every actor `keep` refuses.
+    /// Drops every actor `keep` refuses (keeping their memories as
+    /// [`Ai::remove`] does).
     pub fn retain(&mut self, mut keep: impl FnMut(&AiActor) -> bool) {
         let furniture = &mut self.furniture;
+        let memories = &mut self.memories;
         self.actors.retain(|a| {
             let k = keep(a);
             if !k {
                 furniture.release(a.reference);
+                park(memories, a);
             }
             k
         });
