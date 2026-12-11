@@ -749,9 +749,10 @@ impl Project {
     pub fn paired(&self, event: &str) -> Option<PairedClip> {
         let animation = *self.paired_clips(event).first()?;
         let mut triggers: Vec<(f32, String)> = Vec::new();
-        let clips = self.graphs.iter().enumerate().flat_map(|(g, graph)| {
-            (0..graph.nodes.len()).map(move |n| (g as u16, n as NodeId))
-        });
+        let clips =
+            self.graphs.iter().enumerate().flat_map(|(g, graph)| {
+                (0..graph.nodes.len()).map(move |n| (g as u16, n as NodeId))
+            });
         for (g, n) in clips {
             if self.clip_animation(g, n) != Some(animation) {
                 continue;

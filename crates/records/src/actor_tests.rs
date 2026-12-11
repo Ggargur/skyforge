@@ -216,7 +216,10 @@ fn arma_body_from_bodt() {
         [sub(b"BOD2", &both), sub(b"BODT", &bodt)],
     ] {
         let a = rec(b"ARMA", 1, &subs);
-        assert_eq!(Arma::decode(body(&a), false).unwrap().body.unwrap().slots, 4);
+        assert_eq!(
+            Arma::decode(body(&a), false).unwrap().body.unwrap().slots,
+            4
+        );
     }
 }
 
