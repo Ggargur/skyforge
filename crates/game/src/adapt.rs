@@ -81,6 +81,7 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
             actor: None,
             model: i.model.to_string(),
             transform: model_matrix(&i.transform),
+            emittance: i.emittance.map(|e| e.0),
         })
         .chain(
             scene
@@ -190,6 +191,7 @@ pub fn actor_instance(a: &ActorInstance) -> Instance {
             dead: a.flags.starts_dead,
             ..actor_recipe(&a.appearance)
         })),
+        emittance: None,
     }
 }
 
@@ -316,6 +318,9 @@ pub struct Draw {
     pub transform: Transform,
     /// Set for actors (`model` is then their key; see [`actor_key`]).
     pub actor: Option<Arc<ActorRecipe>>,
+    /// `XEMI`: the reference's emittance source (see
+    /// [`sky_render::Instance::emittance`]).
+    pub emittance: Option<GlobalFormId>,
 }
 
 /// A placed reference of a loaded cell, with what the script host needs to
@@ -389,6 +394,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
             model: i.model.to_string(),
             transform: i.transform,
             actor: None,
+            emittance: i.emittance,
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
@@ -413,6 +419,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
                 dead: a.flags.starts_dead,
                 ..actor_recipe(&a.appearance)
             })),
+            emittance: None,
         });
         r.enable_parent = a.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = a.flags.initially_disabled;
@@ -799,6 +806,7 @@ mod tests {
             model: model.into(),
             base_flags: 0,
             teleport: None,
+            emittance: None,
             transform: xf(pos, [0.0, 0.0, rot_z], 1.0),
             flags: RefFlags {
                 initially_disabled: disabled,
@@ -839,6 +847,24 @@ mod tests {
         let v = instances(&s);
         assert_eq!(v.len(), 1);
         assert!(v[0].model.contains("beartrap"));
+    }
+
+    /// #178: a reference's `XEMI` reaches the renderer's instance and the
+    /// script host's draw.
+    #[test]
+    fn instances_and_draws_keep_the_emittance_source() {
+        let mut window = inst(0x100, "meshes/house.nif", [0.0; 3], 0.0, false);
+        window.emittance = Some(GlobalFormId::new(0, 0x8277b));
+        let mut plain = inst(0x101, "meshes/barrel.nif", [0.0; 3], 0.0, false);
+        plain.reference = GlobalFormId::new(0, 2);
+        let s = cell(vec![window, plain]);
+        let v = instances(&s);
+        assert_eq!(v[0].emittance, Some(GlobalFormId::new(0, 0x8277b).0));
+        assert_eq!(v[1].emittance, None);
+        let refs = cell_refs(&s, &[]);
+        let draw = |i: usize| refs[i].draw.as_ref().expect("draw");
+        assert_eq!(draw(0).emittance, Some(GlobalFormId::new(0, 0x8277b)));
+        assert_eq!(draw(1).emittance, None);
     }
 
     #[test]

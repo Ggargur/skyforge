@@ -35,7 +35,9 @@ const MISSING_IN_VANILLA: &[&str] = &[
     "textures/actors/character/werewolfmale/malehead_msn.dds",
     // Wolf test texture set left in the records.
     "textures/actors/wolf/wolftest2_n.dds",
-    // Cloud layers (Skyrim, Oblivion and Fallout 3 era names) of weathers whose texture files were never shipped.
+    // Cloud layers (Skyrim, Oblivion and Fallout 3 era names) whose texture files were never shipped:
+    // every one sits in a layer its weather's NAM1 disables (but in the unused TESTCloudyRain),
+    // so the game never reads them (#175).
     "textures/sky/oblivioncloudcloudylower01.dds",
     "textures/sky/oblivioncloudcloudyupper01.dds",
     "textures/sky/skyrimclouds02.dds",

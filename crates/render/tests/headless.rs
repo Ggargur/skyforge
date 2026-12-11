@@ -56,6 +56,7 @@ fn barrel_at(x: f32) -> Instance {
         actor: None,
         model: "Meshes\\Clutter\\Barrel01.nif".into(),
         transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+        emittance: None,
     }
 }
 
@@ -155,6 +156,7 @@ fn renders_vanilla_barrel() {
             actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
+            emittance: None,
         }],
         512,
         "barrel01",
@@ -177,6 +179,7 @@ fn gamma_is_default_and_linear_is_opt_in() {
             actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
+            emittance: None,
         }]
     };
     let (g, gc) = render(&gpu, barrel(), 256, "barrel01-gamma", ShadingSpace::Gamma);
@@ -198,6 +201,7 @@ fn own_emit_without_a_glow_map_keeps_the_texture() {
             actor: None,
             model: "meshes/plants/nirnroot01.nif".into(),
             transform: Mat4::IDENTITY,
+            emittance: None,
         }],
         256,
         "nirnroot01",
@@ -229,6 +233,65 @@ fn own_emit_without_a_glow_map_keeps_the_texture() {
     );
 }
 
+/// Issue #178: Warmaiden's windows (`wrwindows01`, `wrwoodlattice01`) are
+/// `External_Emittance` glow shapes. Their reference names an emittance
+/// region whose Effect Lighting is black by day and amber at night: by day
+/// they must not glow white, at night they glow amber.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn external_emittance_colours_the_glow_of_whiterun_windows() {
+    const SOURCE: u64 = 0x0008_277b;
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let house = |emittance: Option<u64>| Instance {
+        actor: None,
+        model: "meshes/architecture/whiterun/wrbuildings/wrhouseblacksmith01.nif".into(),
+        transform: Mat4::IDENTITY,
+        emittance,
+    };
+    let shot = |emittance: Option<u64>, color: Option<[f32; 3]>, name: &str| {
+        let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+        let mut scene = Scene::new(vanilla_vfs(), 4);
+        scene.add_instances(vec![house(emittance)]);
+        scene.set_emittance(SOURCE, color);
+        stream(&mut scene, &mut renderer, name);
+        draw(&gpu, &mut renderer, &scene, 512, name).0
+    };
+    let white = |px: &[u8]| {
+        px.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[..3].iter().all(|&c| c > 235))
+            .count()
+    };
+    let amber = |px: &[u8]| {
+        px.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 200 && p[1] > 120 && p[2] < 110)
+            .count()
+    };
+    let own = shot(None, None, "wrhouse-no-emittance");
+    let day = shot(Some(SOURCE), Some([0.0; 3]), "wrhouse-day");
+    let night = shot(
+        Some(SOURCE),
+        Some([242.0 / 255.0, 176.0 / 255.0, 55.0 / 255.0]),
+        "wrhouse-night",
+    );
+    println!(
+        "white: own {} day {} night {}; amber: night {} day {}",
+        white(&own),
+        white(&day),
+        white(&night),
+        amber(&night),
+        amber(&day)
+    );
+    // The windows are small in the framed house: tens of pixels.
+    assert!(white(&own) > 20, "the NIF's own colour glows white");
+    assert!(white(&day) * 10 < white(&own), "dark by day");
+    assert!(amber(&night) > 10, "amber at night");
+    assert!(amber(&day) * 10 < amber(&night));
+}
+
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn renders_instanced_and_alpha_tested_meshes() {
@@ -238,6 +301,7 @@ fn renders_instanced_and_alpha_tested_meshes() {
         actor: None,
         model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
+        emittance: None,
     });
     let (_, coverage) = render(
         &gpu,
@@ -262,6 +326,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
             actor: None,
             model: pine.clone(),
             transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
+            emittance: None,
         },
     ]);
     stream(&mut scene, &mut renderer, "evict-before");
@@ -288,6 +353,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
         actor: None,
         model: pine,
         transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
+        emittance: None,
     }]);
     stream(&mut scene, &mut renderer, "evict-reload");
     let back = scene.stats();

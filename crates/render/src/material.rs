@@ -26,6 +26,9 @@ pub mod slsf1 {
     pub const OWN_EMIT: u32 = 1 << 22;
     pub const DECAL: u32 = 1 << 26;
     pub const DYNAMIC_DECAL: u32 = 1 << 27;
+    /// The emissive colour comes from the placing reference's emittance
+    /// (`XEMI`: a light, or a region's weather by time of day).
+    pub const EXTERNAL_EMITTANCE: u32 = 1 << 29;
     pub const ZBUFFER_TEST: u32 = 1 << 31;
 }
 
@@ -304,6 +307,9 @@ pub struct Material {
     pub specular: bool,
     pub glow_map: bool,
     pub own_emit: bool,
+    /// `External_Emittance`: the emissive colour is multiplied by the
+    /// placing reference's emittance colour (see [`crate::Instance`]).
+    pub external_emittance: bool,
     pub decal: bool,
     /// `Refraction` / `Fire_Refraction`: a distortion surface (heat shimmer
     /// over fires), not drawn as colour.
@@ -342,6 +348,7 @@ impl Default for Material {
             specular: false,
             glow_map: false,
             own_emit: false,
+            external_emittance: false,
             decal: false,
             refraction: false,
             z_test: true,
@@ -379,6 +386,7 @@ impl Material {
         self.specular = f1 & slsf1::SPECULAR != 0;
         self.glow_map = f2 & slsf2::GLOW_MAP != 0;
         self.own_emit = f1 & slsf1::OWN_EMIT != 0;
+        self.external_emittance = f1 & slsf1::EXTERNAL_EMITTANCE != 0;
         self.decal = f1 & (slsf1::DECAL | slsf1::DYNAMIC_DECAL) != 0;
         self.refraction = f1 & (slsf1::REFRACTION | slsf1::FIRE_REFRACTION) != 0;
         self.z_test = f1 & slsf1::ZBUFFER_TEST != 0;
@@ -587,6 +595,7 @@ impl Material {
             material_flags::GLOW_MAP,
         );
         set(self.own_emit, material_flags::OWN_EMIT);
+        set(self.external_emittance, material_flags::EXTERNAL_EMITTANCE);
         set(self.shading == Shading::Effect, material_flags::UNLIT);
         set(self.textures.normal.is_some(), material_flags::NORMAL_MAP);
         set(self.two_sided, material_flags::TWO_SIDED);
@@ -660,6 +669,9 @@ pub mod material_flags {
     /// Drawn blended: the fragment's alpha is the opacity. Without it the
     /// alpha only feeds the alpha test, and the shader writes 1.
     pub const BLENDED: u32 = 32768;
+    /// The emissive colour is multiplied by the instance's emittance
+    /// colour, when the instance has one.
+    pub const EXTERNAL_EMITTANCE: u32 = 65536;
 }
 
 /// The constant value of the shipped `BlankDetailmap.dds`: face detail
@@ -898,6 +910,24 @@ mod tests {
         assert!(m.two_sided && m.vertex_colors && m.glow_map);
         assert!(m.z_test && !m.z_write && !m.decal);
         assert_eq!(m.shading, Shading::Lit);
+        assert!(!m.external_emittance);
+    }
+
+    /// `External_Emittance` (SLSF1 bit 29): the glow takes its colour from
+    /// the placing reference's emittance (#178: Whiterun windows).
+    #[test]
+    fn external_emittance_flag_is_read_and_reaches_the_shader() {
+        let f1 = slsf1::OWN_EMIT | slsf1::EXTERNAL_EMITTANCE | slsf1::ZBUFFER_TEST;
+        let m = Material::from_lighting(&lighting(f1, slsf2::GLOW_MAP), None, None);
+        assert!(m.external_emittance);
+        let u = m.uniform(crate::lights::ShadingSpace::Gamma);
+        assert_ne!(u.flags[0] & material_flags::EXTERNAL_EMITTANCE, 0);
+        let plain = Material::from_lighting(&lighting(slsf1::OWN_EMIT, 0), None, None);
+        assert_eq!(
+            plain.uniform(crate::lights::ShadingSpace::Gamma).flags[0]
+                & material_flags::EXTERNAL_EMITTANCE,
+            0
+        );
     }
 
     #[test]

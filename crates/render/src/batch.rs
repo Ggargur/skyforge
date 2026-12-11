@@ -21,6 +21,12 @@ pub struct Instance {
     pub transform: Mat4,
     /// Set for actors: drawn from these parts, skinned to the skeleton.
     pub actor: Option<std::sync::Arc<crate::actor::ActorRecipe>>,
+    /// The emittance source (a caller-chosen id, e.g. the global FormID of
+    /// the reference's `XEMI`) whose colour
+    /// ([`crate::Scene::set_emittance`]) multiplies the emissive colour
+    /// of the model's `External_Emittance` shapes. `None`: they keep the
+    /// NIF's own colour.
+    pub emittance: Option<u64>,
 }
 
 impl Instance {
@@ -30,6 +36,7 @@ impl Instance {
             model: model.into(),
             transform,
             actor: None,
+            emittance: None,
         }
     }
 }
@@ -55,21 +62,35 @@ pub struct DrawItem {
     pub center: Vec3,
     /// Blended but exempt from sorting (`NiAlphaProperty` "No Sorter").
     pub no_sort: bool,
+    /// The instance's external emittance colour (gamma encoded, as
+    /// stored), if it has one.
+    pub emittance: Option<[f32; 3]>,
 }
 
-/// Per-instance vertex data: the model matrix, column-major.
+/// Per-instance vertex data: the model matrix, column-major, and the
+/// external emittance colour (alpha 1 when set, else all zero).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct InstanceRaw {
     pub model: [[f32; 4]; 4],
+    pub emittance: [f32; 4],
 }
 
 impl InstanceRaw {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    /// An instance without emittance.
+    pub fn new(model: Mat4) -> InstanceRaw {
+        InstanceRaw {
+            model: model.to_cols_array_2d(),
+            emittance: [0.0; 4],
+        }
+    }
+
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
         5 => Float32x4,
         6 => Float32x4,
         7 => Float32x4,
         8 => Float32x4,
+        9 => Float32x4,
     ];
 
     pub fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -268,6 +289,7 @@ fn push_runs<'a>(
         let i = out.len() as u32;
         out.push(InstanceRaw {
             model: d.transform.to_cols_array_2d(),
+            emittance: d.emittance.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]),
         });
         match batches.last_mut() {
             Some(b) if b.mesh == d.mesh && b.material == d.material => b.instances.end = i + 1,
@@ -294,7 +316,19 @@ mod tests {
             blended,
             center: Vec3::new(x, 0.0, 0.0),
             no_sort: false,
+            emittance: None,
         }
+    }
+
+    #[test]
+    fn instances_carry_their_emittance_colour() {
+        let mut lit = item(1, 0, 0.0, false);
+        lit.emittance = Some([0.9, 0.7, 0.2]);
+        let p = plan_frame(&[lit, item(1, 0, 1.0, false)], Vec3::ZERO);
+        assert_eq!(p.opaque.len(), 1, "emittance does not split a batch");
+        let e: Vec<[f32; 4]> = p.instances.iter().map(|i| i.emittance).collect();
+        assert!(e.contains(&[0.9, 0.7, 0.2, 1.0]));
+        assert!(e.contains(&[0.0; 4]), "none: all zero");
     }
 
     #[test]
@@ -360,8 +394,8 @@ mod tests {
     }
 
     #[test]
-    fn instance_layout_is_a_mat4() {
-        assert_eq!(size_of::<InstanceRaw>(), 64);
+    fn instance_layout_is_a_mat4_and_a_colour() {
+        assert_eq!(size_of::<InstanceRaw>(), 80);
         assert_eq!(
             InstanceRaw::layout().step_mode,
             wgpu::VertexStepMode::Instance

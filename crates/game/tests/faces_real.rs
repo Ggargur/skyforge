@@ -344,6 +344,7 @@ fn renders_facegen_and_built_heads_side_by_side() {
                     scale: ap.height,
                 }),
                 actor: Some(Arc::new(recipe)),
+                emittance: None,
             }
         };
         let mut scene = Scene::new(Arc::clone(&vfs), 4);

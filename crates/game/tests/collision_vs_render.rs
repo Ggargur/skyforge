@@ -403,6 +403,7 @@ fn scan_interior(cell: &str, step: f32) -> ScanReport {
             actor: None,
             model: d.model.clone(),
             transform: adapt::model_matrix(&d.transform),
+            emittance: None,
         })
         .collect();
     for i in setup
