@@ -23,7 +23,9 @@
 //! - the item card through its `itemInfo`, and the line under it
 //!   (`UpdateIngredients(title, [{Name, RequiredCount, PlayerCount}],
 //!   showPlayerCount)`): what a recipe takes, greyed where the player
-//!   has too few;
+//!   has too few. The movie sets the line's `textAutoSize` to "shrink",
+//!   which a Flash player ignores, so the host shrinks the font to fit
+//!   ([`Menu::fit_text`]);
 //! - `ButtonText` (select, exit, aux, craft) and `bCanCraft`: the bottom
 //!   bar's buttons (`UpdateButtonText` hides the craft button when
 //!   crafting is not possible, and select when no item is shown);
@@ -440,6 +442,9 @@ impl CraftingMenu {
                 &format!("{ROOT}.UpdateIngredients"),
                 &[title, Value::List(parts), true.into()],
             );
+            // `Initialize` sets the line's `textAutoSize` to "shrink":
+            // a long list of parts gets a smaller font, not cut off.
+            self.menu.fit_text(&format!("{ROOT}.AdditionalDescription"));
         }
     }
 

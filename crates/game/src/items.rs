@@ -177,7 +177,7 @@ pub fn ui_kind(t: ItemType) -> ItemKind {
 
 /// The skill apparel of `armor_type` trains, as the item card names it.
 /// TODO(unverified): the names are not read from the skills' records.
-fn armor_skill(armor_type: Option<u32>) -> &'static str {
+pub(crate) fn armor_skill(armor_type: Option<u32>) -> &'static str {
     match armor_type {
         Some(0) => "Light Armor",
         Some(1) => "Heavy Armor",

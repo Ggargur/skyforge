@@ -286,3 +286,161 @@ fn the_alchemy_lab_filters_ingredients_by_effect_and_crafts() {
     assert!(events.contains(&CraftingEvent::Craft));
     assert_eq!(events.last(), Some(&CraftingEvent::Closed));
 }
+
+/// The menu on a null renderer.
+fn headless(kind: CraftingKind, view: CraftingView) -> CraftingMenu {
+    use ruffle_render::backend::ViewportDimensions;
+    use ruffle_render::backend::null::NullRenderer;
+    let renderer = Box::new(NullRenderer::new(ViewportDimensions {
+        width: 1280,
+        height: 720,
+        scale_factor: 1.0,
+    }));
+    let menu = Menu::load(assets(), PATH, renderer, (1280, 720)).expect("menu");
+    let mut m = CraftingMenu::new(menu);
+    m.open(kind, view);
+    run(&mut m, 30);
+    m
+}
+
+fn number(m: &mut CraftingMenu, path: &str) -> f64 {
+    match m.menu_mut().get(path) {
+        Value::Number(n) => n,
+        v => panic!("{path}: not a number: {v:?}"),
+    }
+}
+
+/// The font sizes in a field's HTML (`SIZE="n"`).
+fn sizes(html: &str) -> Vec<u32> {
+    html.split("SIZE=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next()?.parse().ok())
+        .collect()
+}
+
+/// The movie's `Initialize` sets the requirements line's `textAutoSize`
+/// to "shrink": in the original a long line gets a smaller font. Three
+/// parts (the Banded Iron Shield's) are wider than the line at its own
+/// size, so they are shrunk to fit, the greyed part (the one the player
+/// lacks) included; the next, shorter line is back at the line's size.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_long_requirements_line_shrinks_to_fit_as_in_scaleform() {
+    let mut view = forge();
+    let shield = ItemCard {
+        value: 300,
+        weight: 12.0,
+        armor: Some(20.0),
+        ..Default::default()
+    };
+    let mut banded = item(4, "Banded Iron Shield", 1, ItemKind::Apparel, shield);
+    banded.enabled = false;
+    banded.requirements = vec![
+        need("Leather Strips", 1, 2),
+        need("Iron Ingot", 4, 4),
+        need("Corundum Ingot", 2, 0),
+    ];
+    view.items.insert(0, banded);
+    let mut m = headless(CraftingKind::Construct, view);
+    let line = "_root.Menu.AdditionalDescription";
+    assert_eq!(text(&mut m, &format!("{line}.textAutoSize")), "shrink");
+    press(&mut m, UiKey::Right);
+    run(&mut m, 30);
+    assert_eq!(m.selected(), Some(0));
+    assert_eq!(
+        text(&mut m, &format!("{line}.text")),
+        "Requirements: Leather Strips (2), 4 Iron Ingot (4), 2 Corundum Ingot"
+    );
+    let width = number(&mut m, &format!("{line}._width"));
+    let scale = number(&mut m, &format!("{line}._xscale")) / 100.0;
+    let long = number(&mut m, &format!("{line}.textWidth"));
+    assert!(long <= width / scale - 4.0, "{long} wider than {width}");
+    let html = text(&mut m, &format!("{line}.htmlText"));
+    let shrunk = sizes(&html);
+    assert!(!shrunk.is_empty(), "{html}");
+    // Still greyed where the player lacks the corundum.
+    let colours: std::collections::BTreeSet<&str> = html
+        .split("COLOR=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    assert!(colours.len() >= 2, "one colour only: {html}");
+    // The iron sword's two parts fit at the line's own size.
+    press(&mut m, UiKey::Down);
+    run(&mut m, 10);
+    assert_eq!(m.selected(), Some(1));
+    assert_eq!(
+        text(&mut m, &format!("{line}.text")),
+        "Requirements: Iron Ingot (3), Leather Strips (2)"
+    );
+    let html = text(&mut m, &format!("{line}.htmlText"));
+    let own = sizes(&html);
+    assert!(
+        own.iter().min() > shrunk.iter().max(),
+        "{own:?} against {shrunk:?}"
+    );
+    assert!(!m.menu().overran(), "a script ran into the time limit");
+}
+
+/// Whether the HUD part `name` (one of its `HudElements`) is visible.
+fn hud_part_visible(layer: &mut sky_ui::UiLayer, name: &str) -> bool {
+    let m = layer.hud().expect("hud").menu_mut();
+    let root = "_root.HUDMovieBaseInstance.HudElements";
+    let Value::Number(n) = m.get(&format!("{root}.length")) else {
+        panic!("no HudElements");
+    };
+    (0..n as usize)
+        .find(|i| m.get(&format!("{root}.{i}._name")) == Value::String(name.into()))
+        .map(|i| m.get(&format!("{root}.{i}._visible")) == Value::Bool(true))
+        .unwrap_or_else(|| panic!("no HUD part {name}"))
+}
+
+/// What crafting tells the player ("You lack the materials…", skill
+/// increases) is a notification: the HUD stays drawn under the crafting
+/// menu, showing only its notifications, and the meters and compass come
+/// back when the menu closes.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn notifications_show_over_the_crafting_menu() {
+    let mut layer = sky_ui::UiLayer::new(assets(), None, (1280, 720), sky_ui::UiOptions::default());
+    let state = sky_ui::HudState::default();
+    let frames = |layer: &mut sky_ui::UiLayer, n: usize| {
+        for _ in 0..n {
+            layer.update(Duration::from_millis(16), &state);
+        }
+    };
+    frames(&mut layer, 10);
+    assert!(hud_part_visible(&mut layer, "Health"));
+    layer
+        .crafting()
+        .expect("crafting menu")
+        .open(CraftingKind::Construct, forge());
+    frames(&mut layer, 10);
+    assert!(layer.crafting_open());
+    assert!(
+        layer.hud_drawn(),
+        "the HUD is drawn under the crafting menu"
+    );
+    assert_eq!(
+        layer.hud().expect("hud").mode(),
+        Some(sky_ui::HUD_CRAFTING_MODE)
+    );
+    assert!(hud_part_visible(&mut layer, "MessagesBlock"));
+    assert!(!hud_part_visible(&mut layer, "Health"));
+    assert!(!hud_part_visible(&mut layer, "CompassShoutMeterHolder"));
+    layer.notify("You lack the materials to create this item.");
+    frames(&mut layer, 5);
+    let m = layer.hud().expect("hud").menu_mut();
+    let shown = format!(
+        "{:?}",
+        m.get("_root.HUDMovieBaseInstance.MessagesInstance.ShownMessageArray")
+    );
+    assert!(shown.contains("You lack the materials"), "{shown}");
+    layer.key(UiKey::Tab, true);
+    layer.key(UiKey::Tab, false);
+    frames(&mut layer, 10);
+    assert!(!layer.crafting_open());
+    assert_eq!(layer.hud().expect("hud").mode(), None);
+    assert!(hud_part_visible(&mut layer, "Health"));
+    assert!(hud_part_visible(&mut layer, "CompassShoutMeterHolder"));
+}

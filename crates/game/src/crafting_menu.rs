@@ -107,6 +107,9 @@ const SETTINGS: [&str; 23] = [
     "sEnchantArmorIncompatible",
 ];
 
+/// The setting read after [`SETTINGS`]: the enchantment already known.
+const KNOWN_SETTING: &str = "sEnchantmentKnown";
+
 impl Default for MenuTexts {
     fn default() -> MenuTexts {
         let s = |t: &str| t.to_string();
@@ -137,20 +140,13 @@ impl Default for MenuTexts {
 }
 
 impl MenuTexts {
-    /// The texts from the load order (the defaults are the English ones
-    /// when a setting is missing).
-    pub fn read(world: &World<'_>, names: Option<&Names>) -> MenuTexts {
-        let mut t = MenuTexts::default();
-        let Some(names) = names else {
-            return t;
-        };
-        let mut keys: Vec<&str> = SETTINGS.to_vec();
-        keys.push("sEnchantmentKnown");
-        let found = names.setting_texts(world, &keys);
-        let [a, b, c, d, e] = &mut t.titles;
-        let [f, g, h, i] = &mut t.descriptions;
-        let [j, k, l, m] = &mut t.enchant_categories;
-        let slots: Vec<&mut String> = vec![
+    /// The texts in the order of [`SETTINGS`], then the known
+    /// enchantment's ([`KNOWN_SETTING`]).
+    fn slots(&mut self) -> Vec<&mut String> {
+        let [a, b, c, d, e] = &mut self.titles;
+        let [f, g, h, i] = &mut self.descriptions;
+        let [j, k, l, m] = &mut self.enchant_categories;
+        vec![
             a,
             b,
             c,
@@ -160,22 +156,36 @@ impl MenuTexts {
             g,
             h,
             i,
-            &mut t.requirements,
-            &mut t.create,
-            &mut t.craft,
-            &mut t.improve,
-            &mut t.ingredients,
+            &mut self.requirements,
+            &mut self.create,
+            &mut self.craft,
+            &mut self.improve,
+            &mut self.ingredients,
             j,
             k,
             l,
             m,
-            &mut t.lack_create,
-            &mut t.lack_improve,
-            &mut t.lack_skill,
-            &mut t.lack_perk,
-            &mut t.incompatible,
-            &mut t.known,
-        ];
+            &mut self.lack_create,
+            &mut self.lack_improve,
+            &mut self.lack_skill,
+            &mut self.lack_perk,
+            &mut self.incompatible,
+            &mut self.known,
+        ]
+    }
+
+    /// The texts from the load order (the defaults are the English ones
+    /// when a setting is missing).
+    pub fn read(world: &World<'_>, names: Option<&Names>) -> MenuTexts {
+        let mut t = MenuTexts::default();
+        let Some(names) = names else {
+            return t;
+        };
+        let mut keys: Vec<&str> = SETTINGS.to_vec();
+        keys.push(KNOWN_SETTING);
+        let found = names.setting_texts(world, &keys);
+        let slots = t.slots();
+        debug_assert_eq!(slots.len(), keys.len());
         for (slot, text) in slots.into_iter().zip(found) {
             if let Some(text) = text.filter(|s| !s.trim().is_empty()) {
                 *slot = text;
@@ -274,11 +284,7 @@ fn card_of(item: &CatalogItem) -> ItemCard {
         weight: i.weight,
         damage: i.damage,
         armor: i.armor,
-        skill: match i.armor_type {
-            Some(0) => "Light Armor".into(),
-            Some(1) => "Heavy Armor".into(),
-            _ => String::new(),
-        },
+        skill: crate::items::armor_skill(i.armor_type).into(),
         ..ItemCard::default()
     }
 }
@@ -859,6 +865,11 @@ mod tests {
         assert_eq!(menu_kind(Bench::SmithingArmor), CraftingKind::Smithing);
         assert_eq!(menu_kind(Bench::Alchemy), CraftingKind::Alchemy);
         assert_eq!(menu_kind(Bench::Enchanting), CraftingKind::Enchanting);
-        assert_eq!(SETTINGS.len() + 1, 24);
+    }
+
+    #[test]
+    fn every_menu_text_has_its_setting() {
+        let mut t = MenuTexts::default();
+        assert_eq!(t.slots().len(), SETTINGS.len() + 1);
     }
 }

@@ -22,6 +22,12 @@ and mods' `UI.Invoke` calls.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
   an item.
+- Under the crafting menu the HUD is still drawn, in the movie's
+  `InventoryMode` (`ShowElements`): only the notifications and quest
+  updates show, so what crafting tells the player (missing parts, skill
+  increases) is seen. The movie has no crafting mode; each of its parts
+  carries a flag per mode, and `InventoryMode` is the one that keeps
+  just those two.
 
 **Message box**
 
@@ -125,8 +131,17 @@ fills the menu through the movie's own functions:
   Enchantment and Soul Gem);
 - the item list's `entryList`, then `UpdateItemList`;
 - the card through `ItemInfo.itemInfo` and `FadeInfoCard`, and the
-  requirements line through `UpdateIngredients` ("Requirements: Iron Ingot
-  (2), Leather Strips (1)", greyed where the player has too few);
+  requirements line through `UpdateIngredients`. The game passes each
+  part's name, the count needed and the count carried; the movie writes
+  each as `N Name (carried)`, leaving out N when one is needed and the
+  brackets when none is carried, and greys the parts the player has too
+  few of. So "Requirements: 4 Iron Ingot (4), Leather Strips (2), 2
+  Corundum Ingot" means 4 ingots needed and 4 carried, one strip needed
+  and 2 carried, and 2 corundum ingots needed and none carried. The
+  movie sets the line's `textAutoSize` to "shrink", which Scaleform
+  honours and a Flash player ignores, so after each `UpdateIngredients`
+  the host lowers the font size until the line fits
+  (`Menu::fit_text`, a size-only `setTextFormat` that keeps the grey);
 - `ButtonText` and `bCanCraft` for the bar's buttons, and
   `BottomBarInfo.UpdateCraftingInfo` for the skill meter.
 

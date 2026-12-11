@@ -38,6 +38,8 @@ const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 const BOOK_BAR: &str = "interface/bookmenu.swf";
 const BOOK_PAGES: &str = "interface/book.swf";
 const CRAFTING: &str = crate::crafting_menu::PATH;
+/// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
+pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
 const ITEM_MENUS: [ItemMenuKind; 3] = [
     ItemMenuKind::Inventory,
@@ -405,6 +407,14 @@ impl UiLayer {
             || self.crafting_open()
     }
 
+    /// Whether [`UiLayer::render`] draws the HUD: not while the
+    /// lockpicking or the book menu stands for it. Under the crafting
+    /// menu it is drawn in its crafting mode ([`Hud::mode`]), so what
+    /// crafting tells the player shows.
+    pub fn hud_drawn(&self) -> bool {
+        self.hud.is_some() && !self.lockpicking_open() && !self.book_open()
+    }
+
     /// `Debug.Notification` (logged without a HUD).
     pub fn notify(&mut self, text: &str) {
         match self.hud() {
@@ -511,7 +521,13 @@ impl UiLayer {
     /// Advances the menus by `dt` with the game's `state`.
     pub fn update(&mut self, dt: Duration, state: &HudState) {
         let t = Instant::now();
+        // Under the crafting menu the HUD shows only its notifications
+        // (what crafting tells the player, the skill increases); the
+        // movie has no crafting mode, and its inventory mode is the one
+        // that keeps just those.
+        let mode = self.crafting_open().then_some(HUD_CRAFTING_MODE);
         if let Some(h) = self.hud() {
+            h.set_mode(mode);
             h.update(state);
             h.menu_mut().advance(dt);
         }
@@ -545,17 +561,14 @@ impl UiLayer {
     /// Draws the menus over `view` (the frame the game just drew).
     pub fn render(&mut self, view: &wgpu::TextureView) {
         let t = Instant::now();
-        // The lockpicking menu, the book menu and the crafting menu stand
-        // for the HUD while they are up; the book hides the item menu it
-        // was read from.
+        // The lockpicking menu and the book menu stand for the HUD while
+        // they are up; the book hides the item menu it was read from.
+        // The crafting menu is drawn over the HUD (in its crafting mode).
         let picking = self.lockpicking_open();
         let reading = self.book_open();
         let crafting = self.crafting_open();
-        if !picking
-            && !reading
-            && !crafting
-            && let Some(h) = self.hud()
-        {
+        let hud = self.hud_drawn();
+        if hud && let Some(h) = self.hud() {
             h.menu_mut().render();
         }
         if let Some(c) = self.crafting() {
@@ -583,6 +596,9 @@ impl UiLayer {
         }
         if let Some((g, c)) = &self.gpu {
             let mut menus: Vec<&UiTexture> = Vec::new();
+            if hud && let Some(t) = self.hud.as_ref().and_then(|s| s.texture.as_ref()) {
+                menus.push(t);
+            }
             let shown = if picking {
                 self.lockpicking.as_ref().and_then(|s| s.texture.as_ref())
             } else if crafting {
@@ -590,7 +606,7 @@ impl UiLayer {
             } else if reading {
                 self.book.as_ref().and_then(|s| s.texture.as_ref())
             } else {
-                self.hud.as_ref().and_then(|s| s.texture.as_ref())
+                None
             };
             if let Some(t) = shown {
                 menus.push(t);

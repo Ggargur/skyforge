@@ -53,7 +53,7 @@ pub use hud::{CrosshairTarget, Hud, HudState, heading_from_yaw};
 pub use item_menu::{
     BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
 };
-pub use layer::{MenuOrigin, UiLayer, UiOptions, UiTimings};
+pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, UiLayer, UiOptions, UiTimings};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
 pub use translations::Translations;
