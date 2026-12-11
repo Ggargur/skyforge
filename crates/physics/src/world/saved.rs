@@ -22,6 +22,27 @@ use super::{ANONYMOUS, CollisionWorld, PART_SHIFT, draw_id, game_point, havok_po
 /// States kept at most for instances and ragdolls not in the world yet.
 pub const MAX_RESTORED: usize = 1 << 14;
 
+/// Steps a state is kept after it was applied: an instance taken out and
+/// put in again meanwhile (the game moves a reference it first showed at
+/// its record's place) takes it again.
+pub const RESTORE_GRACE_STEPS: u64 = 120;
+
+/// A saved state and the step it was applied at (None: not yet).
+#[derive(Debug, Clone)]
+pub(super) struct Restored<T> {
+    pub(super) state: T,
+    pub(super) applied: Option<u64>,
+}
+
+impl<T> Restored<T> {
+    fn new(state: T) -> Self {
+        Restored {
+            state,
+            applied: None,
+        }
+    }
+}
+
 /// A simulated body's state ([`CollisionWorld::body_states`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyState {
@@ -120,7 +141,12 @@ impl CollisionWorld {
             })
             .collect();
         // Not yet in the world: kept for a save made before they come.
-        out.extend(self.restored_bodies.values().flatten().copied());
+        out.extend(
+            self.restored_bodies
+                .values()
+                .filter(|r| r.applied.is_none())
+                .flat_map(|r| r.state.iter().copied()),
+        );
         out.sort_by_key(|s| (s.key, s.part));
         out.dedup_by_key(|s| (s.key, s.part));
         out
@@ -139,7 +165,11 @@ impl CollisionWorld {
             {
                 break;
             }
-            self.restored_bodies.entry(s.key).or_default().push(s);
+            self.restored_bodies
+                .entry(s.key)
+                .or_insert_with(|| Restored::new(Vec::new()))
+                .state
+                .push(s);
         }
         let keys: Vec<u64> = self.restored_bodies.keys().copied().collect();
         for key in keys {
@@ -159,7 +189,11 @@ impl CollisionWorld {
         if !inserted {
             return;
         }
-        let Some(states) = self.restored_bodies.remove(&key) else {
+        let steps = self.steps;
+        let Some(states) = self.restored_bodies.get_mut(&key).map(|r| {
+            r.applied = Some(steps);
+            r.state.clone()
+        }) else {
             return;
         };
         let Some(first) = self.bodies.get(&key).map(|d| d.handle) else {
@@ -223,7 +257,12 @@ impl CollisionWorld {
                 asleep: self.ragdoll_asleep(key),
             })
             .collect();
-        out.extend(self.restored_ragdolls.values().cloned());
+        out.extend(
+            self.restored_ragdolls
+                .values()
+                .filter(|r| r.applied.is_none())
+                .map(|r| r.state.clone()),
+        );
         out.sort_by_key(|r| r.key);
         out.dedup_by_key(|r| r.key);
         out
@@ -238,7 +277,7 @@ impl CollisionWorld {
             if s.key & ANONYMOUS != 0 {
                 continue;
             }
-            self.restored_ragdolls.insert(s.key, s);
+            self.restored_ragdolls.insert(s.key, Restored::new(s));
         }
         let keys: Vec<u64> = self
             .restored_ragdolls
@@ -247,16 +286,28 @@ impl CollisionWorld {
             .copied()
             .collect();
         for key in keys {
-            if let Some(s) = self.restored_ragdolls.remove(&key) {
+            if let Some(s) = self.take_restored_ragdoll(key) {
                 self.pose_ragdoll(&s);
             }
         }
     }
 
     /// The saved state for the ragdoll `key` about to be made, if any
-    /// (taken).
+    /// (marked applied: it is dropped [`RESTORE_GRACE_STEPS`] later).
     pub(super) fn take_restored_ragdoll(&mut self, key: u64) -> Option<RagdollState> {
-        self.restored_ragdolls.remove(&key)
+        let steps = self.steps;
+        self.restored_ragdolls.get_mut(&key).map(|r| {
+            r.applied = Some(steps);
+            r.state.clone()
+        })
+    }
+
+    /// Drops the states applied more than [`RESTORE_GRACE_STEPS`] ago.
+    pub(super) fn expire_restored(&mut self) {
+        let now = self.steps;
+        let live = |a: Option<u64>| a.is_none_or(|a| now <= a + RESTORE_GRACE_STEPS);
+        self.restored_bodies.retain(|_, r| live(r.applied));
+        self.restored_ragdolls.retain(|_, r| live(r.applied));
     }
 
     /// Puts the bodies of the ragdoll `s.key` where `s` has them.
@@ -339,6 +390,27 @@ mod tests {
             w.take_promoted().iter().any(|p| p.key == 1),
             "drawn by its body"
         );
+    }
+
+    #[test]
+    fn an_instance_put_in_again_right_after_takes_its_state_again() {
+        let saved = flying().body_states();
+        let mut w = world();
+        w.restore_bodies(saved.clone());
+        // Shown first where its record has it, then moved where the
+        // runtime has it: taken out and put in again.
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 2);
+        w.remove_references(&[1]);
+        w.add_reference(1, "meshes/drifter.nif", at(35.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let back = w.body_states();
+        assert_eq!(back.len(), 1, "moving again");
+        assert!((back[0].velocity - saved[0].velocity).length() < 1e-2);
+        // Long after, it is the body's own business.
+        steps(&mut w, RESTORE_GRACE_STEPS as usize + 2);
+        assert!(w.restored_bodies.is_empty());
     }
 
     #[test]
