@@ -262,11 +262,17 @@ uninstall runs, the mod and plugin lists are locked.
 
 Launch starts the same command as `skyforge-launcher launch` (the
 instance's program and arguments, with `--instance` and `--profile`).
-Standard output and error are captured into the log panel at the bottom,
-live, with errors and warnings coloured. The panel can copy the whole log,
-stop the game, and open the log folder. The output is also written to
-`logs/latest.log` in the instance folder (replaced on each run). The panel
-keeps the last 100 000 lines; the file keeps everything.
+Standard output and error go straight to `logs/latest.log` in the
+instance folder (replaced on each run), and the log panel at the bottom
+follows that file, live, with errors and warnings coloured. The panel can
+copy the whole log, stop the game, and open the log folder. It keeps the
+last 100 000 lines, and splits a line longer than 64 KiB; the file keeps
+everything as written.
+
+The game does not depend on the launcher: closing the launcher window
+leaves a running game running, still writing to `latest.log`. While a game
+started from an instance runs, that instance cannot be renamed or deleted
+and its mods cannot be installed or removed.
 
 ### Screenshots
 

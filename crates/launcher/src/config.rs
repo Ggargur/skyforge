@@ -85,6 +85,15 @@ pub struct LaunchOptions {
     pub env: BTreeMap<String, String>,
 }
 
+/// An environment variable written `KEY=VALUE`, as the CLI's `--env` and
+/// the launcher window take it: the key is trimmed and must not be empty;
+/// the value is kept as written (it may be empty).
+pub fn parse_env(kv: &str) -> Option<(String, String)> {
+    let (k, v) = kv.split_once('=')?;
+    let k = k.trim();
+    (!k.is_empty()).then(|| (k.to_owned(), v.to_owned()))
+}
+
 /// One mod in a profile's mod list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModEntry {
@@ -259,5 +268,15 @@ mod tests {
         .expect("parse");
         assert_eq!(c.game_data, PathBuf::from("D"));
         assert_eq!(c.default_profile, "Default");
+    }
+
+    #[test]
+    fn env_pairs_need_a_key_and_keep_their_value() {
+        let kv = |k: &str, v: &str| Some((k.to_owned(), v.to_owned()));
+        assert_eq!(parse_env("RUST_LOG=info"), kv("RUST_LOG", "info"));
+        assert_eq!(parse_env(" A =b=c "), kv("A", "b=c "));
+        assert_eq!(parse_env("EMPTY="), kv("EMPTY", ""));
+        assert_eq!(parse_env("=v"), None);
+        assert_eq!(parse_env("NOEQUALS"), None);
     }
 }

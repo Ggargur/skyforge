@@ -127,6 +127,7 @@ pub struct InstanceView {
     plugins: Computed<PluginReport>,
     conflicts: Computed<Conflicts>,
     conflict_filter: String,
+    conflict_shown: Option<ShownConflicts>,
     install: Option<InstallDraft>,
     new_profile: Option<(String, bool)>,
     remove: Option<String>,
@@ -152,6 +153,7 @@ impl InstanceView {
             plugins: Computed::default(),
             conflicts: Computed::default(),
             conflict_filter: String::new(),
+            conflict_shown: None,
             install: None,
             new_profile: None,
             remove: None,
@@ -452,7 +454,11 @@ impl InstanceView {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(self.busy.is_none(), egui::Button::new("Install mod…"))
+                    .add_enabled(
+                        self.busy.is_none() && !running,
+                        egui::Button::new("Install mod…"),
+                    )
+                    .on_disabled_hover_text(GAME_RUNNING)
                     .clicked()
                 {
                     self.begin_install();
@@ -485,7 +491,7 @@ impl InstanceView {
             .min_size(320.0)
             .show(ui, |ui| {
                 ui.add_enabled_ui(self.busy.is_none(), |ui| {
-                    if let Some(a) = self.mods_pane(ui) {
+                    if let Some(a) = self.mods_pane(ui, running) {
                         action = Some(a);
                     }
                 });
@@ -504,7 +510,7 @@ impl InstanceView {
                 Tab::Conflicts => self.conflicts_pane(ui),
             }
         });
-        self.dialogs(ui, wake, &mut action);
+        self.dialogs(ui, running, wake, &mut action);
         action
     }
 
@@ -549,7 +555,7 @@ impl InstanceView {
         }
     }
 
-    fn mods_pane(&mut self, ui: &mut Ui) -> Option<ViewAction> {
+    fn mods_pane(&mut self, ui: &mut Ui, running: bool) -> Option<ViewAction> {
         let mut action = None;
         let enabled = self.mods().iter().filter(|m| m.enabled).count();
         ui.horizontal(|ui| {
@@ -644,7 +650,11 @@ impl InstanceView {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button("Remove…").clicked() {
+                        if ui
+                            .add_enabled(!running, egui::Button::new("Remove…"))
+                            .on_disabled_hover_text(GAME_RUNNING)
+                            .clicked()
+                        {
                             menu = Some(ModMenu::Remove(name.clone()));
                             ui.close();
                         }
@@ -870,23 +880,38 @@ impl InstanceView {
         }
         ui.label(summary);
         ui.separator();
-        let filter = self.conflict_filter.clone();
-        let wins: Vec<&FileConflict> = c
-            .wins
-            .iter()
-            .filter(|f| matches_filter(&f.path, &filter))
-            .collect();
-        let loses: Vec<&FileConflict> = c
-            .loses
-            .iter()
-            .filter(|f| matches_filter(&f.path, &filter))
-            .collect();
+        let generation = self.conflicts.generation;
+        let stale = self.conflict_shown.as_ref().is_none_or(|s| {
+            s.origin != *origin || s.filter != self.conflict_filter || s.generation != generation
+        });
+        if stale {
+            let filter = &self.conflict_filter;
+            let pick = |files: &[FileConflict]| {
+                files
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| matches_filter(&f.path, filter))
+                    .map(|(i, _)| i)
+                    .collect()
+            };
+            self.conflict_shown = Some(ShownConflicts {
+                origin: origin.clone(),
+                filter: filter.clone(),
+                generation,
+                wins: pick(&c.wins),
+                loses: pick(&c.loses),
+            });
+        }
+        let Some(shown) = &self.conflict_shown else {
+            return;
+        };
         ui.columns(2, |cols| {
             conflict_list(
                 &mut cols[0],
                 "wins",
-                &format!("Wins ({})", wins.len()),
-                &wins,
+                &format!("Wins ({})", shown.wins.len()),
+                &c.wins,
+                &shown.wins,
                 |f| {
                     let l: Vec<String> = f.losers.iter().map(ToString::to_string).collect();
                     format!("over {}", l.join(", "))
@@ -895,8 +920,9 @@ impl InstanceView {
             conflict_list(
                 &mut cols[1],
                 "loses",
-                &format!("Loses ({})", loses.len()),
-                &loses,
+                &format!("Loses ({})", shown.loses.len()),
+                &c.loses,
+                &shown.loses,
                 |f| format!("to {}", f.winner),
             );
         });
@@ -905,6 +931,7 @@ impl InstanceView {
     fn dialogs(
         &mut self,
         ui: &mut Ui,
+        running: bool,
         wake: &(impl Fn() + Clone + Send + 'static),
         action: &mut Option<ViewAction>,
     ) {
@@ -943,7 +970,11 @@ impl InstanceView {
                     "Install a FOMOD installer's files as they are",
                 );
                 ui.add_space(6.0);
-                let problem = d.problem(&installed);
+                let problem = if running {
+                    Some(GAME_RUNNING.to_owned())
+                } else {
+                    d.problem(&installed)
+                };
                 if let Some(p) = &problem {
                     ui.label(RichText::new(p).color(ui.visuals().warn_fg_color));
                 }
@@ -1007,11 +1038,14 @@ impl InstanceView {
                 ui.set_width(380.0);
                 ui.heading(format!("Remove {name}?"));
                 ui.label("Its folder is deleted and every profile stops listing it.");
+                if running {
+                    ui.label(RichText::new(GAME_RUNNING).color(ui.visuals().warn_fg_color));
+                }
                 ui.horizontal(|ui| {
-                    if ui
-                        .button(RichText::new("Remove").color(ui.visuals().error_fg_color))
-                        .clicked()
-                    {
+                    let remove = egui::Button::new(
+                        RichText::new("Remove").color(ui.visuals().error_fg_color),
+                    );
+                    if ui.add_enabled(!running, remove).clicked() {
                         go = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -1028,6 +1062,22 @@ impl InstanceView {
         }
     }
 }
+
+/// The Conflicts tab's lists after the path filter: indices into the
+/// origin's wins and loses, kept while the origin, the filter and the scan
+/// stay the same.
+struct ShownConflicts {
+    origin: Origin,
+    filter: String,
+    generation: u64,
+    wins: Vec<usize>,
+    loses: Vec<usize>,
+}
+
+/// Why mods cannot be installed or removed: the game has indexed the
+/// instance's files and may still read them.
+const GAME_RUNNING: &str =
+    "the game is running on this instance; install and remove mods after it exits";
 
 enum ModMenu {
     Toggle(String, bool),
@@ -1128,15 +1178,16 @@ fn conflict_list(
     ui: &mut Ui,
     id: &str,
     title: &str,
-    files: &[&FileConflict],
+    files: &[FileConflict],
+    shown: &[usize],
     detail: impl Fn(&FileConflict) -> String,
 ) {
     ui.strong(title);
     egui::ScrollArea::both()
         .id_salt(id)
         .auto_shrink([false, false])
-        .show_rows(ui, ROW_H, files.len(), |ui, range| {
-            for f in &files[range] {
+        .show_rows(ui, ROW_H, shown.len(), |ui, range| {
+            for f in shown[range].iter().map(|&i| &files[i]) {
                 ui.horizontal(|ui| {
                     ui.label(&f.path);
                     ui.label(RichText::new(detail(f)).weak());

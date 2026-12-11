@@ -45,6 +45,9 @@ pub fn plugin_anchor(
 /// Whether `name` matches a filter: every word of `filter` appears in it,
 /// ignoring case. An empty filter matches everything.
 pub fn matches_filter(name: &str, filter: &str) -> bool {
+    if filter.trim().is_empty() {
+        return true;
+    }
     let name = name.to_lowercase();
     filter
         .split_whitespace()
@@ -131,11 +134,11 @@ impl SettingsDraft {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            match line.split_once('=') {
-                Some((k, v)) if !k.trim().is_empty() => {
-                    env.insert(k.trim().to_owned(), v.to_owned());
+            match crate::config::parse_env(line) {
+                Some((k, v)) => {
+                    env.insert(k, v);
                 }
-                _ => {
+                None => {
                     return Err(format!(
                         "environment line {}: {line:?} is not KEY=VALUE",
                         n + 1
@@ -247,20 +250,11 @@ impl InstallDraft {
     /// The mod name the install will use.
     pub fn mod_name(&self) -> String {
         let n = self.name.trim();
-        if !n.is_empty() {
-            return n.to_owned();
-        }
-        let src = Path::new(self.source.trim());
-        let stem = if src
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-        {
-            src.file_stem()
+        if n.is_empty() {
+            crate::install::default_name(Path::new(self.source.trim()))
         } else {
-            src.file_name()
-        };
-        stem.map(|s| s.to_string_lossy().trim().to_owned())
-            .unwrap_or_default()
+            n.to_owned()
+        }
     }
 
     /// Why the install cannot start yet, given the installed mods; `None`
@@ -445,7 +439,14 @@ mod tests {
         d.name = "Other".into();
         assert_eq!(d.problem(&installed), None);
         d.name = String::new();
-        d.source = "/downloads/Folder.Mod".into();
-        assert_eq!(d.mod_name(), "Folder.Mod");
+        // The name the install itself would pick: a folder keeps its
+        // whole name, any file loses its extension.
+        let t = tempfile::tempdir().expect("tmp");
+        let folder = t.path().join("Folder.zip");
+        std::fs::create_dir(&folder).expect("folder");
+        d.source = folder.to_string_lossy().into_owned();
+        assert_eq!(d.mod_name(), "Folder.zip");
+        d.source = "/downloads/Packed.7z".into();
+        assert_eq!(d.mod_name(), "Packed");
     }
 }

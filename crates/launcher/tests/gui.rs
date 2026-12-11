@@ -453,19 +453,36 @@ fn a_mod_is_installed_from_the_dialog_in_the_background() {
     );
 }
 
-#[cfg(unix)]
+/// A script that stands in for the game: `sh` on Unix, a batch file on
+/// Windows.
+fn fake_viewer(f: &Fixture, unix: &str, windows: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = windows;
+        let script = f.root.join("fake-viewer.sh");
+        fs::write(&script, format!("#!/bin/sh\n{unix}")).expect("script");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+        script
+    }
+    #[cfg(windows)]
+    {
+        let _ = unix;
+        let script = f.root.join("fake-viewer.bat");
+        fs::write(&script, windows.replace('\n', "\r\n")).expect("script");
+        script
+    }
+}
+
 #[test]
 fn a_launched_game_shows_its_output_in_the_log_panel() {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     let mut i = f.home.create("Main", &f.data).expect("create");
-    let script = f.root.join("fake-viewer.sh");
-    fs::write(
-        &script,
-        "#!/bin/sh\necho \"viewer got $*\"\necho 'WARN something odd' >&2\nexit 7\n",
-    )
-    .expect("script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let script = fake_viewer(
+        &f,
+        "echo \"viewer got $*\"\necho 'WARN something odd' >&2\nexit 7\n",
+        "@echo viewer got %*\n@echo WARN something odd 1>&2\n@exit /b 7\n",
+    );
     i.config_mut().launch.executable = Some(script);
     i.save().expect("save");
     let mut h = harness(app(&f.home, None));
@@ -481,6 +498,56 @@ fn a_launched_game_shows_its_output_in_the_log_panel() {
     h.get_by_label_contains("viewer got --instance");
     let log = fs::read_to_string(i.logs_dir().join("latest.log")).expect("log file");
     assert!(log.contains("WARN something odd"));
+}
+
+#[test]
+fn mods_cannot_be_installed_or_removed_while_the_game_runs() {
+    use egui_kittest::kittest::NodeT;
+    let f = fixture();
+    let mut i = modded(&f);
+    let script = fake_viewer(
+        &f,
+        "echo waiting\nexec sleep 30\n",
+        "@echo waiting\n@ping -n 31 127.0.0.1 >nul\n",
+    );
+    i.config_mut().launch.executable = Some(script);
+    i.save().expect("save");
+    let mut h = harness(app(&f.home, Some("Main")));
+    settle(&mut h);
+    h.get_by_label("Launch").click();
+    h.run_steps(2);
+    let disabled = |h: &Harness<'_, LauncherApp>, label: &str| {
+        h.get_by_label(label).accesskit_node().is_disabled()
+    };
+    assert!(disabled(&h, "Install mod…"));
+    h.get_by_label("Install mod…").click();
+    h.run_steps(2);
+    assert!(
+        h.state_mut()
+            .view()
+            .expect("view")
+            .install_draft()
+            .is_none()
+    );
+    h.get_by_label("Alpha").click_secondary();
+    h.run_steps(2);
+    assert!(disabled(&h, "Remove…"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+
+    // Once the game has stopped, both work again.
+    h.get_by_label("Stop").click();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while h.query_all_by_label("Close").next().is_none() {
+        assert!(Instant::now() < deadline, "the game did not stop");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.run_steps(2);
+    assert!(!disabled(&h, "Install mod…"));
+    h.get_by_label("Alpha").click_secondary();
+    h.run_steps(2);
+    assert!(!disabled(&h, "Remove…"));
 }
 
 /// Renders the window on the real game data and writes PNGs to

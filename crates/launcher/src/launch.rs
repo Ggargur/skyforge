@@ -1,12 +1,13 @@
-//! Starting Skyforge on an instance, and capturing what it prints.
+//! Starting Skyforge on an instance, and following what it prints.
 
 use std::collections::VecDeque;
-use std::fs::File;
-use std::io::{BufRead, BufReader, LineWriter, Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::error::{Result, io};
 use crate::instance::Instance;
@@ -96,13 +97,15 @@ pub fn game_command(instance: &Instance, profile: &str, extra: &[String]) -> Com
 /// Lines a [`RunLog`] keeps; older ones are dropped (and counted).
 pub const MAX_LOG_LINES: usize = 100_000;
 
+/// The longest line a [`RunLog`] keeps, in bytes. A longer one (a runaway
+/// or binary write with no line break) is split into pieces this long.
+pub const MAX_LINE_BYTES: usize = 64 * 1024;
+
 /// Where a line of a [`RunLog`] came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
-    /// The game's standard output.
-    Out,
-    /// The game's standard error.
-    Err,
+    /// The game's standard output or error (both go to the same file).
+    Game,
     /// The launcher itself (the command line, the exit status).
     Launcher,
 }
@@ -116,13 +119,12 @@ pub struct LogLine {
     pub text: String,
 }
 
-/// The output of one run, as it arrives: the last [`MAX_LOG_LINES`] lines,
-/// also written to a log file when one was given.
+/// The output of one run, as it arrives: the last [`MAX_LOG_LINES`] lines.
+/// The run's log file keeps everything.
 #[derive(Debug, Default)]
 pub struct RunLog {
     lines: VecDeque<LogLine>,
     dropped: usize,
-    file: Option<LineWriter<File>>,
 }
 
 impl RunLog {
@@ -147,13 +149,6 @@ impl RunLog {
     }
 
     fn push(&mut self, stream: Stream, text: String) {
-        if let Some(f) = &mut self.file {
-            // A full disk must not stop the game's output from showing.
-            let _ = match stream {
-                Stream::Launcher => writeln!(f, "[launcher] {text}"),
-                _ => writeln!(f, "{text}"),
-            };
-        }
         if self.lines.len() == MAX_LOG_LINES {
             self.lines.pop_front();
             self.dropped += 1;
@@ -162,60 +157,71 @@ impl RunLog {
     }
 }
 
-/// A started game whose standard output and error are captured, line by
-/// line, into a shared [`RunLog`].
+/// A started game. Its standard output and error go straight to its log
+/// file, not through the launcher, so the game never depends on the
+/// launcher: closing the launcher leaves the game running and its log
+/// complete. A thread follows the file and puts each line into a shared
+/// [`RunLog`].
 #[derive(Debug)]
 pub struct GameRun {
     child: Child,
     log: Arc<Mutex<RunLog>>,
-    readers: Vec<std::thread::JoinHandle<()>>,
-    exited: Option<(ExitStatus, Instant)>,
+    file: PathBuf,
+    stop: Arc<AtomicBool>,
+    follower: Option<std::thread::JoinHandle<()>>,
+    exited: Option<ExitStatus>,
     finished: bool,
 }
 
-/// How long [`GameRun::poll`] waits, after the game exits, for the rest of
-/// its output before it notes the exit (a child the game started may
-/// hold the pipes open).
-const DRAIN_WAIT: Duration = Duration::from_millis(500);
+/// How often the thread following a run's log file looks for more.
+const FOLLOW_EVERY: Duration = Duration::from_millis(50);
 
 impl GameRun {
-    /// Starts `cmd` with piped standard output and error. Each line goes
-    /// to the run's [`RunLog`], and to `log_file` (created, with its
-    /// folder, or truncated) when given. The first line is the command.
-    pub fn spawn(mut cmd: Command, log_file: Option<&Path>) -> Result<GameRun> {
-        let mut log = RunLog::default();
-        if let Some(p) = log_file {
-            if let Some(parent) = p.parent() {
-                std::fs::create_dir_all(parent).map_err(io(parent))?;
-            }
-            log.file = Some(LineWriter::new(File::create(p).map_err(io(p))?));
+    /// Starts `cmd` with its standard output and error appended to
+    /// `log_file` (created, with its folder, or truncated), whose first
+    /// line is the command.
+    pub fn spawn(mut cmd: Command, log_file: &Path) -> Result<GameRun> {
+        if let Some(parent) = log_file.parent() {
+            std::fs::create_dir_all(parent).map_err(io(parent))?;
         }
-        log.push(Stream::Launcher, format!("running {}", describe(&cmd)));
+        let first = format!("running {}", describe(&cmd));
+        let mut f = File::create(log_file).map_err(io(log_file))?;
+        writeln!(f, "[launcher] {first}").map_err(io(log_file))?;
+        let start = f.stream_position().map_err(io(log_file))?;
+        drop(f);
+        // Appending, so the game's two streams and the launcher's last
+        // line never overwrite each other.
+        let out = OpenOptions::new()
+            .append(true)
+            .open(log_file)
+            .map_err(io(log_file))?;
+        let err = out.try_clone().map_err(io(log_file))?;
+        let mut from = File::open(log_file).map_err(io(log_file))?;
+        from.seek(SeekFrom::Start(start)).map_err(io(log_file))?;
         let program = PathBuf::from(cmd.get_program());
-        let mut child = cmd
+        let child = cmd
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(out)
+            .stderr(err)
             .spawn()
             .map_err(io(&program))?;
+        let mut log = RunLog::default();
+        log.push(Stream::Launcher, first);
         let log = Arc::new(Mutex::new(log));
-        let mut readers = Vec::new();
-        if let Some(out) = child.stdout.take() {
-            readers.push(reader(out, Stream::Out, Arc::clone(&log)));
-        }
-        if let Some(err) = child.stderr.take() {
-            readers.push(reader(err, Stream::Err, Arc::clone(&log)));
-        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let follower = follow(from, Arc::clone(&stop), Arc::clone(&log));
         Ok(GameRun {
             child,
             log,
-            readers,
+            file: log_file.to_path_buf(),
+            stop,
+            follower: Some(follower),
             exited: None,
             finished: false,
         })
     }
 
-    /// The run's log, shared with the threads that fill it.
+    /// The run's log, shared with the thread that fills it.
     pub fn log(&self) -> &Arc<Mutex<RunLog>> {
         &self.log
     }
@@ -226,25 +232,21 @@ impl GameRun {
     }
 
     /// Checks on the game without blocking. Returns its exit status once
-    /// it has exited and its output has been read (or half a second has
-    /// passed); the exit is then noted as the log's last line.
+    /// it has exited and the rest of its log file has been read; the exit
+    /// is then noted as the last line of the log and of the file.
     pub fn poll(&mut self) -> Option<ExitStatus> {
         if self.exited.is_none()
             && let Ok(Some(status)) = self.child.try_wait()
         {
-            self.exited = Some((status, Instant::now()));
+            self.exited = Some(status);
+            self.stop.store(true, Ordering::Release);
         }
-        let (status, at) = self.exited?;
+        let status = self.exited?;
         if !self.finished {
-            let drained = self
-                .readers
-                .iter()
-                .all(std::thread::JoinHandle::is_finished);
-            if !drained && at.elapsed() < DRAIN_WAIT {
+            if self.follower.as_ref().is_some_and(|f| !f.is_finished()) {
                 return None;
             }
-            self.finished = true;
-            lock_log(&self.log).push(Stream::Launcher, exit_text(status));
+            self.finish(status);
         }
         Some(status)
     }
@@ -268,19 +270,36 @@ impl GameRun {
     pub fn wait(&mut self) -> Result<ExitStatus> {
         let program = PathBuf::from(format!("process {}", self.child.id()));
         let status = self.child.wait().map_err(io(&program))?;
-        self.exited.get_or_insert((status, Instant::now()));
-        for r in self.readers.drain(..) {
-            let _ = r.join();
-        }
+        let status = *self.exited.get_or_insert(status);
+        self.stop.store(true, Ordering::Release);
         if !self.finished {
-            self.finished = true;
-            lock_log(&self.log).push(Stream::Launcher, exit_text(status));
+            self.finish(status);
         }
         Ok(status)
     }
+
+    fn finish(&mut self, status: ExitStatus) {
+        if let Some(f) = self.follower.take() {
+            let _ = f.join();
+        }
+        self.finished = true;
+        let text = exit_text(status);
+        // A full disk must not stop the exit from showing.
+        if let Ok(mut f) = OpenOptions::new().append(true).open(&self.file) {
+            let _ = writeln!(f, "[launcher] {text}");
+        }
+        lock_log(&self.log).push(Stream::Launcher, text);
+    }
 }
 
-/// Locks a run's log; a reader thread that panicked leaves it usable.
+impl Drop for GameRun {
+    /// Stops following the log file; the game itself keeps running.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+/// Locks a run's log; a thread that panicked leaves it usable.
 pub fn lock_log(log: &Mutex<RunLog>) -> std::sync::MutexGuard<'_, RunLog> {
     log.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -293,26 +312,127 @@ fn exit_text(status: ExitStatus) -> String {
     }
 }
 
-fn reader(
-    from: impl Read + Send + 'static,
-    stream: Stream,
+/// Reads `from` as it grows into `log`, until `stop` is set and the file
+/// has been read to its end.
+fn follow(
+    mut from: File,
+    stop: Arc<AtomicBool>,
     log: Arc<Mutex<RunLog>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let mut from = BufReader::new(from);
-        let mut buf = Vec::new();
+        let mut lines = Lines::default();
+        let mut buf = vec![0; MAX_LINE_BYTES];
+        let mut done = Vec::new();
         loop {
-            buf.clear();
-            match from.read_until(b'\n', &mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    while buf.last().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
-                        buf.pop();
+            // Read before the end is checked, so that the last pass, after
+            // the game has exited, sees everything it wrote.
+            let last = stop.load(Ordering::Acquire);
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                lines.feed(&buf[..n], &mut done);
+                if !done.is_empty() {
+                    let mut log = lock_log(&log);
+                    for t in done.drain(..) {
+                        log.push(Stream::Game, t);
                     }
-                    let text = String::from_utf8_lossy(&buf).into_owned();
-                    lock_log(&log).push(stream, text);
+                }
+            }
+            if last {
+                if let Some(t) = lines.rest() {
+                    lock_log(&log).push(Stream::Game, t);
+                }
+                return;
+            }
+            std::thread::sleep(FOLLOW_EVERY);
+        }
+    })
+}
+
+/// Splits bytes into lines of at most [`MAX_LINE_BYTES`], keeping a line
+/// that has not ended yet for the next bytes.
+#[derive(Debug, Default)]
+struct Lines {
+    pending: Vec<u8>,
+}
+
+impl Lines {
+    /// Adds `bytes`, appending each line they complete to `out`.
+    fn feed(&mut self, mut bytes: &[u8], out: &mut Vec<String>) {
+        while !bytes.is_empty() {
+            let room = MAX_LINE_BYTES - self.pending.len();
+            let head = &bytes[..room.min(bytes.len())];
+            if let Some(i) = head.iter().position(|&b| b == b'\n') {
+                self.pending.extend_from_slice(&head[..i]);
+                bytes = &bytes[i + 1..];
+                out.push(self.take(self.pending.len()));
+            } else {
+                self.pending.extend_from_slice(head);
+                bytes = &bytes[head.len()..];
+                if self.pending.len() == MAX_LINE_BYTES {
+                    // Split before a character cut in two, if there is one.
+                    let at = match std::str::from_utf8(&self.pending) {
+                        Err(e) if e.error_len().is_none() && e.valid_up_to() > 0 => e.valid_up_to(),
+                        _ => self.pending.len(),
+                    };
+                    out.push(self.take(at));
                 }
             }
         }
-    })
+    }
+
+    /// The unfinished last line, if any.
+    fn rest(&mut self) -> Option<String> {
+        (!self.pending.is_empty()).then(|| self.take(self.pending.len()))
+    }
+
+    /// The first `n` pending bytes as a line, without its `\r` ending.
+    fn take(&mut self, n: usize) -> String {
+        let mut line: Vec<u8> = self.pending.drain(..n).collect();
+        while line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        String::from_utf8_lossy(&line).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(chunks: &[&[u8]]) -> (Vec<String>, Option<String>) {
+        let mut l = Lines::default();
+        let mut out = Vec::new();
+        for c in chunks {
+            l.feed(c, &mut out);
+        }
+        (out, l.rest())
+    }
+
+    #[test]
+    fn lines_end_at_line_breaks_across_reads() {
+        let (out, rest) = split(&[b"one\r\ntw", b"o\n\nthr", b"ee"]);
+        assert_eq!(out, ["one", "two", ""]);
+        assert_eq!(rest.as_deref(), Some("three"));
+        assert_eq!(split(&[b"done\n"]).1, None);
+    }
+
+    #[test]
+    fn a_line_with_no_break_is_split_at_the_cap() {
+        let long = vec![b'x'; MAX_LINE_BYTES * 2 + 5];
+        let (out, rest) = split(&[&long[..1000], &long[1000..], b"\nnext\n"]);
+        assert_eq!(out.len(), 4);
+        assert!(out[..2].iter().all(|l| l.len() == MAX_LINE_BYTES));
+        assert_eq!((out[2].as_str(), out[3].as_str()), ("xxxxx", "next"));
+        assert_eq!(rest, None);
+    }
+
+    #[test]
+    fn a_split_does_not_cut_a_character_in_two() {
+        let mut long = vec![b'x'; MAX_LINE_BYTES - 1];
+        long.extend_from_slice("é".as_bytes());
+        long.push(b'\n');
+        let (out, _) = split(&[&long]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].len(), MAX_LINE_BYTES - 1);
+        assert_eq!(out[1], "é");
+    }
 }

@@ -155,7 +155,9 @@ fn has_fomod(top: &Path, data_root: &Path) -> bool {
     false
 }
 
-fn default_name(source: &Path) -> String {
+/// The name a mod installed from `source` gets when none is given: a
+/// folder's name, or a file's name without its extension.
+pub fn default_name(source: &Path) -> String {
     let n = if source.is_dir() {
         source.file_name()
     } else {

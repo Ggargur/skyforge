@@ -70,6 +70,8 @@ struct Summary {
     profiles: usize,
     installed: usize,
     enabled: usize,
+    /// Whether the game's Data folder was there when the list was read.
+    data_found: bool,
 }
 
 impl Summary {
@@ -83,6 +85,7 @@ impl Summary {
             .filter(|m| m.enabled)
             .count();
         Ok(Summary {
+            data_found: instance.game_data().is_dir(),
             instance,
             profiles,
             installed: installed.len(),
@@ -330,11 +333,12 @@ impl LauncherApp {
             .any(|r| r.instance.eq_ignore_ascii_case(name) && r.exit.is_none())
     }
 
-    /// Starts the game on `instance` and `profile`, capturing its output.
+    /// Starts the game on `instance` and `profile`, its output going to
+    /// `logs/latest.log`, which the log panel follows.
     pub fn launch(&mut self, instance: &Instance, profile: &str) {
         let cmd = game_command(instance, profile, &[]);
         let log = instance.logs_dir().join("latest.log");
-        match GameRun::spawn(cmd, Some(&log)) {
+        match GameRun::spawn(cmd, &log) {
             Ok(game) => {
                 self.runs.retain(|r| r.dir != instance.dir());
                 self.runs.push(Run {
@@ -700,7 +704,7 @@ impl LauncherApp {
                     if s.profiles == 1 { "" } else { "s" }
                 ));
                 let data = s.instance.game_data();
-                let color = if data.is_dir() {
+                let color = if s.data_found {
                     v.weak_text_color()
                 } else {
                     v.error_fg_color

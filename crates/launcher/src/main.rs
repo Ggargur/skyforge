@@ -583,10 +583,10 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
             }
             c.launch.args.extend(args);
             for kv in env {
-                let Some((k, v)) = kv.split_once('=') else {
+                let Some((k, v)) = sky_launcher::config::parse_env(&kv) else {
                     return Err(Error::Usage(format!("--env {kv:?} is not KEY=VALUE")));
                 };
-                c.launch.env.insert(k.to_owned(), v.to_owned());
+                c.launch.env.insert(k, v);
             }
             for k in unset_env {
                 c.launch.env.remove(&k);
