@@ -5,12 +5,13 @@
 //!
 //! Each menu loads on its own, so one that fails leaves the others up.
 //! Mods replace menu movies routinely, and a replacement may rely on
-//! Scaleform behaviour the player lacks: a runaway script in one can
-//! exhaust memory faster than the player's script time limit stops it
-//! (the limit is not checked everywhere a script can run). So a menu a
-//! mod replaces is only used with [`UiOptions::modded_menus`]; otherwise,
-//! and when the mod's movie fails to load or one of its scripts runs into
-//! the time limit, the base game's movie is used instead, with a warning.
+//! Scaleform behaviour the player lacks: a script can run away, and
+//! allocate gigabytes within one frame. So a menu a mod replaces runs
+//! under a [`ScriptBudget`] (script actions and heap growth per call,
+//! checked before every action). When the mod's movie fails to load or
+//! one of its scripts runs past the budget, the base game's movie takes
+//! its place, with a warning. [`UiOptions::modded_menus`] off, the base
+//! game's movies always run.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +25,7 @@ use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
-use crate::menu::{Menu, UiKey, UiMouse};
+use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
 use crate::{UiAssets, UiError};
 
@@ -62,11 +63,109 @@ impl UiTimings {
 }
 
 /// How the layer picks its menus.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiOptions {
-    /// Use the menus mods replace (falling back to the base game's when
-    /// one fails or misbehaves). Off, the base game's are always used.
+    /// Use the menus mods replace, under `mod_budget` (falling back to
+    /// the base game's when one fails to load or runs past it). On by
+    /// default; off, the base game's are always used.
     pub modded_menus: bool,
+    /// What one call into a mod's menu may spend.
+    pub mod_budget: ScriptBudget,
+}
+
+impl Default for UiOptions {
+    fn default() -> UiOptions {
+        UiOptions {
+            modded_menus: true,
+            mod_budget: ScriptBudget::MOD,
+        }
+    }
+}
+
+/// One loaded menu, as [`UiLayer::statuses`] lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuStatus {
+    /// `interface/hudmenu.swf`, …
+    pub path: &'static str,
+    pub origin: MenuOrigin,
+    /// The most one call took, for a mod's menu (run under a budget).
+    pub peaks: Option<ScriptPeaks>,
+    /// Why its scripts were stopped, if they were.
+    pub stopped: Option<ScriptStop>,
+}
+
+/// A menu's wrapper, as far as swapping its movie goes.
+trait Swap {
+    fn menu(&self) -> &Menu;
+    /// Runs on `menu` instead, showing again what was shown.
+    fn swap(&mut self, menu: Menu);
+}
+
+impl Swap for Hud {
+    fn menu(&self) -> &Menu {
+        Hud::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        // The HUD's state comes from the game every frame; its mode (the
+        // crafting menu's) is the layer's, so it stays.
+        let mode = self.mode();
+        *self = Hud::new(menu);
+        self.set_mode(mode);
+    }
+}
+
+impl Swap for CraftingMenu {
+    fn menu(&self) -> &Menu {
+        CraftingMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for MessageBox {
+    fn menu(&self) -> &Menu {
+        MessageBox::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for DialogueMenu {
+    fn menu(&self) -> &Menu {
+        DialogueMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for ItemMenu {
+    fn menu(&self) -> &Menu {
+        ItemMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for LockpickingMenu {
+    fn menu(&self) -> &Menu {
+        LockpickingMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for BookMenu {
+    fn menu(&self) -> &Menu {
+        BookMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
 }
 
 /// Where a running menu's movie came from.
@@ -83,7 +182,7 @@ struct Slot<T> {
     item: T,
     texture: Option<UiTexture>,
     origin: MenuOrigin,
-    /// The base game's movie also ran into the time limit (warned once).
+    /// Its script was stopped and that was dealt with (warned once).
     warned: bool,
 }
 
@@ -397,6 +496,33 @@ impl UiLayer {
         )
     }
 
+    /// Every loaded menu: its movie, where it came from and how its
+    /// scripts fare.
+    pub fn statuses(&self) -> Vec<MenuStatus> {
+        fn status<T: Swap>(path: &'static str, s: &Option<Slot<T>>) -> Option<MenuStatus> {
+            s.as_ref().map(|s| MenuStatus {
+                path,
+                origin: s.origin,
+                peaks: s.item.menu().script_peaks(),
+                stopped: s.item.menu().stopped(),
+            })
+        }
+        [
+            status(HUD, &self.hud),
+            status(MESSAGE_BOX, &self.message),
+            status(DIALOGUE, &self.dialogue),
+            status(INVENTORY, &self.inventory),
+            status(CONTAINER, &self.container),
+            status(BARTER, &self.barter),
+            status(LOCKPICKING, &self.lockpicking),
+            status(CRAFTING, &self.crafting),
+            status(BOOK_BAR, &self.book),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
         self.message_open()
@@ -677,17 +803,35 @@ impl UiLayer {
         }
         .ok_or_else(|| UiError::NotFound(path.to_string()))?;
         let (renderer, texture) = self.renderer(size)?;
-        let menu = Menu::from_bytes(Arc::clone(&self.assets), path, &bytes, renderer, size)?;
+        let budget = (origin == MenuOrigin::Mod).then_some(self.options.mod_budget);
+        let menu = Menu::with_budget(
+            Arc::clone(&self.assets),
+            path,
+            &bytes,
+            renderer,
+            size,
+            budget,
+        )?;
         Ok((menu, texture))
     }
 
     /// Loads `path`, from a mod when it replaces it and the options allow
-    /// it, else (or when the mod's fails) the base game's.
+    /// it, else (or when the mod's fails to load, or its scripts ran past
+    /// the budget while loading) the base game's.
     fn open(&self, path: &str) -> Option<(Menu, Option<UiTexture>, MenuOrigin)> {
         if self.assets.is_modded(path) {
             if self.options.modded_menus {
                 match self.load(path, MenuOrigin::Mod) {
-                    Ok((m, t)) => return Some((m, t, MenuOrigin::Mod)),
+                    Ok((m, _)) if m.overran() => {
+                        let why = m.stopped().map(|s| s.to_string()).unwrap_or_default();
+                        eprintln!(
+                            "ui: the mod's {path} {why} while loading; using the base game's"
+                        );
+                    }
+                    Ok((m, t)) => {
+                        eprintln!("ui: {path} is a mod's; running it under its script budget");
+                        return Some((m, t, MenuOrigin::Mod));
+                    }
                     Err(e) => {
                         eprintln!("ui: {path} from a mod failed ({e}); using the base game's")
                     }
@@ -707,52 +851,79 @@ impl UiLayer {
         }
     }
 
-    /// A mod's menu whose script ran into the time limit is swapped for
-    /// the base game's (the player stopped the script mid-way, so the
-    /// movie cannot be trusted from then on).
+    /// A mod's menu whose script was stopped (it ran past its budget) is
+    /// swapped for the base game's: the player stopped the script
+    /// mid-way and runs no more of the movie's scripts. What it showed
+    /// shows again on the base game's movie.
     fn check_overruns(&mut self) {
-        let hud = self
-            .hud
-            .as_mut()
-            .and_then(|s| overran(HUD, s.item.menu(), s.origin, &mut s.warned))
-            == Some(true);
-        if hud && let Some((menu, texture, origin)) = self.open_base(HUD) {
-            self.hud = Some(Slot {
-                item: Hud::new(menu),
-                texture,
-                origin,
-                warned: false,
-            });
+        let mut hud = self.hud.take();
+        self.swap_if_stopped(&mut hud, HUD);
+        self.hud = hud;
+        let mut message = self.message.take();
+        self.swap_if_stopped(&mut message, MESSAGE_BOX);
+        self.message = message;
+        let mut dialogue = self.dialogue.take();
+        self.swap_if_stopped(&mut dialogue, DIALOGUE);
+        self.dialogue = dialogue;
+        for (path, kind) in [
+            (INVENTORY, ItemMenuKind::Inventory),
+            (CONTAINER, ItemMenuKind::Container),
+            (BARTER, ItemMenuKind::Barter),
+        ] {
+            let field = match kind {
+                ItemMenuKind::Inventory => &mut self.inventory,
+                ItemMenuKind::Container => &mut self.container,
+                ItemMenuKind::Barter => &mut self.barter,
+            };
+            let mut slot = field.take();
+            self.swap_if_stopped(&mut slot, path);
+            match kind {
+                ItemMenuKind::Inventory => self.inventory = slot,
+                ItemMenuKind::Container => self.container = slot,
+                ItemMenuKind::Barter => self.barter = slot,
+            }
         }
-        let message = self
-            .message
-            .as_mut()
-            .and_then(|s| overran(MESSAGE_BOX, s.item.menu(), s.origin, &mut s.warned))
-            == Some(true);
-        if message
-            && let Some((menu, texture, origin)) = self.open_base(MESSAGE_BOX)
-            && let Some(slot) = self.message.as_mut()
-        {
-            slot.item.replace_menu(menu);
-            slot.texture = texture;
-            slot.origin = origin;
-        }
-        self.check_dialogue_overrun();
+        let mut lockpicking = self.lockpicking.take();
+        self.swap_if_stopped(&mut lockpicking, LOCKPICKING);
+        self.lockpicking = lockpicking;
+        let mut crafting = self.crafting.take();
+        self.swap_if_stopped(&mut crafting, CRAFTING);
+        self.crafting = crafting;
+        let mut book = self.book.take();
+        self.swap_if_stopped(&mut book, BOOK_BAR);
+        self.book = book;
     }
 
-    fn check_dialogue_overrun(&mut self) {
-        let swap = self
-            .dialogue
-            .as_mut()
-            .and_then(|s| overran(DIALOGUE, s.item.menu(), s.origin, &mut s.warned))
-            == Some(true);
-        if swap
-            && let Some((menu, texture, origin)) = self.open_base(DIALOGUE)
-            && let Some(slot) = self.dialogue.as_mut()
-        {
-            slot.item.replace_menu(menu);
-            slot.texture = texture;
-            slot.origin = origin;
+    /// [`UiLayer::check_overruns`] for one slot (taken out of the layer):
+    /// a mod's movie whose script was stopped is swapped for the base
+    /// game's. The base game's own is only warned about, once, and so is
+    /// a mod's when the base game's does not load (nothing to swap to).
+    fn swap_if_stopped<T: Swap>(&self, slot: &mut Option<Slot<T>>, path: &str) {
+        let Some(s) = slot.as_mut() else {
+            return;
+        };
+        let Some(why) = s.item.menu().stopped() else {
+            return;
+        };
+        if s.warned {
+            return;
+        }
+        s.warned = true;
+        if s.origin == MenuOrigin::Base {
+            eprintln!("ui: a script in {path} {why}; stopped");
+            return;
+        }
+        match self.open_base(path) {
+            Some((menu, texture, origin)) => {
+                eprintln!("ui: a script in the mod's {path} {why}; stopped, using the base game's");
+                s.item.swap(menu);
+                s.texture = texture;
+                s.origin = origin;
+                s.warned = false;
+            }
+            None => eprintln!(
+                "ui: a script in the mod's {path} {why}; stopped, with nothing to swap to"
+            ),
         }
     }
 
@@ -844,46 +1015,12 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     order
 }
 
-/// Whether `menu` (from `origin`) must be swapped for the base game's:
-/// `Some(true)` for a mod's movie that ran into the script time limit.
-/// The base game's own is only warned about, once.
-fn overran(path: &str, menu: &Menu, origin: MenuOrigin, warned: &mut bool) -> Option<bool> {
-    if !menu.overran() {
-        return None;
-    }
-    match origin {
-        MenuOrigin::Mod => {
-            eprintln!(
-                "ui: a script in the mod's {path} ran into the time limit; using the base game's"
-            );
-            Some(true)
-        }
-        MenuOrigin::Base => {
-            if !*warned {
-                eprintln!("ui: a script in {path} ran into the time limit");
-                *warned = true;
-            }
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bridge::{Asm, SET_MEMBER};
-    use crate::patch::{TAG_DO_ACTION, build_movie, tag};
 
-    const POP: u8 = 0x17;
-    const INIT_OBJECT: u8 = 0x43;
-    const JUMP: u8 = 0x99;
-
-    /// A movie whose frame 1 runs `code`.
-    fn movie(code: &Asm) -> Vec<u8> {
-        let mut action = code.0.clone();
-        action.push(0);
-        build_movie(10, 640, 480, &[tag(TAG_DO_ACTION, &action)])
-    }
+    use crate::runaway::{INIT_OBJECT, JUMP, POP, movie};
 
     fn empty_movie() -> Vec<u8> {
         movie(&Asm::default())
@@ -908,14 +1045,34 @@ mod tests {
     /// The base game's movies for both menus; `mods` replaces some.
     fn assets(mods: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static) -> Arc<UiAssets> {
         let base = |p: &str| {
-            (p == HUD || p == MESSAGE_BOX || p == DIALOGUE || p == INVENTORY || p == CONTAINER)
+            [HUD, MESSAGE_BOX, DIALOGUE, INVENTORY, CONTAINER, CRAFTING]
+                .contains(&p)
                 .then(empty_movie)
         };
         UiAssets::with_vanilla(move |p| mods(p).or_else(|| base(p)), base)
     }
 
+    /// A budget small enough for debug builds to run into quickly, and
+    /// far above what the test movies' honest scripts take.
+    const TEST_BUDGET: ScriptBudget = ScriptBudget {
+        actions: 200_000,
+        heap: 32 << 20,
+    };
+
     fn layer(assets: Arc<UiAssets>, modded_menus: bool) -> UiLayer {
-        UiLayer::new(assets, None, (640, 480), UiOptions { modded_menus })
+        layer_with(assets, modded_menus, TEST_BUDGET)
+    }
+
+    fn layer_with(assets: Arc<UiAssets>, modded_menus: bool, budget: ScriptBudget) -> UiLayer {
+        UiLayer::new(
+            assets,
+            None,
+            (640, 480),
+            UiOptions {
+                modded_menus,
+                mod_budget: budget,
+            },
+        )
     }
 
     #[test]
@@ -1001,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mods_menu_whose_script_runs_into_the_time_limit_is_swapped_for_the_base_games() {
+    fn a_mods_menu_whose_script_runs_past_its_action_budget_is_swapped_for_the_base_games() {
         let spin = spinning_message_box();
         let a = assets(move |p| (p == MESSAGE_BOX).then(|| spin.clone()));
         let mut l = layer(a, true);
@@ -1014,6 +1171,189 @@ mod tests {
         let m = l.message_box().unwrap();
         assert_eq!(m.current().unwrap().text, "First");
         assert!(!m.menu().overran());
+        // Which runs as the base game's: without a budget.
+        assert_eq!(m.menu().script_peaks(), None);
+    }
+
+    /// Better MessageBox Controls' failure, rebuilt: the mod's box opens,
+    /// then an interval it set up allocates without end. The box is
+    /// swapped for the base game's within the heap cap, and quickly.
+    #[test]
+    fn a_mods_message_box_that_allocates_without_end_is_contained_and_swapped() {
+        let hoard = crate::runaway::message_box_with_interval(&crate::runaway::hoard());
+        let a = assets(move |p| (p == MESSAGE_BOX).then(|| hoard.clone()));
+        let mut l = layer(a, true);
+        assert_eq!(l.origins().1, Some(MenuOrigin::Mod));
+        let t = Instant::now();
+        l.message("The forge is lit.", &["Yes", "No"]);
+        crate::heap::reset_peak();
+        let base = crate::heap::thread_net().expect("CountingAlloc in tests");
+        for _ in 0..10 {
+            l.update(Duration::from_millis(16), &HudState::default());
+        }
+        let peak = crate::heap::thread_peak().unwrap() - base;
+        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+        assert_eq!(
+            l.message_box().unwrap().current().unwrap().text,
+            "The forge is lit."
+        );
+        // The cap, then loading the base game's movie in its place
+        // (about 15 MiB in a debug build). Unbounded, this ran into
+        // gigabytes.
+        let cap = TEST_BUDGET.heap as i64;
+        assert!(peak < cap + (24 << 20), "peak {} MiB", peak >> 20);
+        assert!(t.elapsed() < Duration::from_secs(30), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_mods_menu_that_runs_away_while_loading_is_not_used() {
+        let hud = crate::runaway::interval_movie(&crate::runaway::double());
+        let a = assets(move |p| (p == HUD).then(|| hud.clone()));
+        let l = layer(a, true);
+        assert_eq!(l.origins().0, Some(MenuOrigin::Base));
+    }
+
+    #[test]
+    fn a_mods_menu_doing_honest_work_every_frame_keeps_running() {
+        let hud = crate::runaway::interval_movie(&crate::runaway::honest(2_000));
+        let a = assets(move |p| (p == HUD).then(|| hud.clone()));
+        // The real budget: what the game runs with.
+        let mut l = layer_with(a, true, ScriptBudget::MOD);
+        for _ in 0..300 {
+            l.update(Duration::from_millis(16), &HudState::default());
+        }
+        assert_eq!(l.origins().0, Some(MenuOrigin::Mod));
+        let peaks = l.hud().unwrap().menu().script_peaks().unwrap();
+        assert!(peaks.actions > 10_000, "{peaks:?}");
+    }
+
+    #[test]
+    fn the_base_games_menu_is_not_swapped_when_its_script_is_stopped() {
+        // Without a mod there is nothing to fall back to: warned only.
+        let spin = spinning_message_box();
+        let base = move |p: &str| (p == MESSAGE_BOX).then(|| spin.clone());
+        let a = UiAssets::with_vanilla(base.clone(), base);
+        let mut l = layer(a, true);
+        l.message("First", &[]);
+        l.update(Duration::from_millis(16), &HudState::default());
+        let m = l.message_box().unwrap();
+        assert!(matches!(m.menu().stopped(), Some(ScriptStop::Time(_))));
+        assert_eq!(l.origins().1, Some(MenuOrigin::Base));
+    }
+
+    #[test]
+    fn an_open_item_menu_opens_again_on_the_base_games_movie() {
+        use crate::item_menu::{ItemKind, MenuItem, PlayerInfo};
+        // The mod's container menu spins once opened.
+        let mut code = Asm::default();
+        code.var("_root")
+            .push_str("Menu_mc")
+            .push_str("InitExtensions")
+            .function(&[], &crate::runaway::spin().0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        let spin = movie(&code);
+        let a = assets(move |p| (p == CONTAINER).then(|| spin.clone()));
+        let mut l = layer(a, true);
+        let items = vec![MenuItem {
+            id: 1,
+            name: "Iron Sword".into(),
+            count: 1,
+            kind: ItemKind::Weapon,
+            equipped: false,
+            favorite: false,
+            stealing: false,
+            in_container: true,
+            card: Default::default(),
+        }];
+        let menu = l.item_menu(ItemMenuKind::Container).unwrap();
+        menu.open("Chest", &items, &PlayerInfo::default());
+        l.update(Duration::from_millis(16), &HudState::default());
+        let slot = l.item_slot(ItemMenuKind::Container).unwrap();
+        assert_eq!(slot.origin, MenuOrigin::Base);
+        let menu = l.item_menu(ItemMenuKind::Container).unwrap();
+        assert!(menu.is_open());
+        assert_eq!(menu.items(), &items[..]);
+    }
+
+    /// `<object> = {<method>: function () { for (;;) {} }}`: a movie
+    /// whose `object.method` never returns once the game calls it.
+    fn spinning(object: &str, method: &str) -> Vec<u8> {
+        let (parent, name) = object.rsplit_once('.').expect("_root.X");
+        let mut code = Asm::default();
+        code.var(parent)
+            .push_str(name)
+            .push_str(method)
+            .function(&[], &crate::runaway::spin().0)
+            .push_int(1)
+            .op(INIT_OBJECT)
+            .op(SET_MEMBER);
+        movie(&code)
+    }
+
+    fn origin_of(l: &UiLayer, path: &str) -> Option<MenuOrigin> {
+        l.statuses()
+            .into_iter()
+            .find(|s| s.path == path)
+            .map(|s| s.origin)
+    }
+
+    #[test]
+    fn an_open_crafting_menu_opens_again_on_the_base_games_movie() {
+        use crate::crafting_menu::{CraftingItem, CraftingKind, CraftingView};
+        use crate::item_menu::ItemKind;
+        // The mod's crafting menu spins once opened.
+        let spin = spinning("_root.Menu", "Initialize");
+        let a = assets(move |p| (p == CRAFTING).then(|| spin.clone()));
+        let mut l = layer(a, true);
+        assert_eq!(origin_of(&l, CRAFTING), Some(MenuOrigin::Mod));
+        let view = CraftingView {
+            title: "Smithing".into(),
+            items: vec![CraftingItem {
+                id: 7,
+                name: "Iron Dagger".into(),
+                count: 1,
+                kind: ItemKind::Weapon,
+                filter: 1,
+                enabled: true,
+                chosen: false,
+                card: Default::default(),
+                requirements: Vec::new(),
+                extra: Default::default(),
+            }],
+            ..Default::default()
+        };
+        l.crafting()
+            .expect("crafting menu")
+            .open(CraftingKind::Smithing, view.clone());
+        assert!(l.crafting().unwrap().menu().overran());
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(origin_of(&l, CRAFTING), Some(MenuOrigin::Base));
+        let c = l.crafting().unwrap();
+        assert!(!c.menu().overran());
+        assert!(c.is_open());
+        assert_eq!(c.kind(), CraftingKind::Smithing);
+        assert_eq!(c.items(), &view.items[..]);
+        assert!(l.crafting_open());
+    }
+
+    #[test]
+    fn a_swapped_hud_keeps_its_mode() {
+        // The mod's HUD spins on its first update, under the crafting menu.
+        let spin = spinning("_root.HUDMovieBaseInstance", "SetCompassAngle");
+        let a = assets(move |p| (p == HUD).then(|| spin.clone()));
+        let mut l = layer(a, true);
+        assert_eq!(l.origins().0, Some(MenuOrigin::Mod));
+        l.crafting().expect("crafting menu").open(
+            crate::crafting_menu::CraftingKind::Construct,
+            Default::default(),
+        );
+        l.update(Duration::from_millis(16), &HudState::default());
+        assert_eq!(l.origins().0, Some(MenuOrigin::Base));
+        let h = l.hud().unwrap();
+        assert!(!h.menu().overran());
+        assert_eq!(h.mode(), Some(HUD_CRAFTING_MODE));
     }
 
     #[test]

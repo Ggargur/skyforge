@@ -9,6 +9,10 @@ use ruffle_render::backend::null::NullRenderer;
 use sky_ui::{Menu, UiAssets, Value};
 use sky_vfs::Vfs;
 
+/// The heap cap of mods' menus counts allocations as the game does.
+#[global_allocator]
+static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
+
 fn assets() -> Arc<UiAssets> {
     let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
     let vfs = Vfs::builder()
@@ -427,43 +431,51 @@ fn modded_assets(mods: &[&str]) -> Arc<UiAssets> {
 }
 
 /// Better MessageBox Controls' `messagebox.swf` runs a timer script that
-/// allocates without bound under this player. By default the base game's
-/// message box runs instead. Run under a memory cap (`ulimit -v`).
+/// allocates without bound under this player once its box is used (the
+/// click Enter makes). It runs by default, under the script budget: the
+/// runaway is stopped at the heap cap and the base game's box takes over.
 #[test]
 #[ignore = "needs SKYRIM_DATA and SKYFORGE_UI_MODS (a folder with Better MessageBox Controls)"]
-fn a_modded_message_box_is_replaced_by_the_base_games_by_default() {
+fn a_modded_message_box_that_runs_away_is_contained_and_replaced() {
     let a = modded_assets(&["Better MessageBox Controls"]);
     assert!(a.is_modded("interface/messagebox.swf"));
     let mut layer = sky_ui::UiLayer::new(a, None, (1280, 720), sky_ui::UiOptions::default());
-    assert_eq!(layer.origins().1, Some(sky_ui::MenuOrigin::Base));
+    assert_eq!(layer.origins().1, Some(sky_ui::MenuOrigin::Mod));
     let state = sky_ui::HudState::default();
     layer.message("The forge is lit.", &["Yes", "No"]);
+    layer.message("Second", &[]);
     for _ in 0..120 {
         layer.update(Duration::from_millis(16), &state);
     }
-    layer.key(sky_ui::UiKey::Enter, true);
-    layer.key(sky_ui::UiKey::Enter, false);
-    for _ in 0..120 {
-        layer.update(Duration::from_millis(16), &state);
+    sky_ui::heap::reset_peak();
+    let start = sky_ui::heap::thread_net().expect("CountingAlloc");
+    for _ in 0..2 {
+        layer.key(sky_ui::UiKey::Enter, true);
+        layer.key(sky_ui::UiKey::Enter, false);
+        for _ in 0..120 {
+            layer.update(Duration::from_millis(16), &state);
+        }
     }
+    let peak = sky_ui::heap::thread_peak().unwrap() - start;
     let answers = layer.take_answers();
-    assert_eq!(answers.len(), 1);
+    assert_eq!(answers.len(), 2, "{answers:?}");
     assert_eq!(answers[0].button, 0);
+    eprintln!(
+        "message box from {:?}, heap peak {} MiB",
+        layer.origins().1,
+        peak >> 20
+    );
+    assert!(peak < sky_ui::ScriptBudget::MOD.heap as i64 + (64 << 20));
 }
 
 /// SkyHUD's `hudmenu.swf` (which loads `skyhud/compassmarkerart.swf`)
-/// runs when modded menus are allowed.
+/// runs, by default, and its scripts stay within the budget.
 #[test]
 #[ignore = "needs SKYRIM_DATA and SKYFORGE_UI_MODS (a folder with SkyHUD)"]
-fn a_modded_hud_runs_when_modded_menus_are_on() {
+fn a_modded_hud_runs_within_its_budget() {
     let a = modded_assets(&["SkyHUD"]);
     assert!(a.is_modded("interface/hudmenu.swf"));
-    let mut layer = sky_ui::UiLayer::new(
-        a,
-        None,
-        (1280, 720),
-        sky_ui::UiOptions { modded_menus: true },
-    );
+    let mut layer = sky_ui::UiLayer::new(a, None, (1280, 720), sky_ui::UiOptions::default());
     assert_eq!(layer.origins().0, Some(sky_ui::MenuOrigin::Mod));
     let mut state = sky_ui::HudState::default();
     for i in 0..120 {

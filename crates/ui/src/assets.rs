@@ -1,7 +1,8 @@
 //! The files menus load: movies, sub-movies and fonts, from the VFS.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sky_vfs::Vfs;
@@ -21,6 +22,9 @@ pub struct UiAssets {
     /// The scripts' time limit of the menus loaded from now on, in
     /// microseconds; 0 for the default ([`crate::menu`]).
     script_limit: AtomicU64,
+    /// [`UiAssets::is_modded`]'s answers by path: the files are taken as
+    /// fixed for the assets' life (the VFS is built once per session).
+    modded: Mutex<HashMap<String, bool>>,
 }
 
 impl UiAssets {
@@ -32,6 +36,7 @@ impl UiAssets {
             fonts: OnceLock::new(),
             translations: OnceLock::new(),
             script_limit: AtomicU64::new(0),
+            modded: Mutex::default(),
         })
     }
 
@@ -47,6 +52,7 @@ impl UiAssets {
             fonts: OnceLock::new(),
             translations: OnceLock::new(),
             script_limit: AtomicU64::new(0),
+            modded: Mutex::default(),
         })
     }
 
@@ -76,11 +82,19 @@ impl UiAssets {
 
     /// Whether a mod replaces the base game's `path` (its file differs
     /// from the vanilla one). Unknown without the vanilla files: false.
+    /// Both files are read and compared once; later asks are answered
+    /// from that.
     pub fn is_modded(&self, path: &str) -> bool {
-        match self.read_vanilla(path) {
+        let lock = || self.modded.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&known) = lock().get(path) {
+            return known;
+        }
+        let modded = match self.read_vanilla(path) {
             Some(vanilla) => self.read(path).is_some_and(|f| f != vanilla),
             None => false,
-        }
+        };
+        lock().insert(path.to_string(), modded);
+        modded
     }
 
     /// Lets the menus loaded from now on run their scripts for up to
@@ -190,6 +204,29 @@ mod tests {
         let plain = UiAssets::new(|_| Some(b"x".to_vec()));
         assert!(!plain.is_modded("interface/hudmenu.swf"));
         assert_eq!(plain.read_vanilla("interface/hudmenu.swf"), None);
+    }
+
+    #[test]
+    fn whether_a_menu_is_modded_is_worked_out_once() {
+        use std::sync::atomic::AtomicUsize;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let r = Arc::clone(&reads);
+        let a = UiAssets::with_vanilla(
+            move |_| {
+                r.fetch_add(1, Ordering::Relaxed);
+                Some(b"mod".to_vec())
+            },
+            |_| Some(b"base".to_vec()),
+        );
+        assert!(a.is_modded("interface/hudmenu.swf"));
+        let after_first = reads.load(Ordering::Relaxed);
+        for _ in 0..10 {
+            assert!(a.is_modded("interface/hudmenu.swf"));
+        }
+        assert_eq!(reads.load(Ordering::Relaxed), after_first);
+        // Another path is its own question.
+        assert!(a.is_modded("interface/messagebox.swf"));
+        assert_eq!(reads.load(Ordering::Relaxed), after_first + 1);
     }
 
     #[test]

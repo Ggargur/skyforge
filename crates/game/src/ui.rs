@@ -136,9 +136,16 @@ pub enum KeyRoute {
 /// even once the menu has closed (holding Escape on the last box does not
 /// also quit), and repeats never reach the menu either (holding Enter
 /// answers one box, not every queued one).
+///
+/// A key the menu does not use (W) is the game's again once the menu
+/// closes: held through the close, [`KeyRouter::resume`] gives it back,
+/// so the player walks on without pressing it again, as in the original.
 #[derive(Debug, Default)]
 pub struct KeyRouter {
+    /// Keys a menu took, until released.
     held: HashSet<KeyCode>,
+    /// Keys the menu does not use, down while it is open.
+    waiting: HashSet<KeyCode>,
 }
 
 impl KeyRouter {
@@ -160,14 +167,37 @@ impl KeyRouter {
             };
         }
         if !menu_open {
+            self.waiting.remove(&code);
             return KeyRoute::Game;
         }
-        if !pressed || repeat {
-            // Released or repeating keys pressed before the menu opened.
+        if !pressed {
+            self.waiting.remove(&code);
             return KeyRoute::Dropped;
         }
-        self.held.insert(code);
-        ui_key(code).map_or(KeyRoute::Dropped, KeyRoute::Menu)
+        match ui_key(code) {
+            Some(k) if !repeat => {
+                self.held.insert(code);
+                KeyRoute::Menu(k)
+            }
+            // A repeat of a menu key pressed before the menu opened, or a
+            // key the menu does not use: the game's once the menu closes.
+            _ => {
+                self.waiting.insert(code);
+                KeyRoute::Dropped
+            }
+        }
+    }
+
+    /// With the menus closed, the keys the game gets back: down while a
+    /// menu was open, not used by it, and not released since. The game
+    /// takes them as held (repeats: no one-off actions fire).
+    pub fn resume(&mut self, menu_open: bool) -> Vec<KeyCode> {
+        if menu_open {
+            return Vec::new();
+        }
+        let mut keys: Vec<KeyCode> = self.waiting.drain().collect();
+        keys.sort_by_key(|k| format!("{k:?}"));
+        keys
     }
 }
 
@@ -309,6 +339,47 @@ mod tests {
         );
         // A new press is the game's again (Escape quits the viewer).
         assert_eq!(r.route(false, KeyCode::Escape, true, false), KeyRoute::Game);
+    }
+
+    #[test]
+    fn a_game_key_pressed_while_a_box_is_open_is_the_games_once_it_closes() {
+        let mut r = KeyRouter::default();
+        assert_eq!(r.route(true, KeyCode::KeyW, true, false), KeyRoute::Dropped);
+        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
+        assert!(r.resume(true).is_empty(), "the box is still up");
+        // The box closes with W still down: the game gets it back now.
+        assert_eq!(r.resume(false), vec![KeyCode::KeyW]);
+        assert!(r.resume(false).is_empty());
+        assert_eq!(r.route(false, KeyCode::KeyW, true, true), KeyRoute::Game);
+        assert_eq!(r.route(false, KeyCode::KeyW, false, false), KeyRoute::Game);
+    }
+
+    #[test]
+    fn a_game_key_released_before_the_box_closes_is_not_given_back() {
+        let mut r = KeyRouter::default();
+        r.route(true, KeyCode::KeyW, true, false);
+        assert_eq!(
+            r.route(true, KeyCode::KeyW, false, false),
+            KeyRoute::Dropped
+        );
+        assert!(r.resume(false).is_empty());
+    }
+
+    #[test]
+    fn a_movement_key_held_since_before_the_box_is_given_back_too() {
+        let mut r = KeyRouter::default();
+        assert_eq!(r.route(false, KeyCode::KeyW, true, false), KeyRoute::Game);
+        // The box opens (the game lets go of movement); W repeats.
+        assert_eq!(r.route(true, KeyCode::KeyW, true, true), KeyRoute::Dropped);
+        assert_eq!(r.resume(false), vec![KeyCode::KeyW]);
+    }
+
+    #[test]
+    fn a_key_the_menu_took_is_not_given_back() {
+        let mut r = KeyRouter::default();
+        r.route(true, KeyCode::Escape, true, false);
+        r.route(true, KeyCode::Escape, true, true);
+        assert!(r.resume(false).is_empty());
     }
 
     #[test]
