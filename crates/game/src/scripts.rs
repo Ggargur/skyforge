@@ -118,6 +118,10 @@ pub const TIME_SCALE: u32 = 0x3A;
 /// Per-frame time for cell work (attaching scripts, sending events).
 pub const ATTACH_BUDGET: Duration = Duration::from_micros(1000);
 
+/// Wall time a frame may spend showing references again after a load
+/// ([`ScriptHost::load_runtime`]): a whole Whiterun takes a few frames.
+pub const RESHOW_BUDGET: Duration = Duration::from_micros(4000);
+
 /// Frame times kept for [`ScriptHost::frame_percentiles`].
 const TIMES_KEPT: usize = 1 << 14;
 
@@ -504,6 +508,11 @@ enum Job {
         ids: Vec<GlobalFormId>,
         next: usize,
     },
+    /// Show references again as a runtime swapped in has them.
+    Reshow {
+        ids: Vec<GlobalFormId>,
+        next: usize,
+    },
 }
 
 /// Game time already given to the runtime.
@@ -556,11 +565,12 @@ impl ScriptHost {
 
     /// Swaps in a runtime restored from a save (`sky_save`) and returns
     /// the one it replaces. Every reference of the loaded cells is shown
-    /// at once as the new runtime says (enabled, placement, dead, door
-    /// open or shut; a body the physics moved goes back to where the save
-    /// has it), and gets its load events again a few per frame (the
-    /// restored runtime has nothing loaded). `GameDaysPassed` continues
-    /// from `game_days` when given.
+    /// again as the new runtime says (enabled, placement, dead, door open
+    /// or shut; a body the physics moved goes back to where the save has
+    /// it) over the next frames, [`RESHOW_BUDGET`] a frame (the swap
+    /// itself only queues them), then gets its load events again a few
+    /// per frame (the restored runtime has nothing loaded).
+    /// `GameDaysPassed` continues from `game_days` when given.
     ///
     /// `reload_cells` false: the save is of another space, which the
     /// player is about to travel to. The cells shown now get no load
@@ -581,42 +591,19 @@ impl ScriptHost {
             let c = &mut self.clock;
             c.elapsed_hours = days * 24.0 - f64::from(c.start_hour);
         }
-        let Some(rt) = self.runtime.as_ref() else {
+        if self.runtime.is_none() {
             return old;
-        };
+        }
         let mut ids: Vec<GlobalFormId> = self.table.entries.keys().copied().collect();
         ids.sort_unstable();
-        for id in ids {
-            let Some(e) = self.table.entries.get_mut(&id) else {
-                continue;
-            };
-            e.processed = false;
-            if e.moved.take().is_some()
-                && let (Some(m), Some(d)) = (e.shown.take(), &e.draw)
-            {
-                self.table.remove.push((id.0, d.model.clone(), m));
-                self.table.redrawn.insert(id.0);
-            }
-            if e.door {
-                let open = rt
-                    .reference_info(id)
-                    .is_some_and(|i| matches!(i.open_state, 1 | 2));
-                if open != self.table.open_doors.contains(&id) {
-                    if open {
-                        self.table.open_doors.insert(id);
-                    } else {
-                        self.table.open_doors.remove(&id);
-                    }
-                    self.table.door_calls.push((id.0, !open));
-                }
-            }
-            if e.visual() {
-                self.table.set_dead(id, rt.is_dead(id));
-                self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+        for id in &ids {
+            if let Some(e) = self.table.entries.get_mut(id) {
+                e.processed = false;
             }
         }
-        // Refs the old runtime had changed are re-shown above; what the
-        // restored one reports as changed is already applied.
+        self.jobs.push_back(Job::Reshow { ids, next: 0 });
+        // Refs the old runtime had changed are re-shown by the job; what
+        // the restored one reports as changed is shown by it too.
         if let Some(rt) = self.runtime.as_mut() {
             rt.take_changed_references();
             rt.take_open_changes();
@@ -629,6 +616,51 @@ impl ScriptHost {
             }
         }
         old
+    }
+
+    /// Shows `id` as the runtime has it (see [`ScriptHost::load_runtime`]).
+    fn reshow(&mut self, id: GlobalFormId) {
+        let Some(rt) = self.runtime.as_ref() else {
+            return;
+        };
+        let Some(e) = self.table.entries.get_mut(&id) else {
+            return;
+        };
+        if e.moved.take().is_some()
+            && let (Some(m), Some(d)) = (e.shown.take(), &e.draw)
+        {
+            self.table.remove.push((id.0, d.model.clone(), m));
+            self.table.redrawn.insert(id.0);
+        }
+        if e.door {
+            let open = rt
+                .reference_info(id)
+                .is_some_and(|i| matches!(i.open_state, 1 | 2));
+            if open != self.table.open_doors.contains(&id) {
+                if open {
+                    self.table.open_doors.insert(id);
+                } else {
+                    self.table.open_doors.remove(&id);
+                }
+                self.table.door_calls.push((id.0, !open));
+            }
+        }
+        if e.visual() {
+            self.table.set_dead(id, rt.is_dead(id));
+            self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+        }
+    }
+
+    /// References a load still has to show again
+    /// ([`ScriptHost::load_runtime`]).
+    pub fn reshow_pending(&self) -> usize {
+        self.jobs
+            .iter()
+            .map(|j| match j {
+                Job::Reshow { ids, next } => ids.len().saturating_sub(*next),
+                _ => 0,
+            })
+            .sum()
     }
 
     pub fn is_running(&self) -> bool {
@@ -1057,6 +1089,7 @@ impl ScriptHost {
     fn run_jobs(&mut self) -> usize {
         let start = Instant::now();
         let mut done = 0;
+        let mut reshown = 0usize;
         while let Some(job) = self.jobs.front_mut() {
             match job {
                 Job::Load { cell, next } => {
@@ -1079,6 +1112,21 @@ impl ScriptHost {
                     Some(id) => {
                         *next += 1;
                         self.unload_reference(id);
+                    }
+                    None => {
+                        self.jobs.pop_front();
+                        continue;
+                    }
+                },
+                Job::Reshow { ids, next } => match ids.get(*next).copied() {
+                    Some(id) => {
+                        *next += 1;
+                        self.reshow(id);
+                        reshown += 1;
+                        if reshown.is_multiple_of(64) && start.elapsed() >= RESHOW_BUDGET {
+                            break;
+                        }
+                        continue;
                     }
                     None => {
                         self.jobs.pop_front();

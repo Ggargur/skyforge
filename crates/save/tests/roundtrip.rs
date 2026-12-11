@@ -222,6 +222,7 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             flying: false,
         }),
         runtime: rt.snapshot(),
+        world: Default::default(),
     }
 }
 
@@ -625,8 +626,8 @@ fn sound_world() -> Arc<World<'static>> {
     world_of(vec![("Test.esm", plugin()), ("Sounds.esp", f)])
 }
 
-#[test]
-fn a_suspended_play_and_wait_returns_after_a_load() {
+/// A save made while a `PlayAndWait` waits; the sound's play.
+fn waiting_on_a_sound() -> (Runtime, sky_papyrus::StackId, Arc<World<'static>>) {
     let sounds = sound_world();
     let (mut rt, _) = runtime_over(sounds.clone());
     rt.start_new_game().expect("startup");
@@ -636,14 +637,54 @@ fn a_suspended_play_and_wait_returns_after_a_load() {
     let id = rt.vm_mut().call_method(sound, "PlayAndWait", vec![marker]);
     rt.run_ops(1000);
     assert_eq!(rt.vm().stack_status(id), Some(StackStatus::Suspended));
+    (rt, id, sounds)
+}
+
+#[test]
+fn a_suspended_play_and_wait_plays_again_after_a_load_and_waits_for_the_end() {
+    let (mut rt, id, sounds) = waiting_on_a_sound();
     let bytes = sky_save::write(&save_of(&mut rt), sounds.load_order());
     let (back, _) = sky_save::read(&bytes, sounds.load_order()).expect("read");
     assert_eq!(back.runtime.sound_waiting.len(), 1);
+    assert_eq!(back.runtime.sound_plays.len(), 1);
     let (mut copy, _) = runtime_over(sounds);
     copy.restore(&back.runtime);
     assert_eq!(copy.vm().stack_status(id), Some(StackStatus::Suspended));
-    // The sound does not play on after a load: the wait returns.
-    copy.take_sound_requests();
+    // The sound plays again, and the wait goes on until it ends.
+    let requests = copy.take_sound_requests();
+    let instance = back.runtime.sound_plays[0].instance;
+    assert_eq!(
+        requests,
+        vec![sky_runtime::SoundRequest::Play {
+            instance,
+            sound: GlobalFormId::new(1, 0x800),
+            source: Some(gid(MARKER)),
+        }]
+    );
+    copy.run_ops(1000);
+    assert_eq!(copy.vm().stack_status(id), Some(StackStatus::Suspended));
+    assert!(copy.sound_finished(instance));
+    copy.run_ops(1000);
+    assert!(matches!(
+        copy.vm_mut().take_result(id),
+        Some(Value::Bool(true))
+    ));
+    // Saved again before the host took the play: it is still known.
+    let (mut again, _, _) = waiting_on_a_sound();
+    let snap = again.snapshot();
+    assert_eq!(snap.sound_plays.len(), 1);
+}
+
+#[test]
+fn a_play_and_wait_from_a_save_without_sounds_returns_after_a_load() {
+    let (mut rt, id, sounds) = waiting_on_a_sound();
+    let bytes =
+        sky_save::write_without(&save_of(&mut rt), &["Test.esm", "Sounds.esp"], &[*b"SOND"]);
+    let (back, _) = sky_save::read(&bytes, sounds.load_order()).expect("read");
+    assert!(back.runtime.sound_plays.is_empty());
+    let (mut copy, _) = runtime_over(sounds);
+    copy.restore(&back.runtime);
+    assert!(copy.take_sound_requests().is_empty());
     copy.run_ops(1000);
     assert!(matches!(
         copy.vm_mut().take_result(id),
@@ -983,6 +1024,7 @@ fn perks_and_crime_round_trip() {
         info: SaveInfo::default(),
         player: None,
         runtime: rt.snapshot(),
+        world: Default::default(),
     };
     let bytes = sky_save::write(&save, world.load_order());
     let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
@@ -1070,6 +1112,7 @@ fn barter_state_round_trips() {
         info: SaveInfo::default(),
         player: None,
         runtime: rt.snapshot(),
+        world: Default::default(),
     };
     assert_eq!(save.runtime.barter.restocked, [(bid(MERCHANT_CHEST), 0.5)]);
     let bytes = sky_save::write(&save, world.load_order());

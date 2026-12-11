@@ -1053,6 +1053,28 @@ impl AiDriver {
         self.ai.hold(reference, busy);
     }
 
+    /// Drops every cell and actor without telling the runtime (a save is
+    /// loading: the new runtime keeps the packages it restored), and
+    /// gives the AI the save's actor memories ([`Ai::restore`]): the
+    /// cells read again take them.
+    pub fn reset(&mut self, memories: Vec<sky_ai::ActorMemory>) {
+        let cells: Vec<GlobalFormId> = self.cells.keys().copied().collect();
+        for cell in cells {
+            self.drop_navmeshes(cell);
+            self.ai.furniture.remove_cell(cell);
+            self.door_use.remove_cell(cell);
+        }
+        let actors: Vec<GlobalFormId> = self.ai.actors().iter().map(|a| a.reference).collect();
+        for r in actors {
+            self.remove_actor(r);
+            self.refs.forget(r);
+        }
+        self.departed.clear();
+        self.footsteps.clear();
+        self.sleepers.clear();
+        self.ai.restore(memories);
+    }
+
     /// Stops running `reference` (it left for another space): unlike a
     /// cell unload, the runtime keeps its package.
     pub fn remove_actor(&mut self, reference: GlobalFormId) {

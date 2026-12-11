@@ -4299,11 +4299,14 @@ name = "sky-save"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "glam 0.34.3",
  "lz4_flex",
+ "sky-ai",
  "sky-esp",
  "sky-loadorder",
  "sky-papyrus",
  "sky-pex",
+ "sky-physics",
  "sky-records",
  "sky-runtime",
  "sky-vfs",

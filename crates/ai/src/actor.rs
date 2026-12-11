@@ -52,6 +52,7 @@
 //! (an actor moves along where it faces, slowing while it turns: no
 //! strafing).
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
@@ -225,6 +226,28 @@ impl Body {
     }
 }
 
+/// What an actor was doing, for saves: the package it ran, the seed its
+/// procedure tree was resolved with and where its procedure was
+/// ([`Ai::memories`]). Given back with [`Ai::restore`], an actor whose
+/// package is still the one chosen resumes it (no `OnPackageStart`, the
+/// procedure goes on from its phase: a seated actor stays seated, one
+/// walking walks on to the same goal, a patrol keeps its trail); one
+/// whose package changed starts the new one as usual.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActorMemory {
+    pub reference: GlobalFormId,
+    pub package: GlobalFormId,
+    /// What the package's procedure tree was resolved with.
+    pub seed: u32,
+    pub procedure: Procedure,
+    /// Heading, radians counter-clockwise from +x.
+    pub yaw: f32,
+    /// The actor's random generator ([`Rng::state`]).
+    pub rng: u64,
+    /// Seconds to the next package evaluation.
+    pub evaluate_in: f32,
+}
+
 /// Counters of one actor.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ActorStats {
@@ -255,6 +278,11 @@ pub struct AiActor {
     /// The pose held: what the marker is for, and whether the furniture
     /// is a bedroll.
     pose: Option<(MarkerUse, crate::furniture::Side, bool)>,
+    /// The seed the package's procedure tree was resolved with.
+    seed: u32,
+    /// What it was doing in a save, until its first package evaluation
+    /// ([`Ai::restore`]).
+    memory: Option<ActorMemory>,
     /// The reference the package names as its place or target.
     place_ref: Option<GlobalFormId>,
     /// How far around the centre furniture is looked for.
@@ -393,6 +421,24 @@ pub struct Ai {
     /// The furniture and idle markers of the loaded cells.
     pub furniture: FurnitureSet,
     frame: u64,
+    /// Memories of a save for actors not added yet ([`Ai::restore`]),
+    /// and those removed actors had not taken. Kept until the actor is
+    /// added again, with no age limit (bounded by [`MAX_MEMORIES`]).
+    memories: HashMap<GlobalFormId, ActorMemory>,
+}
+
+/// Memories kept at most for actors not added yet.
+pub const MAX_MEMORIES: usize = 1 << 14;
+
+/// Keeps the memory `a` had not taken yet among those of actors not
+/// added (within [`MAX_MEMORIES`]).
+fn park(memories: &mut HashMap<GlobalFormId, ActorMemory>, a: &AiActor) {
+    let Some(m) = &a.memory else {
+        return;
+    };
+    if memories.len() < MAX_MEMORIES || memories.contains_key(&m.reference) {
+        memories.insert(m.reference, m.clone());
+    }
 }
 
 fn heading(yaw: f32) -> Vec2 {
@@ -406,6 +452,65 @@ impl Ai {
             actors: Vec::new(),
             furniture: FurnitureSet::new(),
             frame: 0,
+            memories: HashMap::new(),
+        }
+    }
+
+    /// What each actor running a package is doing, by reference (see
+    /// [`ActorMemory`]). Memories not used yet are kept too, so a save
+    /// right after a load loses none. At most [`MAX_MEMORIES`] (what a
+    /// load takes), those of the actors running first.
+    pub fn memories(&self) -> Vec<ActorMemory> {
+        let mut out: Vec<ActorMemory> = self
+            .actors
+            .iter()
+            .filter_map(|a| {
+                if let Some(m) = &a.memory {
+                    return Some(m.clone());
+                }
+                Some(ActorMemory {
+                    reference: a.reference,
+                    package: a.package()?.id,
+                    seed: a.seed,
+                    procedure: a.procedure.clone()?,
+                    yaw: a.yaw,
+                    rng: a.rng.state(),
+                    evaluate_in: a.evaluate_in,
+                })
+            })
+            .chain(
+                self.memories
+                    .values()
+                    .filter(|m| self.actor(m.reference).is_none())
+                    .cloned(),
+            )
+            .take(MAX_MEMORIES)
+            .collect();
+        out.sort_by_key(|m| m.reference);
+        out
+    }
+
+    /// Gives actors what they were doing in a save ([`ActorMemory`]):
+    /// those running now take it at their next package evaluation, the
+    /// others when they are added. Replaces memories given before.
+    pub fn restore(&mut self, memories: Vec<ActorMemory>) {
+        self.memories.clear();
+        let running: HashMap<GlobalFormId, usize> = self
+            .actors
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.reference, i))
+            .collect();
+        for m in memories.into_iter().take(MAX_MEMORIES) {
+            match running.get(&m.reference).map(|&i| &mut self.actors[i]) {
+                Some(a) => {
+                    a.evaluate_in = a.evaluate_in.min(0.0);
+                    a.memory = Some(m);
+                }
+                None => {
+                    self.memories.insert(m.reference, m);
+                }
+            }
         }
     }
 
@@ -422,6 +527,7 @@ impl Ai {
         self.remove(spec.reference);
         let mut rng = Rng::new(spec.reference.0 ^ 0x5eed);
         let evaluate_in = rng.range(0.0, self.config.evaluate_every.max(0.0));
+        let memory = self.memories.remove(&spec.reference);
         let movement: Movement = spec.capsule.movement;
         let blend = GaitBlend::new(&movement, f64::from(rng.range(0.0, 10.0)));
         self.actors.push(AiActor {
@@ -436,6 +542,8 @@ impl Ai {
             procedure: None,
             using: None,
             pose: None,
+            seed: 0,
+            memory,
             place_ref: None,
             area: MIN_AREA,
             detour: None,
@@ -457,18 +565,30 @@ impl Ai {
         });
     }
 
+    /// Drops the actor `reference`. A memory of a save it had not taken
+    /// yet is kept for when it is added again.
     pub fn remove(&mut self, reference: GlobalFormId) {
-        self.actors.retain(|a| a.reference != reference);
+        let memories = &mut self.memories;
+        self.actors.retain(|a| {
+            if a.reference != reference {
+                return true;
+            }
+            park(memories, a);
+            false
+        });
         self.furniture.release(reference);
     }
 
-    /// Drops every actor `keep` refuses.
+    /// Drops every actor `keep` refuses (keeping their memories as
+    /// [`Ai::remove`] does).
     pub fn retain(&mut self, mut keep: impl FnMut(&AiActor) -> bool) {
         let furniture = &mut self.furniture;
+        let memories = &mut self.memories;
         self.actors.retain(|a| {
             let k = keep(a);
             if !k {
                 furniture.release(a.reference);
+                park(memories, a);
             }
             k
         });
@@ -738,6 +858,22 @@ pub fn avoid(
     }
 }
 
+/// Takes back what `a` was doing in a save (see [`ActorMemory`]): its
+/// heading, random generator and next evaluation, and the furniture
+/// marker its procedure holds or heads for (when still free).
+fn resume(a: &mut AiActor, m: &ActorMemory, furniture: &mut FurnitureSet) {
+    if m.yaw.is_finite() {
+        a.yaw = m.yaw;
+    }
+    a.rng = Rng::new(m.rng);
+    if m.evaluate_in.is_finite() && m.evaluate_in > 0.0 {
+        a.evaluate_in = m.evaluate_in;
+    }
+    if let Some(seat) = m.procedure.seat() {
+        furniture.reserve(seat, a.reference);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tick_actor(
     a: &mut AiActor,
@@ -761,9 +897,15 @@ fn tick_actor(
         }
         let actor = a.reference;
         let next = select(&a.packages, &f.time, |p| host.conditions_pass(actor, p));
-        if next != a.current {
+        // What it was doing in a save goes on when its package is still
+        // the one chosen.
+        let next_id = next.and_then(|i| a.packages.get(i)).map(|p| p.id);
+        let memory = a.memory.take().filter(|m| Some(m.package) == next_id);
+        if next != a.current || memory.is_some() {
             let old = a.current.and_then(|i| a.packages.get(i)).map(|p| p.id);
-            if let Some(old) = old {
+            if next != a.current
+                && let Some(old) = old
+            {
                 events.push(AiEvent::End {
                     actor,
                     package: old,
@@ -773,8 +915,10 @@ fn tick_actor(
                     package: old,
                 });
             }
+            if next != a.current {
+                a.stats.package_changes += 1;
+            }
             a.current = next;
-            a.stats.package_changes += 1;
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
@@ -782,14 +926,26 @@ fn tick_actor(
             a.choice = None;
             furniture.release(actor);
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
-                events.push(AiEvent::Start {
-                    actor,
-                    package: p.id,
-                });
-                let seed = a.rng.next_u64() as u32;
+                let seed = match &memory {
+                    Some(m) => m.seed,
+                    None => {
+                        events.push(AiEvent::Start {
+                            actor,
+                            package: p.id,
+                        });
+                        a.rng.next_u64() as u32
+                    }
+                };
+                a.seed = seed;
                 let choice =
                     p.resolve(&mut |conds| host.branch_conditions_pass(actor, conds), seed);
-                a.procedure = Some(Procedure::new(choice.procedure.clone()));
+                a.procedure = Some(match memory {
+                    Some(m) if m.procedure.kind == choice.procedure => {
+                        resume(a, &m, furniture);
+                        m.procedure
+                    }
+                    _ => Procedure::new(choice.procedure.clone()),
+                });
                 a.centre = resolve_location(a, &choice, host);
                 a.place_ref = place_reference(a, &choice, host);
                 a.area = match choice.location.map(|l| l.place) {
