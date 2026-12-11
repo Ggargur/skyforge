@@ -625,8 +625,27 @@ fn a_whiterun_session_saved_and_loaded_into_a_fresh_game_keeps_its_state() {
     };
     a.settle(DT);
     let (resting, flying, dead) = play(&mut a);
-    let before = view(&mut a);
+    let mut before = view(&mut a);
     let save = save(&mut a);
+    // A move the frame of the save ended (an actor within reach of its
+    // patrol point) is taken by the procedure at the next frame, in this
+    // game as in the loaded one, which settles with frames of no time.
+    // The AI is compared after such frames here too.
+    for _ in 0..3 {
+        a.frame(0.0);
+    }
+    let settled = view(&mut a).ai;
+    let moved_on = before
+        .ai
+        .iter()
+        .filter(|(id, (m, ..))| {
+            settled
+                .get(id)
+                .is_some_and(|(n, ..)| (n.package, &n.procedure) != (m.package, &m.procedure))
+        })
+        .count();
+    eprintln!("{moved_on} actors moved on in frames of no time after the save");
+    before.ai = settled;
     // `SKY_SAVE_AUDIT_LEGACY`: the save as a build from before the game
     // sections wrote it (no `AIPR`, `PHYS`, `RGDL`, `SOND`), to list what
     // such a save loses; the assertions on those are skipped.
