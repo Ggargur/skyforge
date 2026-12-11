@@ -132,7 +132,7 @@ the mouse.
 | Flag | Effect |
 |---|---|
 | `--linear-lighting` | Shade in linear space. Not how the original looks |
-| `--modded-menus` | Run menus that mods replace. See [UI](ui.md) for why this is off |
+| `--no-modded-menus` | Run the base game's menus where mods replace them (mods' menus run by default, under a script budget; see [UI](ui.md#modded-menus)) |
 | `--interior-water-planes` | Draw the flagged interiors' water plane. See [Rendering](rendering.md#water) |
 | `--draw-effects` | Debug: draw effect shapes as static geometry |
 
