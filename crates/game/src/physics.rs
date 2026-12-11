@@ -497,10 +497,13 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.has_triangles(model)
     }
 
-    fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>) {
+    fn set_prefetch(&mut self, mut models: Vec<String>, textures: Vec<String>) {
         if let Some(w) = self.world.as_deref_mut() {
             w.prefetch(&models);
         }
+        // As in `add_references`: a primitive has collision, nothing to
+        // draw (and no file the scene could load).
+        models.retain(|m| !sky_world::is_primitive_model(m));
         self.scene.set_prefetch(models, textures);
     }
 
@@ -916,6 +919,36 @@ mod tests {
             });
         }
         assert_eq!(world.stats().instances, 1);
+    }
+
+    /// A trigger box (`XPRM`) of a prefetched space is collision only:
+    /// the collision world builds it ahead, the scene never loads it (it
+    /// has no file: every one counted as a failed model, #171).
+    #[test]
+    fn prefetched_primitives_go_to_the_collision_world_not_the_scene() {
+        let mut scene = RecordingScene::default();
+        let mut world = empty_world();
+        let trigger = "primitive:box:130,25.3,75.5:49".to_owned();
+        PhysicsSink {
+            scene: &mut scene,
+            world: Some(&mut world),
+        }
+        .set_prefetch(
+            vec!["meshes/a.nif".into(), trigger],
+            vec!["textures/a.dds".into()],
+        );
+        assert_eq!(scene.prefetch.0, vec!["meshes/a.nif".to_owned()]);
+        assert_eq!(scene.prefetch.1, vec!["textures/a.dds".to_owned()]);
+        let s = world.stats();
+        assert_eq!(s.models_ready + s.models_pending + s.model_failures, 2);
+        // Without a collision world as well.
+        let mut scene = RecordingScene::default();
+        PhysicsSink {
+            scene: &mut scene,
+            world: None,
+        }
+        .set_prefetch(vec!["primitive:sphere:64:12".into()], Vec::new());
+        assert!(scene.prefetch.0.is_empty());
     }
 
     #[test]
