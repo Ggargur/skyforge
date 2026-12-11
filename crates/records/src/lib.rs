@@ -95,7 +95,7 @@ pub use land::{HeightGrid, Land, LandLayer, LayerPoint, Ltex, Wrld};
 pub use lists::{Dobj, Flst, Lvli, Lvln};
 pub use location::Lctn;
 pub use magic::{CombatStyle, Csty, EffectItem, Ench, Mgef, Scrl, Spel};
-pub use model::world_model;
+pub use model::{world_model, world_model_alternates};
 pub use navmesh::{Navi, Navm};
 pub use package::Pack;
 pub use perk::Perk;
