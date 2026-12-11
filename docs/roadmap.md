@@ -77,8 +77,9 @@ into Data: the game mounts the instance's merged view directly.
 
 | Done | Open |
 |---|---|
-| Instances, profiles, versioned on-disk format, portable mode | GUI (#162 part 2) |
+| Instances, profiles, versioned on-disk format, portable mode | Separators, categories, instance groups and icons (#162) |
 | Mod folders and zip installs, mod and plugin order, Overwrite | 7z and rar, FOMOD installers (#162 part 3) |
+| Window (egui): instance list, mod and plugin panes with drag-and-drop, conflict view, installs, live game log | |
 | Conflicts from the same providers list as the game's VFS | Downloads, Nexus, `nxm://` (#162 part 4) |
 | `skyforge-viewer --instance`, `launch` | Instance export and import, modlists (#162 part 5) |
 | MO2 profile import (`modlist.txt`, `plugins.txt`) | External tools on the merged view (#162 part 6) |

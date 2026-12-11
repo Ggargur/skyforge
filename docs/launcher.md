@@ -10,7 +10,9 @@ Mods are never copied or linked into the game's `Data` folder. Skyforge owns
 its virtual filesystem, so the game mounts the instance's merged view
 directly and switching instance or profile needs no deploy step.
 
-This is the command-line foundation. The GUI comes later (#162).
+`skyforge-launcher` with no command opens the launcher window; with a
+command it is a command-line tool. Both work on the same files through the
+same library, so either can be used at any time.
 
 ## Concepts
 
@@ -177,6 +179,101 @@ skyforge-viewer --instance /path/to/instances/Main --cell WhiterunBanneredMare
 `--plugins`. `--ini` still overrides the instance's INI, and `--save-dir`
 the instance's saves folder. Without `--instance` nothing changes.
 
+## The window
+
+```sh
+skyforge-launcher                    # the instance list
+skyforge-launcher --open Main        # straight into instance Main
+skyforge-launcher --home ~/skyforge  # another data folder (as for commands)
+```
+
+The window is built with egui (eframe, wgpu renderer). It runs on Wayland
+and X11 on Linux and on Windows. Builds without it:
+`cargo build -p sky-launcher --no-default-features` gives a launcher with
+only the commands; starting it without a command then prints the help and
+exits with code 2.
+
+### Instance list
+
+Instances are tiles, Prism Launcher style: name, mods enabled of mods
+installed, profile count and the Data folder (red when the folder is
+missing). A broken instance shows its error. Click selects, double-click
+opens. The panel on the right acts on the selected instance:
+
+| Button | What it does |
+|---|---|
+| Launch | Starts the game on the default profile; see [Running the game](#running-the-game) |
+| Mods and plugins | Opens the instance view |
+| Settings… | Data folder, default profile, program, arguments (one per line) and environment variables (`KEY=VALUE` per line, `#` comments allowed). A bad line keeps the dialog open with the reason. A bare program name is looked up on `PATH`; anything else is saved absolute |
+| Clone…, Rename…, Delete… | As the commands. Names are checked as you type; a running instance cannot be renamed or deleted |
+| Open folder | Opens the instance folder in the file manager |
+
+"New instance…" asks for a name and the game's Data folder (typed, or with
+"Browse…").
+
+### Instance view
+
+Mod Organizer 2 style:
+
+- **Mods** (left): lowest priority at the top, as in MO2; a mod lower in the
+  list wins its files. Drag a row by any part of it and drop it between two
+  rows to change its priority; the line shows where it lands. The checkbox
+  enables it. The filter box narrows the list (every word must match);
+  dragging is off while filtering. The right-click menu enables or
+  disables, moves to the top or bottom priority, shows conflicts, opens the
+  folder, or removes the mod (its folder is deleted and every profile stops
+  listing it). The Conflicts column shows files won (`+`) and lost (`-`),
+  or `redundant` when every file is overridden. **Overwrite** is the last
+  row, above every mod, with its file count.
+- **Plugins** (right): the load order with each plugin's index as the
+  original game numbers it (`00`… for full plugins, `FE:000`… for light
+  ones), type (ESM, ESP, ESL), and the mod that provides it. Plugins that
+  are not loaded follow, greyed. A plugin with a missing or misordered
+  master, or a header that cannot be read, is shown in the warning colour
+  on a tinted row; the tooltip says why. Drag rows to reorder; the five official masters stay
+  first and cannot be moved or disabled. Masters always load before other
+  plugins, as in the game, so an ESP dropped above an ESM settles below it.
+- **Conflicts** (right, second tab): for the selected mod (or `<Data>` and
+  `<Overwrite>`, from the list at the top), the files it wins and loses,
+  and to or over whom, loose or from which archive. The lists come from the
+  same scan the game's file index is built from. Double-clicking a mod opens
+  this tab.
+- **Profile**: switch profiles in the top bar, or create one (empty or a
+  copy of the current one).
+- **Install mod…**: a folder or a `.zip` (typed, or with "Archive…" and
+  "Folder…"), an optional name, whether to enable it in the current
+  profile, replace a mod of the same name, or ignore a FOMOD installer. It
+  installs as `mod install` does, with a progress bar.
+
+Every change is saved at once to `profile.toml`, so the CLI and the game
+see it.
+
+### Responsiveness
+
+Installs, uninstalls, the plugin view and the conflict scan run on worker
+threads; the status bar shows what is running and for how long. The
+conflict scan reads every loose file and archive of the merged view (about
+170 000 paths for the original game with the Creation Club content, about a
+second in a debug build) and is redone after each change. A burst of
+changes costs one more scan, not one per change. While an install or
+uninstall runs, the mod and plugin lists are locked.
+
+### Running the game
+
+Launch starts the same command as `skyforge-launcher launch` (the
+instance's program and arguments, with `--instance` and `--profile`).
+Standard output and error are captured into the log panel at the bottom,
+live, with errors and warnings coloured. The panel can copy the whole log,
+stop the game, and open the log folder. The output is also written to
+`logs/latest.log` in the instance folder (replaced on each run). The panel
+keeps the last 100 000 lines; the file keeps everything.
+
+### Screenshots
+
+`skyforge-launcher [--open <instance>] --screenshot shot.png` saves the
+window as a PNG once background work has settled, then closes. It is meant
+for bug reports and tests.
+
 ## Commands
 
 `skyforge-launcher --help` and `<command> --help` list every option.
@@ -194,6 +291,7 @@ the instance's saves folder. Without `--instance` nothing changes.
 | `profile list <instance>` | Profiles |
 | `mod list <instance>` | Mods by priority, `+` enabled |
 | `mod install <instance> <folder or .zip>` | Install; see below |
+| `mod remove <instance> <mod> --yes` | Uninstall: delete the mod's folder and drop it from every profile |
 | `mod enable` / `mod disable <instance> <mod>` | Toggle a mod |
 | `mod order <instance> <mod> <priority>` | Move a mod; 0 is the lowest |
 | `plugins <instance>` | Load order with ESM/ESP/ESL flags, which mod provides each plugin, unloaded plugins, missing and misordered masters (exit code 2 when there are master problems) |
@@ -256,10 +354,11 @@ with one profile of the same name:
 
 ## Not done yet
 
-- The GUI: instance list, mod and plugin panes, conflict view.
+- In the window: separators, categories and notes for mods; groups and
+  icons for instances; a log viewer for past runs (only `latest.log` is
+  kept).
 - 7z and rar, FOMOD, downloads, Nexus.
 - Instance export and import, Wabbajack-style modlists.
-- Groups and icons for instances, separators, categories and notes for mods.
 - Running external tools on the merged view.
 - Creation Club plugins from `Skyrim.ccc` are not loaded implicitly; the
   game does not load them either yet.

@@ -68,7 +68,7 @@ every flag and every key.
 | [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |
 | [UI](docs/ui.md) | The vanilla Scaleform menus through Ruffle, interface translations |
 | [Optimiser](docs/optimiser.md) | The offline texture optimiser |
-| [Launcher](docs/launcher.md) | Instances, profiles, mods and conflicts with `skyforge-launcher`; starting the game on an instance |
+| [Launcher](docs/launcher.md) | Instances, profiles, mods and conflicts with `skyforge-launcher` (a window, or commands); starting the game on an instance and watching its log |
 | [Testing](docs/testing.md) | Test conventions, real-data tests, CI |
 | [Clean-room policy](docs/clean-room.md) | What sources are allowed and why |
 | [Roadmap](docs/roadmap.md) | What is done, what is in progress, what is next |
