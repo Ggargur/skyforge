@@ -226,7 +226,7 @@ impl GameRun {
     }
 
     /// Checks on the game without blocking. Returns its exit status once
-    /// it has exited and its output has been read (or [`DRAIN_WAIT`] has
+    /// it has exited and its output has been read (or half a second has
     /// passed); the exit is then noted as the log's last line.
     pub fn poll(&mut self) -> Option<ExitStatus> {
         if self.exited.is_none()
