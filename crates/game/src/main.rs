@@ -3917,18 +3917,21 @@ impl App {
             return;
         }
         let player = self.player_state();
+        let t = Instant::now();
+        let state = saves::world_state(self.ai.as_ref(), self.rig.as_ref().map(|r| &r.world));
+        let game_state = t.elapsed();
         let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
             eprintln!("save: scripts are off; nothing to save");
             return;
         };
-        let Some((save, snapshot)) = saves::capture(&mut sc.host, player, what) else {
+        let Some((save, snapshot)) = saves::capture(&mut sc.host, player, state, what) else {
             eprintln!("save: the scripts are still starting");
             return;
         };
         let pending = PendingSave {
             save,
             path,
-            snapshot,
+            snapshot: snapshot + game_state,
         };
         if check == saves::SaveCheck::Queue {
             eprintln!("save: {what} waits for the save being written");
@@ -4072,7 +4075,7 @@ impl App {
         eprintln!("dialogue: over");
     }
 
-    fn apply_load(&mut self, l: Loaded) {
+    fn apply_load(&mut self, mut l: Loaded) {
         let t = Instant::now();
         // A save of another space: the cells shown now are left behind,
         // so they must not load into the restored game.
@@ -4118,6 +4121,14 @@ impl App {
         if let Some(ai) = self.ai.as_mut() {
             ai.driver.combat.loaded();
         }
+        // The AI reads its cells again over the new runtime, each actor
+        // resuming what it did; moved clutter and corpses take their
+        // saved state as they come into the world.
+        saves::apply_world(
+            std::mem::take(&mut l.world),
+            self.ai.as_mut(),
+            self.rig.as_mut().map(|r| &mut r.world),
+        );
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };

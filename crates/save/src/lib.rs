@@ -38,32 +38,43 @@
 //! - Header sections: `INFO` (description, game days passed, save time)
 //!   and `PLUG` (plugin names in load order at save time).
 //! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
-//!   (the runtime), `AVAL` (actor values and combat targets; a save
-//!   without it loads with every actor's values made from its records),
-//!   `DLOG` (dialogue: responses said, topics added, actors talked
-//!   with; a save without it loads with nothing said),
-//!   `SKY_` (the current and outgoing weather, the transition and the
-//!   override; a save without it lets the place pick a weather)
-//!   `INVT` (inventories: the player's items and what it has
-//!   equipped, and items the game gave other references; a save without
-//!   it loads with them empty), `MAGI` (the effects on actors, spells in
-//!   hands, weapon charges and poisons; a save without it has no effects
-//!   on anyone), `CRIM` (the player's bounty with each faction, the
-//!   crimes behind it with their witnesses, whose arrest it resists and
-//!   whom it attacked first; a save without it has no bounty) and `BRTR`
-//!   (when each vendor chest was last filled and the player's skill
-//!   experience; a save without it keeps what each chest holds, from
-//!   `INVT`, but restarts every restock clock, and has no experience), `THIF` (the strain on the lockpick in hand, the
-//!   locks the player picked and who caught it pickpocketing; a save
-//!   without it has a new pick, no lock picked and no one wary),
-//!   `CRFT` (the ingredient effects and enchantments the player learned,
-//!   the potions, enchantments and items it made, the improved items
-//!   and the worn enchantments applied; a save without it knows and
-//!   made nothing) and `BOOK` (the books the player has read; a save
-//!   without it has read none). An
-//!   actor's perks are part of its entry in `RUNT`, as the changes
-//!   against its records' perks: those added, then (appended, so a
-//!   save without them lost none) those removed.
+//!   (the runtime), and the optional ones ([`OPTIONAL_SECTIONS`]), each
+//!   of which a save may lack (an older build's) and then loads with that
+//!   state empty:
+//!   - `AVAL`: actor values and combat targets (without: every actor's
+//!     values made from its records);
+//!   - `DLOG`: dialogue: responses said, topics added, actors talked with;
+//!   - `SKY_`: the current and outgoing weather, the transition and the
+//!     override (without: the place picks a weather);
+//!   - `INVT`: inventories: the player's items and what it has equipped,
+//!     and items the game gave other references;
+//!   - `MAGI`: the effects on actors, spells in hands, weapon charges and
+//!     poisons;
+//!   - `CRIM`: the player's bounty with each faction, the crimes behind
+//!     it with their witnesses, whose arrest it resists and whom it
+//!     attacked first;
+//!   - `BRTR`: when each vendor chest was last filled and the player's
+//!     skill experience (without: every restock clock restarts);
+//!   - `THIF`: the strain on the lockpick in hand, the locks the player
+//!     picked and who caught it pickpocketing;
+//!   - `BOOK`: the books the player has read;
+//!   - `CRFT`: the ingredient effects and enchantments the player
+//!     learned, the potions, enchantments and items it made, the improved
+//!     items and the worn enchantments applied;
+//!   - `SOND`: what each sound a `PlayAndWait` waits on plays (without:
+//!     each such wait returns at once after the load);
+//!   - `AIPR`: what each running actor's AI was doing
+//!     ([`sky_ai::ActorMemory`]: package, procedure phase, patrol trail;
+//!     without: every actor starts its package afresh);
+//!   - `PHYS`: the simulated bodies something moved, with pose, velocity
+//!     and sleep (without: moved clutter rests where the runtime has it);
+//!   - `RGDL`: the corpses' ragdolls, body by body (without: a corpse
+//!     falls again from its rest pose).
+//!
+//!   An actor's perks are part of its entry in `RUNT`, as the changes
+//!   against its records' perks: those added, then (appended, so a save
+//!   without them lost none) those removed. Any section found twice
+//!   makes the file corrupt.
 //!
 //! # FormIDs
 //!
@@ -255,7 +266,7 @@ pub fn write_with_plugins(save: &SaveGame, plugins: &[&str]) -> Vec<u8> {
 }
 
 /// [`write_with_plugins`] leaving out the optional sections in `skip`
-/// (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`, `CRFT`, `BOOK`): what a build from before they existed
+/// ([`OPTIONAL_SECTIONS`]): what a build from before they existed
 /// wrote. For tests of reading such saves.
 #[doc(hidden)]
 pub fn write_without(save: &SaveGame, plugins: &[&str], skip: &[[u8; 4]]) -> Vec<u8> {
@@ -271,7 +282,7 @@ pub fn write_with_sky_sections(save: &SaveGame, plugins: &[&str], sky: usize) ->
 }
 
 /// [`write_with_plugins`] with the given number of copies of the
-/// optional sections named (`AVAL`, `DLOG`, `SKY_`, `INVT`, `MAGI`, `CRIM`, `BRTR`, `THIF`, `CRFT`, `BOOK`; one of each
+/// optional sections named ([`OPTIONAL_SECTIONS`]; one of each
 /// otherwise): for tests of older and of malformed saves.
 #[doc(hidden)]
 pub fn write_with_section_copies(

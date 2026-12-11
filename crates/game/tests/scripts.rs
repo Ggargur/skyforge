@@ -717,7 +717,8 @@ fn loading_a_save_shows_the_saved_state_again() {
     let (mut host, mut scene, log) = started();
     let before = shown(&scene);
     let count = scene.instances.len();
-    let (save, _) = sky_game::saves::capture(&mut host, None, "test").expect("running");
+    let (save, _) =
+        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
     // After the save: the lever hides things and the physics pushes a body.
     host.activate(Vec3::ZERO, Vec3::X, &scene).expect("lever");
     settle(&mut host, &mut scene);
@@ -746,7 +747,8 @@ fn loading_a_save_shows_the_saved_state_again() {
 #[test]
 fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
     let (mut host, mut scene, log) = started();
-    let (save, _) = sky_game::saves::capture(&mut host, None, "test").expect("running");
+    let (save, _) =
+        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
     // The cell is shown again (its work queued) when the load arrives;
     // the save is of another space, so the player is about to leave it.
     host.cell_unloaded(CellKey::Interior);
@@ -754,7 +756,15 @@ fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
     assert!(host.jobs_pending() > 0);
     let (rt, days) = through_the_file(&save, &log);
     host.load_runtime(rt, Some(days), false);
-    assert_eq!(host.jobs_pending(), 0, "no work for the old space");
+    assert!(
+        host.reshow_pending() > 0,
+        "shown again over the next frames"
+    );
+    assert_eq!(
+        host.jobs_pending(),
+        1,
+        "and no other work for the old space"
+    );
     settle(&mut host, &mut scene);
     let rt = host.runtime_mut().expect("runtime");
     assert!(!rt.is_reference_loaded(gid(LEVER)));
