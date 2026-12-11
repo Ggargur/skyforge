@@ -371,7 +371,13 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
                         (true, false) => "ESM",
                         (false, false) => "ESP",
                     });
-                let state = if row.index.is_some() { "*" } else { " " };
+                // `=`: loaded whatever the profile says (a master or a
+                // Creation Club plugin); `*`: loaded by the profile.
+                let state = match (row.implicit, row.index.is_some()) {
+                    (true, _) => "=",
+                    (false, true) => "*",
+                    (false, false) => " ",
+                };
                 let from = row
                     .origin
                     .as_ref()

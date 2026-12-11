@@ -59,6 +59,14 @@ pub fn implicit_plugins(ccc: Option<&str>, exists: impl Fn(&str) -> bool) -> Vec
     out
 }
 
+/// The text of `Skyrim.ccc` for the game whose Data folder is `data`:
+/// the game reads it only from its own folder (beside `SkyrimSE.exe`, the
+/// parent of Data); a copy inside Data is ignored. `None` when there is
+/// none there.
+pub fn read_ccc(data: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(data.parent()?.join("Skyrim.ccc")).ok()
+}
+
 /// `implicit` followed by the `listed` names that are not already implicit.
 pub fn merge_order(implicit: &[String], listed: &[String]) -> Vec<String> {
     let mut out = implicit.to_vec();

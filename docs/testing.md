@@ -44,8 +44,8 @@ one crate at a time.
 | Meshes, textures | `-p sky-nif --test real_data`, `-p sky-dds --test vanilla` |
 | Records | `-p sky-records` (several test files) |
 | World assembly | `-p sky-world` (several test files) |
-| Renderer | `-p sky-render --test headless`, `-p sky-render --test real_data` |
-| Cells, sky, water, LOD | `-p sky-game --test cells`, `--test exteriors`, `--test water`, `--test lod_real`, `--test placement_real`, `--test models_real`, `--test textures_real` |
+| Renderer | `-p sky-render --test headless`, `-p sky-render --test real_data`; `-p sky-render --test materials_gpu` (a GPU, no game data) |
+| Cells, sky, water, LOD | `-p sky-game --test cells`, `--test exteriors`, `--test water`, `--test lod_real`, `--test placement_real`, `--test models_real`, `--test textures_real`, `--test materials_real` |
 | Actors | `-p sky-game --test actors_real`, `--test faces_real`, `--test animation_real` |
 | Animation files | `-p sky-hkx --test real_data`, `--test behavior_real` |
 | Physics | `-p sky-game --test physics_real` |

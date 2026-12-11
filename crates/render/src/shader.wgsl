@@ -36,6 +36,8 @@ struct Material {
     params: vec4<f32>,
     // flag bits, alpha function
     flags: vec4<u32>,
+    // parallax height scale, parallax occlusion passes
+    parallax: vec4<f32>,
 };
 
 const VERTEX_COLORS: u32 = 1u;
@@ -55,6 +57,10 @@ const SKIN_TINT: u32 = 8192u;
 const FACE_DETAIL: u32 = 16384u;
 const BLENDED: u32 = 32768u;
 const EXTERNAL_EMITTANCE: u32 = 65536u;
+const ENV_MAP: u32 = 131072u;
+const ENV_MASK: u32 = 262144u;
+const PARALLAX: u32 = 524288u;
+const PARALLAX_OCCLUSION: u32 = 1048576u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -68,6 +74,25 @@ const EXTERNAL_EMITTANCE: u32 = 65536u;
 // Face detail map (texture slot 3 of face shaders, raw UNORM), white
 // otherwise.
 @group(1) @binding(6) var t_detail: texture_2d<f32>;
+// Environment cube map (texture slot 4 of the envmap and eye types),
+// black otherwise.
+@group(1) @binding(7) var t_env: texture_cube<f32>;
+// Environment mask (slot 5, red), white otherwise.
+@group(1) @binding(8) var t_env_mask: texture_2d<f32>;
+// Height map (slot 3 of the parallax types), mid grey otherwise.
+@group(1) @binding(9) var t_height: texture_2d<f32>;
+
+// One-sample parallax: the coordinates move along the tangent-space view
+// direction by `height * PARALLAX_SCALE + PARALLAX_BIAS` (mid grey stays
+// put). Twin of `PARALLAX_SCALE` / `PARALLAX_BIAS` in material.rs.
+const PARALLAX_SCALE: f32 = 0.08;
+const PARALLAX_BIAS: f32 = -0.04;
+
+// Alpha-tested coverage kept at distance: the alpha of a minified texture
+// is scaled by `1 + lod * ALPHA_MIP_SCALE` before the test, so foliage
+// whose mips average its alpha toward the threshold does not thin out.
+// Twin of `alpha_mip_scale` in material.rs.
+const ALPHA_MIP_SCALE: f32 = 0.25;
 
 // The shipped blank detail map's constant value: a detail map scales the
 // diffuse colour relative to it.
@@ -298,64 +323,79 @@ fn ambient_light(n: vec3<f32>) -> vec3<f32> {
     return cx * w.x + cy * w.y + cz * w.z;
 }
 
+// The tangent frame (tangent, bitangent, normal) of a fragment, before
+// normal mapping.
+fn tangent_frame(in: VsOut, front: bool) -> mat3x3<f32> {
+    var n = normalize(in.normal);
+    if !front && has(TWO_SIDED) {
+        n = -n;
+    }
+    let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
+    let b = cross(n, t) * in.tangent.w;
+    return mat3x3<f32>(t, b, n);
+}
+
+// Texture coordinates moved by the height map: one sample for the
+// parallax type, a march through the height field for parallax occlusion.
+// `height` is the height map at the unmoved coordinates; `dx`, `dy` their
+// screen derivatives (the march samples by gradient, outside uniform
+// control flow).
+fn parallax_uv(in: VsOut, front: bool, height: f32, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
+    if !has(PARALLAX) {
+        return in.uv;
+    }
+    let tbn = tangent_frame(in, front);
+    let v = normalize(frame.eye.xyz - in.world);
+    let v_ts = vec3<f32>(dot(v, tbn[0]), dot(v, tbn[1]), dot(v, tbn[2]));
+    if !has(PARALLAX_OCCLUSION) {
+        return in.uv + v_ts.xy * (height * PARALLAX_SCALE + PARALLAX_BIAS);
+    }
+    // Steep parallax: step down from the top of the height field until
+    // under it, then interpolate between the last two steps.
+    let steps = clamp(mat.parallax.y, 4.0, 32.0);
+    let depth = PARALLAX_SCALE * mat.parallax.x;
+    let step = 1.0 / steps;
+    let shift = v_ts.xy / max(v_ts.z, 0.25) * depth * step;
+    var uv = in.uv;
+    var layer = 0.0;
+    var h = 1.0 - height;
+    var prev_h = h;
+    for (var i = 0; i < 32 && f32(i) < steps && layer < h; i++) {
+        prev_h = h;
+        uv -= shift;
+        layer += step;
+        h = 1.0 - textureSampleGrad(t_height, s_tex, uv, dx, dy).r;
+    }
+    let after = h - layer;
+    let before = prev_h - (layer - step);
+    let w = select(0.0, after / (after - before), abs(after - before) > 1e-5);
+    return uv + shift * clamp(w, 0.0, 1.0);
+}
+
+// How much an alpha-tested texture's alpha is raised at mip level `lod`
+// (see ALPHA_MIP_SCALE).
+fn alpha_mip_scale(uv: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(t_diffuse));
+    let dx = dpdx(uv) * size;
+    let dy = dpdy(uv) * size;
+    let lod = max(0.5 * log2(max(dot(dx, dx), dot(dy, dy))), 0.0);
+    let levels = f32(textureNumLevels(t_diffuse) - 1u);
+    return 1.0 + min(lod, levels) * ALPHA_MIP_SCALE;
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Sample everything up front (uniform control flow).
-    let diffuse = textureSample(t_diffuse, s_tex, in.uv);
-    let nmap = textureSample(t_normal, s_tex, in.uv);
-    let glow = textureSample(t_glow, s_tex, in.uv);
+    let height = textureSample(t_height, s_tex, in.uv).r;
+    let uv = parallax_uv(in, front, height, dpdx(in.uv), dpdy(in.uv));
+    let mip_alpha = alpha_mip_scale(uv);
+    let diffuse = textureSample(t_diffuse, s_tex, uv);
+    let nmap = textureSample(t_normal, s_tex, uv);
+    let glow = textureSample(t_glow, s_tex, uv);
+    let env_mask = textureSample(t_env_mask, s_tex, uv).r;
 
-    var base = diffuse;
-    // Skin: the baked face tint map of a FaceGen head, else the actor's
-    // skin tone (QNAM), overlaid on the diffuse map; then the face detail
-    // map. Both blends work on gamma values, in either shading space.
-    // (`has` reads a uniform, so the samples stay in uniform control flow.)
-    if has(FACE_TINT) {
-        let face_tint = textureSample(t_tint, s_tex, in.uv);
-        base = vec4<f32>(from_gamma(overlay(to_gamma(base.rgb), to_gamma(face_tint.rgb))), base.a);
-    } else if has(SKIN_TINT) && in.skin.a > 0.0 {
-        base = vec4<f32>(from_gamma(overlay(to_gamma(base.rgb), to_gamma(in.skin.rgb))), base.a);
-    }
-    if has(FACE_DETAIL) {
-        let detail = textureSample(t_detail, s_tex, in.uv).rgb;
-        let g = clamp(to_gamma(base.rgb) * detail / BLANK_DETAIL, vec3<f32>(0.0), vec3<f32>(1.0));
-        base = vec4<f32>(from_gamma(g), base.a);
-    }
-    if has(TINT) {
-        // Hair: the actor's hair colour when it has one, else the NIF's.
-        var hair = unpack4x8unorm(mat.flags.z).rgb;
-        if in.hair.a > 0.0 {
-            hair = in.hair.rgb;
-        }
-        base = vec4<f32>(base.rgb * hair, base.a);
-    }
-    if has(VERTEX_COLORS) {
-        base = vec4<f32>(base.rgb * in.color.rgb, base.a);
-    }
-    if has(VERTEX_ALPHA) {
-        base.a = base.a * in.color.a;
-    }
-    base.a = base.a * mat.params.y;
-    if !alpha_passes(mat.flags.y, base.a, mat.params.z) {
-        discard;
-    }
-    // Opaque and alpha-tested surfaces cover what is behind them: the
-    // texture and vertex alpha only fed the test above.
-    let out_alpha = select(1.0, base.a, has(BLENDED));
-
-    // External_Emittance: the placing reference's emittance colour (a
-    // light, or a region's weather by time of day) multiplies the NIF's
-    // emissive colour; without one the NIF's colour stands. UNVERIFIED:
-    // multiply rather than replace (vanilla's windows store white).
-    var emissive = mat.emissive.rgb;
-    if has(EXTERNAL_EMITTANCE) && in.emittance.a > 0.0 {
-        emissive = emissive * in.emittance.rgb;
-    }
-
-    if has(UNLIT) {
-        return vec4<f32>(apply_fog(base.rgb * emissive * mat.emissive.w, in.world), out_alpha);
-    }
-
+    // The shading normal; the normal map's alpha (or the slot-7 map of
+    // model-space normals) masks specular.
     var n = normalize(in.normal);
     if !front && has(TWO_SIDED) {
         n = -n;
@@ -375,11 +415,71 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
                 n = -n;
             }
         } else {
-            let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
-            let b = cross(n, t) * in.tangent.w;
-            n = normalize(t * t_n.x + b * t_n.y + n * t_n.z);
+            let tbn = tangent_frame(in, front);
+            n = normalize(tbn * t_n);
             spec_mask = nmap.a;
         }
+    }
+    // Environment reflection: the cube map along the view reflected about
+    // the normal, in world space (Z up), scaled by the type's strength
+    // and masked by the environment mask, or by the specular mask when
+    // there is none. Sampled here, in uniform control flow.
+    let reflected = reflect(-normalize(frame.eye.xyz - in.world), n);
+    var env = textureSample(t_env, s_tex, reflected).rgb;
+    env = env * mat.params.w * select(spec_mask, env_mask, has(ENV_MASK));
+
+    var base = diffuse;
+    // Skin: the baked face tint map of a FaceGen head, else the actor's
+    // skin tone (QNAM), overlaid on the diffuse map; then the face detail
+    // map. Both blends work on gamma values, in either shading space.
+    // (`has` reads a uniform, so the samples stay in uniform control flow.)
+    if has(FACE_TINT) {
+        let face_tint = textureSample(t_tint, s_tex, uv);
+        base = vec4<f32>(from_gamma(overlay(to_gamma(base.rgb), to_gamma(face_tint.rgb))), base.a);
+    } else if has(SKIN_TINT) && in.skin.a > 0.0 {
+        base = vec4<f32>(from_gamma(overlay(to_gamma(base.rgb), to_gamma(in.skin.rgb))), base.a);
+    }
+    if has(FACE_DETAIL) {
+        let detail = textureSample(t_detail, s_tex, uv).rgb;
+        let g = clamp(to_gamma(base.rgb) * detail / BLANK_DETAIL, vec3<f32>(0.0), vec3<f32>(1.0));
+        base = vec4<f32>(from_gamma(g), base.a);
+    }
+    if has(TINT) {
+        // Hair: the actor's hair colour when it has one, else the NIF's.
+        var hair = unpack4x8unorm(mat.flags.z).rgb;
+        if in.hair.a > 0.0 {
+            hair = in.hair.rgb;
+        }
+        base = vec4<f32>(base.rgb * hair, base.a);
+    }
+    if has(VERTEX_COLORS) {
+        base = vec4<f32>(base.rgb * in.color.rgb, base.a);
+    }
+    if has(VERTEX_ALPHA) {
+        base.a = base.a * in.color.a;
+    }
+    base.a = base.a * mat.params.y;
+    if !has(BLENDED) {
+        base.a = base.a * mip_alpha;
+    }
+    if !alpha_passes(mat.flags.y, base.a, mat.params.z) {
+        discard;
+    }
+    // Opaque and alpha-tested surfaces cover what is behind them: the
+    // texture and vertex alpha only fed the test above.
+    let out_alpha = select(1.0, base.a, has(BLENDED));
+
+    // External_Emittance: the placing reference's emittance colour (a
+    // light, or a region's weather by time of day) multiplies the NIF's
+    // emissive colour; without one the NIF's colour stands. UNVERIFIED:
+    // multiply rather than replace (vanilla's windows store white).
+    var emissive = mat.emissive.rgb;
+    if has(EXTERNAL_EMITTANCE) && in.emittance.a > 0.0 {
+        emissive = emissive * in.emittance.rgb;
+    }
+
+    if has(UNLIT) {
+        return vec4<f32>(apply_fog(base.rgb * emissive * mat.emissive.w, in.world), out_alpha);
     }
 
     let view = normalize(frame.eye.xyz - in.world);
@@ -428,8 +528,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         emit = base.rgb * emissive * mat.emissive.w;
     }
 
+    var reflection = vec3<f32>(0.0);
+    if has(ENV_MAP) {
+        reflection = env;
+    }
+
     let color = base.rgb * max(light, vec3<f32>(0.0))
         + spec * mat.specular.rgb * mat.specular.w * spec_mask
-        + emit;
+        + emit
+        + reflection;
     return vec4<f32>(apply_fog(color, in.world), out_alpha);
 }

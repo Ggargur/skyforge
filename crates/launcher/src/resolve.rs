@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sky_loadorder::{IMPLICIT_PLUGINS, Issue, LoadOrder, PluginInfo};
+use sky_loadorder::{Issue, LoadOrder, PluginInfo, implicit_plugins, read_ccc};
 use sky_vfs::{DataView, VfsBuilder};
 
 use crate::error::{Result, io};
@@ -58,8 +58,12 @@ pub struct Resolved {
     pub game_data: PathBuf,
     /// Loose roots, lowest priority first.
     pub roots: Vec<Root>,
-    /// Plugins to load in order: the official masters, then the profile's
-    /// enabled plugins that exist in the merged view, masters before other
+    /// The plugins the game loads whatever the profile says: the official
+    /// masters, then the Creation Club plugins `Skyrim.ccc` lists that the
+    /// merged view has, in that order.
+    pub implicit: Vec<String>,
+    /// Plugins to load in order: [`implicit`](Self::implicit), then the
+    /// profile's enabled plugins that exist in the merged view, masters before other
     /// plugins (the order [`LoadOrder::build`] gives, so plugin archives
     /// mount in the order their plugins load).
     pub plugins: Vec<String>,
@@ -111,7 +115,9 @@ impl Instance {
             });
         }
         let view = DataView::new(roots.iter().map(|r| &r.path))?;
-        let mut plugins: Vec<String> = IMPLICIT_PLUGINS.iter().map(|s| (*s).to_owned()).collect();
+        let ccc = read_ccc(self.game_data());
+        let implicit = implicit_plugins(ccc.as_deref(), |n| view.file(n).is_some());
+        let mut plugins = implicit.clone();
         let mut missing_plugins = Vec::new();
         for p in profile.config().plugins.iter().filter(|p| p.enabled) {
             if plugins.iter().any(|o| o.eq_ignore_ascii_case(&p.name)) {
@@ -140,6 +146,7 @@ impl Instance {
             profile: profile.name().to_owned(),
             game_data: self.game_data().to_path_buf(),
             roots,
+            implicit,
             plugins,
             ini,
             saves: self.saves_dir(profile),
@@ -176,6 +183,11 @@ impl Resolved {
         Ok(view.vfs_builder(&self.plugins, self.ini_text()?.as_deref())?)
     }
 
+    /// Whether the game loads plugin `name` whatever the profile says.
+    pub fn is_implicit(&self, name: &str) -> bool {
+        self.implicit.iter().any(|p| p.eq_ignore_ascii_case(name))
+    }
+
     /// The root `path` lies in (the highest when roots nest).
     pub fn origin_of(&self, path: &Path) -> Option<&Origin> {
         self.roots
@@ -193,6 +205,9 @@ pub struct PluginRow {
     pub name: String,
     /// Loaded by the game.
     pub enabled: bool,
+    /// Loaded whatever the profile says (an official master or a Creation
+    /// Club plugin of `Skyrim.ccc`): it cannot be disabled or moved.
+    pub implicit: bool,
     /// Position in the game's load order, when loaded.
     pub index: Option<usize>,
     /// Which root provides the file; `None` when missing.
@@ -238,6 +253,7 @@ pub fn plugin_report(resolved: &Resolved, profile: &Profile) -> Result<PluginRep
         PluginRow {
             name: name.to_owned(),
             enabled,
+            implicit: resolved.is_implicit(name),
             index: None,
             origin: path.and_then(|p| resolved.origin_of(p)).cloned(),
             info,

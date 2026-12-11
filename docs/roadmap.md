@@ -38,7 +38,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |
-| | Environment maps, parallax (#17); refraction (#40) |
+| Environment maps, parallax, BC fallback, distant alpha-tested coverage | Multilayer parallax, eye reflection centres (#194); refraction (#40) |
 
 ## 4. Simulation — in progress
 
