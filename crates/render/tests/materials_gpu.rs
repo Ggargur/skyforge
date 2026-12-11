@@ -331,3 +331,68 @@ fn alpha_tested_foliage_keeps_its_coverage_far_away() {
         "the distant foliage vanished: {f} pixels"
     );
 }
+
+/// A DX10 DDS of BC1 (`dxgi` 71) blocks, `w`×`h` with `mips` levels.
+fn bc1_dds(w: u32, h: u32, mips: u32, blocks: &[[u8; 8]]) -> Vec<u8> {
+    let mut v = Vec::new();
+    let mut u = |x: u32| v.extend_from_slice(&x.to_le_bytes());
+    u(u32::from_le_bytes(*b"DDS "));
+    u(124);
+    u(0x1 | 0x2 | 0x4 | 0x1000 | 0x20000); // caps|height|width|pixelformat|mipmapcount
+    u(h);
+    u(w);
+    u(0);
+    u(0);
+    u(mips);
+    for _ in 0..11 {
+        u(0);
+    }
+    u(32);
+    u(0x4); // FOURCC
+    u(u32::from_le_bytes(*b"DX10"));
+    for _ in 0..5 {
+        u(0);
+    }
+    u(0x1000);
+    for _ in 0..4 {
+        u(0);
+    }
+    // DX10 header: format, 2D, no flags, one element, no misc.
+    for x in [71, 3, 0, 1, 0] {
+        u(x);
+    }
+    v.extend(blocks.iter().flatten());
+    v
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn a_mipmapped_bc_texture_uploads_decoded_without_bc_support() {
+    let mut rig = Rig::new();
+    // As on an adapter that cannot sample BC: the 2x2 and 1x1 mips are
+    // decoded into RGBA8 levels of their own size, not 4x4 blocks.
+    rig.renderer.bc_supported = false;
+    let solid = |c: u16| {
+        let [lo, hi] = c.to_le_bytes();
+        [lo, hi, lo, hi, 0, 0, 0, 0]
+    };
+    let blocks = [0xF800u16; 7].map(solid);
+    let bytes = bc1_dds(8, 8, 4, &blocks);
+    let dds = sky_dds::Dds::parse(&bytes).expect("dds");
+    let up = TextureUpload::from_dds(&dds).expect("upload");
+    assert_eq!(up.mip_level_count, 4);
+    let scope = rig
+        .gpu
+        .device
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    rig.renderer
+        .upload_texture("test/diffuse.dds", &up)
+        .expect("upload");
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+    let camera = FlyCamera::default();
+    let px = rig.draw(&quad(100.0, 200.0, 1.0), &lit(0), &camera);
+    let centre = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
+    let c = &px[centre..centre + 4];
+    assert!(c[0] > 2 * c[1].max(c[2]), "the quad is not red: {c:?}");
+}

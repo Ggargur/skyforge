@@ -174,8 +174,9 @@ impl TextureUpload {
 
     /// The same texture with block-compressed levels decoded to RGBA8, for
     /// adapters that cannot sample BC formats (an RGBA8 copy of an
-    /// uncompressed texture is just a clone). Block-rounded sizes are kept;
-    /// BC4 decodes to grey and BC5 to (r, g, 0), so shaders reading the red
+    /// uncompressed texture is just a clone). Each level is cropped from its
+    /// whole-block copy extent to the mip's real size (a 2x2 or 1x1 mip of
+    /// an RGBA8 texture is not 4x4); BC4 decodes to grey and BC5 to (r, g, 0), so shaders reading the red
     /// and green channels see the same values; BC6H is clamped to `0..=1`.
     pub fn decompressed(&self) -> Result<TextureUpload> {
         let Some(src) = bc_source(self.format) else {
@@ -184,12 +185,18 @@ impl TextureUpload {
         let bb = src.block_bytes() as usize;
         let mut levels = Vec::with_capacity(self.levels.len());
         for l in &self.levels {
+            // Decoded at the block-rounded copy extent, kept at the mip size.
             let (w, h) = (l.size.width, l.size.height);
             let (bw, bh) = (w.div_ceil(4) as usize, h.div_ceil(4) as usize);
-            let row_out = w * 4;
+            let mip_w = (self.size.width >> l.mip).max(1).min(w);
+            let mip_h = (self.size.height >> l.mip).max(1).min(h);
+            let row_in = w as usize * 4;
+            let row_out = mip_w * 4;
             let pitch = row_out.next_multiple_of(ROW_ALIGN);
             let slice_in = l.bytes_per_row as usize * l.rows_per_image as usize;
-            let mut data = Vec::with_capacity(pitch as usize * h as usize);
+            let mut data = Vec::with_capacity(
+                pitch as usize * mip_h as usize * l.size.depth_or_array_layers as usize,
+            );
             for z in 0..l.size.depth_or_array_layers as usize {
                 let mut tight = Vec::with_capacity(bw * bb * bh);
                 for row in 0..bh {
@@ -204,17 +211,21 @@ impl TextureUpload {
                 }
                 let rgba = sky_dds::decode_surface(src, w, h, &tight)
                     .map_err(|e| RenderError::UnsupportedTexture(e.to_string()))?;
-                for row in rgba.chunks_exact(row_out as usize) {
-                    data.extend_from_slice(row);
+                for row in rgba.chunks_exact(row_in).take(mip_h as usize) {
+                    data.extend_from_slice(&row[..row_out as usize]);
                     data.resize(data.len() + (pitch - row_out) as usize, 0);
                 }
             }
             levels.push(UploadLevel {
                 mip: l.mip,
                 layer: l.layer,
-                size: l.size,
+                size: wgpu::Extent3d {
+                    width: mip_w,
+                    height: mip_h,
+                    depth_or_array_layers: l.size.depth_or_array_layers,
+                },
                 bytes_per_row: pitch,
-                rows_per_image: h,
+                rows_per_image: mip_h,
                 data,
             });
         }
@@ -569,6 +580,43 @@ pub(crate) mod tests {
         assert_eq!(px(7, 7), [255, 255, 255, 255]);
         assert_eq!(&rgba.levels[1].data[..4], [0, 0, 0, 255]);
         assert_eq!(rgba.levels[1].size.width, 4);
+        // Mips below one block shrink to their real size: an RGBA8 texture
+        // has no 4x4 storage at 2x2 and 1x1.
+        let mut payload = Vec::new();
+        for c in [0xF800, 0xF800, 0xF800, 0xF800, 0x07E0, 0x001F, 0xFFFF] {
+            payload.extend_from_slice(&bc1_solid(c));
+        }
+        let bytes = dx10(71, 8, 8, 4, false, &payload);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(up.mip_level_count, 4);
+        let rgba = up.decompressed().unwrap();
+        let sizes: Vec<_> = rgba
+            .levels
+            .iter()
+            .map(|l| (l.size.width, l.size.height, l.rows_per_image, l.data.len()))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                (8, 8, 8, 256 * 8),
+                (4, 4, 4, 256 * 4),
+                (2, 2, 2, 256 * 2),
+                (1, 1, 1, 256)
+            ]
+        );
+        assert_eq!(&rgba.levels[2].data[4..8], [0, 0, 255, 255]);
+        assert_eq!(&rgba.levels[3].data[..4], [255, 255, 255, 255]);
+        // A non-square chain crops each axis on its own.
+        let payload: Vec<u8> = (0..3).flat_map(|_| bc1_solid(0)).collect();
+        let bytes = dx10(71, 8, 4, 2, false, &payload);
+        let rgba = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap())
+            .unwrap()
+            .decompressed()
+            .unwrap();
+        assert_eq!(
+            (rgba.levels[1].size.width, rgba.levels[1].size.height),
+            (4, 2)
+        );
         // A cube map keeps its six faces.
         let face: Vec<u8> = (0..6).flat_map(|_| bc1_solid(0xFFFF)).collect();
         let bytes = dx10(71, 4, 4, 1, true, &face);

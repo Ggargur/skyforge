@@ -338,13 +338,14 @@ fn no_plugin_limit_300_full_5000_light() {
 }
 
 #[test]
-fn skyrim_ccc_is_read_from_the_game_folder_then_data() {
+fn skyrim_ccc_is_read_from_the_game_folder_only() {
     let t = tempfile::TempDir::new().expect("tmp");
     let data = t.path().join("Data");
     std::fs::create_dir(&data).expect("mkdir");
     assert_eq!(read_ccc(&data), None);
+    // A copy inside Data is not what the game reads.
     std::fs::write(data.join("Skyrim.ccc"), "ccInData.esl\n").expect("write");
-    assert_eq!(read_ccc(&data).as_deref(), Some("ccInData.esl\n"));
+    assert_eq!(read_ccc(&data), None);
     std::fs::write(t.path().join("Skyrim.ccc"), "ccA.esl\n").expect("write");
     assert_eq!(read_ccc(&data).as_deref(), Some("ccA.esl\n"));
 }
