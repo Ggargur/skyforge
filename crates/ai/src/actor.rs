@@ -421,7 +421,9 @@ pub struct Ai {
     /// The furniture and idle markers of the loaded cells.
     pub furniture: FurnitureSet,
     frame: u64,
-    /// Memories of a save for actors not added yet ([`Ai::restore`]).
+    /// Memories of a save for actors not added yet ([`Ai::restore`]),
+    /// and those removed actors had not taken. Kept until the actor is
+    /// added again, with no age limit (bounded by [`MAX_MEMORIES`]).
     memories: HashMap<GlobalFormId, ActorMemory>,
 }
 

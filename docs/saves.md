@@ -146,6 +146,11 @@ across spaces if needed.
   restock clock is saved.
 - The menus, the conversation, an arrest under way and the favourites: a
   load closes them.
+- How old an AI memory is. A memory not taken yet (an actor of the save the
+  AI has not added since the load, or one removed before it resumed) is kept
+  until that actor is added again, however late, at most 16384 of them. The
+  actor then resumes the saved procedure if its package is still the one
+  chosen, even if hours have gone by since; an age limit is open.
 
 These are tracked in #184. Reading the original's `.ess` saves is #183.
 
