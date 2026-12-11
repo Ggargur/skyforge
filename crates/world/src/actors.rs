@@ -97,10 +97,9 @@
 //!
 //! * **Behavior.** The race names a behavior project per sex (the `MODL`
 //!   after `NAM3` and `MNAM`/`FNAM`, e.g. `Actors\Character\DefaultMale.hkx`);
-//!   its graph picks the rig and the clips (`sky_hkx::graph`). Only actors
-//!   on the human skeletons (`meshes/actors/character/`, beast races
-//!   included) get one for now: creatures keep the rest pose until their
-//!   graphs are checked.
+//!   its graph picks the rig and the clips (`sky_hkx::graph`). Every race
+//!   has one, creatures included (`Actors\Canine\DogProject.hkx`); only
+//!   a first person skeleton (`_1stperson`) is not animated by it.
 //!
 //! Unverified choices (not checked against the original): the leveled pick
 //! (the original rolls at random), [`PICK_LEVEL`], the fallback to the
@@ -236,6 +235,8 @@ pub struct RaceAttack {
     /// Its attack type keyword (`IsAttackType`).
     pub attack_type: Option<GlobalFormId>,
     pub stamina_mult: f32,
+    /// `ATKD` attack chance (0..=1).
+    pub chance: f32,
 }
 
 /// An `ARMO`, reduced.
@@ -896,14 +897,13 @@ pub fn resolve_appearance(
         .clone()
         .or_else(|| race.skeletons[0].clone())
         .ok_or(AppearanceError::NoSkeleton(race_id))?;
-    let behavior = (skeleton.starts_with("meshes/actors/character/")
-        && !skeleton.contains("/_1stperson/"))
-    .then(|| {
-        race.behaviors[sex]
-            .clone()
-            .or_else(|| race.behaviors[0].clone())
-    })
-    .flatten();
+    let behavior = (!skeleton.contains("/_1stperson/"))
+        .then(|| {
+            race.behaviors[sex]
+                .clone()
+                .or_else(|| race.behaviors[0].clone())
+        })
+        .flatten();
 
     // Worn items: the outfit's and the inventory's armor, the best per
     // slot (see the module docs).
@@ -1473,6 +1473,7 @@ impl World<'_> {
                                 stagger: a.stagger,
                                 attack_type: a.attack_type.and_then(resolve),
                                 stamina_mult: a.stamina_mult,
+                                chance: a.chance,
                             })
                             .collect(),
                         decapitate_armor: r.decapitate_armors.map(|a| a.and_then(resolve)),

@@ -1,6 +1,7 @@
 //! DDS surfaces → `wgpu` texture descriptors and upload-ready level data.
 //!
-//! Block-compressed formats are uploaded as-is (no CPU decode). Every
+//! Block-compressed formats are uploaded as-is; adapters without BC
+//! sampling get them decoded to RGBA8 ([`TextureUpload::decompressed`]). Every
 //! level's rows are padded to `COPY_BYTES_PER_ROW_ALIGNMENT` (256), so the
 //! same bytes work for `Queue::write_texture` and buffer-to-texture copies.
 //! Formats `wgpu` lacks (BGRX, BGR, RGB, RGBX, L8, A8) expand to RGBA8.
@@ -171,6 +172,94 @@ impl TextureUpload {
         self.levels.iter().map(|l| l.data.len()).sum()
     }
 
+    /// The same texture with block-compressed levels decoded to RGBA8, for
+    /// adapters that cannot sample BC formats (an RGBA8 copy of an
+    /// uncompressed texture is just a clone). Each level is cropped from its
+    /// whole-block copy extent to the mip's real size (a 2x2 or 1x1 mip of
+    /// an RGBA8 texture is not 4x4); BC4 decodes to grey and BC5 to (r, g, 0), so shaders reading the red
+    /// and green channels see the same values; BC6H is clamped to `0..=1`.
+    pub fn decompressed(&self) -> Result<TextureUpload> {
+        let Some(src) = bc_source(self.format) else {
+            return Ok(self.clone());
+        };
+        let bb = src.block_bytes() as usize;
+        let mut levels = Vec::with_capacity(self.levels.len());
+        for l in &self.levels {
+            // Decoded at the block-rounded copy extent, kept at the mip size.
+            let (w, h) = (l.size.width, l.size.height);
+            let (bw, bh) = (w.div_ceil(4) as usize, h.div_ceil(4) as usize);
+            let mip_w = (self.size.width >> l.mip).max(1).min(w);
+            let mip_h = (self.size.height >> l.mip).max(1).min(h);
+            let row_in = w as usize * 4;
+            let row_out = mip_w * 4;
+            let pitch = row_out.next_multiple_of(ROW_ALIGN);
+            let slice_in = l.bytes_per_row as usize * l.rows_per_image as usize;
+            let mut data = Vec::with_capacity(
+                pitch as usize * mip_h as usize * l.size.depth_or_array_layers as usize,
+            );
+            for z in 0..l.size.depth_or_array_layers as usize {
+                let mut tight = Vec::with_capacity(bw * bb * bh);
+                for row in 0..bh {
+                    let at = z * slice_in + row * l.bytes_per_row as usize;
+                    let block_row = l.data.get(at..at + bw * bb).ok_or_else(|| {
+                        RenderError::UnsupportedTexture(format!(
+                            "mip {} layer {}: truncated level",
+                            l.mip, l.layer
+                        ))
+                    })?;
+                    tight.extend_from_slice(block_row);
+                }
+                let rgba = sky_dds::decode_surface(src, w, h, &tight)
+                    .map_err(|e| RenderError::UnsupportedTexture(e.to_string()))?;
+                for row in rgba.chunks_exact(row_in).take(mip_h as usize) {
+                    data.extend_from_slice(&row[..row_out as usize]);
+                    data.resize(data.len() + (pitch - row_out) as usize, 0);
+                }
+            }
+            levels.push(UploadLevel {
+                mip: l.mip,
+                layer: l.layer,
+                size: wgpu::Extent3d {
+                    width: mip_w,
+                    height: mip_h,
+                    depth_or_array_layers: l.size.depth_or_array_layers,
+                },
+                bytes_per_row: pitch,
+                rows_per_image: mip_h,
+                data,
+            });
+        }
+        let format = if self.format.is_srgb() {
+            T::Rgba8UnormSrgb
+        } else {
+            T::Rgba8Unorm
+        };
+        let twin = if format.is_srgb() {
+            T::Rgba8Unorm
+        } else {
+            T::Rgba8UnormSrgb
+        };
+        Ok(TextureUpload {
+            format,
+            view_formats: vec![twin],
+            levels,
+            ..self.clone_header()
+        })
+    }
+
+    /// Everything but the level data.
+    fn clone_header(&self) -> TextureUpload {
+        TextureUpload {
+            format: self.format,
+            view_formats: self.view_formats.clone(),
+            size: self.size,
+            dimension: self.dimension,
+            view_dimension: self.view_dimension,
+            mip_level_count: self.mip_level_count,
+            levels: Vec::new(),
+        }
+    }
+
     /// Prepares every face and mip of `dds`.
     pub fn from_dds(dds: &Dds) -> Result<TextureUpload> {
         let src = dds.format();
@@ -285,6 +374,22 @@ impl TextureUpload {
             levels,
         })
     }
+}
+
+/// The DDS block format a compressed GPU format stores; `None` for
+/// uncompressed formats.
+fn bc_source(f: wgpu::TextureFormat) -> Option<Format> {
+    Some(match f {
+        T::Bc1RgbaUnorm | T::Bc1RgbaUnormSrgb => Format::Bc1,
+        T::Bc2RgbaUnorm | T::Bc2RgbaUnormSrgb => Format::Bc2,
+        T::Bc3RgbaUnorm | T::Bc3RgbaUnormSrgb => Format::Bc3,
+        T::Bc4RUnorm => Format::Bc4,
+        T::Bc5RgUnorm => Format::Bc5,
+        T::Bc6hRgbUfloat => Format::Bc6hUf16,
+        T::Bc6hRgbFloat => Format::Bc6hSf16,
+        T::Bc7RgbaUnorm | T::Bc7RgbaUnormSrgb => Format::Bc7,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -444,6 +549,87 @@ pub(crate) mod tests {
         assert_eq!(up.levels.len(), 6);
         assert_eq!(up.levels[5].layer, 5);
         assert_eq!(&up.levels[5].data[..8], &payload[40..48]);
+    }
+
+    /// A BC1 block of one colour (RGB565 `c`, all indices 0).
+    fn bc1_solid(c: u16) -> [u8; 8] {
+        let [lo, hi] = c.to_le_bytes();
+        [lo, hi, lo, hi, 0, 0, 0, 0]
+    }
+
+    #[test]
+    fn bc_levels_decode_to_padded_rgba8_for_adapters_without_bc() {
+        // 8x8 BC1, 2 mips: red, green, blue, white blocks, then a black mip.
+        let mut payload = Vec::new();
+        for c in [0xF800, 0x07E0, 0x001F, 0xFFFF, 0x0000] {
+            payload.extend_from_slice(&bc1_solid(c));
+        }
+        let bytes = dx10(72, 8, 8, 2, false, &payload); // BC1 sRGB
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        let rgba = up.decompressed().unwrap();
+        assert_eq!(rgba.format, T::Rgba8UnormSrgb);
+        assert_eq!(rgba.view_formats, [T::Rgba8Unorm]);
+        assert_eq!(rgba.mip_level_count, 2);
+        let l0 = &rgba.levels[0];
+        assert_eq!((l0.bytes_per_row, l0.rows_per_image), (256, 8));
+        assert_eq!(l0.data.len(), 256 * 8);
+        let px = |x: usize, y: usize| &l0.data[y * 256 + x * 4..y * 256 + x * 4 + 4];
+        assert_eq!(px(0, 0), [255, 0, 0, 255]);
+        assert_eq!(px(7, 0), [0, 255, 0, 255]);
+        assert_eq!(px(0, 7), [0, 0, 255, 255]);
+        assert_eq!(px(7, 7), [255, 255, 255, 255]);
+        assert_eq!(&rgba.levels[1].data[..4], [0, 0, 0, 255]);
+        assert_eq!(rgba.levels[1].size.width, 4);
+        // Mips below one block shrink to their real size: an RGBA8 texture
+        // has no 4x4 storage at 2x2 and 1x1.
+        let mut payload = Vec::new();
+        for c in [0xF800, 0xF800, 0xF800, 0xF800, 0x07E0, 0x001F, 0xFFFF] {
+            payload.extend_from_slice(&bc1_solid(c));
+        }
+        let bytes = dx10(71, 8, 8, 4, false, &payload);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(up.mip_level_count, 4);
+        let rgba = up.decompressed().unwrap();
+        let sizes: Vec<_> = rgba
+            .levels
+            .iter()
+            .map(|l| (l.size.width, l.size.height, l.rows_per_image, l.data.len()))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                (8, 8, 8, 256 * 8),
+                (4, 4, 4, 256 * 4),
+                (2, 2, 2, 256 * 2),
+                (1, 1, 1, 256)
+            ]
+        );
+        assert_eq!(&rgba.levels[2].data[4..8], [0, 0, 255, 255]);
+        assert_eq!(&rgba.levels[3].data[..4], [255, 255, 255, 255]);
+        // A non-square chain crops each axis on its own.
+        let payload: Vec<u8> = (0..3).flat_map(|_| bc1_solid(0)).collect();
+        let bytes = dx10(71, 8, 4, 2, false, &payload);
+        let rgba = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap())
+            .unwrap()
+            .decompressed()
+            .unwrap();
+        assert_eq!(
+            (rgba.levels[1].size.width, rgba.levels[1].size.height),
+            (4, 2)
+        );
+        // A cube map keeps its six faces.
+        let face: Vec<u8> = (0..6).flat_map(|_| bc1_solid(0xFFFF)).collect();
+        let bytes = dx10(71, 4, 4, 1, true, &face);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        let rgba = up.decompressed().unwrap();
+        assert_eq!(rgba.view_dimension, wgpu::TextureViewDimension::Cube);
+        assert_eq!(rgba.levels.len(), 6);
+        assert_eq!(rgba.levels[5].layer, 5);
+        assert_eq!(rgba.format, T::Rgba8Unorm);
+        // Uncompressed textures pass through.
+        let bytes = legacy_rgb(32, [0xff0000, 0xff00, 0xff, 0], 1, 1, &[1, 2, 3, 9]);
+        let up = TextureUpload::from_dds(&Dds::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(up.decompressed().unwrap(), up);
     }
 
     #[test]

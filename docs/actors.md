@@ -62,19 +62,66 @@ Not done: tint layers such as dirt and lip colour on built heads (#92).
 
 ## Animation
 
-Actors on the human skeletons are animated through their race's behavior
-graph (`sky-hkx`). The graph picks the rig and the clips, the AI drives the
-graph's variables and events, and the renderer blends whatever clips the graph
-plays.
+Every actor is animated through its race's behavior project (`sky-hkx`),
+creatures included: a dog plays `Actors\Canine\DogProject.hkx`, a horse
+`Actors\Horse\HorseProject.hkx`. The graph picks the rig and the clips, the
+AI drives the graph's variables and events, and the renderer blends whatever
+clips the graph plays. Only first person skeletons are not animated.
 
-- The AI sets `Speed`, `Direction` and `TurnDelta` and sends `moveStart`,
-  `moveStop` and the turn events.
+- The AI sets `Speed`, the sampled speed (`SpeedSampled`; `SampledSpeed` for
+  draugr and others, `HorseSpeedSampled` for horses), `Direction` and
+  `TurnDelta`, and sends `moveStart`, `moveStop` and the turn events. The
+  creature graphs read the same variables and events as the human one; this
+  was checked on every vanilla race's project.
+- Some creature locomotion machines start in a gait the actor may not be
+  in. The horse's starts in its sprint, the falmer's in its run, the
+  dragon's ground walk in its backward walk. After `moveStart` the AI sends
+  `SprintStop` and `walkStart` or `runStart` until a state takes them, and
+  sets `iDirectionForward` while the actor moves forward.
+- A clip's triggers at its very start fire on the graph's first update. The
+  ice wraith and the wisp start in an `Initialize` state that leaves on such
+  a trigger.
 - Furniture use sends the enter and exit events that the idle tree picks
   for the marker and the furniture's keywords (see
   [AI](ai.md#furniture)). The enter, loop and exit clips chain through the
   graph's own triggers.
-- Combat sends the equip and attack events. See [Combat](combat.md).
+- An actor that is already on its marker (it was placed there, or the
+  marker is taken on its first frame) is sent the marker's `...EnterInstant`
+  event. It is seated at once, without the enter clip. The vanilla human
+  graph has these events, but none of its states takes them from standing,
+  so when no state takes the event the actor is sent the normal enter
+  event on the next frame and plays the enter clip.
+- Combat sends the equip and attack events. Creatures go into their combat
+  stance (`combatStanceStart`) instead of drawing a weapon, and attack with
+  one of their race's attacks (`ATKE`) that their graph has, picked by the
+  attack chances. Stagger is `staggerStart` for everyone. See
+  [Combat](combat.md).
 - Walk speed is matched to the clip's pace so feet stay on the ground.
+
+### Root motion
+
+The animation data (`meshes\animationdatasinglefile.txt`, the file that
+FNIS and Nemesis write for SSE; it also covers the DLC creatures) gives each
+clip's root motion. Only the section of the project being loaded is
+parsed, so a section another tool wrote oddly does not stop the others from
+loading. If the file is unreadable, the project's own files under
+`meshes\animationdata` are used. The furniture enter and exit clips use it:
+
+- Entering, the actor is drawn where the enter clip has it, placed so that
+  the clip ends on the marker. The AI holds it still until the clip is over.
+- Getting up, the exit clip moves it from the marker. The AI waits for the
+  graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
+  so it walks off from there.
+
+### Layers
+
+A blender child can weigh only some bones. A creature's idle is a body clip
+with a head layer and a tail layer over it. Each clip carries its bone
+weights, and the renderer blends each bone over the clips that weigh it.
+The human walk comes as three samples of one clip, over its arms and body,
+decoded once. A machine or blend that several layers share advances once
+per frame. At most 8 samples play; a clip's samples are kept or dropped
+together, so no bone loses its layer mid-fade.
 
 Havok bones drive the NIF nodes of the same name. A paired clip (a
 killmove) binds its tracks by name, each actor its own side (see
@@ -88,8 +135,12 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
-Creatures keep their rest pose. Root motion, animation events to scripts, and
-graph modifiers are not done (#88).
+Not done (#88, #189): root motion for locomotion and attacks, animation events
+to scripts, graph modifiers (the damped variables such as `TurnDeltaDamped`
+stay at 0), additive layers, and flying (dragons, the chaurus hunter).
+Floaters such as the storm atronach and the seeker have no walk clips and
+move in their idle. The walk/run switch is by speed, not by the AI's running
+state.
 
 ## Weapons
 
@@ -136,6 +187,7 @@ On the vanilla data:
 cargo test -p sky-game --release --test actors_real -- --ignored --nocapture
 cargo test -p sky-game --release --test faces_real -- --ignored --nocapture
 cargo test -p sky-game --release --test animation_real -- --ignored --nocapture
+cargo test -p sky-game --release --test creatures_real -- --ignored --nocapture
 cargo test -p sky-hkx --release --test real_data -- --ignored --nocapture
 cargo test -p sky-hkx --release --test behavior_real -- --ignored --nocapture
 ```

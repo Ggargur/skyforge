@@ -37,9 +37,16 @@ use sky_world::{CellSpace, World, grid_of, normalize_texture_path};
 /// Tamriel cells around Whiterun, as `models_real` loads them.
 const TAMRIEL: (std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>) = (1..=10, -8..=2);
 
-/// Textures referenced around Whiterun that vanilla never shipped, with
-/// what the game does about them. Empty: everything resolves.
-const ABSENT: &[(&str, &str)] = &[];
+/// Textures referenced around Whiterun that the game never shipped, with
+/// what the game does about them.
+const ABSENT: &[(&str, &str)] = &[(
+    // Creation Club Goldenhills Plantation's harvestable cotton names a
+    // normal map at the top of `textures/` that no archive or loose file
+    // has. The shape draws with the flat normal the renderer binds for a
+    // missing one.
+    "textures/tundracotton01_n.dds",
+    "ccEEJSSE001-Hstead's eej_harvestablecotton.nif: drawn with a flat normal",
+)];
 
 const NOT_IN_DATA: &str = "absent from the Data folder";
 

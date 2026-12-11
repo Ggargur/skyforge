@@ -4,12 +4,16 @@
 //! the graph's variables and events, and hands the renderer the clips the
 //! graph plays ([`ClipMix`]).
 //!
-//! # Driving the human graph
+//! # Driving the graphs
 //!
-//! The variables and events are the ones the vanilla human graphs read
-//! (as the community's behavior editors list them):
+//! The variables and events are the ones the vanilla graphs read (as the
+//! community's behavior editors list them); the creatures' graphs read
+//! the same ones as the human graph (checked on every vanilla race's
+//! project), but for the name of the sampled speed:
 //!
-//! * `Speed` and `SpeedSampled`: horizontal speed in units per second.
+//! * `Speed` and the sampled speed ([`SPEED_VARIABLES`]: `SpeedSampled`,
+//!   the draugr's and others' `SampledSpeed`, the horse's
+//!   `HorseSpeedSampled`): horizontal speed in units per second.
 //!   The movement blends place each clip at its root speed (the walk at
 //!   about 82 units/s), so a clip plays where the actor's speed matches it
 //!   and the feet do not slide.
@@ -18,6 +22,18 @@
 //! * `TurnDelta`: the turn under way in degrees, negative to the right,
 //!   with `turnLeft` / `turnRight` / `turnStop` while standing.
 //! * `moveStart` / `moveStop` when the actor starts and stops moving.
+//!   The gait events follow `moveStart`, and again when the gait
+//!   changes, sent each update until a state takes them (or for
+//!   [`GAIT_WINDOW`]: the machines that take them are only entered once
+//!   `moveStart` is taken): `SprintStop` (the actor does not sprint; the
+//!   horse's locomotion machine starts in its sprint), and `walkStart`
+//!   or `runStart`, running above [`RUN_SPEED`] (the falmer's machine
+//!   starts in its run, the wolf's in its walk).
+//! * A new actor is not turning: it is sent `turnStop` the same way (the
+//!   netch's standing machine starts from `iSyncTurnState` in its turn).
+//! * `iDirectionForward` is 1 while the actor moves within a quarter
+//!   turn of its facing, else 0 (the dragon's ground locomotion starts
+//!   from it in its forward or its backward walk).
 //! * `i1stPerson` is 0: the root behavior starts in first person.
 //! * Furniture: the enter event for the marker ([`furniture_events`]) when
 //!   the actor takes its pose, the exit event when it leaves. The enter
@@ -29,10 +45,39 @@
 //!   takes them: one that arrives while the graph is still fading back
 //!   into its locomotion machine would otherwise be lost, and the actor
 //!   would glide in its idle.
+//! * An actor that takes its pose where it already stood (it loaded on
+//!   the marker: its first update, or its feet within [`INSTANT_REACH`]
+//!   of where they were) is sent the marker's `...EnterInstant` event
+//!   instead ([`PoseEvents::instant`]), when the graph has it: it is
+//!   seated at once, without the enter clip. When no state takes it (the
+//!   vanilla human graph has these events, but no state takes them from
+//!   standing) the enter event follows on the next update.
+//!
+//! # Root motion
+//!
+//! The furniture enter and exit clips move the actor's root (a chair's
+//! enter steps back and turns onto the seat; a bed's exit stands up
+//! beside it). The animation data gives each clip's root motion
+//! ([`crate::root_motion`]); the AI puts the actor on the marker at once,
+//! so the animator draws it where the clip has it instead
+//! ([`Animator::placement`]):
+//!
+//! * entering, the first clip with root motion that starts after the
+//!   enter event is placed so that it ends on the marker: the actor is
+//!   drawn where the clip is, relative to where it ends, and is
+//!   [`Animator::busy`] (the AI holds it) until that clip is over;
+//! * getting up, the first such clip after the exit event is placed from
+//!   the marker, and where it ends is where the actor stands once up
+//!   ([`Animator::take_landing`]: the AI moves it there and it walks off
+//!   from there).
+//!
+//! Further clips with root motion in the same sequence play in place.
 //!
 //! Unverified choices: the start and stop speeds ([`START_SPEED`],
-//! [`STOP_SPEED`]), the turn threshold ([`TURN_RATE`]), and sending the
-//! turn rate as `TurnDelta`.
+//! [`STOP_SPEED`]), the turn threshold ([`TURN_RATE`]), sending the
+//! turn rate as `TurnDelta`, [`INSTANT_REACH`], and placing only the
+//! first clip of an enter or exit sequence by its root motion (the
+//! original moves the actor by every clip's).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -40,6 +85,8 @@ use std::sync::{Arc, Mutex};
 use glam::Vec3;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_hkx::graph::{ClipSample, Instance, Project};
+
+use crate::root_motion::{self, Offset};
 use sky_render::ClipMix;
 use sky_vfs::Vfs;
 
@@ -83,6 +130,36 @@ pub const EXIT_TIMEOUT: f32 = 12.0;
 /// Longest wait, once up, for the graph to fade out of the furniture
 /// states before a new pose is taken.
 pub const SETTLE_TIMEOUT: f32 = 1.0;
+/// The graph variables the horizontal speed goes to: the human graphs'
+/// and the creatures' names for it.
+pub const SPEED_VARIABLES: [&str; 4] =
+    ["Speed", "SpeedSampled", "SampledSpeed", "HorseSpeedSampled"];
+/// How long a gait event is sent again until a state takes it (seconds;
+/// see the module docs).
+pub const GAIT_WINDOW: f32 = 0.5;
+/// Above this speed (units/s) a moving actor runs: between the walks
+/// (the human's about 82 units/s, the falmer's fastest 176) and the
+/// runs (the falmer's slowest 181). Not the game's own rule, which
+/// follows the AI's running state.
+pub const RUN_SPEED: f32 = 178.0;
+/// An actor whose feet moved less than this (units) as it took a pose was
+/// already on the marker: it enters it at once.
+pub const INSTANT_REACH: f32 = 4.0;
+/// How long after an enter or exit event a clip with root motion may
+/// start and still be the one that places the actor (seconds).
+pub const ROOT_FIND: f32 = 0.5;
+/// Longest an enter clip holds the actor (seconds).
+pub const ENTER_TIMEOUT: f32 = 10.0;
+
+/// The events that take an actor into a pose and out of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoseEvents {
+    pub enter: String,
+    pub exit: String,
+    /// Into the pose at once, without the enter clip (for an actor that
+    /// is already on the marker).
+    pub instant: Option<String>,
+}
 
 /// The events that put an actor into the pose for a marker of `kind`
 /// entered from `side` (`bedroll`: the furniture is a bedroll) and take
@@ -106,20 +183,40 @@ pub fn furniture_events(
     })
 }
 
+/// The event that puts an actor into the pose of [`furniture_events`] at
+/// once (the human graph's `...EnterInstant`).
+pub fn instant_event(kind: MarkerUse, side: Side, bedroll: bool) -> Option<&'static str> {
+    Some(match (kind, bedroll, side) {
+        (MarkerUse::Stand, ..) => return None,
+        (MarkerUse::Sit, ..) => "IdleChairEnterInstant",
+        (MarkerUse::Lean, ..) => "IdleWallLeanEnterInstant",
+        (MarkerUse::Sleep, false, Side::Right) => "IdleBedRightEnterInstant",
+        (MarkerUse::Sleep, false, _) => "IdleBedLeftEnterInstant",
+        (MarkerUse::Sleep, true, Side::Right) => "IdleBedRollRightEnterInstant",
+        (MarkerUse::Sleep, true, Side::Left) => "IdleBedRollLeftEnterInstant",
+        (MarkerUse::Sleep, true, _) => "IdleBedRollFrontEnterInstant",
+    })
+}
+
 /// The pose an actor holds on a marker ([`sky_ai::AiActor::pose`]).
 pub type Pose = (MarkerUse, Side, bool);
 
 /// Variable ids of a project, looked up once.
 #[derive(Debug, Clone, Copy)]
 struct Vars {
-    speed: Option<u16>,
-    speed_sampled: Option<u16>,
+    /// [`SPEED_VARIABLES`].
+    speed: [Option<u16>; SPEED_VARIABLES.len()],
     direction: Option<u16>,
     turn_delta: Option<u16>,
     /// The event the furniture exit clips raise as they end.
     exit_done: Option<u16>,
     move_start: Option<u16>,
     move_stop: Option<u16>,
+    sprint_stop: Option<u16>,
+    turn_stop: Option<u16>,
+    walk_start: Option<u16>,
+    run_start: Option<u16>,
+    direction_forward: Option<u16>,
 }
 
 /// Getting up from furniture: seconds since the exit event, and whether
@@ -137,6 +234,31 @@ struct Exit {
     done: bool,
 }
 
+/// Which way a root motion clip places the actor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rooting {
+    /// Into a pose: the clip ends on the anchor.
+    Enter,
+    /// Out of one: the clip starts on the anchor.
+    Exit,
+}
+
+/// An actor placed by its clips' root motion (see the module docs).
+#[derive(Debug, Clone, Copy)]
+struct Rooted {
+    kind: Rooting,
+    /// Feet and yaw on the marker.
+    anchor: (Vec3, f32),
+    /// The animation that places it, once one plays.
+    clip: Option<u32>,
+    /// Where it is drawn, relative to the anchor.
+    offset: Offset,
+    /// Seconds since the enter or exit began.
+    elapsed: f32,
+    /// The clip has ended (an exit keeps its end).
+    over: bool,
+}
+
 /// One actor's graph (see the module docs).
 #[derive(Debug, Clone)]
 pub struct Animator {
@@ -149,11 +271,13 @@ pub struct Animator {
     pose: Option<Pose>,
     /// The enter and exit events of the pose held; None: the table's
     /// ([`furniture_events`]).
-    pose_events: Option<(String, String)>,
+    pose_events: Option<PoseEvents>,
     /// The events for the next pose taken ([`Animator::set_pose_events`]).
-    next_events: Option<(String, String)>,
+    next_events: Option<PoseEvents>,
     /// Feet and yaw at the last update.
     last: Option<(Vec3, f32)>,
+    /// Feet and yaw while it last held a pose.
+    posed_at: Option<(Vec3, f32)>,
     /// Getting up from furniture (see [`Animator::busy`]).
     exit: Option<Exit>,
     /// Seconds since the exit ended while the graph still fades out of
@@ -163,8 +287,24 @@ pub struct Animator {
     /// A move start or stop no state took yet: sent again while it still
     /// holds.
     unsent: Option<u16>,
+    /// Gait events (and the first `turnStop`) not taken yet, with the
+    /// seconds left sending them (see the module docs).
+    gait: Vec<(u16, f32)>,
+    /// Running (above [`RUN_SPEED`]) as of the last gait event.
+    running: bool,
     /// Seconds not yet played ([`Animator::advance`]).
     owed: f32,
+    /// Placed by root motion (see the module docs).
+    rooted: Option<Rooted>,
+    /// Where the actor stands once up, until taken
+    /// ([`Animator::take_landing`]).
+    landing: Option<(Vec3, f32)>,
+    /// The animations of the last update's clips.
+    playing: Vec<u32>,
+    /// The instant event sent with the last update, with the pose's
+    /// enter event and where the actor stood: when no state takes it,
+    /// the enter event goes out instead.
+    instant: Option<(u16, String, (Vec3, f32))>,
 }
 
 impl Animator {
@@ -175,19 +315,23 @@ impl Animator {
         let mut instance = Instance::new(p);
         instance.set_named(p, "i1stPerson", 0.0);
         let vars = Vars {
-            speed: p.variable("Speed"),
-            speed_sampled: p.variable("SpeedSampled"),
+            speed: SPEED_VARIABLES.map(|v| p.variable(v)),
             direction: p.variable("Direction"),
             turn_delta: p.variable("TurnDelta"),
             exit_done: p.event(EXIT_DONE),
             move_start: p.event("moveStart"),
             move_stop: p.event("moveStop"),
+            sprint_stop: p.event("SprintStop"),
+            turn_stop: p.event("turnStop"),
+            walk_start: p.event("walkStart"),
+            run_start: p.event("runStart"),
+            direction_forward: p.variable("iDirectionForward"),
         };
         instance.update(p, 0.0);
         if phase > 0.0 {
             instance.update(p, phase);
         }
-        Animator {
+        let mut a = Animator {
             project,
             instance,
             vars,
@@ -197,17 +341,28 @@ impl Animator {
             pose_events: None,
             next_events: None,
             last: None,
+            posed_at: None,
             exit: None,
             settle: None,
             unsent: None,
+            gait: Vec::new(),
+            running: false,
             owed: 0.0,
-        }
+            rooted: None,
+            landing: None,
+            playing: Vec::new(),
+            instant: None,
+        };
+        // Not turning: a standing machine that starts in its turn (the
+        // netch's) leaves it.
+        a.owe(a.vars.turn_stop);
+        a
     }
 
-    /// The enter and exit events of the next furniture pose taken (the
-    /// idles the idle tree picks, [`crate::idles`]), in place of the
-    /// table's ([`furniture_events`]). Used once.
-    pub fn set_pose_events(&mut self, events: Option<(String, String)>) {
+    /// The events of the next furniture pose taken (the idles the idle
+    /// tree picks, [`crate::idles`]), in place of the table's
+    /// ([`furniture_events`]). Used once.
+    pub fn set_pose_events(&mut self, events: Option<PoseEvents>) {
         self.next_events = events;
     }
 
@@ -215,16 +370,43 @@ impl Animator {
     pub fn pose_events(&self) -> Option<(&str, &str)> {
         let p = self.pose?;
         match &self.pose_events {
-            Some((enter, exit)) => Some((enter.as_str(), exit.as_str())),
+            Some(e) => Some((e.enter.as_str(), e.exit.as_str())),
             None => furniture_events(p.0, p.1, p.2),
         }
     }
 
-    /// Whether the actor is getting up from furniture: its exit clip
-    /// plays and it should not be moved until it ends (the graph raises
+    /// The event that takes the pose held at once, if the graph has it.
+    fn instant_event(&self) -> Option<String> {
+        let p = self.pose?;
+        let name = match &self.pose_events {
+            Some(e) => e.instant.clone()?,
+            None => instant_event(p.0, p.1, p.2)?.to_owned(),
+        };
+        self.project.event(&name).map(|_| name)
+    }
+
+    /// Whether the actor must not be moved: its enter clip moves it onto
+    /// the marker ([`ENTER_TIMEOUT`] at most), or it is getting up from
+    /// furniture until the exit clip ends (the graph raises
     /// [`EXIT_DONE`], or after [`EXIT_TIMEOUT`]).
     pub fn busy(&self) -> bool {
         self.exit.is_some()
+            || self
+                .rooted
+                .is_some_and(|r| r.kind == Rooting::Enter && r.clip.is_some() && !r.over)
+    }
+
+    /// Where the actor is drawn while root motion places it (feet and
+    /// yaw); `None`: where the AI has it.
+    pub fn placement(&self) -> Option<(Vec3, f32)> {
+        let r = self.rooted?;
+        Some(r.offset.place(r.anchor.0, r.anchor.1))
+    }
+
+    /// Where the actor stands, once up from furniture whose exit clip
+    /// moved it (the AI should put it there); taken once.
+    pub fn take_landing(&mut self) -> Option<(Vec3, f32)> {
+        self.landing.take()
     }
 
     pub fn project(&self) -> &Arc<Project> {
@@ -297,6 +479,7 @@ impl Animator {
     /// (units/s), holding `pose`.
     pub fn update(&mut self, feet: Vec3, yaw: f32, speed: f32, pose: Option<Pose>, dt: f32) {
         let p = &*self.project;
+        let first = self.last.is_none();
         let (moved, turned) = match self.last {
             Some((f, y)) => (feet - f, wrap_pi(yaw - y)),
             None => (Vec3::ZERO, 0.0),
@@ -309,6 +492,9 @@ impl Animator {
         // afresh (the counter's would resume in its exit state).
         let leaving = self.pose.is_none() && (self.exit.is_some() || self.settle.is_some());
         if pose != self.pose && !(pose.is_some() && leaving) {
+            // Where it is drawn as it leaves: the marker, or where its
+            // enter clip has it so far.
+            let held_at = self.placement().or(self.posed_at);
             if let Some((_, exit)) = self.pose_events()
                 && let Some(e) = p.event(exit)
                 && self.vars.exit_done.is_some()
@@ -319,6 +505,16 @@ impl Animator {
                     asked: 0.0,
                     done: false,
                 });
+                self.rooted = held_at.map(|anchor| Rooted {
+                    kind: Rooting::Exit,
+                    anchor,
+                    clip: None,
+                    offset: Offset::ZERO,
+                    elapsed: 0.0,
+                    over: false,
+                });
+            } else {
+                self.rooted = None;
             }
             self.pose_events = match pose {
                 Some(_) => self.next_events.take(),
@@ -326,10 +522,28 @@ impl Animator {
             };
             self.pose = pose;
             if let Some((enter, _)) = self.pose_events() {
+                // Already on the marker: into the pose at once.
+                let instant = (first || moved.length() < INSTANT_REACH)
+                    .then(|| self.instant_event())
+                    .flatten();
                 let enter = enter.to_owned();
-                self.instance.send_named(p, &enter);
+                match instant.and_then(|e| self.project.event(&e)) {
+                    Some(id) => {
+                        self.instance.send(id);
+                        self.rooted = None;
+                        self.instant = Some((id, enter, (feet, yaw)));
+                    }
+                    None => self.enter(&enter, (feet, yaw)),
+                }
                 self.exit = None;
+            } else {
+                self.instant = None;
             }
+        }
+        let project = Arc::clone(&self.project);
+        let p = &*project;
+        if self.pose.is_some() {
+            self.posed_at = Some((feet, yaw));
         }
         // Seated, lying, or getting up: the graph is in its furniture
         // states, which take no locomotion events (a `moveStart` sent
@@ -339,13 +553,14 @@ impl Animator {
             self.moving = false;
             self.turning = 0;
             self.unsent = None;
+            // Not sent while posed, but still owed only for their window.
+            for (_, left) in &mut self.gait {
+                *left -= dt;
+            }
         }
 
         let speed = if posed { 0.0 } else { speed };
-        for v in [self.vars.speed, self.vars.speed_sampled]
-            .into_iter()
-            .flatten()
-        {
+        for v in self.vars.speed.into_iter().flatten() {
             self.instance.set(v, speed);
         }
         if !posed {
@@ -356,9 +571,21 @@ impl Animator {
                     self.turning = 0;
                 }
                 self.unsent = self.vars.move_start;
+                self.running = speed > RUN_SPEED;
+                self.gait.clear();
+                self.owe(self.vars.sprint_stop);
+                self.owe_pace();
             } else if self.moving && speed < STOP_SPEED {
                 self.moving = false;
+                self.gait.clear();
                 self.unsent = self.vars.move_stop;
+            } else if self.moving && (speed > RUN_SPEED) != self.running {
+                self.running = !self.running;
+                self.owe_pace();
+            }
+            for (e, left) in &mut self.gait {
+                self.instance.send(*e);
+                *left -= dt;
             }
             // Until a state takes it: one sent while the graph fades from
             // other states (getting up, say) into its locomotion machine
@@ -373,6 +600,10 @@ impl Animator {
             let direction = (wrap_pi(yaw - heading) / std::f32::consts::TAU).rem_euclid(1.0);
             if let Some(v) = self.vars.direction {
                 self.instance.set(v, direction);
+            }
+            if let Some(v) = self.vars.direction_forward {
+                let forward = !(0.25..=0.75).contains(&direction);
+                self.instance.set(v, if forward { 1.0 } else { 0.0 });
             }
         }
 
@@ -397,27 +628,50 @@ impl Animator {
                 };
                 self.instance.send_named(p, event);
                 self.turning = want;
+                // A turn under way: no longer owed the first `turnStop`.
+                let stop = self.vars.turn_stop;
+                self.gait.retain(|(e, _)| Some(*e) != stop);
             }
         }
         if let Some(e) = self.exit.and_then(|e| e.unsent) {
             self.instance.send(e);
         }
         self.instance.update(p, dt);
+        if let Some((id, enter, anchor)) = self.instant.take()
+            && !self.instance.taken().contains(&id)
+        {
+            // No state takes it (the vanilla human graph has the
+            // `...EnterInstant` events, but none of its states takes them
+            // from standing): the enter clip instead.
+            self.enter(&enter, anchor);
+        }
         if self
             .unsent
             .is_some_and(|e| self.instance.taken().contains(&e))
         {
             self.unsent = None;
         }
+        let taken = self.instance.taken();
+        self.gait
+            .retain(|(e, left)| *left > 0.0 && !taken.contains(e));
         if let Some(e) = &mut self.exit {
             if e.unsent.is_some_and(|x| self.instance.taken().contains(&x)) {
                 e.unsent = None;
             }
             if e.done {
                 // The exit-done event was delivered in this update: the
-                // graph is back in its locomotion states.
+                // graph is back in its locomotion states, where the exit
+                // clip left it.
                 self.exit = None;
                 self.settle = Some(0.0);
+                if let Some(r) = self.rooted.take()
+                    && r.kind == Rooting::Exit
+                    && r.clip.is_some()
+                {
+                    let at = r.offset.place(r.anchor.0, r.anchor.1);
+                    self.landing = Some(at);
+                    self.last = Some(at);
+                }
             } else if e.elapsed > EXIT_TIMEOUT || e.asked > EXIT_TIMEOUT * 2.0 {
                 // The graph never got up: start it over, standing.
                 self.restart();
@@ -438,6 +692,55 @@ impl Animator {
                 self.settle = None;
             }
         }
+        self.follow_root(dt);
+        self.playing.clear();
+        self.playing
+            .extend(self.instance.clips().iter().map(|c| c.animation));
+    }
+
+    /// Places the actor by the root motion of its enter or exit clip
+    /// (see the module docs).
+    fn follow_root(&mut self, dt: f32) {
+        let Some(mut r) = self.rooted else {
+            return;
+        };
+        let p = &*self.project;
+        r.elapsed += dt;
+        if r.clip.is_none() && r.elapsed <= ROOT_FIND + dt {
+            // The heaviest clip that started since and moves the root.
+            r.clip = self
+                .instance
+                .clips()
+                .iter()
+                .filter(|c| !self.playing.contains(&c.animation))
+                .find(|c| p.motion(c.animation).is_some_and(root_motion::moves))
+                .map(|c| c.animation);
+        }
+        let now = r
+            .clip
+            .and_then(|a| self.instance.clips().iter().find(|c| c.animation == a));
+        match (r.clip.and_then(|a| p.motion(a)), now) {
+            (Some(m), Some(c)) if !r.over => {
+                let at = root_motion::sample(m, c.time);
+                r.offset = match r.kind {
+                    Rooting::Enter => at.relative_to(root_motion::total(m)),
+                    Rooting::Exit => at,
+                };
+                if r.kind == Rooting::Enter && r.elapsed > ENTER_TIMEOUT {
+                    r.over = true;
+                }
+            }
+            // The clip is over: an enter is on the marker; an exit keeps
+            // where it ended.
+            (Some(_), _) => r.over = true,
+            // No clip moves the root: in place.
+            (None, _) if r.elapsed > ROOT_FIND => r.over = true,
+            (None, _) => {}
+        }
+        self.rooted = match r.kind {
+            Rooting::Enter if r.over => None,
+            _ => Some(r),
+        };
     }
 
     /// The graph back in its start states (standing), keeping the
@@ -450,9 +753,45 @@ impl Animator {
         self.instance = fresh;
         self.exit = None;
         self.settle = None;
+        self.rooted = None;
         self.moving = false;
         self.turning = 0;
         self.unsent = None;
+        self.gait.clear();
+        self.owe(self.vars.turn_stop);
+    }
+
+    /// Sends the enter event `enter` of a pose taken at `anchor`, its
+    /// clip placed by root motion.
+    fn enter(&mut self, enter: &str, anchor: (Vec3, f32)) {
+        self.instance.send_named(&self.project, enter);
+        self.rooted = Some(Rooted {
+            kind: Rooting::Enter,
+            anchor,
+            clip: None,
+            offset: Offset::ZERO,
+            elapsed: 0.0,
+            over: false,
+        });
+    }
+
+    /// Sends `event` until a state takes it, for [`GAIT_WINDOW`].
+    fn owe(&mut self, event: Option<u16>) {
+        if let Some(e) = event {
+            self.gait.retain(|(x, _)| *x != e);
+            self.gait.push((e, GAIT_WINDOW));
+        }
+    }
+
+    /// The walk or run event for the actor's gait, in place of the other.
+    fn owe_pace(&mut self) {
+        let (now, other) = if self.running {
+            (self.vars.run_start, self.vars.walk_start)
+        } else {
+            (self.vars.walk_start, self.vars.run_start)
+        };
+        self.gait.retain(|(x, _)| Some(*x) != other);
+        self.owe(now);
     }
 
     /// The clips the graph plays, heaviest first.

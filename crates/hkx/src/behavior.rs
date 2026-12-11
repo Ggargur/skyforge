@@ -44,6 +44,7 @@
 //! | `hkbClipTriggerArray` | `triggers` 16 (32 bytes: `localTime` 0, event id 8, `relativeToEndOfClip` 24) |
 //! | `hkbBlenderGenerator`, `hkbPoseMatchingGenerator` | `blendParameter` 76, `minCyclicBlendParameter` 80, `maxCyclicBlendParameter` 84, `indexOfSyncMasterChild` 88, `flags` 90, `children` 96 |
 //! | `hkbBlenderGeneratorChild` | `generator` 48, `boneWeights` 56, `weight` 64, `worldFromModelWeight` 68 |
+//! | `hkbBoneWeightArray` | `boneWeights` 48 (`f32`, one per bone of the rig) |
 //! | `hkbManualSelectorGenerator` | `generators` 72, `selectedGeneratorIndex` 88 |
 //! | `hkbModifierGenerator` | `modifier` 72, `generator` 80 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
@@ -191,8 +192,10 @@ pub struct BlenderChild {
     pub generator: Option<NodeId>,
     pub weight: f32,
     pub world_from_model_weight: f32,
-    /// Whether it blends only some bones (`boneWeights` set).
-    pub bone_weights: bool,
+    /// The weight of each bone of the rig, when it blends only some bones
+    /// (`boneWeights` set): bones past the end weigh 0. `None`: every bone
+    /// at full weight.
+    pub bone_weights: Option<Vec<f32>>,
     pub bindings: Vec<VariableBinding>,
 }
 
@@ -461,6 +464,11 @@ fn array(pf: &Packfile<'_>, at: u32, elem: usize, what: &'static str) -> Result<
     Ok((start, n))
 }
 
+fn f32_array(pf: &Packfile<'_>, at: u32, what: &'static str) -> Result<Vec<f32>> {
+    let (start, n) = array(pf, at, 4, what)?;
+    (0..n).map(|i| pf.f32(field(start, 4 * i)?, what)).collect()
+}
+
 fn string_array(pf: &Packfile<'_>, at: u32, what: &'static str) -> Result<Vec<String>> {
     let (start, n) = array(pf, at, PTR, what)?;
     (0..n)
@@ -623,7 +631,10 @@ impl GraphReader<'_, '_> {
                 generator: self.child(field(c, 48)?)?,
                 weight: pf.f32(field(c, 64)?, "weight")?,
                 world_from_model_weight: pf.f32(field(c, 68)?, "worldFromModelWeight")?,
-                bone_weights: pf.ptr(field(c, 56)?).is_some(),
+                bone_weights: match pf.ptr(field(c, 56)?) {
+                    Some(bw) => Some(f32_array(pf, field(bw, 48)?, "boneWeights")?),
+                    None => None,
+                },
                 bindings: bindings(pf, c)?,
             });
         }

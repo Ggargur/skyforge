@@ -15,8 +15,17 @@
 //!
 //! An attack the race does not list hits for 1 (2 for a power attack).
 //!
+//! A creature's graph has none of the human attack events: it attacks
+//! with one of its race's attacks whose event its graph has
+//! ([`creature_attack`]: the wolf's `attackStart_Bite`, the mudcrab's
+//! `AttackStart_RightChop`...), a power attack (`ATKD` flag 4) when it
+//! power attacks and has one, picked at random by the attacks' `ATKD`
+//! chances. Bashes are left out.
+//!
 //! Unverified: how often an NPC picks each hand (the combat style has no
-//! field for it): see [`pick_swing`].
+//! field for it): see [`pick_swing`]; picking a creature's attack by the
+//! `ATKD` chances alone (the original also weighs the combat style and
+//! where the foe stands).
 
 use sky_world::actors::RaceAttack;
 
@@ -102,6 +111,51 @@ pub fn pick_swing(dual: bool, power: bool, roll: f32) -> Swing {
     }
 }
 
+/// The attack a creature starts (see the module docs): among the race's
+/// `attacks` whose event its graph has (`has`), a power attack when
+/// `power` and it has one, else a normal one (any, when it has only
+/// power attacks), picked by `roll` in `[0, 1)` weighted by chance (all
+/// alike when none has one). None when its graph has none of them.
+pub fn creature_attack(
+    attacks: &[RaceAttack],
+    has: impl Fn(&str) -> bool,
+    power: bool,
+    roll: f32,
+) -> Option<&RaceAttack> {
+    use sky_records::actors::attack_flags::{BASH, POWER};
+    let usable: Vec<&RaceAttack> = attacks
+        .iter()
+        .filter(|a| a.flags & BASH == 0 && !a.event.is_empty() && has(&a.event))
+        .collect();
+    let of = |want: bool| -> Vec<&RaceAttack> {
+        usable
+            .iter()
+            .copied()
+            .filter(|a| (a.flags & POWER != 0) == want)
+            .collect()
+    };
+    let mut pool = of(power);
+    if pool.is_empty() {
+        pool = usable;
+    }
+    let total: f32 = pool.iter().map(|a| a.chance.max(0.0)).sum();
+    let weight = |a: &RaceAttack| {
+        if total > 0.0 {
+            a.chance.max(0.0) / total
+        } else {
+            1.0 / pool.len() as f32
+        }
+    };
+    let mut left = roll;
+    for a in &pool {
+        left -= weight(a);
+        if left < 0.0 {
+            return Some(a);
+        }
+    }
+    pool.last().copied()
+}
+
 /// `WeaponSpeedMult` (or `LeftWeaponSpeedMult`) as the graph's speed
 /// multiplier: 0, the base value, is 1 (the CK wiki "Actor Value List").
 pub fn speed_mult(value: f32) -> f32 {
@@ -120,6 +174,37 @@ mod tests {
         assert_eq!(Swing::Dual.event(true), "attackPowerStartDualWield");
         assert_eq!(Swing::Dual.hands(), &[1, 0]);
         assert_eq!(Swing::Left.hands(), &[0]);
+    }
+
+    #[test]
+    fn a_creature_attacks_with_what_its_race_and_graph_have() {
+        let attack = |event: &str, flags: u32, chance: f32| RaceAttack {
+            event: event.into(),
+            flags,
+            chance,
+            ..RaceAttack::default()
+        };
+        let wolf = [
+            attack("attackStart_Bite", 0, 0.75),
+            attack("attackStart_Claw", 0, 0.25),
+            attack("attackStart_PowerLeap", 4, 1.0),
+            attack("bashStart", 2, 1.0),
+            attack("attackStart_NotInGraph", 0, 1.0),
+        ];
+        let graph = |e: &str| e != "attackStart_NotInGraph";
+        let pick =
+            |power, roll| creature_attack(&wolf, graph, power, roll).map(|a| a.event.as_str());
+        assert_eq!(pick(false, 0.1), Some("attackStart_Bite"));
+        assert_eq!(pick(false, 0.9), Some("attackStart_Claw"));
+        assert_eq!(pick(true, 0.5), Some("attackStart_PowerLeap"));
+        // Only normal attacks: a power attack is a normal one.
+        let mudcrab = [attack("AttackStart_RightChop", 0, 0.0)];
+        assert_eq!(
+            creature_attack(&mudcrab, |_| true, true, 0.3).map(|a| a.event.as_str()),
+            Some("AttackStart_RightChop")
+        );
+        // None its graph has.
+        assert!(creature_attack(&wolf, |_| false, false, 0.5).is_none());
     }
 
     #[test]

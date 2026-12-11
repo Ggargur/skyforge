@@ -38,7 +38,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |
-| | Environment maps, parallax (#17); refraction (#40) |
+| Environment maps, parallax, BC fallback, distant alpha-tested coverage | Multilayer parallax, eye reflection centres (#194); refraction (#40) |
 
 ## 4. Simulation — in progress
 
@@ -47,7 +47,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Papyrus VM | All opcodes, scheduler, snapshots | Review follow-ups (#45) |
 | Game state and natives | Quests, aliases, references, actors, actor values | Remaining natives, fill types, fragments (#47, #55) |
 | Physics | Static collision, player, clutter, joints, triggers, ragdolls | Skinned constraints, motors (#95); saving a ragdoll's pose (#156) |
-| Actor animation | Behavior graphs on human rigs | Root motion, events, creatures (#88) |
+| Actor animation | Behavior graphs on every race's rig, creatures included, with bone-weighted layers; root motion for furniture enter and exit | Root motion for locomotion and attacks, events to scripts, graph modifiers, flying (#88, #189) |
 | AI | Packages, procedures, furniture animations from the idle tree, travel through doors, inner doors and stairs | Door animation, ownership (#84); furniture and navigation follow-ups (#147) |
 | Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, the victim's own graph in a killmove, beheadings saved (#156) |
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting (smithing, improving, alchemy, enchanting, soul trap) with the vanilla crafting menu at each bench, and its saves, books (skill books, spell tomes, notes, the book menu and model) | Crafting menu follow-ups (naming, 3D preview, enchant slider, confirmations; #173), book pictures and mouse page turns (#164), respawning containers, barter follow-ups (#137) |
