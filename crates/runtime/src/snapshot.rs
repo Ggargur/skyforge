@@ -40,8 +40,9 @@
 //! again, which sends `OnCellAttach`/`OnLoad` as on any load. Every
 //! restored reference is reported by [`Runtime::take_changed_references`]
 //! and [`Runtime::take_open_changes`] so the host shows it as saved. A
-//! `PlayAndWait` returns true at the next [`Runtime::take_sound_requests`]
-//! (the sound does not play on after a load).
+//! `PlayAndWait` plays its sound again from the start and returns when it
+//! ends; one whose play the snapshot lacks (a save from before plays were
+//! kept) returns true at the next [`Runtime::take_sound_requests`].
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -202,6 +203,9 @@ pub struct RuntimeSnapshot {
     pub next_sound_instance: i32,
     /// `PlayAndWait` stacks by sound instance.
     pub sound_waiting: Vec<(i32, u64)>,
+    /// What the waited-on instances play, by instance: a load plays them
+    /// again (a save without them has each wait return at once).
+    pub sound_plays: Vec<crate::sound::SoundPlay>,
     pub timers: Vec<TimerSnapshot>,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -516,6 +520,7 @@ impl Runtime {
             // Requests the host has not taken yet are not replayed.
             requests: _,
             waiting,
+            plays,
             dropped_plays: _,
             dropped: _,
         } = sounds;
@@ -598,6 +603,12 @@ impl Runtime {
             .collect();
         let mut sound_waiting: Vec<_> = waiting.iter().map(|(&i, s)| (i, s.0)).collect();
         sound_waiting.sort_unstable();
+        let mut sound_plays: Vec<_> = plays
+            .values()
+            .filter(|p| waiting.contains_key(&p.instance))
+            .copied()
+            .collect();
+        sound_plays.sort_unstable_by_key(|p| p.instance);
         let timers = timers
             .iter()
             .map(|t| {
@@ -714,6 +725,7 @@ impl Runtime {
             rng: *rng,
             next_sound_instance: *next_instance,
             sound_waiting,
+            sound_plays,
             timers,
             clock_real: *clock_real,
             clock_game: *clock_game,
@@ -847,7 +859,29 @@ impl Runtime {
             .iter()
             .map(|&(i, s)| (i, StackId(s)))
             .collect();
-        st.sounds.dropped_plays = snap.sound_waiting.iter().map(|w| w.0).collect();
+        // A waited-on sound plays again from its start; one whose play is
+        // unknown (a save from before plays were kept) returns at once.
+        st.sounds.plays.clear();
+        st.sounds.dropped_plays.clear();
+        for &(instance, _) in &snap.sound_waiting {
+            let play = snap
+                .sound_plays
+                .iter()
+                .find(|p| p.instance == instance)
+                .copied()
+                .filter(|p| st.form_type(p.sound) == "Sound");
+            match play {
+                Some(p) => {
+                    st.sounds.plays.insert(instance, p);
+                    st.sounds.requests.push_back(crate::SoundRequest::Play {
+                        instance,
+                        sound: p.sound,
+                        source: p.source,
+                    });
+                }
+                None => st.sounds.dropped_plays.push(instance),
+            }
+        }
         st.timers = snap
             .timers
             .iter()

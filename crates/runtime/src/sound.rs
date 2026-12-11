@@ -53,6 +53,15 @@ pub enum SoundRequest {
     },
 }
 
+/// A play a `PlayAndWait` waits on: the instance, the `SOUN` and where it
+/// plays from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoundPlay {
+    pub instance: i32,
+    pub sound: GlobalFormId,
+    pub source: Option<GlobalFormId>,
+}
+
 /// The sound side of the shared state.
 #[derive(Debug, Default)]
 pub(crate) struct Sounds {
@@ -60,6 +69,9 @@ pub(crate) struct Sounds {
     pub(crate) requests: VecDeque<SoundRequest>,
     /// `PlayAndWait` stacks by instance.
     pub(crate) waiting: HashMap<i32, StackId>,
+    /// What each waited-on instance plays: a save keeps it, and a load
+    /// plays it again ([`crate::snapshot`]).
+    pub(crate) plays: HashMap<i32, SoundPlay>,
     /// Plays dropped at the cap before the host saw them: a
     /// `PlayAndWait` on one returns at the next take.
     pub(crate) dropped_plays: Vec<i32>,
@@ -95,6 +107,7 @@ impl Sounds {
 
     /// The stack waiting on `instance`, if any (forgotten).
     pub fn finished(&mut self, instance: i32) -> Option<StackId> {
+        self.plays.remove(&instance);
         self.waiting.remove(&instance)
     }
 }
@@ -223,6 +236,14 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
         match start(&mut st, c) {
             Ok(instance) => {
                 st.sounds.waiting.insert(instance, c.stack);
+                if let Some(SoundRequest::Play { sound, source, .. }) = st.sounds.requests.back() {
+                    let play = SoundPlay {
+                        instance,
+                        sound: *sound,
+                        source: *source,
+                    };
+                    st.sounds.plays.insert(instance, play);
+                }
                 NativeResult::Suspend
             }
             Err(e) => NativeResult::Error(e),
