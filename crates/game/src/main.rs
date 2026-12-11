@@ -3770,6 +3770,13 @@ impl App {
             // opened are let go.
             self.input = MoveInput::default();
             self.looking = false;
+        } else {
+            // Keys the menu did not use, still held as it closed, are
+            // the game's again (as held: no one-off action fires).
+            let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
+            for code in self.keys.resume(false) {
+                let _ = apply_key(&mut self.input, code, true, true, walking);
+            }
         }
     }
 
