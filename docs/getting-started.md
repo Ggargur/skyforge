@@ -49,7 +49,7 @@ Add one of these to choose what to load:
 | One mesh | `--mesh meshes/clutter/barrel01.nif` (repeatable) |
 | A list of placed meshes | `--instances placed.txt` (one `model-path m0..m15` per line, column-major) |
 
-`--cell` and `--worldspace` load the five masters, mount archives and loose
+`--cell` and `--worldspace` load the five masters and the Creation Club plugins of `Skyrim.ccc`, mount archives and loose
 files like the game does, and run scripts, AI, physics, sound and the HUD. The
 window opens at once; the log prints the time to the first frame and to
 everything being resident.

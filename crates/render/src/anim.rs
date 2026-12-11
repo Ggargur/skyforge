@@ -38,13 +38,16 @@
 //! goes to the others (to the idle when none is). Per bone the
 //! translations and scales are the weighted mean and the rotations the
 //! normalised weighted sum of the quaternions, each flipped into the
-//! first one's hemisphere (nlerp).
+//! first one's hemisphere (nlerp). A clip that blends only some bones
+//! (its [`ClipSample::mask`](sky_hkx::graph::ClipSample::mask)) weighs
+//! each bone by its bone weight; a bone no clip weighs keeps its NIF
+//! transform.
 //!
 //! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
-//! loads), the plain weighted blend (the original's blends of partial and
-//! additive layers are not done), and ignoring root motion and float
-//! tracks.
+//! loads), the plain weighted blend (additive layers are not done), the
+//! NIF transform for bones no clip weighs (the original may fill them
+//! from the reference pose), and ignoring float tracks.
 
 use std::sync::Arc;
 
@@ -117,8 +120,22 @@ pub struct PoseScratch {
     tracks: Vec<QsTransform>,
     bones: Vec<QsTransform>,
     local: Vec<Mat4>,
-    /// Weighted sums of the blended clips: translation, scale, rotation.
-    sum: Vec<(Vec3, Vec3, Quat)>,
+    /// Weighted sums of the blended clips per bone: translation, scale,
+    /// rotation, weight.
+    sum: Vec<(Vec3, Vec3, Quat, f32)>,
+}
+
+/// One clip to blend ([`Rig::blend`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Layer<'a> {
+    /// The clip (its first animation).
+    pub clip: &'a AnimationContainer,
+    /// Seconds into it (clamped to the clip).
+    pub time: f32,
+    pub weight: f32,
+    /// The weight of each Havok bone (bones past the end weigh 0); `None`:
+    /// every bone at full weight.
+    pub bones: Option<&'a [f32]>,
 }
 
 /// Wraps an unwrapped clip time into `0..duration`.
@@ -168,14 +185,14 @@ impl Rig {
         })
     }
 
-    /// Node → root transforms of `nif` posed with `layers`: clips (their
-    /// first animation) at a time in seconds (clamped to the clip) and a
-    /// weight (see the module docs). Without a usable layer, the rest
-    /// pose of the skeleton.
+    /// Node → root transforms of `nif` posed with `layers` (see the
+    /// module docs): each bone is the weighted blend of the layers that
+    /// weigh it; a bone no layer weighs keeps its NIF transform (without
+    /// a usable layer, the rest pose of the skeleton).
     pub fn blend(
         &self,
         nif: &Skeleton,
-        layers: &[(&AnimationContainer, f32, f32)],
+        layers: &[Layer<'_>],
         scratch: &mut PoseScratch,
         world: &mut Vec<Mat4>,
     ) {
@@ -186,51 +203,65 @@ impl Rig {
         scratch.sum.clear();
         scratch.sum.resize(
             hk.bones.len(),
-            (Vec3::ZERO, Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 0.0)),
+            (
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Quat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+                0.0,
+            ),
         );
         let identity = Binding::default();
-        let mut weight_sum = 0.0f32;
-        for &(c, time, weight) in layers {
-            let Some(anim) = c.animations.first() else {
+        // The pose in `scratch.bones`: one clip under several bone weights
+        // comes as several layers side by side, decoded once.
+        let mut decoded: Option<(*const AnimationContainer, f32)> = None;
+        for layer in layers {
+            let Some(anim) = layer.clip.animations.first() else {
                 continue;
             };
-            let w = weight.max(0.0);
+            let w = layer.weight.max(0.0);
             if w <= 1e-4 {
                 continue;
             }
-            weight_sum += w;
-            let binding = c.bindings.first().unwrap_or(&identity);
-            hk.pose(
-                anim,
-                binding,
-                time.clamp(0.0, anim.duration.max(0.0)),
-                &mut scratch.tracks,
-                &mut scratch.bones,
-            );
-            for (acc, q) in scratch.sum.iter_mut().zip(&scratch.bones) {
+            let time = layer.time.clamp(0.0, anim.duration.max(0.0));
+            let key = (std::ptr::from_ref(layer.clip), time);
+            if decoded != Some(key) {
+                let binding = layer.clip.bindings.first().unwrap_or(&identity);
+                hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+                decoded = Some(key);
+            }
+            for (bone, (acc, q)) in scratch.sum.iter_mut().zip(&scratch.bones).enumerate() {
+                let w = match layer.bones {
+                    Some(b) => w * b.get(bone).copied().unwrap_or(0.0).max(0.0),
+                    None => w,
+                };
+                if w <= 0.0 {
+                    continue;
+                }
                 let r = Quat::from_array(q.rotation);
                 // Same hemisphere as what is summed so far.
                 let r = if acc.2.dot(r) < 0.0 { -r } else { r };
                 acc.0 += Vec3::from(q.translation) * w;
                 acc.1 += Vec3::from(q.scale) * w;
                 acc.2 += r * w;
+                acc.3 += w;
             }
         }
         scratch.local.clear();
         scratch.local.extend(nif.nodes.iter().map(|n| n.local));
-        if weight_sum > 0.0 {
-            let inv = 1.0 / weight_sum;
-            for (bone, (t, s, r)) in scratch.sum.iter().enumerate() {
-                let r = if r.length_squared() > 1e-12 {
-                    r.normalize()
-                } else {
-                    Quat::IDENTITY
-                };
-                if let Some(Some(node)) = self.bone_to_node.get(bone)
-                    && let Some(l) = scratch.local.get_mut(*node)
-                {
-                    *l = Mat4::from_scale_rotation_translation(*s * inv, r, *t * inv);
-                }
+        for (bone, (t, s, r, w)) in scratch.sum.iter().enumerate() {
+            if *w <= 0.0 {
+                continue;
+            }
+            let inv = 1.0 / w;
+            let r = if r.length_squared() > 1e-12 {
+                r.normalize()
+            } else {
+                Quat::IDENTITY
+            };
+            if let Some(Some(node)) = self.bone_to_node.get(bone)
+                && let Some(l) = scratch.local.get_mut(*node)
+            {
+                *l = Mat4::from_scale_rotation_translation(*s * inv, r, *t * inv);
             }
         }
         nif.world(&scratch.local, world);
@@ -386,13 +417,13 @@ mod tests {
         rig.phase = 0.0;
         let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
         // One clip at full weight: that clip at its time.
-        rig.blend(&nif, &[(&idle, 0.75, 1.0)], &mut scratch, &mut world);
+        rig.blend(&nif, &[layer(&idle, 0.75, 1.0)], &mut scratch, &mut world);
         rig.pose(&nif, 0.75, &mut scratch, &mut want);
         assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
         // Half 22.5° and half 67.5°: 45°.
         rig.blend(
             &nif,
-            &[(&idle, 0.25, 0.5), (&idle, 0.75, 0.5)],
+            &[layer(&idle, 0.25, 0.5), layer(&idle, 0.75, 0.5)],
             &mut scratch,
             &mut world,
         );
@@ -400,11 +431,63 @@ mod tests {
         let hand = origin(world[3]);
         assert!((hand - Vec3::new(h, h, 110.0)).length() < 1e-2, "{hand}");
         // Weights need not sum to one; times past the end hold the end.
-        rig.blend(&nif, &[(&idle, 9.0, 3.0)], &mut scratch, &mut world);
+        rig.blend(&nif, &[layer(&idle, 9.0, 3.0)], &mut scratch, &mut world);
         rig.pose(&nif, 0.9999, &mut scratch, &mut want);
         assert!((origin(world[3]) - origin(want[3])).length() < 1e-2);
         // Nothing to blend: the rest pose.
-        rig.blend(&nif, &[(&idle, 0.5, 0.0)], &mut scratch, &mut world);
+        rig.blend(&nif, &[layer(&idle, 0.5, 0.0)], &mut scratch, &mut world);
+        nif.world(&[], &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-4);
+    }
+
+    fn layer(clip: &AnimationContainer, time: f32, weight: f32) -> Layer<'_> {
+        Layer {
+            clip,
+            time,
+            weight,
+            bones: None,
+        }
+    }
+
+    /// Layers over some bones: each bone blends only the layers that
+    /// weigh it, so a layer over the arm alone turns the arm fully
+    /// however heavy the layer over the rest.
+    #[test]
+    fn layers_blend_only_the_bones_they_weigh() {
+        let (skel, idle) = files();
+        let nif = nif();
+        let rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor").unwrap();
+        let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
+        let root_only = [1.0, 0.0];
+        let arm_only = [0.0, 1.0];
+        rig.blend(
+            &nif,
+            &[
+                Layer {
+                    bones: Some(&root_only),
+                    ..layer(&idle, 0.0, 5.0)
+                },
+                Layer {
+                    bones: Some(&arm_only),
+                    ..layer(&idle, 1.0, 1.0)
+                },
+            ],
+            &mut scratch,
+            &mut world,
+        );
+        rig.blend(&nif, &[layer(&idle, 1.0, 1.0)], &mut scratch, &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+        // A bone no layer weighs keeps its NIF transform: the arm at
+        // rest.
+        rig.blend(
+            &nif,
+            &[Layer {
+                bones: Some(&root_only),
+                ..layer(&idle, 1.0, 1.0)
+            }],
+            &mut scratch,
+            &mut world,
+        );
         nif.world(&[], &mut want);
         assert!((origin(world[3]) - origin(want[3])).length() < 1e-4);
     }

@@ -103,7 +103,9 @@ use rapier3d::prelude::{
 };
 
 mod ragdoll;
+mod saved;
 pub use ragdoll::{RagdollBone, capsule_chain};
+pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
 use crate::collision::JointKind;
@@ -582,6 +584,12 @@ pub struct CollisionWorld {
     after_step_scratch: AfterStepScratch,
     /// The actors' ragdolls by key ([`CollisionWorld::add_ragdoll`]).
     ragdolls: HashMap<u64, ragdoll::Ragdoll>,
+    /// Saved states of bodies whose instance is not in the world yet
+    /// ([`CollisionWorld::restore_bodies`]).
+    restored_bodies: HashMap<u64, saved::Restored<Vec<BodyState>>>,
+    /// Saved poses of ragdolls not made yet
+    /// ([`CollisionWorld::restore_ragdolls`]).
+    restored_ragdolls: HashMap<u64, saved::Restored<RagdollState>>,
     /// Skeletons' ragdolls by path, read once.
     skeletons: HashMap<String, Arc<ragdoll::SkeletonRig>>,
     /// Where models are read from (the skeletons, read here).
@@ -832,6 +840,8 @@ impl CollisionWorld {
             after_step_budget: AFTER_STEP_BUDGET,
             after_step_scratch: AfterStepScratch::default(),
             ragdolls: HashMap::new(),
+            restored_bodies: HashMap::new(),
+            restored_ragdolls: HashMap::new(),
             skeletons: HashMap::new(),
         }
     }
@@ -1440,6 +1450,10 @@ impl CollisionWorld {
             }
             self.insert_joints(i, &shapes.joints, &bodies);
         }
+        // A save's state for these bodies.
+        if self.restored_bodies.contains_key(&key) {
+            self.apply_restored_bodies(key);
+        }
     }
 
     fn apply(&mut self, done: Done) {
@@ -1658,6 +1672,7 @@ impl CollisionWorld {
         self.after_step();
         let took = t.elapsed();
         self.steps += 1;
+        self.expire_restored();
         if self.step_times.len() == STEP_SAMPLES {
             self.step_times.pop_front();
         }

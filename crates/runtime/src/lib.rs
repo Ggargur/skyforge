@@ -388,7 +388,7 @@ pub use snapshot::{
     ActorSnapshot, ActorValuesSnapshot, AliasSnapshot, CommandSnapshot, InventorySnapshot,
     ItemsSnapshot, RefSnapshot, RuntimeRestoreReport, RuntimeSnapshot, TimerSnapshot,
 };
-pub use sound::{MAX_SOUND_REQUESTS, SoundRequest};
+pub use sound::{MAX_SOUND_REQUESTS, SoundPlay, SoundRequest};
 pub use state::{MAX_MESSAGES, MAX_USER_LOGS, Message};
 pub use summary::{LogSummary, summarize_log};
 pub use weather::{

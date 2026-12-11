@@ -324,7 +324,14 @@ pub struct Material {
     pub glossiness: f32,
     pub specular_color: [f32; 3],
     pub specular_strength: f32,
+    /// Environment map strength: the `EnvironmentMap` type's scale, or
+    /// the `EyeEnvmap` type's cube map scale.
     pub envmap_scale: f32,
+    /// `ParallaxOcc` type data: maximum passes and height scale.
+    pub parallax_occlusion: Option<[f32; 2]>,
+    /// The file's `SkyrimShaderPropertyFlags1` and `2`, as read (the
+    /// decoded booleans above are what the renderer uses).
+    pub shader_flags: [u32; 2],
     /// Hair tint (`BSLightingShaderProperty` type 6 colour) multiplying
     /// the diffuse colour; unverified beyond a plain multiply.
     pub tint: Option<[f32; 3]>,
@@ -361,6 +368,8 @@ impl Default for Material {
             specular_color: [1.0; 3],
             specular_strength: 0.0,
             envmap_scale: 0.0,
+            parallax_occlusion: None,
+            shader_flags: [0, 0],
             tint: None,
         }
     }
@@ -378,6 +387,7 @@ fn clamp_modes(mode: u32) -> [wgpu::AddressMode; 2] {
 
 impl Material {
     fn apply_flags(&mut self, f1: u32, f2: u32) {
+        self.shader_flags = [f1, f2];
         self.tree_anim = f2 & slsf2::TREE_ANIM != 0;
         self.vertex_alpha = f1 & slsf1::VERTEX_ALPHA != 0 && !self.tree_anim;
         self.vertex_colors = f2 & slsf2::VERTEX_COLORS != 0;
@@ -414,7 +424,14 @@ impl Material {
             specular_strength: shader.specular_strength,
             envmap_scale: match shader.type_data {
                 ShaderTypeData::EnvironmentMap { scale } => scale,
+                ShaderTypeData::EyeEnvmap { cubemap_scale, .. } => cubemap_scale,
                 _ => 0.0,
+            },
+            parallax_occlusion: match shader.type_data {
+                ShaderTypeData::ParallaxOcclusion { max_passes, scale } => {
+                    Some([max_passes, scale])
+                }
+                _ => None,
             },
             tint: match shader.type_data {
                 ShaderTypeData::HairTint { color } => Some(color),
@@ -568,6 +585,40 @@ impl Material {
         }
     }
 
+    /// The cube map and its mask when the surface reflects one: the
+    /// `EnvironmentMap` (1) and `EyeEnvmap` (16) shader types, as the
+    /// original picks the technique by shader type, with a texture in slot
+    /// 4. The mask (slot 5) may be absent; the shader then masks by the
+    /// normal map's alpha (the specular mask), as NifSkope does
+    /// (unverified against the original).
+    pub fn env_map(&self) -> Option<(&str, Option<&str>)> {
+        let typed = matches!(self.shader_type, SHADER_ENVMAP | SHADER_EYE_ENVMAP);
+        let cube = self.textures.envmap.as_deref().filter(|_| typed)?;
+        (self.shading == Shading::Lit).then_some((cube, self.textures.env_mask.as_deref()))
+    }
+
+    /// How the surface's texture coordinates follow its height map (slot
+    /// 3): the `Parallax` (3) and `ParallaxOcc` (7) shader types with a
+    /// height map.
+    pub fn parallax(&self) -> Option<Parallax> {
+        if self.shading != Shading::Lit || self.textures.height.is_none() {
+            return None;
+        }
+        match self.shader_type {
+            SHADER_PARALLAX => Some(Parallax::Offset),
+            SHADER_PARALLAX_OCC => {
+                let [max_passes, scale] = self.parallax_occlusion.unwrap_or([0.0, 1.0]);
+                Some(Parallax::Occlusion { max_passes, scale })
+            }
+            _ => None,
+        }
+    }
+
+    /// The height map bound for [`parallax`](Self::parallax).
+    pub fn height_texture(&self) -> Option<&str> {
+        self.parallax().and(self.textures.height.as_deref())
+    }
+
     /// Whether the actor's skin tone applies: skin tint shapes (type 5) and
     /// face shapes without a tint map of their own (type 4, head parts).
     fn takes_skin_tone(&self) -> bool {
@@ -615,6 +666,21 @@ impl Material {
             material_flags::FACE_DETAIL,
         );
         set(self.is_blended(), material_flags::BLENDED);
+        let env = self.env_map();
+        set(env.is_some(), material_flags::ENV_MAP);
+        set(
+            env.is_some_and(|(_, mask)| mask.is_some()),
+            material_flags::ENV_MASK,
+        );
+        let parallax = self.parallax();
+        set(parallax.is_some(), material_flags::PARALLAX);
+        let (passes, height_scale) = match parallax {
+            Some(Parallax::Occlusion { max_passes, scale }) => {
+                set(true, material_flags::PARALLAX_OCCLUSION);
+                (max_passes, scale)
+            }
+            _ => (0.0, 1.0),
+        };
         let (func, threshold) = match self.alpha.test {
             Some(t) => (t.func as u32, t.threshold),
             None => (AlphaCompare::Always as u32, 0.0),
@@ -638,6 +704,7 @@ impl Material {
             specular: [sr, sg, sb, self.specular_strength],
             params: [self.glossiness, self.opacity, threshold, self.envmap_scale],
             flags: [flags, func, tint, 0],
+            parallax: [height_scale, passes, 0.0, 0.0],
         }
     }
 }
@@ -672,6 +739,53 @@ pub mod material_flags {
     /// The emissive colour is multiplied by the instance's emittance
     /// colour, when the instance has one.
     pub const EXTERNAL_EMITTANCE: u32 = 65536;
+    /// Binding 7 is a cube map reflected by the surface, scaled by
+    /// `params.w` and masked.
+    pub const ENV_MAP: u32 = 131072;
+    /// Binding 8 is the environment mask (red); without it the normal
+    /// map's alpha masks the reflection.
+    pub const ENV_MASK: u32 = 262144;
+    /// Binding 9 is a height map offsetting the texture coordinates.
+    pub const PARALLAX: u32 = 524288;
+    /// The height map is ray-marched (`ParallaxOcc`), `parallax.y` steps
+    /// at most.
+    pub const PARALLAX_OCCLUSION: u32 = 1048576;
+}
+
+/// How a surface's height map moves its texture coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Parallax {
+    /// `Parallax` (type 3): one height sample shifts the coordinates
+    /// along the view direction.
+    Offset,
+    /// `ParallaxOcc` (type 7): the height field is marched in up to
+    /// `max_passes` steps, its depth scaled by `scale`.
+    Occlusion { max_passes: f32, scale: f32 },
+}
+
+/// One-sample parallax (`Parallax`, type 3): texture coordinates move
+/// along the tangent-space view direction by `height * PARALLAX_SCALE +
+/// PARALLAX_BIAS`, so mid grey stays put. The classic offset-limited
+/// parallax; the constants are unverified against the original. Twins of
+/// the constants in `shader.wgsl`.
+pub const PARALLAX_SCALE: f32 = 0.08;
+/// See [`PARALLAX_SCALE`].
+pub const PARALLAX_BIAS: f32 = -0.04;
+
+/// Alpha-tested coverage at distance: mips average the alpha of foliage
+/// cards toward the test threshold, so trees and plants thin out and
+/// vanish far away. The shader raises the alpha of a minified texture by
+/// `1 + lod * ALPHA_MIP_SCALE` before the test (see [`alpha_mip_scale`]).
+/// Unverified against the original, whose distant foliage keeps its
+/// coverage. Twin of the constant in `shader.wgsl`.
+pub const ALPHA_MIP_SCALE: f32 = 0.25;
+
+/// The factor the alpha of an alpha-tested surface is multiplied by when
+/// sampled at mip level `lod` of a texture with `levels` mips (the shader
+/// computes `lod` from the screen derivatives).
+pub fn alpha_mip_scale(lod: f32, levels: u32) -> f32 {
+    let top = levels.saturating_sub(1) as f32;
+    1.0 + lod.clamp(0.0, top) * ALPHA_MIP_SCALE
 }
 
 /// The constant value of the shipped `BlankDetailmap.dds`: face detail
@@ -679,6 +793,14 @@ pub mod material_flags {
 /// `shader.wgsl`).
 pub const BLANK_DETAIL: [u8; 3] = [66, 65, 66];
 
+/// `BSLightingShaderProperty` type 1: environment map.
+pub const SHADER_ENVMAP: u32 = 1;
+/// `BSLightingShaderProperty` type 3: parallax (height map offset).
+pub const SHADER_PARALLAX: u32 = 3;
+/// `BSLightingShaderProperty` type 7: parallax occlusion.
+pub const SHADER_PARALLAX_OCC: u32 = 7;
+/// `BSLightingShaderProperty` type 16: eye environment map.
+pub const SHADER_EYE_ENVMAP: u32 = 16;
 /// `BSLightingShaderProperty` type 4: face tint (FaceGen heads and head
 /// parts).
 pub const SHADER_FACE_TINT: u32 = 4;
@@ -711,7 +833,7 @@ pub fn overlay(base: [f32; 3], tint: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// Per-material uniform block (80 bytes, `vec4` aligned).
+/// Per-material uniform block (96 bytes, `vec4` aligned).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct MaterialUniform {
@@ -725,6 +847,8 @@ pub struct MaterialUniform {
     pub params: [f32; 4],
     /// Flag bits, alpha-test function, unused, unused.
     pub flags: [u32; 4],
+    /// Parallax height scale, parallax occlusion passes, unused, unused.
+    pub parallax: [f32; 4],
 }
 
 /// Fixed-function state of a draw.
@@ -1013,6 +1137,128 @@ mod tests {
         assert_eq!(Material::from_lighting(&s, None, None).envmap_scale, 0.6);
     }
 
+    fn typed(shader_type: u32, data: ShaderTypeData, paths: &[&str]) -> Material {
+        let mut s = lighting(0, 0);
+        s.shader_type = shader_type;
+        s.type_data = data;
+        Material::from_lighting(&s, Some(&set(paths)), None)
+    }
+
+    #[test]
+    fn environment_map_types_reflect_the_slot_4_cube_masked_by_slot_5() {
+        let paths = ["d.dds", "d_n.dds", "", "", "cubemaps/shiny.dds", "d_m.dds"];
+        let m = typed(1, ShaderTypeData::EnvironmentMap { scale: 0.6 }, &paths);
+        assert_eq!(
+            m.env_map(),
+            Some(("textures/cubemaps/shiny.dds", Some("textures/d_m.dds")))
+        );
+        let u = m.uniform(G);
+        assert_ne!(u.flags[0] & material_flags::ENV_MAP, 0);
+        assert_ne!(u.flags[0] & material_flags::ENV_MASK, 0);
+        assert_eq!(u.params[3], 0.6);
+
+        // No mask: the normal map's alpha masks instead.
+        let m = typed(
+            1,
+            ShaderTypeData::EnvironmentMap { scale: 1.0 },
+            &paths[..5],
+        );
+        assert_eq!(m.env_map(), Some(("textures/cubemaps/shiny.dds", None)));
+        assert_eq!(m.uniform(G).flags[0] & material_flags::ENV_MASK, 0);
+
+        // Eyes reflect too, by the eye cube map scale.
+        let eye = ShaderTypeData::EyeEnvmap {
+            cubemap_scale: 0.35,
+            left_reflection_center: [0.0; 3],
+            right_reflection_center: [0.0; 3],
+        };
+        let m = typed(16, eye, &paths);
+        assert!(m.env_map().is_some());
+        assert_eq!(m.uniform(G).params[3], 0.35);
+    }
+
+    #[test]
+    fn other_types_and_empty_slots_reflect_nothing() {
+        let paths = [
+            "d.dds",
+            "d_n.dds",
+            "",
+            "h.dds",
+            "cubemaps/shiny.dds",
+            "d_m.dds",
+        ];
+        // The Environment_Mapping flag alone does not pick the technique.
+        let mut s = lighting(slsf1::ENVIRONMENT_MAPPING | slsf1::PARALLAX, 0);
+        s.texture_set = Some(1);
+        let m = Material::from_lighting(&s, Some(&set(&paths)), None);
+        assert_eq!(m.env_map(), None);
+        assert_eq!(m.parallax(), None);
+        assert_eq!(m.uniform(G).flags[0] & material_flags::ENV_MAP, 0);
+        let m = typed(
+            1,
+            ShaderTypeData::EnvironmentMap { scale: 1.0 },
+            &paths[..4],
+        );
+        assert_eq!(m.env_map(), None, "no cube map");
+        // Multilayer parallax keeps its own (unsupported) technique.
+        let mlp = ShaderTypeData::MultiLayerParallax {
+            inner_layer_thickness: 0.0,
+            refraction_scale: 0.0,
+            inner_layer_texture_scale: [1.0; 2],
+            envmap_strength: 1.0,
+        };
+        assert_eq!(typed(11, mlp, &paths).env_map(), None);
+    }
+
+    #[test]
+    fn parallax_types_offset_by_the_slot_3_height_map() {
+        let paths = ["w.dds", "w_n.dds", "", "w_p.dds"];
+        let m = typed(3, ShaderTypeData::None, &paths);
+        assert_eq!(m.parallax(), Some(Parallax::Offset));
+        assert_eq!(m.height_texture(), Some("textures/w_p.dds"));
+        let u = m.uniform(G);
+        assert_ne!(u.flags[0] & material_flags::PARALLAX, 0);
+        assert_eq!(u.flags[0] & material_flags::PARALLAX_OCCLUSION, 0);
+        assert_eq!(u.parallax[0], 1.0);
+
+        let pom = ShaderTypeData::ParallaxOcclusion {
+            max_passes: 8.0,
+            scale: 0.5,
+        };
+        let m = typed(7, pom, &paths);
+        assert_eq!(
+            m.parallax(),
+            Some(Parallax::Occlusion {
+                max_passes: 8.0,
+                scale: 0.5
+            })
+        );
+        let u = m.uniform(G);
+        assert_ne!(u.flags[0] & material_flags::PARALLAX_OCCLUSION, 0);
+        assert_eq!(u.parallax[..2], [0.5, 8.0]);
+
+        // Without a height map nothing moves; the face type's slot 3 is
+        // its detail map, not a height map.
+        assert_eq!(typed(3, ShaderTypeData::None, &paths[..2]).parallax(), None);
+        assert_eq!(
+            typed(4, ShaderTypeData::None, &paths).height_texture(),
+            None
+        );
+    }
+
+    #[test]
+    fn alpha_is_raised_on_minified_mips_only() {
+        assert_eq!(alpha_mip_scale(-1.0, 10), 1.0, "magnified");
+        assert_eq!(alpha_mip_scale(0.0, 10), 1.0);
+        assert_eq!(alpha_mip_scale(4.0, 10), 2.0);
+        // Never past the last level the texture has.
+        assert_eq!(alpha_mip_scale(20.0, 5), alpha_mip_scale(4.0, 5));
+        assert_eq!(alpha_mip_scale(3.0, 1), 1.0);
+        // A typical foliage edge (alpha 0.4 after a few mips) passes a
+        // 0.5 test again from mip 1 on.
+        assert!(0.4 * alpha_mip_scale(1.0, 10) >= 0.5);
+    }
+
     #[test]
     fn blended_material_uses_alpha_factors() {
         let m = Material::from_lighting(&lighting(0, 0), None, Some(&alpha(4845, 10)));
@@ -1239,7 +1485,7 @@ mod tests {
         assert_eq!(u.flags[1], AlphaCompare::Greater as u32);
         assert!((u.params[2] - 0.2).abs() < 1e-6);
         assert_eq!(u.uv, [0.25, 0.5, 2.0, 3.0]);
-        assert_eq!(size_of::<MaterialUniform>(), 80);
+        assert_eq!(size_of::<MaterialUniform>(), 96);
     }
 
     #[test]

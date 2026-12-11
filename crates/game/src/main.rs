@@ -438,6 +438,9 @@ struct Saves {
     load_at: Option<u64>,
     /// `--door-at`.
     door_at: Option<u64>,
+    /// Frames spent showing the references again after a load, and the
+    /// longest script frame among them (logged when done).
+    reshow: Option<(u32, Duration)>,
 }
 
 /// A save captured while another was being written.
@@ -999,7 +1002,7 @@ impl App {
         surface.configure(&gpu.device, &config);
         let renderer = Renderer::new(&gpu, view_format, self.space);
         if !renderer.bc_supported {
-            eprintln!("warning: adapter lacks BC textures; meshes will be untextured");
+            eprintln!("warning: adapter lacks BC textures; decoding them on the CPU");
         }
         self.gfx = Some(Gfx {
             window,
@@ -2314,6 +2317,8 @@ impl App {
             player: self.camera.position,
             yaw: self.camera.yaw,
         };
+        let reshowing = sc.host.reshow_pending() > 0;
+        let t = Instant::now();
         sc.host.frame(
             &mut PhysicsSink {
                 scene,
@@ -2321,6 +2326,18 @@ impl App {
             },
             &input,
         );
+        if reshowing {
+            let (frames, longest) = self.saves.reshow.get_or_insert_default();
+            *frames += 1;
+            *longest = (*longest).max(t.elapsed());
+            if sc.host.reshow_pending() == 0
+                && let Some((frames, longest)) = self.saves.reshow.take()
+            {
+                eprintln!(
+                    "load: references shown again over {frames} frames, longest script frame {longest:.2?}"
+                );
+            }
+        }
         let timeouts = sc.host.stats().held_timeouts;
         if timeouts > self.held_timeouts {
             eprintln!(
@@ -3953,18 +3970,21 @@ impl App {
             return;
         }
         let player = self.player_state();
+        let t = Instant::now();
+        let state = saves::world_state(self.ai.as_ref(), self.rig.as_ref().map(|r| &r.world));
+        let game_state = t.elapsed();
         let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
             eprintln!("save: scripts are off; nothing to save");
             return;
         };
-        let Some((save, snapshot)) = saves::capture(&mut sc.host, player, what) else {
+        let Some((save, snapshot)) = saves::capture(&mut sc.host, player, state, what) else {
             eprintln!("save: the scripts are still starting");
             return;
         };
         let pending = PendingSave {
             save,
             path,
-            snapshot,
+            snapshot: snapshot + game_state,
         };
         if check == saves::SaveCheck::Queue {
             eprintln!("save: {what} waits for the save being written");
@@ -4108,7 +4128,7 @@ impl App {
         eprintln!("dialogue: over");
     }
 
-    fn apply_load(&mut self, l: Loaded) {
+    fn apply_load(&mut self, mut l: Loaded) {
         let t = Instant::now();
         // A save of another space: the cells shown now are left behind,
         // so they must not load into the restored game.
@@ -4154,11 +4174,25 @@ impl App {
         if let Some(ai) = self.ai.as_mut() {
             ai.driver.combat.loaded();
         }
+        // The AI reads its cells again over the new runtime, each actor
+        // resuming what it did; moved clutter and corpses take their
+        // saved state as they come into the world.
+        saves::apply_world(
+            std::mem::take(&mut l.world),
+            self.ai.as_mut(),
+            self.rig.as_mut().map(|r| &mut r.world),
+        );
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
-        sc.host
+        let old = sc
+            .host
             .load_runtime(l.runtime, Some(l.info.game_days), same_space);
+        // The game left behind is large (its record caches): it is
+        // dropped on a worker, not in this frame.
+        if let Some(old) = old {
+            std::thread::spawn(move || drop(old));
+        }
         // An arrest or a trespass under way belongs to the game left
         // behind.
         if let Some(rt) = sc.host.runtime_mut() {
@@ -4645,6 +4679,7 @@ fn main() -> Result<()> {
             save_at: args.quicksave_at,
             load_at: args.quickload_at,
             door_at: args.door_at,
+            reshow: None,
         },
         ui: None,
         ui_on: !args.no_ui,

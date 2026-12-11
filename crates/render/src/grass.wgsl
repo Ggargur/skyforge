@@ -106,7 +106,13 @@ fn vs_grass(v: GrassIn) -> GrassOut {
 @fragment
 fn fs_grass(in: GrassOut) -> @location(0) vec4<f32> {
     let base = textureSample(t_diffuse, s_grass, in.uv);
-    if base.a * in.fade < shape.params.x {
+    // Mips average the blades' alpha toward the threshold: raise it with
+    // the mip level (as the lighting shader's ALPHA_MIP_SCALE) so distant
+    // grass keeps its density until it fades.
+    let texel = in.uv * vec2<f32>(textureDimensions(t_diffuse));
+    let footprint = max(length(dpdx(texel)), length(dpdy(texel)));
+    let mip = min(max(log2(max(footprint, 1e-6)), 0.0), f32(textureNumLevels(t_diffuse) - 1u));
+    if base.a * (1.0 + mip * 0.25) * in.fade < shape.params.x {
         discard;
     }
     let n = normalize(in.up);

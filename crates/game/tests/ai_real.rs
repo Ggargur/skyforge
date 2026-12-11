@@ -566,11 +566,19 @@ fn save_png(path: &Path, px: &[u8]) {
     w.write_image_data(px).expect("png data");
 }
 
-/// Whether the heaviest clip of the actor's graph is a forward walk.
+/// Whether the heaviest pose of the actor's graph is a forward walk (its
+/// weight summed over the samples of that animation at that time: one clip
+/// under several bone weights comes as several samples).
 fn walking(driver: &AiDriver, r: GlobalFormId) -> bool {
     driver.animator(r).is_some_and(|a| {
         a.clips().first().is_some_and(|c| {
-            c.weight > 0.6
+            let weight: f32 = a
+                .clips()
+                .iter()
+                .filter(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
+                .map(|o| o.weight)
+                .sum();
+            weight > 0.6
                 && a.project()
                     .animation_path(c.animation)
                     .is_some_and(|p| p.ends_with("mt_walkforward.hkx"))

@@ -11,12 +11,12 @@
 //! no save while a load is pending, a load that finishes during a door
 //! trip swaps in after the arrival, and only real door arrivals autosave.
 //!
-//! The file is `sky-save`'s format. What is not saved yet: the AI's own
-//! state (where an actor is along its path or in its package; the runtime
-//! keeps each actor's position, cell and current package), the physics'
-//! velocities (resting positions of moved clutter are kept), sounds that
-//! were playing, and anything the original keeps that this engine does
-//! not model yet (the items of actors and containers, ownership).
+//! The file is `sky-save`'s format. Besides the runtime, a save holds
+//! what the game keeps itself ([`WorldState`]): what each running actor's
+//! AI was doing ([`LiveAi::memories`], so it resumes its package
+//! procedure), the simulated clutter something moved (pose, velocity,
+//! sleep) and the corpses' ragdolls. See `docs/saves.md` for what is not
+//! saved.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,11 +26,12 @@ use std::time::{Duration, Instant};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::VmLog;
 use sky_runtime::Runtime;
-use sky_save::{PlayerState, ReadReport, SaveGame, SaveInfo};
+use sky_save::{PlayerState, ReadReport, SaveGame, SaveInfo, WorldState};
 use sky_vfs::Vfs;
 use sky_world::World;
 
 use crate::boot::VfsScripts;
+use crate::live::LiveAi;
 use crate::scripts::ScriptHost;
 
 /// The quicksave file in `dir`.
@@ -78,16 +79,50 @@ pub struct Loaded {
     pub runtime: Runtime,
     pub info: SaveInfo,
     pub player: Option<PlayerState>,
+    /// The AI's and the simulation's state, for [`apply_world`].
+    pub world: WorldState,
     pub report: ReadReport,
     pub restore: sky_runtime::RuntimeRestoreReport,
     pub times: LoadTimes,
 }
 
-/// Snapshots the host's runtime into a save (main thread). None while
-/// the runtime is still starting.
+/// What the AI and the simulation hold, for a save (main thread).
+pub fn world_state(
+    ai: Option<&LiveAi>,
+    collision: Option<&sky_physics::CollisionWorld>,
+) -> WorldState {
+    WorldState {
+        ai: ai.map(LiveAi::memories).unwrap_or_default(),
+        bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
+        ragdolls: collision.map(|c| c.ragdoll_states()).unwrap_or_default(),
+    }
+}
+
+/// Gives a loaded save's [`WorldState`] to the AI (which reads its cells
+/// again over the new runtime, see [`LiveAi::loaded`]) and to the
+/// simulation (bodies and ragdolls take their saved state as they come
+/// into the world).
+pub fn apply_world(
+    world: WorldState,
+    ai: Option<&mut LiveAi>,
+    collision: Option<&mut sky_physics::CollisionWorld>,
+) {
+    if let Some(ai) = ai {
+        ai.loaded(world.ai);
+    }
+    if let Some(c) = collision {
+        c.restore_bodies(world.bodies);
+        c.restore_ragdolls(world.ragdolls);
+    }
+}
+
+/// Snapshots the host's runtime into a save (main thread), with the
+/// game's own state (`world`, [`world_state`]). None while the runtime
+/// is still starting.
 pub fn capture(
     host: &mut ScriptHost,
     player: Option<PlayerState>,
+    world: WorldState,
     description: &str,
 ) -> Option<(SaveGame, Duration)> {
     let t = Instant::now();
@@ -106,6 +141,7 @@ pub fn capture(
             },
             player,
             runtime,
+            world,
         },
         t.elapsed(),
     ))
@@ -206,6 +242,7 @@ pub fn load(
         runtime,
         info: save.info,
         player: save.player,
+        world: save.world,
         report,
         restore,
         times: LoadTimes {

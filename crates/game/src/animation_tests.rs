@@ -11,8 +11,9 @@ const WALK: u32 = 1;
 const TURN: u32 = 2;
 const SIT: u32 = 3;
 const EXIT: u32 = 4;
+const ENTER: u32 = 5;
 
-const EVENTS: [&str; 11] = [
+const EVENTS: [&str; 13] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -24,6 +25,8 @@ const EVENTS: [&str; 11] = [
     "IdleFurnitureExit",
     "IdleCounterStart",
     "IdleChairExitStart",
+    "IdleChairEnterInstant",
+    "SitDown",
 ];
 
 fn event(name: &str) -> i32 {
@@ -122,8 +125,14 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
                     ..on("IdleFurnitureExit", 0)
                 }],
             ),
+            // Sitting down: a one-second clip, then seated.
+            state(6, 7, vec![on("SitDown", 3)]),
         ],
-        vec![on("IdleChairFrontEnter", 3), on("IdleCounterStart", 5)],
+        vec![
+            on("IdleChairFrontEnter", 6),
+            on("IdleCounterStart", 5),
+            on("IdleChairEnterInstant", 3),
+        ],
     );
     let locomotion = machine(
         "Locomotion",
@@ -170,26 +179,59 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
                     relative_to_end: true,
                 }],
             ),
+            clip(
+                "Animations\\male\\Enter.hkx",
+                ClipMode::SinglePlay,
+                vec![ClipTrigger {
+                    local_time: 0.0,
+                    event: event("SitDown"),
+                    relative_to_end: true,
+                }],
+            ),
         ],
     };
     let character = CharacterData {
         name: "Man".into(),
         rig: "Rig\\skeleton.hkx".into(),
         behavior: "Behaviors\\Root.hkx".into(),
-        animations: ["Idle", "Walk", "Turn", "Sit", "Exit"]
+        animations: ["Idle", "Walk", "Turn", "Sit", "Exit", "Enter"]
             .map(|n| format!("Animations\\male\\{n}.hkx"))
             .to_vec(),
         scale: 1.0,
     };
     let mut p = Project::new(character, vec![("Behaviors\\Root.hkx".into(), graph)]);
-    for i in 0..5 {
+    for i in 0..6 {
         p.set_length(i, 1.0);
     }
     Arc::new(p)
 }
 
+/// [`project`] whose enter clip steps 60 units back and whose exit clip
+/// 50 forward, each over its second.
+fn project_with_root_motion() -> Arc<Project> {
+    let mut p = (*project()).clone();
+    let steps = |y: f32| sky_hkx::animdata::Motion {
+        duration: 1.0,
+        translations: vec![(1.0, [0.0, y, 0.0])],
+        rotations: Vec::new(),
+    };
+    p.set_motion(ENTER as usize, steps(-60.0));
+    p.set_motion(EXIT as usize, steps(50.0));
+    Arc::new(p)
+}
+
 fn top(a: &Animator) -> u32 {
     a.clips().first().expect("a clip plays").animation
+}
+
+/// Holds `pose` until the enter clip is over.
+fn sit_through_the_enter(a: &mut Animator, pose: Option<Pose>) {
+    let mut t = 0.0;
+    while top(a) != SIT {
+        a.update(Vec3::ZERO, 0.0, 0.0, pose, DT);
+        t += DT;
+        assert!(t < 3.0, "never sat: {:?}", a.states());
+    }
 }
 
 const DT: f32 = 0.1;
@@ -249,7 +291,11 @@ fn furniture_poses_send_enter_and_exit() {
     let p = project();
     let mut a = Animator::new(p, 0.0);
     let chair = Some((MarkerUse::Sit, Side::Front, false));
+    // Walked up to the marker: the enter clip, then seated.
+    a.update(Vec3::X * -40.0, 0.0, 0.0, None, DT);
     a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), ENTER);
+    sit_through_the_enter(&mut a, chair);
     assert_eq!(top(&a), SIT);
     // Held: no movement starts while seated, whatever the speed says.
     a.update(Vec3::ZERO, 0.0, 50.0, chair, DT);
@@ -287,10 +333,11 @@ fn chosen_furniture_events_replace_the_table() {
     let p = project();
     let mut a = Animator::new(p, 0.0);
     let counter = Some((MarkerUse::Sit, Side::Behind, false));
-    a.set_pose_events(Some((
-        "IdleCounterStart".to_owned(),
-        "IdleChairExitStart".to_owned(),
-    )));
+    a.set_pose_events(Some(PoseEvents {
+        enter: "IdleCounterStart".to_owned(),
+        exit: "IdleChairExitStart".to_owned(),
+        instant: None,
+    }));
     a.update(Vec3::ZERO, 0.0, 0.0, counter, DT);
     assert_eq!(top(&a), TURN, "{:?}", a.states());
     a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
@@ -303,7 +350,7 @@ fn chosen_furniture_events_replace_the_table() {
         t += DT;
         assert!(t < 3.0);
     }
-    // Once the fade back is over.
+    // Once the fade back is over (on the marker still: at once).
     for _ in 0..4 {
         a.update(
             Vec3::ZERO,
@@ -329,6 +376,7 @@ fn a_pose_asked_while_getting_up_waits_for_the_fade() {
     a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
     assert_eq!(top(&a), EXIT);
     let mut t = 0.0;
+    // Still on the marker: it sits at once.
     while top(&a) != SIT {
         a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
         t += DT;
@@ -374,7 +422,7 @@ fn a_graph_that_never_gets_up_starts_over_standing() {
     let mut a = Animator::new(p, 0.0);
     let chair = Some((MarkerUse::Sit, Side::Front, false));
     a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
-    assert_eq!(top(&a), SIT);
+    sit_through_the_enter(&mut a, chair);
     let mut t = 0.0;
     a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
     while a.busy() {
@@ -425,4 +473,317 @@ fn a_far_actor_plays_the_skipped_seconds_when_due() {
     let before = far.clips()[0].time;
     far.advance(Vec3::ZERO, 0.0, 0.0, None, DT, false);
     assert_eq!(far.clips()[0].time, before);
+}
+
+/// An actor that walked up to a chair sits down by the enter clip's root
+/// motion: drawn where the clip has it (ending on the marker) and held
+/// until it is seated; getting up, the exit clip moves it from the
+/// marker, and it stands where the clip ends.
+#[test]
+fn enter_and_exit_clips_place_the_actor_by_their_root_motion() {
+    let p = project_with_root_motion();
+    let mut a = Animator::new(p, 0.0);
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let marker = Vec3::new(100.0, 0.0, 0.0);
+    // Facing +x, it walked to the entry, 40 units before the marker.
+    a.update(Vec3::new(60.0, 0.0, 0.0), 0.0, 0.0, None, DT);
+    assert_eq!(a.placement(), None);
+    a.update(marker, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), ENTER);
+    assert!(a.busy());
+    // The clip steps 60 back to end on the marker: it starts 60 in front.
+    let (at, yaw) = a.placement().expect("placed");
+    assert!(
+        (at - Vec3::new(160.0 - 6.0, 0.0, 0.0)).length() < 1.0,
+        "{at}"
+    );
+    assert_eq!(yaw, 0.0);
+    for _ in 0..4 {
+        a.update(marker, 0.0, 0.0, chair, DT);
+    }
+    let (at, _) = a.placement().expect("placed");
+    assert!((at - Vec3::new(130.0, 0.0, 0.0)).length() < 1.0, "{at}");
+    sit_through_the_enter(&mut a, chair);
+    a.update(marker, 0.0, 0.0, chair, DT);
+    assert!(!a.busy());
+    assert_eq!(a.placement(), None);
+    // Getting up: the AI has it back at the entry, but it is drawn from
+    // the marker by the exit clip, 50 forward.
+    let entry = Vec3::new(60.0, 0.0, 0.0);
+    a.update(entry, 0.0, 0.0, None, DT);
+    assert_eq!(top(&a), EXIT);
+    for _ in 0..5 {
+        a.update(entry, 0.0, 0.0, None, DT);
+    }
+    let (at, _) = a.placement().expect("placed");
+    assert!((at - Vec3::new(130.0, 0.0, 0.0)).length() < 6.0, "{at}");
+    let mut t = 0.0;
+    while a.busy() {
+        a.update(entry, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 3.0, "never got up: {:?}", a.states());
+    }
+    let (at, yaw) = a.take_landing().expect("stands where the clip ended");
+    assert!((at - Vec3::new(150.0, 0.0, 0.0)).length() < 1.0, "{at}");
+    assert_eq!(yaw, 0.0);
+    assert_eq!(a.take_landing(), None);
+    assert_eq!(a.placement(), None);
+}
+
+/// An actor already on the marker (it loaded there) is seated at once by
+/// the instant event; one that walked up plays the enter clip.
+#[test]
+fn an_actor_already_on_the_marker_enters_at_once() {
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let p = project_with_root_motion();
+    // Its first update.
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), SIT, "{:?}", a.states());
+    assert!(!a.busy());
+    assert_eq!(a.placement(), None);
+    // Standing on the marker before it took it.
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), SIT);
+    // The idle tree's instant event, when it names one.
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.set_pose_events(Some(PoseEvents {
+        enter: "IdleChairFrontEnter".into(),
+        exit: "IdleChairFrontExit".into(),
+        instant: Some("IdleChairEnterInstant".into()),
+    }));
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), SIT);
+    // Walked up from its entry.
+    let mut a = Animator::new(p, 0.0);
+    a.update(Vec3::X * -40.0, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), ENTER);
+}
+
+/// The vanilla human graph has the `...EnterInstant` events, but no state
+/// takes them from standing: an actor loaded on its chair is sent the
+/// enter event instead, and sits.
+#[test]
+fn an_instant_event_no_state_takes_falls_back_to_the_enter() {
+    let mut p = (*project()).clone();
+    let mut graph = p.graphs[0].clone();
+    let NodeKind::StateMachine(root) = &mut graph.nodes[0].kind else {
+        unreachable!()
+    };
+    let instant = event("IdleChairEnterInstant");
+    root.wildcard.retain(|t| t.event != instant);
+    p = Project::new(
+        p.character.clone(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    for i in 0..6 {
+        p.set_length(i, 1.0);
+    }
+    let p = Arc::new(p);
+    assert!(p.event("IdleChairEnterInstant").is_some());
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let mut a = Animator::new(p, 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), ENTER, "{:?}", a.states());
+    sit_through_the_enter(&mut a, chair);
+}
+
+/// Owed gait events run out while the actor is posed: one created on its
+/// chair does not send its first `turnStop` when it stands, seconds later.
+#[test]
+fn owed_gait_events_run_out_while_posed() {
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let mut a = Animator::new(project(), 0.0);
+    assert!(!a.gait.is_empty());
+    for _ in 0..((GAIT_WINDOW / DT) as usize + 2) {
+        a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    }
+    assert!(a.gait.is_empty(), "{:?}", a.gait);
+}
+
+/// The creatures' sampled speed variables get the speed too.
+#[test]
+fn every_speed_variable_gets_the_speed() {
+    let mut p = (*project()).clone();
+    let mut graph = p.graphs[0].clone();
+    for name in ["SampledSpeed", "HorseSpeedSampled"] {
+        graph.variables.push(Variable {
+            name: name.into(),
+            kind: VariableType::Real,
+            initial: 0.0,
+        });
+    }
+    p = Project::new(
+        p.character.clone(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    let p = Arc::new(p);
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    a.update(Vec3::X * 9.0, 0.0, 90.0, None, DT);
+    for name in SPEED_VARIABLES {
+        assert_eq!(a.instance.get(p.variable(name).unwrap()), 90.0, "{name}");
+    }
+}
+
+/// [`project`] whose moving state is a machine of a walk (state 0, the
+/// walk clip) and another gait (state 1, the turn clip here) that
+/// `leave` (an event) leaves for the walk and `enter` enters, starting in
+/// `start`, from the variable `start_from` when given.
+fn project_with_gaits(
+    leave: &str,
+    enter: &str,
+    start: i32,
+    start_from: Option<&str>,
+) -> Arc<Project> {
+    let mut p = (*project()).clone();
+    let mut graph = p.graphs[0].clone();
+    let mut named = |name: &str| match graph.events.iter().position(|e| e == name) {
+        Some(i) => i as i32,
+        None => {
+            graph.events.push(name.into());
+            (graph.events.len() - 1) as i32
+        }
+    };
+    let (leave, enter) = (named(leave), named(enter));
+    let mut forward = machine(
+        "Forward",
+        vec![
+            state(
+                0,
+                3,
+                vec![Transition {
+                    event: enter,
+                    ..on("moveStop", 1)
+                }],
+            ),
+            state(
+                1,
+                4,
+                vec![Transition {
+                    event: leave,
+                    ..on("moveStop", 0)
+                }],
+            ),
+        ],
+        vec![],
+    );
+    if let NodeKind::StateMachine(m) = &mut forward.kind {
+        m.start_state = start;
+    }
+    if let Some(v) = start_from {
+        graph.variables.push(Variable {
+            name: v.into(),
+            kind: VariableType::Int32,
+            initial: start as f32,
+        });
+        forward.bindings.push(sky_hkx::behavior::VariableBinding {
+            member: "startStateId".into(),
+            variable: (graph.variables.len() - 1) as i32,
+            bit: -1,
+            property: false,
+        });
+    }
+    graph.nodes.push(forward);
+    let at = (graph.nodes.len() - 1) as u32;
+    let NodeKind::StateMachine(m) = &mut graph.nodes[1].kind else {
+        unreachable!()
+    };
+    m.states[1].generator = Some(at);
+    p = Project::new(
+        p.character.clone(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    for i in 0..6 {
+        p.set_length(i, 1.0);
+    }
+    Arc::new(p)
+}
+
+/// Moves `a` along `step` per update at `speed` for `n` updates.
+fn walk(a: &mut Animator, feet: &mut Vec3, step: Vec3, speed: f32, n: usize) {
+    for _ in 0..n {
+        *feet += step;
+        a.update(*feet, 0.0, speed, None, DT);
+    }
+}
+
+#[test]
+fn an_actor_that_starts_moving_walks_where_the_graph_starts_in_its_sprint() {
+    // Like the horse's: the moving state starts in its sprint and leaves
+    // it on `SprintStop`.
+    let p = project_with_gaits("SprintStop", "SprintStart", 1, None);
+    let mut a = Animator::new(p, 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    let mut feet = Vec3::ZERO;
+    walk(&mut a, &mut feet, Vec3::X * 3.0, 90.0, 10);
+    assert_eq!(top(&a), WALK, "{:?}", a.states());
+}
+
+#[test]
+fn a_walking_actor_walks_and_a_running_one_runs() {
+    // Like the falmer's: the moving state starts in its run, `walkStart`
+    // and `runStart` switch.
+    let p = project_with_gaits("walkStart", "runStart", 1, Some("iStateRunWalk"));
+    let mut a = Animator::new(p, 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    let mut feet = Vec3::ZERO;
+    walk(&mut a, &mut feet, Vec3::X * 3.0, 90.0, 10);
+    assert_eq!(top(&a), WALK, "{:?}", a.states());
+    walk(&mut a, &mut feet, Vec3::X * 10.0, 300.0, 10);
+    assert_eq!(top(&a), TURN, "{:?}", a.states());
+    walk(&mut a, &mut feet, Vec3::X * 3.0, 90.0, 10);
+    assert_eq!(top(&a), WALK, "{:?}", a.states());
+}
+
+#[test]
+fn an_actor_moving_forward_starts_in_the_forward_walk() {
+    // Like the dragon's: the moving machine starts from
+    // `iDirectionForward` in its backward (0) or forward (1) walk.
+    let p = project_with_gaits(
+        "moveStartForward",
+        "moveStartBack",
+        0,
+        Some("iDirectionForward"),
+    );
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    let mut feet = Vec3::ZERO;
+    // Facing +x, moving +x: forward (state 1 holds the forward walk here
+    // as the "other gait").
+    walk(&mut a, &mut feet, Vec3::X * 3.0, 90.0, 5);
+    assert_eq!(top(&a), TURN, "{:?}", a.states());
+    let mut a = Animator::new(p, 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    let mut feet = Vec3::ZERO;
+    walk(&mut a, &mut feet, Vec3::X * -3.0, 90.0, 5);
+    assert_eq!(top(&a), WALK, "{:?}", a.states());
+}
+
+#[test]
+fn an_actor_standing_still_from_the_start_leaves_a_turn_the_graph_starts_in() {
+    // Like the netch's: the standing machine starts from `iSyncTurnState`
+    // (0) in its turn, which only `turnStop` leaves.
+    let mut p = (*project()).clone();
+    let mut graph = p.graphs[0].clone();
+    let NodeKind::StateMachine(m) = &mut graph.nodes[1].kind else {
+        unreachable!()
+    };
+    m.start_state = 2;
+    p = Project::new(
+        p.character.clone(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    for i in 0..6 {
+        p.set_length(i, 1.0);
+    }
+    let mut a = Animator::new(Arc::new(p), 0.0);
+    for _ in 0..5 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    assert_eq!(top(&a), IDLE, "{:?}", a.states());
 }

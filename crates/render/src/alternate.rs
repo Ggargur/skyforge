@@ -315,6 +315,43 @@ mod tests {
         assert_eq!(m.textures.backlight.as_deref(), Some("textures/b.dds"));
     }
 
+    /// The shape keeps its shader type, so a set's cube map, mask and
+    /// height map are reflected and offset by as the base shape's type
+    /// says; a set without them turns the effect off.
+    #[test]
+    fn a_set_feeds_the_shader_types_envmap_and_height_slots() {
+        use crate::material::{Parallax, SHADER_ENVMAP, SHADER_PARALLAX};
+        let mut s = set("Blade", 0, "textures/weapons/steel.dds");
+        s.textures[4] = Some("textures/cubemaps/shinydull_e.dds".into());
+        s.textures[5] = Some("textures/weapons/steel_m.dds".into());
+        let mut m = Material {
+            shader_type: SHADER_ENVMAP,
+            envmap_scale: 1.0,
+            ..Material::default()
+        };
+        s.apply(&mut m);
+        assert_eq!(
+            m.env_map(),
+            Some((
+                "textures/cubemaps/shinydull_e.dds",
+                Some("textures/weapons/steel_m.dds")
+            ))
+        );
+        let plain = set("Blade", 0, "textures/weapons/iron.dds");
+        plain.apply(&mut m);
+        assert_eq!(m.env_map(), None, "the set drops the cube map");
+
+        let mut wall = Material {
+            shader_type: SHADER_PARALLAX,
+            ..Material::default()
+        };
+        let mut s = set("Wall", 0, "textures/dungeons/wall.dds");
+        s.textures[3] = Some("textures/dungeons/wall_p.dds".into());
+        s.apply(&mut wall);
+        assert_eq!(wall.parallax(), Some(Parallax::Offset));
+        assert_eq!(wall.height_texture(), Some("textures/dungeons/wall_p.dds"));
+    }
+
     /// Variant keys tell the model and every replacement apart.
     #[test]
     fn variant_keys_name_model_and_sets() {

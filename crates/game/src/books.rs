@@ -456,6 +456,7 @@ impl Reading {
             animation,
             time: self.pose.time,
             weight: 1.0,
+            mask: None,
         })
     }
 

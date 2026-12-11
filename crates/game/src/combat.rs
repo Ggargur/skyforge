@@ -744,6 +744,9 @@ pub struct Fighter {
     stalked: bool,
     /// It has seen its foe aim at it (this aim).
     threat_seen: bool,
+    /// The race's attack a creature swings ([`attacks::creature_attack`]);
+    /// None for a human graph's swing.
+    attack_event: Option<String>,
 }
 
 impl Fighter {
@@ -777,6 +780,7 @@ impl Fighter {
             maneuver: None,
             stalked: false,
             threat_seen: false,
+            attack_event: None,
         }
     }
 
@@ -1899,7 +1903,11 @@ impl Combat {
                     fighter.enter(Phase::Sheathing);
                     if let Some(a) = anim {
                         a.set_variable("bAttached", 0.0);
-                        a.send_event("Unequip");
+                        // A creature has no weapon to put away: out of
+                        // its combat stance.
+                        if !a.send_event("Unequip") {
+                            a.send_event("combatStanceStop");
+                        }
                     }
                 }
                 Self::finish_draw(fighter, id, &mut self.weapon_changes, None);
@@ -1960,6 +1968,14 @@ impl Combat {
                         .and_then(|g| g.left.as_ref())
                         .map(|w| f32::from(w.info.animation_type));
                     match anim {
+                        // A creature: no weapon to draw, into its combat
+                        // stance.
+                        Some(a) if a.project().event("WeapEquip").is_none() => {
+                            a.send_event("combatStanceStart");
+                            fighter.drawn = true;
+                            self.weapon_changes
+                                .push((id, Some(u8::from(fighter.ranged))));
+                        }
                         Some(a) => {
                             a.set_variable("iRightHandType", f32::from(hand));
                             // TODO(unverified): the left hand's type
@@ -2326,7 +2342,25 @@ impl Combat {
                     .map(|m| (m, fighter.pause + SWING_MAX));
             }
             if let Some(a) = anim {
-                start_swing(a, rt, id, swing, power);
+                let event = if a.project().event(swing.event(power)).is_some() {
+                    start_swing(a, rt, id, swing, power);
+                    None
+                } else {
+                    // A creature: one of its race's attacks.
+                    let list = self.race_attack_list(rt, id);
+                    let roll = self.rng.range(0.0, 1.0);
+                    let p = a.project();
+                    let pick =
+                        attacks::creature_attack(&list, |e| p.event(e).is_some(), power, roll)
+                            .map(|x| x.event.clone());
+                    if let Some(e) = &pick {
+                        a.send_event(e);
+                    }
+                    pick
+                };
+                if let Some(f) = self.fighters.get_mut(&id) {
+                    f.attack_event = event;
+                }
             }
         }
         // The meter: the most any of them notices.
@@ -2760,12 +2794,26 @@ impl Combat {
         swing: Swing,
         power: bool,
     ) -> attacks::AttackInfo {
-        let list = self
-            .race_attacks
-            .entry(attacker)
-            .or_insert_with(|| rt.race_attacks(attacker).into())
-            .clone();
-        attacks::attack_info(&list, swing.event(power), power)
+        let list = self.race_attack_list(rt, attacker);
+        // A creature's swing is the race's attack it started.
+        let event = self
+            .fighters
+            .get(&attacker)
+            .and_then(|f| f.attack_event.clone())
+            .unwrap_or_else(|| swing.event(power).to_owned());
+        attacks::attack_info(&list, &event, power)
+    }
+
+    /// `actor`'s race's attacks (kept once asked).
+    fn race_attack_list(
+        &mut self,
+        rt: &Runtime,
+        actor: GlobalFormId,
+    ) -> std::sync::Arc<[sky_world::actors::RaceAttack]> {
+        self.race_attacks
+            .entry(actor)
+            .or_insert_with(|| rt.race_attacks(actor).into())
+            .clone()
     }
 
     /// The stamina a power attack of `swing` costs: each weapon's

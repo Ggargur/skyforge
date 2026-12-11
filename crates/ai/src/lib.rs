@@ -43,7 +43,9 @@ pub mod procedure;
 pub mod rng;
 pub mod time;
 
-pub use actor::{ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame, TickStats};
+pub use actor::{
+    ActorMemory, ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame, TickStats,
+};
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};
 pub use package::{Location, Package, PackageLocation, ProcedureKind, Target, select};

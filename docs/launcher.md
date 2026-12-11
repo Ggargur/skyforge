@@ -145,7 +145,9 @@ priority. A listed mod whose folder is gone is skipped with a warning.
 2. **The top level of Data** is merged the same way. Plugins and archives
    are looked up there, ignoring case: a mod that ships `Foo.bsa` replaces
    a lower `Foo.bsa`.
-3. **Plugins:** the five official masters, then the profile's enabled
+3. **Plugins:** the five official masters, then the Creation Club plugins
+   that `Skyrim.ccc` (in the game folder, beside Data) lists and some root
+   provides, in its order, then the profile's enabled
    plugins that some root provides, in the profile's order. Masters sort
    before other plugins, as in the original game.
 4. **Archives:** the vanilla archive list (from `sResourceArchiveList` and
@@ -230,8 +232,9 @@ Mod Organizer 2 style:
   ones), type (ESM, ESP, ESL), and the mod that provides it. Plugins that
   are not loaded follow, greyed. A plugin with a missing or misordered
   master, or a header that cannot be read, is shown in the warning colour
-  on a tinted row; the tooltip says why. Drag rows to reorder; the five official masters stay
-  first and cannot be moved or disabled. Masters always load before other
+  on a tinted row; the tooltip says why. Drag rows to reorder; the five official masters
+  and the Creation Club plugins of `Skyrim.ccc` stay first and cannot be
+  moved or disabled. Masters always load before other
   plugins, as in the game, so an ESP dropped above an ESM settles below it.
 - **Conflicts** (right, second tab): for the selected mod (or `<Data>` and
   `<Overwrite>`, from the list at the top), the files it wins and loses,
@@ -300,7 +303,7 @@ for bug reports and tests.
 | `mod remove <instance> <mod> --yes` | Uninstall: delete the mod's folder and drop it from every profile |
 | `mod enable` / `mod disable <instance> <mod>` | Toggle a mod |
 | `mod order <instance> <mod> <priority>` | Move a mod; 0 is the lowest |
-| `plugins <instance>` | Load order with ESM/ESP/ESL flags, which mod provides each plugin, unloaded plugins, missing and misordered masters (exit code 2 when there are master problems) |
+| `plugins <instance>` | Load order with ESM/ESP/ESL flags (`=` loaded whatever the profile says: masters and Creation Club plugins; `*` loaded by the profile), which mod provides each plugin, unloaded plugins, missing and misordered masters (exit code 2 when there are master problems) |
 | `plugin enable` / `plugin disable <instance> <plugin>` | Toggle a plugin |
 | `plugin order <instance> <plugin> <position>` | Move a plugin in the profile's list |
 | `conflicts <instance> [--mod <m>] [--files]` | Per mod: files provided, won and lost. `--files` lists each file with the winner or the losers, and whether a loose file or which archive |
@@ -366,5 +369,3 @@ with one profile of the same name:
 - 7z and rar, FOMOD, downloads, Nexus.
 - Instance export and import, Wabbajack-style modlists.
 - Running external tools on the merged view.
-- Creation Club plugins from `Skyrim.ccc` are not loaded implicitly; the
-  game does not load them either yet.

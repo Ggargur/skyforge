@@ -10,7 +10,7 @@ name = "sky_render"
 
 [dependencies]
 sky-nif = { path = "../nif" }
-sky-dds = { path = "../dds" }
+sky-dds = { path = "../dds", features = ["decode"] }
 sky-vfs = { path = "../vfs" }
 sky-hkx = { path = "../hkx" }
 sky-tri = { path = "../tri" }

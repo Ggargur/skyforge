@@ -758,3 +758,45 @@ fn launch_passes_the_instance_options_and_extra_arguments() {
     assert_eq!(cmd.get_current_dir(), Some(i.dir()));
     assert!(describe(&cmd).starts_with("RUST_LOG=info /opt/skyforge/skyforge-viewer --instance"));
 }
+
+#[test]
+fn creation_club_plugins_load_after_the_masters_with_their_archives() {
+    let f = fixture();
+    put(&f.data, "ccFish.esm", &tes4(ESM, 0, &["Skyrim.esm"], None));
+    put(
+        &f.data,
+        "ccSurvival.esl",
+        &tes4(ESM | 0x200, 0, &["Skyrim.esm"], None),
+    );
+    bsa(&f.data, "ccFish.bsa", &[("meshes/fish.nif", b"fish bsa")]);
+    put(
+        &f.root,
+        "Game/Skyrim.ccc",
+        b"ccSurvival.esl\nccGone.esl\nccFish.esm\n",
+    );
+    let i = f.home.create("CC", &f.data).expect("create");
+    let mut p = i.profile(None).expect("profile");
+    // The profile cannot turn a Creation Club plugin off.
+    p.set_plugin_enabled("ccSurvival.esl", false);
+    p.save().expect("save");
+    let r = i.resolve(None).expect("resolve");
+    let mut want: Vec<String> = IMPLICIT_PLUGINS.iter().map(|s| (*s).to_owned()).collect();
+    want.extend(["ccSurvival.esl".into(), "ccFish.esm".into()]);
+    assert_eq!(r.implicit, want);
+    assert_eq!(r.plugins, want);
+    assert!(r.missing_plugins.is_empty());
+    let vfs = r.vfs_builder().expect("builder").build().expect("vfs");
+    assert_eq!(&*vfs.read("meshes/fish.nif").expect("fish"), b"fish bsa");
+
+    let report = plugin_report(&r, &p).expect("report");
+    let implicit: Vec<(&str, bool)> = report
+        .rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.implicit))
+        .collect();
+    assert_eq!(
+        implicit[5..],
+        [("ccSurvival.esl", true), ("ccFish.esm", true)]
+    );
+    assert!(implicit[..5].iter().all(|(_, i)| *i));
+}

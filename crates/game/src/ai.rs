@@ -1053,6 +1053,28 @@ impl AiDriver {
         self.ai.hold(reference, busy);
     }
 
+    /// Drops every cell and actor without telling the runtime (a save is
+    /// loading: the new runtime keeps the packages it restored), and
+    /// gives the AI the save's actor memories ([`Ai::restore`]): the
+    /// cells read again take them.
+    pub fn reset(&mut self, memories: Vec<sky_ai::ActorMemory>) {
+        let cells: Vec<GlobalFormId> = self.cells.keys().copied().collect();
+        for cell in cells {
+            self.drop_navmeshes(cell);
+            self.ai.furniture.remove_cell(cell);
+            self.door_use.remove_cell(cell);
+        }
+        let actors: Vec<GlobalFormId> = self.ai.actors().iter().map(|a| a.reference).collect();
+        for r in actors {
+            self.remove_actor(r);
+            self.refs.forget(r);
+        }
+        self.departed.clear();
+        self.footsteps.clear();
+        self.sleepers.clear();
+        self.ai.restore(memories);
+    }
+
     /// Stops running `reference` (it left for another space): unlike a
     /// cell unload, the runtime keeps its package.
     pub fn remove_actor(&mut self, reference: GlobalFormId) {
@@ -1286,11 +1308,14 @@ impl AiDriver {
     /// Advances the actors' graphs `dt` seconds from what the AI did:
     /// every frame near `player`, every [`FAR_ANIMATE_EVERY`] frames
     /// farther than [`FULL_ANIMATE_DISTANCE`] (the renderer keeps those
-    /// actors' last pose anyway). An actor getting up from furniture is
-    /// held by the AI until it is up ([`Animator::busy`]).
+    /// actors' last pose anyway). An actor getting onto or up from
+    /// furniture is held by the AI until its clip is over
+    /// ([`Animator::busy`]), and stands where its exit clip left it
+    /// ([`Animator::take_landing`]).
     fn animate(&mut self, dt: f32, player: Vec3, runtime: Option<&Runtime>) {
         self.animate_frame = self.animate_frame.wrapping_add(1);
         let mut held = Vec::new();
+        let mut landed = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -1317,7 +1342,16 @@ impl AiDriver {
                     let (enter, exit) = t.furniture_events(&behavior, &ask)?;
                     // A graph without the event cannot play it.
                     let p = anim.project();
-                    (p.event(&enter).is_some() && p.event(&exit).is_some()).then_some((enter, exit))
+                    let instant = t
+                        .instant_event(&behavior, &ask)
+                        .filter(|e| p.event(e).is_some());
+                    (p.event(&enter).is_some() && p.event(&exit).is_some()).then_some(
+                        crate::animation::PoseEvents {
+                            enter,
+                            exit,
+                            instant,
+                        },
+                    )
                 });
                 anim.set_pose_events(events);
             }
@@ -1343,12 +1377,21 @@ impl AiDriver {
                     }
                 }
             }
+            if let Some(at) = anim.take_landing() {
+                landed.push((a.reference, at));
+            }
             if anim.busy() != self.ai.is_held(a.reference) {
                 held.push((a.reference, anim.busy()));
             }
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        // Up from furniture whose exit clip moved it: it stands where the
+        // clip ended.
+        for (r, (feet, yaw)) in landed {
+            self.ai.teleport(r, feet);
+            self.ai.set_yaw(r, yaw);
         }
     }
 
@@ -1439,14 +1482,20 @@ impl AiDriver {
     }
 
     /// Each actor's draw key, transform and the clips its graph plays
-    /// (`None` without a graph), for `Scene::set_actor_motion`.
+    /// (`None` without a graph), for `Scene::set_actor_motion`. An actor
+    /// whose clip's root motion places it (getting on or off furniture)
+    /// is drawn there ([`Animator::placement`]).
     pub fn motions(&self) -> impl Iterator<Item = (&str, Mat4, Option<ClipMix>)> + '_ {
         self.ai.actors().iter().filter_map(|a| {
             let scale = self.scales.get(&a.reference).copied().unwrap_or(1.0);
+            let anim = self.animators.get(&a.reference);
+            let (feet, yaw) = anim
+                .and_then(Animator::placement)
+                .unwrap_or((a.feet(), a.yaw()));
             Some((
                 self.keys.get(&a.reference)?.as_str(),
-                actor_matrix(a.feet(), a.yaw(), scale),
-                self.animators.get(&a.reference).map(Animator::mix),
+                actor_matrix(feet, yaw, scale),
+                anim.map(Animator::mix),
             ))
         })
     }

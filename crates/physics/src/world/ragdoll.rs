@@ -31,7 +31,7 @@ use crate::units::HAVOK_SCALE;
 #[derive(Debug)]
 pub(super) struct Ragdoll {
     /// Each body and the skeleton node (block index) it moves.
-    bodies: Vec<(u32, RigidBodyHandle)>,
+    pub(super) bodies: Vec<(u32, RigidBodyHandle)>,
     joints: Vec<ImpulseJointHandle>,
     scale: f32,
     /// The skeleton it was made of, when made by path.
@@ -230,6 +230,10 @@ impl CollisionWorld {
                     rig: None,
                 },
             );
+            // A save's pose for it: it lies as it fell.
+            if let Some(s) = self.take_restored_ragdoll(key) {
+                self.pose_ragdoll(&s);
+            }
         }
         n
     }

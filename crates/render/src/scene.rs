@@ -35,7 +35,7 @@ use sky_vfs::{Vfs, normalize_path};
 use crate::actor::ActorRecipe;
 use crate::actor::ClipMix;
 use crate::alternate::{AlternateTextures, ShapeKey};
-use crate::anim::{PoseScratch, Rig, RigProject};
+use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
 };
@@ -299,6 +299,9 @@ fn bound_textures(m: &Material) -> Vec<String> {
         m.mask_texture(),
         m.face_tint_texture(),
         m.face_detail_texture(),
+        m.env_map().map(|(cube, _)| cube),
+        m.env_map().and_then(|(_, mask)| mask),
+        m.height_texture(),
     ]
     .into_iter()
     .flatten()
@@ -490,7 +493,11 @@ type Placed = (String, Mat4, Option<u64>, Option<Arc<str>>);
 pub struct Scene {
     models: AssetCache<LoadedModel>,
     textures: AssetCache<TextureUpload>,
-    /// Placed instances.
+    /// The renderer cannot sample BC formats: the texture loaders decode
+    /// them to RGBA8 (set from the renderer each [`update`](Self::update)).
+    decode_bc: Arc<std::sync::atomic::AtomicBool>,
+    /// Placed instances: model key, transform, emittance source, variant
+    /// key (alternate textures).
     instances: Vec<Placed>,
     /// Variants the instances draw (by variant key): their model and
     /// textures. Built once the model is resident.
@@ -608,14 +615,22 @@ impl Scene {
             RigProject::load(path, &read)
         });
         let grass = grass::GrassState::new(Arc::clone(&vfs));
+        let decode_bc = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let decode = Arc::clone(&decode_bc);
         let textures = AssetCache::new(threads, move |path: &str| {
             let bytes = vfs.read(path).map_err(|e| e.to_string())?;
             let dds = Dds::parse(&bytes).map_err(|e| e.to_string())?;
-            TextureUpload::from_dds(&dds).map_err(|e| e.to_string())
+            let up = TextureUpload::from_dds(&dds).map_err(|e| e.to_string())?;
+            if decode.load(std::sync::atomic::Ordering::Relaxed) {
+                up.decompressed().map_err(|e| e.to_string())
+            } else {
+                Ok(up)
+            }
         });
         Scene {
             models,
             textures,
+            decode_bc,
             instances: Vec::new(),
             instance_variants: HashMap::new(),
             variants_dirty: false,
@@ -1171,12 +1186,24 @@ impl Scene {
                         rig.pose(&a.skeleton, 0.0, &mut self.scratch, &mut self.world)
                     }
                     (Some(rig), Some(m)) => {
-                        let mut layers = [(&*self.empty_clip, 0.0, 0.0); MAX_CLIPS];
+                        let mut layers = [Layer {
+                            clip: &self.empty_clip,
+                            time: 0.0,
+                            weight: 0.0,
+                            bones: None,
+                        }; MAX_CLIPS];
                         let mut n = 0;
                         for c in m.clips() {
                             match a.clips.get(&c.animation) {
                                 Some(clip) => {
-                                    layers[n] = (&**clip, c.time, c.weight);
+                                    layers[n] = Layer {
+                                        clip,
+                                        time: c.time,
+                                        weight: c.weight,
+                                        bones: c.mask.and_then(|k| {
+                                            Some(a.project.as_ref()?.project.bone_weights(k))
+                                        }),
+                                    };
                                     n += 1;
                                 }
                                 None => missing.push((index, c.animation)),
@@ -1308,6 +1335,8 @@ impl Scene {
     /// the GPU budget. Returns the number of assets made resident.
     pub fn update(&mut self, r: &mut Renderer, upload_budget: usize) -> usize {
         self.frame += 1;
+        self.decode_bc
+            .store(!r.bc_supported, std::sync::atomic::Ordering::Relaxed);
         self.forget_unused_rigs();
         self.ready_models.extend(self.models.poll());
         self.ready_textures.extend(self.textures.poll());
@@ -2230,5 +2259,22 @@ mod tests {
         assert_eq!(bound_textures(&m), ["textures/d.dds"]);
         m.glow_map = true;
         assert_eq!(bound_textures(&m), ["textures/d.dds", "textures/g.dds"]);
+    }
+
+    #[test]
+    fn environment_and_height_maps_are_bound_by_their_shader_types() {
+        let mut m = Material::default();
+        m.textures.diffuse = Some("textures/d.dds".into());
+        m.textures.height = Some("textures/h.dds".into());
+        m.textures.envmap = Some("textures/cube.dds".into());
+        m.textures.env_mask = Some("textures/m.dds".into());
+        assert_eq!(bound_textures(&m), ["textures/d.dds"]);
+        m.shader_type = crate::material::SHADER_ENVMAP;
+        assert_eq!(
+            bound_textures(&m),
+            ["textures/d.dds", "textures/cube.dds", "textures/m.dds"]
+        );
+        m.shader_type = crate::material::SHADER_PARALLAX;
+        assert_eq!(bound_textures(&m), ["textures/d.dds", "textures/h.dds"]);
     }
 }

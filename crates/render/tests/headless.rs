@@ -452,3 +452,40 @@ fn alternate_textures_retexture_the_shape_they_name() {
     );
     assert_eq!(plain, stray, "an entry naming no shape changes nothing");
 }
+
+/// Issue #17: vanilla steel weapons are `EnvironmentMap` shapes
+/// (`shinydull_e` masked by `_m`): the reflection shows on the blade, and
+/// goes when the cube map is taken away.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn steel_weapons_reflect_their_cube_map() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    scene.add_instances(vec![Instance {
+        actor: None,
+        alternate: None,
+        model: "meshes/weapons/steel/steelgreatsword.nif".into(),
+        transform: Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2),
+        emittance: None,
+    }]);
+    stream(&mut scene, &mut renderer, "steelgreatsword");
+    let (shiny, _) = draw(&gpu, &mut renderer, &scene, 256, "steelgreatsword_env");
+    assert!(renderer.remove_texture("textures/cubemaps/shinydull_e.dds"));
+    renderer.invalidate_materials((0..4096).map(sky_render::batch::MaterialId));
+    let (dull, _) = draw(&gpu, &mut renderer, &scene, 256, "steelgreatsword_noenv");
+    let (mut changed, mut brighter) = (0, 0);
+    for (a, b) in shiny.as_chunks::<4>().0.iter().zip(dull.as_chunks::<4>().0) {
+        let (sa, sb): (u32, u32) = (
+            a[..3].iter().map(|&c| u32::from(c)).sum(),
+            b[..3].iter().map(|&c| u32::from(c)).sum(),
+        );
+        if sa.abs_diff(sb) > 6 {
+            changed += 1;
+            brighter += usize::from(sa > sb);
+        }
+    }
+    println!("{changed} pixels changed, {brighter} brighter with the reflection");
+    assert!(changed > 200, "the cube map barely shows: {changed} pixels");
+    assert!(brighter * 10 >= changed * 9, "reflections only add light");
+}

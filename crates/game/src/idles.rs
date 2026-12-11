@@ -282,11 +282,37 @@ impl IdleTree {
             target: Some(ask.furniture),
         };
         let pick = |sitting: i32| {
-            let mut q = FurnitureQueries { ask, sitting };
+            let mut q = FurnitureQueries {
+                ask,
+                sitting,
+                quick: false,
+            };
             self.pick(root, behavior, who, &mut q)
                 .map(|n| n.event.clone())
         };
         Some((pick(2)?, pick(4)?))
+    }
+
+    /// The event that puts an actor of `behavior` onto the marker at once
+    /// (`IsEnteringInteractionQuick`: it loads already there), when the
+    /// tree has one other than the plain enter.
+    pub fn instant_event(&self, behavior: &str, ask: &FurnitureAsk) -> Option<String> {
+        let root = self.action("ActionActivate")?;
+        let who = Subjects {
+            subject: Some(ask.actor),
+            target: Some(ask.furniture),
+        };
+        let pick = |quick: bool| {
+            let mut q = FurnitureQueries {
+                ask,
+                sitting: 2,
+                quick,
+            };
+            self.pick(root, behavior, who, &mut q)
+                .map(|n| n.event.clone())
+        };
+        let instant = pick(true)?;
+        (Some(&instant) != pick(false).as_ref()).then_some(instant)
     }
 }
 
@@ -309,6 +335,8 @@ pub struct FurnitureAsk {
 struct FurnitureQueries<'a> {
     ask: &'a FurnitureAsk,
     sitting: i32,
+    /// Entering at once (`IsEnteringInteractionQuick`).
+    quick: bool,
 }
 
 impl Queries for FurnitureQueries<'_> {
@@ -324,7 +352,7 @@ impl Queries for FurnitureQueries<'_> {
                 anim_type: self.ask.anim_type,
                 entry_type: u32::from(self.ask.entry) << sky_records::idle::ENTRY_TYPE_SHIFT,
                 sitting: self.sitting,
-                quick: false,
+                quick: self.quick,
             }
         } else {
             FurnitureUse::default()
@@ -468,7 +496,7 @@ mod tests {
                     vec![has(SPECIAL, 0.0), sitting(2.0)],
                 ),
                 g(0x210),
-                Some(g(0x220)),
+                Some(g(0x225)),
             ),
             (
                 node(
@@ -491,6 +519,19 @@ mod tests {
                 ),
                 g(0x230),
                 None,
+            ),
+            // Entering at once: before the walk-up enter, as vanilla's
+            // `EnterChairInstant`.
+            (
+                node(
+                    0x225,
+                    "EnterChairInstant",
+                    "IdleChairEnterInstant",
+                    "",
+                    vec![cond(631, sky_conditions::Param::None, 1.0, false)],
+                ),
+                g(0x210),
+                Some(g(0x220)),
             ),
             (
                 node(
@@ -613,6 +654,23 @@ mod tests {
         let ids: Vec<GlobalFormId> = t.children(p).map(|k| k.id).collect();
         assert_eq!(ids, (0..count).map(|k| g(0x100 + k)).collect::<Vec<_>>());
         assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    }
+
+    #[test]
+    fn an_actor_entering_at_once_gets_the_instant_idle() {
+        let t = tree();
+        let human = behavior_key(HUMAN);
+        assert_eq!(
+            t.instant_event(&human, &ask(vec![], 8)),
+            Some("IdleChairEnterInstant".into())
+        );
+        // Not entering at once: the plain enter, as before.
+        assert_eq!(
+            t.furniture_events(&human, &ask(vec![], 8)),
+            Some(("IdleChairLeftEnter".into(), "IdleChairFrontExit".into()))
+        );
+        // A counter has no instant idle of its own here.
+        assert_eq!(t.instant_event(&human, &ask(vec![g(COUNTER)], 2)), None);
     }
 
     #[test]

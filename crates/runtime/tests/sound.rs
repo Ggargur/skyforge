@@ -213,3 +213,56 @@ fn natives_on_the_wrong_form_type_are_errors() {
     assert!(rt.take_sound_requests().is_empty());
     assert!(summarize_log(&log.entries()).errors > 0);
 }
+
+#[test]
+fn a_restored_wait_listed_twice_plays_once_and_the_plays_stay_within_the_cap() {
+    let (mut rt, _log) = booted();
+    rt.vm_mut()
+        .call_method(obj(own(SOUND), "Sound"), "PlayAndWait", vec![marker()]);
+    rt.run_ops(1_000_000);
+    let mut snap = rt.snapshot();
+    assert_eq!(snap.sound_waiting.len(), 1);
+    let (instance, stack) = snap.sound_waiting[0];
+    let play = snap.sound_plays[0];
+    // A (hostile) save: the one wait listed twice, and more waited-on
+    // plays than the host takes requests for.
+    snap.sound_waiting.push((instance, stack));
+    for i in 1..=sky_runtime::MAX_SOUND_REQUESTS as i32 + 8 {
+        snap.sound_waiting.push((instance + i, stack));
+        snap.sound_plays.push(sky_runtime::SoundPlay {
+            instance: instance + i,
+            ..play
+        });
+    }
+    rt.take_sound_requests();
+    rt.restore(&snap);
+    let reqs = rt.take_sound_requests();
+    assert!(
+        reqs.len() <= sky_runtime::MAX_SOUND_REQUESTS,
+        "{}",
+        reqs.len()
+    );
+    let firsts = reqs
+        .iter()
+        .filter(|r| matches!(r, SoundRequest::Play { instance: i, .. } if *i == instance))
+        .count();
+    assert!(firsts <= 1, "instance {instance} played {firsts} times");
+}
+
+#[test]
+fn a_restored_wait_plays_its_sound_once() {
+    let (mut rt, _log) = booted();
+    rt.vm_mut()
+        .call_method(obj(own(SOUND), "Sound"), "PlayAndWait", vec![marker()]);
+    rt.run_ops(1_000_000);
+    let mut snap = rt.snapshot();
+    let w = snap.sound_waiting[0];
+    snap.sound_waiting.push(w);
+    rt.take_sound_requests();
+    rt.restore(&snap);
+    let reqs = rt.take_sound_requests();
+    let [SoundRequest::Play { instance, .. }] = reqs.as_slice() else {
+        panic!("{reqs:?}")
+    };
+    assert_eq!(*instance, w.0);
+}

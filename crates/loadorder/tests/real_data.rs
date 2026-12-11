@@ -25,7 +25,7 @@ fn real_data_masters_all_resolve() {
         listed.push(info.name.clone());
         infos.push(info);
     }
-    let ccc = std::fs::read_to_string(dir.join("Skyrim.ccc")).ok();
+    let ccc = read_ccc(&dir);
     let exists = |n: &str| infos.iter().any(|i| i.name.eq_ignore_ascii_case(n));
     let implicit = implicit_plugins(ccc.as_deref(), exists);
     let order = merge_order(&implicit, &listed);

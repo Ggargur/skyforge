@@ -40,10 +40,11 @@
 //! again, which sends `OnCellAttach`/`OnLoad` as on any load. Every
 //! restored reference is reported by [`Runtime::take_changed_references`]
 //! and [`Runtime::take_open_changes`] so the host shows it as saved. A
-//! `PlayAndWait` returns true at the next [`Runtime::take_sound_requests`]
-//! (the sound does not play on after a load).
+//! `PlayAndWait` plays its sound again from the start and returns when it
+//! ends; one whose play the snapshot lacks (a save from before plays were
+//! kept) returns true at the next [`Runtime::take_sound_requests`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, RestoreReport, StackId, VmSnapshot};
@@ -202,6 +203,9 @@ pub struct RuntimeSnapshot {
     pub next_sound_instance: i32,
     /// `PlayAndWait` stacks by sound instance.
     pub sound_waiting: Vec<(i32, u64)>,
+    /// What the waited-on instances play, by instance: a load plays them
+    /// again (a save without them has each wait return at once).
+    pub sound_plays: Vec<crate::sound::SoundPlay>,
     pub timers: Vec<TimerSnapshot>,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -317,31 +321,39 @@ impl RefSnapshot {
 /// every created one, in id order. Compared with the record as first
 /// decoded (`State::ref_baseline`), so nothing is decoded again.
 fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
-    let mut ids: Vec<GlobalFormId> = st
-        .refs
-        .iter()
-        .filter(|(_, r)| r.is_some())
-        .map(|(&k, _)| k)
-        .collect();
-    ids.sort_unstable();
-    let mut out = Vec::new();
-    for id in ids {
-        let always = id == st.player || id.plugin_index() == CREATED_PLUGIN;
-        let differs = always
-            || match st.ref_baseline.get(&id) {
-                Some(base) => st.refs.get(&id).is_some_and(|r| r.as_ref() != Some(base)),
-                None => {
-                    let fresh = st.load_ref(id);
-                    st.refs
-                        .get(&id)
-                        .is_some_and(|r| fresh.as_ref() != r.as_ref())
-                }
-            };
-        if differs && let Some(Some(r)) = st.refs.get(&id) {
-            out.push(RefSnapshot::of(id, r));
+    // One pass over every cached reference (tens of thousands in a town):
+    // only those that changed are sorted.
+    let mut ids = Vec::new();
+    let mut unknown = Vec::new();
+    for (&id, r) in &st.refs {
+        let Some(r) = r else { continue };
+        if id == st.player || id.plugin_index() == CREATED_PLUGIN {
+            ids.push(id);
+            continue;
+        }
+        match st.ref_baseline.get(&id) {
+            Some(base) if r != base => ids.push(id),
+            Some(_) => {}
+            None => unknown.push(id),
         }
     }
-    out
+    for id in unknown {
+        let fresh = st.load_ref(id);
+        if st
+            .refs
+            .get(&id)
+            .is_some_and(|r| fresh.as_ref() != r.as_ref())
+        {
+            ids.push(id);
+        }
+    }
+    ids.sort_unstable();
+    ids.into_iter()
+        .filter_map(|id| match st.refs.get(&id) {
+            Some(Some(r)) => Some(RefSnapshot::of(id, r)),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Runtime {
@@ -376,13 +388,6 @@ impl Runtime {
         let teleports = teleports.iter().copied().collect();
         let mut guard = lock(shared);
         let refs = changed_refs(&mut guard);
-        // The perks each actor has from its records: only the changes
-        // against them are saved.
-        let ids: Vec<GlobalFormId> = guard.actors.states.keys().copied().collect();
-        let base_perks: HashMap<GlobalFormId, Vec<GlobalFormId>> = ids
-            .into_iter()
-            .map(|id| (id, guard.base_perks(id)))
-            .collect();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -516,6 +521,7 @@ impl Runtime {
             // Requests the host has not taken yet are not replayed.
             requests: _,
             waiting,
+            plays,
             dropped_plays: _,
             dropped: _,
         } = sounds;
@@ -598,6 +604,12 @@ impl Runtime {
             .collect();
         let mut sound_waiting: Vec<_> = waiting.iter().map(|(&i, s)| (i, s.0)).collect();
         sound_waiting.sort_unstable();
+        let mut sound_plays: Vec<_> = plays
+            .values()
+            .filter(|p| waiting.contains_key(&p.instance))
+            .copied()
+            .collect();
+        sound_plays.sort_unstable_by_key(|p| p.instance);
         let timers = timers
             .iter()
             .map(|t| {
@@ -625,8 +637,10 @@ impl Runtime {
                     factions,
                     spells,
                     perks,
+                    base_perks,
                 } = a;
-                let base = base_perks.get(&id).map_or(&[][..], Vec::as_slice);
+                // Only the changes against the records' perks are saved.
+                let base = &base_perks[..];
                 ActorSnapshot {
                     id,
                     factions: factions.iter().map(|(&f, &r)| (f, r)).collect(),
@@ -714,6 +728,7 @@ impl Runtime {
             rng: *rng,
             next_sound_instance: *next_instance,
             sound_waiting,
+            sound_plays,
             timers,
             clock_real: *clock_real,
             clock_game: *clock_game,
@@ -847,7 +862,41 @@ impl Runtime {
             .iter()
             .map(|&(i, s)| (i, StackId(s)))
             .collect();
-        st.sounds.dropped_plays = snap.sound_waiting.iter().map(|w| w.0).collect();
+        // A waited-on sound plays again from its start; one whose play is
+        // unknown (a save from before plays were kept) returns at once.
+        // Looked up by instance, so restoring stays linear however many
+        // waits a (hostile) save lists; the first play of an instance wins.
+        st.sounds.plays.clear();
+        st.sounds.dropped_plays.clear();
+        let mut saved_plays: HashMap<i32, crate::sound::SoundPlay> =
+            HashMap::with_capacity(snap.sound_plays.len());
+        for p in &snap.sound_plays {
+            saved_plays.entry(p.instance).or_insert(*p);
+        }
+        // An instance listed twice is taken once; the requests stay within
+        // the cap like any others (a play pushed out is dropped, so its
+        // wait returns).
+        let mut seen = HashSet::with_capacity(snap.sound_waiting.len());
+        for &(instance, _) in &snap.sound_waiting {
+            if !seen.insert(instance) {
+                continue;
+            }
+            let play = saved_plays
+                .get(&instance)
+                .copied()
+                .filter(|p| st.form_type(p.sound) == "Sound");
+            match play {
+                Some(p) => {
+                    st.sounds.plays.insert(instance, p);
+                    st.sounds.push(crate::SoundRequest::Play {
+                        instance,
+                        sound: p.sound,
+                        source: p.source,
+                    });
+                }
+                None => st.sounds.dropped_plays.push(instance),
+            }
+        }
         st.timers = snap
             .timers
             .iter()
@@ -886,9 +935,10 @@ impl Runtime {
             .actors
             .iter()
             .map(|a| {
-                let mut perks: Vec<GlobalFormId> = st
-                    .base_perks(a.id)
-                    .into_iter()
+                let base_perks = st.base_perks(a.id);
+                let mut perks: Vec<GlobalFormId> = base_perks
+                    .iter()
+                    .copied()
                     .filter(|p| !a.removed_perks.contains(p))
                     .collect();
                 for &p in &a.perks {
@@ -902,6 +952,7 @@ impl Runtime {
                         factions: a.factions.iter().copied().collect(),
                         spells: a.spells.iter().copied().collect::<BTreeSet<_>>(),
                         perks,
+                        base_perks: base_perks.into(),
                     },
                 )
             })

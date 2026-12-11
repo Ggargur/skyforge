@@ -646,6 +646,36 @@ impl LiveAi {
         })
     }
 
+    /// What each running actor's AI is doing, for a save (see
+    /// [`sky_ai::ActorMemory`]).
+    pub fn memories(&self) -> Vec<sky_ai::ActorMemory> {
+        self.driver.ai.memories()
+    }
+
+    /// A save was loaded: everything the AI knew of the game left behind
+    /// goes (cells, actors, who is away, trips and waits), so the cells
+    /// shown are read again over the new runtime, and each actor takes
+    /// what it was doing in the save (`memories`) as it is added.
+    pub fn loaded(&mut self, memories: Vec<sky_ai::ActorMemory>) {
+        self.driver.reset(memories);
+        self.held.clear();
+        self.active.clear();
+        self.pending.clear();
+        self.cell_actors.clear();
+        self.known.clear();
+        self.away.clear();
+        self.visiting.clear();
+        self.written.clear();
+        self.ways_for = None;
+        self.toward_for = None;
+        self.cursor = None;
+        self.dirty = true;
+        self.leave_waits.clear();
+        self.arrive_waits.clear();
+        self.trips.clear();
+        self.detours.clear();
+    }
+
     /// Has `host` hold back the actors of the cells that load until the
     /// AI placed them (call before cells load; [`LiveAi::update`] does it
     /// too).
