@@ -117,10 +117,12 @@ Havok bones drive the NIF nodes of the same name. Actors farther than 4096
 units from the camera keep their last pose, and only re-posed palette ranges
 are uploaded.
 
-Not done (#88): root motion for locomotion and attacks, animation events to
-scripts, graph modifiers (the damped variables such as `TurnDeltaDamped`
-stay at 0), additive layers, and flying (dragons, the chaurus hunter). The
-walk/run switch is by speed, not by the AI's running state.
+Not done (#88, #189): root motion for locomotion and attacks, animation events
+to scripts, graph modifiers (the damped variables such as `TurnDeltaDamped`
+stay at 0), additive layers, and flying (dragons, the chaurus hunter).
+Floaters such as the storm atronach and the seeker have no walk clips and
+move in their idle. The walk/run switch is by speed, not by the AI's running
+state.
 
 ## Weapons
 
