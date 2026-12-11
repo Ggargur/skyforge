@@ -50,6 +50,11 @@
 //! scripts' sounds, heard from the camera. `--no-audio` mixes without a
 //! sound device (as when none opens); the exit report has its cost.
 
+/// The system allocator, counting each thread's allocations: the heap
+/// cap of mods' menus needs it (`sky_ui::heap`).
+#[global_allocator]
+static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -263,13 +268,12 @@ struct Args {
     /// notifications or message boxes (they are logged instead).
     #[arg(long)]
     no_ui: bool,
-    /// Use the menus mods replace (`Interface/*.swf` from loose files or
-    /// mod archives). Off by default: some rely on Scaleform behaviour the
-    /// player lacks and can hang or exhaust memory, so the base game's
-    /// menus run instead. A mod's menu that fails to load or whose script
-    /// runs into the time limit falls back to the base game's.
+    /// Run the base game's menus even where a mod replaces them
+    /// (`Interface/*.swf` from loose files or mod archives). By default a
+    /// mod's menu runs, under a script budget: one that fails to load or
+    /// whose script runs past the budget falls back to the base game's.
     #[arg(long)]
-    modded_menus: bool,
+    no_modded_menus: bool,
     /// Show a message box with this text once the menus are up (for smoke
     /// runs of the message box and its input).
     #[arg(long)]
@@ -697,6 +701,8 @@ struct App {
     scripts: Option<ScriptState>,
     /// The game clock (the sky's while in a worldspace with one).
     clock: SkyClock,
+    /// Emittance sources of the placed references, resolved.
+    emitters: sky_game::emittance::Emitters,
     /// Seconds of frame time so far: drives actor animation.
     anim_clock: f64,
     /// When the activate key was pressed, until handled.
@@ -2764,6 +2770,22 @@ impl App {
             Some(s) => s,
             None => &mut self.placeholder,
         };
+        // External emittance follows the clock under the climate's timing
+        // (Tamriel's indoors and without a sky).
+        if let Some(world) = &self.world {
+            let timing = self
+                .sky
+                .as_ref()
+                .map_or_else(Default::default, |s| s.data().timing);
+            let weights = timing.weights(self.clock.hour);
+            let sources = scene.emittance_sources();
+            for (source, color) in
+                self.emitters
+                    .colors(&sources, |id| world.emittance(id), &weights)
+            {
+                scene.set_emittance(source, color);
+            }
+        }
 
         gfx.renderer
             .set_water_time(self.started.elapsed().as_secs_f32());
@@ -3178,6 +3200,7 @@ impl App {
                         scale: 1.0,
                     },
                     actor: None,
+                    emittance: None,
                 });
             shown.push((r, base, draw, p.position));
         }
@@ -3415,6 +3438,7 @@ impl App {
                 model: BOOK_KEY.to_owned(),
                 transform: at,
                 actor: Some(Arc::new(reading.recipe())),
+                emittance: None,
             }]);
         }
         self.reading = Some(reading);
@@ -3903,6 +3927,13 @@ impl App {
             // opened are let go.
             self.input = MoveInput::default();
             self.looking = false;
+        } else {
+            // Keys the menu did not use, still held as it closed, are
+            // the game's again (as held: no one-off action fires).
+            let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
+            for code in self.keys.resume(false) {
+                let _ = apply_key(&mut self.input, code, true, true, walking);
+            }
         }
     }
 
@@ -4414,11 +4445,7 @@ fn main() -> Result<()> {
     let mut instances: Vec<Instance> = args
         .mesh
         .iter()
-        .map(|m| Instance {
-            actor: None,
-            model: m.clone(),
-            transform: Mat4::IDENTITY,
-        })
+        .map(|m| Instance::new(m.clone(), Mat4::IDENTITY))
         .collect();
     if let Some(path) = &args.instances {
         let text =
@@ -4533,6 +4560,7 @@ fn main() -> Result<()> {
             started,
         }),
         clock: SkyClock::new(args.hour, args.time_scale),
+        emitters: sky_game::emittance::Emitters::default(),
         anim_clock: 0.0,
         activate: None,
         acts: Vec::new(),
@@ -4651,7 +4679,8 @@ fn main() -> Result<()> {
         ui: None,
         ui_on: !args.no_ui,
         ui_options: UiOptions {
-            modded_menus: args.modded_menus,
+            modded_menus: !args.no_modded_menus,
+            ..UiOptions::default()
         },
         data_dir,
         ui_message: args.ui_message,

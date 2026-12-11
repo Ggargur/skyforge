@@ -59,7 +59,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | System | Done | Open |
 |---|---|---|
 | Audio | Decoders, mixer, reverb, ambience, weather, music with combat and conditions, footsteps by ground material | Speaker matrices, HRTF, lip sync (#163) |
-| UI | HUD, notifications, message boxes, dialogue, inventory, container and barter menus, interface translations | Every other menu; modded menus by default (#117) |
+| UI | HUD, notifications, message boxes, dialogue, inventory, container and barter menus, interface translations, mods' menus by default under a script budget | Every other menu; CLIK keys and `Message.Show` answers (#177) |
 | Saves | Own format, quicksave, autosave; AI procedures, physics, ragdolls and waiting sounds restored; 1 ms load swap | Reading the original's `.ess` (#183), VM snapshot cost and other gaps (#184) |
 
 ## 6. Optimiser and SKSE
@@ -77,8 +77,9 @@ into Data: the game mounts the instance's merged view directly.
 
 | Done | Open |
 |---|---|
-| Instances, profiles, versioned on-disk format, portable mode | GUI (#162 part 2) |
+| Instances, profiles, versioned on-disk format, portable mode | Separators, categories, instance groups and icons (#162) |
 | Mod folders and zip installs, mod and plugin order, Overwrite | 7z and rar, FOMOD installers (#162 part 3) |
+| Window (egui): instance list, mod and plugin panes with drag-and-drop, conflict view, installs, live game log | |
 | Conflicts from the same providers list as the game's VFS | Downloads, Nexus, `nxm://` (#162 part 4) |
 | `skyforge-viewer --instance`, `launch` | Instance export and import, modlists (#162 part 5) |
 | MO2 profile import (`modlist.txt`, `plugins.txt`) | External tools on the merged view (#162 part 6) |

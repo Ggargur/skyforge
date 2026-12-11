@@ -304,6 +304,7 @@ fn drawn_actor() -> CellRef {
                 ..Transform::default()
             },
             actor: Some(Arc::new(ActorRecipe::default())),
+            emittance: None,
         }),
         light: None,
         enable_parent: None,

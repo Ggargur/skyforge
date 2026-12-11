@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use sky_launcher::{
     Error, Home, InstallOptions, Instance, Mo2Options, Origin, Result, add_to_profiles, conflicts,
-    describe, import_mo2, install, launch_command, plugin_report, viewer_program,
+    describe, game_command, import_mo2, install, plugin_report, uninstall,
 };
 use sky_loadorder::Issue;
 
@@ -43,15 +43,24 @@ fn absolute_path(p: PathBuf, keep_bare: bool) -> PathBuf {
 #[derive(Parser, Debug)]
 #[command(
     name = "skyforge-launcher",
-    about = "Skyforge instances, profiles and mods"
+    about = "Skyforge instances, profiles and mods",
+    long_about = "Skyforge instances, profiles and mods. Without a command it opens the \
+                  launcher window (when built with the `gui` feature)."
 )]
 struct Cli {
     /// Launcher data folder (default: $SKYFORGE_LAUNCHER_HOME, portable
     /// mode, or the per-user data folder).
     #[arg(long, global = true)]
     home: Option<PathBuf>,
+    /// Open the window on this instance (name or folder) instead of the
+    /// instance list.
+    #[arg(long, value_name = "INSTANCE")]
+    open: Option<String>,
+    /// Save the window as a PNG once it has settled, then close it.
+    #[arg(long, value_name = "FILE")]
+    screenshot: Option<PathBuf>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -211,6 +220,14 @@ enum ModCmd {
         #[arg(long)]
         ignore_fomod: bool,
     },
+    /// Uninstall a mod: delete its folder and drop it from every profile.
+    Remove {
+        instance: String,
+        name: String,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Enable a mod.
     Enable {
         instance: String,
@@ -270,13 +287,47 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match run(&home, cli.cmd) {
+    let Some(cmd) = cli.cmd else {
+        return window(home, cli.open, cli.screenshot);
+    };
+    if cli.open.is_some() || cli.screenshot.is_some() {
+        eprintln!("error: --open and --screenshot are for the window; leave out the command");
+        return ExitCode::from(2);
+    }
+    match run(&home, cmd) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Opens the launcher window.
+#[cfg(feature = "gui")]
+fn window(home: Home, open: Option<String>, screenshot: Option<PathBuf>) -> ExitCode {
+    let screenshot = screenshot.map(|p| absolute_path(p, false));
+    let options = sky_launcher::gui::GuiOptions {
+        home,
+        open,
+        screenshot,
+    };
+    match sky_launcher::gui::run(options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: the launcher window failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Without the window, no command is a usage error.
+#[cfg(not(feature = "gui"))]
+fn window(_home: Home, _open: Option<String>, _screenshot: Option<PathBuf>) -> ExitCode {
+    use clap::CommandFactory as _;
+    let _ = Cli::command().print_help();
+    eprintln!("\nerror: this launcher was built without the window; give a command");
+    ExitCode::from(2)
 }
 
 fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
@@ -402,11 +453,8 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
             for m in &r.missing_plugins {
                 eprintln!("warning: enabled plugin {m} is in no enabled mod or Data");
             }
-            let here = std::env::current_exe()
-                .ok()
-                .and_then(|e| e.parent().map(PathBuf::from));
-            let program = absolute_path(viewer_program(&i, here.as_deref()), true);
-            let mut cmd = launch_command(&i, p.name(), &program, &extra);
+            let mut cmd = game_command(&i, p.name(), &extra);
+            let program = PathBuf::from(cmd.get_program());
             if dry_run {
                 out!("{}", describe(&cmd));
                 return Ok(ExitCode::SUCCESS);
@@ -535,10 +583,10 @@ fn instance_cmd(home: &Home, cmd: InstanceCmd) -> Result<()> {
             }
             c.launch.args.extend(args);
             for kv in env {
-                let Some((k, v)) = kv.split_once('=') else {
+                let Some((k, v)) = sky_launcher::config::parse_env(&kv) else {
                     return Err(Error::Usage(format!("--env {kv:?} is not KEY=VALUE")));
                 };
-                c.launch.env.insert(k.to_owned(), v.to_owned());
+                c.launch.env.insert(k, v);
             }
             for k in unset_env {
                 c.launch.env.remove(&k);
@@ -606,6 +654,19 @@ fn mod_cmd(home: &Home, cmd: ModCmd) -> Result<()> {
                     installed.plugins.join(", ")
                 }
             );
+        }
+        ModCmd::Remove {
+            instance,
+            name,
+            yes,
+        } => {
+            if !yes {
+                return Err(Error::Usage(format!(
+                    "removing {name} deletes its folder; pass --yes to confirm"
+                )));
+            }
+            uninstall(&home.find(&instance)?, &name)?;
+            out!("removed {name}");
         }
         ModCmd::Enable {
             instance,

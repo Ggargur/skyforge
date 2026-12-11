@@ -900,6 +900,7 @@ mod tests {
             actor: None,
             model: "meshes/a.nif".into(),
             transform: xf,
+            emittance: None,
         };
         {
             let mut sink = PhysicsSink {
@@ -934,13 +935,16 @@ mod tests {
             world: Some(&mut world),
         }
         .set_prefetch(
-            vec!["meshes/a.nif".into(), trigger],
+            vec!["meshes/a.nif".into(), trigger.clone()],
             vec!["textures/a.dds".into()],
         );
         assert_eq!(scene.prefetch.0, vec!["meshes/a.nif".to_owned()]);
         assert_eq!(scene.prefetch.1, vec!["textures/a.dds".to_owned()]);
         let s = world.stats();
         assert_eq!(s.models_ready + s.models_pending + s.model_failures, 2);
+        assert!(world.knows_model(&trigger), "the trigger box is built");
+        assert!(world.knows_model("meshes/a.nif"));
+        assert!(!world.knows_model("meshes/b.nif"));
         // Without a collision world as well.
         let mut scene = RecordingScene::default();
         PhysicsSink {
@@ -1022,6 +1026,7 @@ mod tests {
                 actor: None,
                 model: "meshes/clutter.nif".into(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+                emittance: None,
             },
         )
     }
@@ -1038,6 +1043,7 @@ mod tests {
                 dead,
                 ..Default::default()
             })),
+            emittance: None,
         }
     }
 
@@ -1205,6 +1211,7 @@ mod tests {
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
+            emittance: None,
         };
         PhysicsSink {
             scene: &mut scene,
@@ -1240,6 +1247,7 @@ mod tests {
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
+            emittance: None,
         };
         let mut sink = PhysicsSink {
             scene: &mut scene,

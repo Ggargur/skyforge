@@ -320,6 +320,10 @@ pub struct Placed<'a> {
     /// `XCNT`: how many items the reference stands for (a pile of
     /// arrows).
     pub item_count: Option<i32>,
+    /// `XEMI`: where the reference's external emittance comes from, a
+    /// `LIGH` (its colour) or a `REGN` (its weather's Effect Lighting
+    /// colour by time of day). CK wiki "Reference", Emittance.
+    pub emittance: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -374,6 +378,7 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
             }
             b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
             b"XCNT" => v.item_count = Some(parse(d, |c| c.i32())?),
+            b"XEMI" => v.emittance = Some(parse(d, |c| c.form())?),
             b"XLRL" => v.location_reference = Some(parse(d, |c| c.form())?),
             b"XLKR" => {
                 check_size(d, &[4, 8])?;

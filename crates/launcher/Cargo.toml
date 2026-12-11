@@ -23,8 +23,29 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Gives zip's deflate the workspace's zlib-rs backend.
 flate2 = { workspace = true }
 clap = { version = "4", features = ["derive"] }
+# The GUI (the `gui` feature, on by default). eframe 0.38 renders with
+# wgpu 30 and runs on winit 0.30, the versions sky-render and sky-game use,
+# so the workspace builds one copy of each. MIT OR Apache-2.0.
+# Some of their small dependencies do come in two versions (known, they
+# only cost compile time): smithay-client-toolkit 0.19 (winit) and 0.20
+# (the clipboard), with calloop and calloop-wayland-source; pollster 0.4
+# (rfd and the workspace) and 1.0 (eframe); foldhash; objc2-app-kit.
+eframe = { version = "0.38", optional = true, default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "clipboard"] }
+# Native file dialogs (the XDG portal on Linux). MIT.
+rfd = { version = "0.17", optional = true }
+# Writes `--screenshot` PNGs. MIT OR Apache-2.0.
+png = { version = "0.18", optional = true }
+
+[features]
+default = ["gui"]
+# The egui window `skyforge-launcher` opens when started without a command.
+# Build with `--no-default-features` for a command-line-only launcher.
+gui = ["dep:eframe", "dep:rfd", "dep:png"]
 
 [dev-dependencies]
 sky-bsa = { path = "../bsa", features = ["writer"] }
 sky-esp = { path = "../esp", features = ["testutil"] }
 tempfile = "3"
+# Headless egui test harness; `wgpu` renders the ignored screenshot test
+# (no snapshot comparison). MIT OR Apache-2.0.
+egui_kittest = { version = "0.38", features = ["wgpu"] }

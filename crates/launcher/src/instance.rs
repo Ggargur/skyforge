@@ -106,6 +106,12 @@ impl Instance {
         self.under(self.config.overwrite_dir.as_ref(), "overwrite")
     }
 
+    /// Where the launcher keeps the logs of runs: `logs/` in the
+    /// instance folder.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.dir.join("logs")
+    }
+
     fn profiles_dir(&self) -> PathBuf {
         self.dir.join("profiles")
     }
@@ -305,6 +311,27 @@ impl Profile {
                 enabled,
             }),
         }
+    }
+
+    /// Moves plugin `name` just before plugin `before` in the profile's
+    /// list, or to the end when `before` is `None` or not listed. A plugin
+    /// the profile does not list yet is added, disabled. Dropping a plugin
+    /// in a list view maps to this.
+    pub fn place_plugin(&mut self, name: &str, before: Option<&str>) {
+        if before.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
+            return;
+        }
+        let entry = match self.plugin_index(name) {
+            Some(i) => self.config.plugins.remove(i),
+            None => PluginEntry {
+                name: name.to_owned(),
+                enabled: false,
+            },
+        };
+        let at = before
+            .and_then(|b| self.plugin_index(b))
+            .unwrap_or(self.config.plugins.len());
+        self.config.plugins.insert(at, entry);
     }
 
     /// Moves plugin `name` to `position` in the profile's list (0 is

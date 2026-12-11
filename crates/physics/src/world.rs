@@ -1176,6 +1176,12 @@ impl CollisionWorld {
         }
     }
 
+    /// Whether the collision of `model` (at scale 1) is loaded, loading or
+    /// failed: something asked for it.
+    pub fn knows_model(&self, model: &str) -> bool {
+        self.models.contains_key(&ModelKey::new(model, 1.0))
+    }
+
     /// Adds the landscape of a cell (`key` chosen by the caller) whose
     /// south-west corner is `origin`, from 33 × 33 heights (game units),
     /// without the quadrants `hidden` flags (0 south-west, 1 south-east,

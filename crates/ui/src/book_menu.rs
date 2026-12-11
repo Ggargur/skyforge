@@ -77,6 +77,8 @@ pub struct BookMenu {
     open: bool,
     initialized: bool,
     take: bool,
+    /// The Take button reads `$Steal`.
+    steal: bool,
     events: Vec<BookEvent>,
     drawn: Option<std::time::Instant>,
 }
@@ -88,9 +90,24 @@ impl BookMenu {
             open: false,
             initialized: false,
             take: false,
+            steal: false,
             events: Vec::new(),
             drawn: None,
         }
+    }
+
+    /// Runs the bar on another movie (the base game's, when a mod's
+    /// misbehaves): an open bar opens again on it. Returns the old movie.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        self.initialized = false;
+        if self.open {
+            let take = self.take.then_some(self.steal);
+            let events = std::mem::take(&mut self.events);
+            self.open(take);
+            self.events = events;
+        }
+        old
     }
 
     pub fn menu(&self) -> &Menu {
@@ -126,6 +143,7 @@ impl BookMenu {
     /// Shows or hides the Take button (`Some(steal)` shows it).
     pub fn set_take(&mut self, take: Option<bool>) {
         self.take = take.is_some();
+        self.steal = take.unwrap_or(false);
         self.menu.delegate(
             "ShowTakeButton",
             &[take.is_some().into(), take.unwrap_or(false).into()],

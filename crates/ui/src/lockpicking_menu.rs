@@ -59,6 +59,8 @@ pub struct LockpickingMenu {
     arrows: [bool; 2],
     /// Mouse movement since the last take, in pixels.
     mouse: f32,
+    /// The bar's figures last shown.
+    info: Option<LockInfo>,
 }
 
 fn num(n: impl Into<f64>) -> Value {
@@ -76,7 +78,21 @@ impl LockpickingMenu {
             turn: [false; 2],
             arrows: [false; 2],
             mouse: 0.0,
+            info: None,
         }
+    }
+
+    /// Runs the menu on another movie (the base game's, when a mod's
+    /// misbehaves): an open menu opens again on it. Returns the old movie.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        self.initialized = false;
+        if self.open
+            && let Some(info) = self.info.clone()
+        {
+            self.open(&info);
+        }
+        old
     }
 
     pub fn menu(&self) -> &Menu {
@@ -112,6 +128,7 @@ impl LockpickingMenu {
 
     /// Shows `info` in the bar.
     pub fn set_info(&mut self, info: &LockInfo) {
+        self.info = Some(info.clone());
         let skill = info.skill.min(100);
         let args = [
             num(skill),

@@ -54,6 +54,7 @@ const FACE_TINT: u32 = 4096u;
 const SKIN_TINT: u32 = 8192u;
 const FACE_DETAIL: u32 = 16384u;
 const BLENDED: u32 = 32768u;
+const EXTERNAL_EMITTANCE: u32 = 65536u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -82,6 +83,8 @@ struct VsIn {
     @location(6) m1: vec4<f32>,
     @location(7) m2: vec4<f32>,
     @location(8) m3: vec4<f32>,
+    // External emittance colour (gamma encoded), alpha 1 when set.
+    @location(9) emittance: vec4<f32>,
 };
 
 struct VsOut {
@@ -98,6 +101,8 @@ struct VsOut {
     // Actor skin tone and hair colour (alpha 1 when set), per instance.
     @location(8) @interpolate(flat) skin: vec4<f32>,
     @location(9) @interpolate(flat) hair: vec4<f32>,
+    // The instance's external emittance colour, alpha 1 when set.
+    @location(10) @interpolate(flat) emittance: vec4<f32>,
 };
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -170,13 +175,16 @@ fn shade_vertex(model: mat4x4<f32>, position: vec3<f32>, normal: vec3<f32>, tang
     o.r2 = model[2].xyz;
     o.skin = tint_color(skin);
     o.hair = tint_color(hair);
+    o.emittance = vec4<f32>(0.0);
     return o;
 }
 
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    return shade_vertex(model, v.position, v.normal, v.tangent, v.uv, v.color, 0u, 0u);
+    var o = shade_vertex(model, v.position, v.normal, v.tangent, v.uv, v.color, 0u, 0u);
+    o.emittance = vec4<f32>(from_gamma(v.emittance.rgb), v.emittance.a);
+    return o;
 }
 
 // GPU skinning: the bone palette of every drawn actor shape, `B * S` per
@@ -335,8 +343,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // texture and vertex alpha only fed the test above.
     let out_alpha = select(1.0, base.a, has(BLENDED));
 
+    // External_Emittance: the placing reference's emittance colour (a
+    // light, or a region's weather by time of day) multiplies the NIF's
+    // emissive colour; without one the NIF's colour stands. UNVERIFIED:
+    // multiply rather than replace (vanilla's windows store white).
+    var emissive = mat.emissive.rgb;
+    if has(EXTERNAL_EMITTANCE) && in.emittance.a > 0.0 {
+        emissive = emissive * in.emittance.rgb;
+    }
+
     if has(UNLIT) {
-        return vec4<f32>(apply_fog(base.rgb * mat.emissive.rgb * mat.emissive.w, in.world), out_alpha);
+        return vec4<f32>(apply_fog(base.rgb * emissive * mat.emissive.w, in.world), out_alpha);
     }
 
     var n = normalize(in.normal);
@@ -406,9 +423,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // in, Falmer totem crystals, lexicon runes and Falmer drips go dark.
     var emit = vec3<f32>(0.0);
     if has(GLOW_MAP) {
-        emit = glow.rgb * mat.emissive.rgb * mat.emissive.w;
+        emit = glow.rgb * emissive * mat.emissive.w;
     } else if has(OWN_EMIT) {
-        emit = base.rgb * mat.emissive.rgb * mat.emissive.w;
+        emit = base.rgb * emissive * mat.emissive.w;
     }
 
     let color = base.rgb * max(light, vec3<f32>(0.0))

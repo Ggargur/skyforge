@@ -1342,6 +1342,7 @@ impl LiveAi {
                         scale: k.scale,
                     },
                     actor: k.recipe.clone(),
+                    emittance: None,
                 }),
                 light: None,
                 enable_parent: None,

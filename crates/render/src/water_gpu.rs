@@ -264,9 +264,7 @@ impl Renderer {
         let style = self.water_style_slot(&plane.style);
         self.water.planes.push(Some(GpuPlane {
             style,
-            model: InstanceRaw {
-                model: plane.model().to_cols_array_2d(),
-            },
+            model: InstanceRaw::new(plane.model()),
         }));
         WaterId(self.water.planes.len() as u32 - 1)
     }

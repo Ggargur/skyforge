@@ -32,11 +32,7 @@ pub fn parse_instances(text: &str) -> Result<Vec<Instance>> {
         for (slot, t) in m.iter_mut().zip(nums) {
             *slot = t.parse().map_err(|_| err(format!("not a number: {t:?}")))?;
         }
-        out.push(Instance {
-            actor: None,
-            model: path.join(" "),
-            transform: Mat4::from_cols_array(&m),
-        });
+        out.push(Instance::new(path.join(" "), Mat4::from_cols_array(&m)));
     }
     Ok(out)
 }
@@ -94,6 +90,7 @@ mod tests {
                 glam::Quat::from_rotation_z(0.5),
                 Vec3::new(1.0, 2.0, 3.0),
             ),
+            emittance: None,
         };
         let back = parse_instances(&format_instance(&inst)).unwrap();
         assert_eq!(back, vec![inst]);

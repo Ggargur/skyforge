@@ -84,7 +84,8 @@ pub struct Weather {
     pub fog: Option<WeatherFog>,
     pub data: Option<WeatherData>,
     pub directional_ambient: Vec<DirectionalAmbient>,
-    /// Layers that have a texture, ascending.
+    /// Layers that have a texture and are not disabled (`NAM1`),
+    /// ascending.
     pub clouds: Vec<CloudLayer>,
     /// Normalised `MODL`, if the weather has its own sky model.
     pub model: Option<String>,
@@ -108,6 +109,12 @@ pub fn normalize_sky_model_path(raw: &str) -> String {
     p
 }
 
+/// Whether `NAM1` (`disabled`) turns cloud layer `layer` off. Without
+/// `NAM1` every layer is on.
+pub fn cloud_layer_disabled(disabled: Option<u32>, layer: u8) -> bool {
+    disabled.is_some_and(|bits| layer < 32 && bits >> layer & 1 != 0)
+}
+
 impl Weather {
     /// Builds a [`Weather`] from its record.
     pub fn from_record(w: &Wthr<'_>) -> Weather {
@@ -115,6 +122,11 @@ impl Weather {
             .cloud_textures
             .iter()
             .filter(|(_, t)| !t.is_empty())
+            // `NAM1` bit n set: layer n is disabled (UESP WTHR, xEdit
+            // "Disabled Cloud Layers"); the game does not draw it, so its
+            // texture is never needed (vanilla names never-shipped files
+            // there, #175).
+            .filter(|(layer, _)| !cloud_layer_disabled(w.disabled_cloud_layers, *layer))
             .map(|(layer, tex)| {
                 let i = usize::from(*layer);
                 CloudLayer {
@@ -312,43 +324,49 @@ impl World<'_> {
             .ok()?;
         let mut best: Option<(u8, Vec<ClimateWeather>)> = None;
         for region in regions {
-            let found = self.with_record(region, |info, body| {
-                if info.signature.0 != *b"REGN" {
-                    return None;
-                }
-                let r = Regn::decode(body, info.localized).ok()?;
-                let e = r
-                    .entries
-                    .iter()
-                    .find(|e| e.kind == REGION_WEATHER && !e.weathers.is_empty())?;
-                let resolve = |f: sky_records::FormRef| {
-                    self.order
-                        .resolve(info.plugin, f.raw())
-                        .ok()
-                        .filter(|id| *id != GlobalFormId::NULL)
-                };
-                // An entry whose weather does not resolve (a missing
-                // master) is left out: it could not be shown.
-                let list = e
-                    .weathers
-                    .iter()
-                    .filter_map(|w| {
-                        Some(ClimateWeather {
-                            weather: resolve(w.weather)?,
-                            chance: w.chance,
-                            global: resolve(w.global).unwrap_or(GlobalFormId::NULL),
-                        })
-                    })
-                    .collect();
-                Some((e.priority, list))
-            });
-            if let Some(Ok(Some((priority, list)))) = found
+            if let Some((priority, list)) = self.region_weathers(region)
                 && best.as_ref().is_none_or(|(p, _)| priority > *p)
             {
                 best = Some((priority, list));
             }
         }
         best.map(|(_, list)| list)
+    }
+
+    /// The weather entry (`RDAT` type 3 with `RDWT`) of region `region`:
+    /// its priority and weather list. `None` when `region` is not a
+    /// `REGN` or sets no weather. An entry whose weather does not resolve
+    /// (a missing master) is left out: it could not be shown.
+    pub fn region_weathers(&self, region: GlobalFormId) -> Option<(u8, Vec<ClimateWeather>)> {
+        self.with_record(region, |info, body| {
+            if info.signature.0 != *b"REGN" {
+                return None;
+            }
+            let r = Regn::decode(body, info.localized).ok()?;
+            let e = r
+                .entries
+                .iter()
+                .find(|e| e.kind == REGION_WEATHER && !e.weathers.is_empty())?;
+            let resolve = |f: sky_records::FormRef| {
+                self.order
+                    .resolve(info.plugin, f.raw())
+                    .ok()
+                    .filter(|id| *id != GlobalFormId::NULL)
+            };
+            let list = e
+                .weathers
+                .iter()
+                .filter_map(|w| {
+                    Some(ClimateWeather {
+                        weather: resolve(w.weather)?,
+                        chance: w.chance,
+                        global: resolve(w.global).unwrap_or(GlobalFormId::NULL),
+                    })
+                })
+                .collect();
+            Some((e.priority, list))
+        })?
+        .ok()?
     }
 
     /// The weathers that can be picked at grid cell `(x, y)` of `world`:
@@ -544,5 +562,35 @@ mod tests {
         assert_eq!(t.clouds[1].layer, 3);
         assert_eq!(t.clouds[1].alphas, [1.0; 4]); // past JNAM: opaque
         assert_eq!(t.clouds[1].colors[0], [1, 2, 3, 0]);
+    }
+
+    /// `NAM1` bit n disables layer n: vanilla `SkyrimCloudy` names
+    /// never-shipped textures in its disabled layers 0, 1 and 3 (#175).
+    #[test]
+    fn disabled_cloud_layers_are_dropped() {
+        let w = Wthr {
+            edid: "SkyrimCloudy".into(),
+            cloud_textures: vec![
+                (0, "Sky\\OblivionCloudCloudyUpper01.dds".into()),
+                (1, "Sky\\WastelandCloudHorizon01.dds".into()),
+                (3, "Sky\\SkyrimClouds04.dds".into()),
+                (8, "Sky\\SkyrimCloudsLower01.dds".into()),
+                (28, "Sky\\SkyrimCloudsFill.dds".into()),
+            ],
+            disabled_cloud_layers: Some(0xef9e_f0ff),
+            ..Wthr::default()
+        };
+        let layers: Vec<u8> = Weather::from_record(&w)
+            .clouds
+            .iter()
+            .map(|c| c.layer)
+            .collect();
+        assert_eq!(layers, [8, 28]);
+        // Without NAM1 every layer with a texture is on.
+        let all = Wthr {
+            disabled_cloud_layers: None,
+            ..w
+        };
+        assert_eq!(Weather::from_record(&all).clouds.len(), 5);
     }
 }

@@ -89,14 +89,45 @@ when its cell is shown and when the cell is prefetched behind a load door;
 the scene never tries to load it as a model. Before #171 a prefetched
 interior or city cell handed its primitives to the scene, which counted each
 one as a failed model: that was the `+N failed` in the viewer's title around
-Whiterun (Breezehome alone has 25 distinct
-ones).
+Whiterun (Breezehome alone has 25 distinct ones).
 
 `--test models_real` (`sky-game`) loads every model the viewer can ask for
 around Whiterun through the scene's own loader (`sky_render::ModelLoader`):
 the Tamriel cells around the city, every WhiterunWorld cell, the Bannered
-Mare and the 32 interiors their load doors lead to, about 2500 model files.
-None fails, and nothing is on its allow-list of models that vanilla lacks.
+Mare and the 32 interiors their load doors lead to. That is 2582 model keys;
+2489 of them go to the scene once the primitives are dropped. None fails,
+and nothing is on its allow-list of models that vanilla lacks.
+
+`--test textures_real` (`sky-game`) does the same for textures: those of
+the same models, the texture sets actor parts and the bases' alternate
+textures (`MODS`) swap in, the landscape's (`LTEX` → `TXST`), and the sky's
+(the climates' dome, sun and glare, and every cloud layer and precipitation
+of every weather the climates and regions there can pick), about 1900
+paths. Each one must resolve and decode. A miss is put down to a path
+normalisation slip, an archive the load order does not mount, or a file
+vanilla never shipped. None misses (#175, #178).
+
+## Glow and external emittance
+
+A glow shape (`Glow_Map` with a `_g` map, or `Own_Emit`) adds its emissive
+colour times the emissive multiple. When the shape also has the
+`External_Emittance` flag, the emissive colour is multiplied by the
+emittance colour of the reference that places the model (`XEMI`, the
+Creation Kit's Emittance tab):
+
+- a light (`LIGH`) gives its colour;
+- a region (`REGN`) gives the Effect Lighting colour (`NAM0` slot 9) of its
+  own weather (the most likely one) at the game hour. The CK wiki: Effect
+  Lighting is "the color used for object reference External Emittance".
+
+Whiterun's windows are such shapes: their references name
+`FXLightRegionInvertWindowWhiterun`, whose weather is black by day and amber
+at night, so the windows are dark by day and glow at night. Before #178
+they glowed the NIF's white at every hour, which looked like a
+missing-texture checkerboard through the lattice. A reference without
+`XEMI` keeps the NIF's colour. Unverified: that the colours multiply rather
+than replace (vanilla's windows store white), and which weather a region
+with several gives (no vanilla emittance region has more than one).
 
 ## Placing references
 
@@ -148,6 +179,13 @@ The weather's colours per time of day drive:
 - the sun, directional ambient (`DALC`) and fog on terrain and objects;
 - the sky dome: atmosphere gradient, scrolling cloud layers, stars, sun and
   glare.
+
+A weather's `NAM1` bits turn its cloud layers off (bit n, layer n; UESP
+and xEdit's "Disabled Cloud Layers"): a disabled layer is not drawn and its
+texture is never read. Vanilla weathers name textures that were never
+shipped (`skyrimclouds04.dds`, `oblivioncloudcloudyupper01.dds`,
+`wastelandcloudhorizon01.dds` and six more) only in disabled layers, apart
+from the unused `TESTCloudyRain` (#175).
 
 `--hour` sets the start hour and `--time-scale` the clock speed.
 
@@ -294,4 +332,6 @@ cargo test -p sky-game --release --test cells -- --ignored --nocapture
 cargo test -p sky-game --release --test exteriors renders_whiterun_sky -- --ignored --nocapture
 cargo test -p sky-game --release --test lod_real -- --ignored --nocapture
 cargo test -p sky-game --release --test placement_real -- --ignored --nocapture
+cargo test -p sky-game --release --test models_real -- --ignored --nocapture
+cargo test -p sky-game --release --test textures_real -- --ignored --nocapture
 ```

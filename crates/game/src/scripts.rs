@@ -355,6 +355,7 @@ impl Table {
                             actor: d.actor.clone(),
                             model: d.model.clone(),
                             transform: m,
+                            emittance: d.emittance.map(|e| e.0),
                         },
                     ));
                 }
@@ -1473,6 +1474,7 @@ mod tests {
                 actor: None,
                 model: model.to_owned(),
                 transform: at(x),
+                emittance: None,
             }),
             light: None,
             enable_parent: None,
