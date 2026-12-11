@@ -988,3 +988,83 @@ fn a_fade_into_a_nested_state_takes_it() {
     a.update(&p, 0.1);
     assert!(a.taken().is_empty());
 }
+
+/// A graph standing idle with a wildcard on `pa_Kill` into a state that
+/// plays a paired clip (third and first person, behind a wrapper and a
+/// selector) whose triggers say when the victim dies.
+#[test]
+fn a_paired_event_names_its_paired_clip_and_triggers() {
+    let paired = "..\\SharedKillMoves\\Human&Wolf\\Paired_Kill.hkx";
+    let first = "_1stPerson\\Animations\\Paired_Kill.hkx";
+    let mut character = character("male");
+    character.animations.push(first.into());
+    character.animations.push(paired.into());
+    let at = |t: f32, event: i32| ClipTrigger {
+        local_time: t,
+        event,
+        relative_to_end: false,
+    };
+    let mut machine = StateMachine {
+        start_state: 0,
+        states: vec![
+            state(0, "Idle", 1, Vec::new()),
+            state(1, "Kill", 2, Vec::new()),
+        ],
+        wildcard: vec![on(0, 1)],
+    };
+    machine.wildcard[0].flags |= transition_flags::IS_GLOBAL_WILDCARD;
+    let g = BehaviorGraph {
+        name: "Root".into(),
+        root: Some(0),
+        variables: Vec::new(),
+        events: vec!["pa_Kill".into(), "2_KillActor".into(), "PairEnd".into()],
+        nodes: vec![
+            node("hkbStateMachine", "Root", NodeKind::StateMachine(machine)),
+            clip(
+                "Idle",
+                "Animations\\male\\Idle.hkx",
+                ClipMode::Looping,
+                Vec::new(),
+            ),
+            node(
+                "BSSynchronizedClipGenerator",
+                "Sync",
+                NodeKind::Wrapper { generator: Some(3) },
+            ),
+            node(
+                "hkbManualSelectorGenerator",
+                "Sel",
+                NodeKind::Selector {
+                    generators: vec![Some(4), Some(5)],
+                    selected: 0,
+                },
+            ),
+            clip("KillFirst", first, ClipMode::SinglePlay, Vec::new()),
+            clip(
+                "Kill",
+                paired,
+                ClipMode::SinglePlay,
+                vec![at(2.5, 2), at(1.25, 1)],
+            ),
+        ],
+    };
+    let p = Project::new(character, vec![("Behaviors\\Root.hkx".into(), g)]);
+    let kill = p.animation(paired).unwrap();
+    assert_eq!(
+        p.paired_clips("PA_KILL"),
+        vec![kill, p.animation(first).unwrap()]
+    );
+    let c = p.paired("pa_Kill").unwrap();
+    assert_eq!(c.animation, kill);
+    assert_eq!(c.trigger("2_killactor"), Some(1.25));
+    assert_eq!(c.trigger("PairEnd"), Some(2.5));
+    assert_eq!(c.trigger("2_Decapitate"), None);
+    assert!(p.paired("pa_None").is_none());
+    // The shared folder is a step up from the character's.
+    let mut p = p;
+    p.folder = "meshes/actors/character/".into();
+    assert_eq!(
+        p.animation_path(kill).unwrap(),
+        "meshes/actors/sharedkillmoves/human&wolf/paired_kill.hkx"
+    );
+}

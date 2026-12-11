@@ -331,6 +331,25 @@ struct GraphData {
     annotations: Vec<Vec<(f32, u16)>>,
 }
 
+/// The paired animation a paired event plays ([`Project::paired`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairedClip {
+    /// Index of the animation.
+    pub animation: u32,
+    /// `(seconds, event)` its clips send, sorted by time.
+    pub triggers: Vec<(f32, String)>,
+}
+
+impl PairedClip {
+    /// When the event `name` is first sent (case-insensitive).
+    pub fn trigger(&self, name: &str) -> Option<f32> {
+        self.triggers
+            .iter()
+            .find(|(_, e)| e.eq_ignore_ascii_case(name))
+            .map(|&(t, _)| t)
+    }
+}
+
 /// The static part of a behavior project (see the module docs).
 #[derive(Debug, Clone, Default)]
 pub struct Project {
@@ -357,9 +376,28 @@ pub struct Project {
 
 /// Behavior graphs a project may load at most.
 const MAX_GRAPHS: usize = 64;
+/// Generators walked at most under one state for its paired clips
+/// ([`Project::paired_clips`]).
+const MAX_PAIRED_WALK: usize = 4096;
 /// Variable and event ids run below this; it stands for "none" past the
 /// limit.
 const NO_ID: u16 = u16::MAX;
+
+/// `path` with its `..` steps taken (the shared killmoves are listed as
+/// `../sharedkillmoves/...` from the character's folder) and `.` dropped.
+pub fn resolve_dots(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            ".." => {
+                out.pop();
+            }
+            "." => {}
+            p => out.push(p),
+        }
+    }
+    out.join("/")
+}
 
 /// A VFS path: lowercase, forward slashes.
 fn vfs_path(p: &str) -> String {
@@ -604,7 +642,7 @@ impl Project {
     /// VFS path of the animation `index`.
     pub fn animation_path(&self, index: u32) -> Option<String> {
         let a = self.character.animations.get(index as usize)?;
-        Some(format!("{}{}", self.folder, vfs_path(a)))
+        Some(resolve_dots(&format!("{}{}", self.folder, vfs_path(a))))
     }
 
     /// Root motion of the animation `index`, when the animation data
@@ -642,6 +680,129 @@ impl Project {
 
     pub fn event(&self, name: &str) -> Option<u16> {
         self.event_index.get(&name.to_ascii_lowercase()).copied()
+    }
+
+    /// The clip nodes a paired event (`pa_...`) leads to: the clips
+    /// under the states its transitions enter, in every graph, those of
+    /// paired animations (`paired_*.hkx`) only. Read from the graphs
+    /// alone, whatever state an instance is in.
+    fn paired_nodes(&self, event: &str) -> Vec<(u16, NodeId, u32)> {
+        let mut nodes = Vec::new();
+        for (gi, g) in self.graphs.iter().enumerate() {
+            let Some(e) = g.event(event) else { continue };
+            for n in &g.nodes {
+                let NodeKind::StateMachine(sm) = &n.kind else {
+                    continue;
+                };
+                let transitions = sm.states.iter().flat_map(|s| &s.transitions);
+                for t in transitions.chain(&sm.wildcard).filter(|t| t.event == e) {
+                    let Some(s) = sm.state_index(t.to_state).map(|i| &sm.states[i]) else {
+                        continue;
+                    };
+                    if let Some(root) = s.generator {
+                        self.clips_under(gi as u16, root, &mut nodes);
+                    }
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        nodes
+            .into_iter()
+            .filter(|n| seen.insert(*n))
+            .filter_map(|(g, n)| Some((g, n, self.clip_animation(g, n)?)))
+            .filter(|&(_, _, a)| {
+                let p = self.character.animations.get(a as usize);
+                p.and_then(|p| p.rsplit(['\\', '/']).next())
+                    .is_some_and(|f| f.to_ascii_lowercase().contains("paired"))
+            })
+            .collect()
+    }
+
+    fn first_person(&self, animation: u32) -> bool {
+        self.character
+            .animations
+            .get(animation as usize)
+            .is_some_and(|p| p.to_ascii_lowercase().contains("_1stperson"))
+    }
+
+    /// The paired animations a paired event plays (see
+    /// [`Project::paired`]), third person first.
+    pub fn paired_clips(&self, event: &str) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        for (_, _, a) in self.paired_nodes(event) {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+        out.sort_by_key(|&a| self.first_person(a));
+        out
+    }
+
+    /// The paired animation a paired event (`pa_...`) plays in the third
+    /// person, with the events its clips send and when (the animation
+    /// data's triggers and the clip generators' own, by name: `2_KillActor`,
+    /// `2_Decapitate`, `PairEnd`, ...), sorted by time.
+    pub fn paired(&self, event: &str) -> Option<PairedClip> {
+        let animation = *self.paired_clips(event).first()?;
+        let mut triggers: Vec<(f32, String)> = Vec::new();
+        for (g, n, a) in self.paired_nodes(event) {
+            if a != animation {
+                continue;
+            }
+            let data = self.data.get(usize::from(g));
+            let notes = data.and_then(|d| d.annotations.get(n as usize));
+            for &(t, e) in notes.into_iter().flatten() {
+                if let Some(name) = self.events.get(usize::from(e)) {
+                    triggers.push((t, name.clone()));
+                }
+            }
+            if let (
+                Some(Node {
+                    kind: NodeKind::Clip(c),
+                    ..
+                }),
+                Some(d),
+            ) = (self.node(g, n), data)
+            {
+                for t in &c.triggers {
+                    let id = usize::try_from(t.event).ok().and_then(|i| d.events.get(i));
+                    if let Some(name) = id.and_then(|&e| self.events.get(usize::from(e))) {
+                        triggers.push((t.local_time, name.clone()));
+                    }
+                }
+            }
+        }
+        triggers.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        triggers.dedup();
+        Some(PairedClip {
+            animation,
+            triggers,
+        })
+    }
+
+    /// The clip nodes under `root` of graph `graph` (not following
+    /// behavior references), at most [`MAX_PAIRED_WALK`] nodes walked.
+    fn clips_under(&self, graph: u16, root: NodeId, out: &mut Vec<(u16, NodeId)>) {
+        let mut stack = vec![root];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            if seen.len() >= MAX_PAIRED_WALK || !seen.insert(id) {
+                continue;
+            }
+            let Some(n) = self.node(graph, id) else {
+                continue;
+            };
+            match &n.kind {
+                NodeKind::Clip(_) => out.push((graph, id)),
+                NodeKind::Wrapper { generator } => stack.extend(*generator),
+                NodeKind::Selector { generators, .. } => stack.extend(generators.iter().flatten()),
+                NodeKind::Blender(b) => stack.extend(b.children.iter().filter_map(|c| c.generator)),
+                NodeKind::StateMachine(sm) => {
+                    stack.extend(sm.states.iter().filter_map(|s| s.generator))
+                }
+                NodeKind::Reference { .. } | NodeKind::Other => {}
+            }
+        }
     }
 
     /// The animation of a clip node.

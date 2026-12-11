@@ -259,3 +259,116 @@ fn the_human_project_walks_runs_turns_and_sits() {
         );
     }
 }
+
+/// Every vanilla paired animation (third person) names its tracks, puts
+/// the second character within arm's reach of the first, and binds each
+/// side by name; for the human pairs both sides drive the human
+/// skeleton.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_vanilla_paired_animation_has_its_offset() {
+    use sky_hkx::AnimationContainer;
+    use sky_hkx::paired::{support_offset, track_bones};
+    let vfs = vfs();
+    let skeleton = AnimationContainer::parse(
+        &vfs.read("meshes/actors/character/character assets/skeleton.hkx")
+            .expect("human skeleton"),
+    )
+    .expect("skeleton");
+    let human = &skeleton.skeletons[0];
+    let paths: Vec<String> = vfs
+        .list("")
+        .filter(|p| {
+            p.ends_with(".hkx") && p.rsplit('/').next().is_some_and(|f| f.contains("paired"))
+        })
+        .filter(|p| !p.contains("1stperson"))
+        .map(str::to_owned)
+        .collect();
+    let (mut pairs, mut moving, mut humans) = (0, Vec::new(), 0);
+    let mut far = Vec::new();
+    for p in &paths {
+        let c = AnimationContainer::parse(&vfs.read(p).expect("read")).expect(p);
+        let a = &c.animations[0];
+        assert_eq!(a.annotation_tracks.len(), a.transform_tracks, "{p}");
+        let Some(start) = support_offset(a, 0.0) else {
+            // A one-sided file (a rider's or a bound prisoner's own side).
+            continue;
+        };
+        pairs += 1;
+        let end = support_offset(a, a.duration).unwrap();
+        let d = (start.translation[0].powi(2) + start.translation[1].powi(2)).sqrt();
+        assert!(start.translation.iter().all(|v| v.is_finite()) && start.yaw.is_finite());
+        if d > 300.0 {
+            far.push((p.clone(), d));
+        }
+        let shift = (0..3)
+            .map(|i| (end.translation[i] - start.translation[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        if shift > 1.0 || (end.yaw - start.yaw).abs() > 0.02 {
+            moving.push((p.clone(), shift));
+        }
+        if a.track("2_NPC Head [Head]").is_some() && a.track("NPC Head [Head]").is_some() {
+            humans += 1;
+            for support in [false, true] {
+                let bound = track_bones(a, human, support).iter().flatten().count();
+                assert!(bound >= 80, "{p}: {bound} bones bound ({support})");
+            }
+        }
+    }
+    println!(
+        "{pairs} paired animations ({humans} human pairs); {} move the second root: {moving:?}; far: {far:?}",
+        moving.len()
+    );
+    assert!(pairs >= 250, "{pairs}");
+    assert!(humans >= 50, "{humans}");
+    assert!(far.len() <= pairs / 20, "{far:?}");
+}
+
+/// Every killmove event of the human behavior project leads to a paired
+/// animation with a readable offset; nearly all say when the victim dies
+/// (`2_KillActor`), and the beheadings when the head comes off.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_human_killmove_event_has_its_paired_clip() {
+    use sky_hkx::AnimationContainer;
+    use sky_hkx::paired::support_offset;
+    let vfs = vfs();
+    let p = load(&vfs, "meshes/actors/character/defaultmale.hkx");
+    let (mut found, mut missing, mut no_kill, mut decaps) = (0, Vec::new(), Vec::new(), 0);
+    for e in &p.events {
+        let l = e.to_ascii_lowercase();
+        if !l.starts_with("pa_") || !(l.contains("killmove") || l.contains("killingblow")) {
+            continue;
+        }
+        let Some(c) = p.paired(e) else {
+            missing.push(e.clone());
+            continue;
+        };
+        found += 1;
+        let path = p.animation_path(c.animation).unwrap();
+        let file = AnimationContainer::parse(&vfs.read(&path).expect(&path)).expect(&path);
+        let a = &file.animations[0];
+        let o = support_offset(a, 0.0).unwrap_or_else(|| panic!("{e}: {path} is not paired"));
+        let kill = c.trigger("2_KillActor");
+        if kill.is_none() {
+            no_kill.push(e.clone());
+        }
+        if l.contains("decap") {
+            let cut = c.trigger("2_Decapitate");
+            println!(
+                "{e}: cut at {cut:?}, dies at {kill:?} of {:.2} s",
+                a.duration
+            );
+            decaps += usize::from(cut.is_some());
+        }
+        let _ = o;
+    }
+    println!(
+        "{found} killmove events resolve; without a clip: {missing:?}; without 2_KillActor: {no_kill:?}"
+    );
+    assert!(found >= 90, "{found}");
+    assert!(missing.len() <= 10, "{missing:?}");
+    assert!(no_kill.len() <= found / 5, "{no_kill:?}");
+    assert!(decaps >= 5, "{decaps}");
+}
