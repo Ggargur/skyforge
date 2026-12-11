@@ -875,3 +875,176 @@ fn hostile_books_are_refused() {
         Err(Error::Corrupt(_))
     ));
 }
+
+/// What the game keeps outside the runtime, for the tests below: an
+/// actor sitting, a body in flight and a corpse.
+fn world_state() -> sky_save::WorldState {
+    use glam::{Quat, Vec3};
+    use sky_ai::ActorMemory;
+    use sky_ai::ProcedureKind;
+    use sky_ai::furniture::{MarkerUse, Seat};
+    use sky_ai::procedure::{Patrol, Phase, Procedure, Then};
+    use sky_physics::{BodyState, Gait, RagdollBodyState, RagdollState};
+    let seat = Seat {
+        furniture: gid(LEVER),
+        marker: 2,
+    };
+    let mut walking = Procedure::new(ProcedureKind::Patrol);
+    walking.phase = Phase::Going {
+        goal: Vec3::new(1.0, 2.0, 3.0),
+        gait: Gait::Run,
+        tolerance: 48.0,
+        then: Then::Patrolled(gid(MARKER)),
+    };
+    walking.patrol = Some(Patrol {
+        trail: vec![gid(MARKER), gid(BARE_LEVER)],
+        back: true,
+    });
+    walking.last = Some(seat);
+    walking.tries = 2;
+    let mut sitting = Procedure::new(ProcedureKind::Other("Guard".into()));
+    sitting.phase = Phase::Using {
+        seat,
+        kind: MarkerUse::Lean,
+        left: Some(12.5),
+    };
+    sitting.seek_again = true;
+    sky_save::WorldState {
+        ai: vec![
+            ActorMemory {
+                reference: gid(BOSS),
+                package: gid(START_QUEST),
+                seed: 77,
+                procedure: walking,
+                yaw: 1.5,
+                rng: 0xDEAD_BEEF,
+                evaluate_in: 0.25,
+            },
+            ActorMemory {
+                reference: gid(CHILD),
+                package: gid(START_QUEST),
+                seed: 1,
+                procedure: sitting,
+                yaw: -0.5,
+                rng: 3,
+                evaluate_in: 0.5,
+            },
+        ],
+        bodies: vec![BodyState {
+            key: gid(LEVER).0,
+            part: 1,
+            position: Vec3::new(10.0, 20.0, 30.0),
+            rotation: Quat::from_rotation_z(0.5),
+            velocity: Vec3::new(0.0, 0.0, -300.0),
+            spin: Vec3::new(1.0, 0.0, 0.0),
+            asleep: false,
+        }],
+        ragdolls: vec![RagdollState {
+            key: gid(BOSS).0,
+            bodies: vec![RagdollBodyState {
+                node: 4,
+                position: Vec3::new(5.0, 6.0, 7.0),
+                rotation: Quat::from_rotation_x(1.0),
+                velocity: Vec3::ZERO,
+                spin: Vec3::ZERO,
+            }],
+            asleep: true,
+        }],
+    }
+}
+
+#[test]
+fn the_game_s_own_state_round_trips() {
+    let order = world();
+    let mut save = SaveGame {
+        world: world_state(),
+        ..Default::default()
+    };
+    // Read back in reference order.
+    save.world.ai.sort_by_key(|m| m.reference);
+    let bytes = sky_save::write(&save, order.load_order());
+    let (back, report) = sky_save::read(&bytes, order.load_order()).expect("read");
+    assert_eq!(report, sky_save::ReadReport::default());
+    assert_eq!(back.world, save.world);
+}
+
+#[test]
+fn hostile_game_state_is_refused() {
+    let order = world();
+    let with = |f: &dyn Fn(&mut sky_save::WorldState)| {
+        let mut save = SaveGame {
+            world: world_state(),
+            ..Default::default()
+        };
+        f(&mut save.world);
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let corrupt = |f: &dyn Fn(&mut sky_save::WorldState)| {
+        let r = with(f);
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    };
+    corrupt(&|w| w.ai[0].yaw = f32::NAN);
+    corrupt(&|w| {
+        let a = w.ai[0].clone();
+        w.ai.push(a);
+    });
+    corrupt(&|w| {
+        if let Some(p) = w.ai[0].procedure.patrol.as_mut() {
+            p.trail = vec![gid(MARKER); sky_ai::procedure::PATROL_TRAIL + 1];
+        }
+    });
+    corrupt(&|w| w.bodies[0].velocity.x = f32::INFINITY);
+    corrupt(&|w| w.bodies[0].part = 0x7f);
+    corrupt(&|w| w.bodies[0].rotation = glam::Quat::from_xyzw(0.0, 0.0, 0.0, 0.0));
+    corrupt(&|w| {
+        let b = w.bodies[0];
+        w.bodies.push(b);
+    });
+    corrupt(&|w| w.ragdolls[0].bodies[0].position.z = f32::NAN);
+    corrupt(&|w| {
+        let r = w.ragdolls[0].clone();
+        w.ragdolls.push(r);
+    });
+    corrupt(&|w| {
+        let b = w.ragdolls[0].bodies[0];
+        w.ragdolls[0].bodies = vec![b; sky_save::MAX_RAGDOLL_BODIES + 1];
+    });
+}
+
+#[test]
+fn every_section_listed_twice_is_refused() {
+    let order = world();
+    let mut save = SaveGame {
+        world: world_state(),
+        ..Default::default()
+    };
+    save.player = Some(sky_save::PlayerState {
+        space: sky_save::Space::Interior(gid(0x900)),
+        position: [0.0; 3],
+        yaw: 0.0,
+        pitch: 0.0,
+        flying: false,
+    });
+    let names: Vec<&str> = std::iter::once("PLYR")
+        .chain(["PVM_", "RUNT"])
+        .chain(
+            sky_save::OPTIONAL_SECTIONS
+                .iter()
+                .map(|t| std::str::from_utf8(t).expect("tag")),
+        )
+        .collect();
+    for name in names {
+        let tag: [u8; 4] = name.as_bytes().try_into().expect("four bytes");
+        let bytes = if sky_save::OPTIONAL_SECTIONS.contains(&tag) {
+            sky_save::write_with_section_copies(&save, &["Test.esm"], &[(tag, 2)])
+        } else {
+            sky_save::write_with_doubled(&save, &["Test.esm"], tag)
+        };
+        let r = sky_save::read(&bytes, order.load_order());
+        assert!(
+            matches!(&r, Err(Error::Corrupt(m)) if m.contains(name)),
+            "{name}: {r:?}"
+        );
+    }
+}

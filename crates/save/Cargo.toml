@@ -9,6 +9,9 @@ description = "Skyforge's own save game format: versioned, checksummed, load-ord
 sky-loadorder = { path = "../loadorder" }
 sky-papyrus = { path = "../papyrus" }
 sky-runtime = { path = "../runtime" }
+sky-ai = { path = "../ai" }
+sky-physics = { path = "../physics" }
+glam = "0.34.3"
 flate2 = { workspace = true }
 lz4_flex = { workspace = true }
 thiserror = { workspace = true }

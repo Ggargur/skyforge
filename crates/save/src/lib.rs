@@ -105,6 +105,7 @@
 
 mod codec;
 mod error;
+mod game;
 mod sections;
 
 use sky_loadorder::{GlobalFormId, LoadOrder};
@@ -114,6 +115,7 @@ use sky_runtime::RuntimeSnapshot;
 pub use codec::MAX_DECODED;
 use codec::{MAX_STRING, Reader, Slot, Strings, Writer};
 pub use error::{Error, Result};
+pub use game::MAX_RAGDOLL_BODIES;
 
 /// Current file format.
 pub const FORMAT_VERSION: u32 = 1;
@@ -139,6 +141,38 @@ const BRTR_VERSION: u32 = 1;
 const THIF_VERSION: u32 = 1;
 const CRFT_VERSION: u32 = 1;
 const BOOK_VERSION: u32 = 1;
+const SOND_VERSION: u32 = 1;
+const AIPR_VERSION: u32 = 1;
+const PHYS_VERSION: u32 = 1;
+const RGDL_VERSION: u32 = 1;
+
+/// The optional body sections, in the order they are written and read
+/// (each after `RUNT`), with their versions. Older builds skip the ones
+/// they do not know; a save without one loads with that state empty.
+pub const OPTIONAL_SECTIONS: [[u8; 4]; 14] = [
+    *b"AVAL", *b"DLOG", *b"SKY_", *b"INVT", *b"MAGI", *b"CRIM", *b"BRTR", *b"THIF", *b"BOOK",
+    *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL",
+];
+
+fn optional_version(tag: &[u8; 4]) -> Option<u32> {
+    Some(match tag {
+        b"AVAL" => AVAL_VERSION,
+        b"DLOG" => DLOG_VERSION,
+        b"SKY_" => SKY_VERSION,
+        b"INVT" => INVT_VERSION,
+        b"MAGI" => MAGI_VERSION,
+        b"CRIM" => CRIM_VERSION,
+        b"BRTR" => BRTR_VERSION,
+        b"THIF" => THIF_VERSION,
+        b"BOOK" => BOOK_VERSION,
+        b"CRFT" => CRFT_VERSION,
+        b"SOND" => SOND_VERSION,
+        b"AIPR" => AIPR_VERSION,
+        b"PHYS" => PHYS_VERSION,
+        b"RGDL" => RGDL_VERSION,
+        _ => return None,
+    })
+}
 
 /// Which space the player is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,12 +209,24 @@ pub struct SaveInfo {
     pub plugins: Vec<String>,
 }
 
+/// What the game keeps outside the runtime: the AI and the simulation.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WorldState {
+    /// What each running actor's AI was doing, by reference (`AIPR`).
+    pub ai: Vec<sky_ai::ActorMemory>,
+    /// The simulated bodies something moved, by key and part (`PHYS`).
+    pub bodies: Vec<sky_physics::BodyState>,
+    /// The corpses' ragdolls, by key (`RGDL`).
+    pub ragdolls: Vec<sky_physics::RagdollState>,
+}
+
 /// A save game. See the crate docs.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SaveGame {
     pub info: SaveInfo,
     pub player: Option<PlayerState>,
     pub runtime: RuntimeSnapshot,
+    pub world: WorldState,
 }
 
 /// What [`read`] had to leave out.
@@ -233,6 +279,23 @@ pub fn write_with_section_copies(
     plugins: &[&str],
     copies: &[([u8; 4], usize)],
 ) -> Vec<u8> {
+    write_inner(save, plugins, copies, None)
+}
+
+/// [`write_with_plugins`] with one of the sections every save has one of
+/// (`PLYR`, `PVM_`, `RUNT`) written twice: for tests of malformed saves.
+#[doc(hidden)]
+pub fn write_with_doubled(save: &SaveGame, plugins: &[&str], tag: [u8; 4]) -> Vec<u8> {
+    write_inner(save, plugins, &[], Some(tag))
+}
+
+fn write_inner(
+    save: &SaveGame,
+    plugins: &[&str],
+    copies: &[([u8; 4], usize)],
+    doubled: Option<[u8; 4]>,
+) -> Vec<u8> {
+    let twice = |tag: &[u8; 4]| if doubled == Some(*tag) { 2 } else { 1 };
     let count = |tag: &[u8; 4]| copies.iter().find(|(t, _)| t == tag).map_or(1, |(_, n)| *n);
     let header = blob(|strings, out| {
         let mut w = Writer::new(strings);
@@ -246,65 +309,29 @@ pub fn write_with_section_copies(
     });
     let body = blob(|strings, out| {
         if let Some(p) = &save.player {
-            let mut w = Writer::new(strings);
-            player(&mut w, p);
-            section(out, b"PLYR", PLYR_VERSION, &w.buf);
+            for _ in 0..twice(b"PLYR") {
+                let mut w = Writer::new(strings);
+                player(&mut w, p);
+                section(out, b"PLYR", PLYR_VERSION, &w.buf);
+            }
         }
-        let mut w = Writer::new(strings);
-        sections::write_vm(&mut w, &save.runtime.vm);
-        section(out, b"PVM_", PVM_VERSION, &w.buf);
-        let mut w = Writer::new(strings);
-        sections::write_runtime(&mut w, &save.runtime);
-        section(out, b"RUNT", RUNT_VERSION, &w.buf);
-        for _ in 0..count(b"AVAL") {
+        for _ in 0..twice(b"PVM_") {
             let mut w = Writer::new(strings);
-            sections::write_actor_values(&mut w, &save.runtime);
-            section(out, b"AVAL", AVAL_VERSION, &w.buf);
+            sections::write_vm(&mut w, &save.runtime.vm);
+            section(out, b"PVM_", PVM_VERSION, &w.buf);
         }
-        for _ in 0..count(b"DLOG") {
+        for _ in 0..twice(b"RUNT") {
             let mut w = Writer::new(strings);
-            sections::write_dialogue(&mut w, &save.runtime);
-            section(out, b"DLOG", DLOG_VERSION, &w.buf);
+            sections::write_runtime(&mut w, &save.runtime);
+            section(out, b"RUNT", RUNT_VERSION, &w.buf);
         }
-        for _ in 0..count(b"SKY_") {
-            let mut w = Writer::new(strings);
-            sections::write_weather(&mut w, &save.runtime);
-            section(out, b"SKY_", SKY_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"INVT") {
-            let mut w = Writer::new(strings);
-            sections::write_inventories(&mut w, &save.runtime);
-            section(out, b"INVT", INVT_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"MAGI") {
-            let mut w = Writer::new(strings);
-            sections::write_magic(&mut w, &save.runtime);
-            section(out, b"MAGI", MAGI_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"CRIM") {
-            let mut w = Writer::new(strings);
-            sections::write_crime(&mut w, &save.runtime);
-            section(out, b"CRIM", CRIM_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"BRTR") {
-            let mut w = Writer::new(strings);
-            sections::write_barter(&mut w, &save.runtime);
-            section(out, b"BRTR", BRTR_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"THIF") {
-            let mut w = Writer::new(strings);
-            sections::write_thievery(&mut w, &save.runtime);
-            section(out, b"THIF", THIF_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"CRFT") {
-            let mut w = Writer::new(strings);
-            sections::write_crafting(&mut w, &save.runtime);
-            section(out, b"CRFT", CRFT_VERSION, &w.buf);
-        }
-        for _ in 0..count(b"BOOK") {
-            let mut w = Writer::new(strings);
-            sections::write_books(&mut w, &save.runtime);
-            section(out, b"BOOK", BOOK_VERSION, &w.buf);
+        for tag in &OPTIONAL_SECTIONS {
+            for _ in 0..count(tag) {
+                let mut w = Writer::new(strings);
+                write_optional(&mut w, tag, save);
+                let version = optional_version(tag).unwrap_or(1);
+                section(out, tag, version, &w.buf);
+            }
         }
     });
     let stored = lz4_flex::block::compress(&body);
@@ -320,6 +347,50 @@ pub fn write_with_section_copies(
     out.extend(crc(&stored).to_le_bytes());
     out.extend(&stored);
     out
+}
+
+/// Writes the optional section `tag` of `save`.
+fn write_optional(w: &mut Writer<'_>, tag: &[u8; 4], save: &SaveGame) {
+    let rt = &save.runtime;
+    match tag {
+        b"AVAL" => sections::write_actor_values(w, rt),
+        b"DLOG" => sections::write_dialogue(w, rt),
+        b"SKY_" => sections::write_weather(w, rt),
+        b"INVT" => sections::write_inventories(w, rt),
+        b"MAGI" => sections::write_magic(w, rt),
+        b"CRIM" => sections::write_crime(w, rt),
+        b"BRTR" => sections::write_barter(w, rt),
+        b"THIF" => sections::write_thievery(w, rt),
+        b"BOOK" => sections::write_books(w, rt),
+        b"CRFT" => sections::write_crafting(w, rt),
+        b"SOND" => game::write_sounds(w, rt),
+        b"AIPR" => game::write_ai(w, &save.world),
+        b"PHYS" => game::write_bodies(w, &save.world),
+        b"RGDL" => game::write_ragdolls(w, &save.world),
+        _ => {}
+    }
+}
+
+/// Reads the optional section `tag` into `save`.
+fn read_optional(r: &mut Reader<'_>, tag: &[u8; 4], save: &mut SaveGame) -> Result<()> {
+    let rt = &mut save.runtime;
+    match tag {
+        b"AVAL" => sections::read_actor_values(r, rt),
+        b"DLOG" => sections::read_dialogue(r, rt),
+        b"SKY_" => sections::read_weather(r, rt),
+        b"INVT" => sections::read_inventories(r, rt),
+        b"MAGI" => sections::read_magic(r, rt),
+        b"CRIM" => sections::read_crime(r, rt),
+        b"BRTR" => sections::read_barter(r, rt),
+        b"THIF" => sections::read_thievery(r, rt),
+        b"BOOK" => sections::read_books(r, rt),
+        b"CRFT" => sections::read_crafting(r, rt),
+        b"SOND" => game::read_sounds(r, rt),
+        b"AIPR" => game::read_ai(r, &mut save.world),
+        b"PHYS" => game::read_bodies(r, &mut save.world),
+        b"RGDL" => game::read_ragdolls(r, &mut save.world),
+        _ => Ok(()),
+    }
 }
 
 /// Reads only the header: description, game time, plugins.
@@ -350,223 +421,87 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         .collect();
     let body = body(&bytes[body_at..], flags)?;
     let (strings, secs) = parse_blob(&body)?;
-    let mut player_state = None;
-    let mut vm = None;
+    let mut player_bytes = None;
+    let mut vm_bytes = None;
     let mut runtime_bytes = None;
-    let mut aval_bytes = None;
-    let mut dlog_bytes = None;
-    let mut sky_bytes = None;
-    let mut invt_bytes = None;
-    let mut magi_bytes = None;
-    let mut crim_bytes = None;
-    let mut brtr_bytes = None;
-    let mut thif_bytes = None;
-    let mut crft_bytes = None;
-    let mut book_bytes = None;
-    // One decoding budget for the whole body.
-    let mut budget = codec::MAX_DECODED;
+    let mut optional: Vec<([u8; 4], &[u8])> = Vec::new();
     for (tag, version, data) in secs {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        match &tag {
-            b"PLYR" => {
-                check_version(&tag, version, PLYR_VERSION)?;
-                player_state = read_player(&mut r)?;
+        let single = match &tag {
+            b"PLYR" => Some((PLYR_VERSION, &mut player_bytes)),
+            b"PVM_" => Some((PVM_VERSION, &mut vm_bytes)),
+            b"RUNT" => Some((RUNT_VERSION, &mut runtime_bytes)),
+            _ => None,
+        };
+        if let Some((supported, slot)) = single {
+            check_version(&tag, version, supported)?;
+            if slot.replace(data).is_some() {
+                return Err(twice(&tag));
             }
-            b"PVM_" => {
-                check_version(&tag, version, PVM_VERSION)?;
-                vm = Some(sections::read_vm(&mut r)?);
-            }
-            b"RUNT" => {
-                check_version(&tag, version, RUNT_VERSION)?;
-                runtime_bytes = Some(data);
-                continue;
-            }
-            b"AVAL" => {
-                check_version(&tag, version, AVAL_VERSION)?;
-                aval_bytes = Some(data);
-                continue;
-            }
-            b"DLOG" => {
-                check_version(&tag, version, DLOG_VERSION)?;
-                if dlog_bytes.is_some() {
-                    return Err(Error::Corrupt("two DLOG sections".into()));
-                }
-                dlog_bytes = Some(data);
-                continue;
-            }
-            b"SKY_" => {
-                check_version(&tag, version, SKY_VERSION)?;
-                if sky_bytes.is_some() {
-                    return Err(Error::Corrupt("two SKY_ sections".into()));
-                }
-                sky_bytes = Some(data);
-                continue;
-            }
-            b"INVT" => {
-                check_version(&tag, version, INVT_VERSION)?;
-                if invt_bytes.is_some() {
-                    return Err(Error::Corrupt("two INVT sections".into()));
-                }
-                invt_bytes = Some(data);
-                continue;
-            }
-            b"MAGI" => {
-                check_version(&tag, version, MAGI_VERSION)?;
-                if magi_bytes.is_some() {
-                    return Err(Error::Corrupt("two MAGI sections".into()));
-                }
-                magi_bytes = Some(data);
-                continue;
-            }
-            b"CRIM" => {
-                check_version(&tag, version, CRIM_VERSION)?;
-                if crim_bytes.is_some() {
-                    return Err(Error::Corrupt("two CRIM sections".into()));
-                }
-                crim_bytes = Some(data);
-                continue;
-            }
-            b"BRTR" => {
-                check_version(&tag, version, BRTR_VERSION)?;
-                if brtr_bytes.is_some() {
-                    return Err(Error::Corrupt("two BRTR sections".into()));
-                }
-                brtr_bytes = Some(data);
-                continue;
-            }
-            b"THIF" => {
-                check_version(&tag, version, THIF_VERSION)?;
-                if thif_bytes.is_some() {
-                    return Err(Error::Corrupt("two THIF sections".into()));
-                }
-                thif_bytes = Some(data);
-                continue;
-            }
-            b"CRFT" => {
-                check_version(&tag, version, CRFT_VERSION)?;
-                if crft_bytes.is_some() {
-                    return Err(Error::Corrupt("two CRFT sections".into()));
-                }
-                crft_bytes = Some(data);
-                continue;
-            }
-            b"BOOK" => {
-                check_version(&tag, version, BOOK_VERSION)?;
-                if book_bytes.is_some() {
-                    return Err(Error::Corrupt("two BOOK sections".into()));
-                }
-                book_bytes = Some(data);
-                continue;
-            }
-            _ => {
-                report
-                    .unknown_sections
-                    .push(String::from_utf8_lossy(&tag).into_owned());
-                continue;
-            }
+            continue;
         }
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
+        let Some(supported) = optional_version(&tag) else {
+            report
+                .unknown_sections
+                .push(String::from_utf8_lossy(&tag).into_owned());
+            continue;
+        };
+        check_version(&tag, version, supported)?;
+        if optional.iter().any(|(t, _)| *t == tag) {
+            return Err(twice(&tag));
+        }
+        optional.push((tag, data));
     }
-    let vm = vm.ok_or(Error::Missing("PVM_"))?;
-    let data = runtime_bytes.ok_or(Error::Missing("RUNT"))?;
-    let mut r = Reader::new(data, &strings, &plugins);
-    r.budget = budget;
-    let mut runtime = sections::read_runtime(&mut r, vm)?;
-    report.dropped_forms += r.dropped;
-    report.out_of_range_forms += r.out_of_range;
     // One decode budget for the whole body: each section starts from
     // what the one before left.
-    let mut budget = r.budget;
-    if let Some(data) = aval_bytes {
+    let mut budget = codec::MAX_DECODED;
+    let mut decode = |data: &[u8],
+                      report: &mut ReadReport,
+                      f: &mut dyn FnMut(&mut Reader<'_>) -> Result<()>|
+     -> Result<()> {
         let mut r = Reader::new(data, &strings, &plugins);
         r.budget = budget;
-        sections::read_actor_values(&mut r, &mut runtime)?;
+        f(&mut r)?;
         report.dropped_forms += r.dropped;
         report.out_of_range_forms += r.out_of_range;
         budget = r.budget;
+        Ok(())
+    };
+    let mut player_state = None;
+    if let Some(data) = player_bytes {
+        decode(data, &mut report, &mut |r| {
+            player_state = read_player(r)?;
+            Ok(())
+        })?;
     }
-    if let Some(data) = dlog_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_dialogue(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
+    let mut vm = None;
+    let data = vm_bytes.ok_or(Error::Missing("PVM_"))?;
+    decode(data, &mut report, &mut |r| {
+        vm = Some(sections::read_vm(r)?);
+        Ok(())
+    })?;
+    let mut runtime = None;
+    let data = runtime_bytes.ok_or(Error::Missing("RUNT"))?;
+    decode(data, &mut report, &mut |r| {
+        let vm = vm.take().ok_or(Error::Missing("PVM_"))?;
+        runtime = Some(sections::read_runtime(r, vm)?);
+        Ok(())
+    })?;
+    let mut save = SaveGame {
+        info,
+        player: player_state,
+        runtime: runtime.ok_or(Error::Missing("RUNT"))?,
+        world: WorldState::default(),
+    };
+    for tag in &OPTIONAL_SECTIONS {
+        if let Some((_, data)) = optional.iter().find(|(t, _)| t == tag) {
+            decode(data, &mut report, &mut |r| read_optional(r, tag, &mut save))?;
+        }
     }
-    if let Some(data) = sky_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_weather(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = invt_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_inventories(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = magi_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_magic(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = crim_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_crime(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = brtr_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_barter(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = thif_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_thievery(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = book_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_books(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-        budget = r.budget;
-    }
-    if let Some(data) = crft_bytes {
-        let mut r = Reader::new(data, &strings, &plugins);
-        r.budget = budget;
-        sections::read_crafting(&mut r, &mut runtime)?;
-        report.dropped_forms += r.dropped;
-        report.out_of_range_forms += r.out_of_range;
-    }
-    Ok((
-        SaveGame {
-            info,
-            player: player_state,
-            runtime,
-        },
-        report,
-    ))
+    Ok((save, report))
+}
+
+fn twice(tag: &[u8; 4]) -> Error {
+    Error::Corrupt(format!("two {} sections", String::from_utf8_lossy(tag)))
 }
 
 fn check_version(tag: &[u8; 4], found: u32, supported: u32) -> Result<()> {

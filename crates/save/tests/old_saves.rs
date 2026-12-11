@@ -85,6 +85,7 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             flying: false,
         }),
         runtime: rt.snapshot(),
+        world: Default::default(),
     }
 }
 
