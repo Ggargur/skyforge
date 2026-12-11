@@ -238,9 +238,14 @@ The paired clip is found in the attacker's behavior project: the event leads
 to a state whose generator holds clip generators naming a `paired` file (the
 third-person one before the `_1stperson` one; `..` in the path resolves). Its
 clip triggers (in the project's animation data, and on the generator) say
-when things happen to the victim: `2_Decapitate` cuts the head (0.765 s into
+when things happen to the victim. Each side has its own clip generator over
+the same file, and the victim's (`PairedNPC_1HMKillMoveDecapSlash` beside the
+killer's `Paired_1HMKillMoveDecapSlash`) is the one that sends the `2_`
+events, so every clip of the file counts: `2_Decapitate` cuts the head (0.765 s into
 `pa_KillMove1HMDecapSlash`) and `2_KillActor` kills it with the attacker's
-weapon. Without a trigger the victim dies at the clip's end; without a paired
+weapon. Every vanilla human-on-human killmove sends `2_KillActor`; a
+creature's side sends it from the creature's own project, so there the
+victim dies at the clip's end, as it does without a trigger; without a paired
 clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
 `pa_2HWKillMoveA` have none in the vanilla project) the old guesses stand in:
 70 units ahead, facing the attacker, dead after 2.5 s. Each actor plays one
@@ -358,6 +363,22 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
   --difficulty novice --equip DaedricBattleaxe --meet-ref e1ba9 \
   --act 60:meet --act 62:provoke --act 70:draw --act 120:power ...
 ```
+
+With Devastating Blow and `DecapitationChance` at 100 the same battleaxe
+picks `pa_KillMove2HWA`, the two-handed beheading: Jenassa is placed where the
+clip's `2_` root says, plays her side, the head comes off 1.63 s in with the
+blood caps on the neck and the head, and the body and the head fall apart:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --difficulty novice --equip DaedricBattleaxe --meet-ref e1ba9 \
+  --perk DevastatingBlow --global DecapitationChance=100 \
+  --act 60:meet --act 62:provoke --act 70:draw --act 120:power --act 145:power ...
+```
+
+The decapitation caps' addons carry the older `BODT` (slots, a flags byte,
+three unused bytes, the armor type), not `BOD2`; it is read for every addon
+and armor without a `BOD2`.
 
 Cost: two melee fighters take 0.004 ms per AI tick on average, an archer and
 its arrows 0.002 ms. Game settings are read once, never in a frame.
