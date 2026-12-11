@@ -45,7 +45,7 @@ one crate at a time.
 | Records | `-p sky-records` (several test files) |
 | World assembly | `-p sky-world` (several test files) |
 | Renderer | `-p sky-render --test headless`, `-p sky-render --test real_data` |
-| Cells, sky, water, LOD | `-p sky-game --test cells`, `--test exteriors`, `--test water`, `--test lod_real`, `--test placement_real` |
+| Cells, sky, water, LOD | `-p sky-game --test cells`, `--test exteriors`, `--test water`, `--test lod_real`, `--test placement_real`, `--test models_real` |
 | Actors | `-p sky-game --test actors_real`, `--test faces_real`, `--test animation_real` |
 | Animation files | `-p sky-hkx --test real_data`, `--test behavior_real` |
 | Physics | `-p sky-game --test physics_real` |

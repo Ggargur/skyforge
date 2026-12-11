@@ -83,6 +83,21 @@ With `--no-scripts` only the initially-disabled flag hides a reference.
 
 Markers are hidden by their record flag.
 
+A primitive reference (`XPRM`: a trigger box or sphere, a collision box)
+has collision and nothing to draw. It goes to the collision world only, both
+when its cell is shown and when the cell is prefetched behind a load door;
+the scene never tries to load it as a model. Before #171 a prefetched
+interior or city cell handed its primitives to the scene, which counted each
+one as a failed model: that was the `+N failed` in the viewer's title around
+Whiterun (Breezehome alone has 25 distinct
+ones).
+
+`--test models_real` (`sky-game`) loads every model the viewer can ask for
+around Whiterun through the scene's own loader (`sky_render::ModelLoader`):
+the Tamriel cells around the city, every WhiterunWorld cell, the Bannered
+Mare and the 32 interiors their load doors lead to, about 2500 model files.
+None fails, and nothing is on its allow-list of models that vanilla lacks.
+
 ## Placing references
 
 A reference's model matrix is `T * R * S` from its `DATA` position and
