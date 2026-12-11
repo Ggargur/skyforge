@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use sky_launcher::{
     Error, Home, InstallOptions, Instance, Mo2Options, Origin, Result, add_to_profiles, conflicts,
-    describe, import_mo2, install, launch_command, plugin_report, viewer_program,
+    describe, game_command, import_mo2, install, plugin_report, uninstall,
 };
 use sky_loadorder::Issue;
 
@@ -211,6 +211,14 @@ enum ModCmd {
         #[arg(long)]
         ignore_fomod: bool,
     },
+    /// Uninstall a mod: delete its folder and drop it from every profile.
+    Remove {
+        instance: String,
+        name: String,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Enable a mod.
     Enable {
         instance: String,
@@ -402,11 +410,8 @@ fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {
             for m in &r.missing_plugins {
                 eprintln!("warning: enabled plugin {m} is in no enabled mod or Data");
             }
-            let here = std::env::current_exe()
-                .ok()
-                .and_then(|e| e.parent().map(PathBuf::from));
-            let program = absolute_path(viewer_program(&i, here.as_deref()), true);
-            let mut cmd = launch_command(&i, p.name(), &program, &extra);
+            let mut cmd = game_command(&i, p.name(), &extra);
+            let program = PathBuf::from(cmd.get_program());
             if dry_run {
                 out!("{}", describe(&cmd));
                 return Ok(ExitCode::SUCCESS);
@@ -606,6 +611,19 @@ fn mod_cmd(home: &Home, cmd: ModCmd) -> Result<()> {
                     installed.plugins.join(", ")
                 }
             );
+        }
+        ModCmd::Remove {
+            instance,
+            name,
+            yes,
+        } => {
+            if !yes {
+                return Err(Error::Usage(format!(
+                    "removing {name} deletes its folder; pass --yes to confirm"
+                )));
+            }
+            uninstall(&home.find(&instance)?, &name)?;
+            out!("removed {name}");
         }
         ModCmd::Enable {
             instance,

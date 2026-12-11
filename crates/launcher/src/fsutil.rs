@@ -92,6 +92,11 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 /// copied as files; links to directories are skipped (they could loop).
 /// Returns the number of files copied.
 pub fn copy_dir(from: &Path, to: &Path) -> Result<usize> {
+    copy_dir_with(from, to, &mut || {})
+}
+
+/// [`copy_dir`], calling `copied` after each file.
+pub fn copy_dir_with(from: &Path, to: &Path, copied: &mut dyn FnMut()) -> Result<usize> {
     fs::create_dir_all(to).map_err(io(to))?;
     let mut count = 0;
     for e in fs::read_dir(from).map_err(io(from))? {
@@ -100,13 +105,31 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<usize> {
         let dst = to.join(e.file_name());
         let ft = e.file_type().map_err(io(&src))?;
         if ft.is_dir() {
-            count += copy_dir(&src, &dst)?;
+            count += copy_dir_with(&src, &dst, copied)?;
         } else if ft.is_file() || fs::metadata(&src).is_ok_and(|m| m.is_file()) {
             fs::copy(&src, &dst).map_err(io(&src))?;
             count += 1;
+            copied();
         }
     }
     Ok(count)
+}
+
+/// Files in the tree at `dir`, counted as [`copy_dir`] copies them
+/// (links to directories are not followed). An unreadable folder counts
+/// as empty.
+pub fn count_files(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(std::result::Result::ok)
+                .map(|e| match e.file_type() {
+                    Ok(ft) if ft.is_dir() => count_files(&e.path()),
+                    Ok(ft) if ft.is_file() => 1,
+                    _ => usize::from(fs::metadata(e.path()).is_ok_and(|m| m.is_file())),
+                })
+                .sum()
+        })
+        .unwrap_or(0)
 }
 
 /// Whether `dir` holds an entry named `name`, ignoring ASCII case (folder
