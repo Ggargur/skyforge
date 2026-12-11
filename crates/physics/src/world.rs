@@ -103,7 +103,7 @@ use rapier3d::prelude::{
 };
 
 mod ragdoll;
-pub use ragdoll::{RagdollBone, capsule_chain};
+pub use ragdoll::{RagdollBone, capsule_chain, head_key};
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
 use crate::collision::JointKind;
@@ -584,6 +584,8 @@ pub struct CollisionWorld {
     ragdolls: HashMap<u64, ragdoll::Ragdoll>,
     /// Skeletons' ragdolls by path, read once.
     skeletons: HashMap<String, Arc<ragdoll::SkeletonRig>>,
+    /// Pushes for ragdolls yet to be made ([`CollisionWorld::push_ragdoll`]).
+    pending_pushes: HashMap<u64, Vec3>,
     /// Where models are read from (the skeletons, read here).
     source: ModelSource,
 }
@@ -833,6 +835,7 @@ impl CollisionWorld {
             after_step_scratch: AfterStepScratch::default(),
             ragdolls: HashMap::new(),
             skeletons: HashMap::new(),
+            pending_pushes: HashMap::new(),
         }
     }
 
@@ -2289,6 +2292,10 @@ impl CollisionWorld {
     /// built, unknown key): the caller falls back to something else.
     /// `Some(None)` is a miss.
     pub fn ray_hit(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>> {
+        // A corpse is where its ragdoll lies.
+        if let Some(hit) = self.ragdoll_ray(key, origin, dir, max) {
+            return Some(hit);
+        }
         let e = self.entries.get(*self.by_key.get(&key)?)?;
         if e.state != EntryState::Inserted {
             return None;

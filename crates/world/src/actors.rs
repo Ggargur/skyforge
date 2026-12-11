@@ -217,6 +217,11 @@ pub struct RaceInfo {
     pub spells: Vec<GlobalFormId>,
     /// `ATKD`/`ATKE`: its attacks.
     pub attacks: Vec<RaceAttack>,
+    /// `DNAM`: the armor a beheaded actor wears, male then female (see
+    /// [`decapitation`]).
+    pub decapitate_armor: [Option<GlobalFormId>; 2],
+    /// `GNAM`: its body part data (`BPTD`).
+    pub body_parts: Option<GlobalFormId>,
 }
 
 /// One of a race's attacks (`ATKD` + `ATKE`), resolved.
@@ -535,6 +540,9 @@ pub struct Appearance {
     pub ranged: Option<(EquippedWeapon, EquippedAmmo)>,
     /// The armor it wears (not the skin): rating and type.
     pub armor: Vec<WornArmor>,
+    /// What a beheading shows ([`decapitation`]); `None` for a race
+    /// without it.
+    pub decapitation: Option<Decapitation>,
 }
 
 /// The arrows or bolts an actor shoots.
@@ -819,6 +827,56 @@ fn drop_outranked(
         .collect()
 }
 
+/// What a beheading shows of an actor (see [`decapitation`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Decapitation {
+    /// The blood cap on the neck (normalised model path, and whether it
+    /// has `_0`/`_1` weight variants): the addon on biped slot 51
+    /// ("Decapitate").
+    pub neck: Option<(String, bool)>,
+    /// The blood cap of the severed head: the addon on slot 50
+    /// ("DecapitateHead").
+    pub head: Option<(String, bool)>,
+}
+
+/// Biped slot 50, `DecapitateHead` in the vanilla races' slot names.
+pub const DECAPITATE_HEAD_SLOT: u32 = 1 << 20;
+/// Biped slot 51, `Decapitate`.
+pub const DECAPITATE_SLOT: u32 = 1 << 21;
+
+/// The blood caps a beheaded actor of `race` (`female` or not) shows:
+/// the addons of the race's decapitation armor (`RACE` `DNAM`, the
+/// vanilla `DecapitatedHead` for the humans) that fit the race, by
+/// their slot. `None` when the race has no such armor (creatures).
+pub fn decapitation(
+    db: &impl ActorRecords,
+    race: GlobalFormId,
+    female: bool,
+) -> Option<Decapitation> {
+    let Some(Form::Race(r)) = db.form(race) else {
+        return None;
+    };
+    let sex = usize::from(female);
+    let armor = r.decapitate_armor[sex].or(r.decapitate_armor[0])?;
+    let Some(Form::Armor(a)) = db.form(armor) else {
+        return None;
+    };
+    let mut out = Decapitation::default();
+    for (_, addon) in fitting_addons(db, &a, race, r.armor_race, sex) {
+        let model = addon.models[sex]
+            .clone()
+            .or_else(|| addon.models[0].clone())
+            .map(|m| (m, addon.weight_slider[sex]));
+        if addon.slots & DECAPITATE_SLOT != 0 && out.neck.is_none() {
+            out.neck = model.clone();
+        }
+        if addon.slots & DECAPITATE_HEAD_SLOT != 0 && out.head.is_none() {
+            out.head = model;
+        }
+    }
+    (out.neck.is_some() || out.head.is_some()).then_some(out)
+}
+
 /// Assembles the appearance of the actor with base `base`; `seed` (the
 /// placed reference's FormID) drives the leveled picks.
 pub fn resolve_appearance(
@@ -967,6 +1025,7 @@ pub fn resolve_appearance(
         left,
         ranged,
         armor,
+        decapitation: decapitation(db, race_id, traits.female),
     })
 }
 
@@ -1416,6 +1475,8 @@ impl World<'_> {
                                 stamina_mult: a.stamina_mult,
                             })
                             .collect(),
+                        decapitate_armor: r.decapitate_armors.map(|a| a.and_then(resolve)),
+                        body_parts: r.body_part_data.and_then(resolve),
                     })
                 }
                 b"ARMO" => {

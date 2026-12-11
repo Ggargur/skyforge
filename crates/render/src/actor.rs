@@ -38,6 +38,10 @@ pub struct ActorPart {
     pub hidden_slots: u32,
     /// Morph between the `_0`/`_1` variants by [`ActorRecipe::weight`].
     pub weighted: bool,
+    /// A part of the head (the FaceGen head, a head part, a severed
+    /// head's blood cap): its shapes without dismemberment partitions go
+    /// with the head when it is cut off ([`ActorRecipe::decapitated`]).
+    pub head: bool,
     /// Texture replacements `(NIF texture slot 0..=7, path)`: the part
     /// draws with these in place of its NIF's textures (head parts with a
     /// texture set).
@@ -300,10 +304,15 @@ pub struct ActorAnimation {
 /// The clips an AI-driven actor is posed with this frame: animations of
 /// its behavior project at a time (seconds) and weight, as its graph
 /// plays them (`sky_hkx::graph`). At most [`MAX_CLIPS`].
+///
+/// A paired animation (`sky_hkx::paired`) poses the actor by its side of
+/// the pair: the second character's tracks (`2_...`) when it is the one
+/// acted on ([`ClipMix::with_support`]), else the first's.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ClipMix {
     len: u8,
     clips: [ClipSample; MAX_CLIPS],
+    support: bool,
 }
 
 impl ClipMix {
@@ -319,6 +328,17 @@ impl ClipMix {
 
     pub fn clips(&self) -> &[ClipSample] {
         &self.clips[..usize::from(self.len)]
+    }
+
+    /// The same clips, the actor playing the second character's side of
+    /// a paired animation (`support`) or the first's.
+    pub fn with_support(self, support: bool) -> ClipMix {
+        ClipMix { support, ..self }
+    }
+
+    /// Whether the actor plays the second character's side of a pair.
+    pub fn support(&self) -> bool {
+        self.support
     }
 }
 
@@ -357,17 +377,52 @@ pub struct ActorRecipe {
     /// The actor is dead: drawn lying down, not animated (see
     /// [`dead_pose`]).
     pub dead: bool,
+    /// The head is cut off: the partitions that go with it
+    /// ([`crate::skin::severed_with_head`]) and the head parts' other
+    /// shapes are drawn where the severed head is
+    /// ([`crate::Scene::set_severed_head`]), the rest where the body is;
+    /// [`ActorRecipe::beheaded`] is drawn too.
+    pub decapitated: bool,
+    /// The parts a beheading adds: the blood caps of the neck and of the
+    /// severed head (the race's decapitation armor). Drawn only when
+    /// [`ActorRecipe::decapitated`] ([`ActorRecipe::normalized`] moves
+    /// them into `parts` then).
+    pub beheaded: Vec<ActorPart>,
+}
+
+/// Bones of an actor by name: world transforms (game units) of the
+/// bones `names` lists (lowercase), in its order. The names are shared
+/// between frames, so a pose that moves allocates no strings: the scene
+/// matches them to its skeleton's nodes once per name list.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BonePose {
+    pub names: std::sync::Arc<[String]>,
+    pub bones: Vec<glam::Mat4>,
+}
+
+impl BonePose {
+    /// The transform of the bone `name` (lowercase), if listed.
+    pub fn get(&self, name: &str) -> Option<glam::Mat4> {
+        let i = self.names.iter().position(|n| n == name)?;
+        self.bones.get(i).copied()
+    }
 }
 
 impl ActorRecipe {
     /// The same recipe with every path normalised like the asset caches'
     /// keys.
     pub fn normalized(&self) -> ActorRecipe {
+        let beheaded = if self.decapitated {
+            &self.beheaded[..]
+        } else {
+            &[]
+        };
         ActorRecipe {
             skeleton: normalize_path(&self.skeleton),
             parts: self
                 .parts
                 .iter()
+                .chain(beheaded)
                 .map(|p| {
                     let morphs = p.normalized_morphs();
                     let model = p.key_for(&morphs);
@@ -403,6 +458,12 @@ impl ActorRecipe {
             skin_tone: self.skin_tone,
             hair_color: self.hair_color,
             dead: self.dead,
+            decapitated: self.decapitated,
+            beheaded: if self.decapitated {
+                Vec::new()
+            } else {
+                self.beheaded.clone()
+            },
         }
     }
 }
@@ -453,6 +514,8 @@ mod tests {
             skin_tone: Some([0.5, 0.4, 0.3]),
             hair_color: None,
             dead: true,
+            decapitated: false,
+            beheaded: Vec::new(),
         };
         let n = r.normalized();
         let a = n.animation.as_ref().unwrap();
@@ -500,6 +563,8 @@ mod tests {
             skin_tone: None,
             hair_color: None,
             dead: false,
+            decapitated: false,
+            beheaded: Vec::new(),
         }
     }
 

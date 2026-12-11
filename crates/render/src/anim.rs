@@ -40,6 +40,11 @@
 //! normalised weighted sum of the quaternions, each flipped into the
 //! first one's hemisphere (nlerp).
 //!
+//! A paired clip (a killmove, [`sky_hkx::paired`]) animates two
+//! characters: its tracks are bound to the skeleton by name, the `2_`
+//! ones for the second character (the victim: [`ClipMix::support`](crate::actor::ClipMix::support))
+//! and the others for the first, the roots left out ([`Rig::blend_side`]).
+//!
 //! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
 //! loads), the plain weighted blend (the original's blends of partial and
@@ -50,7 +55,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use sky_hkx::graph::{Instance, Project};
-use sky_hkx::{AnimationContainer, Binding, QsTransform};
+use sky_hkx::{AnimationContainer, Binding, QsTransform, paired};
 
 use crate::skin::Skeleton;
 
@@ -179,6 +184,21 @@ impl Rig {
         scratch: &mut PoseScratch,
         world: &mut Vec<Mat4>,
     ) {
+        self.blend_side(nif, layers, false, scratch, world);
+    }
+
+    /// [`Rig::blend`] for an actor playing one side of a paired
+    /// animation: a paired clip drives the bones its tracks name for the
+    /// second character (`support`) or the first (see
+    /// `sky_hkx::paired`); any other clip by its binding.
+    pub fn blend_side(
+        &self,
+        nif: &Skeleton,
+        layers: &[(&AnimationContainer, f32, f32)],
+        support: bool,
+        scratch: &mut PoseScratch,
+        world: &mut Vec<Mat4>,
+    ) {
         let Some(hk) = self.skeleton.skeletons.first() else {
             nif.world(&[], world);
             return;
@@ -200,13 +220,14 @@ impl Rig {
             }
             weight_sum += w;
             let binding = c.bindings.first().unwrap_or(&identity);
-            hk.pose(
-                anim,
-                binding,
-                time.clamp(0.0, anim.duration.max(0.0)),
-                &mut scratch.tracks,
-                &mut scratch.bones,
-            );
+            let time = time.clamp(0.0, anim.duration.max(0.0));
+            if paired::is_paired(anim) {
+                let map = paired::track_bones(anim, hk, support);
+                let bone = |t: usize| map.get(t).copied().flatten();
+                hk.pose_with(anim, &bone, time, &mut scratch.tracks, &mut scratch.bones);
+            } else {
+                hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+            }
             for (acc, q) in scratch.sum.iter_mut().zip(&scratch.bones) {
                 let r = Quat::from_array(q.rotation);
                 // Same hemisphere as what is summed so far.

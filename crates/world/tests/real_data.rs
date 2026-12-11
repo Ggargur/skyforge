@@ -604,3 +604,60 @@ fn topic_infos_follow_pnam_over_the_official_masters() {
     assert!(infos > 40_000 && chained > 5_000);
     assert!(wrong.is_empty());
 }
+
+/// Every vanilla race with a decapitation armor (`RACE` `DNAM`) gets its
+/// blood caps for both sexes, and their models ship; the ten playable
+/// races have both the neck's and the head's.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_race_decapitation_resolves() {
+    use sky_world::actors::{ActorRecords, Form, decapitation};
+    let dir = data_dir();
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let vfs = vanilla_vfs(&dir);
+    let mut with = 0;
+    let mut missing = Vec::new();
+    let mut whole = Vec::new();
+    for id in world.ids_with_signature(*b"RACE") {
+        let Some(Form::Race(r)) = world.form(id) else {
+            continue;
+        };
+        if r.decapitate_armor.iter().all(Option::is_none) {
+            continue;
+        }
+        with += 1;
+        let edid = world.edid_of(id).unwrap_or_default();
+        for female in [false, true] {
+            let Some(d) = decapitation(&world, id, female) else {
+                missing.push(format!("{edid} female={female}: none"));
+                continue;
+            };
+            if d.neck.is_some() && d.head.is_some() {
+                whole.push(edid.clone());
+            }
+            for (model, _) in d.neck.iter().chain(&d.head) {
+                if !vfs.exists(model) {
+                    missing.push(format!("{edid}: {model} not shipped"));
+                }
+            }
+        }
+    }
+    println!("{with} races with a decapitation armor; problems: {missing:#?}");
+    assert!(with >= 10, "{with}");
+    assert!(missing.is_empty(), "{missing:#?}");
+    for race in [
+        "NordRace",
+        "ImperialRace",
+        "BretonRace",
+        "RedguardRace",
+        "HighElfRace",
+        "WoodElfRace",
+        "DarkElfRace",
+        "OrcRace",
+        "ArgonianRace",
+        "KhajiitRace",
+    ] {
+        let n = whole.iter().filter(|e| *e == race).count();
+        assert_eq!(n, 2, "{race}: both caps for both sexes");
+    }
+}

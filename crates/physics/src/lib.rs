@@ -176,5 +176,5 @@ pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};
 pub use units::HAVOK_SCALE;
 pub use world::{
     ANONYMOUS, CollisionWorld, FixedStep, GroundHit, HitSurface, PLAYER, PoseUpdate, Promoted,
-    STEP, TriggerEvent, WorldStats,
+    STEP, TriggerEvent, WorldStats, head_key,
 };
