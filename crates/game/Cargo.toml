@@ -27,7 +27,7 @@ sky-records = { path = "../records" }
 sky-world = { path = "../world" }
 sky-render = { path = "../render" }
 sky-vfs = { path = "../vfs" }
-sky-launcher = { path = "../launcher" }
+sky-launcher = { path = "../launcher", default-features = false }
 sky-dds = { path = "../dds", features = ["decode"] }
 sky-papyrus = { path = "../papyrus" }
 sky-runtime = { path = "../runtime" }

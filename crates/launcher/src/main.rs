@@ -43,15 +43,24 @@ fn absolute_path(p: PathBuf, keep_bare: bool) -> PathBuf {
 #[derive(Parser, Debug)]
 #[command(
     name = "skyforge-launcher",
-    about = "Skyforge instances, profiles and mods"
+    about = "Skyforge instances, profiles and mods",
+    long_about = "Skyforge instances, profiles and mods. Without a command it opens the \
+                  launcher window (when built with the `gui` feature)."
 )]
 struct Cli {
     /// Launcher data folder (default: $SKYFORGE_LAUNCHER_HOME, portable
     /// mode, or the per-user data folder).
     #[arg(long, global = true)]
     home: Option<PathBuf>,
+    /// Open the window on this instance (name or folder) instead of the
+    /// instance list.
+    #[arg(long, value_name = "INSTANCE")]
+    open: Option<String>,
+    /// Save the window as a PNG once it has settled, then close it.
+    #[arg(long, value_name = "FILE")]
+    screenshot: Option<PathBuf>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -278,13 +287,47 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match run(&home, cli.cmd) {
+    let Some(cmd) = cli.cmd else {
+        return window(home, cli.open, cli.screenshot);
+    };
+    if cli.open.is_some() || cli.screenshot.is_some() {
+        eprintln!("error: --open and --screenshot are for the window; leave out the command");
+        return ExitCode::from(2);
+    }
+    match run(&home, cmd) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Opens the launcher window.
+#[cfg(feature = "gui")]
+fn window(home: Home, open: Option<String>, screenshot: Option<PathBuf>) -> ExitCode {
+    let screenshot = screenshot.map(|p| absolute_path(p, false));
+    let options = sky_launcher::gui::GuiOptions {
+        home,
+        open,
+        screenshot,
+    };
+    match sky_launcher::gui::run(options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: the launcher window failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Without the window, no command is a usage error.
+#[cfg(not(feature = "gui"))]
+fn window(_home: Home, _open: Option<String>, _screenshot: Option<PathBuf>) -> ExitCode {
+    use clap::CommandFactory as _;
+    let _ = Cli::command().print_help();
+    eprintln!("\nerror: this launcher was built without the window; give a command");
+    ExitCode::from(2)
 }
 
 fn run(home: &Home, cmd: Cmd) -> Result<ExitCode> {

@@ -20,6 +20,8 @@ pub mod config;
 mod conflicts;
 mod error;
 mod fsutil;
+#[cfg(feature = "gui")]
+pub mod gui;
 mod home;
 mod install;
 mod instance;
