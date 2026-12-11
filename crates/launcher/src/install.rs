@@ -5,7 +5,9 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result, io};
-use crate::fsutil::{copy_dir, find_ignoring_case, is_device_name, temp_sibling, validate_name};
+use crate::fsutil::{
+    copy_dir_with, count_files, find_ignoring_case, is_device_name, temp_sibling, validate_name,
+};
 use crate::instance::Instance;
 
 /// Top-level folders a mod's data has (any of them marks a data root).
@@ -48,6 +50,27 @@ pub struct InstallOptions {
     /// Install a mod that has a FOMOD installer as it is, without running
     /// the installer.
     pub ignore_fomod: bool,
+}
+
+/// The step [`install_with_progress`] is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallStep {
+    /// Extracting the archive's entries.
+    Extracting,
+    /// Copying a folder's files.
+    Copying,
+}
+
+/// How far [`install_with_progress`] has got: `done` of `total` entries
+/// (archive entries when extracting, files when copying).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallProgress {
+    /// What it is doing.
+    pub step: InstallStep,
+    /// Entries done.
+    pub done: usize,
+    /// Entries in all.
+    pub total: usize,
 }
 
 /// What [`install`] did.
@@ -132,7 +155,9 @@ fn has_fomod(top: &Path, data_root: &Path) -> bool {
     false
 }
 
-fn default_name(source: &Path) -> String {
+/// The name a mod installed from `source` gets when none is given: a
+/// folder's name, or a file's name without its extension.
+pub fn default_name(source: &Path) -> String {
     let n = if source.is_dir() {
         source.file_name()
     } else {
@@ -172,12 +197,28 @@ fn safe_relative(name: &str, windows: bool) -> Option<PathBuf> {
 /// decompresses to more than its declared size is refused (a zip bomb
 /// cannot grow past what the archive's directory says).
 pub fn extract_zip(archive: &Path, to: &Path) -> Result<usize> {
+    extract_zip_with(archive, to, &mut |_| {})
+}
+
+/// [`extract_zip`], calling `progress` after each entry with the
+/// entries done and in all.
+fn extract_zip_with(
+    archive: &Path,
+    to: &Path,
+    progress: &mut dyn FnMut(InstallProgress),
+) -> Result<usize> {
     let bad = |m: String| Error::Install(format!("{}: {m}", archive.display()));
     let file = fs::File::open(archive).map_err(io(archive))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| bad(e.to_string()))?;
     fs::create_dir_all(to).map_err(io(to))?;
     let mut count = 0;
-    for i in 0..zip.len() {
+    let total = zip.len();
+    for i in 0..total {
+        progress(InstallProgress {
+            step: InstallStep::Extracting,
+            done: i,
+            total,
+        });
         let mut entry = zip.by_index(i).map_err(|e| bad(e.to_string()))?;
         let raw = String::from_utf8_lossy(entry.name_raw()).into_owned();
         let name = entry.name().map_or(raw, |n| n.into_owned());
@@ -211,6 +252,33 @@ pub fn extract_zip(archive: &Path, to: &Path) -> Result<usize> {
     Ok(count)
 }
 
+/// Uninstalls mod `name` from `instance`: its folder is deleted and every
+/// profile stops listing it. The folder is moved aside first, so a
+/// failure midway leaves no half mod under its name.
+pub fn uninstall(instance: &Instance, name: &str) -> Result<()> {
+    validate_name(name)?;
+    let mods = instance.mods_dir();
+    let real = find_ignoring_case(&mods, name)
+        .filter(|r| mods.join(r).is_dir())
+        .ok_or_else(|| Error::NoMod(name.to_owned()))?;
+    let dir = mods.join(&real);
+    let aside = temp_sibling(&dir, "removed");
+    fs::rename(&dir, &aside).map_err(io(&dir))?;
+    let removed = fs::remove_dir_all(&aside).map_err(io(&aside));
+    for p in instance.profiles()? {
+        let mut profile = instance.profile(Some(&p))?;
+        let before = profile.config().mods.len();
+        profile
+            .config_mut()
+            .mods
+            .retain(|m| !m.name.eq_ignore_ascii_case(&real));
+        if profile.config().mods.len() != before {
+            profile.save()?;
+        }
+    }
+    removed
+}
+
 fn top_level_plugins(dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = fs::read_dir(dir)
         .map(|rd| {
@@ -235,6 +303,17 @@ fn top_level_plugins(dir: &Path) -> Vec<String> {
 /// renamed into place, so a failed install leaves nothing behind. Profiles
 /// are not changed: see [`add_to_profiles`](crate::add_to_profiles).
 pub fn install(instance: &Instance, source: &Path, opts: &InstallOptions) -> Result<Installed> {
+    install_with_progress(instance, source, opts, &mut |_| {})
+}
+
+/// [`install`], reporting how far it has got to `progress` (from the
+/// thread it runs on), for a progress bar.
+pub fn install_with_progress(
+    instance: &Instance,
+    source: &Path,
+    opts: &InstallOptions,
+    progress: &mut dyn FnMut(InstallProgress),
+) -> Result<Installed> {
     let name = opts.name.clone().unwrap_or_else(|| default_name(source));
     validate_name(&name)?;
     let mods = instance.mods_dir();
@@ -254,7 +333,7 @@ pub fn install(instance: &Instance, source: &Path, opts: &InstallOptions) -> Res
             .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         {
             let raw = staging.join("raw");
-            extract_zip(source, &raw)?;
+            extract_zip_with(source, &raw, progress)?;
             let root = find_data_root(&raw);
             (raw, root)
         } else if source.exists() {
@@ -280,7 +359,21 @@ pub fn install(instance: &Instance, source: &Path, opts: &InstallOptions) -> Res
             fs::rename(&data_root, &content).map_err(io(&data_root))?;
             count_files(&content)
         } else {
-            copy_dir(&data_root, &content)?
+            let total = count_files(&data_root);
+            let mut done = 0;
+            progress(InstallProgress {
+                step: InstallStep::Copying,
+                done,
+                total,
+            });
+            copy_dir_with(&data_root, &content, &mut || {
+                done += 1;
+                progress(InstallProgress {
+                    step: InstallStep::Copying,
+                    done,
+                    total,
+                });
+            })?
         };
         let plugins = top_level_plugins(&content);
         if target.exists() {
@@ -341,19 +434,6 @@ pub fn add_to_profiles(
         profile.save()?;
     }
     Ok(())
-}
-
-fn count_files(dir: &Path) -> usize {
-    fs::read_dir(dir)
-        .map(|rd| {
-            rd.filter_map(std::result::Result::ok)
-                .map(|e| {
-                    let p = e.path();
-                    if p.is_dir() { count_files(&p) } else { 1 }
-                })
-                .sum()
-        })
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
