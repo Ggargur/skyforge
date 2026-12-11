@@ -900,6 +900,7 @@ mod tests {
             actor: None,
             model: "meshes/a.nif".into(),
             transform: xf,
+            emittance: None,
         };
         {
             let mut sink = PhysicsSink {
@@ -1022,6 +1023,7 @@ mod tests {
                 actor: None,
                 model: "meshes/clutter.nif".into(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+                emittance: None,
             },
         )
     }
@@ -1038,6 +1040,7 @@ mod tests {
                 dead,
                 ..Default::default()
             })),
+            emittance: None,
         }
     }
 
@@ -1205,6 +1208,7 @@ mod tests {
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
+            emittance: None,
         };
         PhysicsSink {
             scene: &mut scene,
@@ -1240,6 +1244,7 @@ mod tests {
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
+            emittance: None,
         };
         let mut sink = PhysicsSink {
             scene: &mut scene,

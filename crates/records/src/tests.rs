@@ -915,3 +915,20 @@ fn placed_items_keep_owner_and_count() {
         Some(FormRef(0x9))
     );
 }
+
+#[test]
+fn placed_references_keep_their_emittance() {
+    // Warmaiden's (`WRHouseBlackSmith01`, 00022E47): `XEMI` names the
+    // region `FXLightRegionInvertWindowWhiterun` (0008277B).
+    let bytes = rec(
+        b"REFR",
+        0x22e47,
+        &[sub(b"NAME", &le(&[0x22e46])), sub(b"XEMI", &le(&[0x8277b]))],
+    );
+    let b = body(&bytes);
+    let r = Refr::decode(&b, false).unwrap();
+    assert_eq!(r.subrecords_raw(), b.data());
+    assert_eq!(r.0.emittance, Some(FormRef(0x8277b)));
+    let none = rec(b"REFR", 5, &[sub(b"NAME", &le(&[0x55]))]);
+    assert_eq!(Refr::decode(&body(&none), false).unwrap().0.emittance, None);
+}

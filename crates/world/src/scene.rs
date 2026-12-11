@@ -103,6 +103,9 @@ pub struct Instance {
     pub flags: RefFlags,
     /// `XTEL`: set on load doors.
     pub teleport: Option<DoorLink>,
+    /// `XEMI`: the light or region whose colour the model's
+    /// `External_Emittance` shapes take (see [`World::emittance`]).
+    pub emittance: Option<GlobalFormId>,
 }
 
 /// A load door's `XTEL`, resolved: the door it leads to and where the
@@ -497,6 +500,10 @@ impl World<'_> {
             })
         });
         let transform = placed_transform(placed);
+        let emittance = placed
+            .emittance
+            .filter(|e| !e.is_null())
+            .and_then(|e| self.order.resolve(plugin, e.raw()).ok());
 
         match base {
             Base::Model(sig, model, base_flags) => scene.instances.push(Instance {
@@ -508,6 +515,7 @@ impl World<'_> {
                 transform,
                 flags,
                 teleport,
+                emittance,
             }),
             Base::Light { data, fade, model } => {
                 if let Some(model) = model {
@@ -520,6 +528,7 @@ impl World<'_> {
                         transform,
                         flags,
                         teleport,
+                        emittance,
                     });
                 }
                 match data {
@@ -547,6 +556,7 @@ impl World<'_> {
                     transform,
                     flags,
                     teleport,
+                    emittance,
                 }),
                 None => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
             },

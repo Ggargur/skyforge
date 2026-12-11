@@ -292,6 +292,7 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
                 rotation: [0.0, 0.0, 0.0],
                 scale: 1.0,
             },
+            emittance: None,
         }),
         light: None,
         enable_parent: parent.map(gid),

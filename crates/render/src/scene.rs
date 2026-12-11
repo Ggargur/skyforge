@@ -479,7 +479,10 @@ impl ModelLoader {
 pub struct Scene {
     models: AssetCache<LoadedModel>,
     textures: AssetCache<TextureUpload>,
-    instances: Vec<(String, Mat4)>,
+    /// Placed instances: model key, transform, emittance source.
+    instances: Vec<(String, Mat4, Option<u64>)>,
+    /// Emittance colour of each source ([`Scene::set_emittance`]).
+    emittance: HashMap<u64, [f32; 3]>,
     /// Instances a simulation moves every frame, by caller-chosen id.
     moving: HashMap<u64, (String, Mat4)>,
     resident: HashMap<String, Vec<ResidentShape>>,
@@ -597,6 +600,7 @@ impl Scene {
             models,
             textures,
             instances: Vec::new(),
+            emittance: HashMap::new(),
             moving: HashMap::new(),
             resident: HashMap::new(),
             variants: HashMap::new(),
@@ -706,15 +710,39 @@ impl Scene {
                 continue;
             }
             self.models.request(&key);
-            self.instances.push((key, inst.transform));
+            self.instances.push((key, inst.transform, inst.emittance));
         }
+    }
+
+    /// The emittance sources of the placed instances, each once.
+    pub fn emittance_sources(&self) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec::new();
+        for (_, _, e) in &self.instances {
+            if let Some(e) = e
+                && !out.contains(e)
+            {
+                out.push(*e);
+            }
+        }
+        out
+    }
+
+    /// Sets the colour of emittance source `source` (see
+    /// [`Instance::emittance`]), gamma encoded as the records store it;
+    /// `None` forgets it (its instances' shapes keep the NIF's colour).
+    /// Cheap: call it every frame as the time of day moves.
+    pub fn set_emittance(&mut self, source: u64, color: Option<[f32; 3]>) {
+        match color {
+            Some(c) => self.emittance.insert(source, c),
+            None => self.emittance.remove(&source),
+        };
     }
 
     /// Keeps only the instances `keep` accepts (e.g. when cells unload);
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
-        self.instances.retain(|(k, m)| keep(k, m));
+        self.instances.retain(|(k, m, _)| keep(k, m));
         let mut gone = Vec::new();
         self.actors.retain(|(k, m, recipe)| {
             let kept = keep(k, m);
@@ -966,6 +994,7 @@ impl Scene {
                             blended: s.blended,
                             center,
                             no_sort: s.no_sort,
+                            emittance: None,
                         };
                         l.place(&mut item, *xf);
                         static_local.push(l);
@@ -1370,8 +1399,8 @@ impl Scene {
         let drawn = self
             .instances
             .iter()
-            .chain(self.moving.values())
-            .map(|(k, _)| (k, true))
+            .map(|(k, _, _)| (k, true))
+            .chain(self.moving.values().map(|(k, _)| (k, true)))
             .chain(
                 self.actors
                     .iter()
@@ -1623,10 +1652,16 @@ impl Scene {
     /// model is still loading are skipped.
     pub fn draw_items(&self) -> Vec<DrawItem> {
         let mut out = Vec::new();
-        for (key, xf) in self.instances.iter().chain(self.moving.values()) {
+        let placed = self
+            .instances
+            .iter()
+            .map(|(k, xf, e)| (k, xf, *e))
+            .chain(self.moving.values().map(|(k, xf)| (k, xf, None)));
+        for (key, xf, source) in placed {
             let Some(shapes) = self.resident.get(key) else {
                 continue;
             };
+            let emittance = source.and_then(|s| self.emittance.get(&s).copied());
             for s in shapes {
                 out.push(DrawItem {
                     mesh: s.mesh,
@@ -1635,6 +1670,7 @@ impl Scene {
                     blended: s.blended,
                     center: xf.transform_point3(s.center),
                     no_sort: s.no_sort,
+                    emittance,
                 });
             }
         }
@@ -1646,7 +1682,8 @@ impl Scene {
     pub fn bounds(&self) -> Option<Aabb> {
         self.instances
             .iter()
-            .chain(self.moving.values())
+            .map(|(k, xf, _)| (k, xf))
+            .chain(self.moving.values().map(|(k, xf)| (k, xf)))
             .filter_map(|(k, xf)| Some(self.model_bounds.get(k)?.transformed(xf)))
             .reduce(|a, b| a.union(&b))
     }
@@ -1809,6 +1846,7 @@ mod tests {
             blended: false,
             center: Vec3::ZERO,
             no_sort: false,
+            emittance: None,
         };
         l.place(
             &mut item,
@@ -1933,6 +1971,7 @@ mod tests {
         let actor = |key: &str| Instance {
             model: key.into(),
             transform: Mat4::IDENTITY,
+            emittance: None,
             actor: Some(Arc::new(ActorRecipe {
                 skeleton: "meshes/s.nif".into(),
                 ..Default::default()
@@ -1950,6 +1989,22 @@ mod tests {
         scene.retain_instances(|_, _| false);
         scene.forget_unused_rigs();
         assert!(!loaded(&scene), "forgotten");
+    }
+
+    #[test]
+    fn placed_emittance_sources_are_listed_once() {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let at = |x: f32, emittance| Instance {
+            emittance,
+            ..Instance::new("meshes/house.nif", Mat4::from_translation(Vec3::X * x))
+        };
+        scene.add_instances([at(0.0, Some(7)), at(1.0, Some(7)), at(2.0, None)]);
+        scene.add_instances([at(3.0, Some(9))]);
+        let mut s = scene.emittance_sources();
+        s.sort_unstable();
+        assert_eq!(s, [7, 9]);
+        scene.retain_instances(|_, m| m.w_axis.x < 2.5);
+        assert_eq!(scene.emittance_sources(), [7]);
     }
 
     #[test]

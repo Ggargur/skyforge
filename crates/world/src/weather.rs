@@ -324,43 +324,49 @@ impl World<'_> {
             .ok()?;
         let mut best: Option<(u8, Vec<ClimateWeather>)> = None;
         for region in regions {
-            let found = self.with_record(region, |info, body| {
-                if info.signature.0 != *b"REGN" {
-                    return None;
-                }
-                let r = Regn::decode(body, info.localized).ok()?;
-                let e = r
-                    .entries
-                    .iter()
-                    .find(|e| e.kind == REGION_WEATHER && !e.weathers.is_empty())?;
-                let resolve = |f: sky_records::FormRef| {
-                    self.order
-                        .resolve(info.plugin, f.raw())
-                        .ok()
-                        .filter(|id| *id != GlobalFormId::NULL)
-                };
-                // An entry whose weather does not resolve (a missing
-                // master) is left out: it could not be shown.
-                let list = e
-                    .weathers
-                    .iter()
-                    .filter_map(|w| {
-                        Some(ClimateWeather {
-                            weather: resolve(w.weather)?,
-                            chance: w.chance,
-                            global: resolve(w.global).unwrap_or(GlobalFormId::NULL),
-                        })
-                    })
-                    .collect();
-                Some((e.priority, list))
-            });
-            if let Some(Ok(Some((priority, list)))) = found
+            if let Some((priority, list)) = self.region_weathers(region)
                 && best.as_ref().is_none_or(|(p, _)| priority > *p)
             {
                 best = Some((priority, list));
             }
         }
         best.map(|(_, list)| list)
+    }
+
+    /// The weather entry (`RDAT` type 3 with `RDWT`) of region `region`:
+    /// its priority and weather list. `None` when `region` is not a
+    /// `REGN` or sets no weather. An entry whose weather does not resolve
+    /// (a missing master) is left out: it could not be shown.
+    pub fn region_weathers(&self, region: GlobalFormId) -> Option<(u8, Vec<ClimateWeather>)> {
+        self.with_record(region, |info, body| {
+            if info.signature.0 != *b"REGN" {
+                return None;
+            }
+            let r = Regn::decode(body, info.localized).ok()?;
+            let e = r
+                .entries
+                .iter()
+                .find(|e| e.kind == REGION_WEATHER && !e.weathers.is_empty())?;
+            let resolve = |f: sky_records::FormRef| {
+                self.order
+                    .resolve(info.plugin, f.raw())
+                    .ok()
+                    .filter(|id| *id != GlobalFormId::NULL)
+            };
+            let list = e
+                .weathers
+                .iter()
+                .filter_map(|w| {
+                    Some(ClimateWeather {
+                        weather: resolve(w.weather)?,
+                        chance: w.chance,
+                        global: resolve(w.global).unwrap_or(GlobalFormId::NULL),
+                    })
+                })
+                .collect();
+            Some((e.priority, list))
+        })?
+        .ok()?
     }
 
     /// The weathers that can be picked at grid cell `(x, y)` of `world`:

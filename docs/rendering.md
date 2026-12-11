@@ -98,6 +98,28 @@ the Tamriel cells around the city, every WhiterunWorld cell, the Bannered
 Mare and the 32 interiors their load doors lead to, about 2500 model files.
 None fails, and nothing is on its allow-list of models that vanilla lacks.
 
+## Glow and external emittance
+
+A glow shape (`Glow_Map` with a `_g` map, or `Own_Emit`) adds its emissive
+colour times the emissive multiple. When the shape also has the
+`External_Emittance` flag, the emissive colour is multiplied by the
+emittance colour of the reference that places the model (`XEMI`, the
+Creation Kit's Emittance tab):
+
+- a light (`LIGH`) gives its colour;
+- a region (`REGN`) gives the Effect Lighting colour (`NAM0` slot 9) of its
+  own weather (the most likely one) at the game hour. The CK wiki: Effect
+  Lighting is "the color used for object reference External Emittance".
+
+Whiterun's windows are such shapes: their references name
+`FXLightRegionInvertWindowWhiterun`, whose weather is black by day and amber
+at night, so the windows are dark by day and glow at night. Before #178
+they glowed the NIF's white at every hour, which looked like a
+missing-texture checkerboard through the lattice. A reference without
+`XEMI` keeps the NIF's colour. Unverified: that the colours multiply rather
+than replace (vanilla's windows store white), and which weather a region
+with several gives (no vanilla emittance region has more than one).
+
 ## Placing references
 
 A reference's model matrix is `T * R * S` from its `DATA` position and

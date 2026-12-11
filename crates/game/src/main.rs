@@ -694,6 +694,8 @@ struct App {
     scripts: Option<ScriptState>,
     /// The game clock (the sky's while in a worldspace with one).
     clock: SkyClock,
+    /// Emittance sources of the placed references, resolved.
+    emitters: sky_game::emittance::Emitters,
     /// Seconds of frame time so far: drives actor animation.
     anim_clock: f64,
     /// When the activate key was pressed, until handled.
@@ -2747,6 +2749,22 @@ impl App {
             Some(s) => s,
             None => &mut self.placeholder,
         };
+        // External emittance follows the clock under the climate's timing
+        // (Tamriel's indoors and without a sky).
+        if let Some(world) = &self.world {
+            let timing = self
+                .sky
+                .as_ref()
+                .map_or_else(Default::default, |s| s.data().timing);
+            let weights = timing.weights(self.clock.hour);
+            let sources = scene.emittance_sources();
+            for (source, color) in
+                self.emitters
+                    .colors(&sources, |id| world.emittance(id), &weights)
+            {
+                scene.set_emittance(source, color);
+            }
+        }
 
         gfx.renderer
             .set_water_time(self.started.elapsed().as_secs_f32());
@@ -3161,6 +3179,7 @@ impl App {
                         scale: 1.0,
                     },
                     actor: None,
+                    emittance: None,
                 });
             shown.push((r, base, draw, p.position));
         }
@@ -3398,6 +3417,7 @@ impl App {
                 model: BOOK_KEY.to_owned(),
                 transform: at,
                 actor: Some(Arc::new(reading.recipe())),
+                emittance: None,
             }]);
         }
         self.reading = Some(reading);
@@ -4380,11 +4400,7 @@ fn main() -> Result<()> {
     let mut instances: Vec<Instance> = args
         .mesh
         .iter()
-        .map(|m| Instance {
-            actor: None,
-            model: m.clone(),
-            transform: Mat4::IDENTITY,
-        })
+        .map(|m| Instance::new(m.clone(), Mat4::IDENTITY))
         .collect();
     if let Some(path) = &args.instances {
         let text =
@@ -4499,6 +4515,7 @@ fn main() -> Result<()> {
             started,
         }),
         clock: SkyClock::new(args.hour, args.time_scale),
+        emitters: sky_game::emittance::Emitters::default(),
         anim_clock: 0.0,
         activate: None,
         acts: Vec::new(),
