@@ -1038,3 +1038,158 @@ fn a_walking_capsule_climbs_steep_stairs() {
         a.feet()
     );
 }
+
+/// The bar chair and a package that sits on it, for the memory tests.
+fn chair_ai() -> (Ai, ActorSpec, Vec3) {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+    let mut ai = Ai::new(AiConfig::default());
+    let chair = Vec3::new(2400.0, 2400.0, 0.0);
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages = vec![
+        Package {
+            id: gid(0x203),
+            edid: "SitAtTheBar".into(),
+            procedure: ProcedureKind::Sit,
+            schedule: schedule(-1, 0),
+            conditions: Vec::new(),
+            location: Some(PackageLocation {
+                place: Location::NearReference(gid(BAR)),
+                radius: 300.0,
+            }),
+            target: None,
+            gait: Gait::Walk,
+            allow: Default::default(),
+            tree: None,
+        },
+        innkeeper().remove(1),
+    ];
+    (ai, s, chair)
+}
+
+/// Ticks `ai` at noon `n` times; the events.
+fn tick_noon(ai: &mut Ai, nav: &NavWorld, chair: Vec3, n: usize) -> Vec<AiEvent> {
+    let ready = |_: Vec3| true;
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), chair)]),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut events = Vec::new();
+    for _ in 0..n {
+        let (ev, _) = ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+        events.extend(ev);
+    }
+    events
+}
+
+#[test]
+fn a_seated_actor_saved_and_restored_stays_seated_without_a_package_start() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let memories = ai.memories();
+    assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0].package, gid(0x203));
+    assert_eq!(
+        memories[0].procedure.activity(),
+        Activity::Using(sky_ai::furniture::MarkerUse::Sit)
+    );
+
+    // A fresh AI (a load): the actor stands where the runtime put it.
+    let (mut fresh, mut s2, _) = chair_ai();
+    s2.feet = ai.actors()[0].feet();
+    fresh.restore(memories.clone());
+    fresh.add(s2);
+    let events = tick_noon(&mut fresh, &nav, chair, 1);
+    assert!(
+        events.is_empty(),
+        "no package start on a resume: {events:?}"
+    );
+    let a = &fresh.actors()[0];
+    assert!(a.using().is_some(), "seated at once");
+    assert_eq!(fresh.memories()[0].procedure, memories[0].procedure);
+    assert_eq!(fresh.memories()[0].seed, memories[0].seed);
+    assert_eq!(fresh.furniture.seat_of(gid(0x50)), a.using());
+}
+
+#[test]
+fn a_walking_actor_restored_walks_on_to_the_same_goal() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].speed() < 20.0 {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 10, "never set off");
+    }
+    tick_noon(&mut ai, &nav, chair, 30);
+    let memories = ai.memories();
+    assert!(matches!(
+        memories[0].procedure.phase,
+        sky_ai::procedure::Phase::Going { .. }
+    ));
+    let (mut fresh, mut s2, _) = chair_ai();
+    s2.feet = ai.actors()[0].feet();
+    s2.yaw = 2.0;
+    fresh.add(s2);
+    fresh.restore(memories.clone());
+    let events = tick_noon(&mut fresh, &nav, chair, 1);
+    assert!(events.is_empty(), "{events:?}");
+    let back = fresh.memories();
+    assert_eq!(back[0].procedure.phase, memories[0].procedure.phase);
+    assert!(
+        (back[0].yaw - memories[0].yaw).abs() < 0.2,
+        "the saved heading"
+    );
+    // It goes on: seated in the end, as the original.
+    let mut ticks = 0;
+    while fresh.actors()[0].using().is_none() {
+        tick_noon(&mut fresh, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+}
+
+#[test]
+fn a_memory_of_a_package_no_longer_chosen_starts_the_new_one() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    tick_noon(&mut ai, &nav, chair, 120);
+    let mut memories = ai.memories();
+    memories[0].package = gid(0x999);
+    let (mut fresh, s2, _) = chair_ai();
+    fresh.restore(memories);
+    fresh.add(s2);
+    let events = tick_noon(&mut fresh, &nav, chair, 1);
+    assert!(
+        matches!(events[..], [AiEvent::Start { package, .. }] if package == gid(0x203)),
+        "{events:?}"
+    );
+}
