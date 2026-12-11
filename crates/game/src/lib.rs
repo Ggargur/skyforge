@@ -9,6 +9,7 @@ pub mod books;
 pub mod boot;
 pub mod combat;
 pub mod crafting;
+pub mod crafting_menu;
 pub mod crime;
 pub mod dialogue;
 pub mod door_use;

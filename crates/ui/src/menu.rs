@@ -47,6 +47,10 @@ const BASE_URL: &str = "file:///interface/";
 /// settings; this keeps the HUD off the very edge.
 const SAFE_INSET: (f64, f64) = (24.0, 18.0);
 
+/// The smallest font size [`Menu::fit_text`] shrinks a field to, so a
+/// very long line stays readable (and is cut off) rather than vanishing.
+const MIN_FIT_SIZE: f64 = 8.0;
+
 /// The longest a movie's scripts may run in one go before the player
 /// stops them: a few frames, so a runaway script costs a hitch, not a
 /// hang.
@@ -701,6 +705,61 @@ impl Menu {
                 ],
             )
         });
+    }
+
+    /// Scaleform's `textAutoSize = "shrink"` for the text field at `path`,
+    /// once its text is set: the font gets smaller until the text fits
+    /// the field's width. A Flash player keeps the property as a plain
+    /// member and does nothing with it, so the host calls this after
+    /// filling such a field. Fields without the property, or whose text
+    /// has more than one font size, are left as they are. Only the size
+    /// changes (colours on parts of the text stay), and only until the
+    /// movie next sets the text, which takes the field's own size again.
+    /// Returns the new size when it changed.
+    pub fn fit_text(&mut self, path: &str) -> Option<f64> {
+        if !matches!(self.get(&format!("{path}.textAutoSize")), Value::String(s) if s == "shrink") {
+            return None;
+        }
+        let number = |v: Value| match v {
+            Value::Number(n) if n.is_finite() => Some(n),
+            _ => None,
+        };
+        // textWidth is in the field's own space, _width in its parent's.
+        let scale = number(self.get(&format!("{path}._xscale")))
+            .filter(|s| *s > 0.0)
+            .unwrap_or(100.0)
+            / 100.0;
+        // The text sits inside a 2-pixel gutter on each side.
+        let room = number(self.get(&format!("{path}._width")))? / scale - 4.0;
+        let text_width = |m: &mut Menu| number(m.get(&format!("{path}.textWidth")));
+        let mut width = text_width(self)?;
+        if width <= room || room <= 0.0 {
+            return None;
+        }
+        let size = |m: &mut Menu| {
+            number(m.run(|p| {
+                p.call_internal_interface(bridge::FONT_SIZE, [Value::String(path.to_string())])
+            }))
+        };
+        let mut font = size(self)?;
+        let original = font;
+        while width > room && font > MIN_FIT_SIZE {
+            // Text width goes about with the size; glyph hinting can
+            // leave it a little over, hence the steps after the first.
+            let next = (font * room / width)
+                .floor()
+                .min(font - 1.0)
+                .max(MIN_FIT_SIZE);
+            self.run(|p| {
+                p.call_internal_interface(
+                    bridge::SET_FONT_SIZE,
+                    [Value::String(path.to_string()), Value::Number(next)],
+                )
+            });
+            font = next;
+            width = text_width(self)?;
+        }
+        (font != original).then_some(font)
     }
 
     /// Calls a function the movie registered with `GameDelegate.addCallBack`
