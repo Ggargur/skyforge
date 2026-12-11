@@ -251,10 +251,10 @@ pub struct Patrol {
 }
 
 /// A running procedure. See the module docs.
-#[derive(Debug, Clone, PartialEq)]
 ///
 /// Its fields are public so a save can keep where it is
 /// ([`crate::ActorMemory`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Procedure {
     pub kind: ProcedureKind,
     pub phase: Phase,

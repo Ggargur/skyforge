@@ -1225,3 +1225,29 @@ fn a_memory_not_taken_yet_survives_the_actor_being_replaced_or_removed() {
     assert!(events.is_empty(), "no package start: {events:?}");
     assert!(fresh.actors()[0].using().is_some(), "seated at once");
 }
+
+#[test]
+fn memories_stay_within_what_a_load_takes_keeping_the_running_actors() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s.clone());
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let mine = ai.memories()[0].clone();
+    // A full set of memories for actors not added, on top of the one
+    // running: the save still lists no more than a load reads.
+    let parked: Vec<_> = (0..sky_ai::actor::MAX_MEMORIES as u32)
+        .map(|i| sky_ai::ActorMemory {
+            reference: GlobalFormId::new(9, i),
+            ..mine.clone()
+        })
+        .collect();
+    ai.restore(parked);
+    let memories = ai.memories();
+    assert_eq!(memories.len(), sky_ai::actor::MAX_MEMORIES);
+    assert!(memories.iter().any(|m| m.reference == s.reference));
+}

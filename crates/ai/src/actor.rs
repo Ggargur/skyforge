@@ -458,7 +458,8 @@ impl Ai {
 
     /// What each actor running a package is doing, by reference (see
     /// [`ActorMemory`]). Memories not used yet are kept too, so a save
-    /// right after a load loses none.
+    /// right after a load loses none. At most [`MAX_MEMORIES`] (what a
+    /// load takes), those of the actors running first.
     pub fn memories(&self) -> Vec<ActorMemory> {
         let mut out: Vec<ActorMemory> = self
             .actors
@@ -483,6 +484,7 @@ impl Ai {
                     .filter(|m| self.actor(m.reference).is_none())
                     .cloned(),
             )
+            .take(MAX_MEMORIES)
             .collect();
         out.sort_by_key(|m| m.reference);
         out
@@ -493,8 +495,14 @@ impl Ai {
     /// others when they are added. Replaces memories given before.
     pub fn restore(&mut self, memories: Vec<ActorMemory>) {
         self.memories.clear();
+        let running: HashMap<GlobalFormId, usize> = self
+            .actors
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.reference, i))
+            .collect();
         for m in memories.into_iter().take(MAX_MEMORIES) {
-            match self.actors.iter_mut().find(|a| a.reference == m.reference) {
+            match running.get(&m.reference).map(|&i| &mut self.actors[i]) {
                 Some(a) => {
                     a.evaluate_in = a.evaluate_in.min(0.0);
                     a.memory = Some(m);

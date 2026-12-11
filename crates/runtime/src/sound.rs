@@ -79,7 +79,7 @@ pub(crate) struct Sounds {
 }
 
 impl Sounds {
-    fn push(&mut self, r: SoundRequest) {
+    pub(crate) fn push(&mut self, r: SoundRequest) {
         if self.requests.len() >= MAX_SOUND_REQUESTS {
             if let Some(SoundRequest::Play { instance, .. }) = self.requests.pop_front()
                 && self.waiting.contains_key(&instance)

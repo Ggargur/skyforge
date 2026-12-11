@@ -44,7 +44,7 @@
 //! ends; one whose play the snapshot lacks (a save from before plays were
 //! kept) returns true at the next [`Runtime::take_sound_requests`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{Handle, RestoreReport, StackId, VmSnapshot};
@@ -873,7 +873,14 @@ impl Runtime {
         for p in &snap.sound_plays {
             saved_plays.entry(p.instance).or_insert(*p);
         }
+        // An instance listed twice is taken once; the requests stay within
+        // the cap like any others (a play pushed out is dropped, so its
+        // wait returns).
+        let mut seen = HashSet::with_capacity(snap.sound_waiting.len());
         for &(instance, _) in &snap.sound_waiting {
+            if !seen.insert(instance) {
+                continue;
+            }
             let play = saved_plays
                 .get(&instance)
                 .copied()
@@ -881,7 +888,7 @@ impl Runtime {
             match play {
                 Some(p) => {
                     st.sounds.plays.insert(instance, p);
-                    st.sounds.requests.push_back(crate::SoundRequest::Play {
+                    st.sounds.push(crate::SoundRequest::Play {
                         instance,
                         sound: p.sound,
                         source: p.source,

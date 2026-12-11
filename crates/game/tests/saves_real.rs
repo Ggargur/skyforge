@@ -630,7 +630,10 @@ fn a_whiterun_session_saved_and_loaded_into_a_fresh_game_keeps_its_state() {
     // A move the frame of the save ended (an actor within reach of its
     // patrol point) is taken by the procedure at the next frame, in this
     // game as in the loaded one, which settles with frames of no time.
-    // The AI is compared after such frames here too.
+    // The AI is compared after such frames here too. Three are enough:
+    // the steer reports `Arrived` at the first and the patrol takes it
+    // (`patrol_arrived`, on to the next marker) at the second; the third
+    // is a margin.
     for _ in 0..3 {
         a.frame(0.0);
     }
