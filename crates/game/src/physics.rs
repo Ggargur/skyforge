@@ -935,13 +935,16 @@ mod tests {
             world: Some(&mut world),
         }
         .set_prefetch(
-            vec!["meshes/a.nif".into(), trigger],
+            vec!["meshes/a.nif".into(), trigger.clone()],
             vec!["textures/a.dds".into()],
         );
         assert_eq!(scene.prefetch.0, vec!["meshes/a.nif".to_owned()]);
         assert_eq!(scene.prefetch.1, vec!["textures/a.dds".to_owned()]);
         let s = world.stats();
         assert_eq!(s.models_ready + s.models_pending + s.model_failures, 2);
+        assert!(world.knows_model(&trigger), "the trigger box is built");
+        assert!(world.knows_model("meshes/a.nif"));
+        assert!(!world.knows_model("meshes/b.nif"));
         // Without a collision world as well.
         let mut scene = RecordingScene::default();
         PhysicsSink {
