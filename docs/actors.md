@@ -76,9 +76,17 @@ plays.
 - Combat sends the equip and attack events. See [Combat](combat.md).
 - Walk speed is matched to the clip's pace so feet stay on the ground.
 
-Havok bones drive the NIF nodes of the same name. Actors farther than 4096
-units from the camera keep their last pose, and only re-posed palette ranges
-are uploaded.
+Havok bones drive the NIF nodes of the same name. A paired clip (a
+killmove) binds its tracks by name, each actor its own side (see
+[Combat](combat.md#killmoves)). Actors farther than 4096 units from the camera
+keep their last pose, and only re-posed palette ranges are uploaded. A
+ragdoll's bones are matched to the skeleton's nodes once per skeleton; when
+one moves only its actor is posed again.
+
+A beheaded actor draws each skinned shape twice, cut by its dismemberment
+partitions: the part that stays on the body, and the part that goes with the
+severed head, which has its own palette entries posed as the head was when
+it came off and moved with the head's body.
 
 Creatures keep their rest pose. Root motion, animation events to scripts, and
 graph modifiers are not done (#88).

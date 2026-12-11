@@ -1076,8 +1076,8 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
     assert!(a.driver.combat.gear(player).expect("gear").left.is_none());
 }
 
-/// A killmove tree as vanilla's: under the right attack, a paired idle
-/// for a blow that kills the last enemy.
+/// A killmove tree as vanilla's: under the right attack (and its power
+/// attack), a paired idle for a blow that kills the last enemy.
 fn killmove_tree() -> sky_game::idles::IdleTree {
     use sky_conditions::{Against, Cond, Param};
     use sky_records::condition::{Operator, RunOn};
@@ -1108,7 +1108,11 @@ fn killmove_tree() -> sky_game::idles::IdleTree {
     };
     sky_game::idles::IdleTree::from_nodes(
         vec![(node, action, None)],
-        [("ActionRightAttack".to_owned(), action)].into(),
+        [
+            ("ActionRightAttack".to_owned(), action),
+            ("ActionRightPowerAttack".to_owned(), action),
+        ]
+        .into(),
     )
 }
 
@@ -1163,4 +1167,42 @@ fn an_essential_actor_gets_no_killmove() {
     assert!(a.driver.combat.take_player_paired().is_empty());
     assert!(a.driver.combat.killmoves().is_empty());
     assert!(!a.rt.is_dead(npc));
+}
+
+/// The player is a killmove's victim too: an NPC's blow that would kill
+/// it plays the pair, the host is told where to hold the player (in
+/// front of the killer, facing it), and the player dies when the pair
+/// ends.
+#[test]
+fn an_npc_killmove_holds_the_player_and_kills_it_at_the_end() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    let k = a.driver.combat.killmoves().first().expect("a pair").clone();
+    assert_eq!((k.attacker, k.victim), (a.npc, player));
+    assert!(a.driver.combat.is_victim(player));
+    assert!(!a.rt.is_dead(player), "not before the pair ends");
+    a.tick();
+    let (at, yaw) = a.driver.combat.player_held().expect("held");
+    let killer = a.driver.ai.actor(a.npc).expect("running");
+    // The fallback pairing: 70 units ahead of the killer, facing it.
+    let ahead = glam::Vec2::from_angle(killer.yaw());
+    assert!((at.truncate() - (killer.feet().truncate() + ahead * 70.0)).length() < 1.0);
+    let facing = (yaw - killer.yaw()).rem_euclid(std::f32::consts::TAU);
+    assert!((facing - std::f32::consts::PI).abs() < 1e-3, "{facing}");
+    a.run(4.0, |a, _| a.rt.is_dead(player));
+    assert!(a.rt.is_dead(player));
+    assert!(a.driver.combat.player_held().is_none());
+    assert!(a.driver.combat.killmoves().is_empty());
 }

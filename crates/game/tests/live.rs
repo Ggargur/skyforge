@@ -1043,6 +1043,7 @@ fn records_dead_innkeeper() -> CellReader {
                     ranged: None,
                     left: None,
                     armor: Vec::new(),
+                    decapitation: None,
                 }),
                 transform: Transform {
                     position: BAR.to_array(),

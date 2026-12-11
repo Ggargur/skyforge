@@ -24,17 +24,36 @@
 //! `Decap`) needs the Savage Strike or Devastating Blow perk and a roll
 //! under `DecapitationChance` (40), as the vanilla tree asks.
 //!
-//! A killmove lines the victim up in front of the attacker
-//! ([`PAIRED_DISTANCE`]) facing it, holds both, sends the event to both
-//! graphs, and kills the victim once [`KILLMOVE_TIME`] passes.
+//! A killmove lines the victim up where the paired animation puts it
+//! ([`Pairing`]: the paired file's `2_` root relative to the killer's,
+//! see `sky_hkx::paired`), holds both, sends the event to both graphs
+//! (each plays its own side of the pair: the renderer poses the victim
+//! by the `2_` tracks), beheads the victim when its clip says
+//! (`2_Decapitate`) and kills it when it says (`2_KillActor`, else at the
+//! clip's end). The paired clip is the one the event leads to in the
+//! killer's behavior project ([`Pairings`]); without one the old guesses
+//! stand in ([`Pairing::fallback`]).
 //!
-//! TODO(unverified): the paired animations carry the true offset and
-//! length (read from the paired HKX), and the victim's graph plays its
-//! side of the pair through the attacker's (not sent the same event).
+//! The player can be the victim, as in the original (UESP, "Skyrim:
+//! Combat": enemies perform killmoves on the player too): its body is
+//! the host's to move, so the host is told where to hold it
+//! ([`crate::combat::Combat::player_held`]) and the player dies when the
+//! clip says.
+//!
+//! TODO(unverified): both graphs are sent the attacker's event (the
+//! victim's side is picked by the renderer, not by the graph's
+//! synchronized clip generator), the victim is placed once (by the root
+//! at the clip's start: in all but a few vanilla files the `2_` root holds
+//! still), and the player's own graph plays nothing (it has no body).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use glam::Vec3;
 use sky_ai::Rng;
 use sky_conditions::{FurnitureUse, Queries, Subjects};
+use sky_hkx::AnimationContainer;
+use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 
 use super::Swing;
@@ -43,10 +62,143 @@ use crate::idles::{IdleNode, IdleTree};
 /// The human behavior graph ([`crate::idles::behavior_key`]): the
 /// player's, and an NPC's without a graph.
 pub const HUMAN_BEHAVIOR: &str = "actors/character/behaviors/0_master.hkx";
-/// How far in front of the attacker the victim stands.
+/// The human behavior project: the player's.
+pub const HUMAN_PROJECT: &str = "meshes/actors/character/defaultmale.hkx";
+/// How far in front of the attacker the victim stands without a paired
+/// clip ([`Pairing::fallback`]; a guess).
 pub const PAIRED_DISTANCE: f32 = 70.0;
-/// Seconds a killmove lasts before the victim dies.
+/// Seconds a killmove lasts before the victim dies without a paired
+/// clip (a guess).
 pub const KILLMOVE_TIME: f32 = 2.5;
+/// The event of a paired clip at which the victim dies.
+pub const KILL_EVENT: &str = "2_KillActor";
+/// The event of a paired clip at which the victim's head comes off.
+pub const DECAPITATE_EVENT: &str = "2_Decapitate";
+
+/// What the paired animation of a killmove says of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pairing {
+    /// Where the victim stands in the killer's frame (game units, +y
+    /// ahead of the killer, +x to its right, +z up).
+    pub offset: Vec3,
+    /// The victim's turn from the killer's facing (radians,
+    /// counterclockwise from above; pi faces the killer).
+    pub yaw: f32,
+    /// Seconds from the start until the victim dies.
+    pub kill_at: f32,
+    /// Seconds from the start until the head comes off, for a beheading.
+    pub decapitate_at: Option<f32>,
+}
+
+impl Pairing {
+    /// The guesses without a paired clip: [`PAIRED_DISTANCE`] ahead,
+    /// facing the killer, dead after [`KILLMOVE_TIME`].
+    pub fn fallback() -> Pairing {
+        Pairing {
+            offset: Vec3::new(0.0, PAIRED_DISTANCE, 0.0),
+            yaw: std::f32::consts::PI,
+            kill_at: KILLMOVE_TIME,
+            decapitate_at: None,
+        }
+    }
+
+    /// The pairing of a paired clip: its triggers (`(seconds, event)`,
+    /// see `sky_hkx::graph::PairedClip`) and its file. `None` when the
+    /// file is not paired.
+    pub fn of(triggers: &[(f32, String)], file: &AnimationContainer) -> Option<Pairing> {
+        let anim = file.animations.first()?;
+        let o = sky_hkx::paired::support_offset(anim, 0.0)?;
+        let at = |name: &str| {
+            triggers
+                .iter()
+                .find(|(_, e)| e.eq_ignore_ascii_case(name))
+                .map(|&(t, _)| t)
+        };
+        let length = anim.duration.max(0.0);
+        Some(Pairing {
+            offset: Vec3::from(o.translation),
+            yaw: o.yaw,
+            kill_at: at(KILL_EVENT).unwrap_or(length).min(length.max(0.1)),
+            decapitate_at: at(DECAPITATE_EVENT),
+        })
+    }
+}
+
+/// Reads a paired animation file (a VFS path); `None` when it cannot.
+pub type PairedFiles = Arc<dyn Fn(&str) -> Option<AnimationContainer> + Send + Sync>;
+
+/// The pairings of the killmove events, read once per project and
+/// event ([`Pairing::of`] the clip [`Project::paired`] finds).
+#[derive(Clone)]
+pub struct Pairings {
+    files: PairedFiles,
+    /// Where the human project comes from, for a killer without a graph
+    /// of its own (the player).
+    projects: Option<crate::animation::ProjectSource>,
+    cache: Arc<Mutex<HashMap<(String, String), Option<Pairing>>>>,
+}
+
+impl std::fmt::Debug for Pairings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let cached = self.cache.lock().map_or(0, |c| c.len());
+        f.debug_struct("Pairings").field("cached", &cached).finish()
+    }
+}
+
+impl Pairings {
+    /// Pairings from `files`; killers without a graph take the human
+    /// project from `projects`.
+    pub fn new(files: PairedFiles, projects: Option<crate::animation::ProjectSource>) -> Pairings {
+        Pairings {
+            files,
+            projects,
+            cache: Arc::default(),
+        }
+    }
+
+    /// Paired files read from `vfs`, the human project from `projects`.
+    pub fn from_vfs(vfs: Arc<sky_vfs::Vfs>, projects: crate::animation::ProjectSource) -> Pairings {
+        let files: PairedFiles = Arc::new(move |path: &str| {
+            let bytes = vfs.read(path).ok()?;
+            AnimationContainer::parse(&bytes).ok()
+        });
+        Pairings::new(files, Some(projects))
+    }
+
+    /// The pairing of `event` played by a killer of `project` (the human
+    /// project without one); `None` when the project has no paired clip
+    /// for it.
+    pub fn pairing(&self, project: Option<&Arc<Project>>, event: &str) -> Option<Pairing> {
+        let human;
+        let p = match project {
+            Some(p) => p,
+            None => {
+                human = (self.projects.as_ref()?)(HUMAN_PROJECT)?;
+                &human
+            }
+        };
+        let key = (
+            format!(
+                "{}{}",
+                p.folder,
+                p.graph_paths.first().map_or("", |g| g.as_str())
+            ),
+            event.to_ascii_lowercase(),
+        );
+        if let Some(hit) = self.cache.lock().ok()?.get(&key) {
+            return *hit;
+        }
+        let found = p.paired(event).and_then(|c| {
+            let file = (self.files)(&p.animation_path(c.animation)?)?;
+            Pairing::of(&c.triggers, &file)
+        });
+        if let Ok(mut c) = self.cache.lock() {
+            c.insert(key, found);
+        }
+        found
+    }
+}
+
 /// Another enemy of the attacker this near keeps its blow a blow.
 pub const LAST_HOSTILE_RADIUS: f32 = 2048.0;
 
@@ -161,12 +313,14 @@ pub fn decapitates(node: &IdleNode) -> bool {
     has(&node.edid) || has(&node.event)
 }
 
-/// Where the victim stands for a pair: in front of the attacker at
-/// `attacker` facing `yaw`, turned to it.
-pub fn align(attacker: Vec3, yaw: f32) -> (Vec3, f32) {
-    let ahead = Vec3::new(yaw.cos(), yaw.sin(), 0.0) * PAIRED_DISTANCE;
-    let back = (yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
-    (attacker + ahead, back)
+/// Where the victim stands for a pair: the pairing's offset from the
+/// killer at `attacker` facing `yaw` (radians counterclockwise from +x),
+/// and the way it faces.
+pub fn align(attacker: Vec3, yaw: f32, pairing: &Pairing) -> (Vec3, f32) {
+    // The killer's frame: +y ahead (along `yaw`), +x to its right.
+    let turn = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
+    let face = (yaw + pairing.yaw).rem_euclid(std::f32::consts::TAU);
+    (attacker + turn * pairing.offset, face)
 }
 
 /// A killmove playing.
@@ -180,10 +334,14 @@ pub struct Killmove {
     pub decapitation: bool,
     /// The weapon the victim dies by.
     pub weapon: Option<GlobalFormId>,
+    /// Where the victim stands and when it dies.
+    pub pairing: Pairing,
     /// Seconds it has played.
     pub timer: f32,
     /// The victim stands where the pair wants it.
     pub aligned: bool,
+    /// The head came off.
+    pub beheaded: bool,
 }
 
 impl Queries for KillQueries<'_> {
@@ -506,11 +664,60 @@ mod tests {
         // Facing north (+y): heading 0; east: 90.
         assert!((heading(std::f32::consts::FRAC_PI_2) - 0.0).abs() < 1e-3);
         assert!((heading(0.0) - 90.0).abs() < 1e-3);
-        let (at, yaw) = align(Vec3::ZERO, 0.0);
+        let (at, yaw) = align(Vec3::ZERO, 0.0, &Pairing::fallback());
         assert!((at - Vec3::new(PAIRED_DISTANCE, 0.0, 0.0)).length() < 1e-3);
         assert!((yaw - std::f32::consts::PI).abs() < 1e-5);
         // Facing each other: 180 degrees apart.
         let rel = (heading(yaw) - heading(0.0)).rem_euclid(360.0);
         assert!((rel - 180.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_victim_stands_where_the_paired_root_says() {
+        // 2 units to the killer's right and 55 ahead, turned to face it
+        // but for 10 degrees; the killer faces north (+y).
+        let p = Pairing {
+            offset: Vec3::new(2.0, 55.0, 0.0),
+            yaw: 170f32.to_radians(),
+            ..Pairing::fallback()
+        };
+        let north = std::f32::consts::FRAC_PI_2;
+        let (at, yaw) = align(Vec3::new(100.0, 0.0, 5.0), north, &p);
+        assert!((at - Vec3::new(102.0, 55.0, 5.0)).length() < 1e-3, "{at}");
+        assert!((yaw - (90f32 + 170.0).to_radians()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_paired_file_gives_the_offset_and_the_times() {
+        use sky_hkx::writer::{EncodedAnimation, write_named};
+        use sky_hkx::{AnnotationTrack, QsTransform};
+        let names = ["PairedRoot", "2_", "NPC"].map(|n| AnnotationTrack {
+            name: n.into(),
+            annotations: Vec::new(),
+        });
+        let behind = QsTransform {
+            translation: [0.0, 80.0, 0.0],
+            rotation: [0.0, 0.0, 1.0, 0.0],
+            scale: [1.0; 3],
+        };
+        let frame = [QsTransform::IDENTITY, behind, QsTransform::IDENTITY];
+        let anim = EncodedAnimation::Interleaved {
+            duration: 3.0,
+            tracks: 3,
+            transforms: [frame, frame].concat(),
+        };
+        let file =
+            AnimationContainer::parse(&write_named(&[], &[(anim, names.to_vec())], &[])).unwrap();
+        let triggers = vec![
+            (1.0, "2_Decapitate".to_owned()),
+            (2.5, "2_KillActor".to_owned()),
+        ];
+        let p = Pairing::of(&triggers, &file).unwrap();
+        assert!((p.offset - Vec3::new(0.0, 80.0, 0.0)).length() < 1e-3);
+        assert!((p.yaw.abs() - std::f32::consts::PI).abs() < 1e-3);
+        assert_eq!((p.kill_at, p.decapitate_at), (2.5, Some(1.0)));
+        // Without a kill event the victim dies at the end.
+        let p = Pairing::of(&[], &file).unwrap();
+        assert_eq!((p.kill_at, p.decapitate_at), (3.0, None));
     }
 }

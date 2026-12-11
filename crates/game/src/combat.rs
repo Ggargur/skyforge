@@ -120,6 +120,7 @@
 //! swing's, and that a bash is not reduced by a block.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use glam::{Vec2, Vec3};
@@ -890,6 +891,62 @@ pub struct CombatConfig {
     /// 100 adds to an armor piece's rating, for an NPC and for the player.
     pub armor_skill: (f32, f32),
     pub detection: detection::DetectionSettings,
+    pub death_force: DeathForce,
+}
+
+/// How hard a killing blow throws the corpse: `fDeathForceDamageMin`/
+/// `Max` (the damage range), `fDeathForceForceMin`/`Max` (the melee
+/// force over that range) and `fDeathForceRangedForceMin`/`Max` (a
+/// shot's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeathForce {
+    pub damage: (f32, f32),
+    pub force: (f32, f32),
+    pub ranged: (f32, f32),
+}
+
+impl Default for DeathForce {
+    /// The vanilla masters' values.
+    fn default() -> Self {
+        DeathForce {
+            damage: DEATH_FORCE_DAMAGE,
+            force: DEATH_FORCE,
+            ranged: DEATH_FORCE_RANGED,
+        }
+    }
+}
+
+/// The vanilla `fDeathForce*` settings ([`DeathForce`]).
+const DEATH_FORCE_DAMAGE: (f32, f32) = (1.0, 40.0);
+const DEATH_FORCE: (f32, f32) = (4.0, 12.0);
+const DEATH_FORCE_RANGED: (f32, f32) = (10.0, 30.0);
+/// The mass a death force moves (kg): one body of a human ragdoll.
+/// TODO(unverified): how the engine applies the force (to the struck
+/// body, as here to the whole ragdoll at that body's mass).
+const DEATH_FORCE_MASS: f32 = 8.0;
+
+/// The velocity (game units a second) a killing `blow` gives the
+/// corpse, `toward` being from the killer to it: the death force of
+/// the blow's damage ([`DeathForce`], linear between the two ends) as
+/// an impulse on the body, along `toward` level. A spell's is the
+/// melee one. TODO(unverified): the force taken as an impulse in
+/// Havok units (N s) on [`DEATH_FORCE_MASS`].
+pub fn death_push(config: &CombatConfig, blow: &Blow, toward: Vec3) -> Vec3 {
+    let f = config.death_force;
+    let (lo, hi) = f.damage;
+    let t = if hi > lo {
+        ((blow.damage - lo) / (hi - lo)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let (min, max) = if blow.kind == BlowKind::Shot {
+        f.ranged
+    } else {
+        f.force
+    };
+    let impulse = min + (max - min) * t;
+    let speed = impulse / DEATH_FORCE_MASS * sky_physics::HAVOK_SCALE;
+    toward.with_z(0.0).normalize_or_zero() * speed
 }
 
 impl Default for CombatConfig {
@@ -905,6 +962,7 @@ impl Default for CombatConfig {
             stuck_time: 10.0,
             armor_skill: (NPC_ARMOR_SKILL, PLAYER_ARMOR_SKILL),
             detection: Default::default(),
+            death_force: DeathForce::default(),
         }
     }
 }
@@ -950,6 +1008,12 @@ impl CombatConfig {
                 "iArrowInventoryChance",
                 "fArmorRatingMax",
                 "fArmorRatingPCMax",
+                "fDeathForceDamageMin",
+                "fDeathForceDamageMax",
+                "fDeathForceForceMin",
+                "fDeathForceForceMax",
+                "fDeathForceRangedForceMin",
+                "fDeathForceRangedForceMax",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -992,6 +1056,11 @@ impl CombatConfig {
                 (or(34, d.armor_skill.1 + 1.0) - 1.0).max(0.0),
             ),
             detection: detection::DetectionSettings::from_world(world),
+            death_force: DeathForce {
+                damage: pair(35, d.death_force.damage),
+                force: pair(37, d.death_force.force),
+                ranged: pair(39, d.death_force.ranged),
+            },
         }
     }
 }
@@ -1161,6 +1230,10 @@ pub struct Combat {
     idles: Option<std::sync::Arc<crate::idles::IdleTree>>,
     /// The killmoves playing.
     killmoves: Vec<killmove::Killmove>,
+    /// The paired clips' offsets and times ([`Combat::set_pairings`]).
+    pairings: Option<killmove::Pairings>,
+    /// Where the host holds the player while it is a killmove's victim.
+    player_held: Option<(Vec3, f32)>,
     /// Paired events for the player's graph, for the host.
     player_paired: Vec<String>,
     /// Those killed by a decapitating killmove, for the host.
@@ -1210,6 +1283,8 @@ impl Combat {
             held_owed: Vec::new(),
             idles: None,
             killmoves: Vec::new(),
+            pairings: None,
+            player_held: None,
             player_paired: Vec::new(),
             decapitated: Vec::new(),
             last_time: std::time::Duration::ZERO,
@@ -1224,6 +1299,31 @@ impl Combat {
     /// The killmoves playing.
     pub fn killmoves(&self) -> &[killmove::Killmove] {
         &self.killmoves
+    }
+
+    /// Where the killmoves' paired clips put the victim and when it dies
+    /// (without them: [`killmove::Pairing::fallback`]).
+    pub fn set_pairings(&mut self, pairings: killmove::Pairings) {
+        self.pairings = Some(pairings);
+    }
+
+    /// Where the player stands and faces (radians counterclockwise from
+    /// +x) while a killmove holds it as its victim: the host keeps its
+    /// body there and takes no movement.
+    pub fn player_held(&self) -> Option<(Vec3, f32)> {
+        self.player_held
+    }
+
+    /// Whether the actor is held in a killmove (either side): its graph
+    /// plays the pair, nothing else moves it.
+    pub fn in_pair(&self, actor: GlobalFormId) -> bool {
+        self.in_killmove(actor)
+    }
+
+    /// Whether `actor` plays the victim's side of a killmove (its pose
+    /// is the paired clip's `2_` tracks).
+    pub fn is_victim(&self, actor: GlobalFormId) -> bool {
+        self.killmoves.iter().any(|k| k.victim == actor)
     }
 
     /// The paired events the player's graph is to play (its killmoves).
@@ -2281,9 +2381,7 @@ impl Combat {
                 let cost = self.swing_cost(rt, id, swing);
                 rt.damage_actor_value(id, "stamina", cost);
             }
-            let behavior = anim
-                .as_deref()
-                .map(|a| crate::idles::project_behavior(a.project()));
+            let project = anim.as_deref().map(|a| Arc::clone(a.project()));
             let foe_yaw = if target == player_id {
                 self.player.yaw
             } else {
@@ -2295,7 +2393,7 @@ impl Combat {
                 (id, me.feet, me.yaw),
                 (target, foe.feet, foe_yaw),
                 (swing, power),
-                behavior.as_deref(),
+                project.as_ref(),
             );
             let Some(fighter) = self.fighters.get_mut(&id) else {
                 continue;
@@ -3015,6 +3113,8 @@ impl Combat {
     /// Starts the killmove the idle tree picks for this attack, if any
     /// (see [`killmove`]); returns the attacker's paired event. The
     /// victim is lined up and its graph told at the next think.
+    /// `project` is the attacker's behavior project (the human one
+    /// without).
     fn start_killmove(
         &mut self,
         ai: &Ai,
@@ -3022,12 +3122,13 @@ impl Combat {
         (attacker, feet, yaw): (GlobalFormId, Vec3, f32),
         (target, foe_feet, foe_yaw): (GlobalFormId, Vec3, f32),
         (swing, power): (Swing, bool),
-        behavior: Option<&str>,
+        project: Option<&Arc<sky_hkx::graph::Project>>,
     ) -> Option<String> {
         let tree = self.idles.clone()?;
-        // TODO(unverified): killmoves on the player (its body is the
-        // host's to move).
-        if target == rt.player() || rt.is_dead(target) || ai.actor(target).is_none() {
+        let player = rt.player();
+        // The player is a victim too: the host holds its body.
+        let present = target == player || ai.actor(target).is_some();
+        if rt.is_dead(target) || !present || attacker == target {
             return None;
         }
         let health = rt.actor_value(target, "health").unwrap_or(0.0);
@@ -3069,7 +3170,10 @@ impl Combat {
             attacker_paired: self.in_killmove(attacker),
             target_paired: self.in_killmove(target),
         };
-        let behavior = behavior.unwrap_or(killmove::HUMAN_BEHAVIOR);
+        let behavior = project
+            .map(|p| crate::idles::project_behavior(p))
+            .unwrap_or_else(|| killmove::HUMAN_BEHAVIOR.to_owned());
+        let behavior = behavior.as_str();
         let rng = &mut self.rng;
         let node = rt.with_queries(|q| {
             killmove::pick(&tree, behavior, &ask, (swing, power), q, rng).cloned()
@@ -3078,6 +3182,11 @@ impl Combat {
             let hand = swing.hands()[0];
             g.hand(hand).map(|w| w.form)
         });
+        let pairing = self
+            .pairings
+            .as_ref()
+            .and_then(|p| p.pairing(project, &node.event))
+            .unwrap_or_else(killmove::Pairing::fallback);
         self.killmoves.push(killmove::Killmove {
             attacker,
             victim: target,
@@ -3085,8 +3194,10 @@ impl Combat {
             event: node.event.clone(),
             decapitation: killmove::decapitates(&node),
             weapon,
+            pairing,
             timer: 0.0,
             aligned: false,
+            beheaded: false,
         });
         if let Some(f) = self.fighters.get_mut(&target) {
             f.enter(Phase::Paired);
@@ -3157,9 +3268,10 @@ impl Combat {
             .any(|k| k.attacker == actor || k.victim == actor)
     }
 
-    /// The killmoves go on: each victim is lined up in front of its
-    /// killer (its graph told) and both held; once one is over the
-    /// victim dies by the killer's weapon.
+    /// The killmoves go on: each victim is lined up where its pairing
+    /// puts it (its graph told) and both held; the head of a beheading
+    /// comes off when its clip says, and the victim dies by the killer's
+    /// weapon when its clip says (see [`killmove`]).
     fn advance_killmoves(
         &mut self,
         ai: &mut Ai,
@@ -3170,9 +3282,11 @@ impl Combat {
         dt: f32,
     ) {
         if self.killmoves.is_empty() {
+            self.player_held = None;
             return;
         }
         let mut done = Vec::new();
+        let mut held = None;
         for (i, k) in self.killmoves.iter_mut().enumerate() {
             k.timer += dt;
             let killer = if k.attacker == player.0 {
@@ -3184,22 +3298,45 @@ impl Combat {
                 && let Some((feet, yaw)) = killer
             {
                 k.aligned = true;
-                let (at, face) = killmove::align(feet, yaw);
-                ai.teleport(k.victim, at);
-                ai.set_yaw(k.victim, face);
-                ai.hold(k.victim, true);
+                let (at, face) = killmove::align(feet, yaw, &k.pairing);
+                if k.victim == player.0 {
+                    held = Some((at, face));
+                } else {
+                    ai.teleport(k.victim, at);
+                    ai.set_yaw(k.victim, face);
+                    ai.hold(k.victim, true);
+                }
                 if k.attacker != player.0 {
                     ai.hold(k.attacker, true);
                 }
                 if let Some(a) = animators.get_mut(&k.victim) {
                     a.send_event(&k.event);
                 }
+            } else if k.victim == player.0
+                && let Some((feet, yaw)) = killer
+            {
+                held = Some(killmove::align(feet, yaw, &k.pairing));
             }
             let gone = killer.is_none() || rt.is_dead(k.attacker) || rt.is_dead(k.victim);
-            if k.timer >= killmove::KILLMOVE_TIME || gone {
+            if k.decapitation
+                && !k.beheaded
+                && !gone
+                && k.pairing.decapitate_at.is_some_and(|t| k.timer >= t)
+            {
+                k.beheaded = true;
+                if self.decapitated.len() < MAX_BLOWS {
+                    self.decapitated.push(k.victim);
+                }
+            }
+            if k.timer >= k.pairing.kill_at || gone {
                 done.push(i);
+                // The player's pair ends: it is no longer held.
+                if k.victim == player.0 {
+                    held = None;
+                }
             }
         }
+        self.player_held = held;
         for i in done.into_iter().rev() {
             let k = self.killmoves.remove(i);
             ai.hold(k.victim, false);
@@ -3226,7 +3363,10 @@ impl Combat {
                     kind: BlowKind::Melee,
                 },
             );
+            // A beheading whose clip names no cut: the head comes off as
+            // the victim dies.
             if k.decapitation
+                && !k.beheaded
                 && blow.outcome == HitOutcome::Killed
                 && self.decapitated.len() < MAX_BLOWS
             {

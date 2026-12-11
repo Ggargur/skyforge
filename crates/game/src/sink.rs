@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{Aabb, ClipMix, GrassMesh, Instance, PickMesh, Scene, WaterPlane};
+use sky_render::{Aabb, BonePose, ClipMix, GrassMesh, Instance, PickMesh, Scene, WaterPlane};
 
 /// Instances, landscape and water of the world being shown.
 pub trait SceneSink {
@@ -60,7 +60,23 @@ pub trait SceneSink {
     /// Poses the actor drawn under `key` by its ragdoll's bones (world
     /// transforms by lowercase name), or (`None`) as before. Nothing by
     /// default.
-    fn set_ragdoll(&mut self, _key: &str, _bones: Option<HashMap<String, Mat4>>) {}
+    fn set_ragdoll(&mut self, _key: &str, _bones: Option<BonePose>) {}
+
+    /// The actor `key`'s bones as last drawn (world transforms by
+    /// lowercase name): the pose it dies in. `None` by default.
+    fn actor_pose(&self, _key: &str) -> Option<BonePose> {
+        None
+    }
+
+    /// Cuts the head of the actor `key` off at its node `node`; where
+    /// the head is (node to world). `None` by default.
+    fn sever_head(&mut self, _key: &str, _node: &str) -> Option<Mat4> {
+        None
+    }
+
+    /// Moves the actor `key`'s severed head (its node to world), or
+    /// (`None`) stops drawing it. Nothing by default.
+    fn set_severed_head(&mut self, _key: &str, _world: Option<Mat4>) {}
 
     /// Turns the collision of the reference `key` on or off (a door's
     /// follows its open state). Nothing by default.
@@ -166,8 +182,20 @@ impl SceneSink for Scene {
         Scene::remove_moving(self, key);
     }
 
-    fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+    fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         Scene::set_ragdoll(self, key, bones);
+    }
+
+    fn actor_pose(&self, key: &str) -> Option<BonePose> {
+        Scene::actor_pose(self, key)
+    }
+
+    fn sever_head(&mut self, key: &str, node: &str) -> Option<Mat4> {
+        Scene::sever_head(self, key, node)
+    }
+
+    fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
+        Scene::set_severed_head(self, key, world);
     }
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {

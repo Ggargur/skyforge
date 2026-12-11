@@ -125,6 +125,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 model: p.model.clone(),
                 hidden_slots: p.hidden_slots,
                 weighted: p.weighted,
+                head: p.kind == sky_world::actors::PartKind::Head,
                 textures: p.textures.clone(),
                 shape_textures: p.shape_textures.clone(),
                 morphs: p
@@ -145,7 +146,28 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         weight: a.weight,
         animation: a.behavior.clone().map(|project| ActorAnimation { project }),
         dead: false,
+        decapitated: false,
+        beheaded: beheaded_parts(a),
     }
+}
+
+/// The blood caps a beheading adds ([`sky_world::actors::decapitation`]):
+/// the neck's on the body, the severed head's with the head.
+fn beheaded_parts(a: &Appearance) -> Vec<ActorPart> {
+    let Some(d) = &a.decapitation else {
+        return Vec::new();
+    };
+    let cap = |(model, weighted): &(String, bool), head: bool| ActorPart {
+        model: model.clone(),
+        weighted: *weighted,
+        head,
+        ..ActorPart::default()
+    };
+    d.neck
+        .iter()
+        .map(|n| cap(n, false))
+        .chain(d.head.iter().map(|h| cap(h, true)))
+        .collect()
 }
 
 /// The melee weapon and the bow, each as a part hung from its sheath
@@ -510,6 +532,7 @@ mod tests {
             skin_tone: None,
             hair_color: None,
             dead: false,
+            ..ActorRecipe::default()
         };
         let key = actor_key(GlobalFormId(7));
         assert_eq!(
@@ -574,6 +597,7 @@ mod tests {
                 },
             )),
             armor: Vec::new(),
+            decapitation: None,
         };
         let r = actor_recipe(&ap);
         // The weapons hang from their sheaths: the sword, then the bow.

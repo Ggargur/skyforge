@@ -229,14 +229,21 @@ struct Known {
 pub struct AiAssets {
     pub markers: MarkerSource,
     pub projects: ProjectSource,
+    /// The killmoves' paired clips ([`crate::combat::Combat::set_pairings`]).
+    pub pairings: Option<crate::combat::killmove::Pairings>,
 }
 
 impl AiAssets {
     /// Both read from `vfs`, cached.
     pub fn from_vfs(vfs: Arc<sky_vfs::Vfs>) -> AiAssets {
+        let projects = vfs_projects(Arc::clone(&vfs));
         AiAssets {
             markers: vfs_markers(Arc::clone(&vfs)),
-            projects: vfs_projects(vfs),
+            pairings: Some(crate::combat::killmove::Pairings::from_vfs(
+                Arc::clone(&vfs),
+                Arc::clone(&projects),
+            )),
+            projects,
         }
     }
 
@@ -293,6 +300,12 @@ pub struct LiveFrame<'a, 'w> {
     /// Whether the collision under a point is resident.
     pub ground_ready: &'a dyn Fn(Vec3) -> bool,
 }
+
+/// The skeleton node a beheading cuts at (lowercase).
+const HEAD_NODE: &str = "npc head [head]";
+/// How fast a severed head leaves: away from the killer, and up (game
+/// units a second). TODO(unverified): a guess, not the game's.
+const HEAD_THROW: (f32, f32) = (120.0, 80.0);
 
 /// Away actors kept at most: past it, those of other spaces whose own
 /// cell is not shown are forgotten (the runtime still knows where they
@@ -574,6 +587,7 @@ impl LiveAi {
         let budget = cfg.explore_budget;
         let graph = std::sync::Mutex::new(SpaceGraph::new());
         let combat = crate::combat::CombatConfig::from_world(&world);
+        let pairings = assets.as_ref().and_then(|a| a.pairings.clone());
         let mut live = LiveAi::new(
             cfg,
             Arc::new(move |cell| {
@@ -598,6 +612,9 @@ impl LiveAi {
             }),
         )?;
         live.driver.combat.config = combat;
+        if let Some(p) = pairings {
+            live.driver.combat.set_pairings(p);
+        }
         Ok(live)
     }
 
@@ -704,6 +721,7 @@ impl LiveAi {
             time,
             ground_ready,
         } = f;
+        let mut collision = collision;
         let mut stats = LiveStats::default();
         self.clock += dt;
         self.player = player;
@@ -735,7 +753,7 @@ impl LiveAi {
             let (_, tick) = self.driver.tick(AiFrame {
                 world,
                 runtime,
-                collision,
+                collision: collision.as_deref_mut(),
                 player,
                 dt,
                 time,
@@ -758,6 +776,9 @@ impl LiveAi {
         for id in self.driver.combat.take_arrows_gone() {
             scene.remove_moving(id);
         }
+        for id in self.driver.combat.take_decapitated() {
+            self.behead(id, host.as_deref_mut(), scene, collision.as_deref_mut());
+        }
         // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
             if a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
@@ -769,6 +790,41 @@ impl LiveAi {
         stats.time = t0.elapsed();
         self.stats = stats;
         stats
+    }
+
+    /// Cuts the head off `id` (a killmove's victim): its body is drawn
+    /// with the neck's blood cap from now on, and the head, cut where the
+    /// scene last posed it, falls as a body of its own, thrown away from
+    /// the killer.
+    fn behead(
+        &mut self,
+        id: GlobalFormId,
+        host: Option<&mut ScriptHost>,
+        scene: &mut dyn SceneSink,
+        collision: Option<&mut CollisionWorld>,
+    ) {
+        if !host.is_some_and(|h| h.behead(id)) {
+            return;
+        }
+        let key = crate::adapt::actor_key(id);
+        let Some(at) = scene.sever_head(&key, HEAD_NODE) else {
+            return;
+        };
+        let Some(world) = collision else {
+            return;
+        };
+        let from = self
+            .driver
+            .combat
+            .killmoves()
+            .iter()
+            .find(|k| k.victim == id)
+            .and_then(|k| self.driver.ai.actor(k.attacker).map(|a| a.feet()))
+            .unwrap_or(self.player);
+        let away = (at.w_axis.truncate() - from)
+            .with_z(0.0)
+            .normalize_or_zero();
+        world.add_head(id.0, at, away * HEAD_THROW.0 + Vec3::Z * HEAD_THROW.1);
     }
 
     /// Releases actors the host holds in cells whose read was applied

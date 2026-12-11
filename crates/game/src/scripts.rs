@@ -402,6 +402,27 @@ impl Table {
         }
     }
 
+    /// Draws the actor `id` beheaded ([`ActorRecipe::decapitated`](sky_render::ActorRecipe::decapitated)):
+    /// a shown actor is taken out and the next [`Table::apply`] adds it
+    /// again. Whether it changed.
+    fn set_decapitated(&mut self, id: GlobalFormId) -> bool {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        let Some(d) = e.draw.as_mut() else {
+            return false;
+        };
+        let Some(recipe) = d.actor.as_mut().filter(|r| !r.decapitated) else {
+            return false;
+        };
+        std::sync::Arc::make_mut(recipe).decapitated = true;
+        if let Some(old) = e.shown.take() {
+            self.remove.push((id.0, d.model.clone(), old));
+            self.redrawn.insert(id.0);
+        }
+        true
+    }
+
     /// Forgets the cell's references, queueing the removal of what is
     /// shown. Returns the references the cell owned.
     fn remove_cell(&mut self, cell: CellKey) -> Vec<GlobalFormId> {
@@ -637,6 +658,21 @@ impl ScriptHost {
 
     pub fn runtime(&self) -> Option<&Runtime> {
         self.runtime.as_ref()
+    }
+
+    /// Draws the actor `id` beheaded from now on (its head cut by a
+    /// killmove): it is drawn again at the next frame. Whether it was
+    /// shown whole until now.
+    /// TODO(unverified): not kept when its cell unloads or in a save.
+    pub fn behead(&mut self, id: GlobalFormId) -> bool {
+        if !self.table.set_decapitated(id) {
+            return false;
+        }
+        if let Some(rt) = self.runtime.as_ref() {
+            self.table.set_dead(id, rt.is_dead(id));
+            self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+        }
+        true
     }
 
     pub fn runtime_mut(&mut self) -> Option<&mut Runtime> {
