@@ -49,7 +49,9 @@
 //!   the marker: its first update, or its feet within [`INSTANT_REACH`]
 //!   of where they were) is sent the marker's `...EnterInstant` event
 //!   instead ([`PoseEvents::instant`]), when the graph has it: it is
-//!   seated at once, without the enter clip.
+//!   seated at once, without the enter clip. When no state takes it (the
+//!   vanilla human graph has these events, but no state takes them from
+//!   standing) the enter event follows on the next update.
 //!
 //! # Root motion
 //!
@@ -299,6 +301,10 @@ pub struct Animator {
     landing: Option<(Vec3, f32)>,
     /// The animations of the last update's clips.
     playing: Vec<u32>,
+    /// The instant event sent with the last update, with the pose's
+    /// enter event and where the actor stood: when no state takes it,
+    /// the enter event goes out instead.
+    instant: Option<(u16, String, (Vec3, f32))>,
 }
 
 impl Animator {
@@ -345,6 +351,7 @@ impl Animator {
             rooted: None,
             landing: None,
             playing: Vec::new(),
+            instant: None,
         };
         // Not turning: a standing machine that starts in its turn (the
         // netch's) leaves it.
@@ -519,26 +526,18 @@ impl Animator {
                 let instant = (first || moved.length() < INSTANT_REACH)
                     .then(|| self.instant_event())
                     .flatten();
-                let p = &*self.project;
-                match instant {
-                    Some(e) => {
-                        self.instance.send_named(p, &e);
+                let enter = enter.to_owned();
+                match instant.and_then(|e| self.project.event(&e)) {
+                    Some(id) => {
+                        self.instance.send(id);
                         self.rooted = None;
+                        self.instant = Some((id, enter, (feet, yaw)));
                     }
-                    None => {
-                        let enter = enter.to_owned();
-                        self.instance.send_named(p, &enter);
-                        self.rooted = Some(Rooted {
-                            kind: Rooting::Enter,
-                            anchor: (feet, yaw),
-                            clip: None,
-                            offset: Offset::ZERO,
-                            elapsed: 0.0,
-                            over: false,
-                        });
-                    }
+                    None => self.enter(&enter, (feet, yaw)),
                 }
                 self.exit = None;
+            } else {
+                self.instant = None;
             }
         }
         let project = Arc::clone(&self.project);
@@ -554,6 +553,10 @@ impl Animator {
             self.moving = false;
             self.turning = 0;
             self.unsent = None;
+            // Not sent while posed, but still owed only for their window.
+            for (_, left) in &mut self.gait {
+                *left -= dt;
+            }
         }
 
         let speed = if posed { 0.0 } else { speed };
@@ -634,6 +637,14 @@ impl Animator {
             self.instance.send(e);
         }
         self.instance.update(p, dt);
+        if let Some((id, enter, anchor)) = self.instant.take()
+            && !self.instance.taken().contains(&id)
+        {
+            // No state takes it (the vanilla human graph has the
+            // `...EnterInstant` events, but none of its states takes them
+            // from standing): the enter clip instead.
+            self.enter(&enter, anchor);
+        }
         if self
             .unsent
             .is_some_and(|e| self.instance.taken().contains(&e))
@@ -748,6 +759,20 @@ impl Animator {
         self.unsent = None;
         self.gait.clear();
         self.owe(self.vars.turn_stop);
+    }
+
+    /// Sends the enter event `enter` of a pose taken at `anchor`, its
+    /// clip placed by root motion.
+    fn enter(&mut self, enter: &str, anchor: (Vec3, f32)) {
+        self.instance.send_named(&self.project, enter);
+        self.rooted = Some(Rooted {
+            kind: Rooting::Enter,
+            anchor,
+            clip: None,
+            offset: Offset::ZERO,
+            elapsed: 0.0,
+            over: false,
+        });
     }
 
     /// Sends `event` until a state takes it, for [`GAIT_WINDOW`].

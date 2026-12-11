@@ -280,18 +280,18 @@ pub fn single_file_project(
     for i in 0..=index {
         let keep = i == index;
         let head = block(&mut l, "project lines", true)?.unwrap_or_default();
-        // The motion block follows when the project has clip data.
-        let clips = parse_project(&head)?;
-        let has_clips = head
-            .lines()
-            .nth(2 + clips.files.len())
-            .is_some_and(|f| f.trim() != "0");
+        // The motion block follows when the project has clip data. Only
+        // the project wanted is parsed: one another tool wrote oddly does
+        // not stop the rest loading.
+        let has_clips = has_clips(&head)
+            .ok_or_else(|| HkxError::Malformed("animation data: project lines".into()))?;
         let motion = if has_clips {
             block(&mut l, "motion lines", keep)?
         } else {
             None
         };
         if keep {
+            let clips = parse_project(&head)?;
             let motion = match motion {
                 Some(m) => parse_motion(&m)?,
                 None => HashMap::new(),
@@ -300,6 +300,15 @@ pub fn single_file_project(
         }
     }
     Ok(None)
+}
+
+/// Whether a project's lines (in the single file) say it has clip data:
+/// the line after its file list.
+fn has_clips(head: &str) -> Option<bool> {
+    let mut lines = head.lines();
+    lines.next()?;
+    let files: usize = lines.next()?.trim().parse().ok()?;
+    Some(lines.nth(files).is_some_and(|f| f.trim() != "0"))
 }
 
 #[cfg(test)]
@@ -372,6 +381,29 @@ mod tests {
         assert_eq!(single_file_project(&text, "other").unwrap(), None);
         // Cut short: an error, not a panic.
         assert!(single_file_project(&text[..text.len() - 40], "walkerproject").is_err());
+    }
+
+    /// A project another tool wrote oddly does not stop the ones after it
+    /// loading: only the one wanted is parsed.
+    #[test]
+    fn a_malformed_project_before_the_one_wanted_is_skipped() {
+        let lines = |t: &str| t.lines().count();
+        // Clip data whose clip id is not a number.
+        let odd = "1\n1\nBehaviors\\Odd.hkx\n1\nOdd\nx\n";
+        assert!(parse_project(odd).is_err());
+        let text = format!(
+            "2\nOddProject.txt\nWalkerProject.txt\n{}\n{odd}0\n{}\n{}{}\n{}",
+            lines(odd),
+            lines(PROJECT),
+            PROJECT.replace("\r\n", "\n"),
+            lines(MOTION),
+            MOTION
+        );
+        let (clips, _) = single_file_project(&text, "walkerproject")
+            .unwrap()
+            .unwrap();
+        assert_eq!(clips, parse_project(PROJECT).unwrap());
+        assert!(single_file_project(&text, "oddproject").is_err());
     }
 
     #[test]

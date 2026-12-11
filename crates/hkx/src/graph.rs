@@ -71,6 +71,9 @@ pub const MAX_CLIPS: usize = 8;
 const MAX_VISITS: usize = 4096;
 /// Nesting of generators walked at most.
 const MAX_DEPTH: usize = 96;
+/// Bone weights interned for nested blenders' products at most (floats:
+/// a guard against a graph of many large nested bone weights).
+const MAX_NESTED_FLOATS: usize = 1 << 20;
 /// Children below this weight are not played.
 const MIN_WEIGHT: f32 = 1e-3;
 /// Length assumed for a clip whose length is unknown (seconds).
@@ -547,6 +550,7 @@ impl Project {
             }
         }
         let mut seen: std::collections::HashSet<(u16, NodeId, u32)> = Default::default();
+        let mut product_floats = 0usize;
         while let Some((g, id, outer)) = stack.pop() {
             if !seen.insert((g, id, outer)) || seen.len() > 1 << 16 {
                 continue;
@@ -565,12 +569,19 @@ impl Project {
                                     Some(&k) => k,
                                     None => {
                                         let (a, b) = (&masks[outer as usize], &masks[*m as usize]);
-                                        let product: Vec<f32> = (0..a.len().min(b.len()))
-                                            .map(|i| a[i] * b[i])
-                                            .collect();
-                                        let k = intern(&product, &mut masks);
-                                        nested.insert(key, k);
-                                        k
+                                        let n = a.len().min(b.len());
+                                        if product_floats + n > MAX_NESTED_FLOATS {
+                                            // Past the budget: the inner
+                                            // weights alone.
+                                            *m
+                                        } else {
+                                            product_floats += n;
+                                            let product: Vec<f32> =
+                                                (0..n).map(|i| a[i] * b[i]).collect();
+                                            let k = intern(&product, &mut masks);
+                                            nested.insert(key, k);
+                                            k
+                                        }
                                     }
                                 }
                             }
@@ -691,11 +702,13 @@ impl Project {
             .unwrap_or_default();
         let text = |p: &str| read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
         // The single file first (it lists every project, the DLC ones
-        // too), else the project's own files.
-        let single = match text("meshes/animationdatasinglefile.txt") {
-            Some(t) => crate::animdata::single_file_project(&t, stem)?,
-            None => None,
-        };
+        // too), else the project's own files (also when the single file
+        // does not parse).
+        let single = text("meshes/animationdatasinglefile.txt").and_then(|t| {
+            crate::animdata::single_file_project(&t, stem)
+                .ok()
+                .flatten()
+        });
         let data = match single {
             Some(d) => Some(d),
             None => match (
@@ -1011,13 +1024,54 @@ impl Instance {
                 i += 1;
             }
         }
-        // Heaviest first, at most MAX_CLIPS, weights summing to 1.
-        self.out.sort_by(|a, b| {
-            b.weight
-                .partial_cmp(&a.weight)
-                .unwrap_or(std::cmp::Ordering::Equal)
+        // Heaviest pose first (an animation at a time: the samples of
+        // one clip under several bone weights are one pose), its samples
+        // side by side, heaviest first; at most MAX_CLIPS samples, whole
+        // poses only (dropping some of a pose's bone weights would leave
+        // those bones to the NIF pose); weights summing to 1.
+        let same = |a: &ClipSample, b: &ClipSample| {
+            a.animation == b.animation && (a.time - b.time).abs() < 1e-4
+        };
+        let pose_weight: Vec<f32> = self
+            .out
+            .iter()
+            .map(|c| {
+                self.out
+                    .iter()
+                    .filter(|o| same(o, c))
+                    .map(|o| o.weight)
+                    .sum()
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..self.out.len()).collect();
+        let first = |i: usize| {
+            self.out
+                .iter()
+                .position(|o| same(o, &self.out[i]))
+                .unwrap_or(i)
+        };
+        let by = |w: f32, v: f32| v.partial_cmp(&w).unwrap_or(std::cmp::Ordering::Equal);
+        order.sort_by(|&a, &b| {
+            by(pose_weight[a], pose_weight[b])
+                .then(first(a).cmp(&first(b)))
+                .then(by(self.out[a].weight, self.out[b].weight))
         });
-        self.out.truncate(MAX_CLIPS);
+        let sorted: Vec<ClipSample> = order.iter().map(|&i| self.out[i]).collect();
+        self.out.clear();
+        let mut i = 0;
+        while i < sorted.len() {
+            let n = sorted[i..]
+                .iter()
+                .take_while(|c| same(c, &sorted[i]))
+                .count();
+            if self.out.is_empty() {
+                // The heaviest pose, however many its samples.
+                self.out.extend_from_slice(&sorted[i..i + n.min(MAX_CLIPS)]);
+            } else if self.out.len() + n <= MAX_CLIPS {
+                self.out.extend_from_slice(&sorted[i..i + n]);
+            }
+            i += n;
+        }
         let total: f32 = self.out.iter().map(|c| c.weight).sum();
         if total > 0.0 {
             for c in &mut self.out {
@@ -1165,6 +1219,10 @@ impl Instance {
                 .or_else(|| sm.states.first().map(|s| s.id))
                 .unwrap_or(0)
         };
+        // Reached again this update (bone-weighted layers of one shared
+        // graph): it plays the state it is in, without taking the
+        // update's events or advancing its fade again.
+        let again = self.slots.get(&k).is_some_and(|s| s.seen == self.tick);
         let (slot, active) = self.slot(
             k,
             Rt::Machine {
@@ -1182,7 +1240,7 @@ impl Instance {
         if !active && let Some(i) = sm.state_index(current) {
             self.raise(p, graph, &sm.states[i].enter_events);
         }
-        if active {
+        if active && !again {
             if let Some(t) = self.pick_transition(p, graph, id, sm, current) {
                 if let Some(&e) = usize::try_from(t.event)
                     .ok()
@@ -1693,12 +1751,18 @@ impl Instance {
         let mut weights = Vec::new();
         self.child_weights(p, graph, b, param, &mut weights);
         let sync = b.flags & blender_flags::SYNC != 0;
+        // Reached again this update: at the phase it has already.
+        let again = self
+            .slots
+            .get(&key(graph, id))
+            .is_some_and(|s| s.seen == self.tick);
         let (slot, active) = self.slot(key(graph, id), Rt::Blend { phase: 0.0 });
         let Rt::Blend { phase: before } = slot.rt else {
             return;
         };
         let phase = match ctx.sync {
             Some(ph) => ph,
+            None if again => before,
             None if sync => {
                 // Counted against the update's visits.
                 let mut budget = MAX_CYCLE_VISITS.min(MAX_VISITS.saturating_sub(self.visits));

@@ -211,6 +211,9 @@ impl Rig {
             ),
         );
         let identity = Binding::default();
+        // The pose in `scratch.bones`: one clip under several bone weights
+        // comes as several layers side by side, decoded once.
+        let mut decoded: Option<(*const AnimationContainer, f32)> = None;
         for layer in layers {
             let Some(anim) = layer.clip.animations.first() else {
                 continue;
@@ -219,14 +222,13 @@ impl Rig {
             if w <= 1e-4 {
                 continue;
             }
-            let binding = layer.clip.bindings.first().unwrap_or(&identity);
-            hk.pose(
-                anim,
-                binding,
-                layer.time.clamp(0.0, anim.duration.max(0.0)),
-                &mut scratch.tracks,
-                &mut scratch.bones,
-            );
+            let time = layer.time.clamp(0.0, anim.duration.max(0.0));
+            let key = (std::ptr::from_ref(layer.clip), time);
+            if decoded != Some(key) {
+                let binding = layer.clip.bindings.first().unwrap_or(&identity);
+                hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+                decoded = Some(key);
+            }
             for (bone, (acc, q)) in scratch.sum.iter_mut().zip(&scratch.bones).enumerate() {
                 let w = match layer.bones {
                     Some(b) => w * b.get(bone).copied().unwrap_or(0.0).max(0.0),

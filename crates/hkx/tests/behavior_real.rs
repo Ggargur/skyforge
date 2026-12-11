@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use sky_hkx::Packfile;
 use sky_hkx::behavior::{BehaviorGraph, NodeKind};
 use sky_hkx::graph::{Expr, Instance, Project};
+use sky_hkx::{AnimationContainer, Packfile};
 use sky_vfs::Vfs;
 
 fn vfs() -> Vfs {
@@ -102,6 +102,9 @@ fn load(vfs: &Vfs, path: &str) -> Project {
 }
 
 /// The heaviest clip's file name and weight.
+/// The heaviest pose: its animation and weight (summed over the samples
+/// of that animation at that time: one clip under several bone weights
+/// comes as several samples).
 fn top(p: &Project, a: &Instance) -> (String, f32) {
     let c = a.clips().first().expect("a clip plays");
     let name = p.character.animations[c.animation as usize]
@@ -109,7 +112,13 @@ fn top(p: &Project, a: &Instance) -> (String, f32) {
         .next()
         .unwrap()
         .to_ascii_lowercase();
-    (name, c.weight)
+    let weight = a
+        .clips()
+        .iter()
+        .filter(|o| o.animation == c.animation && (o.time - c.time).abs() < 1e-4)
+        .map(|o| o.weight)
+        .sum::<f32>();
+    (name, (weight * 1e4).round() / 1e4)
 }
 
 fn run(p: &Project, a: &mut Instance, seconds: f32) {
@@ -161,6 +170,35 @@ fn the_human_project_walks_runs_turns_and_sits() {
         run(&p, &mut a, 1.0);
         println!("{sex} walking: {:?} {:?}", top(&p, &a), a.active_states(&p));
         assert_eq!(top(&p, &a), ("mt_walkforward.hkx".into(), 1.0));
+        // Its samples' bone weights together weigh every bone the walk
+        // moves (a bone none weighs would keep its NIF transform), but the
+        // camera's (no sample weighs `Camera3rd [Cam3]` or `Camera
+        // Control`; nothing is skinned to them).
+        let walk_file = AnimationContainer::parse(&vfs.read(&w).unwrap()).unwrap();
+        let rig_file = AnimationContainer::parse(&vfs.read(&rig).unwrap()).unwrap();
+        let bones = &rig_file.skeletons[0].bones;
+        let binding = &walk_file.bindings[0];
+        let samples: Vec<_> = a.clips().iter().filter(|c| c.animation == walk).collect();
+        println!(
+            "{sex} walk: {} samples, masks {:?}",
+            samples.len(),
+            samples.iter().map(|c| c.mask).collect::<Vec<_>>()
+        );
+        let missed: Vec<&str> = (0..walk_file.animations[0].transform_tracks)
+            .filter_map(|t| binding.bone(t))
+            .filter(|&bone| {
+                samples.iter().all(|c| {
+                    c.mask
+                        .is_some_and(|m| p.bone_weights(m).get(bone).is_none_or(|w| *w <= 0.0))
+                })
+            })
+            .map(|bone| bones[bone].name.as_str())
+            .filter(|name| !name.starts_with("Camera"))
+            .collect();
+        assert!(
+            missed.is_empty(),
+            "bones the walk moves but no sample weighs: {missed:?}"
+        );
         // The walk plays at its own pace at its own speed, a little
         // slower below it.
         for (speed, rate) in [(82.45, 1.0), (75.0, 75.0 / 82.45)] {

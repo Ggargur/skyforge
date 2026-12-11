@@ -87,7 +87,10 @@ clips the graph plays. Only first person skeletons are not animated.
   graph's own triggers.
 - An actor that is already on its marker (it was placed there, or the
   marker is taken on its first frame) is sent the marker's `...EnterInstant`
-  event. It is seated at once, without the enter clip.
+  event. It is seated at once, without the enter clip. The vanilla human
+  graph has these events, but none of its states takes them from standing,
+  so when no state takes the event the actor is sent the normal enter
+  event on the next frame and plays the enter clip.
 - Combat sends the equip and attack events. Creatures go into their combat
   stance (`combatStanceStart`) instead of drawing a weapon, and attack with
   one of their race's attacks (`ATKE`) that their graph has, picked by the
@@ -99,7 +102,10 @@ clips the graph plays. Only first person skeletons are not animated.
 
 The animation data (`meshes\animationdatasinglefile.txt`, the file that
 FNIS and Nemesis write for SSE; it also covers the DLC creatures) gives each
-clip's root motion. The furniture enter and exit clips use it:
+clip's root motion. Only the section of the project being loaded is
+parsed, so a section another tool wrote oddly does not stop the others from
+loading. If the file is unreadable, the project's own files under
+`meshes\animationdata` are used. The furniture enter and exit clips use it:
 
 - Entering, the actor is drawn where the enter clip has it, placed so that
   the clip ends on the marker. The AI holds it still until the clip is over.
@@ -112,6 +118,10 @@ clip's root motion. The furniture enter and exit clips use it:
 A blender child can weigh only some bones. A creature's idle is a body clip
 with a head layer and a tail layer over it. Each clip carries its bone
 weights, and the renderer blends each bone over the clips that weigh it.
+The human walk comes as three samples of one clip, over its arms and body,
+decoded once. A machine or blend that several layers share advances once
+per frame. At most 8 samples play; a clip's samples are kept or dropped
+together, so no bone loses its layer mid-fade.
 
 Havok bones drive the NIF nodes of the same name. Actors farther than 4096
 units from the camera keep their last pose, and only re-posed palette ranges

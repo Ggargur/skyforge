@@ -5,7 +5,7 @@ use crate::behavior::{
     NodeKind, ProjectData, State, StateMachine, Transition, Variable, VariableBinding,
     VariableType, blender_flags, transition_flags,
 };
-use crate::graph::{ClipSample, Expr, Instance, Project};
+use crate::graph::{ClipSample, Expr, Instance, MAX_CLIPS, Project};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
 
 const IDLE: u32 = 0;
@@ -1129,4 +1129,124 @@ fn a_trigger_at_the_start_of_the_first_clip_fires_on_the_first_update() {
     assert_eq!(a.raised(), [0]);
     a.update(&p, 1.0 / 30.0);
     assert_eq!(a.active_states(&p), ["Idle"]);
+}
+
+/// One clip under several bone weights is one pose: past [`MAX_CLIPS`]
+/// samples it is kept or dropped whole (some of its bones dropped would
+/// snap to the NIF pose), and its samples come side by side.
+#[test]
+fn a_pose_under_several_bone_weights_is_kept_or_dropped_whole() {
+    let others = ["Idle", "Run", "WalkRight", "SitEnter", "SitLoop", "SitExit"];
+    let paths = [
+        "Animations\\male\\Idle.hkx",
+        "Animations\\male\\Run.hkx",
+        "Animations\\WalkRight.hkx",
+        "Animations\\SitEnter.hkx",
+        "Animations\\SitLoop.hkx",
+        "Animations\\SitExit.hkx",
+    ];
+    // 0: the root blend of the masked walk (1) and `singles` others.
+    let project = |singles: usize, walk_weight: f32| {
+        let mut nodes = vec![
+            plain_blender("Root", Vec::new()),
+            plain_blender(
+                "Walk",
+                vec![
+                    layer(2, vec![1.0, 0.0, 0.0, 0.0]),
+                    layer(3, vec![0.0, 1.0, 0.0, 0.0]),
+                    layer(4, vec![0.0, 0.0, 1.0, 1.0]),
+                ],
+            ),
+        ];
+        for _ in 0..3 {
+            nodes.push(clip(
+                "Walk",
+                "Animations\\male\\Walk.hkx",
+                ClipMode::Looping,
+                vec![],
+            ));
+        }
+        let mut children = vec![child(1, walk_weight)];
+        for (i, path) in paths.iter().take(singles).enumerate() {
+            children.push(child(nodes.len() as u32, 1.0));
+            nodes.push(clip(others[i], path, ClipMode::Looping, vec![]));
+        }
+        let NodeKind::Blender(b) = &mut nodes[0].kind else {
+            unreachable!()
+        };
+        b.children = children;
+        bare(nodes, Vec::new(), Vec::new())
+    };
+    let walks = |a: &Instance| -> Vec<usize> {
+        a.clips()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.animation == WALK)
+            .map(|(i, _)| i)
+            .collect()
+    };
+    // Six others and the light walk's three: nine samples, the walk
+    // dropped whole.
+    let p = project(6, 0.5);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert_eq!(a.clips().len(), 6, "{:?}", a.clips());
+    assert!(walks(&a).is_empty());
+    // The heavy walk and five others: all kept, the walk's side by side
+    // and first.
+    let p = project(5, 9.0);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert_eq!(a.clips().len(), MAX_CLIPS, "{:?}", a.clips());
+    assert_eq!(walks(&a), [0, 1, 2]);
+    let total: f32 = a.clips().iter().map(|c| c.weight).sum();
+    assert!(approx(total, 1.0));
+}
+
+/// A machine or a synchronised blend reached by several bone-weighted
+/// layers in one update (the human graph's arm and body layers share its
+/// locomotion) takes an event once and advances once.
+#[test]
+fn a_machine_and_a_blend_reached_by_several_layers_advance_once() {
+    let looping = |name: &str, path: &str| clip(name, path, ClipMode::Looping, vec![]);
+    let p = bare(
+        vec![
+            plain_blender(
+                "Layers",
+                vec![
+                    layer(1, vec![1.0, 0.0]),
+                    layer(1, vec![0.0, 1.0]),
+                    layer(5, vec![1.0, 0.0]),
+                    layer(5, vec![0.0, 1.0]),
+                ],
+            ),
+            node(
+                "hkbStateMachine",
+                "Steps",
+                NodeKind::StateMachine(StateMachine {
+                    start_state: 0,
+                    states: vec![
+                        state(0, "A", 2, vec![on(MOVE_START, 1)]),
+                        state(1, "B", 3, vec![on(MOVE_START, 2)]),
+                        state(2, "C", 4, vec![]),
+                    ],
+                    wildcard: Vec::new(),
+                }),
+            ),
+            looping("A", "Animations\\male\\Idle.hkx"),
+            looping("B", "Animations\\male\\Walk.hkx"),
+            looping("C", "Animations\\male\\Run.hkx"),
+            sync_blender(vec![child(6, 1.0)]),
+            looping("Right", "Animations\\WalkRight.hkx"),
+        ],
+        Vec::new(),
+        vec!["moveStart".into()],
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    a.send_named(&p, "moveStart");
+    a.update(&p, 0.25);
+    assert_eq!(a.active_states(&p), ["B"]);
+    assert!(weight(a.clips(), RUN) == 0.0, "{:?}", a.clips());
+    assert!(approx(time(a.clips(), RIGHT), 0.25), "{:?}", a.clips());
 }

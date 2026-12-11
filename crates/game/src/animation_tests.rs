@@ -563,6 +563,48 @@ fn an_actor_already_on_the_marker_enters_at_once() {
     assert_eq!(top(&a), ENTER);
 }
 
+/// The vanilla human graph has the `...EnterInstant` events, but no state
+/// takes them from standing: an actor loaded on its chair is sent the
+/// enter event instead, and sits.
+#[test]
+fn an_instant_event_no_state_takes_falls_back_to_the_enter() {
+    let mut p = (*project()).clone();
+    let mut graph = p.graphs[0].clone();
+    let NodeKind::StateMachine(root) = &mut graph.nodes[0].kind else {
+        unreachable!()
+    };
+    let instant = event("IdleChairEnterInstant");
+    root.wildcard.retain(|t| t.event != instant);
+    p = Project::new(
+        p.character.clone(),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    for i in 0..6 {
+        p.set_length(i, 1.0);
+    }
+    let p = Arc::new(p);
+    assert!(p.event("IdleChairEnterInstant").is_some());
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let mut a = Animator::new(p, 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    assert_eq!(top(&a), ENTER, "{:?}", a.states());
+    sit_through_the_enter(&mut a, chair);
+}
+
+/// Owed gait events run out while the actor is posed: one created on its
+/// chair does not send its first `turnStop` when it stands, seconds later.
+#[test]
+fn owed_gait_events_run_out_while_posed() {
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    let mut a = Animator::new(project(), 0.0);
+    assert!(!a.gait.is_empty());
+    for _ in 0..((GAIT_WINDOW / DT) as usize + 2) {
+        a.update(Vec3::ZERO, 0.0, 0.0, chair, DT);
+    }
+    assert!(a.gait.is_empty(), "{:?}", a.gait);
+}
+
 /// The creatures' sampled speed variables get the speed too.
 #[test]
 fn every_speed_variable_gets_the_speed() {
