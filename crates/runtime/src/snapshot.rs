@@ -321,31 +321,39 @@ impl RefSnapshot {
 /// every created one, in id order. Compared with the record as first
 /// decoded (`State::ref_baseline`), so nothing is decoded again.
 fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
-    let mut ids: Vec<GlobalFormId> = st
-        .refs
-        .iter()
-        .filter(|(_, r)| r.is_some())
-        .map(|(&k, _)| k)
-        .collect();
-    ids.sort_unstable();
-    let mut out = Vec::new();
-    for id in ids {
-        let always = id == st.player || id.plugin_index() == CREATED_PLUGIN;
-        let differs = always
-            || match st.ref_baseline.get(&id) {
-                Some(base) => st.refs.get(&id).is_some_and(|r| r.as_ref() != Some(base)),
-                None => {
-                    let fresh = st.load_ref(id);
-                    st.refs
-                        .get(&id)
-                        .is_some_and(|r| fresh.as_ref() != r.as_ref())
-                }
-            };
-        if differs && let Some(Some(r)) = st.refs.get(&id) {
-            out.push(RefSnapshot::of(id, r));
+    // One pass over every cached reference (tens of thousands in a town):
+    // only those that changed are sorted.
+    let mut ids = Vec::new();
+    let mut unknown = Vec::new();
+    for (&id, r) in &st.refs {
+        let Some(r) = r else { continue };
+        if id == st.player || id.plugin_index() == CREATED_PLUGIN {
+            ids.push(id);
+            continue;
+        }
+        match st.ref_baseline.get(&id) {
+            Some(base) if r != base => ids.push(id),
+            Some(_) => {}
+            None => unknown.push(id),
         }
     }
-    out
+    for id in unknown {
+        let fresh = st.load_ref(id);
+        if st
+            .refs
+            .get(&id)
+            .is_some_and(|r| fresh.as_ref() != r.as_ref())
+        {
+            ids.push(id);
+        }
+    }
+    ids.sort_unstable();
+    ids.into_iter()
+        .filter_map(|id| match st.refs.get(&id) {
+            Some(Some(r)) => Some(RefSnapshot::of(id, r)),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Runtime {
@@ -380,13 +388,6 @@ impl Runtime {
         let teleports = teleports.iter().copied().collect();
         let mut guard = lock(shared);
         let refs = changed_refs(&mut guard);
-        // The perks each actor has from its records: only the changes
-        // against them are saved.
-        let ids: Vec<GlobalFormId> = guard.actors.states.keys().copied().collect();
-        let base_perks: HashMap<GlobalFormId, Vec<GlobalFormId>> = ids
-            .into_iter()
-            .map(|id| (id, guard.base_perks(id)))
-            .collect();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -636,8 +637,10 @@ impl Runtime {
                     factions,
                     spells,
                     perks,
+                    base_perks,
                 } = a;
-                let base = base_perks.get(&id).map_or(&[][..], Vec::as_slice);
+                // Only the changes against the records' perks are saved.
+                let base = &base_perks[..];
                 ActorSnapshot {
                     id,
                     factions: factions.iter().map(|(&f, &r)| (f, r)).collect(),
@@ -920,9 +923,10 @@ impl Runtime {
             .actors
             .iter()
             .map(|a| {
-                let mut perks: Vec<GlobalFormId> = st
-                    .base_perks(a.id)
-                    .into_iter()
+                let base_perks = st.base_perks(a.id);
+                let mut perks: Vec<GlobalFormId> = base_perks
+                    .iter()
+                    .copied()
                     .filter(|p| !a.removed_perks.contains(p))
                     .collect();
                 for &p in &a.perks {
@@ -936,6 +940,7 @@ impl Runtime {
                         factions: a.factions.iter().copied().collect(),
                         spells: a.spells.iter().copied().collect::<BTreeSet<_>>(),
                         perks,
+                        base_perks: base_perks.into(),
                     },
                 )
             })
