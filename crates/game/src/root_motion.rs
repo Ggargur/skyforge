@@ -89,7 +89,7 @@ fn turn_of(q: Quat) -> f32 {
     if front.truncate().length_squared() < 1e-12 {
         return 0.0;
     }
-    front.x.atan2(front.y) * -1.0
+    -front.x.atan2(front.y)
 }
 
 /// The value at `t` of keys `(time, value)` in time order, from `rest` at

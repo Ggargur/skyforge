@@ -116,12 +116,12 @@ pub fn pick_swing(dual: bool, power: bool, roll: f32) -> Swing {
 /// `power` and it has one, else a normal one (any, when it has only
 /// power attacks), picked by `roll` in `[0, 1)` weighted by chance (all
 /// alike when none has one). None when its graph has none of them.
-pub fn creature_attack<'a>(
-    attacks: &'a [RaceAttack],
+pub fn creature_attack(
+    attacks: &[RaceAttack],
     has: impl Fn(&str) -> bool,
     power: bool,
     roll: f32,
-) -> Option<&'a RaceAttack> {
+) -> Option<&RaceAttack> {
     use sky_records::actors::attack_flags::{BASH, POWER};
     let usable: Vec<&RaceAttack> = attacks
         .iter()
