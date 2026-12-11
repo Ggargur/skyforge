@@ -18,8 +18,11 @@ For actors, see [Actors](actors.md).
 skyforge-viewer --data "<Skyrim>/Data" --cell WhiterunBanneredMare
 ```
 
-The viewer loads the five masters plus the active plugins of `--plugins`, and
-mounts archives and loose files like the game does.
+The viewer loads the five masters, then the Creation Club plugins that
+`Skyrim.ccc` (in the game folder, beside Data) lists and Data has, then the
+active plugins of `--plugins`, and mounts archives and loose files like the
+game does: each loaded plugin's `<Plugin>.bsa` and `<Plugin> - Textures.bsa`
+after the vanilla archives, in load order.
 
 The camera spawns at the first `XMarkerHeading` or `COCMarkerHeading`, else at
 the centre of the placed references.

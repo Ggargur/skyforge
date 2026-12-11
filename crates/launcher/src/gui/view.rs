@@ -19,7 +19,7 @@ use crate::install::{
 };
 use crate::instance::{Instance, Profile};
 use crate::resolve::{Origin, PluginReport, plugin_report};
-use sky_loadorder::{IMPLICIT_PLUGINS, Issue};
+use sky_loadorder::Issue;
 
 /// What the instance view asks the window to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,7 +263,7 @@ impl InstanceView {
         let Some(name) = names.get(from).cloned() else {
             return;
         };
-        if is_implicit(&name) {
+        if report.rows[from].implicit {
             return;
         }
         let listed: Vec<String> = self
@@ -765,7 +765,7 @@ impl InstanceView {
             .show_rows(ui, ROW_H, report.rows.len(), |ui, range| {
                 for i in range {
                     let p = &report.rows[i];
-                    let fixed = is_implicit(&p.name);
+                    let fixed = p.implicit;
                     let issues: Vec<String> = report
                         .issues
                         .iter()
@@ -1119,12 +1119,6 @@ fn grip(ui: &Ui, cell: egui::Rect) {
         ui.painter()
             .hline(egui::Rangef::new(c.x - 5.0, c.x + 5.0), c.y + dy, stroke);
     }
-}
-
-fn is_implicit(name: &str) -> bool {
-    IMPLICIT_PLUGINS
-        .iter()
-        .any(|p| p.eq_ignore_ascii_case(name))
 }
 
 fn issue_text(issue: &Issue, plugin: &str) -> Option<String> {
