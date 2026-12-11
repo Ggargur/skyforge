@@ -406,20 +406,21 @@ impl Table {
         }
     }
 
-    /// Draws the actor `id` beheaded ([`ActorRecipe::decapitated`](sky_render::ActorRecipe::decapitated)):
+    /// Draws the actor `id` beheaded or (`false`) whole
+    /// ([`ActorRecipe::decapitated`](sky_render::ActorRecipe::decapitated)):
     /// a shown actor is taken out and the next [`Table::apply`] adds it
     /// again. Whether it changed.
-    fn set_decapitated(&mut self, id: GlobalFormId) -> bool {
+    fn set_decapitated(&mut self, id: GlobalFormId, decapitated: bool) -> bool {
         let Some(e) = self.entries.get_mut(&id) else {
             return false;
         };
         let Some(d) = e.draw.as_mut() else {
             return false;
         };
-        let Some(recipe) = d.actor.as_mut().filter(|r| !r.decapitated) else {
+        let Some(recipe) = d.actor.as_mut().filter(|r| r.decapitated != decapitated) else {
             return false;
         };
-        std::sync::Arc::make_mut(recipe).decapitated = true;
+        std::sync::Arc::make_mut(recipe).decapitated = decapitated;
         if let Some(old) = e.shown.take() {
             self.remove.push((id.0, d.model.clone(), old));
             self.redrawn.insert(id.0);
@@ -621,6 +622,11 @@ impl ScriptHost {
             if let Some(e) = self.table.entries.get_mut(id) {
                 e.processed = false;
             }
+            // Drawn whole until the save says otherwise: the heads a
+            // save keeps are cut again as their corpses come back
+            // ([`sky_physics::CollisionWorld::take_restored_heads`]).
+            // Now, so that no cut made after this load is undone.
+            self.table.set_decapitated(*id, false);
         }
         self.jobs.push_back(Job::Reshow { ids, next: 0 });
         // Refs the old runtime had changed are re-shown by the job; what
@@ -708,7 +714,7 @@ impl ScriptHost {
     /// TODO(unverified): not kept when its cell unloads (a save keeps
     /// it with its corpse's ragdoll, [`sky_physics::HEAD_NODE`]).
     pub fn behead(&mut self, id: GlobalFormId) -> bool {
-        if !self.table.set_decapitated(id) {
+        if !self.table.set_decapitated(id, true) {
             return false;
         }
         if let Some(rt) = self.runtime.as_ref() {

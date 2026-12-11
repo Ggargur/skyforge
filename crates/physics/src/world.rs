@@ -598,6 +598,9 @@ pub struct CollisionWorld {
     /// Actors whose severed head a save made again
     /// ([`CollisionWorld::take_restored_heads`]).
     restored_heads: Vec<u64>,
+    /// Actors whose severed head a loaded save did not have
+    /// ([`CollisionWorld::take_dropped_heads`]).
+    dropped_heads: Vec<u64>,
     /// Where models are read from (the skeletons, read here).
     source: ModelSource,
 }
@@ -851,6 +854,7 @@ impl CollisionWorld {
             skeletons: HashMap::new(),
             pending_pushes: HashMap::new(),
             restored_heads: Vec::new(),
+            dropped_heads: Vec::new(),
         }
     }
 

@@ -701,6 +701,9 @@ impl LiveAi {
         self.arrive_waits.clear();
         self.trips.clear();
         self.detours.clear();
+        // Corpses of the game left behind waiting to be drawn beheaded:
+        // the save's own are told again ([`CollisionWorld::take_restored_heads`]).
+        self.heads_restored.clear();
     }
 
     /// Has `host` hold back the actors of the cells that load until the

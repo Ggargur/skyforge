@@ -68,7 +68,7 @@ const MAX_CHAIN: usize = 20;
 /// vanilla ones have a few dozen at most.
 const MAX_BODIES: usize = 128;
 /// Most pushes kept for ragdolls yet to be made.
-const MAX_PENDING_PUSHES: usize = 256;
+pub(super) const MAX_PENDING_PUSHES: usize = 256;
 /// Steps a push waits for its ragdoll (two seconds): the corpse's
 /// ragdoll is made a frame or two after the blow, or never (a killing
 /// blow on an actor that is not drawn).
@@ -450,6 +450,13 @@ impl CollisionWorld {
     /// last call: the game draws them beheaded.
     pub fn take_restored_heads(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.restored_heads)
+    }
+
+    /// The actors whose severed head a loaded save did not have since the
+    /// last call (it was taken out of the world): the game stops drawing
+    /// it ([`CollisionWorld::restore_ragdolls`]).
+    pub fn take_dropped_heads(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.dropped_heads)
     }
 
     /// Where the head severed from `key` is (its node to world), if it

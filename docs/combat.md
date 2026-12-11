@@ -253,10 +253,14 @@ killmove at a time. The player, on either side, cannot swing, bash, block,
 draw, loose or cast during one; a draw, block or spell it held when it became
 the victim is let go.
 
-A victim whose head is off dies at the end whatever happens meanwhile: if the
-killer dies first, or the killing blow does not kill (the victim was made
-essential since), it dies all the same. A victim that can no longer die when
-`2_Decapitate` comes (made essential since the pair began) keeps its head.
+The killing blow lands only if the killer is still there at the end: alive,
+and for an NPC still running (its cell not unloaded). Otherwise a victim
+keeps its life, unless its head is off: a victim whose head is off dies at
+the end whatever happens meanwhile: if the killer dies or leaves first, or
+the killing blow does not kill (the victim was made essential since), it
+dies all the same, and that death throws its corpse as a killing blow does.
+A victim that can no longer die when `2_Decapitate` comes (made essential
+since the pair began) keeps its head.
 
 The player can be the victim too, as in the original (UESP, "Skyrim:
 Combat"): its body is held where the clip puts it, turned as it says, and it
@@ -278,6 +282,10 @@ ball, thrown away from the attacker).
 A save keeps the head with its corpse: the head's ball is saved as one more
 body of the corpse's ragdoll, and when the corpse's ragdoll is made again
 after a load, the head is made where it lay and the corpse is drawn beheaded.
+A load ends the killmoves playing, with no blow and no death: the save keeps
+none. Every actor is drawn whole again and the heads severed since the save
+go, so a save from before a beheading brings the victim back with its head;
+the heads the save keeps are made and cut again with their corpses.
 
 TODO(unverified): both graphs are sent the attacker's event, the victim is
 placed once from the clip's first frame, the head's ball and throw are
@@ -320,7 +328,8 @@ the newer of the quicksave and the autosave loads. Without a save the player
 stays dead. A dead player cannot activate anything, and a conversation it was
 in ends.
 
-A load ends the conversation, the player's block and draw, and removes the
+A load ends the conversation, the player's block and draw, and the
+killmoves playing (the player held as a victim is let go), and removes the
 arrows in the air.
 
 ## Checked against real data

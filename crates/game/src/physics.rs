@@ -756,6 +756,10 @@ impl Rig {
             // A jointed instance is drawn by its parts.
             scene.set_moving(u.draw, &u.model, u.transform);
         }
+        // Severed heads a loaded save did not have are no longer drawn.
+        for owner in self.world.take_dropped_heads() {
+            scene.set_severed_head(&crate::adapt::actor_key(GlobalFormId(owner)), None);
+        }
         // The ragdolls that move, and each once more as it comes to rest.
         let keys = self.world.ragdoll_keys();
         self.ragdolls_resting.retain(|k| keys.contains(k));
@@ -1116,6 +1120,33 @@ mod tests {
             })),
             emittance: None,
         }
+    }
+
+    /// A save from before a beheading loaded in the same space: the
+    /// living actor's severed head (it has a capsule, so it is kept
+    /// otherwise) goes and is no longer drawn.
+    #[test]
+    fn a_load_drops_a_living_actors_severed_head() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        rig.world
+            .set_actor(0x10, Vec3::new(100.0, 0.0, 10.0), 20.0, 120.0);
+        assert!(rig.add_head(
+            GlobalFormId(0x10),
+            Mat4::from_translation(Vec3::new(100.0, 0.0, 120.0)),
+            Vec3::ZERO
+        ));
+        rig.sync(&mut scene);
+        assert!(rig.world.head(0x10).is_some(), "its owner stands");
+        rig.world.restore_ragdolls(Vec::new());
+        rig.sync(&mut scene);
+        assert!(rig.world.head(0x10).is_none());
+        let key = crate::adapt::actor_key(GlobalFormId(0x10));
+        assert_eq!(
+            scene.severed_heads.get(&key),
+            Some(&None),
+            "no longer drawn"
+        );
     }
 
     #[test]

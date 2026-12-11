@@ -750,6 +750,44 @@ fn loading_a_save_shows_the_saved_state_again() {
     assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
 }
 
+/// A save from before a beheading: the actor is drawn whole again
+/// (its severed head, if a save has one, is cut again by the game).
+#[test]
+fn loading_a_save_draws_a_beheaded_actor_whole_again() {
+    let log = GameLog::new(None).expect("log");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(log.clone()));
+    let mut scene = scene();
+    let mut refs = cell();
+    let target = refs
+        .iter_mut()
+        .find(|r| r.id == gid(TARGET))
+        .and_then(|r| r.draw.as_mut())
+        .expect("target");
+    target.actor = Some(std::sync::Arc::new(sky_render::ActorRecipe::default()));
+    host.cell_loaded(CellKey::Interior, refs);
+    settle(&mut host, &mut scene);
+    let (save, _) =
+        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
+    assert!(host.behead(gid(TARGET)));
+    assert!(host.is_beheaded(gid(TARGET)));
+    settle(&mut host, &mut scene);
+    let count = scene.instances.len();
+    let (rt, days) = through_the_file(&save, &log);
+    host.load_runtime(rt, Some(days), false);
+    assert!(!host.is_beheaded(gid(TARGET)), "whole in the save");
+    settle(&mut host, &mut scene);
+    assert!(!host.is_beheaded(gid(TARGET)));
+    assert_eq!(scene.instances.len(), count, "drawn again, once");
+    assert!(
+        scene
+            .instances
+            .iter()
+            .any(|i| i.actor.as_ref().is_some_and(|a| !a.decapitated)),
+        "drawn with its head"
+    );
+}
+
 #[test]
 fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
     let (mut host, mut scene, log) = started();

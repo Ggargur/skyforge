@@ -1259,6 +1259,73 @@ fn a_beheaded_victim_dies_when_the_blow_does_not_kill() {
     assert!(a.rt.is_dead(a.npc));
 }
 
+/// A headless victim's death is a killing blow: its corpse is thrown.
+#[test]
+fn a_beheaded_victim_killed_outright_is_a_killing_blow() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    behead_innkeeper(&mut a);
+    assert!(a.rt.set_essential(a.npc, true));
+    let blows = a.run(3.0, |a, _| a.driver.combat.killmoves().is_empty());
+    assert!(a.rt.is_dead(a.npc));
+    assert!(
+        blows
+            .iter()
+            .any(|b| b.target == a.npc && b.outcome == HitOutcome::Killed),
+        "{blows:?}"
+    );
+}
+
+/// A save loaded during a beheading: the pair belongs to the game left
+/// behind, so neither its blow nor the headless death reaches the
+/// loaded one (here, an essential victim at full health).
+#[test]
+fn a_load_ends_the_killmoves_playing() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    behead_innkeeper(&mut a);
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.killmoves().is_empty());
+    assert!(!a.driver.combat.in_pair(npc));
+    assert!(a.driver.combat.take_decapitated().is_empty());
+    assert!(a.driver.combat.take_player_paired().is_empty());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.restore_actor_value(npc, "Health", 1000.0);
+    let full = a.av(npc, "Health");
+    assert!(full > 1.0, "{full}");
+    a.run(3.0, |_, _| false);
+    assert!(!a.rt.is_dead(npc), "no headless death after the load");
+    assert_eq!(a.av(npc, "Health"), full, "no killmove blow");
+}
+
+/// A save loaded while the player is an NPC's victim: the player is no
+/// longer held and does not die when the pair would have ended.
+#[test]
+fn a_load_frees_the_player_held_as_a_victim() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    a.tick();
+    assert!(a.driver.combat.player_held().is_some());
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.player_held().is_none());
+    assert!(!a.driver.combat.is_victim(player));
+    a.rt.restore_actor_value(player, "Health", 1000.0);
+    a.run(0.5, |_, _| false);
+    assert!(a.driver.combat.player_held().is_none());
+    assert!(!a.rt.is_dead(player));
+}
+
 /// An essential victim (made so after the pair began) keeps its head:
 /// no beheading for one that cannot die.
 #[test]

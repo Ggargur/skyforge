@@ -243,6 +243,8 @@ pub struct RecordingScene {
     pub weapons_drawn: HashMap<String, u8>,
     /// The last [`SceneSink::set_actor_motion`] of each actor.
     pub motions: HashMap<String, (Mat4, Option<ClipMix>)>,
+    /// The last [`SceneSink::set_severed_head`] of each actor.
+    pub severed_heads: HashMap<String, Option<Mat4>>,
 }
 
 impl RecordingScene {
@@ -253,6 +255,10 @@ impl RecordingScene {
 }
 
 impl SceneSink for RecordingScene {
+    fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
+        self.severed_heads.insert(key.to_owned(), world);
+    }
+
     fn add_instances(&mut self, instances: Vec<Instance>) {
         self.added += instances.len();
         self.instances.extend(instances);

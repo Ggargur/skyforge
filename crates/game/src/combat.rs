@@ -1545,10 +1545,17 @@ impl Combat {
     /// game left behind, and so do the player's raised block and its
     /// draw. Its gear is made again at the next [`Combat::sync_player`].
     /// The arrows are reported gone ([`Combat::take_arrows_gone`]).
+    /// The killmoves playing end with no blow (a save keeps none): their
+    /// victims, beheaded or not, are as the save has them.
     pub fn loaded(&mut self) {
         for a in std::mem::take(&mut self.arrows.list) {
             self.arrows.drop_id(a.id);
         }
+        self.killmoves.clear();
+        self.player_held = None;
+        self.player_paired.clear();
+        self.decapitated.clear();
+        self.blows.clear();
         self.player.blocking = false;
         self.player.draw = None;
         self.player.revision = None;
@@ -1560,7 +1567,7 @@ impl Combat {
         // Whoever was casting starts over: its cast is not saved. What
         // anyone had detected is sensed again.
         for f in self.fighters.values_mut() {
-            if f.phase == Phase::Casting {
+            if matches!(f.phase, Phase::Casting | Phase::Paired) {
                 f.enter(Phase::Ready);
             }
             f.detects_player = false;
@@ -3390,7 +3397,7 @@ impl Combat {
                 // The killer died (or left) before the blow: a victim
                 // whose head is off dies all the same; the others live.
                 if k.beheaded {
-                    Self::kill_headless(rt, k.victim, k.attacker);
+                    self.kill_headless(rt, k.victim, k.attacker);
                 }
                 continue;
             }
@@ -3417,15 +3424,32 @@ impl Combat {
             }
             // A victim without its head does not walk away.
             if k.beheaded && blow.outcome != HitOutcome::Killed {
-                Self::kill_headless(rt, k.victim, k.attacker);
+                self.kill_headless(rt, k.victim, k.attacker);
             }
         }
     }
 
     /// Kills `victim`, whose head `killer`'s killmove cut off, even if it
-    /// was made essential since: no actor lives without its head.
-    fn kill_headless(rt: &mut Runtime, victim: GlobalFormId, killer: GlobalFormId) {
-        rt.kill_outright(victim, Some(killer));
+    /// was made essential since: no actor lives without its head. The
+    /// death is a killing blow ([`Combat::take_blows`]): its corpse is
+    /// thrown as by the killmove's own.
+    fn kill_headless(&mut self, rt: &mut Runtime, victim: GlobalFormId, killer: GlobalFormId) {
+        if !rt.kill_outright(victim, Some(killer)) {
+            return;
+        }
+        if self.blows.len() < MAX_BLOWS {
+            self.blows.push(Blow {
+                attacker: killer,
+                target: victim,
+                raw: KILLMOVE_DAMAGE,
+                damage: KILLMOVE_DAMAGE,
+                power: true,
+                blocked: false,
+                kind: BlowKind::Melee,
+                outcome: HitOutcome::Killed,
+                sneak: 1.0,
+            });
+        }
     }
 
     /// The nearest living running actor within `reach` in front of the
