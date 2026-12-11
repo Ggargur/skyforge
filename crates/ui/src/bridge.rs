@@ -11,6 +11,9 @@
 //! - [`GET`]`(path)`: `eval(path)`
 //! - [`BOUNDS`]`(path)`: `eval(path).getBounds(_root)`, for clicking a clip
 //! - [`SET`]`(objectPath, member, value)`: `eval(objectPath)[member] = value`
+//! - [`FONT_SIZE`]`(path)` and [`SET_FONT_SIZE`]`(path, size)`: a text
+//!   field's font size, read and set over all its text
+//!   ([`crate::Menu::fit_text`])
 //!
 //! It also sets up what Scaleform gives every movie before its first
 //! frame runs and the menus' constructors test for: `_global.gfxExtensions`
@@ -26,6 +29,8 @@ pub const INVOKE: &str = "__skyforge_invoke";
 pub const GET: &str = "__skyforge_get";
 pub const BOUNDS: &str = "__skyforge_bounds";
 pub const SET: &str = "__skyforge_set";
+pub const FONT_SIZE: &str = "__skyforge_font_size";
+pub const SET_FONT_SIZE: &str = "__skyforge_set_font_size";
 /// The `ExternalInterface.call` name text fields translate `$` strings
 /// through ([`crate::translations`]); answered by the player's
 /// interface provider, never passed to the game.
@@ -187,6 +192,45 @@ fn set_body() -> Vec<u8> {
         .var("member")
         .var("value")
         .op(SET_MEMBER);
+    a.0
+}
+
+/// `return eval(path).getTextFormat().size;` (null when the text has
+/// more than one size).
+fn font_size_body() -> Vec<u8> {
+    let mut a = Asm::default();
+    a.push_int(0)
+        .var("path")
+        .op(GET_VARIABLE)
+        .push_str("getTextFormat")
+        .op(CALL_METHOD)
+        .push_str("size")
+        .op(GET_MEMBER)
+        .op(RETURN);
+    a.0
+}
+
+/// `var t = new TextFormat(); t.size = size; eval(path).setTextFormat(t);`
+/// A format with only the size set changes nothing else (colours set
+/// on parts of the text stay).
+fn set_font_size_body() -> Vec<u8> {
+    let mut a = Asm::default();
+    a.push_str("t")
+        .push_int(0)
+        .push_str("TextFormat")
+        .op(NEW_OBJECT)
+        .op(DEFINE_LOCAL)
+        .var("t")
+        .push_str("size")
+        .var("size")
+        .op(SET_MEMBER)
+        .var("t")
+        .push_int(1)
+        .var("path")
+        .op(GET_VARIABLE)
+        .push_str("setTextFormat")
+        .op(CALL_METHOD)
+        .op(POP);
     a.0
 }
 
@@ -526,6 +570,10 @@ pub fn init_action_tag(movie: (i32, i32), safe: (i32, i32)) -> Vec<u8> {
     a.function(&["path"], &bounds_body()).add_callback(BOUNDS);
     a.function(&["objPath", "member", "value"], &set_body())
         .add_callback(SET);
+    a.function(&["path"], &font_size_body())
+        .add_callback(FONT_SIZE);
+    a.function(&["path", "size"], &set_font_size_body())
+        .add_callback(SET_FONT_SIZE);
     text_field_extensions(&mut a);
     translation_hooks(&mut a);
     selection_extensions(&mut a);

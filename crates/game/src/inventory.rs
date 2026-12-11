@@ -241,8 +241,18 @@ pub fn gear_of(db: &impl ActorRecords, inv: &Inventory) -> Gear {
     let mut worn_slots = 0;
     let left = inv.hands[HAND_LEFT]
         .filter(|&f| inv.hands[HAND_RIGHT] != Some(f) || inv.items.get(&f) >= Some(&2));
+    // With one of a form in each hand, the left holds the second of the
+    // stack.
+    let both = left.is_some() && left == inv.hands[HAND_RIGHT];
+    let left_form = |f| {
+        if both {
+            db.second_of_stack(f)
+        } else {
+            db.form(f)
+        }
+    };
     if let Some(f) = left.filter(|f| inv.equipped.contains(f))
-        && let Some(Form::Weapon(info)) = db.form(f)
+        && let Some(Form::Weapon(info)) = left_form(f)
         && (1..=4).contains(&info.animation_type)
     {
         gear.left = Some(EquippedWeapon { form: f, info });

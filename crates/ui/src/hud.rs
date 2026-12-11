@@ -12,6 +12,10 @@
 //! - `SetCrosshairTarget(activate, name, showButton, textOnly, favorMode,
 //!   showCrosshair, weight, cost, fieldValue, fieldText)`.
 //! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
+//! - `ShowElements(mode, show)`: pushes (or pops) a mode on the movie's
+//!   mode stack. Each of its parts (`HudElements`) has a flag per mode it
+//!   shows in, read from the movie: in `InventoryMode` only the
+//!   notifications (`MessagesBlock`) and quest updates show.
 
 use std::time::Duration;
 
@@ -87,6 +91,8 @@ fn meter_calls(before: Option<f64>, now: f64) -> &'static [bool] {
 pub struct Hud {
     menu: Menu,
     sent: Option<HudState>,
+    /// The mode pushed over "All", if any.
+    mode: Option<&'static str>,
 }
 
 impl Hud {
@@ -107,7 +113,11 @@ impl Hud {
         for _ in 0..frames {
             menu.advance(frame);
         }
-        Hud { menu, sent: None }
+        Hud {
+            menu,
+            sent: None,
+            mode: None,
+        }
     }
 
     pub fn menu(&self) -> &Menu {
@@ -189,6 +199,27 @@ impl Hud {
             self.call("SetCrosshairTarget", &args);
         }
         self.sent = Some(s.clone());
+    }
+
+    /// The mode the HUD shows in over the base "All" (`None`: every
+    /// part), e.g. `InventoryMode` under a menu that shows only the
+    /// notifications. Changes only when it differs.
+    pub fn set_mode(&mut self, mode: Option<&'static str>) {
+        if self.mode == mode {
+            return;
+        }
+        if let Some(old) = self.mode.take() {
+            self.call("ShowElements", &[Value::String(old.into()), false.into()]);
+        }
+        if let Some(new) = mode {
+            self.call("ShowElements", &[Value::String(new.into()), true.into()]);
+        }
+        self.mode = mode;
+    }
+
+    /// The mode set with [`Hud::set_mode`].
+    pub fn mode(&self) -> Option<&'static str> {
+        self.mode
     }
 
     /// A `Debug.Notification` line (top left, fades out on its own).

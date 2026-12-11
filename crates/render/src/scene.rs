@@ -429,6 +429,52 @@ fn load_morphed(
     Model::from_nif_bytes_morphed(&bytes, opts, &refs).map_err(|e| e.to_string())
 }
 
+/// What the scene's loader threads do with a model key, without a GPU:
+/// reads the file through the VFS and builds the [`Model`]. A key is a
+/// normalised model path, or one of the derived keys the scene draws
+/// under: a morphed head part ([`crate::actor::parse_morph_key`]) or one
+/// part of a jointed model ([`crate::model::parse_part_key`]). Skinned
+/// models with a `_0`/`_1` sibling get their weight morph.
+///
+/// [`Scene`] loads every model through one; tools and tests use one to
+/// check that a key loads exactly as the scene would load it.
+pub struct ModelLoader {
+    vfs: Arc<Vfs>,
+    opts: ModelOptions,
+    pairs: WeightPairs,
+    tris: TriCache,
+}
+
+impl ModelLoader {
+    pub fn new(vfs: Arc<Vfs>, opts: ModelOptions) -> ModelLoader {
+        ModelLoader {
+            vfs,
+            opts,
+            pairs: WeightPairs::default(),
+            tris: TriCache::default(),
+        }
+    }
+
+    /// The model under `key`, or why it does not load (the message the
+    /// scene logs and counts as a failure).
+    pub fn load(&self, key: &str) -> std::result::Result<Model, String> {
+        let (v, opts) = (&self.vfs, self.opts);
+        let parse = |p: &str| {
+            let bytes = v.read(p).map_err(|e| e.to_string())?;
+            Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
+        };
+        if let Some((base, morphs)) = crate::actor::parse_morph_key(key) {
+            load_morphed(v, &self.tris, &base, &morphs, opts)
+        } else if let Some((base, node, nodes)) = crate::model::parse_part_key(key) {
+            // One part of a jointed model, drawn by its body's pose.
+            let bytes = v.read(base).map_err(|e| e.to_string())?;
+            Model::from_nif_bytes_part(&bytes, opts, node, &nodes).map_err(|e| e.to_string())
+        } else {
+            load_weighted(&self.pairs, key, parse)
+        }
+    }
+}
+
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
     models: AssetCache<LoadedModel>,
@@ -520,23 +566,9 @@ impl Scene {
     /// [`new`](Self::new) with explicit model options (e.g. the
     /// `draw_effects` debug switch).
     pub fn with_options(vfs: Arc<Vfs>, threads: usize, opts: ModelOptions) -> Scene {
-        let v = Arc::clone(&vfs);
-        let pairs = WeightPairs::default();
-        let tris = TriCache::default();
+        let loader = ModelLoader::new(Arc::clone(&vfs), opts);
         let models = AssetCache::new(threads, move |path: &str| {
-            let parse = |p: &str| {
-                let bytes = v.read(p).map_err(|e| e.to_string())?;
-                Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
-            };
-            let model = if let Some((base, morphs)) = crate::actor::parse_morph_key(path) {
-                load_morphed(&v, &tris, &base, &morphs, opts)?
-            } else if let Some((base, node, nodes)) = crate::model::parse_part_key(path) {
-                // One part of a jointed model, drawn by its body's pose.
-                let bytes = v.read(base).map_err(|e| e.to_string())?;
-                Model::from_nif_bytes_part(&bytes, opts, node, &nodes).map_err(|e| e.to_string())?
-            } else {
-                load_weighted(&pairs, path, parse)?
-            };
+            let model = loader.load(path)?;
             let pick = Arc::new(PickMesh::from_model(&model));
             Ok(LoadedModel { model, pick })
         });

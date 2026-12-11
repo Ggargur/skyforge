@@ -375,6 +375,12 @@ struct Args {
     /// gives picks): its form id in hex, as `--talk-to` (for smoke runs).
     #[arg(long, value_parser = parse_hex)]
     lockpick: Option<u32>,
+    /// Use this workbench (a forge, grindstone, workbench, alchemy lab
+    /// or arcane enchanter reference) once the scripts and menus are up:
+    /// its form id in hex, as `--talk-to` (for smoke runs and
+    /// screenshots of the crafting menu).
+    #[arg(long, value_parser = parse_hex)]
+    craft: Option<u32>,
     /// Read this book (a `BOOK`, given when the player has none) from
     /// the inventory once the scripts and menus are up: its form id in
     /// hex, as `--talk-to` (for smoke runs and screenshots).
@@ -859,6 +865,16 @@ struct App {
     lock_activation: Option<GlobalFormId>,
     /// The lock being picked ([`sky_game::lockpicking`]).
     lockpicking: Option<sky_game::lockpicking::Lockpicking>,
+    /// A workbench the player activated (or `--craft`): its crafting
+    /// menu opens.
+    bench_activation: Option<GlobalFormId>,
+    /// The bench whose crafting menu is open
+    /// ([`sky_game::crafting_menu`]).
+    crafting: Option<sky_game::crafting_menu::CraftingSession>,
+    /// The crafting menu's texts, read once.
+    craft_texts: Option<sky_game::crafting_menu::MenuTexts>,
+    /// `--craft`: the player is put at the bench when its menu opens.
+    craft_flag: bool,
     /// Lockpicking's texts and the lock's and pick's models, read once.
     lock_texts: Option<sky_game::lockpicking::LockTexts>,
     lock_models: Option<(String, String)>,
@@ -2365,19 +2381,9 @@ impl App {
                             self.item_activation = Some((a.target, a.action));
                         }
                         DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
-                        // A workbench: its type and keywords pick the
-                        // recipes. TODO(#155): the crafting menu.
-                        DefaultAction::UseFurniture => {
-                            let bench = self.world.as_ref().zip(rt).and_then(|(w, rt)| {
-                                sky_game::crafting::bench_of(w, rt.base_of(a.target)?)
-                            });
-                            if let Some((bench, keywords)) = bench {
-                                eprintln!(
-                                    "workbench {bench:?} ({} keywords): no crafting menu yet",
-                                    keywords.len()
-                                );
-                            }
-                        }
+                        // A workbench: its crafting menu (its type and
+                        // keywords pick the recipes).
+                        DefaultAction::UseFurniture => self.bench_activation = Some(a.target),
                         _ => {}
                     }
                 }
@@ -2523,6 +2529,7 @@ impl App {
         self.update_dialogue(dt);
         self.update_items();
         self.update_lockpicking(dt);
+        self.update_crafting();
         self.update_books(dt);
         self.update_ai(dt);
         if self.death.is_dead() {
@@ -3433,6 +3440,119 @@ impl App {
         }
     }
 
+    /// The crafting menu ([`sky_game::crafting_menu`]): opens it on a
+    /// workbench the player used, and makes, improves, mixes and
+    /// enchants what the player chooses in it.
+    fn update_crafting(&mut self) {
+        use sky_game::crafting_menu::{CraftContext, CraftingSession, MenuTexts};
+        // Not before `--give` gave the materials.
+        let menus_up = (self.ui.is_some() || !self.ui_on) && self.gifts.is_none();
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            return;
+        };
+        let names = self.names.as_ref();
+        // Read once the string tables are in (until then, the English
+        // defaults).
+        if self.craft_texts.is_none() && names.is_some() {
+            self.craft_texts = Some(MenuTexts::read(&world, names));
+        }
+        let english;
+        let texts = match &self.craft_texts {
+            Some(t) => t,
+            None => {
+                english = MenuTexts::default();
+                &english
+            }
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let mut cx = CraftContext {
+            rt,
+            world: &world,
+            names,
+            catalog: &mut self.items.catalog,
+            texts,
+        };
+        if menus_up
+            && self.crafting.is_none()
+            && let Some(target) = self.bench_activation.take()
+        {
+            let bench = cx
+                .rt
+                .base_of(target)
+                .and_then(|b| sky_game::crafting::bench_of(&world, b));
+            match (bench, self.ui.as_mut().and_then(|u| u.crafting())) {
+                (Some((bench, keywords)), Some(menu)) => {
+                    // `--craft`: stand at the bench, facing it.
+                    if std::mem::take(&mut self.craft_flag)
+                        && let Some(at) = cx.rt.position(target).map(Vec3::from)
+                    {
+                        let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
+                        let away = (player - at).truncate().normalize_or(glam::Vec2::X);
+                        let feet = at + away.extend(0.0) * 150.0;
+                        if let Some(rig) = self.rig.as_mut() {
+                            rig.teleport(feet + Vec3::Z * 8.0);
+                        }
+                        self.camera.position = feet + Vec3::Z * (EYE_HEIGHT + 8.0);
+                        self.camera.yaw = (-away.y).atan2(-away.x);
+                        self.camera.pitch = -0.3;
+                    }
+                    let mut session = CraftingSession::new(bench, keywords);
+                    let t = Instant::now();
+                    let view = session.view(&mut cx);
+                    let lines = view.items.len();
+                    menu.open(session.kind(), view);
+                    eprintln!(
+                        "crafting: {bench:?} at {:08x}: {lines} lines, opened in {:.2?}",
+                        target.0,
+                        t.elapsed()
+                    );
+                    self.crafting = Some(session);
+                }
+                (Some((bench, _)), None) => eprintln!("crafting: {bench:?}: no crafting menu"),
+                (None, _) => {}
+            }
+        }
+        let Some(session) = self.crafting.as_mut() else {
+            return;
+        };
+        let Some(ui) = self.ui.as_mut() else {
+            self.crafting = None;
+            return;
+        };
+        let mut changed = false;
+        let mut notes = Vec::new();
+        let mut closed = false;
+        for e in ui.take_crafting_events() {
+            match e {
+                sky_ui::CraftingEvent::Closed => closed = true,
+                sky_ui::CraftingEvent::Highlight { .. } => {}
+                e => {
+                    notes.extend(session.handle(e, &mut cx));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let view = session.view(&mut cx);
+            let result = session.result(&mut cx);
+            if let Some(menu) = ui.crafting() {
+                menu.update_view(view);
+                menu.show_result(result);
+            }
+        }
+        for n in notes {
+            ui.notify(&n);
+        }
+        // What crafting taught (effects, enchantments) the items' step
+        // tells.
+        if closed {
+            eprintln!("crafting: closed");
+            self.crafting = None;
+        }
+    }
+
     /// A number in 0..1 for the lockpicking game (xorshift).
     fn lock_random(&mut self) -> f32 {
         let mut x = self.lock_random;
@@ -3985,6 +4105,12 @@ impl App {
         self.read_request = None;
         self.close_book();
         self.lock_activation = None;
+        self.bench_activation = None;
+        if self.crafting.take().is_some()
+            && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
+        {
+            menu.close();
+        }
         if self.lockpicking.take().is_some() {
             if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
                 menu.close();
@@ -4527,6 +4653,12 @@ fn main() -> Result<()> {
             .lockpick
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
         lockpicking: None,
+        bench_activation: args
+            .craft
+            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        crafting: None,
+        craft_texts: None,
+        craft_flag: args.craft.is_some(),
         lock_texts: None,
         lock_models: None,
         read_request: args

@@ -134,7 +134,7 @@ impl ItemKind {
     }
 
     /// The card's type (`InventoryDefines.ICT_*`).
-    fn card_type(self) -> f64 {
+    pub(crate) fn card_type(self) -> f64 {
         match self {
             ItemKind::Apparel | ItemKind::Light => 1.0,
             ItemKind::Weapon | ItemKind::Ammo => 2.0,
@@ -300,7 +300,7 @@ pub struct ItemMenu {
     drawn: Option<std::time::Instant>,
 }
 
-fn obj(fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn obj(fields: Vec<(&str, Value)>) -> Value {
     Value::Object(
         fields
             .into_iter()
@@ -309,7 +309,7 @@ fn obj(fields: Vec<(&str, Value)>) -> Value {
     )
 }
 
-fn num(n: impl Into<f64>) -> Value {
+pub(crate) fn num(n: impl Into<f64>) -> Value {
     Value::Number(n.into())
 }
 
@@ -565,32 +565,16 @@ impl ItemMenu {
             return;
         };
         let it = &self.items[i];
-        let c = &it.card;
-        let mut fields = vec![
-            ("type", num(it.kind.card_type())),
-            ("name", Value::String(it.name.clone())),
-            ("value", num(c.value)),
-            ("weight", num(c.weight)),
-            ("effects", Value::String(c.effects.clone())),
-            ("count", num(it.count)),
-            ("favorite", it.favorite.into()),
-            ("stolen", it.stealing.into()),
-            ("skillText", Value::String(c.skill.clone())),
-        ];
-        if let Some(d) = c.damage {
-            fields.push(("damage", num(d.round())));
-        }
-        if let Some(a) = c.armor {
-            fields.push(("armor", num(a.round())));
-        }
-        if !c.description.is_empty() {
-            fields.push(("description", Value::String(c.description.clone())));
-        }
-        if let Some(p) = c.pickpocket_chance {
-            fields.push(("pickpocketChance", num(p.round().clamp(0.0, 100.0))));
-        }
+        let card = card_info(
+            it.kind,
+            &it.name,
+            it.count,
+            &it.card,
+            it.favorite,
+            it.stealing,
+        );
         self.menu
-            .invoke(&format!("{ROOT}.UpdateItemCardInfo"), &[obj(fields)]);
+            .invoke(&format!("{ROOT}.UpdateItemCardInfo"), &[card]);
     }
 
     /// Leaves the menu. The inventory menu's movie fades itself out
@@ -750,6 +734,42 @@ impl ItemMenu {
             self.handle_calls();
         }
     }
+}
+
+/// The item card's `itemInfo` object for `count` of an item of `kind`
+/// named `name` (the card's own field names).
+pub(crate) fn card_info(
+    kind: ItemKind,
+    name: &str,
+    count: u32,
+    c: &ItemCard,
+    favorite: bool,
+    stolen: bool,
+) -> Value {
+    let mut fields = vec![
+        ("type", num(kind.card_type())),
+        ("name", Value::String(name.to_string())),
+        ("value", num(c.value)),
+        ("weight", num(c.weight)),
+        ("effects", Value::String(c.effects.clone())),
+        ("count", num(count)),
+        ("favorite", favorite.into()),
+        ("stolen", stolen.into()),
+        ("skillText", Value::String(c.skill.clone())),
+    ];
+    if let Some(d) = c.damage {
+        fields.push(("damage", num(d.round())));
+    }
+    if let Some(a) = c.armor {
+        fields.push(("armor", num(a.round())));
+    }
+    if !c.description.is_empty() {
+        fields.push(("description", Value::String(c.description.clone())));
+    }
+    if let Some(p) = c.pickpocket_chance {
+        fields.push(("pickpocketChance", num(p.round().clamp(0.0, 100.0))));
+    }
+    obj(fields)
 }
 
 #[derive(Debug, PartialEq)]

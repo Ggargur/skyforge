@@ -120,7 +120,7 @@ impl ItemCatalog {
 /// ("Iron Sword (Fine)") and its damage or armor rating with the bonus
 /// ([`crate::crafting::MadeRecords`]); for a soul gem, `q` is the soul
 /// trapped in it ("Grand Soul Gem (Petty)").
-fn improved(
+pub(crate) fn improved(
     world: &World<'_>,
     texts: &crate::crafting::CraftTexts,
     form: GlobalFormId,
@@ -177,7 +177,7 @@ pub fn ui_kind(t: ItemType) -> ItemKind {
 
 /// The skill apparel of `armor_type` trains, as the item card names it.
 /// TODO(unverified): the names are not read from the skills' records.
-fn armor_skill(armor_type: Option<u32>) -> &'static str {
+pub(crate) fn armor_skill(armor_type: Option<u32>) -> &'static str {
     match armor_type {
         Some(0) => "Light Armor",
         Some(1) => "Heavy Armor",
