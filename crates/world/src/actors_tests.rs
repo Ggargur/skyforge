@@ -515,7 +515,7 @@ fn outfit_leveled_items_honour_chance_none_by_seed() {
 }
 
 #[test]
-fn humans_get_their_race_behavior_and_creatures_none() {
+fn actors_get_their_race_behavior_creatures_too() {
     let mut db = world();
     let human = |path: &str| Some(format!("meshes/actors/character/{path}"));
     let Some(Form::Race(r)) = db.0.get_mut(&NORD) else {
@@ -538,15 +538,26 @@ fn humans_get_their_race_behavior_and_creatures_none() {
     r.behaviors[1] = None;
     let a = resolve_appearance(&db, id(0x101), 0).unwrap();
     assert_eq!(a.behavior, human("defaultmale.hkx"));
-    // Skeletons outside the human folder (creatures) are not animated yet.
+    // Creatures play their own race's project (#88).
     let Some(Form::Race(r)) = db.0.get_mut(&NORD) else {
         unreachable!()
     };
     r.skeletons = [
-        Some("meshes/actors/draugr/character assets/skeleton.nif".into()),
+        Some("meshes/actors/canine/character assets dog/skeleton.nif".into()),
         None,
     ];
-    r.behaviors = [Some("meshes/actors/draugr/draugrproject.hkx".into()), None];
+    r.behaviors = [Some("meshes/actors/canine/dogproject.hkx".into()), None];
+    let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+    assert_eq!(
+        a.behavior.as_deref(),
+        Some("meshes/actors/canine/dogproject.hkx")
+    );
+    // The first person skeletons are not animated by a third person
+    // project.
+    let Some(Form::Race(r)) = db.0.get_mut(&NORD) else {
+        unreachable!()
+    };
+    r.skeletons[0] = Some("meshes/actors/character/_1stperson/skeleton.nif".into());
     let a = resolve_appearance(&db, id(0x100), 0).unwrap();
     assert_eq!(a.behavior, None);
 }

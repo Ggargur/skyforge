@@ -31,6 +31,9 @@
 //!   actor stands at the end. After [`SEAT_TRIES`] failed walks in a row
 //!   it stands.
 //!
+//! An actor that stands on the marker it picks (one placed there, as
+//! seated NPCs are in the editor) takes it at once, without walking to
+//! its entry; the animator then seats it without the enter clip.
 //! A walk to a marker that fails is tried again after a short wait, up
 //! to [`SEAT_TRIES`] in a row. A marker whose entry is off the navmesh
 //! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
@@ -523,6 +526,13 @@ impl Procedure {
             }
             _ => hold,
         };
+        // Already on the marker (placed there, as a seated NPC is in the
+        // editor): it takes it where it stands.
+        if m.at.truncate().distance(i.at.truncate()) <= ENTRY_TOLERANCE
+            && (m.at.z - i.at.z).abs() <= ENTRY_STEP
+        {
+            return Some(self.sit_down(i, seat, hold));
+        }
         let entry = on_nav(i.nav, m.entry, i.at);
         Some(self.go(entry, Gait::Walk, ENTRY_TOLERANCE, Then::Use { seat, hold }))
     }
@@ -1329,6 +1339,26 @@ mod tests {
             let o = sim.tick(&mut p, Some(Vec3::new(112.0, 0.0, 138.0)), 0.0, None);
             assert!(matches!(o, Order::Go { .. }), "{o:?}");
         }
+    }
+
+    /// An actor placed on its chair (as seated NPCs are in the editor)
+    /// sits there at once; one beside it walks to the entry first.
+    #[test]
+    fn an_actor_on_its_marker_takes_it_where_it_stands() {
+        let at = Vec3::new(300.0, 0.0, 0.0);
+        let mut sim = Sim::new(at + Vec3::new(4.0, 3.0, 0.0));
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(1, at, MarkerUse::Sit)]);
+        sim.frozen = true;
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        let o = sim.tick(&mut p, Some(at), 0.0, None);
+        assert!(matches!(o, Order::Use(_)), "{o:?}");
+        let mut sim = Sim::new(at + Vec3::new(0.0, 200.0, 0.0));
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(1, at, MarkerUse::Sit)]);
+        let mut p = Procedure::new(ProcedureKind::Sit);
+        let o = sim.tick(&mut p, Some(at), 0.0, None);
+        assert!(matches!(o, Order::Go { .. }), "{o:?}");
     }
 
     /// A walk that fails now and then (crowds, doors) does not end a
