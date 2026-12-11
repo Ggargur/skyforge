@@ -1,0 +1,441 @@
+//! What a save keeps of the simulation: the placed bodies that became
+//! dynamic (moved clutter, the parts of a jointed instance) and the
+//! ragdolls, each body's pose, velocity and whether it sleeps.
+//!
+//! [`CollisionWorld::body_states`] and [`CollisionWorld::ragdoll_states`]
+//! read them; [`CollisionWorld::restore_bodies`] and
+//! [`CollisionWorld::restore_ragdolls`] give them back. A body whose
+//! instance is in the world takes its state at once; the others when
+//! their instance is inserted (its shapes are built on workers) or the
+//! ragdoll made ([`CollisionWorld::add_ragdoll`]): a clutter item in
+//! flight goes on flying, one at rest stays asleep where it lay, and a
+//! corpse keeps the pose it fell in instead of falling again from its
+//! rest pose. Anonymous instances ([`super::ANONYMOUS`]) are no
+//! reference and are not kept.
+
+use glam::{Quat, Vec3};
+use rapier3d::math::{Pose, Rotation, Vector};
+use rapier3d::prelude::RigidBodyType;
+
+use super::{ANONYMOUS, CollisionWorld, PART_SHIFT, draw_id, game_point, havok_point, quat_of};
+
+/// States kept at most for instances and ragdolls not in the world yet.
+pub const MAX_RESTORED: usize = 1 << 14;
+
+/// A simulated body's state ([`CollisionWorld::body_states`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyState {
+    /// The instance's key (the reference).
+    pub key: u64,
+    /// Which body of the instance (0 unless jointed).
+    pub part: u32,
+    /// Game units.
+    pub position: Vec3,
+    pub rotation: Quat,
+    /// Game units a second.
+    pub velocity: Vec3,
+    /// Radians a second.
+    pub spin: Vec3,
+    pub asleep: bool,
+}
+
+/// One body of a ragdoll ([`RagdollState`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RagdollBodyState {
+    /// The skeleton node (block index) it moves.
+    pub node: u32,
+    /// Game units.
+    pub position: Vec3,
+    pub rotation: Quat,
+    /// Game units a second.
+    pub velocity: Vec3,
+    /// Radians a second.
+    pub spin: Vec3,
+}
+
+/// A ragdoll's state ([`CollisionWorld::ragdoll_states`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RagdollState {
+    /// The actor's key.
+    pub key: u64,
+    pub bodies: Vec<RagdollBodyState>,
+    pub asleep: bool,
+}
+
+fn finite(v: Vec3) -> bool {
+    v.is_finite()
+}
+
+fn pose_of(position: Vec3, rotation: Quat) -> Option<Pose> {
+    if !(finite(position) && rotation.is_finite() && rotation.length_squared() > 1e-6) {
+        return None;
+    }
+    let r = rotation.normalize();
+    Some(Pose::from_parts(
+        havok_point(position),
+        Rotation::from_xyzw(r.x, r.y, r.z, r.w).normalize(),
+    ))
+}
+
+fn velocity(v: Vec3) -> Vector {
+    if finite(v) {
+        havok_point(v)
+    } else {
+        Vector::ZERO
+    }
+}
+
+fn spin(v: Vec3) -> Vector {
+    if finite(v) {
+        Vector::new(v.x, v.y, v.z)
+    } else {
+        Vector::ZERO
+    }
+}
+
+impl CollisionWorld {
+    /// Every placed body that is dynamic (something moved it), in key and
+    /// part order. See the module docs.
+    pub fn body_states(&self) -> Vec<BodyState> {
+        let mut out: Vec<BodyState> = self
+            .bodies
+            .iter()
+            .filter(|(_, d)| d.key & ANONYMOUS == 0)
+            .filter_map(|(&id, d)| {
+                let b = self.physics.bodies.get(d.handle)?;
+                if !b.is_dynamic() {
+                    return None;
+                }
+                let p = b.position();
+                let w = b.angvel();
+                Some(BodyState {
+                    key: d.key,
+                    part: ((id >> PART_SHIFT) & 0x7f) as u32,
+                    position: game_point(p.translation),
+                    rotation: quat_of(&p.rotation),
+                    velocity: game_point(b.linvel()),
+                    spin: Vec3::new(w.x, w.y, w.z),
+                    asleep: b.is_sleeping(),
+                })
+            })
+            .collect();
+        // Not yet in the world: kept for a save made before they come.
+        out.extend(self.restored_bodies.values().flatten().copied());
+        out.sort_by_key(|s| (s.key, s.part));
+        out.dedup_by_key(|s| (s.key, s.part));
+        out
+    }
+
+    /// Gives bodies the state a save had (see the module docs). Replaces
+    /// the states given before that were not applied yet.
+    pub fn restore_bodies(&mut self, states: Vec<BodyState>) {
+        self.restored_bodies.clear();
+        for s in states {
+            if s.key & ANONYMOUS != 0 || s.part > 0x7e {
+                continue;
+            }
+            if self.restored_bodies.len() >= MAX_RESTORED
+                && !self.restored_bodies.contains_key(&s.key)
+            {
+                break;
+            }
+            self.restored_bodies.entry(s.key).or_default().push(s);
+        }
+        let keys: Vec<u64> = self.restored_bodies.keys().copied().collect();
+        for key in keys {
+            self.apply_restored_bodies(key);
+        }
+    }
+
+    /// The states waiting for instance `key`, applied when its bodies are
+    /// in the world: made dynamic, put where they were, moving as they
+    /// were, asleep if they were.
+    pub(super) fn apply_restored_bodies(&mut self, key: u64) {
+        let inserted = self
+            .by_key
+            .get(&key)
+            .and_then(|&i| self.entries.get(i))
+            .is_some_and(|e| e.state != super::EntryState::Waiting);
+        if !inserted {
+            return;
+        }
+        let Some(states) = self.restored_bodies.remove(&key) else {
+            return;
+        };
+        let Some(first) = self.bodies.get(&key).map(|d| d.handle) else {
+            return;
+        };
+        self.activate_handle(first);
+        for s in states {
+            let id = draw_id(key, u64::from(s.part));
+            let Some(pose) = pose_of(s.position, s.rotation) else {
+                continue;
+            };
+            let Some(d) = self.bodies.get_mut(&id) else {
+                continue;
+            };
+            d.prev = pose;
+            d.curr = pose;
+            d.anchor = pose;
+            d.slow_steps = 0;
+            d.still_steps = 0;
+            if let Some(b) = self.physics.bodies.get_mut(d.handle) {
+                if b.body_type() != RigidBodyType::Dynamic {
+                    b.set_body_type(RigidBodyType::Dynamic, true);
+                }
+                b.set_position(pose, true);
+                b.set_linvel(velocity(s.velocity), true);
+                b.set_angvel(spin(s.spin), true);
+                if s.asleep {
+                    b.sleep();
+                } else {
+                    b.wake_up(true);
+                }
+            }
+            self.dirty.insert(id);
+        }
+    }
+
+    /// Every ragdoll's bodies, by key. See the module docs.
+    pub fn ragdoll_states(&self) -> Vec<RagdollState> {
+        let mut out: Vec<RagdollState> = self
+            .ragdolls
+            .iter()
+            .filter(|(k, _)| *k & ANONYMOUS == 0)
+            .map(|(&key, r)| RagdollState {
+                key,
+                bodies: r
+                    .bodies
+                    .iter()
+                    .filter_map(|&(node, h)| {
+                        let b = self.physics.bodies.get(h)?;
+                        let p = b.position();
+                        let w = b.angvel();
+                        Some(RagdollBodyState {
+                            node,
+                            position: game_point(p.translation),
+                            rotation: quat_of(&p.rotation),
+                            velocity: game_point(b.linvel()),
+                            spin: Vec3::new(w.x, w.y, w.z),
+                        })
+                    })
+                    .collect(),
+                asleep: self.ragdoll_asleep(key),
+            })
+            .collect();
+        out.extend(self.restored_ragdolls.values().cloned());
+        out.sort_by_key(|r| r.key);
+        out.dedup_by_key(|r| r.key);
+        out
+    }
+
+    /// Gives ragdolls the poses a save had: one there now is posed at
+    /// once, the others when they are made. Replaces those given before
+    /// that were not applied yet.
+    pub fn restore_ragdolls(&mut self, states: Vec<RagdollState>) {
+        self.restored_ragdolls.clear();
+        for s in states.into_iter().take(MAX_RESTORED) {
+            if s.key & ANONYMOUS != 0 {
+                continue;
+            }
+            self.restored_ragdolls.insert(s.key, s);
+        }
+        let keys: Vec<u64> = self
+            .restored_ragdolls
+            .keys()
+            .filter(|k| self.ragdolls.contains_key(k))
+            .copied()
+            .collect();
+        for key in keys {
+            if let Some(s) = self.restored_ragdolls.remove(&key) {
+                self.pose_ragdoll(&s);
+            }
+        }
+    }
+
+    /// The saved state for the ragdoll `key` about to be made, if any
+    /// (taken).
+    pub(super) fn take_restored_ragdoll(&mut self, key: u64) -> Option<RagdollState> {
+        self.restored_ragdolls.remove(&key)
+    }
+
+    /// Puts the bodies of the ragdoll `s.key` where `s` has them.
+    pub(super) fn pose_ragdoll(&mut self, s: &RagdollState) {
+        let Some(r) = self.ragdolls.get(&s.key) else {
+            return;
+        };
+        for &(node, h) in &r.bodies {
+            let Some(saved) = s.bodies.iter().find(|b| b.node == node) else {
+                continue;
+            };
+            let Some(pose) = pose_of(saved.position, saved.rotation) else {
+                continue;
+            };
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                b.set_position(pose, true);
+                b.set_linvel(velocity(saved.velocity), true);
+                b.set_angvel(spin(saved.spin), true);
+                if s.asleep {
+                    b.sleep();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use glam::Mat4;
+
+    use super::*;
+    use crate::world::ragdoll::capsule_chain;
+    use crate::world::tests::{floor, steps, world};
+
+    fn at(x: f32, y: f32, z: f32) -> Mat4 {
+        Mat4::from_translation(Vec3::new(x, y, z))
+    }
+
+    /// A kicked drifter (no gravity, no damping) in flight.
+    fn flying() -> CollisionWorld {
+        let mut w = world();
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        w.add_reference(2, "meshes/clutter.nif", at(300.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.kick(1, Vec3::new(70.0, 0.0, 0.0)));
+        steps(&mut w, 30);
+        w
+    }
+
+    #[test]
+    fn only_bodies_something_moved_are_kept_with_their_velocity() {
+        let w = flying();
+        let s = w.body_states();
+        assert_eq!(s.len(), 1, "the fixed one is not kept: {s:?}");
+        assert_eq!((s[0].key, s[0].part), (1, 0));
+        assert!((s[0].velocity.x - 70.0).abs() < 1.0, "{:?}", s[0]);
+        assert!((s[0].position.x - 35.0).abs() < 2.0, "{:?}", s[0]);
+        assert!(!s[0].asleep);
+    }
+
+    #[test]
+    fn a_body_restored_before_its_instance_is_in_flies_on_from_there() {
+        let saved = flying().body_states();
+        let mut w = world();
+        w.restore_bodies(saved.clone());
+        assert_eq!(w.body_states(), saved, "kept until it comes");
+        // The game places the reference where the runtime says it is.
+        w.add_reference(1, "meshes/drifter.nif", at(35.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let back = w.body_states();
+        assert_eq!(back.len(), 1);
+        assert!((back[0].position - saved[0].position).length() < 1e-3);
+        assert!((back[0].velocity - saved[0].velocity).length() < 1e-2);
+        steps(&mut w, 30);
+        let x = w.body_states()[0].position.x;
+        assert!((x - (saved[0].position.x + 35.0)).abs() < 2.0, "{x}");
+        assert!(
+            w.take_promoted().iter().any(|p| p.key == 1),
+            "drawn by its body"
+        );
+    }
+
+    #[test]
+    fn a_body_restored_while_in_the_world_takes_the_state_at_once() {
+        let saved = flying().body_states();
+        let mut w = world();
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.body_states().is_empty());
+        w.restore_bodies(saved.clone());
+        let back = w.body_states();
+        assert!((back[0].position - saved[0].position).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_sleeping_body_is_restored_asleep_where_it_lay() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(5, "meshes/clutter.nif", at(0.0, 0.0, 100.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.activate(5);
+        steps(&mut w, 600);
+        let saved = w.body_states();
+        assert!(saved[0].asleep, "{saved:?}");
+        let mut w2 = world();
+        floor(&mut w2);
+        w2.restore_bodies(saved.clone());
+        w2.add_reference(5, "meshes/clutter.nif", at(0.0, 0.0, saved[0].position.z));
+        assert!(w2.settle(Duration::from_secs(5)));
+        let back = w2.body_states();
+        assert!(back[0].asleep);
+        assert!((back[0].position - saved[0].position).length() < 1e-3);
+    }
+
+    #[test]
+    fn states_that_make_no_sense_are_left_out() {
+        let mut w = world();
+        w.add_reference(1, "meshes/drifter.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.restore_bodies(vec![BodyState {
+            key: 1,
+            part: 0,
+            position: Vec3::NAN,
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::INFINITY,
+            spin: Vec3::ZERO,
+            asleep: false,
+        }]);
+        steps(&mut w, 2);
+        for s in w.body_states() {
+            assert!(s.position.is_finite() && s.velocity.is_finite());
+        }
+        w.restore_bodies(vec![BodyState {
+            key: ANONYMOUS | 3,
+            part: 0,
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            asleep: false,
+        }]);
+        assert!(w.restored_bodies.is_empty());
+    }
+
+    fn chain() -> crate::ModelCollision {
+        capsule_chain(&[
+            (10, at(0.0, 0.0, 60.0), None),
+            (11, at(0.0, 0.0, 90.0), Some(0)),
+            (12, at(0.0, 0.0, 120.0), Some(1)),
+        ])
+    }
+
+    #[test]
+    fn a_corpse_made_again_lies_as_it_fell() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::Y * 50.0);
+        steps(&mut w, 600);
+        let saved = w.ragdoll_states();
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].asleep);
+        assert_eq!(saved[0].bodies.len(), 3);
+        let mut w2 = world();
+        floor(&mut w2);
+        w2.restore_ragdolls(saved.clone());
+        assert_eq!(w2.ragdoll_states(), saved, "kept until made");
+        w2.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        let back = w2.ragdoll_states();
+        for (a, b) in back[0].bodies.iter().zip(&saved[0].bodies) {
+            assert_eq!(a.node, b.node);
+            assert!((a.position - b.position).length() < 1e-3, "{a:?} {b:?}");
+        }
+        steps(&mut w2, 60);
+        let head = |s: &[RagdollState]| s[0].bodies.iter().find(|b| b.node == 12).unwrap().position;
+        assert!(
+            (head(&w2.ragdoll_states()) - head(&saved)).length() < 5.0,
+            "it does not fall again"
+        );
+    }
+}
