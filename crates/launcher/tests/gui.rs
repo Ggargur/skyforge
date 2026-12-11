@@ -481,7 +481,7 @@ fn a_launched_game_shows_its_output_in_the_log_panel() {
     let script = fake_viewer(
         &f,
         "echo \"viewer got $*\"\necho 'WARN something odd' >&2\nexit 7\n",
-        "@echo viewer got %*\n@echo WARN something odd 1>&2\n@exit /b 7\n",
+        "@echo viewer got %*\n@1>&2 echo WARN something odd\n@exit /b 7\n",
     );
     i.config_mut().launch.executable = Some(script);
     i.save().expect("save");
