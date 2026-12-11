@@ -138,13 +138,22 @@ pub fn load_cell_with(
     cell: &str,
     water: WaterOptions,
 ) -> Result<CellSetup> {
+    let sources = load::Sources::from_data(data, plugins_txt, ini)?;
+    load_cell_from(&sources, cell, water)
+}
+
+/// [`load_cell_with`] from any [`Sources`](load::Sources), such as a
+/// launcher instance's merged view.
+pub fn load_cell_from(
+    sources: &load::Sources,
+    cell: &str,
+    water: WaterOptions,
+) -> Result<CellSetup> {
     let t0 = Instant::now();
-    let plugins = load::resolve_plugins(data, plugins_txt)?;
-    let names: Vec<&str> = plugins.iter().map(String::as_str).collect();
     // The index and the VFS are independent: build them side by side.
     let (world, vfs) = std::thread::scope(|s| {
-        let vfs = s.spawn(|| load::build_vfs(data, &plugins, ini));
-        let world = World::open(data, &names).context("indexing plugins");
+        let vfs = s.spawn(|| sources.build_vfs());
+        let world = sources.open_world();
         (world, vfs.join())
     });
     let vfs = Arc::new(vfs.map_err(|_| anyhow::anyhow!("vfs thread panicked"))??);

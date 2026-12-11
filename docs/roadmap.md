@@ -69,3 +69,16 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 - **SKSE compatibility layer:** not started. Native SKSE plugins are built
   against the original executable's memory layout, so they need a translation
   layer.
+
+## 7. Launcher
+
+`skyforge-launcher` manages instances and mods (#162). Mods are never copied
+into Data: the game mounts the instance's merged view directly.
+
+| Done | Open |
+|---|---|
+| Instances, profiles, versioned on-disk format, portable mode | GUI (#162 part 2) |
+| Mod folders and zip installs, mod and plugin order, Overwrite | 7z and rar, FOMOD installers (#162 part 3) |
+| Conflicts from the same providers list as the game's VFS | Downloads, Nexus, `nxm://` (#162 part 4) |
+| `skyforge-viewer --instance`, `launch` | Instance export and import, modlists (#162 part 5) |
+| MO2 profile import (`modlist.txt`, `plugins.txt`) | External tools on the merged view (#162 part 6) |
