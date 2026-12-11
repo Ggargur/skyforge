@@ -741,12 +741,19 @@ impl Project {
     /// The paired animation a paired event (`pa_...`) plays in the third
     /// person, with the events its clips send and when (the animation
     /// data's triggers and the clip generators' own, by name: `2_KillActor`,
-    /// `2_Decapitate`, `PairEnd`, ...), sorted by time.
+    /// `2_Decapitate`, `PairEnd`, ...), sorted by time. Every clip of the
+    /// file counts, not only those the event leads to: vanilla gives each
+    /// side its own clip generator (`Paired_1HMKillMoveDecapSlash` sends
+    /// the killer's `NPC...` events, `PairedNPC_1HMKillMoveDecapSlash`
+    /// the victim's `2_...` ones).
     pub fn paired(&self, event: &str) -> Option<PairedClip> {
         let animation = *self.paired_clips(event).first()?;
         let mut triggers: Vec<(f32, String)> = Vec::new();
-        for (g, n, a) in self.paired_nodes(event) {
-            if a != animation {
+        let clips = self.graphs.iter().enumerate().flat_map(|(g, graph)| {
+            (0..graph.nodes.len()).map(move |n| (g as u16, n as NodeId))
+        });
+        for (g, n) in clips {
+            if self.clip_animation(g, n) != Some(animation) {
                 continue;
             }
             let data = self.data.get(usize::from(g));

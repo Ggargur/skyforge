@@ -991,7 +991,9 @@ fn a_fade_into_a_nested_state_takes_it() {
 
 /// A graph standing idle with a wildcard on `pa_Kill` into a state that
 /// plays a paired clip (third and first person, behind a wrapper and a
-/// selector) whose triggers say when the victim dies.
+/// selector) whose triggers say when the victim dies. The victim's side
+/// is a second clip of the same file elsewhere in the graph (vanilla's
+/// `PairedNPC_...` beside `Paired_...`): its triggers count too.
 #[test]
 fn a_paired_event_names_its_paired_clip_and_triggers() {
     let paired = "..\\SharedKillMoves\\Human&Wolf\\Paired_Kill.hkx";
@@ -1017,7 +1019,12 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
         name: "Root".into(),
         root: Some(0),
         variables: Vec::new(),
-        events: vec!["pa_Kill".into(), "2_KillActor".into(), "PairEnd".into()],
+        events: vec![
+            "pa_Kill".into(),
+            "2_KillActor".into(),
+            "PairEnd".into(),
+            "2_Decapitate".into(),
+        ],
         nodes: vec![
             node("hkbStateMachine", "Root", NodeKind::StateMachine(machine)),
             clip(
@@ -1046,6 +1053,13 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
                 ClipMode::SinglePlay,
                 vec![at(2.5, 2), at(1.25, 1)],
             ),
+            // The victim's side: no state leads here by `pa_Kill`.
+            clip(
+                "KillVictim",
+                paired,
+                ClipMode::SinglePlay,
+                vec![at(0.75, 3)],
+            ),
         ],
     };
     let p = Project::new(character, vec![("Behaviors\\Root.hkx".into(), g)]);
@@ -1058,7 +1072,7 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
     assert_eq!(c.animation, kill);
     assert_eq!(c.trigger("2_killactor"), Some(1.25));
     assert_eq!(c.trigger("PairEnd"), Some(2.5));
-    assert_eq!(c.trigger("2_Decapitate"), None);
+    assert_eq!(c.trigger("2_Decapitate"), Some(0.75));
     assert!(p.paired("pa_None").is_none());
     // The shared folder is a step up from the character's.
     let mut p = p;

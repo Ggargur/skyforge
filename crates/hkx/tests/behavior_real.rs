@@ -319,14 +319,16 @@ fn every_vanilla_paired_animation_has_its_offset() {
         "{pairs} paired animations ({humans} human pairs); {} move the second root: {moving:?}; far: {far:?}",
         moving.len()
     );
-    assert!(pairs >= 250, "{pairs}");
+    // 156 third-person paired files ship, a few of them one-sided.
+    assert!(pairs >= 150, "{pairs}");
     assert!(humans >= 50, "{humans}");
     assert!(far.len() <= pairs / 20, "{far:?}");
 }
 
 /// Every killmove event of the human behavior project leads to a paired
-/// animation with a readable offset; nearly all say when the victim dies
-/// (`2_KillActor`), and the beheadings when the head comes off.
+/// animation with a readable offset; nearly all with a human victim say
+/// when it dies (`2_KillActor`), and the beheadings when the head comes
+/// off (`2_Decapitate`, on the victim's own clip generator).
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn every_human_killmove_event_has_its_paired_clip() {
@@ -335,7 +337,7 @@ fn every_human_killmove_event_has_its_paired_clip() {
     let vfs = vfs();
     let p = load(&vfs, "meshes/actors/character/defaultmale.hkx");
     let (mut found, mut missing, mut no_kill, mut decaps) = (0, Vec::new(), Vec::new(), 0);
-    let mut one_sided = Vec::new();
+    let (mut one_sided, mut unshipped) = (Vec::new(), Vec::new());
     for e in &p.events {
         let l = e.to_ascii_lowercase();
         if !l.starts_with("pa_") || !(l.contains("killmove") || l.contains("killingblow")) {
@@ -347,7 +349,13 @@ fn every_human_killmove_event_has_its_paired_clip() {
         };
         found += 1;
         let path = p.animation_path(c.animation).unwrap();
-        let file = AnimationContainer::parse(&vfs.read(&path).expect(&path)).expect(&path);
+        // A few events name a file vanilla does not ship (the
+        // werewolf grabs): a killmove falls back to its guesses there.
+        let Ok(bytes) = vfs.read(&path) else {
+            unshipped.push(path);
+            continue;
+        };
+        let file = AnimationContainer::parse(&bytes).expect(&path);
         let a = &file.animations[0];
         // The dragon-riding grapples name a one-sided file (a killmove
         // falls back to its guesses there).
@@ -356,7 +364,10 @@ fn every_human_killmove_event_has_its_paired_clip() {
             continue;
         }
         let kill = c.trigger("2_KillActor");
-        if kill.is_none() {
+        // A creature's side (`sharedkillmoves/human&bear/...`) sends its
+        // events from the creature's own project: the victim dies at the
+        // clip's end there.
+        if kill.is_none() && !path.contains("sharedkillmoves/human&") {
             no_kill.push(e.clone());
         }
         if l.contains("decap") {
@@ -369,11 +380,12 @@ fn every_human_killmove_event_has_its_paired_clip() {
         }
     }
     println!(
-        "{found} killmove events resolve; without a clip: {missing:?}; one-sided: {one_sided:?}; without 2_KillActor: {no_kill:?}"
+        "{found} killmove events resolve; without a clip: {missing:?}; one-sided: {one_sided:?}; not shipped: {unshipped:?}; without 2_KillActor: {no_kill:?}"
     );
     assert!(one_sided.len() <= 5, "{one_sided:?}");
+    assert!(unshipped.len() <= 5, "{unshipped:?}");
     assert!(found >= 90, "{found}");
     assert!(missing.len() <= 10, "{missing:?}");
-    assert!(no_kill.len() <= found / 5, "{no_kill:?}");
+    assert!(no_kill.len() <= 5, "{no_kill:?}");
     assert!(decaps >= 5, "{decaps}");
 }
