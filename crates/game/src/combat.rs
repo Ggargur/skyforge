@@ -846,6 +846,11 @@ pub struct Blow {
     pub outcome: HitOutcome,
     /// What a sneak attack multiplied it by (1: not one).
     pub sneak: f32,
+    /// The weapon (`WEAP`) that struck; `None` for fists.
+    pub source: Option<GlobalFormId>,
+    /// What took a blocked hit: the raised shield (`ARMO`) or the
+    /// blocking weapon (`WEAP`); `None` when not blocked or blocked bare.
+    pub blocked_with: Option<GlobalFormId>,
 }
 
 /// A shot the player loosed.
@@ -3076,6 +3081,15 @@ impl Combat {
         weapon_block(&self.config.block, blocker, skill, power)
     }
 
+    /// What `target` blocks with: its raised shield, else its weapon.
+    fn blocked_with(&self, target: GlobalFormId) -> Option<GlobalFormId> {
+        let gear = self.gear.get(&target)?;
+        if let Some(shield) = gear.raised_shield(self.shooting(target)) {
+            return shield.form;
+        }
+        gear.weapon.as_ref().map(|w| w.form)
+    }
+
     /// The difficulty's multiplier on a hit by `attacker` on `target`.
     fn difficulty_mult(
         &self,
@@ -3496,6 +3510,8 @@ impl Combat {
                 kind: BlowKind::Melee,
                 outcome: HitOutcome::Killed,
                 sneak: 1.0,
+                source: None,
+                blocked_with: None,
             });
         }
     }
@@ -3753,6 +3769,12 @@ impl Combat {
             kind: s.kind,
             outcome,
             sneak,
+            source: s.source,
+            blocked_with: if s.blocking {
+                self.blocked_with(s.target)
+            } else {
+                None
+            },
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);

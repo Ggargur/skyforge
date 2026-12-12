@@ -244,8 +244,17 @@ pub struct GameAudio<O: AudioOut> {
     interior: bool,
     /// The reverb given to the output.
     reverb: Option<ReverbParams>,
+    /// One-shot sounds asked by the game (a blow's impact) whose
+    /// descriptor is being read, with the seconds they have waited.
+    queued: Vec<(GlobalFormId, Vec3, f32)>,
     pub stats: AudioStats,
 }
+
+/// Seconds a one-shot waits for its descriptor before it is dropped (a
+/// late impact sound would not match its blow).
+const ONE_SHOT_WAIT: f32 = 0.5;
+/// Most one-shots waiting at once.
+const MAX_QUEUED: usize = 32;
 
 impl<O: AudioOut> GameAudio<O> {
     /// Records are read on the reader thread, never in the frame.
@@ -279,6 +288,7 @@ impl<O: AudioOut> GameAudio<O> {
             rng: Rng::new(0x5EED_A0D1_0000_0001),
             interior: false,
             reverb: None,
+            queued: Vec::new(),
             stats: AudioStats::default(),
         }
     }
@@ -325,6 +335,45 @@ impl<O: AudioOut> GameAudio<O> {
         }
     }
 
+    /// Plays the sound `id` (an `SNDR` or a `SOUN`) once at `position`:
+    /// now when its descriptor is known, else once it is read (within
+    /// `ONE_SHOT_WAIT`, half a second).
+    pub fn play_at(&mut self, id: GlobalFormId, position: Vec3) {
+        if let Some(def) = self.bank.sound(id) {
+            play(
+                &mut self.out,
+                &mut self.bank,
+                &mut self.rng,
+                &def,
+                Some(position),
+                0.0,
+            );
+        } else if self.queued.len() < MAX_QUEUED {
+            self.queued.push((id, position, 0.0));
+        }
+    }
+
+    /// The queued one-shots whose descriptor came.
+    fn play_queued(&mut self, dt: f32) {
+        let mut queued = std::mem::take(&mut self.queued);
+        queued.retain_mut(|(id, at, waited)| {
+            if let Some(def) = self.bank.sound(*id) {
+                play(
+                    &mut self.out,
+                    &mut self.bank,
+                    &mut self.rng,
+                    &def,
+                    Some(*at),
+                    0.0,
+                );
+                return false;
+            }
+            *waited += dt;
+            *waited < ONE_SHOT_WAIT
+        });
+        self.queued = queued;
+    }
+
     /// One frame.
     pub fn update(&mut self, f: AudioFrame<'_>) {
         let t0 = Instant::now();
@@ -333,6 +382,7 @@ impl<O: AudioOut> GameAudio<O> {
         while let Some(d) = self.reader.try_take() {
             self.take_read(d);
         }
+        self.play_queued(f.dt);
         // Cells: read the new ones, forget the gone.
         let interior = f.worldspace.is_none();
         self.worldspace = f.worldspace;

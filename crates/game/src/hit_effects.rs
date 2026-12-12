@@ -1,0 +1,704 @@
+//! What a blow leaves where it lands: the spray of its impact's effect
+//! model and the decal (blood on the ground and the walls).
+//!
+//! # Model (xEdit TES5 `IPCT`/`DODT`, NifSkope `NiPSysEmitter`)
+//!
+//! - **Spray.** The impact's effect model (`IPCT` `MODL`, for a blade on
+//!   flesh `BloodSprayImpact01.nif`) holds particle systems, or addon
+//!   nodes (`AddOnNode41`) standing for the model of an addon (`ADDN`
+//!   41: `MPSBloodSplatImpact02.nif`) that holds them. Each is read
+//!   once ([`read_spray`]): its texture (the `BSEffectShaderProperty`
+//!   source texture) and atlas cells, its emitter's speed, declination,
+//!   radius and life span (each with its variation), and its gravity
+//!   modifier. A blow emits each system's particles once, the emitter's
+//!   `Z` turned to the wound's outward normal; they fly, fall and die at
+//!   the end of their life, drawn as camera-facing sprites
+//!   (`sky_render::decal::sprite_key`).
+//! - **Decals.** An impact with decal data (`DODT`, from its texture set
+//!   or its own) leaves its decal where the blood lands: on the ground
+//!   under the wound and on a wall behind it, when one is near. The size
+//!   is random within the `DODT` width and height, the turn random.
+//!   Decals stay [`DECAL_LIFE`] seconds; at most [`MAX_DECALS`] at once,
+//!   the oldest giving way.
+//!
+//! TODO(unverified): the number of particles a blow emits (here the
+//! system's pool size, capped at [`MAX_PER_SYSTEM`]; the game drives the
+//! emitter's birth rate by its controller), the fade of particles and
+//! decals (here none: a particle shrinks away, a decal goes at once), the
+//! decal lifetime, and the blood decal on the struck actor's own skin
+//! (not drawn).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::{Mat4, Quat, Vec3};
+use sky_nif::{Block, Nif, PSysKind};
+use sky_records::sound::DecalData;
+
+/// Draw keys of the hit effects (`Scene::set_moving`): this, plus a
+/// counter.
+pub const DRAW_KEY_BASE: u64 = 0xFFFF_FFF1_0000_0000;
+/// The counter part of a draw key.
+const DRAW_KEY_MASK: u64 = 0x00FF_FFFF;
+/// Most decals at once.
+pub const MAX_DECALS: usize = 64;
+/// Most particles at once.
+pub const MAX_PARTICLES: usize = 512;
+/// Most particles one system emits on a blow.
+pub const MAX_PER_SYSTEM: u32 = 24;
+/// Seconds a decal stays.
+pub const DECAL_LIFE: f32 = 120.0;
+/// Units a decal floats over its surface (against fighting it).
+const DECAL_LIFT: f32 = 0.25;
+
+/// One particle system of an effect model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SprayEmitter {
+    /// As stored (relative to `textures\`).
+    pub texture: String,
+    /// Atlas cells: left, top, right, bottom (the whole texture if none).
+    pub cells: Vec<[f32; 4]>,
+    pub speed: f32,
+    pub speed_variation: f32,
+    /// Radians from the emitter's `Z`.
+    pub declination: f32,
+    pub declination_variation: f32,
+    /// A particle's size is twice its radius.
+    pub radius: f32,
+    pub radius_variation: f32,
+    pub life_span: f32,
+    pub life_span_variation: f32,
+    /// Units a second, a second (the gravity modifier's axis times its
+    /// strength); zero without one.
+    pub gravity: Vec3,
+    /// Particles a blow emits.
+    pub count: u32,
+    /// RGBA tint: the shader's emissive colour times its multiple times
+    /// the emitter's initial colour (alpha: the shader's times the
+    /// emitter's), times the palette's colour once read.
+    pub color: [f32; 4],
+    /// The shader's greyscale palette (`greyscale_texture`, as stored):
+    /// the texture's grey picks a colour from it.
+    pub palette: Option<String>,
+}
+
+/// The colour a greyscale texture shown through `palette` (RGBA8 rows,
+/// `width` by `height`) mostly takes: the mean of the palette's middle
+/// row over its brighter half (where the texture's bright texels look
+/// up). `None` for an empty palette.
+///
+/// TODO(unverified): the renderer has no palette lookup; a sprite is
+/// tinted this one colour instead of mapping each texel's grey.
+pub fn palette_tint(width: u32, height: u32, rgba: &[u8]) -> Option<[f32; 3]> {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let row = &rgba[(h / 2) * w * 4..(h / 2 + 1) * w * 4];
+    let px: Vec<&[u8; 4]> = row.as_chunks::<4>().0.iter().skip(w / 2).collect();
+    let n = px.len().max(1) as f32;
+    let mut sum = [0.0f32; 3];
+    for p in &px {
+        for (s, c) in sum.iter_mut().zip(p.iter()) {
+            *s += f32::from(*c) / 255.0;
+        }
+    }
+    Some(sum.map(|s| s / n))
+}
+
+/// An atlas cell as a particle system stores it (left, width, top,
+/// height: see `sky_nif::ParticleData::subtexture_offsets`) as left, top,
+/// right, bottom.
+///
+/// TODO(unverified): the stored order is inferred from the vanilla 2x2
+/// atlases.
+pub fn atlas_cell(c: [f32; 4]) -> [f32; 4] {
+    [c[0], c[2], c[0] + c[1], c[2] + c[3]]
+}
+
+/// The particle systems of an effect model that can be drawn: those with
+/// an emitter and an effect texture.
+pub fn read_spray(nif: &Nif) -> Vec<SprayEmitter> {
+    let mut out = Vec::new();
+    for b in nif.blocks() {
+        let Block::ParticleSystem(p) = b else {
+            continue;
+        };
+        let Some(Block::EffectShader(shader)) = nif.resolve(p.shader_property) else {
+            continue;
+        };
+        if shader.source_texture.is_empty() {
+            continue;
+        }
+        let (cells, pool) = match nif.resolve(p.data) {
+            Some(Block::ParticleData(d)) => (
+                d.subtexture_offsets
+                    .iter()
+                    .map(|&c| atlas_cell(c))
+                    .collect(),
+                u32::from(d.max_particles),
+            ),
+            _ => (Vec::new(), MAX_PER_SYSTEM),
+        };
+        let mut emitter = None;
+        let mut gravity = Vec3::ZERO;
+        for m in &p.modifiers {
+            let Some(Block::PSysModifier(m)) = nif.resolve(*m) else {
+                continue;
+            };
+            if !m.active {
+                continue;
+            }
+            match &m.kind {
+                PSysKind::Emitter { emitter: e, .. } if emitter.is_none() => {
+                    emitter = Some(e.clone());
+                }
+                PSysKind::Gravity { axis, strength, .. } => {
+                    let a = Vec3::from_array(*axis);
+                    if a.length_squared() > 0.0 && strength.is_finite() {
+                        gravity += a.normalize() * *strength;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(e) = emitter else {
+            continue;
+        };
+        let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
+        out.push(SprayEmitter {
+            texture: shader.source_texture.clone(),
+            cells,
+            speed: fin(e.speed).max(0.0),
+            speed_variation: fin(e.speed_variation).abs(),
+            declination: fin(e.declination),
+            declination_variation: fin(e.declination_variation).abs(),
+            radius: fin(e.initial_radius).max(0.0),
+            radius_variation: fin(e.radius_variation).abs(),
+            life_span: fin(e.life_span).max(0.0),
+            life_span_variation: fin(e.life_span_variation).abs(),
+            gravity,
+            count: pool.clamp(1, MAX_PER_SYSTEM),
+            color: {
+                let s = shader.emissive_color;
+                let m = fin(shader.emissive_multiple);
+                let c = e.initial_color;
+                [
+                    fin(s[0] * m * c[0]).max(0.0),
+                    fin(s[1] * m * c[1]).max(0.0),
+                    fin(s[2] * m * c[2]).max(0.0),
+                    fin(s[3] * c[3]).clamp(0.0, 1.0),
+                ]
+            },
+            palette: (!shader.greyscale_texture.is_empty())
+                .then(|| shader.greyscale_texture.clone()),
+        });
+    }
+    out
+}
+
+/// The addon node indices of an effect model: the values of its
+/// `BSValueNode`s named `AddOnNode<N>`, each once, in file order.
+pub fn addon_nodes(nif: &Nif) -> Vec<i32> {
+    let mut out = Vec::new();
+    for b in nif.blocks() {
+        if let Block::Node(n) = b
+            && let sky_nif::NodeKind::BSValueNode { value, .. } = n.kind
+            && n.av
+                .net
+                .name
+                .as_deref()
+                .is_some_and(|s| s.starts_with("AddOnNode"))
+            && !out.contains(&value)
+        {
+            out.push(value);
+        }
+    }
+    out
+}
+
+/// Where a decal lies: on the surface at `point` facing `normal`, `size`
+/// (width, height) across, turned `spin` radians about the normal.
+pub fn decal_transform(point: Vec3, normal: Vec3, size: (f32, f32), spin: f32) -> Mat4 {
+    let n = normal.try_normalize().unwrap_or(Vec3::Z);
+    let turn = Quat::from_rotation_arc(Vec3::Z, n) * Quat::from_rotation_z(spin);
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(size.0.max(0.0), size.1.max(0.0), 1.0),
+        turn,
+        point + n * DECAL_LIFT,
+    )
+}
+
+/// The size of a decal: random within its `DODT` bounds; `t` are two
+/// numbers in 0..1.
+pub fn decal_size(d: &DecalData, t: (f32, f32)) -> (f32, f32) {
+    let within = |lo: f32, hi: f32, t: f32| {
+        let (lo, hi) = (lo.min(hi), lo.max(hi));
+        (lo + (hi - lo) * t.clamp(0.0, 1.0)).max(0.0)
+    };
+    (
+        within(d.min_width, d.max_width, t.0),
+        within(d.min_height, d.max_height, t.1),
+    )
+}
+
+/// The direction a particle leaves in: `declination` radians from `z`,
+/// `planar` radians around it.
+pub fn emit_direction(z: Vec3, declination: f32, planar: f32) -> Vec3 {
+    let z = z.try_normalize().unwrap_or(Vec3::Z);
+    let x = z.any_orthonormal_vector();
+    let y = z.cross(x);
+    let (s, c) = declination.sin_cos();
+    z * c + (x * planar.cos() + y * planar.sin()) * s
+}
+
+/// Height over the feet a blow lands at (a human's chest).
+pub const WOUND_HEIGHT: f32 = 90.0;
+/// Units in front of the target's centre a blow lands at (a human's
+/// capsule radius).
+pub const WOUND_DEPTH: f32 = 20.0;
+/// Units past the target the blood flies to land: on the ground there,
+/// or on a wall within [`WALL_REACH`].
+pub const BLOOD_REACH: f32 = 40.0;
+/// How far behind the target a wall takes blood.
+pub const WALL_REACH: f32 = 150.0;
+
+/// Where a blow from one standing at `from` lands on one standing at
+/// `to` (both feet), and out of the wound (back toward the striker,
+/// level).
+///
+/// TODO(unverified): the game puts the impact where the weapon's
+/// collision met the body; here it is the chest, on the side facing the
+/// striker, for every race and scale.
+pub fn wound(from: Vec3, to: Vec3) -> (Vec3, Vec3) {
+    let dir = (to - from)
+        .truncate()
+        .try_normalize()
+        .unwrap_or(glam::Vec2::X)
+        .extend(0.0);
+    (to + Vec3::Z * WOUND_HEIGHT - dir * WOUND_DEPTH, -dir)
+}
+
+/// A blow for [`HitEffects::spawn`].
+#[derive(Debug, Clone)]
+pub struct HitSpot {
+    /// The wound.
+    pub at: Vec3,
+    /// Out of the wound (toward the one who struck).
+    pub normal: Vec3,
+    /// The effect model's particle systems.
+    pub spray: Arc<[SprayEmitter]>,
+    /// The decal's key (`sky_render::decal::decal_key`) and size bounds;
+    /// `None` when the blow leaves none.
+    pub decal: Option<(Arc<str>, DecalData)>,
+    /// Where the blood lands: points on the ground and the walls, with
+    /// their normals.
+    pub surfaces: Vec<(Vec3, Vec3)>,
+}
+
+#[derive(Debug, Clone)]
+struct Particle {
+    key: u64,
+    model: Arc<str>,
+    at: Vec3,
+    velocity: Vec3,
+    gravity: Vec3,
+    size: f32,
+    age: f32,
+    life: f32,
+}
+
+#[derive(Debug, Clone)]
+struct PlacedDecal {
+    key: u64,
+    model: Arc<str>,
+    transform: Mat4,
+    age: f32,
+}
+
+/// The sprays and decals blows left (see the module docs).
+#[derive(Debug)]
+pub struct HitEffects {
+    particles: Vec<Particle>,
+    decals: Vec<PlacedDecal>,
+    /// Draw keys to take out of the scene.
+    gone: Vec<u64>,
+    next: u64,
+    rng: u64,
+    /// Effect models' systems, by model path.
+    sprays: HashMap<String, Arc<[SprayEmitter]>>,
+    /// Sprite keys by texture, cell and colour.
+    sprites: HashMap<(String, [u32; 4], [u32; 4]), Arc<str>>,
+}
+
+impl Default for HitEffects {
+    fn default() -> Self {
+        HitEffects {
+            particles: Vec::new(),
+            decals: Vec::new(),
+            gone: Vec::new(),
+            next: 0,
+            rng: 0x9E37_79B9_7F4A_7C15,
+            sprays: HashMap::new(),
+            sprites: HashMap::new(),
+        }
+    }
+}
+
+impl HitEffects {
+    /// A number in 0..1.
+    fn unit(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// `base` give or take `variation`.
+    fn vary(&mut self, base: f32, variation: f32) -> f32 {
+        base + variation * (self.unit() * 2.0 - 1.0)
+    }
+
+    fn key(&mut self) -> u64 {
+        self.next = self.next.wrapping_add(1);
+        DRAW_KEY_BASE | (self.next & DRAW_KEY_MASK)
+    }
+
+    /// The particle systems of the effect model `model` (as stored,
+    /// relative to `meshes\`) and of the addon models its addon nodes
+    /// stand for ([`addon_nodes`]; `addons` maps an index to its model),
+    /// read through `read` on first use.
+    pub fn spray_of(
+        &mut self,
+        model: &str,
+        addons: &HashMap<i32, String>,
+        read: impl Fn(&str) -> Option<Vec<u8>>,
+    ) -> Arc<[SprayEmitter]> {
+        let path = sky_vfs::normalize_path(&format!("meshes\\{model}"));
+        if let Some(s) = self.sprays.get(&path) {
+            return Arc::clone(s);
+        }
+        let parse = |p: &str| read(p).and_then(|b| Nif::parse(&b).ok());
+        let mut got: Vec<SprayEmitter> = Vec::new();
+        if let Some(nif) = parse(&path) {
+            got.extend(read_spray(&nif));
+            for i in addon_nodes(&nif) {
+                if let Some(m) = addons.get(&i)
+                    && let Some(n) = parse(&sky_vfs::normalize_path(&format!("meshes\\{m}")))
+                {
+                    got.extend(read_spray(&n));
+                }
+            }
+        }
+        for e in &mut got {
+            let tint = e.palette.as_deref().and_then(|p| {
+                let bytes = read(&sky_render::material::texture_path(p)?)?;
+                let dds = sky_dds::Dds::parse(&bytes).ok()?;
+                palette_tint(dds.width(), dds.height(), &dds.decode_rgba8(0, 0).ok()?)
+            });
+            if let Some(t) = tint {
+                for (c, t) in e.color.iter_mut().zip(t) {
+                    *c *= t;
+                }
+            }
+        }
+        let got: Arc<[SprayEmitter]> = got.into();
+        self.sprays.insert(path, Arc::clone(&got));
+        got
+    }
+
+    fn sprite(&mut self, texture: &str, cell: [f32; 4], color: [f32; 4]) -> Arc<str> {
+        let k = (
+            texture.to_owned(),
+            cell.map(f32::to_bits),
+            color.map(f32::to_bits),
+        );
+        Arc::clone(
+            self.sprites
+                .entry(k)
+                .or_insert_with(|| sky_render::decal::sprite_key(texture, cell, color).into()),
+        )
+    }
+
+    /// The effects of one blow.
+    pub fn spawn(&mut self, hit: &HitSpot) {
+        for e in hit.spray.iter() {
+            for _ in 0..e.count {
+                if self.particles.len() >= MAX_PARTICLES {
+                    break;
+                }
+                let cell = if e.cells.is_empty() {
+                    [0.0, 0.0, 1.0, 1.0]
+                } else {
+                    e.cells[(self.unit() * e.cells.len() as f32) as usize % e.cells.len()]
+                };
+                let decl = self.vary(e.declination, e.declination_variation);
+                let planar = self.unit() * std::f32::consts::TAU;
+                let dir = emit_direction(hit.normal, decl, planar);
+                let speed = self.vary(e.speed, e.speed_variation).max(0.0);
+                let size = 2.0 * self.vary(e.radius, e.radius_variation).max(0.0);
+                let life = self.vary(e.life_span, e.life_span_variation).max(0.05);
+                let model = self.sprite(&e.texture, cell, e.color);
+                let key = self.key();
+                self.particles.push(Particle {
+                    key,
+                    model,
+                    at: hit.at,
+                    velocity: dir * speed,
+                    gravity: e.gravity,
+                    size,
+                    age: 0.0,
+                    life,
+                });
+            }
+        }
+        if let Some((model, data)) = &hit.decal {
+            for &(point, normal) in &hit.surfaces {
+                if self.decals.len() >= MAX_DECALS {
+                    let old = self.decals.remove(0);
+                    self.gone.push(old.key);
+                }
+                let size = decal_size(data, (self.unit(), self.unit()));
+                let spin = self.unit() * std::f32::consts::TAU;
+                let key = self.key();
+                self.decals.push(PlacedDecal {
+                    key,
+                    model: Arc::clone(model),
+                    transform: decal_transform(point, normal, size, spin),
+                    age: 0.0,
+                });
+            }
+        }
+    }
+
+    /// Moves the particles on and ages everything by `dt` seconds.
+    pub fn update(&mut self, dt: f32) {
+        let dt = dt.max(0.0);
+        let gone = &mut self.gone;
+        self.particles.retain_mut(|p| {
+            p.age += dt;
+            p.velocity += p.gravity * dt;
+            p.at += p.velocity * dt;
+            let keep = p.age < p.life && p.at.is_finite();
+            if !keep {
+                gone.push(p.key);
+            }
+            keep
+        });
+        self.decals.retain_mut(|d| {
+            d.age += dt;
+            let keep = d.age < DECAL_LIFE;
+            if !keep {
+                gone.push(d.key);
+            }
+            keep
+        });
+    }
+
+    /// Everything to draw: draw key, model key and transform; sprites
+    /// turned to a camera with these right and up vectors.
+    pub fn draws(&self, right: Vec3, up: Vec3) -> Vec<(u64, Arc<str>, Mat4)> {
+        let face = right.cross(up).try_normalize().unwrap_or(Vec3::Z);
+        let turn = Mat4::from_cols(
+            right.extend(0.0),
+            up.extend(0.0),
+            face.extend(0.0),
+            glam::Vec4::W,
+        );
+        let mut out: Vec<_> = self
+            .decals
+            .iter()
+            .map(|d| (d.key, Arc::clone(&d.model), d.transform))
+            .collect();
+        out.extend(self.particles.iter().map(|p| {
+            // Shrinks away over the last quarter of its life.
+            let left = ((p.life - p.age) / (0.25 * p.life)).clamp(0.0, 1.0);
+            let s = p.size * left;
+            (
+                p.key,
+                Arc::clone(&p.model),
+                Mat4::from_translation(p.at) * turn * Mat4::from_scale(Vec3::new(s, s, 1.0)),
+            )
+        }));
+        out
+    }
+
+    /// Draw keys whose effect ended since the last take.
+    pub fn take_gone(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.gone)
+    }
+
+    /// Ends every effect (a load, a cell change): all draw keys go.
+    pub fn clear(&mut self) {
+        self.gone.extend(self.particles.drain(..).map(|p| p.key));
+        self.gone.extend(self.decals.drain(..).map(|d| d.key));
+    }
+
+    /// Particles and decals alive.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.particles.len(), self.decals.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> DecalData {
+        DecalData {
+            min_width: 20.0,
+            max_width: 40.0,
+            min_height: 10.0,
+            max_height: 30.0,
+            ..DecalData::default()
+        }
+    }
+
+    #[test]
+    fn a_palette_tints_by_its_bright_half() {
+        // 4 by 2: dark on the left, red on the right.
+        let mut px = Vec::new();
+        for _ in 0..2 {
+            px.extend([0, 0, 0, 255, 0, 0, 0, 255, 200, 0, 0, 255, 100, 0, 0, 255]);
+        }
+        let t = palette_tint(4, 2, &px).expect("a tint");
+        assert!((t[0] - 150.0 / 255.0).abs() < 1e-5 && t[1] == 0.0, "{t:?}");
+        assert_eq!(palette_tint(0, 2, &px), None);
+        assert_eq!(palette_tint(4, 4, &px), None);
+    }
+
+    #[test]
+    fn atlas_cells_read_left_width_top_height() {
+        // The second cell of a 2x2 atlas: the top right quarter.
+        assert_eq!(atlas_cell([0.5, 0.5, 0.0, 0.5]), [0.5, 0.0, 1.0, 0.5]);
+        assert_eq!(atlas_cell([0.0, 0.5, 0.5, 0.5]), [0.0, 0.5, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn a_decal_lies_on_its_surface_facing_out() {
+        // On a wall facing +X.
+        let m = decal_transform(Vec3::new(10.0, 0.0, 50.0), Vec3::X, (20.0, 30.0), 0.0);
+        let centre = m.transform_point3(Vec3::ZERO);
+        assert!((centre - Vec3::new(10.0 + DECAL_LIFT, 0.0, 50.0)).length() < 1e-4);
+        let out = m.transform_vector3(Vec3::Z).normalize();
+        assert!((out - Vec3::X).length() < 1e-4, "{out}");
+        // Its corners are its size apart, in the wall's plane.
+        let a = m.transform_point3(Vec3::new(-0.5, -0.5, 0.0));
+        let b = m.transform_point3(Vec3::new(0.5, 0.5, 0.0));
+        assert!((a.x - b.x).abs() < 1e-4);
+        let d = b - a;
+        assert!((d.length() - (20.0f32.hypot(30.0))).abs() < 1e-3);
+        // A bad normal lies flat.
+        let flat = decal_transform(Vec3::ZERO, Vec3::NAN, (1.0, 1.0), 1.0);
+        assert!((flat.transform_vector3(Vec3::Z) - Vec3::Z).length() < 1e-4);
+    }
+
+    #[test]
+    fn decal_sizes_stay_within_their_bounds() {
+        assert_eq!(decal_size(&data(), (0.0, 0.0)), (20.0, 10.0));
+        assert_eq!(decal_size(&data(), (1.0, 1.0)), (40.0, 30.0));
+        assert_eq!(decal_size(&data(), (0.5, 2.0)), (30.0, 30.0));
+        let swapped = DecalData {
+            min_width: 40.0,
+            max_width: 20.0,
+            ..data()
+        };
+        assert_eq!(decal_size(&swapped, (0.0, 0.0)).0, 20.0);
+    }
+
+    #[test]
+    fn a_blow_lands_on_the_chest_facing_the_striker() {
+        let (at, out) = wound(Vec3::new(0.0, 0.0, 5.0), Vec3::new(100.0, 0.0, 0.0));
+        assert_eq!(out, Vec3::NEG_X);
+        assert_eq!(at, Vec3::new(100.0 - WOUND_DEPTH, 0.0, WOUND_HEIGHT));
+        // From straight above: some level direction still.
+        let (_, out) = wound(Vec3::new(0.0, 0.0, 300.0), Vec3::ZERO);
+        assert!((out.length() - 1.0).abs() < 1e-6 && out.z == 0.0);
+    }
+
+    #[test]
+    fn particles_leave_by_their_declination() {
+        let z = Vec3::new(0.0, -1.0, 0.0);
+        assert!((emit_direction(z, 0.0, 1.0) - z).length() < 1e-5);
+        let side = emit_direction(z, std::f32::consts::FRAC_PI_2, 0.3);
+        assert!(side.dot(z).abs() < 1e-5 && (side.length() - 1.0).abs() < 1e-5);
+        let back = emit_direction(z, std::f32::consts::PI, 0.0);
+        assert!((back + z).length() < 1e-5);
+    }
+
+    fn spray() -> Arc<[SprayEmitter]> {
+        Arc::from(vec![SprayEmitter {
+            texture: "Effects\\Blood.dds".into(),
+            cells: vec![[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5]],
+            speed: 100.0,
+            speed_variation: 20.0,
+            declination: 0.3,
+            declination_variation: 0.2,
+            radius: 4.0,
+            radius_variation: 1.0,
+            life_span: 1.0,
+            life_span_variation: 0.0,
+            gravity: Vec3::new(0.0, 0.0, -500.0),
+            count: 8,
+            color: [0.4, 0.0, 0.0, 1.0],
+            palette: None,
+        }])
+    }
+
+    #[test]
+    fn a_blow_sprays_falls_and_leaves_its_decals() {
+        let mut fx = HitEffects::default();
+        let hit = HitSpot {
+            at: Vec3::new(0.0, 0.0, 100.0),
+            normal: Vec3::X,
+            spray: spray(),
+            decal: Some(("decal|textures/blood/a.dds|".into(), data())),
+            surfaces: vec![
+                (Vec3::ZERO, Vec3::Z),
+                (Vec3::new(-50.0, 0.0, 80.0), Vec3::X),
+            ],
+        };
+        fx.spawn(&hit);
+        assert_eq!(fx.counts(), (8, 2));
+        let draws = fx.draws(Vec3::X, Vec3::Z);
+        assert_eq!(draws.len(), 10);
+        let keys: std::collections::HashSet<u64> = draws.iter().map(|d| d.0).collect();
+        assert_eq!(keys.len(), 10, "every draw has its own key");
+        assert!(keys.iter().all(|k| k & !DRAW_KEY_MASK == DRAW_KEY_BASE));
+        assert!(draws.iter().any(|d| d.1.starts_with("sprite|")));
+        // They fly out along +X, then fall.
+        fx.update(0.1);
+        let xs: Vec<f32> = fx.particles.iter().map(|p| p.at.x).collect();
+        assert!(xs.iter().all(|&x| x > 0.0), "{xs:?}");
+        fx.update(0.5);
+        assert!(fx.particles.iter().all(|p| p.velocity.z < 0.0));
+        // At the end of their life they go, the decals stay.
+        fx.update(0.5);
+        assert_eq!(fx.counts(), (0, 2));
+        assert_eq!(fx.take_gone().len(), 8);
+        fx.update(DECAL_LIFE);
+        assert_eq!(fx.counts(), (0, 0));
+        assert_eq!(fx.take_gone().len(), 2);
+    }
+
+    #[test]
+    fn decals_and_particles_are_capped() {
+        let mut fx = HitEffects::default();
+        let hit = HitSpot {
+            at: Vec3::ZERO,
+            normal: Vec3::Z,
+            spray: spray(),
+            decal: Some(("decal|a|".into(), data())),
+            surfaces: vec![(Vec3::ZERO, Vec3::Z)],
+        };
+        for _ in 0..(MAX_DECALS + 10) {
+            fx.spawn(&hit);
+        }
+        assert_eq!(fx.counts(), (MAX_PARTICLES, MAX_DECALS));
+        // The oldest decals gave way.
+        assert_eq!(fx.take_gone().len(), 10);
+        fx.clear();
+        assert_eq!(fx.counts(), (0, 0));
+        assert_eq!(fx.take_gone().len(), MAX_PARTICLES + MAX_DECALS);
+    }
+}
