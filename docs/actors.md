@@ -175,6 +175,14 @@ corpses of `Skyrim.esm`: it is the one that lays them flattest.
 TODO(unverified): whether the stored frame is the body's or its node's; the
 lengths between bodies in `XRGD` are a little shorter than the skeleton's.
 
+The human corpses of Bleak Falls Barrow lie as placed, one face down on the
+rocks:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell BleakFallsBarrow01 \
+  --meet-ref 373a6 --meet-distance 160 --act 200:meet ...
+```
+
 ## Collision
 
 The walking player and every living actor in the loaded cells have a capsule.

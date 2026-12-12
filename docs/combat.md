@@ -319,6 +319,17 @@ TODO(unverified): how `fBleedoutRecover`, `fBleedoutMin` and the threshold
 combine is inferred from their names and vanilla values; `fBleedoutRate` and
 `fEssentialDeathTime` are not used.
 
+In the viewer, two power attacks of a Daedric battleaxe put Irileth (essential)
+down in Dragonsreach: she kneels in the bleedout idle, leaves the fight, and
+gets up about 6 s later:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDragonsreach \
+  --difficulty novice --equip DaedricBattleaxe --meet-ref 1a67f \
+  --act 200:meet --act 202:provoke --act 210:draw --act 258:face \
+  --act 260:power --act 298:face --act 300:power --act 380:face ...
+```
+
 ## Kills and stats
 
 When the player kills an actor, one of the journal's kill counters goes up by
@@ -360,6 +371,17 @@ facing the striker,
 not where the weapon met the body; blood on the struck actor's own skin and
 on the screen is not drawn; particles do not fade, they shrink; decals last
 two minutes.
+
+In Embershard Mine the player's iron sword on the bandit logs
+`impact: WPNBlade1HandVsFleshImpact (4 spray systems, 2 blood decals)`; the
+spray flies from the bandit's chest and the blood lands on the floor and the
+wall behind:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell EmbershardMine01 \
+  --difficulty novice --equip IronSword --meet-distance 130 \
+  --act 200:meet --act 202:provoke --act 210:draw --act 255:face --act 258:attack ...
+```
 
 ## Ragdolls
 

@@ -141,7 +141,7 @@ struct Args {
     at: Option<Vec<i32>>,
     /// Start camera position for `--worldspace` in game units (the eye),
     /// e.g. `--pos 19000 -10600 -4300`; its cell is the start cell unless
-    /// `--at` is given.
+    /// `--at` is given. With `--cell`, where in the cell the player starts.
     #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_negative_numbers = true)]
     pos: Option<Vec<f32>>,
     /// Cells loaded around the camera per side, as the original's
@@ -338,7 +338,7 @@ struct Args {
     /// for smoke runs of fights): attack, power, left, dual, dualpower
     /// (the left hand and both with a weapon in each), block, unblock, draw,
     /// loose, weapon (the next one carried), face (turn to the nearest
-    /// actor fighting the player), provoke (the nearest armed actor
+    /// actor fighting the player, else to `--meet-ref`), provoke (the nearest armed actor
     /// attacks the player), meet (the player is put `--meet-distance`
     /// from it), torch (the L key), cast and release (the right hand's
     /// spell or the staff), castleft and releaseleft, spell (the next
@@ -946,7 +946,6 @@ fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> sky_game::au
 /// from (the head node's own position is not used yet).
 const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
 
-/// `--global EDID=VALUE`.
 /// The sound, spray and blood of each blow that landed: its impact
 /// (`sky_game::impacts`) from what struck and what was struck, placed at
 /// the wound (`sky_game::hit_effects`). Blood lands on the ground past the
@@ -1042,6 +1041,7 @@ fn blow_effects(
     }
 }
 
+/// `--global EDID=VALUE`.
 fn parse_global(s: &str) -> Result<(String, f32), String> {
     let (name, value) = s.split_once('=').ok_or("expected EDID=VALUE")?;
     let value: f32 = value.trim().parse().map_err(|e| format!("{value}: {e}"))?;
@@ -1131,7 +1131,7 @@ impl App {
     /// Takes a finished cell from the worker, if any, and starts streaming.
     fn poll_setup(&mut self) {
         let Some(rx) = &self.pending else { return };
-        let setup = match rx.try_recv() {
+        let mut setup = match rx.try_recv() {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
                 self.error = Some(e);
@@ -1156,6 +1156,10 @@ impl App {
         );
         self.lighting = setup.lighting;
         self.physics = Some(setup.physics);
+        // `--pos` puts the player elsewhere in the cell (for screenshots).
+        if let Some(p) = self.start_pos {
+            setup.spawn.position = p;
+        }
         self.camera.position = setup.spawn.position;
         self.camera.yaw = setup.spawn.yaw;
         if let Some((yaw, pitch)) = self.look {
@@ -2404,11 +2408,19 @@ impl App {
                         .combat
                         .attackers(me)
                         .into_iter()
-                        .filter_map(|id| Some(ai.driver.ai.actor(id)?.feet()))
-                        .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+                        .filter_map(|id| Some(ai.driver.ai.actor(id)?.feet() + Vec3::Z * 90.0))
+                        .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)))
+                        // Else `--meet-ref`: one down in bleedout fights
+                        // nobody, and kneels.
+                        .or_else(|| {
+                            let id = self.meet_ref?;
+                            let kneels = rt.is_bleeding_out(id);
+                            let chest = if kneels { 40.0 } else { 90.0 };
+                            Some(ai.driver.ai.actor(id)?.feet() + Vec3::Z * chest)
+                        });
                     match nearest {
-                        Some(feet) => {
-                            let to = feet + Vec3::Z * 90.0 - eye;
+                        Some(chest) => {
+                            let to = chest - eye;
                             self.camera.yaw = to.y.atan2(to.x);
                             self.camera.pitch = to.z.atan2(to.truncate().length());
                             eprintln!("face: {:.0} units away", to.length());
