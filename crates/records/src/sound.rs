@@ -675,14 +675,126 @@ impl<'a> RecordView<'a> for Ipds<'a> {
     }
 }
 
-/// `IPCT`: an impact. Only its sounds are decoded.
+/// `IPCT` `DATA` `Effect - Orientation`: how the impact's effect and
+/// decal face (xEdit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImpactOrientation {
+    /// Along the hit surface's normal.
+    #[default]
+    SurfaceNormal,
+    /// Along the projectile's (or blow's) direction.
+    ProjectileVector,
+    /// Along the direction reflected off the surface.
+    ProjectileReflection,
+    Other(u32),
+}
+
+impl ImpactOrientation {
+    pub fn from_raw(v: u32) -> ImpactOrientation {
+        match v {
+            0 => ImpactOrientation::SurfaceNormal,
+            1 => ImpactOrientation::ProjectileVector,
+            2 => ImpactOrientation::ProjectileReflection,
+            n => ImpactOrientation::Other(n),
+        }
+    }
+}
+
+/// `IPCT` `DATA` flag: the impact leaves no decal.
+pub const IPCT_NO_DECAL_DATA: u8 = 0x01;
+
+/// `IPCT` `DATA` (24 bytes; xEdit TES5).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ImpactData {
+    /// Seconds the effect model plays.
+    pub duration: f32,
+    pub orientation: ImpactOrientation,
+    /// Degrees: hits more glancing than this leave no decal (guess).
+    pub angle_threshold: f32,
+    /// Game units: how far from the hit the decal may land.
+    pub placement_radius: f32,
+    /// 0 loud, 1 normal, 2 silent, 3 very loud.
+    pub sound_level: u32,
+    /// [`IPCT_NO_DECAL_DATA`].
+    pub flags: u8,
+    /// 0 default, 1 destroy, 2 bounce, 3 impale, 4 stick.
+    pub result: u8,
+}
+
+/// `DODT` decal data flags (xEdit).
+pub const DECAL_PARALLAX: u8 = 0x01;
+pub const DECAL_ALPHA_BLENDING: u8 = 0x02;
+pub const DECAL_ALPHA_TESTING: u8 = 0x04;
+pub const DECAL_NO_SUBTEXTURES: u8 = 0x08;
+
+/// `DODT`: decal data, on an impact (`IPCT`) or a texture set (`TXST`).
+/// Sizes are game units.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DecalData {
+    pub min_width: f32,
+    pub max_width: f32,
+    pub min_height: f32,
+    pub max_height: f32,
+    pub depth: f32,
+    pub shininess: f32,
+    pub parallax_scale: f32,
+    pub parallax_passes: u8,
+    /// [`DECAL_PARALLAX`], ... The other bits are set at random in the
+    /// vanilla data (left as read).
+    pub flags: u8,
+    /// RGBA.
+    pub color: [u8; 4],
+}
+
+impl DecalData {
+    /// Reads the 36-byte `DODT`.
+    pub fn read(c: &mut Cursor<'_>) -> std::result::Result<DecalData, ErrorKind> {
+        let min_width = c.f32()?;
+        let max_width = c.f32()?;
+        let min_height = c.f32()?;
+        let max_height = c.f32()?;
+        let depth = c.f32()?;
+        let shininess = c.f32()?;
+        let parallax_scale = c.f32()?;
+        let parallax_passes = c.u8()?;
+        let flags = c.u8()?;
+        c.skip(2)?;
+        let color = [c.u8()?, c.u8()?, c.u8()?, c.u8()?];
+        Ok(DecalData {
+            min_width,
+            max_width,
+            min_height,
+            max_height,
+            depth,
+            shininess,
+            parallax_scale,
+            parallax_passes,
+            flags,
+            color,
+        })
+    }
+}
+
+/// `IPCT`: an impact: what a hit on one material shows and plays (xEdit
+/// TES5, UESP "IPCT").
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Ipct<'a> {
     pub form_id: u32,
     pub edid: Cow<'a, str>,
+    /// `MODL`: the effect model (a spray of blood, sparks, dust).
+    pub model: Option<Cow<'a, str>>,
+    pub data: Option<ImpactData>,
+    /// `DODT`: the decal's size and look.
+    pub decal: Option<DecalData>,
+    /// `DNAM`: the decal's texture set (`TXST`).
+    pub texture_set: Option<FormRef>,
+    /// `ENAM`: a second texture set (`TXST`).
+    pub secondary_texture_set: Option<FormRef>,
     /// `SNAM`, `NAM1`: `SNDR`s.
     pub sound: Option<FormRef>,
     pub sound2: Option<FormRef>,
+    /// `NAM2`: a hazard (`HAZD`) the impact leaves.
+    pub hazard: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -694,12 +806,47 @@ impl<'a> RecordView<'a> for Ipct<'a> {
         decode_with!(Ipct, b"IPCT", body, v, |sig, d| {
             match sig {
                 b"EDID" => v.edid = text(d),
+                b"MODL" => v.model = Some(text(d)),
+                b"DATA" => {
+                    v.data = Some(parse(d, |c| {
+                        let duration = c.f32()?;
+                        let orientation = ImpactOrientation::from_raw(c.u32()?);
+                        let angle_threshold = c.f32()?;
+                        let placement_radius = c.f32()?;
+                        let sound_level = c.u32()?;
+                        let flags = c.u8()?;
+                        let result = c.u8()?;
+                        c.skip(2)?;
+                        Ok(ImpactData {
+                            duration,
+                            orientation,
+                            angle_threshold,
+                            placement_radius,
+                            sound_level,
+                            flags,
+                            result,
+                        })
+                    })?)
+                }
+                b"DODT" => v.decal = Some(parse(d, DecalData::read)?),
+                b"DNAM" => v.texture_set = Some(parse(d, |c| c.form())?),
+                b"ENAM" => v.secondary_texture_set = Some(parse(d, |c| c.form())?),
                 b"SNAM" => v.sound = Some(parse(d, |c| c.form())?),
                 b"NAM1" => v.sound2 = Some(parse(d, |c| c.form())?),
+                b"NAM2" => v.hazard = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)
         })
+    }
+}
+
+impl Ipct<'_> {
+    /// Whether the impact leaves a decal: it has a texture set and its
+    /// `DATA` does not say "no decal data".
+    pub fn has_decal(&self) -> bool {
+        self.texture_set.is_some_and(|t| t.0 != 0)
+            && self.data.is_none_or(|d| d.flags & IPCT_NO_DECAL_DATA == 0)
     }
 }
 

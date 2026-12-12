@@ -348,6 +348,79 @@ fn footstep_chain_decodes() {
     round_trips(&i, b);
 }
 
+/// `WPNBlade1HandVsFleshImpact`'s fields, as the vanilla master has them.
+#[test]
+fn ipct_reads_its_effect_decal_and_sounds() {
+    let data = [
+        0xae, 0x47, 0xe1, 0x3d, 0x02, 0, 0, 0, 0, 0, 0xaa, 0x42, 0, 0, 0x80, 0x41, 1, 0, 0, 0, 0,
+        3, 0, 0,
+    ];
+    let mut dodt = Vec::new();
+    for f in [12.0f32, 24.0, 8.0, 20.0, 32.0, 500.0, 1.0] {
+        dodt.extend(f.to_le_bytes());
+    }
+    dodt.extend([4, 0x72, 0x7f, 0, 0xff, 0xff, 0xff, 0]);
+    let b = rec(
+        b"IPCT",
+        &[
+            sub(b"EDID", &zs("WPNBlade1HandVsFleshImpact")),
+            sub(
+                b"MODL",
+                &zs("Effects\\ImpactEffects\\BloodSprayImpact01.nif"),
+            ),
+            sub(b"DATA", &data),
+            sub(b"DODT", &dodt),
+            sub(b"DNAM", &u32s(&[0x1F827])),
+            sub(b"ENAM", &u32s(&[0x1F828])),
+            sub(b"SNAM", &u32s(&[0x3C74D])),
+            sub(b"NAM2", &u32s(&[0x99])),
+        ],
+    );
+    let i = Ipct::decode(b, false).unwrap();
+    assert_eq!(
+        i.model.as_deref(),
+        Some("Effects\\ImpactEffects\\BloodSprayImpact01.nif")
+    );
+    let d = i.data.unwrap();
+    assert!((d.duration - 0.11).abs() < 1e-6);
+    assert_eq!(d.orientation, ImpactOrientation::ProjectileReflection);
+    assert_eq!((d.angle_threshold, d.placement_radius), (85.0, 16.0));
+    assert_eq!((d.sound_level, d.flags, d.result), (1, 0, 3));
+    let decal = i.decal.unwrap();
+    assert_eq!(
+        (
+            decal.min_width,
+            decal.max_width,
+            decal.min_height,
+            decal.max_height
+        ),
+        (12.0, 24.0, 8.0, 20.0)
+    );
+    assert_eq!((decal.depth, decal.shininess), (32.0, 500.0));
+    assert_eq!((decal.parallax_passes, decal.flags), (4, 0x72));
+    assert_eq!(decal.color, [0xff, 0xff, 0xff, 0]);
+    assert_eq!(i.texture_set, Some(FormRef(0x1F827)));
+    assert_eq!(i.secondary_texture_set, Some(FormRef(0x1F828)));
+    assert_eq!(i.sound, Some(FormRef(0x3C74D)));
+    assert_eq!(i.hazard, Some(FormRef(0x99)));
+    assert!(i.has_decal());
+    round_trips(&i, b);
+
+    // "No decal data" (a spark on metal): none, whatever the texture set.
+    let mut quiet = data;
+    quiet[20] = IPCT_NO_DECAL_DATA;
+    let b = rec(
+        b"IPCT",
+        &[sub(b"DATA", &quiet), sub(b"DNAM", &u32s(&[0x1F827]))],
+    );
+    assert!(!Ipct::decode(b, false).unwrap().has_decal());
+    // Wrong sizes are errors, not guesses.
+    for (sig, len) in [(b"DATA", 23), (b"DODT", 35)] {
+        let b = rec(b"IPCT", &[sub(sig, &vec![0; len])]);
+        assert!(Ipct::decode(b, false).is_err(), "{len}");
+    }
+}
+
 #[test]
 fn cell_wrld_and_arma_sound_fields() {
     let b = rec(

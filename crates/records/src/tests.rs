@@ -117,6 +117,40 @@ fn weap_core_fields_and_unknown_kept() {
     assert_eq!(w.subrecords_raw(), b.data());
 }
 
+/// The iron sword's and the steel shield's impact fields: what their
+/// blows and bashes do, and what a blow on them is when they block.
+#[test]
+fn weapon_and_shield_impact_fields() {
+    let w = rec(
+        b"WEAP",
+        0x12EB7,
+        &[
+            sub(b"BIDS", &0x183FFu32.to_le_bytes()),
+            sub(b"BAMT", &0x774C2u32.to_le_bytes()),
+            sub(b"INAM", &0x13CACu32.to_le_bytes()),
+        ],
+    );
+    let b = body(&w);
+    let w = Weap::decode(&b, false).unwrap();
+    assert_eq!(w.impacts, Some(FormRef(0x13CAC)));
+    assert_eq!(w.bash_impacts, Some(FormRef(0x183FF)));
+    assert_eq!(w.block_material, Some(FormRef(0x774C2)));
+    assert_eq!(w.subrecords_raw(), b.data());
+    let a = rec(
+        b"ARMO",
+        0x13955,
+        &[
+            sub(b"BIDS", &0x1BA9Du32.to_le_bytes()),
+            sub(b"BAMT", &0x16978u32.to_le_bytes()),
+        ],
+    );
+    let b = body(&a);
+    let a = Armo::decode(&b, false).unwrap();
+    assert_eq!(a.bash_impacts, Some(FormRef(0x1BA9D)));
+    assert_eq!(a.block_material, Some(FormRef(0x16978)));
+    assert_eq!(a.subrecords_raw(), b.data());
+}
+
 #[test]
 fn ksiz_disagreeing_with_kwda_round_trips() {
     let bytes = rec(
@@ -931,4 +965,44 @@ fn placed_references_keep_their_emittance() {
     assert_eq!(r.0.emittance, Some(FormRef(0x8277b)));
     let none = rec(b"REFR", 5, &[sub(b"NAME", &le(&[0x55]))]);
     assert_eq!(Refr::decode(&body(&none), false).unwrap().0.emittance, None);
+}
+
+/// A Dark Elf corpse's ragdoll pose (00002FB40), its first two bodies:
+/// the root (pelvis) at the reference and the left thigh hung from it.
+#[test]
+fn achr_reads_its_ragdoll_pose() {
+    let entry = |part: u8, pos: [f32; 3], rot: [f32; 3]| {
+        let mut e = vec![part, 0, 0, 0];
+        for v in pos.iter().chain(&rot) {
+            e.extend(v.to_le_bytes());
+        }
+        e
+    };
+    let mut xrgd = entry(2, [0.0; 3], [1.332, -0.038, 0.094]);
+    xrgd.extend(entry(8, [-6.654, 0.01, -0.005], [2.887, -0.165, -3.032]));
+    let bytes = rec(
+        b"ACHR",
+        0x2fb40,
+        &[sub(b"NAME", &le(&[0x1a768])), sub(b"XRGD", &xrgd)],
+    );
+    let b = body(&bytes);
+    let a = Achr::decode(&b, false).unwrap();
+    assert_eq!(a.subrecords_raw(), b.data());
+    let bones = &a.0.ragdoll;
+    assert_eq!(bones.len(), 2);
+    assert_eq!(bones[0].part, 2);
+    assert_eq!(bones[0].rotation, [1.332, -0.038, 0.094]);
+    assert_eq!(bones[1].part, 8);
+    assert_eq!(bones[1].position, [-6.654, 0.01, -0.005]);
+    // Only whole entries.
+    let bad = rec(b"ACHR", 1, &[sub(b"XRGD", &xrgd[..30])]);
+    assert!(Achr::decode(&body(&bad), false).is_err());
+    let none = rec(b"ACHR", 2, &[sub(b"NAME", &le(&[0x55]))]);
+    assert!(
+        Achr::decode(&body(&none), false)
+            .unwrap()
+            .0
+            .ragdoll
+            .is_empty()
+    );
 }
