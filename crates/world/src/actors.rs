@@ -891,6 +891,11 @@ pub const FIRST_PERSON_SKELETON: &str = "meshes/actors/character/_1stperson/skel
 /// The first person behavior project.
 pub const FIRST_PERSON_BEHAVIOR: &str = "meshes/actors/character/_1stperson/firstperson.hkx";
 
+/// Biped slots whose worn addons draw their third-person model in first
+/// person when they have no first-person one: the hands (33), the
+/// forearms (34), a ring (36) and the shield (39).
+pub const FIRST_PERSON_FALLBACK_SLOTS: u32 = (1 << 3) | (1 << 4) | (1 << 6) | (1 << 9);
+
 /// How an appearance is assembled beyond its records.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppearanceOptions {
@@ -899,7 +904,10 @@ pub struct AppearanceOptions {
     pub worn: Option<Vec<GlobalFormId>>,
     /// The first person view model: the [`FIRST_PERSON_SKELETON`] and
     /// [`FIRST_PERSON_BEHAVIOR`], each addon's first-person model
-    /// (`MOD4`/`MOD5`; addons without one are not drawn), no head.
+    /// (`MOD4`/`MOD5`), no head. A worn addon without one on the
+    /// [`FIRST_PERSON_FALLBACK_SLOTS`] (vanilla gauntlets, rings and
+    /// shields have none) wears its third-person model; any other addon
+    /// without one is not drawn. TODO(unverified): that fallback.
     pub first_person: bool,
 }
 
@@ -1007,8 +1015,15 @@ pub fn resolve_appearance_with(
     let mut parts = Vec::new();
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
         // A female with no model of her own wears the male one, and its
-        // alternate textures.
-        let models = if first_person {
+        // alternate textures. In first person a worn addon without a
+        // first-person model wears its third-person one when it is on
+        // the hands, forearms, a ring or the shield
+        // ([`FIRST_PERSON_FALLBACK_SLOTS`]); otherwise (a helmet, boots,
+        // the skin) it is not drawn.
+        let own_first = a.first_person.iter().any(Option::is_some);
+        let fallback =
+            kind == PartKind::Worn && a.slots != 0 && a.slots & !FIRST_PERSON_FALLBACK_SLOTS == 0;
+        let models = if first_person && (own_first || !fallback) {
             &a.first_person
         } else {
             &a.models

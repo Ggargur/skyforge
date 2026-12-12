@@ -1542,11 +1542,15 @@ fn a_worn_list_replaces_the_outfit_and_hides_its_slots() {
 fn first_person_draws_the_addons_first_person_models_without_a_head() {
     let mut db = world();
     armor(&mut db, 0x200, slot(33), "gauntlets", 500, 10);
-    if let Some(Form::Addon(a)) = db.0.get_mut(&FEET_AA) {
-        a.first_person = [None, None];
+    armor(&mut db, 0x210, slot(31), "helmet", 500, 10);
+    armor(&mut db, 0x220, slot(36), "ring", 500, 10);
+    for aa in [FEET_AA, id(0x211), id(0x221)] {
+        if let Some(Form::Addon(a)) = db.0.get_mut(&aa) {
+            a.first_person = [None, None];
+        }
     }
     let opts = AppearanceOptions {
-        worn: Some(vec![id(0x200)]),
+        worn: Some(vec![id(0x200), id(0x210), id(0x220)]),
         first_person: true,
     };
     let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
@@ -1554,11 +1558,17 @@ fn first_person_draws_the_addons_first_person_models_without_a_head() {
     assert_eq!(a.behavior.as_deref(), Some(FIRST_PERSON_BEHAVIOR));
     assert_eq!(
         models(&a),
-        ["meshes/1stgauntlets_1.nif", "meshes/1stbody_1.nif"],
-        "the gauntlets cover the hands, the feet have no first-person model"
+        [
+            "meshes/1stgauntlets_1.nif",
+            "meshes/ring_1.nif",
+            "meshes/1stbody_1.nif"
+        ],
+        "the gauntlets cover the hands; a ring without a first-person model \
+         wears its third-person one, the helmet and the skin's feet are not \
+         drawn"
     );
     assert!(a.parts.iter().all(|p| p.kind != PartKind::Head));
-    assert_eq!(a.parts[1].hidden_slots, slot(33));
+    assert_eq!(a.parts[2].hidden_slots, slot(31) | slot(33) | slot(36));
     // A female with no first-person model of her own wears the male one.
     set_npc(&mut db, |n| n.female = true);
     let a = resolve_appearance_with(&db, id(0x100), 0, &opts).unwrap();
