@@ -304,6 +304,8 @@ pub(crate) struct State {
     pub(crate) inventories: crate::inventory::Inventories,
     /// Spells and the effects on actors (`magic.rs`).
     pub(crate) magic: crate::magic::MagicData,
+    /// Words of power, voice slots and recovery (`shouts.rs`).
+    pub(crate) shouts: crate::shouts::ShoutData,
     /// Perk records and what the actors' perks come to (`perks.rs`).
     pub(crate) perks: crate::perks::PerkData,
     /// Bounties, crimes, and who sneaks and detects whom (`crime.rs`).
@@ -379,6 +381,7 @@ impl State {
             flipped: Vec::new(),
             inventories: Default::default(),
             magic: Default::default(),
+            shouts: Default::default(),
             perks: Default::default(),
             crime: Default::default(),
             barter: Default::default(),

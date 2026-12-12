@@ -38,7 +38,16 @@ pub const SPARKS_EFFECT: u32 = 0x181E;
 pub const ABSORB_EFFECT: u32 = 0x181F;
 pub const FROST_EFFECT: u32 = 0x1820;
 pub const GIANTS_ONLY_EFFECT: u32 = 0x1821;
+/// Unrelenting Force's stagger: aimed, fired and forgotten, as a cone.
+pub const PUSH_EFFECT: u32 = 0x1822;
+/// A ward: accumulates `WardPower` while held.
+pub const WARD_EFFECT: u32 = 0x1823;
+/// Summons [`ATRONACH`].
+pub const SUMMON_EFFECT: u32 = 0x1824;
 pub const KEYWORD: u32 = 0x1828;
+/// `WardPower`.
+pub const AV_WARD_POWER: i32 = 63;
+pub const AV_CONJURATION: i32 = 19;
 
 // Spells.
 /// Concentration, aimed: 8 fire damage a second, 14 magicka a second.
@@ -93,6 +102,28 @@ pub const STEADFAST: u32 = 0x1857;
 pub const LAST_STAND: u32 = 0x1858;
 /// A flame-type projectile's spell, like [`FLAMES`] with a short range.
 pub const FLAMES_PROJECTILE: u32 = 0x1891;
+/// Unrelenting Force's three spells (voice, `SPIT` type 11): stagger
+/// 0.75, 1.25 and 1.5 as Skyrim.esm has them.
+pub const PUSH_1: u32 = 0x1859;
+pub const PUSH_2: u32 = 0x185A;
+pub const PUSH_3: u32 = 0x185B;
+/// A lesser ward: 40 points, concentration on self.
+pub const LESSER_WARD: u32 = 0x185C;
+pub const WARD_STRENGTH: f32 = 40.0;
+/// Conjure Flame Atronach: 60 seconds, at the aimed spot.
+pub const CONJURE_ATRONACH: u32 = 0x185D;
+pub const SUMMON_SECONDS: u32 = 60;
+/// The words Fus, Ro, Dah.
+pub const WORD_FUS: u32 = 0x18A0;
+pub const WORD_RO: u32 = 0x18A1;
+pub const WORD_DAH: u32 = 0x18A2;
+/// Unrelenting Force: its words, spells and recovery times (15, 20, 45).
+pub const UNRELENTING_FORCE: u32 = 0x18A8;
+pub const RECOVERY: [f32; 3] = [15.0, 20.0, 45.0];
+/// The atronach a summon brings.
+pub const ATRONACH: u32 = 0x18B0;
+pub const PUSH_PROJECTILE: u32 = 0x1893;
+pub const PUSH_RANGE: f32 = 1800.0;
 
 // Enchantments, a scroll, potions.
 /// A weapon's: 10 fire damage on a hit, 10 charge a hit.
@@ -463,6 +494,27 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
                 1,
             )
         }),
+        mgef(&Effect {
+            projectile: PUSH_PROJECTILE,
+            delivery: 2,
+            ..plain(PUSH_EFFECT, "VoiceUnrelentingForceEffect", HOSTILE, 33, -1, -1)
+        }),
+        mgef(&Effect {
+            casting: 2,
+            ..plain(
+                WARD_EFFECT,
+                "WardConcSelf",
+                RECOVER,
+                32,
+                AV_WARD_POWER,
+                AV_RESTORATION,
+            )
+        }),
+        mgef(&Effect {
+            associated: ATRONACH,
+            delivery: 4,
+            ..plain(SUMMON_EFFECT, "SummonFlameAtronach", 0, 18, -1, AV_CONJURATION)
+        }),
     ]
     .concat();
     let spit = |casting, delivery| Spit {
@@ -665,6 +717,45 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             },
             &[effect(FIRE_EFFECT, 8.0, 0, 1, &[])],
         ),
+        spel(
+            PUSH_1,
+            "VoiceUnrelentingForce1",
+            Spit {
+                kind: 11,
+                ..spit(1, 2)
+            },
+            &[effect(PUSH_EFFECT, 0.75, 0, 0, &[])],
+        ),
+        spel(
+            PUSH_2,
+            "VoiceUnrelentingForce2",
+            Spit {
+                kind: 11,
+                ..spit(1, 2)
+            },
+            &[effect(PUSH_EFFECT, 1.25, 0, 0, &[])],
+        ),
+        spel(
+            PUSH_3,
+            "VoiceUnrelentingForce3",
+            Spit {
+                kind: 11,
+                ..spit(1, 2)
+            },
+            &[effect(PUSH_EFFECT, 1.5, 0, 0, &[])],
+        ),
+        spel(
+            LESSER_WARD,
+            "WardLesser",
+            spit(2, 0),
+            &[effect(WARD_EFFECT, WARD_STRENGTH, 0, 0, &[])],
+        ),
+        spel(
+            CONJURE_ATRONACH,
+            "ConjureFlameAtronach",
+            spit(1, 4),
+            &[effect(SUMMON_EFFECT, 0.0, 0, SUMMON_SECONDS, &[])],
+        ),
     ]
     .concat();
     let enchantments = [
@@ -726,8 +817,42 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             800.0,
             FLAME_RANGE,
         ),
+        proj(
+            PUSH_PROJECTILE,
+            "VoicePushProjectile",
+            0x10,
+            2000.0,
+            PUSH_RANGE,
+        ),
     ]
     .concat();
+    let words = [
+        (WORD_FUS, "WordFus"),
+        (WORD_RO, "WordRo"),
+        (WORD_DAH, "WordDah"),
+    ]
+    .iter()
+    .flat_map(|&(id, edid)| record(b"WOOP", 0, id, &sub(b"EDID", &zstr(edid))))
+    .collect::<Vec<u8>>();
+    let shout = {
+        let mut body = sub(b"EDID", &zstr("UnrelentingForceShout"));
+        for (i, (word, spell)) in [(WORD_FUS, PUSH_1), (WORD_RO, PUSH_2), (WORD_DAH, PUSH_3)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut d = word.to_le_bytes().to_vec();
+            d.extend(spell.to_le_bytes());
+            d.extend(RECOVERY[i].to_le_bytes());
+            body.extend(sub(b"SNAM", &d));
+        }
+        record(b"SHOU", 0, UNRELENTING_FORCE, &body)
+    };
+    let atronach = record(
+        b"NPC_",
+        0,
+        ATRONACH,
+        &sub(b"EDID", &zstr("SummonFlameAtronach")),
+    );
     let mut f = Vec::new();
     f.extend(group(
         *b"KYWD",
@@ -740,6 +865,9 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
     f.extend(group(*b"SCRL", 0, &scroll));
     f.extend(group(*b"ALCH", 0, &potions));
     f.extend(group(*b"PROJ", 0, &projectiles));
+    f.extend(group(*b"WOOP", 0, &words));
+    f.extend(group(*b"SHOU", 0, &shout));
+    f.extend(group(*b"NPC_", 0, &atronach));
     f
 }
 

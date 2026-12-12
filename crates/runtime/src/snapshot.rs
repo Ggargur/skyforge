@@ -247,6 +247,8 @@ pub struct RuntimeSnapshot {
     pub items: ItemsSnapshot,
     /// The effects on actors, spells in hands, weapon charges.
     pub magic: crate::magic::MagicSnapshot,
+    /// Words of power, voice slots and recovery.
+    pub shouts: crate::shouts::ShoutSnapshot,
     /// The player's bounties and the crimes behind them.
     pub crime: crate::crime::CrimeSnapshot,
     /// Vendor chests' fill days and the player's skill experience.
@@ -441,6 +443,7 @@ impl Runtime {
             weather,
             inventories,
             magic,
+            shouts,
             // Records, and what is worked out from the actors' perks
             // (the perks themselves are saved with the actors).
             perks: _,
@@ -457,6 +460,7 @@ impl Runtime {
         let pickpocket = pickpocket.snapshot();
         let books = books.snapshot();
         let magic = magic.snapshot();
+        let shouts = shouts.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
             by_holder,
@@ -753,6 +757,7 @@ impl Runtime {
             inventories,
             items,
             magic,
+            shouts,
             crime,
             barter,
             lockpicking,
@@ -1042,6 +1047,7 @@ impl Runtime {
             .collect();
 
         st.restore_magic(&snap.magic);
+        st.restore_shouts(&snap.shouts);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);
         st.lockpicking.restore(&snap.lockpicking);

@@ -361,6 +361,7 @@ pub mod quest;
 mod runtime;
 mod runtime_items;
 pub mod scripts;
+pub mod shouts;
 pub mod smithing;
 mod snapshot;
 mod sound;

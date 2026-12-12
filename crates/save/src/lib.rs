@@ -49,7 +49,8 @@
 //!   - `INVT`: inventories: the player's items and what it has equipped,
 //!     and items the game gave other references;
 //!   - `MAGI`: the effects on actors, spells in hands, weapon charges and
-//!     poisons;
+//!     poisons, and (version 2) the words of power learned and unlocked,
+//!     the shouts in voice slots and the voices recovering;
 //!   - `CRIM`: the player's bounty with each faction, the crimes behind
 //!     it with their witnesses, whose arrest it resists and whom it
 //!     attacked first;
@@ -146,7 +147,7 @@ const AVAL_VERSION: u32 = 1;
 const DLOG_VERSION: u32 = 1;
 const SKY_VERSION: u32 = 1;
 const INVT_VERSION: u32 = 3;
-const MAGI_VERSION: u32 = 1;
+const MAGI_VERSION: u32 = 2;
 const CRIM_VERSION: u32 = 1;
 const BRTR_VERSION: u32 = 1;
 const THIF_VERSION: u32 = 1;
