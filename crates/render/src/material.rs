@@ -666,6 +666,7 @@ impl Material {
             material_flags::FACE_DETAIL,
         );
         set(self.is_blended(), material_flags::BLENDED);
+        set(self.decal, material_flags::DECAL);
         let env = self.env_map();
         set(env.is_some(), material_flags::ENV_MAP);
         set(
@@ -750,6 +751,10 @@ pub mod material_flags {
     /// The height map is ray-marched (`ParallaxOcc`), `parallax.y` steps
     /// at most.
     pub const PARALLAX_OCCLUSION: u32 = 1048576;
+    /// A decal (`Decal` or `Dynamic_Decal`): its alpha is a mask laid over
+    /// the surface under it, tested as the file has it at every distance
+    /// (no [`ALPHA_MIP_SCALE`](super::ALPHA_MIP_SCALE) raise).
+    pub const DECAL: u32 = 2097152;
 }
 
 /// How a surface's height map moves its texture coordinates.
@@ -1401,6 +1406,52 @@ mod tests {
 
         let blended = Material::from_lighting(&lighting(0, 0), None, Some(&alpha(0x12ed, 0)));
         assert_ne!(blended.uniform(G).flags[0] & material_flags::BLENDED, 0);
+    }
+
+    /// How the landscape shapes around a vanilla tundra rock pile and
+    /// stream bend draw (#107, #111), by their flags and alpha property:
+    ///
+    /// - skirt layers (`RockPileM01Tundra:2` `FieldGrass01`,
+    ///   `TundraStreamBend01:0` `Dirt02`; f1 0x82400309, f2 0x8021, no
+    ///   alpha property): opaque, no depth bias, the alpha ignored;
+    /// - roads (`RoadStraight02:0` `Road01`; f1 0x82400101): opaque;
+    /// - skirt decals (`TundraRockDecal`, `DirtDecal`, `RocksDecal`; f1
+    ///   0x8e400309, f2 0x8028, alpha 0x12EC): alpha tested on texture
+    ///   alpha times vertex alpha against their threshold, depth biased,
+    ///   and the mask is not raised at distance;
+    /// - a decal set up for blending (the modding guides' "Enable Blending
+    ///   on, Enable Testing off", 0x00ED) blends.
+    #[test]
+    fn landscape_skirts_roads_and_decals_select_their_draw() {
+        let skirt = Material::from_lighting(&lighting(0x8240_0309, 0x8021), None, None);
+        let road = Material::from_lighting(&lighting(0x8240_0101, 0x8021), None, None);
+        for m in [&skirt, &road] {
+            let k = m.pipeline_key();
+            assert!(!k.decal && k.blend.is_none() && k.depth_write && k.depth_test);
+            let u = m.uniform(G);
+            assert_eq!(u.flags[0] & material_flags::DECAL, 0);
+            assert_eq!(u.flags[1], AlphaCompare::Always as u32);
+        }
+        let decal = Material::from_lighting(
+            &lighting(0x8e40_0309, 0x8028),
+            None,
+            Some(&alpha(0x12ec, 28)),
+        );
+        let k = decal.pipeline_key();
+        assert!(k.decal && k.blend.is_none() && k.depth_test && !k.depth_write);
+        let u = decal.uniform(G);
+        assert_ne!(u.flags[0] & material_flags::DECAL, 0);
+        assert_ne!(u.flags[0] & material_flags::VERTEX_ALPHA, 0);
+        assert_eq!(u.flags[1], AlphaCompare::Greater as u32);
+        assert!((u.params[2] - 28.0 / 255.0).abs() < 1e-6);
+
+        let blended_decal = Material::from_lighting(
+            &lighting(0x8e40_0309, 0x8028),
+            None,
+            Some(&alpha(0x00ed, 0)),
+        );
+        assert!(blended_decal.is_blended() && blended_decal.pipeline_key().decal);
+        assert!(blended_decal.alpha.test.is_none());
     }
 
     #[test]

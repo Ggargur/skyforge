@@ -57,14 +57,31 @@ pub struct SunFrame {
 }
 
 /// Everything the sky pass needs for one frame.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SkyFrame {
     pub upper: Vec3,
     pub lower: Vec3,
     pub horizon: Vec3,
     pub stars: Vec3,
+    /// The weather's water multiplier (`WTHR` `NAM0` slot 14), tinting
+    /// the water's colours; white leaves them as authored.
+    pub water_multiplier: Vec3,
     pub clouds: Vec<CloudFrame>,
     pub sun: Option<SunFrame>,
+}
+
+impl Default for SkyFrame {
+    fn default() -> Self {
+        SkyFrame {
+            upper: Vec3::ZERO,
+            lower: Vec3::ZERO,
+            horizon: Vec3::ZERO,
+            stars: Vec3::ZERO,
+            water_multiplier: Vec3::ONE,
+            clouds: Vec::new(),
+            sun: None,
+        }
+    }
 }
 
 /// Shader kind codes, mirrored by `sky.wgsl`.

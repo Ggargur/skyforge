@@ -225,6 +225,7 @@ pub fn sky_frame(s: &SkyState, climate: &Climate, game_seconds: f64) -> SkyFrame
         lower: vec3(s.sky_lower),
         horizon: vec3(s.horizon),
         stars: vec3(s.stars),
+        water_multiplier: vec3(s.water_multiplier),
         clouds: s
             .clouds
             .iter()

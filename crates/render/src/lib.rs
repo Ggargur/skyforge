@@ -41,7 +41,7 @@ pub use pick::PickMesh;
 pub use precipitation::PrecipitationFrame;
 pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};
-pub use water::{WaterLayer, WaterPlane, WaterStyle};
+pub use water::{DepthProperties, SkyColors, WaterColors, WaterLayer, WaterPlane, WaterStyle};
 pub mod gpu;
 pub use gpu::{
     Gpu, GrassId, GrassStats, LodId, LodStats, Offscreen, Renderer, TerrainId, TreeLodId, WaterId,

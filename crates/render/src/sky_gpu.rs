@@ -294,6 +294,7 @@ impl Renderer {
             horizon: f.horizon,
             upper: f.upper,
             lower: f.lower,
+            water_multiplier: f.water_multiplier,
         })
     }
 
