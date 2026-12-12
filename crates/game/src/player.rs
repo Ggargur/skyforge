@@ -76,8 +76,12 @@ pub enum Act {
     Stop,
     /// Jump (Space).
     Jump,
-    /// Switch between first and third person (V).
+    /// Switch between first and third person (F).
     View,
+    /// Press the shout key (Z: the shout in the voice slot).
+    Shout,
+    /// Let it go.
+    ShoutRelease,
 }
 
 impl std::str::FromStr for Act {
@@ -113,11 +117,13 @@ impl std::str::FromStr for Act {
             "stop" => Act::Stop,
             "jump" => Act::Jump,
             "view" => Act::View,
+            "shout" => Act::Shout,
+            "shoutrelease" => Act::ShoutRelease,
             _ => {
                 return Err(format!(
                     "`{s}`: not one of attack, power, left, dual, dualpower, block, unblock, draw, loose, weapon, face, \
                      provoke, meet, torch, cast, release, castleft, releaseleft, spell, sneak, \
-                     behind, ready, walk, forward, sprint, stop, jump, view"
+                     behind, ready, walk, forward, sprint, stop, jump, view, shout, shoutrelease"
                 ));
             }
         })
@@ -173,11 +179,11 @@ pub fn parse_give(s: &str) -> Result<(String, u32), String> {
 }
 
 /// The weapon, armor, ammunition, other item (`MISC`), ingredient,
-/// soul gem or potion with this editor id (case-insensitive). Reads the
+/// soul gem, potion or scroll with this editor id (case-insensitive). Reads the
 /// records of those types: for the start of a run, not a frame.
 pub fn find_item(world: &World<'_>, edid: &str) -> Option<GlobalFormId> {
     [
-        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH",
+        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH", *b"SCRL",
     ]
     .into_iter()
     .find_map(|sig| {

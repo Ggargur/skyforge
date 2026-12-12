@@ -11,6 +11,7 @@
 //! | `hkaAnimationContainer` | `skeletons` 16, `animations` 32, `bindings` 48, `attachments` 64, `skins` 80 |
 //! | `hkaSkeleton` | `name` 16, `parentIndices` 24 (`i16`), `bones` 40 (name pointer, `lockTranslation`: 16 bytes), `referencePose` 56 (`hkQsTransform`, 48 bytes), `referenceFloats` 72, `floatSlots` 88, `localFrames` 104 |
 //! | `hkaAnimation` | `type` 16, `duration` 20, `numberOfTransformTracks` 24, `numberOfFloatTracks` 28, `extractedMotion` 32, `annotationTracks` 40 |
+//! | `hkaAnnotationTrack` (24 bytes) | `trackName` 0, `annotations` 8 (`time` f32, `text` pointer at 8: 16 bytes each) |
 //! | `hkaSplineCompressedAnimation` | `numFrames` 56, `numBlocks` 60, `maxFramesPerBlock` 64, `maskAndQuantizationSize` 68, `blockDuration` 72, `blockInverseDuration` 76, `frameDuration` 80, `blockOffsets` 88, `floatBlockOffsets` 104, `transformOffsets` 120, `floatOffsets` 136, `data` 152, `endian` 168 |
 //! | `hkaInterleavedUncompressedAnimation` | `transforms` 56, `floats` 72 |
 //! | `hkaAnimationBinding` | `originalSkeletonName` 16, `animation` 24, `transformTrackToBoneIndices` 32 (`i16`), `floatTrackToFloatSlotIndices` 48, `blendHint` 64 |
@@ -64,13 +65,27 @@ impl Skeleton {
         tracks: &mut Vec<QsTransform>,
         out: &mut Vec<QsTransform>,
     ) {
+        self.pose_with(anim, &|track| binding.bone(track), t, tracks, out);
+    }
+
+    /// [`Skeleton::pose`] with the bone each track drives given by
+    /// `bone` (a paired animation's tracks are bound by name, see
+    /// [`crate::paired::track_bones`]).
+    pub fn pose_with(
+        &self,
+        anim: &Animation,
+        bone: &dyn Fn(usize) -> Option<usize>,
+        t: f32,
+        tracks: &mut Vec<QsTransform>,
+        out: &mut Vec<QsTransform>,
+    ) {
         out.clear();
         out.extend_from_slice(&self.reference_pose);
         tracks.clear();
         tracks.resize(anim.transform_tracks, QsTransform::IDENTITY);
         anim.sample(t, tracks);
         for (track, q) in tracks.iter().enumerate() {
-            let Some(bone) = binding.bone(track) else {
+            let Some(bone) = bone(track) else {
                 continue;
             };
             let (Some(o), Some(b)) = (out.get_mut(bone), self.bones.get(bone)) else {
@@ -121,6 +136,15 @@ pub enum AnimationData {
     },
 }
 
+/// One `hkaAnnotationTrack`: the name of the bone a transform track
+/// drives (the vanilla files name every track) and its timed texts.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnnotationTrack {
+    pub name: String,
+    /// `(seconds, text)`.
+    pub annotations: Vec<(f32, String)>,
+}
+
 /// An animation: per-track local transforms over time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Animation {
@@ -128,6 +152,19 @@ pub struct Animation {
     pub transform_tracks: usize,
     pub float_tracks: usize,
     pub data: AnimationData,
+    /// One per track when the file names them (empty otherwise).
+    pub annotation_tracks: Vec<AnnotationTrack>,
+}
+
+impl Animation {
+    /// The transform track named `name` (case-insensitive), from the
+    /// annotation tracks.
+    pub fn track(&self, name: &str) -> Option<usize> {
+        self.annotation_tracks
+            .iter()
+            .take(self.transform_tracks)
+            .position(|t| t.name.eq_ignore_ascii_case(name))
+    }
 }
 
 impl Animation {
@@ -340,7 +377,40 @@ fn read_animation(
         transform_tracks,
         float_tracks,
         data,
+        annotation_tracks: read_annotations(pf, field(at, 40)?)?,
     })
+}
+
+/// Upper bound on the annotations of one track.
+const MAX_ANNOTATIONS: u32 = 4096;
+
+fn read_annotations(pf: &Packfile<'_>, at: u32) -> Result<Vec<AnnotationTrack>> {
+    let (start, n) = pf.array(at, 24, "annotationTracks")?;
+    if n as usize > MAX_TRACKS {
+        return Err(HkxError::Animation(format!("{n} annotation tracks")));
+    }
+    (0..n)
+        .map(|i| {
+            let t = field(start, 24 * i)?;
+            let (astart, na) = pf.array(field(t, 8)?, 16, "annotations")?;
+            if na > MAX_ANNOTATIONS {
+                return Err(HkxError::Animation(format!("{na} annotations")));
+            }
+            let annotations = (0..na)
+                .map(|j| {
+                    let a = field(astart, 16 * j)?;
+                    Ok((
+                        pf.f32(a, "annotation")?,
+                        pf.string(field(a, 8)?).unwrap_or_default(),
+                    ))
+                })
+                .collect::<Result<_>>()?;
+            Ok(AnnotationTrack {
+                name: pf.string(t).unwrap_or_default(),
+                annotations,
+            })
+        })
+        .collect()
 }
 
 fn read_binding(pf: &Packfile<'_>, at: u32, animations: &[u32]) -> Result<Binding> {

@@ -305,6 +305,7 @@ fn drawn_actor() -> CellRef {
             },
             actor: Some(Arc::new(ActorRecipe::default())),
             emittance: None,
+            alternate: None,
         }),
         light: None,
         enable_parent: None,
@@ -1043,6 +1044,7 @@ fn records_dead_innkeeper() -> CellReader {
                     ranged: None,
                     left: None,
                     armor: Vec::new(),
+                    decapitation: None,
                 }),
                 transform: Transform {
                     position: BAR.to_array(),

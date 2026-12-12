@@ -261,8 +261,21 @@ pub struct Mgef<'a> {
     pub description: Option<LString<'a>>,
     /// The conditions its target has to meet.
     pub conditions: Vec<Condition<'a>>,
+    /// `SNDD`: its sounds, by [`sound_type`], each an `SNDR`.
+    pub sounds: Vec<(u32, FormRef)>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
+}
+
+/// What an `MGEF` sound (`SNDD`) is played for.
+pub mod sound_type {
+    pub const SHEATHE_DRAW: u32 = 0;
+    pub const CHARGE: u32 = 1;
+    pub const READY: u32 = 2;
+    pub const RELEASE: u32 = 3;
+    /// A concentration spell's loop while it is cast.
+    pub const CAST_LOOP: u32 = 4;
+    pub const ON_HIT: u32 = 5;
 }
 
 impl<'a> RecordView<'a> for Mgef<'a> {
@@ -278,6 +291,18 @@ impl<'a> RecordView<'a> for Mgef<'a> {
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DATA" => v.data = Some(MagicEffectData::decode(d)?),
                 b"DNAM" => v.description = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"SNDD" => {
+                    if d.len() % 8 != 0 {
+                        return Err(ErrorKind::BadSize {
+                            allowed: &[8, 16, 24, 32, 40, 48],
+                            actual: d.len(),
+                        });
+                    }
+                    let mut c = Cursor::new(d);
+                    while c.remaining() > 0 {
+                        v.sounds.push((c.u32()?, c.form()?));
+                    }
+                }
                 _ => return condition_field(&mut v.conditions, sig, d),
             }
             Ok(true)

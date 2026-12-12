@@ -1076,9 +1076,14 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
     assert!(a.driver.combat.gear(player).expect("gear").left.is_none());
 }
 
-/// A killmove tree as vanilla's: under the right attack, a paired idle
-/// for a blow that kills the last enemy.
+/// A killmove tree as vanilla's: under the right attack (and its power
+/// attack), a paired idle for a blow that kills the last enemy.
 fn killmove_tree() -> sky_game::idles::IdleTree {
+    killmove_tree_of("KillMoveShortB", "pa_KillMoveShortB")
+}
+
+/// [`killmove_tree`] with the idle `edid` playing `event`.
+fn killmove_tree_of(edid: &str, event: &str) -> sky_game::idles::IdleTree {
     use sky_conditions::{Against, Cond, Param};
     use sky_records::condition::{Operator, RunOn};
     let cond = |function: u16, on_target: bool| Cond {
@@ -1100,15 +1105,19 @@ fn killmove_tree() -> sky_game::idles::IdleTree {
     let action = GlobalFormId::new(0, 0x13005);
     let node = sky_game::idles::IdleNode {
         id: GlobalFormId::new(0, 0x9001),
-        edid: "KillMoveShortB".into(),
-        event: "pa_KillMoveShortB".into(),
+        edid: edid.into(),
+        event: event.into(),
         behavior: String::new(),
         // ShouldAttackKill, IsLastHostileActor on the target.
         conditions: vec![cond(678, false), cond(674, true)],
     };
     sky_game::idles::IdleTree::from_nodes(
         vec![(node, action, None)],
-        [("ActionRightAttack".to_owned(), action)].into(),
+        [
+            ("ActionRightAttack".to_owned(), action),
+            ("ActionRightPowerAttack".to_owned(), action),
+        ]
+        .into(),
     )
 }
 
@@ -1163,4 +1172,223 @@ fn an_essential_actor_gets_no_killmove() {
     assert!(a.driver.combat.take_player_paired().is_empty());
     assert!(a.driver.combat.killmoves().is_empty());
     assert!(!a.rt.is_dead(npc));
+}
+
+/// The player is a killmove's victim too: an NPC's blow that would kill
+/// it plays the pair, the host is told where to hold the player (in
+/// front of the killer, facing it), and the player dies when the pair
+/// ends.
+#[test]
+fn an_npc_killmove_holds_the_player_and_kills_it_at_the_end() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    let k = a.driver.combat.killmoves().first().expect("a pair").clone();
+    assert_eq!((k.attacker, k.victim), (a.npc, player));
+    assert!(a.driver.combat.is_victim(player));
+    assert!(!a.rt.is_dead(player), "not before the pair ends");
+    a.tick();
+    let (at, yaw) = a.driver.combat.player_held().expect("held");
+    let killer = a.driver.ai.actor(a.npc).expect("running");
+    // The fallback pairing: 70 units ahead of the killer, facing it.
+    let ahead = glam::Vec2::from_angle(killer.yaw());
+    assert!((at.truncate() - (killer.feet().truncate() + ahead * 70.0)).length() < 1.0);
+    let facing = (yaw - killer.yaw()).rem_euclid(std::f32::consts::TAU);
+    assert!((facing - std::f32::consts::PI).abs() < 1e-3, "{facing}");
+    a.run(4.0, |a, _| a.rt.is_dead(player));
+    assert!(a.rt.is_dead(player));
+    assert!(a.driver.combat.player_held().is_none());
+    assert!(a.driver.combat.killmoves().is_empty());
+}
+
+/// A player's beheading of the innkeeper, the head coming off before
+/// the end (as `2_Decapitate` before `2_KillActor` in the vanilla
+/// clips): returns once it is off.
+fn behead_innkeeper(a: &mut Arena) {
+    let npc = a.npc;
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    a.driver.set_idles(Arc::new(killmove_tree_of(
+        "KillMove1HMDecap",
+        "pa_KillMove1HMDecap",
+    )));
+    let left = a.av(npc, "Health");
+    a.rt.damage_actor_value(npc, "Health", left - 1.0);
+    assert!(a.swing(false).is_none(), "a pair");
+    let k = a.driver.combat.killmove_of_mut(npc).expect("playing");
+    assert!(k.decapitation);
+    k.pairing.decapitate_at = Some(0.3);
+    k.pairing.kill_at = 2.0;
+    a.run(1.0, |a, _| a.driver.combat.killmoves()[0].beheaded);
+    assert_eq!(a.driver.combat.take_decapitated(), vec![npc]);
+    assert!(!a.rt.is_dead(npc), "not before 2_KillActor");
+}
+
+/// A victim whose head came off dies even when its killer dies before
+/// the killing blow.
+#[test]
+fn a_beheaded_victim_dies_when_its_killer_dies_first() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    behead_innkeeper(&mut a);
+    let player = a.rt.player();
+    assert!(a.rt.kill(player, None));
+    a.run(1.0, |a, _| a.driver.combat.killmoves().is_empty());
+    assert!(a.driver.combat.killmoves().is_empty());
+    assert!(a.rt.is_dead(a.npc), "no headless survivor");
+}
+
+/// A victim whose head came off dies even when the killing blow does
+/// not kill it (it was made essential since).
+#[test]
+fn a_beheaded_victim_dies_when_the_blow_does_not_kill() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    behead_innkeeper(&mut a);
+    assert!(a.rt.set_essential(a.npc, true));
+    a.run(3.0, |a, _| a.driver.combat.killmoves().is_empty());
+    assert!(a.rt.is_dead(a.npc));
+}
+
+/// A headless victim's death is a killing blow: its corpse is thrown.
+#[test]
+fn a_beheaded_victim_killed_outright_is_a_killing_blow() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    behead_innkeeper(&mut a);
+    assert!(a.rt.set_essential(a.npc, true));
+    let blows = a.run(3.0, |a, _| a.driver.combat.killmoves().is_empty());
+    assert!(a.rt.is_dead(a.npc));
+    assert!(
+        blows
+            .iter()
+            .any(|b| b.target == a.npc && b.outcome == HitOutcome::Killed),
+        "{blows:?}"
+    );
+}
+
+/// A save loaded during a beheading: the pair belongs to the game left
+/// behind, so neither its blow nor the headless death reaches the
+/// loaded one (here, an essential victim at full health).
+#[test]
+fn a_load_ends_the_killmoves_playing() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    behead_innkeeper(&mut a);
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.killmoves().is_empty());
+    assert!(!a.driver.combat.in_pair(npc));
+    assert!(a.driver.combat.take_decapitated().is_empty());
+    assert!(a.driver.combat.take_player_paired().is_empty());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.restore_actor_value(npc, "Health", 1000.0);
+    let full = a.av(npc, "Health");
+    assert!(full > 1.0, "{full}");
+    a.run(3.0, |_, _| false);
+    assert!(!a.rt.is_dead(npc), "no headless death after the load");
+    assert_eq!(a.av(npc, "Health"), full, "no killmove blow");
+}
+
+/// A save loaded while the player is an NPC's victim: the player is no
+/// longer held and does not die when the pair would have ended.
+#[test]
+fn a_load_frees_the_player_held_as_a_victim() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    a.tick();
+    assert!(a.driver.combat.player_held().is_some());
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.player_held().is_none());
+    assert!(!a.driver.combat.is_victim(player));
+    a.rt.restore_actor_value(player, "Health", 1000.0);
+    a.run(0.5, |_, _| false);
+    assert!(a.driver.combat.player_held().is_none());
+    assert!(!a.rt.is_dead(player));
+}
+
+/// An essential victim (made so after the pair began) keeps its head:
+/// no beheading for one that cannot die.
+#[test]
+fn a_victim_that_cannot_die_keeps_its_head() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.give(SWORD, 1);
+    a.equip(SWORD).expect("carried");
+    a.driver.set_idles(Arc::new(killmove_tree_of(
+        "KillMove1HMDecap",
+        "pa_KillMove1HMDecap",
+    )));
+    let left = a.av(npc, "Health");
+    a.rt.damage_actor_value(npc, "Health", left - 1.0);
+    assert!(a.swing(false).is_none(), "a pair");
+    a.driver
+        .combat
+        .killmove_of_mut(npc)
+        .expect("playing")
+        .pairing
+        .decapitate_at = Some(0.3);
+    assert!(a.rt.set_essential(npc, true));
+    a.run(4.0, |a, _| a.driver.combat.killmoves().is_empty());
+    assert!(a.driver.combat.take_decapitated().is_empty());
+    assert!(!a.rt.is_dead(npc));
+}
+
+/// The player held as a killmove's victim cannot fight its way out: no
+/// draw, loose, cast, bash or block until the pair ends.
+#[test]
+fn the_player_as_a_victim_cannot_shoot_cast_or_bash() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    a.driver.set_idles(Arc::new(killmove_tree()));
+    let health = a.av(player, "Health");
+    a.rt.damage_actor_value(player, "Health", health - 1.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(30.0, |a, _| !a.driver.combat.killmoves().is_empty());
+    assert!(a.driver.combat.is_victim(player));
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::InKillmove));
+    assert_eq!(
+        a.driver
+            .combat
+            .player_loose(&mut a.rt, Vec3::ZERO, Vec3::X)
+            .err(),
+        Some(NoShot::NotDrawn)
+    );
+    assert_eq!(
+        a.driver
+            .combat
+            .player_cast(&a.rt, sky_runtime::magic::HAND_RIGHT),
+        Err(sky_game::combat::NoCast::InKillmove)
+    );
+    let stamina = a.av(player, "Stamina");
+    assert!(a.driver.player_bash(&mut a.rt, a.player, 0.0).is_none());
+    assert_eq!(a.av(player, "Stamina"), stamina, "no stamina spent");
+    assert!(!a.driver.combat.player_block(&a.rt, true));
+    assert!(a.swing(false).is_none());
 }

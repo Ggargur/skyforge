@@ -475,6 +475,11 @@ pub struct Race<'a> {
     pub hair_colors: [Option<FormRef>; 2],
     /// `ATKD` + `ATKE`: the race's attacks, in order.
     pub attacks: Vec<AttackData>,
+    /// `DNAM`: the armors a beheaded actor of the race wears (the neck's
+    /// blood cap and the severed head's, `ARMO`), male then female.
+    pub decapitate_armors: [Option<FormRef>; 2],
+    /// `GNAM`: the race's body part data (`BPTD`).
+    pub body_part_data: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -653,6 +658,14 @@ impl<'a> RecordView<'a> for Race<'a> {
                     Some(a) if a.event.is_empty() => a.event = text(d).into_owned(),
                     _ => return Ok(false),
                 },
+                b"DNAM" if d.len() == 8 => {
+                    let nonzero = |f: FormRef| (f.0 != 0).then_some(f);
+                    v.decapitate_armors =
+                        parse(d, |c| Ok([nonzero(c.form()?), nonzero(c.form()?)]))?;
+                }
+                b"GNAM" if d.len() == 4 => {
+                    v.body_part_data = Some(parse(d, |c| c.form())?).filter(|f| f.0 != 0)
+                }
                 b"WNAM" => v.skin = Some(parse(d, |c| c.form())?),
                 b"RNAM" => v.armor_race = Some(parse(d, |c| c.form())?),
                 b"NAM8" => v.morph_race = Some(parse(d, |c| c.form())?),

@@ -14,18 +14,24 @@
 //! pose, [`CollisionWorld::add_ragdoll`]), with the velocity given, and
 //! falls. [`CollisionWorld::ragdoll`] hands back each body's transform:
 //! the model-to-world map that puts its bone where the body is.
+//!
+//! An actor's ragdoll ([`CollisionWorld::add_actor_ragdoll`]) starts
+//! from the pose the actor died in, its bones' world transforms by name,
+//! moving with the killing blow ([`CollisionWorld::push_ragdoll`]: a push
+//! given before the ragdoll exists waits for it). A severed head is a
+//! ragdoll of one ball ([`CollisionWorld::add_head`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
-use rapier3d::math::{Pose, Rotation};
-use rapier3d::prelude::{ActiveHooks, ImpulseJointHandle, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::math::{Pose, Rotation, Vector};
+use rapier3d::prelude::{ActiveHooks, ImpulseJointHandle, Ray, RigidBodyBuilder, RigidBodyHandle};
 
 use super::{CollisionWorld, body_mass, draw_id, game_point, havok_point, joint, quat_of, solid};
 use crate::build::{Role, model_shapes};
 use crate::collision::{Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece};
-use crate::units::HAVOK_SCALE;
+use crate::units::{HAVOK_SCALE, to_game, to_havok};
 
 /// The bodies of one ragdoll.
 #[derive(Debug)]
@@ -36,6 +42,9 @@ pub(super) struct Ragdoll {
     scale: f32,
     /// The skeleton it was made of, when made by path.
     rig: Option<Arc<SkeletonRig>>,
+    /// The names of the bodies' bones, in `bodies`' order (when made by
+    /// path).
+    names: Option<Arc<[String]>>,
 }
 
 /// A skeleton's ragdoll, read once: its collision (or a capsule chain
@@ -58,6 +67,27 @@ const MAX_CHAIN: usize = 20;
 /// Most bodies (and joints) a skeleton's own ragdoll may have; the
 /// vanilla ones have a few dozen at most.
 const MAX_BODIES: usize = 128;
+/// Most pushes kept for ragdolls yet to be made.
+pub(super) const MAX_PENDING_PUSHES: usize = 256;
+/// Steps a push waits for its ragdoll (two seconds): the corpse's
+/// ragdoll is made a frame or two after the blow, or never (a killing
+/// blow on an actor that is not drawn).
+pub(super) const PENDING_PUSH_STEPS: u64 = 120;
+/// A severed head's ball: radius (game units) and mass (kg).
+/// TODO(unverified): sized to a human head, not read from the game.
+const HEAD_RADIUS: f32 = 9.0;
+const HEAD_MASS: f32 = 5.0;
+
+/// The bit a severed head's key has over its actor's ([`head_key`]).
+pub(super) const HEAD_BIT: u64 = 1 << 62;
+/// The node a severed head's ball has in its actor's saved ragdoll
+/// ([`super::RagdollState`]): no skeleton has so many nodes.
+pub const HEAD_NODE: u32 = u32::MAX;
+
+/// The key of the head severed from the actor `key` (its own ragdoll).
+pub const fn head_key(key: u64) -> u64 {
+    key ^ HEAD_BIT
+}
 
 fn rest_of(t: &sky_nif::Transform) -> Mat4 {
     let r = glam::Mat3::from_cols_array_2d(&t.rotation).transpose() * t.scale;
@@ -158,6 +188,18 @@ impl CollisionWorld {
         velocity: Vec3,
     ) -> usize {
         self.remove_ragdoll(key);
+        self.make_ragdoll(key, model, xf, start, velocity)
+    }
+
+    /// [`CollisionWorld::add_ragdoll`], `key` having none.
+    fn make_ragdoll(
+        &mut self,
+        key: u64,
+        model: &ModelCollision,
+        xf: Mat4,
+        start: &dyn Fn(u32) -> Option<Mat4>,
+        velocity: Vec3,
+    ) -> usize {
         let (scale, _, _) = xf.to_scale_rotation_translation();
         let scale = scale.x.abs();
         if !(xf.is_finite() && scale.is_finite() && scale > 1e-6) {
@@ -228,11 +270,17 @@ impl CollisionWorld {
                     joints,
                     scale,
                     rig: None,
+                    names: None,
                 },
             );
-            // A save's pose for it: it lies as it fell.
+            // A save's pose for it: it lies as it fell (the save's
+            // velocity replaces the one given), its head where it
+            // rolled.
             if let Some(s) = self.take_restored_ragdoll(key) {
                 self.pose_ragdoll(&s);
+            }
+            if key & HEAD_BIT == 0 {
+                self.restore_head(key);
             }
         }
         n
@@ -240,9 +288,19 @@ impl CollisionWorld {
 
     /// Makes the ragdoll of an actor drawn at `xf` with the skeleton
     /// `path` (read through the world's model source once per path):
-    /// it starts at the skeleton's rest pose. Returns how many bodies it
+    /// each bone starts where `pose` puts it (its world transform, game
+    /// units, by lowercase name; at rest for the bones it does not
+    /// name), moving at `velocity` plus a push waiting for `key`
+    /// ([`CollisionWorld::push_ragdoll`]). Returns how many bodies it
     /// has (0 when the skeleton cannot be read).
-    pub fn add_actor_ragdoll(&mut self, key: u64, path: &str, xf: Mat4, velocity: Vec3) -> usize {
+    pub fn add_actor_ragdoll(
+        &mut self,
+        key: u64,
+        path: &str,
+        xf: Mat4,
+        pose: &dyn Fn(&str) -> Option<Mat4>,
+        velocity: Vec3,
+    ) -> usize {
         let rig = match self.skeletons.get(path) {
             Some(r) => Arc::clone(r),
             None => {
@@ -256,28 +314,203 @@ impl CollisionWorld {
                 rig
             }
         };
-        let n = self.add_ragdoll(key, &rig.model, xf, &|_| None, velocity);
+        let push = self
+            .pending_pushes
+            .remove(&key)
+            .map_or(Vec3::ZERO, |(v, _)| v);
+        // Made again (drawn again: beheaded) while it falls: it goes on
+        // moving as it was.
+        let moving = self.ragdoll_velocity(key).unwrap_or(Vec3::ZERO);
+        self.remove_ragdoll(key);
+        let inv = xf.inverse();
+        // The rest-to-now map of each node, in model space.
+        let start = |node: u32| {
+            let now = pose(rig.names.get(&node)?)?;
+            let rest = rig.rest.get(&node)?;
+            let m = inv * now * rest.inverse();
+            m.is_finite().then_some(m)
+        };
+        let n = self.make_ragdoll(key, &rig.model, xf, &start, velocity + push + moving);
         if let Some(r) = self.ragdolls.get_mut(&key) {
+            let names: Vec<String> = r
+                .bodies
+                .iter()
+                .map(|(node, _)| rig.names.get(node).cloned().unwrap_or_default())
+                .collect();
+            r.names = Some(names.into());
             r.rig = Some(rig);
         }
         n
     }
 
+    /// Pushes `key`'s ragdoll: adds `velocity` (game units a second) to
+    /// each of its bodies; kept for it when it is yet to be made (the
+    /// blow lands before the body falls).
+    pub fn push_ragdoll(&mut self, key: u64, velocity: Vec3) {
+        if !velocity.is_finite() {
+            return;
+        }
+        let Some(r) = self.ragdolls.get(&key) else {
+            if self.pending_pushes.len() < MAX_PENDING_PUSHES
+                || self.pending_pushes.contains_key(&key)
+            {
+                let steps = self.steps;
+                let p = self
+                    .pending_pushes
+                    .entry(key)
+                    .or_insert((Vec3::ZERO, steps));
+                p.0 += velocity;
+                p.1 = steps;
+            }
+            return;
+        };
+        for &(_, h) in &r.bodies {
+            if let Some(b) = self.physics.bodies.get_mut(h) {
+                let v = b.linvel();
+                b.set_linvel(v + havok_point(velocity), true);
+            }
+        }
+    }
+
+    /// Makes the head severed from the actor `key` a body of its own (a
+    /// ball, key [`head_key`]) where `at` puts it (its node to world,
+    /// game units), moving at `velocity`. Replaces one it had.
+    pub fn add_head(&mut self, key: u64, at: Mat4, velocity: Vec3) -> bool {
+        let model = ModelCollision {
+            parts: vec![Part {
+                layer: 8,
+                motion: Motion::Dynamic,
+                mass: HEAD_MASS,
+                node: 0,
+                rigid_body: Some(0),
+                pieces: vec![Piece::Ball {
+                    center: Vec3::ZERO,
+                    radius: HEAD_RADIUS / HAVOK_SCALE,
+                }],
+                ..Part::default()
+            }],
+            joints: Vec::new(),
+            skinned: false,
+        };
+        // The ball's centre is the head node's origin (the neck joint):
+        // TODO(unverified) close enough for a head rolling on the ground.
+        self.add_ragdoll(head_key(key), &model, at, &|_| None, velocity) > 0
+    }
+
+    /// Drops the pushes that waited [`PENDING_PUSH_STEPS`] for a
+    /// ragdoll that did not come.
+    pub(super) fn expire_pushes(&mut self) {
+        if self.pending_pushes.is_empty() {
+            return;
+        }
+        let now = self.steps;
+        self.pending_pushes
+            .retain(|_, (_, at)| now <= *at + PENDING_PUSH_STEPS);
+    }
+
+    /// The mean velocity of `key`'s ragdoll's bodies (game units a
+    /// second), if it has one.
+    fn ragdoll_velocity(&self, key: u64) -> Option<Vec3> {
+        let r = self.ragdolls.get(&key)?;
+        let (sum, n) = r
+            .bodies
+            .iter()
+            .filter_map(|&(_, h)| self.physics.bodies.get(h))
+            .fold((Vec3::ZERO, 0u32), |(s, n), b| {
+                (s + game_point(b.linvel()), n + 1)
+            });
+        let v = sum / n.max(1) as f32;
+        (n > 0 && v.is_finite()).then_some(v)
+    }
+
+    /// Makes the head severed from `key` again from a save's state for
+    /// it, if there is one and it is not a body already
+    /// ([`CollisionWorld::take_restored_heads`] tells the game).
+    pub(super) fn restore_head(&mut self, key: u64) {
+        let head = head_key(key);
+        if self.ragdolls.contains_key(&head) {
+            return;
+        }
+        let Some((at, first)) = self.restored_ragdolls.get(&head).and_then(|r| {
+            let b = r.state.bodies.first()?;
+            let at = Mat4::from_rotation_translation(b.rotation.normalize(), b.position);
+            at.is_finite().then_some((at, r.applied.is_none()))
+        }) else {
+            return;
+        };
+        if self.add_head(key, at, Vec3::ZERO)
+            && first
+            && self.restored_heads.len() < MAX_PENDING_PUSHES
+        {
+            self.restored_heads.push(key);
+        }
+    }
+
+    /// The actors whose severed head a save's state made again since the
+    /// last call: the game draws them beheaded.
+    pub fn take_restored_heads(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.restored_heads)
+    }
+
+    /// The actors whose severed head a loaded save did not have since the
+    /// last call (it was taken out of the world): the game stops drawing
+    /// it ([`CollisionWorld::restore_ragdolls`]).
+    pub fn take_dropped_heads(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.dropped_heads)
+    }
+
+    /// Where the head severed from `key` is (its node to world), if it
+    /// is a body ([`CollisionWorld::add_head`]).
+    pub fn head(&self, key: u64) -> Option<Mat4> {
+        self.ragdoll(head_key(key))?.first().map(|b| b.transform)
+    }
+
     /// The world transforms (game units) of the bones `key`'s ragdoll
-    /// moves, by lowercase name; the rest follow their parents. Only for
-    /// one made by [`CollisionWorld::add_actor_ragdoll`].
-    pub fn ragdoll_bones(&self, key: u64) -> Option<HashMap<String, Mat4>> {
-        let rig = self.ragdolls.get(&key)?.rig.clone()?;
-        Some(
-            self.ragdoll(key)?
-                .into_iter()
-                .filter_map(|b| {
-                    let name = rig.names.get(&b.node)?;
-                    let rest = rig.rest.get(&b.node)?;
-                    Some((name.clone(), b.transform * *rest))
-                })
-                .collect(),
-        )
+    /// moves, and their lowercase names (the same list, by address, for
+    /// every call); the rest follow their parents. Only for one made by
+    /// [`CollisionWorld::add_actor_ragdoll`].
+    pub fn ragdoll_bones(&self, key: u64) -> Option<(Arc<[String]>, Vec<Mat4>)> {
+        let r = self.ragdolls.get(&key)?;
+        let rig = r.rig.as_ref()?;
+        let names = r.names.clone()?;
+        let bones = r
+            .bodies
+            .iter()
+            .map(|&(node, h)| {
+                let rest = rig.rest.get(&node).copied().unwrap_or(Mat4::IDENTITY);
+                match self.physics.bodies.get(h) {
+                    Some(b) => {
+                        let p = b.position();
+                        Mat4::from_scale_rotation_translation(
+                            Vec3::splat(r.scale),
+                            quat_of(&p.rotation),
+                            game_point(p.translation),
+                        ) * rest
+                    }
+                    None => Mat4::ZERO,
+                }
+            })
+            .collect();
+        Some((names, bones))
+    }
+
+    /// The nearest of `key`'s ragdoll's bodies along the ray from
+    /// `origin` (game units) toward `dir`, within `max`: its distance;
+    /// `None` when there is no such ragdoll.
+    pub fn ragdoll_ray(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>> {
+        let r = self.ragdolls.get(&key)?;
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let max = to_havok(max);
+        let nearest = r
+            .bodies
+            .iter()
+            .filter_map(|&(_, h)| self.physics.bodies.get(h))
+            .flat_map(|b| b.colliders().iter().copied())
+            .filter_map(|c| self.physics.colliders.get(c))
+            .filter_map(|c| c.shape().cast_ray(c.position(), &ray, max, true))
+            .min_by(f32::total_cmp);
+        Some(nearest.map(to_game))
     }
 
     /// Where each body of `key`'s ragdoll is (see the module docs).
@@ -466,5 +699,131 @@ mod tests {
         };
         assert!((z(10) - 500.0).abs() < 1e-3);
         assert!((z(12) - 510.0).abs() < 1e-3);
+    }
+
+    /// The chain as a skeleton read from `path`: pelvis, spine, head.
+    fn chain_rig(w: &mut CollisionWorld, path: &str) {
+        let at = |z: f32| Mat4::from_translation(Vec3::new(0.0, 0.0, z));
+        let names = [(10, "pelvis"), (11, "spine"), (12, "head")];
+        w.skeletons.insert(
+            path.to_owned(),
+            Arc::new(SkeletonRig {
+                model: chain(),
+                names: names.iter().map(|&(n, s)| (n, s.to_owned())).collect(),
+                rest: [(10, at(60.0)), (11, at(90.0)), (12, at(120.0))].into(),
+            }),
+        );
+    }
+
+    /// An actor's ragdoll starts in the pose it died in, pushed by the
+    /// blow that landed before it was made; its bones come back by name.
+    #[test]
+    fn an_actor_ragdoll_starts_from_its_death_pose_with_the_blow() {
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        let xf = Mat4::from_translation(Vec3::new(100.0, 0.0, 500.0));
+        // Died bent: the head 20 units ahead of where it stands at rest.
+        let pose = |name: &str| {
+            (name == "head").then(|| Mat4::from_translation(Vec3::new(100.0, 20.0, 620.0)))
+        };
+        w.push_ragdoll(4, Vec3::new(300.0, 0.0, 0.0));
+        assert_eq!(
+            w.add_actor_ragdoll(4, "meshes/s.nif", xf, &pose, Vec3::ZERO),
+            3
+        );
+        let (names, bones) = w.ragdoll_bones(4).expect("bones");
+        assert_eq!(&names[..], ["pelvis", "spine", "head"]);
+        let head = bones[2].w_axis.truncate();
+        assert!(
+            head.distance(Vec3::new(100.0, 20.0, 620.0)) < 1e-3,
+            "{head}"
+        );
+        let pelvis = bones[0].w_axis.truncate();
+        assert!(
+            pelvis.distance(Vec3::new(100.0, 0.0, 560.0)) < 1e-3,
+            "{pelvis}"
+        );
+        // The same name list every time.
+        assert!(Arc::ptr_eq(&names, &w.ragdoll_bones(4).unwrap().0));
+        steps(&mut w, 10);
+        let (_, moved) = w.ragdoll_bones(4).unwrap();
+        assert!(
+            moved[0].w_axis.x > 110.0,
+            "thrown along the blow: {}",
+            moved[0].w_axis
+        );
+        // A push on a ragdoll that is there moves it at once.
+        w.push_ragdoll(4, Vec3::new(0.0, 500.0, 0.0));
+        steps(&mut w, 10);
+        assert!(w.ragdoll_bones(4).unwrap().1[0].w_axis.y > 20.0);
+    }
+
+    /// The crosshair finds a corpse where its ragdoll lies, and a
+    /// severed head is a ball of its own.
+    #[test]
+    fn a_ragdoll_is_picked_where_it_lies_and_a_head_falls_alone() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_ragdoll(
+            5,
+            &chain(),
+            Mat4::from_translation(Vec3::new(0.0, 0.0, 10.0)),
+            &|_| None,
+            Vec3::ZERO,
+        );
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let hit = w.ray_hit(5, Vec3::new(0.0, 0.0, 300.0), down, 500.0);
+        assert!(
+            matches!(hit, Some(Some(t)) if t > 100.0 && t < 250.0),
+            "{hit:?}"
+        );
+        assert_eq!(
+            w.ray_hit(5, Vec3::new(500.0, 0.0, 300.0), down, 500.0),
+            Some(None)
+        );
+        let at = Mat4::from_translation(Vec3::new(200.0, 0.0, 150.0));
+        assert!(w.add_head(5, at, Vec3::new(50.0, 0.0, 0.0)));
+        assert!(
+            (w.head(5).unwrap().w_axis.truncate() - Vec3::new(200.0, 0.0, 150.0)).length() < 1e-3
+        );
+        steps(&mut w, 600);
+        let h = w.head(5).unwrap().w_axis.truncate();
+        assert!(h.z > 0.0 && h.z < 20.0 && h.x > 200.0, "on the floor: {h}");
+        w.remove_ragdoll(head_key(5));
+        assert!(w.head(5).is_none());
+        assert!(w.ragdoll(5).is_some(), "the body stays");
+    }
+
+    /// A push for a ragdoll that never comes is dropped after a while,
+    /// and does not hit a corpse made later.
+    #[test]
+    fn a_push_without_its_ragdoll_is_dropped() {
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        w.push_ragdoll(9, Vec3::new(900.0, 0.0, 0.0));
+        assert_eq!(w.pending_pushes.len(), 1);
+        steps(&mut w, PENDING_PUSH_STEPS as usize + 2);
+        assert!(w.pending_pushes.is_empty());
+        let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, 500.0));
+        w.add_actor_ragdoll(9, "meshes/s.nif", xf, &|_| None, Vec3::ZERO);
+        steps(&mut w, 10);
+        let (_, bones) = w.ragdoll_bones(9).unwrap();
+        assert!(bones[0].w_axis.x.abs() < 1.0, "{}", bones[0].w_axis);
+    }
+
+    /// An actor's ragdoll made again while it falls (the corpse drawn
+    /// again, beheaded) keeps moving as it was.
+    #[test]
+    fn a_ragdoll_made_again_keeps_its_velocity() {
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, 500.0));
+        w.push_ragdoll(4, Vec3::new(300.0, 0.0, 0.0));
+        w.add_actor_ragdoll(4, "meshes/s.nif", xf, &|_| None, Vec3::ZERO);
+        steps(&mut w, 2);
+        w.add_actor_ragdoll(4, "meshes/s.nif", xf, &|_| None, Vec3::ZERO);
+        steps(&mut w, 10);
+        let (_, bones) = w.ragdoll_bones(4).unwrap();
+        assert!(bones[0].w_axis.x > 30.0, "{}", bones[0].w_axis);
     }
 }

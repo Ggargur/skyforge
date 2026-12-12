@@ -33,7 +33,8 @@ use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
-use crate::actor::ClipMix;
+use crate::actor::{BonePose, ClipMix};
+use crate::alternate::{AlternateTextures, ShapeKey};
 use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
@@ -46,8 +47,8 @@ use crate::model::{Model, ModelOptions};
 use crate::pick::PickMesh;
 use crate::residency::Lru;
 use crate::skin::{
-    PaletteBone, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones, visible_ranges,
-    weight_sibling,
+    PaletteBone, Section, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones,
+    section_ranges, visible_ranges, weight_sibling,
 };
 use crate::texture::TextureUpload;
 use sky_hkx::AnimationContainer;
@@ -98,6 +99,10 @@ struct ResidentShape {
     source: Arc<Material>,
     /// The shape's NIF name (alternate textures name shapes).
     name: Option<Arc<str>>,
+    /// Its 3D index ([`crate::model::ModelShape::index`]).
+    index: u32,
+    /// The names of the nodes above it ([`crate::model::ModelShape::nodes`]).
+    nodes: Arc<[String]>,
     /// Its model's root node name ([`crate::Model::root`]).
     root: Option<Arc<str>>,
     /// A weapon's scabbard ([`crate::model::ModelShape::scabbard`]).
@@ -160,7 +165,8 @@ impl StaticLocal {
 }
 
 /// The shapes of a model drawn with replaced textures (an actor's head
-/// part with a texture set): the base model's meshes, own materials.
+/// part with a texture set, a placed model's alternate textures): the base
+/// model's meshes, own materials.
 struct Variant {
     /// The model the variant is made from.
     base: String,
@@ -228,10 +234,36 @@ struct PosedActor {
     bones: Vec<PaletteBone>,
     /// Where the actor stands (for the animation distance).
     position: Vec3,
-    /// Its entries in the palette.
+    /// Its entries in the palette: `bones`, then `head_bones`.
     range: std::ops::Range<usize>,
+    /// The palette entries of the shapes drawn with a severed head
+    /// (posed by [`Scene::set_severed_head`]).
+    head_bones: Vec<PaletteBone>,
     /// Dead: posed once, lying down (see [`crate::actor::dead_pose`]).
     dead: bool,
+    /// Its nodes as last posed (node → actor transforms).
+    pose: Vec<Mat4>,
+}
+
+/// A severed head ([`Scene::set_severed_head`]).
+#[derive(Debug, Clone)]
+struct Severed {
+    /// The actor's nodes when the head came off (node → actor), and the
+    /// head's node.
+    frozen: Vec<Mat4>,
+    head: usize,
+    /// Where the head is now (head node → world).
+    world: Option<Mat4>,
+}
+
+/// A ragdoll's bones and the skeleton nodes they move.
+#[derive(Debug, Clone, Default)]
+struct RagdollBones {
+    pose: BonePose,
+    /// Node of each of `pose`'s bones, for the name list (by address)
+    /// and skeleton (by address) it was worked out for.
+    nodes: Vec<Option<usize>>,
+    matched: Option<(usize, usize)>,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -478,6 +510,11 @@ impl ModelLoader {
     }
 }
 
+/// A placed instance as the scene keeps it: model key, transform,
+/// emittance source, and the key of the variant drawn in place of the
+/// model (alternate textures).
+type Placed = (String, Mat4, Option<u64>, Option<Arc<str>>);
+
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
     models: AssetCache<LoadedModel>,
@@ -485,8 +522,15 @@ pub struct Scene {
     /// The renderer cannot sample BC formats: the texture loaders decode
     /// them to RGBA8 (set from the renderer each [`update`](Self::update)).
     decode_bc: Arc<std::sync::atomic::AtomicBool>,
-    /// Placed instances: model key, transform, emittance source.
-    instances: Vec<(String, Mat4, Option<u64>)>,
+    /// Placed instances: model key, transform, emittance source, variant
+    /// key (alternate textures).
+    instances: Vec<Placed>,
+    /// Variants the instances draw (by variant key): their model and
+    /// textures. Built once the model is resident.
+    instance_variants: HashMap<Arc<str>, (String, Arc<AlternateTextures>)>,
+    /// A model arrived or an instance with alternate textures came: the
+    /// missing instance variants may be built.
+    variants_dirty: bool,
     /// Emittance colour of each source ([`Scene::set_emittance`]).
     emittance: HashMap<u64, [f32; 3]>,
     /// Instances a simulation moves every frame, by caller-chosen id.
@@ -545,11 +589,19 @@ pub struct Scene {
     scratch: PoseScratch,
     world: Vec<Mat4>,
     pose_buf: Vec<Mat4>,
+    /// Scratch: a ragdoll's bone per skeleton node, a severed head's
+    /// node transforms.
+    ragdoll_nodes: Vec<Option<Mat4>>,
+    head_world: Vec<Mat4>,
     /// Camera position for the animation distance.
     anim_eye: Option<Vec3>,
-    /// Ragdolled actors' bones, world transforms by lowercase bone name
-    /// ([`Scene::set_ragdoll`]).
-    ragdolls: HashMap<String, HashMap<String, Mat4>>,
+    /// Ragdolled actors' bones ([`Scene::set_ragdoll`]).
+    ragdolls: HashMap<String, RagdollBones>,
+    /// Severed heads by actor key ([`Scene::set_severed_head`]).
+    severed: HashMap<String, Severed>,
+    /// Actors whose ragdoll or severed head moved since the last
+    /// posing: only they are posed again for it.
+    pose_dirty: HashSet<String>,
     /// Actors the AI drives: transform and clips, by key
     /// ([`Scene::set_actor_motion`]).
     motion: HashMap<String, (Mat4, Option<ClipMix>)>,
@@ -614,6 +666,8 @@ impl Scene {
             textures,
             decode_bc,
             instances: Vec::new(),
+            instance_variants: HashMap::new(),
+            variants_dirty: false,
             emittance: HashMap::new(),
             moving: HashMap::new(),
             resident: HashMap::new(),
@@ -653,8 +707,12 @@ impl Scene {
             scratch: PoseScratch::default(),
             world: Vec::new(),
             pose_buf: Vec::new(),
+            ragdoll_nodes: Vec::new(),
+            head_world: Vec::new(),
             anim_eye: None,
             ragdolls: HashMap::new(),
+            severed: HashMap::new(),
+            pose_dirty: HashSet::new(),
             motion: HashMap::new(),
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
@@ -724,14 +782,23 @@ impl Scene {
                 continue;
             }
             self.models.request(&key);
-            self.instances.push((key, inst.transform, inst.emittance));
+            let variant = inst.alternate.filter(|a| !a.sets.is_empty()).map(|a| {
+                let v: Arc<str> = Arc::from(a.variant_key(&key));
+                self.instance_variants
+                    .entry(Arc::clone(&v))
+                    .or_insert_with(|| (key.clone(), a));
+                self.variants_dirty = true;
+                v
+            });
+            self.instances
+                .push((key, inst.transform, inst.emittance, variant));
         }
     }
 
     /// The emittance sources of the placed instances, each once.
     pub fn emittance_sources(&self) -> Vec<u64> {
         let mut out: Vec<u64> = Vec::new();
-        for (_, _, e) in &self.instances {
+        for (_, _, e, _) in &self.instances {
             if let Some(e) = e
                 && !out.contains(e)
             {
@@ -756,7 +823,16 @@ impl Scene {
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
-        self.instances.retain(|(k, m, _)| keep(k, m));
+        self.instances.retain(|(k, m, _, _)| keep(k, m));
+        if !self.instance_variants.is_empty() {
+            let used: HashSet<&str> = self
+                .instances
+                .iter()
+                .filter_map(|(_, _, _, v)| v.as_deref())
+                .collect();
+            self.instance_variants
+                .retain(|k, _| used.contains(k.as_ref()));
+        }
         let mut gone = Vec::new();
         self.actors.retain(|(k, m, recipe)| {
             let kept = keep(k, m);
@@ -958,6 +1034,8 @@ impl Scene {
                 continue;
             };
             let mut bones = Vec::new();
+            let mut head_bones: Vec<PaletteBone> = Vec::new();
+            let mut head_items: Vec<(usize, u32)> = Vec::new();
             let mut any = false;
             let tint = ActorTint::new(recipe.skin_tone, recipe.hair_color);
             for part in &recipe.parts {
@@ -1021,30 +1099,60 @@ impl Scene {
                         statics.push(item);
                         continue;
                     };
-                    let start = base + bones.len() as u32;
-                    bones.extend(palette_bones(skin, &skel));
                     let morph = match (s.heavy, part.weighted) {
                         (Some(heavy), true) => morph_factor(heavy, recipe.weight),
                         _ => 0.0,
                     };
-                    skinned_local.push(s.center);
-                    skinned.push(SkinnedItem {
-                        mesh: s.mesh,
-                        material: s.material,
-                        transform: *xf,
-                        palette: start,
-                        morph,
-                        tint,
-                        ranges: visible_ranges(skin, s.index_count, part.hidden_slots),
-                        blended: s.blended,
-                        center,
-                    });
+                    // A beheaded actor draws each shape twice: what stays
+                    // on the body, and what goes with the head (its own
+                    // palette entries, placed after the body's).
+                    let sides = if recipe.decapitated {
+                        let cut = |side| {
+                            section_ranges(skin, s.index_count, part.hidden_slots, side, part.head)
+                        };
+                        [Some(cut(Section::Body)), Some(cut(Section::Head))]
+                    } else {
+                        [
+                            Some(visible_ranges(skin, s.index_count, part.hidden_slots)),
+                            None,
+                        ]
+                    };
+                    for (i, ranges) in sides.into_iter().enumerate() {
+                        let Some(ranges) = ranges.filter(|r| !r.is_empty()) else {
+                            continue;
+                        };
+                        let palette = if i == 0 {
+                            let start = base + bones.len() as u32;
+                            bones.extend(palette_bones(skin, &skel));
+                            start
+                        } else {
+                            head_items.push((skinned.len(), head_bones.len() as u32));
+                            head_bones.extend(palette_bones(skin, &skel));
+                            0
+                        };
+                        skinned_local.push(s.center);
+                        skinned.push(SkinnedItem {
+                            mesh: s.mesh,
+                            material: s.material,
+                            transform: *xf,
+                            palette,
+                            morph,
+                            tint,
+                            ranges,
+                            blended: s.blended,
+                            center,
+                        });
+                    }
                 }
             }
             drawn += usize::from(any);
-            if !bones.is_empty() {
-                base += bones.len() as u32;
-                let start = base as usize - bones.len();
+            if !bones.is_empty() || !head_bones.is_empty() {
+                let start = base as usize;
+                let head_start = base + bones.len() as u32;
+                for (item, offset) in head_items {
+                    skinned[item].palette = head_start + offset;
+                }
+                base += (bones.len() + head_bones.len()) as u32;
                 let project = self.project(recipe);
                 // Clips already resident for this actor carry over.
                 let clips = self
@@ -1062,10 +1170,12 @@ impl Scene {
                     project,
                     clips,
                     skeleton: skel,
-                    range: start..start + bones.len(),
+                    range: start..start + bones.len() + head_bones.len(),
                     position: xf.w_axis.truncate(),
                     bones,
+                    head_bones,
                     dead: recipe.dead,
+                    pose: Vec::new(),
                 });
             }
         }
@@ -1096,22 +1206,98 @@ impl Scene {
     }
 
     /// Poses the actor drawn under `key` by its ragdoll: `bones` are
-    /// world transforms (game units) by lowercase bone name; the bones
+    /// world transforms (game units) of the bones it names; the bones
     /// not named follow their parents at rest. `None` lets the actor be
-    /// posed as before.
-    pub fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+    /// posed as before. Only that actor is posed again.
+    pub fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         match bones {
-            Some(b) => {
-                self.ragdolls.insert(key.to_owned(), b);
-            }
+            Some(b) => match self.ragdolls.get_mut(key) {
+                Some(r) => {
+                    if !Arc::ptr_eq(&r.pose.names, &b.names) {
+                        r.matched = None;
+                    }
+                    r.pose = b;
+                }
+                None => {
+                    self.ragdolls.insert(
+                        key.to_owned(),
+                        RagdollBones {
+                            pose: b,
+                            ..RagdollBones::default()
+                        },
+                    );
+                }
+            },
             None => {
                 if self.ragdolls.remove(key).is_none() {
                     return;
                 }
             }
         }
-        // Every actor is posed again: the one going back to its rig too.
-        self.posed_at = None;
+        if !self.pose_dirty.contains(key) {
+            self.pose_dirty.insert(key.to_owned());
+        }
+    }
+
+    /// The actor `key`'s bones as last posed: world transforms of its
+    /// skeleton's named nodes (the pose it dies in, for its ragdoll).
+    pub fn actor_pose(&self, key: &str) -> Option<BonePose> {
+        let a = self.posed.get(*self.posed_index.get(key)?)?;
+        if a.pose.len() != a.skeleton.nodes.len() {
+            return None;
+        }
+        let (names, bones): (Vec<String>, Vec<Mat4>) = a
+            .skeleton
+            .nodes
+            .iter()
+            .zip(&a.pose)
+            .filter(|(n, _)| !n.name.is_empty())
+            .map(|(n, m)| (n.name.clone(), a.transform * *m))
+            .unzip();
+        Some(BonePose {
+            names: names.into(),
+            bones,
+        })
+    }
+
+    /// Cuts the head of the actor `key` off at its node `node`
+    /// (lowercase): the actor's pose now is the severed head's from then
+    /// on, moved by [`Scene::set_severed_head`]. Returns where the head
+    /// is (node → world), `None` when the actor is not posed or has no
+    /// such node.
+    pub fn sever_head(&mut self, key: &str, node: &str) -> Option<Mat4> {
+        let a = self.posed.get(*self.posed_index.get(key)?)?;
+        let head = *a.skeleton.index.get(node)?;
+        let at = a.transform * *a.pose.get(head)?;
+        self.severed.insert(
+            key.to_owned(),
+            Severed {
+                frozen: a.pose.clone(),
+                head,
+                world: Some(at),
+            },
+        );
+        self.pose_dirty.insert(key.to_owned());
+        Some(at)
+    }
+
+    /// Where the severed head of the actor `key` is (its head node →
+    /// world); `None` forgets the head (it is no longer drawn).
+    pub fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
+        match world {
+            Some(w) => match self.severed.get_mut(key) {
+                Some(s) => s.world = Some(w),
+                None => return,
+            },
+            None => {
+                if self.severed.remove(key).is_none() {
+                    return;
+                }
+            }
+        }
+        if !self.pose_dirty.contains(key) {
+            self.pose_dirty.insert(key.to_owned());
+        }
     }
 
     /// Poses the drawn actors at the animation clock and uploads what
@@ -1121,24 +1307,66 @@ impl Scene {
     /// only their palette ranges uploaded.
     fn pose_actors(&mut self, r: &mut Renderer, full: bool) {
         let t0 = Instant::now();
+        let dirty = self.pose_palette(full);
+        if full {
+            r.set_palette(&self.palette);
+        } else {
+            for d in dirty {
+                r.update_palette(d.start, &self.palette[d]);
+            }
+        }
+        self.stats.pose_us = t0.elapsed().as_micros() as u64;
+    }
+
+    /// Poses the drawn actors into the palette (all of it when `full`;
+    /// else the animated ones near the eye and those whose ragdoll or
+    /// severed head moved). Returns the palette ranges that changed, for
+    /// the upload.
+    fn pose_palette(&mut self, full: bool) -> Vec<std::ops::Range<usize>> {
         if full {
             self.palette.clear();
         }
         let mut posed = 0;
-        let mut dirty: Option<std::ops::Range<usize>> = None;
+        let mut changed: Vec<std::ops::Range<usize>> = Vec::new();
         // Clips a driven actor asked for that it does not hold yet.
         let mut missing: Vec<(usize, u32)> = Vec::new();
-        for (index, a) in self.posed.iter().enumerate() {
-            if !full && (a.rig.is_none() || a.dead || !animated_at(a.position, self.anim_eye)) {
+        for (index, a) in self.posed.iter_mut().enumerate() {
+            let moved = self.pose_dirty.contains(&a.key);
+            if !full
+                && !moved
+                && (a.rig.is_none() || a.dead || !animated_at(a.position, self.anim_eye))
+            {
                 continue;
             }
             let motion = self.motion.get(&a.key).and_then(|m| m.1);
-            if let Some(bones) = self.ragdolls.get(&a.key) {
+            if let Some(r) = self.ragdolls.get_mut(&a.key) {
+                // The ragdoll's bones matched to the skeleton's nodes once
+                // per name list.
+                let id = (
+                    Arc::as_ptr(&r.pose.names) as *const String as usize,
+                    Arc::as_ptr(&a.skeleton) as usize,
+                );
+                if r.matched != Some(id) {
+                    r.nodes = r
+                        .pose
+                        .names
+                        .iter()
+                        .map(|n| a.skeleton.index.get(n).copied())
+                        .collect();
+                    r.matched = Some(id);
+                }
+                self.ragdoll_nodes.clear();
+                self.ragdoll_nodes.resize(a.skeleton.nodes.len(), None);
+                for (node, b) in r.nodes.iter().zip(&r.pose.bones) {
+                    if let Some(slot) = node.and_then(|n| self.ragdoll_nodes.get_mut(n)) {
+                        *slot = Some(*b);
+                    }
+                }
                 // Bones in the frame the actor is drawn in.
                 let inv = a.transform.inverse();
                 self.world.clear();
-                for n in &a.skeleton.nodes {
-                    let w = match bones.get(&n.name).filter(|_| !n.name.is_empty()) {
+                for (n, own) in a.skeleton.nodes.iter().zip(&self.ragdoll_nodes) {
+                    let w = match own {
                         Some(b) => inv * *b,
                         None => match n.parent.and_then(|p| self.world.get(p)) {
                             Some(parent) => *parent * n.local,
@@ -1186,9 +1414,10 @@ impl Scene {
                                 &mut self.world,
                             );
                         } else {
-                            rig.blend(
+                            rig.blend_side(
                                 &a.skeleton,
                                 &layers[..n],
+                                m.support(),
                                 &mut self.scratch,
                                 &mut self.world,
                             );
@@ -1204,6 +1433,26 @@ impl Scene {
                 }
             }
             posed += 1;
+            a.pose.clear();
+            a.pose.extend_from_slice(&self.world);
+            // The severed head's shapes: the pose it was cut in, moved
+            // with the head; collapsed (not drawn) without one.
+            self.head_world.clear();
+            if !a.head_bones.is_empty() {
+                match self.severed.get(&a.key) {
+                    Some(sv) if sv.world.is_some() && sv.frozen.len() == a.pose.len() => {
+                        let to = a.transform.inverse()
+                            * sv.world.unwrap_or(Mat4::IDENTITY)
+                            * sv.frozen
+                                .get(sv.head)
+                                .copied()
+                                .unwrap_or(Mat4::IDENTITY)
+                                .inverse();
+                        self.head_world.extend(sv.frozen.iter().map(|m| to * *m));
+                    }
+                    _ => self.head_world.resize(a.pose.len(), Mat4::ZERO),
+                }
+            }
             // Unskinned parts follow their nodes.
             for k in a.statics.clone() {
                 if let (Some(item), Some(l)) =
@@ -1217,28 +1466,22 @@ impl Scene {
             }
             if full {
                 extend_palette(&a.bones, &self.world, &mut self.palette);
+                extend_palette(&a.head_bones, &self.head_world, &mut self.palette);
             } else if let Some(dst) = self.palette.get_mut(a.range.clone()) {
                 self.pose_buf.clear();
                 extend_palette(&a.bones, &self.world, &mut self.pose_buf);
+                extend_palette(&a.head_bones, &self.head_world, &mut self.pose_buf);
                 dst.copy_from_slice(&self.pose_buf);
                 // Neighbouring actors go up in one write.
-                dirty = match dirty {
-                    Some(d) if d.end == a.range.start => Some(d.start..a.range.end),
-                    Some(d) => {
-                        r.update_palette(d.start, &self.palette[d]);
-                        Some(a.range.clone())
-                    }
-                    None => Some(a.range.clone()),
-                };
+                match changed.last_mut() {
+                    Some(d) if d.end == a.range.start => d.end = a.range.end,
+                    _ => changed.push(a.range.clone()),
+                }
             }
-        }
-        if full {
-            r.set_palette(&self.palette);
-        } else if let Some(d) = dirty {
-            r.update_palette(d.start, &self.palette[d]);
         }
         self.posed_at = Some(self.anim_time);
         self.motion_dirty = false;
+        self.pose_dirty.clear();
         // Clips asked for: taken when resident (the actor is posed with
         // them next time), else loaded.
         for (index, animation) in missing {
@@ -1263,7 +1506,7 @@ impl Scene {
             }
         }
         self.stats.actors_posed = posed;
-        self.stats.pose_us = t0.elapsed().as_micros() as u64;
+        changed
     }
 
     /// Places or moves the instance `id` (one a simulation drives, such
@@ -1359,14 +1602,19 @@ impl Scene {
         self.update_grass(r);
         self.touch_and_restream(r);
         self.evict(r);
-        if self.actors_dirty {
+        if self.actors_dirty || self.variants_dirty {
             self.sync_variants(r);
+            self.variants_dirty = false;
+        }
+        if self.actors_dirty {
             self.rebuild_actors();
         }
         match self.posed_at {
             None => self.pose_actors(r, true),
             Some(t)
-                if (t != self.anim_time || self.motion_dirty) && self.stats.actors_animated > 0 =>
+                if ((t != self.anim_time || self.motion_dirty)
+                    && self.stats.actors_animated > 0)
+                    || !self.pose_dirty.is_empty() =>
             {
                 self.pose_actors(r, false);
             }
@@ -1433,7 +1681,8 @@ impl Scene {
         let drawn = self
             .instances
             .iter()
-            .map(|(k, _, _)| (k, true))
+            .filter(|(_, _, _, v)| v.is_none())
+            .map(|(k, _, _, _)| (k, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
             .chain(
                 self.actors
@@ -1489,10 +1738,38 @@ impl Scene {
                 }
             }
         }
-        // Textured variants of the drawn actor parts.
-        for (_, _, recipe) in &self.actors {
-            for part in &recipe.parts {
-                let Some(v) = part.variant.as_ref().and_then(|k| self.variants.get(k)) else {
+        // Models drawn only through variants: their meshes are needed,
+        // not their own textures.
+        for (key, _, _, _) in self.instances.iter().filter(|(_, _, _, v)| v.is_some()) {
+            if !seen.insert(key) {
+                continue;
+            }
+            if self.resident.contains_key(key) {
+                self.lru.touch(&Res::Model(key.clone()), self.frame);
+                continue;
+            }
+            let state = self.models.get(key);
+            drawn_pending += usize::from(!matches!(state, AssetState::Failed(_)));
+            if matches!(state, AssetState::Unknown) {
+                self.models.request(key);
+            }
+        }
+        // Textured variants of the drawn actor parts and instances.
+        let mut seen_variants: HashSet<&str> = HashSet::new();
+        let parts = self
+            .actors
+            .iter()
+            .flat_map(|(_, _, recipe)| recipe.parts.iter().filter_map(|p| p.variant.as_deref()));
+        let placed = self
+            .instances
+            .iter()
+            .filter_map(|(_, _, _, v)| v.as_deref());
+        for key in parts.chain(placed) {
+            if !seen_variants.insert(key) {
+                continue;
+            }
+            {
+                let Some(v) = self.variants.get(key) else {
                     continue;
                 };
                 for s in &v.shapes {
@@ -1629,6 +1906,50 @@ impl Scene {
             }
             self.variants.insert(key, Variant { base, shapes: out });
         }
+        self.sync_instance_variants(r);
+    }
+
+    /// Makes the variants of the instances with alternate textures whose
+    /// models are resident (see [`crate::alternate`]).
+    fn sync_instance_variants(&mut self, r: &mut Renderer) {
+        let wanted: Vec<(Arc<str>, String, Arc<AlternateTextures>)> = self
+            .instance_variants
+            .iter()
+            .filter(|(k, (base, _))| {
+                !self.variants.contains_key(k.as_ref()) && self.resident.contains_key(base)
+            })
+            .map(|(k, (base, alt))| (Arc::clone(k), base.clone(), Arc::clone(alt)))
+            .collect();
+        for (key, base, alt) in wanted {
+            let Some(shapes) = self.resident.get(&base).cloned() else {
+                continue;
+            };
+            let keys: Vec<ShapeKey<'_>> = shapes
+                .iter()
+                .map(|s| ShapeKey {
+                    name: s.name.as_deref(),
+                    index: s.index,
+                    nodes: &s.nodes,
+                })
+                .collect();
+            let sets: Vec<_> = alt.assign(&keys).into_iter().map(|s| s.cloned()).collect();
+            let mut out = Vec::with_capacity(shapes.len());
+            for (s, set) in shapes.into_iter().zip(sets) {
+                let mut m = (*s.source).clone();
+                if let Some(set) = set {
+                    set.apply(&mut m);
+                }
+                let (material, bound) = self.bind_material(r, &m);
+                out.push(ResidentShape {
+                    material,
+                    textures: bound,
+                    source: Arc::new(m),
+                    ..s
+                });
+            }
+            self.variants
+                .insert(key.to_string(), Variant { base, shapes: out });
+        }
     }
 
     /// Whether a loaded actor wears the model `key` (its upload or eviction
@@ -1669,6 +1990,8 @@ impl Scene {
                 heavy: model.weight_heavy,
                 source: Arc::new(s.material.clone()),
                 name: s.name.as_deref().map(Arc::from),
+                index: s.index,
+                nodes: s.nodes.clone().into(),
                 root: model.root.as_deref().map(Arc::from),
                 scabbard: s.scabbard,
             });
@@ -1680,6 +2003,7 @@ impl Scene {
         self.lru
             .insert(Res::Model(key.to_owned()), bytes, self.frame);
         self.stats.models_resident += 1;
+        self.variants_dirty |= !self.instance_variants.is_empty();
     }
 
     /// One draw per resident shape of every instance; instances whose
@@ -1689,10 +2013,16 @@ impl Scene {
         let placed = self
             .instances
             .iter()
-            .map(|(k, xf, e)| (k, xf, *e))
-            .chain(self.moving.values().map(|(k, xf)| (k, xf, None)));
-        for (key, xf, source) in placed {
-            let Some(shapes) = self.resident.get(key) else {
+            .map(|(k, xf, e, v)| (k, xf, *e, v.as_deref()))
+            .chain(self.moving.values().map(|(k, xf)| (k, xf, None, None)));
+        for (key, xf, source, variant) in placed {
+            // An instance with alternate textures waits for its variant:
+            // its model's own textures are not what it shows.
+            let shapes = match variant {
+                Some(v) => self.variants.get(v).map(|v| &v.shapes),
+                None => self.resident.get(key),
+            };
+            let Some(shapes) = shapes else {
                 continue;
             };
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
@@ -1716,7 +2046,7 @@ impl Scene {
     pub fn bounds(&self) -> Option<Aabb> {
         self.instances
             .iter()
-            .map(|(k, xf, _)| (k, xf))
+            .map(|(k, xf, _, _)| (k, xf))
             .chain(self.moving.values().map(|(k, xf)| (k, xf)))
             .filter_map(|(k, xf)| Some(self.model_bounds.get(k)?.transformed(xf)))
             .reduce(|a, b| a.union(&b))
@@ -1797,6 +2127,8 @@ mod tests {
                 transform: Mat4::IDENTITY,
             };
             m.shapes.push(crate::model::ModelShape {
+                index: 0,
+                nodes: Vec::new(),
                 mesh,
                 material: Default::default(),
                 name: None,
@@ -2003,6 +2335,7 @@ mod tests {
     fn a_redrawn_actor_keeps_its_skeleton() {
         let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
         let actor = |key: &str| Instance {
+            alternate: None,
             model: key.into(),
             transform: Mat4::IDENTITY,
             emittance: None,
@@ -2041,6 +2374,70 @@ mod tests {
         assert_eq!(scene.emittance_sources(), [7]);
     }
 
+    /// Instances with alternate textures draw a variant of their model,
+    /// one per distinct set (shared by the instances that have it), known
+    /// until the last of them goes.
+    #[test]
+    fn alternate_textures_name_a_variant_per_set() {
+        use crate::alternate::{AlternateTextures, ShapeTextureSet};
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let alt = |diffuse: &str| {
+            let mut textures: [Option<String>; 8] = Default::default();
+            textures[0] = Some(diffuse.to_owned());
+            Arc::new(AlternateTextures {
+                sets: vec![ShapeTextureSet {
+                    shape: "RockSkirt".into(),
+                    index: 1,
+                    textures,
+                    no_specular: false,
+                }],
+            })
+        };
+        let at = |x: f32, a: Option<Arc<AlternateTextures>>| Instance {
+            alternate: a,
+            ..Instance::new(
+                "Meshes\\Landscape\\Trim.nif",
+                Mat4::from_translation(Vec3::X * x),
+            )
+        };
+        let empty = Arc::new(AlternateTextures::default());
+        scene.add_instances([
+            at(0.0, Some(alt("textures/a.dds"))),
+            at(1.0, Some(alt("textures/a.dds"))),
+            at(2.0, Some(alt("textures/b.dds"))),
+            at(3.0, None),
+            at(4.0, Some(empty)),
+        ]);
+        let variants: Vec<Option<&str>> = scene
+            .instances
+            .iter()
+            .map(|(_, _, _, v)| v.as_deref())
+            .collect();
+        assert_eq!(scene.instance_variants.len(), 2);
+        assert_eq!(variants[0], variants[1], "one variant per set");
+        assert_ne!(variants[0], variants[2]);
+        assert_eq!(variants[3], None);
+        assert_eq!(variants[4], None, "no sets: the plain model");
+        for (k, (base, _)) in &scene.instance_variants {
+            assert_eq!(base, "meshes/landscape/trim.nif");
+            assert!(k.starts_with("meshes/landscape/trim.nif#"), "{k}");
+        }
+        // Removal matches by the model, as for any instance.
+        let mut seen = Vec::new();
+        scene.retain_instances(|k, m| {
+            seen.push(k.to_owned());
+            m.w_axis.x < 1.5
+        });
+        assert!(seen.iter().all(|k| k == "meshes/landscape/trim.nif"));
+        assert_eq!(
+            scene.instance_variants.len(),
+            1,
+            "b's variant is no longer wanted"
+        );
+        scene.retain_instances(|_, _| false);
+        assert!(scene.instance_variants.is_empty());
+    }
+
     #[test]
     fn moving_instances_are_replaced_by_id_and_count_in_the_bounds() {
         let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
@@ -2075,6 +2472,132 @@ mod tests {
         assert_eq!(bound_textures(&m), ["textures/d.dds"]);
         m.glow_map = true;
         assert_eq!(bound_textures(&m), ["textures/d.dds", "textures/g.dds"]);
+    }
+
+    /// A two-node skeleton (root, head 100 units up), lowercase names.
+    fn head_skeleton() -> Arc<Skeleton> {
+        let node = |name: &str, parent, z: f32| crate::skin::SkeletonNode {
+            name: name.into(),
+            parent,
+            local: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+        };
+        let nodes = vec![
+            node("npc root [root]", None, 0.0),
+            node("npc head [head]", Some(0), 100.0),
+        ];
+        let index = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.name.clone(), i))
+            .collect();
+        Arc::new(Skeleton {
+            bones: HashMap::new(),
+            nodes,
+            index,
+        })
+    }
+
+    /// Puts posed actors `keys` in a scene, each one palette entry for
+    /// its head (and one more for its severed head when `cut`).
+    fn posed_scene(keys: &[&str], cut: bool) -> Scene {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let skeleton = head_skeleton();
+        let head = PaletteBone {
+            node: Some(1),
+            fallback: Mat4::IDENTITY,
+            bind: Mat4::IDENTITY,
+        };
+        for (i, key) in keys.iter().enumerate() {
+            let n = 1 + usize::from(cut);
+            scene.posed_index.insert((*key).to_owned(), i);
+            scene.posed.push(PosedActor {
+                key: (*key).to_owned(),
+                skinned: 0..0,
+                statics: 0..0,
+                transform: Mat4::from_translation(Vec3::new(i as f32 * 1000.0, 0.0, 0.0)),
+                skeleton: Arc::clone(&skeleton),
+                rig: None,
+                project: None,
+                clips: HashMap::new(),
+                bones: vec![head],
+                position: Vec3::ZERO,
+                range: i * n..i * n + n,
+                head_bones: if cut { vec![head] } else { Vec::new() },
+                dead: true,
+                pose: Vec::new(),
+            });
+        }
+        scene.pose_palette(true);
+        scene
+    }
+
+    fn at(m: &Mat4) -> Vec3 {
+        m.w_axis.truncate()
+    }
+
+    /// A ragdoll that moves re-poses its own actor alone, its bones
+    /// found by name once.
+    #[test]
+    fn a_moving_ragdoll_reposes_only_its_actor() {
+        let mut scene = posed_scene(&["a", "b", "c"], false);
+        assert_eq!(scene.palette.len(), 3);
+        // Palettes are in the frame the actor is drawn in.
+        assert_eq!(at(&scene.palette[1]), Vec3::new(0.0, 0.0, 100.0));
+        assert!(scene.pose_palette(false).is_empty(), "nothing moved");
+        let names: Arc<[String]> = vec!["npc head [head]".to_owned()].into();
+        let fallen = Mat4::from_translation(Vec3::new(1050.0, 0.0, 10.0));
+        scene.set_ragdoll(
+            "b",
+            Some(BonePose {
+                names: Arc::clone(&names),
+                bones: vec![fallen],
+            }),
+        );
+        assert_eq!(scene.pose_palette(false), vec![1..2]);
+        assert_eq!(scene.stats.actors_posed, 1);
+        assert_eq!(at(&scene.palette[1]), Vec3::new(50.0, 0.0, 10.0));
+        assert_eq!(at(&scene.palette[0]), Vec3::new(0.0, 0.0, 100.0));
+        // The same names again: no matching anew, the new place taken.
+        let matched = scene.ragdolls["b"].matched;
+        let rolled = Mat4::from_translation(Vec3::new(1060.0, 0.0, 10.0));
+        scene.set_ragdoll(
+            "b",
+            Some(BonePose {
+                names,
+                bones: vec![rolled],
+            }),
+        );
+        assert_eq!(scene.pose_palette(false), vec![1..2]);
+        assert_eq!(scene.ragdolls["b"].matched, matched);
+        assert_eq!(at(&scene.palette[1]), Vec3::new(60.0, 0.0, 10.0));
+        // Its last pose, in the world, for the ragdoll it gets next.
+        let pose = scene.actor_pose("b").unwrap();
+        assert_eq!(
+            at(&pose.get("npc head [head]").unwrap()),
+            Vec3::new(1060.0, 0.0, 10.0)
+        );
+        assert!(scene.actor_pose("nobody").is_none());
+    }
+
+    /// A severed head is drawn where its body puts it, posed as it was
+    /// cut; with none, its shapes are not drawn.
+    #[test]
+    fn a_severed_head_follows_its_body() {
+        let mut scene = posed_scene(&["a"], true);
+        assert_eq!(scene.palette[1], Mat4::ZERO, "no head cut yet");
+        let cut = scene.sever_head("a", "npc head [head]").unwrap();
+        assert_eq!(at(&cut), Vec3::new(0.0, 0.0, 100.0));
+        assert!(scene.sever_head("a", "no such node").is_none());
+        let rolled = Mat4::from_translation(Vec3::new(40.0, 5.0, 8.0));
+        scene.set_severed_head("a", Some(rolled));
+        assert_eq!(scene.pose_palette(false), vec![0..2]);
+        // The body's head stays (its shapes there are the neck's), the
+        // severed one is where the body lies.
+        assert_eq!(at(&scene.palette[0]), Vec3::new(0.0, 0.0, 100.0));
+        assert_eq!(at(&scene.palette[1]), Vec3::new(40.0, 5.0, 8.0));
+        scene.set_severed_head("a", None);
+        scene.pose_palette(false);
+        assert_eq!(scene.palette[1], Mat4::ZERO);
     }
 
     #[test]

@@ -119,14 +119,9 @@ impl<'a> RecordView<'a> for Arma<'a> {
         decode_with!(Arma, b"ARMA", body, v, |sig, d| {
             match sig {
                 b"EDID" => v.edid = text(d),
-                b"BOD2" => {
-                    v.body = Some(parse(d, |c| {
-                        Ok(ArmorBody {
-                            slots: c.u32()?,
-                            armor_type: c.u32()?,
-                        })
-                    })?)
-                }
+                b"BOD2" => v.body = Some(ArmorBody::decode(b"BOD2", d)?),
+                // The older form; a `BOD2` wins.
+                b"BODT" if v.body.is_none() => v.body = Some(ArmorBody::decode(b"BODT", d)?),
                 b"RNAM" => v.race = Some(parse(d, |c| c.form())?),
                 b"SNDD" => v.footstep_set = Some(parse(d, |c| c.form())?),
                 b"DNAM" => {

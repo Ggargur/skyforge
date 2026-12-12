@@ -698,6 +698,32 @@ impl Ai {
         }
     }
 
+    /// Pushes an actor with `velocity` (game units per second): one moved
+    /// through the collision world slides and falls
+    /// ([`sky_physics::Player::knock`]); one on the navmesh only is put
+    /// where the slide would end.
+    pub fn knock(&mut self, reference: GlobalFormId, velocity: Vec3) {
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) else {
+            return;
+        };
+        match &mut a.body {
+            Body::Physics(p) => p.knock(velocity),
+            Body::Kinematic(at) => {
+                let speed = velocity.truncate().length();
+                let slide = speed * speed / (2.0 * sky_physics::player::KNOCK_FRICTION);
+                let to = *at + (velocity.truncate().normalize_or_zero() * slide).extend(0.0);
+                a.body = Body::Kinematic(to);
+            }
+        }
+        a.mover = None;
+    }
+
+    /// Whether a push still moves `reference`.
+    pub fn is_knocked(&self, reference: GlobalFormId) -> bool {
+        self.actor(reference)
+            .is_some_and(|a| matches!(&a.body, Body::Physics(p) if p.knocked()))
+    }
+
     /// Turns an actor to face `yaw` at once (a paired animation lines
     /// the two actors up).
     pub fn set_yaw(&mut self, reference: GlobalFormId, yaw: f32) {

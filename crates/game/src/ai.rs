@@ -1035,6 +1035,17 @@ impl AiDriver {
         self.player.as_ref()
     }
 
+    /// Sends the graph events the fights owe ([`crate::combat::Combat::send_pending`]):
+    /// the player's (`shoutStart`, `shoutRelease`) to its own graph.
+    fn send_pending(&mut self, player: GlobalFormId) {
+        for event in self.combat.take_owed_events(player) {
+            if let Some(g) = self.player.as_mut() {
+                g.send_event(event);
+            }
+        }
+        self.combat.send_pending(&mut self.animators);
+    }
+
     /// Something the player did, for its graph.
     pub fn player_act(&mut self, act: PlayerAct) {
         if let Some(g) = self.player.as_mut() {
@@ -1376,7 +1387,7 @@ impl AiDriver {
                 collision.as_deref(),
                 f.dt,
             );
-            self.combat.send_pending(&mut self.animators);
+            self.send_pending(rt.player());
         }
         (events, stats)
     }
@@ -1609,7 +1620,7 @@ impl AiDriver {
         let blow = self
             .combat
             .player_bash(&self.ai, &self.scales, rt, feet, yaw);
-        self.combat.send_pending(&mut self.animators);
+        self.send_pending(rt.player());
         blow
     }
 
@@ -1637,7 +1648,7 @@ impl AiDriver {
         let blow = self
             .combat
             .player_swing(&self.ai, &self.scales, rt, at, swing, power);
-        self.combat.send_pending(&mut self.animators);
+        self.send_pending(rt.player());
         blow
     }
 
@@ -1664,6 +1675,29 @@ impl AiDriver {
         )
     }
 
+    /// The player lets go of the shout key (see
+    /// [`crate::combat::Combat::player_shout_release`]).
+    pub fn player_shout_release(
+        &mut self,
+        rt: &mut Runtime,
+        collision: Option<&CollisionWorld>,
+        feet: Vec3,
+        from: Vec3,
+        dir: Vec3,
+    ) -> Result<crate::combat::shout::ShoutReport, sky_runtime::shouts::NoShout> {
+        let r = self.combat.player_shout_release(
+            &self.ai,
+            &self.scales,
+            rt,
+            collision,
+            feet,
+            from,
+            dir,
+        );
+        self.send_pending(rt.player());
+        r
+    }
+
     /// Each actor's draw key, transform and the clips its graph plays
     /// (`None` without a graph), for `Scene::set_actor_motion`. An actor
     /// whose clip's root motion places it (getting on or off furniture)
@@ -1678,7 +1712,8 @@ impl AiDriver {
             Some((
                 self.keys.get(&a.reference)?.as_str(),
                 actor_matrix(feet, yaw, scale),
-                anim.map(Animator::mix),
+                // A killmove's victim plays the second side of the pair.
+                anim.map(|m| m.mix().with_support(self.combat.is_victim(a.reference))),
             ))
         })
     }

@@ -178,7 +178,9 @@ pub fn default_value(name: &str) -> f32 {
     match name {
         "speedmult" | "healratemult" | "magickaratemult" | "staminaratemult" => 100.0,
         "combathealthregenmult" => COMBAT_HEALTH_REGEN,
-        "attackdamagemult" | "weaponspeedmult" => 1.0,
+        // `ShoutRecoveryMult`: 1, lowered by the Blessing of Talos and
+        // the Amulet of Talos (UESP "Skyrim:Shouts").
+        "attackdamagemult" | "weaponspeedmult" | "shoutrecoverymult" => 1.0,
         _ => 0.0,
     }
 }

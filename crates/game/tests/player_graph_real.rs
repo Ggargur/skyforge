@@ -223,6 +223,33 @@ fn the_player_s_graph_walks_runs_sprints_jumps_draws_and_attacks() {
     assert!(!any(&playing(&g), "1hm_"), "{:?}", g.states());
 }
 
+/// A shout's `shoutStart` (owed by the fights, sent to the player's
+/// graph) starts the player's inhale; the project knows `shoutRelease`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_graph_starts_a_shout() {
+    let Some((p, _)) = male() else { return };
+    let mut g = PlayerGraph::new(p);
+    let mut f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 1.0);
+    assert!(g.send_event("shoutStart"), "the project knows shoutStart");
+    go(&mut g, &mut f, 0.0, 0.3);
+    println!("shouting: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "shout_inhale"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+    assert!(
+        g.send_event("shoutRelease"),
+        "the project knows shoutRelease"
+    );
+}
+
 struct VfsScripts(Arc<Vfs>);
 
 impl ScriptSource for VfsScripts {

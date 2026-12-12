@@ -250,6 +250,8 @@ pub struct RuntimeSnapshot {
     pub items: ItemsSnapshot,
     /// The effects on actors, spells in hands, weapon charges.
     pub magic: crate::magic::MagicSnapshot,
+    /// Words of power, voice slots and recovery.
+    pub shouts: crate::shouts::ShoutSnapshot,
     /// The player's bounties and the crimes behind them.
     pub crime: crate::crime::CrimeSnapshot,
     /// Vendor chests' fill days and the player's skill experience.
@@ -330,6 +332,9 @@ fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
     let mut unknown = Vec::new();
     for (&id, r) in &st.refs {
         let Some(r) = r else { continue };
+        if st.temporary.contains(&id) {
+            continue;
+        }
         if id == st.player || id.plugin_index() == CREATED_PLUGIN {
             ids.push(id);
             continue;
@@ -443,10 +448,13 @@ impl Runtime {
             flipped: _,
             three_d: _,
             loaded_refs,
+            // Left out ([`crate::created`]).
+            temporary,
             paused,
             weather,
             inventories,
             magic,
+            shouts,
             // Records, and what is worked out from the actors' perks
             // (the perks themselves are saved with the actors).
             perks: _,
@@ -463,6 +471,7 @@ impl Runtime {
         let pickpocket = pickpocket.snapshot();
         let books = books.snapshot();
         let magic = magic.snapshot();
+        let shouts = shouts.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
             by_holder,
@@ -717,7 +726,8 @@ impl Runtime {
         let mut paused: Vec<_> = paused.iter().copied().collect();
         paused.sort_unstable();
 
-        RuntimeSnapshot {
+        let temporary = temporary.clone();
+        let mut snap = RuntimeSnapshot {
             vm,
             attached,
             fragments,
@@ -760,13 +770,16 @@ impl Runtime {
             inventories,
             items,
             magic,
+            shouts,
             crime,
             barter,
             lockpicking,
             pickpocket,
             crafting,
             books,
-        }
+        };
+        snap.leave_out(&temporary);
+        snap
     }
 
     /// Put a snapshot into this runtime, which should be fresh from
@@ -1058,6 +1071,7 @@ impl Runtime {
             .collect();
 
         st.restore_magic(&snap.magic);
+        st.restore_shouts(&snap.shouts);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);
         st.lockpicking.restore(&snap.lockpicking);

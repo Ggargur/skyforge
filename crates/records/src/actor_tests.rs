@@ -195,6 +195,34 @@ fn arma_fields_and_race_matching() {
     assert!(Arma::decode(body(&bad), false).is_err());
 }
 
+/// The older `BODT` gives the slots when there is no `BOD2`: vanilla's
+/// decapitation caps (`DecapitatedNeckAA`) carry only `BODT`, 12 bytes
+/// (slots, flags and three unused bytes, armor type); 8-byte ones have
+/// no armor type.
+#[test]
+fn arma_body_from_bodt() {
+    let bodt = [id(1 << 21), [0, 0xa2, 0xcb, 0], id(2)].concat();
+    let a = rec(b"ARMA", 1, &[sub(b"BODT", &bodt)]);
+    let a = Arma::decode(body(&a), false).unwrap();
+    let b = a.body.unwrap();
+    assert_eq!((b.slots, b.armor_type), (1 << 21, 2));
+    let short = rec(b"ARMA", 1, &[sub(b"BODT", &bodt[..8])]);
+    let b = Arma::decode(body(&short), false).unwrap().body.unwrap();
+    assert_eq!((b.slots, b.armor_type), (1 << 21, 0));
+    // A BOD2 wins, in either order.
+    let both = [id(4), id(1)].concat();
+    for subs in [
+        [sub(b"BODT", &bodt), sub(b"BOD2", &both)],
+        [sub(b"BOD2", &both), sub(b"BODT", &bodt)],
+    ] {
+        let a = rec(b"ARMA", 1, &subs);
+        assert_eq!(
+            Arma::decode(body(&a), false).unwrap().body.unwrap().slots,
+            4
+        );
+    }
+}
+
 /// `MO2S`/`MO3S`: per-shape texture sets (count, then name, `TXST`,
 /// 3D index), as the Whiterun guards' Stormcloak meshes use.
 #[test]

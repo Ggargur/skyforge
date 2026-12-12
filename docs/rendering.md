@@ -132,6 +132,76 @@ missing-texture checkerboard through the lattice. A reference without
 than replace (vanilla's windows store white), and which weather a region
 with several gives (no vanilla emittance region has more than one).
 
+## Alternate textures
+
+A base record can dress its model in other texture sets than the NIF's: its
+`MODS` (`MO2S`/`MO4S` for an armor's ground models) lists entries of a shape
+name ("3D name", the shape's NIF name, `:n` suffix included), a shape index
+("3D index") and a texture set (`TXST`). The 3D index is the shape's place
+among the model's geometry in the order the scene graph first reaches it,
+particle systems included: the campfires' `MODS` give
+`L1_RocksBottomLogsLand:5`, the fifth shape of `campfire01landburning.nif`
+but its eighth geometry after three particle systems, index 7. Vanilla makes many bases from one mesh this way:
+`MountainTrim01RiverbedEdge01` and `MountainTrim01CoastOceanFloor01` draw
+`mountaintrim01.nif`, whose `RockSkirt` names `SnowRocks01`, with
+`LandscapeRocks01` on the skirt and the riverbed or ocean floor on
+`MountainTrim01:4`; the `...Snow`, `..._LightSN` and `..._HeavySN` rock piles
+and roads put snow on plain rocks.
+
+Every placed reference draws its base's alternate textures. Skyrim's `REFR`
+has no texture override of its own (no `REFR` subrecord of the masters
+names a texture set; `XATO` and the material swaps are Fallout 4's).
+
+- An entry takes the shapes of its name, compared without case; when no
+  shape has the name, the shapes under the node of that name (the
+  Dawnguard wayshrine portals name the node `PORTAL` over the shape
+  `Portal:0`). When it takes several, the 3D index picks one (all of them
+  if none is at it). An entry whose name nothing in the model has changes
+  nothing: the index alone does not pick a shape. In vanilla 9 entries
+  name nothing (meshes re-exported after their records were made, such as
+  `rockshelf01.nif`, whose `RockShelf01:8` is now `RockShelf01:9`); taking
+  the index there would put rock textures on whatever shape now sits at
+  it.
+- The texture set replaces the shape's whole `BSShaderTextureSet`: `TX00`
+  diffuse, `TX01` normal, `TX03` glow, `TX04` height, `TX05` environment,
+  `TX02` environment mask, `TX06` inner layer, `TX07` backlight; a slot the
+  set leaves empty is empty. The shape keeps its shader type, flags, alpha
+  and colours, so the set's environment, mask and height maps reflect and
+  offset as that type does ([Materials](#materials)); a set without them on
+  an `EnvironmentMap` or `Parallax` shape turns the effect off.
+- `TXST` flag "No Specular Map" turns the shape's specular off. "Has Model
+  Space Normal Map" and "Facegen Textures" are not applied: vanilla sets the
+  first on `LandscapeWRDirt`, whose normal map is in tangent space, and the
+  second on rock, armor and creature sets alike. Unverified: what the
+  original does with either here.
+- Decal data (`DODT`) only matters to a `TXST` placed as a decal; placed
+  decals (a `REFR` whose base is a `TXST`) are not drawn yet (#187).
+
+The scene draws such a reference from a variant of its model: the model's
+meshes with the swapped materials, one variant per model and distinct set,
+built once the model is resident and dropped with it.
+
+The pale blue-grey patches with hard outlines in the Lake Ilinalta shallows
+(near -20000, -53000) and off the Dawnstar coast (#114) were these trims:
+without their alternate textures their `RockSkirt`, a decal with vertex
+alpha that fades into the lake and sea floor, drew the snow rocks. With
+`LandscapeRocks01` they blend into the floor like the rocks beside them.
+
+`--test alternate_textures_real` (`sky-game`) reads the alternate textures
+of every base of the five masters: 2138 bases, 2758 entries (1779 of
+them on `STAT`s). Every `TXST` resolves and its textures exist; every entry
+names a shape of its model, or a node (the 11 wayshrine portals), except
+the 9 listed in the test; and the scene's model gives each entry the shape
+it names. 16 entries carry a 3D index that disagrees with their shape's
+place (re-exported rubble meshes, `rockcaveentrance01.nif`); the name
+decides.
+
+Screenshots before and after, checked by eye: the pale patches in the
+Ilinalta shallows (-20000, -53000) and off the Dawnstar coast (18300,
+110300) are gone; the planter on Windhelm's bridge is snow instead of
+green grass; the banner at the Whiterun stables shows the city's horse
+instead of a plain brown cloth.
+
 ## Placing references
 
 A reference's model matrix is `T * R * S` from its `DATA` position and
@@ -387,6 +457,7 @@ cargo test -p sky-game --release --test lod_real -- --ignored --nocapture
 cargo test -p sky-game --release --test placement_real -- --ignored --nocapture
 cargo test -p sky-game --release --test models_real -- --ignored --nocapture
 cargo test -p sky-game --release --test textures_real -- --ignored --nocapture
+cargo test -p sky-game --release --test alternate_textures_real -- --ignored --nocapture
 cargo test -p sky-game --release --test materials_real -- --ignored --nocapture
 cargo test -p sky-render --release --test materials_gpu -- --ignored --nocapture
 ```

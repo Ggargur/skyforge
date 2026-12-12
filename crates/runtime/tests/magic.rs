@@ -1145,3 +1145,96 @@ fn an_effects_animation_event_registrations_end_with_it() {
     }
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
+
+// ------------------------------------------------------------------ wards
+
+/// The player keeps its lesser ward up for `seconds`, a frame of `dt` at
+/// a time.
+fn hold_ward(rt: &mut Runtime, seconds: f32, dt: f32) {
+    let p = rt.player();
+    let mut t = 0.0;
+    while t < seconds - 1e-4 {
+        stream(rt, fx::LESSER_WARD, p, p, dt);
+        rt.tick_magic(dt);
+        t += dt;
+    }
+}
+
+fn ward_power(rt: &Runtime) -> f32 {
+    rt.actor_value(rt.player(), "WardPower").unwrap_or(0.0)
+}
+
+#[test]
+fn a_ward_builds_up_to_its_strength_in_a_second() {
+    let (mut rt, _) = booted();
+    hold_ward(&mut rt, 0.5, 0.1);
+    assert!(
+        near(ward_power(&rt), fx::WARD_STRENGTH / 2.0),
+        "{}",
+        ward_power(&rt)
+    );
+    hold_ward(&mut rt, 1.0, 0.1);
+    assert!(
+        near(ward_power(&rt), fx::WARD_STRENGTH),
+        "{}",
+        ward_power(&rt)
+    );
+    // Let go: it fades with the stream, and what it built goes with it.
+    rt.tick_magic(1.0);
+    assert_eq!(ward_power(&rt), 0.0);
+    assert_eq!(rt.wards_building(), 0);
+}
+
+#[test]
+fn a_ward_takes_a_spells_damage_until_it_breaks() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    hold_ward(&mut rt, 1.0, 0.1);
+    let before = health(&rt, player);
+    // A firebolt of 25: all of it on the ward.
+    apply(&mut rt, fx::FIREBOLT, player, npc);
+    assert!(near(health(&rt, player), before), "{}", health(&rt, player));
+    assert!(near(ward_power(&rt), fx::WARD_STRENGTH - 25.0));
+    // Held on, the ward does not build again what it took.
+    hold_ward(&mut rt, 0.5, 0.1);
+    assert!(near(ward_power(&rt), 15.0), "{}", ward_power(&rt));
+    rt.take_magic_events();
+    // A second one: 15 on the ward, it breaks, 10 get through.
+    apply(&mut rt, fx::FIREBOLT, player, npc);
+    assert!(
+        near(health(&rt, player), before - 10.0),
+        "{}",
+        health(&rt, player)
+    );
+    assert_eq!(ward_power(&rt), 0.0);
+    let events = rt.take_magic_events();
+    assert!(
+        events.contains(&sky_runtime::magic::MagicEvent::WardBroken { target: player }),
+        "{events:?}"
+    );
+    assert!(
+        rt.active_effects(player)
+            .iter()
+            .all(|e| e.effect != mg(fx::WARD_EFFECT))
+    );
+}
+
+#[test]
+fn a_ward_does_not_stop_a_poison_or_a_weapons_enchantment() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    hold_ward(&mut rt, 1.0, 0.1);
+    let before = health(&rt, player);
+    let fire = rt
+        .magic_item(mg(fx::FIRE_ENCHANTMENT))
+        .expect("enchantment");
+    rt.apply_magic(Cast {
+        item: &fire,
+        target: player,
+        caster: Some(npc),
+        seconds: None,
+        splash: false,
+    });
+    assert!(health(&rt, player) < before);
+    assert!(near(ward_power(&rt), fx::WARD_STRENGTH));
+}

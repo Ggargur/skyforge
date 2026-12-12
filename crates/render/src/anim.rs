@@ -43,6 +43,11 @@
 //! each bone by its bone weight; a bone no clip weighs keeps its NIF
 //! transform.
 //!
+//! A paired clip (a killmove, [`sky_hkx::paired`]) animates two
+//! characters: its tracks are bound to the skeleton by name, the `2_`
+//! ones for the second character (the victim: [`ClipMix::support`](crate::actor::ClipMix::support))
+//! and the others for the first, the roots left out ([`Rig::blend_side`]).
+//!
 //! Unverified (viewer choices): the distance, the phase spread (a hash of the actor's
 //! key over the idle's length; the original starts idles when the actor
 //! loads), the plain weighted blend (additive layers are not done), the
@@ -53,7 +58,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 use sky_hkx::graph::{Instance, Project};
-use sky_hkx::{AnimationContainer, Binding, QsTransform};
+use sky_hkx::{AnimationContainer, Binding, QsTransform, paired};
 
 use crate::skin::Skeleton;
 
@@ -196,6 +201,21 @@ impl Rig {
         scratch: &mut PoseScratch,
         world: &mut Vec<Mat4>,
     ) {
+        self.blend_side(nif, layers, false, scratch, world);
+    }
+
+    /// [`Rig::blend`] for an actor playing one side of a paired
+    /// animation: a paired clip drives the bones its tracks name for the
+    /// second character (`support`) or the first (see
+    /// `sky_hkx::paired`); any other clip by its binding.
+    pub fn blend_side(
+        &self,
+        nif: &Skeleton,
+        layers: &[Layer<'_>],
+        support: bool,
+        scratch: &mut PoseScratch,
+        world: &mut Vec<Mat4>,
+    ) {
         let Some(hk) = self.skeleton.skeletons.first() else {
             nif.world(&[], world);
             return;
@@ -225,8 +245,14 @@ impl Rig {
             let time = layer.time.clamp(0.0, anim.duration.max(0.0));
             let key = (std::ptr::from_ref(layer.clip), time);
             if decoded != Some(key) {
-                let binding = layer.clip.bindings.first().unwrap_or(&identity);
-                hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+                if paired::is_paired(anim) {
+                    let map = paired::track_bones(anim, hk, support);
+                    let bone = |t: usize| map.get(t).copied().flatten();
+                    hk.pose_with(anim, &bone, time, &mut scratch.tracks, &mut scratch.bones);
+                } else {
+                    let binding = layer.clip.bindings.first().unwrap_or(&identity);
+                    hk.pose(anim, binding, time, &mut scratch.tracks, &mut scratch.bones);
+                }
                 decoded = Some(key);
             }
             for (bone, (acc, q)) in scratch.sum.iter_mut().zip(&scratch.bones).enumerate() {

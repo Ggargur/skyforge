@@ -2,7 +2,7 @@
 //!
 //! Held keys set the movement flags; the others are one-shot actions. A
 //! key the system repeats while held ([`KeyEvent::repeat`] in winit) must
-//! not repeat a one-shot action: a held F would flip between flying and
+//! not repeat a one-shot action: a held N would flip between flying and
 //! walking every repeat, and a held E would activate again and again.
 //!
 //! [`KeyEvent::repeat`]: winit::event::KeyEvent::repeat
@@ -16,7 +16,7 @@ pub enum KeyAction {
     None,
     /// Jump (walking).
     Jump,
-    /// Switch between walking and flying.
+    /// N: switch between walking and flying.
     ToggleFly,
     ToggleTorch,
     Activate,
@@ -40,8 +40,10 @@ pub enum KeyAction {
     },
     /// X: change to the next weapon carried.
     NextWeapon,
-    /// Z: put the next spell known in the right hand.
+    /// P: put the next spell known in the right hand.
     NextSpell,
+    /// Z held (true) or let go: the shout key (the game's own).
+    Shout(bool),
     /// Left Ctrl, walking: start or stop sneaking.
     Sneak,
     /// I: open the inventory menu.
@@ -50,7 +52,7 @@ pub enum KeyAction {
     Ready,
     /// Caps Lock: walk instead of running, or run again.
     ToggleWalk,
-    /// V: first or third person.
+    /// F: first or third person (the game's own key).
     TogglePov,
     Exit,
 }
@@ -83,7 +85,7 @@ pub fn apply_key(
             }
             input.up = pressed;
         }
-        KeyCode::KeyF => {
+        KeyCode::KeyN => {
             return if once {
                 KeyAction::ToggleFly
             } else {
@@ -114,14 +116,16 @@ pub fn apply_key(
         KeyCode::KeyQ if once => return KeyAction::Block(true),
         KeyCode::KeyQ if !pressed => return KeyAction::Block(false),
         KeyCode::KeyX if once => return KeyAction::NextWeapon,
-        KeyCode::KeyZ if once => return KeyAction::NextSpell,
+        KeyCode::KeyP if once => return KeyAction::NextSpell,
+        KeyCode::KeyZ if once => return KeyAction::Shout(true),
+        KeyCode::KeyZ if !pressed => return KeyAction::Shout(false),
         KeyCode::KeyT if once => return KeyAction::Attack { power: true },
         KeyCode::KeyG if once => return KeyAction::DualAttack { power: false },
         KeyCode::KeyB if once => return KeyAction::DualAttack { power: true },
         KeyCode::KeyI if once => return KeyAction::Inventory,
         KeyCode::KeyH if once => return KeyAction::Ready,
         KeyCode::CapsLock if once => return KeyAction::ToggleWalk,
-        KeyCode::KeyV if once => return KeyAction::TogglePov,
+        KeyCode::KeyF if once => return KeyAction::TogglePov,
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
     }
@@ -145,7 +149,11 @@ mod tests {
             press(&mut i, KeyCode::CapsLock, true),
             KeyAction::ToggleWalk
         );
-        assert_eq!(press(&mut i, KeyCode::KeyV, true), KeyAction::TogglePov);
+        assert_eq!(press(&mut i, KeyCode::KeyF, true), KeyAction::TogglePov);
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyF, true, true, true),
+            KeyAction::None
+        );
         assert_eq!(
             apply_key(&mut i, KeyCode::KeyI, true, true, true),
             KeyAction::None
@@ -155,9 +163,9 @@ mod tests {
     #[test]
     fn a_repeating_key_does_not_repeat_its_action() {
         let mut i = MoveInput::default();
-        assert_eq!(press(&mut i, KeyCode::KeyF, true), KeyAction::ToggleFly);
+        assert_eq!(press(&mut i, KeyCode::KeyN, true), KeyAction::ToggleFly);
         for code in [
-            KeyCode::KeyF,
+            KeyCode::KeyN,
             KeyCode::KeyE,
             KeyCode::KeyL,
             KeyCode::Space,
@@ -196,7 +204,7 @@ mod tests {
         );
         // Releasing acts only for what is held: the bow and the block.
         assert_eq!(
-            apply_key(&mut i, KeyCode::KeyF, false, false, true),
+            apply_key(&mut i, KeyCode::KeyN, false, false, true),
             KeyAction::None
         );
         assert_eq!(
@@ -217,7 +225,17 @@ mod tests {
             KeyAction::Block(false)
         );
         assert_eq!(press(&mut i, KeyCode::KeyX, true), KeyAction::NextWeapon);
-        assert_eq!(press(&mut i, KeyCode::KeyZ, true), KeyAction::NextSpell);
+        assert_eq!(press(&mut i, KeyCode::KeyP, true), KeyAction::NextSpell);
+        assert_eq!(press(&mut i, KeyCode::KeyZ, true), KeyAction::Shout(true));
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyZ, true, true, true),
+            KeyAction::None,
+            "a held shout key does not start again"
+        );
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyZ, false, false, true),
+            KeyAction::Shout(false)
+        );
     }
 
     #[test]

@@ -27,11 +27,14 @@ use sky_loadorder::GlobalFormId;
 use std::sync::Arc;
 
 use sky_render::{
-    ActorAnimation, ActorPart, ActorRecipe, Fog, Instance, Lighting, PartMorph, PointLight,
+    ActorAnimation, ActorPart, ActorRecipe, AlternateTextures, Fog, Instance, Lighting, PartMorph,
+    PointLight, ShapeTextureSet,
 };
+use sky_world::actors::TXST_NIF_SLOT;
+use sky_world::alternate::TXST_NO_SPECULAR;
 use sky_world::{
     ActorInstance, Appearance, CellLighting, CellScene, DoorLink, LightInstance, RefFlags,
-    Transform,
+    ShapeTextures, Transform,
 };
 
 /// Eye height of the player above a spawn marker, in units.
@@ -82,6 +85,7 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
             model: i.model.to_string(),
             transform: model_matrix(&i.transform),
             emittance: i.emittance.map(|e| e.0),
+            alternate: i.alternate.as_deref().map(alternate_textures),
         })
         .chain(
             scene
@@ -91,6 +95,32 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
                 .map(actor_instance),
         )
         .collect()
+}
+
+/// The renderer's alternate textures for a base's resolved ones
+/// ([`sky_world::Instance::alternate`]): each `TXST` entry put in its NIF
+/// texture slot ([`sky_world::actors::TXST_NIF_SLOT`]), "No Specular Map"
+/// kept. The `TXST`'s other flags are not applied: vanilla sets "Has Model
+/// Space Normal Map" on `LandscapeWRDirt`, whose normal map is in tangent
+/// space, and "Facegen Textures" on armor and rock sets alike.
+pub fn alternate_textures(list: &[ShapeTextures]) -> Arc<AlternateTextures> {
+    let sets = list
+        .iter()
+        .filter_map(|t| {
+            let set = t.set.as_ref()?;
+            let mut textures: [Option<String>; 8] = Default::default();
+            for (path, slot) in set.textures.iter().zip(TXST_NIF_SLOT) {
+                textures[usize::from(slot)] = path.clone();
+            }
+            Some(ShapeTextureSet {
+                shape: t.shape.clone(),
+                index: t.index,
+                textures,
+                no_specular: set.flags & TXST_NO_SPECULAR != 0,
+            })
+        })
+        .collect();
+    Arc::new(AlternateTextures { sets })
 }
 
 /// The key an actor is drawn under (its `Instance::model`).
@@ -125,6 +155,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 model: p.model.clone(),
                 hidden_slots: p.hidden_slots,
                 weighted: p.weighted,
+                head: p.kind == sky_world::actors::PartKind::Head,
                 textures: p.textures.clone(),
                 shape_textures: p.shape_textures.clone(),
                 morphs: p
@@ -145,7 +176,28 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         weight: a.weight,
         animation: a.behavior.clone().map(|project| ActorAnimation { project }),
         dead: false,
+        decapitated: false,
+        beheaded: beheaded_parts(a),
     }
+}
+
+/// The blood caps a beheading adds ([`sky_world::actors::decapitation`]):
+/// the neck's on the body, the severed head's with the head.
+fn beheaded_parts(a: &Appearance) -> Vec<ActorPart> {
+    let Some(d) = &a.decapitation else {
+        return Vec::new();
+    };
+    let cap = |(model, weighted): &(String, bool), head: bool| ActorPart {
+        model: model.clone(),
+        weighted: *weighted,
+        head,
+        ..ActorPart::default()
+    };
+    d.neck
+        .iter()
+        .map(|n| cap(n, false))
+        .chain(d.head.iter().map(|h| cap(h, true)))
+        .collect()
 }
 
 /// The melee weapon and the bow, each as a part hung from its sheath
@@ -185,6 +237,7 @@ pub fn actor_transform(a: &ActorInstance) -> Transform {
 /// host follows the runtime's state from then on).
 pub fn actor_instance(a: &ActorInstance) -> Instance {
     Instance {
+        alternate: None,
         model: actor_key(a.reference),
         transform: model_matrix(&actor_transform(a)),
         actor: Some(Arc::new(ActorRecipe {
@@ -321,6 +374,9 @@ pub struct Draw {
     /// `XEMI`: the reference's emittance source (see
     /// [`sky_render::Instance::emittance`]).
     pub emittance: Option<GlobalFormId>,
+    /// The base's alternate textures (see
+    /// [`sky_render::Instance::alternate`]).
+    pub alternate: Option<Arc<AlternateTextures>>,
 }
 
 /// A placed reference of a loaded cell, with what the script host needs to
@@ -395,6 +451,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
             transform: i.transform,
             actor: None,
             emittance: i.emittance,
+            alternate: i.alternate.as_deref().map(alternate_textures),
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
@@ -413,6 +470,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         let r = entry(a.reference, &mut out);
         let r = &mut out[r];
         r.draw = Some(Draw {
+            alternate: None,
             model: actor_key(a.reference),
             transform: actor_transform(a),
             actor: Some(Arc::new(ActorRecipe {
@@ -510,6 +568,7 @@ mod tests {
             skin_tone: None,
             hair_color: None,
             dead: false,
+            ..ActorRecipe::default()
         };
         let key = actor_key(GlobalFormId(7));
         assert_eq!(
@@ -574,6 +633,7 @@ mod tests {
                 },
             )),
             armor: Vec::new(),
+            decapitation: None,
         };
         let r = actor_recipe(&ap);
         // The weapons hang from their sheaths: the sword, then the bow.
@@ -800,6 +860,7 @@ mod tests {
         disabled: bool,
     ) -> sky_world::Instance {
         sky_world::Instance {
+            alternate: None,
             reference: GlobalFormId::new(0, 1),
             base: GlobalFormId::new(0, base),
             base_type: sky_esp::Signature(*b"STAT"),
@@ -865,6 +926,59 @@ mod tests {
         let draw = |i: usize| refs[i].draw.as_ref().expect("draw");
         assert_eq!(draw(0).emittance, Some(GlobalFormId::new(0, 0x8277b)));
         assert_eq!(draw(1).emittance, None);
+    }
+
+    /// #114: a base's alternate textures reach the renderer's instance
+    /// and the script host's draw, each `TXST` entry in its NIF slot
+    /// (`TX02` environment mask is slot 5, `TX03` glow slot 2...), "No
+    /// Specular Map" kept, unresolved sets dropped.
+    #[test]
+    fn instances_and_draws_carry_the_alternate_textures() {
+        use sky_world::{ShapeTextures, TextureSet};
+        let tx: [Option<String>; 8] =
+            std::array::from_fn(|i| (i != 6).then(|| format!("textures/tx0{i}.dds")));
+        let list: Arc<[ShapeTextures]> = vec![
+            ShapeTextures {
+                shape: "RockSkirt".into(),
+                index: 1,
+                texture_set: GlobalFormId::new(0, 0xae1),
+                set: Some(TextureSet {
+                    textures: tx,
+                    flags: sky_world::alternate::TXST_NO_SPECULAR
+                        | sky_world::alternate::TXST_MODEL_SPACE_NORMALS,
+                }),
+            },
+            ShapeTextures {
+                shape: "Lost".into(),
+                index: 0,
+                texture_set: GlobalFormId::new(0, 0x7),
+                set: None,
+            },
+        ]
+        .into();
+        let mut trim = inst(0x100, "meshes/trim.nif", [0.0; 3], 0.0, false);
+        trim.alternate = Some(Arc::clone(&list));
+        let s = cell(vec![trim]);
+        let v = instances(&s);
+        let alt = v[0].alternate.as_ref().expect("alternate textures");
+        assert_eq!(alt.sets.len(), 1, "the unresolved set is dropped");
+        let set = &alt.sets[0];
+        assert_eq!((set.shape.as_str(), set.index), ("RockSkirt", 1));
+        let slot = |i: usize| set.textures[i].as_deref();
+        assert_eq!(slot(0), Some("textures/tx00.dds"));
+        assert_eq!(slot(1), Some("textures/tx01.dds"));
+        assert_eq!(slot(2), Some("textures/tx03.dds"), "glow");
+        assert_eq!(slot(3), Some("textures/tx04.dds"), "height");
+        assert_eq!(slot(4), Some("textures/tx05.dds"), "environment");
+        assert_eq!(slot(5), Some("textures/tx02.dds"), "environment mask");
+        assert_eq!(slot(6), None, "TX06 is empty");
+        assert_eq!(slot(7), Some("textures/tx07.dds"), "backlight");
+        assert!(set.no_specular);
+        let refs = cell_refs(&s, &[]);
+        let draw = refs[0].draw.as_ref().expect("draw");
+        assert_eq!(draw.alternate.as_deref(), Some(alt.as_ref()));
+        let plain = cell(vec![inst(0x101, "meshes/a.nif", [0.0; 3], 0.0, false)]);
+        assert!(instances(&plain)[0].alternate.is_none());
     }
 
     #[test]

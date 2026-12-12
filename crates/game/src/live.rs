@@ -229,14 +229,21 @@ struct Known {
 pub struct AiAssets {
     pub markers: MarkerSource,
     pub projects: ProjectSource,
+    /// The killmoves' paired clips ([`crate::combat::Combat::set_pairings`]).
+    pub pairings: Option<crate::combat::killmove::Pairings>,
 }
 
 impl AiAssets {
     /// Both read from `vfs`, cached.
     pub fn from_vfs(vfs: Arc<sky_vfs::Vfs>) -> AiAssets {
+        let projects = vfs_projects(Arc::clone(&vfs));
         AiAssets {
             markers: vfs_markers(Arc::clone(&vfs)),
-            projects: vfs_projects(vfs),
+            pairings: Some(crate::combat::killmove::Pairings::from_vfs(
+                Arc::clone(&vfs),
+                Arc::clone(&projects),
+            )),
+            projects,
         }
     }
 
@@ -293,6 +300,20 @@ pub struct LiveFrame<'a, 'w> {
     /// Whether the collision under a point is resident.
     pub ground_ready: &'a dyn Fn(Vec3) -> bool,
 }
+
+/// The skeleton node a beheading cuts at (lowercase).
+const HEAD_NODE: &str = "npc head [head]";
+/// How fast a severed head leaves: away from the killer, and up (game
+/// units a second). TODO(unverified): a guess, not the game's.
+const HEAD_THROW: (f32, f32) = (120.0, 80.0);
+/// The scene keys of hand art: the actor's form and the hand below.
+const HAND_ART_KEY: u64 = 0xA470_0000_0000_0000;
+
+/// Units in front of its caster a summoned creature appears when its
+/// spell landed nowhere near.
+const SUMMON_AHEAD: f32 = 150.0;
+/// The farthest from its caster a summoned creature appears.
+const SUMMON_REACH: f32 = 4096.0;
 
 /// Away actors kept at most: past it, those of other spaces whose own
 /// cell is not shown are forgotten (the runtime still knows where they
@@ -375,7 +396,21 @@ pub struct LiveAi {
     detours: HashMap<GlobalFormId, Vec3>,
     /// For detour points.
     rng: sky_ai::Rng,
+    /// Corpses whose severed head a save made again, to be drawn
+    /// beheaded, and the frames left to wait for them to be drawn.
+    heads_restored: Vec<(GlobalFormId, u32)>,
+    /// The behavior projects, for creatures summoned at run time.
+    projects: Option<ProjectSource>,
+    /// What spells show, and the hand art drawn last frame.
+    pub spell_art: crate::spell_art::SpellArt,
+    hand_art: HashSet<u64>,
 }
+
+/// Frames a corpse whose head a save made again is waited for to be
+/// drawn (its head is cut off it in the scene then).
+const HEAD_RESTORE_FRAMES: u32 = 600;
+/// Corpses waited for at most ([`HEAD_RESTORE_FRAMES`]).
+const MAX_HEADS_RESTORED: usize = 256;
 
 /// An actor waiting (for a door, or for a way in) since `since`, for
 /// `package`, last seen waiting at `seen` (all real seconds of
@@ -574,6 +609,8 @@ impl LiveAi {
         let budget = cfg.explore_budget;
         let graph = std::sync::Mutex::new(SpaceGraph::new());
         let combat = crate::combat::CombatConfig::from_world(&world);
+        let pairings = assets.as_ref().and_then(|a| a.pairings.clone());
+        let projects = assets.as_ref().map(|a| a.projects.clone());
         let mut live = LiveAi::new(
             cfg,
             Arc::new(move |cell| {
@@ -598,6 +635,10 @@ impl LiveAi {
             }),
         )?;
         live.driver.combat.config = combat;
+        if let Some(p) = pairings {
+            live.driver.combat.set_pairings(p);
+        }
+        live.projects = projects;
         Ok(live)
     }
 
@@ -643,13 +684,38 @@ impl LiveAi {
             trips: HashMap::new(),
             detours: HashMap::new(),
             rng: sky_ai::Rng::new(0x5eed_1ea5),
+            heads_restored: Vec::new(),
+            projects: None,
+            spell_art: Default::default(),
+            hand_art: HashSet::new(),
         })
     }
 
     /// What each running actor's AI is doing, for a save (see
     /// [`sky_ai::ActorMemory`]).
     pub fn memories(&self) -> Vec<sky_ai::ActorMemory> {
-        self.driver.ai.memories()
+        let mut m = self.driver.ai.memories();
+        // Summons are not saved.
+        m.retain(|a| self.driver.combat.summoner(a.reference).is_none());
+        m
+    }
+
+    /// Before a load: the summoned creatures, which are not saved, leave
+    /// the game left behind (the world and its runtime), so that nothing
+    /// of them reaches the loaded one, whose references made at play may
+    /// have the same ids.
+    pub fn drop_summons(&mut self, host: Option<&mut ScriptHost>) {
+        let gone = self.driver.combat.drop_summons();
+        let Some(h) = host else {
+            return;
+        };
+        for id in gone {
+            self.driver.remove_actor(id);
+            h.leave(id);
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
+        }
     }
 
     /// A save was loaded: everything the AI knew of the game left behind
@@ -674,6 +740,9 @@ impl LiveAi {
         self.arrive_waits.clear();
         self.trips.clear();
         self.detours.clear();
+        // Corpses of the game left behind waiting to be drawn beheaded:
+        // the save's own are told again ([`CollisionWorld::take_restored_heads`]).
+        self.heads_restored.clear();
     }
 
     /// Has `host` hold back the actors of the cells that load until the
@@ -734,6 +803,7 @@ impl LiveAi {
             time,
             ground_ready,
         } = f;
+        let mut collision = collision;
         let mut stats = LiveStats::default();
         self.clock += dt;
         self.player = player;
@@ -765,7 +835,7 @@ impl LiveAi {
             let (_, tick) = self.driver.tick(AiFrame {
                 world,
                 runtime,
-                collision,
+                collision: collision.as_deref_mut(),
                 player,
                 dt,
                 time,
@@ -773,6 +843,7 @@ impl LiveAi {
                 ways: Some(&self.ways),
             });
             stats.tick = tick;
+            self.bring_summons(world, host.as_deref_mut(), here);
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
@@ -788,17 +859,91 @@ impl LiveAi {
         for id in self.driver.combat.take_arrows_gone() {
             scene.remove_moving(id);
         }
+        for id in self.driver.combat.take_decapitated() {
+            self.behead(id, host.as_deref_mut(), scene, collision.as_deref_mut());
+        }
+        self.restore_heads(host.as_deref_mut(), scene, collision);
         // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
             if a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
                 scene.set_moving(a.id, &a.model, arrow_transform(a));
             }
         }
+        self.draw_hand_art(world, host.as_deref().and_then(ScriptHost::runtime), scene);
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);
         stats.time = t0.elapsed();
         self.stats = stats;
         stats
+    }
+
+    /// Cuts the head off `id` (a killmove's victim): its body is drawn
+    /// with the neck's blood cap from now on, and the head, cut where the
+    /// scene last posed it, falls as a body of its own, thrown away from
+    /// the killer.
+    fn behead(
+        &mut self,
+        id: GlobalFormId,
+        host: Option<&mut ScriptHost>,
+        scene: &mut dyn SceneSink,
+        collision: Option<&mut CollisionWorld>,
+    ) {
+        if !host.is_some_and(|h| h.behead(id)) {
+            return;
+        }
+        let key = crate::adapt::actor_key(id);
+        let Some(at) = scene.sever_head(&key, HEAD_NODE) else {
+            return;
+        };
+        let Some(world) = collision else {
+            return;
+        };
+        let from = self
+            .driver
+            .combat
+            .killmoves()
+            .iter()
+            .find(|k| k.victim == id)
+            .and_then(|k| self.driver.ai.actor(k.attacker).map(|a| a.feet()))
+            .unwrap_or(self.player);
+        let away = (at.w_axis.truncate() - from)
+            .with_z(0.0)
+            .normalize_or_zero();
+        world.add_head(id.0, at, away * HEAD_THROW.0 + Vec3::Z * HEAD_THROW.1);
+    }
+
+    /// Draws beheaded the corpses whose head a save made again (see
+    /// [`CollisionWorld::take_restored_heads`]): the host draws each
+    /// without its head and the scene cuts it off, once each is drawn;
+    /// the body there already moves it ([`crate::physics::Rig`]).
+    fn restore_heads(
+        &mut self,
+        mut host: Option<&mut ScriptHost>,
+        scene: &mut dyn SceneSink,
+        collision: Option<&mut CollisionWorld>,
+    ) {
+        if let Some(world) = collision {
+            for key in world.take_restored_heads() {
+                if self.heads_restored.len() < MAX_HEADS_RESTORED {
+                    self.heads_restored
+                        .push((GlobalFormId(key), HEAD_RESTORE_FRAMES));
+                }
+            }
+        }
+        if self.heads_restored.is_empty() {
+            return;
+        }
+        self.heads_restored.retain_mut(|(id, left)| {
+            *left = left.saturating_sub(1);
+            let Some(h) = host.as_deref_mut() else {
+                return false;
+            };
+            if !h.is_beheaded(*id) && !h.behead(*id) {
+                return *left > 0;
+            }
+            let key = crate::adapt::actor_key(*id);
+            scene.sever_head(&key, HEAD_NODE).is_none() && *left > 0
+        });
     }
 
     /// Releases actors the host holds in cells whose read was applied
@@ -1335,6 +1480,7 @@ impl LiveAi {
             let r = CellRef {
                 id,
                 draw: Some(Draw {
+                    alternate: None,
                     model: actor_key(id),
                     transform: Transform {
                         position: w.at.to_array(),
@@ -1373,6 +1519,175 @@ impl LiveAi {
             started += 1;
         }
         started
+    }
+
+    /// The casting art of the spells being charged or held, on the hands
+    /// of those casting ([`crate::spell_art`]).
+    fn draw_hand_art(
+        &mut self,
+        world: &World<'_>,
+        rt: Option<&Runtime>,
+        scene: &mut dyn SceneSink,
+    ) {
+        let mut drawn = HashSet::new();
+        if let Some(rt) = rt {
+            let mut hands: Vec<(u64, GlobalFormId, glam::Mat4)> = Vec::new();
+            let key = |id: GlobalFormId, hand: usize| HAND_ART_KEY | (id.0 << 1) | hand as u64;
+            for (id, item) in self.driver.combat.npc_casts() {
+                let (Some(art), Some(a)) = (item.casting_art(), self.driver.ai.actor(id)) else {
+                    continue;
+                };
+                let m =
+                    crate::spell_art::hand_transform(a.feet(), a.yaw(), a.capsule().height, true);
+                hands.push((key(id, 1), art, m));
+            }
+            let p = &self.driver.combat.player;
+            if let (Some(eye), Some(aim)) = (p.eye, p.aim) {
+                for hand in [
+                    sky_runtime::magic::HAND_LEFT,
+                    sky_runtime::magic::HAND_RIGHT,
+                ] {
+                    let art = self
+                        .driver
+                        .combat
+                        .player_casting(hand)
+                        .and_then(|s| rt.magic_item(s))
+                        .and_then(|i| i.casting_art());
+                    if let Some(art) = art {
+                        let m = crate::spell_art::first_person_hand(eye, aim, hand == 1);
+                        hands.push((key(rt.player(), hand), art, m));
+                    }
+                }
+            }
+            for (k, art, m) in hands {
+                if let Some(model) = self.spell_art.model(world, art) {
+                    scene.set_moving(k, model, m);
+                    drawn.insert(k);
+                }
+            }
+        }
+        for k in self.hand_art.difference(&drawn) {
+            scene.remove_moving(*k);
+        }
+        self.hand_art = drawn;
+    }
+
+    /// Places the creatures summon effects brought (where the spell
+    /// landed, else in front of the caster) and takes away those that
+    /// went ([`crate::combat::summon`]). A creature is a new reference of
+    /// its `NPC_` in the caster's cell, shown as a visitor.
+    fn bring_summons(
+        &mut self,
+        world: &World<'_>,
+        host: Option<&mut ScriptHost>,
+        here: Option<SpaceKey>,
+    ) {
+        let summons = self.driver.combat.take_summons();
+        let dismissed = self.driver.combat.take_dismissed();
+        let Some(h) = host else {
+            return;
+        };
+        for id in dismissed {
+            self.driver.remove_actor(id);
+            h.leave(id);
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
+        }
+        for s in summons {
+            let Some(rt) = h.runtime() else {
+                return;
+            };
+            let caster = match self.driver.ai.actor(s.caster) {
+                Some(a) => Some((a.feet(), a.yaw())),
+                None if s.caster == rt.player() => {
+                    Some((self.player, self.driver.combat.player.yaw))
+                }
+                None => None,
+            };
+            let Some((feet, yaw)) = caster else {
+                continue;
+            };
+            let ahead = feet + Vec3::new(yaw.cos(), yaw.sin(), 0.0) * SUMMON_AHEAD;
+            let at =
+                s.at.filter(|p| p.distance(feet) <= SUMMON_REACH)
+                    .unwrap_or(ahead);
+            let Some(space) = here.or_else(|| space_now(world, rt, s.caster)) else {
+                continue;
+            };
+            let Some(cell) = cell_at(world, space, at).or_else(|| rt.parent_cell(s.caster)) else {
+                continue;
+            };
+            let Some(&key) = self.active.get(&cell) else {
+                continue;
+            };
+            // Facing back at its caster.
+            let face = (feet - at).truncate();
+            let yaw = if face.length_squared() > 1.0 {
+                face.y.atan2(face.x)
+            } else {
+                yaw
+            };
+            let Some(rt) = h.runtime_mut() else {
+                return;
+            };
+            // Not saved: a summon belongs to the moment
+            // ([`LiveAi::drop_summons`]).
+            let Some(id) = rt.place_temporary(s.creature, s.caster) else {
+                continue;
+            };
+            rt.set_reference_location(id, at.to_array(), angle_of_yaw(yaw), cell);
+            let Ok(app) = world.actor_appearance(s.creature, id) else {
+                rt.delete_reference(id);
+                continue;
+            };
+            let scale = app.height;
+            let recipe = Arc::new(crate::adapt::actor_recipe(&app));
+            let project = recipe
+                .animation
+                .as_ref()
+                .zip(self.projects.as_ref())
+                .and_then(|(anim, source)| (source.as_ref())(&anim.project));
+            let gear = crate::combat::Gear::of(&app);
+            let r = CellRef {
+                id,
+                draw: Some(Draw {
+                    model: actor_key(id),
+                    transform: Transform {
+                        position: at.to_array(),
+                        rotation: angle_of_yaw(yaw),
+                        scale,
+                    },
+                    actor: Some(Arc::clone(&recipe)),
+                    emittance: None,
+                    alternate: None,
+                }),
+                light: None,
+                enable_parent: None,
+                initially_disabled: false,
+                pick: crate::pick::PickRole::Activate,
+                base: None,
+                teleport: None,
+                door: false,
+            };
+            if !h.visit(key, r) {
+                if let Some(rt) = h.runtime_mut() {
+                    rt.delete_reference(id);
+                }
+                continue;
+            }
+            let spec = sky_ai::ActorSpec {
+                reference: id,
+                packages: Vec::new(),
+                feet: at,
+                yaw,
+                editor_cell: Some(cell),
+                cell: Some(cell),
+                capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
+            };
+            self.driver.add_actor(spec, scale, project, gear);
+            self.driver.combat.summoned(id, s.caster, s.seconds);
+        }
     }
 
     /// Scripts moved, disabled or enabled actors the AI knows: the AI

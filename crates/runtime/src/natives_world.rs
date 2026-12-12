@@ -519,6 +519,85 @@ fn get_equipped_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(obj(st, spell))
 }
 
+/// `Game.TeachWord(akWord)`: the player learns a word of power.
+fn teach_word(st: &mut State, c: &NativeCall<'_>) -> Res {
+    if let Some(w) = form_arg(c, 0) {
+        st.teach_word(w);
+    }
+    Ok(Value::None)
+}
+
+/// `Game.UnlockWord(akWord)`: the player can use it (and knows it).
+fn unlock_word(st: &mut State, c: &NativeCall<'_>) -> Res {
+    if let Some(w) = form_arg(c, 0) {
+        st.unlock_word(w);
+    }
+    Ok(Value::None)
+}
+
+fn is_word_unlocked(st: &mut State, c: &NativeCall<'_>) -> Res {
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|w| st.is_word_unlocked(w)),
+    ))
+}
+
+fn add_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|s| st.add_shout(id, s)),
+    ))
+}
+
+fn remove_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|s| st.remove_shout(id, s)),
+    ))
+}
+
+fn equip_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let Some(s) = form_arg(c, 0) {
+        st.equip_shout(id, s);
+    }
+    Ok(Value::None)
+}
+
+fn unequip_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let Some(s) = form_arg(c, 0) {
+        st.unequip_shout(id, s);
+    }
+    Ok(Value::None)
+}
+
+fn get_equipped_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    let s = st.equipped_shout(id);
+    Ok(obj(st, s))
+}
+
+fn get_voice_recovery_time(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Float(st.voice_recovery(id)))
+}
+
+fn set_voice_recovery_time(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.set_voice_recovery(id, float(c, 0, 0.0));
+    Ok(Value::None)
+}
+
+/// `PushActorAway(akActorToPush, afKnockbackForce)`: the game pushes the
+/// actor away from this reference.
+fn push_actor_away(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let source = this_form(c)?;
+    if let Some(target) = form_arg(c, 0) {
+        st.push_actor_away(source, target, float(c, 1, 0.0));
+    }
+    Ok(Value::None)
+}
+
 /// `Spell.Cast(akSource, akTarget)` and `Scroll.Cast`: the source is
 /// blamed when it is an actor.
 fn spell_cast(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -849,6 +928,17 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "EquipSpell") => equip_spell,
         ("Actor", "UnequipSpell") => unequip_spell,
         ("Actor", "GetEquippedSpell") => get_equipped_spell,
+        ("Game", "TeachWord") => teach_word,
+        ("Game", "UnlockWord") => unlock_word,
+        ("Game", "IsWordUnlocked") => is_word_unlocked,
+        ("Actor", "AddShout") => add_shout,
+        ("Actor", "RemoveShout") => remove_shout,
+        ("Actor", "EquipShout") => equip_shout,
+        ("Actor", "UnequipShout") => unequip_shout,
+        ("Actor", "GetEquippedShout") => get_equipped_shout,
+        ("Actor", "GetVoiceRecoveryTime") => get_voice_recovery_time,
+        ("Actor", "SetVoiceRecoveryTime") => set_voice_recovery_time,
+        ("ObjectReference", "PushActorAway") => push_actor_away,
         ("Spell" | "Scroll", "Cast") => spell_cast,
         ("Spell", "RemoteCast") => spell_remote_cast,
         ("Spell", "IsHostile") => spell_is_hostile,

@@ -39,6 +39,7 @@ pub mod scripts;
 pub mod setup;
 pub mod sink;
 pub mod sky;
+pub mod spell_art;
 pub mod stream;
 pub mod travel;
 pub mod ui;

@@ -32,6 +32,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Done | Open |
 |---|---|
 | Interior and exterior cells, streaming, grass | Grass placement checks (#122) |
+| Alternate textures (`MODS`) on placed models | Placed decals (`TXST` references, #187) |
 | Terrain | Skirt and decal blending (#107, #111) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
 | Water | Reflections and refraction (#35); issues #110, #115, #116 |
@@ -49,9 +50,9 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Physics | Static collision, player, clutter, joints, triggers, ragdolls | Skinned constraints, motors (#95); saving a ragdoll's pose (#156) |
 | Actor animation | Behavior graphs on every race's rig, creatures included, with bone-weighted layers; the player's own graph in third person; animation events to scripts and footsteps; root motion for furniture enter and exit and for attacks | First person arms, root motion for locomotion, graph modifiers, flying (#196) |
 | AI | Packages, procedures, furniture animations from the idle tree, travel through doors, inner doors and stairs | Door animation, ownership (#84); furniture and navigation follow-ups (#147) |
-| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, killmoves on the player, decapitation drawn (#156) |
+| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | The perk menu, jail time, the victim's own graph in a killmove, beheadings saved (#156) |
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting (smithing, improving, alchemy, enchanting, soul trap) with the vanilla crafting menu at each bench, and its saves, books (skill books, spell tomes, notes, the book menu and model) | Crafting menu follow-ups (naming, 3D preview, enchant slider, confirmations; #173), book pictures and mouse page turns (#164), respawning containers, barter follow-ups (#137) |
-| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#156) |
+| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast, shouts (the player's and NPCs'), Unrelenting Force's push, wards, summons, scrolls and potions for the player, casting art, spell lights and sounds | Dual casting, effect shaders and hit art, art on the hand nodes, ragdoll pushes, saved summons (#197) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 
 ## 5. Audio, UI, saves — first parts done

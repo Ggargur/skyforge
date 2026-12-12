@@ -10,6 +10,7 @@ use sky_records::world::Placed;
 use sky_records::{Achr, Cell, Ligh, RecordBody, RecordView, Refr, world_model};
 
 use crate::actors::{ActorInstance, AppearanceError};
+use crate::alternate::ShapeTextures;
 
 use crate::error::{Error, Result};
 use crate::index::{IdMap, Loc, World};
@@ -106,6 +107,10 @@ pub struct Instance {
     /// `XEMI`: the light or region whose colour the model's
     /// `External_Emittance` shapes take (see [`World::emittance`]).
     pub emittance: Option<GlobalFormId>,
+    /// The base's alternate textures whose texture sets resolve (see
+    /// [`crate::alternate`]); `None` when it has none. Shared by the
+    /// instances of one base.
+    pub alternate: Option<Arc<[ShapeTextures]>>,
 }
 
 /// A load door's `XTEL`, resolved: the door it leads to and where the
@@ -257,7 +262,7 @@ impl Transform {
 
 /// What a base record contributes, cached per scene.
 enum Base {
-    Model(Signature, Arc<str>, u32),
+    Model(Signature, Arc<str>, u32, Option<Arc<[ShapeTextures]>>),
     Light {
         data: Option<LightData>,
         fade: f32,
@@ -506,7 +511,7 @@ impl World<'_> {
             .and_then(|e| self.order.resolve(plugin, e.raw()).ok());
 
         match base {
-            Base::Model(sig, model, base_flags) => scene.instances.push(Instance {
+            Base::Model(sig, model, base_flags, alternate) => scene.instances.push(Instance {
                 reference,
                 base: base_id,
                 base_type: *sig,
@@ -516,6 +521,7 @@ impl World<'_> {
                 flags,
                 teleport,
                 emittance,
+                alternate: alternate.clone(),
             }),
             Base::Light { data, fade, model } => {
                 if let Some(model) = model {
@@ -529,6 +535,7 @@ impl World<'_> {
                         flags,
                         teleport,
                         emittance,
+                        alternate: None,
                     });
                 }
                 match data {
@@ -557,6 +564,7 @@ impl World<'_> {
                     flags,
                     teleport,
                     emittance,
+                    alternate: None,
                 }),
                 None => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
             },
@@ -664,7 +672,7 @@ impl World<'_> {
             };
         }
         match model {
-            Some(m) => Base::Model(sig, m, rec.flags()),
+            Some(m) => Base::Model(sig, m, rec.flags(), self.instance_alternates(id)),
             None => Base::NoModel(sig),
         }
     }

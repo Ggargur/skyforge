@@ -40,7 +40,51 @@ pub struct Mesh {
     pub alpha_property: Ref,
 }
 
+/// The particle system types, which derive from `NiGeometry`.
+fn is_particle_system_type(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "NiParticleSystem" | "BSStripParticleSystem" | "NiMeshParticleSystem"
+    )
+}
+
 impl Nif {
+    /// The geometry blocks of the file, each once: in the order the
+    /// traversal first reaches them, then the unreachable ones in block
+    /// order. Geometry is what derives from `NiGeometry` in the
+    /// Gamebryo hierarchy: the shapes of [`Nif::meshes`] and the particle
+    /// systems (`NiParticleSystem`, `BSStripParticleSystem`,
+    /// `NiMeshParticleSystem`), which [`Nif::meshes`] does not draw.
+    ///
+    /// A block's place in this list is its "3D index", by which alternate
+    /// textures (`MODS`) name a shape next to its name. Particle systems
+    /// count: `campfire01landburning.nif` has three before its
+    /// `L1_RocksBottomLogsLand:5`, the 8th geometry and 5th shape, and the
+    /// campfires' `MODS` give that shape 3D index 7.
+    pub fn shape_blocks(&self) -> Vec<u32> {
+        let is_geometry = |i: u32, b: &Block| {
+            matches!(b, Block::TriShape(_) | Block::Geometry(_))
+                || self.type_name(i).is_some_and(is_particle_system_type)
+        };
+        let mut seen = vec![false; self.blocks().len()];
+        let mut out = Vec::new();
+        for v in self.walk() {
+            if is_geometry(v.index, v.block)
+                && seen
+                    .get_mut(v.index as usize)
+                    .is_some_and(|s| !std::mem::replace(s, true))
+            {
+                out.push(v.index);
+            }
+        }
+        for (i, b) in (0u32..).zip(self.blocks()) {
+            if is_geometry(i, b) && !seen[i as usize] {
+                out.push(i);
+            }
+        }
+        out
+    }
+
     /// Geometry of every shape (`BSTriShape` family and legacy
     /// `NiTriShape`/`NiTriStrips`/`BSLODTriShape`): one item per path from
     /// a root (in traversal order), then one per unreachable shape.

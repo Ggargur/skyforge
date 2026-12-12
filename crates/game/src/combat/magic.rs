@@ -13,7 +13,8 @@
 //!   on the first actor or wall on its way. A concentration spell, and
 //!   one whose `PROJ` is a beam, flame or cone (or missing), reaches the
 //!   first actor along the aim at once, within the `PROJ`'s range (flames:
-//!   a few paces; a beam: far).
+//!   a few paces; a beam: far). A cone (Unrelenting Force) reaches
+//!   everyone within its range and its spread ([`cone_half_angle`]).
 //! - **Target actor**: on the actor aimed at, within the spell's range.
 //! - **Target location**: where the aim meets the world.
 //!
@@ -24,9 +25,21 @@
 //! goes when let go; its magicka is taken then. A concentration spell
 //! goes on for as long as it is held and the magicka (taken by the
 //! second) lasts. A staff casts its enchantment the same way from its
-//! charge. A weapon's enchantment lands with each of its hits, for its
-//! cost in charge (the player's; NPCs' weapons do not run out, like
-//! their arrows), and so does a poison put on it, once.
+//! charge, and a scroll in the hand the same way, used up as it goes. A
+//! weapon's enchantment lands with each of its hits, for its cost in
+//! charge × `1 − √(Enchanting / 200)` ([`enchanting_discount`], UESP
+//! "Skyrim:Enchanting Effects"; the player's: NPCs' weapons do not run
+//! out, like their arrows), and so does a poison put on it, once.
+//!
+//! A ward that breaks ([`MagicEvent::WardBroken`]) ends the cast of the
+//! hand that held it. A stagger effect staggers by its magnitude; a push
+//! (`PushActorAway`) slides its target away ([`PUSH_SPEED`]). Summons
+//! are [`super::summon`]'s, shouts [`super::shout`]'s.
+//!
+//! The spells play their `MGEF` sounds: the release sound as a spell
+//! goes and the hit sound on whom it reaches. An NPC's graph is started
+//! by the spell's casting and delivery ([`cast_start_event`]) and let go
+//! with `MRh_SpellRelease_Event`.
 //!
 //! A hostile spell that reaches someone starts a fight like a blow. The
 //! paralysed stand still, the calmed stop fighting, the afraid flee and
@@ -40,14 +53,15 @@
 //!
 //! TODO(unverified): [`TOUCH_REACH`], the width of a stream
 //! ([`STREAM_RADIUS`]), the default ranges, how long an NPC keeps a
-//! concentration spell up, when it prefers a spell to its weapon, and
-//! the behavior graph's events for casting (none are sent: an NPC casts
-//! from its fighting stance). Areas do not check for walls. A cloak
-//! reaches those near once a second.
+//! concentration spell up, when it prefers a spell to its weapon, and how
+//! far a push of a given force slides (the original ragdolls one pushed
+//! hard). Areas and cones do not check for walls between. A cloak
+//! reaches those near once a second. A cone's `PROJ` spread (degrees,
+//! 8 to 20 in the masters) is taken as half its angle.
 
 use std::sync::Arc;
 
-use sky_records::magic::{casting, delivery, spell_type};
+use sky_records::magic::{casting, delivery, sound_type, spell_type};
 use sky_runtime::magic::{
     Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, MagicEvent, MagicItem, MagicKind,
 };
@@ -73,6 +87,28 @@ pub const HEAL_BELOW: f32 = 0.5;
 pub const CAST_IN_MELEE: f32 = 0.5;
 /// Seconds between a cloak's bursts.
 pub const CLOAK_EVERY: f32 = 1.0;
+/// Units a summon appears back from where its spell met the world.
+pub const SUMMON_BACK_OFF: f32 = 40.0;
+/// Units a second of slide a push of force 1 gives (`PushActorAway`).
+pub const PUSH_SPEED: f32 = 60.0;
+/// Units a second upward a push of force 1 gives.
+pub const PUSH_LIFT: f32 = 15.0;
+/// A cone `PROJ`.
+const PROJ_CONE: u16 = 0x10;
+/// The spread (degrees) of a cone whose `PROJ` names none: the vanilla
+/// shouts' cones spread 8 to 20, Unrelenting Force's 15 and 10.
+pub const DEFAULT_CONE: f32 = 15.0;
+
+/// Half the angle (radians) of a cone of `spread` degrees.
+pub fn cone_half_angle(spread: f32) -> f32 {
+    let spread = if spread.is_finite() && spread > 0.0 {
+        spread
+    } else {
+        DEFAULT_CONE
+    };
+    spread.min(80.0).to_radians()
+}
+
 /// `PROJ` types that are not flown: beam, flame, cone.
 const PROJ_INSTANT: u16 = 0x04 | 0x08 | 0x10;
 
@@ -81,6 +117,8 @@ const PROJ_INSTANT: u16 = 0x04 | 0x08 | 0x10;
 pub enum NoCast {
     Dead,
     Paralyzed,
+    /// Playing a killmove (either side).
+    InKillmove,
     /// Nothing to cast in that hand.
     NoSpell,
     NoMagicka,
@@ -109,6 +147,8 @@ enum Purse {
     Charge(GlobalFormId, f32),
     /// Nothing (an NPC's staff, a script's cast).
     Free,
+    /// A scroll in the hand: one of them is used up.
+    Scroll(GlobalFormId),
 }
 
 /// A spell the player is charging or keeping up.
@@ -130,6 +170,8 @@ struct NpcCast {
     heal: bool,
     /// Seconds until it goes (fire and forget) or ends (a stream).
     time: f32,
+    /// A shout: the shout and the words it shouts.
+    shout: Option<(GlobalFormId, usize)>,
 }
 
 /// What an NPC can cast in a fight.
@@ -142,12 +184,18 @@ pub struct SpellBook {
     heal: Option<Arc<MagicItem>>,
     /// Its combat style's weight for magic.
     magic: f32,
+    /// Its combat style's weight for shouts.
+    shout: f32,
+    /// Its shouts ([`super::shout`]).
+    shouts: Vec<super::shout::KnownShout>,
 }
 
 impl SpellBook {
     fn of(rt: &Runtime, actor: GlobalFormId) -> SpellBook {
+        let style = rt.combat_style(actor);
         let mut book = SpellBook {
-            magic: rt.combat_style(actor).map_or(1.0, |s| s.general.magic),
+            magic: style.as_ref().map_or(1.0, |s| s.general.magic),
+            shout: style.as_ref().map_or(1.0, |s| s.general.shout),
             ..SpellBook::default()
         };
         for id in rt.actor_spells(actor) {
@@ -188,11 +236,12 @@ impl SpellBook {
                 book.offensive.push((item, Purse::Magicka));
             }
         }
+        book.shouts = super::shout::known_shouts(rt, actor);
         book
     }
 
     pub fn is_empty(&self) -> bool {
-        self.offensive.is_empty() && self.heal.is_none()
+        self.offensive.is_empty() && self.heal.is_none() && self.shouts.is_empty()
     }
 }
 
@@ -207,8 +256,34 @@ pub(super) struct Spells {
     /// the weapon holds.
     enchantments: HashMap<GlobalFormId, Option<(Arc<MagicItem>, f32)>>,
     cloak_in: f32,
-    /// Summons asked for and not done.
-    pub(super) summons_ignored: u32,
+    /// The player's shout key, held ([`super::shout`]).
+    pub(super) player_shout: Option<super::shout::PlayerShout>,
+    /// Graph events owed by shouters and casters: the actor and the
+    /// event ([`Combat::send_pending`]).
+    pub(super) shout_events: Vec<(GlobalFormId, &'static str)>,
+    /// Pushes to give the actors at the next think (it moves them).
+    pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
+    /// A push on the player, for the host.
+    pub(super) player_knock: Option<Vec3>,
+    /// Summons for the host to bring ([`Combat::take_summons`]).
+    pub(super) summons: Vec<Summon>,
+    /// Where each caster's target-location spell landed this frame.
+    landed: HashMap<GlobalFormId, Vec3>,
+}
+
+/// Events and pushes kept at most until taken.
+const MAX_PENDING: usize = 256;
+
+/// A creature a summon effect brings for its caster.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summon {
+    pub caster: GlobalFormId,
+    /// The `NPC_`.
+    pub creature: GlobalFormId,
+    /// Seconds it stays.
+    pub seconds: f32,
+    /// Where the spell landed: it appears there.
+    pub at: Option<Vec3>,
 }
 
 impl Spells {
@@ -216,8 +291,20 @@ impl Spells {
     /// anyone can cast.
     pub(super) fn clear(&mut self) {
         self.player = [None, None];
+        self.player_shout = None;
         self.npc.clear();
         self.books.clear();
+        self.shout_events.clear();
+        self.knocks.clear();
+        self.player_knock = None;
+        self.summons.clear();
+    }
+
+    /// `actor` owes its graph `event`.
+    pub(super) fn owe(&mut self, actor: GlobalFormId, event: &'static str) {
+        if self.shout_events.len() < MAX_PENDING {
+            self.shout_events.push((actor, event));
+        }
     }
 
     /// Forgets what `actor` could cast (its spells or gear may change
@@ -300,7 +387,33 @@ impl Spells {
         health: f32,
     ) -> bool {
         let book = self.book(gear, rt, id);
-        if book.is_empty() || book.magic <= 0.0 {
+        if book.is_empty() {
+            return false;
+        }
+        // A shout, when its style shouts (vanilla csSinding: magic 0,
+        // shout 1), its voice is ready and the foe within reach.
+        if book.shout > 0.0
+            && rt.voice_recovery(id) <= 0.0
+            && let Some(s) = book
+                .shouts
+                .iter()
+                .find(|s| dist <= reach_of_spell(rt, &s.item) * 0.9)
+            && rng.range(0.0, 1.0) < super::shout::NPC_SHOUT_CHANCE
+        {
+            self.npc.insert(
+                id,
+                NpcCast {
+                    item: Arc::clone(&s.item),
+                    purse: Purse::Free,
+                    heal: false,
+                    time: super::shout::NPC_SHOUT_AIM,
+                    shout: Some((s.shout, s.words)),
+                },
+            );
+            self.owe(id, "shoutStart");
+            return true;
+        }
+        if book.magic <= 0.0 {
             return false;
         }
         let magicka = rt.actor_value(id, "magicka").unwrap_or(0.0);
@@ -341,9 +454,30 @@ impl Spells {
                 purse,
                 heal,
                 time,
+                shout: None,
             },
         );
+        // NPCs cast with the right hand.
+        self.owe(id, cast_start_event(&self.npc[&id].item, false));
         true
+    }
+}
+
+/// The event that starts casting `item` in a human graph's hand (the
+/// left with `left`): by its casting and delivery, a ward its own.
+pub fn cast_start_event(item: &MagicItem, left: bool) -> &'static str {
+    let me = item.delivery == delivery::SELF;
+    match (item.ward(), item.concentration(), me, left) {
+        (true, _, _, false) => "MRh_WardStart",
+        (true, _, _, true) => "MLh_WardStart",
+        (_, true, true, false) => "MRh_SpellSelfConcentrationStart",
+        (_, true, true, true) => "MLh_SpellSelfConcentrationStart",
+        (_, true, false, false) => "MRh_SpellAimedConcentrationStart",
+        (_, true, false, true) => "MLh_SpellAimedConcentrationStart",
+        (_, false, true, false) => "MRh_SpellSelfStart",
+        (_, false, true, true) => "MLh_SpellSelfStart",
+        (_, false, false, false) => "MRh_SpellAimedStart",
+        (_, false, false, true) => "MLh_SpellAimedStart",
     }
 }
 
@@ -378,6 +512,11 @@ impl Combat {
         self.spells.npc.get(&actor).map(|c| c.item.id)
     }
 
+    /// The NPCs casting and what (shouts included).
+    pub fn npc_casts(&self) -> impl Iterator<Item = (GlobalFormId, &MagicItem)> + '_ {
+        self.spells.npc.iter().map(|(&id, c)| (id, &*c.item))
+    }
+
     /// The spell the player charges or keeps up in a hand.
     pub fn player_casting(&self, hand: usize) -> Option<GlobalFormId> {
         self.spells
@@ -387,9 +526,23 @@ impl Combat {
             .map(|c| c.item.id)
     }
 
-    /// Summons scripts or spells asked for that the game does not do.
-    pub fn summons_ignored(&self) -> u32 {
-        self.spells.summons_ignored
+    /// The player stops charging or keeping up its spells (a killmove
+    /// holds it): nothing is cast or shouted.
+    pub(crate) fn drop_player_casts(&mut self) {
+        self.spells.player = [None, None];
+        self.spells.player_shout = None;
+    }
+
+    /// The creatures summon effects brought since the last take, for the
+    /// host to place and to keep at their caster's side.
+    pub fn take_summons(&mut self) -> Vec<Summon> {
+        std::mem::take(&mut self.spells.summons)
+    }
+
+    /// A push on the player since the last take (game units per second),
+    /// for the host to give its body.
+    pub fn take_player_knock(&mut self) -> Option<Vec3> {
+        self.spells.player_knock.take()
     }
 
     /// Whether the player's attack key casts: a spell in its right hand,
@@ -401,8 +554,8 @@ impl Combat {
     }
 
     /// Puts `spell` in the player's hand (it learns the spell if it has
-    /// to); in the right hand, the weapons it holds go away. False for a
-    /// form that is not a spell.
+    /// to), or a scroll it carries; in the right hand, the weapons it
+    /// holds go away. False for a form that is neither.
     pub fn player_equip_spell(
         &mut self,
         rt: &mut Runtime,
@@ -410,13 +563,13 @@ impl Combat {
         spell: GlobalFormId,
     ) -> bool {
         let player = rt.player();
-        if rt
-            .magic_item(spell)
-            .is_none_or(|i| i.kind != MagicKind::Spell)
-        {
-            return false;
+        match rt.magic_item(spell).map(|i| i.kind) {
+            Some(MagicKind::Spell) => {
+                rt.add_spell(player, spell);
+            }
+            Some(MagicKind::Scroll) if rt.item_count(player, spell) > 0 => {}
+            _ => return false,
         }
-        rt.add_spell(player, spell);
         if hand == HAND_RIGHT
             && let Some(g) = self.gear.get(&player)
         {
@@ -466,6 +619,9 @@ impl Combat {
         if rt.magic_flags(player).paralyzed {
             return Err(NoCast::Paralyzed);
         }
+        if self.in_killmove(player) {
+            return Err(NoCast::InKillmove);
+        }
         if hand > HAND_RIGHT {
             return Err(NoCast::NoSpell);
         }
@@ -476,7 +632,13 @@ impl Combat {
             Some((item, weapon, charge)) => (item, Purse::Charge(weapon, charge)),
             None => {
                 let spell = rt.equipped_spell(player, hand).ok_or(NoCast::NoSpell)?;
-                (rt.magic_item(spell).ok_or(NoCast::NoSpell)?, Purse::Magicka)
+                let item = rt.magic_item(spell).ok_or(NoCast::NoSpell)?;
+                let purse = if item.kind == MagicKind::Scroll {
+                    Purse::Scroll(spell)
+                } else {
+                    Purse::Magicka
+                };
+                (item, purse)
             }
         };
         // Enough for one cast, or for a moment of a stream.
@@ -542,6 +704,17 @@ impl Combat {
                 _ => NoCast::NoMagicka,
             });
         }
+        // The last scroll read leaves the hand.
+        if let Purse::Scroll(scroll) = c.purse
+            && rt.item_count(player, scroll) == 0
+        {
+            for h in [HAND_LEFT, HAND_RIGHT] {
+                if rt.equipped_spell(player, h) == Some(scroll) {
+                    rt.equip_spell(player, h, None);
+                }
+            }
+        }
+        spell_sound(rt, &c.item, sound_type::RELEASE, player);
         self.deliver(
             ai,
             scales,
@@ -619,14 +792,14 @@ impl Combat {
     }
 
     /// Where the player's spells and arrows leave from.
-    fn player_eye(&self, feet: Vec3) -> Vec3 {
+    pub(super) fn player_eye(&self, feet: Vec3) -> Vec3 {
         self.player
             .eye
             .unwrap_or(feet + Vec3::Z * PLAYER_HEIGHT * 0.9)
     }
 
     /// The direction the player aims along.
-    fn player_aim(&self) -> Vec3 {
+    pub(super) fn player_aim(&self) -> Vec3 {
         self.player
             .aim
             .and_then(Vec3::try_normalize)
@@ -672,6 +845,19 @@ impl Combat {
                 self.end_cast(id);
                 continue;
             }
+            if let Some((shout, words)) = c.shout {
+                if c.time > 0.0 {
+                    self.spells.npc.insert(id, c);
+                    continue;
+                }
+                if let Ok(shouted) = rt.shout(id, shout, words) {
+                    self.shout_goes(
+                        ai, scales, rt, player, collision, id, shouted, from, dir, target,
+                    );
+                }
+                self.end_cast(id);
+                continue;
+            }
             let stream = c.item.concentration();
             if !stream && c.time > 0.0 {
                 self.spells.npc.insert(id, c);
@@ -683,6 +869,9 @@ impl Combat {
                 continue;
             }
             let item = Arc::clone(&c.item);
+            if !stream {
+                spell_sound(rt, &item, sound_type::RELEASE, id);
+            }
             self.deliver(
                 ai,
                 scales,
@@ -709,7 +898,16 @@ impl Combat {
 
     /// `id` is done casting: it is ready again.
     fn end_cast(&mut self, id: GlobalFormId) {
-        self.spells.npc.remove(&id);
+        if let Some(c) = self.spells.npc.remove(&id) {
+            self.spells.owe(
+                id,
+                if c.shout.is_some() {
+                    "shoutStop"
+                } else {
+                    "MRh_SpellRelease_Event"
+                },
+            );
+        }
         let pause = self.rng.range(ATTACK_PAUSE.0, ATTACK_PAUSE.1);
         if let Some(f) = self.fighters.get_mut(&id)
             && matches!(f.phase, Phase::Casting)
@@ -736,22 +934,44 @@ impl Combat {
         let d = &self.config.difficulty_settings;
         rt.set_magic_difficulty(d.by_player[i], d.to_player[i]);
         rt.tick_magic(dt);
+        rt.tick_shouts(dt);
         for e in rt.take_magic_events() {
             match e {
-                MagicEvent::Stagger { target } => {
+                MagicEvent::Stagger {
+                    target, magnitude, ..
+                } => {
                     if let Some(f) = self.fighters.get_mut(&target)
                         && !matches!(f.phase, Phase::Fleeing | Phase::Drawing | Phase::Down)
                     {
                         self.spells.cancel(target);
-                        f.stagger();
+                        f.stagger_by(magnitude);
                     }
                 }
-                // Nothing is spawned at run time yet.
-                MagicEvent::Summon { .. } => {
-                    self.spells.summons_ignored = self.spells.summons_ignored.saturating_add(1);
+                MagicEvent::Push {
+                    source,
+                    target,
+                    force,
+                } => self.push(ai, rt, player, source, target, force),
+                MagicEvent::Summon {
+                    caster,
+                    creature,
+                    seconds,
+                } => {
+                    if self.spells.summons.len() < MAX_PENDING {
+                        let at = self.spells.landed.remove(&caster);
+                        self.spells.summons.push(Summon {
+                            caster,
+                            creature,
+                            seconds,
+                            at,
+                        });
+                    }
                 }
+                MagicEvent::WardBroken { target } => self.ward_broken(rt, target),
+                MagicEvent::WardHit { .. } => {}
             }
         }
+        self.spells.landed.clear();
         for r in rt.take_cast_requests() {
             let Some(item) = rt.magic_item(r.item) else {
                 continue;
@@ -806,7 +1026,73 @@ impl Combat {
             }
         }
         self.player_spells(ai, scales, rt, player.1, collision, dt);
+        self.player_shout_tick(ai, scales, rt, player.1, collision, dt);
         self.npc_spells(ai, scales, rt, player, collision, dt);
+    }
+
+    /// `source` pushes `target` away with `force` (`PushActorAway`): it
+    /// slides off, staggered (see [`PUSH_SPEED`]).
+    fn push(
+        &mut self,
+        ai: &Ai,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        source: GlobalFormId,
+        target: GlobalFormId,
+        force: f32,
+    ) {
+        if rt.is_dead(target) || self.spells.knocks.len() >= MAX_PENDING {
+            return;
+        }
+        let at = |id: GlobalFormId| {
+            if id == player.0 {
+                Some(player.1)
+            } else {
+                ai.actor(id)
+                    .map(|a| a.feet())
+                    .or_else(|| rt.position(id).map(Vec3::from))
+            }
+        };
+        let (Some(from), Some(to)) = (at(source), at(target)) else {
+            return;
+        };
+        let away = (to - from).truncate().normalize_or(Vec2::X);
+        let v = (away * force * PUSH_SPEED).extend(force * PUSH_LIFT);
+        if target == player.0 {
+            *self.spells.player_knock.get_or_insert(Vec3::ZERO) += v;
+            self.player.blocking = false;
+            self.player.draw = None;
+            self.spells.player = [None, None];
+            self.spells.player_shout = None;
+            return;
+        }
+        self.spells.knocks.push((target, v));
+        if let Some(f) = self.fighters.get_mut(&target)
+            && !matches!(f.phase, Phase::Down | Phase::Paired)
+        {
+            self.spells.cancel(target);
+            f.stagger_by(1.0);
+        }
+    }
+
+    /// Gives the pushed their pushes (the think, which moves them).
+    pub(super) fn give_knocks(&mut self, ai: &mut Ai) {
+        for (id, v) in std::mem::take(&mut self.spells.knocks) {
+            ai.knock(id, v);
+        }
+    }
+
+    /// `target`'s ward broke: the hands that held it let go.
+    fn ward_broken(&mut self, rt: &Runtime, target: GlobalFormId) {
+        if target == rt.player() {
+            for c in &mut self.spells.player {
+                if c.as_ref().is_some_and(|c| c.item.ward()) {
+                    *c = None;
+                }
+            }
+        } else if self.spells.npc.get(&target).is_some_and(|c| c.item.ward()) {
+            self.end_cast(target);
+        }
     }
 
     /// Everyone alive: the running actors and the player, with feet,
@@ -877,7 +1163,7 @@ impl Combat {
     }
 
     /// Sends a spell on its way (see the module docs).
-    fn deliver(
+    pub(super) fn deliver(
         &mut self,
         ai: &Ai,
         scales: &HashMap<GlobalFormId, f32>,
@@ -939,6 +1225,12 @@ impl Combat {
                     .effects
                     .iter()
                     .any(|e| e.def.archetype == sky_records::magic::archetype::SUMMON_CREATURE);
+                if own && self.spells.landed.len() < MAX_PENDING {
+                    // Back off the wall, onto the ground near it.
+                    self.spells
+                        .landed
+                        .insert(d.caster, at - dir * SUMMON_BACK_OFF);
+                }
                 self.land(ai, rt, player, &d, own.then_some(d.caster), at);
             }
             // Aimed.
@@ -949,6 +1241,27 @@ impl Combat {
                 if flown {
                     self.arrows
                         .launch_spell(d.caster, item, proj.as_deref(), d.from, d.dir);
+                    return;
+                }
+                if let Some(p) = proj.as_ref().filter(|p| p.kind & PROJ_CONE != 0) {
+                    // A cone reaches everyone in it (Unrelenting Force).
+                    let half = cone_half_angle(p.cone_spread);
+                    let dir = d.dir.normalize_or(Vec3::X);
+                    let wall = collision
+                        .and_then(|c| c.world_ray(d.from, dir, range))
+                        .unwrap_or(range);
+                    for (id, feet, radius, height) in Self::bodies(ai, rt, player) {
+                        let chest = feet + Vec3::Z * height * CHEST;
+                        let to = chest - d.from;
+                        let along = to.dot(dir);
+                        if id == d.caster || along <= 0.0 || along > wall.min(range) + radius {
+                            continue;
+                        }
+                        let off = (to - dir * along).length();
+                        if off <= along * half.tan() + radius {
+                            self.touch(rt, d.caster, id, item, d.seconds, false);
+                        }
+                    }
                     return;
                 }
                 let (hit, at) =
@@ -1035,6 +1348,9 @@ impl Combat {
             seconds,
             splash,
         });
+        if seconds.is_none() && caster != target {
+            spell_sound(rt, item, sound_type::ON_HIT, target);
+        }
         if caster == target || !(a.hostile || (item.hostile() && a.kept_off > 0)) {
             return a;
         }
@@ -1092,9 +1408,11 @@ impl Combat {
             && w.info.animation_type != sky_world::actors::ANIM_STAFF
             && let Some((item, charge)) = self.spells.enchantment(rt, &w)
         {
-            // TODO(unverified): the Enchanting skill lowers what a hit
-            // costs; here it costs what the enchantment says.
-            let cost = item.base_cost();
+            // The wielder's Enchanting skill lowers what a hit costs:
+            // × (1 − √(skill / 200)) (UESP "Skyrim:Enchanting Effects",
+            // charges per use), worked out at each hit.
+            let cost = item.base_cost()
+                * enchanting_discount(rt.actor_value(attacker, "enchanting").unwrap_or(0.0));
             if attacker != player || rt.use_charge(attacker, w.form, charge, cost) {
                 self.touch(rt, attacker, target, &item, None, false);
             }
@@ -1109,15 +1427,33 @@ impl Combat {
 }
 
 /// One sending of a spell.
-struct Delivery<'a> {
-    caster: GlobalFormId,
-    item: &'a Arc<MagicItem>,
-    from: Vec3,
-    dir: Vec3,
+pub(super) struct Delivery<'a> {
+    pub(super) caster: GlobalFormId,
+    pub(super) item: &'a Arc<MagicItem>,
+    pub(super) from: Vec3,
+    pub(super) dir: Vec3,
     /// The actor it is meant for (an NPC's foe, a script's target).
-    aim: Option<GlobalFormId>,
+    pub(super) aim: Option<GlobalFormId>,
     /// A concentration spell: the seconds this sending covers.
-    seconds: Option<f32>,
+    pub(super) seconds: Option<f32>,
+}
+
+/// Plays `item`'s sound of `kind` from `source`, when it has one.
+pub(super) fn spell_sound(rt: &mut Runtime, item: &MagicItem, kind: u32, source: GlobalFormId) {
+    if let Some(s) = item.sound(kind) {
+        rt.play_sound(s, Some(source));
+    }
+}
+
+/// What of an enchantment's charge a hit costs at Enchanting `skill`:
+/// `1 − √(skill / 200)`, at least a tenth (the formula reaches 0 at 200).
+pub fn enchanting_discount(skill: f32) -> f32 {
+    let skill = if skill.is_finite() {
+        skill.clamp(0.0, 200.0)
+    } else {
+        0.0
+    };
+    (1.0 - (skill / 200.0).sqrt()).max(0.1)
 }
 
 /// What a cast costs `caster` from `purse`: per cast, or per second.
@@ -1125,7 +1461,7 @@ fn cost_of(rt: &Runtime, caster: GlobalFormId, item: &MagicItem, purse: Purse) -
     match purse {
         Purse::Magicka => rt.spell_cost(caster, item),
         Purse::Charge(..) => item.base_cost(),
-        Purse::Free => 0.0,
+        Purse::Free | Purse::Scroll(_) => 0.0,
     }
 }
 
@@ -1134,6 +1470,7 @@ fn can_pay(rt: &Runtime, caster: GlobalFormId, purse: Purse, cost: f32) -> bool 
         Purse::Magicka => rt.actor_value(caster, "magicka").unwrap_or(0.0) >= cost,
         Purse::Charge(weapon, full) => rt.weapon_charge(caster, weapon, full) >= cost,
         Purse::Free => true,
+        Purse::Scroll(scroll) => rt.item_count(caster, scroll) > 0,
     }
 }
 
@@ -1142,6 +1479,7 @@ fn pay(rt: &mut Runtime, caster: GlobalFormId, purse: Purse, cost: f32) -> bool 
         Purse::Magicka => rt.spend_magicka(caster, cost),
         Purse::Charge(weapon, full) => rt.use_charge(caster, weapon, full, cost),
         Purse::Free => true,
+        Purse::Scroll(scroll) => rt.remove_item(caster, scroll, 1) == 1,
     }
 }
 

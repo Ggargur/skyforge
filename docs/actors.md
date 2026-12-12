@@ -151,7 +151,7 @@ The hand types are the graph's own numbering (1 dagger, 2 sword, 9 a
 spell, 10 a shield, 12 a crossbow), which differs from the `WEAP`
 animation types for daggers, swords and crossbows.
 
-In third person (V, or `--third-person`) the body is drawn where the
+In third person (F, or `--third-person`) the body is drawn where the
 player stands, facing where the camera faces, with the weapons it carries;
 the camera sits behind it, over the right shoulder. The player's eye (what
 it aims, activates and hears from) does not move with the view camera.
@@ -168,9 +168,17 @@ decoded once. A machine or blend that several layers share advances once
 per frame. At most 8 samples play; a clip's samples are kept or dropped
 together, so no bone loses its layer mid-fade.
 
-Havok bones drive the NIF nodes of the same name. Actors farther than 4096
-units from the camera keep their last pose, and only re-posed palette ranges
-are uploaded.
+Havok bones drive the NIF nodes of the same name. A paired clip (a
+killmove) binds its tracks by name, each actor its own side (see
+[Combat](combat.md#killmoves)). Actors farther than 4096 units from the camera
+keep their last pose, and only re-posed palette ranges are uploaded. A
+ragdoll's bones are matched to the skeleton's nodes once per skeleton; when
+one moves only its actor is posed again.
+
+A beheaded actor draws each skinned shape twice, cut by its dismemberment
+partitions: the part that stays on the body, and the part that goes with the
+severed head, which has its own palette entries posed as the head was when
+it came off and moved with the head's body.
 
 Not done (#196): the first person view (the `_1stperson` skeleton and
 its arms; the renderer draws no first person body yet), root motion for

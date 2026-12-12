@@ -65,6 +65,7 @@ pub mod classes;
 pub mod error;
 pub mod graph;
 pub mod packfile;
+pub mod paired;
 pub mod quant;
 pub mod spline;
 #[cfg(any(test, feature = "writer"))]
@@ -72,7 +73,9 @@ pub mod writer;
 #[cfg(any(test, feature = "writer"))]
 pub mod writer_behavior;
 
-pub use classes::{Animation, AnimationContainer, AnimationData, Binding, Bone, Skeleton};
+pub use classes::{
+    Animation, AnimationContainer, AnimationData, AnnotationTrack, Binding, Bone, Skeleton,
+};
 pub use error::{HkxError, Result};
 pub use packfile::Packfile;
 pub use spline::{QsTransform, SplineAnimation};

@@ -199,6 +199,8 @@ mod tests {
         let model = Model {
             shapes: vec![ModelShape {
                 scabbard: false,
+                index: 0,
+                nodes: Vec::new(),
                 name: None,
                 mesh,
                 material: Material::water(),

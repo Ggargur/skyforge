@@ -387,6 +387,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         inventories,
         items,
         magic,
+        shouts,
         crime,
         barter,
         lockpicking,
@@ -475,6 +476,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("inventories", inventories, &b.inventories, &mut o);
     one("items", items, &b.items, &mut o);
     one("magic", magic, &b.magic, &mut o);
+    one("shouts", shouts, &b.shouts, &mut o);
     one("crime", crime, &b.crime, &mut o);
     one("barter", barter, &b.barter, &mut o);
     one("lockpicking", lockpicking, &b.lockpicking, &mut o);

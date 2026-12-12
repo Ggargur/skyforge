@@ -20,15 +20,16 @@
 //!
 //! With `--cell` or `--worldspace` the camera is a walking player: it
 //! collides with the world (Havok shapes of the NIFs, the landscape), falls
-//! and jumps (`sky_game::physics`); F toggles flying, `--fly` starts flying.
+//! and jumps (`sky_game::physics`); N toggles flying, `--fly` starts flying.
 //!
 //! Controls: WASD move, Space jumps (flying: Space/C up/down), Shift
 //! sprints (flying: fast), hold a mouse button to look, E activates the reference under the crosshair (doors open and
 //! close, load doors take the camera to their destination, `OnActivate`
 //! goes to its scripts), L toggles a torch light at the camera, R punches
-//! the actor in front (T: a power attack; it fights back), Z puts the
+//! the actor in front (T: a power attack; it fights back), P puts the
 //! next spell known in the right hand (R then casts it, Q the left
-//! hand's), Esc quits.
+//! hand's), Z shouts, F switches between first and third person, Esc
+//! quits.
 //! The crosshair's activate prompt ("Open Whiterun") is logged and shown
 //! in the window title.
 //!
@@ -232,11 +233,11 @@ struct Args {
     /// through one fades out while the destination loads.
     #[arg(long)]
     no_prefetch: bool,
-    /// Start in third person (V switches): the player's body is drawn,
+    /// Start in third person (F switches): the player's body is drawn,
     /// played by its own behavior graph.
     #[arg(long)]
     third_person: bool,
-    /// Start flying instead of walking (F toggles).
+    /// Start flying instead of walking (N toggles).
     #[arg(long)]
     fly: bool,
     /// Do not run the actors' AI (it runs with scripts): NPCs stand where
@@ -318,10 +319,20 @@ struct Args {
     /// The same for the left hand (Q, or `castleft` and `releaseleft`).
     #[arg(long)]
     spell_left: Option<String>,
+    /// Put a shout in the player's voice slot at the start, by editor id
+    /// (`--shout UnrelentingForceShout`), its words learned and
+    /// unlocked. Z (or `--act N:shout` and `N:shoutrelease`) shouts it.
+    #[arg(long)]
+    shout: Option<String>,
     /// Give the player a perk at the start, by editor id (repeatable:
     /// `--perk Armsman00 --perk Backstab`).
     #[arg(long)]
     perk: Vec<String>,
+    /// Debug: set a global variable at the start, `EDID=VALUE`
+    /// (repeatable; `--global DecapitationChance=100` makes every
+    /// decapitating killmove the tree allows behead, for screenshots).
+    #[arg(long, value_parser = parse_global)]
+    global: Vec<(String, f32)>,
     /// Debug: after `--give`, improve each weapon and armor carried once
     /// at the load order's grindstones and workbenches, and mix the
     /// ingredients carried into a potion (for smoke runs of crafting with
@@ -344,7 +355,8 @@ struct Args {
     /// one known), sneak (the left Ctrl key), behind (the player is
     /// put `--meet-distance` behind the nearest armed actor), ready (H),
     /// walk (Caps Lock), forward and sprint (hold W, with Shift), stop
-    /// (let go of the movement keys), jump, or view (V).
+    /// (let go of the movement keys), jump, view (F), or shout and
+    /// shoutrelease (Z).
     #[arg(long, value_parser = sky_game::player::parse_act)]
     act: Vec<(u64, sky_game::player::Act)>,
     /// How far from the actor `--act N:meet` puts the player, in units.
@@ -411,7 +423,10 @@ struct Gifts {
     equip_left: Option<String>,
     /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
     spells: [Option<String>; 2],
+    shout: Option<String>,
     perks: Vec<String>,
+    /// `--global`.
+    globals: Vec<(String, f32)>,
     bounties: Vec<(String, u32)>,
     /// `--craft-smoke`.
     craft: bool,
@@ -839,7 +854,7 @@ struct App {
     audio_backend: Backend,
     /// The player's footfalls while it has no graph to raise them.
     strides: sky_game::audio::strides::Strides,
-    /// Third person (V): the camera looks at the player's body.
+    /// Third person (F): the camera looks at the player's body.
     third_person: bool,
     /// The player's weapons are out (H, or an attack).
     player_drawn: bool,
@@ -959,6 +974,13 @@ fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> sky_game::au
 /// Height of a speaker's mouth over its feet, for where its voice comes
 /// from (the head node's own position is not used yet).
 const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
+
+/// `--global EDID=VALUE`.
+fn parse_global(s: &str) -> Result<(String, f32), String> {
+    let (name, value) = s.split_once('=').ok_or("expected EDID=VALUE")?;
+    let value: f32 = value.trim().parse().map_err(|e| format!("{value}: {e}"))?;
+    Ok((name.trim().to_owned(), value))
+}
 
 fn parse_hex(s: &str) -> Result<u32, String> {
     u32::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
@@ -1765,6 +1787,7 @@ impl App {
                     transform: place(a.height),
                     actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
                     emittance: None,
+                    alternate: None,
                 }]);
             }
             self.player_body.shown = Some(gear.clone());
@@ -1846,11 +1869,24 @@ impl App {
             equip,
             equip_left,
             spells,
+            shout,
             perks,
+            globals,
             bounties,
             craft,
         }) = self.gifts.take()
         {
+            for (name, value) in globals {
+                let id = world.ids_with_signature(*b"GLOB").into_iter().find(|&g| {
+                    world
+                        .edid_of(g)
+                        .is_some_and(|e| e.eq_ignore_ascii_case(&name))
+                });
+                match id {
+                    Some(g) if rt.set_global(g, value) => eprintln!("global: {name} = {value}"),
+                    _ => eprintln!("global: no global named {name}"),
+                }
+            }
             for name in perks {
                 match rt.find_perk(&name) {
                     Some(perk) => {
@@ -1938,6 +1974,28 @@ impl App {
                     _ => eprintln!("spell: no spell named {name}"),
                 }
             }
+            if let Some(name) = shout {
+                match rt.find_shout(&name) {
+                    Some(def) => {
+                        for w in def.words.iter().filter_map(|w| w.word) {
+                            rt.unlock_word(w);
+                        }
+                        rt.equip_shout(me, def.id);
+                        eprintln!(
+                            "shout: {name} ({:08x}), {} words",
+                            def.id.local_id(),
+                            rt.shout_words(me, def.id)
+                        );
+                    }
+                    None => eprintln!("shout: no shout named {name}"),
+                }
+            }
+        }
+        // A shout's push on the player.
+        if let Some(v) = ai.driver.combat.take_player_knock()
+            && let Some(rig) = self.rig.as_mut()
+        {
+            rig.knock(v);
         }
         // The lights of spells: bolts in flight, a stream held, a light
         // spell on the player.
@@ -1948,20 +2006,40 @@ impl App {
             radius,
             falloff: 1.0,
         };
+        // Each its `LIGH`'s colour: the projectile's in flight, the
+        // effect's casting light in the hand.
+        let mut lights = Vec::new();
         for a in ai.driver.combat.arrows() {
-            if a.spell.is_some() && a.stuck.is_none() && self.spell_lights.len() < 8 {
-                self.spell_lights.push(light(a.position, SPELL_LIGHT));
+            if let Some(item) = &a.spell
+                && a.stuck.is_none()
+                && lights.len() < 8
+            {
+                let lit = item
+                    .projectile()
+                    .and_then(|p| rt.spell_projectile(p))
+                    .and_then(|p| p.light)
+                    .and_then(|l| ai.spell_art.light(world, l));
+                lights.push(light(a.position, lit.unwrap_or(SPELL_LIGHT)));
             }
         }
-        if [HAND_LEFT, HAND_RIGHT]
-            .iter()
-            .any(|&h| ai.driver.combat.player_casting(h).is_some())
-        {
-            self.spell_lights.push(light(
-                self.camera.position + self.camera.forward() * 120.0,
-                SPELL_LIGHT,
-            ));
+        for h in [HAND_LEFT, HAND_RIGHT] {
+            if let Some(item) = ai
+                .driver
+                .combat
+                .player_casting(h)
+                .and_then(|s| rt.magic_item(s))
+            {
+                let lit = item
+                    .casting_light()
+                    .and_then(|l| ai.spell_art.light(world, l));
+                lights.push(light(
+                    self.camera.position + self.camera.forward() * 120.0,
+                    lit.unwrap_or(SPELL_LIGHT),
+                ));
+                break;
+            }
         }
+        self.spell_lights.extend(lights);
         let spellbound = rt.magic_flags(me);
         if spellbound.light {
             self.spell_lights
@@ -1971,8 +2049,26 @@ impl App {
             self.input = MoveInput::default();
             self.acts.clear();
         }
-        // Blows on the player, for the log.
+        // The blows: a killing one throws its corpse; those on the player
+        // go to the log.
         for b in ai.driver.combat.take_blows() {
+            // The killing blow throws the corpse (its ragdoll's push).
+            if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Killed)
+                && let Some(rig) = self.rig.as_mut()
+            {
+                let at = |id| {
+                    if id == me {
+                        Some(player)
+                    } else {
+                        ai.driver.ai.actor(id).map(|a| a.feet())
+                    }
+                };
+                if let (Some(from), Some(to)) = (at(b.attacker), at(b.target)) {
+                    let push =
+                        sky_game::combat::death_push(&ai.driver.combat.config, &b, to - from);
+                    rig.push_corpse(b.target, push);
+                }
+            }
             // A stream lands a little every frame: by the ten points.
             if b.kind == sky_game::combat::BlowKind::Spell
                 && b.damage < 2.0
@@ -2407,6 +2503,29 @@ impl App {
                         Err(e) => eprintln!("cast: {e:?}"),
                     }
                 }
+                Act::Shout => match ai.driver.combat.player_shout(rt) {
+                    Ok(s) => eprintln!("shout: {:08x} starts", s.local_id()),
+                    Err(e) => eprintln!("shout: {e:?}"),
+                },
+                Act::ShoutRelease => {
+                    let r = ai.driver.player_shout_release(
+                        rt,
+                        self.rig.as_ref().map(|r| &r.world),
+                        player,
+                        self.camera.position,
+                        forward,
+                    );
+                    match r {
+                        Ok(s) => eprintln!(
+                            "shout: {:08x}, {} words, {:08x}; the voice needs {:.1} s",
+                            s.shout.shout.local_id(),
+                            s.shout.words,
+                            s.shout.spell.local_id(),
+                            s.shout.recovery
+                        ),
+                        Err(e) => eprintln!("shout: {e:?}"),
+                    }
+                }
                 Act::Spell => match ai.driver.combat.player_next_spell(rt) {
                     Some(s) => eprintln!("spell: {:08x} in the right hand", s.local_id()),
                     None => eprintln!("spell: none known"),
@@ -2729,7 +2848,7 @@ impl App {
                 if self.start_flying {
                     rig.set_mode(Mode::Fly, rig.player().feet());
                 }
-                eprintln!("player: {:?}; F toggles flying", p.movement);
+                eprintln!("player: {:?}; N toggles flying", p.movement);
                 self.rig = Some(rig);
             }
             PhysicsSink {
@@ -2843,6 +2962,16 @@ impl App {
         if self.death.is_dead() {
             // A body does not walk.
             input = sky_physics::MoveInput::default();
+        }
+        // A killmove's victim stands where the pair puts it, facing its
+        // killer, and does not move.
+        let held = self.ai.as_ref().and_then(|a| a.driver.combat.player_held());
+        if let Some((feet, yaw)) = held {
+            input = sky_physics::MoveInput::default();
+            if rig.player().feet().distance(feet) > 1.0 {
+                rig.hold_at(feet);
+            }
+            self.camera.yaw = yaw;
         }
         let at = rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
@@ -3435,6 +3564,10 @@ impl App {
                     },
                     actor: None,
                     emittance: None,
+                    alternate: world
+                        .instance_alternates(base)
+                        .as_deref()
+                        .map(sky_game::adapt::alternate_textures),
                 });
             shown.push((r, base, draw, p.position));
         }
@@ -3673,6 +3806,7 @@ impl App {
                 transform: at,
                 actor: Some(Arc::new(reading.recipe())),
                 emittance: None,
+                alternate: None,
             }]);
         }
         self.reading = Some(reading);
@@ -4401,6 +4535,8 @@ impl App {
             m.close();
         }
         if let Some(ai) = self.ai.as_mut() {
+            // Out of the old runtime, before the new one comes.
+            ai.drop_summons(self.scripts.as_mut().map(|s| &mut s.host));
             ai.driver.combat.loaded();
         }
         // The AI reads its cells again over the new runtime, each actor
@@ -4536,6 +4672,9 @@ impl App {
             }
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::NextSpell => self.acts.push(Act::Spell),
+            KeyAction::Shout(on) => self
+                .acts
+                .push(if on { Act::Shout } else { Act::ShoutRelease }),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),
@@ -4811,7 +4950,9 @@ fn main() -> Result<()> {
             equip: args.equip,
             equip_left: args.equip_left,
             spells: [args.spell_left, args.spell],
+            shout: args.shout,
             perks: args.perk,
+            globals: args.global,
             bounties: args.bounty,
             craft: args.craft_smoke,
         }),

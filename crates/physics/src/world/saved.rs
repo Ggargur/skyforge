@@ -17,6 +17,7 @@ use glam::{Quat, Vec3};
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::RigidBodyType;
 
+use super::ragdoll::{HEAD_BIT, HEAD_NODE, MAX_PENDING_PUSHES, head_key};
 use super::{ANONYMOUS, CollisionWorld, PART_SHIFT, draw_id, game_point, havok_point, quat_of};
 
 /// States kept at most for instances and ragdolls not in the world yet.
@@ -230,12 +231,14 @@ impl CollisionWorld {
         }
     }
 
-    /// Every ragdoll's bodies, by key. See the module docs.
+    /// Every ragdoll's bodies, by key. See the module docs. A severed
+    /// head is a body of its actor's ([`HEAD_NODE`]); one whose actor
+    /// has no ragdoll is not kept.
     pub fn ragdoll_states(&self) -> Vec<RagdollState> {
         let mut out: Vec<RagdollState> = self
             .ragdolls
             .iter()
-            .filter(|(k, _)| *k & ANONYMOUS == 0)
+            .filter(|(k, _)| *k & (ANONYMOUS | HEAD_BIT) == 0)
             .map(|(&key, r)| RagdollState {
                 key,
                 bodies: r
@@ -259,25 +262,101 @@ impl CollisionWorld {
             .collect();
         out.extend(
             self.restored_ragdolls
-                .values()
-                .filter(|r| r.applied.is_none())
-                .map(|r| r.state.clone()),
+                .iter()
+                .filter(|(k, r)| *k & HEAD_BIT == 0 && r.applied.is_none())
+                .map(|(_, r)| r.state.clone()),
         );
         out.sort_by_key(|r| r.key);
         out.dedup_by_key(|r| r.key);
+        for s in &mut out {
+            if s.bodies.iter().any(|b| b.node == HEAD_NODE) {
+                continue;
+            }
+            let head = match self.ragdolls.get(&head_key(s.key)) {
+                Some(r) => r.bodies.first().and_then(|&(_, h)| {
+                    let b = self.physics.bodies.get(h)?;
+                    let p = b.position();
+                    let w = b.angvel();
+                    Some(RagdollBodyState {
+                        node: HEAD_NODE,
+                        position: game_point(p.translation),
+                        rotation: quat_of(&p.rotation),
+                        velocity: game_point(b.linvel()),
+                        spin: Vec3::new(w.x, w.y, w.z),
+                    })
+                }),
+                // Waiting for its actor's ragdoll.
+                None => self
+                    .restored_ragdolls
+                    .get(&head_key(s.key))
+                    .filter(|r| r.applied.is_none())
+                    .and_then(|r| r.state.bodies.first())
+                    .map(|b| RagdollBodyState {
+                        node: HEAD_NODE,
+                        ..*b
+                    }),
+            };
+            s.bodies.extend(head);
+        }
         out
     }
 
     /// Gives ragdolls the poses a save had: one there now is posed at
     /// once, the others when they are made. Replaces those given before
-    /// that were not applied yet.
+    /// that were not applied yet. A severed head of the game left behind
+    /// that the save does not have (saved before the beheading) goes
+    /// ([`CollisionWorld::take_dropped_heads`]); one it has stays, posed
+    /// as saved, and its actor is drawn beheaded again
+    /// ([`CollisionWorld::take_restored_heads`]).
     pub fn restore_ragdolls(&mut self, states: Vec<RagdollState>) {
         self.restored_ragdolls.clear();
-        for s in states.into_iter().take(MAX_RESTORED) {
-            if s.key & ANONYMOUS != 0 {
+        // What the game left behind was to be told of belongs to it.
+        self.restored_heads.clear();
+        self.dropped_heads.clear();
+        for mut s in states.into_iter().take(MAX_RESTORED) {
+            if s.key & (ANONYMOUS | HEAD_BIT) != 0 {
                 continue;
             }
+            // Its severed head: a ragdoll of its own, made with it.
+            if let Some(i) = s.bodies.iter().position(|b| b.node == HEAD_NODE) {
+                let head = RagdollBodyState {
+                    node: 0,
+                    ..s.bodies.remove(i)
+                };
+                s.bodies.retain(|b| b.node != HEAD_NODE);
+                let key = head_key(s.key);
+                self.restored_ragdolls.insert(
+                    key,
+                    Restored::new(RagdollState {
+                        key,
+                        bodies: vec![head],
+                        asleep: s.asleep,
+                    }),
+                );
+            }
             self.restored_ragdolls.insert(s.key, Restored::new(s));
+        }
+        let mut heads: Vec<u64> = self
+            .ragdolls
+            .keys()
+            .filter(|k| *k & HEAD_BIT != 0)
+            .copied()
+            .collect();
+        heads.sort_unstable();
+        for head in heads {
+            let owner = head_key(head);
+            let kept = self.restored_ragdolls.contains_key(&head);
+            if !kept {
+                self.remove_ragdoll(head);
+            }
+            let told = if kept {
+                &mut self.restored_heads
+            } else {
+                &mut self.dropped_heads
+            };
+            if told.len() < MAX_PENDING_PUSHES {
+                told.push(owner);
+            }
         }
         let keys: Vec<u64> = self
             .restored_ragdolls
@@ -288,6 +367,9 @@ impl CollisionWorld {
         for key in keys {
             if let Some(s) = self.take_restored_ragdoll(key) {
                 self.pose_ragdoll(&s);
+            }
+            if key & HEAD_BIT == 0 {
+                self.restore_head(key);
             }
         }
     }
@@ -512,5 +594,113 @@ mod tests {
             (head(&w2.ragdoll_states()) - head(&saved)).length() < 5.0,
             "it does not fall again"
         );
+    }
+
+    /// A beheaded corpse is saved with its head as one of its bodies
+    /// (no key of its own: a save names references only); made again,
+    /// the head comes back where it lay, and the game is told.
+    #[test]
+    fn a_severed_head_is_kept_with_its_corpse() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        assert!(w.add_head(7, at(80.0, 0.0, 40.0), Vec3::new(30.0, 0.0, 0.0)));
+        steps(&mut w, 600);
+        let saved = w.ragdoll_states();
+        assert_eq!(saved.len(), 1, "one state, the actor's: {saved:?}");
+        assert_eq!(saved[0].key, 7);
+        let head = *saved[0]
+            .bodies
+            .iter()
+            .find(|b| b.node == HEAD_NODE)
+            .expect("the head");
+        assert!(head.position.x > 80.0, "{head:?}");
+        let mut w2 = world();
+        floor(&mut w2);
+        w2.restore_ragdolls(saved.clone());
+        assert_eq!(w2.ragdoll_states(), saved, "kept until made");
+        assert!(w2.head(7).is_none());
+        w2.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        let back = w2.head(7).expect("made with its body");
+        assert!((back.w_axis.truncate() - head.position).length() < 1e-3);
+        assert_eq!(w2.take_restored_heads(), vec![7]);
+        assert!(w2.take_restored_heads().is_empty(), "told once");
+        assert_eq!(w2.ragdoll_states().len(), 1);
+        // Its body made again soon after: the head is not made twice.
+        w2.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        assert!(w2.take_restored_heads().is_empty());
+        assert!(w2.head(7).is_some());
+    }
+
+    /// A save from before a beheading: the head severed since goes and
+    /// the game is told; one the save has stays and its actor is drawn
+    /// beheaded again.
+    #[test]
+    fn a_load_drops_the_heads_the_save_does_not_have() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        assert!(w.add_head(7, at(80.0, 0.0, 40.0), Vec3::ZERO));
+        steps(&mut w, 30);
+        let with_head = w.ragdoll_states();
+        // Beheaded after the save: the actor is alive in it.
+        assert!(w.add_head(9, at(-80.0, 0.0, 40.0), Vec3::ZERO));
+        assert!(w.head(9).is_some());
+        w.restore_ragdolls(with_head);
+        assert!(w.head(9).is_none(), "the head the save lacks goes");
+        assert_eq!(w.take_dropped_heads(), vec![9]);
+        assert!(w.take_dropped_heads().is_empty(), "told once");
+        assert!(w.head(7).is_some(), "the saved one stays");
+        assert_eq!(w.take_restored_heads(), vec![7]);
+        // A save with no heads: both go.
+        assert!(w.add_head(9, at(-80.0, 0.0, 40.0), Vec3::ZERO));
+        w.restore_ragdolls(Vec::new());
+        assert!(w.head(7).is_none() && w.head(9).is_none());
+        assert_eq!(w.take_dropped_heads(), vec![7, 9]);
+        assert!(w.take_restored_heads().is_empty());
+    }
+
+    /// Heads a save made again but the game was not told of yet belong
+    /// to the game left behind when another save loads.
+    #[test]
+    fn a_second_load_forgets_the_heads_not_told_yet() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        assert!(w.add_head(7, at(80.0, 0.0, 40.0), Vec3::ZERO));
+        steps(&mut w, 30);
+        let saved = w.ragdoll_states();
+        let mut w2 = world();
+        floor(&mut w2);
+        w2.restore_ragdolls(saved);
+        w2.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        w2.remove_ragdoll(head_key(7));
+        w2.remove_ragdoll(7);
+        // Not taken before the next load, which has no heads.
+        w2.restore_ragdolls(Vec::new());
+        assert!(w2.take_restored_heads().is_empty());
+    }
+
+    /// A corpse with a save's pose lies as it fell, not as it died: the
+    /// pose and velocity of the save win over the death pose and a push
+    /// waiting for it.
+    #[test]
+    fn a_saved_pose_wins_over_the_death_pose_and_a_push() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        steps(&mut w, 600);
+        let saved = w.ragdoll_states();
+        let mut w2 = world();
+        floor(&mut w2);
+        w2.restore_ragdolls(saved.clone());
+        w2.push_ragdoll(7, Vec3::new(900.0, 0.0, 0.0));
+        let bent = Mat4::from_translation(Vec3::new(0.0, 40.0, 0.0));
+        w2.add_ragdoll(7, &chain(), Mat4::IDENTITY, &|_| Some(bent), Vec3::ZERO);
+        let back = w2.ragdoll_states();
+        for (a, b) in back[0].bodies.iter().zip(&saved[0].bodies) {
+            assert!((a.position - b.position).length() < 1e-3, "{a:?} {b:?}");
+            assert!(a.velocity.length() < 1.0, "{a:?}");
+        }
     }
 }

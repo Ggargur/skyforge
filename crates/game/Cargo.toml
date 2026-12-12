@@ -48,6 +48,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
+sky-hkx = { path = "../hkx", features = ["writer"] }
 png = "0.18"
 sky-tri = { path = "../tri" }
 sky-esp = { path = "../esp", features = ["testutil"] }

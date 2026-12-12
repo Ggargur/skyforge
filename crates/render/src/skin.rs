@@ -306,6 +306,62 @@ pub fn slot_bit(body_part: u16) -> Option<u32> {
     Some(1 << (slot - 30))
 }
 
+/// Whether the dismemberment body part goes with a severed head: the
+/// "section" parts 130 to 199 (on the vanilla heads 130 the head, 131
+/// the hair, 141 long hair, 142 circlet, 143 the ears, 150 the severed
+/// head's blood cap), while 230 (the neck of a head mesh) and the rest
+/// stay with the body. Inferred from nif.xml's `BSDismemberBodyPartType`
+/// names (`SBP_130_HEAD`, `SBP_150_DECAPITATEDHEAD`, `SBP_230_HEAD`) and
+/// the vanilla meshes (`malehead.nif`: 230, 130, 143;
+/// `decapitatedheadgorehumanoidmale_1.nif`: 150;
+/// `decapitatedneck_1.nif`: 51); unverified against the original.
+pub fn severed_with_head(body_part: u16) -> bool {
+    (130..200).contains(&body_part)
+}
+
+/// Which side of a cut a draw shows ([`section_ranges`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    /// What stays on the body.
+    Body,
+    /// What goes with the severed head.
+    Head,
+}
+
+/// [`visible_ranges`] of one side of a beheading: the partitions that
+/// go with the head ([`severed_with_head`]) or the others. A shape
+/// without partitions goes with the head when its part is a head part
+/// (`head_part`: eyes, mouth, brows), else stays with the body.
+pub fn section_ranges(
+    skin: &ShapeSkin,
+    index_count: u32,
+    hidden_slots: u32,
+    section: Section,
+    head_part: bool,
+) -> Vec<Range<u32>> {
+    let want_head = section == Section::Head;
+    if skin.partitions.is_empty() {
+        return if head_part == want_head {
+            std::iter::once(0..index_count).collect()
+        } else {
+            Vec::new()
+        };
+    }
+    let mut out: Vec<Range<u32>> = Vec::new();
+    for p in &skin.partitions {
+        if severed_with_head(p.body_part) != want_head
+            || slot_bit(p.body_part).is_some_and(|b| b & hidden_slots != 0)
+        {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.end == p.indices.start => last.end = p.indices.end,
+            _ => out.push(p.indices.clone()),
+        }
+    }
+    out
+}
+
 /// Index ranges to draw: every partition whose slot is not in
 /// `hidden_slots`, adjacent ranges merged; the whole buffer when the shape
 /// has no partition data.
@@ -729,6 +785,34 @@ mod tests {
         assert_eq!(slot_bit(61), Some(1 << 31));
         assert_eq!(slot_bit(0), None);
         assert_eq!(slot_bit(1000), None);
+    }
+
+    #[test]
+    fn a_cut_splits_the_head_section_from_the_neck_and_body() {
+        let part = |body_part: u16, a: u32, b: u32| SkinPartitionRange {
+            body_part,
+            indices: a..b,
+        };
+        // A head mesh: the neck (230), the head (130), the ears (143).
+        let head = ShapeSkin {
+            partitions: vec![part(230, 0, 30), part(130, 30, 90), part(143, 90, 99)],
+            ..ShapeSkin::default()
+        };
+        assert_eq!(section_ranges(&head, 99, 0, Section::Body, true), [0..30]);
+        assert_eq!(section_ranges(&head, 99, 0, Section::Head, true), [30..99]);
+        // Eyes (no partitions) go with a head part, stay with anything else.
+        let eyes = ShapeSkin::default();
+        assert_eq!(section_ranges(&eyes, 12, 0, Section::Head, true), [0..12]);
+        assert!(section_ranges(&eyes, 12, 0, Section::Body, true).is_empty());
+        assert_eq!(section_ranges(&eyes, 12, 0, Section::Body, false), [0..12]);
+        // The blood caps: the neck's (51) on the body, the head's (150).
+        let neck = ShapeSkin {
+            partitions: vec![part(51, 0, 6)],
+            ..ShapeSkin::default()
+        };
+        assert_eq!(section_ranges(&neck, 6, 0, Section::Body, false), [0..6]);
+        assert!(section_ranges(&neck, 6, 0, Section::Head, false).is_empty());
+        assert!(severed_with_head(150) && !severed_with_head(230));
     }
 
     #[test]

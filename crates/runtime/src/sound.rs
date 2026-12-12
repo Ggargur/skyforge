@@ -91,7 +91,7 @@ impl Sounds {
         self.requests.push_back(r);
     }
 
-    fn new_instance(&mut self) -> i32 {
+    pub(crate) fn new_instance(&mut self) -> i32 {
         self.next_instance = self.next_instance.checked_add(1).unwrap_or(1);
         self.next_instance
     }
