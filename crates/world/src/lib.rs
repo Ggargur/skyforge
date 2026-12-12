@@ -60,7 +60,9 @@ pub mod water;
 pub mod weather;
 pub mod weather_state;
 
-pub use actors::{ActorInstance, Appearance, AppearanceError, AppearancePart, PartKind};
+pub use actors::{
+    ActorInstance, Appearance, AppearanceError, AppearanceOptions, AppearancePart, PartKind,
+};
 pub use alternate::{ShapeTextures, TextureSet};
 pub use cells::CellSpace;
 pub use error::{Error, Result};

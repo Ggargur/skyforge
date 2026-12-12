@@ -266,6 +266,9 @@ pub struct AddonInfo {
     /// Normalised third-person models, male then female (female falls back
     /// to male).
     pub models: [Option<String>; 2],
+    /// Normalised first-person models (`MOD4`/`MOD5`), male then female
+    /// (female falls back to male).
+    pub first_person: [Option<String>; 2],
     pub weight_slider: [bool; 2],
     /// `DNAM` priority, male then female.
     pub priority: [u8; 2],
@@ -882,12 +885,41 @@ pub fn decapitation(
     (out.neck.is_some() || out.head.is_some()).then_some(out)
 }
 
+/// The first person skeleton every race's view model uses (the race
+/// records name only third-person skeletons).
+pub const FIRST_PERSON_SKELETON: &str = "meshes/actors/character/_1stperson/skeleton.nif";
+/// The first person behavior project.
+pub const FIRST_PERSON_BEHAVIOR: &str = "meshes/actors/character/_1stperson/firstperson.hkx";
+
+/// How an appearance is assembled beyond its records.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AppearanceOptions {
+    /// The armors (`ARMO`) worn in place of the outfit's and the
+    /// inventory's picks: the player's equipped items.
+    pub worn: Option<Vec<GlobalFormId>>,
+    /// The first person view model: the [`FIRST_PERSON_SKELETON`] and
+    /// [`FIRST_PERSON_BEHAVIOR`], each addon's first-person model
+    /// (`MOD4`/`MOD5`; addons without one are not drawn), no head.
+    pub first_person: bool,
+}
+
 /// Assembles the appearance of the actor with base `base`; `seed` (the
 /// placed reference's FormID) drives the leveled picks.
 pub fn resolve_appearance(
     db: &impl ActorRecords,
     base: GlobalFormId,
     seed: u64,
+) -> Result<Appearance, AppearanceError> {
+    resolve_appearance_with(db, base, seed, &AppearanceOptions::default())
+}
+
+/// [`resolve_appearance`] with `opts`: what it wears, and the first
+/// person view model.
+pub fn resolve_appearance_with(
+    db: &impl ActorRecords,
+    base: GlobalFormId,
+    seed: u64,
+    opts: &AppearanceOptions,
 ) -> Result<Appearance, AppearanceError> {
     let (traits_id, traits) = template_source(db, base, template_flags::TRAITS, seed)?;
     let (_, stock) = template_source(db, base, template_flags::INVENTORY, seed)?;
@@ -897,17 +929,26 @@ pub fn resolve_appearance(
         _ => return Err(AppearanceError::NoRace(traits_id)),
     };
     let sex = usize::from(traits.female);
-    let skeleton = race.skeletons[sex]
-        .clone()
-        .or_else(|| race.skeletons[0].clone())
-        .ok_or(AppearanceError::NoSkeleton(race_id))?;
-    let behavior = (!skeleton.contains("/_1stperson/"))
-        .then(|| {
-            race.behaviors[sex]
-                .clone()
-                .or_else(|| race.behaviors[0].clone())
-        })
-        .flatten();
+    let first_person = opts.first_person;
+    let skeleton = if first_person {
+        FIRST_PERSON_SKELETON.to_owned()
+    } else {
+        race.skeletons[sex]
+            .clone()
+            .or_else(|| race.skeletons[0].clone())
+            .ok_or(AppearanceError::NoSkeleton(race_id))?
+    };
+    let behavior = if first_person {
+        Some(FIRST_PERSON_BEHAVIOR.to_owned())
+    } else {
+        (!skeleton.contains("/_1stperson/"))
+            .then(|| {
+                race.behaviors[sex]
+                    .clone()
+                    .or_else(|| race.behaviors[0].clone())
+            })
+            .flatten()
+    };
 
     // Worn items: the outfit's and the inventory's armor, the best per
     // slot (see the module docs).
@@ -915,16 +956,28 @@ pub fn resolve_appearance(
         Some(Form::Outfit(items)) => items,
         _ => Vec::new(),
     };
-    let mut armors = Vec::new();
-    for item in items {
-        armors_of(db, item, seed, 0, &mut armors);
-    }
-    for &(item, count) in &stock.inventory {
-        if count > 0 {
-            armors_of(db, item, seed, 0, &mut armors);
+    let worn = match &opts.worn {
+        // Worn as given: the game keeps two items off one slot.
+        Some(list) => list
+            .iter()
+            .filter_map(|&id| match db.form(id) {
+                Some(Form::Armor(a)) => Some(a),
+                _ => None,
+            })
+            .collect(),
+        None => {
+            let mut armors = Vec::new();
+            for item in items {
+                armors_of(db, item, seed, 0, &mut armors);
+            }
+            for &(item, count) in &stock.inventory {
+                if count > 0 {
+                    armors_of(db, item, seed, 0, &mut armors);
+                }
+            }
+            equip(armors)
         }
-    }
-    let worn = equip(armors);
+    };
     let worn_slots = worn.iter().fold(0, |s, a| s | a.slots);
     let armor = worn
         .iter()
@@ -955,8 +1008,13 @@ pub fn resolve_appearance(
     let part = |id: GlobalFormId, a: &AddonInfo, hidden: u32, kind: PartKind| {
         // A female with no model of her own wears the male one, and its
         // alternate textures.
-        let own = if a.models[sex].is_some() { sex } else { 0 };
-        let model = a.models[own].clone()?;
+        let models = if first_person {
+            &a.first_person
+        } else {
+            &a.models
+        };
+        let own = if models[sex].is_some() { sex } else { 0 };
+        let model = models[own].clone()?;
         let shape_textures = a.alternate[own]
             .iter()
             .map(|(name, set)| (name.clone(), texture_overrides(db, *set)))
@@ -992,7 +1050,9 @@ pub fn resolve_appearance(
     let facegen = traits.facegen.iter().find(|p| db.exists(p)).cloned();
     let mut hair_color = None;
     let mut face_morphs = None;
-    if let Some(head) = facegen {
+    if first_person {
+        // No head in first person.
+    } else if let Some(head) = facegen {
         parts.push(AppearancePart {
             model: head,
             weighted: false,
@@ -1259,6 +1319,17 @@ impl World<'_> {
         resolve_appearance(self, base, reference.0)
     }
 
+    /// [`World::actor_appearance`] with `opts` (the player's equipment,
+    /// the first person view model).
+    pub fn actor_appearance_with(
+        &self,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+        opts: &AppearanceOptions,
+    ) -> Result<Appearance, AppearanceError> {
+        resolve_appearance_with(self, base, reference.0, opts)
+    }
+
     /// The AI packages (`PKID`) of an actor with base `base` placed as
     /// `reference`, in priority order: those of the NPC the template chain
     /// gives for the "use AI packages" flag (leveled lists picked like
@@ -1511,6 +1582,7 @@ impl World<'_> {
                         race: a.race.and_then(resolve),
                         additional_races: resolve_all(&a.additional_races),
                         models: [model(&a.models[0]), model(&a.models[1])],
+                        first_person: [model(&a.first_person[0]), model(&a.first_person[1])],
                         weight_slider: [slider(0), slider(1)],
                         priority: [a.priority(false), a.priority(true)],
                         alternate: a.alternate_textures.clone().map(|list| {
