@@ -630,6 +630,16 @@ impl Rig {
         self.stalled_since = None;
     }
 
+    /// Moves the walking player by `delta` (horizontal, game units)
+    /// through the collision world: an attack's root motion. Nothing
+    /// while flying or held for collision.
+    pub fn shove(&mut self, delta: Vec3) {
+        if self.mode != Mode::Walk || self.held_since.is_some() {
+            return;
+        }
+        self.player.shove(&mut self.world, delta, STEP);
+    }
+
     /// Switches between walking and flying; walking starts at `feet`.
     pub fn set_mode(&mut self, mode: Mode, feet: Vec3) {
         let was = self.mode;
