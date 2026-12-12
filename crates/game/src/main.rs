@@ -3557,9 +3557,6 @@ impl App {
         }
     }
 
-    /// The crafting menu ([`sky_game::crafting_menu`]): opens it on a
-    /// workbench the player used, and makes, improves, mixes and
-    /// enchants what the player chooses in it.
     /// The skills and level-up menus: K or `--skills-at` opens them.
     fn update_progression(&mut self) {
         let frame = self.total_frames;
@@ -3603,6 +3600,9 @@ impl App {
         self.progression.update(&mut cx, ui);
     }
 
+    /// The crafting menu ([`sky_game::crafting_menu`]): opens it on a
+    /// workbench the player used, and makes, improves, mixes and
+    /// enchants what the player chooses in it.
     fn update_crafting(&mut self) {
         use sky_game::crafting_menu::{CraftContext, CraftingSession, MenuTexts};
         // Not before `--give` gave the materials.

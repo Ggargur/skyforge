@@ -102,6 +102,12 @@ Prices follow only the player's Speech and perks. In the vanilla game a
 vendor's own Speech changes nothing (UESP "Skyrim:Speech"). A test
 checks this on Belethor.
 
+## Smithing quality
+
+Improving a weapon or armor at a grindstone or workbench already follows
+the player's Smithing skill and perks (Fine to Legendary), per hand; see
+[Crafting](crafting.md). The skill now goes up from it like any other.
+
 ## Not done
 
 Tracked on #200:
