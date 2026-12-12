@@ -30,6 +30,8 @@ pub mod names;
 pub mod physics;
 pub mod pick;
 pub mod player;
+pub mod player_body;
+pub mod player_graph;
 pub mod root_motion;
 pub mod routes;
 pub mod saves;

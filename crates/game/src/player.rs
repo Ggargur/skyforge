@@ -64,6 +64,20 @@ pub enum Act {
     /// Put the player behind the nearest living armed actor, looking at
     /// its back (smoke runs of sneak attacks).
     Behind,
+    /// Draw the weapons, or put them away (H).
+    Ready,
+    /// Walk instead of running, or run again (Caps Lock).
+    Walk,
+    /// Hold the forward key (smoke runs of the walk and the run).
+    Forward,
+    /// Hold the forward and sprint keys.
+    Sprint,
+    /// Let go of the movement keys.
+    Stop,
+    /// Jump (Space).
+    Jump,
+    /// Switch between first and third person (V).
+    View,
 }
 
 impl std::str::FromStr for Act {
@@ -92,11 +106,18 @@ impl std::str::FromStr for Act {
             "spell" => Act::Spell,
             "sneak" => Act::Sneak,
             "behind" => Act::Behind,
+            "ready" => Act::Ready,
+            "walk" => Act::Walk,
+            "forward" => Act::Forward,
+            "sprint" => Act::Sprint,
+            "stop" => Act::Stop,
+            "jump" => Act::Jump,
+            "view" => Act::View,
             _ => {
                 return Err(format!(
                     "`{s}`: not one of attack, power, left, dual, dualpower, block, unblock, draw, loose, weapon, face, \
                      provoke, meet, torch, cast, release, castleft, releaseleft, spell, sneak, \
-                     behind"
+                     behind, ready, walk, forward, sprint, stop, jump, view"
                 ));
             }
         })
@@ -336,6 +357,13 @@ mod tests {
         assert_eq!(parse_act(" 12 : LOOSE "), Ok((12, Act::Loose)));
         for (name, act) in [
             ("power", Act::Power),
+            ("ready", Act::Ready),
+            ("walk", Act::Walk),
+            ("forward", Act::Forward),
+            ("sprint", Act::Sprint),
+            ("stop", Act::Stop),
+            ("jump", Act::Jump),
+            ("view", Act::View),
             ("left", Act::Left),
             ("dualpower", Act::DualPower),
             ("block", Act::Block),

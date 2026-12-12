@@ -46,6 +46,12 @@ pub enum KeyAction {
     Sneak,
     /// I: open the inventory menu.
     Inventory,
+    /// H: draw the weapons or put them away.
+    Ready,
+    /// Caps Lock: walk instead of running, or run again.
+    ToggleWalk,
+    /// V: first or third person.
+    TogglePov,
     Exit,
 }
 
@@ -113,6 +119,9 @@ pub fn apply_key(
         KeyCode::KeyG if once => return KeyAction::DualAttack { power: false },
         KeyCode::KeyB if once => return KeyAction::DualAttack { power: true },
         KeyCode::KeyI if once => return KeyAction::Inventory,
+        KeyCode::KeyH if once => return KeyAction::Ready,
+        KeyCode::CapsLock if once => return KeyAction::ToggleWalk,
+        KeyCode::KeyV if once => return KeyAction::TogglePov,
         KeyCode::Escape if pressed => return KeyAction::Exit,
         _ => {}
     }
@@ -131,6 +140,12 @@ mod tests {
     fn i_opens_the_inventory_once_per_press() {
         let mut i = MoveInput::default();
         assert_eq!(press(&mut i, KeyCode::KeyI, true), KeyAction::Inventory);
+        assert_eq!(press(&mut i, KeyCode::KeyH, true), KeyAction::Ready);
+        assert_eq!(
+            press(&mut i, KeyCode::CapsLock, true),
+            KeyAction::ToggleWalk
+        );
+        assert_eq!(press(&mut i, KeyCode::KeyV, true), KeyAction::TogglePov);
         assert_eq!(
             apply_key(&mut i, KeyCode::KeyI, true, true, true),
             KeyAction::None

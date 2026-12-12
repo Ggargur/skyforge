@@ -36,6 +36,8 @@ use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::animation::Animator;
 use crate::door_use::{DoorUse, InnerDoor};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
+use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
+use crate::root_motion::Offset;
 use crate::travel::SpaceKey;
 
 /// Longest `PKCU` template chain followed.
@@ -407,6 +409,8 @@ const FAR_ANIMATE_EVERY: u64 = 4;
 pub const FOOTSTEP_DISTANCE: f32 = 2048.0;
 /// Footsteps kept at most between [`AiDriver::take_footsteps`] calls.
 const MAX_FOOTSTEPS: usize = 256;
+/// Animation events kept at most for the scripts between ticks.
+const MAX_ANIMATION_EVENTS: usize = 1024;
 
 /// A foot event (`FootLeft`, `FootSprintRight`...) an actor's graph raised.
 #[derive(Debug, Clone, PartialEq)]
@@ -419,6 +423,21 @@ pub struct Footstep {
     pub speed: f32,
     /// What the foot came down on (filled in by whoever can look).
     pub ground: crate::audio::Ground,
+}
+
+/// Queues `event` that `sender`'s graph raised for the scripts, once per
+/// update (`from`: where this update's events start), as blended clips
+/// raise the same trigger each.
+fn queue_event(
+    queue: &mut Vec<(Option<GlobalFormId>, String)>,
+    from: usize,
+    sender: Option<GlobalFormId>,
+    event: &str,
+) {
+    let again = queue[from..].iter().any(|(_, e)| e == event);
+    if !again && queue.len() < MAX_ANIMATION_EVENTS {
+        queue.push((sender, event.to_owned()));
+    }
 }
 
 /// Whether a graph event is a footstep (the tags of the `FSTP` records).
@@ -957,6 +976,29 @@ pub struct AiDriver {
     door_use: DoorUse,
     /// The actors the runtime was told sleep ([`AiDriver::tell_sleepers`]).
     sleepers: HashSet<GlobalFormId>,
+    /// The player's own graph, when it has one ([`crate::player_graph`]).
+    player: Option<PlayerGraph>,
+    /// The graphs the runtime was told of (actors, and the player under
+    /// its reference), by the project they play.
+    graphs_told: HashMap<GlobalFormId, usize>,
+    /// The events each project knows, for the runtime, by project.
+    graph_events: HashMap<usize, (Arc<Project>, Arc<sky_runtime::AnimationGraph>)>,
+    /// Animation events raised since the last tick that scripts wait on
+    /// (`None`: the player's), in order.
+    anim_events: Vec<(Option<GlobalFormId>, String)>,
+}
+
+/// A project's events for the runtime, made once per project.
+fn graph_events(
+    cache: &mut HashMap<usize, (Arc<Project>, Arc<sky_runtime::AnimationGraph>)>,
+    p: &Arc<Project>,
+) -> (usize, Arc<sky_runtime::AnimationGraph>) {
+    let key = Arc::as_ptr(p) as usize;
+    let (_, g) = cache.entry(key).or_insert_with(|| {
+        let g = sky_runtime::AnimationGraph::new(p.events.iter().map(String::as_str));
+        (Arc::clone(p), Arc::new(g))
+    });
+    (key, Arc::clone(g))
 }
 
 impl AiDriver {
@@ -976,6 +1018,125 @@ impl AiDriver {
             idles: None,
             door_use: DoorUse::default(),
             sleepers: HashSet::new(),
+            player: None,
+            graphs_told: HashMap::new(),
+            graph_events: HashMap::new(),
+            anim_events: Vec::new(),
+        }
+    }
+
+    /// Plays the player through `graph` (its third-person body), or not.
+    pub fn set_player_graph(&mut self, graph: Option<PlayerGraph>) {
+        self.player = graph;
+    }
+
+    /// The player's graph, when it has one.
+    pub fn player_graph(&self) -> Option<&PlayerGraph> {
+        self.player.as_ref()
+    }
+
+    /// Something the player did, for its graph.
+    pub fn player_act(&mut self, act: PlayerAct) {
+        if let Some(g) = self.player.as_mut() {
+            g.act(act);
+        }
+    }
+
+    /// Advances the player's graph `dt` seconds for the player as in
+    /// `frame`: its foot events become footsteps of `footstep_actor`
+    /// ([`AiDriver::take_footsteps`]), and its events go to the scripts
+    /// at the next tick. Returns how far an attack's clips moved it
+    /// ([`PlayerGraph::take_root_motion`]); zero without a graph.
+    pub fn animate_player(
+        &mut self,
+        frame: &PlayerFrame,
+        dt: f32,
+        footstep_actor: GlobalFormId,
+    ) -> Offset {
+        let Some(g) = self.player.as_mut() else {
+            return Offset::ZERO;
+        };
+        g.update(frame, dt);
+        let first = self.footsteps.len();
+        let told = self.anim_events.len();
+        for e in g.raised_events() {
+            queue_event(&mut self.anim_events, told, None, e);
+            if !is_foot_event(e) {
+                continue;
+            }
+            let again = self.footsteps[first..].iter().any(|s| s.event == e);
+            if !again && self.footsteps.len() < MAX_FOOTSTEPS {
+                self.footsteps.push(Footstep {
+                    actor: footstep_actor,
+                    event: e.to_owned(),
+                    feet: frame.feet,
+                    speed: frame.speed,
+                    ground: crate::audio::Ground::Unknown,
+                });
+            }
+        }
+        g.take_root_motion()
+    }
+
+    /// Tells the runtime which actors (and the player) have a graph and
+    /// what it knows, passes on the events their graphs raised to the
+    /// scripts waiting on them, and sends the graphs the events scripts
+    /// asked for ([`crate::animation`], `sky_runtime::anim_events`).
+    fn sync_animation_events(&mut self, rt: &mut Runtime) {
+        let player = rt.player();
+        let mut now: HashMap<GlobalFormId, &Arc<Project>> = self
+            .animators
+            .iter()
+            .map(|(r, a)| (*r, a.project()))
+            .collect();
+        if let Some(g) = &self.player {
+            now.insert(player, g.project());
+        }
+        let gone: Vec<GlobalFormId> = self
+            .graphs_told
+            .keys()
+            .filter(|r| !now.contains_key(r))
+            .copied()
+            .collect();
+        let dropped = !gone.is_empty();
+        for r in gone {
+            self.graphs_told.remove(&r);
+            rt.set_animation_graph(r, None);
+        }
+        for (r, p) in now {
+            let key = Arc::as_ptr(p) as usize;
+            if self.graphs_told.get(&r) != Some(&key) {
+                let (key, g) = graph_events(&mut self.graph_events, p);
+                self.graphs_told.insert(r, key);
+                rt.set_animation_graph(r, Some(g));
+            }
+        }
+        if dropped {
+            let used: HashSet<usize> = self.graphs_told.values().copied().collect();
+            self.graph_events.retain(|k, _| used.contains(k));
+        }
+        // In the order raised, one sender's run of events at a time.
+        let events = std::mem::take(&mut self.anim_events);
+        let mut i = 0;
+        while i < events.len() {
+            let who = events[i].0;
+            let end = events[i..]
+                .iter()
+                .position(|(w, _)| *w != who)
+                .map_or(events.len(), |n| i + n);
+            let r = who.unwrap_or(player);
+            rt.animation_events(r, events[i..end].iter().map(|(_, e)| e.as_str()));
+            i = end;
+        }
+        for req in rt.take_animation_requests() {
+            let sky_runtime::AnimationRequest::Event { reference, event } = req;
+            if reference == player {
+                if let Some(g) = self.player.as_mut() {
+                    g.send_event(&event);
+                }
+            } else if let Some(a) = self.animators.get_mut(&reference) {
+                a.send_event(&event);
+            }
         }
     }
 
@@ -1072,6 +1233,9 @@ impl AiDriver {
         self.departed.clear();
         self.footsteps.clear();
         self.sleepers.clear();
+        // A new runtime: it is told of the graphs again.
+        self.graphs_told.clear();
+        self.anim_events.clear();
         self.ai.restore(memories);
     }
 
@@ -1197,6 +1361,9 @@ impl AiDriver {
             collision.as_deref_mut(),
         );
         self.animate(f.dt, f.player, runtime.as_deref());
+        if let Some(rt) = runtime.as_deref_mut() {
+            self.sync_animation_events(rt);
+        }
         if let Some(rt) = runtime {
             self.tell_sleepers(rt);
             send_package_events(rt, &events);
@@ -1316,6 +1483,7 @@ impl AiDriver {
         self.animate_frame = self.animate_frame.wrapping_add(1);
         let mut held = Vec::new();
         let mut landed = Vec::new();
+        let mut shoves = Vec::new();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -1360,6 +1528,18 @@ impl AiDriver {
                 || (self.animate_frame + i as u64).is_multiple_of(FAR_ANIMATE_EVERY)
                 || a.pose().is_some() != anim.posed();
             anim.advance(a.feet(), a.yaw(), a.speed(), a.pose(), dt, due);
+            // An attack's lunge moves the actor (in the frame it faces).
+            let step = anim.take_root_motion();
+            if step.at.truncate().length_squared() > 1e-6 {
+                let to_world = glam::Quat::from_rotation_z(a.yaw() - std::f32::consts::FRAC_PI_2);
+                shoves.push((a.reference, to_world * step.at));
+            }
+            if due && runtime.is_some_and(|rt| rt.wants_animation_events(a.reference)) {
+                let told = self.anim_events.len();
+                for e in anim.raised_events() {
+                    queue_event(&mut self.anim_events, told, Some(a.reference), e);
+                }
+            }
             // Near actors update every frame, so what they raised is new.
             if near && a.feet().distance(player) <= FOOTSTEP_DISTANCE {
                 let first = self.footsteps.len();
@@ -1386,6 +1566,9 @@ impl AiDriver {
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        for (r, delta) in shoves {
+            self.ai.shove(r, delta);
         }
         // Up from furniture whose exit clip moved it: it stands where the
         // clip ended.
@@ -1532,6 +1715,28 @@ mod tests {
         for e in ["Foot", "moveStart", "SoundPlay.NPCFootstep", "", "Fo"] {
             assert!(!is_foot_event(e), "{e}");
         }
+    }
+
+    #[test]
+    fn an_update_s_events_go_to_scripts_once_each_in_order() {
+        let a = Some(GlobalFormId::new(0, 0x10));
+        let mut q = vec![(a, "FootLeft".to_owned())];
+        let from = q.len();
+        for e in ["weaponSwing", "FootLeft", "weaponSwing", "preHitFrame"] {
+            queue_event(&mut q, from, None, e);
+        }
+        let names: Vec<&str> = q.iter().map(|(_, e)| e.as_str()).collect();
+        // The earlier update's FootLeft is its own.
+        assert_eq!(
+            names,
+            ["FootLeft", "weaponSwing", "FootLeft", "preHitFrame"]
+        );
+        while q.len() < MAX_ANIMATION_EVENTS {
+            q.push((a, String::new()));
+        }
+        let from = q.len();
+        queue_event(&mut q, from, a, "attackStop");
+        assert_eq!(q.len(), MAX_ANIMATION_EVENTS, "capped");
     }
 
     #[test]

@@ -232,6 +232,10 @@ struct Args {
     /// through one fades out while the destination loads.
     #[arg(long)]
     no_prefetch: bool,
+    /// Start in third person (V switches): the player's body is drawn,
+    /// played by its own behavior graph.
+    #[arg(long)]
+    third_person: bool,
     /// Start flying instead of walking (F toggles).
     #[arg(long)]
     fly: bool,
@@ -831,8 +835,16 @@ struct App {
     /// Sound: ambience, music, footsteps and the scripts' sounds.
     audio: Option<GameAudio<Engine>>,
     audio_backend: Backend,
-    /// The player's footfalls (it has no animation graph to raise them).
+    /// The player's footfalls while it has no graph to raise them.
     strides: sky_game::audio::strides::Strides,
+    /// Third person (V): the camera looks at the player's body.
+    third_person: bool,
+    /// The player's weapons are out (H, or an attack).
+    player_drawn: bool,
+    /// Walking instead of running (Caps Lock).
+    walk_toggle: bool,
+    /// The player's body and its graph.
+    player_body: PlayerBodyView,
     saves: Saves,
     /// The menus over the frame; none until the VFS is known, or with
     /// `--no-ui` or after they failed to load.
@@ -915,7 +927,18 @@ struct Talk {
 }
 
 /// The player's actor base (`Player`, `NPC_`).
-const PLAYER_BASE: u32 = 0x7;
+const PLAYER_BASE: u32 = sky_game::player_body::PLAYER_BASE;
+
+/// The player's body ([`sky_game::player_body`]): its graph's project
+/// being read, and the gear the body in the scene was made with.
+#[derive(Default)]
+struct PlayerBodyView {
+    loading: Option<Receiver<Option<Arc<sky_hkx::graph::Project>>>>,
+    tried: bool,
+    shown: Option<Option<sky_game::combat::Gear>>,
+    scale: f32,
+    last_feet: Option<Vec3>,
+}
 
 /// What is under `feet` for a footstep's sound: the landscape, or a
 /// placed object's Havok material.
@@ -1597,8 +1620,13 @@ impl App {
             .as_mut()
             .map(|a| a.driver.take_footsteps())
             .unwrap_or_default();
+        let graph = self
+            .ai
+            .as_ref()
+            .is_some_and(|a| a.driver.player_graph().is_some());
         if let Some(rig) = self.rig.as_ref()
             && rig.mode() == Mode::Walk
+            && !graph
         {
             let p = rig.player();
             // The player's base: its footstep set comes from its skin and
@@ -1633,6 +1661,115 @@ impl App {
             runtime,
             weather,
         });
+    }
+
+    /// The player's own graph and body ([`sky_game::player_graph`],
+    /// [`sky_game::player_body`]): the graph's project is read on a
+    /// worker; once it plays, it follows the player each frame, an
+    /// attack's root motion moves the player, and in third person its
+    /// body is drawn where the player stands.
+    fn update_player_body(&mut self, dt: f32) {
+        use sky_game::player_body::{PLAYER_KEY, PLAYER_REF, hands, player_appearance};
+        use sky_game::player_graph::{PlayerFrame, PlayerGraph};
+        let (Some(ai), Some(world), Some(vfs), Some(rig)) = (
+            self.ai.as_mut(),
+            self.world.as_ref(),
+            self.vfs.as_ref(),
+            self.rig.as_mut(),
+        ) else {
+            return;
+        };
+        let me = GlobalFormId::new(0, PLAYER_REF);
+        let gear = ai.driver.combat.gear(me).cloned();
+        if ai.driver.player_graph().is_none() {
+            let body = &mut self.player_body;
+            match body.loading.as_ref().map(Receiver::try_recv) {
+                Some(Ok(Some(project))) => {
+                    eprintln!(
+                        "player: plays {} ({} animations)",
+                        project.character.behavior,
+                        project.character.animations.len()
+                    );
+                    ai.driver.set_player_graph(Some(PlayerGraph::new(project)));
+                    body.loading = None;
+                }
+                Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    eprintln!("player: its behavior project could not be read");
+                    body.loading = None;
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+                None if !body.tried => {
+                    body.tried = true;
+                    match player_appearance(world, gear.as_ref()).and_then(|a| a.behavior) {
+                        Some(path) => {
+                            let source = sky_game::animation::vfs_projects(Arc::clone(vfs));
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(source(&path));
+                            });
+                            body.loading = Some(rx);
+                        }
+                        None => eprintln!("player: no behavior project in its race"),
+                    }
+                }
+                None => {}
+            }
+        }
+        let walking = rig.mode() == Mode::Walk;
+        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
+        let yaw = self.camera.yaw;
+        let speed = match self.player_body.last_feet.replace(feet) {
+            Some(l) if dt > 0.0 && walking => (feet - l).truncate().length() / dt,
+            _ => 0.0,
+        };
+        let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
+        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| ai.driver.combat.player_casting(h).is_some());
+        let frame = PlayerFrame {
+            feet,
+            yaw,
+            speed,
+            grounded: rig.player().grounded() || !walking,
+            sprinting: self.input.fast,
+            sneaking: self.sneaking,
+            drawn: self
+                .player_drawn
+                .then(|| hands(gear.as_ref(), ranged, spells)),
+            pose: None,
+        };
+        let step = ai
+            .driver
+            .animate_player(&frame, dt, GlobalFormId::new(0, PLAYER_BASE));
+        if step.at.truncate().length_squared() > 1e-6 {
+            let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
+            rig.shove(to_world * step.at);
+        }
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        let show = self.third_person && walking && ai.driver.player_graph().is_some();
+        if !show {
+            if self.player_body.shown.take().is_some() {
+                scene.retain_instances(|k, _| k != PLAYER_KEY);
+            }
+            return;
+        }
+        let place = |scale: f32| sky_game::ai::actor_matrix(feet, yaw, scale);
+        if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
+            scene.retain_instances(|k, _| k != PLAYER_KEY);
+            if let Some(a) = player_appearance(world, gear.as_ref()) {
+                self.player_body.scale = a.height;
+                scene.add_instances([Instance {
+                    model: PLAYER_KEY.to_owned(),
+                    transform: place(a.height),
+                    actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
+                    emittance: None,
+                }]);
+            }
+            self.player_body.shown = Some(gear.clone());
+        }
+        let mix = ai.driver.player_graph().map(PlayerGraph::mix);
+        scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
+        scene.set_actor_weapon_drawn(PLAYER_KEY, self.player_drawn.then_some(u8::from(ranged)));
     }
 
     /// One frame of the actors' AI: the shown cells' actors move in the
@@ -1940,6 +2077,13 @@ impl App {
                         Act::DualPower => (Swing::Dual, true),
                         _ => (Swing::Right, act == Act::Power),
                     };
+                    self.player_drawn = true;
+                    let graph_act = if ai.driver.combat.player.blocking {
+                        sky_game::player_graph::PlayerAct::Bash
+                    } else {
+                        sky_game::player_graph::PlayerAct::Attack { swing, power }
+                    };
+                    ai.driver.player_act(graph_act);
                     let blow = ai.driver.player_swing(rt, (player, yaw), swing, power);
                     for event in ai.driver.combat.take_player_paired() {
                         eprintln!("killmove: {event}");
@@ -1964,10 +2108,28 @@ impl App {
                 }
                 Act::Block | Act::Unblock => {
                     let on = ai.driver.combat.player_block(rt, act == Act::Block);
+                    if on || act == Act::Unblock {
+                        self.player_drawn |= on;
+                        ai.driver
+                            .player_act(sky_game::player_graph::PlayerAct::Block(on));
+                    }
                     eprintln!("block: {}", if on { "up" } else { "down" });
                 }
                 Act::Draw => match ai.driver.combat.player_draw(rt) {
-                    Ok(()) => eprintln!("bow: drawing"),
+                    Ok(()) => {
+                        self.player_drawn = true;
+                        let crossbow = ai
+                            .driver
+                            .combat
+                            .gear(me)
+                            .and_then(|g| g.ranged.as_ref())
+                            .is_some_and(|w| {
+                                w.info.animation_type == sky_world::actors::ANIM_CROSSBOW
+                            });
+                        ai.driver
+                            .player_act(sky_game::player_graph::PlayerAct::BowDraw { crossbow });
+                        eprintln!("bow: drawing")
+                    }
                     Err(e) => eprintln!("bow: {e:?}"),
                 },
                 Act::Loose => {
@@ -1976,13 +2138,17 @@ impl App {
                         .combat
                         .player_loose(rt, self.camera.position, forward)
                     {
-                        Ok(s) => eprintln!(
-                            "bow: loosed at {:.0}% draw: {:.1} damage before armor, {:.0} units/s, {} left",
-                            s.power * 100.0,
-                            s.raw,
-                            s.speed,
-                            s.left
-                        ),
+                        Ok(s) => {
+                            ai.driver
+                                .player_act(sky_game::player_graph::PlayerAct::BowRelease);
+                            eprintln!(
+                                "bow: loosed at {:.0}% draw: {:.1} damage before armor, {:.0} units/s, {} left",
+                                s.power * 100.0,
+                                s.raw,
+                                s.speed,
+                                s.left
+                            )
+                        }
                         // Released without a draw (a melee swing's key).
                         Err(sky_game::combat::NoShot::NotDrawn) => {}
                         Err(e) => eprintln!("bow: {e:?}"),
@@ -2114,6 +2280,36 @@ impl App {
                     }
                 }
                 Act::Torch => self.torch = !self.torch,
+                Act::Ready => {
+                    self.player_drawn = !self.player_drawn;
+                    eprintln!(
+                        "weapons: {}",
+                        if self.player_drawn { "drawn" } else { "away" }
+                    );
+                }
+                Act::Walk => {
+                    self.walk_toggle = !self.walk_toggle;
+                    eprintln!("gait: {}", if self.walk_toggle { "walk" } else { "run" });
+                }
+                Act::Forward | Act::Sprint => {
+                    self.input.forward = true;
+                    self.input.fast = act == Act::Sprint;
+                }
+                Act::Stop => {
+                    self.input.forward = false;
+                    self.input.back = false;
+                    self.input.left = false;
+                    self.input.right = false;
+                    self.input.fast = false;
+                }
+                Act::Jump => self.jump = true,
+                Act::View => {
+                    self.third_person = !self.third_person;
+                    eprintln!(
+                        "view: {} person",
+                        if self.third_person { "third" } else { "first" }
+                    );
+                }
                 Act::Sneak => {
                     let on = !ai.driver.combat.player.sneaking;
                     let on = ai.driver.combat.player_sneak(rt, on);
@@ -2159,7 +2355,15 @@ impl App {
                         HAND_LEFT
                     };
                     match ai.driver.combat.player_cast(rt, hand) {
-                        Ok(spell) => eprintln!("cast: {:08x}", spell.local_id()),
+                        Ok(spell) => {
+                            self.player_drawn = true;
+                            ai.driver
+                                .player_act(sky_game::player_graph::PlayerAct::Cast {
+                                    right: hand == HAND_RIGHT,
+                                    on: true,
+                                });
+                            eprintln!("cast: {:08x}", spell.local_id())
+                        }
                         Err(e) => eprintln!("cast: {e:?}"),
                     }
                 }
@@ -2169,6 +2373,11 @@ impl App {
                     } else {
                         HAND_LEFT
                     };
+                    ai.driver
+                        .player_act(sky_game::player_graph::PlayerAct::Cast {
+                            right: hand == HAND_RIGHT,
+                            on: false,
+                        });
                     let r = ai.driver.player_cast_release(
                         rt,
                         self.rig.as_ref().map(|r| &r.world),
@@ -2551,6 +2760,7 @@ impl App {
         self.update_crafting();
         self.update_books(dt);
         self.update_ai(dt);
+        self.update_player_body(dt);
         if self.death.is_dead() {
             // The dead neither talk nor start to.
             self.end_talk();
@@ -2607,7 +2817,18 @@ impl App {
                 .as_ref()
                 .and_then(Travel::exterior)
                 .is_none_or(|e| e.ready_around(feet, 0));
-        let mut input = move_input(&self.input, self.camera.yaw, std::mem::take(&mut self.jump));
+        let jump = std::mem::take(&mut self.jump);
+        let mut input = move_input(&self.input, self.camera.yaw, jump);
+        if self.walk_toggle && !self.input.fast {
+            input.gait = sky_physics::Gait::Walk;
+        }
+        if jump
+            && rig.player().grounded()
+            && let Some(ai) = self.ai.as_mut()
+        {
+            ai.driver
+                .player_act(sky_game::player_graph::PlayerAct::Jump);
+        }
         if self.sneaking {
             // TODO(unverified): the sneaking movement type's own speeds.
             input.wish *= SNEAK_SPEED;
@@ -2836,10 +3057,21 @@ impl App {
         } else {
             lighting
         };
+        // Third person: the view from behind the body; the player's eye
+        // (what it aims, hears and activates from) stays where it is.
+        let view_camera = match self.rig.as_ref() {
+            Some(rig) if self.third_person && rig.mode() == Mode::Walk => {
+                sky_game::player_body::third_person_camera(
+                    &self.camera,
+                    self.camera.position - Vec3::Z * EYE_HEIGHT,
+                )
+            }
+            _ => self.camera,
+        };
         let plan = if fade >= 1.0 {
-            plan_frame(&[], self.camera.position)
+            plan_frame(&[], view_camera.position)
         } else {
-            scene.frame_plan(self.camera.position)
+            scene.frame_plan(view_camera.position)
         };
 
         let frame = match gfx.surface.get_current_texture() {
@@ -2859,7 +3091,7 @@ impl App {
         gfx.renderer.render(
             &view,
             (gfx.config.width, gfx.config.height),
-            &self.camera,
+            &view_camera,
             &lighting,
             &plan,
             if lighting.fog.is_some() {
@@ -4304,6 +4536,9 @@ impl App {
             KeyAction::NextSpell => self.acts.push(Act::Spell),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
+            KeyAction::Ready => self.acts.push(Act::Ready),
+            KeyAction::ToggleWalk => self.acts.push(Act::Walk),
+            KeyAction::TogglePov => self.acts.push(Act::View),
             KeyAction::Exit => el.exit(),
         }
     }
@@ -4660,6 +4895,10 @@ fn main() -> Result<()> {
         },
         audio: None,
         strides: Default::default(),
+        third_person: args.third_person,
+        player_drawn: false,
+        walk_toggle: false,
+        player_body: PlayerBodyView::default(),
         audio_backend: if args.no_audio || !cfg!(feature = "audio-device") {
             Backend::Null
         } else {

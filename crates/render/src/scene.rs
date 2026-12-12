@@ -864,6 +864,12 @@ impl Scene {
         self.motion_dirty = true;
     }
 
+    /// Whether an actor is drawn under `key` (added and not removed).
+    pub fn has_actor(&self, key: &str) -> bool {
+        let key = normalize_path(key);
+        self.actors.iter().any(|(k, _, _)| *k == key)
+    }
+
     /// The weapon the actor `key` holds drawn, if any.
     pub fn actor_weapon_drawn(&self, key: &str) -> Option<u8> {
         self.weapons_drawn.get(&normalize_path(key)).copied()
