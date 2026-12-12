@@ -1487,6 +1487,7 @@ mod tests {
             ("ENV_MASK", f::ENV_MASK),
             ("PARALLAX", f::PARALLAX),
             ("PARALLAX_OCCLUSION", f::PARALLAX_OCCLUSION),
+            ("DECAL", f::DECAL),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");
