@@ -48,8 +48,8 @@ use sky_records::RecordView;
 use crate::natives::{Native, Shared, form_arg, lock, string, this_form, this_script};
 use crate::state::State;
 
-/// Requests kept at most between [`AnimEvents::take`] calls; the oldest go
-/// first.
+/// Requests kept at most between `Runtime::take_animation_requests` calls; the
+/// oldest go first.
 pub const MAX_ANIMATION_REQUESTS: usize = 256;
 /// Registrations kept at most (a script registering in a loop must not
 /// grow the state without bound).
