@@ -64,6 +64,9 @@ fn skill_ups_give_experience_and_fill_the_level_meter() {
     assert!(rt.level_up_ready());
     let last = rt.take_skill_ups().pop().expect("ups");
     assert!(last.meter.0 < 1.0 && last.meter.1 >= 1.0, "{last:?}");
+    // The journal's stats count the nine skill levels.
+    assert_eq!(rt.query_stat("Skill Increases"), 9);
+    assert_eq!(rt.query_stat("Level Increases"), 0);
 }
 
 #[test]
@@ -97,6 +100,7 @@ fn a_level_up_takes_the_players_choice_and_gives_a_perk_point() {
     ));
     assert!(close(rt.player_xp(), 10.0));
     assert!(!rt.level_up_ready());
+    assert_eq!(rt.query_stat("Level Increases"), 2);
 }
 
 #[test]

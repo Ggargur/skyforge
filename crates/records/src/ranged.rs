@@ -117,6 +117,15 @@ pub struct ProjectileData {
     pub collision_radius: f32,
     /// Seconds it lives (0: no limit of its own).
     pub lifetime: f32,
+    /// The `LIGH` it carries in flight, and its muzzle flash's.
+    pub light: FormRef,
+    pub muzzle_light: FormRef,
+    /// The `EXPL` it bursts into.
+    pub explosion: FormRef,
+    /// The `SNDR` it plays in flight.
+    pub sound: FormRef,
+    /// A cone's spread (offset 68).
+    pub cone_spread: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -151,6 +160,16 @@ impl<'a> RecordView<'a> for Proj<'a> {
                     let mut c = Cursor::new(d);
                     let (flags, kind) = (c.u16()?, c.u16()?);
                     let (gravity, speed, range) = (c.f32()?, c.f32()?, c.f32()?);
+                    let form_at = |at: usize| {
+                        d.get(at..at + 4)
+                            .map(|b| FormRef(u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+                            .unwrap_or_default()
+                    };
+                    let (light, muzzle_light) = (form_at(16), form_at(20));
+                    let (explosion, sound) = (form_at(36), form_at(40));
+                    let cone_spread = d
+                        .get(68..72)
+                        .map_or(0.0, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
                     let mut after = |skip: usize| -> f32 {
                         if c.skip(skip).is_err() {
                             return 0.0;
@@ -175,6 +194,11 @@ impl<'a> RecordView<'a> for Proj<'a> {
                         impact_force,
                         collision_radius,
                         lifetime,
+                        light,
+                        muzzle_light,
+                        explosion,
+                        sound,
+                        cone_spread,
                     });
                 }
                 _ => return Ok(false),

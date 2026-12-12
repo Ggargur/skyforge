@@ -183,6 +183,9 @@ pub(crate) enum Command {
         actor: GlobalFormId,
         killer: Option<GlobalFormId>,
     },
+    /// An actor went down, bleeding out: `OnEnterBleedout` to its
+    /// scripts.
+    EnteredBleedout { actor: GlobalFormId },
     /// `Activate`: the default processing (ignoring `BlockActivation`
     /// when `default_only`), and unless `default_only` `OnActivate`
     /// to the target's scripts.
@@ -261,6 +264,9 @@ pub(crate) struct State {
     pub(crate) rng: u64,
     /// Sound requests and `PlayAndWait` stacks (`sound.rs`).
     pub(crate) sounds: crate::sound::Sounds,
+    /// Behavior graphs, animation event registrations and requests
+    /// (`anim_events.rs`).
+    pub(crate) anim: crate::anim_events::AnimEvents,
     /// Dialogue: what was said, and the definitions read so far.
     pub(crate) dialogue: crate::dialogue::Dialogue,
     /// `PlayerRef` and `Player`, in `Skyrim.esm`.
@@ -290,6 +296,8 @@ pub(crate) struct State {
     pub(crate) enable_flipped: HashSet<GlobalFormId>,
     /// References whose cell is loaded (see `Runtime::reference_loaded`).
     pub(crate) loaded_refs: HashSet<GlobalFormId>,
+    /// References made at play that saves leave out ([`crate::created`]).
+    pub(crate) temporary: HashSet<GlobalFormId>,
     /// Objects whose cell unloaded: their update registrations wait.
     pub(crate) paused: HashSet<Handle>,
     /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
@@ -304,6 +312,8 @@ pub(crate) struct State {
     pub(crate) inventories: crate::inventory::Inventories,
     /// Spells and the effects on actors (`magic.rs`).
     pub(crate) magic: crate::magic::MagicData,
+    /// Words of power, voice slots and recovery (`shouts.rs`).
+    pub(crate) shouts: crate::shouts::ShoutData,
     /// Perk records and what the actors' perks come to (`perks.rs`).
     pub(crate) perks: crate::perks::PerkData,
     /// Bounties, crimes, and who sneaks and detects whom (`crime.rs`).
@@ -364,6 +374,7 @@ impl State {
             lookups: Default::default(),
             rng: 0x9E37_79B9_7F4A_7C15,
             sounds: Default::default(),
+            anim: Default::default(),
             dialogue: Default::default(),
             player,
             player_base,
@@ -379,11 +390,13 @@ impl State {
             enable_flips: 0,
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
+            temporary: HashSet::new(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),
             inventories: Default::default(),
             magic: Default::default(),
+            shouts: Default::default(),
             perks: Default::default(),
             crime: Default::default(),
             barter: Default::default(),

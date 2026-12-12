@@ -1,0 +1,360 @@
+//! The player's own graph on the vanilla human project, and a vanilla
+//! script that listens to the player's animation events; never run in
+//! CI:
+//! `SKYRIM_DATA=... cargo test -p sky-game --release --test player_graph_real -- --ignored --nocapture`
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use glam::Vec3;
+use sky_esp::Subrecords;
+use sky_game::animation::vfs_projects;
+use sky_game::combat::Swing;
+use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{MemoryLog, ScriptSource};
+use sky_runtime::{AnimationGraph, Message, Runtime};
+use sky_vfs::Vfs;
+use sky_world::World;
+
+const DT: f32 = 1.0 / 30.0;
+
+fn data() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+fn vfs(data: &std::path::Path) -> Arc<Vfs> {
+    Arc::new(
+        Vfs::builder()
+            .archives(
+                [
+                    "Skyrim - Meshes0.bsa",
+                    "Skyrim - Meshes1.bsa",
+                    "Skyrim - Animations.bsa",
+                    "Skyrim - Misc.bsa",
+                    "Update.bsa",
+                ]
+                .iter()
+                .map(|n| data.join(n))
+                .filter(|p| p.exists()),
+            )
+            .build()
+            .expect("vfs"),
+    )
+}
+
+fn male() -> Option<(Arc<sky_hkx::graph::Project>, Arc<Vfs>)> {
+    let v = vfs(&data()?);
+    let p = vfs_projects(Arc::clone(&v))("meshes/actors/character/defaultmale.hkx")
+        .expect("the male project");
+    Some((p, v))
+}
+
+/// The file names of the clips the graph plays, heaviest first.
+fn playing(g: &PlayerGraph) -> Vec<String> {
+    g.clips()
+        .iter()
+        .map(|c| {
+            g.project()
+                .animation_path(c.animation)
+                .unwrap_or_default()
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        })
+        .collect()
+}
+
+/// Runs `seconds` of the player going `speed` units/s forward (along
+/// `yaw`), as `f` says otherwise; returns the frame it ended with.
+fn go(g: &mut PlayerGraph, f: &mut PlayerFrame, speed: f32, seconds: f32) -> Vec<String> {
+    let forward = Vec3::new(f.yaw.cos(), f.yaw.sin(), 0.0);
+    let mut raised = Vec::new();
+    for _ in 0..(seconds / DT) as usize {
+        f.feet += forward * speed * DT;
+        f.speed = speed;
+        g.update(f, DT);
+        raised.extend(g.raised_events().map(str::to_owned));
+    }
+    raised
+}
+
+fn any(clips: &[String], what: &str) -> bool {
+    clips.iter().any(|c| c.contains(what))
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_graph_walks_runs_sprints_jumps_draws_and_attacks() {
+    let Some((p, _)) = male() else { return };
+    let mut g = PlayerGraph::new(p);
+    let mut f = PlayerFrame {
+        grounded: true,
+        yaw: std::f32::consts::FRAC_PI_2,
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 1.0);
+    println!("standing: {:?}", playing(&g));
+    assert!(any(&playing(&g), "idle"), "{:?}", g.states());
+
+    let raised = go(&mut g, &mut f, 80.0, 2.0);
+    println!("walking: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "walk"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+    let feet: Vec<&String> = raised.iter().filter(|e| e.starts_with("Foot")).collect();
+    println!("walking for 2 s raised {feet:?}");
+    assert!(
+        feet.len() >= 2,
+        "the walk raises its foot events: {raised:?}"
+    );
+
+    go(&mut g, &mut f, 370.0, 2.0);
+    println!("running: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "run"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+
+    f.sprinting = true;
+    go(&mut g, &mut f, 500.0, 2.0);
+    println!("sprinting: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "sprint"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+    f.sprinting = false;
+
+    go(&mut g, &mut f, 0.0, 1.5);
+    g.act(PlayerAct::Jump);
+    f.grounded = false;
+    go(&mut g, &mut f, 0.0, 0.5);
+    println!("jumping: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "jump"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+    f.grounded = true;
+    go(&mut g, &mut f, 0.0, 1.5);
+    println!("landed: {:?}", playing(&g));
+    assert!(!any(&playing(&g), "jumpfall"), "{:?}", g.states());
+
+    // A sword drawn (the graph's 2).
+    f.drawn = Some(Hands { right: 2, left: 0 });
+    let raised = go(&mut g, &mut f, 0.0, 2.0);
+    println!("drawn: {:?}", playing(&g));
+    assert!(
+        raised.iter().any(|e| e.eq_ignore_ascii_case("weaponDraw")),
+        "drawing raises weaponDraw: {raised:?}"
+    );
+    assert!(
+        any(&playing(&g), "1hm"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+
+    g.act(PlayerAct::Attack {
+        swing: Swing::Right,
+        power: false,
+    });
+    let raised = go(&mut g, &mut f, 0.0, 0.4);
+    println!("attacking: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "attack"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+    go(&mut g, &mut f, 0.0, 1.5);
+    println!("attack raised {raised:?}");
+
+    // A power attack moving forward lunges.
+    go(&mut g, &mut f, 80.0, 1.0);
+    g.act(PlayerAct::Attack {
+        swing: Swing::Right,
+        power: true,
+    });
+    g.take_root_motion();
+    let mut lunge = 0.0;
+    let mut clips = Vec::new();
+    let mut clip_total = 0.0;
+    for _ in 0..(2.0 / DT) as usize {
+        g.update(&f, DT);
+        lunge += g.take_root_motion().at.y;
+        if clips.is_empty() && any(&playing(&g), "power") {
+            clips = playing(&g);
+            clip_total = g
+                .clips()
+                .iter()
+                .filter_map(|c| g.project().motion(c.animation))
+                .map(|m| sky_game::root_motion::total(m).at.y)
+                .fold(0.0, f32::max);
+        }
+    }
+    println!(
+        "power attack: {clips:?}, lunged {lunge:.1} units forward of the clip's {clip_total:.1}"
+    );
+    assert!(any(&clips, "power"), "{:?}", g.states());
+    assert!(lunge > 20.0, "a forward power attack lunges: {lunge}");
+    assert!(
+        (lunge - clip_total).abs() < 0.05 * clip_total,
+        "the lunge is the clip's root motion, once: {lunge} of {clip_total}"
+    );
+
+    f.drawn = None;
+    go(&mut g, &mut f, 0.0, 2.0);
+    println!("sheathed: {:?}", playing(&g));
+    assert!(!any(&playing(&g), "1hm_"), "{:?}", g.states());
+}
+
+/// A shout's `shoutStart` (owed by the fights, sent to the player's
+/// graph) starts the player's inhale; the project knows `shoutRelease`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_s_graph_starts_a_shout() {
+    let Some((p, _)) = male() else { return };
+    let mut g = PlayerGraph::new(p);
+    let mut f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 1.0);
+    assert!(g.send_event("shoutStart"), "the project knows shoutStart");
+    go(&mut g, &mut f, 0.0, 0.3);
+    println!("shouting: {:?}", playing(&g));
+    assert!(
+        any(&playing(&g), "shout_inhale"),
+        "{:?} {:?}",
+        playing(&g),
+        g.states()
+    );
+    assert!(
+        g.send_event("shoutRelease"),
+        "the project knows shoutRelease"
+    );
+}
+
+struct VfsScripts(Arc<Vfs>);
+
+impl ScriptSource for VfsScripts {
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        let path = format!("scripts/{}.pex", name.to_ascii_lowercase());
+        self.0.read(&path).ok().map(|d| d.into_owned())
+    }
+}
+
+fn edid(world: &World<'_>, id: GlobalFormId) -> String {
+    world
+        .with_record(id, |_, body| {
+            Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .find(|s| s.signature.0 == *b"EDID")
+                .map(|s| sky_records::field::text(s.data).into_owned())
+        })
+        .and_then(Result::ok)
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// `ResourceFurnitureScript` (a woodchopping block) registers for the
+/// player's `AddToInventory` when it is used, and gives firewood when
+/// the player's chopping clip raises it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_woodchopping_block_gives_firewood_on_the_player_s_chop_events() {
+    let Some(dir) = data() else { return };
+    let world = Arc::new(World::open(&dir, &["Skyrim.esm", "Update.esm"]).expect("world"));
+    let v = vfs(&dir);
+    let project = vfs_projects(Arc::clone(&v))("meshes/actors/character/defaultmale.hkx")
+        .expect("the male project");
+    let blocks: Vec<GlobalFormId> = world
+        .ids_with_signature(*b"FURN")
+        .into_iter()
+        .filter(|&f| edid(&world, f).eq_ignore_ascii_case("WoodChoppingBlock"))
+        .collect();
+    assert!(!blocks.is_empty(), "no WoodChoppingBlock");
+    let mut rt = Runtime::new(
+        Arc::clone(&world),
+        VfsScripts(Arc::clone(&v)),
+        MemoryLog::default(),
+    );
+    rt.start_new_game().expect("startup");
+    let step = |rt: &mut Runtime| {
+        for _ in 0..10 {
+            rt.advance_time(Duration::from_secs_f64(1.0 / 60.0), false, 0.0);
+            rt.run_ops(500_000);
+        }
+    };
+    step(&mut rt);
+    let block = world
+        .ids_with_signature(*b"REFR")
+        .into_iter()
+        .find(|&r| rt.base_of(r).is_some_and(|b| blocks.contains(&b)))
+        .expect("a placed woodchopping block");
+    println!("block {:08x}", block.0);
+    let me = rt.player();
+    // The player's graph is loaded, with its events.
+    rt.set_animation_graph(
+        me,
+        Some(Arc::new(AnimationGraph::new(
+            project.events.iter().map(String::as_str),
+        ))),
+    );
+    let firewood = sky_game::player::find_item(&world, "Firewood01").expect("Firewood01");
+    for axe in ["Axe01", "DLC2RR03NoStoneAxe"] {
+        if let Some(a) = sky_game::player::find_item(&world, axe) {
+            rt.add_item(me, a, 1);
+        }
+    }
+    rt.reference_loaded(block);
+    step(&mut rt);
+    let before = rt.item_count(me, firewood);
+    rt.activate(block, Some(me));
+    step(&mut rt);
+    assert!(
+        rt.wants_animation_events(me),
+        "the block's script did not register for the player's events: {:?}",
+        rt.take_messages()
+    );
+    // The chopping clip's annotations, a few chops.
+    for _ in 0..3 {
+        rt.animation_events(me, ["SoundPlay.NPCHumanWoodChop", "AddToInventory"]);
+        step(&mut rt);
+    }
+    let after = rt.item_count(me, firewood);
+    for m in rt.take_messages() {
+        if let Message::Trace { text, .. } = m {
+            println!("trace: {text}");
+        }
+    }
+    println!("firewood: {before} -> {after}");
+    assert!(after > before, "no firewood for the chops");
+    // Getting up ends the registration.
+    rt.animation_events(me, ["IdleFurnitureExit"]);
+    step(&mut rt);
+    let n = rt.item_count(me, firewood);
+    rt.animation_events(me, ["AddToInventory"]);
+    step(&mut rt);
+    println!("after getting up: {}", rt.item_count(me, firewood));
+    assert_eq!(
+        rt.item_count(me, firewood),
+        n,
+        "still registered after getting up"
+    );
+}

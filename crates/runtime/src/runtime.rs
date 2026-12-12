@@ -164,6 +164,8 @@ impl Runtime {
         state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
         state.magic =
             crate::magic::MagicData::new(crate::magic::MagicSettings::from_world(&state.world));
+        state.shouts =
+            crate::shouts::ShoutData::new(crate::shouts::ShoutSettings::from_world(&state.world));
         state.crime =
             crate::crime::CrimeData::new(crate::crime::CrimeGold::from_world(&state.world));
         let shared = Arc::new(Mutex::new(state));
@@ -572,6 +574,9 @@ impl Runtime {
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
                     self.send_event(actor, "OnDeath", vec![arg]);
                 }
+                Command::EnteredBleedout { actor } => {
+                    self.send_event(actor, "OnEnterBleedout", vec![]);
+                }
                 Command::Hit {
                     target,
                     attacker,
@@ -797,9 +802,10 @@ impl Runtime {
                 if let Some(o) = st.magic.objects.get(&id).cloned() {
                     finishes.push((id, o));
                     st.magic.ended.push_back((id, now));
-                    // Its updates stop with it.
+                    // Its updates and animation events stop with it.
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.anim.drop_owner(h);
                 }
             }
             let mut drops = Vec::new();
@@ -808,6 +814,7 @@ impl Runtime {
                     st.magic.objects.remove(&id);
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.anim.drop_owner(h);
                     drops.push(h);
                 }
             }
@@ -928,6 +935,30 @@ impl Runtime {
     /// Whether a reference is disabled (enable parents included).
     pub fn is_disabled(&self, id: GlobalFormId) -> bool {
         lock(&self.shared).is_disabled(id)
+    }
+
+    /// `PushActorAway`: the game pushes `target` away from `source` with
+    /// `force` ([`crate::magic::MagicEvent::Push`]).
+    pub fn push_actor_away(&mut self, source: GlobalFormId, target: GlobalFormId, force: f32) {
+        lock(&self.shared).push_actor_away(source, target, force);
+    }
+
+    /// Disables or enables a reference without an enable parent, as a
+    /// script's `Disable` / `Enable` (a summoned creature that goes).
+    /// Whether it changed.
+    pub fn set_disabled(&mut self, id: GlobalFormId, disabled: bool) -> bool {
+        let mut st = lock(&self.shared);
+        let flipped = match st.reference(id) {
+            Some(r) if r.enable_parent.is_none() && r.disabled != disabled => {
+                r.disabled = disabled;
+                true
+            }
+            _ => false,
+        };
+        if flipped {
+            st.note_enable_flip(id);
+        }
+        flipped
     }
 
     /// Whether the actor `id` is dead (started dead or killed by a
@@ -1242,11 +1273,6 @@ impl Runtime {
         lock(&self.shared).spell_projectile(id)
     }
 
-    /// `actor`'s race.
-    pub fn actor_race(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
-        lock(&self.shared).actor_race(actor)
-    }
-
     /// The attacks of `actor`'s race (see
     /// [`sky_world::actors::RaceAttack`]).
     pub fn race_attacks(&self, actor: GlobalFormId) -> Vec<sky_world::actors::RaceAttack> {
@@ -1284,9 +1310,91 @@ impl Runtime {
         lock(&self.shared).tick_magic(dt)
     }
 
+    // ---------------------------------------------------------- shouts
+
+    /// The `SHOU` `id` ([`crate::shouts`]).
+    pub fn shout_def(&self, id: GlobalFormId) -> Option<Arc<crate::shouts::ShoutDef>> {
+        lock(&self.shared).shout_def(id)
+    }
+
+    /// The `SHOU` with this editor id (any case).
+    pub fn find_shout(&self, edid: &str) -> Option<Arc<crate::shouts::ShoutDef>> {
+        lock(&self.shared).find_shout(edid)
+    }
+
+    /// The game settings of the shout key.
+    pub fn shout_settings(&self) -> crate::shouts::ShoutSettings {
+        lock(&self.shared).shouts.settings
+    }
+
+    /// `Game.TeachWord`.
+    pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
+        lock(&self.shared).teach_word(word)
+    }
+
+    /// `Game.UnlockWord`.
+    pub fn unlock_word(&mut self, word: GlobalFormId) -> bool {
+        lock(&self.shared).unlock_word(word)
+    }
+
+    pub fn is_word_unlocked(&self, word: GlobalFormId) -> bool {
+        lock(&self.shared).is_word_unlocked(word)
+    }
+
+    pub fn add_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
+        lock(&self.shared).add_shout(actor, shout)
+    }
+
+    /// The shouts `actor` has.
+    pub fn actor_shouts(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        lock(&self.shared).actor_shouts(actor)
+    }
+
+    pub fn equip_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
+        lock(&self.shared).equip_shout(actor, shout)
+    }
+
+    pub fn equipped_shout(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).equipped_shout(actor)
+    }
+
+    /// The words of `shout` `actor` can use.
+    pub fn shout_words(&self, actor: GlobalFormId, shout: GlobalFormId) -> usize {
+        lock(&self.shared).shout_words(actor, shout)
+    }
+
+    /// Seconds `actor`'s voice still needs.
+    pub fn voice_recovery(&self, actor: GlobalFormId) -> f32 {
+        lock(&self.shared).voice_recovery(actor)
+    }
+
+    pub fn set_voice_recovery(&mut self, actor: GlobalFormId, seconds: f32) {
+        lock(&self.shared).set_voice_recovery(actor, seconds)
+    }
+
+    /// `actor` shouts `words` words of `shout` (see [`crate::shouts`]).
+    pub fn shout(
+        &mut self,
+        actor: GlobalFormId,
+        shout: GlobalFormId,
+        words: usize,
+    ) -> Result<crate::shouts::Shouted, crate::shouts::NoShout> {
+        lock(&self.shared).shout(actor, shout, words)
+    }
+
+    /// Time passes for the voices.
+    pub fn tick_shouts(&mut self, dt: f32) {
+        lock(&self.shared).tick_shouts(dt)
+    }
+
     /// The effects on `actor`, oldest first.
     pub fn active_effects(&self, actor: GlobalFormId) -> Vec<crate::magic::ActiveEffect> {
         lock(&self.shared).active_effects(actor).to_vec()
+    }
+
+    /// How many wards' build-ups are kept (one per ward up at most).
+    pub fn wards_building(&self) -> usize {
+        lock(&self.shared).wards_building()
     }
 
     pub fn has_magic_effect(&self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
@@ -1629,6 +1737,26 @@ impl Runtime {
         lock(&self.shared).is_bleeding_out(id)
     }
 
+    /// The race of an actor (its base's `RNAM`), the player included.
+    pub fn actor_race(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).actor_race(actor)
+    }
+
+    /// Whether an actor bleeds (its base lacks `ACBS` "doesn't bleed").
+    pub fn bleeds(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).bleeds(actor)
+    }
+
+    /// A misc stat (`Game.QueryStat`; see [`crate::stats`]).
+    pub fn query_stat(&self, name: &str) -> i32 {
+        lock(&self.shared).query_stat(name)
+    }
+
+    /// Whether a script holds `id` down (`SetNoBleedoutRecovery`).
+    pub fn no_bleedout_recovery(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).no_bleedout_recovery(id)
+    }
+
     /// Gives `holder` (the player, or any reference) `count` of `form`;
     /// returns how many were added ([`crate::inventory`]).
     pub fn add_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) -> u32 {
@@ -1786,7 +1914,20 @@ impl Runtime {
         lock(&self.shared).inventory_filters(handle, script)
     }
 
-    /// Take what scripts asked of the sound system since the last take
+    /// Plays the `SOUN` or `SNDR` `sound` at `source` (unpositioned
+    /// without one), as `Sound.Play` would: a game sound (a spell's).
+    pub fn play_sound(&mut self, sound: GlobalFormId, source: Option<GlobalFormId>) -> i32 {
+        let mut st = lock(&self.shared);
+        let instance = st.sounds.new_instance();
+        st.sounds.push(crate::SoundRequest::Play {
+            instance,
+            sound,
+            source,
+        });
+        instance
+    }
+
+    /// What scripts asked of the sound system since the last take
     /// (`Sound.Play`, `MusicType.Add`, `SoundCategory.Mute`, ...).
     /// A `PlayAndWait` whose play was dropped at the request cap returns
     /// here, so it never waits forever.
@@ -1806,6 +1947,86 @@ impl Runtime {
     pub fn sound_finished(&mut self, instance: i32) -> bool {
         let stack = lock(&self.shared).sounds.finished(instance);
         stack.is_some_and(|s| self.vm.resume(s, Value::Bool(true)))
+    }
+
+    /// The behavior graph of `reference` was loaded (`Some`: the events it
+    /// knows) or went with its 3D (`None`): its animation event
+    /// registrations are dropped, each owner is sent
+    /// `OnAnimationEventUnregistered`, and `PlayAnimationAndWait` calls
+    /// waiting on it return false (see [`crate::anim_events`]). Returns
+    /// the handlers queued.
+    pub fn set_animation_graph(
+        &mut self,
+        reference: GlobalFormId,
+        graph: Option<Arc<crate::AnimationGraph>>,
+    ) -> usize {
+        let (gone, stacks) = lock(&self.shared).anim.set_graph(reference, graph);
+        for s in stacks {
+            self.vm.resume(s, Value::Bool(false));
+        }
+        if gone.is_empty() {
+            return 0;
+        }
+        let source = lock(&self.shared).form_value(reference);
+        gone.into_iter()
+            .map(|(owner, script, event)| {
+                self.vm.send_event_to(
+                    owner,
+                    &script,
+                    "OnAnimationEventUnregistered",
+                    vec![source.clone(), Value::from(event.as_str())],
+                )
+            })
+            .sum()
+    }
+
+    /// Whether any script waits on the animation events of `reference`
+    /// (a registration, or a `PlayAnimationAndWait`): the host needs to
+    /// pass on its events only then.
+    pub fn wants_animation_events(&self, reference: GlobalFormId) -> bool {
+        lock(&self.shared).anim.wants(reference)
+    }
+
+    /// The events the graph of `reference` raised in its last update, in
+    /// order: `OnAnimationEvent(akSource, asEventName)` goes to each
+    /// script registered for one, and `PlayAnimationAndWait` calls
+    /// waiting for one return true. Returns the handlers queued.
+    pub fn animation_events<'a>(
+        &mut self,
+        reference: GlobalFormId,
+        events: impl IntoIterator<Item = &'a str>,
+    ) -> usize {
+        let (out, woken) = {
+            let mut st = lock(&self.shared);
+            if !st.anim.wants(reference) {
+                return 0;
+            }
+            st.anim.raised(reference, events)
+        };
+        for s in woken {
+            self.vm.resume(s, Value::Bool(true));
+        }
+        if out.is_empty() {
+            return 0;
+        }
+        let source = lock(&self.shared).form_value(reference);
+        out.into_iter()
+            .map(|(owner, script, event)| {
+                self.vm.send_event_to(
+                    owner,
+                    &script,
+                    "OnAnimationEvent",
+                    vec![source.clone(), Value::from(event.as_str())],
+                )
+            })
+            .sum()
+    }
+
+    /// Take the events scripts sent to graphs since the last take
+    /// (`Debug.SendAnimationEvent`, `PlayAnimation`, `PlayIdle`), oldest
+    /// first; at most [`crate::MAX_ANIMATION_REQUESTS`].
+    pub fn take_animation_requests(&mut self) -> Vec<crate::AnimationRequest> {
+        lock(&self.shared).anim.take()
     }
 
     /// Take the `Debug` messages (traces, notifications, message boxes):

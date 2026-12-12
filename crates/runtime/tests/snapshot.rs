@@ -366,3 +366,46 @@ impl AsObj for Value {
         }
     }
 }
+
+#[test]
+fn temporary_references_are_left_out_of_saves_and_deleted_ones_go() {
+    let (mut a, _) = runtime();
+    a.start_new_game().expect("startup");
+    a.run_ops(1_000_000);
+    let summon = a
+        .place_temporary(gid(BOSS_NPC), gid(MARKER))
+        .expect("temporary");
+    assert!(a.is_temporary(summon));
+    a.set_actor_value(summon, "Health", 40.0);
+    a.add_item(summon, gid(LEVER_BASE), 2);
+    let kept = a
+        .place_at(gid(MARKER_BASE), gid(MARKER), 1)
+        .expect("placed");
+    let snap = a.snapshot();
+    assert!(snap.refs.iter().any(|r| r.id == kept));
+    assert!(snap.refs.iter().all(|r| r.id != summon));
+    assert!(snap.actor_values.iter().all(|v| v.id != summon));
+    assert!(snap.inventories.iter().all(|i| i.holder != summon));
+    // Its id is counted: a later game never gives it again.
+    assert!(snap.created_refs >= summon.local_id());
+    let (b, _) = runtime();
+    let mut b = b;
+    b.restore(&snap);
+    assert!(b.base_of(summon).is_none());
+
+    // Deleted: it and what was kept for it go, and saves stay small.
+    assert!(a.delete_reference(summon));
+    assert!(a.base_of(summon).is_none());
+    assert!(!a.is_temporary(summon));
+    assert_eq!(a.snapshot(), snap);
+    assert!(a.delete_reference(kept));
+    assert!(a.snapshot().refs.iter().all(|r| r.id != kept));
+    // Records and the player stay.
+    assert!(!a.delete_reference(gid(LEVER)));
+    let player = a.player();
+    assert!(!a.delete_reference(player));
+    let next = a
+        .place_at(gid(MARKER_BASE), gid(MARKER), 1)
+        .expect("placed");
+    assert!(next.local_id() > kept.local_id().max(summon.local_id()));
+}

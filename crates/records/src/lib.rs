@@ -28,6 +28,7 @@ pub mod package;
 pub mod perk;
 pub mod quest;
 pub mod ranged;
+pub mod shout;
 pub mod social;
 pub mod sound;
 pub mod strings;
@@ -69,6 +70,8 @@ mod quest_tests;
 #[cfg(test)]
 mod ranged_tests;
 #[cfg(test)]
+mod shout_tests;
+#[cfg(test)]
 mod social_tests;
 #[cfg(test)]
 mod sound_tests;
@@ -105,6 +108,7 @@ pub use package::Pack;
 pub use perk::Perk;
 pub use quest::Qust;
 pub use ranged::{Ammo, Proj};
+pub use shout::{Arto, Efsh, Shou, Woop};
 pub use social::{Fact, Rela};
 pub use sound::{
     Aspc, Fstp, Fsts, Ipct, Ipds, Matt, Musc, Must, Regn, Revb, Snct, Sndr, Sopm, Soun,
@@ -219,4 +223,8 @@ typed! {
     Csty(Csty) = b"CSTY",
     Cobj(Cobj) = b"COBJ",
     Avif(Avif) = b"AVIF",
+    Shou(Shou) = b"SHOU",
+    Woop(Woop) = b"WOOP",
+    Arto(Arto) = b"ARTO",
+    Efsh(Efsh) = b"EFSH",
 }

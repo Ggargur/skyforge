@@ -1,17 +1,20 @@
 //! Water glue: `WATR` records to the renderer's [`WaterStyle`] and cell
 //! water to planes.
 //!
-//! The colours, fog distances and amount, fresnel, reflectivity, sun
-//! specular, noise UV scales, wind directions and speeds, and the
-//! `DefaultWater` fallback are data (field names from xEdit, see
-//! `sky_records::water`). Two conversion constants are not documented
-//! anywhere public and were tuned by eye: the scroll speed per wind speed
-//! unit and the normal strength per amplitude unit.
+//! The colours, fog distances and amount, fresnel, reflectivity, the
+//! reflection and refraction magnitudes, the depth properties, sun
+//! specular, the three noise textures with their UV scales, wind
+//! directions and speeds, and the `DefaultWater` fallback are data (field
+//! names from xEdit, see `sky_records::water`; meanings from the Creation
+//! Kit wiki's `WaterType` page, see `sky_render::water`). Two conversion
+//! constants are not documented anywhere public and were tuned by eye: the
+//! scroll speed per wind speed unit and the normal strength per amplitude
+//! unit.
 
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
-use sky_render::{WaterLayer, WaterPlane, WaterStyle};
+use sky_render::{DepthProperties, WaterLayer, WaterPlane, WaterStyle};
 use sky_world::{CELL_SIZE, WaterType, World};
 
 /// Water features and their defaults: NIF water meshes are drawn, interior
@@ -76,10 +79,28 @@ pub fn style(w: &WaterType) -> WaterStyle {
         fog_amount: v.fog_amount().clamp(0.0, 1.0),
         fresnel_amount: v.fresnel_amount.clamp(0.0, 1.0),
         reflectivity: v.reflectivity.clamp(0.0, 1.0),
+        reflection_magnitude: v.reflection_magnitude().clamp(0.0, 1.0),
+        refraction_magnitude: v.refraction_magnitude().max(0.0),
+        depth: {
+            let [reflections, refraction, normals, specular] =
+                v.depth_properties().map(|d| d.clamp(0.0, 1.0));
+            DepthProperties {
+                reflections,
+                refraction,
+                normals,
+                specular,
+            }
+        },
         sun_specular_power: v.sun_specular_power.max(1.0),
         sun_specular_magnitude: v.sun_specular_magnitude().max(0.0),
         layers,
-        noise_texture: w.noise_textures.first().cloned(),
+        // One texture per layer; a record with fewer repeats its first.
+        noise_textures: std::array::from_fn(|i| {
+            w.noise_textures
+                .get(i)
+                .or(w.noise_textures.first())
+                .cloned()
+        }),
     }
 }
 
@@ -148,6 +169,14 @@ mod tests {
         let mut t = vec![0.5; 26];
         let mut put = |off: usize, v: f32| t[(off - 124) / 4] = v;
         put(132, 0.7);
+        // Refraction magnitude 40, reflection magnitude 0.42, depth
+        // properties 0.3, 0.95, 0.1, 0.9.
+        put(152, 40.0);
+        put(196, 0.42);
+        put(208, 0.3);
+        put(212, 0.95);
+        put(216, 0.1);
+        put(220, 0.9);
         put(172, 1920.0);
         put(176, 6703.0);
         put(180, 488.0);
@@ -192,7 +221,7 @@ mod tests {
         assert!((s.shallow.x - 0x26 as f32 / 255.0).abs() < 1e-6);
         assert!((s.deep.z - 0x12 as f32 / 255.0).abs() < 1e-6);
         assert_eq!(
-            s.noise_texture.as_deref(),
+            s.noise_textures[2].as_deref(),
             Some("textures/water/defaultwater.dds")
         );
         // 90 degrees compass heading scrolls toward +X, 0 toward +Y, 180 to -Y.
@@ -215,6 +244,55 @@ mod tests {
         w.visual.tail[(176 - 124) / 4] = 0.0;
         assert_eq!(style(&w).layers[1].amplitude, 0.0);
         assert!(style(&w).layers[0].amplitude > 0.0);
+    }
+
+    #[test]
+    fn style_carries_reflection_refraction_and_depth_properties() {
+        let s = style(&water());
+        assert_eq!(s.refraction_magnitude, 40.0);
+        assert_eq!(s.reflection_magnitude, 0.42);
+        assert_eq!(
+            (
+                s.depth.reflections,
+                s.depth.refraction,
+                s.depth.normals,
+                s.depth.specular
+            ),
+            (0.3, 0.95, 0.1, 0.9)
+        );
+        // Out-of-range values are clamped: a magnitude is a share.
+        let mut w = water();
+        w.visual.tail[(196 - 124) / 4] = 3.0;
+        w.visual.tail[(208 - 124) / 4] = -1.0;
+        let s = style(&w);
+        assert_eq!((s.reflection_magnitude, s.depth.reflections), (1.0, 0.0));
+    }
+
+    #[test]
+    fn each_noise_layer_has_its_own_texture() {
+        let mut w = water();
+        w.noise_textures = vec![
+            "textures/water/a.dds".into(),
+            "textures/water/b.dds".into(),
+            "textures/water/c.dds".into(),
+        ];
+        let s = style(&w);
+        assert_eq!(
+            s.noise_textures.each_ref().map(|t| t.as_deref()),
+            [
+                Some("textures/water/a.dds"),
+                Some("textures/water/b.dds"),
+                Some("textures/water/c.dds")
+            ]
+        );
+        // Skyrim.esm records with a single NNAM repeat it.
+        w.noise_textures.truncate(1);
+        assert_eq!(
+            style(&w).noise_textures[2].as_deref(),
+            Some("textures/water/a.dds")
+        );
+        w.noise_textures.clear();
+        assert_eq!(style(&w).noise_textures, [None, None, None]);
     }
 
     #[test]

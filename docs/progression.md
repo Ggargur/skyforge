@@ -23,7 +23,9 @@ against the records.
   - Armor: the damage taken, split between light and heavy armor by the
     pieces worn.
   - Magic: the spell's base cost (per second for a concentration spell)
-    times the main effect's skill usage multiplier.
+    times the main effect's skill usage multiplier. Wards (concentration,
+    Restoration) and summons (Conjuration) learn the same way. Shouts,
+    scrolls, staves and potions teach nothing.
   - Sneak: 2.5 for each second hidden within 45 feet of a hostile, 30 for
     a melee sneak attack, 2.5 for a ranged one.
   - Lockpicking: the lock's value. Pickpocket: the item's value.
@@ -46,6 +48,10 @@ player opens the skills menu: the level-up menu (`levelupmenu.swf`) asks
 for Health, Magicka or Stamina. The chosen attribute gains
 `iAVDhmsLevelUp` (10), Stamina also adds `fLevelUpCarryWeightMod` (5)
 carry weight, and the player gets a perk point.
+
+Each skill level gained adds one to the "Skill Increases" stat, and each
+level-up one to "Level Increases" (`Game.QueryStat`, saved with the kill
+counters in `STAT`).
 
 Every skill-up shows the HUD's "Skill increased" notification (the
 `QuestUpdateBaseInstance.ShowNotification` skill type). Its meter fills

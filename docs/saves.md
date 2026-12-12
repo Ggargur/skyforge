@@ -34,17 +34,20 @@ dropped and reported.
 - globals and game time;
 - changed and created references: position, cell, flags, open state,
   lock state and level;
-- factions, spells, reactions, essential flags;
+- factions, spells, reactions, essential and protected flags;
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
-- actor values;
+- actor values (section `AVAL`, version 2: with the actors scripts hold
+  down in bleedout and the protected flags scripts set);
+- misc stats, the kill counters among them (section `STAT`);
 - items (section `INVT`, version 3): every inventory with its equipped and
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
   and who holds them, and dropped stacks; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands, weapon charge used and poisons on weapons (section
-  `MAGI`);
+  `MAGI`); shouts: the words of power learned and unlocked, the shout in
+  each voice slot and the time each voice still needs (section `SHOU`);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists (section `CRIM`);
 - barter: the game day each vendor chest was last filled (its restock
@@ -74,7 +77,9 @@ dropped and reported.
 - the RNG state;
 - sounds a script waits on (`Sound.PlayAndWait`, section `SOND`): a load
   plays each again from the start and the script waits for its end. A save
-  without them lets the call return at once.
+  without them lets the call return at once;
+- scripts waiting in `PlayAnimationAndWait` (end of section `RUNT`): the
+  behavior graphs start over on a load, so each call returns false.
 
 **What the game keeps itself** (`WorldState`, saved by the viewer):
 

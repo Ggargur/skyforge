@@ -140,7 +140,9 @@ pub mod attacks;
 pub mod detection;
 pub mod killmove;
 mod magic;
+pub mod shout;
 pub mod style;
+pub mod summon;
 pub use attacks::Swing;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, MAX_SPELL_RANGE,
@@ -713,8 +715,10 @@ pub struct Fighter {
     look_in: f32,
     /// Seconds without a target.
     calm: f32,
-    /// A stagger to send its graph ([`Combat::send_pending`]).
+    /// A stagger to send its graph ([`Combat::send_pending`]), and how
+    /// strong when a spell's (the graph's `staggerMagnitude`, 0..=1).
     stagger_owed: bool,
+    stagger_magnitude: Option<f32>,
     /// A block to end in its graph (a stagger broke it).
     block_stop_owed: bool,
     /// A bow's draw to end in its graph (it was broken off).
@@ -760,6 +764,9 @@ pub struct Fighter {
     /// The race's attack a creature swings ([`attacks::creature_attack`]);
     /// None for a human graph's swing.
     attack_event: Option<String>,
+    /// The foe it fought when it went down, fought again when it gets
+    /// up (bleedout clears the combat target).
+    resume: Option<GlobalFormId>,
 }
 
 impl Fighter {
@@ -773,6 +780,7 @@ impl Fighter {
             look_in,
             calm: 0.0,
             stagger_owed: false,
+            stagger_magnitude: None,
             block_stop_owed: false,
             attack_stop_owed: false,
             synced: None,
@@ -794,6 +802,7 @@ impl Fighter {
             stalked: false,
             threat_seen: false,
             attack_event: None,
+            resume: None,
         }
     }
 
@@ -806,11 +815,21 @@ impl Fighter {
         self.timer = 0.0;
     }
 
-    /// Staggered by a hit: a block it held ends.
+    /// Staggered by a hit: a block it held ends. The graph keeps its
+    /// own `staggerMagnitude`. TODO(unverified): the original sets it
+    /// from the weapon's stagger and the blow.
     fn stagger(&mut self) {
         self.block_stop_owed |= self.phase == Phase::Blocking;
         self.enter(Phase::Staggered);
         self.stagger_owed = true;
+        self.stagger_magnitude = None;
+    }
+
+    /// Staggered by a spell with `magnitude` (a stagger effect's, 0.75 to
+    /// 1.5 for Unrelenting Force's words; the graph takes 0..=1).
+    fn stagger_by(&mut self, magnitude: f32) {
+        self.stagger();
+        self.stagger_magnitude = magnitude.is_finite().then(|| magnitude.clamp(0.0, 1.0));
     }
 
     /// With nothing to fight: a block, stagger or flight ends (the weapon
@@ -858,6 +877,11 @@ pub struct Blow {
     pub outcome: HitOutcome,
     /// What a sneak attack multiplied it by (1: not one).
     pub sneak: f32,
+    /// The weapon (`WEAP`) that struck; `None` for fists.
+    pub source: Option<GlobalFormId>,
+    /// What took a blocked hit: the raised shield (`ARMO`) or the
+    /// blocking weapon (`WEAP`); `None` when not blocked or blocked bare.
+    pub blocked_with: Option<GlobalFormId>,
 }
 
 /// A shot the player loosed.
@@ -1265,6 +1289,10 @@ pub struct Combat {
     tactics: HashMap<GlobalFormId, Tactics>,
     /// Each attacker's race's attacks, read once.
     race_attacks: HashMap<GlobalFormId, std::sync::Arc<[sky_world::actors::RaceAttack]>>,
+    /// Creatures summoned, at their casters' side ([`summon`]).
+    summoned: Vec<summon::Summoned>,
+    /// Summoned creatures that went, for the host.
+    dismissed: Vec<GlobalFormId>,
     /// Time the last think and resolve took.
     pub last_time: std::time::Duration,
 }
@@ -1307,6 +1335,8 @@ impl Combat {
             player_held: None,
             player_paired: Vec::new(),
             decapitated: Vec::new(),
+            summoned: Vec::new(),
+            dismissed: Vec::new(),
             last_time: std::time::Duration::ZERO,
         }
     }
@@ -1505,9 +1535,11 @@ impl Combat {
     pub fn crime_settled(&mut self, rt: &mut Runtime, faction: GlobalFormId) {
         let player = rt.player();
         for (&id, f) in &mut self.fighters {
-            if f.target == Some(player) && rt.actor_crime_faction(id) == Some(faction) {
+            let fights = f.target == Some(player) || f.resume == Some(player);
+            if fights && rt.actor_crime_faction(id) == Some(faction) {
                 f.target = None;
                 f.synced = None;
+                f.resume = None;
                 rt.set_combat_target(id, None);
             }
         }
@@ -1582,9 +1614,22 @@ impl Combat {
         self.arrests.clear();
         self.unreported.clear();
         self.spells.clear();
+        // Summons belong to the game left behind (they are not saved):
+        // the host took them out of it ([`Combat::drop_summons`]) before
+        // the load, and an id of theirs may name a reference of the
+        // loaded game.
+        self.summoned.clear();
+        self.dismissed.clear();
         // Whoever was casting starts over: its cast is not saved. What
-        // anyone had detected is sensed again.
+        // anyone had detected is sensed again. A foe kept for when one
+        // gets up from bleeding out is the old game's: the save says
+        // whom it fights. So is the foe it fights now: one down in the
+        // loaded save would keep it for when it gets up before the next
+        // frame reads the save's.
         for f in self.fighters.values_mut() {
+            f.resume = None;
+            f.target = None;
+            f.synced = None;
             if matches!(f.phase, Phase::Casting | Phase::Paired) {
                 f.enter(Phase::Ready);
             }
@@ -1644,6 +1689,8 @@ impl Combat {
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
+        self.give_knocks(ai);
+        self.age_summons(rt, dt);
         rt.regenerate(dt);
         let player_dead = rt.is_dead(player_id);
         if player_dead {
@@ -1705,6 +1752,7 @@ impl Combat {
             rt.set_held(id, hands);
         }
         self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
+        self.aim_summons(ai, scales, rt, (player_id, player));
         // Who fought whom last frame, for those who help.
         let fights: Vec<(GlobalFormId, GlobalFormId)> = self
             .fighters
@@ -1868,6 +1916,11 @@ impl Combat {
                     }
                 }
             }
+            // Going down: the runtime has already dropped the foe, which
+            // the fighter still knows; it fights it again once up.
+            if fighter.phase != Phase::Down && rt.is_bleeding_out(id) {
+                fighter.resume = fighter.resume.or(fighter.target).or(fighter.synced);
+            }
             // A runtime changed from outside (a loaded save) says whom it
             // fights.
             let in_runtime = rt.combat_target(id);
@@ -1901,6 +1954,17 @@ impl Combat {
                 });
                 if let Some(a) = animators.get_mut(&id) {
                     a.send_event("bleedOutStop");
+                }
+                // Up again: back at the foe it fought, if it still can be
+                // fought (and nobody gave it another meanwhile).
+                if let Some(t) = fighter.resume.take()
+                    && fighter.target.is_none()
+                    && t != id
+                    && !rt.is_dead(t)
+                    && !rt.is_disabled(t)
+                    && !rt.is_bleeding_out(t)
+                {
+                    fighter.target = Some(t);
                 }
             }
             // Held by magic: the paralysed do nothing, the calmed do not
@@ -2146,7 +2210,8 @@ impl Combat {
                     continue;
                 }
                 Phase::Staggered => {
-                    if fighter.timer > STAGGER_TIME {
+                    // A pushed actor stays staggered while it slides.
+                    if fighter.timer > STAGGER_TIME && !ai.is_knocked(id) {
                         fighter.enter(Phase::Ready);
                     }
                     ai.set_combat(id, Some(Order::Stand));
@@ -2519,6 +2584,7 @@ impl Combat {
             .map(|f| detection::meter(set, f.level))
             .fold(0.0, f32::max);
         self.stealth.ray_start = starved.map_or(0, |k| start + k);
+        self.lead_summons(ai, scales, rt, (player_id, player));
         // Assaults nobody saw: reported once someone has the player
         // detected (the victim itself, once it turned to fight).
         if !self.unreported.is_empty() {
@@ -3110,6 +3176,15 @@ impl Combat {
         weapon_block(&self.config.block, blocker, skill, power)
     }
 
+    /// What `target` blocks with: its raised shield, else its weapon.
+    fn blocked_with(&self, target: GlobalFormId) -> Option<GlobalFormId> {
+        let gear = self.gear.get(&target)?;
+        if let Some(shield) = gear.raised_shield(self.shooting(target)) {
+            return shield.form;
+        }
+        gear.weapon.as_ref().map(|w| w.form)
+    }
+
     /// The difficulty's multiplier on a hit by `attacker` on `target`.
     fn difficulty_mult(
         &self,
@@ -3530,6 +3605,8 @@ impl Combat {
                 kind: BlowKind::Melee,
                 outcome: HitOutcome::Killed,
                 sneak: 1.0,
+                source: None,
+                blocked_with: None,
             });
         }
     }
@@ -3787,6 +3864,12 @@ impl Combat {
             kind: s.kind,
             outcome,
             sneak,
+            source: s.source,
+            blocked_with: if s.blocking {
+                self.blocked_with(s.target)
+            } else {
+                None
+            },
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);
@@ -3990,6 +4073,20 @@ impl Combat {
         self.provoke_unless(attacker, target, stray);
     }
 
+    /// Takes the graph events `actor` owes (a shout's `shoutStart` and
+    /// `shoutRelease`), in order: the player's go to its own graph, not to
+    /// an [`Animator`] of [`Combat::send_pending`].
+    pub fn take_owed_events(&mut self, actor: GlobalFormId) -> Vec<&'static str> {
+        let mut owed = Vec::new();
+        self.spells.shout_events.retain(|&(id, event)| {
+            if id == actor {
+                owed.push(event);
+            }
+            id != actor
+        });
+        owed
+    }
+
     /// Sends the graph events fighters owe (a stagger decided while
     /// resolving another's swing).
     pub fn send_pending(&mut self, animators: &mut HashMap<GlobalFormId, Animator>) {
@@ -4005,7 +4102,15 @@ impl Combat {
                 a.send_event("attackStop");
             }
             if std::mem::take(&mut f.stagger_owed) {
+                if let Some(m) = f.stagger_magnitude.take() {
+                    a.set_variable("staggerMagnitude", m);
+                }
                 a.send_event("staggerStart");
+            }
+        }
+        for (id, event) in std::mem::take(&mut self.spells.shout_events) {
+            if let Some(a) = animators.get_mut(&id) {
+                a.send_event(event);
             }
         }
     }
@@ -4084,6 +4189,18 @@ pub fn may_be_killed(essential: bool, protected: bool, by_player: bool) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_players_owed_events_are_taken_apart_in_order() {
+        let (player, npc) = (GlobalFormId(0x14), GlobalFormId(0x1234));
+        let mut c = Combat::default();
+        c.spells.owe(player, "shoutStart");
+        c.spells.owe(npc, "shoutStart");
+        c.spells.owe(player, "shoutRelease");
+        assert_eq!(c.take_owed_events(player), ["shoutStart", "shoutRelease"]);
+        assert!(c.take_owed_events(player).is_empty());
+        assert_eq!(c.spells.shout_events, [(npc, "shoutStart")]);
+    }
 
     #[test]
     fn only_a_mortal_blow_can_kill() {

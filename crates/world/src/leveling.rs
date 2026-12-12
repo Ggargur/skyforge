@@ -131,6 +131,12 @@ impl Leveling {
     pub fn kept(&self, reference: GlobalFormId) -> Option<u16> {
         self.lock().references.get(&reference).copied()
     }
+
+    /// Drops the level kept for `reference` (a created reference that
+    /// is gone, so its id never inherits it).
+    pub fn forget(&self, reference: GlobalFormId) {
+        self.lock().references.remove(&reference);
+    }
 }
 
 impl World<'_> {

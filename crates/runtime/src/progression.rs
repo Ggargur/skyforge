@@ -442,6 +442,7 @@ impl State {
             self.av_set_base(player, "carryweight", carry + s.carry_weight_gain);
         }
         self.set_perk_points(self.progression.perk_points.saturating_add(1));
+        self.increment_stat(crate::stats::LEVEL_INCREASES, 1);
         true
     }
 
@@ -478,6 +479,8 @@ impl State {
         let before = self.level_meter();
         let gained: f32 = (from + 1..=to).map(|l| l as f32 * s.per_skill_rank).sum();
         self.add_player_xp(gained);
+        let ups = i32::try_from(to.saturating_sub(from)).unwrap_or(i32::MAX);
+        self.increment_stat(crate::stats::SKILL_INCREASES, ups);
         let after = self.level_meter();
         self.push_skill_up(SkillUp {
             skill: skill.to_string(),

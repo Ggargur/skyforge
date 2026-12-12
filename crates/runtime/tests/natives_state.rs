@@ -1024,11 +1024,13 @@ fn health_at_zero_kills_or_downs_the_actor() {
     assert!(rt.is_bleeding_out(gid(GUARD)));
     // Down, it gets back `fBleedoutRecover` (5%) of its health a second
     // and stands at its class's bleedout default, here (no class) at
-    // `fBleedoutDefault` (15%).
+    // `fBleedoutDefault` (15%), once it has been down `fBleedoutMin` (5 s).
     rt.regenerate(1.0);
     assert!(rt.is_bleeding_out(gid(GUARD)), "5% back");
     rt.regenerate(2.1);
-    assert!(!rt.is_bleeding_out(gid(GUARD)), "15.5% back");
+    assert!(rt.is_bleeding_out(gid(GUARD)), "15.5% back, down 3.1 s");
+    rt.regenerate(2.0);
+    assert!(!rt.is_bleeding_out(gid(GUARD)), "down 5.1 s");
     // The player's hits kill it.
     rt.restore_actor_value(gid(GUARD), "Health", 1000.0);
     let left = f32::from(GUARD_HEALTH) - 30.0;
@@ -1040,6 +1042,110 @@ fn health_at_zero_kills_or_downs_the_actor() {
     call(&mut rt, obj(GUARD, "Actor"), "Resurrect", vec![]);
     assert!(!rt.is_dead(gid(GUARD)));
     assert_eq!(av(&mut rt, GUARD, "Health"), f32::from(GUARD_HEALTH));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+/// A script's `Kill` downs an essential actor as health at 0 does;
+/// `SetNoBleedoutRecovery` holds it down until cleared.
+#[test]
+fn kill_downs_the_essential_and_scripts_can_hold_it_down() {
+    let (mut rt, log) = booted();
+    let hero = || obj(HERO, "Actor");
+    assert!(!flag(call(&mut rt, hero(), "IsBleedingOut", vec![])));
+    call(&mut rt, hero(), "Kill", vec![Value::None]);
+    assert!(!rt.is_dead(gid(HERO)));
+    assert!(flag(call(&mut rt, hero(), "IsBleedingOut", vec![])));
+    assert_eq!(av(&mut rt, HERO, "Health"), 0.0, "down at 0 health");
+    call(
+        &mut rt,
+        hero(),
+        "SetNoBleedoutRecovery",
+        vec![Value::Bool(true)],
+    );
+    assert!(flag(call(&mut rt, hero(), "GetNoBleedoutRecovery", vec![])));
+    for _ in 0..30 {
+        rt.regenerate(1.0);
+    }
+    assert!(rt.is_bleeding_out(gid(HERO)), "held down");
+    assert_eq!(av(&mut rt, HERO, "Health"), 0.0, "and not healing");
+    call(
+        &mut rt,
+        hero(),
+        "SetNoBleedoutRecovery",
+        vec![Value::Bool(false)],
+    );
+    for _ in 0..6 {
+        rt.regenerate(1.0);
+    }
+    assert!(!rt.is_bleeding_out(gid(HERO)), "up again");
+    // The dead do not go down.
+    call(&mut rt, obj(PAL, "Actor"), "Kill", vec![Value::None]);
+    assert!(rt.is_dead(gid(PAL)));
+    assert!(!rt.is_bleeding_out(gid(PAL)));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+/// `ActorBase.SetEssential` and `SetProtected` exclude each other, and
+/// `IsEssential`/`IsProtected` read what scripts set.
+#[test]
+fn essential_and_protected_overrides_exclude_each_other() {
+    let (mut rt, log) = booted();
+    let base = |rt: &mut Runtime, l| call(rt, obj(l, "Actor"), "GetBaseObject", vec![]);
+    let guard_base = base(&mut rt, GUARD);
+    let Value::Object(gb) = guard_base else {
+        panic!("no base: {guard_base:?}");
+    };
+    let gb = ObjRef::new(gb.handle, "ActorBase");
+    let is = |rt: &mut Runtime, f: &str| flag(call(rt, gb.clone(), f, vec![]));
+    assert!(is(&mut rt, "IsProtected"), "the guard's ACBS flag");
+    assert!(!is(&mut rt, "IsEssential"));
+    // Essential clears protected.
+    call(&mut rt, gb.clone(), "SetEssential", vec![Value::Bool(true)]);
+    assert!(is(&mut rt, "IsEssential"));
+    assert!(!is(&mut rt, "IsProtected"));
+    assert!(flag(call(
+        &mut rt,
+        obj(GUARD, "Actor"),
+        "IsEssential",
+        vec![]
+    )));
+    call(&mut rt, gb.clone(), "SetProtected", vec![Value::Bool(true)]);
+    assert!(is(&mut rt, "IsProtected"));
+    assert!(!is(&mut rt, "IsEssential"));
+    call(
+        &mut rt,
+        gb.clone(),
+        "SetProtected",
+        vec![Value::Bool(false)],
+    );
+    assert!(!is(&mut rt, "IsProtected"));
+    // Neither: the player is no longer needed to kill it.
+    call(&mut rt, obj(GUARD, "Actor"), "Kill", vec![Value::None]);
+    assert!(rt.is_dead(gid(GUARD)));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+/// `Game.QueryStat` and `IncrementStat`: any case, 0 when never counted.
+#[test]
+fn misc_stats_count_by_name() {
+    let (mut rt, log) = booted();
+    let q =
+        |rt: &mut Runtime, n: &str| int(call_static(rt, "Game", "QueryStat", vec![Value::from(n)]));
+    assert_eq!(q(&mut rt, "People Killed"), 0);
+    call_static(
+        &mut rt,
+        "Game",
+        "IncrementStat",
+        vec![Value::from("People Killed"), Value::Int(1)],
+    );
+    call_static(
+        &mut rt,
+        "Game",
+        "IncrementStat",
+        vec![Value::from("people killed"), Value::Int(2)],
+    );
+    assert_eq!(q(&mut rt, "PEOPLE KILLED"), 3);
+    assert_eq!(rt.query_stat("People Killed"), 3);
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 

@@ -725,6 +725,55 @@ fn combat_orders_override_the_procedure() {
     assert!(ai.combat(gid(0x50)).is_none());
 }
 
+/// Root motion (an attack's lunge) moves a fighting actor that stands
+/// facing its foe, once, without changing its order.
+#[test]
+fn a_shove_moves_a_standing_fighter_once() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    ai.add(spec(start));
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: start,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    ai.set_combat(gid(0x50), Some(Order::Face(0.0)));
+    for _ in 0..30 {
+        tick(&mut ai);
+    }
+    let at = ai.actors()[0].feet();
+    ai.shove(gid(0x50), Vec3::new(30.0, 0.0, 50.0));
+    tick(&mut ai);
+    let moved = ai.actors()[0].feet() - at;
+    assert!(
+        (moved - Vec3::new(30.0, 0.0, 0.0)).length() < 0.5,
+        "{moved:?}"
+    );
+    for _ in 0..30 {
+        tick(&mut ai);
+    }
+    assert!(
+        (ai.actors()[0].feet() - at - moved).length() < 0.5,
+        "applied once"
+    );
+    assert_eq!(ai.combat(gid(0x50)), Some(Order::Face(0.0)));
+}
+
 /// An actor the game holds (getting up from a chair, say) stays where it
 /// is, and goes on with its procedure once let go.
 #[test]

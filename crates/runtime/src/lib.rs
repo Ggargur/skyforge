@@ -216,9 +216,11 @@
 //!   (`0x200`) and for actors scripts killed (`Kill`, `KillSilent`)
 //!   until `Resurrect`. An essential actor (`ACBS` `0x2`, as
 //!   `ActorBase.SetEssential` last set it, or an Essential reference alias
-//!   holding it) survives them (no bleedout yet); a protected one (`ACBS`
-//!   `0x800` or a Protected alias) survives a killer other than the
-//!   player. `KillEssential` is `Actor.psc` script code: it clears a
+//!   holding it) goes down in bleedout instead ([`bleedout`]); a
+//!   protected one (`ACBS` `0x800` or a Protected alias) does unless the
+//!   player killed it. `ActorBase.SetEssential` and `SetProtected`
+//!   (default true) each clear the other. The player's kills count in
+//!   the misc stats ([`stats`]). `KillEssential` is `Actor.psc` script code: it clears a
 //!   unique base's (`ACBS` `0x20`, `ActorBase.IsUnique`) essential flag
 //!   for good and calls `Kill`. Both natives send `OnDying` then
 //!   `OnDeath(killer)` (unverified for `KillSilent`, see its native); a
@@ -337,10 +339,13 @@ mod activation;
 pub mod actor_values;
 mod actors;
 pub mod alchemy;
+pub mod anim_events;
 pub mod barter;
+pub mod bleedout;
 pub mod books;
 mod conditions;
 pub mod crafting;
+mod created;
 pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
@@ -363,15 +368,18 @@ pub mod quest;
 mod runtime;
 mod runtime_items;
 pub mod scripts;
+pub mod shouts;
 pub mod smithing;
 mod snapshot;
 mod sound;
 mod state;
+pub mod stats;
 mod summary;
 mod weather;
 
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
+pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use dialogue::{DialogueLine, DialogueText, SpokenResponse, TopicChoice};
 pub use error::{Error, Result};

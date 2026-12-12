@@ -355,11 +355,11 @@ fn trap_soul(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.trap_soul(caster, victim)))
 }
 
-/// `Kill` and `KillSilent`. An essential actor survives (it would bleed
-/// out; there is no bleedout yet), and a protected one survives unless
-/// the player is the killer. Both send `OnDying` and `OnDeath` with the
-/// killer. `KillEssential` is not native: `Actor.psc` clears a unique
-/// base's essential flag ([`set_essential`]) and calls `Kill`.
+/// `Kill` and `KillSilent`. An essential actor survives and goes down,
+/// bleeding out ([`crate::bleedout`]), and so does a protected one
+/// unless the player is the killer. Both send `OnDying` and `OnDeath`
+/// with the killer. `KillEssential` is not native: `Actor.psc` clears a
+/// unique base's essential flag ([`set_essential`]) and calls `Kill`.
 ///
 /// `Actor.psc` documents `KillSilent` as "Kills this actor without a kill
 /// event with the killer being the guilty party". TODO(unverified): that
@@ -368,7 +368,9 @@ fn trap_soul(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn kill(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     let killer = form_arg(c, 0);
-    st.kill(id, killer);
+    if !st.kill(id, killer) && !st.is_dead(id).unwrap_or(false) {
+        st.go_down(id);
+    }
     Ok(Value::None)
 }
 
@@ -386,12 +388,40 @@ fn is_unique(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.is_unique_base(base)))
 }
 
-/// `ActorBase.SetEssential`: for every actor of the base, for good.
+/// `ActorBase.SetEssential` (`abEssential` defaults to true): for every
+/// actor of the base, for good. Essential clears protected.
 fn set_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
-    let on = boolean(c, 0, false);
+    let on = boolean(c, 0, true);
     st.set_base_essential(base, on);
     Ok(Value::None)
+}
+
+/// `ActorBase.SetProtected` (`abProtected` defaults to true): for every
+/// actor of the base, for good. Protected clears essential.
+fn set_protected(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let on = boolean(c, 0, true);
+    st.set_base_protected(base, on);
+    Ok(Value::None)
+}
+
+/// `ActorBase.IsEssential`: the base's flag as scripts last set it.
+fn base_is_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    Ok(Value::Bool(st.base_essential(base)))
+}
+
+/// `ActorBase.IsProtected`.
+fn base_is_protected(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    Ok(Value::Bool(st.base_protected(base)))
+}
+
+/// `Actor.IsEssential`: its base's flag or an alias's.
+fn actor_is_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    Ok(Value::Bool(st.is_essential(id).unwrap_or(false)))
 }
 
 /// `Resurrect`: alive again, with full health.
@@ -517,6 +547,85 @@ fn get_equipped_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
         .ok()
         .and_then(|hand| st.equipped_spell(id, hand));
     Ok(obj(st, spell))
+}
+
+/// `Game.TeachWord(akWord)`: the player learns a word of power.
+fn teach_word(st: &mut State, c: &NativeCall<'_>) -> Res {
+    if let Some(w) = form_arg(c, 0) {
+        st.teach_word(w);
+    }
+    Ok(Value::None)
+}
+
+/// `Game.UnlockWord(akWord)`: the player can use it (and knows it).
+fn unlock_word(st: &mut State, c: &NativeCall<'_>) -> Res {
+    if let Some(w) = form_arg(c, 0) {
+        st.unlock_word(w);
+    }
+    Ok(Value::None)
+}
+
+fn is_word_unlocked(st: &mut State, c: &NativeCall<'_>) -> Res {
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|w| st.is_word_unlocked(w)),
+    ))
+}
+
+fn add_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|s| st.add_shout(id, s)),
+    ))
+}
+
+fn remove_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|s| st.remove_shout(id, s)),
+    ))
+}
+
+fn equip_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let Some(s) = form_arg(c, 0) {
+        st.equip_shout(id, s);
+    }
+    Ok(Value::None)
+}
+
+fn unequip_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    if let Some(s) = form_arg(c, 0) {
+        st.unequip_shout(id, s);
+    }
+    Ok(Value::None)
+}
+
+fn get_equipped_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    let s = st.equipped_shout(id);
+    Ok(obj(st, s))
+}
+
+fn get_voice_recovery_time(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Float(st.voice_recovery(id)))
+}
+
+fn set_voice_recovery_time(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.set_voice_recovery(id, float(c, 0, 0.0));
+    Ok(Value::None)
+}
+
+/// `PushActorAway(akActorToPush, afKnockbackForce)`: the game pushes the
+/// actor away from this reference.
+fn push_actor_away(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let source = this_form(c)?;
+    if let Some(target) = form_arg(c, 0) {
+        st.push_actor_away(source, target, float(c, 1, 0.0));
+    }
+    Ok(Value::None)
 }
 
 /// `Spell.Cast(akSource, akTarget)` and `Scroll.Cast`: the source is
@@ -681,6 +790,19 @@ fn is_bleeding_out(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.is_bleeding_out(id)))
 }
 
+/// `SetNoBleedoutRecovery`: holds the actor down (see
+/// [`crate::bleedout`]).
+fn set_no_bleedout_recovery(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    st.set_no_bleedout_recovery(id, boolean(c, 0, false));
+    Ok(Value::None)
+}
+
+fn get_no_bleedout_recovery(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_living(st, c)?;
+    Ok(Value::Bool(st.no_bleedout_recovery(id)))
+}
+
 /// Nothing commands actors yet: false.
 fn is_commanded_actor(st: &mut State, c: &NativeCall<'_>) -> Res {
     this_actor(st, c)?;
@@ -834,6 +956,10 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "Kill" | "KillSilent") => kill,
         ("ActorBase", "IsUnique") => is_unique,
         ("ActorBase", "SetEssential") => set_essential,
+        ("ActorBase", "SetProtected") => set_protected,
+        ("ActorBase", "IsEssential") => base_is_essential,
+        ("ActorBase", "IsProtected") => base_is_protected,
+        ("Actor", "IsEssential") => actor_is_essential,
         ("Actor", "Resurrect") => resurrect,
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLevel") => get_level,
@@ -849,6 +975,17 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "EquipSpell") => equip_spell,
         ("Actor", "UnequipSpell") => unequip_spell,
         ("Actor", "GetEquippedSpell") => get_equipped_spell,
+        ("Game", "TeachWord") => teach_word,
+        ("Game", "UnlockWord") => unlock_word,
+        ("Game", "IsWordUnlocked") => is_word_unlocked,
+        ("Actor", "AddShout") => add_shout,
+        ("Actor", "RemoveShout") => remove_shout,
+        ("Actor", "EquipShout") => equip_shout,
+        ("Actor", "UnequipShout") => unequip_shout,
+        ("Actor", "GetEquippedShout") => get_equipped_shout,
+        ("Actor", "GetVoiceRecoveryTime") => get_voice_recovery_time,
+        ("Actor", "SetVoiceRecoveryTime") => set_voice_recovery_time,
+        ("ObjectReference", "PushActorAway") => push_actor_away,
         ("Spell" | "Scroll", "Cast") => spell_cast,
         ("Spell", "RemoteCast") => spell_remote_cast,
         ("Spell", "IsHostile") => spell_is_hostile,
@@ -865,6 +1002,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "ForceActorValue") => force_actor_value,
         ("Actor", "RestoreActorValue") => restore_actor_value,
         ("Actor", "IsBleedingOut") => is_bleeding_out,
+        ("Actor", "SetNoBleedoutRecovery") => set_no_bleedout_recovery,
+        ("Actor", "GetNoBleedoutRecovery") => get_no_bleedout_recovery,
         ("Actor", "GetCombatState") => get_combat_state,
         ("Actor", "GetCombatTarget") => get_combat_target,
         ("Actor", "StartCombat") => start_combat,

@@ -13,7 +13,7 @@ const SIT: u32 = 3;
 const EXIT: u32 = 4;
 const ENTER: u32 = 5;
 
-const EVENTS: [&str; 13] = [
+const EVENTS: [&str; 14] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -27,6 +27,7 @@ const EVENTS: [&str; 13] = [
     "IdleChairExitStart",
     "IdleChairEnterInstant",
     "SitDown",
+    "attackStart",
 ];
 
 fn event(name: &str) -> i32 {
@@ -132,6 +133,8 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
             on("IdleChairFrontEnter", 6),
             on("IdleCounterStart", 5),
             on("IdleChairEnterInstant", 3),
+            // An attack: drawn with the enter clip here.
+            on("attackStart", 6),
         ],
     );
     let locomotion = machine(
@@ -786,4 +789,27 @@ fn an_actor_standing_still_from_the_start_leaves_a_turn_the_graph_starts_in() {
         a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
     }
     assert_eq!(top(&a), IDLE, "{:?}", a.states());
+}
+
+#[test]
+fn an_attack_s_clips_move_the_actor_by_their_root_motion() {
+    let p = project_with_root_motion();
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    for _ in 0..3 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    }
+    assert_eq!(a.take_root_motion(), Offset::ZERO, "standing: no motion");
+    assert!(a.send_event("attackStart"));
+    let mut y = 0.0;
+    for _ in 0..30 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        y += a.take_root_motion().at.y;
+    }
+    // The "attack" clip steps 60 units back over its second, once.
+    assert!((y + 60.0).abs() < 1.0, "{y}");
+    assert_eq!(top(&a), SIT, "{:?}", a.states());
+    // Not an attack: no root motion followed.
+    assert!(!is_attack_event("attackRelease") && !is_attack_event("bowAttackStart"));
+    assert!(is_attack_event("attackPowerStartForward") && is_attack_event("bashStart"));
+    assert!(is_attack_event("attackStart_Bite") && !is_attack_event("attackStop"));
 }

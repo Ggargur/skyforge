@@ -50,6 +50,8 @@
 //!     and items the game gave other references;
 //!   - `MAGI`: the effects on actors, spells in hands, weapon charges and
 //!     poisons;
+//!   - `SHOU`: the words of power learned and unlocked, the shouts in
+//!     voice slots and the voices recovering;
 //!   - `CRIM`: the player's bounty with each faction, the crimes behind
 //!     it with their witnesses, whose arrest it resists and whom it
 //!     attacked first;
@@ -58,6 +60,7 @@
 //!   - `THIF`: the strain on the lockpick in hand, the locks the player
 //!     picked and who caught it pickpocketing;
 //!   - `BOOK`: the books the player has read;
+//!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
 //!   - `CRFT`: the ingredient effects and enchantments the player
 //!     learned, the potions, enchantments and items it made, the improved
 //!     items and the worn enchantments applied;
@@ -145,11 +148,12 @@ const PLUG_VERSION: u32 = 1;
 const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
-const AVAL_VERSION: u32 = 1;
+const AVAL_VERSION: u32 = 2;
 const DLOG_VERSION: u32 = 1;
 const SKY_VERSION: u32 = 1;
 const INVT_VERSION: u32 = 3;
 const MAGI_VERSION: u32 = 1;
+const SHOU_VERSION: u32 = 1;
 const CRIM_VERSION: u32 = 1;
 const BRTR_VERSION: u32 = 1;
 const THIF_VERSION: u32 = 1;
@@ -159,14 +163,15 @@ const SOND_VERSION: u32 = 1;
 const AIPR_VERSION: u32 = 1;
 const PHYS_VERSION: u32 = 1;
 const RGDL_VERSION: u32 = 1;
+const STAT_VERSION: u32 = 1;
 const PROG_VERSION: u32 = 1;
 
 /// The optional body sections, in the order they are written and read
 /// (each after `RUNT`), with their versions. Older builds skip the ones
 /// they do not know; a save without one loads with that state empty.
-pub const OPTIONAL_SECTIONS: [[u8; 4]; 15] = [
-    *b"AVAL", *b"DLOG", *b"SKY_", *b"INVT", *b"MAGI", *b"CRIM", *b"BRTR", *b"THIF", *b"BOOK",
-    *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL", *b"PROG",
+pub const OPTIONAL_SECTIONS: [[u8; 4]; 17] = [
+    *b"AVAL", *b"DLOG", *b"SKY_", *b"INVT", *b"MAGI", *b"SHOU", *b"CRIM", *b"BRTR", *b"THIF",
+    *b"BOOK", *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL", *b"STAT", *b"PROG",
 ];
 
 fn optional_version(tag: &[u8; 4]) -> Option<u32> {
@@ -176,6 +181,7 @@ fn optional_version(tag: &[u8; 4]) -> Option<u32> {
         b"SKY_" => SKY_VERSION,
         b"INVT" => INVT_VERSION,
         b"MAGI" => MAGI_VERSION,
+        b"SHOU" => SHOU_VERSION,
         b"CRIM" => CRIM_VERSION,
         b"BRTR" => BRTR_VERSION,
         b"THIF" => THIF_VERSION,
@@ -185,6 +191,7 @@ fn optional_version(tag: &[u8; 4]) -> Option<u32> {
         b"AIPR" => AIPR_VERSION,
         b"PHYS" => PHYS_VERSION,
         b"RGDL" => RGDL_VERSION,
+        b"STAT" => STAT_VERSION,
         b"PROG" => PROG_VERSION,
         _ => return None,
     })
@@ -374,10 +381,12 @@ fn write_optional(w: &mut Writer<'_>, tag: &[u8; 4], save: &SaveGame) {
         b"SKY_" => sections::write_weather(w, rt),
         b"INVT" => sections::write_inventories(w, rt),
         b"MAGI" => sections::write_magic(w, rt),
+        b"SHOU" => sections::write_shouts(w, rt),
         b"CRIM" => sections::write_crime(w, rt),
         b"BRTR" => sections::write_barter(w, rt),
         b"THIF" => sections::write_thievery(w, rt),
         b"BOOK" => sections::write_books(w, rt),
+        b"STAT" => sections::write_stats(w, rt),
         b"CRFT" => sections::write_crafting(w, rt),
         b"SOND" => game::write_sounds(w, rt),
         b"AIPR" => game::write_ai(w, &save.world),
@@ -397,10 +406,12 @@ fn read_optional(r: &mut Reader<'_>, tag: &[u8; 4], save: &mut SaveGame) -> Resu
         b"SKY_" => sections::read_weather(r, rt),
         b"INVT" => sections::read_inventories(r, rt),
         b"MAGI" => sections::read_magic(r, rt),
+        b"SHOU" => sections::read_shouts(r, rt),
         b"CRIM" => sections::read_crime(r, rt),
         b"BRTR" => sections::read_barter(r, rt),
         b"THIF" => sections::read_thievery(r, rt),
         b"BOOK" => sections::read_books(r, rt),
+        b"STAT" => sections::read_stats(r, rt),
         b"CRFT" => sections::read_crafting(r, rt),
         b"SOND" => game::read_sounds(r, rt),
         b"AIPR" => game::read_ai(r, &mut save.world),

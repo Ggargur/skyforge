@@ -14,9 +14,9 @@
 //! a poison goes on the weapon in hand; an ingredient is eaten (its
 //! first effect, and the effects it shows learned:
 //! [`sky_runtime::alchemy`]); a book is read ([`crate::books`]: the game
-//! opens the book menu on [`ItemsView::take_book_requests`]). TODO:
-//! torches (no hand for them in the equip rules) and scrolls are not
-//! used yet.
+//! opens the book menu on [`ItemsView::take_book_requests`]); a scroll
+//! goes to the right hand, to be read like a spell. TODO: torches (no
+//! hand for them in the equip rules) are not used yet.
 //!
 //! Potions and items made at play are listed by the names crafting
 //! gives them, and an improved item with its quality and bonus
@@ -951,7 +951,21 @@ impl ItemsView {
                 book: form,
                 from: ReadFrom::Inventory,
             }),
-            // TODO: torches and scrolls (see the module docs).
+            // A scroll goes to the right hand (the weapon there goes
+            // away): the attack key reads it like a spell, and it is used
+            // up ([`crate::combat`]). Used again, it leaves the hand.
+            ItemType::Scroll => {
+                let right = sky_runtime::magic::HAND_RIGHT;
+                if cx.rt.equipped_spell(me, right) == Some(form) {
+                    cx.rt.equip_spell(me, right, None);
+                } else {
+                    if let Some(w) = cx.rt.hands_of(me)[right] {
+                        crate::inventory::unequip(cx.rt, me, w);
+                    }
+                    cx.rt.equip_spell(me, right, Some(form));
+                }
+            }
+            // TODO: torches (see the module docs).
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
     }

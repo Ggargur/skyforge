@@ -315,6 +315,14 @@ fn actor_values_and_combat_round_trip() {
     );
     assert_eq!(snap.combat_targets, [(gid(GUARD), player)]);
     let hero_down = rt.is_bleeding_out(gid(HERO));
+    // A script holds it down; that is kept too.
+    call(
+        &mut rt,
+        obj(HERO, "Actor"),
+        "SetNoBleedoutRecovery",
+        vec![Value::Bool(true)],
+    );
+    assert!(rt.no_bleedout_recovery(gid(HERO)));
 
     let world = common::social::world();
     let save = save_of(&mut rt);
@@ -333,6 +341,7 @@ fn actor_values_and_combat_round_trip() {
     }
     assert_eq!(copy.combat_target(gid(GUARD)), Some(player));
     assert_eq!(copy.is_bleeding_out(gid(HERO)), hero_down);
+    assert!(copy.no_bleedout_recovery(gid(HERO)), "held down");
     assert!(
         copy.take_combat_requests().is_empty(),
         "requests are not saved"
@@ -1329,4 +1338,36 @@ fn books_read_round_trip() {
     let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
     assert_eq!(back.runtime.books, save.runtime.books);
     assert_eq!(report.dropped_forms, 1);
+}
+
+#[test]
+fn a_play_animation_and_wait_returns_false_after_a_load() {
+    let world = world_of(vec![("Test.esm", plugin())]);
+    let (mut rt, _) = runtime_over(world.clone());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt.set_animation_graph(
+        gid(BOSS),
+        Some(Arc::new(sky_runtime::AnimationGraph::new([
+            "attackStart",
+            "attackStop",
+        ]))),
+    );
+    let id = rt.vm_mut().call_method(
+        ObjRef::new(form_handle(gid(BOSS)), "Actor"),
+        "PlayAnimationAndWait",
+        vec![Value::from("attackStart"), Value::from("attackStop")],
+    );
+    rt.run_ops(1000);
+    assert_eq!(rt.vm().stack_status(id), Some(StackStatus::Suspended));
+    let bytes = sky_save::write(&save_of(&mut rt), world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(back.runtime.anim_waiting, [id.0]);
+    let (mut copy, _) = runtime_over(world);
+    copy.restore(&back.runtime);
+    copy.run_ops(1000);
+    assert!(matches!(
+        copy.vm_mut().take_result(id),
+        Some(Value::Bool(false))
+    ));
 }

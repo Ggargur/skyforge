@@ -26,7 +26,7 @@ impl Scene {
     /// and starts loading its noise texture. Uploaded in
     /// [`update`](Self::update); never blocks.
     pub fn add_water(&mut self, key: u64, plane: WaterPlane) {
-        if let Some(t) = &plane.style.noise_texture {
+        for t in plane.style.noise_textures.iter().flatten() {
             self.textures.request(t);
         }
         self.water.queued.retain(|(k, _)| *k != key);
@@ -45,7 +45,7 @@ impl Scene {
     /// Draws `BSWaterShaderProperty` meshes (streams, waterfalls) with this
     /// style; without one they stay hidden.
     pub fn set_water_mesh_style(&mut self, style: Arc<WaterStyle>) {
-        if let Some(t) = &style.noise_texture {
+        for t in style.noise_textures.iter().flatten() {
             self.textures.request(t);
         }
         self.water.mesh_style = Some(style);
@@ -79,7 +79,7 @@ impl Scene {
             .values()
             .map(|(_, s)| s)
             .chain(self.water.mesh_style.as_ref())
-            .filter_map(|s| s.noise_texture.clone())
+            .flat_map(|s| s.noise_textures.iter().flatten().cloned())
             .collect();
         for p in paths {
             self.lru.touch(&Res::Texture(p.clone()), self.frame);

@@ -605,6 +605,7 @@ impl World<'_> {
                 appearance: Arc::new(a),
                 transform: placed_transform(placed),
                 flags,
+                ragdoll: placed.ragdoll.as_slice().into(),
             }),
             Err(e) => scene.skip(reference, Some(base_id), SkipReason::Actor(e)),
         }

@@ -20,7 +20,7 @@
 //! generator, the sky's weather (current, outgoing, transition, override,
 //! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
-//! attached where, `PlayAndWait` stacks, dialogue (the responses
+//! attached where, `PlayAndWait` and `PlayAnimationAndWait` stacks, dialogue (the responses
 //! said and when, topics scripts added), inventories (the player's
 //! items and what it has equipped, items the game gave other references),
 //! and crime (the player's bounties, the crimes behind them with their
@@ -42,7 +42,8 @@
 //! and [`Runtime::take_open_changes`] so the host shows it as saved. A
 //! `PlayAndWait` plays its sound again from the start and returns when it
 //! ends; one whose play the snapshot lacks (a save from before plays were
-//! kept) returns true at the next [`Runtime::take_sound_requests`].
+//! kept) returns true at the next [`Runtime::take_sound_requests`]. A
+//! `PlayAnimationAndWait` returns false (the graphs start over).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -116,8 +117,11 @@ pub struct ActorValuesSnapshot {
     /// By canonical name, sorted.
     pub values: Vec<(String, AvState)>,
     pub bleeding_out: bool,
-    /// The class's `Bleedout Default`.
+    /// The health share it gets up at (its override or its class's
+    /// `Bleedout Default`).
     pub bleedout_default: f32,
+    /// `SetNoBleedoutRecovery`: held down.
+    pub no_bleedout_recovery: bool,
 }
 
 /// One holder's items ([`crate::inventory`]).
@@ -206,6 +210,8 @@ pub struct RuntimeSnapshot {
     /// What the waited-on instances play, by instance: a load plays them
     /// again (a save without them has each wait return at once).
     pub sound_plays: Vec<crate::sound::SoundPlay>,
+    /// `PlayAnimationAndWait` stacks: a load ends them with false.
+    pub anim_waiting: Vec<u64>,
     pub timers: Vec<TimerSnapshot>,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -219,6 +225,10 @@ pub struct RuntimeSnapshot {
     pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
     /// Bases whose essential flag scripts set.
     pub essential: Vec<(GlobalFormId, bool)>,
+    /// Bases whose protected flag scripts set.
+    pub protected: Vec<(GlobalFormId, bool)>,
+    /// The misc stats counted ([`crate::stats`]), by lowercase name.
+    pub stats: Vec<(String, i32)>,
     /// Actor and the package it runs.
     pub packages: Vec<(GlobalFormId, GlobalFormId)>,
     pub evaluate: Vec<GlobalFormId>,
@@ -247,6 +257,8 @@ pub struct RuntimeSnapshot {
     pub items: ItemsSnapshot,
     /// The effects on actors, spells in hands, weapon charges.
     pub magic: crate::magic::MagicSnapshot,
+    /// Words of power, voice slots and recovery.
+    pub shouts: crate::shouts::ShoutSnapshot,
     /// The player's bounties and the crimes behind them.
     pub crime: crate::crime::CrimeSnapshot,
     /// Vendor chests' fill days and the player's skill experience.
@@ -330,6 +342,9 @@ fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
     let mut unknown = Vec::new();
     for (&id, r) in &st.refs {
         let Some(r) = r else { continue };
+        if st.temporary.contains(&id) {
+            continue;
+        }
         if id == st.player || id.plugin_index() == CREATED_PLUGIN {
             ids.push(id);
             continue;
@@ -410,6 +425,9 @@ impl Runtime {
             // Saved above (`changed_refs`).
             refs: _,
             globals,
+            // Animation event registrations are not saved (the host tells
+            // the graphs again after a load); the waits are, to end them.
+            anim,
             // Debug output and diagnostics, not game state.
             messages: _,
             messages_dropped: _,
@@ -441,10 +459,13 @@ impl Runtime {
             flipped: _,
             three_d: _,
             loaded_refs,
+            // Left out ([`crate::created`]).
+            temporary,
             paused,
             weather,
             inventories,
             magic,
+            shouts,
             // Records, and what is worked out from the actors' perks
             // (the perks themselves are saved with the actors).
             perks: _,
@@ -463,6 +484,7 @@ impl Runtime {
         let books = books.snapshot();
         let progression = guard_progression;
         let magic = magic.snapshot();
+        let shouts = shouts.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
             by_holder,
@@ -539,6 +561,9 @@ impl Runtime {
             relationships: _,
             race_flags: _,
             essential,
+            protected,
+            stats,
+            kill_keywords: _,
             packages,
             evaluate,
             values,
@@ -603,6 +628,7 @@ impl Runtime {
                 // Hit, combat and lock events of the frame the save was
                 // made in are not replayed.
                 Command::Hit { .. }
+                | Command::EnteredBleedout { .. }
                 | Command::CombatState { .. }
                 | Command::MagicApplied { .. }
                 | Command::LockChanged { .. } => None,
@@ -672,12 +698,15 @@ impl Runtime {
                     values,
                     bleeding_out,
                     bleedout_default,
+                    bleedout_time: _,
+                    no_bleedout_recovery,
                 } = v;
                 ActorValuesSnapshot {
                     id,
                     values: values.iter().map(|(n, s)| (n.clone(), *s)).collect(),
                     bleeding_out: *bleeding_out,
                     bleedout_default: *bleedout_default,
+                    no_bleedout_recovery: *no_bleedout_recovery,
                 }
             })
             .collect();
@@ -691,6 +720,9 @@ impl Runtime {
         reactions.sort_unstable_by_key(|r| (r.0, r.1));
         let mut essential: Vec<_> = essential.iter().map(|(&k, &v)| (k, v)).collect();
         essential.sort_unstable();
+        let mut protected: Vec<_> = protected.iter().map(|(&k, &v)| (k, v)).collect();
+        protected.sort_unstable();
+        let stats: Vec<_> = stats.iter().map(|(k, &v)| (k.clone(), v)).collect();
         let mut packages: Vec<_> = packages.iter().map(|(&k, &v)| (k, v)).collect();
         packages.sort_unstable();
 
@@ -717,7 +749,8 @@ impl Runtime {
         let mut paused: Vec<_> = paused.iter().copied().collect();
         paused.sort_unstable();
 
-        RuntimeSnapshot {
+        let temporary = temporary.clone();
+        let mut snap = RuntimeSnapshot {
             vm,
             attached,
             fragments,
@@ -735,6 +768,7 @@ impl Runtime {
             next_sound_instance: *next_instance,
             sound_waiting,
             sound_plays,
+            anim_waiting: anim.waiting_stacks(),
             timers,
             clock_real: *clock_real,
             clock_game: *clock_game,
@@ -743,6 +777,8 @@ impl Runtime {
             combat_targets,
             reactions,
             essential,
+            protected,
+            stats,
             packages,
             evaluate: evaluate.clone(),
             form_lists,
@@ -759,6 +795,7 @@ impl Runtime {
             inventories,
             items,
             magic,
+            shouts,
             crime,
             barter,
             lockpicking,
@@ -766,7 +803,9 @@ impl Runtime {
             crafting,
             books,
             progression,
-        }
+        };
+        snap.leave_out(&temporary);
+        snap
     }
 
     /// Put a snapshot into this runtime, which should be fresh from
@@ -777,6 +816,12 @@ impl Runtime {
             vm: self.vm_mut().restore(&snap.vm),
             ..Default::default()
         };
+        // The graphs start over, so what a `PlayAnimationAndWait` waited
+        // for may never come: it returns false, as when its graph unloads.
+        for &s in &snap.anim_waiting {
+            self.vm_mut()
+                .resume(StackId(s), sky_papyrus::Value::Bool(false));
+        }
         self.attached = snap.attached.iter().cloned().collect();
         self.fragments = snap
             .fragments
@@ -787,6 +832,9 @@ impl Runtime {
         let mut st = lock(&self.shared);
         let st = &mut *st;
 
+        // Registrations and waits of the stacks just replaced; the host
+        // tells the graphs again.
+        st.anim = Default::default();
         st.dialogue.restore(
             &snap.dialogue_said,
             &snap.dialogue_added,
@@ -975,6 +1023,8 @@ impl Runtime {
                         values: a.values.iter().cloned().collect(),
                         bleeding_out: a.bleeding_out,
                         bleedout_default: a.bleedout_default,
+                        bleedout_time: 0.0,
+                        no_bleedout_recovery: a.no_bleedout_recovery,
                     },
                 )
             })
@@ -988,6 +1038,13 @@ impl Runtime {
             st.actors.reactions.entry(f).or_default().insert(o, r);
         }
         st.actors.essential = snap.essential.iter().copied().collect();
+        st.actors.protected = snap.protected.iter().copied().collect();
+        st.actors.stats = snap
+            .stats
+            .iter()
+            .take(crate::stats::MAX_STATS)
+            .map(|(k, v)| (k.to_ascii_lowercase(), *v))
+            .collect();
         st.actors.packages = snap.packages.iter().copied().collect();
         st.actors.evaluate = snap.evaluate.clone();
 
@@ -1049,6 +1106,7 @@ impl Runtime {
             .collect();
 
         st.restore_magic(&snap.magic);
+        st.restore_shouts(&snap.shouts);
         st.restore_crime(&snap.crime);
         st.restore_barter(&snap.barter);
         st.lockpicking.restore(&snap.lockpicking);

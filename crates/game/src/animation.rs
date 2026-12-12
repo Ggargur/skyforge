@@ -73,11 +73,22 @@
 //!
 //! Further clips with root motion in the same sequence play in place.
 //!
+//! An attack ([`is_attack_event`], sent through [`Animator::send_event`])
+//! moves the actor by the root motion of the clips that start after it,
+//! the heaviest of them each update ([`root_motion::Follower`]), until the
+//! graph raises `attackStop` (`bashStop`) or [`LUNGE_TIMEOUT`]: a power
+//! attack's lunge. The host takes it ([`Animator::take_root_motion`]) and
+//! moves the actor through the collision. Walking and turning still
+//! follow the AI's speed and the graph's pace is matched to it.
+//!
 //! Unverified choices: the start and stop speeds ([`START_SPEED`],
 //! [`STOP_SPEED`]), the turn threshold ([`TURN_RATE`]), sending the
 //! turn rate as `TurnDelta`, [`INSTANT_REACH`], and placing only the
 //! first clip of an enter or exit sequence by its root motion (the
-//! original moves the actor by every clip's).
+//! original moves the actor by every clip's), and taking an attack's
+//! window from its event to `attackStop` for its root motion (the
+//! original's graphs say when the animation drives the actor,
+//! `bAnimationDriven`, through modifiers that are not run).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -86,7 +97,7 @@ use glam::Vec3;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_hkx::graph::{ClipSample, Instance, Project};
 
-use crate::root_motion::{self, Offset};
+use crate::root_motion::{self, Follower, Offset};
 use sky_render::ClipMix;
 use sky_vfs::Vfs;
 
@@ -150,6 +161,21 @@ pub const INSTANT_REACH: f32 = 4.0;
 pub const ROOT_FIND: f32 = 0.5;
 /// Longest an enter clip holds the actor (seconds).
 pub const ENTER_TIMEOUT: f32 = 10.0;
+/// Longest an attack's clips move the actor by their root motion, from
+/// the attack event (seconds; the longest vanilla power attacks last
+/// about two).
+pub const LUNGE_TIMEOUT: f32 = 3.0;
+
+/// Whether a graph event starts an attack whose clips move the actor by
+/// their root motion (see [`Animator::take_root_motion`]): the swings and
+/// power attacks (`attackStart`, `attackPowerStartForward`, the
+/// creatures' `attackStart_Bite`...) and bashes; not `attackRelease` or
+/// `attackStop`, nor the bow's draw.
+pub fn is_attack_event(event: &str) -> bool {
+    let e = event.to_ascii_lowercase();
+    (e.starts_with("attack") && e != "attackrelease" && !e.starts_with("attackstop"))
+        || e.starts_with("bash")
+}
 
 /// The events that take an actor into a pose and out of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +331,13 @@ pub struct Animator {
     /// enter event and where the actor stood: when no state takes it,
     /// the enter event goes out instead.
     instant: Option<(u16, String, (Vec3, f32))>,
+    /// An attack under way ([`is_attack_event`]): seconds since it was
+    /// sent, and the animations that played before it (its root motion
+    /// is the clips that start after).
+    lunge: Option<(f32, Vec<u32>)>,
+    follower: Follower,
+    /// Root motion not yet taken ([`Animator::take_root_motion`]).
+    root_step: Offset,
 }
 
 impl Animator {
@@ -352,6 +385,9 @@ impl Animator {
             landing: None,
             playing: Vec::new(),
             instant: None,
+            lunge: None,
+            follower: Follower::default(),
+            root_step: Offset::ZERO,
         };
         // Not turning: a standing machine that starts in its turn (the
         // netch's) leaves it.
@@ -450,7 +486,19 @@ impl Animator {
             return false;
         }
         self.instance.send_named(p, name);
+        if is_attack_event(name) {
+            self.lunge = Some((0.0, self.playing.clone()));
+            self.follower.reset();
+        }
         true
+    }
+
+    /// How far the clips of an attack under way moved the actor's root
+    /// since the last take, in the frame it faced (`y` forward): the
+    /// lunge of a power attack. Taken once. Zero outside attacks: the
+    /// walk follows the AI's speed (see the module docs).
+    pub fn take_root_motion(&mut self) -> Offset {
+        std::mem::take(&mut self.root_step)
     }
 
     /// Sets a graph variable by name (`iRightHandType`, `bAttached`...).
@@ -693,6 +741,7 @@ impl Animator {
             }
         }
         self.follow_root(dt);
+        self.follow_lunge(dt);
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));
@@ -741,6 +790,30 @@ impl Animator {
             Rooting::Enter if r.over => None,
             _ => Some(r),
         };
+    }
+
+    /// Adds up the root motion of the clips of an attack under way.
+    fn follow_lunge(&mut self, dt: f32) {
+        let Some((elapsed, before)) = &mut self.lunge else {
+            return;
+        };
+        *elapsed += dt;
+        let p = &*self.project;
+        let clips: Vec<ClipSample> = self
+            .instance
+            .clips()
+            .iter()
+            .filter(|c| !before.contains(&c.animation))
+            .copied()
+            .collect();
+        let step = self.follower.step(&clips, |a| p.motion(a));
+        if self.rooted.is_none() && self.pose.is_none() {
+            self.root_step.at += step.at;
+        }
+        let over = *elapsed > LUNGE_TIMEOUT || self.raised("attackStop") || self.raised("bashStop");
+        if over {
+            self.lunge = None;
+        }
     }
 
     /// The graph back in its start states (standing), keeping the

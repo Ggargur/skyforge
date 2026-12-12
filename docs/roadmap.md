@@ -33,9 +33,9 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 |---|---|
 | Interior and exterior cells, streaming, grass | Grass placement checks (#122) |
 | Alternate textures (`MODS`) on placed models | Placed decals (`TXST` references, #187) |
-| Terrain | Skirt and decal blending (#107, #111) |
+| Terrain, landscape skirts and decals drawn as the original | In-game check of skirts and decals (#204) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
-| Water | Reflections and refraction (#35); issues #110, #115, #116 |
+| Water: screen-space reflections, refraction, weather water multiplier | Under-water view, related waters, sun sparkle, off-screen reflections (#204); issues #110, #115, #116 |
 | Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |
@@ -48,11 +48,11 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Papyrus VM | All opcodes, scheduler, snapshots | Review follow-ups (#45) |
 | Game state and natives | Quests, aliases, references, actors, actor values | Remaining natives, fill types, fragments (#47, #55) |
 | Physics | Static collision, player, clutter, joints, triggers, ragdolls | Skinned constraints, motors (#95); saving a ragdoll's pose (#156) |
-| Actor animation | Behavior graphs on every race's rig, creatures included, with bone-weighted layers; root motion for furniture enter and exit | Root motion for locomotion and attacks, events to scripts, graph modifiers, flying (#88, #189) |
+| Actor animation | Behavior graphs on every race's rig, creatures included, with bone-weighted layers; the player's own graph in third person; animation events to scripts and footsteps; root motion for furniture enter and exit and for attacks | First person arms, root motion for locomotion, graph modifiers, flying (#196) |
 | AI | Packages, procedures, furniture animations from the idle tree, travel through doors, inner doors and stairs | Door animation, ownership (#84); furniture and navigation follow-ups (#147) |
-| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests | Jail time, the victim's own graph in a killmove, beheadings saved (#156) |
+| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests, bleedout, kill stats, hit sounds, blood sprays and decals, corpses in their placed pose | Jail time, the victim's own graph in a killmove, beheadings saved, blood on actors and the screen (#156) |
 | Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting (smithing, improving, alchemy, enchanting, soul trap) with the vanilla crafting menu at each bench, and its saves, books (skill books, spell tomes, notes, the book menu and model) | Crafting menu follow-ups (naming, 3D preview, enchant slider, confirmations; #173), book pictures and mouse page turns (#164), respawning containers, barter follow-ups (#137) |
-| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast | Summons, wards, shouts, scrolls and potions for the player, spell visuals (#156) |
+| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast, shouts (the player's and NPCs'), Unrelenting Force's push, wards, summons, scrolls and potions for the player, casting art, spell lights and sounds | Dual casting, effect shaders and hit art, art on the hand nodes, ragdoll pushes, saved summons (#197) |
 | Progression | Skill experience from use, character levels and the level-up menu, perk trees in the skills menu, encounter zones and leveled lists at the player's level, saved | Trainers, leveled spells, leveled actor difficulty, zone resets, the 3D constellation (#200) |
 | Dialogue | Topics, responses, voice lines, the dialogue menu | Lip sync, ambient lines, service topics (#120) |
 

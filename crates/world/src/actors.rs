@@ -409,6 +409,10 @@ pub struct ProjectileInfo {
     pub collision_radius: f32,
     /// Seconds (0: none of its own).
     pub lifetime: f32,
+    /// A cone's spread (`DATA` offset 68).
+    pub cone_spread: f32,
+    /// The `LIGH` it carries.
+    pub light: Option<GlobalFormId>,
 }
 
 /// An `HDPT`, reduced.
@@ -1254,6 +1258,8 @@ pub struct ActorInstance {
     pub appearance: Arc<Appearance>,
     pub transform: crate::scene::Transform,
     pub flags: crate::scene::RefFlags,
+    /// `XRGD`: the pose a corpse placed dead lies in (empty: none).
+    pub ragdoll: Arc<[sky_records::world::RagdollBone]>,
 }
 
 impl World<'_> {
@@ -1576,6 +1582,8 @@ impl World<'_> {
                         range: d.range,
                         collision_radius: d.collision_radius,
                         lifetime: d.lifetime,
+                        cone_spread: d.cone_spread,
+                        light: resolve(d.light),
                     })
                 }
                 b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),

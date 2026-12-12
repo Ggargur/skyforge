@@ -362,12 +362,15 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         next_sound_instance,
         sound_waiting,
         sound_plays,
+        anim_waiting,
         timers,
         clock_real,
         clock_game,
         actors,
         actor_values,
         combat_targets,
+        protected,
+        stats,
         reactions,
         essential,
         packages,
@@ -386,6 +389,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         inventories,
         items,
         magic,
+        shouts,
         crime,
         barter,
         progression,
@@ -440,6 +444,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     );
     list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
     list("sound_plays", sound_plays, &b.sound_plays, &mut o);
+    list("anim_waiting", anim_waiting, &b.anim_waiting, &mut o);
     list("timers", timers, &b.timers, &mut o);
     one("clock_real", clock_real, &b.clock_real, &mut o);
     one("clock_game", clock_game, &b.clock_game, &mut o);
@@ -448,6 +453,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("combat_targets", combat_targets, &b.combat_targets, &mut o);
     list("reactions", reactions, &b.reactions, &mut o);
     list("essential", essential, &b.essential, &mut o);
+    list("protected", protected, &b.protected, &mut o);
+    list("stats", stats, &b.stats, &mut o);
     list("packages", packages, &b.packages, &mut o);
     list("evaluate", evaluate, &b.evaluate, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);
@@ -474,6 +481,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("inventories", inventories, &b.inventories, &mut o);
     one("items", items, &b.items, &mut o);
     one("magic", magic, &b.magic, &mut o);
+    one("shouts", shouts, &b.shouts, &mut o);
     one("crime", crime, &b.crime, &mut o);
     one("barter", barter, &b.barter, &mut o);
     one("progression", progression, &b.progression, &mut o);

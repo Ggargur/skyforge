@@ -162,7 +162,15 @@ pub struct Player {
     capsule_key: Option<u64>,
     /// Passes through other characters' capsules (see [`Player::set_squeeze`]).
     squeeze: bool,
+    /// A push it slides with (game units per second, on the ground
+    /// plane), see [`Player::knock`].
+    knock: Vec2,
 }
+
+/// How fast a pushed character's slide slows on the ground (game units
+/// per second, each second). TODO(unverified): the original ragdolls a
+/// character pushed hard; this slide stands in for it.
+pub const KNOCK_FRICTION: f32 = 1200.0;
 
 impl Player {
     /// A player standing (or falling) with its feet at `feet`.
@@ -193,6 +201,7 @@ impl Player {
             grounded: false,
             capsule_key: None,
             squeeze: false,
+            knock: Vec2::ZERO,
         }
     }
 
@@ -249,6 +258,27 @@ impl Player {
         self.prev_feet = feet;
         self.vz = 0.0;
         self.grounded = false;
+        self.knock = Vec2::ZERO;
+    }
+
+    /// Pushes the character with `velocity` (game units per second): it
+    /// is thrown up by the upward part and slides along the ground with
+    /// the rest, slowing by [`KNOCK_FRICTION`] while it touches the
+    /// ground, on top of where it walks.
+    pub fn knock(&mut self, velocity: Vec3) {
+        if !velocity.is_finite() {
+            return;
+        }
+        self.knock += velocity.truncate();
+        if velocity.z > 0.0 {
+            self.vz = self.vz.max(to_havok(velocity.z));
+            self.grounded = false;
+        }
+    }
+
+    /// Whether a push still moves it.
+    pub fn knocked(&self) -> bool {
+        self.knock != Vec2::ZERO || (!self.grounded && self.vz > 0.0)
     }
 
     /// Holds the player where it is for a step (collision not resident):
@@ -288,12 +318,44 @@ impl Player {
         world.sense(PLAYER, &self.shape, c);
     }
 
+    /// Moves the capsule by `delta` (game units, horizontal) through
+    /// `world`, stopping at what it hits, without gravity or a jump: an
+    /// animation's root motion (a lunge) on top of the walk.
+    pub fn shove(&mut self, world: &mut CollisionWorld, delta: Vec3, dt: f32) {
+        let desired = Vector::new(to_havok(delta.x), to_havok(delta.y), 0.0);
+        if desired.length_squared() < 1e-12 {
+            return;
+        }
+        let mv = {
+            let queries = world.character_queries(self.capsule_key);
+            let pos = self.centre();
+            self.kcc
+                .move_shape(dt.max(1e-4), &queries, &*self.shape, &pos, desired, |_| {})
+        };
+        let before = self.feet;
+        self.feet = game_point(havok_point(self.feet) + mv.translation);
+        // Drawn interpolated between steps: the shove is not smeared.
+        self.prev_feet += self.feet - before;
+        if let Some(key) = self.capsule_key {
+            world.move_actor(key, self.feet);
+        }
+    }
+
     /// One fixed step of `dt` seconds through `world`: the player pushes
     /// the dynamic bodies it walks into.
     pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
         self.prev_feet = self.feet;
         let m = &self.cfg.movement;
-        let w = self.wish_velocity(input);
+        let w = self.wish_velocity(input) + self.knock;
+        if self.grounded && self.knock != Vec2::ZERO {
+            let speed = self.knock.length();
+            let slower = (speed - KNOCK_FRICTION * dt).max(0.0);
+            self.knock = if slower > 0.0 {
+                self.knock * (slower / speed)
+            } else {
+                Vec2::ZERO
+            };
+        }
         let wish = Vec2::new(to_havok(w.x), to_havok(w.y));
         if self.grounded && input.jump {
             self.vz = (2.0 * GRAVITY * to_havok(m.jump_height)).sqrt();
@@ -392,6 +454,26 @@ mod tests {
         assert!(p.grounded());
         assert!(lowest > -1.0, "sank to {lowest}");
         assert!(p.feet().z < 2.0, "rests on the floor: {}", p.feet().z);
+    }
+
+    #[test]
+    fn a_knock_slides_the_character_then_it_stops() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        assert!(p.grounded());
+        p.knock(Vec3::new(600.0, 0.0, 200.0));
+        assert!(p.knocked());
+        run(&mut p, &mut w, MoveInput::default(), 2.0);
+        assert!(!p.knocked(), "the slide ends");
+        let x = p.feet().x;
+        // Up for a moment, then 600 u/s slowing by 1200 a second: well
+        // over the 150 of the slide alone, under what it flew unslowed.
+        assert!(x > 150.0 && x < 600.0, "slid {x}");
+        assert!(p.grounded());
+        assert!(p.feet().z < 2.0);
     }
 
     #[test]
@@ -555,6 +637,37 @@ mod tests {
         }
         assert_eq!(p.feet(), Vec3::new(0.0, 0.0, 50.0));
         assert_eq!(p.feet_at(0.5), p.feet());
+    }
+
+    #[test]
+    fn a_shove_moves_the_capsule_until_it_hits_a_wall() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        // A wall 100 units ahead along +x.
+        w.insert_shape(
+            SharedShape::cuboid(0.5, 50.0, 50.0),
+            Vec3::new(100.0 + crate::units::to_game(0.5), 0.0, 0.0),
+        );
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        let start = p.feet();
+        let drawn = p.feet_at(0.0);
+        p.shove(&mut w, Vec3::new(40.0, 0.0, 0.0), STEP);
+        assert!(
+            ((p.feet() - start).truncate() - Vec2::new(40.0, 0.0)).length() < 1.0,
+            "{:?}",
+            p.feet() - start
+        );
+        assert!(
+            ((p.feet_at(0.0) - drawn) - (p.feet() - start)).length() < 1e-3,
+            "not smeared between steps"
+        );
+        for _ in 0..10 {
+            p.shove(&mut w, Vec3::new(40.0, 0.0, 0.0), STEP);
+        }
+        assert!(p.feet().x < 100.0, "through the wall: {:?}", p.feet());
+        assert!(p.feet().x > 60.0, "{:?}", p.feet());
     }
 
     /// Runs on a floor facing `facing`, wishing `wish`, for a second and
