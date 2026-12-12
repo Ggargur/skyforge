@@ -237,6 +237,10 @@ pub struct SkyState {
     pub sunlight: Rgb,
     /// Ambient cube: +X, -X, +Y, -Y, +Z, -Z.
     pub ambient_cube: [Rgb; 6],
+    /// Water multiplier (`NAM0` slot 14): multiplies the water's colours.
+    /// White when the weather has no such slot (files older than the
+    /// slot write fewer colours).
+    pub water_multiplier: Rgb,
     pub fog: Option<FogState>,
     pub clouds: Vec<CloudState>,
 }
@@ -313,6 +317,10 @@ pub fn sky_state(weather: &Weather, timing: &Timing, hour: f32) -> SkyState {
         stars: color(WeatherColor::Stars).map(|c| c * w.night),
         sunlight: color(WeatherColor::Sunlight),
         ambient_cube,
+        water_multiplier: weather
+            .colors
+            .get(WeatherColor::WaterMultiplier as usize)
+            .map_or([1.0; 3], |c| w.mix_colors(c)),
         fog,
         clouds,
     }
@@ -414,6 +422,7 @@ pub fn blend_sky(from: &SkyState, to: &SkyState, t: f32) -> SkyState {
         stars: rgb(from.stars, to.stars),
         sunlight: rgb(from.sunlight, to.sunlight),
         ambient_cube,
+        water_multiplier: rgb(from.water_multiplier, to.water_multiplier),
         fog,
         clouds,
     }
@@ -484,6 +493,7 @@ mod tests {
             stars: [v; 3],
             sunlight: [v, 0.0, 1.0],
             ambient_cube: [[v; 3]; 6],
+            water_multiplier: [v; 3],
             fog,
             clouds,
         }
@@ -709,6 +719,31 @@ mod tests {
         let night = sky_state(&w, &t, 0.0);
         assert_eq!(night.sky_upper, [0.0; 3]);
         assert!(close(day.stars[0], 0.0));
+    }
+
+    #[test]
+    fn the_water_multiplier_follows_the_hour_and_defaults_to_white() {
+        let mut w = weather();
+        // SkyrimClear: sunrise, day, sunset, night.
+        w.colors[WeatherColor::WaterMultiplier as usize] = [
+            [137, 171, 165, 0],
+            [175, 237, 214, 0],
+            [78, 105, 114, 0],
+            [31, 63, 75, 0],
+        ];
+        let t = Timing::default();
+        let day = sky_state(&w, &t, 12.0).water_multiplier;
+        assert!(close(day[0], 175.0 / 255.0) && close(day[2], 214.0 / 255.0));
+        let night = sky_state(&w, &t, 0.0).water_multiplier;
+        assert!(close(night[1], 63.0 / 255.0));
+        let from = sky_state(&w, &t, 12.0);
+        let to = sky_state(&w, &t, 0.0);
+        let half = blend_sky(&from, &to, 0.5).water_multiplier;
+        assert!(close(half[0], (175.0 + 31.0) / 2.0 / 255.0));
+        // A weather written before the slot existed leaves the water as
+        // authored.
+        w.colors.truncate(WeatherColor::WaterMultiplier as usize);
+        assert_eq!(sky_state(&w, &t, 12.0).water_multiplier, [1.0; 3]);
     }
 
     #[test]
