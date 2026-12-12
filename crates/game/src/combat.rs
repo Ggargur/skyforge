@@ -1500,9 +1500,11 @@ impl Combat {
     pub fn crime_settled(&mut self, rt: &mut Runtime, faction: GlobalFormId) {
         let player = rt.player();
         for (&id, f) in &mut self.fighters {
-            if f.target == Some(player) && rt.actor_crime_faction(id) == Some(faction) {
+            let fights = f.target == Some(player) || f.resume == Some(player);
+            if fights && rt.actor_crime_faction(id) == Some(faction) {
                 f.target = None;
                 f.synced = None;
+                f.resume = None;
                 rt.set_combat_target(id, None);
             }
         }
@@ -1578,8 +1580,11 @@ impl Combat {
         self.unreported.clear();
         self.spells.clear();
         // Whoever was casting starts over: its cast is not saved. What
-        // anyone had detected is sensed again.
+        // anyone had detected is sensed again. A foe kept for when one
+        // gets up from bleeding out is the old game's: the save says
+        // whom it fights.
         for f in self.fighters.values_mut() {
+            f.resume = None;
             if matches!(f.phase, Phase::Casting | Phase::Paired) {
                 f.enter(Phase::Ready);
             }
