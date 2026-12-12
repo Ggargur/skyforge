@@ -967,12 +967,7 @@ impl Scene {
         match &self.view_model {
             Some((skinned, statics)) => {
                 let s = &self.actor_skinned;
-                let world: Vec<SkinnedItem> = s[..skinned.start]
-                    .iter()
-                    .chain(&s[skinned.end..])
-                    .cloned()
-                    .collect();
-                plan.add_skinned(&world, eye);
+                plan.add_skinned(s[..skinned.start].iter().chain(&s[skinned.end..]), eye);
                 plan.add_view_model(
                     &self.actor_static[statics.clone()],
                     &s[skinned.clone()],

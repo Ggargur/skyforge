@@ -1068,7 +1068,8 @@ impl AiDriver {
     /// The player (`player`, its reference) at `from` takes a marker of
     /// the furniture `furniture` ([`crate::player_furniture`]): the
     /// nearest free one, reserved for it; its graph is told the idles
-    /// the idle tree picks for it. `None`: no marker to take.
+    /// the idle tree picks for it. `None`: no marker to take, or the one
+    /// to take is out of [`crate::player_furniture::SEAT_REACH`].
     pub fn player_take_seat(
         &mut self,
         player: GlobalFormId,
@@ -1086,6 +1087,9 @@ impl AiDriver {
             .is_none_or(|u| u == player)
         })?;
         let seat = PlayerSeat::of(f, index)?;
+        if !crate::player_furniture::within_reach(seat.marker.at, from) {
+            return None;
+        }
         let ask = FurnitureAsk {
             actor: player,
             furniture,
@@ -1124,9 +1128,14 @@ impl AiDriver {
     pub fn nearest_chair(&self, player: GlobalFormId, from: Vec3) -> Option<GlobalFormId> {
         self.ai
             .furniture
-            .nearest_free(player, from, 2048.0, from, None, |_, m| {
-                m.kind == MarkerUse::Sit
-            })
+            .nearest_free(
+                player,
+                from,
+                crate::player_furniture::SEAT_REACH,
+                from,
+                None,
+                |_, m| m.kind == MarkerUse::Sit,
+            )
             .map(|s| s.furniture)
     }
 

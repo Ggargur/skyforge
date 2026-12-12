@@ -342,3 +342,104 @@ fn the_camera_settings_are_read() {
     println!("{s:?}");
     assert!(s.max_distance >= s.min_distance);
 }
+
+/// The vanilla first person idles hold the hands where the view model's
+/// frustum (`fDefault1stPersonFOV`, a 16:9 screen) shows them, looking
+/// level: the fists and the spell hands on screen, the one-handed idle's
+/// grip at the bottom edge. The camera node is not animated by them, and
+/// sits on the look node the graph's pitch twist turns
+/// (`LookNodeRotateModifierFixed`), so the arms keep these places at any
+/// pitch.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_vanilla_idles_hold_the_hands_in_view() {
+    use glam::{Mat4, Quat, Vec3};
+    let Some(dir) = data() else { return };
+    let v = vfs(&dir);
+    let rig = v
+        .read("meshes/actors/character/_1stperson/characterassets/skeletonfirst.hkx")
+        .expect("the first person rig");
+    let pf = sky_hkx::Packfile::parse(&rig).expect("rig packfile");
+    let skeleton = sky_hkx::AnimationContainer::read(&pf)
+        .expect("rig")
+        .skeletons
+        .remove(0);
+    let bone = |name: &str| {
+        skeleton
+            .bones
+            .iter()
+            .position(|b| b.name.eq_ignore_ascii_case(name))
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    let (look, camera) = (bone("NPC LookNode [Look]"), bone("Camera1st [Cam1]"));
+    let (right, left) = (bone("NPC R Hand [RHnd]"), bone("NPC L Hand [LHnd]"));
+    let half = sky_game::view::vertical_fov(sky_game::view::DEFAULT_VIEW_MODEL_FOV) * 0.5;
+    let (tan_v, tan_h) = (half.tan(), half.tan() * 16.0 / 9.0);
+    // Where on the screen (-1..1 each way) a point in front of the camera
+    // node lands, looking level along +y.
+    let screen = |p: Vec3, cam: Vec3| {
+        let d = p - cam;
+        (d.x / d.y / tan_h, d.z / d.y / tan_v, d.y)
+    };
+    for (clip, hands) in [
+        ("h2h_idle", [true, true]),
+        ("mlh_idle", [false, true]),
+        ("mrh_idle", [true, false]),
+        ("1hm_idle", [false, false]),
+    ] {
+        let path = format!("meshes/actors/character/_1stperson/animations/{clip}.hkx");
+        let bytes = v.read(&path).expect("clip");
+        let pf = sky_hkx::Packfile::parse(&bytes).expect("clip packfile");
+        let c = sky_hkx::AnimationContainer::read(&pf).expect("clip");
+        let (mut tracks, mut pose) = (Vec::new(), Vec::new());
+        skeleton.pose(
+            &c.animations[0],
+            &c.bindings[0],
+            0.0,
+            &mut tracks,
+            &mut pose,
+        );
+        let mut model = vec![Mat4::IDENTITY; pose.len()];
+        for (i, q) in pose.iter().enumerate() {
+            let local = Mat4::from_scale_rotation_translation(
+                Vec3::from(q.scale),
+                Quat::from_array(q.rotation),
+                Vec3::from(q.translation),
+            );
+            model[i] = match skeleton.bones[i].parent {
+                Some(p) => model[p] * local,
+                None => local,
+            };
+        }
+        let at = |b: usize| model[b].w_axis.truncate();
+        let cam = at(camera);
+        assert!(
+            cam.distance(Vec3::new(0.0, 0.0, 120.5)) < 0.1,
+            "{clip}: {cam}"
+        );
+        assert!(
+            at(look).distance(cam) < 0.1,
+            "{clip}: the look node is on the camera"
+        );
+        let r = screen(at(right), cam);
+        let l = screen(at(left), cam);
+        println!(
+            "{clip}: right hand {} -> {r:.2?}, left hand {} -> {l:.2?}",
+            at(right),
+            at(left)
+        );
+        for (shown, (x, y, depth), what) in [(hands[0], r, "right"), (hands[1], l, "left")] {
+            if shown {
+                assert!(
+                    depth > 0.0 && x.abs() < 1.0 && (-1.0..0.0).contains(&y),
+                    "{clip}: the {what} hand is off screen: {x} {y}"
+                );
+            }
+        }
+        if clip == "1hm_idle" {
+            let grip = screen(at(bone("Weapon")), cam);
+            println!("{clip}: grip -> {grip:.2?}");
+            assert!((-1.2..-0.9).contains(&grip.1), "{clip}: grip {grip:?}");
+        }
+    }
+}

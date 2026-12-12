@@ -254,7 +254,11 @@ impl FramePlan {
 
     /// Adds skinned draws (see [`FramePlan::skinned`]) for a camera at
     /// `eye`; items with nothing visible are dropped.
-    pub fn add_skinned(&mut self, items: &[SkinnedItem], eye: Vec3) {
+    pub fn add_skinned<'a, I>(&mut self, items: I, eye: Vec3)
+    where
+        I: IntoIterator<Item = &'a SkinnedItem>,
+        I::IntoIter: Clone,
+    {
         let batches = self.skinned_batches(items, eye);
         self.skinned.extend(batches);
     }
@@ -276,12 +280,16 @@ impl FramePlan {
         self.view_model.skinned = self.skinned_batches(skinned, eye);
     }
 
-    fn skinned_batches(&mut self, items: &[SkinnedItem], eye: Vec3) -> Vec<SkinnedBatch> {
+    fn skinned_batches<'a, I>(&mut self, items: I, eye: Vec3) -> Vec<SkinnedBatch>
+    where
+        I: IntoIterator<Item = &'a SkinnedItem>,
+        I::IntoIter: Clone,
+    {
+        let items = items.into_iter();
         let mut out = Vec::new();
-        let mut opaque: Vec<&SkinnedItem> = items.iter().filter(|d| !d.blended).collect();
+        let mut opaque: Vec<&SkinnedItem> = items.clone().filter(|d| !d.blended).collect();
         opaque.sort_by_key(|d| (d.material, d.mesh));
         let mut blended: Vec<(f32, &SkinnedItem)> = items
-            .iter()
             .filter(|d| d.blended)
             .map(|d| (d.center.distance_squared(eye), d))
             .collect();

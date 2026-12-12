@@ -177,12 +177,34 @@ first-person model is missing from the archives
 it: the first person project (`_1stperson/firstperson.hkx`) with
 `i1stPerson` 1, told the same frames and acts as the third-person graph
 (`PlayerGraph::first_person`). Only the third-person graph's events go to
-scripts and only its root motion moves the player. The view model is
-placed with the skeleton's `Camera1st [Cam1]` node (as posed) on the eye,
-turned with the camera's yaw and pitch. The renderer draws it after the
-world in its own pass over a cleared depth buffer, with its own field of
-view, `fDefault1stPersonFOV` (80 by default, read as the horizontal
-angle at 4:3): it never goes into a wall.
+scripts and only its root motion moves the player. The second graph is
+made once its project has loaded on a worker: it starts from the graph's
+initial state and catches up with what each frame says (a weapon drawn),
+but a one-shot act sent before it exists (a shout, a swing under way) is
+not played on it. The view model is placed with the skeleton's
+`Camera1st [Cam1]` node (as posed) on the eye, turned with the camera's
+yaw and pitch. The renderer draws it after the world in its own pass over
+a cleared depth buffer, with its own field of view,
+`fDefault1stPersonFOV` (80 by default, read as the horizontal angle at
+4:3): it never goes into a wall.
+
+The pitch is the first person graph's own: `0_master.hkx` runs, while
+`IsFirstPerson`, a `hkbTwistModifier` (`LookNodeRotateModifierFixed`)
+that turns the `NPC LookNode [Look]` bone about model X by the
+`PitchOffset` variable (enabled by `m_bEnablePitchTwistModifier`, 1). In
+the vanilla skeleton every bone hangs from the look node, and the look
+node and the camera node are both at (0, 0, 120.5); no clip animates
+either. Turning the whole skeleton about the camera node is that twist,
+so the arms stay where the clips put them on the screen whatever the
+pitch. Looking level, the clips put the fists (`h2h_idle`) and the spell
+hands (`mlh_idle`, `mrh_idle`) 20 to 28 degrees under the view, in the
+lower half of the screen. The one-handed idle (`1hm_idle`) holds its grip
+34 degrees under it, at the bottom edge: the blade rises into the frame
+and the hand is mostly below it (`first_person_real` measures these).
+The graph's other first person twist, `1stPRotTwistModifier` (`NPC
+Rotate` about Z by up to `RotMax` 5 when moving sideways,
+`sind(Direction * 360) * RotMax * clamp(Speed, 0, 1)`, damped), is not
+run.
 
 **Third person** (F, the wheel, or `--third-person`, `--camera-zoom`).
 The body is drawn where the player stands, facing where the camera faces,
@@ -201,8 +223,10 @@ not move with the view camera. Both graphs run whatever the view.
 Unverified: which slots fall back to the third-person model in first
 person; the settings' defaults when the load order sets none (the
 community's `Skyrim.ini` values); the pivot height; a ray where the game
-may sweep a sphere; the camera node at rest (the game follows the
-animated one); `i1stPerson` stays 0 on the third-person graph.
+may sweep a sphere; that the game sets `PitchOffset` to the whole
+camera pitch (no graph expression sets it); that the game places the view
+model by the camera node as posed (the vanilla clips leave it at rest, so
+the two agree); `i1stPerson` stays 0 on the third-person graph.
 
 ### The player's furniture
 
@@ -217,6 +241,12 @@ ends. The graph's clip events reach the scripts, so a woodchopping
 block's `ResourceFurnitureScript` gives firewood on the chopping clip's
 `AddToInventory`. `--sit <formid>` takes a furniture's marker at the
 start.
+
+Closing a crafting station's menu gets the player up (the exit plays).
+Loading a save, going through a door, a scripted move and dying all
+forget the furniture: the marker is released, a pending request dropped,
+and the player is no longer held on it. A marker more than 2048 units from
+the player (`SEAT_REACH`) is never taken.
 
 Unverified: the game walks the player to the entry point and plays the
 enter from there; here the player goes onto the marker and the enter clip

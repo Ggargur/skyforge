@@ -267,6 +267,11 @@ impl PlayerGraph {
     }
 
     /// The first person graph (the view model's): `i1stPerson` 1.
+    ///
+    /// The host makes it once its project has loaded on a worker, so it
+    /// starts from the graph's initial state: it catches up with what
+    /// each frame says (a weapon drawn), but a one-shot act sent before
+    /// it exists (a shout, a swing under way) is not played on it.
     pub fn first_person(project: Arc<Project>) -> PlayerGraph {
         let mut g = PlayerGraph::new(project);
         g.animator.set_variable("i1stPerson", 1.0);

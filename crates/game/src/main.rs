@@ -918,14 +918,9 @@ struct App {
     /// A workbench the player activated (or `--craft`): its crafting
     /// menu opens.
     bench_activation: Option<GlobalFormId>,
-    /// Furniture the player activated, to take a marker of
-    /// ([`sky_game::player_furniture`]), and the frames left to wait for
-    /// its cell's furniture to be read.
-    sit_request: Option<(GlobalFormId, u32)>,
-    /// The marker the player is on.
-    seated: Option<sky_game::player_furniture::PlayerSeat>,
-    /// Getting up: the player is held until the exit clip ends.
-    getting_up: bool,
+    /// The furniture the player asked for, is on or gets up from
+    /// ([`sky_game::player_furniture`]).
+    furniture: sky_game::player_furniture::PlayerFurniture,
     /// The bench whose crafting menu is open
     /// ([`sky_game::crafting_menu`]).
     crafting: Option<sky_game::crafting_menu::CraftingSession>,
@@ -1283,6 +1278,7 @@ impl App {
     /// moves the camera).
     fn arrive(&mut self, a: Arrival) {
         let autosave = self.saves.flow.arrived();
+        self.forget_furniture();
         self.camera.position = a.spawn.position;
         self.camera.yaw = a.spawn.yaw;
         if let Some(rig) = self.rig.as_mut()
@@ -1824,7 +1820,7 @@ impl App {
         }
         let walking = rig.mode() == Mode::Walk;
         // On furniture: on its marker, facing its heading.
-        let (feet, yaw) = match self.seated {
+        let (feet, yaw) = match self.furniture.seated {
             Some(s) => (s.marker.at, s.marker.yaw),
             None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
         };
@@ -1833,7 +1829,13 @@ impl App {
             _ => 0.0,
         };
         let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
-        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| ai.driver.combat.player_casting(h).is_some());
+        // A spell in a hand (equipped, or being cast) raises the magic
+        // hands, not the fists.
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| {
+            ai.driver.combat.player_casting(h).is_some()
+                || rt.is_some_and(|rt| rt.equipped_spell(me, h).is_some())
+        });
         let frame = PlayerFrame {
             feet,
             yaw,
@@ -1844,7 +1846,7 @@ impl App {
             drawn: self
                 .player_drawn
                 .then(|| hands(gear.as_ref(), ranged, spells)),
-            pose: self.seated.map(|s| s.pose),
+            pose: self.furniture.seated.map(|s| s.pose),
         };
         let step = ai
             .driver
@@ -1859,7 +1861,7 @@ impl App {
         let drawn_hand = self.player_drawn.then_some(u8::from(ranged));
         // Third person: the body where the player stands.
         // On furniture the body is shown whatever the view.
-        let third = self.view.third_person || self.seated.is_some() || self.getting_up;
+        let third = self.view.third_person || self.furniture.busy();
         let show = third && walking && ai.driver.player_graph().is_some();
         if show {
             let place = |scale: f32| sky_game::ai::actor_matrix(feet, yaw, scale);
@@ -2262,6 +2264,9 @@ impl App {
                 } else {
                     eprintln!("the player is dead in the loaded save; it stays dead");
                 }
+                // A body leaves its chair.
+                self.furniture.forget();
+                ai.driver.player_leave_seat(me);
                 self.input = MoveInput::default();
                 self.acts.clear();
             }
@@ -2873,7 +2878,7 @@ impl App {
                         // keywords pick the recipes).
                         DefaultAction::UseFurniture => {
                             self.bench_activation = Some(a.target);
-                            self.sit_request = Some((a.target, SIT_WAIT));
+                            self.furniture.sit_request = Some((a.target, SIT_WAIT));
                         }
                         _ => {}
                     }
@@ -3108,8 +3113,8 @@ impl App {
         // Furniture: onto a marker when asked, held there until the
         // player moves, then until the exit clip ends.
         let moving = input.wish.length_squared() > 0.0;
-        if let Some((target, wait)) = self.sit_request.take()
-            && self.seated.is_none()
+        if let Some((target, wait)) = self.furniture.sit_request.take()
+            && self.furniture.seated.is_none()
             && let Some(ai) = self.ai.as_mut()
         {
             let me = GlobalFormId::new(0, sky_game::player_body::PLAYER_REF);
@@ -3125,29 +3130,31 @@ impl App {
                         "furniture {:08x}: the player takes marker {} ({:?})",
                         target.0, seat.seat.marker, seat.pose
                     );
-                    self.seated = Some(seat);
-                    self.getting_up = false;
+                    self.furniture.seated = Some(seat);
+                    self.furniture.getting_up = false;
                 }
-                None if wait > 0 => self.sit_request = Some((target, wait - 1)),
+                None if wait > 0 => self.furniture.sit_request = Some((target, wait - 1)),
                 None => eprintln!("furniture {:08x}: no free marker", target.0),
             }
         }
         // Seated: activating gets up (and activates nothing).
-        let activate = self.seated.is_some() && self.activate.take().is_some();
-        if self.seated.is_some() && sky_game::player_furniture::wants_up(moving, jump, activate) {
+        let activate = self.furniture.seated.is_some() && self.activate.take().is_some();
+        if self.furniture.seated.is_some()
+            && sky_game::player_furniture::wants_up(moving, jump, activate)
+        {
             self.stand_up();
         }
         let rig = match self.rig.as_mut() {
             Some(r) => r,
             None => return,
         };
-        if let Some(seat) = self.seated {
+        if let Some(seat) = self.furniture.seated {
             input = sky_physics::MoveInput::default();
             if rig.player().feet().distance(seat.marker.at) > 1.0 {
                 rig.hold_at(seat.marker.at);
             }
         }
-        if self.getting_up {
+        if self.furniture.getting_up {
             let busy = self
                 .ai
                 .as_ref()
@@ -3156,7 +3163,7 @@ impl App {
             if busy {
                 input = sky_physics::MoveInput::default();
             } else {
-                self.getting_up = false;
+                self.furniture.getting_up = false;
             }
         }
         // A killmove's victim stands where the pair puts it, facing its
@@ -3175,14 +3182,30 @@ impl App {
 
     /// The player gets up from the furniture it is on.
     fn stand_up(&mut self) {
-        let Some(seat) = self.seated.take() else {
+        let Some(seat) = self.furniture.seated.take() else {
             return;
         };
         eprintln!(
             "furniture {:08x}: the player gets up",
             seat.seat.furniture.0
         );
-        self.getting_up = true;
+        self.furniture.getting_up = true;
+        if let Some(ai) = self.ai.as_mut() {
+            ai.driver
+                .player_leave_seat(GlobalFormId::new(0, sky_game::player_body::PLAYER_REF));
+        }
+    }
+
+    /// The player was moved off its furniture (a load, a door, a scripted
+    /// move) or died: no seat held, no request pending, nothing held in
+    /// place.
+    fn forget_furniture(&mut self) {
+        if let Some(seat) = self.furniture.forget() {
+            eprintln!(
+                "furniture {:08x}: the player is moved off it",
+                seat.furniture.0
+            );
+        }
         if let Some(ai) = self.ai.as_mut() {
             ai.driver
                 .player_leave_seat(GlobalFormId::new(0, sky_game::player_body::PLAYER_REF));
@@ -3405,7 +3428,7 @@ impl App {
         // stays where it is.
         let view_camera = match self.rig.as_ref() {
             Some(rig)
-                if (self.view.third_person || self.seated.is_some() || self.getting_up)
+                if (self.view.third_person || self.furniture.busy())
                     && rig.mode() == Mode::Walk =>
             {
                 let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.world_ray(from, dir, max);
@@ -4180,6 +4203,9 @@ impl App {
         if closed {
             eprintln!("crafting: closed");
             self.crafting = None;
+            // Leaving the menu leaves the bench: the exit plays.
+            self.furniture.sit_request = None;
+            self.stand_up();
         }
     }
 
@@ -4739,6 +4765,8 @@ impl App {
         self.close_book();
         self.lock_activation = None;
         self.bench_activation = None;
+        // The furniture too: the player is not on the old game's chair.
+        self.forget_furniture();
         if self.crafting.take().is_some()
             && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
         {
@@ -5340,11 +5368,12 @@ fn main() -> Result<()> {
         bench_activation: args
             .craft
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        sit_request: args
-            .sit
-            .map(|id| (GlobalFormId::new(id >> 24, id & 0x00FF_FFFF), SIT_WAIT_FLAG)),
-        seated: None,
-        getting_up: false,
+        furniture: sky_game::player_furniture::PlayerFurniture {
+            sit_request: args
+                .sit
+                .map(|id| (GlobalFormId::new(id >> 24, id & 0x00FF_FFFF), SIT_WAIT_FLAG)),
+            ..Default::default()
+        },
         crafting: None,
         craft_texts: None,
         craft_flag: args.craft.is_some(),

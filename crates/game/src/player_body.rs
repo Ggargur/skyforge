@@ -36,7 +36,19 @@ pub const CAMERA_NODE: &str = "camera1st [cam1]";
 
 /// Where the view model is drawn: its skeleton turned to the eye's yaw
 /// and pitched with it about its camera node, which sits `camera` (the
-/// node's rest position, model space) on the eye.
+/// node's position, model space) on the eye.
+///
+/// This is the first person graph's own pitch: its
+/// `LookNodeRotateModifierFixed` (a `hkbTwistModifier` on the
+/// `NPC LookNode [Look]` bone, about model X, additive, fed by the
+/// `PitchOffset` variable the game sets) turns everything under the look
+/// node, and the vanilla skeleton puts the look node on `Camera1st [Cam1]`
+/// (both at (0, 0, 120.5), neither animated by the clips). Turning the
+/// whole skeleton about the camera node is that twist: the arms keep
+/// their place on the screen at any pitch, where the clips put them.
+///
+/// Unverified: that the game sets `PitchOffset` to the camera's pitch,
+/// all of it (no graph expression sets it).
 pub fn view_model_matrix(eye: Vec3, yaw: f32, pitch: f32, camera: Vec3) -> Mat4 {
     crate::ai::actor_matrix(eye, yaw, 1.0)
         * Mat4::from_rotation_x(pitch)
@@ -176,6 +188,61 @@ mod tests {
             .forward();
             assert!(f.distance(want) < 1e-4, "{yaw} {pitch}: {f} {want}");
         }
+    }
+
+    /// Where the vanilla first person clips hold the hands at their first
+    /// frame (`_1stperson/skeletonfirst.hkx` model space; the camera node
+    /// at (0, 0, 120.5)): `h2h_idle` (fists), `mlh_idle` (a spell in the
+    /// left hand), `mrh_idle` (in the right), as `first_person_real`
+    /// measures them.
+    const VANILLA_HANDS: [(&str, Vec3); 6] = [
+        ("h2h_idle right", Vec3::new(19.1, 29.6, 108.6)),
+        ("h2h_idle left", Vec3::new(-18.1, 29.8, 112.9)),
+        ("mlh_idle left", Vec3::new(-20.0, 31.7, 104.4)),
+        ("mlh_idle right", Vec3::new(17.9, 30.4, 104.6)),
+        ("mrh_idle right", Vec3::new(18.0, 30.4, 104.1)),
+        ("mrh_idle left", Vec3::new(-20.0, 31.7, 104.4)),
+    ];
+
+    /// Where `p` (view model space) lands on a 16:9 screen in normalized
+    /// device coordinates, the view model drawn as the renderer draws it
+    /// (its own field of view, [`crate::view::DEFAULT_VIEW_MODEL_FOV`]).
+    fn on_screen(eye: Vec3, yaw: f32, pitch: f32, camera: Vec3, p: Vec3) -> Vec3 {
+        let cam = FlyCamera {
+            position: eye,
+            yaw,
+            pitch,
+            fov_y: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
+            ..FlyCamera::default()
+        };
+        let world = view_model_matrix(eye, yaw, pitch, camera).transform_point3(p);
+        cam.view_projection(16.0 / 9.0).project_point3(world)
+    }
+
+    #[test]
+    fn the_hands_are_in_the_view_model_s_frustum_at_any_pitch() {
+        let camera = Vec3::new(0.0, 0.0, 120.5);
+        let eye = Vec3::new(-300.0, 800.0, 64.0);
+        for (yaw, pitch) in [(0.0, 0.0), (1.3, 0.0), (0.4, 1.2), (-2.5, -1.2)] {
+            for (what, hand) in VANILLA_HANDS {
+                let ndc = on_screen(eye, yaw, pitch, camera, hand);
+                assert!(
+                    ndc.x.abs() < 1.0 && ndc.y.abs() < 1.0 && ndc.z > 0.0,
+                    "{what} at yaw {yaw} pitch {pitch}: {ndc}"
+                );
+                // In the lower half, on its own side.
+                assert!(ndc.y < -0.2, "{what}: {ndc}");
+                assert_eq!(ndc.x > 0.0, hand.x > 0.0, "{what}: {ndc}");
+                // Pitch carries the arms with the view: the same spot on
+                // the screen whichever way the player looks.
+                let level = on_screen(eye, yaw, 0.0, camera, hand);
+                assert!(ndc.truncate().distance(level.truncate()) < 1e-3, "{what}");
+            }
+        }
+        // The one-handed idle holds the grip (the `weapon` node) at the
+        // bottom edge, the blade rising into the frame.
+        let grip = on_screen(eye, 0.0, 0.0, camera, Vec3::new(15.5, 27.6, 101.7));
+        assert!((-1.2..-0.9).contains(&grip.y), "{grip}");
     }
 
     #[test]
