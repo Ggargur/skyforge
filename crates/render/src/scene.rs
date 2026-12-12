@@ -1285,6 +1285,17 @@ impl Scene {
         })
     }
 
+    /// The node `name` (lowercase) of the actor `key` as last posed, in
+    /// the actor's own space (node → actor; its placement left out):
+    /// where the first person camera node is in the clip playing.
+    pub fn actor_node(&self, key: &str, name: &str) -> Option<Mat4> {
+        let a = self
+            .posed
+            .get(*self.posed_index.get(&normalize_path(key))?)?;
+        let i = *a.skeleton.index.get(name)?;
+        a.pose.get(i).copied()
+    }
+
     /// Cuts the head of the actor `key` off at its node `node`
     /// (lowercase): the actor's pose now is the severed head's from then
     /// on, moved by [`Scene::set_severed_head`]. Returns where the head
