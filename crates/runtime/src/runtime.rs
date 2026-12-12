@@ -797,9 +797,10 @@ impl Runtime {
                 if let Some(o) = st.magic.objects.get(&id).cloned() {
                     finishes.push((id, o));
                     st.magic.ended.push_back((id, now));
-                    // Its updates stop with it.
+                    // Its updates and animation events stop with it.
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.anim.drop_owner(h);
                 }
             }
             let mut drops = Vec::new();
@@ -808,6 +809,7 @@ impl Runtime {
                     st.magic.objects.remove(&id);
                     let h = effect_handle(id);
                     st.timers.retain(|t| t.handle != h);
+                    st.anim.drop_owner(h);
                     drops.push(h);
                 }
             }

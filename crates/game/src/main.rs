@@ -341,8 +341,10 @@ struct Args {
     /// attacks the player), meet (the player is put `--meet-distance`
     /// from it), torch (the L key), cast and release (the right hand's
     /// spell or the staff), castleft and releaseleft, spell (the next
-    /// one known), sneak (the left Ctrl key), or behind (the player is
-    /// put `--meet-distance` behind the nearest armed actor).
+    /// one known), sneak (the left Ctrl key), behind (the player is
+    /// put `--meet-distance` behind the nearest armed actor), ready (H),
+    /// walk (Caps Lock), forward and sprint (hold W, with Shift), stop
+    /// (let go of the movement keys), jump, or view (V).
     #[arg(long, value_parser = sky_game::player::parse_act)]
     act: Vec<(u64, sky_game::player::Act)>,
     /// How far from the actor `--act N:meet` puts the player, in units.

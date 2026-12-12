@@ -576,6 +576,11 @@ pub fn library() -> Vec<Script> {
             .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
             .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
             .func("", "Dispel", nat("None", &[]))
+            .func(
+                "",
+                "RegisterForAnimationEvent",
+                nat("Bool", &[("r", "ObjectReference"), ("e", "String")]),
+            )
             .func("", "GetBaseObject", nat("MagicEffect", &[]))
             .func("", "GetTargetActor", nat("Actor", &[]))
             .func("", "GetCasterActor", nat("Actor", &[])),

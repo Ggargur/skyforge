@@ -20,7 +20,7 @@
 //! generator, the sky's weather (current, outgoing, transition, override,
 //! time to the next change), open user logs, queued runtime commands, running stage
 //! fragments, queued player teleports, which scripts this runtime
-//! attached where, `PlayAndWait` stacks, dialogue (the responses
+//! attached where, `PlayAndWait` and `PlayAnimationAndWait` stacks, dialogue (the responses
 //! said and when, topics scripts added), inventories (the player's
 //! items and what it has equipped, items the game gave other references),
 //! and crime (the player's bounties, the crimes behind them with their
@@ -42,7 +42,8 @@
 //! and [`Runtime::take_open_changes`] so the host shows it as saved. A
 //! `PlayAndWait` plays its sound again from the start and returns when it
 //! ends; one whose play the snapshot lacks (a save from before plays were
-//! kept) returns true at the next [`Runtime::take_sound_requests`].
+//! kept) returns true at the next [`Runtime::take_sound_requests`]. A
+//! `PlayAnimationAndWait` returns false (the graphs start over).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -206,6 +207,8 @@ pub struct RuntimeSnapshot {
     /// What the waited-on instances play, by instance: a load plays them
     /// again (a save without them has each wait return at once).
     pub sound_plays: Vec<crate::sound::SoundPlay>,
+    /// `PlayAnimationAndWait` stacks: a load ends them with false.
+    pub anim_waiting: Vec<u64>,
     pub timers: Vec<TimerSnapshot>,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -406,9 +409,9 @@ impl Runtime {
             // Saved above (`changed_refs`).
             refs: _,
             globals,
-            // Animation event registrations are not saved; the host tells
-            // the graphs again after a load.
-            anim: _,
+            // Animation event registrations are not saved (the host tells
+            // the graphs again after a load); the waits are, to end them.
+            anim,
             // Debug output and diagnostics, not game state.
             messages: _,
             messages_dropped: _,
@@ -732,6 +735,7 @@ impl Runtime {
             next_sound_instance: *next_instance,
             sound_waiting,
             sound_plays,
+            anim_waiting: anim.waiting_stacks(),
             timers,
             clock_real: *clock_real,
             clock_game: *clock_game,
@@ -773,6 +777,12 @@ impl Runtime {
             vm: self.vm_mut().restore(&snap.vm),
             ..Default::default()
         };
+        // The graphs start over, so what a `PlayAnimationAndWait` waited
+        // for may never come: it returns false, as when its graph unloads.
+        for &s in &snap.anim_waiting {
+            self.vm_mut()
+                .resume(StackId(s), sky_papyrus::Value::Bool(false));
+        }
         self.attached = snap.attached.iter().cloned().collect();
         self.fragments = snap
             .fragments

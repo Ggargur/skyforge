@@ -13,8 +13,9 @@
 //!
 //! * sneaking: `iIsInSneak` 1 with `SneakStart`, 0 with `SneakStop`;
 //! * sprinting (moving, not sneaking): `SprintStart` / `SprintStop`;
-//! * the weapon out: `iRightHandType` / `iLeftHandType` (the `WEAP`
-//!   animation types; 9 a spell, 10 a shield), `bEquipOK` and
+//! * the weapon out: `iRightHandType` / `iLeftHandType` (the graph's
+//!   own numbering, not the `WEAP` animation types:
+//!   [`crate::player_body::graph_hand_type`]; 9 a spell, 10 a shield), `bEquipOK` and
 //!   `WeapEquip`; put away: `Unequip`;
 //! * jumping: `JumpStandingStart` standing, `JumpDirectionalStart`
 //!   moving; off a ledge without a jump `JumpFall`; landing `JumpLand`

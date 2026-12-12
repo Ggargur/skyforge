@@ -27,12 +27,24 @@
 //!   event and returns true once the graph raises the second (false when
 //!   the graph goes first).
 //! * `PlayIdle(akIdle)` sends the idle's event (`IDLE` `ENAM`).
+//! * An active effect's registrations end with the effect (its script
+//!   object goes with it).
+//! * The player's graph updates after the frame's scripts ran (the game
+//!   animates the player after the AI), so scripts get the player's
+//!   events, and a `PlayAnimationAndWait` on the player returns, one frame
+//!   after the graph raised them.
+//! * A load ends every `PlayAnimationAndWait` with false, as an unload of
+//!   the graph does: the graphs start over, so the awaited event may never
+//!   come (the save lists the waiting stacks; one from a save made before
+//!   they were listed stays suspended).
 //!
 //! Unverified: `PlayIdle` does not check the idle's conditions;
 //! `PlayAnimation` and `SendAnimationEvent` report success when the graph
 //! knows the event, not when a state takes it; registrations are not
 //! kept in saves (the host loads the graphs again, and scripts register
-//! again on load, as the vanilla ones do in `OnLoad`).
+//! again on load, as the vanilla ones do in `OnLoad`); only actors and the
+//! player get a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
+//! activator (a lever, a door, a trap) return false at once.
 //!
 //! [`Runtime::set_animation_graph`]: crate::Runtime::set_animation_graph
 //! [`Runtime::animation_events`]: crate::Runtime::animation_events
@@ -151,6 +163,20 @@ impl AnimEvents {
         true
     }
 
+    /// The `PlayAnimationAndWait` stacks, sorted (for a save).
+    pub(crate) fn waiting_stacks(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = self.waiting.iter().map(|(w, _)| w.stack.0).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Drops the registrations of `owner` (an active effect that ended:
+    /// its script object goes, so its registrations must not hold a slot
+    /// under [`MAX_ANIMATION_REGISTRATIONS`]).
+    pub(crate) fn drop_owner(&mut self, owner: Handle) {
+        self.registrations.retain(|r| r.owner != owner);
+    }
+
     /// Whether anything waits on the events of `sender`.
     pub(crate) fn wants(&self, sender: GlobalFormId) -> bool {
         self.registrations.iter().any(|r| r.sender == sender)
@@ -230,6 +256,13 @@ fn register(st: &mut State, c: &NativeCall<'_>) -> Res {
         return Ok(Value::Bool(false));
     };
     let event = string(c, 1);
+    // An effect that ended registers nothing (its registrations went with
+    // it, see `Runtime::sync_effects`).
+    if let crate::handle::Target::Effect(id) = crate::handle::handle_target(owner)
+        && st.magic.objects.get(&id).is_none_or(|o| o.ended.is_some())
+    {
+        return Ok(Value::Bool(false));
+    }
     let a = &mut st.anim;
     if !a.knows(sender, &event) {
         return Ok(Value::Bool(false));

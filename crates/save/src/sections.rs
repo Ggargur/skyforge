@@ -558,6 +558,8 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     });
     w.list(&s.loaded, |w, &id| w.form(id));
     w.list(&s.paused, |w, &h| w.handle(h));
+    // Appended: the `PlayAnimationAndWait` stacks.
+    w.list(&s.anim_waiting, |w, &st| w.u64(st));
 }
 
 pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<RuntimeSnapshot> {
@@ -768,6 +770,12 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
     })?;
     let loaded = r.list_some(|r| r.form())?;
     let paused = r.list_some(|r| r.handle())?;
+    // A save from before the waits were listed has none.
+    let anim_waiting = if r.at_end() {
+        Vec::new()
+    } else {
+        r.list(|r| r.u64())?
+    };
     Ok(RuntimeSnapshot {
         vm,
         attached,
@@ -787,6 +795,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         sound_waiting,
         // Section `SOND`.
         sound_plays: Vec::new(),
+        anim_waiting,
         timers,
         clock_real,
         clock_game,

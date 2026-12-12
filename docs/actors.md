@@ -121,7 +121,10 @@ the NPC's through the AI's capsule and the player's through the collision.
 The lunge is the clip's whole root motion: the one-handed forward power
 attack (`1hm_attackpowerfwd.hkx`) carries the player 485 units over its
 1.5 seconds, as its animation data says (unverified against the game,
-which may scale or cut it).
+which may scale or cut it). The lunge is added to the walk: a forward power
+attack made while running moves at run speed plus the clip's root motion,
+where the game lets the attack's animation drive the movement instead
+(#196).
 Walking and turning are not root-motion driven: the AI's speed moves the
 actor and the clip's pace is matched to it.
 
@@ -169,7 +172,7 @@ Havok bones drive the NIF nodes of the same name. Actors farther than 4096
 units from the camera keep their last pose, and only re-posed palette ranges
 are uploaded.
 
-Not done (#88, #189): the first person view (the `_1stperson` skeleton and
+Not done (#196): the first person view (the `_1stperson` skeleton and
 its arms; the renderer draws no first person body yet), root motion for
 locomotion and turns, graph modifiers (the damped variables such as
 `TurnDeltaDamped` stay at 0; `bAnimationDriven` is not followed), additive

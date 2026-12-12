@@ -229,3 +229,39 @@ fn play_animation_and_wait_returns_when_the_graph_raises_the_event() {
         Some(Value::Bool(false))
     ));
 }
+
+#[test]
+fn a_load_ends_a_play_animation_and_wait_with_false() {
+    let (mut rt, _log) = booted();
+    rt.set_animation_graph(gid(BOSS), graph(&["attackStart", "attackStop"]));
+    let id = rt.vm_mut().call_method(
+        obj(BOSS, "Actor"),
+        "PlayAnimationAndWait",
+        vec![Value::from("attackStart"), Value::from("attackStop")],
+    );
+    rt.run_ops(1_000_000);
+    let snap = rt.snapshot();
+    assert_eq!(snap.anim_waiting.len(), 1);
+    rt.restore(&snap);
+    // Nothing waits any more: the host's new graph starts over.
+    assert!(!rt.wants_animation_events(gid(BOSS)));
+    rt.run_ops(1_000_000);
+    assert!(matches!(
+        rt.vm_mut().take_result(id),
+        Some(Value::Bool(false))
+    ));
+    // The stack let go of its instance: the reference's scripts run again.
+    rt.set_animation_graph(gid(BOSS), graph(&["attackStart", "attackStop"]));
+    let again = rt.vm_mut().call_method(
+        obj(BOSS, "Actor"),
+        "PlayAnimationAndWait",
+        vec![Value::from("attackStart"), Value::from("attackStop")],
+    );
+    rt.run_ops(1_000_000);
+    rt.animation_events(gid(BOSS), ["attackStop"]);
+    rt.run_ops(1_000_000);
+    assert!(matches!(
+        rt.vm_mut().take_result(again),
+        Some(Value::Bool(true))
+    ));
+}
