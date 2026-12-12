@@ -220,16 +220,64 @@ pub struct FramePlan {
     /// Drawn after the opaque batches, before the blended ones: opaque
     /// shapes grouped by material, then blended ones far to near.
     pub skinned: Vec<SkinnedBatch>,
+    /// The first person view model ([`crate::ActorRecipe::view_model`]):
+    /// drawn last, after a depth clear, with the view model's camera.
+    /// Its instances follow the others' in [`FramePlan::instances`] and
+    /// [`FramePlan::skinned_instances`].
+    pub view_model: ViewModelPlan,
+}
+
+/// The view model's draws (see [`FramePlan::view_model`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ViewModelPlan {
+    pub opaque: Vec<Batch>,
+    pub skinned: Vec<SkinnedBatch>,
+    pub blended: Vec<Batch>,
+}
+
+impl ViewModelPlan {
+    pub fn is_empty(&self) -> bool {
+        self.opaque.is_empty() && self.skinned.is_empty() && self.blended.is_empty()
+    }
 }
 
 impl FramePlan {
     pub fn draw_count(&self) -> usize {
-        self.opaque.len() + self.blended.len() + self.skinned.len()
+        let v = &self.view_model;
+        self.opaque.len()
+            + self.blended.len()
+            + self.skinned.len()
+            + v.opaque.len()
+            + v.skinned.len()
+            + v.blended.len()
     }
 
     /// Adds skinned draws (see [`FramePlan::skinned`]) for a camera at
     /// `eye`; items with nothing visible are dropped.
     pub fn add_skinned(&mut self, items: &[SkinnedItem], eye: Vec3) {
+        let batches = self.skinned_batches(items, eye);
+        self.skinned.extend(batches);
+    }
+
+    /// Adds the view model's draws: its unskinned shapes (`items`, a
+    /// held weapon) and its skinned ones, for a camera at `eye`.
+    pub fn add_view_model(&mut self, items: &[DrawItem], skinned: &[SkinnedItem], eye: Vec3) {
+        let mut opaque: Vec<&DrawItem> = items.iter().filter(|d| !d.blended).collect();
+        opaque.sort_by_key(|d| (d.material, d.mesh));
+        let mut blended: Vec<(f32, &DrawItem)> = items
+            .iter()
+            .filter(|d| d.blended)
+            .map(|d| (d.center.distance_squared(eye), d))
+            .collect();
+        blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.view_model.opaque = push_runs(&mut self.instances, opaque.into_iter());
+        self.view_model.blended =
+            push_runs(&mut self.instances, blended.into_iter().map(|(_, d)| d));
+        self.view_model.skinned = self.skinned_batches(skinned, eye);
+    }
+
+    fn skinned_batches(&mut self, items: &[SkinnedItem], eye: Vec3) -> Vec<SkinnedBatch> {
+        let mut out = Vec::new();
         let mut opaque: Vec<&SkinnedItem> = items.iter().filter(|d| !d.blended).collect();
         opaque.sort_by_key(|d| (d.material, d.mesh));
         let mut blended: Vec<(f32, &SkinnedItem)> = items
@@ -253,13 +301,14 @@ impl FramePlan {
                 skin: d.tint.skin,
                 hair: d.tint.hair,
             });
-            self.skinned.push(SkinnedBatch {
+            out.push(SkinnedBatch {
                 mesh: d.mesh,
                 material: d.material,
                 instance,
                 ranges: d.ranges.clone(),
             });
         }
+        out
     }
 }
 
@@ -323,6 +372,41 @@ mod tests {
             no_sort: false,
             emittance: None,
         }
+    }
+
+    #[test]
+    fn the_view_model_is_planned_apart_after_the_world() {
+        let mut p = plan_frame(&[item(1, 0, 0.0, false)], Vec3::ZERO);
+        let skinned = SkinnedItem {
+            mesh: MeshId(3),
+            material: MaterialId(1),
+            transform: Mat4::IDENTITY,
+            palette: 0,
+            morph: 0.0,
+            tint: ActorTint::default(),
+            ranges: vec![0..3],
+            blended: false,
+            center: Vec3::ZERO,
+        };
+        p.add_skinned(std::slice::from_ref(&skinned), Vec3::ZERO);
+        assert!(p.view_model.is_empty());
+        p.add_view_model(
+            &[item(2, 0, 5.0, false), item(4, 0, 6.0, true)],
+            &[SkinnedItem {
+                mesh: MeshId(5),
+                ..skinned
+            }],
+            Vec3::ZERO,
+        );
+        assert_eq!(p.opaque.len(), 1, "the world's draws stay");
+        assert_eq!(p.skinned.len(), 1);
+        let v = &p.view_model;
+        assert_eq!(v.opaque[0].mesh, MeshId(2));
+        assert_eq!(v.blended[0].mesh, MeshId(4));
+        assert_eq!(v.skinned[0].mesh, MeshId(5));
+        assert_eq!(v.opaque[0].instances, 1..2, "after the world's instances");
+        assert_eq!(v.skinned[0].instance, 1);
+        assert_eq!(p.draw_count(), 5);
     }
 
     #[test]

@@ -616,6 +616,9 @@ pub struct Scene {
     /// Actors (by key) whose weapon is in hand.
     /// Actors holding a weapon, and which ([`crate::WeaponAttach::slot`]).
     weapons_drawn: HashMap<String, u8>,
+    /// The view model's draws in `actor_skinned` and `actor_static`
+    /// ([`ActorRecipe::view_model`]).
+    view_model: Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
 }
 
 impl Scene {
@@ -719,6 +722,7 @@ impl Scene {
             static_local: Vec::new(),
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
+            view_model: None,
         }
     }
 
@@ -960,7 +964,23 @@ impl Scene {
     /// batches of [`Scene::draw_items`] plus the skinned actor draws.
     pub fn frame_plan(&self, eye: Vec3) -> FramePlan {
         let mut plan = plan_frame(&self.draw_items(), eye);
-        plan.add_skinned(&self.actor_skinned, eye);
+        match &self.view_model {
+            Some((skinned, statics)) => {
+                let s = &self.actor_skinned;
+                let world: Vec<SkinnedItem> = s[..skinned.start]
+                    .iter()
+                    .chain(&s[skinned.end..])
+                    .cloned()
+                    .collect();
+                plan.add_skinned(&world, eye);
+                plan.add_view_model(
+                    &self.actor_static[statics.clone()],
+                    &s[skinned.clone()],
+                    eye,
+                );
+            }
+            None => plan.add_skinned(&self.actor_skinned, eye),
+        }
         plan
     }
 
@@ -1025,6 +1045,7 @@ impl Scene {
         let mut drawn = 0;
         let mut skinned_local = Vec::new();
         let mut static_local = Vec::new();
+        let mut view_model = None;
         for (key, xf, recipe) in &self.actors {
             let xf = &self.motion.get(key).map_or(*xf, |m| m.0);
             let lying = *xf * crate::actor::dead_pose();
@@ -1146,6 +1167,9 @@ impl Scene {
                 }
             }
             drawn += usize::from(any);
+            if recipe.view_model {
+                view_model = Some((skinned_start..skinned.len(), statics_start..statics.len()));
+            }
             if !bones.is_empty() || !head_bones.is_empty() {
                 let start = base as usize;
                 let head_start = base + bones.len() as u32;
@@ -1186,6 +1210,7 @@ impl Scene {
         self.stats.palette_build_us = t0.elapsed().as_micros() as u64;
         self.actor_skinned = skinned;
         self.actor_static = statics;
+        self.view_model = view_model;
         self.skinned_local = skinned_local;
         self.static_local = static_local;
         self.posed_index = posed
@@ -2038,7 +2063,14 @@ impl Scene {
                 });
             }
         }
-        out.extend_from_slice(&self.actor_static);
+        match &self.view_model {
+            // The view model's are drawn apart ([`Scene::frame_plan`]).
+            Some((_, statics)) => {
+                out.extend_from_slice(&self.actor_static[..statics.start]);
+                out.extend_from_slice(&self.actor_static[statics.end..]);
+            }
+            None => out.extend_from_slice(&self.actor_static),
+        }
         out
     }
 
