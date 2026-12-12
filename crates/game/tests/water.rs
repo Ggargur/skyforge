@@ -90,12 +90,8 @@ fn render_exterior_in(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32, weat
     let setup = open_worldspace(&data_dir(), None, None, "Tamriel", at).expect("open Tamriel");
     let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
-    if let Some(s) = setup
-        .mesh_water
-        .clone()
-        .filter(|_| std::env::var_os("NO_NIF_WATER").is_none())
-    {
-        scene.set_water_mesh_style(s);
+    if std::env::var_os("NO_NIF_WATER").is_none() {
+        sky_game::water::set_mesh_water(&mut scene, setup.mesh_water.clone(), &setup.water_types);
     }
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
     let mut stream = ExteriorStream::new(
@@ -305,12 +301,8 @@ fn renders_an_interior_with_water() {
     if std::env::var_os("NO_WATER").is_none() {
         scene.add_water(u64::MAX, water.clone());
     }
-    if let Some(s) = setup
-        .mesh_water
-        .clone()
-        .filter(|_| std::env::var_os("NO_NIF_WATER").is_none())
-    {
-        scene.set_water_mesh_style(s);
+    if std::env::var_os("NO_NIF_WATER").is_none() {
+        sky_game::water::set_mesh_water(&mut scene, setup.mesh_water.clone(), &setup.water_types);
     }
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
     let mut cam = FlyCamera {
@@ -586,4 +578,49 @@ fn probe_water_records() {
             w.colors.get(WeatherColor::WaterMultiplier as usize)
         );
     }
+}
+
+/// #110: the stream and pool activators outside Whiterun name their own
+/// water type (`ACTI` `WNAM`), and it is among the styles handed to the
+/// scene.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn water_activators_name_their_water_type() {
+    use sky_world::World;
+    let names = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ];
+    let world = World::open(data_dir(), &names).expect("world");
+    let ws = world.worldspace_id("Tamriel").expect("Tamriel");
+    let types = sky_game::water::water_types(&world);
+    let default = world.default_water().expect("DefaultWater");
+    let mut named = 0;
+    for (x, y) in [(3, -2), (3, -3), (0, -2), (7, -6)] {
+        let c = world.exterior(ws, x, y).expect("cell").expect("cell");
+        for i in c
+            .scene
+            .instances
+            .iter()
+            .filter(|i| i.model.contains("water/"))
+        {
+            println!("({x},{y}) {} {} {:?}", i.base_type, i.model, i.water_type);
+            if &i.base_type.0 != b"ACTI" {
+                continue;
+            }
+            let w = i.water_type.expect("a water activator names its type");
+            let style = types
+                .iter()
+                .find(|(id, _)| *id == w.0)
+                .map(|(_, s)| s.name.clone())
+                .expect("its style is listed");
+            println!("({x},{y}) {} -> {style}", i.model);
+            assert_ne!(w, default, "{}", i.model);
+            named += 1;
+        }
+    }
+    assert!(named >= 4, "{named} water activators");
 }

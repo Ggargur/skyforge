@@ -294,6 +294,7 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
             },
             emittance: None,
             alternate: None,
+            water: None,
         }),
         light: None,
         enable_parent: parent.map(gid),

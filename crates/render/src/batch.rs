@@ -31,6 +31,11 @@ pub struct Instance {
     /// the model draws some shapes with other texture sets. `None` (or no
     /// sets): the NIF's own.
     pub alternate: Option<std::sync::Arc<crate::alternate::AlternateTextures>>,
+    /// The water type (a caller-chosen id, e.g. the global FormID of a
+    /// water activator's `WNAM`) whose style ([`crate::Scene::set_water_type`])
+    /// the model's `BSWaterShaderProperty` shapes are drawn with. `None`
+    /// (or an id with no style): the scene's mesh water style.
+    pub water: Option<u64>,
 }
 
 impl Instance {
@@ -42,6 +47,7 @@ impl Instance {
             actor: None,
             emittance: None,
             alternate: None,
+            water: None,
         }
     }
 }
@@ -70,6 +76,9 @@ pub struct DrawItem {
     /// The instance's external emittance colour (gamma encoded, as
     /// stored), if it has one.
     pub emittance: Option<[f32; 3]>,
+    /// Water shapes: the renderer's slot of the instance's water style
+    /// (see [`Instance::water`]); `None` for the mesh water style.
+    pub water: Option<u32>,
 }
 
 /// Per-instance vertex data: the model matrix, column-major, and the
@@ -206,6 +215,9 @@ pub struct Batch {
     pub mesh: MeshId,
     pub material: MaterialId,
     pub instances: Range<u32>,
+    /// Water shapes: the water style slot of every instance of the batch
+    /// ([`DrawItem::water`]).
+    pub water: Option<u32>,
 }
 
 /// Everything to draw this frame.
@@ -266,7 +278,7 @@ impl FramePlan {
 /// Groups and orders draw items for a camera at `eye`.
 pub fn plan_frame(items: &[DrawItem], eye: Vec3) -> FramePlan {
     let mut opaque: Vec<&DrawItem> = items.iter().filter(|d| !d.blended).collect();
-    opaque.sort_by_key(|d| (d.material, d.mesh));
+    opaque.sort_by_key(|d| (d.material, d.mesh, d.water));
     let mut blended: Vec<(f32, &DrawItem)> = items
         .iter()
         .filter(|d| d.blended && !d.no_sort)
@@ -297,11 +309,14 @@ fn push_runs<'a>(
             emittance: d.emittance.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]),
         });
         match batches.last_mut() {
-            Some(b) if b.mesh == d.mesh && b.material == d.material => b.instances.end = i + 1,
+            Some(b) if b.mesh == d.mesh && b.material == d.material && b.water == d.water => {
+                b.instances.end = i + 1
+            }
             _ => batches.push(Batch {
                 mesh: d.mesh,
                 material: d.material,
                 instances: i..i + 1,
+                water: d.water,
             }),
         }
     }
@@ -322,7 +337,32 @@ mod tests {
             center: Vec3::new(x, 0.0, 0.0),
             no_sort: false,
             emittance: None,
+            water: None,
         }
+    }
+
+    /// #110: instances of one water mesh with different water types are
+    /// drawn as separate batches, each with its style.
+    #[test]
+    fn water_styles_split_batches() {
+        let with = |x: f32, w: Option<u32>| DrawItem {
+            water: w,
+            ..item(1, 0, x, false)
+        };
+        let items = [
+            with(0.0, Some(2)),
+            with(1.0, None),
+            with(2.0, Some(2)),
+            with(3.0, Some(5)),
+        ];
+        let p = plan_frame(&items, Vec3::ZERO);
+        let mut runs: Vec<(Option<u32>, usize)> = p
+            .opaque
+            .iter()
+            .map(|b| (b.water, b.instances.len()))
+            .collect();
+        runs.sort();
+        assert_eq!(runs, [(None, 1), (Some(2), 2), (Some(5), 1)]);
     }
 
     #[test]

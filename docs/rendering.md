@@ -280,9 +280,10 @@ Not done: moons, lightning and aurora (#32); weather sounds (#98).
   height, else at the worldspace's `DNAM` default. The plane is hidden under
   the land when it is below it.
 - The water type is `XCWT`, else the worldspace's `NAM2`, else `DefaultWater`.
-- Meshes with `BSWaterShaderProperty` (streams, pools) are drawn with the
-  default water type. `--no-nif-water` hides them. Those with `Vertex_Alpha`
-  fade by vertex alpha along their banks.
+- Meshes with `BSWaterShaderProperty` (streams, pools) are placed as water
+  activators: they are drawn with their `ACTI`'s water type (`WNAM`, #110),
+  else with `DefaultWater`. `--no-nif-water` hides them. Those with
+  `Vertex_Alpha` fade by vertex alpha along their banks.
 - Interior water planes are off by default. All 137 vanilla interiors with
   the has-water flag have `XCLW` exactly 0, which would flood 46 of them at
   the spawn point. Their real pools are placed water meshes, which do draw.
@@ -292,7 +293,16 @@ Not done: moons, lightning and aurora (#32); weather sounds (#98).
 
 When water shows, the opaque pass draws into a scene texture; the water
 pass copies it into the target and draws the water over it, with the depth
-buffer bound read-only. The `WATR` fields' meanings come from the Creation
+buffer bound read-only. Then the water's depth is written and the blended
+surfaces and precipitation are drawn over it, so glass, foliage cards,
+waterfalls and particles in front of the water stay in front (#115). Blended
+surfaces under the water are hidden by it: the refraction reads the opaque
+scene only.
+
+Whether the water is seen from below is decided per pixel by the surface
+normal (turned to face up): the eye behind the surface's plane there. The
+parts of sloped or stepped water meshes above eye height still show from
+the front (#116). The `WATR` fields' meanings come from the Creation
 Kit wiki's `WaterType` page; how the original combines them is not public,
 so the maths (in `sky_render::water`) is a reading of those descriptions.
 
@@ -344,7 +354,9 @@ crisper and reach objects off screen, its rivers are bluer by day, and the
 under-water view, sun sparkle, foam and the related waters (`GNAM`
 daytime, nighttime, underwater) are missing (#204).
 
-Known issues: #110, #115, #116.
+Unverified for #115: the original's order of water and blended surfaces is
+not documented; the order here is chosen so that neither covers the other
+where it should not.
 
 ## Landscape skirts and decals
 

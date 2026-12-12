@@ -31,6 +31,9 @@ pub struct CellSetup {
     pub water: Option<WaterPlane>,
     /// Style for NIF water meshes (`DefaultWater`).
     pub mesh_water: Option<Arc<WaterStyle>>,
+    /// The water types water activators name (see
+    /// [`crate::water::water_types`]).
+    pub water_types: Vec<(u64, Arc<WaterStyle>)>,
     pub spawn: Spawn,
     /// References with a missing or undecodable base record.
     pub problems: usize,
@@ -172,6 +175,7 @@ pub fn load_cell_from(
         physics: crate::physics::PhysicsData::read(&world),
         water: data.water.clone(),
         mesh_water: crate::water::default_style(&world),
+        water_types: crate::water::water_types(&world),
         edid: data.edid.clone(),
         vfs,
         instances: data.instances.clone(),

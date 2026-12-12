@@ -513,10 +513,19 @@ impl ModelLoader {
     }
 }
 
-/// A placed instance as the scene keeps it: model key, transform,
-/// emittance source, and the key of the variant drawn in place of the
-/// model (alternate textures).
-type Placed = (String, Mat4, Option<u64>, Option<Arc<str>>);
+/// A placed instance as the scene keeps it.
+struct Placed {
+    /// Model key.
+    key: String,
+    transform: Mat4,
+    /// Emittance source ([`Instance::emittance`]).
+    emittance: Option<u64>,
+    /// The key of the variant drawn in place of the model (alternate
+    /// textures).
+    variant: Option<Arc<str>>,
+    /// Water type ([`Instance::water`]).
+    water: Option<u64>,
+}
 
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
@@ -525,8 +534,7 @@ pub struct Scene {
     /// The renderer cannot sample BC formats: the texture loaders decode
     /// them to RGBA8 (set from the renderer each [`update`](Self::update)).
     decode_bc: Arc<std::sync::atomic::AtomicBool>,
-    /// Placed instances: model key, transform, emittance source, variant
-    /// key (alternate textures).
+    /// Placed instances.
     instances: Vec<Placed>,
     /// Variants the instances draw (by variant key): their model and
     /// textures. Built once the model is resident.
@@ -793,15 +801,23 @@ impl Scene {
                 self.variants_dirty = true;
                 v
             });
-            self.instances
-                .push((key, inst.transform, inst.emittance, variant));
+            if let Some(w) = inst.water {
+                self.water_type_used(w);
+            }
+            self.instances.push(Placed {
+                key,
+                transform: inst.transform,
+                emittance: inst.emittance,
+                variant,
+                water: inst.water,
+            });
         }
     }
 
     /// The emittance sources of the placed instances, each once.
     pub fn emittance_sources(&self) -> Vec<u64> {
         let mut out: Vec<u64> = Vec::new();
-        for (_, _, e, _) in &self.instances {
+        for Placed { emittance: e, .. } in &self.instances {
             if let Some(e) = e
                 && !out.contains(e)
             {
@@ -826,12 +842,12 @@ impl Scene {
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
-        self.instances.retain(|(k, m, _, _)| keep(k, m));
+        self.instances.retain(|p| keep(&p.key, &p.transform));
         if !self.instance_variants.is_empty() {
             let used: HashSet<&str> = self
                 .instances
                 .iter()
-                .filter_map(|(_, _, _, v)| v.as_deref())
+                .filter_map(|p| p.variant.as_deref())
                 .collect();
             self.instance_variants
                 .retain(|k, _| used.contains(k.as_ref()));
@@ -1096,6 +1112,7 @@ impl Scene {
                             center,
                             no_sort: s.no_sort,
                             emittance: None,
+                            water: None,
                         };
                         l.place(&mut item, *xf);
                         static_local.push(l);
@@ -1684,8 +1701,8 @@ impl Scene {
         let drawn = self
             .instances
             .iter()
-            .filter(|(_, _, _, v)| v.is_none())
-            .map(|(k, _, _, _)| (k, true))
+            .filter(|p| p.variant.is_none())
+            .map(|p| (&p.key, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
             .chain(
                 self.actors
@@ -1743,7 +1760,12 @@ impl Scene {
         }
         // Models drawn only through variants: their meshes are needed,
         // not their own textures.
-        for (key, _, _, _) in self.instances.iter().filter(|(_, _, _, v)| v.is_some()) {
+        for key in self
+            .instances
+            .iter()
+            .filter(|p| p.variant.is_some())
+            .map(|p| &p.key)
+        {
             if !seen.insert(key) {
                 continue;
             }
@@ -1763,10 +1785,7 @@ impl Scene {
             .actors
             .iter()
             .flat_map(|(_, _, recipe)| recipe.parts.iter().filter_map(|p| p.variant.as_deref()));
-        let placed = self
-            .instances
-            .iter()
-            .filter_map(|(_, _, _, v)| v.as_deref());
+        let placed = self.instances.iter().filter_map(|p| p.variant.as_deref());
         for key in parts.chain(placed) {
             if !seen_variants.insert(key) {
                 continue;
@@ -2016,9 +2035,21 @@ impl Scene {
         let placed = self
             .instances
             .iter()
-            .map(|(k, xf, e, v)| (k, xf, *e, v.as_deref()))
-            .chain(self.moving.values().map(|(k, xf)| (k, xf, None, None)));
-        for (key, xf, source, variant) in placed {
+            .map(|p| {
+                (
+                    &p.key,
+                    &p.transform,
+                    p.emittance,
+                    p.variant.as_deref(),
+                    p.water,
+                )
+            })
+            .chain(
+                self.moving
+                    .values()
+                    .map(|(k, xf)| (k, xf, None, None, None)),
+            );
+        for (key, xf, source, variant, water) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
             let shapes = match variant {
@@ -2029,6 +2060,7 @@ impl Scene {
                 continue;
             };
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
+            let water = water.and_then(|w| self.water_slot(w));
             for s in shapes {
                 out.push(DrawItem {
                     mesh: s.mesh,
@@ -2038,6 +2070,7 @@ impl Scene {
                     center: xf.transform_point3(s.center),
                     no_sort: s.no_sort,
                     emittance,
+                    water,
                 });
             }
         }
@@ -2049,7 +2082,7 @@ impl Scene {
     pub fn bounds(&self) -> Option<Aabb> {
         self.instances
             .iter()
-            .map(|(k, xf, _, _)| (k, xf))
+            .map(|p| (&p.key, &p.transform))
             .chain(self.moving.values().map(|(k, xf)| (k, xf)))
             .filter_map(|(k, xf)| Some(self.model_bounds.get(k)?.transformed(xf)))
             .reduce(|a, b| a.union(&b))
@@ -2216,6 +2249,7 @@ mod tests {
             center: Vec3::ZERO,
             no_sort: false,
             emittance: None,
+            water: None,
         };
         l.place(
             &mut item,
@@ -2339,6 +2373,7 @@ mod tests {
         let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
         let actor = |key: &str| Instance {
             alternate: None,
+            water: None,
             model: key.into(),
             transform: Mat4::IDENTITY,
             emittance: None,
@@ -2414,7 +2449,7 @@ mod tests {
         let variants: Vec<Option<&str>> = scene
             .instances
             .iter()
-            .map(|(_, _, _, v)| v.as_deref())
+            .map(|p| p.variant.as_deref())
             .collect();
         assert_eq!(scene.instance_variants.len(), 2);
         assert_eq!(variants[0], variants[1], "one variant per set");

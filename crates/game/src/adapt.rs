@@ -86,6 +86,7 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
             transform: model_matrix(&i.transform),
             emittance: i.emittance.map(|e| e.0),
             alternate: i.alternate.as_deref().map(alternate_textures),
+            water: i.water_type.map(|w| w.0),
         })
         .chain(
             scene
@@ -268,6 +269,7 @@ pub fn actor_transform(a: &ActorInstance) -> Transform {
 pub fn actor_instance(a: &ActorInstance) -> Instance {
     Instance {
         alternate: None,
+        water: None,
         model: actor_key(a.reference),
         transform: model_matrix(&actor_transform(a)),
         actor: Some(Arc::new(ActorRecipe {
@@ -408,6 +410,9 @@ pub struct Draw {
     /// The base's alternate textures (see
     /// [`sky_render::Instance::alternate`]).
     pub alternate: Option<Arc<AlternateTextures>>,
+    /// A water activator's water type (`ACTI` `WNAM`, see
+    /// [`sky_render::Instance::water`]).
+    pub water: Option<GlobalFormId>,
 }
 
 /// A placed reference of a loaded cell, with what the script host needs to
@@ -483,6 +488,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
             actor: None,
             emittance: i.emittance,
             alternate: i.alternate.as_deref().map(alternate_textures),
+            water: i.water_type,
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
@@ -502,6 +508,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         let r = &mut out[r];
         r.draw = Some(Draw {
             alternate: None,
+            water: None,
             model: actor_key(a.reference),
             transform: actor_transform(a),
             actor: Some(Arc::new(ActorRecipe {
@@ -900,6 +907,7 @@ mod tests {
             base_flags: 0,
             teleport: None,
             emittance: None,
+            water_type: None,
             transform: xf(pos, [0.0, 0.0, rot_z], 1.0),
             flags: RefFlags {
                 initially_disabled: disabled,
