@@ -150,20 +150,39 @@ stays on the body.
 
 ## Dead actors
 
-- `ACHR` flag 0x200 marks a reference as starting dead. Vanilla has 1043.
+- `ACHR` flag 0x200 marks a reference as starting dead. `Skyrim.esm` has
+  1151, 1097 of them with a placed ragdoll pose (`XRGD`).
 - `Kill`, `KillSilent` and `Resurrect` are bound; `KillEssential` runs as the
-  vanilla script. Essential actors survive everything else. `OnDying` and
-  `OnDeath` go to the actor's scripts.
+  vanilla script. `Kill` on an essential actor puts it down in bleedout (see
+  [Combat](combat.md#bleedout)). `OnDying` and `OnDeath` go to the actor's
+  scripts with the killer.
 - Dead actors leave the AI and become ragdolls (see
   [Combat](combat.md#ragdolls)); those that start dead too.
 
-The placed ragdoll pose (`XRGD`) is not decoded: a corpse that starts dead
-falls from its skeleton's rest pose where it was placed, so some end up
-otherwise than in the game (#90).
+### The placed ragdoll pose
+
+`XRGD` is a list of 28-byte entries, one per rigid body of the skeleton's
+ragdoll, in the order of the skeleton's `bhkRigidBody` blocks: the body's
+part number (a byte), three unknown bytes, a position and a rotation (three
+floats each, Euler angles like a reference's). The first entry is the root
+body (the pelvis), relative to the reference; each other is relative to its
+parent body (the body the joint hangs it from). A human corpse has 18.
+
+A corpse with one starts as its ragdoll in that pose and settles from there
+(`sky_physics::placed_pose`). The convention (the reference's Euler order,
+each body relative to its joint parent) was checked over the 200 first human
+corpses of `Skyrim.esm`: it is the one that lays them flattest.
+TODO(unverified): whether the stored frame is the body's or its node's; the
+lengths between bodies in `XRGD` are a little shorter than the skeleton's.
 
 ## Collision
 
 The walking player and every living actor in the loaded cells have a capsule.
+Its size comes from the skeleton's bounding box (the `BBX` extra data on its
+root: centre and half extents): radius the half width, height the top of the
+box, both times the actor's scale. The human skeleton's box gives the
+player's capsule (22 by 128); a creature's gives its own. A skeleton
+without one gets the player's.
 The player cannot walk through NPCs, and NPCs walk round the player and each
 other.
 

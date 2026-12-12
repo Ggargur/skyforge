@@ -34,10 +34,12 @@ dropped and reported.
 - globals and game time;
 - changed and created references: position, cell, flags, open state,
   lock state and level;
-- factions, spells, reactions, essential flags;
+- factions, spells, reactions, essential and protected flags;
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
-- actor values;
+- actor values (section `AVAL`, version 2: with the actors scripts hold
+  down in bleedout and the protected flags scripts set);
+- misc stats, the kill counters among them (section `STAT`);
 - items (section `INVT`, version 3): every inventory with its equipped and
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up

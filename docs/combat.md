@@ -56,7 +56,8 @@ temporary and damage. They are created on first use and saved with the game.
   `GetCombatTarget`, `StartCombat`, `StopCombat`.
 - **Regeneration** uses the UESP rates and their in-combat multipliers.
 - **Health at 0** goes through the `Kill` path. Essential actors bleed out,
-  and so do protected ones unless the player killed them.
+  and so do protected ones unless the player killed them (see
+  [Bleedout](#bleedout)).
 - **Events:** hits send `OnHit`; combat changes send `OnCombatStateChanged`.
 
 Game settings are read once from the `GMST` records.
@@ -292,6 +293,73 @@ placed once from the clip's first frame, the head's ball and throw are
 guesses, and a beheading is lost when its cell is unloaded and loaded again
 (the corpse's ragdoll is too). Whether a helmet goes with the head is not
 checked: partitions on its biped slots (30 to 43) stay with the body (#190).
+
+## Bleedout
+
+An essential actor (or a protected one brought down by anybody but the
+player) does not die at 0 health: it goes down.
+
+- **Going down.** Health is held at 0, its scripts get `OnEnterBleedout`,
+  its graph `bleedOutStart`, and it leaves combat. A script's `Kill` on it
+  does the same.
+- **Recovering.** Down, it regains `fBleedoutRecover` (0.05) of its health a
+  second, or its own regeneration rate when that is faster.
+- **Getting up.** It gets up (`bleedOutStop`) once it has been down
+  `fBleedoutMin` (5 s) and has its threshold back: the base's `ACBS`
+  bleedout override when its flag (0x40000) is set, as a percentage; else
+  its class's; else `fBleedoutDefault` (0.15). A vanilla NPC is down 5 s.
+- **Held down.** `SetNoBleedoutRecovery(true)` keeps it down until cleared;
+  it is saved.
+- **Essential and protected.** `SetEssential` and `SetProtected` (both
+  default to true) override the base's flags, each clearing the other.
+  `IsEssential` and `IsProtected` are bound on both `Actor` and
+  `ActorBase`.
+
+TODO(unverified): how `fBleedoutRecover`, `fBleedoutMin` and the threshold
+combine is inferred from their names and vanilla values; `fBleedoutRate` and
+`fEssentialDeathTime` are not used.
+
+## Kills and stats
+
+When the player kills an actor, one of the journal's kill counters goes up by
+the actor's type keyword, its own or its race's: `Undead Killed`, `Daedra
+Killed`, `Automatons Killed`, `People Killed`, `Animals Killed` or `Creatures
+Killed`, the first that applies. `Game.QueryStat` reads any stat by name
+and `Game.IncrementStat` adds to one. Stats are saved (`STAT`).
+
+## Hit effects
+
+A blow's look and sound come from the impact data set (`IPDS`) of what
+struck and the material (`MATT`) of what was struck (`sky_game::impacts`):
+
+- what struck: the weapon's `INAM` (a bow's for its arrows), the shield's or
+  weapon's `BIDS` for a bash, the attacker's race's `NAM5` bare-handed;
+- what was struck: the shield's or blocking weapon's `BAMT` when blocked,
+  else the target's race's `NAM4` (`MaterialSkin` for the humans);
+- the set's impact (`IPCT`) for that material, else for its parent
+  material, and so on. The iron sword on a Nord is
+  `WPNBlade1HandVsFleshImpact`.
+
+The impact's sound (`SNAM`) plays at the wound. Its effect model
+(`BloodSprayImpact01.nif`) sprays particles from the wound. The model holds
+addon nodes (`AddOnNode41`) that stand for the models of addon records
+(`ADDN` 41: `MPS\MPSBloodSplatImpact02.nif`), and those hold the particle
+systems. Each system is read from its model: texture and atlas cells,
+emitter speed, declination, size, life span, gravity and colour. The
+colour is the effect shader's emissive colour times the emitter's, times
+the mean colour of the bright half of the shader's greyscale palette
+(`sky_game::hit_effects`). Its decal
+(`DODT` size, the texture set's blood texture) lands on the ground past the
+target and on a wall behind it; none for a blocked blow or an actor that
+does not bleed (`ACBS` 0x10000). The decals and sprites are quads the
+renderer builds from model keys (`sky_render::decal`).
+
+TODO(unverified): a sprite takes one colour from its palette rather than
+mapping each texel's grey through it; the wound is the chest on the side
+facing the striker,
+not where the weapon met the body; blood on the struck actor's own skin and
+on the screen is not drawn; particles do not fade, they shrink; decals last
+two minutes.
 
 ## Ragdolls
 
