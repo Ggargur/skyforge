@@ -6,6 +6,7 @@ pub mod anim;
 pub mod batch;
 pub mod cache;
 pub mod camera;
+pub mod decal;
 mod error;
 pub mod grass;
 pub mod instances;

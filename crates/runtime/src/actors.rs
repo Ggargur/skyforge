@@ -20,6 +20,8 @@ use crate::state::State;
 const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
+/// `ACBS` flag: the actor does not bleed (no blood where it is struck).
+const ACBS_DOESNT_BLEED: u32 = 0x0001_0000;
 /// `ACBS` flag: the actor is essential (it does not die, it bleeds out).
 const ACBS_ESSENTIAL: u32 = 0x2;
 /// `ACBS` flag: protected (only the player can kill it).
@@ -73,6 +75,15 @@ pub(crate) struct ActorData {
     pub(crate) race_flags: HashMap<GlobalFormId, u32>,
     /// Bases whose essential flag scripts set (`ActorBase.SetEssential`).
     pub(crate) essential: HashMap<GlobalFormId, bool>,
+    /// Bases whose protected flag scripts set (`ActorBase.SetProtected`,
+    /// or `SetEssential(true)`, which clears it).
+    pub(crate) protected: HashMap<GlobalFormId, bool>,
+    /// The misc stats (`Game.QueryStat`), by lowercase name (see
+    /// `stats.rs`).
+    pub(crate) stats: std::collections::BTreeMap<String, i32>,
+    /// The actor type keywords the kill stats count, read on the first
+    /// kill (see `stats.rs`).
+    pub(crate) kill_keywords: Option<Vec<(GlobalFormId, &'static str)>>,
     /// The package each actor runs, as the AI last reported it.
     pub packages: HashMap<GlobalFormId, GlobalFormId>,
     /// Actors scripts asked to re-evaluate their package
@@ -468,6 +479,17 @@ impl State {
         )
     }
 
+    /// Whether an actor bleeds: its base lacks the `ACBS` "doesn't
+    /// bleed" flag (0x10000; the vanilla ghosts have it).
+    pub fn bleeds(&mut self, actor: GlobalFormId) -> bool {
+        let Some(base) = self.npc_base(actor) else {
+            return true;
+        };
+        self.npc_info(base)
+            .acbs
+            .is_none_or(|a| a.flags & ACBS_DOESNT_BLEED == 0)
+    }
+
     /// The race of an actor (its base's `RNAM`).
     pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         let base = self.npc_base(actor)?;
@@ -533,11 +555,31 @@ impl State {
     pub fn is_essential(&mut self, actor: GlobalFormId) -> Option<bool> {
         let base = self.actor_base(actor)?;
         let by_alias = self.base_or_alias_flag(actor, 0, ALIAS_ESSENTIAL)?;
-        let by_base = match self.actors.essential.get(&base) {
+        Some(self.base_essential(base) || by_alias)
+    }
+
+    /// Whether an `NPC_` base is essential: as scripts last set it, else
+    /// its `ACBS` flag.
+    pub fn base_essential(&mut self, base: GlobalFormId) -> bool {
+        match self.actors.essential.get(&base) {
             Some(&set) => set,
-            None => self.base_or_alias_flag(actor, ACBS_ESSENTIAL, 0)?,
-        };
-        Some(by_base || by_alias)
+            None => self.base_flag(base, ACBS_ESSENTIAL),
+        }
+    }
+
+    /// Whether an `NPC_` base is protected: as scripts last set it, else
+    /// its `ACBS` flag.
+    pub fn base_protected(&mut self, base: GlobalFormId) -> bool {
+        match self.actors.protected.get(&base) {
+            Some(&set) => set,
+            None => self.base_flag(base, ACBS_PROTECTED),
+        }
+    }
+
+    fn base_flag(&mut self, base: GlobalFormId, flag: u32) -> bool {
+        self.npc_info(base)
+            .acbs
+            .is_some_and(|a| a.flags & flag != 0)
     }
 
     /// Whether an `NPC_` base has the unique flag.
@@ -548,15 +590,31 @@ impl State {
     }
 
     /// Sets an `NPC_` base's essential flag for the rest of the game.
+    /// Essential and protected exclude each other (the Creation Kit's
+    /// choice of one): making it essential clears protected.
     pub fn set_base_essential(&mut self, base: GlobalFormId, essential: bool) {
         self.actors.essential.insert(base, essential);
+        if essential {
+            self.actors.protected.insert(base, false);
+        }
+    }
+
+    /// Sets an `NPC_` base's protected flag for the rest of the game;
+    /// making it protected clears essential.
+    pub fn set_base_protected(&mut self, base: GlobalFormId, protected: bool) {
+        self.actors.protected.insert(base, protected);
+        if protected {
+            self.actors.essential.insert(base, false);
+        }
     }
 
     /// Whether an actor is protected (only the player can kill it): its
-    /// base's flag, or a reference alias holding it with the Protected
-    /// flag.
+    /// base's flag (as scripts last set it), or a reference alias holding
+    /// it with the Protected flag.
     pub fn is_protected(&mut self, actor: GlobalFormId) -> Option<bool> {
-        self.base_or_alias_flag(actor, ACBS_PROTECTED, ALIAS_PROTECTED)
+        let base = self.actor_base(actor)?;
+        let by_alias = self.base_or_alias_flag(actor, 0, ALIAS_PROTECTED)?;
+        Some(self.base_protected(base) || by_alias)
     }
 
     fn base_or_alias_flag(&mut self, actor: GlobalFormId, acbs: u32, alias: u32) -> Option<bool> {
@@ -592,6 +650,13 @@ impl State {
             return false;
         }
         self.soul_trap(actor);
+        if killer == Some(self.player) && actor != self.player {
+            self.count_kill(actor);
+        }
+        if let Some(v) = self.actors.values.get_mut(&actor) {
+            v.bleeding_out = false;
+            v.bleedout_time = 0.0;
+        }
         self.commands
             .push_back(crate::state::Command::Died { actor, killer });
         self.set_combat_target(actor, None);

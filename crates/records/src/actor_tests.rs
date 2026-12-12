@@ -149,6 +149,39 @@ fn race_skeletons_follow_the_sex_markers() {
     assert_eq!(r.behavior(true), None);
 }
 
+/// `NordRace`'s impact fields: its body's material, its unarmed impact
+/// data set and its beheading blood.
+#[test]
+fn race_impact_material_and_sets() {
+    let r = rec(
+        b"RACE",
+        3,
+        &[
+            sub(b"NAM3", &[]),
+            sub(b"MNAM", &[]),
+            sub(b"MODL", &zs("Actors\\Character\\DefaultMale.hkx")),
+            sub(b"NAM4", &id(0x12F3F)),
+            sub(b"NAM5", &id(0xC190F)),
+            sub(b"NAM7", &id(0xA6EF5)),
+            // A MODL after NAM4 is no behavior any more.
+            sub(b"MODL", &zs("not a behavior")),
+        ],
+    );
+    let b = body(&r);
+    let race = Race::decode(b, false).unwrap();
+    assert_eq!(race.impact_material, Some(FormRef(0x12F3F)));
+    assert_eq!(race.unarmed_impacts, Some(FormRef(0xC190F)));
+    assert_eq!(race.decapitation_effect, Some(FormRef(0xA6EF5)));
+    assert_eq!(
+        race.behavior(false),
+        Some("Actors\\Character\\DefaultMale.hkx")
+    );
+    assert_eq!(race.subrecords_raw(), b.data());
+    // A null material is none.
+    let r = rec(b"RACE", 4, &[sub(b"NAM4", &id(0))]);
+    assert_eq!(Race::decode(body(&r), false).unwrap().impact_material, None);
+}
+
 #[test]
 fn arma_fields_and_race_matching() {
     let bod2 = [id(0x4), id(2)].concat();

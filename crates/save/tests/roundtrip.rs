@@ -315,6 +315,14 @@ fn actor_values_and_combat_round_trip() {
     );
     assert_eq!(snap.combat_targets, [(gid(GUARD), player)]);
     let hero_down = rt.is_bleeding_out(gid(HERO));
+    // A script holds it down; that is kept too.
+    call(
+        &mut rt,
+        obj(HERO, "Actor"),
+        "SetNoBleedoutRecovery",
+        vec![Value::Bool(true)],
+    );
+    assert!(rt.no_bleedout_recovery(gid(HERO)));
 
     let world = common::social::world();
     let save = save_of(&mut rt);
@@ -333,6 +341,7 @@ fn actor_values_and_combat_round_trip() {
     }
     assert_eq!(copy.combat_target(gid(GUARD)), Some(player));
     assert_eq!(copy.is_bleeding_out(gid(HERO)), hero_down);
+    assert!(copy.no_bleedout_recovery(gid(HERO)), "held down");
     assert!(
         copy.take_combat_requests().is_empty(),
         "requests are not saved"

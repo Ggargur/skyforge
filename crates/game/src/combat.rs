@@ -752,6 +752,9 @@ pub struct Fighter {
     /// The race's attack a creature swings ([`attacks::creature_attack`]);
     /// None for a human graph's swing.
     attack_event: Option<String>,
+    /// The foe it fought when it went down, fought again when it gets
+    /// up (bleedout clears the combat target).
+    resume: Option<GlobalFormId>,
 }
 
 impl Fighter {
@@ -787,6 +790,7 @@ impl Fighter {
             stalked: false,
             threat_seen: false,
             attack_event: None,
+            resume: None,
         }
     }
 
@@ -861,6 +865,11 @@ pub struct Blow {
     pub outcome: HitOutcome,
     /// What a sneak attack multiplied it by (1: not one).
     pub sneak: f32,
+    /// The weapon (`WEAP`) that struck; `None` for fists.
+    pub source: Option<GlobalFormId>,
+    /// What took a blocked hit: the raised shield (`ARMO`) or the
+    /// blocking weapon (`WEAP`); `None` when not blocked or blocked bare.
+    pub blocked_with: Option<GlobalFormId>,
 }
 
 /// A shot the player loosed.
@@ -1512,9 +1521,11 @@ impl Combat {
     pub fn crime_settled(&mut self, rt: &mut Runtime, faction: GlobalFormId) {
         let player = rt.player();
         for (&id, f) in &mut self.fighters {
-            if f.target == Some(player) && rt.actor_crime_faction(id) == Some(faction) {
+            let fights = f.target == Some(player) || f.resume == Some(player);
+            if fights && rt.actor_crime_faction(id) == Some(faction) {
                 f.target = None;
                 f.synced = None;
+                f.resume = None;
                 rt.set_combat_target(id, None);
             }
         }
@@ -1596,8 +1607,15 @@ impl Combat {
         self.summoned.clear();
         self.dismissed.clear();
         // Whoever was casting starts over: its cast is not saved. What
-        // anyone had detected is sensed again.
+        // anyone had detected is sensed again. A foe kept for when one
+        // gets up from bleeding out is the old game's: the save says
+        // whom it fights. So is the foe it fights now: one down in the
+        // loaded save would keep it for when it gets up before the next
+        // frame reads the save's.
         for f in self.fighters.values_mut() {
+            f.resume = None;
+            f.target = None;
+            f.synced = None;
             if matches!(f.phase, Phase::Casting | Phase::Paired) {
                 f.enter(Phase::Ready);
             }
@@ -1876,6 +1894,11 @@ impl Combat {
                     }
                 }
             }
+            // Going down: the runtime has already dropped the foe, which
+            // the fighter still knows; it fights it again once up.
+            if fighter.phase != Phase::Down && rt.is_bleeding_out(id) {
+                fighter.resume = fighter.resume.or(fighter.target).or(fighter.synced);
+            }
             // A runtime changed from outside (a loaded save) says whom it
             // fights.
             let in_runtime = rt.combat_target(id);
@@ -1909,6 +1932,17 @@ impl Combat {
                 });
                 if let Some(a) = animators.get_mut(&id) {
                     a.send_event("bleedOutStop");
+                }
+                // Up again: back at the foe it fought, if it still can be
+                // fought (and nobody gave it another meanwhile).
+                if let Some(t) = fighter.resume.take()
+                    && fighter.target.is_none()
+                    && t != id
+                    && !rt.is_dead(t)
+                    && !rt.is_disabled(t)
+                    && !rt.is_bleeding_out(t)
+                {
+                    fighter.target = Some(t);
                 }
             }
             // Held by magic: the paralysed do nothing, the calmed do not
@@ -3108,6 +3142,15 @@ impl Combat {
         weapon_block(&self.config.block, blocker, skill, power)
     }
 
+    /// What `target` blocks with: its raised shield, else its weapon.
+    fn blocked_with(&self, target: GlobalFormId) -> Option<GlobalFormId> {
+        let gear = self.gear.get(&target)?;
+        if let Some(shield) = gear.raised_shield(self.shooting(target)) {
+            return shield.form;
+        }
+        gear.weapon.as_ref().map(|w| w.form)
+    }
+
     /// The difficulty's multiplier on a hit by `attacker` on `target`.
     fn difficulty_mult(
         &self,
@@ -3528,6 +3571,8 @@ impl Combat {
                 kind: BlowKind::Melee,
                 outcome: HitOutcome::Killed,
                 sneak: 1.0,
+                source: None,
+                blocked_with: None,
             });
         }
     }
@@ -3785,6 +3830,12 @@ impl Combat {
             kind: s.kind,
             outcome,
             sneak,
+            source: s.source,
+            blocked_with: if s.blocking {
+                self.blocked_with(s.target)
+            } else {
+                None
+            },
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);

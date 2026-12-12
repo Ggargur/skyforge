@@ -117,8 +117,11 @@ pub struct ActorValuesSnapshot {
     /// By canonical name, sorted.
     pub values: Vec<(String, AvState)>,
     pub bleeding_out: bool,
-    /// The class's `Bleedout Default`.
+    /// The health share it gets up at (its override or its class's
+    /// `Bleedout Default`).
     pub bleedout_default: f32,
+    /// `SetNoBleedoutRecovery`: held down.
+    pub no_bleedout_recovery: bool,
 }
 
 /// One holder's items ([`crate::inventory`]).
@@ -222,6 +225,10 @@ pub struct RuntimeSnapshot {
     pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
     /// Bases whose essential flag scripts set.
     pub essential: Vec<(GlobalFormId, bool)>,
+    /// Bases whose protected flag scripts set.
+    pub protected: Vec<(GlobalFormId, bool)>,
+    /// The misc stats counted ([`crate::stats`]), by lowercase name.
+    pub stats: Vec<(String, i32)>,
     /// Actor and the package it runs.
     pub packages: Vec<(GlobalFormId, GlobalFormId)>,
     pub evaluate: Vec<GlobalFormId>,
@@ -548,6 +555,9 @@ impl Runtime {
             relationships: _,
             race_flags: _,
             essential,
+            protected,
+            stats,
+            kill_keywords: _,
             packages,
             evaluate,
             values,
@@ -612,6 +622,7 @@ impl Runtime {
                 // Hit, combat and lock events of the frame the save was
                 // made in are not replayed.
                 Command::Hit { .. }
+                | Command::EnteredBleedout { .. }
                 | Command::CombatState { .. }
                 | Command::MagicApplied { .. }
                 | Command::LockChanged { .. } => None,
@@ -681,12 +692,15 @@ impl Runtime {
                     values,
                     bleeding_out,
                     bleedout_default,
+                    bleedout_time: _,
+                    no_bleedout_recovery,
                 } = v;
                 ActorValuesSnapshot {
                     id,
                     values: values.iter().map(|(n, s)| (n.clone(), *s)).collect(),
                     bleeding_out: *bleeding_out,
                     bleedout_default: *bleedout_default,
+                    no_bleedout_recovery: *no_bleedout_recovery,
                 }
             })
             .collect();
@@ -700,6 +714,9 @@ impl Runtime {
         reactions.sort_unstable_by_key(|r| (r.0, r.1));
         let mut essential: Vec<_> = essential.iter().map(|(&k, &v)| (k, v)).collect();
         essential.sort_unstable();
+        let mut protected: Vec<_> = protected.iter().map(|(&k, &v)| (k, v)).collect();
+        protected.sort_unstable();
+        let stats: Vec<_> = stats.iter().map(|(k, &v)| (k.clone(), v)).collect();
         let mut packages: Vec<_> = packages.iter().map(|(&k, &v)| (k, v)).collect();
         packages.sort_unstable();
 
@@ -754,6 +771,8 @@ impl Runtime {
             combat_targets,
             reactions,
             essential,
+            protected,
+            stats,
             packages,
             evaluate: evaluate.clone(),
             form_lists,
@@ -997,6 +1016,8 @@ impl Runtime {
                         values: a.values.iter().cloned().collect(),
                         bleeding_out: a.bleeding_out,
                         bleedout_default: a.bleedout_default,
+                        bleedout_time: 0.0,
+                        no_bleedout_recovery: a.no_bleedout_recovery,
                     },
                 )
             })
@@ -1010,6 +1031,13 @@ impl Runtime {
             st.actors.reactions.entry(f).or_default().insert(o, r);
         }
         st.actors.essential = snap.essential.iter().copied().collect();
+        st.actors.protected = snap.protected.iter().copied().collect();
+        st.actors.stats = snap
+            .stats
+            .iter()
+            .take(crate::stats::MAX_STATS)
+            .map(|(k, v)| (k.to_ascii_lowercase(), *v))
+            .collect();
         st.actors.packages = snap.packages.iter().copied().collect();
         st.actors.evaluate = snap.evaluate.clone();
 

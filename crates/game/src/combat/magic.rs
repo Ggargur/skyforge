@@ -1380,6 +1380,8 @@ impl Combat {
             kind: BlowKind::Spell,
             outcome,
             sneak: 1.0,
+            source: None,
+            blocked_with: None,
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);

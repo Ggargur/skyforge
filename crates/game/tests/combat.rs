@@ -1174,6 +1174,207 @@ fn an_essential_actor_gets_no_killmove() {
     assert!(!a.rt.is_dead(npc));
 }
 
+/// An essential NPC beaten down bleeds out and drops its foe; once up
+/// again it fights the same foe (its own aggression would pick nobody).
+#[test]
+fn an_npc_up_from_bleedout_fights_its_foe_again() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let (npc, player) = (a.npc, a.rt.player());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.set_actor_value(npc, "HealRate", 5.0);
+    a.driver.combat.start(npc, player);
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+    let left = a.av(npc, "Health");
+    assert_eq!(
+        a.rt.hit(sky_runtime::actor_values::Hit {
+            target: npc,
+            attacker: Some(player),
+            source: None,
+            damage: left + 10.0,
+            power: false,
+            blocked: false,
+        }),
+        HitOutcome::BleedingOut
+    );
+    a.run(1.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.fighter(npc).expect("fighter").phase,
+        Phase::Down
+    );
+    assert_eq!(a.rt.combat_target(npc), None);
+    // Up again.
+    let mut up = false;
+    for _ in 0..(120.0 / DT) as usize {
+        a.rt.regenerate(DT);
+        a.tick();
+        a.driver.combat.take_blows();
+        if !a.rt.is_bleeding_out(npc) {
+            up = true;
+            break;
+        }
+    }
+    assert!(up, "it gets up");
+    a.run(0.5, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+    let f = a.driver.combat.fighter(npc).expect("fighter");
+    assert_eq!(f.target, Some(player));
+    assert_ne!(f.phase, Phase::Down);
+}
+
+/// A foe that died while it was down is not fought again.
+#[test]
+fn an_npc_up_from_bleedout_leaves_a_dead_foe() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.set_actor_value(npc, "HealRate", 5.0);
+    a.driver.combat.start(npc, player);
+    a.run(1.0, |_, _| false);
+    let left = a.av(npc, "Health");
+    a.rt.hit(sky_runtime::actor_values::Hit {
+        target: npc,
+        attacker: Some(player),
+        source: None,
+        damage: left + 10.0,
+        power: false,
+        blocked: false,
+    });
+    a.run(1.0, |_, _| false);
+    assert!(a.rt.kill(player, None));
+    for _ in 0..(120.0 / DT) as usize {
+        a.rt.regenerate(DT);
+        a.tick();
+        if !a.rt.is_bleeding_out(npc) {
+            break;
+        }
+    }
+    assert!(!a.rt.is_bleeding_out(npc));
+    a.run(0.5, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), None);
+    assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
+}
+
+/// Beats the essential arena NPC, fighting the player, down to bleeding
+/// out.
+fn put_down(a: &mut Arena) {
+    let (npc, player) = (a.npc, a.rt.player());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.set_actor_value(npc, "HealRate", 5.0);
+    a.driver.combat.start(npc, player);
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+    let left = a.av(npc, "Health");
+    assert_eq!(
+        a.rt.hit(sky_runtime::actor_values::Hit {
+            target: npc,
+            attacker: Some(player),
+            source: None,
+            damage: left + 10.0,
+            power: false,
+            blocked: false,
+        }),
+        HitOutcome::BleedingOut
+    );
+    a.run(1.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.fighter(npc).expect("fighter").phase,
+        Phase::Down
+    );
+}
+
+/// Regenerates until the arena NPC is up from bleeding out, then runs
+/// half a second.
+fn get_up(a: &mut Arena) {
+    let npc = a.npc;
+    for _ in 0..(120.0 / DT) as usize {
+        a.rt.regenerate(DT);
+        a.tick();
+        a.driver.combat.take_blows();
+        if !a.rt.is_bleeding_out(npc) {
+            break;
+        }
+    }
+    assert!(!a.rt.is_bleeding_out(npc), "it gets up");
+    a.run(0.5, |_, _| false);
+}
+
+/// A save from before the fight, loaded while the NPC is down: once up
+/// it does not go back at the foe of the game left behind.
+#[test]
+fn a_load_forgets_the_foe_of_an_npc_down() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.set_actor_value(npc, "HealRate", 5.0);
+    let snap = a.rt.snapshot();
+    put_down(&mut a);
+    a.driver.combat.loaded();
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    a.run(1.0, |_, _| false);
+    assert!(!a.rt.is_bleeding_out(npc));
+    assert_eq!(a.rt.combat_target(npc), None);
+    assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
+}
+
+/// A save made while the NPC was down, loaded once it is up and fighting
+/// again: the first frame after the load must not keep the old game's
+/// foe for when it gets up.
+#[test]
+fn a_load_of_an_npc_down_does_not_keep_the_old_games_foe() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    put_down(&mut a);
+    assert_eq!(a.rt.combat_target(npc), None);
+    let snap = a.rt.snapshot();
+    get_up(&mut a);
+    assert_eq!(a.rt.combat_target(npc), Some(player), "fighting again");
+    assert_ne!(
+        a.driver.combat.fighter(npc).expect("fighter").phase,
+        Phase::Down
+    );
+    a.driver.combat.loaded();
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    assert!(a.rt.is_bleeding_out(npc), "down in the save");
+    get_up(&mut a);
+    assert_eq!(a.rt.combat_target(npc), None);
+    assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
+}
+
+/// A guard down when the player's bounty is settled does not fight the
+/// player again once up.
+#[test]
+fn a_bounty_settled_while_down_ends_the_fight() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    let faction = GlobalFormId::new(0, 0x0002_8113);
+    a.rt.set_crime_faction(npc, Some(faction));
+    put_down(&mut a);
+    a.driver.combat.crime_settled(&mut a.rt, faction);
+    get_up(&mut a);
+    assert_ne!(a.rt.combat_target(npc), Some(player));
+    assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
+}
+
 /// The player is a killmove's victim too: an NPC's blow that would kill
 /// it plays the pair, the host is told where to hold the player (in
 /// front of the killer, facing it), and the player dies when the pair

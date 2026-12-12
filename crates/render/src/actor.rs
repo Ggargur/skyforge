@@ -388,6 +388,10 @@ pub struct ActorRecipe {
     /// [`ActorRecipe::decapitated`] ([`ActorRecipe::normalized`] moves
     /// them into `parts` then).
     pub beheaded: Vec<ActorPart>,
+    /// A corpse placed dead with a ragdoll pose (`XRGD`): each body's
+    /// offset (game units) and turn from its parent body, the first from
+    /// the placement. The physics starts the ragdoll from it.
+    pub placed_pose: Option<std::sync::Arc<[(glam::Vec3, glam::Quat)]>>,
 }
 
 /// Bones of an actor by name: world transforms (game units) of the
@@ -464,6 +468,7 @@ impl ActorRecipe {
             } else {
                 self.beheaded.clone()
             },
+            placed_pose: self.placed_pose.clone(),
         }
     }
 }
@@ -516,6 +521,7 @@ mod tests {
             dead: true,
             decapitated: false,
             beheaded: Vec::new(),
+            placed_pose: None,
         };
         let n = r.normalized();
         let a = n.animation.as_ref().unwrap();
@@ -565,6 +571,7 @@ mod tests {
             dead: false,
             decapitated: false,
             beheaded: Vec::new(),
+            placed_pose: None,
         }
     }
 
