@@ -588,9 +588,6 @@ fn bow_start_event(crossbow: bool) -> &'static str {
     }
 }
 
-/// The graph's `iLeftHandType` of a shield.
-const HAND_SHIELD: f32 = 10.0;
-
 impl Gear {
     /// The gear of an actor's appearance.
     pub fn of(a: &sky_world::Appearance) -> Gear {
@@ -627,9 +624,22 @@ impl Gear {
         }
     }
 
-    /// The `WEAP` animation type the graph plays (0: fists).
-    fn hand_type(&self, ranged: bool) -> u8 {
-        self.in_hand(ranged).map_or(0, |w| w.info.animation_type)
+    /// The hand types an NPC's graph is told as it draws (`ranged`: its
+    /// bow) in the graph's own numbering
+    /// ([`crate::player_body::graph_hand_type`]): the weapon in hand (0
+    /// fists), and in the left hand the second weapon when it wields
+    /// two, else the shield it raises.
+    pub fn graph_hands(&self, ranged: bool) -> crate::player_graph::Hands {
+        let ty = |w: &EquippedWeapon| crate::player_body::graph_hand_type(w.info.animation_type);
+        let right = self.in_hand(ranged).map_or(0, ty);
+        // TODO(unverified): the left hand's type beside a bow or a
+        // two-handed weapon.
+        let left = match self.left.as_ref().filter(|_| !ranged && self.dual()) {
+            Some(w) => ty(w),
+            None if self.raised_shield(ranged).is_some() => crate::player_graph::HAND_SHIELD,
+            None => 0,
+        };
+        crate::player_graph::Hands { right, left }
     }
 
     /// The shield it wears.
@@ -2107,12 +2117,9 @@ impl Combat {
                     }
                     fighter.swapping = false;
                     fighter.enter(Phase::Drawing);
-                    let hand = gear.map_or(0, |g| g.hand_type(fighter.ranged));
-                    let shield = gear.is_some_and(|g| g.raised_shield(fighter.ranged).is_some());
-                    let left = gear
-                        .filter(|g| !fighter.ranged && g.dual())
-                        .and_then(|g| g.left.as_ref())
-                        .map(|w| f32::from(w.info.animation_type));
+                    let hands = gear
+                        .map(|g| g.graph_hands(fighter.ranged))
+                        .unwrap_or_default();
                     match anim {
                         // A creature: no weapon to draw, into its combat
                         // stance.
@@ -2123,15 +2130,8 @@ impl Combat {
                                 .push((id, Some(u8::from(fighter.ranged))));
                         }
                         Some(a) => {
-                            a.set_variable("iRightHandType", f32::from(hand));
-                            // TODO(unverified): the left hand's type
-                            // beside a bow or a two-handed weapon.
-                            let left_type = match left {
-                                Some(t) => t,
-                                None if shield => HAND_SHIELD,
-                                None => 0.0,
-                            };
-                            a.set_variable("iLeftHandType", left_type);
+                            a.set_variable("iRightHandType", f32::from(hands.right));
+                            a.set_variable("iLeftHandType", f32::from(hands.left));
                             a.set_variable("bAttached", 1.0);
                             a.set_variable("currentDefaultState", 10.0);
                             a.send_event("WeapEquip");
@@ -4031,6 +4031,47 @@ pub fn may_be_killed(essential: bool, protected: bool, by_player: bool) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn npcs_tell_their_graph_the_graph_s_hand_types() {
+        let w = |animation_type| EquippedWeapon {
+            form: GlobalFormId(0x100 + u64::from(animation_type)),
+            info: sky_world::actors::WeaponInfo {
+                animation_type,
+                ..Default::default()
+            },
+        };
+        let sword = Gear {
+            weapon: Some(w(1)),
+            ..Default::default()
+        };
+        let h = sword.graph_hands(false);
+        assert_eq!((h.right, h.left), (2, 0), "a sword is the graph's 2");
+        let dagger_pair = Gear {
+            weapon: Some(w(2)),
+            left: Some(w(1)),
+            ..Default::default()
+        };
+        let h = dagger_pair.graph_hands(false);
+        assert_eq!((h.right, h.left), (1, 2));
+        let crossbow = Gear {
+            weapon: Some(w(1)),
+            ranged: Some(w(9)),
+            ..Default::default()
+        };
+        assert_eq!(crossbow.graph_hands(true).right, 12);
+        let shield = Gear {
+            weapon: Some(w(4)),
+            armor: vec![WornArmor {
+                slots: sky_world::actors::SHIELD_SLOT,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let h = shield.graph_hands(false);
+        assert_eq!((h.right, h.left), (4, crate::player_graph::HAND_SHIELD));
+        assert_eq!(Gear::default().graph_hands(false).right, 0);
+    }
 
     #[test]
     fn the_players_owed_events_are_taken_apart_in_order() {
