@@ -1,0 +1,668 @@
+//! The skills menu (`interface/statsmenu.swf`): the ring of the eighteen
+//! skills, the player's level, meters and perk points, and a skill's perk
+//! tree.
+//!
+//! The movie's names are its own (read from the data file). Its root
+//! clip `StatsMenuBaseInstance` is a `StatsMenu`; `_root.InitExtensions()`
+//! registers its `GameDelegate` callbacks:
+//!
+//! - `SetStatsMode(abStats, perkCount)`: the skills view or the level-up
+//!   view, and the perk points shown.
+//! - `SetPlayerInfo(name, level, levelPercent, race, magicka, max, colour,
+//!   health, max, colour, stamina, max, colour)`.
+//! - `UpdateSkillList(capitalize)`: draws the ring from the static
+//!   `StatsMenu.SkillStatsA`, five values per skill (level, name, percent
+//!   to the next level, colour, legendary count) in the movie's order
+//!   ([`RING`]).
+//! - `SetDirection(angle)`: turns the ring, 20 degrees a skill.
+//! - `SetDescriptionCard(perkMode, name, percent, description,
+//!   requirements, skillLevel, skill, legendary)`.
+//! - `UpdatePerkText(show)`: places the perk names from the static
+//!   `StatsMenu.PerkNamesA`, three values per perk (name, x and y from 0
+//!   to 1 across a 1280 by 720 stage); called every frame, as it animates.
+//!
+//! The constellation itself (stars and the lines between them) is a 3D
+//! scene the game draws behind the movie; here it is drawn into the
+//! movie with the drawing API (`createEmptyMovieClip`, `lineTo`), flat.
+//! TODO(unverified): the 3D sky, its camera and the star textures.
+//!
+//! The root timeline starts at `FadedOut`; opening plays `FadeIn`.
+//!
+//! The movie reads no keys: left and right turn the ring or move between
+//! perks, up and Enter open the tree or take the selected perk, Escape
+//! and down step back.
+
+use crate::menu::{Menu, UiKey, UiMouse, Value};
+
+/// The movie.
+pub const PATH: &str = "interface/statsmenu.swf";
+
+const ROOT: &str = "_root.StatsMenuBaseInstance";
+/// The clip the stars are drawn into.
+const SKY: &str = "_root.StatsMenuBaseInstance.SkyforgeConstellation";
+/// The stage the movie places perk names on.
+const STAGE: (f64, f64) = (1280.0, 720.0);
+/// Degrees the ring turns per skill (`StatsMenu.SKILL_ANGLE`).
+const SKILL_ANGLE: f64 = 20.0;
+/// The colour of a skill's level on the ring (no fortify or damage).
+const LEVEL_COLOUR: &str = "#FFFFFF";
+/// Perk names the movie shows at most (`MaxPerkNamesDisplayed`).
+const MAX_PERKS: usize = 64;
+
+/// The skills in the movie's ring order (`StatsMenu.SkillStatsA`), as
+/// actor value names.
+pub const RING: [&str; 18] = [
+    "alteration",
+    "conjuration",
+    "destruction",
+    "illusion",
+    "restoration",
+    "enchanting",
+    "lightarmor",
+    "pickpocket",
+    "lockpicking",
+    "sneak",
+    "alchemy",
+    "speechcraft",
+    "onehanded",
+    "twohanded",
+    "marksman",
+    "block",
+    "smithing",
+    "heavyarmor",
+];
+
+/// One skill on the ring.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StatsSkill {
+    pub name: String,
+    pub level: f32,
+    /// Toward the next level, 0 to 1.
+    pub progress: f32,
+    pub description: String,
+}
+
+/// The player, for the bottom bar.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StatsPlayer {
+    pub name: String,
+    pub race: String,
+    pub level: u16,
+    /// Toward the next level, 0 to 1.
+    pub progress: f32,
+    pub perk_points: u32,
+    /// Current and maximum.
+    pub health: (f32, f32),
+    pub magicka: (f32, f32),
+    pub stamina: (f32, f32),
+}
+
+/// One perk of the tree shown.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StatsPerk {
+    /// The tree node (the `AVIF` index) it stands for.
+    pub node: u32,
+    pub name: String,
+    pub description: String,
+    /// What the next rank asks for, as shown on the card.
+    pub requirements: String,
+    /// Position: x to the right, y up the tree, any scale.
+    pub position: (f32, f32),
+    /// Ranks taken and ranks there are.
+    pub ranks: (u8, u8),
+    /// The next rank may be taken now.
+    pub open: bool,
+    /// The perks (indices into the list) that lead to this one; none for
+    /// one that hangs from the root.
+    pub parents: Vec<usize>,
+}
+
+/// What the player did in the menu.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatsEvent {
+    /// A skill's tree is shown: the game sends its perks
+    /// ([`StatsMenu::set_perks`]).
+    ShowTree(&'static str),
+    /// The player takes the next rank of `node` in `skill`'s tree.
+    TakePerk {
+        skill: &'static str,
+        node: u32,
+    },
+    Closed,
+}
+
+/// The skills menu.
+pub struct StatsMenu {
+    menu: Menu,
+    open: bool,
+    initialized: bool,
+    skills: Vec<StatsSkill>,
+    player: StatsPlayer,
+    /// The skill (ring index) faced.
+    skill: usize,
+    /// The tree shown, and the perk selected in it.
+    tree: Option<Vec<StatsPerk>>,
+    selected: usize,
+    events: Vec<StatsEvent>,
+    drawn: Option<std::time::Instant>,
+}
+
+impl StatsMenu {
+    pub fn new(menu: Menu) -> StatsMenu {
+        StatsMenu {
+            menu,
+            open: false,
+            initialized: false,
+            skills: Vec::new(),
+            player: StatsPlayer::default(),
+            skill: 0,
+            tree: None,
+            selected: 0,
+            events: Vec::new(),
+            drawn: None,
+        }
+    }
+
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    pub fn menu_mut(&mut self) -> &mut Menu {
+        &mut self.menu
+    }
+
+    /// Runs the menu on another movie; an open menu opens again on it.
+    pub fn replace_menu(&mut self, menu: Menu) -> Menu {
+        let old = std::mem::replace(&mut self.menu, menu);
+        self.initialized = false;
+        if self.open {
+            let (player, skills) = (self.player.clone(), self.skills.clone());
+            self.open(player, skills);
+        }
+        old
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The skill faced (its actor value name).
+    pub fn skill(&self) -> &'static str {
+        RING[self.skill.min(RING.len() - 1)]
+    }
+
+    /// The tree shown, if one is.
+    pub fn tree(&self) -> Option<&[StatsPerk]> {
+        self.tree.as_deref()
+    }
+
+    /// The perk selected in the tree shown.
+    pub fn selected(&self) -> Option<&StatsPerk> {
+        self.tree.as_ref()?.get(self.selected)
+    }
+
+    /// Shows the menu: `skills` in [`RING`] order.
+    pub fn open(&mut self, player: StatsPlayer, skills: Vec<StatsSkill>) {
+        if !self.initialized {
+            self.menu.invoke("_root.InitExtensions", &[]);
+            self.initialized = true;
+        }
+        self.open = true;
+        self.drawn = None;
+        self.tree = None;
+        self.menu.set(&format!("{ROOT}._visible"), true.into());
+        // The root timeline starts faded out; its `FadeIn` plays the menu
+        // in (and calls `SetFadedIn` at its end).
+        self.menu
+            .invoke("_root.gotoAndPlay", &[Value::String("FadeIn".into())]);
+        self.set_player(player);
+        self.set_skills(skills);
+        self.face(self.skill);
+    }
+
+    pub fn close(&mut self) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.tree = None;
+        self.clear_sky();
+        self.menu
+            .invoke("_root.gotoAndStop", &[Value::String("FadedOut".into())]);
+        self.events.push(StatsEvent::Closed);
+    }
+
+    /// What the player did since the last take.
+    pub fn take_events(&mut self) -> Vec<StatsEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// The bottom bar: name, level, meters and perk points.
+    pub fn set_player(&mut self, p: StatsPlayer) {
+        self.menu.delegate(
+            "SetStatsMode",
+            &[Value::Bool(true), Value::Number(f64::from(p.perk_points))],
+        );
+        self.menu
+            .delegate("SetPerkCount", &[Value::Number(f64::from(p.perk_points))]);
+        let n = |v: f32| Value::Number(f64::from(v));
+        let mut args = vec![
+            Value::String(p.name.clone()),
+            Value::Number(f64::from(p.level)),
+            n(percent(p.progress)),
+            Value::String(p.race.clone()),
+        ];
+        for (cur, max) in [p.magicka, p.health, p.stamina] {
+            args.extend([n(cur), n(max), Value::Undefined]);
+        }
+        self.menu.delegate("SetPlayerInfo", &args);
+        self.player = p;
+    }
+
+    /// The ring: `skills` in [`RING`] order.
+    pub fn set_skills(&mut self, skills: Vec<StatsSkill>) {
+        let mut stats = Vec::with_capacity(skills.len() * 5);
+        for s in skills.iter().take(RING.len()) {
+            stats.extend([
+                Value::Number(f64::from(s.level.floor())),
+                Value::String(s.name.clone()),
+                Value::Number(f64::from(percent(s.progress))),
+                // The level's colour in the label's `<font>`.
+                Value::String(LEVEL_COLOUR.into()),
+                Value::Number(0.0),
+            ]);
+        }
+        self.menu
+            .set("_global.StatsMenu.SkillStatsA", Value::List(stats));
+        self.menu.delegate("UpdateSkillList", &[Value::Bool(true)]);
+        self.skills = skills;
+        // Filling the ring puts every skill aside; turning it places them.
+        if self.open {
+            self.menu.delegate(
+                "SetDirection",
+                &[Value::Number(self.skill as f64 * SKILL_ANGLE)],
+            );
+            if self.tree.is_none() {
+                self.describe_skill();
+            }
+        }
+    }
+
+    /// The tree of the skill faced, after [`StatsEvent::ShowTree`] (or
+    /// again after a perk is taken). The selection stays on the same node.
+    pub fn set_perks(&mut self, perks: Vec<StatsPerk>) {
+        let node = self.selected().map(|p| p.node);
+        let mut perks = perks;
+        perks.truncate(MAX_PERKS);
+        layout(&mut perks);
+        self.selected = node
+            .and_then(|n| perks.iter().position(|p| p.node == n))
+            .or_else(|| perks.iter().position(|p| p.parents.is_empty()))
+            .unwrap_or(0);
+        let mut names = Vec::with_capacity(perks.len() * 3);
+        for p in &perks {
+            names.extend([
+                Value::String(p.name.clone()),
+                Value::Number(f64::from(p.position.0)),
+                Value::Number(f64::from(p.position.1)),
+            ]);
+        }
+        self.menu
+            .set("_global.StatsMenu.PerkNamesA", Value::List(names));
+        self.tree = Some(perks);
+        self.draw_sky();
+        self.describe_perk();
+    }
+
+    /// Runs the movie; once per frame.
+    pub fn update(&mut self, dt: std::time::Duration) {
+        if !self.open {
+            return;
+        }
+        if self.tree.is_some() {
+            self.menu
+                .invoke(&format!("{ROOT}.UpdatePerkText"), &[Value::Bool(true)]);
+        }
+        self.menu.advance(dt);
+        // The movie calls the game only for sounds.
+        self.menu.take_calls();
+    }
+
+    /// Draws the menu at most at the movie's frame rate.
+    pub fn render(&mut self) {
+        if !self.open {
+            return;
+        }
+        let interval = std::time::Duration::from_secs_f64(1.0 / self.menu.frame_rate().max(1.0));
+        if self.drawn.is_some_and(|t| t.elapsed() < interval) {
+            return;
+        }
+        self.drawn = Some(std::time::Instant::now());
+        self.menu.render();
+    }
+
+    pub fn key(&mut self, key: UiKey, down: bool) {
+        if !self.open {
+            return;
+        }
+        self.menu.key(key, down);
+        if !down {
+            return;
+        }
+        match (self.tree.is_some(), key) {
+            (false, UiKey::Escape | UiKey::Tab) => self.close(),
+            (false, UiKey::Left) => self.face((self.skill + RING.len() - 1) % RING.len()),
+            (false, UiKey::Right) => self.face((self.skill + 1) % RING.len()),
+            (false, UiKey::Up | UiKey::Enter | UiKey::Letter('e')) => {
+                self.events.push(StatsEvent::ShowTree(self.skill()));
+            }
+            (true, UiKey::Escape | UiKey::Tab) => self.leave_tree(),
+            (true, UiKey::Enter | UiKey::Letter('e')) => {
+                if let Some(p) = self.selected() {
+                    let node = p.node;
+                    self.events.push(StatsEvent::TakePerk {
+                        skill: self.skill(),
+                        node,
+                    });
+                }
+            }
+            (true, UiKey::Left) => {
+                self.step((-1.0, 0.0));
+            }
+            (true, UiKey::Right) => {
+                self.step((1.0, 0.0));
+            }
+            (true, UiKey::Up) => {
+                self.step((0.0, 1.0));
+            }
+            (true, UiKey::Down) if !self.step((0.0, -1.0)) => self.leave_tree(),
+            _ => {}
+        }
+    }
+
+    pub fn mouse(&mut self, m: UiMouse) {
+        if self.open {
+            self.menu.mouse(m);
+            self.menu.take_calls();
+        }
+    }
+
+    /// Faces skill `index` of the ring.
+    fn face(&mut self, index: usize) {
+        self.skill = index.min(RING.len() - 1);
+        self.menu.delegate(
+            "SetDirection",
+            &[Value::Number(self.skill as f64 * SKILL_ANGLE)],
+        );
+        self.describe_skill();
+    }
+
+    fn leave_tree(&mut self) {
+        self.tree = None;
+        self.clear_sky();
+        self.menu
+            .set("_global.StatsMenu.PerkNamesA", Value::List(Vec::new()));
+        self.menu
+            .invoke(&format!("{ROOT}.UpdatePerkText"), &[Value::Bool(false)]);
+        self.describe_skill();
+    }
+
+    fn describe_skill(&mut self) {
+        let Some(s) = self.skills.get(self.skill) else {
+            return;
+        };
+        let args = [
+            Value::Bool(false),
+            Value::String(s.name.clone()),
+            Value::Number(f64::from(percent(s.progress))),
+            Value::String(s.description.clone()),
+            Value::String(String::new()),
+            Value::Number(f64::from(s.level.floor())),
+            Value::String(s.name.clone()),
+            Value::Number(0.0),
+        ];
+        self.menu.delegate("SetDescriptionCard", &args);
+    }
+
+    fn describe_perk(&mut self) {
+        let Some(p) = self.selected().cloned() else {
+            return;
+        };
+        let name = if p.ranks.1 > 1 {
+            format!("{} ({}/{})", p.name, p.ranks.0, p.ranks.1)
+        } else {
+            p.name.clone()
+        };
+        let args = [
+            Value::Bool(true),
+            Value::String(name),
+            Value::Number(0.0),
+            Value::String(p.description.clone()),
+            Value::String(p.requirements.clone()),
+            Value::Number(0.0),
+            Value::String(String::new()),
+            Value::Number(0.0),
+        ];
+        self.menu.delegate("SetDescriptionCard", &args);
+    }
+
+    /// Moves the selection to the nearest perk in direction `dir`; false
+    /// when there is none.
+    fn step(&mut self, dir: (f32, f32)) -> bool {
+        let Some(perks) = &self.tree else {
+            return false;
+        };
+        let Some(at) = perks.get(self.selected).map(|p| p.position) else {
+            return false;
+        };
+        let best = nearest(perks, at, dir);
+        match best {
+            Some(i) => {
+                self.selected = i;
+                self.draw_sky();
+                self.describe_perk();
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn clear_sky(&mut self) {
+        self.menu.invoke(&format!("{SKY}.clear"), &[]);
+    }
+
+    /// Draws the stars and the lines between them.
+    fn draw_sky(&mut self) {
+        let Some(perks) = self.tree.clone() else {
+            return;
+        };
+        if matches!(self.menu.get(SKY), Value::Undefined) {
+            let depth = self
+                .menu
+                .invoke(&format!("{ROOT}.getNextHighestDepth"), &[]);
+            self.menu.invoke(
+                &format!("{ROOT}.createEmptyMovieClip"),
+                &[Value::String("SkyforgeConstellation".into()), depth],
+            );
+        }
+        // The names are placed in stage space; so are the stars.
+        let base = |m: &mut Menu, f: &str| match m.get(&format!("{ROOT}.{f}")) {
+            Value::Number(n) if n.is_finite() => n,
+            _ => 0.0,
+        };
+        let (bx, by) = (base(&mut self.menu, "_x"), base(&mut self.menu, "_y"));
+        self.menu.set(&format!("{SKY}._x"), Value::Number(-bx));
+        self.menu.set(&format!("{SKY}._y"), Value::Number(-by));
+        self.clear_sky();
+        let at = |p: &StatsPerk| {
+            (
+                f64::from(p.position.0) * STAGE.0,
+                f64::from(p.position.1) * STAGE.1,
+            )
+        };
+        let call = |m: &mut Menu, f: &str, args: &[f64]| {
+            let args: Vec<Value> = args.iter().map(|&a| Value::Number(a)).collect();
+            m.invoke(&format!("{SKY}.{f}"), &args);
+        };
+        for p in &perks {
+            for &parent in &p.parents {
+                let Some(q) = perks.get(parent) else {
+                    continue;
+                };
+                let lit = q.ranks.0 > 0;
+                call(
+                    &mut self.menu,
+                    "lineStyle",
+                    &[
+                        1.5,
+                        if lit {
+                            0xE8E2C8 as f64
+                        } else {
+                            0x6A6A70 as f64
+                        },
+                        70.0,
+                    ],
+                );
+                let (a, b) = (at(q), at(p));
+                call(&mut self.menu, "moveTo", &[a.0, a.1]);
+                call(&mut self.menu, "lineTo", &[b.0, b.1]);
+            }
+        }
+        for (i, p) in perks.iter().enumerate() {
+            let (x, y) = at(p);
+            let colour = if p.ranks.0 > 0 {
+                0xFFF6D8
+            } else if p.open {
+                0xA8B8D0
+            } else {
+                0x5A5A60
+            };
+            let r = if i == self.selected { 7.0 } else { 4.0 };
+            call(
+                &mut self.menu,
+                "lineStyle",
+                &[
+                    if i == self.selected { 2.0 } else { 0.0 },
+                    0xFFFFFF as f64,
+                    80.0,
+                ],
+            );
+            call(&mut self.menu, "beginFill", &[f64::from(colour), 100.0]);
+            star(|f, a| call(&mut self.menu, f, a), x, y, r);
+            call(&mut self.menu, "endFill", &[]);
+        }
+    }
+}
+
+/// `v` (0 to 1) as the movie's percent.
+fn percent(v: f32) -> f32 {
+    if v.is_finite() {
+        (v * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
+}
+
+/// Fits the tree into the part of the stage above the card: x from 0.3
+/// to 0.7, the root's end at the bottom (y 0.62) and the tips at the top
+/// (y 0.12), keeping its shape.
+fn layout(perks: &mut [StatsPerk]) {
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for p in perks.iter() {
+        let (x, y) = (finite(p.position.0), finite(p.position.1));
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    if perks.is_empty() {
+        return;
+    }
+    let span = (hi.0 - lo.0).max(hi.1 - lo.1).max(1.0);
+    // Stage units are not square: 1 of y is 720 / 1280 of x.
+    let (w, h) = (0.5 * STAGE.1 as f32 / STAGE.0 as f32, 0.5);
+    let mid = (lo.0 + hi.0) / 2.0;
+    for p in perks.iter_mut() {
+        let (x, y) = (finite(p.position.0), finite(p.position.1));
+        p.position = (0.5 + (x - mid) / span * w, 0.62 - (y - lo.1) / span * h);
+    }
+}
+
+/// The perk nearest `at` in direction `dir` (x right, y up the tree).
+fn nearest(perks: &[StatsPerk], at: (f32, f32), dir: (f32, f32)) -> Option<usize> {
+    perks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            // Laid out: y grows down the stage.
+            let d = (p.position.0 - at.0, at.1 - p.position.1);
+            let along = d.0 * dir.0 + d.1 * dir.1;
+            let across = (d.0 * dir.1 - d.1 * dir.0).abs();
+            (along > 1e-4).then_some((i, along + 2.0 * across))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// A five-pointed star of radius `r` at (x, y), through `f(name, args)`.
+fn star(mut f: impl FnMut(&str, &[f64]), x: f64, y: f64, r: f64) {
+    for k in 0..=10 {
+        let angle = std::f64::consts::PI * (k as f64) / 5.0 - std::f64::consts::FRAC_PI_2;
+        let len = if k % 2 == 0 { r } else { r * 0.45 };
+        let p = [x + len * angle.cos(), y + len * angle.sin()];
+        f(if k == 0 { "moveTo" } else { "lineTo" }, &p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn perk(node: u32, x: f32, y: f32, parents: Vec<usize>) -> StatsPerk {
+        StatsPerk {
+            node,
+            position: (x, y),
+            parents,
+            ..StatsPerk::default()
+        }
+    }
+
+    #[test]
+    fn a_tree_is_laid_out_root_down_on_the_stage() {
+        let mut perks = vec![
+            perk(1, 0.0, 0.0, vec![]),
+            perk(2, -1.0, 2.0, vec![0]),
+            perk(3, 1.0, 4.0, vec![0]),
+        ];
+        layout(&mut perks);
+        assert!((perks[0].position.1 - 0.62).abs() < 1e-5);
+        assert!((perks[2].position.1 - 0.12).abs() < 1e-5);
+        assert!(perks[1].position.0 < 0.5 && perks[2].position.0 > 0.5);
+        for p in &perks {
+            assert!((0.0..=1.0).contains(&p.position.0));
+            assert!((0.0..=1.0).contains(&p.position.1));
+        }
+    }
+
+    #[test]
+    fn the_selection_steps_to_the_nearest_perk_that_way() {
+        let mut perks = vec![
+            perk(1, 0.0, 0.0, vec![]),
+            perk(2, -1.0, 2.0, vec![0]),
+            perk(3, 1.0, 4.0, vec![0]),
+            perk(4, 0.0, 1.0, vec![0]),
+        ];
+        layout(&mut perks);
+        let at = perks[0].position;
+        assert_eq!(nearest(&perks, at, (0.0, 1.0)), Some(3));
+        assert_eq!(nearest(&perks, at, (0.0, -1.0)), None);
+        assert_eq!(nearest(&perks, perks[3].position, (1.0, 0.0)), Some(2));
+    }
+
+    #[test]
+    fn the_ring_holds_every_skill_once() {
+        let mut names: Vec<_> = RING.to_vec();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 18);
+    }
+}

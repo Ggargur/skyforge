@@ -357,7 +357,8 @@ impl State {
             (self.actor_base(id)?, false)
         };
         let world = self.world.clone();
-        let stats = match sky_world::actor_stats::base_stats(&*world, base, id.0, 1) {
+        let level = self.leveled_at(id);
+        let stats = match sky_world::actor_stats::base_stats(&*world, base, id.0, level) {
             Ok(s) => s,
             Err(e) => {
                 self.data_errors.push(format!("{id:?} actor values: {e}"));

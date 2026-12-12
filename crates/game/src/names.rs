@@ -171,6 +171,12 @@ impl Names {
         self.text(world, id, *b"FULL")
     }
 
+    /// The description (`DESC`, from the long-text table) of the winning
+    /// record of `id`: a perk's or a skill's.
+    pub fn description(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {
+        self.text_in(world, id, *b"DESC", StringTable::DlStrings)
+    }
+
     /// String `id` of `table` of the plugin at load-order position
     /// `plugin` (dialogue texts, which the runtime keeps as ids).
     pub fn table_text(&self, plugin: usize, id: u32, table: StringTable) -> Option<String> {
@@ -191,13 +197,34 @@ impl Names {
         self.resolve(sky_world::settings::actor_value_names(world, edids))
     }
 
+    /// The descriptions of the actor values `edids` (a skill's, for the
+    /// skills menu), in order.
+    pub fn actor_value_descriptions(
+        &self,
+        world: &World<'_>,
+        edids: &[&str],
+    ) -> Vec<Option<String>> {
+        self.resolve_in(
+            sky_world::settings::actor_value_descriptions(world, edids),
+            StringTable::DlStrings,
+        )
+    }
+
     fn resolve(&self, texts: Vec<Option<sky_world::settings::TextSetting>>) -> Vec<Option<String>> {
+        self.resolve_in(texts, StringTable::Strings)
+    }
+
+    fn resolve_in(
+        &self,
+        texts: Vec<Option<sky_world::settings::TextSetting>>,
+        table: StringTable,
+    ) -> Vec<Option<String>> {
         let empty = StringTables::default();
         texts
             .into_iter()
             .map(|s| {
                 let s = s?;
-                let text = decode_lstring(&s.data, s.localized, StringTable::Strings).ok()?;
+                let text = decode_lstring(&s.data, s.localized, table).ok()?;
                 text.resolve(self.tables.get(&s.plugin).unwrap_or(&empty))
                     .map(str::to_owned)
             })
@@ -206,13 +233,24 @@ impl Names {
 
     /// A localized text field `sig` of the winning record of `id`.
     fn text(&self, world: &World<'_>, id: GlobalFormId, sig: [u8; 4]) -> Option<String> {
+        self.text_in(world, id, sig, StringTable::Strings)
+    }
+
+    /// [`Names::text`] from `table` when the plugin is localized.
+    fn text_in(
+        &self,
+        world: &World<'_>,
+        id: GlobalFormId,
+        sig: [u8; 4],
+        table: StringTable,
+    ) -> Option<String> {
         world
             .with_record(id, |info, body| {
                 let d = Subrecords::new(body.data())
                     .map_while(Result::ok)
                     .find(|s| s.signature == Signature(sig))?
                     .data;
-                let s = decode_lstring(d, info.localized, StringTable::Strings).ok()?;
+                let s = decode_lstring(d, info.localized, table).ok()?;
                 let empty = StringTables::default();
                 let tables = self.tables.get(&info.plugin).unwrap_or(&empty);
                 s.resolve(tables)

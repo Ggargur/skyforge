@@ -9,6 +9,7 @@
 
 pub mod actors;
 pub mod armature;
+pub mod avif;
 pub mod condition;
 pub mod crafting;
 pub mod dialogue;
@@ -37,6 +38,8 @@ pub mod world;
 
 #[cfg(test)]
 pub(crate) mod actor_tests;
+#[cfg(test)]
+mod avif_tests;
 #[cfg(test)]
 mod condition_tests;
 #[cfg(test)]
@@ -80,6 +83,7 @@ mod weather_tests;
 
 pub use actors::{Clas, Clfm, Hdpt, Npc, Race};
 pub use armature::{Arma, Otft};
+pub use avif::Avif;
 pub use condition::Condition;
 pub use crafting::Cobj;
 pub use dialogue::{Dial, Dlbr, Info, Vtyp};
@@ -214,4 +218,5 @@ typed! {
     Scrl(Scrl) = b"SCRL",
     Csty(Csty) = b"CSTY",
     Cobj(Cobj) = b"COBJ",
+    Avif(Avif) = b"AVIF",
 }

@@ -392,6 +392,10 @@ impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
     fn exists(&self, path: &str) -> bool {
         self.db.exists(path)
     }
+
+    fn pick_level(&self, seed: u64) -> u16 {
+        self.db.pick_level(seed)
+    }
 }
 
 #[cfg(test)]

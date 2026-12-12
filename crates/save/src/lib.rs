@@ -69,7 +69,10 @@
 //!   - `PHYS`: the simulated bodies something moved, with pose, velocity
 //!     and sleep (without: moved clutter rests where the runtime has it);
 //!   - `RGDL`: the corpses' ragdolls, body by body (without: a corpse
-//!     falls again from its rest pose).
+//!     falls again from its rest pose);
+//!   - `PROG`: the player's level, its experience towards the next and
+//!     its perk points, and the level each encounter zone and leveled
+//!     reference keeps (without: level 1, nothing leveled yet).
 //!
 //!   An actor's perks are part of its entry in `RUNT`, as the changes
 //!   against its records' perks: those added, then (appended, so a save
@@ -156,13 +159,14 @@ const SOND_VERSION: u32 = 1;
 const AIPR_VERSION: u32 = 1;
 const PHYS_VERSION: u32 = 1;
 const RGDL_VERSION: u32 = 1;
+const PROG_VERSION: u32 = 1;
 
 /// The optional body sections, in the order they are written and read
 /// (each after `RUNT`), with their versions. Older builds skip the ones
 /// they do not know; a save without one loads with that state empty.
-pub const OPTIONAL_SECTIONS: [[u8; 4]; 14] = [
+pub const OPTIONAL_SECTIONS: [[u8; 4]; 15] = [
     *b"AVAL", *b"DLOG", *b"SKY_", *b"INVT", *b"MAGI", *b"CRIM", *b"BRTR", *b"THIF", *b"BOOK",
-    *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL",
+    *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL", *b"PROG",
 ];
 
 fn optional_version(tag: &[u8; 4]) -> Option<u32> {
@@ -181,6 +185,7 @@ fn optional_version(tag: &[u8; 4]) -> Option<u32> {
         b"AIPR" => AIPR_VERSION,
         b"PHYS" => PHYS_VERSION,
         b"RGDL" => RGDL_VERSION,
+        b"PROG" => PROG_VERSION,
         _ => return None,
     })
 }
@@ -378,6 +383,7 @@ fn write_optional(w: &mut Writer<'_>, tag: &[u8; 4], save: &SaveGame) {
         b"AIPR" => game::write_ai(w, &save.world),
         b"PHYS" => game::write_bodies(w, &save.world),
         b"RGDL" => game::write_ragdolls(w, &save.world),
+        b"PROG" => sections::write_progression(w, rt),
         _ => {}
     }
 }
@@ -400,6 +406,7 @@ fn read_optional(r: &mut Reader<'_>, tag: &[u8; 4], save: &mut SaveGame) -> Resu
         b"AIPR" => game::read_ai(r, &mut save.world),
         b"PHYS" => game::read_bodies(r, &mut save.world),
         b"RGDL" => game::read_ragdolls(r, &mut save.world),
+        b"PROG" => sections::read_progression(r, rt),
         _ => Ok(()),
     }
 }

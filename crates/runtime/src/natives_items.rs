@@ -70,7 +70,8 @@ fn add_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     for item in items_of(st, form) {
         let given = if st.form_type(item) == "LeveledItem" {
             let seed = st.next_random();
-            st.roll_items(&[(item, count.min(i32::MAX as u32) as i32)], seed)
+            let level = st.player_level();
+            st.roll_items(&[(item, count.min(i32::MAX as u32) as i32)], level, seed)
         } else {
             vec![(item, count)]
         };

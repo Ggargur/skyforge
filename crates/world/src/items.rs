@@ -28,7 +28,8 @@
 //! the roll, so the same seed always gives the same items. A container
 //! is rolled once, with a seed kept in the save (`sky-runtime`), so it
 //! holds the same things after a load. With the seed and level an NPC's
-//! appearance is assembled with ([`crate::actors::PICK_LEVEL`], the
+//! appearance is assembled with (the reference's level, see
+//! [`crate::leveling`], and the
 //! reference id), an NPC's inventory gives the very weapon and armor it
 //! is drawn with.
 //!
@@ -47,7 +48,7 @@ use sky_records::{
 };
 
 use crate::World;
-use crate::actors::{ActorRecords, Form, PICK_LEVEL, mix, template_source};
+use crate::actors::{ActorRecords, Form, mix, template_source};
 
 /// `LVLF` flag: a count of `n` rolls the list `n` times (UESP "Calculate
 /// for each item in count").
@@ -443,7 +444,7 @@ impl World<'_> {
         resolve_items(
             &|id| self.leveled_items(id),
             &entries,
-            PICK_LEVEL,
+            self.pick_level(reference.0),
             reference.0,
         )
     }

@@ -43,7 +43,9 @@ An NPC fights with the best melee weapon in its inventory, and carries the
 best bow or crossbow with the best ammunition that fits it. Worn armor carries
 its rating, type and biped slots; a shield is the armor on slot 39.
 
-The player starts at 100 health, magicka and stamina, and is fixed at level 1.
+The player starts at 100 health, magicka and stamina, at level 1. Hits,
+blocks, bashes, the armor that takes a blow and sneak attacks give skill
+experience, and the level goes up from there ([Progression](progression.md)).
 
 ## Actor values
 

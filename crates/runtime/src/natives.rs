@@ -82,6 +82,38 @@ fn this_alias(st: &State, c: &NativeCall<'_>) -> Result<usize, String> {
     }
 }
 
+// ----------------------------------------------------------------- Game
+
+/// `Game.IncrementSkill(skill)`: the player's skill one level up, as a
+/// skill book raises it ([`crate::progression`]).
+fn increment_skill(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    raise_by(st, &string(c, 0), 1)
+}
+
+/// `Game.IncrementSkillBy(skill, count)`.
+fn increment_skill_by(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    raise_by(st, &string(c, 0), int(c, 1, 1))
+}
+
+fn raise_by(st: &mut State, skill: &str, by: i32) -> Result<Value, String> {
+    let player = st.player;
+    if by > 0
+        && let Some(now) = st.av_base(player, skill)
+    {
+        st.raise_skill_to(player, skill, now.floor() + by as f32);
+    }
+    Ok(Value::None)
+}
+
+/// `Game.AdvanceSkill(skill, xp)`: skill experience for the player, as
+/// if from use (the CK wiki: "the amount of skill usage"), learned by
+/// the skill's use mult.
+fn advance_skill(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let player = st.player;
+    st.advance_skill(player, &string(c, 0), float(c, 1, 0.0));
+    Ok(Value::None)
+}
+
 // ----------------------------------------------------------------- Form
 
 fn get_form_id(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -629,6 +661,9 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Game", "GetPlayer"),
     ("Game", "GetFormFromFile"),
     ("Game", "GetForm"),
+    ("Game", "IncrementSkill"),
+    ("Game", "IncrementSkillBy"),
+    ("Game", "AdvanceSkill"),
     ("Debug", "Trace"),
     ("Debug", "TraceStack"),
     ("Debug", "Notification"),
@@ -830,6 +865,9 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Game", "GetPlayer") => get_player,
         ("Game", "GetFormFromFile") => get_form_from_file,
         ("Game", "GetForm") => get_form,
+        ("Game", "IncrementSkill") => increment_skill,
+        ("Game", "IncrementSkillBy") => increment_skill_by,
+        ("Game", "AdvanceSkill") => advance_skill,
         ("Debug", "Trace" | "TraceStack") => trace,
         ("Debug", "Notification") => notification,
         ("Debug", "MessageBox") => message_box,

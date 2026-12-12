@@ -70,6 +70,7 @@ active, as in the game's own file.
 | F | Toggle flying |
 | E | Activate the reference under the crosshair: pick up an item, open a container or search a body |
 | I | Open or close the inventory menu (see [Items](items.md)) |
+| K | Open the skills menu: the skill ring and the perk trees, and the level-up menu when a level waits (see [Progression](progression.md)) |
 | R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
 | T | Power attack |
 | Q (hold) | Block. R while blocking is a bash |
@@ -172,6 +173,9 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--talk-to <FORM ID>` | Talk to this actor reference (hex, as the log's `activate` lines show it) once scripts and menus are up |
 | `--talk-topic <N>` | With `--talk-to`: choose topic N (from 0) the first time the list shows |
 | `--inventory-at <N>` | Open the inventory menu at frame N, on its item list |
+| `--skills-at <N>` | Open the skills menu at frame N (the level-up menu first when one waits) |
+| `--player-xp <XP>` | Give the player this much experience at the start |
+| `--player-level <N>` | Start the player at level N |
 | `--open-container <FORM ID>` | Open the container menu on this reference (a chest or a body) once scripts and menus are up |
 | `--lockpick <FORM ID>` | Activate this locked door or container once scripts and menus are up: its key opens it, or the lockpicking menu (`--give Lockpick:5` gives picks) |
 | `--pickpocket <FORM ID>` | Pickpocket this actor reference once scripts and menus are up |

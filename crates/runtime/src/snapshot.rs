@@ -259,6 +259,9 @@ pub struct RuntimeSnapshot {
     pub crafting: crate::crafting::CraftingSnapshot,
     /// The books the player has read.
     pub books: crate::books::BooksSnapshot,
+    /// The player's level, experience and perk points, and the levels
+    /// leveled things keep.
+    pub progression: crate::progression::ProgressionSnapshot,
 }
 
 /// What [`Runtime::restore`] could not bring back.
@@ -388,6 +391,7 @@ impl Runtime {
         let teleports = teleports.iter().copied().collect();
         let mut guard = lock(shared);
         let refs = changed_refs(&mut guard);
+        let guard_progression = guard.progression_snapshot();
         let State {
             // Caches of records, rebuilt on demand.
             world: _,
@@ -450,12 +454,14 @@ impl Runtime {
             pickpocket,
             crafting,
             books,
+            progression: _,
         } = &mut *guard;
         let crafting = crafting.snapshot();
         let barter = barter.snapshot();
         let lockpicking = lockpicking.snapshot();
         let pickpocket = pickpocket.snapshot();
         let books = books.snapshot();
+        let progression = guard_progression;
         let magic = magic.snapshot();
         let crime = crime.snapshot();
         let crate::inventory::Inventories {
@@ -759,6 +765,7 @@ impl Runtime {
             pickpocket,
             crafting,
             books,
+            progression,
         }
     }
 
@@ -1048,6 +1055,7 @@ impl Runtime {
         st.pickpocket.restore(&snap.pickpocket);
         st.restore_crafting(&snap.crafting);
         st.books.restore(&snap.books);
+        st.restore_progression(&snap.progression);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();
