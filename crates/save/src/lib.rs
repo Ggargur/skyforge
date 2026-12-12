@@ -58,6 +58,7 @@
 //!   - `THIF`: the strain on the lockpick in hand, the locks the player
 //!     picked and who caught it pickpocketing;
 //!   - `BOOK`: the books the player has read;
+//!   - `STAT`: the misc stats (`QueryStat`: the kill counters);
 //!   - `CRFT`: the ingredient effects and enchantments the player
 //!     learned, the potions, enchantments and items it made, the improved
 //!     items and the worn enchantments applied;
@@ -142,7 +143,7 @@ const PLUG_VERSION: u32 = 1;
 const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
-const AVAL_VERSION: u32 = 1;
+const AVAL_VERSION: u32 = 2;
 const DLOG_VERSION: u32 = 1;
 const SKY_VERSION: u32 = 1;
 const INVT_VERSION: u32 = 3;
@@ -156,13 +157,14 @@ const SOND_VERSION: u32 = 1;
 const AIPR_VERSION: u32 = 1;
 const PHYS_VERSION: u32 = 1;
 const RGDL_VERSION: u32 = 1;
+const STAT_VERSION: u32 = 1;
 
 /// The optional body sections, in the order they are written and read
 /// (each after `RUNT`), with their versions. Older builds skip the ones
 /// they do not know; a save without one loads with that state empty.
-pub const OPTIONAL_SECTIONS: [[u8; 4]; 14] = [
+pub const OPTIONAL_SECTIONS: [[u8; 4]; 15] = [
     *b"AVAL", *b"DLOG", *b"SKY_", *b"INVT", *b"MAGI", *b"CRIM", *b"BRTR", *b"THIF", *b"BOOK",
-    *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL",
+    *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL", *b"STAT",
 ];
 
 fn optional_version(tag: &[u8; 4]) -> Option<u32> {
@@ -181,6 +183,7 @@ fn optional_version(tag: &[u8; 4]) -> Option<u32> {
         b"AIPR" => AIPR_VERSION,
         b"PHYS" => PHYS_VERSION,
         b"RGDL" => RGDL_VERSION,
+        b"STAT" => STAT_VERSION,
         _ => return None,
     })
 }
@@ -373,6 +376,7 @@ fn write_optional(w: &mut Writer<'_>, tag: &[u8; 4], save: &SaveGame) {
         b"BRTR" => sections::write_barter(w, rt),
         b"THIF" => sections::write_thievery(w, rt),
         b"BOOK" => sections::write_books(w, rt),
+        b"STAT" => sections::write_stats(w, rt),
         b"CRFT" => sections::write_crafting(w, rt),
         b"SOND" => game::write_sounds(w, rt),
         b"AIPR" => game::write_ai(w, &save.world),
@@ -395,6 +399,7 @@ fn read_optional(r: &mut Reader<'_>, tag: &[u8; 4], save: &mut SaveGame) -> Resu
         b"BRTR" => sections::read_barter(r, rt),
         b"THIF" => sections::read_thievery(r, rt),
         b"BOOK" => sections::read_books(r, rt),
+        b"STAT" => sections::read_stats(r, rt),
         b"CRFT" => sections::read_crafting(r, rt),
         b"SOND" => game::read_sounds(r, rt),
         b"AIPR" => game::read_ai(r, &mut save.world),

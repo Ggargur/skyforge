@@ -120,6 +120,8 @@ pub struct AvSettings {
     pub bleedout_default: f32,
     /// `fBleedoutRecover`: health share regained a second while down.
     pub bleedout_recover: f32,
+    /// `fBleedoutMin`: seconds an actor stays down at least.
+    pub bleedout_min: f32,
 }
 
 impl Default for AvSettings {
@@ -130,6 +132,7 @@ impl Default for AvSettings {
             combat_magicka_regen: 0.33,
             bleedout_default: 0.15,
             bleedout_recover: 0.05,
+            bleedout_min: 5.0,
         }
     }
 }
@@ -145,6 +148,7 @@ impl AvSettings {
                 "fCombatMagickaRegenRateMult",
                 "fBleedoutDefault",
                 "fBleedoutRecover",
+                "fBleedoutMin",
             ],
         );
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
@@ -154,6 +158,16 @@ impl AvSettings {
             combat_magicka_regen: or(2, d.combat_magicka_regen),
             bleedout_default: or(3, d.bleedout_default),
             bleedout_recover: or(4, d.bleedout_recover),
+            bleedout_min: or(5, d.bleedout_min),
+        }
+    }
+
+    /// The bleedout rules these settings give.
+    pub fn bleedout(&self) -> crate::bleedout::BleedoutRules {
+        crate::bleedout::BleedoutRules {
+            default_share: self.bleedout_default,
+            recover_rate: self.bleedout_recover,
+            min_time: self.bleedout_min,
         }
     }
 }
@@ -217,9 +231,14 @@ pub struct ActorValues {
     pub values: BTreeMap<String, AvState>,
     /// Essential (or protected) at 0 health: down until it recovers.
     pub bleeding_out: bool,
-    /// The class's `Bleedout Default`: the health share it gets up at
-    /// (0: `fBleedoutDefault`).
+    /// The health share it gets up at: its base's bleedout override or
+    /// its class's `Bleedout Default` (0: `fBleedoutDefault`; see
+    /// [`crate::bleedout::own_share`]).
     pub bleedout_default: f32,
+    /// Seconds it has been down (not saved).
+    pub bleedout_time: f32,
+    /// `SetNoBleedoutRecovery`: kept down, not regenerating.
+    pub no_bleedout_recovery: bool,
 }
 
 impl ActorValues {
@@ -249,7 +268,13 @@ impl ActorValues {
         ActorValues {
             values: v,
             bleeding_out: false,
-            bleedout_default: s.bleedout_default,
+            bleedout_default: crate::bleedout::own_share(
+                s.flags,
+                s.bleedout_override,
+                s.bleedout_default,
+            ),
+            bleedout_time: 0.0,
+            no_bleedout_recovery: false,
         }
     }
 
@@ -478,14 +503,57 @@ impl State {
         }
         if self.kill(id, attacker) {
             HitOutcome::Killed
-        } else if id == self.player || self.is_living_kind(id) {
-            if let Some(v) = self.actor_values(id) {
-                v.bleeding_out = true;
-            }
+        } else if self.go_down(id) {
             HitOutcome::BleedingOut
         } else {
             HitOutcome::Ignored
         }
+    }
+
+    /// Puts `id` down, bleeding out, at 0 health (see
+    /// [`crate::bleedout`]): `OnEnterBleedout` goes to its scripts the
+    /// first time. Returns whether it is down (only the player and
+    /// living actors go down; the dead do not).
+    pub fn go_down(&mut self, id: GlobalFormId) -> bool {
+        if self.reference(id).is_some_and(|r| r.dead) {
+            return false;
+        }
+        if id != self.player && !self.is_living_kind(id) {
+            return false;
+        }
+        let Some(v) = self.actor_values(id) else {
+            return false;
+        };
+        let newly = !v.bleeding_out;
+        v.bleeding_out = true;
+        if newly {
+            v.bleedout_time = 0.0;
+        }
+        if let Some(s) = v.entry(HEALTH) {
+            s.damage = -s.maximum().max(0.0);
+        }
+        if newly {
+            self.commands
+                .push_back(Command::EnteredBleedout { actor: id });
+            self.set_combat_target(id, None);
+        }
+        true
+    }
+
+    /// `SetNoBleedoutRecovery`: holds `id` down (no regeneration, no
+    /// getting up) until cleared.
+    pub fn set_no_bleedout_recovery(&mut self, id: GlobalFormId, on: bool) {
+        if let Some(v) = self.actor_values(id) {
+            v.no_bleedout_recovery = on;
+        }
+    }
+
+    /// `GetNoBleedoutRecovery`.
+    pub fn no_bleedout_recovery(&self, id: GlobalFormId) -> bool {
+        self.actors
+            .values
+            .get(&id)
+            .is_some_and(|v| v.no_bleedout_recovery)
     }
 
     /// A melee hit: `OnHit` to the target's scripts, then the damage.
@@ -512,14 +580,16 @@ impl State {
     /// the module docs).
     pub fn regenerate(&mut self, dt: f32) {
         let set = self.av_settings();
+        let rules = set.bleedout();
         let ids: Vec<GlobalFormId> = self
             .actors
             .values
             .iter()
             .filter(|(_, v)| {
-                [HEALTH, MAGICKA, STAMINA]
-                    .iter()
-                    .any(|n| v.values.get(*n).is_some_and(|s| s.damage < 0.0))
+                v.bleeding_out
+                    || [HEALTH, MAGICKA, STAMINA]
+                        .iter()
+                        .any(|n| v.values.get(*n).is_some_and(|s| s.damage < 0.0))
             })
             .map(|(id, _)| *id)
             .collect();
@@ -557,7 +627,8 @@ impl State {
                 let mut per_second = v.get(rate) / 100.0 * v.get(mult) / 100.0;
                 let mut factor = if fighting { combat } else { 1.0 };
                 if name == HEALTH && v.bleeding_out {
-                    per_second = per_second.max(set.bleedout_recover);
+                    per_second =
+                        crate::bleedout::regen_rate(&rules, per_second, v.no_bleedout_recovery);
                     factor = 1.0;
                 }
                 let Some(s) = v.values.get_mut(name) else {
@@ -571,13 +642,19 @@ impl State {
                     s.damage = (s.damage + gain.max(0.0)).min(0.0);
                 }
             }
-            let get_up = if v.bleedout_default > 0.0 {
-                v.bleedout_default
-            } else {
-                set.bleedout_default
-            };
-            if v.bleeding_out && v.percentage(HEALTH) >= get_up {
-                v.bleeding_out = false;
+            if v.bleeding_out {
+                v.bleedout_time += dt;
+                let get_up = crate::bleedout::get_up_share(&rules, v.bleedout_default);
+                if crate::bleedout::gets_up(
+                    &rules,
+                    v.bleedout_time,
+                    v.no_bleedout_recovery,
+                    v.percentage(HEALTH),
+                    get_up,
+                ) {
+                    v.bleeding_out = false;
+                    v.bleedout_time = 0.0;
+                }
             }
         }
     }

@@ -389,6 +389,19 @@ fn global_set(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     }
 }
 
+// ------------------------------------------------------------- stats
+
+/// `Game.QueryStat`: a misc stat (see [`crate::stats`]).
+fn query_stat(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    Ok(Value::Int(st.query_stat(&string(c, 0))))
+}
+
+/// `Game.IncrementStat` (`aiModAmount` defaults to 1).
+fn increment_stat(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    st.increment_stat(&string(c, 0), int(c, 1, 1));
+    Ok(Value::None)
+}
+
 // ------------------------------------------------- Form: keywords, updates
 
 fn has_keyword(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -629,6 +642,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Game", "GetPlayer"),
     ("Game", "GetFormFromFile"),
     ("Game", "GetForm"),
+    ("Game", "QueryStat"),
+    ("Game", "IncrementStat"),
     ("Debug", "Trace"),
     ("Debug", "TraceStack"),
     ("Debug", "Notification"),
@@ -697,6 +712,10 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "Resurrect"),
     ("ActorBase", "IsUnique"),
     ("ActorBase", "SetEssential"),
+    ("ActorBase", "SetProtected"),
+    ("ActorBase", "IsEssential"),
+    ("ActorBase", "IsProtected"),
+    ("Actor", "IsEssential"),
     ("Actor", "IsGhost"),
     ("Actor", "GetLevel"),
     ("Actor", "AddPerk"),
@@ -711,6 +730,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "ForceActorValue"),
     ("Actor", "RestoreActorValue"),
     ("Actor", "IsBleedingOut"),
+    ("Actor", "SetNoBleedoutRecovery"),
+    ("Actor", "GetNoBleedoutRecovery"),
     ("Actor", "GetCombatState"),
     ("Actor", "GetCombatTarget"),
     ("Actor", "StartCombat"),
@@ -830,6 +851,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Game", "GetPlayer") => get_player,
         ("Game", "GetFormFromFile") => get_form_from_file,
         ("Game", "GetForm") => get_form,
+        ("Game", "QueryStat") => query_stat,
+        ("Game", "IncrementStat") => increment_stat,
         ("Debug", "Trace" | "TraceStack") => trace,
         ("Debug", "Notification") => notification,
         ("Debug", "MessageBox") => message_box,

@@ -183,6 +183,9 @@ pub(crate) enum Command {
         actor: GlobalFormId,
         killer: Option<GlobalFormId>,
     },
+    /// An actor went down, bleeding out: `OnEnterBleedout` to its
+    /// scripts.
+    EnteredBleedout { actor: GlobalFormId },
     /// `Activate`: the default processing (ignoring `BlockActivation`
     /// when `default_only`), and unless `default_only` `OnActivate`
     /// to the target's scripts.

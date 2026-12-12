@@ -572,6 +572,9 @@ impl Runtime {
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
                     self.send_event(actor, "OnDeath", vec![arg]);
                 }
+                Command::EnteredBleedout { actor } => {
+                    self.send_event(actor, "OnEnterBleedout", vec![]);
+                }
                 Command::Hit {
                     target,
                     attacker,
@@ -1622,6 +1625,26 @@ impl Runtime {
     /// Whether an essential actor is down.
     pub fn is_bleeding_out(&self, id: GlobalFormId) -> bool {
         lock(&self.shared).is_bleeding_out(id)
+    }
+
+    /// The race of an actor (its base's `RNAM`), the player included.
+    pub fn actor_race(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).actor_race(actor)
+    }
+
+    /// Whether an actor bleeds (its base lacks `ACBS` "doesn't bleed").
+    pub fn bleeds(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).bleeds(actor)
+    }
+
+    /// A misc stat (`Game.QueryStat`; see [`crate::stats`]).
+    pub fn query_stat(&self, name: &str) -> i32 {
+        lock(&self.shared).query_stat(name)
+    }
+
+    /// Whether a script holds `id` down (`SetNoBleedoutRecovery`).
+    pub fn no_bleedout_recovery(&self, id: GlobalFormId) -> bool {
+        lock(&self.shared).no_bleedout_recovery(id)
     }
 
     /// Gives `holder` (the player, or any reference) `count` of `form`;
