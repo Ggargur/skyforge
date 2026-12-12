@@ -84,6 +84,7 @@ mod tests {
     fn round_trips() {
         let inst = Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/x.nif".into(),
             transform: Mat4::from_scale_rotation_translation(

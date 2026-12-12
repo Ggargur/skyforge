@@ -1481,6 +1481,7 @@ impl LiveAi {
                 id,
                 draw: Some(Draw {
                     alternate: None,
+                    water: None,
                     model: actor_key(id),
                     transform: Transform {
                         position: w.at.to_array(),
@@ -1661,6 +1662,7 @@ impl LiveAi {
                     actor: Some(Arc::clone(&recipe)),
                     emittance: None,
                     alternate: None,
+                    water: None,
                 }),
                 light: None,
                 enable_parent: None,

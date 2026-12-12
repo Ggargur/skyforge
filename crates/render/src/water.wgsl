@@ -45,6 +45,7 @@ const SSR_REFINE: i32 = 5;
 
 struct WaterIn {
     @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
     @location(4) color: vec4<f32>,
     @location(5) m0: vec4<f32>,
     @location(6) m1: vec4<f32>,
@@ -58,6 +59,8 @@ struct WaterOut {
     // Vertex alpha: fades a water mesh out toward its edges (the loader
     // sets it to 1 unless the shape has `Vertex_Alpha`); 1 on planes.
     @location(1) fade: f32,
+    // World-space surface normal (+z on planes).
+    @location(2) normal: vec3<f32>,
 };
 
 @vertex
@@ -68,7 +71,22 @@ fn vs_water(v: WaterIn) -> WaterOut {
     o.clip = frame.view_proj * world;
     o.world = world.xyz;
     o.fade = v.color.a;
+    o.normal = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz) * v.normal;
     return o;
+}
+
+// Whether the eye sees surface point `at` from below: it lies behind the
+// surface's plane there, the normal turned to face up (a zero normal is
+// up). `seen_from_below` in water.rs is the CPU twin (#116: comparing
+// heights hid the parts of sloped meshes above eye height).
+fn seen_from_below(normal: vec3<f32>, at: vec3<f32>, eye: vec3<f32>) -> bool {
+    var n = normal;
+    if dot(n, n) < 1e-12 {
+        n = vec3<f32>(0.0, 0.0, 1.0);
+    } else if n.z < 0.0 {
+        n = -n;
+    }
+    return dot(n, eye - at) < 0.0;
 }
 
 // World position of the opaque scene behind pixel `px` at depth `depth`.
@@ -191,7 +209,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let to_eye = frame.eye.xyz - in.world;
     let dist = length(to_eye);
     let v = to_eye / max(dist, 1e-3);
-    let below = frame.eye.z < in.world.z;
+    let below = seen_from_below(in.normal, in.world, frame.eye.xyz);
 
     // How much water lies in front of the scene straight behind the pixel.
     // Reverse-Z: 0 is the far plane, where nothing was drawn.
@@ -291,6 +309,17 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let out = added + under_scene * (1.0 - alpha);
     let fade = clamp(in.fade, 0.0, 1.0);
     return vec4<f32>(out * fade, fade);
+}
+
+// The water's depth, written after its colour so the blended surfaces
+// drawn after it are hidden where they lie under it (#115). Faded mesh
+// edges (vertex alpha below a half) leave the depth alone.
+@fragment
+fn fs_water_depth(in: WaterOut) -> @location(0) vec4<f32> {
+    if in.fade < 0.5 {
+        discard;
+    }
+    return vec4<f32>(0.0);
 }
 
 // Copies the opaque scene into the target before the water is drawn over

@@ -35,7 +35,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Alternate textures (`MODS`) on placed models | Placed decals (`TXST` references, #187) |
 | Terrain, landscape skirts and decals drawn as the original | In-game check of skirts and decals (#204) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
-| Water: screen-space reflections, refraction, weather water multiplier | Under-water view, related waters, sun sparkle, off-screen reflections (#204); issues #110, #115, #116 |
+| Water: screen-space reflections, refraction, weather water multiplier | Under-water view, related waters, sun sparkle, off-screen reflections (#204) |
 | Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
 | Fog | Edge cases (#23) |
 | Skinned actors, faces | Tint layers on built heads (#92) |

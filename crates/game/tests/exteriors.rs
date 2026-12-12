@@ -79,9 +79,7 @@ fn render_views_at(gpu: &Gpu, at: (i32, i32), views: &[View], hours: &[f32]) {
     let mut scene = Scene::new(setup.vfs.clone(), 4);
     // Streams and pools (`BSWaterShaderProperty` meshes), as the viewer
     // draws them.
-    if let Some(s) = setup.mesh_water.clone() {
-        scene.set_water_mesh_style(s);
-    }
+    sky_game::water::set_mesh_water(&mut scene, setup.mesh_water.clone(), &setup.water_types);
     let target = Offscreen::new(&gpu.device, SIZE.0, SIZE.1, renderer.color_format());
     let mut stream = ExteriorStream::new(
         setup.world.clone(),

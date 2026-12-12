@@ -42,8 +42,9 @@
 //!
 //! The original renders its reflections from a mirrored camera; the
 //! renderer traces them in screen space instead (what is off screen or
-//! hidden falls back to the sky). Seen from below (eye under the surface)
-//! fog and shore are 0, so the surface is clear: the under-water fog
+//! hidden falls back to the sky). Seen from below (the eye behind the
+//! surface's plane at the pixel, [`seen_from_below`]) fog and shore are
+//! 0, so the surface is clear: the under-water fog
 //! (`DNAM` 140..148) is not modelled.
 //!
 //! The pass reads a copy of the opaque scene (for refraction and
@@ -346,6 +347,24 @@ pub fn composite(
     under.lerp(style.reflected(reflection, rendered), f)
 }
 
+/// Whether the eye at `eye` sees the water surface point `at` from below:
+/// it lies behind the surface's plane there. `normal` is the surface
+/// normal, turned to face up (water surfaces face the sky whichever way
+/// a mesh's normals were authored; a zero normal is taken as straight
+/// up). Comparing the eye height with the point's would hide the parts
+/// of a sloped or stepped mesh above eye height though their top faces
+/// the eye (#116). CPU twin of `seen_from_below` in `water.wgsl`.
+pub fn seen_from_below(normal: Vec3, at: Vec3, eye: Vec3) -> bool {
+    let n = if normal.length_squared() < 1e-12 {
+        Vec3::Z
+    } else if normal.z < 0.0 {
+        -normal
+    } else {
+        normal
+    };
+    n.dot(eye - at) < 0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,5 +587,40 @@ mod tests {
         let c = composite(&st, bed, Vec3::ZERO, Vec3::ONE, Vec3::ONE, 0.0, 0.0, 0.1);
         // At depth 0: only the near-plane fog (10 / 160 * 0.7), no sky.
         assert!((c - bed).length() < 0.05, "{c}");
+    }
+
+    #[test]
+    fn a_flat_plane_is_seen_from_below_only_under_it() {
+        let up = Vec3::Z;
+        let at = Vec3::new(0.0, 0.0, 100.0);
+        assert!(!seen_from_below(up, at, Vec3::new(500.0, 0.0, 300.0)));
+        assert!(seen_from_below(up, at, Vec3::new(500.0, 0.0, -50.0)));
+    }
+
+    /// #116: a sloped or stepped water mesh (a mineral pool terrace, a
+    /// stream running downhill) is seen from above where the eye is in
+    /// front of its surface, even below the fragment's height.
+    #[test]
+    fn a_sloped_surface_above_eye_height_is_seen_from_above() {
+        // A stream face rising toward +y at 30 degrees.
+        let n = Vec3::new(0.0, -0.5, 0.866).normalize();
+        let at = Vec3::new(0.0, 0.0, 150.0);
+        // Downstream, lower than the fragment, looking up at the face.
+        let eye = Vec3::new(0.0, -600.0, 100.0);
+        assert!(eye.z < at.z);
+        assert!(!seen_from_below(n, at, eye));
+        // Under the face.
+        assert!(seen_from_below(n, at, Vec3::new(0.0, 100.0, 120.0)));
+    }
+
+    /// Water meshes face up whichever way their normals were authored.
+    #[test]
+    fn a_downward_mesh_normal_counts_as_up() {
+        let at = Vec3::new(0.0, 0.0, 100.0);
+        let above = Vec3::new(0.0, 0.0, 400.0);
+        assert!(!seen_from_below(-Vec3::Z, at, above));
+        assert!(seen_from_below(-Vec3::Z, at, Vec3::new(0.0, 0.0, 0.0)));
+        // A degenerate normal falls back to up.
+        assert!(!seen_from_below(Vec3::ZERO, at, above));
     }
 }

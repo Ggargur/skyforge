@@ -1147,17 +1147,16 @@ impl Renderer {
             r.material(b.material)
                 .is_some_and(|m| m.material.shading == crate::material::Shading::Water)
         };
-        let water_meshes: Vec<(crate::batch::MeshId, std::ops::Range<u32>)> =
-            if self.water.has_mesh_style() {
-                plan.opaque
-                    .iter()
-                    .chain(&plan.blended)
-                    .filter(|b| is_water(self, b))
-                    .map(|b| (b.mesh, b.instances.clone()))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        // Each with its water type's style, else the mesh style; without
+        // either they stay hidden.
+        let mesh_style = self.water.has_mesh_style();
+        let water_meshes: Vec<(crate::batch::MeshId, std::ops::Range<u32>, Option<u32>)> = plan
+            .opaque
+            .iter()
+            .chain(&plan.blended)
+            .filter(|b| (mesh_style || b.water.is_some()) && is_water(self, b))
+            .map(|b| (b.mesh, b.instances.clone(), b.water))
+            .collect();
         // Make sure every pipeline exists before the pass borrows `self`.
         for b in plan.opaque.iter().chain(&plan.blended) {
             if let Some(m) = self.material(b.material)
@@ -1238,7 +1237,7 @@ impl Renderer {
             self.lod.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             // Opaque and alpha-tested first, then skinned actors, then
-            // blended far to near.
+            // blended far to near (after the water when it shows).
             self.draw_batches(&mut pass, &plan.opaque);
             if !plan.skinned.is_empty() {
                 pass.set_bind_group(2, &self.skinned.palette_group, &[]);
@@ -1268,9 +1267,11 @@ impl Renderer {
                 }
             }
             self.grass.draw(&mut pass);
-            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            self.draw_batches(&mut pass, &plan.blended);
-            self.precipitation.draw(&mut pass);
+            if scene_view.is_none() {
+                pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+                self.draw_batches(&mut pass, &plan.blended);
+                self.precipitation.draw(&mut pass);
+            }
         }
         if scene_view.is_some() {
             // A second pass so the depth buffer and the scene can be
@@ -1298,6 +1299,40 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.frame_group, &[]);
             self.draw_water(&mut pass, &depth, &water_frame, &self.instance_buffer);
+        }
+        if scene_view.is_some() {
+            // Blended surfaces and precipitation after the water, so the
+            // water does not cover those in front of it (#115). The
+            // water's depth goes in first: the ones under it stay hidden
+            // (the refraction samples the opaque scene only).
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("blended"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            self.draw_water_depth(&mut pass, &water_frame, &self.instance_buffer);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            self.draw_batches(&mut pass, &plan.blended);
+            self.precipitation.draw(&mut pass);
         }
         self.queue.submit([enc.finish()]);
     }

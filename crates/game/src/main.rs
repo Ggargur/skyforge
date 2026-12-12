@@ -710,6 +710,8 @@ struct App {
     /// and the style of NIF water meshes.
     water_plane: Option<sky_render::WaterPlane>,
     mesh_water: Option<Arc<sky_render::WaterStyle>>,
+    /// The water types water activators name.
+    water_types: Vec<(u64, Arc<sky_render::WaterStyle>)>,
     draw_nif_water: bool,
     /// Cell being assembled on a worker thread; the window opens first.
     pending: Option<Receiver<Result<CellSetup>>>,
@@ -1228,6 +1230,9 @@ impl App {
         self.ensure_ui();
         self.water_plane = setup.water;
         self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
+        if self.draw_nif_water {
+            self.water_types = setup.water_types;
+        }
     }
 
     fn travel_config(&self) -> TravelConfig {
@@ -1495,6 +1500,9 @@ impl App {
         self.lighting = ExteriorStream::default_lighting();
         self.clear = EXTERIOR_CLEAR;
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
+        if self.draw_nif_water {
+            self.water_types = setup.water_types.clone();
+        }
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.world = Some(Arc::clone(&setup.world));
         self.start_audio();
@@ -1893,6 +1901,7 @@ impl App {
                     actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
                     emittance: None,
                     alternate: None,
+                    water: None,
                 }]);
             }
             self.player_body.shown = Some(gear.clone());
@@ -3026,9 +3035,11 @@ impl App {
             if let Some(p) = self.water_plane.take() {
                 scene.add_water(u64::MAX, p);
             }
-            if let Some(s) = self.mesh_water.take() {
-                scene.set_water_mesh_style(s);
-            }
+            sky_game::water::set_mesh_water(
+                &mut scene,
+                self.mesh_water.take(),
+                &std::mem::take(&mut self.water_types),
+            );
             self.scene = Some(scene);
         }
         self.gfx.as_ref()?;
@@ -3735,6 +3746,7 @@ impl App {
                         .instance_alternates(base)
                         .as_deref()
                         .map(sky_game::adapt::alternate_textures),
+                    water: world.water_type_of(base),
                 });
             shown.push((r, base, draw, p.position));
         }
@@ -3974,6 +3986,7 @@ impl App {
                 actor: Some(Arc::new(reading.recipe())),
                 emittance: None,
                 alternate: None,
+                water: None,
             }]);
         }
         self.reading = Some(reading);
@@ -5092,6 +5105,7 @@ fn main() -> Result<()> {
         instances,
         water_plane: None,
         mesh_water: None,
+        water_types: Vec::new(),
         draw_nif_water: !args.no_nif_water,
         pending,
         lighting: Lighting::default(),

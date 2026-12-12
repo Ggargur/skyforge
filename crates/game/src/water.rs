@@ -109,9 +109,36 @@ pub fn style_of(world: &World<'_>, id: sky_loadorder::GlobalFormId) -> Option<Ar
     world.water_type(id).ok().map(|w| Arc::new(style(&w)))
 }
 
-/// The style of `DefaultWater`, used for NIF water meshes.
+/// The style of `DefaultWater`, used for NIF water meshes whose
+/// activator names no water type.
 pub fn default_style(world: &World<'_>) -> Option<Arc<WaterStyle>> {
     world.default_water().and_then(|id| style_of(world, id))
+}
+
+/// Every water type of the load order that resolves, by raw global form
+/// id: the styles water activators (`ACTI` `WNAM`) name, for
+/// [`sky_render::Scene::set_water_type`] (#110). A few dozen records.
+pub fn water_types(world: &World<'_>) -> Vec<(u64, Arc<WaterStyle>)> {
+    world
+        .ids_with_signature(*b"WATR")
+        .into_iter()
+        .filter_map(|id| Some((id.0, style_of(world, id)?)))
+        .collect()
+}
+
+/// Hands the NIF water styles to `scene`: the default for meshes without
+/// a water type, and every water type.
+pub fn set_mesh_water(
+    scene: &mut sky_render::Scene,
+    default: Option<Arc<WaterStyle>>,
+    types: &[(u64, Arc<WaterStyle>)],
+) {
+    if let Some(s) = default {
+        scene.set_water_mesh_style(s);
+    }
+    for (id, s) in types {
+        scene.set_water_type(*id, Arc::clone(s));
+    }
 }
 
 /// A cell's water plane for the renderer: the grid cell's rectangle at the

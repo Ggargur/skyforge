@@ -537,3 +537,37 @@ fn records_by_signature_and_raw_record_access() {
     assert!(len > 0);
     assert!(w.with_record(gid(0, 0x7777), |_, _| ()).is_none());
 }
+
+/// #110: a water activator's `WNAM` (its water type) comes with its
+/// instances; other bases have none, and a null `WNAM` is none.
+#[test]
+fn water_activators_carry_their_water_type() {
+    let acti = |id: u32, wnam: Option<u32>| {
+        let mut body = sub(b"EDID", &zstr("Stream"));
+        body.extend(sub(b"MODL", &zstr("Water\\Stream01.nif")));
+        if let Some(w) = wnam {
+            body.extend(sub(b"WNAM", &w.to_le_bytes()));
+        }
+        record(b"ACTI", 0, id, &body)
+    };
+    let mut f = tes4(1, 0, &[], None);
+    f.extend(group(*b"STAT", 0, &stat(0x800, "Wall", Some("Wall.nif"))));
+    let mut actis = acti(0x810, Some(0x820));
+    actis.extend(acti(0x811, None));
+    actis.extend(acti(0x812, Some(0)));
+    f.extend(group(*b"ACTI", 0, &actis));
+    let refs = [
+        Refr::new(0xA01, 0x810),
+        Refr::new(0xA02, 0x811),
+        Refr::new(0xA03, 0x812),
+        Refr::new(0xA04, 0x800),
+    ];
+    f.extend(cell(0x900, "Creek", false, &[], &refs));
+    let files = [("Base.esm", f)];
+    let w = build(&files);
+    let s = w.interior("Creek").expect("cell");
+    let water: Vec<_> = s.instances.iter().map(|i| i.water_type).collect();
+    assert_eq!(water, [Some(gid(0, 0x820)), None, None, None]);
+    assert_eq!(w.water_type_of(gid(0, 0x810)), Some(gid(0, 0x820)));
+    assert_eq!(w.water_type_of(gid(0, 0x800)), None);
+}
