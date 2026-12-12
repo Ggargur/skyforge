@@ -195,9 +195,6 @@ pub const BLOCK_CHANCE: f32 = 0.3;
 pub const BLOCK_TIME: f32 = 1.2;
 /// Seconds a stagger stuns.
 pub const STAGGER_TIME: f32 = 1.2;
-/// The `staggerMagnitude` of a blow's stagger. TODO(unverified): the
-/// original scales it with the weapon's stagger and the blow.
-pub const STAGGER_MAGNITUDE: f32 = 0.5;
 /// Seconds of peace before the weapon goes back.
 pub const CALM_TIME: f32 = 4.0;
 /// How far a fleeing actor runs.
@@ -707,9 +704,9 @@ pub struct Fighter {
     /// Seconds without a target.
     calm: f32,
     /// A stagger to send its graph ([`Combat::send_pending`]), and how
-    /// strong (the graph's `staggerMagnitude`, 0..=1).
+    /// strong when a spell's (the graph's `staggerMagnitude`, 0..=1).
     stagger_owed: bool,
-    stagger_magnitude: f32,
+    stagger_magnitude: Option<f32>,
     /// A block to end in its graph (a stagger broke it).
     block_stop_owed: bool,
     /// A bow's draw to end in its graph (it was broken off).
@@ -768,7 +765,7 @@ impl Fighter {
             look_in,
             calm: 0.0,
             stagger_owed: false,
-            stagger_magnitude: 0.0,
+            stagger_magnitude: None,
             block_stop_owed: false,
             attack_stop_owed: false,
             synced: None,
@@ -802,22 +799,21 @@ impl Fighter {
         self.timer = 0.0;
     }
 
-    /// Staggered by a hit: a block it held ends.
+    /// Staggered by a hit: a block it held ends. The graph keeps its
+    /// own `staggerMagnitude`. TODO(unverified): the original sets it
+    /// from the weapon's stagger and the blow.
     fn stagger(&mut self) {
-        self.stagger_by(STAGGER_MAGNITUDE);
-    }
-
-    /// Staggered with `magnitude` (a stagger effect's, 0.75 to 1.5 for
-    /// Unrelenting Force's words; the graph takes 0..=1).
-    fn stagger_by(&mut self, magnitude: f32) {
         self.block_stop_owed |= self.phase == Phase::Blocking;
         self.enter(Phase::Staggered);
         self.stagger_owed = true;
-        self.stagger_magnitude = if magnitude.is_finite() {
-            magnitude.clamp(0.0, 1.0)
-        } else {
-            STAGGER_MAGNITUDE
-        };
+        self.stagger_magnitude = None;
+    }
+
+    /// Staggered by a spell with `magnitude` (a stagger effect's, 0.75 to
+    /// 1.5 for Unrelenting Force's words; the graph takes 0..=1).
+    fn stagger_by(&mut self, magnitude: f32) {
+        self.stagger();
+        self.stagger_magnitude = magnitude.is_finite().then(|| magnitude.clamp(0.0, 1.0));
     }
 
     /// With nothing to fight: a block, stagger or flight ends (the weapon
@@ -3932,7 +3928,9 @@ impl Combat {
                 a.send_event("attackStop");
             }
             if std::mem::take(&mut f.stagger_owed) {
-                a.set_variable("staggerMagnitude", f.stagger_magnitude);
+                if let Some(m) = f.stagger_magnitude.take() {
+                    a.set_variable("staggerMagnitude", m);
+                }
                 a.send_event("staggerStart");
             }
         }
