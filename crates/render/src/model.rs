@@ -1,5 +1,7 @@
 //! A NIF file decoded into GPU-ready shapes (CPU side, runs on workers).
 
+use std::collections::HashMap;
+
 use glam::Mat4;
 use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Mesh, Nif};
 
@@ -154,6 +156,14 @@ fn cull_flags(nif: &Nif) -> Vec<Option<(bool, bool)>> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelShape {
     pub name: Option<String>,
+    /// The shape's "3D index": its place among the NIF's shapes
+    /// ([`sky_nif::Nif::shape_blocks`]), counting the ones not drawn;
+    /// alternate textures name shapes by it and by name. For a model made
+    /// without a NIF, its place among the meshes given.
+    pub index: u32,
+    /// Names of the nodes above the shape, nearest first (alternate
+    /// textures may name a node: they apply to the shapes under it).
+    pub nodes: Vec<String>,
     pub mesh: PackedMesh,
     pub material: Material,
     /// Set for sky-shader shapes of a [`ModelOptions::sky_dome`] load.
@@ -212,15 +222,28 @@ impl Model {
     ) -> Result<Model> {
         let mut shapes = Vec::new();
         let scabbards = nif.map(scabbard_blocks).unwrap_or_default();
-        for (mesh, material, sky) in parts {
+        let order: HashMap<u32, u32> = nif
+            .map(|n| (0..).zip(n.shape_blocks()).map(|(i, b)| (b, i)).collect())
+            .unwrap_or_default();
+        let up = nif.map(parents).unwrap_or_default();
+        for (place, (mesh, material, sky)) in (0..).zip(parts) {
+            let index = match nif {
+                Some(_) => order.get(&mesh.block).copied().unwrap_or(u32::MAX),
+                None => place,
+            };
             let packed = pack_mesh(&mesh)?;
             if packed.indices.is_empty() {
                 continue;
             }
             let skin = nif.and_then(|n| ShapeSkin::from_nif(n, &mesh, packed.indices.len()));
             let scabbard = scabbards.get(mesh.block as usize).copied() == Some(true);
+            let nodes = nif
+                .map(|n| node_names(n, &up, mesh.block))
+                .unwrap_or_default();
             shapes.push(ModelShape {
                 scabbard,
+                index,
+                nodes,
                 name: mesh.name,
                 mesh: packed,
                 material,
@@ -456,6 +479,29 @@ fn parents(nif: &Nif) -> Vec<Option<u32>> {
                 *slot = Some(i);
             }
         }
+    }
+    out
+}
+
+/// The names of the ancestors of `block`, nearest first (unnamed ones
+/// skipped).
+fn node_names(nif: &Nif, parents: &[Option<u32>], block: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = parents.get(block as usize).copied().flatten();
+    // Bounded: a malformed file may loop.
+    for _ in 0..parents.len() {
+        let Some(b) = at else {
+            break;
+        };
+        if let Some(name) = nif
+            .block(b)
+            .and_then(|b| b.av_object())
+            .and_then(|a| a.name())
+            && !name.is_empty()
+        {
+            out.push(name.to_owned());
+        }
+        at = parents.get(b as usize).copied().flatten();
     }
     out
 }

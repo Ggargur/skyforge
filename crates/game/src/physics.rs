@@ -897,6 +897,7 @@ mod tests {
         let mut world = empty_world();
         let xf = Mat4::from_translation(Vec3::X);
         let inst = Instance {
+            alternate: None,
             actor: None,
             model: "meshes/a.nif".into(),
             transform: xf,
@@ -1023,6 +1024,7 @@ mod tests {
         (
             7,
             Instance {
+                alternate: None,
                 actor: None,
                 model: "meshes/clutter.nif".into(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
@@ -1033,6 +1035,7 @@ mod tests {
 
     fn actor_at(dead: bool, x: f32) -> Instance {
         Instance {
+            alternate: None,
             model: format!("actors/{x}"),
             transform: Mat4::from_scale_rotation_translation(
                 Vec3::splat(1.5),
@@ -1208,6 +1211,7 @@ mod tests {
         let mut scene = RecordingScene::default();
         let (_, inst) = crate_at(200.0);
         let other = Instance {
+            alternate: None,
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
@@ -1244,6 +1248,7 @@ mod tests {
         let mut rig = clutter_rig();
         let mut scene = RecordingScene::default();
         let inst = Instance {
+            alternate: None,
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),

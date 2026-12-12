@@ -1335,6 +1335,7 @@ impl LiveAi {
             let r = CellRef {
                 id,
                 draw: Some(Draw {
+                    alternate: None,
                     model: actor_key(id),
                     transform: Transform {
                         position: w.at.to_array(),

@@ -35,6 +35,7 @@
 
 pub mod actor_stats;
 pub mod actors;
+pub mod alternate;
 #[cfg(any(test, feature = "testutil"))]
 pub mod barter_fixture;
 mod cells;
@@ -60,6 +61,7 @@ pub mod weather;
 pub mod weather_state;
 
 pub use actors::{ActorInstance, Appearance, AppearanceError, AppearancePart, PartKind};
+pub use alternate::{ShapeTextures, TextureSet};
 pub use cells::CellSpace;
 pub use error::{Error, Result};
 pub use exterior::{

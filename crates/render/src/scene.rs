@@ -34,6 +34,7 @@ use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
 use crate::actor::ClipMix;
+use crate::alternate::{AlternateTextures, ShapeKey};
 use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
     ActorTint, DrawItem, FramePlan, Instance, MaterialId, MeshId, SkinnedItem, plan_frame,
@@ -98,6 +99,10 @@ struct ResidentShape {
     source: Arc<Material>,
     /// The shape's NIF name (alternate textures name shapes).
     name: Option<Arc<str>>,
+    /// Its 3D index ([`crate::model::ModelShape::index`]).
+    index: u32,
+    /// The names of the nodes above it ([`crate::model::ModelShape::nodes`]).
+    nodes: Arc<[String]>,
     /// Its model's root node name ([`crate::Model::root`]).
     root: Option<Arc<str>>,
     /// A weapon's scabbard ([`crate::model::ModelShape::scabbard`]).
@@ -160,7 +165,8 @@ impl StaticLocal {
 }
 
 /// The shapes of a model drawn with replaced textures (an actor's head
-/// part with a texture set): the base model's meshes, own materials.
+/// part with a texture set, a placed model's alternate textures): the base
+/// model's meshes, own materials.
 struct Variant {
     /// The model the variant is made from.
     base: String,
@@ -478,6 +484,11 @@ impl ModelLoader {
     }
 }
 
+/// A placed instance as the scene keeps it: model key, transform,
+/// emittance source, and the key of the variant drawn in place of the
+/// model (alternate textures).
+type Placed = (String, Mat4, Option<u64>, Option<Arc<str>>);
+
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
     models: AssetCache<LoadedModel>,
@@ -485,8 +496,15 @@ pub struct Scene {
     /// The renderer cannot sample BC formats: the texture loaders decode
     /// them to RGBA8 (set from the renderer each [`update`](Self::update)).
     decode_bc: Arc<std::sync::atomic::AtomicBool>,
-    /// Placed instances: model key, transform, emittance source.
-    instances: Vec<(String, Mat4, Option<u64>)>,
+    /// Placed instances: model key, transform, emittance source, variant
+    /// key (alternate textures).
+    instances: Vec<Placed>,
+    /// Variants the instances draw (by variant key): their model and
+    /// textures. Built once the model is resident.
+    instance_variants: HashMap<Arc<str>, (String, Arc<AlternateTextures>)>,
+    /// A model arrived or an instance with alternate textures came: the
+    /// missing instance variants may be built.
+    variants_dirty: bool,
     /// Emittance colour of each source ([`Scene::set_emittance`]).
     emittance: HashMap<u64, [f32; 3]>,
     /// Instances a simulation moves every frame, by caller-chosen id.
@@ -614,6 +632,8 @@ impl Scene {
             textures,
             decode_bc,
             instances: Vec::new(),
+            instance_variants: HashMap::new(),
+            variants_dirty: false,
             emittance: HashMap::new(),
             moving: HashMap::new(),
             resident: HashMap::new(),
@@ -724,14 +744,23 @@ impl Scene {
                 continue;
             }
             self.models.request(&key);
-            self.instances.push((key, inst.transform, inst.emittance));
+            let variant = inst.alternate.filter(|a| !a.sets.is_empty()).map(|a| {
+                let v: Arc<str> = Arc::from(a.variant_key(&key));
+                self.instance_variants
+                    .entry(Arc::clone(&v))
+                    .or_insert_with(|| (key.clone(), a));
+                self.variants_dirty = true;
+                v
+            });
+            self.instances
+                .push((key, inst.transform, inst.emittance, variant));
         }
     }
 
     /// The emittance sources of the placed instances, each once.
     pub fn emittance_sources(&self) -> Vec<u64> {
         let mut out: Vec<u64> = Vec::new();
-        for (_, _, e) in &self.instances {
+        for (_, _, e, _) in &self.instances {
             if let Some(e) = e
                 && !out.contains(e)
             {
@@ -756,7 +785,16 @@ impl Scene {
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.
     pub fn retain_instances(&mut self, mut keep: impl FnMut(&str, &Mat4) -> bool) {
-        self.instances.retain(|(k, m, _)| keep(k, m));
+        self.instances.retain(|(k, m, _, _)| keep(k, m));
+        if !self.instance_variants.is_empty() {
+            let used: HashSet<&str> = self
+                .instances
+                .iter()
+                .filter_map(|(_, _, _, v)| v.as_deref())
+                .collect();
+            self.instance_variants
+                .retain(|k, _| used.contains(k.as_ref()));
+        }
         let mut gone = Vec::new();
         self.actors.retain(|(k, m, recipe)| {
             let kept = keep(k, m);
@@ -1353,8 +1391,11 @@ impl Scene {
         self.update_grass(r);
         self.touch_and_restream(r);
         self.evict(r);
-        if self.actors_dirty {
+        if self.actors_dirty || self.variants_dirty {
             self.sync_variants(r);
+            self.variants_dirty = false;
+        }
+        if self.actors_dirty {
             self.rebuild_actors();
         }
         match self.posed_at {
@@ -1427,7 +1468,8 @@ impl Scene {
         let drawn = self
             .instances
             .iter()
-            .map(|(k, _, _)| (k, true))
+            .filter(|(_, _, _, v)| v.is_none())
+            .map(|(k, _, _, _)| (k, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
             .chain(
                 self.actors
@@ -1483,10 +1525,38 @@ impl Scene {
                 }
             }
         }
-        // Textured variants of the drawn actor parts.
-        for (_, _, recipe) in &self.actors {
-            for part in &recipe.parts {
-                let Some(v) = part.variant.as_ref().and_then(|k| self.variants.get(k)) else {
+        // Models drawn only through variants: their meshes are needed,
+        // not their own textures.
+        for (key, _, _, _) in self.instances.iter().filter(|(_, _, _, v)| v.is_some()) {
+            if !seen.insert(key) {
+                continue;
+            }
+            if self.resident.contains_key(key) {
+                self.lru.touch(&Res::Model(key.clone()), self.frame);
+                continue;
+            }
+            let state = self.models.get(key);
+            drawn_pending += usize::from(!matches!(state, AssetState::Failed(_)));
+            if matches!(state, AssetState::Unknown) {
+                self.models.request(key);
+            }
+        }
+        // Textured variants of the drawn actor parts and instances.
+        let mut seen_variants: HashSet<&str> = HashSet::new();
+        let parts = self
+            .actors
+            .iter()
+            .flat_map(|(_, _, recipe)| recipe.parts.iter().filter_map(|p| p.variant.as_deref()));
+        let placed = self
+            .instances
+            .iter()
+            .filter_map(|(_, _, _, v)| v.as_deref());
+        for key in parts.chain(placed) {
+            if !seen_variants.insert(key) {
+                continue;
+            }
+            {
+                let Some(v) = self.variants.get(key) else {
                     continue;
                 };
                 for s in &v.shapes {
@@ -1623,6 +1693,50 @@ impl Scene {
             }
             self.variants.insert(key, Variant { base, shapes: out });
         }
+        self.sync_instance_variants(r);
+    }
+
+    /// Makes the variants of the instances with alternate textures whose
+    /// models are resident (see [`crate::alternate`]).
+    fn sync_instance_variants(&mut self, r: &mut Renderer) {
+        let wanted: Vec<(Arc<str>, String, Arc<AlternateTextures>)> = self
+            .instance_variants
+            .iter()
+            .filter(|(k, (base, _))| {
+                !self.variants.contains_key(k.as_ref()) && self.resident.contains_key(base)
+            })
+            .map(|(k, (base, alt))| (Arc::clone(k), base.clone(), Arc::clone(alt)))
+            .collect();
+        for (key, base, alt) in wanted {
+            let Some(shapes) = self.resident.get(&base).cloned() else {
+                continue;
+            };
+            let keys: Vec<ShapeKey<'_>> = shapes
+                .iter()
+                .map(|s| ShapeKey {
+                    name: s.name.as_deref(),
+                    index: s.index,
+                    nodes: &s.nodes,
+                })
+                .collect();
+            let sets: Vec<_> = alt.assign(&keys).into_iter().map(|s| s.cloned()).collect();
+            let mut out = Vec::with_capacity(shapes.len());
+            for (s, set) in shapes.into_iter().zip(sets) {
+                let mut m = (*s.source).clone();
+                if let Some(set) = set {
+                    set.apply(&mut m);
+                }
+                let (material, bound) = self.bind_material(r, &m);
+                out.push(ResidentShape {
+                    material,
+                    textures: bound,
+                    source: Arc::new(m),
+                    ..s
+                });
+            }
+            self.variants
+                .insert(key.to_string(), Variant { base, shapes: out });
+        }
     }
 
     /// Whether a loaded actor wears the model `key` (its upload or eviction
@@ -1663,6 +1777,8 @@ impl Scene {
                 heavy: model.weight_heavy,
                 source: Arc::new(s.material.clone()),
                 name: s.name.as_deref().map(Arc::from),
+                index: s.index,
+                nodes: s.nodes.clone().into(),
                 root: model.root.as_deref().map(Arc::from),
                 scabbard: s.scabbard,
             });
@@ -1674,6 +1790,7 @@ impl Scene {
         self.lru
             .insert(Res::Model(key.to_owned()), bytes, self.frame);
         self.stats.models_resident += 1;
+        self.variants_dirty |= !self.instance_variants.is_empty();
     }
 
     /// One draw per resident shape of every instance; instances whose
@@ -1683,10 +1800,16 @@ impl Scene {
         let placed = self
             .instances
             .iter()
-            .map(|(k, xf, e)| (k, xf, *e))
-            .chain(self.moving.values().map(|(k, xf)| (k, xf, None)));
-        for (key, xf, source) in placed {
-            let Some(shapes) = self.resident.get(key) else {
+            .map(|(k, xf, e, v)| (k, xf, *e, v.as_deref()))
+            .chain(self.moving.values().map(|(k, xf)| (k, xf, None, None)));
+        for (key, xf, source, variant) in placed {
+            // An instance with alternate textures waits for its variant:
+            // its model's own textures are not what it shows.
+            let shapes = match variant {
+                Some(v) => self.variants.get(v).map(|v| &v.shapes),
+                None => self.resident.get(key),
+            };
+            let Some(shapes) = shapes else {
                 continue;
             };
             let emittance = source.and_then(|s| self.emittance.get(&s).copied());
@@ -1710,7 +1833,7 @@ impl Scene {
     pub fn bounds(&self) -> Option<Aabb> {
         self.instances
             .iter()
-            .map(|(k, xf, _)| (k, xf))
+            .map(|(k, xf, _, _)| (k, xf))
             .chain(self.moving.values().map(|(k, xf)| (k, xf)))
             .filter_map(|(k, xf)| Some(self.model_bounds.get(k)?.transformed(xf)))
             .reduce(|a, b| a.union(&b))
@@ -1791,6 +1914,8 @@ mod tests {
                 transform: Mat4::IDENTITY,
             };
             m.shapes.push(crate::model::ModelShape {
+                index: 0,
+                nodes: Vec::new(),
                 mesh,
                 material: Default::default(),
                 name: None,
@@ -1997,6 +2122,7 @@ mod tests {
     fn a_redrawn_actor_keeps_its_skeleton() {
         let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
         let actor = |key: &str| Instance {
+            alternate: None,
             model: key.into(),
             transform: Mat4::IDENTITY,
             emittance: None,
@@ -2033,6 +2159,70 @@ mod tests {
         assert_eq!(s, [7, 9]);
         scene.retain_instances(|_, m| m.w_axis.x < 2.5);
         assert_eq!(scene.emittance_sources(), [7]);
+    }
+
+    /// Instances with alternate textures draw a variant of their model,
+    /// one per distinct set (shared by the instances that have it), known
+    /// until the last of them goes.
+    #[test]
+    fn alternate_textures_name_a_variant_per_set() {
+        use crate::alternate::{AlternateTextures, ShapeTextureSet};
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let alt = |diffuse: &str| {
+            let mut textures: [Option<String>; 8] = Default::default();
+            textures[0] = Some(diffuse.to_owned());
+            Arc::new(AlternateTextures {
+                sets: vec![ShapeTextureSet {
+                    shape: "RockSkirt".into(),
+                    index: 1,
+                    textures,
+                    no_specular: false,
+                }],
+            })
+        };
+        let at = |x: f32, a: Option<Arc<AlternateTextures>>| Instance {
+            alternate: a,
+            ..Instance::new(
+                "Meshes\\Landscape\\Trim.nif",
+                Mat4::from_translation(Vec3::X * x),
+            )
+        };
+        let empty = Arc::new(AlternateTextures::default());
+        scene.add_instances([
+            at(0.0, Some(alt("textures/a.dds"))),
+            at(1.0, Some(alt("textures/a.dds"))),
+            at(2.0, Some(alt("textures/b.dds"))),
+            at(3.0, None),
+            at(4.0, Some(empty)),
+        ]);
+        let variants: Vec<Option<&str>> = scene
+            .instances
+            .iter()
+            .map(|(_, _, _, v)| v.as_deref())
+            .collect();
+        assert_eq!(scene.instance_variants.len(), 2);
+        assert_eq!(variants[0], variants[1], "one variant per set");
+        assert_ne!(variants[0], variants[2]);
+        assert_eq!(variants[3], None);
+        assert_eq!(variants[4], None, "no sets: the plain model");
+        for (k, (base, _)) in &scene.instance_variants {
+            assert_eq!(base, "meshes/landscape/trim.nif");
+            assert!(k.starts_with("meshes/landscape/trim.nif#"), "{k}");
+        }
+        // Removal matches by the model, as for any instance.
+        let mut seen = Vec::new();
+        scene.retain_instances(|k, m| {
+            seen.push(k.to_owned());
+            m.w_axis.x < 1.5
+        });
+        assert!(seen.iter().all(|k| k == "meshes/landscape/trim.nif"));
+        assert_eq!(
+            scene.instance_variants.len(),
+            1,
+            "b's variant is no longer wanted"
+        );
+        scene.retain_instances(|_, _| false);
+        assert!(scene.instance_variants.is_empty());
     }
 
     #[test]
