@@ -1481,6 +1481,23 @@ impl AiDriver {
         )
     }
 
+    /// The player lets go of the shout key (see
+    /// [`crate::combat::Combat::player_shout_release`]).
+    pub fn player_shout_release(
+        &mut self,
+        rt: &mut Runtime,
+        collision: Option<&CollisionWorld>,
+        feet: Vec3,
+        from: Vec3,
+        dir: Vec3,
+    ) -> Result<crate::combat::shout::ShoutReport, sky_runtime::shouts::NoShout> {
+        let r = self
+            .combat
+            .player_shout_release(&self.ai, &self.scales, rt, collision, feet, from, dir);
+        self.combat.send_pending(&mut self.animators);
+        r
+    }
+
     /// Each actor's draw key, transform and the clips its graph plays
     /// (`None` without a graph), for `Scene::set_actor_motion`. An actor
     /// whose clip's root motion places it (getting on or off furniture)

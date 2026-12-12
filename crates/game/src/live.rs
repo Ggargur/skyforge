@@ -306,6 +306,14 @@ const HEAD_NODE: &str = "npc head [head]";
 /// How fast a severed head leaves: away from the killer, and up (game
 /// units a second). TODO(unverified): a guess, not the game's.
 const HEAD_THROW: (f32, f32) = (120.0, 80.0);
+/// The scene keys of hand art: the actor's form and the hand below.
+const HAND_ART_KEY: u64 = 0xA470_0000_0000_0000;
+
+/// Units in front of its caster a summoned creature appears when its
+/// spell landed nowhere near.
+const SUMMON_AHEAD: f32 = 150.0;
+/// The farthest from its caster a summoned creature appears.
+const SUMMON_REACH: f32 = 4096.0;
 
 /// Away actors kept at most: past it, those of other spaces whose own
 /// cell is not shown are forgotten (the runtime still knows where they
@@ -391,6 +399,11 @@ pub struct LiveAi {
     /// Corpses whose severed head a save made again, to be drawn
     /// beheaded, and the frames left to wait for them to be drawn.
     heads_restored: Vec<(GlobalFormId, u32)>,
+    /// The behavior projects, for creatures summoned at run time.
+    projects: Option<ProjectSource>,
+    /// What spells show, and the hand art drawn last frame.
+    pub spell_art: crate::spell_art::SpellArt,
+    hand_art: HashSet<u64>,
 }
 
 /// Frames a corpse whose head a save made again is waited for to be
@@ -597,6 +610,7 @@ impl LiveAi {
         let graph = std::sync::Mutex::new(SpaceGraph::new());
         let combat = crate::combat::CombatConfig::from_world(&world);
         let pairings = assets.as_ref().and_then(|a| a.pairings.clone());
+        let projects = assets.as_ref().map(|a| a.projects.clone());
         let mut live = LiveAi::new(
             cfg,
             Arc::new(move |cell| {
@@ -624,6 +638,7 @@ impl LiveAi {
         if let Some(p) = pairings {
             live.driver.combat.set_pairings(p);
         }
+        live.projects = projects;
         Ok(live)
     }
 
@@ -670,6 +685,9 @@ impl LiveAi {
             detours: HashMap::new(),
             rng: sky_ai::Rng::new(0x5eed_1ea5),
             heads_restored: Vec::new(),
+            projects: None,
+            spell_art: Default::default(),
+            hand_art: HashSet::new(),
         })
     }
 
@@ -804,6 +822,7 @@ impl LiveAi {
                 ways: Some(&self.ways),
             });
             stats.tick = tick;
+            self.bring_summons(world, host.as_deref_mut(), here);
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
@@ -829,6 +848,7 @@ impl LiveAi {
                 scene.set_moving(a.id, &a.model, arrow_transform(a));
             }
         }
+        self.draw_hand_art(world, host.as_deref().and_then(ScriptHost::runtime), scene);
         stats.away = self.away.values().filter(|w| w.out).count();
         stats.held = host.as_deref().map_or(0, ScriptHost::held_count);
         stats.time = t0.elapsed();
@@ -1478,6 +1498,171 @@ impl LiveAi {
             started += 1;
         }
         started
+    }
+
+    /// The casting art of the spells being charged or held, on the hands
+    /// of those casting ([`crate::spell_art`]).
+    fn draw_hand_art(
+        &mut self,
+        world: &World<'_>,
+        rt: Option<&Runtime>,
+        scene: &mut dyn SceneSink,
+    ) {
+        let mut drawn = HashSet::new();
+        if let Some(rt) = rt {
+            let mut hands: Vec<(u64, GlobalFormId, glam::Mat4)> = Vec::new();
+            let key = |id: GlobalFormId, hand: usize| {
+                HAND_ART_KEY | (u64::from(id.0) << 1) | hand as u64
+            };
+            for (id, item) in self.driver.combat.npc_casts() {
+                let (Some(art), Some(a)) = (item.casting_art(), self.driver.ai.actor(id)) else {
+                    continue;
+                };
+                let m = crate::spell_art::hand_transform(a.feet(), a.yaw(), a.capsule().height, true);
+                hands.push((key(id, 1), art, m));
+            }
+            let p = &self.driver.combat.player;
+            if let (Some(eye), Some(aim)) = (p.eye, p.aim) {
+                for hand in [sky_runtime::magic::HAND_LEFT, sky_runtime::magic::HAND_RIGHT] {
+                    let art = self
+                        .driver
+                        .combat
+                        .player_casting(hand)
+                        .and_then(|s| rt.magic_item(s))
+                        .and_then(|i| i.casting_art());
+                    if let Some(art) = art {
+                        let m = crate::spell_art::first_person_hand(eye, aim, hand == 1);
+                        hands.push((key(rt.player(), hand), art, m));
+                    }
+                }
+            }
+            for (k, art, m) in hands {
+                if let Some(model) = self.spell_art.model(world, art) {
+                    scene.set_moving(k, model, m);
+                    drawn.insert(k);
+                }
+            }
+        }
+        for k in self.hand_art.difference(&drawn) {
+            scene.remove_moving(*k);
+        }
+        self.hand_art = drawn;
+    }
+
+    /// Places the creatures summon effects brought (where the spell
+    /// landed, else in front of the caster) and takes away those that
+    /// went ([`crate::combat::summon`]). A creature is a new reference of
+    /// its `NPC_` in the caster's cell, shown as a visitor.
+    fn bring_summons(
+        &mut self,
+        world: &World<'_>,
+        host: Option<&mut ScriptHost>,
+        here: Option<SpaceKey>,
+    ) {
+        let summons = self.driver.combat.take_summons();
+        let dismissed = self.driver.combat.take_dismissed();
+        let Some(h) = host else {
+            return;
+        };
+        for id in dismissed {
+            self.driver.remove_actor(id);
+            h.leave(id);
+            if let Some(rt) = h.runtime_mut() {
+                rt.set_disabled(id, true);
+            }
+        }
+        for s in summons {
+            let Some(rt) = h.runtime() else {
+                return;
+            };
+            let caster = match self.driver.ai.actor(s.caster) {
+                Some(a) => Some((a.feet(), a.yaw())),
+                None if s.caster == rt.player() => {
+                    Some((self.player, self.driver.combat.player.yaw))
+                }
+                None => None,
+            };
+            let Some((feet, yaw)) = caster else {
+                continue;
+            };
+            let ahead = feet + Vec3::new(yaw.cos(), yaw.sin(), 0.0) * SUMMON_AHEAD;
+            let at = s
+                .at
+                .filter(|p| p.distance(feet) <= SUMMON_REACH)
+                .unwrap_or(ahead);
+            let Some(space) = here.or_else(|| space_now(world, rt, s.caster)) else {
+                continue;
+            };
+            let Some(cell) = cell_at(world, space, at).or_else(|| rt.parent_cell(s.caster)) else {
+                continue;
+            };
+            let Some(&key) = self.active.get(&cell) else {
+                continue;
+            };
+            // Facing back at its caster.
+            let face = (feet - at).truncate();
+            let yaw = if face.length_squared() > 1.0 {
+                face.y.atan2(face.x)
+            } else {
+                yaw
+            };
+            let Some(rt) = h.runtime_mut() else {
+                return;
+            };
+            let Some(id) = rt.place_at(s.creature, s.caster, 1) else {
+                continue;
+            };
+            rt.set_reference_location(id, at.to_array(), angle_of_yaw(yaw), cell);
+            let Ok(app) = world.actor_appearance(s.creature, id) else {
+                rt.set_disabled(id, true);
+                continue;
+            };
+            let scale = app.height;
+            let recipe = Arc::new(crate::adapt::actor_recipe(&app));
+            let project = recipe
+                .animation
+                .as_ref()
+                .zip(self.projects.as_ref())
+                .and_then(|(anim, source)| (source.as_ref())(&anim.project));
+            let gear = crate::combat::Gear::of(&app);
+            let r = CellRef {
+                id,
+                draw: Some(Draw {
+                    model: actor_key(id),
+                    transform: Transform {
+                        position: at.to_array(),
+                        rotation: angle_of_yaw(yaw),
+                        scale,
+                    },
+                    actor: Some(Arc::clone(&recipe)),
+                    emittance: None,
+                }),
+                light: None,
+                enable_parent: None,
+                initially_disabled: false,
+                pick: crate::pick::PickRole::Activate,
+                base: None,
+                teleport: None,
+                door: false,
+            };
+            if !h.visit(key, r) {
+                if let Some(rt) = h.runtime_mut() {
+                    rt.set_disabled(id, true);
+                }
+                continue;
+            }
+            let spec = sky_ai::ActorSpec {
+                reference: id,
+                packages: Vec::new(),
+                feet: at,
+                yaw,
+                editor_cell: Some(cell),
+                cell: Some(cell),
+                capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
+            };
+            self.driver.add_actor(spec, scale, project, gear);
+            self.driver.combat.summoned(id, s.caster, s.seconds);
+        }
     }
 
     /// Scripts moved, disabled or enabled actors the AI knows: the AI

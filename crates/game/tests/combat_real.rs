@@ -1494,6 +1494,130 @@ fn the_player_and_a_bandit_cast_firebolt() {
     assert!(f.rt.actor_value(bandit, "Magicka").unwrap() < 200.0);
 }
 
+/// Unrelenting Force from the records: a tap of the shout key shouts Fus
+/// (`VoiceUnrelentingForce1`), the voice then recovers for 15 s, and the
+/// bandit in front is pushed back staggered. Then Conjure Flame Atronach
+/// brings its atronach for 60 s.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
+    use sky_runtime::magic::HAND_RIGHT;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    let uf = f.rt.find_shout("UnrelentingForceShout").expect("SHOU");
+    assert_eq!(uf.words.len(), 3);
+    let recovery: Vec<f32> = uf.words.iter().map(|w| w.recovery).collect();
+    assert_eq!(recovery, vec![15.0, 20.0, 45.0]);
+    for w in &uf.words {
+        assert!(f.rt.unlock_word(w.word.expect("a word of power")));
+    }
+    assert!(f.rt.add_shout(me, uf.id));
+    assert!(f.rt.equip_shout(me, uf.id));
+    // The player stands 300 units from the bandit, on its level.
+    let feet = |f: &Fight| f.driver.ai.actor(bandit).expect("bandit").feet();
+    let start = feet(&f);
+    f.player = start - Vec3::X * 300.0;
+    f.driver.combat.start(bandit, me);
+    for _ in 0..(1.0 / DT) as usize {
+        f.tick();
+    }
+    let start = feet(&f);
+    f.player = start - Vec3::X * 300.0;
+    assert_eq!(f.driver.combat.player_shout(&f.rt), Ok(uf.id));
+    f.tick();
+    let eye = f.player + Vec3::Z * 96.0;
+    let dir = start + Vec3::Z * 90.0 - eye;
+    let s = f
+        .driver
+        .player_shout_release(&mut f.rt, None, f.player, eye, dir)
+        .expect("Fus")
+        .shout;
+    eprintln!("{s:?}");
+    assert_eq!((s.words, s.spell), (1, uf.words[0].spell.expect("spell")));
+    assert_eq!(s.recovery, 15.0);
+    let mut staggered = false;
+    for _ in 0..(1.0 / DT) as usize {
+        f.tick();
+        staggered |= f
+            .driver
+            .combat
+            .fighter(bandit)
+            .is_some_and(|x| x.phase == Phase::Staggered);
+    }
+    eprintln!(
+        "Fus moved the bandit {:.0} units; staggered: {staggered}",
+        feet(&f).truncate().distance(start.truncate())
+    );
+    assert!(staggered, "Fus staggers (its effects are Stagger)");
+    assert!(f.rt.voice_recovery(me) > 13.0);
+
+    // All three words: Dah's `VoicePushEffectScript` pushes with force 15.
+    f.rt.set_voice_recovery(me, 0.0);
+    for _ in 0..(3.0 / DT) as usize {
+        f.tick();
+    }
+    let start = feet(&f);
+    f.player = start - Vec3::X * 300.0;
+    assert_eq!(f.driver.combat.player_shout(&f.rt), Ok(uf.id));
+    let mut shouted = None;
+    for _ in 0..(2.0 / DT) as usize {
+        f.tick();
+        if f.driver.combat.player_shouting().is_none() {
+            shouted = Some(());
+            break;
+        }
+    }
+    assert!(shouted.is_some(), "the held key shouts all three words");
+    assert_eq!(f.rt.voice_recovery(me).round(), 45.0);
+    let mut far: f32 = 0.0;
+    for _ in 0..(2.0 / DT) as usize {
+        f.tick();
+        far = far.max(feet(&f).truncate().distance(start.truncate()));
+    }
+    eprintln!("Fus Ro Dah pushed the bandit {far:.0} units");
+    assert!(far > 100.0, "Dah pushes: {far}");
+
+    let conjure = f
+        .rt
+        .find_magic_item("ConjureFlameAtronach")
+        .expect("Conjure Flame Atronach");
+    f.rt.set_actor_value(me, "Magicka", 500.0);
+    assert!(
+        f.driver
+            .combat
+            .player_equip_spell(&mut f.rt, HAND_RIGHT, conjure.id)
+    );
+    f.tick();
+    assert_eq!(
+        f.driver.combat.player_cast(&f.rt, HAND_RIGHT),
+        Ok(conjure.id)
+    );
+    for _ in 0..((conjure.charge_time + 0.05) / DT) as usize {
+        f.tick();
+    }
+    let eye = f.player + Vec3::Z * 96.0;
+    f.driver
+        .player_cast_release(&mut f.rt, None, f.player, eye, Vec3::X, HAND_RIGHT)
+        .expect("it goes");
+    let mut summons = Vec::new();
+    for _ in 0..(2.0 / DT) as usize {
+        f.tick();
+        summons.extend(f.driver.combat.take_summons());
+        if !summons.is_empty() {
+            break;
+        }
+    }
+    let s = summons.first().expect("a summon");
+    let name = edid(&f.setup.world, s.creature);
+    eprintln!("summoned {name} for {} s", s.seconds);
+    assert_eq!(s.caster, me);
+    assert!(name.contains("Atronach") && name.contains("Flame"), "{name}");
+    assert_eq!(s.seconds, 60.0);
+}
+
 /// Sneaking behind the Embershard bandit with an iron dagger: it does not
 /// notice, and the blow is a sneak attack, x3 for a one-handed weapon,
 /// x6 with Backstab (UESP), on top of Armsman's x1.2.

@@ -64,6 +64,10 @@ pub enum Act {
     /// Put the player behind the nearest living armed actor, looking at
     /// its back (smoke runs of sneak attacks).
     Behind,
+    /// Press the shout key (the shout in the voice slot).
+    Shout,
+    /// Let it go.
+    ShoutRelease,
 }
 
 impl std::str::FromStr for Act {
@@ -92,11 +96,13 @@ impl std::str::FromStr for Act {
             "spell" => Act::Spell,
             "sneak" => Act::Sneak,
             "behind" => Act::Behind,
+            "shout" => Act::Shout,
+            "shoutrelease" => Act::ShoutRelease,
             _ => {
                 return Err(format!(
                     "`{s}`: not one of attack, power, left, dual, dualpower, block, unblock, draw, loose, weapon, face, \
                      provoke, meet, torch, cast, release, castleft, releaseleft, spell, sneak, \
-                     behind"
+                     behind, shout, shoutrelease"
                 ));
             }
         })

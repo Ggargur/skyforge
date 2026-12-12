@@ -314,6 +314,11 @@ struct Args {
     /// The same for the left hand (Q, or `castleft` and `releaseleft`).
     #[arg(long)]
     spell_left: Option<String>,
+    /// Put a shout in the player's voice slot at the start, by editor id
+    /// (`--shout UnrelentingForceShout`), its words learned and
+    /// unlocked. V (or `--act N:shout` and `N:shoutrelease`) shouts it.
+    #[arg(long)]
+    shout: Option<String>,
     /// Give the player a perk at the start, by editor id (repeatable:
     /// `--perk Armsman00 --perk Backstab`).
     #[arg(long)]
@@ -410,6 +415,7 @@ struct Gifts {
     equip_left: Option<String>,
     /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
     spells: [Option<String>; 2],
+    shout: Option<String>,
     perks: Vec<String>,
     /// `--global`.
     globals: Vec<(String, f32)>,
@@ -1721,6 +1727,7 @@ impl App {
             equip,
             equip_left,
             spells,
+            shout,
             perks,
             globals,
             bounties,
@@ -1825,6 +1832,28 @@ impl App {
                     _ => eprintln!("spell: no spell named {name}"),
                 }
             }
+            if let Some(name) = shout {
+                match rt.find_shout(&name) {
+                    Some(def) => {
+                        for w in def.words.iter().filter_map(|w| w.word) {
+                            rt.unlock_word(w);
+                        }
+                        rt.equip_shout(me, def.id);
+                        eprintln!(
+                            "shout: {name} ({:08x}), {} words",
+                            def.id.local_id(),
+                            rt.shout_words(me, def.id)
+                        );
+                    }
+                    None => eprintln!("shout: no shout named {name}"),
+                }
+            }
+        }
+        // A shout's push on the player.
+        if let Some(v) = ai.driver.combat.take_player_knock()
+            && let Some(rig) = self.rig.as_mut()
+        {
+            rig.knock(v);
         }
         // The lights of spells: bolts in flight, a stream held, a light
         // spell on the player.
@@ -1835,20 +1864,40 @@ impl App {
             radius,
             falloff: 1.0,
         };
+        // Each its `LIGH`'s colour: the projectile's in flight, the
+        // effect's casting light in the hand.
+        let mut lights = Vec::new();
         for a in ai.driver.combat.arrows() {
-            if a.spell.is_some() && a.stuck.is_none() && self.spell_lights.len() < 8 {
-                self.spell_lights.push(light(a.position, SPELL_LIGHT));
+            if let Some(item) = &a.spell
+                && a.stuck.is_none()
+                && lights.len() < 8
+            {
+                let lit = item
+                    .projectile()
+                    .and_then(|p| rt.spell_projectile(p))
+                    .and_then(|p| p.light)
+                    .and_then(|l| ai.spell_art.light(world, l));
+                lights.push(light(a.position, lit.unwrap_or(SPELL_LIGHT)));
             }
         }
-        if [HAND_LEFT, HAND_RIGHT]
-            .iter()
-            .any(|&h| ai.driver.combat.player_casting(h).is_some())
-        {
-            self.spell_lights.push(light(
-                self.camera.position + self.camera.forward() * 120.0,
-                SPELL_LIGHT,
-            ));
+        for h in [HAND_LEFT, HAND_RIGHT] {
+            if let Some(item) = ai
+                .driver
+                .combat
+                .player_casting(h)
+                .and_then(|s| rt.magic_item(s))
+            {
+                let lit = item
+                    .casting_light()
+                    .and_then(|l| ai.spell_art.light(world, l));
+                lights.push(light(
+                    self.camera.position + self.camera.forward() * 120.0,
+                    lit.unwrap_or(SPELL_LIGHT),
+                ));
+                break;
+            }
         }
+        self.spell_lights.extend(lights);
         let spellbound = rt.magic_flags(me);
         if spellbound.light {
             self.spell_lights
@@ -2238,6 +2287,29 @@ impl App {
                             ),
                         },
                         Err(e) => eprintln!("cast: {e:?}"),
+                    }
+                }
+                Act::Shout => match ai.driver.combat.player_shout(rt) {
+                    Ok(s) => eprintln!("shout: {:08x} starts", s.local_id()),
+                    Err(e) => eprintln!("shout: {e:?}"),
+                },
+                Act::ShoutRelease => {
+                    let r = ai.driver.player_shout_release(
+                        rt,
+                        self.rig.as_ref().map(|r| &r.world),
+                        player,
+                        self.camera.position,
+                        forward,
+                    );
+                    match r {
+                        Ok(s) => eprintln!(
+                            "shout: {:08x}, {} words, {:08x}; the voice needs {:.1} s",
+                            s.shout.shout.local_id(),
+                            s.shout.words,
+                            s.shout.spell.local_id(),
+                            s.shout.recovery
+                        ),
+                        Err(e) => eprintln!("shout: {e:?}"),
                     }
                 }
                 Act::Spell => match ai.driver.combat.player_next_spell(rt) {
@@ -4361,6 +4433,11 @@ impl App {
             }
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::NextSpell => self.acts.push(Act::Spell),
+            KeyAction::Shout(on) => self.acts.push(if on {
+                Act::Shout
+            } else {
+                Act::ShoutRelease
+            }),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Exit => el.exit(),
@@ -4633,6 +4710,7 @@ fn main() -> Result<()> {
             equip: args.equip,
             equip_left: args.equip_left,
             spells: [args.spell_left, args.spell],
+            shout: args.shout,
             perks: args.perk,
             globals: args.global,
             bounties: args.bounty,
