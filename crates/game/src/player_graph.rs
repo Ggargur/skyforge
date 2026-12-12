@@ -30,8 +30,8 @@
 //!
 //! `i1stPerson` is 0 in the third-person graph. The first person view
 //! model plays the first person project (`_1stperson/firstperson.hkx`)
-//! through a second graph ([`PlayerGraph::first_person`], `i1stPerson`
-//! 1) told the same frames and acts. Furniture (sitting) is the
+//! through a second graph ([`PlayerGraph::first_person`], with
+//! `i1stPerson` at 1) told the same frames and acts. Furniture (sitting) is the
 //! [`Animator`]'s pose, as for the NPCs.
 //!
 //! The graph raises its clips' events as it plays them: the host passes

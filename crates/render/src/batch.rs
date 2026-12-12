@@ -384,7 +384,7 @@ mod tests {
             palette: 0,
             morph: 0.0,
             tint: ActorTint::default(),
-            ranges: vec![0..3],
+            ranges: std::iter::once(0..3).collect(),
             blended: false,
             center: Vec3::ZERO,
         };

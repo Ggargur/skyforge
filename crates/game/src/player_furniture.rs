@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(choose_marker(&f, Vec3::ZERO, |_| false), None);
         // An idle marker is never chosen, however near.
         let mut idle = bench();
-        idle.markers.truncate(0);
+        idle.markers.clear();
         idle.markers
             .push(Marker::new(Vec3::ZERO, 0.0, MarkerUse::Stand, Side::Front));
         assert_eq!(choose_marker(&idle, Vec3::ZERO, |_| true), None);
