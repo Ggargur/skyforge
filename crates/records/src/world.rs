@@ -429,7 +429,8 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
             b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
             b"XCNT" => v.item_count = Some(parse(d, |c| c.i32())?),
             b"XEMI" => v.emittance = Some(parse(d, |c| c.form())?),
-            b"XRGD" => v.ragdoll = decode_ragdoll(d)?,
+            // A broken pose is dropped; the reference still places.
+            b"XRGD" => v.ragdoll = decode_ragdoll(d).unwrap_or_default(),
             b"XLRL" => v.location_reference = Some(parse(d, |c| c.form())?),
             b"XLKR" => {
                 check_size(d, &[4, 8])?;

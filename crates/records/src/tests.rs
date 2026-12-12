@@ -994,9 +994,16 @@ fn achr_reads_its_ragdoll_pose() {
     assert_eq!(bones[0].rotation, [1.332, -0.038, 0.094]);
     assert_eq!(bones[1].part, 8);
     assert_eq!(bones[1].position, [-6.654, 0.01, -0.005]);
-    // Only whole entries.
-    let bad = rec(b"ACHR", 1, &[sub(b"XRGD", &xrgd[..30])]);
-    assert!(Achr::decode(&body(&bad), false).is_err());
+    // Only whole entries: a broken pose is dropped, the reference kept.
+    let bad = rec(
+        b"ACHR",
+        1,
+        &[sub(b"NAME", &le(&[0x55])), sub(b"XRGD", &xrgd[..30])],
+    );
+    let a = Achr::decode(&body(&bad), false).unwrap();
+    assert!(a.0.ragdoll.is_empty());
+    assert_eq!(a.0.base, Some(FormRef(0x55)));
+    assert!(crate::world::decode_ragdoll(&xrgd[..30]).is_err());
     let none = rec(b"ACHR", 2, &[sub(b"NAME", &le(&[0x55]))]);
     assert!(
         Achr::decode(&body(&none), false)

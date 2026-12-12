@@ -748,6 +748,9 @@ pub struct Fighter {
     /// The race's attack a creature swings ([`attacks::creature_attack`]);
     /// None for a human graph's swing.
     attack_event: Option<String>,
+    /// The foe it fought when it went down, fought again when it gets
+    /// up (bleedout clears the combat target).
+    resume: Option<GlobalFormId>,
 }
 
 impl Fighter {
@@ -782,6 +785,7 @@ impl Fighter {
             stalked: false,
             threat_seen: false,
             attack_event: None,
+            resume: None,
         }
     }
 
@@ -1851,6 +1855,11 @@ impl Combat {
                     }
                 }
             }
+            // Going down: the runtime has already dropped the foe, which
+            // the fighter still knows; it fights it again once up.
+            if fighter.phase != Phase::Down && rt.is_bleeding_out(id) {
+                fighter.resume = fighter.resume.or(fighter.target).or(fighter.synced);
+            }
             // A runtime changed from outside (a loaded save) says whom it
             // fights.
             let in_runtime = rt.combat_target(id);
@@ -1884,6 +1893,17 @@ impl Combat {
                 });
                 if let Some(a) = animators.get_mut(&id) {
                     a.send_event("bleedOutStop");
+                }
+                // Up again: back at the foe it fought, if it still can be
+                // fought (and nobody gave it another meanwhile).
+                if let Some(t) = fighter.resume.take()
+                    && fighter.target.is_none()
+                    && t != id
+                    && !rt.is_dead(t)
+                    && !rt.is_disabled(t)
+                    && !rt.is_bleeding_out(t)
+                {
+                    fighter.target = Some(t);
                 }
             }
             // Held by magic: the paralysed do nothing, the calmed do not

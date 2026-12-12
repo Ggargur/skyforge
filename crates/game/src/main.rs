@@ -1320,6 +1320,8 @@ impl App {
         {
             rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
         }
+        // The blood and sprays stay with the space left behind.
+        self.hit_effects.arrived(a.switched);
         if !a.switched {
             eprintln!("door: moved within {:?}", a.space);
             self.trip = None;

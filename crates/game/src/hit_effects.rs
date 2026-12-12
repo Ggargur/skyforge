@@ -528,10 +528,20 @@ impl HitEffects {
         std::mem::take(&mut self.gone)
     }
 
-    /// Ends every effect (a load, a cell change): all draw keys go.
+    /// Ends every effect (a load, a trip to another space): all draw
+    /// keys go.
     pub fn clear(&mut self) {
         self.gone.extend(self.particles.drain(..).map(|p| p.key));
         self.gone.extend(self.decals.drain(..).map(|d| d.key));
+    }
+
+    /// The player arrived through a load door: in another space
+    /// (`switched`) the blood and sprays stay behind with the cells left;
+    /// a door within the space keeps them.
+    pub fn arrived(&mut self, switched: bool) {
+        if switched {
+            self.clear();
+        }
     }
 
     /// Particles and decals alive.
@@ -679,6 +689,30 @@ mod tests {
         fx.update(DECAL_LIFE);
         assert_eq!(fx.counts(), (0, 0));
         assert_eq!(fx.take_gone().len(), 2);
+    }
+
+    #[test]
+    fn a_trip_to_another_space_leaves_the_blood_behind() {
+        let mut fx = HitEffects::default();
+        let hit = HitSpot {
+            at: Vec3::ZERO,
+            normal: Vec3::Z,
+            spray: spray(),
+            decal: Some(("decal|a|".into(), data())),
+            surfaces: vec![(Vec3::ZERO, Vec3::Z)],
+        };
+        fx.spawn(&hit);
+        let alive = fx.counts();
+        assert!(alive.0 > 0 && alive.1 > 0);
+        fx.take_gone();
+        // A door within the space: all stays.
+        fx.arrived(false);
+        assert_eq!(fx.counts(), alive);
+        assert!(fx.take_gone().is_empty());
+        // Another space: all goes, and the scene is told.
+        fx.arrived(true);
+        assert_eq!(fx.counts(), (0, 0));
+        assert_eq!(fx.take_gone().len(), alive.0 + alive.1);
     }
 
     #[test]

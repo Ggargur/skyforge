@@ -1853,6 +1853,11 @@ pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> 
             let p = r.bool()?;
             Ok(b.map(|b| (b, p)))
         })?;
+        let mut bases: Vec<GlobalFormId> = s.protected.iter().map(|p| p.0).collect();
+        bases.sort_unstable();
+        if let Some(w) = bases.windows(2).find(|w| w[0] == w[1]) {
+            return Err(Error::Corrupt(format!("{:?} protected twice", w[0])));
+        }
     }
     Ok(())
 }
@@ -1971,5 +1976,33 @@ mod tests {
         assert!(inv.stolen.is_empty());
         assert_eq!(s.items.seed, 99, "no item state: left as it was");
         assert!(s.items.held.is_empty() && s.items.stacks.is_empty());
+    }
+
+    /// A base whose protected flag is saved twice is a corrupt `AVAL`.
+    #[test]
+    fn a_base_protected_twice_is_refused() {
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let section = |protected: Vec<(GlobalFormId, bool)>| {
+            let mut strings = Strings::default();
+            let mut w = Writer::new(&mut strings);
+            let s = RuntimeSnapshot {
+                protected,
+                ..RuntimeSnapshot::default()
+            };
+            write_actor_values(&mut w, &s);
+            w.buf
+        };
+        let a = GlobalFormId::new(0, 0x900);
+        let b = GlobalFormId::new(0, 0x901);
+        let ok = section(vec![(a, true), (b, false)]);
+        let mut s = RuntimeSnapshot::default();
+        read_actor_values(&mut Reader::new(&ok, &[], &plugins), &mut s).expect("distinct");
+        assert_eq!(s.protected, [(a, true), (b, false)]);
+        let twice = section(vec![(a, true), (b, false), (a, false)]);
+        let mut s = RuntimeSnapshot::default();
+        assert!(read_actor_values(&mut Reader::new(&twice, &[], &plugins), &mut s).is_err());
     }
 }

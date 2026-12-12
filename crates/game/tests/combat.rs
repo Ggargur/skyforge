@@ -1174,6 +1174,94 @@ fn an_essential_actor_gets_no_killmove() {
     assert!(!a.rt.is_dead(npc));
 }
 
+/// An essential NPC beaten down bleeds out and drops its foe; once up
+/// again it fights the same foe (its own aggression would pick nobody).
+#[test]
+fn an_npc_up_from_bleedout_fights_its_foe_again() {
+    let sword = weapon(&world(), SWORD);
+    let mut a = arena(
+        Gear {
+            weapon: Some(sword),
+            ..Gear::default()
+        },
+        Vec3::new(100.0, 0.0, 0.0),
+    );
+    let (npc, player) = (a.npc, a.rt.player());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.set_actor_value(npc, "HealRate", 5.0);
+    a.driver.combat.start(npc, player);
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+    let left = a.av(npc, "Health");
+    assert_eq!(
+        a.rt.hit(sky_runtime::actor_values::Hit {
+            target: npc,
+            attacker: Some(player),
+            source: None,
+            damage: left + 10.0,
+            power: false,
+            blocked: false,
+        }),
+        HitOutcome::BleedingOut
+    );
+    a.run(1.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.fighter(npc).expect("fighter").phase,
+        Phase::Down
+    );
+    assert_eq!(a.rt.combat_target(npc), None);
+    // Up again.
+    let mut up = false;
+    for _ in 0..(120.0 / DT) as usize {
+        a.rt.regenerate(DT);
+        a.tick();
+        a.driver.combat.take_blows();
+        if !a.rt.is_bleeding_out(npc) {
+            up = true;
+            break;
+        }
+    }
+    assert!(up, "it gets up");
+    a.run(0.5, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+    let f = a.driver.combat.fighter(npc).expect("fighter");
+    assert_eq!(f.target, Some(player));
+    assert_ne!(f.phase, Phase::Down);
+}
+
+/// A foe that died while it was down is not fought again.
+#[test]
+fn an_npc_up_from_bleedout_leaves_a_dead_foe() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    assert!(a.rt.set_essential(npc, true));
+    a.rt.set_actor_value(npc, "HealRate", 5.0);
+    a.driver.combat.start(npc, player);
+    a.run(1.0, |_, _| false);
+    let left = a.av(npc, "Health");
+    a.rt.hit(sky_runtime::actor_values::Hit {
+        target: npc,
+        attacker: Some(player),
+        source: None,
+        damage: left + 10.0,
+        power: false,
+        blocked: false,
+    });
+    a.run(1.0, |_, _| false);
+    assert!(a.rt.kill(player, None));
+    for _ in 0..(120.0 / DT) as usize {
+        a.rt.regenerate(DT);
+        a.tick();
+        if !a.rt.is_bleeding_out(npc) {
+            break;
+        }
+    }
+    assert!(!a.rt.is_bleeding_out(npc));
+    a.run(0.5, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), None);
+    assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
+}
+
 /// The player is a killmove's victim too: an NPC's blow that would kill
 /// it plays the pair, the host is told where to hold the player (in
 /// front of the killer, facing it), and the player dies when the pair
