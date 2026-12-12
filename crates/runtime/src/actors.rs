@@ -582,6 +582,12 @@ impl State {
         if self.is_protected(actor).unwrap_or(false) && killer != Some(self.player) {
             return false;
         }
+        self.die(actor, killer)
+    }
+
+    /// Kills `actor` whatever its essential and protected flags (its head
+    /// is off): as [`Self::kill`] otherwise. Returns whether it died now.
+    pub fn die(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
         if !self.set_dead(actor, true) {
             return false;
         }

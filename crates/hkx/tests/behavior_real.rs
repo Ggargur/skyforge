@@ -297,6 +297,136 @@ fn the_human_project_walks_runs_turns_and_sits() {
     }
 }
 
+/// Every vanilla paired animation (third person) names its tracks, puts
+/// the second character within arm's reach of the first, and binds each
+/// side by name; for the human pairs both sides drive the human
+/// skeleton.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_vanilla_paired_animation_has_its_offset() {
+    use sky_hkx::AnimationContainer;
+    use sky_hkx::paired::{support_offset, track_bones};
+    let vfs = vfs();
+    let skeleton = AnimationContainer::parse(
+        &vfs.read("meshes/actors/character/character assets/skeleton.hkx")
+            .expect("human skeleton"),
+    )
+    .expect("skeleton");
+    let human = &skeleton.skeletons[0];
+    let paths: Vec<String> = vfs
+        .list("")
+        .filter(|p| {
+            p.ends_with(".hkx") && p.rsplit('/').next().is_some_and(|f| f.contains("paired"))
+        })
+        .filter(|p| !p.contains("1stperson"))
+        .map(str::to_owned)
+        .collect();
+    let (mut pairs, mut moving, mut humans) = (0, Vec::new(), 0);
+    let mut far = Vec::new();
+    for p in &paths {
+        let c = AnimationContainer::parse(&vfs.read(p).expect("read")).expect(p);
+        let a = &c.animations[0];
+        assert_eq!(a.annotation_tracks.len(), a.transform_tracks, "{p}");
+        let Some(start) = support_offset(a, 0.0) else {
+            // A one-sided file (a rider's or a bound prisoner's own side).
+            continue;
+        };
+        pairs += 1;
+        let end = support_offset(a, a.duration).unwrap();
+        let d = (start.translation[0].powi(2) + start.translation[1].powi(2)).sqrt();
+        assert!(start.translation.iter().all(|v| v.is_finite()) && start.yaw.is_finite());
+        if d > 300.0 {
+            far.push((p.clone(), d));
+        }
+        let shift = (0..3)
+            .map(|i| (end.translation[i] - start.translation[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        if shift > 1.0 || (end.yaw - start.yaw).abs() > 0.02 {
+            moving.push((p.clone(), shift));
+        }
+        // Two humans: each side drives most of the human skeleton (a
+        // creature's side binds a few of its bones at most).
+        let bound = [false, true].map(|s| track_bones(a, human, s).iter().flatten().count());
+        if bound.iter().all(|&b| b >= 80) {
+            humans += 1;
+        }
+    }
+    println!(
+        "{pairs} paired animations ({humans} human pairs); {} move the second root: {moving:?}; far: {far:?}",
+        moving.len()
+    );
+    // 156 third-person paired files ship, a few of them one-sided.
+    assert!(pairs >= 150, "{pairs}");
+    assert!(humans >= 50, "{humans}");
+    assert!(far.len() <= pairs / 20, "{far:?}");
+}
+
+/// Every killmove event of the human behavior project leads to a paired
+/// animation with a readable offset; nearly all with a human victim say
+/// when it dies (`2_KillActor`), and the beheadings when the head comes
+/// off (`2_Decapitate`, on the victim's own clip generator).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_human_killmove_event_has_its_paired_clip() {
+    use sky_hkx::AnimationContainer;
+    use sky_hkx::paired::support_offset;
+    let vfs = vfs();
+    let p = load(&vfs, "meshes/actors/character/defaultmale.hkx");
+    let (mut found, mut missing, mut no_kill, mut decaps) = (0, Vec::new(), Vec::new(), 0);
+    let (mut one_sided, mut unshipped) = (Vec::new(), Vec::new());
+    for e in &p.events {
+        let l = e.to_ascii_lowercase();
+        if !l.starts_with("pa_") || !(l.contains("killmove") || l.contains("killingblow")) {
+            continue;
+        }
+        let Some(c) = p.paired(e) else {
+            missing.push(e.clone());
+            continue;
+        };
+        found += 1;
+        let path = p.animation_path(c.animation).unwrap();
+        // A few events name a file vanilla does not ship (the
+        // werewolf grabs): a killmove falls back to its guesses there.
+        let Ok(bytes) = vfs.read(&path) else {
+            unshipped.push(path);
+            continue;
+        };
+        let file = AnimationContainer::parse(&bytes).expect(&path);
+        let a = &file.animations[0];
+        // The dragon-riding grapples name a one-sided file (a killmove
+        // falls back to its guesses there).
+        if support_offset(a, 0.0).is_none() {
+            one_sided.push(path);
+            continue;
+        }
+        let kill = c.trigger("2_KillActor");
+        // A creature's side (`sharedkillmoves/human&bear/...`) sends its
+        // events from the creature's own project: the victim dies at the
+        // clip's end there.
+        if kill.is_none() && !path.contains("sharedkillmoves/human&") {
+            no_kill.push(e.clone());
+        }
+        if l.contains("decap") {
+            let cut = c.trigger("2_Decapitate");
+            println!(
+                "{e}: cut at {cut:?}, dies at {kill:?} of {:.2} s",
+                a.duration
+            );
+            decaps += usize::from(cut.is_some());
+        }
+    }
+    println!(
+        "{found} killmove events resolve; without a clip: {missing:?}; one-sided: {one_sided:?}; not shipped: {unshipped:?}; without 2_KillActor: {no_kill:?}"
+    );
+    assert!(one_sided.len() <= 5, "{one_sided:?}");
+    assert!(unshipped.len() <= 5, "{unshipped:?}");
+    assert!(found >= 90, "{found}");
+    assert!(missing.len() <= 10, "{missing:?}");
+    assert!(no_kill.len() <= 5, "{no_kill:?}");
+    assert!(decaps >= 5, "{decaps}");
+}
+
 /// The single animation data file reads; its `defaultmale` section is
 /// compared with the separate `defaultmale` files (they differ).
 #[test]

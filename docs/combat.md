@@ -224,10 +224,74 @@ The runtime answers the rest: keywords (an actor has its race's, such as
 or Devastating Blow and a roll under `DecapitationChance` (40), as the tree
 asks.
 
-A killmove puts the victim 70 units in front of the attacker, facing it, and
-holds both. It sends the event and kills the victim with the attacker's
-weapon after 2.5 s. Each actor plays one killmove at a time, and the player
-cannot swing during one.
+A killmove plays a paired animation: one file (`paired_*.hkx`) animates both
+actors. Its tracks are named (the file's annotation tracks): `PairedRoot`,
+the victim's root `2_` and its bones (`2_NPC Root [Root]`, ...), then the
+attacker's root `NPC` and its bones. The victim stands where `2_` is relative
+to `NPC`: 48 to 130 units in front of the attacker in the vanilla files,
+facing it for most, facing away for the sneak and backstab ones. Each actor's
+graph plays its own side: the renderer binds the clip's tracks to the
+skeleton by name, the `2_` tracks for the victim and the others for the
+attacker, the roots left out.
+
+The paired clip is found in the attacker's behavior project: the event leads
+to a state whose generator holds clip generators naming a `paired` file (the
+third-person one before the `_1stperson` one; `..` in the path resolves). Its
+clip triggers (in the project's animation data, and on the generator) say
+when things happen to the victim. Each side has its own clip generator over
+the same file, and the victim's (`PairedNPC_1HMKillMoveDecapSlash` beside the
+killer's `Paired_1HMKillMoveDecapSlash`) is the one that sends the `2_`
+events, so every clip of the file counts: `2_Decapitate` cuts the head (0.765 s into
+`pa_KillMove1HMDecapSlash`) and `2_KillActor` kills it with the attacker's
+weapon. Every vanilla human-on-human killmove sends `2_KillActor`; a
+creature's side sends it from the creature's own project, so there the
+victim dies at the clip's end, as it does without a trigger; without a paired
+clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HNeckBreak` and
+`pa_2HWKillMoveA` have none in the vanilla project) the old guesses stand in:
+70 units ahead, facing the attacker, dead after 2.5 s. Each actor plays one
+killmove at a time. The player, on either side, cannot swing, bash, block,
+draw, loose or cast during one; a draw, block or spell it held when it became
+the victim is let go.
+
+The killing blow lands only if the killer is still there at the end: alive,
+and for an NPC still running (its cell not unloaded). Otherwise a victim
+keeps its life, unless its head is off: a victim whose head is off dies at
+the end whatever happens meanwhile: if the killer dies or leaves first, or
+the killing blow does not kill (the victim was made essential since), it
+dies all the same, and that death throws its corpse as a killing blow does.
+A victim that can no longer die when `2_Decapitate` comes (made essential
+since the pair began) keeps its head.
+
+The player can be the victim too, as in the original (UESP, "Skyrim:
+Combat"): its body is held where the clip puts it, turned as it says, and it
+dies when the clip says. The player has no drawn body, so nothing plays on
+its side.
+
+A decapitation draws the victim beheaded: the race's decapitation armor
+(`RACE` `DNAM`, `DecapitatedHead` for the humans) has two addons, the neck's
+blood cap on slot 51 ("Decapitate", `DecapitatedNeck_1.nif`) and the severed
+head's on slot 50 ("DecapitateHead", `DecapitatedHeadGoreHumanoidMale_1.nif`
+and the race variants). Each skinned shape is split by its dismemberment
+partitions: those from 130 on (the head 130, the hair 131 and 141, the ears
+143, a helmet's 142, the head's cap 150) go with the head, the rest (the neck
+230, the body, the neck's cap 51) stay. A head part's shapes without
+partitions (the eyes, the mouth) go with the head. The head is cut where it
+is when the clip says, keeps that pose, and falls as a body of its own (a
+ball, thrown away from the attacker).
+
+A save keeps the head with its corpse: the head's ball is saved as one more
+body of the corpse's ragdoll, and when the corpse's ragdoll is made again
+after a load, the head is made where it lay and the corpse is drawn beheaded.
+A load ends the killmoves playing, with no blow and no death: the save keeps
+none. Every actor is drawn whole again and the heads severed since the save
+go, so a save from before a beheading brings the victim back with its head;
+the heads the save keeps are made and cut again with their corpses.
+
+TODO(unverified): both graphs are sent the attacker's event, the victim is
+placed once from the clip's first frame, the head's ball and throw are
+guesses, and a beheading is lost when its cell is unloaded and loaded again
+(the corpse's ragdoll is too). Whether a helmet goes with the head is not
+checked: partitions on its biped slots (30 to 43) stay with the body (#190).
 
 ## Ragdolls
 
@@ -235,12 +299,26 @@ A dead actor becomes a ragdoll. Its bodies and joints come from the
 skeleton's collision: the human `skeleton.nif` has 18 `bhkRigidBody` bones
 and 17 ragdoll and limited hinge constraints. A skeleton without them gets a
 chain of capsules along its spine and limbs. The bodies collide with the
-world but not with one another or with the actors' capsules. They fall from
-the rest pose and the drawn skeleton follows them until they sleep. A corpse
-stays lootable where it lies.
+world but not with one another or with the actors' capsules. They start from
+the pose the actor died in (its bones as last drawn: a killmove's victim
+falls from the clip's last frame) and the drawn skeleton follows them until
+they sleep.
 
-The pose is not saved: after a load the corpse falls again from where the
-actor stood.
+The killing blow throws the corpse away from the killer:
+`fDeathForceDamageMin`/`Max` map the blow's damage onto
+`fDeathForceForceMin`/`Max` (`fDeathForceRangedForceMin`/`Max` for a shot;
+vanilla: damage 1 to 40 gives a force of 4 to 12, 10 to 30 for a shot),
+taken as an impulse on an 8 kg body, one body of the ragdoll
+(TODO(unverified): how the engine applies it). A push that lands before the
+ragdoll exists waits two seconds for it. A corpse drawn again while it
+falls (beheaded at its death) keeps moving as it was.
+
+A corpse is picked, looted and named where its ragdoll lies: the crosshair's
+ray is cast against the ragdoll's bodies. Only the moving ragdoll's actor is
+posed again: the others keep their palette.
+
+A save keeps each ragdoll's pose (see [Saves](saves.md)): after a load the
+corpse lies as it fell, whatever pose it died in or blow it took.
 
 ## The player's death
 
@@ -250,7 +328,8 @@ the newer of the quicksave and the autosave loads. Without a save the player
 stays dead. A dead player cannot activate anything, and a conversation it was
 in ends.
 
-A load ends the conversation, the player's block and draw, and removes the
+A load ends the conversation, the player's block and draw, and the
+killmoves playing (the player held as a victim is let go), and removes the
 arrows in the air.
 
 ## Checked against real data
@@ -306,6 +385,22 @@ skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
   --difficulty novice --equip DaedricBattleaxe --meet-ref e1ba9 \
   --act 60:meet --act 62:provoke --act 70:draw --act 120:power ...
 ```
+
+With Devastating Blow and `DecapitationChance` at 100 the same battleaxe
+picks `pa_KillMove2HWA`, the two-handed beheading: Jenassa is placed where the
+clip's `2_` root says, plays her side, the head comes off 1.63 s in with the
+blood caps on the neck and the head, and the body and the head fall apart:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --difficulty novice --equip DaedricBattleaxe --meet-ref e1ba9 \
+  --perk DevastatingBlow --global DecapitationChance=100 \
+  --act 60:meet --act 62:provoke --act 70:draw --act 120:power --act 145:power ...
+```
+
+The decapitation caps' addons carry the older `BODT` (slots, a flags byte,
+three unused bytes, the armor type), not `BOD2`; it is read for every addon
+and armor without a `BOD2`.
 
 Cost: two melee fighters take 0.004 ms per AI tick on average, an archer and
 its arrows 0.002 ms. Game settings are read once, never in a frame.

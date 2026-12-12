@@ -81,7 +81,7 @@ Parsed and mapped: ball and socket, hinge, limited hinge, ragdoll, prismatic,
 stiff spring, ball chain, and the malleable and breakable wrappers. A
 breakable joint is removed past its threshold.
 
-Skinned constrained models are not simulated (#95). Dead actors become ragdolls (see [Combat](combat.md#ragdolls)), pre-placed corpses too: they fall from the skeleton's rest pose where they are placed, because their `XRGD` pose is not decoded (#90).
+Skinned constrained models are not simulated (#95). Dead actors become ragdolls (see [Combat](combat.md#ragdolls)), falling from the pose they died in and thrown by the killing blow; a severed head is a ball of its own. Pre-placed corpses fall from the skeleton's rest pose where they are placed, because their `XRGD` pose is not decoded (#90). The crosshair's ray is cast against a ragdoll's bodies, so a corpse is picked where it lies.
 
 ## Triggers
 

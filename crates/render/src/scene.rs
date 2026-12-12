@@ -33,7 +33,7 @@ use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
 use crate::actor::ActorRecipe;
-use crate::actor::ClipMix;
+use crate::actor::{BonePose, ClipMix};
 use crate::alternate::{AlternateTextures, ShapeKey};
 use crate::anim::{Layer, PoseScratch, Rig, RigProject};
 use crate::batch::{
@@ -47,8 +47,8 @@ use crate::model::{Model, ModelOptions};
 use crate::pick::PickMesh;
 use crate::residency::Lru;
 use crate::skin::{
-    PaletteBone, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones, visible_ranges,
-    weight_sibling,
+    PaletteBone, Section, ShapeSkin, Skeleton, extend_palette, morph_factor, palette_bones,
+    section_ranges, visible_ranges, weight_sibling,
 };
 use crate::texture::TextureUpload;
 use sky_hkx::AnimationContainer;
@@ -234,10 +234,36 @@ struct PosedActor {
     bones: Vec<PaletteBone>,
     /// Where the actor stands (for the animation distance).
     position: Vec3,
-    /// Its entries in the palette.
+    /// Its entries in the palette: `bones`, then `head_bones`.
     range: std::ops::Range<usize>,
+    /// The palette entries of the shapes drawn with a severed head
+    /// (posed by [`Scene::set_severed_head`]).
+    head_bones: Vec<PaletteBone>,
     /// Dead: posed once, lying down (see [`crate::actor::dead_pose`]).
     dead: bool,
+    /// Its nodes as last posed (node → actor transforms).
+    pose: Vec<Mat4>,
+}
+
+/// A severed head ([`Scene::set_severed_head`]).
+#[derive(Debug, Clone)]
+struct Severed {
+    /// The actor's nodes when the head came off (node → actor), and the
+    /// head's node.
+    frozen: Vec<Mat4>,
+    head: usize,
+    /// Where the head is now (head node → world).
+    world: Option<Mat4>,
+}
+
+/// A ragdoll's bones and the skeleton nodes they move.
+#[derive(Debug, Clone, Default)]
+struct RagdollBones {
+    pose: BonePose,
+    /// Node of each of `pose`'s bones, for the name list (by address)
+    /// and skeleton (by address) it was worked out for.
+    nodes: Vec<Option<usize>>,
+    matched: Option<(usize, usize)>,
 }
 
 /// A model read and translated on a worker, with its pick triangles.
@@ -563,11 +589,19 @@ pub struct Scene {
     scratch: PoseScratch,
     world: Vec<Mat4>,
     pose_buf: Vec<Mat4>,
+    /// Scratch: a ragdoll's bone per skeleton node, a severed head's
+    /// node transforms.
+    ragdoll_nodes: Vec<Option<Mat4>>,
+    head_world: Vec<Mat4>,
     /// Camera position for the animation distance.
     anim_eye: Option<Vec3>,
-    /// Ragdolled actors' bones, world transforms by lowercase bone name
-    /// ([`Scene::set_ragdoll`]).
-    ragdolls: HashMap<String, HashMap<String, Mat4>>,
+    /// Ragdolled actors' bones ([`Scene::set_ragdoll`]).
+    ragdolls: HashMap<String, RagdollBones>,
+    /// Severed heads by actor key ([`Scene::set_severed_head`]).
+    severed: HashMap<String, Severed>,
+    /// Actors whose ragdoll or severed head moved since the last
+    /// posing: only they are posed again for it.
+    pose_dirty: HashSet<String>,
     /// Actors the AI drives: transform and clips, by key
     /// ([`Scene::set_actor_motion`]).
     motion: HashMap<String, (Mat4, Option<ClipMix>)>,
@@ -673,8 +707,12 @@ impl Scene {
             scratch: PoseScratch::default(),
             world: Vec::new(),
             pose_buf: Vec::new(),
+            ragdoll_nodes: Vec::new(),
+            head_world: Vec::new(),
             anim_eye: None,
             ragdolls: HashMap::new(),
+            severed: HashMap::new(),
+            pose_dirty: HashSet::new(),
             motion: HashMap::new(),
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
@@ -990,6 +1028,8 @@ impl Scene {
                 continue;
             };
             let mut bones = Vec::new();
+            let mut head_bones: Vec<PaletteBone> = Vec::new();
+            let mut head_items: Vec<(usize, u32)> = Vec::new();
             let mut any = false;
             let tint = ActorTint::new(recipe.skin_tone, recipe.hair_color);
             for part in &recipe.parts {
@@ -1053,30 +1093,60 @@ impl Scene {
                         statics.push(item);
                         continue;
                     };
-                    let start = base + bones.len() as u32;
-                    bones.extend(palette_bones(skin, &skel));
                     let morph = match (s.heavy, part.weighted) {
                         (Some(heavy), true) => morph_factor(heavy, recipe.weight),
                         _ => 0.0,
                     };
-                    skinned_local.push(s.center);
-                    skinned.push(SkinnedItem {
-                        mesh: s.mesh,
-                        material: s.material,
-                        transform: *xf,
-                        palette: start,
-                        morph,
-                        tint,
-                        ranges: visible_ranges(skin, s.index_count, part.hidden_slots),
-                        blended: s.blended,
-                        center,
-                    });
+                    // A beheaded actor draws each shape twice: what stays
+                    // on the body, and what goes with the head (its own
+                    // palette entries, placed after the body's).
+                    let sides = if recipe.decapitated {
+                        let cut = |side| {
+                            section_ranges(skin, s.index_count, part.hidden_slots, side, part.head)
+                        };
+                        [Some(cut(Section::Body)), Some(cut(Section::Head))]
+                    } else {
+                        [
+                            Some(visible_ranges(skin, s.index_count, part.hidden_slots)),
+                            None,
+                        ]
+                    };
+                    for (i, ranges) in sides.into_iter().enumerate() {
+                        let Some(ranges) = ranges.filter(|r| !r.is_empty()) else {
+                            continue;
+                        };
+                        let palette = if i == 0 {
+                            let start = base + bones.len() as u32;
+                            bones.extend(palette_bones(skin, &skel));
+                            start
+                        } else {
+                            head_items.push((skinned.len(), head_bones.len() as u32));
+                            head_bones.extend(palette_bones(skin, &skel));
+                            0
+                        };
+                        skinned_local.push(s.center);
+                        skinned.push(SkinnedItem {
+                            mesh: s.mesh,
+                            material: s.material,
+                            transform: *xf,
+                            palette,
+                            morph,
+                            tint,
+                            ranges,
+                            blended: s.blended,
+                            center,
+                        });
+                    }
                 }
             }
             drawn += usize::from(any);
-            if !bones.is_empty() {
-                base += bones.len() as u32;
-                let start = base as usize - bones.len();
+            if !bones.is_empty() || !head_bones.is_empty() {
+                let start = base as usize;
+                let head_start = base + bones.len() as u32;
+                for (item, offset) in head_items {
+                    skinned[item].palette = head_start + offset;
+                }
+                base += (bones.len() + head_bones.len()) as u32;
                 let project = self.project(recipe);
                 // Clips already resident for this actor carry over.
                 let clips = self
@@ -1094,10 +1164,12 @@ impl Scene {
                     project,
                     clips,
                     skeleton: skel,
-                    range: start..start + bones.len(),
+                    range: start..start + bones.len() + head_bones.len(),
                     position: xf.w_axis.truncate(),
                     bones,
+                    head_bones,
                     dead: recipe.dead,
+                    pose: Vec::new(),
                 });
             }
         }
@@ -1128,22 +1200,98 @@ impl Scene {
     }
 
     /// Poses the actor drawn under `key` by its ragdoll: `bones` are
-    /// world transforms (game units) by lowercase bone name; the bones
+    /// world transforms (game units) of the bones it names; the bones
     /// not named follow their parents at rest. `None` lets the actor be
-    /// posed as before.
-    pub fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+    /// posed as before. Only that actor is posed again.
+    pub fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         match bones {
-            Some(b) => {
-                self.ragdolls.insert(key.to_owned(), b);
-            }
+            Some(b) => match self.ragdolls.get_mut(key) {
+                Some(r) => {
+                    if !Arc::ptr_eq(&r.pose.names, &b.names) {
+                        r.matched = None;
+                    }
+                    r.pose = b;
+                }
+                None => {
+                    self.ragdolls.insert(
+                        key.to_owned(),
+                        RagdollBones {
+                            pose: b,
+                            ..RagdollBones::default()
+                        },
+                    );
+                }
+            },
             None => {
                 if self.ragdolls.remove(key).is_none() {
                     return;
                 }
             }
         }
-        // Every actor is posed again: the one going back to its rig too.
-        self.posed_at = None;
+        if !self.pose_dirty.contains(key) {
+            self.pose_dirty.insert(key.to_owned());
+        }
+    }
+
+    /// The actor `key`'s bones as last posed: world transforms of its
+    /// skeleton's named nodes (the pose it dies in, for its ragdoll).
+    pub fn actor_pose(&self, key: &str) -> Option<BonePose> {
+        let a = self.posed.get(*self.posed_index.get(key)?)?;
+        if a.pose.len() != a.skeleton.nodes.len() {
+            return None;
+        }
+        let (names, bones): (Vec<String>, Vec<Mat4>) = a
+            .skeleton
+            .nodes
+            .iter()
+            .zip(&a.pose)
+            .filter(|(n, _)| !n.name.is_empty())
+            .map(|(n, m)| (n.name.clone(), a.transform * *m))
+            .unzip();
+        Some(BonePose {
+            names: names.into(),
+            bones,
+        })
+    }
+
+    /// Cuts the head of the actor `key` off at its node `node`
+    /// (lowercase): the actor's pose now is the severed head's from then
+    /// on, moved by [`Scene::set_severed_head`]. Returns where the head
+    /// is (node → world), `None` when the actor is not posed or has no
+    /// such node.
+    pub fn sever_head(&mut self, key: &str, node: &str) -> Option<Mat4> {
+        let a = self.posed.get(*self.posed_index.get(key)?)?;
+        let head = *a.skeleton.index.get(node)?;
+        let at = a.transform * *a.pose.get(head)?;
+        self.severed.insert(
+            key.to_owned(),
+            Severed {
+                frozen: a.pose.clone(),
+                head,
+                world: Some(at),
+            },
+        );
+        self.pose_dirty.insert(key.to_owned());
+        Some(at)
+    }
+
+    /// Where the severed head of the actor `key` is (its head node →
+    /// world); `None` forgets the head (it is no longer drawn).
+    pub fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
+        match world {
+            Some(w) => match self.severed.get_mut(key) {
+                Some(s) => s.world = Some(w),
+                None => return,
+            },
+            None => {
+                if self.severed.remove(key).is_none() {
+                    return;
+                }
+            }
+        }
+        if !self.pose_dirty.contains(key) {
+            self.pose_dirty.insert(key.to_owned());
+        }
     }
 
     /// Poses the drawn actors at the animation clock and uploads what
@@ -1153,24 +1301,66 @@ impl Scene {
     /// only their palette ranges uploaded.
     fn pose_actors(&mut self, r: &mut Renderer, full: bool) {
         let t0 = Instant::now();
+        let dirty = self.pose_palette(full);
+        if full {
+            r.set_palette(&self.palette);
+        } else {
+            for d in dirty {
+                r.update_palette(d.start, &self.palette[d]);
+            }
+        }
+        self.stats.pose_us = t0.elapsed().as_micros() as u64;
+    }
+
+    /// Poses the drawn actors into the palette (all of it when `full`;
+    /// else the animated ones near the eye and those whose ragdoll or
+    /// severed head moved). Returns the palette ranges that changed, for
+    /// the upload.
+    fn pose_palette(&mut self, full: bool) -> Vec<std::ops::Range<usize>> {
         if full {
             self.palette.clear();
         }
         let mut posed = 0;
-        let mut dirty: Option<std::ops::Range<usize>> = None;
+        let mut changed: Vec<std::ops::Range<usize>> = Vec::new();
         // Clips a driven actor asked for that it does not hold yet.
         let mut missing: Vec<(usize, u32)> = Vec::new();
-        for (index, a) in self.posed.iter().enumerate() {
-            if !full && (a.rig.is_none() || a.dead || !animated_at(a.position, self.anim_eye)) {
+        for (index, a) in self.posed.iter_mut().enumerate() {
+            let moved = self.pose_dirty.contains(&a.key);
+            if !full
+                && !moved
+                && (a.rig.is_none() || a.dead || !animated_at(a.position, self.anim_eye))
+            {
                 continue;
             }
             let motion = self.motion.get(&a.key).and_then(|m| m.1);
-            if let Some(bones) = self.ragdolls.get(&a.key) {
+            if let Some(r) = self.ragdolls.get_mut(&a.key) {
+                // The ragdoll's bones matched to the skeleton's nodes once
+                // per name list.
+                let id = (
+                    Arc::as_ptr(&r.pose.names) as *const String as usize,
+                    Arc::as_ptr(&a.skeleton) as usize,
+                );
+                if r.matched != Some(id) {
+                    r.nodes = r
+                        .pose
+                        .names
+                        .iter()
+                        .map(|n| a.skeleton.index.get(n).copied())
+                        .collect();
+                    r.matched = Some(id);
+                }
+                self.ragdoll_nodes.clear();
+                self.ragdoll_nodes.resize(a.skeleton.nodes.len(), None);
+                for (node, b) in r.nodes.iter().zip(&r.pose.bones) {
+                    if let Some(slot) = node.and_then(|n| self.ragdoll_nodes.get_mut(n)) {
+                        *slot = Some(*b);
+                    }
+                }
                 // Bones in the frame the actor is drawn in.
                 let inv = a.transform.inverse();
                 self.world.clear();
-                for n in &a.skeleton.nodes {
-                    let w = match bones.get(&n.name).filter(|_| !n.name.is_empty()) {
+                for (n, own) in a.skeleton.nodes.iter().zip(&self.ragdoll_nodes) {
+                    let w = match own {
                         Some(b) => inv * *b,
                         None => match n.parent.and_then(|p| self.world.get(p)) {
                             Some(parent) => *parent * n.local,
@@ -1218,9 +1408,10 @@ impl Scene {
                                 &mut self.world,
                             );
                         } else {
-                            rig.blend(
+                            rig.blend_side(
                                 &a.skeleton,
                                 &layers[..n],
+                                m.support(),
                                 &mut self.scratch,
                                 &mut self.world,
                             );
@@ -1236,6 +1427,26 @@ impl Scene {
                 }
             }
             posed += 1;
+            a.pose.clear();
+            a.pose.extend_from_slice(&self.world);
+            // The severed head's shapes: the pose it was cut in, moved
+            // with the head; collapsed (not drawn) without one.
+            self.head_world.clear();
+            if !a.head_bones.is_empty() {
+                match self.severed.get(&a.key) {
+                    Some(sv) if sv.world.is_some() && sv.frozen.len() == a.pose.len() => {
+                        let to = a.transform.inverse()
+                            * sv.world.unwrap_or(Mat4::IDENTITY)
+                            * sv.frozen
+                                .get(sv.head)
+                                .copied()
+                                .unwrap_or(Mat4::IDENTITY)
+                                .inverse();
+                        self.head_world.extend(sv.frozen.iter().map(|m| to * *m));
+                    }
+                    _ => self.head_world.resize(a.pose.len(), Mat4::ZERO),
+                }
+            }
             // Unskinned parts follow their nodes.
             for k in a.statics.clone() {
                 if let (Some(item), Some(l)) =
@@ -1249,28 +1460,22 @@ impl Scene {
             }
             if full {
                 extend_palette(&a.bones, &self.world, &mut self.palette);
+                extend_palette(&a.head_bones, &self.head_world, &mut self.palette);
             } else if let Some(dst) = self.palette.get_mut(a.range.clone()) {
                 self.pose_buf.clear();
                 extend_palette(&a.bones, &self.world, &mut self.pose_buf);
+                extend_palette(&a.head_bones, &self.head_world, &mut self.pose_buf);
                 dst.copy_from_slice(&self.pose_buf);
                 // Neighbouring actors go up in one write.
-                dirty = match dirty {
-                    Some(d) if d.end == a.range.start => Some(d.start..a.range.end),
-                    Some(d) => {
-                        r.update_palette(d.start, &self.palette[d]);
-                        Some(a.range.clone())
-                    }
-                    None => Some(a.range.clone()),
-                };
+                match changed.last_mut() {
+                    Some(d) if d.end == a.range.start => d.end = a.range.end,
+                    _ => changed.push(a.range.clone()),
+                }
             }
-        }
-        if full {
-            r.set_palette(&self.palette);
-        } else if let Some(d) = dirty {
-            r.update_palette(d.start, &self.palette[d]);
         }
         self.posed_at = Some(self.anim_time);
         self.motion_dirty = false;
+        self.pose_dirty.clear();
         // Clips asked for: taken when resident (the actor is posed with
         // them next time), else loaded.
         for (index, animation) in missing {
@@ -1295,7 +1500,7 @@ impl Scene {
             }
         }
         self.stats.actors_posed = posed;
-        self.stats.pose_us = t0.elapsed().as_micros() as u64;
+        changed
     }
 
     /// Places or moves the instance `id` (one a simulation drives, such
@@ -1401,7 +1606,9 @@ impl Scene {
         match self.posed_at {
             None => self.pose_actors(r, true),
             Some(t)
-                if (t != self.anim_time || self.motion_dirty) && self.stats.actors_animated > 0 =>
+                if ((t != self.anim_time || self.motion_dirty)
+                    && self.stats.actors_animated > 0)
+                    || !self.pose_dirty.is_empty() =>
             {
                 self.pose_actors(r, false);
             }
@@ -2259,6 +2466,132 @@ mod tests {
         assert_eq!(bound_textures(&m), ["textures/d.dds"]);
         m.glow_map = true;
         assert_eq!(bound_textures(&m), ["textures/d.dds", "textures/g.dds"]);
+    }
+
+    /// A two-node skeleton (root, head 100 units up), lowercase names.
+    fn head_skeleton() -> Arc<Skeleton> {
+        let node = |name: &str, parent, z: f32| crate::skin::SkeletonNode {
+            name: name.into(),
+            parent,
+            local: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
+        };
+        let nodes = vec![
+            node("npc root [root]", None, 0.0),
+            node("npc head [head]", Some(0), 100.0),
+        ];
+        let index = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.name.clone(), i))
+            .collect();
+        Arc::new(Skeleton {
+            bones: HashMap::new(),
+            nodes,
+            index,
+        })
+    }
+
+    /// Puts posed actors `keys` in a scene, each one palette entry for
+    /// its head (and one more for its severed head when `cut`).
+    fn posed_scene(keys: &[&str], cut: bool) -> Scene {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let skeleton = head_skeleton();
+        let head = PaletteBone {
+            node: Some(1),
+            fallback: Mat4::IDENTITY,
+            bind: Mat4::IDENTITY,
+        };
+        for (i, key) in keys.iter().enumerate() {
+            let n = 1 + usize::from(cut);
+            scene.posed_index.insert((*key).to_owned(), i);
+            scene.posed.push(PosedActor {
+                key: (*key).to_owned(),
+                skinned: 0..0,
+                statics: 0..0,
+                transform: Mat4::from_translation(Vec3::new(i as f32 * 1000.0, 0.0, 0.0)),
+                skeleton: Arc::clone(&skeleton),
+                rig: None,
+                project: None,
+                clips: HashMap::new(),
+                bones: vec![head],
+                position: Vec3::ZERO,
+                range: i * n..i * n + n,
+                head_bones: if cut { vec![head] } else { Vec::new() },
+                dead: true,
+                pose: Vec::new(),
+            });
+        }
+        scene.pose_palette(true);
+        scene
+    }
+
+    fn at(m: &Mat4) -> Vec3 {
+        m.w_axis.truncate()
+    }
+
+    /// A ragdoll that moves re-poses its own actor alone, its bones
+    /// found by name once.
+    #[test]
+    fn a_moving_ragdoll_reposes_only_its_actor() {
+        let mut scene = posed_scene(&["a", "b", "c"], false);
+        assert_eq!(scene.palette.len(), 3);
+        // Palettes are in the frame the actor is drawn in.
+        assert_eq!(at(&scene.palette[1]), Vec3::new(0.0, 0.0, 100.0));
+        assert!(scene.pose_palette(false).is_empty(), "nothing moved");
+        let names: Arc<[String]> = vec!["npc head [head]".to_owned()].into();
+        let fallen = Mat4::from_translation(Vec3::new(1050.0, 0.0, 10.0));
+        scene.set_ragdoll(
+            "b",
+            Some(BonePose {
+                names: Arc::clone(&names),
+                bones: vec![fallen],
+            }),
+        );
+        assert_eq!(scene.pose_palette(false), vec![1..2]);
+        assert_eq!(scene.stats.actors_posed, 1);
+        assert_eq!(at(&scene.palette[1]), Vec3::new(50.0, 0.0, 10.0));
+        assert_eq!(at(&scene.palette[0]), Vec3::new(0.0, 0.0, 100.0));
+        // The same names again: no matching anew, the new place taken.
+        let matched = scene.ragdolls["b"].matched;
+        let rolled = Mat4::from_translation(Vec3::new(1060.0, 0.0, 10.0));
+        scene.set_ragdoll(
+            "b",
+            Some(BonePose {
+                names,
+                bones: vec![rolled],
+            }),
+        );
+        assert_eq!(scene.pose_palette(false), vec![1..2]);
+        assert_eq!(scene.ragdolls["b"].matched, matched);
+        assert_eq!(at(&scene.palette[1]), Vec3::new(60.0, 0.0, 10.0));
+        // Its last pose, in the world, for the ragdoll it gets next.
+        let pose = scene.actor_pose("b").unwrap();
+        assert_eq!(
+            at(&pose.get("npc head [head]").unwrap()),
+            Vec3::new(1060.0, 0.0, 10.0)
+        );
+        assert!(scene.actor_pose("nobody").is_none());
+    }
+
+    /// A severed head is drawn where its body puts it, posed as it was
+    /// cut; with none, its shapes are not drawn.
+    #[test]
+    fn a_severed_head_follows_its_body() {
+        let mut scene = posed_scene(&["a"], true);
+        assert_eq!(scene.palette[1], Mat4::ZERO, "no head cut yet");
+        let cut = scene.sever_head("a", "npc head [head]").unwrap();
+        assert_eq!(at(&cut), Vec3::new(0.0, 0.0, 100.0));
+        assert!(scene.sever_head("a", "no such node").is_none());
+        let rolled = Mat4::from_translation(Vec3::new(40.0, 5.0, 8.0));
+        scene.set_severed_head("a", Some(rolled));
+        assert_eq!(scene.pose_palette(false), vec![0..2]);
+        // The body's head stays (its shapes there are the neck's), the
+        // severed one is where the body lies.
+        assert_eq!(at(&scene.palette[0]), Vec3::new(0.0, 0.0, 100.0));
+        assert_eq!(at(&scene.palette[1]), Vec3::new(40.0, 5.0, 8.0));
+        scene.set_severed_head("a", None);
+        scene.pose_palette(false);
+        assert_eq!(scene.palette[1], Mat4::ZERO);
     }
 
     #[test]

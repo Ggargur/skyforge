@@ -34,7 +34,7 @@ use sky_physics::{
     Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
-use sky_render::{Aabb, Instance, WaterPlane};
+use sky_render::{Aabb, BonePose, Instance, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -380,7 +380,19 @@ impl SceneSink for PhysicsSink<'_> {
                     // where the player walks over them, a ragdoll.
                     Some(recipe) => {
                         if recipe.dead {
-                            w.add_actor_ragdoll(*key, &recipe.skeleton, i.transform, Vec3::ZERO);
+                            // It falls from the pose it died in (still the
+                            // scene's until the new instance is drawn).
+                            let pose = self
+                                .scene
+                                .actor_pose(&crate::adapt::actor_key(GlobalFormId(*key)));
+                            let at = |name: &str| pose.as_ref().and_then(|p| p.get(name));
+                            w.add_actor_ragdoll(
+                                *key,
+                                &recipe.skeleton,
+                                i.transform,
+                                &at,
+                                Vec3::ZERO,
+                            );
                         } else {
                             w.remove_ragdoll(*key);
                             add_actor_capsule(w, *key, &i.transform);
@@ -442,8 +454,20 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.remove_moving(key);
     }
 
-    fn set_ragdoll(&mut self, key: &str, bones: Option<HashMap<String, Mat4>>) {
+    fn set_ragdoll(&mut self, key: &str, bones: Option<BonePose>) {
         self.scene.set_ragdoll(key, bones);
+    }
+
+    fn actor_pose(&self, key: &str) -> Option<BonePose> {
+        self.scene.actor_pose(key)
+    }
+
+    fn sever_head(&mut self, key: &str, node: &str) -> Option<Mat4> {
+        self.scene.sever_head(key, node)
+    }
+
+    fn set_severed_head(&mut self, key: &str, world: Option<Mat4>) {
+        self.scene.set_severed_head(key, world);
     }
 
     fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
@@ -524,6 +548,10 @@ pub enum Mode {
     Walk,
     Fly,
 }
+
+/// The bit a severed head's body key has over its actor's
+/// ([`sky_physics::head_key`]).
+const HEAD_BIT: u64 = sky_physics::head_key(0);
 
 /// Kept samples of step and frame times.
 const SAMPLES: usize = 4096;
@@ -630,6 +658,16 @@ impl Rig {
         self.stalled_since = None;
     }
 
+    /// Puts the feet at `feet` without waiting for collision (the player
+    /// stays where it was: a killmove holds it in place).
+    pub fn hold_at(&mut self, feet: Vec3) {
+        self.player.teleport(feet);
+        if self.mode == Mode::Walk {
+            let c = self.player.config();
+            self.world.set_actor(PLAYER, feet, c.radius, c.height);
+        }
+    }
+
     /// Switches between walking and flying; walking starts at `feet`.
     pub fn set_mode(&mut self, mode: Mode, feet: Vec3) {
         let was = self.mode;
@@ -718,10 +756,25 @@ impl Rig {
             // A jointed instance is drawn by its parts.
             scene.set_moving(u.draw, &u.model, u.transform);
         }
+        // Severed heads a loaded save did not have are no longer drawn.
+        for owner in self.world.take_dropped_heads() {
+            scene.set_severed_head(&crate::adapt::actor_key(GlobalFormId(owner)), None);
+        }
         // The ragdolls that move, and each once more as it comes to rest.
         let keys = self.world.ragdoll_keys();
         self.ragdolls_resting.retain(|k| keys.contains(k));
         for key in keys {
+            // A severed head (its actor's key with the bit set) goes with
+            // its actor's body (out of the world).
+            let owner = (key & HEAD_BIT != 0).then_some(key ^ HEAD_BIT);
+            if let Some(owner) = owner
+                && self.world.actor_feet(owner).is_none()
+                && self.world.ragdoll(owner).is_none()
+            {
+                self.world.remove_ragdoll(key);
+                scene.set_severed_head(&crate::adapt::actor_key(GlobalFormId(owner)), None);
+                continue;
+            }
             let resting = self.world.ragdoll_asleep(key);
             let was = self.ragdolls_resting.contains(&key);
             match (resting, was) {
@@ -732,11 +785,33 @@ impl Rig {
                 (false, true) => self.ragdolls_resting.retain(|&k| k != key),
                 (false, false) => {}
             }
-            if let Some(bones) = self.world.ragdoll_bones(key) {
-                scene.set_ragdoll(&crate::adapt::actor_key(GlobalFormId(key)), Some(bones));
+            if let Some(owner) = owner {
+                if let Some(at) = self.world.head(owner) {
+                    let actor = crate::adapt::actor_key(GlobalFormId(owner));
+                    scene.set_severed_head(&actor, Some(at));
+                }
+                continue;
+            }
+            if let Some((names, bones)) = self.world.ragdoll_bones(key) {
+                scene.set_ragdoll(
+                    &crate::adapt::actor_key(GlobalFormId(key)),
+                    Some(BonePose { names, bones }),
+                );
             }
         }
         updates
+    }
+
+    /// Makes the head cut off `actor` a body where `at` puts it (its node
+    /// to world, game units), thrown at `velocity`.
+    pub fn add_head(&mut self, actor: GlobalFormId, at: Mat4, velocity: Vec3) -> bool {
+        self.world.add_head(actor.0, at, velocity)
+    }
+
+    /// Pushes the ragdoll of `actor` (or the one it is about to get) at
+    /// `velocity` (game units a second): the blow that killed it.
+    pub fn push_corpse(&mut self, actor: GlobalFormId, velocity: Vec3) {
+        self.world.push_ragdoll(actor.0, velocity);
     }
 
     /// Where the corpse `actor`'s ragdoll lies: its pelvis (its first
@@ -1048,6 +1123,33 @@ mod tests {
             })),
             emittance: None,
         }
+    }
+
+    /// A save from before a beheading loaded in the same space: the
+    /// living actor's severed head (it has a capsule, so it is kept
+    /// otherwise) goes and is no longer drawn.
+    #[test]
+    fn a_load_drops_a_living_actors_severed_head() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        rig.world
+            .set_actor(0x10, Vec3::new(100.0, 0.0, 10.0), 20.0, 120.0);
+        assert!(rig.add_head(
+            GlobalFormId(0x10),
+            Mat4::from_translation(Vec3::new(100.0, 0.0, 120.0)),
+            Vec3::ZERO
+        ));
+        rig.sync(&mut scene);
+        assert!(rig.world.head(0x10).is_some(), "its owner stands");
+        rig.world.restore_ragdolls(Vec::new());
+        rig.sync(&mut scene);
+        assert!(rig.world.head(0x10).is_none());
+        let key = crate::adapt::actor_key(GlobalFormId(0x10));
+        assert_eq!(
+            scene.severed_heads.get(&key),
+            Some(&None),
+            "no longer drawn"
+        );
     }
 
     #[test]

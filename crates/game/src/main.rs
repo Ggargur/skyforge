@@ -318,6 +318,11 @@ struct Args {
     /// `--perk Armsman00 --perk Backstab`).
     #[arg(long)]
     perk: Vec<String>,
+    /// Debug: set a global variable at the start, `EDID=VALUE`
+    /// (repeatable; `--global DecapitationChance=100` makes every
+    /// decapitating killmove the tree allows behead, for screenshots).
+    #[arg(long, value_parser = parse_global)]
+    global: Vec<(String, f32)>,
     /// Debug: after `--give`, improve each weapon and armor carried once
     /// at the load order's grindstones and workbenches, and mix the
     /// ingredients carried into a potion (for smoke runs of crafting with
@@ -406,6 +411,8 @@ struct Gifts {
     /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
     spells: [Option<String>; 2],
     perks: Vec<String>,
+    /// `--global`.
+    globals: Vec<(String, f32)>,
     bounties: Vec<(String, u32)>,
     /// `--craft-smoke`.
     craft: bool,
@@ -934,6 +941,13 @@ fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> sky_game::au
 /// Height of a speaker's mouth over its feet, for where its voice comes
 /// from (the head node's own position is not used yet).
 const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
+
+/// `--global EDID=VALUE`.
+fn parse_global(s: &str) -> Result<(String, f32), String> {
+    let (name, value) = s.split_once('=').ok_or("expected EDID=VALUE")?;
+    let value: f32 = value.trim().parse().map_err(|e| format!("{value}: {e}"))?;
+    Ok((name.trim().to_owned(), value))
+}
 
 fn parse_hex(s: &str) -> Result<u32, String> {
     u32::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
@@ -1708,10 +1722,22 @@ impl App {
             equip_left,
             spells,
             perks,
+            globals,
             bounties,
             craft,
         }) = self.gifts.take()
         {
+            for (name, value) in globals {
+                let id = world.ids_with_signature(*b"GLOB").into_iter().find(|&g| {
+                    world
+                        .edid_of(g)
+                        .is_some_and(|e| e.eq_ignore_ascii_case(&name))
+                });
+                match id {
+                    Some(g) if rt.set_global(g, value) => eprintln!("global: {name} = {value}"),
+                    _ => eprintln!("global: no global named {name}"),
+                }
+            }
             for name in perks {
                 match rt.find_perk(&name) {
                     Some(perk) => {
@@ -1832,8 +1858,26 @@ impl App {
             self.input = MoveInput::default();
             self.acts.clear();
         }
-        // Blows on the player, for the log.
+        // The blows: a killing one throws its corpse; those on the player
+        // go to the log.
         for b in ai.driver.combat.take_blows() {
+            // The killing blow throws the corpse (its ragdoll's push).
+            if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Killed)
+                && let Some(rig) = self.rig.as_mut()
+            {
+                let at = |id| {
+                    if id == me {
+                        Some(player)
+                    } else {
+                        ai.driver.ai.actor(id).map(|a| a.feet())
+                    }
+                };
+                if let (Some(from), Some(to)) = (at(b.attacker), at(b.target)) {
+                    let push =
+                        sky_game::combat::death_push(&ai.driver.combat.config, &b, to - from);
+                    rig.push_corpse(b.target, push);
+                }
+            }
             // A stream lands a little every frame: by the ten points.
             if b.kind == sky_game::combat::BlowKind::Spell
                 && b.damage < 2.0
@@ -2620,6 +2664,16 @@ impl App {
         if self.death.is_dead() {
             // A body does not walk.
             input = sky_physics::MoveInput::default();
+        }
+        // A killmove's victim stands where the pair puts it, facing its
+        // killer, and does not move.
+        let held = self.ai.as_ref().and_then(|a| a.driver.combat.player_held());
+        if let Some((feet, yaw)) = held {
+            input = sky_physics::MoveInput::default();
+            if rig.player().feet().distance(feet) > 1.0 {
+                rig.hold_at(feet);
+            }
+            self.camera.yaw = yaw;
         }
         let at = rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
@@ -4580,6 +4634,7 @@ fn main() -> Result<()> {
             equip_left: args.equip_left,
             spells: [args.spell_left, args.spell],
             perks: args.perk,
+            globals: args.global,
             bounties: args.bounty,
             craft: args.craft_smoke,
         }),

@@ -85,7 +85,9 @@ dropped and reported.
   whether it was asleep. The body takes that state as its reference comes
   into the world, so a cup in flight lands where it would have.
 - Ragdolls (section `RGDL`): the pose, velocity and sleep of each bone of
-  every corpse, so a body lies as it fell instead of falling again.
+  every corpse, so a body lies as it fell instead of falling again. A
+  severed head is saved as one more body of its corpse (node `0xffffffff`)
+  and is made again with it, the corpse drawn beheaded.
 
 A save without these sections (one written before them) loads as before.
 

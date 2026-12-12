@@ -104,7 +104,7 @@ use rapier3d::prelude::{
 
 mod ragdoll;
 mod saved;
-pub use ragdoll::{RagdollBone, capsule_chain};
+pub use ragdoll::{HEAD_NODE, RagdollBone, capsule_chain, head_key};
 pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
@@ -592,6 +592,15 @@ pub struct CollisionWorld {
     restored_ragdolls: HashMap<u64, saved::Restored<RagdollState>>,
     /// Skeletons' ragdolls by path, read once.
     skeletons: HashMap<String, Arc<ragdoll::SkeletonRig>>,
+    /// Pushes for ragdolls yet to be made ([`CollisionWorld::push_ragdoll`])
+    /// and the step each was last given at.
+    pending_pushes: HashMap<u64, (Vec3, u64)>,
+    /// Actors whose severed head a save made again
+    /// ([`CollisionWorld::take_restored_heads`]).
+    restored_heads: Vec<u64>,
+    /// Actors whose severed head a loaded save did not have
+    /// ([`CollisionWorld::take_dropped_heads`]).
+    dropped_heads: Vec<u64>,
     /// Where models are read from (the skeletons, read here).
     source: ModelSource,
 }
@@ -843,6 +852,9 @@ impl CollisionWorld {
             restored_bodies: HashMap::new(),
             restored_ragdolls: HashMap::new(),
             skeletons: HashMap::new(),
+            pending_pushes: HashMap::new(),
+            restored_heads: Vec::new(),
+            dropped_heads: Vec::new(),
         }
     }
 
@@ -1673,6 +1685,7 @@ impl CollisionWorld {
         let took = t.elapsed();
         self.steps += 1;
         self.expire_restored();
+        self.expire_pushes();
         if self.step_times.len() == STEP_SAMPLES {
             self.step_times.pop_front();
         }
@@ -2304,6 +2317,10 @@ impl CollisionWorld {
     /// built, unknown key): the caller falls back to something else.
     /// `Some(None)` is a miss.
     pub fn ray_hit(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<Option<f32>> {
+        // A corpse is where its ragdoll lies.
+        if let Some(hit) = self.ragdoll_ray(key, origin, dir, max) {
+            return Some(hit);
+        }
         let e = self.entries.get(*self.by_key.get(&key)?)?;
         if e.state != EntryState::Inserted {
             return None;

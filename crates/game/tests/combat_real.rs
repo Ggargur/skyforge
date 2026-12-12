@@ -1878,7 +1878,7 @@ fn a_sword_picks_a_killmove_on_a_humanoid() {
     eprintln!("sword killmoves: {events:?}");
     assert!(events.iter().any(|e| e == "pa_KillMoveShortB"));
     let at = Vec3::new(0.0, 0.0, 0.0);
-    let (victim_at, victim_yaw) = killmove::align(at, 0.0);
+    let (victim_at, victim_yaw) = killmove::align(at, 0.0, &killmove::Pairing::fallback());
     let ask = |would_kill| KillAsk {
         attacker: bandit,
         target: guard,

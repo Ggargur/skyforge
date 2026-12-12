@@ -123,9 +123,17 @@ decoded once. A machine or blend that several layers share advances once
 per frame. At most 8 samples play; a clip's samples are kept or dropped
 together, so no bone loses its layer mid-fade.
 
-Havok bones drive the NIF nodes of the same name. Actors farther than 4096
-units from the camera keep their last pose, and only re-posed palette ranges
-are uploaded.
+Havok bones drive the NIF nodes of the same name. A paired clip (a
+killmove) binds its tracks by name, each actor its own side (see
+[Combat](combat.md#killmoves)). Actors farther than 4096 units from the camera
+keep their last pose, and only re-posed palette ranges are uploaded. A
+ragdoll's bones are matched to the skeleton's nodes once per skeleton; when
+one moves only its actor is posed again.
+
+A beheaded actor draws each skinned shape twice, cut by its dismemberment
+partitions: the part that stays on the body, and the part that goes with the
+severed head, which has its own palette entries posed as the head was when
+it came off and moved with the head's body.
 
 Not done (#88, #189): root motion for locomotion and attacks, animation events
 to scripts, graph modifiers (the damped variables such as `TurnDeltaDamped`

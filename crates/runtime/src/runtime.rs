@@ -1745,6 +1745,12 @@ impl Runtime {
         lock(&self.shared).kill(actor, killer)
     }
 
+    /// Kills `actor` even when essential or protected (a beheaded one);
+    /// otherwise as [`Runtime::kill`].
+    pub fn kill_outright(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
+        lock(&self.shared).die(actor, killer)
+    }
+
     /// Perks scripts gave an actor, in order.
     pub fn actor_perks(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         lock(&self.shared).actor_perks(actor)

@@ -24,7 +24,7 @@ pub mod texture;
 pub mod water;
 
 pub use actor::{
-    ActorAnimation, ActorPart, ActorRecipe, ClipMix, PartMorph, WeaponAttach, dead_pose,
+    ActorAnimation, ActorPart, ActorRecipe, BonePose, ClipMix, PartMorph, WeaponAttach, dead_pose,
 };
 pub use alternate::{AlternateTextures, ShapeKey, ShapeTextureSet};
 pub use batch::{ActorTint, Instance, SkinnedItem, plan_frame};

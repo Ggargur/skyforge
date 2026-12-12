@@ -3,7 +3,7 @@
 //! [`crate::packfile`], [`crate::classes`], [`crate::spline`]); not meant
 //! to produce files the original engine loads.
 
-use crate::classes::{Binding, Skeleton};
+use crate::classes::{AnnotationTrack, Binding, Skeleton};
 use crate::packfile::{FILE_VERSION, HEADER_LEN, MAGIC, SECTION_HEADER_LEN};
 use crate::quant::{self, RotationFormat};
 use crate::spline::{QsTransform, SplineParams};
@@ -474,6 +474,45 @@ pub fn write_animations(
     animations: &[EncodedAnimation],
     bindings: &[Binding],
 ) -> Vec<u8> {
+    let named: Vec<(EncodedAnimation, Vec<AnnotationTrack>)> =
+        animations.iter().map(|a| (a.clone(), Vec::new())).collect();
+    write_named(skeletons, &named, bindings)
+}
+
+/// The `annotationTracks` of the animation at `anim`.
+fn write_annotations(w: &mut DataWriter, anim: u32, tracks: &[AnnotationTrack]) {
+    if tracks.is_empty() {
+        return;
+    }
+    let at = w.reserve(24 * tracks.len());
+    w.local.push((anim + 40, at));
+    w.set_u32(anim + 48, tracks.len() as u32);
+    w.set_u32(anim + 52, tracks.len() as u32 | 0x8000_0000);
+    for (i, t) in tracks.iter().enumerate() {
+        let field = at + 24 * i as u32;
+        w.string(field, &t.name);
+        if t.annotations.is_empty() {
+            continue;
+        }
+        let list = w.reserve(16 * t.annotations.len());
+        w.local.push((field + 8, list));
+        w.set_u32(field + 16, t.annotations.len() as u32);
+        w.set_u32(field + 20, t.annotations.len() as u32 | 0x8000_0000);
+        for (j, (time, text)) in t.annotations.iter().enumerate() {
+            let a = list + 16 * j as u32;
+            w.set_f32(a, *time);
+            w.string(a + 8, text);
+        }
+    }
+}
+
+/// [`write_animations`] with each animation's annotation tracks (the
+/// track names).
+pub fn write_named(
+    skeletons: &[Skeleton],
+    animations: &[(EncodedAnimation, Vec<AnnotationTrack>)],
+    bindings: &[Binding],
+) -> Vec<u8> {
     let mut w = DataWriter::default();
     let root = w.object("hkRootLevelContainer", 16);
     let variant = w.reserve(24);
@@ -490,13 +529,17 @@ pub fn write_animations(
         .collect();
     let anims: Vec<u32> = animations
         .iter()
-        .map(|a| match a {
-            EncodedAnimation::Spline(e) => write_spline(&mut w, e),
-            EncodedAnimation::Interleaved {
-                duration,
-                tracks,
-                transforms,
-            } => write_interleaved(&mut w, *duration, *tracks, transforms),
+        .map(|(a, names)| {
+            let at = match a {
+                EncodedAnimation::Spline(e) => write_spline(&mut w, e),
+                EncodedAnimation::Interleaved {
+                    duration,
+                    tracks,
+                    transforms,
+                } => write_interleaved(&mut w, *duration, *tracks, transforms),
+            };
+            write_annotations(&mut w, at, names);
+            at
         })
         .collect();
     let binds: Vec<u32> = bindings

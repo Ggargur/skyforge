@@ -229,14 +229,21 @@ struct Known {
 pub struct AiAssets {
     pub markers: MarkerSource,
     pub projects: ProjectSource,
+    /// The killmoves' paired clips ([`crate::combat::Combat::set_pairings`]).
+    pub pairings: Option<crate::combat::killmove::Pairings>,
 }
 
 impl AiAssets {
     /// Both read from `vfs`, cached.
     pub fn from_vfs(vfs: Arc<sky_vfs::Vfs>) -> AiAssets {
+        let projects = vfs_projects(Arc::clone(&vfs));
         AiAssets {
             markers: vfs_markers(Arc::clone(&vfs)),
-            projects: vfs_projects(vfs),
+            pairings: Some(crate::combat::killmove::Pairings::from_vfs(
+                Arc::clone(&vfs),
+                Arc::clone(&projects),
+            )),
+            projects,
         }
     }
 
@@ -293,6 +300,12 @@ pub struct LiveFrame<'a, 'w> {
     /// Whether the collision under a point is resident.
     pub ground_ready: &'a dyn Fn(Vec3) -> bool,
 }
+
+/// The skeleton node a beheading cuts at (lowercase).
+const HEAD_NODE: &str = "npc head [head]";
+/// How fast a severed head leaves: away from the killer, and up (game
+/// units a second). TODO(unverified): a guess, not the game's.
+const HEAD_THROW: (f32, f32) = (120.0, 80.0);
 
 /// Away actors kept at most: past it, those of other spaces whose own
 /// cell is not shown are forgotten (the runtime still knows where they
@@ -375,7 +388,16 @@ pub struct LiveAi {
     detours: HashMap<GlobalFormId, Vec3>,
     /// For detour points.
     rng: sky_ai::Rng,
+    /// Corpses whose severed head a save made again, to be drawn
+    /// beheaded, and the frames left to wait for them to be drawn.
+    heads_restored: Vec<(GlobalFormId, u32)>,
 }
+
+/// Frames a corpse whose head a save made again is waited for to be
+/// drawn (its head is cut off it in the scene then).
+const HEAD_RESTORE_FRAMES: u32 = 600;
+/// Corpses waited for at most ([`HEAD_RESTORE_FRAMES`]).
+const MAX_HEADS_RESTORED: usize = 256;
 
 /// An actor waiting (for a door, or for a way in) since `since`, for
 /// `package`, last seen waiting at `seen` (all real seconds of
@@ -574,6 +596,7 @@ impl LiveAi {
         let budget = cfg.explore_budget;
         let graph = std::sync::Mutex::new(SpaceGraph::new());
         let combat = crate::combat::CombatConfig::from_world(&world);
+        let pairings = assets.as_ref().and_then(|a| a.pairings.clone());
         let mut live = LiveAi::new(
             cfg,
             Arc::new(move |cell| {
@@ -598,6 +621,9 @@ impl LiveAi {
             }),
         )?;
         live.driver.combat.config = combat;
+        if let Some(p) = pairings {
+            live.driver.combat.set_pairings(p);
+        }
         Ok(live)
     }
 
@@ -643,6 +669,7 @@ impl LiveAi {
             trips: HashMap::new(),
             detours: HashMap::new(),
             rng: sky_ai::Rng::new(0x5eed_1ea5),
+            heads_restored: Vec::new(),
         })
     }
 
@@ -674,6 +701,9 @@ impl LiveAi {
         self.arrive_waits.clear();
         self.trips.clear();
         self.detours.clear();
+        // Corpses of the game left behind waiting to be drawn beheaded:
+        // the save's own are told again ([`CollisionWorld::take_restored_heads`]).
+        self.heads_restored.clear();
     }
 
     /// Has `host` hold back the actors of the cells that load until the
@@ -734,6 +764,7 @@ impl LiveAi {
             time,
             ground_ready,
         } = f;
+        let mut collision = collision;
         let mut stats = LiveStats::default();
         self.clock += dt;
         self.player = player;
@@ -765,7 +796,7 @@ impl LiveAi {
             let (_, tick) = self.driver.tick(AiFrame {
                 world,
                 runtime,
-                collision,
+                collision: collision.as_deref_mut(),
                 player,
                 dt,
                 time,
@@ -788,6 +819,10 @@ impl LiveAi {
         for id in self.driver.combat.take_arrows_gone() {
             scene.remove_moving(id);
         }
+        for id in self.driver.combat.take_decapitated() {
+            self.behead(id, host.as_deref_mut(), scene, collision.as_deref_mut());
+        }
+        self.restore_heads(host.as_deref_mut(), scene, collision);
         // Arrows in flight move; one that stuck was placed when it did.
         for a in self.driver.combat.arrows() {
             if a.stuck.is_none_or(|t| t <= 0.0) && !a.model.is_empty() {
@@ -799,6 +834,75 @@ impl LiveAi {
         stats.time = t0.elapsed();
         self.stats = stats;
         stats
+    }
+
+    /// Cuts the head off `id` (a killmove's victim): its body is drawn
+    /// with the neck's blood cap from now on, and the head, cut where the
+    /// scene last posed it, falls as a body of its own, thrown away from
+    /// the killer.
+    fn behead(
+        &mut self,
+        id: GlobalFormId,
+        host: Option<&mut ScriptHost>,
+        scene: &mut dyn SceneSink,
+        collision: Option<&mut CollisionWorld>,
+    ) {
+        if !host.is_some_and(|h| h.behead(id)) {
+            return;
+        }
+        let key = crate::adapt::actor_key(id);
+        let Some(at) = scene.sever_head(&key, HEAD_NODE) else {
+            return;
+        };
+        let Some(world) = collision else {
+            return;
+        };
+        let from = self
+            .driver
+            .combat
+            .killmoves()
+            .iter()
+            .find(|k| k.victim == id)
+            .and_then(|k| self.driver.ai.actor(k.attacker).map(|a| a.feet()))
+            .unwrap_or(self.player);
+        let away = (at.w_axis.truncate() - from)
+            .with_z(0.0)
+            .normalize_or_zero();
+        world.add_head(id.0, at, away * HEAD_THROW.0 + Vec3::Z * HEAD_THROW.1);
+    }
+
+    /// Draws beheaded the corpses whose head a save made again (see
+    /// [`CollisionWorld::take_restored_heads`]): the host draws each
+    /// without its head and the scene cuts it off, once each is drawn;
+    /// the body there already moves it ([`crate::physics::Rig`]).
+    fn restore_heads(
+        &mut self,
+        mut host: Option<&mut ScriptHost>,
+        scene: &mut dyn SceneSink,
+        collision: Option<&mut CollisionWorld>,
+    ) {
+        if let Some(world) = collision {
+            for key in world.take_restored_heads() {
+                if self.heads_restored.len() < MAX_HEADS_RESTORED {
+                    self.heads_restored
+                        .push((GlobalFormId(key), HEAD_RESTORE_FRAMES));
+                }
+            }
+        }
+        if self.heads_restored.is_empty() {
+            return;
+        }
+        self.heads_restored.retain_mut(|(id, left)| {
+            *left = left.saturating_sub(1);
+            let Some(h) = host.as_deref_mut() else {
+                return false;
+            };
+            if !h.is_beheaded(*id) && !h.behead(*id) {
+                return *left > 0;
+            }
+            let key = crate::adapt::actor_key(*id);
+            scene.sever_head(&key, HEAD_NODE).is_none() && *left > 0
+        });
     }
 
     /// Releases actors the host holds in cells whose read was applied

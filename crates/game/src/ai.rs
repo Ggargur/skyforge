@@ -1495,7 +1495,8 @@ impl AiDriver {
             Some((
                 self.keys.get(&a.reference)?.as_str(),
                 actor_matrix(feet, yaw, scale),
-                anim.map(Animator::mix),
+                // A killmove's victim plays the second side of the pair.
+                anim.map(|m| m.mix().with_support(self.combat.is_victim(a.reference))),
             ))
         })
     }
