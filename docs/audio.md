@@ -84,8 +84,11 @@ uses this for day and night tracks (`GetCurrentTime`), dragon fights
 with their fades and loop regions.
 
 **Footsteps.** Actors within 2048 units play a sound on their behavior
-graph's foot events, at their feet. The player has no graph yet. Its
-footfalls are timed from its movement on the ground: alternate feet, about
+graph's foot events (`FootLeft`, `FootRight`, `FootSprintLeft`...), at
+their feet. So does the player, on its own graph's events, in first and
+third person (see [Actors](actors.md#the-players-graph)). Only while its
+graph's project is still loading, or when it cannot be read, are the
+player's footfalls timed from its movement instead: alternate feet, about
 two a second walking and three running.
 
 The sound is looked up through the armor addon's footstep set, then the
