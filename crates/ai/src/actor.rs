@@ -308,6 +308,8 @@ pub struct AiActor {
     pending: f32,
     /// Held by the game ([`Ai::hold`]): not ticked.
     held: bool,
+    /// Root motion still to apply ([`Ai::shove`]).
+    shove: Vec3,
     pub stats: ActorStats,
 }
 
@@ -561,6 +563,7 @@ impl Ai {
             evaluate_in: -evaluate_in,
             pending: 0.0,
             held: false,
+            shove: Vec3::ZERO,
             stats: ActorStats::default(),
         });
     }
@@ -682,6 +685,16 @@ impl Ai {
                     *p = Procedure::new(p.kind.clone());
                 }
             }
+        }
+    }
+
+    /// Moves an actor by `delta` (horizontal) at its next tick, on top of
+    /// its walk, without changing what it does: an animation's root motion
+    /// (an attack's lunge). Its capsule stops at what it hits; one off the
+    /// collision world stays on the navmesh.
+    pub fn shove(&mut self, reference: GlobalFormId, delta: Vec3) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.shove += Vec3::new(delta.x, delta.y, 0.0);
         }
     }
 
@@ -1160,9 +1173,11 @@ fn tick_actor(
     let along = facing * wish.dot(facing).max(0.0);
     let use_physics = near && f.collision.is_some() && (f.ground_ready)(feet);
     let before = a.feet();
+    let shove = std::mem::take(&mut a.shove);
     match (&mut a.body, use_physics) {
         (Body::Physics(p), true) => {
             if let Some(w) = f.collision.as_deref_mut() {
+                p.shove(w, shove, dt);
                 let input = MoveInput {
                     wish: along,
                     facing,
@@ -1198,7 +1213,7 @@ fn tick_actor(
                 sky_physics::Gait::Walk => m.walk.forward,
                 _ => m.run.forward,
             };
-            let step = along * speed * dt;
+            let step = along * speed * dt + shove.truncate();
             let next = *at + step.extend(0.0);
             // Stay on the navmesh: snap to its plane, refuse to leave it
             // or to drop to a floor far from the feet (an actor placed

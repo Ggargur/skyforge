@@ -16,10 +16,10 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 
 | Key | Action |
 |---|---|
-| Z | Put the next spell known in the right hand (the weapon goes away) |
+| P | Put the next spell known in the right hand (the weapon goes away) |
 | R | Cast the right hand's spell, or the staff: hold to charge, let go to cast. A concentration spell goes on while held |
 | Q | The same for the left hand's spell, when there is one (otherwise the block) |
-| V | Shout the shout in the voice slot: tap for one word, hold for more |
+| Z | Shout the shout in the voice slot: tap for one word, hold for more |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
 player learns it if it has to. A scroll given with `--give` goes in the hand

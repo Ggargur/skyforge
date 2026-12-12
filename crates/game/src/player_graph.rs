@@ -1,0 +1,610 @@
+//! The player's own behavior graph, third person: the player's race's
+//! project (`defaultmale.hkx` / `defaultfemale.hkx` for the humans) driven
+//! by what the player does, so its body animates as an NPC's does.
+//!
+//! Each frame the host gives a [`PlayerFrame`] (where the feet are, the
+//! facing, the speed on the ground, whether it is on the ground, sprints,
+//! sneaks, and the weapon out) and what the player did ([`PlayerAct`]).
+//! Locomotion (walk, run, turn, the gait events) goes through the same
+//! [`Animator`] as the NPCs'; the rest is the change between frames
+//! turned into graph events and variables ([`changes`], [`act_commands`]).
+//! The names are the ones the vanilla human graph knows (its event and
+//! variable lists, as the community's behavior editors show them):
+//!
+//! * sneaking: `iIsInSneak` 1 with `SneakStart`, 0 with `SneakStop`;
+//! * sprinting (moving, not sneaking): `SprintStart` / `SprintStop`;
+//! * the weapon out: `iRightHandType` / `iLeftHandType` (the graph's
+//!   own numbering, not the `WEAP` animation types:
+//!   [`crate::player_body::graph_hand_type`]; 9 a spell, 10 a shield), `bEquipOK` and
+//!   `WeapEquip`; put away: `Unequip`;
+//! * jumping: `JumpStandingStart` standing, `JumpDirectionalStart`
+//!   moving; off a ledge without a jump `JumpFall`; landing `JumpLand`
+//!   (`JumpLandDirectional` moving);
+//! * attacks: the swing's event ([`Swing::event`]; a power attack while
+//!   moving goes the way the player moves, [`attack_event`]), `bashStart`; the
+//!   block `iWantBlock` with `blockStart` / `blockStop`; the bow
+//!   `bowAttackStart` (`crossbowAttackStart`) and `attackRelease`;
+//! * casting: `bWantCastRight` with `BeginCastRight`, then
+//!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
+//!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
+//!
+//! `i1stPerson` is 0. Furniture (sitting) is the [`Animator`]'s pose, as
+//! for the NPCs.
+//!
+//! The graph raises its clips' events as it plays them: the host passes
+//! them to the scripts registered for the player's animation events and
+//! times the player's footsteps by its `Foot...` events
+//! ([`PlayerGraph::raised_events`]). An attack's clips move the player by
+//! their root motion ([`PlayerGraph::take_root_motion`]).
+//!
+//! Unverified: the cast release event (the graph raises
+//! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when the hands
+//! change while drawn; `JumpFall` for a fall without a jump; landing
+//! after [`AIRBORNE_LAND`] in the air only (a step down stays on the
+//! ground).
+
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_hkx::graph::{ClipSample, Project};
+use sky_render::ClipMix;
+
+use crate::animation::{Animator, Pose, START_SPEED};
+use crate::combat::Swing;
+use crate::root_motion::Offset;
+
+/// The graph's hand type of a spell, and of a shield in the left hand.
+pub const HAND_MAGIC: u8 = 9;
+pub const HAND_SHIELD: u8 = 10;
+/// Seconds in the air before landing counts (a step down a stair is not
+/// a jump).
+pub const AIRBORNE_LAND: f32 = 0.25;
+
+/// The weapons out: the graph's hand types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hands {
+    pub right: u8,
+    pub left: u8,
+}
+
+/// The player as the host sees it this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlayerFrame {
+    pub feet: Vec3,
+    /// Facing (radians counter-clockwise from +x).
+    pub yaw: f32,
+    /// Horizontal speed (units/s).
+    pub speed: f32,
+    pub grounded: bool,
+    pub sprinting: bool,
+    pub sneaking: bool,
+    /// The weapons out; `None`: put away.
+    pub drawn: Option<Hands>,
+    /// The furniture pose it holds.
+    pub pose: Option<Pose>,
+}
+
+/// One thing the player does (from its keys).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlayerAct {
+    Jump,
+    Attack {
+        swing: Swing,
+        power: bool,
+    },
+    Bash,
+    Block(bool),
+    /// Start drawing the bow (or crossbow).
+    BowDraw {
+        crossbow: bool,
+    },
+    BowRelease,
+    /// Start casting (`true`) or let go, with the right hand (`right`)
+    /// or the left.
+    Cast {
+        right: bool,
+        on: bool,
+    },
+}
+
+/// What the graph is told.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cmd {
+    Event(&'static str),
+    Var(&'static str, f32),
+}
+
+/// The state the graph was last told of, compared frame to frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Stance {
+    pub moving: bool,
+    /// Where it moves (or last moved) relative to its facing, a fraction
+    /// of a turn clockwise (0 forward, 0.25 right).
+    pub direction: f32,
+    /// In the air for longer than [`AIRBORNE_LAND`].
+    pub airborne: bool,
+    /// The jump key started this time in the air.
+    pub jumped: bool,
+    pub sprinting: bool,
+    pub sneaking: bool,
+    pub drawn: Option<Hands>,
+}
+
+/// The graph's events and variables for going from `was` to `now`, in
+/// the order they are sent (variables before the event that reads them).
+pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
+    let mut out = Vec::new();
+    if now.sneaking != was.sneaking {
+        out.push(Cmd::Var("iIsInSneak", f32::from(u8::from(now.sneaking))));
+        out.push(Cmd::Event(if now.sneaking {
+            "SneakStart"
+        } else {
+            "SneakStop"
+        }));
+    }
+    let sprint = |s: &Stance| s.sprinting && s.moving && !s.sneaking;
+    if sprint(now) != sprint(was) {
+        out.push(Cmd::Event(if sprint(now) {
+            "SprintStart"
+        } else {
+            "SprintStop"
+        }));
+    }
+    match (was.drawn, now.drawn) {
+        (None, Some(h)) => out.extend(equip(h)),
+        (Some(a), Some(b)) if a != b => out.extend(equip(b)),
+        (Some(_), None) => out.push(Cmd::Event("Unequip")),
+        _ => {}
+    }
+    if now.airborne && !was.airborne && !now.jumped {
+        out.push(Cmd::Event("JumpFall"));
+    }
+    if was.airborne && !now.airborne {
+        out.push(Cmd::Event(if now.moving {
+            "JumpLandDirectional"
+        } else {
+            "JumpLand"
+        }));
+    }
+    out
+}
+
+fn equip(h: Hands) -> [Cmd; 4] {
+    [
+        Cmd::Var("iRightHandType", f32::from(h.right)),
+        Cmd::Var("iLeftHandType", f32::from(h.left)),
+        Cmd::Var("bEquipOK", 1.0),
+        Cmd::Event("WeapEquip"),
+    ]
+}
+
+/// The graph's events and variables for `act` from `stance`.
+pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
+    match act {
+        PlayerAct::Jump => vec![Cmd::Event(if stance.moving {
+            "JumpDirectionalStart"
+        } else {
+            "JumpStandingStart"
+        })],
+        PlayerAct::Attack { swing, power } => vec![Cmd::Event(attack_event(swing, power, stance))],
+        PlayerAct::Bash => vec![Cmd::Event("bashStart")],
+        PlayerAct::Block(true) => vec![Cmd::Var("iWantBlock", 1.0), Cmd::Event("blockStart")],
+        PlayerAct::Block(false) => vec![Cmd::Var("iWantBlock", 0.0), Cmd::Event("blockStop")],
+        PlayerAct::BowDraw { crossbow } => vec![Cmd::Event(if crossbow {
+            "crossbowAttackStart"
+        } else {
+            "bowAttackStart"
+        })],
+        PlayerAct::BowRelease => vec![Cmd::Event("attackRelease")],
+        PlayerAct::Cast { right, on } => {
+            let (want, begin, release) = if right {
+                ("bWantCastRight", "BeginCastRight", "MRh_SpellRelease_Event")
+            } else {
+                ("bWantCastLeft", "BeginCastLeft", "MLh_SpellRelease_Event")
+            };
+            vec![
+                Cmd::Var(want, f32::from(u8::from(on))),
+                Cmd::Event(if on { begin } else { release }),
+            ]
+        }
+    }
+}
+
+/// The event of an attack from `stance`: a power attack while moving goes
+/// the way the player moves (forward, back, left or right; sprinting,
+/// the sprint's power attack), one standing is in place, as is the dual
+/// power attack.
+pub fn attack_event(swing: Swing, power: bool, stance: &Stance) -> &'static str {
+    if !power || swing == Swing::Dual || !stance.moving {
+        return swing.event(power);
+    }
+    let left = swing == Swing::Left;
+    if stance.sprinting && !stance.sneaking {
+        return if left {
+            "attackPowerStart_SprintLeftHand"
+        } else {
+            "attackPowerStart_Sprint"
+        };
+    }
+    let d = stance.direction.rem_euclid(1.0);
+    match (d, left) {
+        (d, false) if !(0.125..0.875).contains(&d) => "attackPowerStartForward",
+        (d, true) if !(0.125..0.875).contains(&d) => "attackPowerStartForwardLeftHand",
+        (d, false) if d < 0.375 => "attackPowerStartRight",
+        (d, true) if d < 0.375 => "attackPowerStartRightLeftHand",
+        (d, false) if d < 0.625 => "attackPowerStartBackward",
+        (d, true) if d < 0.625 => "attackPowerStartBackLeftHand",
+        (_, false) => "attackPowerStartLeft",
+        (_, true) => "attackPowerStartLeftLeftHand",
+    }
+}
+
+/// The player's third-person graph (see the module docs).
+#[derive(Debug, Clone)]
+pub struct PlayerGraph {
+    animator: Animator,
+    stance: Stance,
+    /// Seconds off the ground.
+    air: f32,
+    jump_pending: bool,
+    last_feet: Option<Vec3>,
+}
+
+impl PlayerGraph {
+    pub fn new(project: Arc<Project>) -> PlayerGraph {
+        let mut animator = Animator::new(project, 0.0);
+        animator.set_variable("bSprintOK", 1.0);
+        PlayerGraph {
+            animator,
+            stance: Stance::default(),
+            air: 0.0,
+            jump_pending: false,
+            last_feet: None,
+        }
+    }
+
+    /// What the player did, sent with the next update.
+    pub fn act(&mut self, act: PlayerAct) {
+        if act == PlayerAct::Jump {
+            self.jump_pending = true;
+        }
+        for c in act_commands(act, &self.stance) {
+            self.apply(c);
+        }
+    }
+
+    fn apply(&mut self, c: Cmd) {
+        match c {
+            Cmd::Event(e) => {
+                self.animator.send_event(e);
+            }
+            Cmd::Var(v, x) => self.animator.set_variable(v, x),
+        }
+    }
+
+    /// Advances the graph `dt` seconds for the player as in `f`.
+    pub fn update(&mut self, f: &PlayerFrame, dt: f32) {
+        if f.grounded {
+            self.air = 0.0;
+        } else {
+            self.air += dt;
+        }
+        let airborne = self.air > AIRBORNE_LAND;
+        let jumped = if airborne {
+            self.stance.jumped || std::mem::take(&mut self.jump_pending)
+        } else {
+            if f.grounded {
+                self.jump_pending = false;
+            }
+            false
+        };
+        let moved = self
+            .last_feet
+            .replace(f.feet)
+            .map_or(Vec3::ZERO, |l| f.feet - l)
+            .truncate();
+        let direction = if moved.length_squared() > 1e-6 {
+            let heading = moved.y.atan2(moved.x);
+            (wrap_pi(f.yaw - heading) / std::f32::consts::TAU).rem_euclid(1.0)
+        } else {
+            self.stance.direction
+        };
+        let now = Stance {
+            moving: f.speed > START_SPEED,
+            direction,
+            airborne,
+            jumped,
+            sprinting: f.sprinting,
+            sneaking: f.sneaking,
+            drawn: f.drawn,
+        };
+        for c in changes(&self.stance, &now) {
+            self.apply(c);
+        }
+        self.stance = now;
+        self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+    }
+
+    /// Sends a graph event by name (a script's `SendAnimationEvent`).
+    pub fn send_event(&mut self, name: &str) -> bool {
+        self.animator.send_event(name)
+    }
+
+    /// The events the graph raised in its last update (`FootLeft`,
+    /// `weaponSwing`, `HitFrame`...).
+    pub fn raised_events(&self) -> impl Iterator<Item = &str> + '_ {
+        self.animator.raised_events()
+    }
+
+    /// See [`Animator::take_root_motion`].
+    pub fn take_root_motion(&mut self) -> Offset {
+        self.animator.take_root_motion()
+    }
+
+    pub fn stance(&self) -> &Stance {
+        &self.stance
+    }
+
+    pub fn animator(&self) -> &Animator {
+        &self.animator
+    }
+
+    pub fn project(&self) -> &Arc<Project> {
+        self.animator.project()
+    }
+
+    pub fn clips(&self) -> &[ClipSample] {
+        self.animator.clips()
+    }
+
+    /// The clips for the renderer.
+    pub fn mix(&self) -> ClipMix {
+        self.animator.mix()
+    }
+
+    /// The graph's active states (for diagnostics).
+    pub fn states(&self) -> Vec<String> {
+        self.animator.states()
+    }
+}
+
+/// `a` wrapped into `-π..=π`.
+fn wrap_pi(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SWORD: Hands = Hands { right: 1, left: 0 };
+
+    #[test]
+    fn sneaking_and_sprinting_are_told_on_change_only() {
+        let still = Stance::default();
+        let sneak = Stance {
+            sneaking: true,
+            ..still
+        };
+        assert_eq!(
+            changes(&still, &sneak),
+            [Cmd::Var("iIsInSneak", 1.0), Cmd::Event("SneakStart")]
+        );
+        assert!(changes(&sneak, &sneak).is_empty());
+        assert_eq!(
+            changes(&sneak, &still),
+            [Cmd::Var("iIsInSneak", 0.0), Cmd::Event("SneakStop")]
+        );
+        // Sprinting needs moving, and not sneaking.
+        let held = Stance {
+            sprinting: true,
+            ..still
+        };
+        assert!(changes(&still, &held).is_empty());
+        let sprint = Stance {
+            moving: true,
+            ..held
+        };
+        assert_eq!(changes(&held, &sprint), [Cmd::Event("SprintStart")]);
+        let stopped = Stance {
+            moving: false,
+            ..sprint
+        };
+        assert_eq!(changes(&sprint, &stopped), [Cmd::Event("SprintStop")]);
+        let crouched = Stance {
+            sneaking: true,
+            ..sprint
+        };
+        assert_eq!(
+            changes(&sprint, &crouched),
+            [
+                Cmd::Var("iIsInSneak", 1.0),
+                Cmd::Event("SneakStart"),
+                Cmd::Event("SprintStop")
+            ]
+        );
+    }
+
+    #[test]
+    fn drawing_sets_the_hands_before_the_equip_event() {
+        let sheathed = Stance::default();
+        let drawn = Stance {
+            drawn: Some(SWORD),
+            ..sheathed
+        };
+        assert_eq!(
+            changes(&sheathed, &drawn),
+            [
+                Cmd::Var("iRightHandType", 1.0),
+                Cmd::Var("iLeftHandType", 0.0),
+                Cmd::Var("bEquipOK", 1.0),
+                Cmd::Event("WeapEquip"),
+            ]
+        );
+        let shield = Stance {
+            drawn: Some(Hands {
+                right: 1,
+                left: HAND_SHIELD,
+            }),
+            ..sheathed
+        };
+        assert_eq!(changes(&drawn, &shield)[1], Cmd::Var("iLeftHandType", 10.0));
+        assert_eq!(changes(&drawn, &sheathed), [Cmd::Event("Unequip")]);
+    }
+
+    #[test]
+    fn jumps_falls_and_landings() {
+        let ground = Stance::default();
+        let walking = Stance {
+            moving: true,
+            ..ground
+        };
+        assert_eq!(
+            act_commands(PlayerAct::Jump, &ground),
+            [Cmd::Event("JumpStandingStart")]
+        );
+        assert_eq!(
+            act_commands(PlayerAct::Jump, &walking),
+            [Cmd::Event("JumpDirectionalStart")]
+        );
+        // In the air after a jump: the jump plays on, no fall.
+        let jumped = Stance {
+            airborne: true,
+            jumped: true,
+            ..walking
+        };
+        assert!(changes(&walking, &jumped).is_empty());
+        // Off a ledge: the fall.
+        let fell = Stance {
+            airborne: true,
+            ..ground
+        };
+        assert_eq!(changes(&ground, &fell), [Cmd::Event("JumpFall")]);
+        assert_eq!(changes(&fell, &ground), [Cmd::Event("JumpLand")]);
+        assert_eq!(
+            changes(&jumped, &walking),
+            [Cmd::Event("JumpLandDirectional")]
+        );
+    }
+
+    #[test]
+    fn attacks_blocks_bows_and_casts() {
+        let s = Stance::default();
+        let ev = |a| act_commands(a, &s);
+        assert_eq!(
+            ev(PlayerAct::Attack {
+                swing: Swing::Right,
+                power: true
+            }),
+            [Cmd::Event("attackPowerStartInPlace")]
+        );
+        assert_eq!(
+            ev(PlayerAct::Attack {
+                swing: Swing::Left,
+                power: false
+            }),
+            [Cmd::Event("attackStartLeftHand")]
+        );
+        assert_eq!(ev(PlayerAct::Bash), [Cmd::Event("bashStart")]);
+        assert_eq!(
+            ev(PlayerAct::Block(true)),
+            [Cmd::Var("iWantBlock", 1.0), Cmd::Event("blockStart")]
+        );
+        assert_eq!(
+            ev(PlayerAct::Block(false)),
+            [Cmd::Var("iWantBlock", 0.0), Cmd::Event("blockStop")]
+        );
+        assert_eq!(
+            ev(PlayerAct::BowDraw { crossbow: false }),
+            [Cmd::Event("bowAttackStart")]
+        );
+        assert_eq!(ev(PlayerAct::BowRelease), [Cmd::Event("attackRelease")]);
+        assert_eq!(
+            ev(PlayerAct::Cast {
+                right: false,
+                on: true
+            }),
+            [Cmd::Var("bWantCastLeft", 1.0), Cmd::Event("BeginCastLeft")]
+        );
+        assert_eq!(
+            ev(PlayerAct::Cast {
+                right: true,
+                on: false
+            }),
+            [
+                Cmd::Var("bWantCastRight", 0.0),
+                Cmd::Event("MRh_SpellRelease_Event")
+            ]
+        );
+    }
+
+    #[test]
+    fn power_attacks_go_the_way_the_player_moves() {
+        let power = |swing, s: &Stance| attack_event(swing, true, s);
+        let standing = Stance::default();
+        assert_eq!(power(Swing::Right, &standing), "attackPowerStartInPlace");
+        let moving = |direction| Stance {
+            moving: true,
+            direction,
+            ..standing
+        };
+        assert_eq!(power(Swing::Right, &moving(0.0)), "attackPowerStartForward");
+        assert_eq!(
+            power(Swing::Right, &moving(0.95)),
+            "attackPowerStartForward"
+        );
+        assert_eq!(power(Swing::Right, &moving(0.25)), "attackPowerStartRight");
+        assert_eq!(
+            power(Swing::Right, &moving(0.5)),
+            "attackPowerStartBackward"
+        );
+        assert_eq!(power(Swing::Right, &moving(0.75)), "attackPowerStartLeft");
+        assert_eq!(
+            power(Swing::Left, &moving(0.5)),
+            "attackPowerStartBackLeftHand"
+        );
+        assert_eq!(
+            power(Swing::Dual, &moving(0.0)),
+            "attackPowerStartDualWield"
+        );
+        let sprint = Stance {
+            sprinting: true,
+            ..moving(0.0)
+        };
+        assert_eq!(power(Swing::Right, &sprint), "attackPowerStart_Sprint");
+        // A plain swing is the same whichever way.
+        assert_eq!(
+            attack_event(Swing::Right, false, &moving(0.5)),
+            "attackStart"
+        );
+    }
+
+    #[test]
+    fn a_jump_is_remembered_until_the_player_is_airborne() {
+        // A project without the events: only the stance is followed.
+        let p = Arc::new(Project::new(
+            sky_hkx::behavior::CharacterData::default(),
+            Vec::new(),
+        ));
+        let mut g = PlayerGraph::new(p);
+        let mut f = PlayerFrame {
+            grounded: true,
+            ..PlayerFrame::default()
+        };
+        g.update(&f, 0.1);
+        g.act(PlayerAct::Jump);
+        f.grounded = false;
+        g.update(&f, 0.1);
+        assert!(!g.stance().airborne, "not yet: a step down is not a jump");
+        g.update(&f, 0.2);
+        assert!(g.stance().airborne && g.stance().jumped);
+        f.grounded = true;
+        g.update(&f, 0.1);
+        assert!(!g.stance().airborne && !g.stance().jumped);
+        // Walking off a ledge later is a fall, not a jump.
+        f.grounded = false;
+        g.update(&f, 0.3);
+        assert!(g.stance().airborne && !g.stance().jumped);
+    }
+}

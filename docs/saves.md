@@ -71,7 +71,9 @@ dropped and reported.
 - the RNG state;
 - sounds a script waits on (`Sound.PlayAndWait`, section `SOND`): a load
   plays each again from the start and the script waits for its end. A save
-  without them lets the call return at once.
+  without them lets the call return at once;
+- scripts waiting in `PlayAnimationAndWait` (end of section `RUNT`): the
+  behavior graphs start over on a load, so each call returns false.
 
 **What the game keeps itself** (`WorldState`, saved by the viewer):
 

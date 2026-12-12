@@ -67,14 +67,18 @@ active, as in the game's own file.
 | C or Left Ctrl | Flying: go down |
 | Left Ctrl | Walking: start or stop sneaking |
 | Shift | Sprint (flying: faster) |
-| F | Toggle flying |
+| N | Toggle flying |
+| F | First or third person |
+| H | Draw the weapons or put them away |
+| Caps Lock | Walk instead of running, or run again |
 | E | Activate the reference under the crosshair: pick up an item, open a container or search a body |
 | I | Open or close the inventory menu (see [Items](items.md)) |
 | R | Attack the actor in front. With a bow: hold to draw, let go to shoot |
 | T | Power attack |
 | Q (hold) | Block. R while blocking is a bash |
 | X | Change to the next weapon carried (then bare hands) |
-| Z | Put the next spell known in the right hand; R then casts it (hold to charge, let go to cast) |
+| P | Put the next spell known in the right hand; R then casts it (hold to charge, let go to cast) |
+| Z | Shout the shout in the voice slot: tap for one word, hold for more |
 | L | Toggle a torch light |
 | F5 | Quicksave |
 | F9 | Quickload |
@@ -111,6 +115,7 @@ the mouse.
 | `--grass-fade-distance <units>` | 7000 | Where grass starts to fade (`fGrassStartFadeDistance`) |
 | `--grass-size <units>` | 20 | Grass grid spacing (`iMinGrassSize`) |
 | `--fly` | off | Start flying |
+| `--third-person` | off | Start in third person: the player's body is drawn and the camera sits behind it (F switches) |
 | `--threads <N>` | 4 | Loader threads per asset kind |
 
 ### Turning systems off
@@ -150,7 +155,7 @@ the mouse.
 | `--perk <EDID>` | none | Give the player a perk at the start (repeatable), e.g. `--perk Backstab` |
 | `--bounty <FACTION:GOLD>` | none | Start with a bounty (repeatable), e.g. `--bounty CrimeFactionWhiterun:40` |
 
-There is no inventory menu yet: `--give`, `--equip`, `--spell`, X and Z are how
+There is no inventory menu yet: `--give`, `--equip`, `--spell`, X and P are how
 the player gets and changes gear and spells. See [Magic](magic.md). Left Ctrl
 sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes back the arrows stuck in it.
 
@@ -177,7 +182,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--lockpick <FORM ID>` | Activate this locked door or container once scripts and menus are up: its key opens it, or the lockpicking menu (`--give Lockpick:5` gives picks) |
 | `--pickpocket <FORM ID>` | Pickpocket this actor reference once scripts and menus are up |
 | `--barter-with <FORM ID>` | Open the barter menu with this vendor (an actor reference, e.g. Belethor `0001a672`) once scripts and menus are up |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `shout` and `shoutrelease` (the V key), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), `behind` (the player is put `--meet-distance` units behind the nearest armed actor), `ready` (H), `walk` (Caps Lock), `forward` and `sprint` (hold W, with Shift), `stop` (let go of the movement keys), `jump`, `view` (F), or `shout` and `shoutrelease` (Z) |
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |

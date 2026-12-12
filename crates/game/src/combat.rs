@@ -3915,6 +3915,20 @@ impl Combat {
         self.provoke_unless(attacker, target, stray);
     }
 
+    /// Takes the graph events `actor` owes (a shout's `shoutStart` and
+    /// `shoutRelease`), in order: the player's go to its own graph, not to
+    /// an [`Animator`] of [`Combat::send_pending`].
+    pub fn take_owed_events(&mut self, actor: GlobalFormId) -> Vec<&'static str> {
+        let mut owed = Vec::new();
+        self.spells.shout_events.retain(|&(id, event)| {
+            if id == actor {
+                owed.push(event);
+            }
+            id != actor
+        });
+        owed
+    }
+
     /// Sends the graph events fighters owe (a stagger decided while
     /// resolving another's swing).
     pub fn send_pending(&mut self, animators: &mut HashMap<GlobalFormId, Animator>) {
@@ -4017,6 +4031,18 @@ pub fn may_be_killed(essential: bool, protected: bool, by_player: bool) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_players_owed_events_are_taken_apart_in_order() {
+        let (player, npc) = (GlobalFormId(0x14), GlobalFormId(0x1234));
+        let mut c = Combat::default();
+        c.spells.owe(player, "shoutStart");
+        c.spells.owe(npc, "shoutStart");
+        c.spells.owe(player, "shoutRelease");
+        assert_eq!(c.take_owed_events(player), ["shoutStart", "shoutRelease"]);
+        assert!(c.take_owed_events(player).is_empty());
+        assert_eq!(c.spells.shout_events, [(npc, "shoutStart")]);
+    }
 
     #[test]
     fn only_a_mortal_blow_can_kill() {

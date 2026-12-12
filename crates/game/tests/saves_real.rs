@@ -362,6 +362,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         next_sound_instance,
         sound_waiting,
         sound_plays,
+        anim_waiting,
         timers,
         clock_real,
         clock_game,
@@ -440,6 +441,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     );
     list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
     list("sound_plays", sound_plays, &b.sound_plays, &mut o);
+    list("anim_waiting", anim_waiting, &b.anim_waiting, &mut o);
     list("timers", timers, &b.timers, &mut o);
     one("clock_real", clock_real, &b.clock_real, &mut o);
     one("clock_game", clock_game, &b.clock_game, &mut o);

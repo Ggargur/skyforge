@@ -666,6 +666,16 @@ impl Rig {
         self.stalled_since = None;
     }
 
+    /// Moves the walking player by `delta` (horizontal, game units)
+    /// through the collision world: an attack's root motion. Nothing
+    /// while flying or held for collision.
+    pub fn shove(&mut self, delta: Vec3) {
+        if self.mode != Mode::Walk || self.held_since.is_some() {
+            return;
+        }
+        self.player.shove(&mut self.world, delta, STEP);
+    }
+
     /// Puts the feet at `feet` without waiting for collision (the player
     /// stays where it was: a killmove holds it in place).
     pub fn hold_at(&mut self, feet: Vec3) {

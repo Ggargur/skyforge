@@ -113,6 +113,51 @@ loading. If the file is unreadable, the project's own files under
   graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
   so it walks off from there.
 
+Attacks use it too. From an attack event (`attackStart`, the power attacks,
+`bashStart`, a creature's `attackStart_Bite`...) until the graph raises
+`attackStop`, the clips that started after the event move the actor by
+their root motion, the heaviest each frame. A power attack lunges this way,
+the NPC's through the AI's capsule and the player's through the collision.
+The lunge is the clip's whole root motion: the one-handed forward power
+attack (`1hm_attackpowerfwd.hkx`) carries the player 485 units over its
+1.5 seconds, as its animation data says (unverified against the game,
+which may scale or cut it). The lunge is added to the walk: a forward power
+attack made while running moves at run speed plus the clip's root motion,
+where the game lets the attack's animation drive the movement instead
+(#196).
+Walking and turning are not root-motion driven: the AI's speed moves the
+actor and the clip's pace is matched to it.
+
+### The player's graph
+
+The player plays its own race's project (`defaultmale.hkx` or
+`defaultfemale.hkx`), loaded on a worker when the world is up
+(`sky_game::player_graph`). Its locomotion goes through the same animator
+as an NPC's: speed, direction and turn come from how the player moves and
+where the camera faces. The rest comes from what the player does:
+
+| The player | The graph is told |
+|---|---|
+| Sneaks / stops | `iIsInSneak` and `SneakStart` / `SneakStop` |
+| Sprints while moving | `SprintStart` / `SprintStop` |
+| Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `bEquipOK`, `WeapEquip` / `Unequip` |
+| Jumps standing / moving | `JumpStandingStart` / `JumpDirectionalStart`; landing `JumpLand` / `JumpLandDirectional`; off a ledge `JumpFall` |
+| Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
+| Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
+| Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
+| Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
+
+The hand types are the graph's own numbering (1 dagger, 2 sword, 9 a
+spell, 10 a shield, 12 a crossbow), which differs from the `WEAP`
+animation types for daggers, swords and crossbows.
+
+In third person (F, or `--third-person`) the body is drawn where the
+player stands, facing where the camera faces, with the weapons it carries;
+the camera sits behind it, over the right shoulder. The player's eye (what
+it aims, activates and hears from) does not move with the view camera.
+The graph runs in first person too: its events go to scripts and time the
+player's footsteps.
+
 ### Layers
 
 A blender child can weigh only some bones. A creature's idle is a body clip
@@ -135,12 +180,16 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
-Not done (#88, #189): root motion for locomotion and attacks, animation events
-to scripts, graph modifiers (the damped variables such as `TurnDeltaDamped`
-stay at 0), additive layers, and flying (dragons, the chaurus hunter).
-Floaters such as the storm atronach and the seeker have no walk clips and
-move in their idle. The walk/run switch is by speed, not by the AI's running
-state.
+Not done (#196): the first person view (the `_1stperson` skeleton and
+its arms; the renderer draws no first person body yet), root motion for
+locomotion and turns, graph modifiers (the damped variables such as
+`TurnDeltaDamped` stay at 0; `bAnimationDriven` is not followed), additive
+layers, and flying (dragons, the chaurus hunter). Floaters such as the
+storm atronach and the seeker have no walk clips and move in their idle.
+The walk/run switch is by speed, not by the AI's running state. The
+player's body shows its record's look and its weapons, not the armor it
+wears, and the third person camera does not stop at walls. The player
+does not use furniture yet.
 
 ## Weapons
 

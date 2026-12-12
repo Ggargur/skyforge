@@ -1112,6 +1112,40 @@ fn an_effect_that_ended_gets_no_more_updates() {
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
+#[test]
+fn an_effects_animation_event_registrations_end_with_it() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    rt.set_animation_graph(
+        npc,
+        Some(Arc::new(sky_runtime::AnimationGraph::new(["FootLeft"]))),
+    );
+    let foot = || vec![form_value(gid(GUARD), "Actor"), Value::from("FootLeft")];
+    // Cast after cast: each effect registers on its target and ends; none
+    // of them leaves a registration behind.
+    for _ in 0..3 {
+        apply(&mut rt, fx::SCRIPTED, npc, player);
+        rt.run_ops(1_000_000);
+        let id = rt.active_effects(npc)[0].id;
+        let me = sky_papyrus::ObjRef::new(sky_runtime::effect_handle(id), "MagicProbe");
+        assert!(matches!(
+            call(&mut rt, me.clone(), "RegisterForAnimationEvent", foot()),
+            Value::Bool(true)
+        ));
+        assert!(rt.wants_animation_events(npc));
+        call(&mut rt, me.clone(), "EndIt", vec![]);
+        rt.run_ops(1_000_000);
+        assert!(!rt.wants_animation_events(npc), "the registration ended");
+        // An effect that ended registers nothing.
+        assert!(matches!(
+            call(&mut rt, me, "RegisterForAnimationEvent", foot()),
+            Value::Bool(false)
+        ));
+        assert!(!rt.wants_animation_events(npc));
+    }
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
 // ------------------------------------------------------------------ wards
 
 /// The player keeps its lesser ward up for `seconds`, a frame of `dt` at
