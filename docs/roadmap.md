@@ -32,6 +32,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 | Done | Open |
 |---|---|
 | Interior and exterior cells, streaming, grass | Grass placement checks (#122) |
+| Alternate textures (`MODS`) on placed models | Placed decals (`TXST` references, #187) |
 | Terrain | Skirt and decal blending (#107, #111) |
 | Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
 | Water | Reflections and refraction (#35); issues #110, #115, #116 |

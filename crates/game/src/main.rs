@@ -3255,6 +3255,10 @@ impl App {
                     },
                     actor: None,
                     emittance: None,
+                    alternate: world
+                        .instance_alternates(base)
+                        .as_deref()
+                        .map(sky_game::adapt::alternate_textures),
                 });
             shown.push((r, base, draw, p.position));
         }
@@ -3493,6 +3497,7 @@ impl App {
                 transform: at,
                 actor: Some(Arc::new(reading.recipe())),
                 emittance: None,
+                alternate: None,
             }]);
         }
         self.reading = Some(reading);

@@ -27,6 +27,10 @@ pub struct Instance {
     /// of the model's `External_Emittance` shapes. `None`: they keep the
     /// NIF's own colour.
     pub emittance: Option<u64>,
+    /// The base record's alternate textures (see [`crate::alternate`]):
+    /// the model draws some shapes with other texture sets. `None` (or no
+    /// sets): the NIF's own.
+    pub alternate: Option<std::sync::Arc<crate::alternate::AlternateTextures>>,
 }
 
 impl Instance {
@@ -37,6 +41,7 @@ impl Instance {
             transform,
             actor: None,
             emittance: None,
+            alternate: None,
         }
     }
 }

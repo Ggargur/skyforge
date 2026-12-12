@@ -53,6 +53,7 @@ fn pine_path() -> String {
 
 fn barrel_at(x: f32) -> Instance {
     Instance {
+        alternate: None,
         actor: None,
         model: "Meshes\\Clutter\\Barrel01.nif".into(),
         transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
@@ -153,6 +154,7 @@ fn renders_vanilla_barrel() {
     let (_, coverage) = render(
         &gpu,
         vec![Instance {
+            alternate: None,
             actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
@@ -176,6 +178,7 @@ fn gamma_is_default_and_linear_is_opt_in() {
     assert_eq!(gamma.shading_space(), ShadingSpace::Gamma);
     let barrel = || {
         vec![Instance {
+            alternate: None,
             actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
@@ -198,6 +201,7 @@ fn own_emit_without_a_glow_map_keeps_the_texture() {
     let (px, coverage) = render(
         &gpu,
         vec![Instance {
+            alternate: None,
             actor: None,
             model: "meshes/plants/nirnroot01.nif".into(),
             transform: Mat4::IDENTITY,
@@ -243,6 +247,7 @@ fn external_emittance_colours_the_glow_of_whiterun_windows() {
     const SOURCE: u64 = 0x0008_277b;
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let house = |emittance: Option<u64>| Instance {
+        alternate: None,
         actor: None,
         model: "meshes/architecture/whiterun/wrbuildings/wrhouseblacksmith01.nif".into(),
         transform: Mat4::IDENTITY,
@@ -298,6 +303,7 @@ fn renders_instanced_and_alpha_tested_meshes() {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let mut instances: Vec<Instance> = (0..5).map(|i| barrel_at(i as f32 * 60.0)).collect();
     instances.push(Instance {
+        alternate: None,
         actor: None,
         model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
@@ -323,6 +329,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
     scene.add_instances([
         barrel_at(0.0),
         Instance {
+            alternate: None,
             actor: None,
             model: pine.clone(),
             transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
@@ -350,6 +357,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
     // Bring the pine back: it streams in again from the VFS.
     scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
     scene.add_instances([Instance {
+        alternate: None,
         actor: None,
         model: pine,
         transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
@@ -387,6 +395,64 @@ fn a_drawn_texture_is_written_in_place() {
     assert!(renderer.write_rgba_texture(path, 8, 8, &page).is_err());
 }
 
+/// Alternate textures (#114): `mountaintrim01.nif` drawn plain, with its
+/// trim shape (`MountainTrim01:4`, 3D index 2) swapped to the snow
+/// texture set, and with the same set naming a shape the model lacks. The
+/// swap whitens the picture; the stray name changes nothing.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn alternate_textures_retexture_the_shape_they_name() {
+    use sky_render::{AlternateTextures, ShapeTextureSet};
+    // The trim's `MountainTrim01:4` is its snowy top; dirt darkens it.
+    const DIRT: &str = "textures/landscape/dirt02.dds";
+    assert!(vanilla_vfs().exists(DIRT), "{DIRT} ships with the game");
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let swap = |shape: &str| {
+        let mut textures: [Option<String>; 8] = Default::default();
+        textures[0] = Some(DIRT.into());
+        textures[1] = Some("textures/landscape/dirt02_n.dds".into());
+        Arc::new(AlternateTextures {
+            sets: vec![ShapeTextureSet {
+                shape: shape.into(),
+                index: 2,
+                textures,
+                no_specular: false,
+            }],
+        })
+    };
+    let shot = |alternate: Option<Arc<AlternateTextures>>, name: &str| {
+        let trim = Instance {
+            alternate,
+            ..Instance::new(
+                "meshes/landscape/mountains/mountaintrim01.nif",
+                Mat4::IDENTITY,
+            )
+        };
+        render(&gpu, vec![trim], 256, name, ShadingSpace::default()).0
+    };
+    let brightness = |px: &[u8]| {
+        let bg = [px[0], px[1], px[2]];
+        let lit: Vec<u32> = px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[..3].iter().zip(&bg).any(|(a, b)| a.abs_diff(*b) > 2))
+            .map(|p| p[..3].iter().map(|&c| u32::from(c)).sum())
+            .collect();
+        lit.iter().sum::<u32>() as f64 / lit.len().max(1) as f64
+    };
+    let plain = shot(None, "trim-plain");
+    let dirt = shot(Some(swap("MountainTrim01:4")), "trim-dirt");
+    let stray = shot(Some(swap("NoSuchShape")), "trim-stray");
+    let (p, d) = (brightness(&plain), brightness(&dirt));
+    println!("mean brightness: plain {p:.0}, dirt {d:.0}");
+    assert!(
+        d * 1.3 < p,
+        "the dirt set darkens the trim ({p:.0} -> {d:.0})"
+    );
+    assert_eq!(plain, stray, "an entry naming no shape changes nothing");
+}
+
 /// Issue #17: vanilla steel weapons are `EnvironmentMap` shapes
 /// (`shinydull_e` masked by `_m`): the reflection shows on the blade, and
 /// goes when the cube map is taken away.
@@ -398,6 +464,7 @@ fn steel_weapons_reflect_their_cube_map() {
     let mut scene = Scene::new(vanilla_vfs(), 4);
     scene.add_instances(vec![Instance {
         actor: None,
+        alternate: None,
         model: "meshes/weapons/steel/steelgreatsword.nif".into(),
         transform: Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2),
         emittance: None,
