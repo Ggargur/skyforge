@@ -151,12 +151,76 @@ The hand types are the graph's own numbering (1 dagger, 2 sword, 9 a
 spell, 10 a shield, 12 a crossbow), which differs from the `WEAP`
 animation types for daggers, swords and crossbows.
 
-In third person (F, or `--third-person`) the body is drawn where the
-player stands, facing where the camera faces, with the weapons it carries;
-the camera sits behind it, over the right shoulder. The player's eye (what
-it aims, activates and hears from) does not move with the view camera.
-The graph runs in first person too: its events go to scripts and time the
-player's footsteps.
+NPCs tell their graphs the same numbering as they draw
+(`sky_game::combat::Gear::graph_hands`).
+
+### First and third person
+
+First person is the default view, as in the game. F switches, and so
+does the mouse wheel: zooming in past the nearest third-person distance
+goes to first person, a notch out of first person goes back
+(`sky_game::view`).
+
+**First person.** The view model is the `_1stperson` skeleton
+(`meshes/actors/character/_1stperson/skeleton.nif`; the race records
+name only third-person skeletons) with the first-person models
+(`ARMA` `MOD4`/`MOD5`) of the skin's addons (the race's arms and hands)
+and of the worn armor's (a cuirass's sleeves), slot masking as in third
+person, no head, and the weapons it holds. Vanilla gauntlets, rings and
+shields have no first-person model: a worn addon without one on the
+hands, forearms, a ring or the shield (slots 33, 34, 36, 39) wears its
+third-person model on the first person skeleton; any other (a helmet,
+boots) is not drawn. The High Elf and Wood Elf torsos have no
+first-person model either, so only their hands are drawn. One vanilla
+first-person model is missing from the archives
+(`ThievesGuildVariantCuirassAA`). A second graph plays
+it: the first person project (`_1stperson/firstperson.hkx`) with
+`i1stPerson` 1, told the same frames and acts as the third-person graph
+(`PlayerGraph::first_person`). Only the third-person graph's events go to
+scripts and only its root motion moves the player. The view model is
+placed with the skeleton's `Camera1st [Cam1]` node (as posed) on the eye,
+turned with the camera's yaw and pitch. The renderer draws it after the
+world in its own pass over a cleared depth buffer, with its own field of
+view, `fDefault1stPersonFOV` (80 by default, read as the horizontal
+angle at 4:3): it never goes into a wall.
+
+**Third person** (F, the wheel, or `--third-person`, `--camera-zoom`).
+The body is drawn where the player stands, facing where the camera faces,
+with the weapons it carries and the armor it wears: the third-person
+models of its equipped `ARMO`s' addons for its race and sex, the skin's
+addons only for the slots nothing covers, and the body's partitions under
+worn slots hidden (the NPCs' rules, with the player's equipment in place
+of the outfit). The camera orbits a pivot 110 units over the feet: it
+sits behind it by the zoom, between `fVanityModeMinDist` and
+`fVanityModeMaxDist`, moved over the shoulder by `fOverShoulderPosX` and
+`fOverShoulderPosZ` (with a weapon out, the `fOverShoulderCombat...`
+settings). A ray from the pivot to that spot stops it 12 units in front
+of a wall. The player's eye (what it aims, activates and hears from) does
+not move with the view camera. Both graphs run whatever the view.
+
+Unverified: which slots fall back to the third-person model in first
+person; the settings' defaults when the load order sets none (the
+community's `Skyrim.ini` values); the pivot height; a ray where the game
+may sweep a sphere; the camera node at rest (the game follows the
+animated one); `i1stPerson` stays 0 on the third-person graph.
+
+### The player's furniture
+
+Activating a chair, a bed, a crafting station or a woodchopping block
+takes the free marker whose entry point is nearest the player, reserved
+so no NPC takes it (`sky_game::player_furniture`). The player's graph is
+told the enter and exit idles the idle tree picks for it, as an NPC's is,
+and holds the pose: the player stands on the marker facing its heading,
+and the body is drawn in third person while it sits. Moving, jumping or
+activating again gets it up; the player stays put until the exit clip
+ends. The graph's clip events reach the scripts, so a woodchopping
+block's `ResourceFurnitureScript` gives firewood on the chopping clip's
+`AddToInventory`. `--sit <formid>` takes a furniture's marker at the
+start.
+
+Unverified: the game walks the player to the entry point and plays the
+enter from there; here the player goes onto the marker and the enter clip
+plays in place. The game stays in first person on some furniture.
 
 ### Layers
 
@@ -180,16 +244,12 @@ partitions: the part that stays on the body, and the part that goes with the
 severed head, which has its own palette entries posed as the head was when
 it came off and moved with the head's body.
 
-Not done (#196): the first person view (the `_1stperson` skeleton and
-its arms; the renderer draws no first person body yet), root motion for
-locomotion and turns, graph modifiers (the damped variables such as
+Not done (#196): root motion for locomotion and turns, graph modifiers (the damped variables such as
 `TurnDeltaDamped` stay at 0; `bAnimationDriven` is not followed), additive
 layers, and flying (dragons, the chaurus hunter). Floaters such as the
 storm atronach and the seeker have no walk clips and move in their idle.
-The walk/run switch is by speed, not by the AI's running state. The
-player's body shows its record's look and its weapons, not the armor it
-wears, and the third person camera does not stop at walls. The player
-does not use furniture yet.
+The walk/run switch is by speed, not by the AI's running state. There is
+no vanity camera.
 
 ## Weapons
 

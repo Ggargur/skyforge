@@ -308,6 +308,17 @@ The `WATR` `DNAM` layout follows xEdit's definition (`sky_records::water`).
 Not done: screen-space reflections, refraction and the weather water
 multiplier (#35). Known issues: #110, #115, #116.
 
+## The view model
+
+The first person view model (an actor whose recipe has `view_model`; see
+[Actors](actors.md#first-and-third-person)) is planned apart from the
+world (`FramePlan::view_model`) and drawn last, in its own pass: the
+depth buffer is cleared, and a second frame uniform carries the same eye
+with the view model's field of view (`Renderer::set_view_model_fov`). Its
+weapon and skinned shapes are drawn there only, so the world never covers
+the arms and they never go into a wall. One actor at a time is the view
+model.
+
 ## Distant LOD
 
 Beyond the loaded cells, exteriors draw the game's own LOD files. `--no-lod`
