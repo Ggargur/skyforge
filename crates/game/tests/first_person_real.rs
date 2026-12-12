@@ -1,0 +1,344 @@
+//! The first person view model on the vanilla data: its skeleton, the
+//! arms of every playable race, the first person models of the playable
+//! armor, the first person behavior project, and the camera settings;
+//! never run in CI:
+//! `SKYRIM_DATA=... cargo test -p sky-game --release --test first_person_real -- --ignored --nocapture`
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sky_game::animation::vfs_projects;
+use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
+use sky_loadorder::GlobalFormId;
+use sky_vfs::Vfs;
+use sky_world::World;
+use sky_world::actors::{
+    ActorRecords, AppearanceOptions, FIRST_PERSON_BEHAVIOR, FIRST_PERSON_SKELETON, Form, NpcInfo,
+    PartKind, resolve_appearance_with,
+};
+
+fn data() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+fn vfs(data: &std::path::Path) -> Arc<Vfs> {
+    Arc::new(
+        Vfs::builder()
+            .archives(
+                [
+                    "Skyrim - Meshes0.bsa",
+                    "Skyrim - Meshes1.bsa",
+                    "Skyrim - Animations.bsa",
+                    "Skyrim - Misc.bsa",
+                    "Update.bsa",
+                ]
+                .iter()
+                .map(|n| data.join(n))
+                .filter(|p| p.exists()),
+            )
+            .build()
+            .expect("vfs"),
+    )
+}
+
+const PLAYABLE: [&str; 10] = [
+    "NordRace",
+    "ImperialRace",
+    "BretonRace",
+    "RedguardRace",
+    "HighElfRace",
+    "DarkElfRace",
+    "WoodElfRace",
+    "OrcRace",
+    "KhajiitRace",
+    "ArgonianRace",
+];
+
+/// The playable races and their vampire forms, by `EDID`.
+fn playable_races(world: &World<'_>) -> Vec<(String, GlobalFormId)> {
+    let mut out: Vec<(String, GlobalFormId)> = world
+        .ids_with_signature(*b"RACE")
+        .into_iter()
+        .filter_map(|id| Some((world.edid_of(id)?, id)))
+        .filter(|(e, _)| {
+            PLAYABLE.iter().any(|p| {
+                e.eq_ignore_ascii_case(p) || e.eq_ignore_ascii_case(&format!("{p}Vampire"))
+            })
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The world, with one more NPC: a naked one of a given race and sex.
+struct WithNpc<'a> {
+    world: &'a World<'a>,
+    npc: NpcInfo,
+}
+
+const FAKE: GlobalFormId = GlobalFormId(0xFE00_0001);
+
+impl ActorRecords for WithNpc<'_> {
+    fn form(&self, id: GlobalFormId) -> Option<Form> {
+        if id == FAKE {
+            return Some(Form::Npc(self.npc.clone()));
+        }
+        self.world.form(id)
+    }
+    fn exists(&self, path: &str) -> bool {
+        self.world.exists(path)
+    }
+}
+
+/// Every playable race, male and female, has first person arms: the
+/// skin's addons give first-person models that exist, on the
+/// `_1stperson` skeleton, and no head.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_playable_race_has_first_person_arms() {
+    let Some(dir) = data() else { return };
+    let world = World::open(&dir, &["Skyrim.esm", "Update.esm"]).expect("world");
+    let v = vfs(&dir);
+    assert!(v.exists(FIRST_PERSON_SKELETON), "{FIRST_PERSON_SKELETON}");
+    let skel = sky_render::skin::Skeleton::from_nif_bytes(&v.read(FIRST_PERSON_SKELETON).unwrap())
+        .expect("the first person skeleton");
+    for node in [
+        sky_game::player_body::CAMERA_NODE,
+        "weapon",
+        "shield",
+        "npc r hand [rhnd]",
+    ] {
+        assert!(skel.bones.contains_key(node), "no {node} in the skeleton");
+    }
+    let cam = skel.bones[sky_game::player_body::CAMERA_NODE].w_axis;
+    println!("camera node at rest: {cam}");
+    let races = playable_races(&world);
+    assert_eq!(races.len(), 20, "{races:?}");
+    let opts = AppearanceOptions {
+        worn: Some(Vec::new()),
+        first_person: true,
+    };
+    for (edid, race) in &races {
+        for female in [false, true] {
+            let db = WithNpc {
+                world: &world,
+                npc: NpcInfo {
+                    race: Some(*race),
+                    female,
+                    height: 1.0,
+                    weight: 50.0,
+                    ..NpcInfo::default()
+                },
+            };
+            let a = resolve_appearance_with(&db, FAKE, 0, &opts).expect("appearance");
+            assert_eq!(a.skeleton, FIRST_PERSON_SKELETON);
+            assert_eq!(a.behavior.as_deref(), Some(FIRST_PERSON_BEHAVIOR));
+            assert!(a.parts.iter().all(|p| p.kind == PartKind::Skin), "{edid}");
+            let models: Vec<&str> = a.parts.iter().map(|p| p.model.as_str()).collect();
+            println!("{edid} female={female}: {models:?}");
+            assert!(!models.is_empty(), "{edid} female={female}: no arms");
+            for p in &a.parts {
+                let on_disk = if p.weighted {
+                    sky_render::skin::weight_sibling(&p.model)
+                        .map_or(p.model.clone(), |(other, _)| other)
+                } else {
+                    p.model.clone()
+                };
+                assert!(
+                    v.exists(&p.model) || v.exists(&on_disk),
+                    "{edid}: {} missing",
+                    p.model
+                );
+            }
+            assert!(
+                models.iter().any(|m| m.contains("hand")),
+                "{edid} female={female}: no hands in {models:?}"
+            );
+        }
+    }
+}
+
+/// The vanilla addons with no first person model to draw: one whose
+/// file is not in the archives, the Jarl clothes' torsos (no first-person
+/// model) and the Companions' gauntlets (no first-person model, and
+/// slots past the hands and forearms).
+const VANILLA_GAPS: [&str; 5] = [
+    "ThievesGuildVariantCuirassAA",
+    "YarlTorso01AA",
+    "YarlTorso01_var1AA",
+    "YarlTorso01_var2AA",
+    "WolfGlovesAA",
+];
+
+/// Every playable armor that covers the body, the hands or the forearms
+/// (slots 32, 33, 34) resolves a first person model for the playable
+/// races: an addon's own (`MOD4`), else its third-person one (vanilla
+/// gauntlets have no first-person model), and the file exists, but for
+/// [`VANILLA_GAPS`].
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_playable_arm_addon_has_a_first_person_model() {
+    let Some(dir) = data() else { return };
+    let world = World::open(&dir, &["Skyrim.esm", "Update.esm"]).expect("world");
+    let v = vfs(&dir);
+    let mut races: Vec<GlobalFormId> = playable_races(&world).into_iter().map(|r| r.1).collect();
+    races.extend(
+        world
+            .ids_with_signature(*b"RACE")
+            .into_iter()
+            .filter(|&r| world.edid_of(r).as_deref() == Some("DefaultRace")),
+    );
+    const ARMS: u32 = (1 << 2) | (1 << 3) | (1 << 4);
+    let (mut checked, mut missing, mut own) = (0, Vec::new(), 0);
+    for armor in world.ids_with_signature(*b"ARMO") {
+        if !world.item_info(armor).is_some_and(|i| i.playable) {
+            continue;
+        }
+        let Some(Form::Armor(a)) = world.form(armor) else {
+            continue;
+        };
+        if a.slots & ARMS == 0 {
+            continue;
+        }
+        // Some armors draw the first person model from an addon of its
+        // own (no third-person model): any addon of the armor counts.
+        let mut names = Vec::new();
+        let mut ok = false;
+        for addon in &a.addons {
+            let Some(Form::Addon(aa)) = world.form(*addon) else {
+                continue;
+            };
+            let fits = aa.race.is_some_and(|r| races.contains(&r))
+                || aa.additional_races.iter().any(|r| races.contains(r));
+            if aa.slots & ARMS == 0 || !fits {
+                continue;
+            }
+            names.push(world.edid_of(*addon).unwrap_or_default());
+            // Without a first-person model the third-person one is worn
+            // on the hands and forearms.
+            let fallback = aa.slots & !sky_world::actors::FIRST_PERSON_FALLBACK_SLOTS == 0;
+            let model = aa.first_person[0]
+                .as_ref()
+                .or(aa.models[0].as_ref().filter(|_| fallback));
+            ok |= model.is_some_and(|m| {
+                v.exists(m)
+                    || sky_render::skin::weight_sibling(m).is_some_and(|(o, _)| v.exists(&o))
+            });
+            own += usize::from(aa.first_person[0].is_some());
+        }
+        if names.is_empty() {
+            continue;
+        }
+        checked += 1;
+        if !ok && !names.iter().all(|n| VANILLA_GAPS.contains(&n.as_str())) {
+            missing.push(format!(
+                "{}: {names:?}",
+                world.edid_of(armor).unwrap_or_default()
+            ));
+        }
+    }
+    println!("{checked} armors checked, {own} addons with a first person model of their own");
+    for m in &missing {
+        println!("missing: {m}");
+    }
+    assert!(checked > 300, "only {checked}");
+    assert!(
+        missing.is_empty(),
+        "{} without a first person model",
+        missing.len()
+    );
+}
+
+/// The first person project loads, knows the player's events, and plays
+/// a sword drawn and swung.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_first_person_project_plays_a_drawn_sword_and_a_swing() {
+    let Some(dir) = data() else { return };
+    let v = vfs(&dir);
+    let p = vfs_projects(Arc::clone(&v))(FIRST_PERSON_BEHAVIOR).expect("the first person project");
+    println!(
+        "{}: rig {}, {} animations, {} events",
+        p.character.behavior,
+        p.rig_path(),
+        p.character.animations.len(),
+        p.events.len()
+    );
+    for e in [
+        "WeapEquip",
+        "Unequip",
+        "attackStart",
+        "BeginCastRight",
+        "blockStart",
+        "JumpStandingStart",
+        "IdleChairFrontEnter",
+    ] {
+        println!("{e}: {}", p.event(e).is_some());
+    }
+    for e in ["WeapEquip", "attackStart", "BeginCastRight"] {
+        assert!(p.event(e).is_some(), "no {e}");
+    }
+    // The renderer's rest clip (what an actor is posed with before its
+    // graph's clips load) is a first person one.
+    let read = |path: &str| v.read(path).ok().map(|b| b.to_vec());
+    let rig =
+        sky_render::anim::RigProject::load(FIRST_PERSON_BEHAVIOR, &read).expect("rig project");
+    let idle = rig.idle_path().expect("a rest clip");
+    println!("rest clip: {idle}");
+    assert!(v.exists(&idle), "{idle}");
+    let mut g = PlayerGraph::first_person(Arc::clone(&p));
+    let mut f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    for _ in 0..30 {
+        g.update(&f, 1.0 / 30.0);
+    }
+    f.drawn = Some(Hands { right: 2, left: 0 });
+    for _ in 0..60 {
+        g.update(&f, 1.0 / 30.0);
+    }
+    let drawn = g.states();
+    println!("drawn: {drawn:?}");
+    g.act(PlayerAct::Attack {
+        swing: sky_game::combat::Swing::Right,
+        power: false,
+    });
+    let mut swung = Vec::new();
+    for _ in 0..10 {
+        g.update(&f, 1.0 / 30.0);
+        swung.extend(g.clips().iter().map(|c| {
+            p.character
+                .animations
+                .get(c.animation as usize)
+                .cloned()
+                .unwrap_or_default()
+        }));
+    }
+    println!("swing clips: {swung:?}");
+    assert!(
+        swung
+            .iter()
+            .any(|c| c.to_ascii_lowercase().contains("attack")),
+        "no attack clip: {swung:?}"
+    );
+}
+
+/// The camera settings the load order sets.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_camera_settings_are_read() {
+    let Some(dir) = data() else { return };
+    let world = World::open(&dir, &["Skyrim.esm", "Update.esm"]).expect("world");
+    let values = sky_world::settings::float_settings(&world, &sky_game::view::SETTING_NAMES);
+    for (n, v) in sky_game::view::SETTING_NAMES.iter().zip(&values) {
+        println!("{n}: {v:?}");
+    }
+    let s = sky_game::view::CameraSettings::read(&world);
+    println!("{s:?}");
+    assert!(s.max_distance >= s.min_distance);
+}

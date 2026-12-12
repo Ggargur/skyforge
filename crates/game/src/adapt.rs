@@ -178,6 +178,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         dead: false,
         decapitated: false,
         beheaded: beheaded_parts(a),
+        view_model: false,
     }
 }
 

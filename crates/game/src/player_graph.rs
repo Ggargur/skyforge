@@ -28,8 +28,11 @@
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
 //!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
 //!
-//! `i1stPerson` is 0. Furniture (sitting) is the [`Animator`]'s pose, as
-//! for the NPCs.
+//! `i1stPerson` is 0 in the third-person graph. The first person view
+//! model plays the first person project (`_1stperson/firstperson.hkx`)
+//! through a second graph ([`PlayerGraph::first_person`], `i1stPerson`
+//! 1) told the same frames and acts. Furniture (sitting) is the
+//! [`Animator`]'s pose, as for the NPCs.
 //!
 //! The graph raises its clips' events as it plays them: the host passes
 //! them to the scripts registered for the player's animation events and
@@ -263,6 +266,13 @@ impl PlayerGraph {
         }
     }
 
+    /// The first person graph (the view model's): `i1stPerson` 1.
+    pub fn first_person(project: Arc<Project>) -> PlayerGraph {
+        let mut g = PlayerGraph::new(project);
+        g.animator.set_variable("i1stPerson", 1.0);
+        g
+    }
+
     /// What the player did, sent with the next update.
     pub fn act(&mut self, act: PlayerAct) {
         if act == PlayerAct::Jump {
@@ -323,6 +333,18 @@ impl PlayerGraph {
         }
         self.stance = now;
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+    }
+
+    /// The enter and exit events of the next furniture pose
+    /// ([`Animator::set_pose_events`]).
+    pub fn set_pose_events(&mut self, events: Option<crate::animation::PoseEvents>) {
+        self.animator.set_pose_events(events);
+    }
+
+    /// Whether the graph holds the player still: getting onto furniture
+    /// or up from it ([`Animator::busy`]).
+    pub fn busy(&self) -> bool {
+        self.animator.busy()
     }
 
     /// Sends a graph event by name (a script's `SendAnimationEvent`).

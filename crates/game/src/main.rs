@@ -102,7 +102,9 @@ use sky_runtime::{DefaultAction, Runtime, Teleport};
 use sky_ui::{DialogueEvent, UiAssets, UiGpu, UiLayer, UiMouse, UiOptions};
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -233,10 +235,15 @@ struct Args {
     /// through one fades out while the destination loads.
     #[arg(long)]
     no_prefetch: bool,
-    /// Start in third person (F switches): the player's body is drawn,
-    /// played by its own behavior graph.
+    /// Start in third person (F switches, as does the mouse wheel): the
+    /// player's body is drawn, played by its own behavior graph. First
+    /// person is the default, as in the game.
     #[arg(long)]
     third_person: bool,
+    /// The third-person camera's zoom at the start: 0 nearest, 1
+    /// farthest.
+    #[arg(long, default_value_t = 0.5)]
+    camera_zoom: f32,
     /// Start flying instead of walking (N toggles).
     #[arg(long)]
     fly: bool,
@@ -399,6 +406,12 @@ struct Args {
     /// screenshots of the crafting menu).
     #[arg(long, value_parser = parse_hex)]
     craft: Option<u32>,
+    /// Take a marker of this furniture reference (a chair, a bed, a
+    /// woodchopping block) once its cell's furniture is known: its form
+    /// id in hex, 0 for the nearest chair (for smoke runs and
+    /// screenshots of the player's furniture).
+    #[arg(long, value_parser = parse_hex)]
+    sit: Option<u32>,
     /// Read this book (a `BOOK`, given when the player has none) from
     /// the inventory once the scripts and menus are up: its form id in
     /// hex, as `--talk-to` (for smoke runs and screenshots).
@@ -854,8 +867,11 @@ struct App {
     audio_backend: Backend,
     /// The player's footfalls while it has no graph to raise them.
     strides: sky_game::audio::strides::Strides,
-    /// Third person (F): the camera looks at the player's body.
-    third_person: bool,
+    /// First or third person (F, the mouse wheel), and the zoom
+    /// ([`sky_game::view`]).
+    view: sky_game::view::View,
+    /// The third-person camera's and the view model's settings.
+    camera_settings: sky_game::view::CameraSettings,
     /// The player's weapons are out (H, or an attack).
     player_drawn: bool,
     /// Walking instead of running (Caps Lock).
@@ -902,6 +918,14 @@ struct App {
     /// A workbench the player activated (or `--craft`): its crafting
     /// menu opens.
     bench_activation: Option<GlobalFormId>,
+    /// Furniture the player activated, to take a marker of
+    /// ([`sky_game::player_furniture`]), and the frames left to wait for
+    /// its cell's furniture to be read.
+    sit_request: Option<(GlobalFormId, u32)>,
+    /// The marker the player is on.
+    seated: Option<sky_game::player_furniture::PlayerSeat>,
+    /// Getting up: the player is held until the exit clip ends.
+    getting_up: bool,
     /// The bench whose crafting menu is open
     /// ([`sky_game::crafting_menu`]).
     crafting: Option<sky_game::crafting_menu::CraftingSession>,
@@ -955,7 +979,18 @@ struct PlayerBodyView {
     shown: Option<Option<sky_game::combat::Gear>>,
     scale: f32,
     last_feet: Option<Vec3>,
+    /// The first person project and skeleton's camera node being read,
+    /// and the gear the view model in the scene was made with.
+    view_loading: Option<Receiver<ViewModelAssets>>,
+    view_tried: bool,
+    view_shown: Option<Option<sky_game::combat::Gear>>,
+    /// The first person skeleton's camera node at rest (model space).
+    view_camera: Vec3,
 }
+
+/// What the view model needs read: the first person project and its
+/// skeleton's camera node at rest.
+type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
 
 /// What is under `feet` for a footstep's sound: the landscape, or a
 /// placed object's Havok material.
@@ -970,6 +1005,11 @@ fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> sky_game::au
         None => Ground::Unknown,
     }
 }
+
+/// Frames an activated furniture's marker is waited for (its cell's
+/// furniture is read on the AI's worker), and for `--sit`.
+const SIT_WAIT: u32 = 30;
+const SIT_WAIT_FLAG: u32 = 3000;
 
 /// Height of a speaker's mouth over its feet, for where its voice comes
 /// from (the head node's own position is not used yet).
@@ -1568,6 +1608,7 @@ impl App {
     }
 
     fn start_ai(&mut self, world: &Arc<sky_world::World<'static>>, physics: PhysicsData) {
+        self.camera_settings = sky_game::view::CameraSettings::read(world);
         if !self.ai_on {
             return;
         }
@@ -1693,7 +1734,10 @@ impl App {
     /// attack's root motion moves the player, and in third person its
     /// body is drawn where the player stands.
     fn update_player_body(&mut self, dt: f32) {
-        use sky_game::player_body::{PLAYER_KEY, PLAYER_REF, hands, player_appearance};
+        use sky_game::player_body::{
+            PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, hands,
+            player_appearance,
+        };
         use sky_game::player_graph::{PlayerFrame, PlayerGraph};
         let (Some(ai), Some(world), Some(vfs), Some(rig)) = (
             self.ai.as_mut(),
@@ -1739,9 +1783,51 @@ impl App {
                 None => {}
             }
         }
+        if ai.driver.view_graph().is_none() {
+            let body = &mut self.player_body;
+            match body.view_loading.as_ref().map(Receiver::try_recv) {
+                Some(Ok(Some((project, camera)))) => {
+                    eprintln!(
+                        "player: first person plays {} ({} animations)",
+                        project.character.behavior,
+                        project.character.animations.len()
+                    );
+                    body.view_camera = camera;
+                    ai.driver
+                        .set_view_graph(Some(PlayerGraph::first_person(project)));
+                    body.view_loading = None;
+                }
+                Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    eprintln!("player: the first person project could not be read");
+                    body.view_loading = None;
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+                None if !body.view_tried => {
+                    body.view_tried = true;
+                    let source = sky_game::animation::vfs_projects(Arc::clone(vfs));
+                    let vfs = Arc::clone(vfs);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let project = source(sky_world::actors::FIRST_PERSON_BEHAVIOR);
+                        let camera = vfs
+                            .read(sky_world::actors::FIRST_PERSON_SKELETON)
+                            .ok()
+                            .and_then(|b| sky_render::skin::Skeleton::from_nif_bytes(&b).ok())
+                            .and_then(|s| s.bones.get(sky_game::player_body::CAMERA_NODE).copied())
+                            .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
+                        let _ = tx.send(project.map(|p| (p, camera)));
+                    });
+                    body.view_loading = Some(rx);
+                }
+                None => {}
+            }
+        }
         let walking = rig.mode() == Mode::Walk;
-        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        let yaw = self.camera.yaw;
+        // On furniture: on its marker, facing its heading.
+        let (feet, yaw) = match self.seated {
+            Some(s) => (s.marker.at, s.marker.yaw),
+            None => (self.camera.position - Vec3::Z * EYE_HEIGHT, self.camera.yaw),
+        };
         let speed = match self.player_body.last_feet.replace(feet) {
             Some(l) if dt > 0.0 && walking => (feet - l).truncate().length() / dt,
             _ => 0.0,
@@ -1758,7 +1844,7 @@ impl App {
             drawn: self
                 .player_drawn
                 .then(|| hands(gear.as_ref(), ranged, spells)),
-            pose: None,
+            pose: self.seated.map(|s| s.pose),
         };
         let step = ai
             .driver
@@ -1770,31 +1856,80 @@ impl App {
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
-        let show = self.third_person && walking && ai.driver.player_graph().is_some();
-        if !show {
-            if self.player_body.shown.take().is_some() {
+        let drawn_hand = self.player_drawn.then_some(u8::from(ranged));
+        // Third person: the body where the player stands.
+        // On furniture the body is shown whatever the view.
+        let third = self.view.third_person || self.seated.is_some() || self.getting_up;
+        let show = third && walking && ai.driver.player_graph().is_some();
+        if show {
+            let place = |scale: f32| sky_game::ai::actor_matrix(feet, yaw, scale);
+            if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
                 scene.retain_instances(|k, _| k != PLAYER_KEY);
+                if let Some(a) = player_appearance(world, gear.as_ref()) {
+                    self.player_body.scale = a.height;
+                    scene.add_instances([Instance {
+                        model: PLAYER_KEY.to_owned(),
+                        transform: place(a.height),
+                        actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
+                        emittance: None,
+                        alternate: None,
+                    }]);
+                }
+                self.player_body.shown = Some(gear.clone());
             }
-            return;
-        }
-        let place = |scale: f32| sky_game::ai::actor_matrix(feet, yaw, scale);
-        if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
+            let mix = ai.driver.player_graph().map(PlayerGraph::mix);
+            scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
+            scene.set_actor_weapon_drawn(PLAYER_KEY, drawn_hand);
+        } else if self.player_body.shown.take().is_some() {
             scene.retain_instances(|k, _| k != PLAYER_KEY);
-            if let Some(a) = player_appearance(world, gear.as_ref()) {
-                self.player_body.scale = a.height;
-                scene.add_instances([Instance {
-                    model: PLAYER_KEY.to_owned(),
-                    transform: place(a.height),
-                    actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
-                    emittance: None,
-                    alternate: None,
-                }]);
-            }
-            self.player_body.shown = Some(gear.clone());
         }
-        let mix = ai.driver.player_graph().map(PlayerGraph::mix);
-        scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
-        scene.set_actor_weapon_drawn(PLAYER_KEY, self.player_drawn.then_some(u8::from(ranged)));
+        // First person: the view model on the eye (not while seated: the
+        // game turns to the third-person body then).
+        let first = !third && walking && ai.driver.view_graph().is_some();
+        if first {
+            // The camera node as the clip playing has it (as at rest
+            // until the view model is posed).
+            let camera = scene
+                .actor_node(VIEW_MODEL_KEY, sky_game::player_body::CAMERA_NODE)
+                .map_or(self.player_body.view_camera, |m| m.w_axis.truncate());
+            let place = sky_game::player_body::view_model_matrix(
+                self.camera.position,
+                yaw,
+                self.camera.pitch,
+                camera,
+            );
+            if self.player_body.view_shown.as_ref() != Some(&gear)
+                || !scene.has_actor(VIEW_MODEL_KEY)
+            {
+                scene.retain_instances(|k, _| k != VIEW_MODEL_KEY);
+                if let Some(a) = first_person_appearance(world, gear.as_ref()) {
+                    eprintln!(
+                        "player: first person view model: {}",
+                        a.parts
+                            .iter()
+                            .map(|p| p.model.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    scene.add_instances([Instance {
+                        model: VIEW_MODEL_KEY.to_owned(),
+                        transform: place,
+                        actor: Some(Arc::new(sky_render::ActorRecipe {
+                            view_model: true,
+                            ..sky_game::adapt::actor_recipe(&a)
+                        })),
+                        emittance: None,
+                        alternate: None,
+                    }]);
+                }
+                self.player_body.view_shown = Some(gear.clone());
+            }
+            let mix = ai.driver.view_graph().map(PlayerGraph::mix);
+            scene.set_actor_motion(VIEW_MODEL_KEY, place, mix);
+            scene.set_actor_weapon_drawn(VIEW_MODEL_KEY, drawn_hand);
+        } else if self.player_body.view_shown.take().is_some() {
+            scene.retain_instances(|k, _| k != VIEW_MODEL_KEY);
+        }
     }
 
     /// One frame of the actors' AI: the shown cells' actors move in the
@@ -2402,10 +2537,14 @@ impl App {
                 }
                 Act::Jump => self.jump = true,
                 Act::View => {
-                    self.third_person = !self.third_person;
+                    self.view.toggle();
                     eprintln!(
                         "view: {} person",
-                        if self.third_person { "third" } else { "first" }
+                        if self.view.third_person {
+                            "third"
+                        } else {
+                            "first"
+                        }
                     );
                 }
                 Act::Sneak => {
@@ -2732,7 +2871,10 @@ impl App {
                         DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
                         // A workbench: its crafting menu (its type and
                         // keywords pick the recipes).
-                        DefaultAction::UseFurniture => self.bench_activation = Some(a.target),
+                        DefaultAction::UseFurniture => {
+                            self.bench_activation = Some(a.target);
+                            self.sit_request = Some((a.target, SIT_WAIT));
+                        }
                         _ => {}
                     }
                 }
@@ -2963,6 +3105,60 @@ impl App {
             // A body does not walk.
             input = sky_physics::MoveInput::default();
         }
+        // Furniture: onto a marker when asked, held there until the
+        // player moves, then until the exit clip ends.
+        let moving = input.wish.length_squared() > 0.0;
+        if let Some((target, wait)) = self.sit_request.take()
+            && self.seated.is_none()
+            && let Some(ai) = self.ai.as_mut()
+        {
+            let me = GlobalFormId::new(0, sky_game::player_body::PLAYER_REF);
+            // `--sit 0`: the nearest chair.
+            let target = if target.0 == 0 {
+                ai.driver.nearest_chair(me, feet).unwrap_or(target)
+            } else {
+                target
+            };
+            match ai.driver.player_take_seat(me, target, feet) {
+                Some(seat) => {
+                    eprintln!(
+                        "furniture {:08x}: the player takes marker {} ({:?})",
+                        target.0, seat.seat.marker, seat.pose
+                    );
+                    self.seated = Some(seat);
+                    self.getting_up = false;
+                }
+                None if wait > 0 => self.sit_request = Some((target, wait - 1)),
+                None => eprintln!("furniture {:08x}: no free marker", target.0),
+            }
+        }
+        // Seated: activating gets up (and activates nothing).
+        let activate = self.seated.is_some() && self.activate.take().is_some();
+        if self.seated.is_some() && sky_game::player_furniture::wants_up(moving, jump, activate) {
+            self.stand_up();
+        }
+        let rig = match self.rig.as_mut() {
+            Some(r) => r,
+            None => return,
+        };
+        if let Some(seat) = self.seated {
+            input = sky_physics::MoveInput::default();
+            if rig.player().feet().distance(seat.marker.at) > 1.0 {
+                rig.hold_at(seat.marker.at);
+            }
+        }
+        if self.getting_up {
+            let busy = self
+                .ai
+                .as_ref()
+                .and_then(|a| a.driver.player_graph())
+                .is_some_and(sky_game::player_graph::PlayerGraph::busy);
+            if busy {
+                input = sky_physics::MoveInput::default();
+            } else {
+                self.getting_up = false;
+            }
+        }
         // A killmove's victim stands where the pair puts it, facing its
         // killer, and does not move.
         let held = self.ai.as_ref().and_then(|a| a.driver.combat.player_held());
@@ -2975,6 +3171,22 @@ impl App {
         }
         let at = rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
+    }
+
+    /// The player gets up from the furniture it is on.
+    fn stand_up(&mut self) {
+        let Some(seat) = self.seated.take() else {
+            return;
+        };
+        eprintln!(
+            "furniture {:08x}: the player gets up",
+            seat.seat.furniture.0
+        );
+        self.getting_up = true;
+        if let Some(ai) = self.ai.as_mut() {
+            ai.driver
+                .player_leave_seat(GlobalFormId::new(0, sky_game::player_body::PLAYER_REF));
+        }
     }
 
     /// Switches between walking and flying.
@@ -3188,17 +3400,30 @@ impl App {
         } else {
             lighting
         };
-        // Third person: the view from behind the body; the player's eye
-        // (what it aims, hears and activates from) stays where it is.
+        // Third person: the view from behind the body, stopped by walls;
+        // the player's eye (what it aims, hears and activates from)
+        // stays where it is.
         let view_camera = match self.rig.as_ref() {
-            Some(rig) if self.third_person && rig.mode() == Mode::Walk => {
-                sky_game::player_body::third_person_camera(
+            Some(rig)
+                if (self.view.third_person || self.seated.is_some() || self.getting_up)
+                    && rig.mode() == Mode::Walk =>
+            {
+                let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.world_ray(from, dir, max);
+                sky_game::view::third_person_camera(
                     &self.camera,
                     self.camera.position - Vec3::Z * EYE_HEIGHT,
+                    &self.camera_settings,
+                    self.view.zoom,
+                    self.player_drawn,
+                    &wall,
                 )
             }
             _ => self.camera,
         };
+        gfx.renderer
+            .set_view_model_fov(Some(sky_game::view::vertical_fov(
+                self.camera_settings.view_model_fov,
+            )));
         let plan = if fade >= 1.0 {
             plan_frame(&[], view_camera.position)
         } else {
@@ -4741,6 +4966,27 @@ impl ApplicationHandler for App {
                     self.looking = state == ElementState::Pressed;
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let menu = self.ui.as_ref().is_some_and(UiLayer::wants_input);
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                if !menu {
+                    let was = self.view.third_person;
+                    self.view.wheel(notches, self.camera_settings.zoom_step);
+                    if was != self.view.third_person {
+                        eprintln!(
+                            "view: {} person",
+                            if self.view.third_person {
+                                "third"
+                            } else {
+                                "first"
+                            }
+                        );
+                    }
+                }
+            }
             WindowEvent::RedrawRequested => {
                 self.redraw();
                 if self.max_frames.is_some_and(|n| self.total_frames >= n) {
@@ -5038,7 +5284,11 @@ fn main() -> Result<()> {
         },
         audio: None,
         strides: Default::default(),
-        third_person: args.third_person,
+        view: sky_game::view::View {
+            third_person: args.third_person,
+            zoom: args.camera_zoom.clamp(0.0, 1.0),
+        },
+        camera_settings: sky_game::view::CameraSettings::default(),
         player_drawn: false,
         walk_toggle: false,
         player_body: PlayerBodyView::default(),
@@ -5090,6 +5340,11 @@ fn main() -> Result<()> {
         bench_activation: args
             .craft
             .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
+        sit_request: args
+            .sit
+            .map(|id| (GlobalFormId::new(id >> 24, id & 0x00FF_FFFF), SIT_WAIT_FLAG)),
+        seated: None,
+        getting_up: false,
         crafting: None,
         craft_texts: None,
         craft_flag: args.craft.is_some(),

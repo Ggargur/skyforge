@@ -1,26 +1,24 @@
-//! The player's body in third person: its look (the player's `NPC_`
-//! record, `Player` 0x7, with the weapons it carries), where the camera
-//! looks at it from, and the graph's hand types for what it holds.
+//! The player's body: its look (the player's `NPC_` record, `Player`
+//! 0x7, with the weapons it carries and the armor it wears) in third
+//! person and as the first person view model, and the graph's hand types
+//! for what it holds.
 //!
 //! The body is the player's race's skeleton and behavior project, played
 //! by [`crate::player_graph`]; the host draws it under [`PLAYER_KEY`]
-//! where the player's feet are, facing where the camera faces.
+//! where the player's feet are, facing where the camera faces. The view
+//! model ([`first_person_appearance`]) is the `_1stperson` skeleton with
+//! the first-person models of the skin's and the worn armor's addons
+//! (the arms and hands, gauntlets, the sleeves of a cuirass), played by
+//! the first person project; the host draws it under [`VIEW_MODEL_KEY`]
+//! at the eye. The camera is [`crate::view`]'s.
 //!
-//! The third-person camera orbits a pivot over the feet: [`PIVOT_HEIGHT`]
-//! up, [`CAMERA_DISTANCE`] behind along the view and [`CAMERA_SIDE`] to
-//! the right (over the shoulder).
-//!
-//! Unverified: the camera's distances (the original's
-//! `fOverShoulder...` and `fVanityMode...` settings are not read); the
-//! camera does not stop at walls; the body shows the record's look (its
-//! race's skin and head parts) and the weapons carried, not the armor
-//! worn.
+//! Unverified: the worn armor is the player's equipped `ARMO`s as they
+//! are, without the NPCs' best-per-slot pick.
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
-use sky_render::FlyCamera;
 use sky_world::World;
-use sky_world::actors::{Appearance, EquippedAmmo};
+use sky_world::actors::{Appearance, AppearanceOptions, EquippedAmmo};
 
 use crate::combat::Gear;
 use crate::player_graph::{HAND_MAGIC, HAND_SHIELD, Hands};
@@ -30,20 +28,19 @@ pub const PLAYER_KEY: &str = "actors/player";
 /// The player's actor base and reference (`Player`, `PlayerRef`).
 pub const PLAYER_BASE: u32 = 0x7;
 pub const PLAYER_REF: u32 = 0x14;
-/// Height of the camera's pivot over the feet (units).
-pub const PIVOT_HEIGHT: f32 = 110.0;
-/// How far behind the pivot the camera sits, and how far to the right.
-pub const CAMERA_DISTANCE: f32 = 220.0;
-pub const CAMERA_SIDE: f32 = 30.0;
+/// The scene key of the first person view model.
+pub const VIEW_MODEL_KEY: &str = "actors/player_1stperson";
+/// The first person skeleton's camera node (lowercase): the view model is
+/// placed with it on the eye.
+pub const CAMERA_NODE: &str = "camera1st [cam1]";
 
-/// The third-person view of a player whose eye is `eye` (its position,
-/// yaw and pitch) and whose feet are at `feet`.
-pub fn third_person_camera(eye: &FlyCamera, feet: Vec3) -> FlyCamera {
-    let pivot = feet + Vec3::Z * PIVOT_HEIGHT;
-    FlyCamera {
-        position: pivot - eye.forward() * CAMERA_DISTANCE + eye.right() * CAMERA_SIDE,
-        ..*eye
-    }
+/// Where the view model is drawn: its skeleton turned to the eye's yaw
+/// and pitched with it about its camera node, which sits `camera` (the
+/// node's rest position, model space) on the eye.
+pub fn view_model_matrix(eye: Vec3, yaw: f32, pitch: f32, camera: Vec3) -> Mat4 {
+    crate::ai::actor_matrix(eye, yaw, 1.0)
+        * Mat4::from_rotation_x(pitch)
+        * Mat4::from_translation(-camera)
 }
 
 /// The graph's hand type (`iRightHandType`, `iLeftHandType`) of a `WEAP`
@@ -96,14 +93,33 @@ pub fn hands(gear: Option<&Gear>, ranged: bool, spells: [bool; 2]) -> Hands {
     Hands { right, left }
 }
 
+/// The options the player's look is resolved with: the armor of `gear`
+/// worn (the record's outfit without gear), and the view.
+pub fn appearance_options(gear: Option<&Gear>, first_person: bool) -> AppearanceOptions {
+    AppearanceOptions {
+        worn: gear.map(|g| g.armor.iter().filter_map(|a| a.form).collect()),
+        first_person,
+    }
+}
+
 /// The player's look: its record's ([`World::actor_appearance`] of
 /// `Player` placed as `PlayerRef`) with the weapons of `gear` in place of
-/// the record's.
+/// the record's, and the armor it wears.
 pub fn player_appearance(world: &World<'_>, gear: Option<&Gear>) -> Option<Appearance> {
+    look(world, gear, false)
+}
+
+/// The first person view model of the player (see the module docs).
+pub fn first_person_appearance(world: &World<'_>, gear: Option<&Gear>) -> Option<Appearance> {
+    look(world, gear, true)
+}
+
+fn look(world: &World<'_>, gear: Option<&Gear>, first_person: bool) -> Option<Appearance> {
     let mut a = world
-        .actor_appearance(
+        .actor_appearance_with(
             GlobalFormId::new(0, PLAYER_BASE),
             GlobalFormId::new(0, PLAYER_REF),
+            &appearance_options(gear, first_person),
         )
         .ok()?;
     if let Some(g) = gear {
@@ -130,6 +146,7 @@ fn no_ammo() -> EquippedAmmo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sky_render::FlyCamera;
     use sky_world::actors::{EquippedWeapon, WeaponInfo, WornArmor};
 
     fn weapon(animation_type: u8) -> EquippedWeapon {
@@ -143,22 +160,44 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_sits_behind_and_over_the_shoulder() {
-        let eye = FlyCamera {
-            position: Vec3::new(0.0, 0.0, 120.0),
-            yaw: 0.0,
-            pitch: 0.0,
-            ..FlyCamera::default()
+    fn the_view_model_s_camera_node_sits_on_the_eye_and_pitches_with_it() {
+        let eye = Vec3::new(100.0, 50.0, 120.0);
+        let cam = Vec3::new(0.0, 5.0, 115.0);
+        for (yaw, pitch) in [(0.0, 0.0), (1.0, 0.4), (-2.0, -0.9)] {
+            let m = view_model_matrix(eye, yaw, pitch, cam);
+            assert!(m.transform_point3(cam).distance(eye) < 1e-3);
+            // The model's forward (+y) is the eye's.
+            let f = m.transform_vector3(Vec3::Y).normalize();
+            let want = FlyCamera {
+                yaw,
+                pitch,
+                ..FlyCamera::default()
+            }
+            .forward();
+            assert!(f.distance(want) < 1e-4, "{yaw} {pitch}: {f} {want}");
+        }
+    }
+
+    #[test]
+    fn the_player_wears_its_gear_s_armor() {
+        let gear = Gear {
+            armor: vec![
+                WornArmor {
+                    form: Some(GlobalFormId(0x12E49)),
+                    ..Default::default()
+                },
+                WornArmor::default(),
+            ],
+            ..Default::default()
         };
-        let c = third_person_camera(&eye, Vec3::ZERO);
+        let o = appearance_options(Some(&gear), true);
+        assert_eq!(o.worn, Some(vec![GlobalFormId(0x12E49)]));
+        assert!(o.first_person);
         assert_eq!(
-            c.position,
-            Vec3::new(-CAMERA_DISTANCE, -CAMERA_SIDE, PIVOT_HEIGHT)
+            appearance_options(None, false).worn,
+            None,
+            "the record's outfit"
         );
-        assert_eq!((c.yaw, c.pitch), (eye.yaw, eye.pitch));
-        // Looking down, it rises behind.
-        let down = FlyCamera { pitch: -0.5, ..eye };
-        assert!(third_person_camera(&down, Vec3::ZERO).position.z > PIVOT_HEIGHT);
     }
 
     #[test]
