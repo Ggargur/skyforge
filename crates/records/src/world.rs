@@ -358,7 +358,7 @@ pub const RAGDOLL_BONE_SIZE: usize = 28;
 
 /// Decodes an `XRGD`: whole entries only.
 pub fn decode_ragdoll(d: &[u8]) -> std::result::Result<Vec<RagdollBone>, ErrorKind> {
-    if d.len() % RAGDOLL_BONE_SIZE != 0 {
+    if !d.len().is_multiple_of(RAGDOLL_BONE_SIZE) {
         return Err(ErrorKind::BadSize {
             allowed: &[RAGDOLL_BONE_SIZE],
             actual: d.len(),

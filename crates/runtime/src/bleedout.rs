@@ -5,7 +5,7 @@
 //! # Model (CK wiki `Actor.psc`, `ActorBase.psc`, UESP "Skyrim:Essential")
 //!
 //! - **Going down.** Health at 0 that would kill an actor the `Kill` path
-//!   spares ([`State::kill`](crate::state::State)) puts it down, health
+//!   spares (`Kill` on an essential or protected actor) puts it down, health
 //!   held at 0; so does a script's `Kill` on it. Its scripts get
 //!   `OnEnterBleedout`, its graph `bleedOutStart`, and it leaves combat.
 //! - **Recovering.** Down, it regains [`BleedoutRules::recover_rate`]
