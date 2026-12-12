@@ -290,23 +290,106 @@ Not done: moons, lightning and aurora (#32); weather sounds (#98).
 
 **How it is shaded**
 
-The water pass runs after the opaque pass with the depth buffer bound
-read-only.
+When water shows, the opaque pass draws into a scene texture; the water
+pass copies it into the target and draws the water over it, with the depth
+buffer bound read-only. The `WATR` fields' meanings come from the Creation
+Kit wiki's `WaterType` page; how the original combines them is not public,
+so the maths (in `sky_render::water`) is a reading of those descriptions.
 
-- Fog by the length of the view ray under water, between the `WATR` fog near
-  and far distances, capped at the fog amount. Shallow water shows its bed;
-  deep water reaches the body colour.
-- Three scrolling noise-normal layers from the `WATR` wind directions, speeds
-  and UV scales.
-- Fresnel between the body colour and the sky's time-of-day colours, tinted
-  by the reflection colour.
-- Sun specular.
-- Reflections and specular fade in over the first 8 units from the shore.
+- **Fog.** By the length of the view ray under water, between the `WATR`
+  fog near and far distances, capped at the fog amount. Shallow water shows
+  its bed; deep water reaches the body colour (shallow to deep by depth).
+- **Ripples.** Three scrolling noise-normal layers, each with its own
+  `WATR` noise texture (`NNAM`, or `NAM2..NAM4`), wind direction, speed,
+  UV scale and amplitude.
+- **Refraction.** What lies under the surface is read from the scene
+  texture at a pixel moved by the ripples, scaled by the refraction
+  magnitude (9 for creeks, 40 for rivers and lakes) and shrinking with
+  distance. Where the moved pixel shows something above the water, the
+  unmoved one is used, so banks and legs do not leak into it.
+- **Reflection.** A screen-space reflection of the scene toward the view
+  ray mirrored about the ripples (scaled by the reflection magnitude),
+  falling back to the sky's time-of-day colours where the ray leaves the
+  screen or finds nothing; indoors the fallback is the reflection colour.
+  The reflectivity blends from the solid reflection colour to that
+  rendered reflection, as the CK wiki describes it. Schlick fresnel with
+  the fresnel amount as the reflectance at normal incidence.
+- **Depth properties** (reflections, refraction, normals, specular): the
+  share of each effect left at the shore line, full from the far fog plane
+  down. Unverified: the CK wiki names the fields but does not describe
+  them.
+- **Weather.** The weather's water multiplier (`WTHR` `NAM0` slot 14, by
+  time of day, blended through transitions) multiplies the shallow, deep
+  and reflection colours: SkyrimClear's is (175, 237, 214) by day and
+  (31, 63, 75) at night. A weather without the slot leaves them white.
+- Sun specular; reflections and specular fade in over the first 8 units
+  from the shore.
 
 The `WATR` `DNAM` layout follows xEdit's definition (`sky_records::water`).
 
-Not done: screen-space reflections, refraction and the weather water
-multiplier (#35). Known issues: #110, #115, #116.
+The original renders its reflections from a mirrored camera into a
+texture (the `bReflect*` ini settings pick what it holds); screen-space
+reflections cannot show what is off screen or hidden, so banks close to
+the camera reflect the sky instead.
+
+Screenshots before and after (`--test water renders_water_and_terrain_views`,
+`WEATHERS=SkyrimClear,SkyrimOvercastRain,SkyrimFog`, `HOUR=21` for night),
+checked by eye: the Riverwood bridge's arches now show in the river under
+them and the stones of the bed waver through the surface; the White River
+by the bridge east of Whiterun shows its bank and bed through clear,
+green-tinted water where the sky colour lay before; Lake Ilinalta turns
+grey under rain and fog and dark blue at night. What still differs from
+the original, as remembered rather than compared: its reflections are
+crisper and reach objects off screen, its rivers are bluer by day, and the
+under-water view, sun sparkle, foam and the related waters (`GNAM`
+daytime, nighttime, underwater) are missing (#204).
+
+Known issues: #110, #115, #116.
+
+## Landscape skirts and decals
+
+Landscape meshes are textured with the landscape's own textures
+(`FieldGrass01`, `Dirt02`, `TundraRocks01`) so they meet the land without
+a seam where the land is painted the same. Two kinds of shapes do this:
+
+- **Skirts** (`RockPileM01Tundra:2`, `TundraStreamBend01:0`, the
+  `Dirt02` layer of `rockcliff08.nif`; 127 shapes under
+  `meshes/landscape`): `Vertex_Alpha` and `Vertex_Colors` but no
+  `NiAlphaProperty`. They draw opaque: their vertex alpha does nothing.
+- **Skirt decals** (`TundraRockDecal`, `DirtDecal`, `RocksDecal`):
+  `Decal | Dynamic_Decal | Vertex_Alpha` with an `NiAlphaProperty` that
+  tests (0x12EC, `Greater` than a threshold of 25 to 85) and does not
+  blend. They are alpha-tested on texture alpha times vertex alpha, with a
+  depth bias and no depth write, so their edges are cut, not faded. The
+  distant-coverage alpha raise of foliage (see
+  [Materials](#materials)) does not apply to decals: their alpha is a mask
+  and keeps its threshold at any distance.
+
+Why skirts draw opaque (#111). nif.xml describes `Vertex_Alpha` only as
+"enables using alpha component of vertex colors", and every public
+modding source that sets up blending skirts adds an alpha property for it:
+the Beyond Skyrim wiki's "Hiding Texture Seams with Blended Decals" adds
+an `NiAlphaProperty` with blending on and testing off to the decal shape,
+and its NetImmerse format page says transparency "is enabled for each
+NiTriShape by adding a NiAlphaProperty node". Tools and shader
+mods that exist to soften these joins describe the base game as cutting
+hard lines: Community Shaders' Terrain Blending (and its ENB port, which
+"stops decals leaving a sharp seam against the terrain"), and patchers
+that switch landscape decals from alpha testing to blending. The data
+agrees that the skirts' alpha is not an opacity: it is only ever {0, 107,
+127, 140, 255}, and the same values sit on shapes without `Vertex_Alpha`
+(the `MountainSlab02` layer of `rockpilem01tundra.nif`,
+`TundraStreamBend01:10`). Not compared against an in-game capture.
+
+So where the land under a skirt is painted differently, the skirt's edge
+shows, as in the original. The pale patches of #114 were wrong textures,
+not missing blending. Placed decals (`TXST` references) are #187.
+
+Screenshots (`renders_water_and_terrain_views`): the `RockPileM01Tundra`
+skirt at (16771, -11943) disappears into the tundra grass; the road at
+(14802, -13257) meets the land along its `Dirt02` edge; at the stream bend
+in cell (3, -2) the pale `RiverbedEdge` decals along the banks end in
+cut edges.
 
 ## Distant LOD
 
@@ -437,12 +520,15 @@ four to eight times the memory of the compressed texture.
 cards toward the test threshold, so trees, plants and grass thinned out
 and vanished with distance. The lighting and grass shaders raise the alpha
 of a minified texture by `1 + mip × 0.25` before the test, as the tree LOD
-shader already did. Unverified: the factor was set by eye.
+shader already did. Decals (`Decal`, `Dynamic_Decal`) are left
+out: their alpha is a mask whose threshold is the decal's edge, and
+raising it would move that edge outward with distance. Unverified: the factor was set by eye.
 
 ## Not done in the renderer
 
 Multilayer parallax and the eye type's reflection centres (#194);
-screen-space refraction (#40); effect shaders and particles (hidden by
+screen-space refraction of shapes (#40; water refracts, see
+[Water](#water)); effect shaders and particles (hidden by
 default; `--draw-effects` shows them as plain geometry).
 
 ## Tests
