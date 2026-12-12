@@ -53,7 +53,9 @@ whether the player may carry it.
 A container's `CNTO` and an NPC's inventory and outfit name items or leveled
 lists (`LVLI`). A list is resolved when the container is first filled:
 
-- entries at or below the level (the player's for containers);
+- entries at or below the level: the level of the container's or NPC's
+  encounter zone, or the player's outside any, kept from the first fill
+  (see [Progression](progression.md#leveled-things));
 - "use all" takes every one, else one is rolled;
 - "each item" rolls each count of an entry on its own;
 - chance none skips the list.
@@ -355,9 +357,9 @@ Section `BOOK` (version 1) holds the books the player has read.
 ## Not done
 
 - Barter follow-ups (#137): Fortify Barter effects, vendor hours and
-  radius (`VENV`), the Merchant perk (sell anything to anyone), Speech
-  experience raising the player's level, other skills' experience, and a
-  message when the player cannot afford an item.
+  radius (`VENV`), the Merchant perk (sell anything to anyone), and a
+  message when the player cannot afford an item. Skill experience and the
+  player's level are in [Progression](progression.md).
 - Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock
   core's turn, guards' crime alert, the player's level, sleeping NPCs.
 - Crafting menu follow-ups (#173): naming an enchanted item, the power

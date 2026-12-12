@@ -571,6 +571,18 @@ pub struct Gear {
     pub armor: Vec<WornArmor>,
 }
 
+/// Sneak experience for staying hidden near someone (UESP), and how
+/// near (45 feet) and how often.
+const HIDDEN_XP: f32 = 2.5;
+const SNEAK_XP_RADIUS: f32 = 45.0 * sky_runtime::magic::FEET;
+const SNEAK_XP_EVERY: f32 = 1.0;
+/// Block experience for a shield bash (UESP "Skyrim:Leveling").
+const BASH_XP: f32 = 5.0;
+/// Sneak experience for a melee sneak attack (UESP).
+const SNEAK_ATTACK_XP: f32 = 30.0;
+/// Sneak experience for a ranged sneak attack (UESP).
+const RANGED_SNEAK_ATTACK_XP: f32 = 2.5;
+
 /// Seconds between asking a graph again to start a draw it did not start.
 const NOCK_RETRY: f32 = 0.25;
 /// How often it is asked before the draw goes on without it.
@@ -1130,6 +1142,8 @@ struct Stealth {
     /// What the runtime was last told.
     told_sneaking: bool,
     told_blocking: bool,
+    /// Seconds hidden near someone towards the next Sneak experience.
+    hidden_for: f32,
 }
 
 /// The arrows in flight and stuck in the world.
@@ -1753,6 +1767,8 @@ impl Combat {
             self.stealth.ray_start % ids.len()
         };
         let mut starved = None;
+        // Someone near the sneaking player that does not see it.
+        let mut hidden_near = false;
         for k in 0..ids.len() {
             let id = ids[(start + k) % ids.len()];
             if rt.is_dead(id) || rt.is_disabled(id) {
@@ -1791,6 +1807,12 @@ impl Combat {
             fighter.sense_in -= dt;
             fighter.arrest_in -= dt;
             fighter.aim_in -= dt;
+            if self.stealth.sneaker.sneaking
+                && !fighter.detects_player
+                && (player - me.feet).length() < SNEAK_XP_RADIUS
+            {
+                hidden_near = true;
+            }
             // Its senses: what it notices of the player.
             if fighter.sense_in <= 0.0 {
                 let set = &self.config.detection;
@@ -2476,6 +2498,18 @@ impl Combat {
                     f.attack_event = event;
                 }
             }
+        }
+        // Sneak experience: hidden from someone near (UESP: 2.5 for
+        // becoming hidden within about 45 feet). TODO(unverified): earned
+        // once a second while it lasts.
+        if hidden_near && !rt.is_dead(player_id) {
+            self.stealth.hidden_for += dt;
+            while self.stealth.hidden_for >= SNEAK_XP_EVERY {
+                self.stealth.hidden_for -= SNEAK_XP_EVERY;
+                rt.advance_skill(player_id, "sneak", HIDDEN_XP);
+            }
+        } else {
+            self.stealth.hidden_for = 0.0;
         }
         // The meter: the most any of them notices.
         let set = &self.config.detection;
@@ -3760,6 +3794,7 @@ impl Combat {
         if sneak > 1.0 && outcome != HitOutcome::Ignored {
             rt.notify(format!("Sneak attack for {sneak:.1}X damage"));
         }
+        self.skill_experience(rt, &s, raw, block, sneak, outcome);
         if s.attacker == player && s.target != player {
             self.player_crime(rt, s.target, hostile, outcome, sneak <= 1.0);
         }
@@ -3774,6 +3809,78 @@ impl Combat {
             }
         }
         blow
+    }
+
+    /// The skill experience a blow gives the player (UESP
+    /// "Skyrim:Leveling"; `docs/progression.md`): its weapon's skill the
+    /// weapon's base damage (not what it dealt: perks, tempering and power
+    /// attacks add nothing); Block 5 for a bash, and the raw damage it
+    /// blocked; Sneak 30 for a melee sneak attack, 2.5 for a ranged one;
+    /// the armor skills the raw damage it took past its block, shared by
+    /// the light and heavy pieces it wears. TODO(unverified): the share
+    /// between light and heavy pieces, and that the armor learns from
+    /// what the block let through.
+    fn skill_experience(
+        &self,
+        rt: &mut Runtime,
+        s: &Strike,
+        raw: f32,
+        block: f32,
+        sneak: f32,
+        outcome: HitOutcome,
+    ) {
+        let player = rt.player();
+        if outcome == HitOutcome::Ignored || s.attacker == s.target {
+            return;
+        }
+        if s.attacker == player {
+            match s.kind {
+                BlowKind::Melee | BlowKind::Shot => {
+                    let weapon = self.gear.get(&player).and_then(|g| {
+                        [g.weapon.as_ref(), g.left.as_ref(), g.ranged.as_ref()]
+                            .into_iter()
+                            .flatten()
+                            .find(|w| Some(w.form) == s.source)
+                    });
+                    if let Some(w) = weapon
+                        && let Some(skill) = NAMES.get(w.info.skill as usize)
+                    {
+                        rt.advance_skill(player, skill, f32::from(w.info.damage));
+                    }
+                    if sneak > 1.0 {
+                        let base = if s.kind == BlowKind::Melee {
+                            SNEAK_ATTACK_XP
+                        } else {
+                            RANGED_SNEAK_ATTACK_XP
+                        };
+                        rt.advance_skill(player, "sneak", base);
+                    }
+                }
+                BlowKind::Bash => {
+                    rt.advance_skill(player, "block", BASH_XP);
+                }
+                BlowKind::Spell => {}
+            }
+        } else if s.target == player && s.kind != BlowKind::Spell {
+            if block > 0.0 {
+                rt.advance_skill(player, "block", raw * block);
+            }
+            let taken = raw * (1.0 - block);
+            let Some(g) = self.gear.get(&player) else {
+                return;
+            };
+            let light = g.armor.iter().filter(|a| a.armor_type == 0).count() as f32;
+            let heavy = g.armor.iter().filter(|a| a.armor_type == 1).count() as f32;
+            let worn = light + heavy;
+            if worn > 0.0 && taken > 0.0 {
+                if light > 0.0 {
+                    rt.advance_skill(player, "lightarmor", taken * light / worn);
+                }
+                if heavy > 0.0 {
+                    rt.advance_skill(player, "heavyarmor", taken * heavy / worn);
+                }
+            }
+        }
     }
 
     /// The player hurt `victim` (a blow, a spell): an assault unless the

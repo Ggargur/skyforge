@@ -24,9 +24,11 @@ use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
 use crate::hud::{Hud, HudState};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
+use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
 use crate::lockpicking_menu::{LockpickingEvent, LockpickingMenu};
 use crate::menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiKey, UiMouse};
 use crate::message_box::{MessageAnswer, MessageBox};
+use crate::stats_menu::{StatsEvent, StatsMenu};
 use crate::{UiAssets, UiError};
 
 const HUD: &str = "interface/hudmenu.swf";
@@ -39,6 +41,8 @@ const LOCKPICKING: &str = "interface/lockpickingmenu.swf";
 const BOOK_BAR: &str = "interface/bookmenu.swf";
 const BOOK_PAGES: &str = "interface/book.swf";
 const CRAFTING: &str = crate::crafting_menu::PATH;
+const STATS: &str = crate::stats_menu::PATH;
+const LEVEL_UP: &str = crate::level_up_menu::PATH;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The item menus, in the order they are looked at.
@@ -159,6 +163,24 @@ impl Swap for LockpickingMenu {
     }
 }
 
+impl Swap for StatsMenu {
+    fn menu(&self) -> &Menu {
+        StatsMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
+impl Swap for LevelUpMenu {
+    fn menu(&self) -> &Menu {
+        LevelUpMenu::menu(self)
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
+
 impl Swap for BookMenu {
     fn menu(&self) -> &Menu {
         BookMenu::menu(self)
@@ -200,6 +222,8 @@ pub struct UiLayer {
     lockpicking: Option<Slot<LockpickingMenu>>,
     book: Option<Slot<BookMenu>>,
     crafting: Option<Slot<CraftingMenu>>,
+    stats: Option<Slot<StatsMenu>>,
+    level_up: Option<Slot<LevelUpMenu>>,
     /// The pages of the book being read (a movie per book).
     pages: Option<(BookPages, Option<UiTexture>)>,
     gpu: Option<(UiGpu, UiCompositor)>,
@@ -233,6 +257,8 @@ impl UiLayer {
             lockpicking: None,
             book: None,
             crafting: None,
+            stats: None,
+            level_up: None,
             pages: None,
             gpu,
             times: Default::default(),
@@ -290,6 +316,18 @@ impl UiLayer {
             origin,
             warned: false,
         });
+        layer.stats = layer.open(STATS).map(|(menu, texture, origin)| Slot {
+            item: StatsMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
+        layer.level_up = layer.open(LEVEL_UP).map(|(menu, texture, origin)| Slot {
+            item: LevelUpMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+        });
         layer
     }
 
@@ -307,6 +345,38 @@ impl UiLayer {
     pub fn take_crafting_events(&mut self) -> Vec<CraftingEvent> {
         self.crafting()
             .map(CraftingMenu::take_events)
+            .unwrap_or_default()
+    }
+
+    /// The skills menu, when it loaded.
+    pub fn stats(&mut self) -> Option<&mut StatsMenu> {
+        self.stats.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the skills menu is up.
+    pub fn stats_open(&self) -> bool {
+        self.stats.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// What the player did in the skills menu since the last take.
+    pub fn take_stats_events(&mut self) -> Vec<StatsEvent> {
+        self.stats().map(StatsMenu::take_events).unwrap_or_default()
+    }
+
+    /// The level-up menu, when it loaded.
+    pub fn level_up(&mut self) -> Option<&mut LevelUpMenu> {
+        self.level_up.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the level-up menu is up.
+    pub fn level_up_open(&self) -> bool {
+        self.level_up.as_ref().is_some_and(|s| s.item.is_open())
+    }
+
+    /// The attributes chosen in the level-up menu since the last take.
+    pub fn take_level_up_choices(&mut self) -> Vec<LevelUpChoice> {
+        self.level_up()
+            .map(LevelUpMenu::take_choices)
             .unwrap_or_default()
     }
 
@@ -517,6 +587,8 @@ impl UiLayer {
             status(LOCKPICKING, &self.lockpicking),
             status(CRAFTING, &self.crafting),
             status(BOOK_BAR, &self.book),
+            status(STATS, &self.stats),
+            status(LEVEL_UP, &self.level_up),
         ]
         .into_iter()
         .flatten()
@@ -531,6 +603,8 @@ impl UiLayer {
             || self.lockpicking_open()
             || self.book_open()
             || self.crafting_open()
+            || self.stats_open()
+            || self.level_up_open()
     }
 
     /// Whether [`UiLayer::render`] draws the HUD: not while the
@@ -538,13 +612,27 @@ impl UiLayer {
     /// drawn in its crafting mode ([`Hud::mode`]) over the crafting menu,
     /// so what crafting tells the player shows.
     pub fn hud_drawn(&self) -> bool {
-        self.hud.is_some() && !self.lockpicking_open() && !self.book_open()
+        self.hud.is_some()
+            && !self.lockpicking_open()
+            && !self.book_open()
+            && !self.stats_open()
+            && !self.level_up_open()
     }
 
     /// `Debug.Notification` (logged without a HUD).
     pub fn notify(&mut self, text: &str) {
         match self.hud() {
             Some(h) => h.notify(text),
+            None => eprintln!("notification: {text}"),
+        }
+    }
+
+    /// The "Skill increased" notification with the player's level meter
+    /// going from `start` to `end` ([`Hud::skill_increased`]; logged
+    /// without a HUD).
+    pub fn skill_increased(&mut self, text: &str, level: u16, start: f32, end: f32) {
+        match self.hud() {
+            Some(h) => h.skill_increased(text, level, start, end),
             None => eprintln!("notification: {text}"),
         }
     }
@@ -571,6 +659,14 @@ impl UiLayer {
     pub fn key(&mut self, key: UiKey, down: bool) {
         if self.message_open() {
             if let Some(m) = self.message_box() {
+                m.key(key, down);
+            }
+        } else if self.level_up_open() {
+            if let Some(l) = self.level_up() {
+                l.key(key, down);
+            }
+        } else if self.stats_open() {
+            if let Some(m) = self.stats() {
                 m.key(key, down);
             }
         } else if self.book_open() {
@@ -602,6 +698,14 @@ impl UiLayer {
         if self.message_open() {
             if let Some(b) = self.message_box() {
                 b.mouse(m);
+            }
+        } else if self.level_up_open() {
+            if let Some(l) = self.level_up() {
+                l.mouse(m);
+            }
+        } else if self.stats_open() {
+            if let Some(s) = self.stats() {
+                s.mouse(m);
             }
         } else if self.crafting_open() {
             if let Some(c) = self.crafting() {
@@ -642,6 +746,12 @@ impl UiLayer {
         if let Some(c) = self.crafting() {
             c.menu_mut().resize(width, height);
         }
+        if let Some(s) = self.stats() {
+            s.menu_mut().resize(width, height);
+        }
+        if let Some(l) = self.level_up() {
+            l.menu_mut().resize(width, height);
+        }
     }
 
     /// Advances the menus by `dt` with the game's `state`.
@@ -680,6 +790,12 @@ impl UiLayer {
         if let Some(c) = self.crafting() {
             c.update(dt);
         }
+        if let Some(s) = self.stats() {
+            s.update(dt);
+        }
+        if let Some(l) = self.level_up() {
+            l.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -707,6 +823,14 @@ impl UiLayer {
         if let Some(b) = self.book.as_mut() {
             b.item.render();
         }
+        let skills = self.stats_open();
+        let leveling = self.level_up_open();
+        if let Some(s) = self.stats() {
+            s.render();
+        }
+        if let Some(l) = self.level_up() {
+            l.render();
+        }
         let open = self.message_open();
         let talking = self.dialogue_open();
         let items = self.open_item_menu().filter(|_| !reading);
@@ -729,6 +853,8 @@ impl UiLayer {
                 reading,
                 items: items.is_some(),
                 talking,
+                skills,
+                leveling,
                 message: open,
             };
             let menus: Vec<&UiTexture> = composite_order(shown)
@@ -744,6 +870,8 @@ impl UiLayer {
                         .and_then(|k| self.item_slot(k))
                         .and_then(|s| s.texture.as_ref()),
                     Drawn::Dialogue => self.dialogue.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Stats => self.stats.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::LevelUp => self.level_up.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
@@ -892,6 +1020,12 @@ impl UiLayer {
         let mut book = self.book.take();
         self.swap_if_stopped(&mut book, BOOK_BAR);
         self.book = book;
+        let mut stats = self.stats.take();
+        self.swap_if_stopped(&mut stats, STATS);
+        self.stats = stats;
+        let mut level_up = self.level_up.take();
+        self.swap_if_stopped(&mut level_up, LEVEL_UP);
+        self.level_up = level_up;
     }
 
     /// [`UiLayer::check_overruns`] for one slot (taken out of the layer):
@@ -963,6 +1097,8 @@ enum Drawn {
     Book,
     Item,
     Dialogue,
+    Stats,
+    LevelUp,
     Message,
 }
 
@@ -977,6 +1113,10 @@ struct Shown {
     /// An item menu is up (and not hidden by the book read from it).
     items: bool,
     talking: bool,
+    /// The skills menu.
+    skills: bool,
+    /// The level-up menu.
+    leveling: bool,
     message: bool,
 }
 
@@ -985,7 +1125,8 @@ struct Shown {
 /// (in that priority) over the HUD, except that under the crafting menu
 /// the HUD, in its inventory mode, shows only the notifications and quest
 /// updates and goes over the menu, so what crafting tells the player is
-/// not hidden by it. An item menu hides the dialogue menu; the message
+/// not hidden by it. An item menu hides the dialogue menu; the skills
+/// menu and the level-up menu (over it) come next; the message
 /// box is on top.
 fn composite_order(s: Shown) -> Vec<Drawn> {
     let mut order = Vec::new();
@@ -1008,6 +1149,12 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.talking && !s.items && !s.reading {
         order.push(Drawn::Dialogue);
+    }
+    if s.skills {
+        order.push(Drawn::Stats);
+    }
+    if s.leveling {
+        order.push(Drawn::LevelUp);
     }
     if s.message {
         order.push(Drawn::Message);
@@ -1117,6 +1264,17 @@ mod tests {
             ..Shown::default()
         };
         assert_eq!(composite_order(picking), [Drawn::Lockpicking]);
+        let leveling = Shown {
+            hud: false,
+            skills: true,
+            leveling: true,
+            message: true,
+            ..Shown::default()
+        };
+        assert_eq!(
+            composite_order(leveling),
+            [Drawn::Stats, Drawn::LevelUp, Drawn::Message]
+        );
         let reading = Shown {
             reading: true,
             talking: true,

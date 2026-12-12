@@ -30,8 +30,6 @@ const ACBS_UNIQUE: u32 = 0x20;
 const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
 const RACE_CHILD: u32 = 0x4;
-/// The player's level until leveling exists.
-const PLAYER_LEVEL: i64 = 1;
 /// Spells and perks an actor can gain at runtime, and form list entries,
 /// at most; further additions are ignored.
 pub const MAX_ENTRIES: usize = 65_536;
@@ -438,11 +436,15 @@ impl State {
 
     // ------------------------------------------------------ level, flags
 
-    /// `GetLevel`: the base's `ACBS` level; for a base that scales with the
-    /// player, the multiplier times the player's level (truncated), raised
-    /// to the base's minimum and capped at its maximum when it has one; 1
-    /// without `ACBS`.
+    /// `GetLevel`: the player's level ([`crate::progression`]); for
+    /// another actor the base's `ACBS` level, or for a base that scales
+    /// with the player the multiplier times the level it was leveled at
+    /// ([`State::leveled_at`], truncated), raised to the base's minimum
+    /// and capped at its maximum when it has one; 1 without `ACBS`.
     pub fn actor_level(&mut self, actor: GlobalFormId) -> Option<i32> {
+        if actor == self.player {
+            return Some(i32::from(self.player_level()));
+        }
         let base = self.actor_base(actor)?;
         let Some(a) = self.npc_info(base).acbs else {
             return Some(1);
@@ -450,12 +452,24 @@ impl State {
         if a.flags & ACBS_PC_LEVEL_MULT == 0 {
             return Some(i32::from(a.level));
         }
-        let scaled = (PLAYER_LEVEL * i64::from(a.level) / 1000) as i32;
+        let at = i64::from(self.leveled_at(actor));
+        let scaled = (at * i64::from(a.level) / 1000) as i32;
         let mut level = scaled.max(i32::from(a.calc_min_level));
         if a.calc_max_level > 0 {
             level = level.min(i32::from(a.calc_max_level));
         }
         Some(level.max(1))
+    }
+
+    /// The level `actor` is leveled at: the player's own, another's kept
+    /// from the first time it was leveled (its encounter zone's level,
+    /// else the player's; see [`sky_world::leveling`]).
+    pub fn leveled_at(&mut self, actor: GlobalFormId) -> u16 {
+        if actor == self.player {
+            self.player_level()
+        } else {
+            self.world.reference_level(actor)
+        }
     }
 
     /// `IsGhost`: the base's `ACBS` ghost flag.

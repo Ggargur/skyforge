@@ -704,6 +704,72 @@ fn hostile_barter_is_refused() {
     }
 }
 
+/// A hostile `PROG`: a level of 0 or past the cap, experience that is
+/// not a number or below 0, and more perk points than there can be are
+/// refused.
+#[test]
+fn hostile_progression_is_refused() {
+    use sky_runtime::progression::{MAX_LEVEL, MAX_PERK_POINTS, ProgressionSnapshot};
+    let order = world();
+    let with = |p: ProgressionSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.progression = p;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let mut fine = ProgressionSnapshot {
+        level: 7,
+        xp: 12.5,
+        perk_points: 2,
+        ..Default::default()
+    };
+    fine.locks.zones.insert(gid(LEVER), 9);
+    fine.locks.references.insert(gid(LEVER), 6);
+    assert_eq!(
+        with(fine.clone()).expect("fine").0.runtime.progression,
+        fine
+    );
+    for (what, bad) in [
+        (
+            "level 0",
+            ProgressionSnapshot {
+                level: 0,
+                ..fine.clone()
+            },
+        ),
+        (
+            "past the last level",
+            ProgressionSnapshot {
+                level: MAX_LEVEL + 1,
+                ..fine.clone()
+            },
+        ),
+        (
+            "experience of no number",
+            ProgressionSnapshot {
+                xp: f32::NAN,
+                ..fine.clone()
+            },
+        ),
+        (
+            "negative experience",
+            ProgressionSnapshot {
+                xp: -1.0,
+                ..fine.clone()
+            },
+        ),
+        (
+            "too many perk points",
+            ProgressionSnapshot {
+                perk_points: MAX_PERK_POINTS + 1,
+                ..fine.clone()
+            },
+        ),
+    ] {
+        assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{what}");
+    }
+}
+
 /// A hostile `THIF`: a pick past whole or of no number, a day that is
 /// not a number, a lock or a victim twice are refused.
 #[test]

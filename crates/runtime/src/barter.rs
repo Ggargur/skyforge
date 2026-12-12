@@ -32,6 +32,12 @@
 //! `round(value × sell)` each, as the barter menu shows them. TODO: the
 //! Fortify Barter effects are not applied.
 //!
+//! Only the player's Speech counts: the vendor's own skills do not
+//! (UESP "Skyrim:Speech": the base rate is "based solely on your Speech
+//! skill", unlike Oblivion's Mercantile). A vendor's level and skills
+//! are its record's, leveled like any actor's ([`sky_world::leveling`]),
+//! but they do not move its prices.
+//!
 //! # Trades
 //!
 //! Buying moves the items from the chest to the player and the price in
@@ -51,12 +57,8 @@
 //! # Speech
 //!
 //! A trade gives the player Speech experience: base XP the items' base
-//! value (UESP: Speech uses the base value, not the price), times the
-//! skill's `Skill Use Mult`, plus its `Skill Use Offset` (`AVIF` `AVSK`).
-//! The skill goes up when the experience reaches `Skill Improve Mult ×
-//! level^fSkillUseCurve + Skill Improve Offset`, the rest carried over,
-//! up to 100. TODO(unverified): the base XP per trade; the player's level
-//! does not follow its skills yet (#156).
+//! value (UESP: Speech uses the base value, not the price), learned as
+//! [`crate::progression`] says. TODO(unverified): the base XP per trade.
 //!
 //! # Bounds
 //!
@@ -70,7 +72,6 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_records::social::FACT_VENDOR;
 use sky_records::{Fact, RecordView};
-use sky_world::settings::SkillLearning;
 
 use crate::natives::lock;
 use crate::runtime::Runtime;
@@ -80,10 +81,7 @@ use crate::state::State;
 pub const MAX_REQUESTS: usize = 16;
 /// Chests whose fill time is kept, at most.
 pub const MAX_RESTOCKS: usize = 4096;
-/// Skill increases from one award of experience, at most.
-pub const MAX_SKILL_UPS: u32 = 100;
-/// The highest a skill goes by use.
-pub const MAX_SKILL: f32 = 100.0;
+pub use crate::progression::{MAX_SKILL, MAX_SKILL_UPS, SkillUp};
 /// Speech's actor value name.
 pub const SPEECH: &str = "speechcraft";
 /// The cheapest a vendor sells: this × the value.
@@ -158,8 +156,6 @@ pub struct BarterSettings {
     pub barter_min: f32,
     pub barter_max: f32,
     pub days_to_respawn: f32,
-    pub skill_use_curve: f32,
-    pub speech: SkillLearning,
 }
 
 impl Default for BarterSettings {
@@ -169,13 +165,6 @@ impl Default for BarterSettings {
             barter_min: 2.0,
             barter_max: 3.3,
             days_to_respawn: 2.0,
-            skill_use_curve: 1.95,
-            speech: SkillLearning {
-                use_mult: 0.36,
-                use_offset: 0.0,
-                improve_mult: 2.0,
-                improve_offset: 0.0,
-            },
         }
     }
 }
@@ -185,12 +174,7 @@ impl BarterSettings {
         let d = BarterSettings::default();
         let raw = sky_world::settings::raw_settings(
             world,
-            &[
-                "fBarterMin",
-                "fBarterMax",
-                "iDaysToRespawnVendor",
-                "fSkillUseCurve",
-            ],
+            &["fBarterMin", "fBarterMax", "iDaysToRespawnVendor"],
         );
         let float = |i: usize, d: f32| {
             raw[i]
@@ -198,29 +182,14 @@ impl BarterSettings {
                 .filter(|v| v.is_finite())
                 .unwrap_or(d)
         };
-        let speech = sky_world::settings::skill_learning(world, &["AVSpeechcraft", "Speechcraft"])
-            .into_iter()
-            .flatten()
-            .next()
-            .unwrap_or(d.speech);
         BarterSettings {
             barter_min: float(0, d.barter_min),
             barter_max: float(1, d.barter_max),
             days_to_respawn: raw[2]
                 .map(|b| i32::from_le_bytes(b) as f32)
                 .unwrap_or(d.days_to_respawn),
-            skill_use_curve: float(3, d.skill_use_curve),
-            speech,
         }
     }
-}
-
-/// A skill that went up.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SkillUp {
-    /// The actor value name (`speechcraft`).
-    pub skill: String,
-    pub level: u32,
 }
 
 /// Saved barter state ([`crate::RuntimeSnapshot::barter`]).
@@ -235,8 +204,6 @@ pub struct BarterSnapshot {
 #[derive(Debug, Default)]
 pub(crate) struct BarterData {
     settings: Option<BarterSettings>,
-    /// Learning values of the skills other than Speech, read once each.
-    learning: HashMap<String, Option<SkillLearning>>,
     factions: HashMap<GlobalFormId, Option<Arc<VendorFaction>>>,
     /// Game day each chest was last filled (saved).
     pub(crate) restocked: BTreeMap<GlobalFormId, f64>,
@@ -245,7 +212,7 @@ pub(crate) struct BarterData {
     /// `ShowBarterMenu` actors, for the game; not saved.
     requests: VecDeque<GlobalFormId>,
     /// For the HUD; not saved.
-    skill_ups: VecDeque<SkillUp>,
+    pub(crate) skill_ups: VecDeque<SkillUp>,
 }
 
 impl BarterData {
@@ -545,106 +512,6 @@ impl State {
         self.advance_skill(player, SPEECH, base_xp);
     }
 
-    /// Gives `actor` (only the player learns) experience in `skill` for
-    /// a use worth `base_xp`; returns how many levels it went up.
-    pub fn advance_skill(&mut self, actor: GlobalFormId, skill: &str, base_xp: f32) -> u32 {
-        if actor != self.player || !base_xp.is_finite() || base_xp <= 0.0 {
-            return 0;
-        }
-        let s = self.barter_settings();
-        let Some(learn) = self.skill_learning(skill) else {
-            return 0;
-        };
-        let gained = learn.use_mult * base_xp + learn.use_offset;
-        if !gained.is_finite() || gained <= 0.0 {
-            return 0;
-        }
-        let mut level = self.av_base(actor, skill).unwrap_or(15.0).max(0.0);
-        let xp = self.barter.skill_xp.entry(skill.to_string()).or_insert(0.0);
-        *xp = (*xp + gained).min(f32::MAX / 2.0);
-        let mut ups = 0;
-        while level < MAX_SKILL && ups < MAX_SKILL_UPS {
-            let need = learn.improve_mult * level.powf(s.skill_use_curve) + learn.improve_offset;
-            if !need.is_finite() || need <= 0.0 || *xp < need {
-                break;
-            }
-            *xp -= need;
-            level += 1.0;
-            ups += 1;
-        }
-        if level >= MAX_SKILL {
-            *xp = 0.0;
-        }
-        if ups > 0 {
-            self.av_set_base(actor, skill, level);
-            self.push_skill_up(SkillUp {
-                skill: skill.to_string(),
-                level: level as u32,
-            });
-        }
-        ups
-    }
-
-    /// Queues `up` for the game to announce ([`crate::Runtime::take_skill_ups`]).
-    pub(crate) fn push_skill_up(&mut self, up: SkillUp) {
-        if self.barter.skill_ups.len() >= MAX_REQUESTS {
-            self.barter.skill_ups.pop_front();
-        }
-        self.barter.skill_ups.push_back(up);
-    }
-
-    /// The learning values (`AVSK`) of `skill`: Speech, Lockpicking,
-    /// Pickpocket, Smithing, Alchemy and Enchanting so far (the defaults UESP lists where the load order
-    /// has none); None for the others.
-    fn skill_learning(&mut self, skill: &str) -> Option<SkillLearning> {
-        let (record, default) = match skill {
-            SPEECH => return Some(self.barter_settings().speech),
-            crate::lockpicking::LOCKPICKING => {
-                ("AVLockpicking", crate::lockpicking::LOCKPICKING_LEARNING)
-            }
-            crate::pickpocket::PICKPOCKET => {
-                ("AVPickpocket", crate::pickpocket::PICKPOCKET_LEARNING)
-            }
-            // UESP "Skyrim:Leveling": use 1, 0.75, 900; improve 0.25 + 300,
-            // 1.6 + 65, 1 + 170.
-            crate::crafting::SMITHING => ("AVSmithing", learning(1.0, 0.25, 300.0)),
-            crate::crafting::ALCHEMY => ("AVAlchemy", learning(0.75, 1.6, 65.0)),
-            crate::crafting::ENCHANTING => ("AVEnchanting", learning(900.0, 1.0, 170.0)),
-            _ => return None,
-        };
-        if let Some(l) = self.barter.learning.get(skill) {
-            return *l;
-        }
-        let read = sky_world::settings::skill_learning(&self.world, &[record])
-            .into_iter()
-            .flatten()
-            .next()
-            .unwrap_or(default);
-        self.barter.learning.insert(skill.to_string(), Some(read));
-        Some(read)
-    }
-
-    /// The player's experience towards `skill`'s next level.
-    pub fn skill_xp(&self, skill: &str) -> f32 {
-        self.barter.skill_xp.get(skill).copied().unwrap_or(0.0)
-    }
-
-    /// The player's share (0 to 1) of the way to `skill`'s next level
-    /// (the skill meters); 0 for a skill it does not learn by use yet.
-    pub fn skill_progress(&mut self, skill: &str) -> f32 {
-        let Some(learn) = self.skill_learning(skill) else {
-            return 0.0;
-        };
-        let s = self.barter_settings();
-        let player = self.player;
-        let level = self.av_base(player, skill).unwrap_or(15.0).max(0.0);
-        let need = learn.improve_mult * level.powf(s.skill_use_curve) + learn.improve_offset;
-        if level >= MAX_SKILL || !need.is_finite() || need <= 0.0 {
-            return 0.0;
-        }
-        (self.skill_xp(skill) / need).clamp(0.0, 1.0)
-    }
-
     /// `ShowBarterMenu` on `actor`: queued for the game.
     pub(crate) fn request_barter(&mut self, actor: GlobalFormId) {
         let q = &mut self.barter.requests;
@@ -734,40 +601,9 @@ impl Runtime {
         lock(&self.shared).sell_to(vendor, prices, form, count)
     }
 
-    /// Experience for the player in `skill`; how many levels it gained.
-    pub fn advance_skill(&mut self, actor: GlobalFormId, skill: &str, base_xp: f32) -> u32 {
-        lock(&self.shared).advance_skill(actor, skill, base_xp)
-    }
-
-    /// The player's experience towards `skill`'s next level.
-    pub fn skill_xp(&self, skill: &str) -> f32 {
-        lock(&self.shared).skill_xp(skill)
-    }
-
-    /// The player's share of the way to `skill`'s next level.
-    pub fn skill_progress(&self, skill: &str) -> f32 {
-        lock(&self.shared).skill_progress(skill)
-    }
-
     /// Actors scripts asked to trade with (`ShowBarterMenu`) since the
     /// last take, oldest first.
     pub fn take_barter_requests(&mut self) -> Vec<GlobalFormId> {
         lock(&self.shared).barter.requests.drain(..).collect()
-    }
-
-    /// Skills that went up since the last take ("Speech has increased to
-    /// 16").
-    pub fn take_skill_ups(&mut self) -> Vec<SkillUp> {
-        lock(&self.shared).barter.skill_ups.drain(..).collect()
-    }
-}
-
-/// `AVSK` values with no use offset.
-const fn learning(use_mult: f32, improve_mult: f32, improve_offset: f32) -> SkillLearning {
-    SkillLearning {
-        use_mult,
-        use_offset: 0.0,
-        improve_mult,
-        improve_offset,
     }
 }

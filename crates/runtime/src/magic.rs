@@ -123,8 +123,6 @@ pub const MAX_MAGIC_EVENTS: usize = 256;
 pub const EFFECT_OBJECT_GRACE: f64 = 30.0;
 /// Units in a foot: areas and cloak sizes are in feet.
 pub const FEET: f32 = 64.0 / 3.0;
-/// The player's level until leveling exists.
-const PLAYER_LEVEL: i32 = 1;
 
 /// Game settings magic follows (the vanilla values when the load order
 /// has none).
@@ -200,6 +198,9 @@ pub struct EffectDef {
     pub resist: Option<&'static str>,
     /// Its school's skill.
     pub skill: Option<&'static str>,
+    /// `DATA` skill usage mult: the share of the spell's cost its
+    /// school learns from.
+    pub skill_usage_mult: f32,
     /// The archetype's form: a cloak's spell, a summon's creature, a
     /// light.
     pub associated: Option<GlobalFormId>,
@@ -780,6 +781,11 @@ impl State {
                 },
                 resist: name_of(d.resist),
                 skill: name_of(d.skill),
+                skill_usage_mult: if d.skill_usage_mult.is_finite() {
+                    d.skill_usage_mult.max(0.0)
+                } else {
+                    0.0
+                },
                 associated: res(d.associated),
                 projectile: res(d.projectile),
                 explosion: res(d.explosion),
@@ -1375,11 +1381,7 @@ impl State {
 
     /// The level mind spells measure a target by.
     fn level_for_magic(&mut self, actor: GlobalFormId) -> i32 {
-        if actor == self.player {
-            PLAYER_LEVEL
-        } else {
-            self.actor_level(actor).unwrap_or(1)
-        }
+        self.actor_level(actor).unwrap_or(1)
     }
 
     /// An effect's magnitude and duration after the caster's perks on
@@ -1656,7 +1658,39 @@ impl State {
         if changed {
             self.recompute_temporary(c.target);
         }
+        if out.effects > 0 && !c.splash && !ability {
+            self.spell_experience(&c);
+        }
         out
+    }
+
+    /// The school's experience for the player's spell `c` that took
+    /// effect: its base cost (per second for a concentration spell, for
+    /// the seconds `c` covers) times its main effect's skill usage mult
+    /// (UESP "Skyrim:Leveling": the spell's base magicka cost, not what
+    /// the caster paid). Spells only: scrolls, staffs, potions and
+    /// enchantments teach nothing. TODO(unverified): that it is earned
+    /// per target reached (a splash reaching others gives none), and on
+    /// every school alike.
+    fn spell_experience(&mut self, c: &Cast<'_>) {
+        let player = self.player;
+        if c.caster != Some(player)
+            || c.item.kind != MagicKind::Spell
+            || c.item.spell_type != spell_type::SPELL
+            || c.item.staff
+        {
+            return;
+        }
+        let (Some(skill), Some(main)) = (c.item.skill(), c.item.main_effect()) else {
+            return;
+        };
+        let per = if c.item.concentration() {
+            c.seconds.unwrap_or(0.0).max(0.0)
+        } else {
+            1.0
+        };
+        let base = c.item.base_cost() * per * main.def.skill_usage_mult;
+        self.advance_skill(player, skill, base);
     }
 
     fn magic_event(&mut self, e: MagicEvent) {

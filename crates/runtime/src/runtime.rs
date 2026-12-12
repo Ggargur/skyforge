@@ -1242,6 +1242,11 @@ impl Runtime {
         lock(&self.shared).spell_projectile(id)
     }
 
+    /// `actor`'s race.
+    pub fn actor_race(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).actor_race(actor)
+    }
+
     /// The attacks of `actor`'s race (see
     /// [`sky_world::actors::RaceAttack`]).
     pub fn race_attacks(&self, actor: GlobalFormId) -> Vec<sky_world::actors::RaceAttack> {

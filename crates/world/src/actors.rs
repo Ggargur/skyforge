@@ -12,7 +12,8 @@
 //!   (followed until an NPC without the flag); "Use Inventory" likewise
 //!   gives the default outfit. A template may be a leveled list (`LVLN`).
 //! * **Leveled picks** (`LVLN`, and `LVLI` in outfits) are deterministic:
-//!   the eligible entries are those at or below [`PICK_LEVEL`] (all of
+//!   the eligible entries are those at or below the reference's level
+//!   ([`crate::leveling`]: its encounter zone's, else the player's; all of
 //!   them when "calculate from all levels" is set, else only the highest
 //!   such level; the lowest level when none qualifies), and the entry is
 //!   chosen by a hash of the placed reference's FormID, so a reference
@@ -102,7 +103,7 @@
 //!   a first person skeleton (`_1stperson`) is not animated by it.
 //!
 //! Unverified choices (not checked against the original): the leveled pick
-//! (the original rolls at random), [`PICK_LEVEL`], the fallback to the
+//! (the original rolls at random), the fallback to the
 //! lowest level when no entry is at or below it (the original may spawn
 //! nothing), ignoring `LVLD` chance none for leveled actors, the equip
 //! order (rating, value, outfit first; ties and multi-slot items are not
@@ -127,7 +128,8 @@ use sky_records::{
 use crate::index::World;
 use crate::scene::normalize_model_path;
 
-/// The level leveled lists are evaluated at: a new game's player level.
+/// The level leveled lists are evaluated at without a player: a new
+/// game's player level ([`ActorRecords::pick_level`]).
 pub const PICK_LEVEL: u16 = 1;
 
 /// Template chains longer than this are treated as broken (cycles).
@@ -457,6 +459,13 @@ pub trait ActorRecords {
     fn exists(&self, _path: &str) -> bool {
         true
     }
+
+    /// The level the leveled lists of the reference `seed` stands for
+    /// are picked at (see [`crate::leveling`]); [`PICK_LEVEL`] without a
+    /// way to know.
+    fn pick_level(&self, _seed: u64) -> u16 {
+        PICK_LEVEL
+    }
 }
 
 /// Where a part comes from.
@@ -624,20 +633,20 @@ pub(crate) fn mix(seed: u64) -> u64 {
 
 /// The entry a leveled list gives for `seed` (see the module docs);
 /// `None` when the list is empty.
-pub fn pick_leveled(list: &LeveledInfo, seed: u64) -> Option<GlobalFormId> {
+pub fn pick_leveled(list: &LeveledInfo, seed: u64, level: u16) -> Option<GlobalFormId> {
     let lowest = list.entries.iter().map(|e| e.0).min()?;
     let top = list
         .entries
         .iter()
         .map(|e| e.0)
-        .filter(|&l| l <= PICK_LEVEL)
+        .filter(|&l| l <= level)
         .max();
     let eligible: Vec<GlobalFormId> = list
         .entries
         .iter()
         .filter(|&&(l, _)| match top {
             None => l == lowest,
-            Some(_) if list.flags & LVL_FROM_ALL_LEVELS != 0 => l <= PICK_LEVEL,
+            Some(_) if list.flags & LVL_FROM_ALL_LEVELS != 0 => l <= level,
             Some(t) => l == t,
         })
         .map(|e| e.1)
@@ -653,11 +662,14 @@ fn npc_of(
     seed: u64,
 ) -> Result<(GlobalFormId, NpcInfo), AppearanceError> {
     let mut id = id;
+    let mut level = None;
     for _ in 0..MAX_CHAIN {
         match db.form(id) {
             Some(Form::Npc(n)) => return Ok((id, n)),
             Some(Form::LeveledNpc(l)) => {
-                id = pick_leveled(&l, seed ^ id.0).ok_or(AppearanceError::EmptyLeveled(id))?;
+                let level = *level.get_or_insert_with(|| db.pick_level(seed));
+                id = pick_leveled(&l, seed ^ id.0, level)
+                    .ok_or(AppearanceError::EmptyLeveled(id))?;
             }
             _ => return Err(AppearanceError::NotAnNpc(id)),
         }
@@ -691,7 +703,7 @@ pub fn template_source(
 /// The armors an outfit item stands for, in order: an armor itself; a
 /// leveled item that passes its chance none (rolled by `seed`) gives one
 /// entry picked by `seed`, or with "Use All" ([`LVL_USE_ALL`]) every entry
-/// at or below [`PICK_LEVEL`] (else the lowest level's), nested lists
+/// at or below the pick level (else the lowest level's), nested lists
 /// alike. TODO(unverified): the level filter of "Use All".
 fn armors_of(
     db: &impl ActorRecords,
@@ -731,13 +743,13 @@ pub(crate) fn items_of(
                 let Some(lowest) = l.entries.iter().map(|e| e.0).min() else {
                     return;
                 };
-                let cap = PICK_LEVEL.max(lowest);
+                let cap = db.pick_level(seed).max(lowest);
                 for &(level, entry) in &l.entries {
                     if level <= cap {
                         items_of(db, entry, seed, depth + 1, out);
                     }
                 }
-            } else if let Some(entry) = pick_leveled(&l, seed ^ id.0) {
+            } else if let Some(entry) = pick_leveled(&l, seed ^ id.0, db.pick_level(seed)) {
                 items_of(db, entry, seed, depth + 1, out);
             }
         }
@@ -1609,6 +1621,10 @@ impl ActorRecords for World<'_> {
 
     fn exists(&self, path: &str) -> bool {
         self.asset_probe.as_ref().is_none_or(|probe| probe(path))
+    }
+
+    fn pick_level(&self, seed: u64) -> u16 {
+        self.reference_level(GlobalFormId(seed))
     }
 }
 

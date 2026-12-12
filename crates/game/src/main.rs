@@ -365,6 +365,18 @@ struct Args {
     /// (for smoke runs).
     #[arg(long)]
     inventory_at: Option<u64>,
+    /// Open the skills menu at this presented frame (for smoke runs; with
+    /// `--player-xp`, the level-up menu comes up over it).
+    #[arg(long)]
+    skills_at: Option<u64>,
+    /// Give the player this much experience at the start (a level-up
+    /// waits once it reaches the next level's cost; for smoke runs).
+    #[arg(long)]
+    player_xp: Option<f32>,
+    /// Debug: start the player at this level (leveled lists and encounter
+    /// zones follow it).
+    #[arg(long)]
+    player_level: Option<u16>,
     /// Open the container menu on this reference (a chest or a body) once
     /// the scripts and menus are up: its form id in hex, as `--talk-to`
     /// (for smoke runs).
@@ -865,6 +877,14 @@ struct App {
     item_activation: Option<(GlobalFormId, DefaultAction)>,
     /// I was pressed: the inventory menu opens.
     inventory_request: bool,
+    /// The skills and level-up menus.
+    progression: sky_game::progression_menus::ProgressionMenus,
+    /// K was pressed: the skills menu opens.
+    skills_request: bool,
+    /// `--skills-at`, until done.
+    skills_at: Option<u64>,
+    /// `--player-xp` and `--player-level`, until given.
+    start_progression: Option<(Option<u16>, Option<f32>)>,
     /// `--inventory-at` and `--open-container`, until done.
     inventory_at: Option<u64>,
     /// Keys the smoke run presses in the menus: frame, key, down.
@@ -2591,6 +2611,7 @@ impl App {
         self.update_ui_messages();
         self.update_dialogue(dt);
         self.update_items();
+        self.update_progression();
         self.update_lockpicking(dt);
         self.update_crafting();
         self.update_books(dt);
@@ -3536,6 +3557,49 @@ impl App {
         }
     }
 
+    /// The skills and level-up menus: K or `--skills-at` opens them.
+    fn update_progression(&mut self) {
+        let frame = self.total_frames;
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            return;
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        if let Some((level, xp)) = self.start_progression.take() {
+            if let Some(l) = level {
+                rt.set_player_level(l);
+            }
+            if let Some(xp) = xp {
+                rt.add_player_xp(xp);
+            }
+            eprintln!(
+                "progression: level {}, {:.0} xp ({:.0}% of the next level)",
+                rt.player_level(),
+                rt.player_xp(),
+                rt.level_meter() * 100.0
+            );
+        }
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
+        let mut cx = sky_game::progression_menus::ProgressionContext {
+            rt,
+            world: &world,
+            names: self.names.as_ref(),
+        };
+        let at_frame = self.skills_at.is_some_and(|n| frame >= n);
+        if std::mem::take(&mut self.skills_request) || at_frame {
+            self.skills_at = None;
+            let opened = !ui.wants_input() && self.progression.open(&mut cx, ui);
+            eprintln!(
+                "progression: skills menu {}",
+                if opened { "opened" } else { "not opened" }
+            );
+        }
+        self.progression.update(&mut cx, ui);
+    }
+
     /// The crafting menu ([`sky_game::crafting_menu`]): opens it on a
     /// workbench the player used, and makes, improves, mixes and
     /// enchants what the player chooses in it.
@@ -4363,6 +4427,7 @@ impl App {
             KeyAction::NextSpell => self.acts.push(Act::Spell),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
+            KeyAction::Skills => self.skills_request = true,
             KeyAction::Exit => el.exit(),
         }
     }
@@ -4753,6 +4818,11 @@ fn main() -> Result<()> {
         items: Default::default(),
         item_activation: None,
         inventory_request: false,
+        progression: Default::default(),
+        skills_request: false,
+        skills_at: args.skills_at,
+        start_progression: (args.player_level.is_some() || args.player_xp.is_some())
+            .then_some((args.player_level, args.player_xp)),
         inventory_at: args.inventory_at,
         ui_keys_at: sky_game::ui::ui_key_schedule(&args.ui_key_at),
         open_container: args

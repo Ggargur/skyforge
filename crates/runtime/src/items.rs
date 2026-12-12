@@ -88,15 +88,14 @@ impl State {
         Some(l)
     }
 
-    /// Rolls `entries` (item or leveled list, count) at the player's
-    /// level with `seed`: playable items only.
+    /// Rolls `entries` (item or leveled list, count) at `level` with
+    /// `seed`: playable items only.
     pub(crate) fn roll_items(
         &mut self,
         entries: &[(GlobalFormId, i32)],
+        level: u16,
         seed: u64,
     ) -> Vec<(GlobalFormId, u32)> {
-        let player = self.player;
-        let level = self.actor_level(player).unwrap_or(1).clamp(1, 65_535) as u16;
         let rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
         rolled
             .into_iter()
@@ -136,7 +135,15 @@ impl State {
                 return;
             };
             let seed = hash(self.inventories.seed ^ holder.0 ^ salt);
-            self.roll_items(&c.items, seed)
+            // A container is leveled like an actor: at its encounter
+            // zone's level, else the player's, kept once rolled (a
+            // restock levels it anew).
+            let level = if salt == 0 {
+                self.world.reference_level(holder)
+            } else {
+                self.world.relevel_reference(holder)
+            };
+            self.roll_items(&c.items, level, seed)
         };
         for (form, count) in items {
             self.give_quietly(holder, form, count, 0);

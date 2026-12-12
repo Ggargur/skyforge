@@ -52,6 +52,10 @@ dropped and reported.
   level (section `BRTR`); a save without it keeps what each vendor chest
   holds (section `INVT`) but restarts every restock clock, and has no
   experience; see [Items](items.md#barter);
+- progression: the player's level, experience and perk points, and the
+  levels kept by encounter zones and leveled references (section `PROG`);
+  a save without it loads at level 1 with nothing kept; see
+  [Progression](progression.md);
 - crafting: the effects known of each ingredient, the enchantments known,
   the potions, enchantments and items made, the improvements and trapped
   souls of each stack, and the enchantments worn apparel applied (section
