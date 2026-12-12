@@ -43,8 +43,9 @@ dropped and reported.
   filled, the seed their leveled lists roll with, the references picked up
   and who holds them, and dropped stacks; see [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
-  spells in hands, weapon charge used and poisons on weapons (section
-  `MAGI`);
+  spells in hands, weapon charge used and poisons on weapons, and the words
+  of power learned and unlocked, the shout in each voice slot and the time
+  each voice still needs (section `MAGI`, version 2);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists (section `CRIM`);
 - barter: the game day each vendor chest was last filled (its restock
