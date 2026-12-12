@@ -406,6 +406,9 @@ impl Runtime {
             // Saved above (`changed_refs`).
             refs: _,
             globals,
+            // Animation event registrations are not saved; the host tells
+            // the graphs again after a load.
+            anim: _,
             // Debug output and diagnostics, not game state.
             messages: _,
             messages_dropped: _,
@@ -780,6 +783,9 @@ impl Runtime {
         let mut st = lock(&self.shared);
         let st = &mut *st;
 
+        // Registrations and waits of the stacks just replaced; the host
+        // tells the graphs again.
+        st.anim = Default::default();
         st.dialogue.restore(
             &snap.dialogue_said,
             &snap.dialogue_added,

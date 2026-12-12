@@ -337,6 +337,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 pub mod alchemy;
+pub mod anim_events;
 pub mod barter;
 pub mod books;
 mod conditions;
@@ -370,6 +371,7 @@ mod weather;
 
 pub use activation::{DefaultAction, Teleport};
 pub use actors::MAX_ENTRIES;
+pub use anim_events::{AnimationGraph, AnimationRequest, MAX_ANIMATION_REQUESTS};
 pub use conditions::{CREATED_PLUGIN, LocationEnablePoint, LocationLists, UniqueActor};
 pub use dialogue::{DialogueLine, DialogueText, SpokenResponse, TopicChoice};
 pub use error::{Error, Result};

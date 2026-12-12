@@ -53,6 +53,20 @@ actor, and the faction's bounty functions (`GetCrimeGold`, `ModCrimeGold`,
 `IsGuard` and `GetCrimeGold` are evaluated. See
 [Perks, stealth and crime](perks-and-crime.md#scripts-and-conditions).
 
+Animation events: `RegisterForAnimationEvent` and
+`UnregisterForAnimationEvent` (on a form, an alias or an active effect),
+`OnAnimationEvent` and `OnAnimationEventUnregistered`,
+`Debug.SendAnimationEvent`, `PlayAnimation`, `PlayAnimationAndWait`,
+`PlayIdle` and `PlayIdleWithTarget`. The viewer tells the runtime which
+actors (and the player) have a behavior graph and the events it knows;
+registering fails without one, or for an event the graph does not know. A
+registration belongs to the script that made it, the events of a frame
+arrive in the order the graph raised them, and a registration is dropped
+(with `OnAnimationEventUnregistered`) when the actor's graph goes. The
+events scripts send go to the graph the next AI tick. Not done:
+`GetAnimationVariable*` and `SetAnimationVariable*`, `PlayGamebryoAnimation`,
+`PlaySubGraphAnimation`; registrations are not saved.
+
 Items: `AddItem`, `RemoveItem`, `RemoveAllItems`, `GetItemCount`,
 `DropObject`, `PlaceAtMe`, `EquipItem`, `UnequipItem`, `IsEquipped`,
 `GetEquippedWeapon`, `GetEquippedArmorInSlot` and `GetEquippedShield`, with

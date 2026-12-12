@@ -1797,6 +1797,86 @@ impl Runtime {
         stack.is_some_and(|s| self.vm.resume(s, Value::Bool(true)))
     }
 
+    /// The behavior graph of `reference` was loaded (`Some`: the events it
+    /// knows) or went with its 3D (`None`): its animation event
+    /// registrations are dropped, each owner is sent
+    /// `OnAnimationEventUnregistered`, and `PlayAnimationAndWait` calls
+    /// waiting on it return false (see [`crate::anim_events`]). Returns
+    /// the handlers queued.
+    pub fn set_animation_graph(
+        &mut self,
+        reference: GlobalFormId,
+        graph: Option<Arc<crate::AnimationGraph>>,
+    ) -> usize {
+        let (gone, stacks) = lock(&self.shared).anim.set_graph(reference, graph);
+        for s in stacks {
+            self.vm.resume(s, Value::Bool(false));
+        }
+        if gone.is_empty() {
+            return 0;
+        }
+        let source = lock(&self.shared).form_value(reference);
+        gone.into_iter()
+            .map(|(owner, script, event)| {
+                self.vm.send_event_to(
+                    owner,
+                    &script,
+                    "OnAnimationEventUnregistered",
+                    vec![source.clone(), Value::from(event.as_str())],
+                )
+            })
+            .sum()
+    }
+
+    /// Whether any script waits on the animation events of `reference`
+    /// (a registration, or a `PlayAnimationAndWait`): the host needs to
+    /// pass on its events only then.
+    pub fn wants_animation_events(&self, reference: GlobalFormId) -> bool {
+        lock(&self.shared).anim.wants(reference)
+    }
+
+    /// The events the graph of `reference` raised in its last update, in
+    /// order: `OnAnimationEvent(akSource, asEventName)` goes to each
+    /// script registered for one, and `PlayAnimationAndWait` calls
+    /// waiting for one return true. Returns the handlers queued.
+    pub fn animation_events<'a>(
+        &mut self,
+        reference: GlobalFormId,
+        events: impl IntoIterator<Item = &'a str>,
+    ) -> usize {
+        let (out, woken) = {
+            let mut st = lock(&self.shared);
+            if !st.anim.wants(reference) {
+                return 0;
+            }
+            st.anim.raised(reference, events)
+        };
+        for s in woken {
+            self.vm.resume(s, Value::Bool(true));
+        }
+        if out.is_empty() {
+            return 0;
+        }
+        let source = lock(&self.shared).form_value(reference);
+        out.into_iter()
+            .map(|(owner, script, event)| {
+                self.vm.send_event_to(
+                    owner,
+                    &script,
+                    "OnAnimationEvent",
+                    vec![source.clone(), Value::from(event.as_str())],
+                )
+            })
+            .sum()
+    }
+
+    /// Take the events scripts sent to graphs since the last take
+    /// (`Debug.SendAnimationEvent`, `PlayAnimation`, `PlayIdle`), oldest
+    /// first; at most [`crate::MAX_ANIMATION_REQUESTS`].
+    pub fn take_animation_requests(&mut self) -> Vec<crate::AnimationRequest> {
+        lock(&self.shared).anim.take()
+    }
+
     /// Take the `Debug` messages (traces, notifications, message boxes):
     /// the newest [`crate::MAX_MESSAGES`] since the last take.
     pub fn take_messages(&mut self) -> Vec<Message> {
