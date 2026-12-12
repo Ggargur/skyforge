@@ -376,6 +376,9 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
         )),
         mgef(&Effect {
             base_cost: 1.2,
+            // Nonzero, so that the scroll and the staff (which carry it)
+            // teaching nothing is the item kind's doing.
+            skill_usage: 1.0,
             ..damage(
                 FIREBOLT_EFFECT,
                 "FireDamageFFAimed",

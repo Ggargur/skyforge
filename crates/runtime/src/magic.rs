@@ -1821,7 +1821,9 @@ impl State {
     /// the caster paid). Spells only: scrolls, staffs, potions and
     /// enchantments teach nothing. TODO(unverified): that it is earned
     /// per target reached (a splash reaching others gives none), and on
-    /// every school alike.
+    /// every school alike. A ward (an accumulating effect) teaches
+    /// nothing for being held: it teaches when it takes a spell's damage
+    /// (`through_ward`).
     fn spell_experience(&mut self, c: &Cast<'_>) {
         let player = self.player;
         if c.caster != Some(player)
@@ -1834,6 +1836,9 @@ impl State {
         let (Some(skill), Some(main)) = (c.item.skill(), c.item.main_effect()) else {
             return;
         };
+        if main.def.archetype == archetype::ACCUMULATE_MAGNITUDE {
+            return;
+        }
         let per = if c.item.concentration() {
             c.seconds.unwrap_or(0.0).max(0.0)
         } else {
@@ -1870,22 +1875,23 @@ impl State {
 
     /// What of `amount` of a spell's damage gets through `target`'s ward:
     /// the ward takes what it has left; one that has nothing left breaks
-    /// and ends.
+    /// and ends. The player's ward teaches its school by the damage it
+    /// takes, not by the time it is held (UESP "Skyrim:Restoration",
+    /// leveling notes, as recalled: UESP refused the fetch when this was
+    /// written). TODO(unverified): the scale, here the damage taken
+    /// times the ward effect's skill usage mult.
     fn through_ward(&mut self, target: GlobalFormId, amount: f32) -> f32 {
         if amount.is_nan() || amount <= 0.0 {
             return amount;
         }
-        let wards: Vec<(u32, f32)> = self
+        let wards: Vec<(u32, f32, Option<&'static str>, f32)> = self
             .active_effects(target)
             .iter()
-            .filter(|e| {
-                self.magic
-                    .effects
-                    .get(&e.effect)
-                    .and_then(|d| d.as_ref())
-                    .is_some_and(|d| d.ward())
+            .filter_map(|e| {
+                let d = self.magic.effects.get(&e.effect)?.as_ref()?;
+                d.ward()
+                    .then(|| (e.id, e.magnitude, d.skill, d.skill_usage_mult))
             })
-            .map(|e| (e.id, e.magnitude))
             .collect();
         if wards.is_empty() {
             return amount;
@@ -1893,9 +1899,16 @@ impl State {
         let ids: Vec<u32> = wards.iter().map(|w| w.0).collect();
         let mut left = amount;
         let mut broken = false;
-        for (id, power) in wards {
+        let mut taught: Vec<(&'static str, f32)> = Vec::new();
+        for (id, power, skill, usage) in wards {
             let took = left.min(power.max(0.0));
             left -= took;
+            if let Some(skill) = skill
+                && took > 0.0
+                && usage > 0.0
+            {
+                taught.push((skill, took * usage));
+            }
             if let Some(list) = self.magic.active.get_mut(&target)
                 && let Some(e) = list.iter_mut().find(|e| e.id == id)
             {
@@ -1903,6 +1916,11 @@ impl State {
             }
             if left > 0.0 || power - took <= 0.0 {
                 broken = true;
+            }
+        }
+        if target == self.player {
+            for (skill, xp) in taught {
+                self.advance_skill(target, skill, xp);
             }
         }
         let absorbed = amount - left;
