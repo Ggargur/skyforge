@@ -480,6 +480,13 @@ pub struct Race<'a> {
     pub decapitate_armors: [Option<FormRef>; 2],
     /// `GNAM`: the race's body part data (`BPTD`).
     pub body_part_data: Option<FormRef>,
+    /// `NAM4`: the material its body is (`MATT`, `MaterialSkin` for the
+    /// humans): what a blow on it picks in the weapon's impact data set.
+    pub impact_material: Option<FormRef>,
+    /// `NAM5`: the impact data set (`IPDS`) of its unarmed blows.
+    pub unarmed_impacts: Option<FormRef>,
+    /// `NAM7`: the effect (`ARTO`) of a beheading's blood.
+    pub decapitation_effect: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -635,7 +642,17 @@ impl<'a> RecordView<'a> for Race<'a> {
                 }
                 b"NAM4" | b"NAM1" => {
                     in_behavior = false;
+                    if sig == b"NAM4" && d.len() == 4 {
+                        v.impact_material = Some(parse(d, |c| c.form())?).filter(|f| f.0 != 0);
+                        return Ok(true);
+                    }
                     return Ok(false);
+                }
+                b"NAM5" if d.len() == 4 => {
+                    v.unarmed_impacts = Some(parse(d, |c| c.form())?).filter(|f| f.0 != 0)
+                }
+                b"NAM7" if d.len() == 4 => {
+                    v.decapitation_effect = Some(parse(d, |c| c.form())?).filter(|f| f.0 != 0)
                 }
                 b"MODL" if in_behavior => match sex.and_then(|i| v.behaviors.get_mut(i)) {
                     Some(slot @ None) => *slot = Some(text(d)),

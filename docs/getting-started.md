@@ -93,7 +93,7 @@ the mouse.
 | `--cell <EditorID>` | Interior cell to load |
 | `--worldspace <EditorID>` | Exterior worldspace to stream |
 | `--at <X> <Y>` | Start cell for `--worldspace` |
-| `--pos <X> <Y> <Z>` | Start camera position for `--worldspace`, in game units. Its cell is the start cell unless `--at` is given |
+| `--pos <X> <Y> <Z>` | Start camera position for `--worldspace`, in game units. Its cell is the start cell unless `--at` is given. With `--cell`, where in the cell the player starts |
 | `--mesh <PATH>` | Mesh to show at the origin (repeatable) |
 | `--instances <FILE>` | Instance list |
 | `--plugins <FILE>` | `plugins.txt` with extra plugins |
@@ -176,7 +176,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--lockpick <FORM ID>` | Activate this locked door or container once scripts and menus are up: its key opens it, or the lockpicking menu (`--give Lockpick:5` gives picks) |
 | `--pickpocket <FORM ID>` | Pickpocket this actor reference once scripts and menus are up |
 | `--barter-with <FORM ID>` | Open the barter menu with this vendor (an actor reference, e.g. Belethor `0001a672`) once scripts and menus are up |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player, else to `--meet-ref`), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |

@@ -178,7 +178,37 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         dead: false,
         decapitated: false,
         beheaded: beheaded_parts(a),
+        placed_pose: None,
     }
+}
+
+/// A corpse's placed ragdoll pose (`XRGD`) as the physics takes it: each
+/// entry's offset and its Euler angles turned into a rotation with the
+/// references' convention (`Rx(-x)·Ry(-y)·Rz(-z)`, see
+/// [`sky_world::rotation_matrix`]). Of 18-body human corpses
+/// that convention lays the bodies flattest (17 units from the lowest
+/// to the highest, against 29 or more for the other orders and signs),
+/// around the reference (the root body 8 units above the floor). `None`
+/// without one.
+pub fn placed_pose(
+    bones: &[sky_records::world::RagdollBone],
+) -> Option<Arc<[(glam::Vec3, glam::Quat)]>> {
+    if bones.is_empty() {
+        return None;
+    }
+    Some(
+        bones
+            .iter()
+            .map(|b| {
+                let m = sky_world::rotation_matrix(b.rotation);
+                let rot = glam::Mat3::from_cols_array_2d(&m).transpose();
+                (
+                    glam::Vec3::from_array(b.position),
+                    glam::Quat::from_mat3(&rot).normalize(),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The blood caps a beheading adds ([`sky_world::actors::decapitation`]):
@@ -242,6 +272,7 @@ pub fn actor_instance(a: &ActorInstance) -> Instance {
         transform: model_matrix(&actor_transform(a)),
         actor: Some(Arc::new(ActorRecipe {
             dead: a.flags.starts_dead,
+            placed_pose: placed_pose(&a.ragdoll).filter(|_| a.flags.starts_dead),
             ..actor_recipe(&a.appearance)
         })),
         emittance: None,
@@ -475,6 +506,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
             transform: actor_transform(a),
             actor: Some(Arc::new(ActorRecipe {
                 dead: a.flags.starts_dead,
+                placed_pose: placed_pose(&a.ragdoll).filter(|_| a.flags.starts_dead),
                 ..actor_recipe(&a.appearance)
             })),
             emittance: None,

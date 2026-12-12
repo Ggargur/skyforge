@@ -85,6 +85,9 @@ pub struct BaseStats {
     pub factions: Vec<(GlobalFormId, i8)>,
     /// `ACBS` flags of the stats NPC.
     pub flags: u32,
+    /// `ACBS` bleedout override of the stats NPC (used when its flag is
+    /// set).
+    pub bleedout_override: u16,
     /// The spells, powers and abilities it has: its own (`SPLO` of the
     /// NPC the "Use Spell List" template flag names), then its race's.
     pub spells: Vec<GlobalFormId>,
@@ -232,6 +235,7 @@ pub fn base_stats(
         crime_faction: faction_npc.crime_faction,
         factions: faction_npc.factions,
         flags: acbs.flags,
+        bleedout_override: acbs.bleedout_override,
         spells,
         perks,
     })

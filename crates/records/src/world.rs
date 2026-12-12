@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use sky_esp::Subrecord;
 
-use crate::error::Result;
+use crate::error::{ErrorKind, Result};
 use crate::field::*;
 use crate::items::{RecordView, decode_with, view_accessors};
 use crate::strings::{LString, StringTable};
@@ -324,8 +324,58 @@ pub struct Placed<'a> {
     /// `LIGH` (its colour) or a `REGN` (its weather's Effect Lighting
     /// colour by time of day). CK wiki "Reference", Emittance.
     pub emittance: Option<FormRef>,
+    /// `XRGD`: the pose a corpse placed dead lies in, one entry per
+    /// ragdoll body (empty without one).
+    pub ragdoll: Vec<RagdollBone>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
+}
+
+/// One body of a placed corpse's ragdoll pose (`XRGD`, 28 bytes).
+///
+/// The entries come in the order of the skeleton's ragdoll bodies (its
+/// `bhkRigidBody` blocks), and [`RagdollBone::part`] is that body's
+/// collision filter part (the low five bits of its filter's flags byte):
+/// the human `skeleton.nif`'s bodies run 2, 8, 9, 10, 14, 15, 16, 2, 3,
+/// 4, 0, 1, 11, 12, 13, 5, 6, 7, as do the 434 vanilla human corpses'
+/// entries. The first entry is the root body: at the reference's
+/// position, turned by `rotation` from the reference's frame. Each other
+/// one is relative to its parent body (the body its constraint hangs
+/// it from): `position` in the parent's frame, then turned by
+/// `rotation` from it. The rotations are Euler angles in radians, as a
+/// reference's (see `sky_world`'s rotation convention).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RagdollBone {
+    pub part: u8,
+    /// Three bytes the vanilla data leaves 0 or random.
+    pub unknown: [u8; 3],
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+}
+
+/// Size of one `XRGD` entry.
+pub const RAGDOLL_BONE_SIZE: usize = 28;
+
+/// Decodes an `XRGD`: whole entries only.
+pub fn decode_ragdoll(d: &[u8]) -> std::result::Result<Vec<RagdollBone>, ErrorKind> {
+    if !d.len().is_multiple_of(RAGDOLL_BONE_SIZE) {
+        return Err(ErrorKind::BadSize {
+            allowed: &[RAGDOLL_BONE_SIZE],
+            actual: d.len(),
+        });
+    }
+    parse(d, |c| {
+        let mut out = Vec::with_capacity(d.len() / RAGDOLL_BONE_SIZE);
+        while c.remaining() > 0 {
+            out.push(RagdollBone {
+                part: c.u8()?,
+                unknown: [c.u8()?, c.u8()?, c.u8()?],
+                position: c.f32x3()?,
+                rotation: c.f32x3()?,
+            });
+        }
+        Ok(out)
+    })
 }
 
 fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<'a>> {
@@ -379,6 +429,8 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
             b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
             b"XCNT" => v.item_count = Some(parse(d, |c| c.i32())?),
             b"XEMI" => v.emittance = Some(parse(d, |c| c.form())?),
+            // A broken pose is dropped; the reference still places.
+            b"XRGD" => v.ragdoll = decode_ragdoll(d).unwrap_or_default(),
             b"XLRL" => v.location_reference = Some(parse(d, |c| c.form())?),
             b"XLKR" => {
                 check_size(d, &[4, 8])?;

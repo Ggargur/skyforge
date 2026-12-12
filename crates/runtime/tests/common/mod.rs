@@ -678,7 +678,10 @@ pub fn library() -> Vec<Script> {
         Script::new("ActorBase")
             .extends("Form")
             .func("", "IsUnique", nat("Bool", &[]))
-            .func("", "SetEssential", nat("None", &[b])),
+            .func("", "SetEssential", nat("None", &[b]))
+            .func("", "SetProtected", nat("None", &[b]))
+            .func("", "IsEssential", nat("Bool", &[]))
+            .func("", "IsProtected", nat("Bool", &[])),
         Script::new("Actor")
             .extends("ObjectReference")
             .func(
@@ -780,6 +783,9 @@ pub fn library() -> Vec<Script> {
             .func("", "ForceActorValue", nat("None", &[("s", "String"), f]))
             .func("", "RestoreActorValue", nat("None", &[("s", "String"), f]))
             .func("", "IsBleedingOut", nat("Bool", &[]))
+            .func("", "IsEssential", nat("Bool", &[]))
+            .func("", "SetNoBleedoutRecovery", nat("None", &[b]))
+            .func("", "GetNoBleedoutRecovery", nat("Bool", &[]))
             .func("", "GetCombatState", nat("Int", &[]))
             .func("", "GetCombatTarget", nat("Actor", &[]))
             .func("", "StartCombat", nat("None", &[("a", "Actor")]))
@@ -840,7 +846,13 @@ pub fn library() -> Vec<Script> {
             .func("", "SetValue", nat("None", &[f])),
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
-            .func("", "GetForm", nat("Form", &[i]).global()),
+            .func("", "GetForm", nat("Form", &[i]).global())
+            .func("", "QueryStat", nat("Int", &[("s", "String")]).global())
+            .func(
+                "",
+                "IncrementStat",
+                nat("None", &[("s", "String"), i]).global(),
+            ),
         Script::new("Debug")
             .func("", "Trace", nat("None", &[("s", "String"), i]).global())
             .func("", "Notification", nat("None", &[("s", "String")]).global())

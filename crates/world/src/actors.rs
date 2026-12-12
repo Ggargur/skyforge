@@ -1242,6 +1242,8 @@ pub struct ActorInstance {
     pub appearance: Arc<Appearance>,
     pub transform: crate::scene::Transform,
     pub flags: crate::scene::RefFlags,
+    /// `XRGD`: the pose a corpse placed dead lies in (empty: none).
+    pub ragdoll: Arc<[sky_records::world::RagdollBone]>,
 }
 
 impl World<'_> {

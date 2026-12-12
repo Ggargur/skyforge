@@ -1054,6 +1054,7 @@ fn records_dead_innkeeper() -> CellReader {
                     starts_dead: true,
                     ..Default::default()
                 },
+                ragdoll: Arc::from([]),
             }];
             let read = CellAi::read(&w, cell, &placed, PlayerConfig::default());
             let corpse = read

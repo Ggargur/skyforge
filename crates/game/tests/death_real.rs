@@ -1,0 +1,242 @@
+//! Death and blood over the vanilla data; never runs in CI:
+//! `SKYRIM_DATA=... cargo test -p sky-game --release --test death_real -- --ignored --nocapture`
+//!
+//! - every impact data set (`IPDS`) and impact (`IPCT`) resolves, their
+//!   decal textures, effect models and sounds exist;
+//! - every race's struck material (`NAM4`) resolves to an impact for a
+//!   blade;
+//! - corpses placed "starts dead" with a ragdoll pose (`XRGD`) start
+//!   lying in it.
+
+use std::path::PathBuf;
+
+use glam::Vec3;
+use sky_game::adapt;
+use sky_game::impacts::{Impacts, Striker};
+use sky_game::physics::vfs_source;
+use sky_game::setup::load_cell;
+use sky_loadorder::GlobalFormId;
+use sky_physics::{CollisionWorld, PlacedBone};
+use sky_world::World;
+
+fn data() -> Option<PathBuf> {
+    let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
+    if d.is_none() {
+        eprintln!("SKYRIM_DATA not set; skipping");
+    }
+    d
+}
+
+fn by_edid(world: &World<'_>, sig: [u8; 4], edid: &str) -> GlobalFormId {
+    world
+        .ids_with_signature(sig)
+        .into_iter()
+        .find(|&id| {
+            world
+                .edid_of(id)
+                .is_some_and(|e| e.eq_ignore_ascii_case(edid))
+        })
+        .unwrap_or_else(|| panic!("{edid}"))
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_vanilla_impact_resolves() {
+    let Some(data) = data() else { return };
+    let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let (world, vfs) = (setup.world, setup.vfs);
+    let mut impacts = Impacts::new(world.clone());
+    let sets = world.ids_with_signature(*b"IPDS");
+    assert!(sets.len() > 50, "{} impact sets", sets.len());
+    let (mut entries, mut decals, mut models, mut sounds) = (0, 0, 0, 0);
+    let mut missing = Vec::new();
+    for set in &sets {
+        let s = impacts
+            .set(*set)
+            .unwrap_or_else(|| panic!("set {set:?} reads"));
+        for (&material, &impact) in s.iter() {
+            entries += 1;
+            assert!(
+                impacts.parent(material).is_some() || world.edid_of(material).is_some(),
+                "material {material:?}"
+            );
+            let i = impacts
+                .impact(impact)
+                .unwrap_or_else(|| panic!("impact {impact:?} of {set:?}"));
+            if let Some(d) = &i.decal {
+                decals += 1;
+                let p = format!("textures\\{}", d.diffuse);
+                if !vfs.exists(&p) {
+                    missing.push(p);
+                }
+            }
+            if let Some(m) = &i.model {
+                models += 1;
+                let p = format!("meshes\\{m}");
+                if !vfs.exists(&p) {
+                    missing.push(p);
+                }
+            }
+            if let Some(s) = i.sound {
+                sounds += 1;
+                assert!(
+                    sky_game::audio::bank::read_sound(&world, s).is_some(),
+                    "{}: sound {s:?}",
+                    i.edid
+                );
+            }
+        }
+    }
+    println!(
+        "{} sets, {entries} entries: {decals} with decals, {models} with models, {sounds} with sounds",
+        sets.len()
+    );
+    missing.sort();
+    missing.dedup();
+    // The vanilla data names one effect model it does not ship.
+    const KNOWN_MISSING: [&str; 1] = ["meshes\\Effects\\ImpactEffects\\FootImpactDust01.nif"];
+    missing.retain(|m| !KNOWN_MISSING.iter().any(|k| k.eq_ignore_ascii_case(m)));
+    assert!(missing.is_empty(), "missing files: {missing:?}");
+    assert!(decals > 0 && models > 0 && sounds > 0);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_blade_on_every_race_has_an_impact() {
+    let Some(data) = data() else { return };
+    let setup = load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let (world, vfs) = (setup.world, setup.vfs);
+    let mut impacts = Impacts::new(world.clone());
+    let sword = by_edid(&world, *b"WEAP", "IronSword");
+    let nord = by_edid(&world, *b"RACE", "NordRace");
+    // The iron sword on a Nord: the blade on flesh, with its blood.
+    let hit = impacts
+        .blow(Striker::Weapon(sword), Some(nord), Some(nord), None)
+        .expect("a blade on a Nord");
+    assert_eq!(hit.edid, "WPNBlade1HandVsFleshImpact");
+    let decal = hit.decal.as_ref().expect("blood");
+    assert!(
+        decal.diffuse.to_ascii_lowercase().contains("blood"),
+        "{decal:?}"
+    );
+    assert!(decal.data.max_width > 0.0, "{decal:?}");
+    assert!(hit.sound.is_some(), "{hit:?}");
+    // Its spray: a particle system with a texture that exists.
+    let model = hit.model.as_deref().expect("a spray");
+    let mut fx = sky_game::hit_effects::HitEffects::default();
+    let addons = impacts.addons();
+    assert!(addons.len() > 50, "{} addon nodes", addons.len());
+    let spray = fx.spray_of(model, &addons, |p| vfs.read(p).ok().map(|b| b.into_owned()));
+    assert!(!spray.is_empty(), "{model}: no particle system");
+    for e in spray.iter() {
+        let texture = sky_render::material::texture_path(&e.texture).expect("a texture");
+        assert!(vfs.exists(&texture), "{e:?}");
+        assert!(e.cells.iter().all(|c| c[2] > c[0] && c[3] > c[1]), "{e:?}");
+        assert!(e.life_span > 0.0 && e.count > 0, "{e:?}");
+    }
+    println!("{model}: {spray:#?}");
+    // Blocked by a shield: the shield's material.
+    let shield = by_edid(&world, *b"ARMO", "ArmorIronShield");
+    let blocked = impacts
+        .blow(Striker::Weapon(sword), Some(nord), Some(nord), Some(shield))
+        .expect("a blade on a shield");
+    assert!(blocked.edid.contains("Shield"), "{}", blocked.edid);
+    // Every race with a struck material has an impact for a blade, but
+    // for a few that are never struck (InvisibleRace).
+    let (mut races, mut without, mut unstruck) = (0, Vec::new(), Vec::new());
+    for race in world.ids_with_signature(*b"RACE") {
+        let r = impacts.race(race);
+        let name = world.edid_of(race).unwrap_or_default();
+        if r.material.is_none() {
+            without.push(name);
+            continue;
+        }
+        races += 1;
+        if impacts
+            .blow(Striker::Weapon(sword), Some(nord), Some(race), None)
+            .is_none()
+        {
+            unstruck.push(name);
+        }
+    }
+    println!(
+        "{races} races with a material; without: {}; no blade impact: {}",
+        without.join(", "),
+        unstruck.join(", ")
+    );
+    for must in [
+        "NordRace",
+        "ImperialRace",
+        "BretonRace",
+        "RedguardRace",
+        "HighElfRace",
+        "DarkElfRace",
+        "WoodElfRace",
+        "OrcRace",
+        "ArgonianRace",
+        "KhajiitRace",
+        "DraugrRace",
+        "WolfRace",
+        "SkeeverRace",
+        "SkeletonRace",
+    ] {
+        assert!(
+            !unstruck.iter().chain(&without).any(|r| r == must),
+            "{must}"
+        );
+    }
+    assert!(unstruck.len() * 20 < races, "{unstruck:?}");
+    assert!(races > 50, "{races}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn starts_dead_corpses_lie_in_their_ragdoll_pose() {
+    let Some(data) = data() else { return };
+    let setup = load_cell(&data, None, None, "BleakFallsBarrow01").expect("cell");
+    let records = setup
+        .world
+        .interior("BleakFallsBarrow01")
+        .expect("assemble");
+    let corpses: Vec<_> = records
+        .actors
+        .iter()
+        .filter(|a| a.flags.starts_dead && !a.ragdoll.is_empty())
+        .collect();
+    // The two dead bandits and Thomas, and the skeletons and skeevers.
+    assert!(corpses.len() >= 10, "{} corpses", corpses.len());
+    let mut w = CollisionWorld::with_layers(vfs_source(setup.vfs.clone()), 2, Default::default());
+    let mut humans = 0;
+    for (n, a) in corpses.iter().enumerate() {
+        let skeleton = a.appearance.skeleton.clone();
+        if !skeleton.contains("actors/character/character assets") {
+            continue;
+        }
+        humans += 1;
+        let xf = adapt::model_matrix(&a.transform);
+        let placed: Vec<PlacedBone> = adapt::placed_pose(&a.ragdoll)
+            .expect("a pose")
+            .iter()
+            .map(|&(position, rotation)| PlacedBone { position, rotation })
+            .collect();
+        let key = 100 + n as u64;
+        assert_eq!(w.add_placed_ragdoll(key, &skeleton, xf, &placed), 18);
+        // Standing, every body's up is the world's up; lying, the trunk's
+        // and the legs' are near level.
+        let ups: Vec<f32> = w
+            .ragdoll(key)
+            .expect("ragdoll")
+            .iter()
+            .map(|b| b.transform.transform_vector3(Vec3::Z).normalize().z.abs())
+            .collect();
+        let mut sorted = ups.clone();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        println!(
+            "{:?} at {:?}: median |up.z| {median:.2} ({ups:.2?})",
+            a.reference, a.transform.position
+        );
+        assert!(median < 0.7, "{:?} stands: {ups:?}", a.reference);
+    }
+    assert!(humans >= 3, "{humans} human corpses");
+}
