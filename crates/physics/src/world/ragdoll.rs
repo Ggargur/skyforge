@@ -55,6 +55,9 @@ pub(super) struct SkeletonRig {
     model: ModelCollision,
     names: HashMap<u32, String>,
     rest: HashMap<u32, Mat4>,
+    /// The skeleton's `BBX` bound (`BSBound` extra data): centre and half
+    /// extents, game units.
+    bound: Option<(Vec3, Vec3)>,
 }
 
 /// Names of the bones a skeleton without ragdoll data gets capsules
@@ -102,6 +105,16 @@ fn rest_of(t: &sky_nif::Transform) -> Mat4 {
 impl SkeletonRig {
     /// The ragdoll of skeleton `nif` (see [`SkeletonRig`]).
     pub(super) fn of(nif: &sky_nif::Nif) -> SkeletonRig {
+        let bound = nif.blocks().iter().find_map(|b| match b {
+            sky_nif::Block::ExtraData(e) if e.name.as_deref() == Some("BBX") => match e.value {
+                sky_nif::ExtraValue::Bound { center, dimensions } => {
+                    let (c, d) = (Vec3::from_array(center), Vec3::from_array(dimensions));
+                    (c.is_finite() && d.is_finite()).then_some((c, d.abs()))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
         let mut names = HashMap::new();
         let mut rest = HashMap::new();
         let mut parents = HashMap::new();
@@ -161,7 +174,12 @@ impl SkeletonRig {
                 .collect();
             model = capsule_chain(&bones);
         }
-        SkeletonRig { model, names, rest }
+        SkeletonRig {
+            model,
+            names,
+            rest,
+            bound,
+        }
     }
 }
 
@@ -301,19 +319,7 @@ impl CollisionWorld {
         pose: &dyn Fn(&str) -> Option<Mat4>,
         velocity: Vec3,
     ) -> usize {
-        let rig = match self.skeletons.get(path) {
-            Some(r) => Arc::clone(r),
-            None => {
-                let rig = (self.source)(path)
-                    .ok()
-                    .and_then(|b| sky_nif::Nif::parse(&b).ok())
-                    .map(|n| SkeletonRig::of(&n))
-                    .unwrap_or_default();
-                let rig = Arc::new(rig);
-                self.skeletons.insert(path.to_owned(), Arc::clone(&rig));
-                rig
-            }
-        };
+        let rig = self.skeleton_rig(path);
         let push = self
             .pending_pushes
             .remove(&key)
@@ -341,6 +347,58 @@ impl CollisionWorld {
             r.rig = Some(rig);
         }
         n
+    }
+
+    /// Makes the ragdoll of a corpse placed dead with a ragdoll pose
+    /// (`XRGD`, [`PlacedBone`]): like [`CollisionWorld::add_actor_ragdoll`],
+    /// each body starting where the pose puts it ([`placed_pose`]).
+    /// Without a skeleton that has as many bodies as the pose, it starts
+    /// from the rest pose. Returns how many bodies it has.
+    pub fn add_placed_ragdoll(
+        &mut self,
+        key: u64,
+        path: &str,
+        xf: Mat4,
+        placed: &[PlacedBone],
+    ) -> usize {
+        let rig = self.skeleton_rig(path);
+        let pose = placed_pose(&rig.model, xf, placed);
+        let by_name: HashMap<&str, Mat4> = pose
+            .iter()
+            .filter_map(|(node, m)| Some((rig.names.get(node)?.as_str(), *m)))
+            .collect();
+        self.add_actor_ragdoll(
+            key,
+            path,
+            xf,
+            &|name| by_name.get(name).copied(),
+            Vec3::ZERO,
+        )
+    }
+
+    /// The character controller's capsule (radius, height) of an actor
+    /// with the skeleton `path` drawn at `scale` ([`capsule_of_bound`]);
+    /// `None` when the skeleton has no bound.
+    pub fn skeleton_capsule(&mut self, path: &str, scale: f32) -> Option<(f32, f32)> {
+        let (center, half) = self.skeleton_rig(path).bound?;
+        capsule_of_bound(center, half, scale)
+    }
+
+    /// The ragdoll of skeleton `path`, read once.
+    fn skeleton_rig(&mut self, path: &str) -> Arc<SkeletonRig> {
+        match self.skeletons.get(path) {
+            Some(r) => Arc::clone(r),
+            None => {
+                let rig = (self.source)(path)
+                    .ok()
+                    .and_then(|b| sky_nif::Nif::parse(&b).ok())
+                    .map(|n| SkeletonRig::of(&n))
+                    .unwrap_or_default();
+                let rig = Arc::new(rig);
+                self.skeletons.insert(path.to_owned(), Arc::clone(&rig));
+                rig
+            }
+        }
     }
 
     /// Pushes `key`'s ragdoll: adds `velocity` (game units a second) to
@@ -635,6 +693,109 @@ pub fn capsule_chain(bones: &[(u32, Mat4, Option<usize>)]) -> ModelCollision {
     }
 }
 
+/// The capsule (radius, height; game units) of the character controller
+/// for a skeleton whose `BBX` bound (`BSBound` on its root: centre and
+/// half extents) is given, drawn at `scale`: as wide as the bound's half
+/// width across (x; actors face +y), as tall as its top. The human
+/// `skeleton.nif`'s bound (centre (0, 0, 64), half extents (22, 14, 64))
+/// is the player's 22 by 128.
+///
+/// TODO(unverified): that the original sizes its controller from the
+/// bound (modders resize creatures' collision there) and how; a long
+/// creature (a horse, a dragon) gets a capsule as wide as its body, not
+/// as long. A bound with no size gives `None`.
+pub fn capsule_of_bound(center: Vec3, half: Vec3, scale: f32) -> Option<(f32, f32)> {
+    let s = scale.abs();
+    let radius = half.x.abs() * s;
+    let height = (center.z + half.z.abs()) * s;
+    (radius.is_finite() && height.is_finite() && radius > 0.5 && height > 0.5)
+        .then(|| (radius, height.max(2.0 * radius)))
+}
+
+/// One body of a corpse's placed ragdoll pose (`XRGD`): the first is
+/// the root body, placed from the reference; each other one is placed
+/// from its parent body (the body its constraint hangs it from).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedBone {
+    /// Offset from the parent (the reference for the root), in its
+    /// frame, game units.
+    pub position: Vec3,
+    /// Turn from the parent's frame.
+    pub rotation: Quat,
+}
+
+/// Where a placed pose puts each body's node (world transforms, by node
+/// block), for a model drawn at `xf`.
+///
+/// The pose's entries follow the model's dynamic bodies in the order of
+/// their `bhkRigidBody` blocks; each body's frame is its node's. The
+/// root is `xf · T(position) · R(rotation)`, any other body its
+/// parent's `· T(position) · R(rotation)`, so the reference's scale
+/// scales the offsets. A pose whose length is not the number of bodies
+/// (another skeleton's) places nothing.
+pub fn placed_pose(model: &ModelCollision, xf: Mat4, placed: &[PlacedBone]) -> HashMap<u32, Mat4> {
+    let mut bodies: Vec<&Part> = model
+        .parts
+        .iter()
+        .filter(|p| p.motion == Motion::Dynamic && !p.phantom && p.rigid_body.is_some())
+        .collect();
+    bodies.sort_by_key(|p| p.rigid_body);
+    let mut out = HashMap::new();
+    if bodies.is_empty() || bodies.len() != placed.len() {
+        return out;
+    }
+    let index: HashMap<u32, usize> = bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| Some((p.rigid_body?, i)))
+        .collect();
+    // Each body's parent: the other end of the joint that hangs it.
+    let parent: Vec<Option<usize>> = bodies
+        .iter()
+        .map(|p| {
+            let rb = p.rigid_body?;
+            let j = model.joints.iter().find(|j| j.a == rb)?;
+            index.get(&j.b?).copied()
+        })
+        .collect();
+    let mut world: Vec<Option<Mat4>> = vec![None; bodies.len()];
+    // Parents come before their children in the vanilla skeletons; a
+    // few passes settle any other order, and a loop stays unplaced.
+    for _ in 0..bodies.len() {
+        let mut changed = false;
+        for i in 0..bodies.len() {
+            if world[i].is_some() {
+                continue;
+            }
+            let from = match parent[i] {
+                Some(p) if i > 0 => match world[p] {
+                    Some(m) => m,
+                    None => continue,
+                },
+                // The root, or a body hung from nothing: from the
+                // reference.
+                _ => xf,
+            };
+            let b = placed[i];
+            let m =
+                from * Mat4::from_translation(b.position) * Mat4::from_quat(b.rotation.normalize());
+            if m.is_finite() {
+                world[i] = Some(m);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (i, p) in bodies.iter().enumerate() {
+        if let Some(m) = world[i] {
+            out.insert(p.node, m);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +842,112 @@ mod tests {
     }
 
     #[test]
+    fn capsules_come_from_the_skeleton_bound() {
+        let human = (Vec3::new(0.0, 0.0, 64.0), Vec3::new(22.0, 14.0, 64.0));
+        assert_eq!(capsule_of_bound(human.0, human.1, 1.0), Some((22.0, 128.0)));
+        // A tall Nord (height 1.03) and a scaled-down child.
+        let (r, h) = capsule_of_bound(human.0, human.1, 1.03).unwrap();
+        assert!((r - 22.66).abs() < 1e-3 && (h - 131.84).abs() < 1e-3);
+        // A low, wide creature: never shorter than its width.
+        assert_eq!(
+            capsule_of_bound(Vec3::new(0.0, 0.0, 10.0), Vec3::new(30.0, 40.0, 10.0), 1.0),
+            Some((30.0, 60.0))
+        );
+        assert_eq!(capsule_of_bound(Vec3::ZERO, Vec3::ZERO, 1.0), None);
+        assert_eq!(capsule_of_bound(human.0, human.1, f32::NAN), None);
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        assert_eq!(w.skeleton_capsule("meshes/s.nif", 1.0), Some((22.0, 128.0)));
+        assert_eq!(w.skeleton_capsule("meshes/none.nif", 1.0), None);
+    }
+
+    /// A placed pose: the root at the reference turned onto its back,
+    /// each other body from its parent's frame.
+    #[test]
+    fn a_placed_pose_chains_each_body_from_its_parent() {
+        let model = chain();
+        let at = Mat4::from_translation(Vec3::new(100.0, 0.0, 10.0));
+        let back = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let up = |z: f32| PlacedBone {
+            position: Vec3::new(0.0, 0.0, z),
+            rotation: Quat::IDENTITY,
+        };
+        let placed = [
+            PlacedBone {
+                position: Vec3::ZERO,
+                rotation: back,
+            },
+            up(30.0),
+            up(30.0),
+        ];
+        let pose = placed_pose(&model, at, &placed);
+        let p = |n| pose[&n].w_axis.truncate();
+        assert!(p(10).distance(Vec3::new(100.0, 0.0, 10.0)) < 1e-4);
+        // On its back: the spine runs along +Y, level with the root.
+        assert!(
+            p(11).distance(Vec3::new(100.0, 30.0, 10.0)) < 1e-3,
+            "{}",
+            p(11)
+        );
+        assert!(
+            p(12).distance(Vec3::new(100.0, 60.0, 10.0)) < 1e-3,
+            "{}",
+            p(12)
+        );
+        // A scaled reference scales the offsets.
+        let big = at * Mat4::from_scale(Vec3::splat(2.0));
+        let pose = placed_pose(&model, big, &placed);
+        assert!((pose[&12].w_axis.y - 120.0).abs() < 1e-3);
+        // Another skeleton's pose (one body short): nothing placed.
+        assert!(placed_pose(&model, at, &placed[..2]).is_empty());
+    }
+
+    #[test]
+    fn a_placed_corpse_starts_lying_and_stays_down() {
+        let mut w = world();
+        floor(&mut w);
+        let model = chain();
+        let back = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let placed = [
+            PlacedBone {
+                position: Vec3::ZERO,
+                rotation: back,
+            },
+            PlacedBone {
+                position: Vec3::new(0.0, 0.0, 30.0),
+                rotation: Quat::IDENTITY,
+            },
+            PlacedBone {
+                position: Vec3::new(0.0, 0.0, 30.0),
+                rotation: Quat::IDENTITY,
+            },
+        ];
+        // The chain's rest pose stands from 60 up; the placed pose lies
+        // at 10.
+        let at = Mat4::from_translation(Vec3::new(0.0, 0.0, 10.0));
+        let pose = placed_pose(&model, at, &placed);
+        let n = w.add_ragdoll(
+            5,
+            &model,
+            at,
+            &|node| {
+                let rest = Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0 * (node - 8) as f32));
+                Some(at.inverse() * *pose.get(&node)? * rest.inverse())
+            },
+            Vec3::ZERO,
+        );
+        assert_eq!(n, 3);
+        let head = |w: &CollisionWorld| {
+            let bones = w.ragdoll(5).expect("ragdoll");
+            let b = bones.iter().find(|b| b.node == 12).expect("head");
+            b.transform.transform_point3(Vec3::new(0.0, 0.0, 120.0))
+        };
+        assert!(head(&w).z < 20.0, "starts lying: {}", head(&w));
+        steps(&mut w, 300);
+        assert!(head(&w).z < 25.0, "stays down: {}", head(&w));
+    }
+
+    #[test]
     fn a_ragdoll_starts_where_its_bones_are() {
         let mut w = world();
         let model = chain();
@@ -711,6 +978,7 @@ mod tests {
                 model: chain(),
                 names: names.iter().map(|&(n, s)| (n, s.to_owned())).collect(),
                 rest: [(10, at(60.0)), (11, at(90.0)), (12, at(120.0))].into(),
+                bound: Some((Vec3::new(0.0, 0.0, 64.0), Vec3::new(22.0, 14.0, 64.0))),
             }),
         );
     }
