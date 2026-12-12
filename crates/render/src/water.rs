@@ -2,8 +2,10 @@
 //! shader), planes, and the uniform block `water.wgsl` reads.
 //!
 //! Shading model. The `WATR` fields are named after xEdit (see
-//! `sky_records::water`); the way they combine is not public, so the maths
-//! below is a plain reading of the field names, not the original's shader:
+//! `sky_records::water`) and described by the Creation Kit wiki's
+//! `WaterType` page; how the original combines them is not public, so the
+//! maths below is a reading of those descriptions, not the original's
+//! shader:
 //!
 //! ```text
 //! path      = distance the view ray travels under the surface to the scene
@@ -11,22 +13,43 @@
 //! depth     = surface z - scene z           (vertical, 0 at the shore)
 //! fog       = fog amount * saturate((path - fog near) / (fog far - fog near))
 //! body      = mix(shallow, deep, saturate(depth / fog far)) * light
-//! N         = normalise(sum_i amplitude_i * noise_normal(xy / uv scale_i + velocity_i * t))
-//! F         = reflectivity * (fresnel + (1 - fresnel) * (1 - N.V)^5)
-//! reflected = sky colour toward reflect(V, N), tinted by the reflection colour
+//! N         = normalise(sum_i amplitude_i * noise_i(xy / uv scale_i + velocity_i * t))
+//! at depth  = mix(depth property, 1, saturate(depth / fog far))
+//!             (per effect: reflections, refraction, normals, specular)
+//! refracted = scene at the pixel moved by N.xy * refraction magnitude
+//!             (kept in place where that pixel lies above the water)
+//! rendered  = screen-space reflection of the scene toward
+//!             reflect(V, mix(up, N, reflection magnitude)), else the sky
+//! reflected = mix(reflection colour, rendered, reflectivity)
+//! F         = fresnel + (1 - fresnel) * (1 - N.V)^5
 //! shore     = saturate(depth / SHORE_FADE)  (fades reflections into the bank)
-//! under     = mix(scene, body, fog)         (the scene comes from blending)
-//! colour    = mix(under, reflected, F * shore) + sun specular * shore
+//! colour    = mix(mix(refracted, body, fog), reflected, F * shore * at depth)
+//!             + sun specular * shore * at depth
 //! ```
 //!
-//! Seen from below (eye under the surface) fog and shore are 0, so the
-//! surface is clear: the under-water fog (`DNAM` 140..148) is not modelled.
+//! The CK wiki: the reflectivity amount "blends between the solid
+//! reflection color and the rendered reflection texture"; the reflection
+//! and refraction magnitudes scale how much the noise normals distort the
+//! reflections and refractions; the fog "is achieved by changing the
+//! transparency of the water color", shallow at the near plane, deep at
+//! the far plane. The depth properties have no public description: here
+//! each is the share of its effect left at the shore line, reaching full
+//! strength at the far fog plane (UNVERIFIED).
 //!
-//! The pass blends premultiplied: the fragment writes
-//! `body * fog * (1 - F) + reflected * F + specular` with alpha
-//! `1 - (1 - fog) * (1 - F)`, so shallow water shows its bed and only the
-//! deep or distant water turns to the body colour. [`composite`] is the
-//! same arithmetic on the CPU, for tests.
+//! The weather's water multiplier (`WTHR` `NAM0` slot 14) multiplies the
+//! shallow, deep and reflection colours ([`SkyColors::water_multiplier`];
+//! white without a weather).
+//!
+//! The original renders its reflections from a mirrored camera; the
+//! renderer traces them in screen space instead (what is off screen or
+//! hidden falls back to the sky). Seen from below (eye under the surface)
+//! fog and shore are 0, so the surface is clear: the under-water fog
+//! (`DNAM` 140..148) is not modelled.
+//!
+//! The pass reads a copy of the opaque scene (for refraction and
+//! reflections) and writes the final colour, premultiplied by the vertex
+//! alpha of water meshes. [`composite`] is the same arithmetic on the CPU,
+//! for tests.
 //!
 //! Colours are authored gamma-encoded like every other colour; the caller
 //! converts them for the shading space through [`WaterStyle::uniform`].
@@ -43,6 +66,15 @@ pub const SHORE_FADE: f32 = 8.0;
 /// Path length used where the depth buffer holds nothing (sky, void).
 pub const NO_SCENE_PATH: f32 = 1.0e5;
 
+/// Screen-space refraction offset (fraction of the screen width) per unit
+/// of refraction magnitude and of noise normal slope, at
+/// [`REFRACTION_REFERENCE_DISTANCE`] or nearer. Tuned by eye.
+pub const REFRACTION_SCALE: f32 = 0.0006;
+
+/// Distance (world units) beyond which the refraction offset shrinks with
+/// distance, as a fixed displacement under the surface would.
+pub const REFRACTION_REFERENCE_DISTANCE: f32 = 600.0;
+
 /// One scrolling normal-map layer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaterLayer {
@@ -52,6 +84,28 @@ pub struct WaterLayer {
     pub scale: f32,
     /// Normal strength.
     pub amplitude: f32,
+}
+
+/// The share of an effect left at the shore line, per effect (the `WATR`
+/// depth properties, xEdit's names).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DepthProperties {
+    pub reflections: f32,
+    pub refraction: f32,
+    pub normals: f32,
+    pub specular: f32,
+}
+
+impl Default for DepthProperties {
+    /// Every effect at full strength at any depth.
+    fn default() -> Self {
+        DepthProperties {
+            reflections: 1.0,
+            refraction: 1.0,
+            normals: 1.0,
+            specular: 1.0,
+        }
+    }
 }
 
 /// How one water type looks.
@@ -71,13 +125,20 @@ pub struct WaterStyle {
     pub fog_amount: f32,
     /// Schlick reflectance at normal incidence.
     pub fresnel_amount: f32,
-    /// Scales the fresnel term.
+    /// Blend from the solid reflection colour (0) to the rendered
+    /// reflection (1).
     pub reflectivity: f32,
+    /// How much the noise normals distort the reflection (0..1).
+    pub reflection_magnitude: f32,
+    /// How much the noise normals distort the refraction (the `WATR`
+    /// value: 9 for creeks, 40 for rivers and lakes, 79 for blood).
+    pub refraction_magnitude: f32,
+    pub depth: DepthProperties,
     pub sun_specular_power: f32,
     pub sun_specular_magnitude: f32,
     pub layers: [WaterLayer; 3],
-    /// Normalised path of the noise (normal map) texture.
-    pub noise_texture: Option<String>,
+    /// Normalised paths of the noise (normal map) textures, one per layer.
+    pub noise_textures: [Option<String>; 3],
 }
 
 impl Default for WaterStyle {
@@ -93,6 +154,9 @@ impl Default for WaterStyle {
             fog_amount: 0.9,
             fresnel_amount: 0.05,
             reflectivity: 1.0,
+            reflection_magnitude: 0.4,
+            refraction_magnitude: 10.0,
+            depth: DepthProperties::default(),
             sun_specular_power: 1000.0,
             sun_specular_magnitude: 1.0,
             layers: [WaterLayer {
@@ -100,7 +164,7 @@ impl Default for WaterStyle {
                 scale: 1.0 / 1024.0,
                 amplitude: 0.5,
             }; 3],
-            noise_texture: None,
+            noise_textures: [None, None, None],
         }
     }
 }
@@ -130,11 +194,11 @@ impl WaterPlane {
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct WaterUniform {
     pub inv_view_proj: [[f32; 4]; 4],
-    /// rgb shallow colour, w fog near.
+    /// rgb shallow colour (times the water multiplier), w fog near.
     pub shallow: [f32; 4],
-    /// rgb deep colour, w fog far.
+    /// rgb deep colour (times the water multiplier), w fog far.
     pub deep: [f32; 4],
-    /// rgb reflection colour, w fog amount.
+    /// rgb reflection colour (times the water multiplier), w fog amount.
     pub reflection: [f32; 4],
     /// rgb horizon sky colour, w reflectivity.
     pub sky_horizon: [f32; 4],
@@ -145,18 +209,34 @@ pub struct WaterUniform {
     /// x fresnel amount, y sun specular magnitude, z unused, w time in
     /// seconds.
     pub params: [f32; 4],
-    /// Viewport width, height.
+    /// Viewport width, height; z 1 when screen-space reflections are on.
     pub screen: [f32; 4],
+    /// x reflection magnitude, y refraction offset scale (screen widths
+    /// per unit of normal slope), z refraction reference distance.
+    pub distortion: [f32; 4],
+    /// Depth properties: reflections, refraction, normals, specular.
+    pub depth: [f32; 4],
     /// Per layer: xy scroll velocity, z scale, w amplitude.
     pub layers: [[f32; 4]; 3],
 }
 
-/// The sky colours the water reflects.
+/// The sky colours the water reflects, and the weather's water tint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyColors {
     pub horizon: Vec3,
     pub upper: Vec3,
     pub lower: Vec3,
+    /// The weather's water multiplier (`WTHR` `NAM0` slot 14) at the
+    /// current hour; white when the weather has none.
+    pub water_multiplier: Vec3,
+}
+
+/// The water's colours after the weather: shallow, deep and reflection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaterColors {
+    pub shallow: Vec3,
+    pub deep: Vec3,
+    pub reflection: Vec3,
 }
 
 impl WaterStyle {
@@ -170,12 +250,33 @@ impl WaterStyle {
     /// the view direction).
     pub fn fresnel(&self, n_dot_v: f32) -> f32 {
         let f0 = self.fresnel_amount;
-        ((f0 + (1.0 - f0) * (1.0 - n_dot_v.clamp(0.0, 1.0)).powi(5)) * self.reflectivity)
-            .clamp(0.0, 1.0)
+        (f0 + (1.0 - f0) * (1.0 - n_dot_v.clamp(0.0, 1.0)).powi(5)).clamp(0.0, 1.0)
+    }
+
+    /// Strength of an effect whose depth property is `share` at vertical
+    /// depth `depth`: `share` at the shore, full at the far fog plane.
+    pub fn at_depth(&self, share: f32, depth: f32) -> f32 {
+        let t = (depth / self.fog_far.max(1.0)).clamp(0.0, 1.0);
+        share + (1.0 - share) * t
+    }
+
+    /// The reflected colour: the solid reflection colour blended toward the
+    /// rendered reflection (`rendered`) by the reflectivity.
+    pub fn reflected(&self, reflection: Vec3, rendered: Vec3) -> Vec3 {
+        reflection.lerp(rendered, self.reflectivity)
+    }
+
+    /// The colours under weather water multiplier `multiplier`.
+    pub fn colors(&self, multiplier: Vec3) -> WaterColors {
+        WaterColors {
+            shallow: self.shallow * multiplier,
+            deep: self.deep * multiplier,
+            reflection: self.reflection * multiplier,
+        }
     }
 
     /// Builds the uniform for one frame. `sky` is the current sky (none in
-    /// interiors: the reflection colour is used alone).
+    /// interiors: the reflection colour stands for it, untinted).
     pub fn uniform(
         &self,
         space: ShadingSpace,
@@ -185,24 +286,34 @@ impl WaterStyle {
         screen: (u32, u32),
     ) -> WaterUniform {
         let c = |v: Vec3| space.color(v);
+        let tinted = self.colors(sky.map_or(Vec3::ONE, |s| s.water_multiplier));
         let s = sky.unwrap_or(SkyColors {
-            horizon: self.reflection,
-            upper: self.reflection,
-            lower: self.reflection,
+            horizon: tinted.reflection,
+            upper: tinted.reflection,
+            lower: tinted.reflection,
+            water_multiplier: Vec3::ONE,
         });
         let layer = |l: &WaterLayer| [l.velocity.x, l.velocity.y, l.scale, l.amplitude];
+        let d = &self.depth;
         WaterUniform {
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
-            shallow: c(self.shallow).extend(self.fog_near).to_array(),
-            deep: c(self.deep).extend(self.fog_far).to_array(),
-            reflection: c(self.reflection).extend(self.fog_amount).to_array(),
+            shallow: c(tinted.shallow).extend(self.fog_near).to_array(),
+            deep: c(tinted.deep).extend(self.fog_far).to_array(),
+            reflection: c(tinted.reflection).extend(self.fog_amount).to_array(),
             sky_horizon: c(s.horizon).extend(self.reflectivity).to_array(),
             sky_upper: c(s.upper).extend(self.sun_specular_power).to_array(),
             sky_lower: c(s.lower)
                 .extend(f32::from(u8::from(sky.is_some())))
                 .to_array(),
             params: [self.fresnel_amount, self.sun_specular_magnitude, 0.0, time],
-            screen: [screen.0 as f32, screen.1 as f32, 0.0, 0.0],
+            screen: [screen.0 as f32, screen.1 as f32, 1.0, 0.0],
+            distortion: [
+                self.reflection_magnitude,
+                self.refraction_magnitude * REFRACTION_SCALE,
+                REFRACTION_REFERENCE_DISTANCE,
+                0.0,
+            ],
+            depth: [d.reflections, d.refraction, d.normals, d.specular],
             layers: [
                 layer(&self.layers[0]),
                 layer(&self.layers[1]),
@@ -212,25 +323,27 @@ impl WaterStyle {
     }
 }
 
-/// CPU twin of the blend `fs_water` sets up, for one pixel: the scene
-/// colour `scene` behind water `depth` units deep, seen along a path of
-/// `path` units under the surface, with body colour `body`, reflected
-/// colour `reflected` and `n_dot_v`. Returns the final colour.
+/// CPU twin of `fs_water` for one pixel: the (refracted) scene colour
+/// `scene` behind water `depth` units deep, seen along a path of `path`
+/// units under the surface, with body colour `body`, rendered reflection
+/// `rendered` (scene or sky), reflection colour `reflection` and
+/// `n_dot_v`. Returns the final colour.
+#[allow(clippy::too_many_arguments)]
 pub fn composite(
     style: &WaterStyle,
     scene: Vec3,
     body: Vec3,
-    reflected: Vec3,
+    rendered: Vec3,
+    reflection: Vec3,
     depth: f32,
     path: f32,
     n_dot_v: f32,
 ) -> Vec3 {
     let shore = (depth / SHORE_FADE).clamp(0.0, 1.0);
     let fog = style.fog(path);
-    let f = style.fresnel(n_dot_v) * shore;
-    let src = body * fog * (1.0 - f) + reflected * f;
-    let alpha = 1.0 - (1.0 - fog) * (1.0 - f);
-    src + scene * (1.0 - alpha)
+    let f = style.fresnel(n_dot_v) * shore * style.at_depth(style.depth.reflections, depth);
+    let under = scene.lerp(body, fog);
+    under.lerp(style.reflected(reflection, rendered), f)
 }
 
 #[cfg(test)]
@@ -239,7 +352,7 @@ mod tests {
 
     #[test]
     fn uniform_size_is_a_multiple_of_16() {
-        assert_eq!(size_of::<WaterUniform>(), 64 + 8 * 16 + 3 * 16);
+        assert_eq!(size_of::<WaterUniform>(), 64 + 10 * 16 + 3 * 16);
         assert_eq!(size_of::<WaterUniform>() % 16, 0);
     }
 
@@ -262,6 +375,15 @@ mod tests {
         );
     }
 
+    fn sky() -> SkyColors {
+        SkyColors {
+            horizon: Vec3::splat(0.8),
+            upper: Vec3::splat(0.4),
+            lower: Vec3::splat(0.6),
+            water_multiplier: Vec3::ONE,
+        }
+    }
+
     #[test]
     fn uniform_carries_style_and_sky() {
         let st = WaterStyle {
@@ -269,17 +391,20 @@ mod tests {
             fog_far: 150.0,
             fog_amount: 0.7,
             sun_specular_power: 70.0,
+            reflection_magnitude: 0.42,
+            refraction_magnitude: 40.0,
+            depth: DepthProperties {
+                reflections: 0.3,
+                refraction: 0.95,
+                normals: 0.1,
+                specular: 0.9,
+            },
             ..WaterStyle::default()
-        };
-        let sky = SkyColors {
-            horizon: Vec3::splat(0.8),
-            upper: Vec3::splat(0.4),
-            lower: Vec3::splat(0.6),
         };
         let u = st.uniform(
             ShadingSpace::Gamma,
             Mat4::IDENTITY,
-            Some(sky),
+            Some(sky()),
             3.0,
             (1280, 720),
         );
@@ -290,13 +415,49 @@ mod tests {
         assert_eq!(u.sky_upper, [0.4, 0.4, 0.4, 70.0]);
         assert_eq!(u.sky_lower[3], 1.0);
         assert_eq!(u.params[3], 3.0);
+        assert_eq!(u.screen, [1280.0, 720.0, 1.0, 0.0]);
+        assert_eq!(u.distortion[0], 0.42);
+        assert!((u.distortion[1] - 40.0 * REFRACTION_SCALE).abs() < 1e-9);
+        assert_eq!(u.depth, [0.3, 0.95, 0.1, 0.9]);
         let none = st.uniform(ShadingSpace::Gamma, Mat4::IDENTITY, None, 0.0, (1, 1));
         assert_eq!(none.sky_lower[3], 0.0);
         assert_eq!(none.sky_horizon[..3], none.reflection[..3]);
     }
 
+    #[test]
+    fn the_weather_water_multiplier_tints_the_water_colours() {
+        let st = WaterStyle {
+            shallow: Vec3::new(0.2, 0.4, 0.6),
+            deep: Vec3::new(0.1, 0.1, 0.1),
+            reflection: Vec3::new(0.5, 0.5, 0.5),
+            ..WaterStyle::default()
+        };
+        // SkyrimClear at night: (31, 63, 75).
+        let night = Vec3::new(31.0, 63.0, 75.0) / 255.0;
+        let c = st.colors(night);
+        assert!((c.shallow - st.shallow * night).length() < 1e-6);
+        assert!((c.deep - st.deep * night).length() < 1e-6);
+        assert!((c.reflection - st.reflection * night).length() < 1e-6);
+        let u = st.uniform(
+            ShadingSpace::Gamma,
+            Mat4::IDENTITY,
+            Some(SkyColors {
+                water_multiplier: night,
+                ..sky()
+            }),
+            0.0,
+            (1, 1),
+        );
+        assert!((Vec3::from_slice(&u.shallow[..3]) - c.shallow).length() < 1e-6);
+        assert!((Vec3::from_slice(&u.reflection[..3]) - c.reflection).length() < 1e-6);
+        // White leaves the record's colours; so does an interior (no sky).
+        assert_eq!(st.colors(Vec3::ONE).shallow, st.shallow);
+        let inside = st.uniform(ShadingSpace::Gamma, Mat4::IDENTITY, None, 0.0, (1, 1));
+        assert_eq!(Vec3::from_slice(&inside.deep[..3]), st.deep);
+    }
+
     /// `DefaultWater` (Update.esm): fog -10..150, amount 0.7, fresnel 0.1,
-    /// reflectivity 0.8.
+    /// reflectivity 0.8, depth properties 0.3, 0.95, 0.1, 0.9.
     fn default_water() -> WaterStyle {
         WaterStyle {
             fog_near: -10.0,
@@ -304,6 +465,12 @@ mod tests {
             fog_amount: 0.7,
             fresnel_amount: 0.1,
             reflectivity: 0.8,
+            depth: DepthProperties {
+                reflections: 0.3,
+                refraction: 0.95,
+                normals: 0.1,
+                specular: 0.9,
+            },
             ..WaterStyle::default()
         }
     }
@@ -316,7 +483,16 @@ mod tests {
         let bed = Vec3::new(0.4, 0.3, 0.2);
         let body = Vec3::new(0.05, 0.05, 0.03);
         let sky = Vec3::splat(0.7);
-        let c = composite(&st, bed, body, sky, 30.0, 71.0, 25f32.to_radians().sin());
+        let c = composite(
+            &st,
+            bed,
+            body,
+            sky,
+            st.reflection,
+            30.0,
+            71.0,
+            25f32.to_radians().sin(),
+        );
         // Mostly the bed: less than half of it is replaced.
         let kept = (c - body).length() / (bed - body).length();
         assert!(kept > 0.5, "bed kept {kept}");
@@ -331,16 +507,65 @@ mod tests {
         assert_eq!(st.fog(-50.0), 0.0);
         assert!((st.fog(70.0) - 0.35).abs() < 1e-6);
         // Looking straight down, the reflection is only the base fresnel.
-        assert!((st.fresnel(1.0) - 0.08).abs() < 1e-6);
+        assert!((st.fresnel(1.0) - 0.1).abs() < 1e-6);
         // At grazing angles the reflection takes over.
-        assert!(st.fresnel(0.0) > 0.79);
+        assert!(st.fresnel(0.0) > 0.99);
+    }
+
+    #[test]
+    fn reflectivity_blends_the_reflection_colour_toward_the_rendered_reflection() {
+        let st = default_water();
+        let colour = Vec3::new(0.4, 0.5, 0.6);
+        let scene = Vec3::new(1.0, 0.0, 0.0);
+        let r = st.reflected(colour, scene);
+        assert!((r - (colour * 0.2 + scene * 0.8)).length() < 1e-6);
+        let mirror = WaterStyle {
+            reflectivity: 1.0,
+            ..default_water()
+        };
+        assert_eq!(mirror.reflected(colour, scene), scene);
+        let solid = WaterStyle {
+            reflectivity: 0.0,
+            ..default_water()
+        };
+        assert_eq!(solid.reflected(colour, scene), colour);
+    }
+
+    #[test]
+    fn depth_properties_are_the_share_left_at_the_shore() {
+        let st = default_water();
+        // Normals 0.1: a tenth of the ripples at the shore line, all of
+        // them from the far fog plane (150) down.
+        assert!((st.at_depth(st.depth.normals, 0.0) - 0.1).abs() < 1e-6);
+        assert!((st.at_depth(st.depth.normals, 75.0) - 0.55).abs() < 1e-6);
+        assert_eq!(st.at_depth(st.depth.normals, 400.0), 1.0);
+        // A share of 1 is full strength everywhere.
+        assert_eq!(st.at_depth(1.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn grazing_views_of_deep_water_mirror_the_rendered_scene() {
+        let st = default_water();
+        let scene_above = Vec3::new(0.9, 0.2, 0.1);
+        let c = composite(
+            &st,
+            Vec3::ZERO,
+            Vec3::splat(0.05),
+            scene_above,
+            st.reflection,
+            500.0,
+            5000.0,
+            0.0,
+        );
+        let expect = st.reflected(st.reflection, scene_above);
+        assert!((c - expect).length() < 1e-4, "{c} vs {expect}");
     }
 
     #[test]
     fn the_shore_line_has_no_reflection_rim() {
         let st = default_water();
         let bed = Vec3::new(0.4, 0.3, 0.2);
-        let c = composite(&st, bed, Vec3::ZERO, Vec3::ONE, 0.0, 0.0, 0.1);
+        let c = composite(&st, bed, Vec3::ZERO, Vec3::ONE, Vec3::ONE, 0.0, 0.0, 0.1);
         // At depth 0: only the near-plane fog (10 / 160 * 0.7), no sky.
         assert!((c - bed).length() < 0.05, "{c}");
     }

@@ -1,6 +1,9 @@
 //! GPU side of water: one pipeline drawn after the opaque pass with the
 //! depth buffer bound read-only, a unit quad instanced per plane, and one
-//! uniform buffer per water style. A child of `gpu`.
+//! uniform buffer per water style. When water shows, the opaque pass draws
+//! into a scene texture of the pass's own; the water pass copies it into
+//! the target (a full-screen triangle) and draws the water over it,
+//! sampling the copy to refract and reflect. A child of `gpu`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,9 +40,10 @@ pub(super) fn water_depth_bias() -> wgpu::DepthBiasState {
     }
 }
 
-/// Blend of the water pass: premultiplied colour (the shader writes what
-/// the water adds and the share of the scene it hides as alpha); the
-/// target's alpha is left as it was.
+/// Blend of the water pass: premultiplied colour. The shader writes the
+/// final colour times the vertex alpha of water meshes (1 on planes) and
+/// that alpha, so a mesh fades into the scene at its edges; the target's
+/// alpha is left as it was.
 pub(super) fn water_blend() -> wgpu::BlendState {
     wgpu::BlendState {
         color: wgpu::BlendComponent {
@@ -60,6 +64,12 @@ struct GpuStyle {
     uniform: wgpu::Buffer,
 }
 
+/// The copy of the opaque scene the water samples, at the frame's size.
+struct SceneCopy {
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
 struct GpuPlane {
     style: usize,
     model: InstanceRaw,
@@ -70,7 +80,12 @@ pub(super) struct WaterPass {
     pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     pipeline: Option<wgpu::RenderPipeline>,
+    /// Copies the scene texture into the target.
+    blit: Option<wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
+    /// Clamped sampler of the scene copy.
+    scene_sampler: wgpu::Sampler,
+    scene: Option<SceneCopy>,
     quad_vertices: wgpu::Buffer,
     quad_indices: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -118,6 +133,15 @@ impl WaterPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                super::texture_entry(4),
+                super::texture_entry(5),
+                super::texture_entry(6),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -137,6 +161,12 @@ impl WaterPass {
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             anisotropy_clamp: 8,
+            ..wgpu::SamplerDescriptor::default()
+        });
+        let scene_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("water scene"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
         let verts = [
@@ -160,7 +190,10 @@ impl WaterPass {
             pipeline_layout,
             shader,
             pipeline: None,
+            blit: None,
             sampler,
+            scene_sampler,
+            scene: None,
             quad_vertices,
             quad_indices,
             instances: Renderer::instance_buffer(device, 64),
@@ -181,10 +214,78 @@ impl WaterPass {
         self.mesh_style.is_some()
     }
 
+    /// The scene texture the opaque pass draws into when water shows:
+    /// `color` format, `size`; made again when the size changes.
+    fn scene_view(
+        &mut self,
+        device: &wgpu::Device,
+        color: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) -> wgpu::TextureView {
+        if let Some(s) = &self.scene
+            && s.size == size
+        {
+            return s.view.clone();
+        }
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("water scene"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: color,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.scene = Some(SceneCopy {
+            view: view.clone(),
+            size,
+        });
+        view
+    }
+
     fn ensure_pipeline(&mut self, device: &wgpu::Device, color: wgpu::TextureFormat) {
         if self.pipeline.is_some() {
             return;
         }
+        self.blit = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("water scene copy"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_blit"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_blit"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            }),
+        );
         self.pipeline = Some(
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("water"),
@@ -294,9 +395,10 @@ impl Renderer {
     /// Whether the noise texture of a style is on the GPU.
     pub fn water_style_ready(&self, style: &WaterStyle) -> bool {
         style
-            .noise_texture
-            .as_deref()
-            .is_none_or(|p| self.textures.contains_key(p))
+            .noise_textures
+            .iter()
+            .flatten()
+            .all(|p| self.textures.contains_key(p))
     }
 
     /// Prepares the pipeline and instance data; call before the pass.
@@ -305,6 +407,8 @@ impl Renderer {
             return false;
         }
         self.water.ensure_pipeline(&self.device, self.color_format);
+        self.water
+            .scene_view(&self.device, self.color_format, frame.screen);
         let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
         planes.sort_by_key(|p| p.style);
         let raw: Vec<InstanceRaw> = planes.iter().map(|p| p.model).collect();
@@ -329,14 +433,25 @@ impl Renderer {
         true
     }
 
+    /// The texture the opaque pass draws into when water shows (made by
+    /// [`prepare_water`](Self::prepare_water)).
+    pub(super) fn water_scene_view(&self) -> Option<wgpu::TextureView> {
+        self.water.scene.as_ref().map(|s| s.view.clone())
+    }
+
     fn water_bind_group(&self, style: usize, depth: &wgpu::TextureView) -> wgpu::BindGroup {
         let gs = &self.water.styles[style];
-        let noise = gs
-            .style
-            .noise_texture
-            .as_deref()
-            .and_then(|p| self.textures.get(p))
-            .map_or(&self.fallbacks.flat_normal, |t| &t.data);
+        let noise = |i: usize| {
+            gs.style.noise_textures[i]
+                .as_deref()
+                .and_then(|p| self.textures.get(p))
+                .map_or(&self.fallbacks.flat_normal, |t| &t.data)
+        };
+        let scene = self
+            .water
+            .scene
+            .as_ref()
+            .map_or(&self.fallbacks.white, |s| &s.view);
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("water"),
             layout: &self.water.layout,
@@ -351,11 +466,27 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(noise),
+                    resource: wgpu::BindingResource::TextureView(noise(0)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&self.water.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(noise(1)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(noise(2)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(scene),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.water.scene_sampler),
                 },
             ],
         })
@@ -370,9 +501,24 @@ impl Renderer {
         frame: &WaterFrame<'_>,
         plan_instances: &wgpu::Buffer,
     ) {
-        let Some(pipe) = &self.water.pipeline else {
+        let (Some(pipe), Some(blit)) = (&self.water.pipeline, &self.water.blit) else {
             return;
         };
+        // The opaque scene first: any style's group carries the copy.
+        let Some(first) = self
+            .water
+            .planes
+            .iter()
+            .flatten()
+            .map(|p| p.style)
+            .next()
+            .or(self.water.mesh_style)
+        else {
+            return;
+        };
+        pass.set_pipeline(blit);
+        pass.set_bind_group(1, &self.water_bind_group(first, depth), &[]);
+        pass.draw(0..3, 0..1);
         pass.set_pipeline(pipe);
         // Planes, grouped by style (instances were sorted the same way).
         let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();

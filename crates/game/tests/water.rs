@@ -81,6 +81,12 @@ fn clear_of(l: &Lighting) -> wgpu::Color {
 }
 
 fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
+    render_exterior_in(gpu, at, views, hour, None);
+}
+
+/// [`render_exterior`] under weather `weather` (EditorID; the climate's
+/// first by default). File names get the weather as a suffix.
+fn render_exterior_in(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32, weather: Option<&str>) {
     let setup = open_worldspace(&data_dir(), None, None, "Tamriel", at).expect("open Tamriel");
     let mut renderer = Renderer::new(gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
     let mut scene = Scene::new(setup.vfs.clone(), 4);
@@ -98,7 +104,7 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
         StreamConfig::default(),
         4,
     );
-    let data = open_sky(&setup.world, setup.worldspace, None)
+    let data = open_sky(&setup.world, setup.worldspace, weather)
         .expect("sky")
         .expect("climate");
     let sky = Sky::new(data, SkyClock::new(hour, 0.0));
@@ -135,7 +141,10 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
         let px = target
             .read_rgba8(&gpu.device, &gpu.queue)
             .expect("readback");
-        let path = out_dir().join(format!("{}.png", v.name));
+        let path = match weather {
+            Some(w) => out_dir().join(format!("{}-{w}.png", v.name)),
+            None => out_dir().join(format!("{}.png", v.name)),
+        };
         save_png(&path, &px);
         println!(
             "{}: {} water planes, {} cells, bluish {:.1}%, {}",
@@ -148,7 +157,11 @@ fn render_exterior(gpu: &Gpu, at: (i32, i32), views: &[View], hour: f32) {
         for (p, e) in scene.failures().iter().take(5) {
             println!("  failed {p}: {e}");
         }
-        assert!(scene.water_planes() > 0, "{}: no water planes", v.name);
+        assert!(
+            v.name.starts_with("tundra") || scene.water_planes() > 0,
+            "{}: no water planes",
+            v.name
+        );
     }
 }
 
@@ -202,6 +215,71 @@ fn renders_whiterun_creek_at_noon() {
         ],
         12.0,
     );
+}
+
+/// The views of #35, #107 and #111: the White River at the bridge east of
+/// Whiterun, Riverwood's river at its bridge, Lake Ilinalta, a road and a
+/// tundra rock pile with its skirts outside Whiterun, and the stream bend
+/// of #111. `$WEATHERS` (comma separated EditorIDs) renders them under
+/// each weather; `$VIEWS` picks views by name.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn renders_water_and_terrain_views() {
+    let views = [
+        View {
+            name: "whiterun-river-bridge",
+            eye: Vec3::new(33300.0, -15500.0, -4560.0),
+            heading: 43.0,
+            pitch: -6.0,
+        },
+        View {
+            name: "riverwood-river-bridge",
+            eye: Vec3::new(23200.0, -40700.0, -150.0),
+            heading: 42.0,
+            pitch: -6.0,
+        },
+        View {
+            name: "lake-ilinalta",
+            eye: Vec3::new(-22500.0, -55300.0, 700.0),
+            heading: 0.0,
+            pitch: -8.0,
+        },
+        View {
+            name: "tundra-road",
+            eye: Vec3::new(15400.0, -13700.0, -4600.0),
+            heading: 306.0,
+            pitch: -25.0,
+        },
+        View {
+            name: "tundra-rock-skirt",
+            eye: Vec3::new(16371.0, -12343.0, -4500.0),
+            heading: 45.0,
+            pitch: -25.0,
+        },
+        View {
+            name: "tundra-stream-bend",
+            eye: Vec3::new(13053.0, -7164.0, -4500.0),
+            heading: 45.0,
+            pitch: -25.0,
+        },
+    ];
+    let pick = std::env::var("VIEWS").ok();
+    let views: Vec<View> = views
+        .into_iter()
+        .filter(|v| {
+            pick.as_deref()
+                .is_none_or(|p| p.split(',').any(|n| n == v.name))
+        })
+        .collect();
+    let hour = std::env::var("HOUR")
+        .ok()
+        .and_then(|h| h.parse().ok())
+        .unwrap_or(12.0);
+    let weathers = std::env::var("WEATHERS").unwrap_or_else(|_| "SkyrimClear".to_owned());
+    let gpu = gpu();
+    for w in weathers.split(',') {
+        render_exterior_in(&gpu, (5, -4), &views, hour, Some(w));
+    }
 }
 
 /// Interior with water, from its spawn point.
@@ -442,5 +520,70 @@ fn probe_exterior_water() {
                 c.scene.water.map(|w| (w.height, w.water_type.is_some()))
             );
         }
+    }
+}
+
+/// Prints the `WATR` fields the water shader reads and the water
+/// multiplier (`NAM0` slot 14) of the weathers whose EditorID contains
+/// `$WEATHER_FILTER` (default "Skyrim").
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn probe_water_records() {
+    use sky_records::weather::WeatherColor;
+    use sky_world::World;
+    let names = [
+        "Skyrim.esm",
+        "Update.esm",
+        "Dawnguard.esm",
+        "HearthFires.esm",
+        "Dragonborn.esm",
+    ];
+    let world = World::open(data_dir(), &names).expect("world");
+    for id in world.ids_with_signature(*b"WATR") {
+        let Ok(w) = world.water_type(id) else {
+            continue;
+        };
+        let v = &w.visual;
+        println!(
+            "{:28} refl {:.2} fres {:.2} fog {:.0}..{:.0}x{:.2} under {:?} refr {:.2} reflmag {:.2} depth {:?} spec p{:.0} r{:.0} b{:.2} sun p{:.0} m{:.2} sparkle p{:.0} m{:.2} uv {:?} amp {:?} tex {:?}",
+            w.edid,
+            v.reflectivity,
+            v.fresnel_amount,
+            v.fog_near,
+            v.fog_far,
+            v.fog_amount(),
+            v.under_fog(),
+            v.refraction_magnitude(),
+            v.reflection_magnitude(),
+            v.depth_properties(),
+            v.specular_power(),
+            v.specular_radius(),
+            v.specular_brightness(),
+            v.sun_specular_power,
+            v.sun_specular_magnitude(),
+            v.sun_sparkle_power(),
+            v.sun_sparkle_magnitude(),
+            [0, 1, 2].map(|i| v.uv_scale(i)),
+            [0, 1, 2].map(|i| v.amplitude_scale(i)),
+            w.noise_textures,
+        );
+    }
+    let filter = std::env::var("WEATHER_FILTER").unwrap_or_else(|_| "Skyrim".to_owned());
+    let edids: Vec<String> = world
+        .weather_edids()
+        .filter(|e| e.contains(&filter))
+        .map(str::to_owned)
+        .collect();
+    for e in edids {
+        let Some(id) = world.weather_id(&e) else {
+            continue;
+        };
+        let Ok(w) = world.weather(id) else {
+            continue;
+        };
+        println!(
+            "{e:32} water multiplier {:?}",
+            w.colors.get(WeatherColor::WaterMultiplier as usize)
+        );
     }
 }
