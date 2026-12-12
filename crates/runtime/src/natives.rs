@@ -594,6 +594,17 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "EquipSpell"),
     ("Actor", "UnequipSpell"),
     ("Actor", "GetEquippedSpell"),
+    ("Game", "TeachWord"),
+    ("Game", "UnlockWord"),
+    ("Game", "IsWordUnlocked"),
+    ("Actor", "AddShout"),
+    ("Actor", "RemoveShout"),
+    ("Actor", "EquipShout"),
+    ("Actor", "UnequipShout"),
+    ("Actor", "GetEquippedShout"),
+    ("Actor", "GetVoiceRecoveryTime"),
+    ("Actor", "SetVoiceRecoveryTime"),
+    ("ObjectReference", "PushActorAway"),
     ("ObjectReference", "Enable"),
     ("ObjectReference", "EnableNoWait"),
     ("ObjectReference", "Disable"),
@@ -747,6 +758,17 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("LeveledSpell", "AddForm"),
     ("Sound", "Play"),
     ("Sound", "PlayAndWait"),
+    ("Form", "RegisterForAnimationEvent"),
+    ("Form", "UnregisterForAnimationEvent"),
+    ("Alias", "RegisterForAnimationEvent"),
+    ("Alias", "UnregisterForAnimationEvent"),
+    ("ActiveMagicEffect", "RegisterForAnimationEvent"),
+    ("ActiveMagicEffect", "UnregisterForAnimationEvent"),
+    ("Debug", "SendAnimationEvent"),
+    ("ObjectReference", "PlayAnimation"),
+    ("ObjectReference", "PlayAnimationAndWait"),
+    ("Actor", "PlayIdle"),
+    ("Actor", "PlayIdleWithTarget"),
     ("Sound", "StopInstance"),
     ("Sound", "SetInstanceVolume"),
     ("MusicType", "Add"),
@@ -861,7 +883,10 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Debug", "TraceUser") => trace_user,
         ("Utility", "RandomInt") => random_int,
         ("Utility", "RandomFloat") => random_float,
-        _ => return crate::natives_world::function(class, name),
+        _ => {
+            return crate::anim_events::function(class, name)
+                .or_else(|| crate::natives_world::function(class, name));
+        }
     })
 }
 
@@ -872,4 +897,5 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
         }
     }
     crate::sound::register_latent(vm, shared);
+    crate::anim_events::register_latent(vm, shared);
 }

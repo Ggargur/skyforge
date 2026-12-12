@@ -57,6 +57,18 @@
 //! - **Paralysis**, **Calm**, **Demoralize** (fear), **Frenzy**,
 //!   **Light**, **Cloak**, **Summon Creature**: the game reads them from
 //!   [`Runtime::magic_flags`](crate::Runtime::magic_flags), [`Runtime::cloaks`](crate::Runtime::cloaks) and the events.
+//! - **Accumulate Magnitude** (a ward, on `WardPower`): builds from 0 to
+//!   its magnitude over [`ACCUMULATE_TIME`] while it is held, and not
+//!   again until it ends. A hostile spell, scroll, staff or shout that
+//!   reaches the warded actor loses as much health damage as the ward has
+//!   left, and the ward that much; taken below 0 the ward breaks, the
+//!   rest gets through and the ward's effects end
+//!   ([`MagicEvent::WardBroken`]). Weapon enchantments and poisons go
+//!   around it (UESP "Skyrim:Ward": a novice ward stops about five
+//!   seconds of Flames, and breaks at 0).
+//!   TODO(unverified): a ward here takes spells from every direction;
+//!   UESP describes wards as frontal, and the arc is not documented.
+//! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
 //!
@@ -123,6 +135,13 @@ pub const MAX_MAGIC_EVENTS: usize = 256;
 pub const EFFECT_OBJECT_GRACE: f64 = 30.0;
 /// Units in a foot: areas and cloak sizes are in feet.
 pub const FEET: f32 = 64.0 / 3.0;
+/// Seconds an "accumulate magnitude" effect (a ward) takes to build up
+/// to its full magnitude from nothing.
+/// TODO(unverified): about a second from observation; the masters'
+/// `fMagicWardPower*` settings are not documented.
+pub const ACCUMULATE_TIME: f32 = 1.0;
+/// The actor value wards build up.
+pub const WARD_POWER: &str = "wardpower";
 /// The player's level until leveling exists.
 const PLAYER_LEVEL: i32 = 1;
 
@@ -205,6 +224,15 @@ pub struct EffectDef {
     pub associated: Option<GlobalFormId>,
     pub projectile: Option<GlobalFormId>,
     pub explosion: Option<GlobalFormId>,
+    /// What it shows: the `ARTO` on the caster's hands while it is cast
+    /// and the one on whom it reaches, the `EFSH` over them, and the
+    /// `LIGH` of the hands.
+    pub casting_art: Option<GlobalFormId>,
+    pub hit_art: Option<GlobalFormId>,
+    pub hit_shader: Option<GlobalFormId>,
+    pub casting_light: Option<GlobalFormId>,
+    /// `SNDD`: its sounds by [`sky_records::magic::sound_type`].
+    pub sounds: Vec<(u32, GlobalFormId)>,
     pub casting: u32,
     pub delivery: u32,
     pub keywords: Vec<GlobalFormId>,
@@ -236,8 +264,15 @@ impl EffectDef {
 
     /// It changes its value while it lasts and gives it back after.
     fn recovers(&self) -> bool {
-        self.archetype == archetype::PEAK_VALUE_MODIFIER
-            || (self.modifies() && self.flags & MGEF_RECOVER != 0)
+        matches!(
+            self.archetype,
+            archetype::PEAK_VALUE_MODIFIER | archetype::ACCUMULATE_MAGNITUDE
+        ) || (self.modifies() && self.flags & MGEF_RECOVER != 0)
+    }
+
+    /// A ward: it builds up `WardPower`.
+    pub fn ward(&self) -> bool {
+        self.archetype == archetype::ACCUMULATE_MAGNITUDE && self.actor_value == Some(WARD_POWER)
     }
 
     /// The level cap of mind spells: a target above the magnitude is not
@@ -394,6 +429,46 @@ impl MagicItem {
         self.effects.iter().map(|e| e.area).max().unwrap_or(0)
     }
 
+    /// The sound of `kind` ([`sky_records::magic::sound_type`]) of its
+    /// first effect that has one.
+    pub fn sound(&self, kind: u32) -> Option<GlobalFormId> {
+        self.effects
+            .iter()
+            .find_map(|e| e.def.sounds.iter().find(|s| s.0 == kind).map(|s| s.1))
+    }
+
+    /// What its first effect with one shows on the caster's hands.
+    pub fn casting_art(&self) -> Option<GlobalFormId> {
+        self.effects.iter().find_map(|e| e.def.casting_art)
+    }
+
+    /// The light its first effect with one gives the caster's hands.
+    pub fn casting_light(&self) -> Option<GlobalFormId> {
+        self.effects.iter().find_map(|e| e.def.casting_light)
+    }
+
+    /// A ward spell: one of its effects builds `WardPower`.
+    pub fn ward(&self) -> bool {
+        self.effects.iter().any(|e| e.def.ward())
+    }
+
+    /// A ward stands against it: a spell (shouts and dragon breath
+    /// included), a scroll or a staff's enchantment.
+    pub fn warded(&self) -> bool {
+        match self.kind {
+            MagicKind::Spell => matches!(
+                self.spell_type,
+                spell_type::SPELL
+                    | spell_type::VOICE
+                    | spell_type::POWER
+                    | spell_type::LESSER_POWER
+            ),
+            MagicKind::Scroll => true,
+            MagicKind::Enchantment => self.staff,
+            MagicKind::Potion | MagicKind::Poison => false,
+        }
+    }
+
     pub fn ignores_resistance(&self) -> bool {
         self.kind == MagicKind::Spell && self.flags & SPELL_IGNORE_RESISTANCE != 0
     }
@@ -436,13 +511,30 @@ pub struct MagicFlags {
 /// Something the game has to do for an effect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MagicEvent {
-    /// A stagger effect reached `target`.
-    Stagger { target: GlobalFormId },
+    /// A stagger effect of `magnitude` reached `target` (Unrelenting
+    /// Force's words: 0.75, 1.25, 1.5); from `caster`, who it is pushed
+    /// away from.
+    Stagger {
+        target: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        magnitude: f32,
+    },
     /// A summon effect started: `creature` (an `NPC_`) for `seconds`.
     Summon {
         caster: GlobalFormId,
         creature: GlobalFormId,
         seconds: f32,
+    },
+    /// `target`'s ward took more than it had left and broke.
+    WardBroken { target: GlobalFormId },
+    /// `target`'s ward took `absorbed` of a spell's damage.
+    WardHit { target: GlobalFormId, absorbed: f32 },
+    /// A script pushed `target` away from `source` with `force`
+    /// (`PushActorAway`; Unrelenting Force's last word pushes with 15).
+    Push {
+        source: GlobalFormId,
+        target: GlobalFormId,
+        force: f32,
     },
 }
 
@@ -539,6 +631,10 @@ pub(crate) struct MagicData {
     pub(crate) ended: VecDeque<(u32, f64)>,
     /// Seconds until an actor's magicka comes back again.
     regen_wait: HashMap<GlobalFormId, f32>,
+    /// What each accumulating effect (a ward) has built up so far, by
+    /// effect id: it builds once, to its magnitude, and what it takes
+    /// is not built again.
+    built: HashMap<u32, f32>,
     /// Seconds until the conditions are checked again.
     recheck_in: f32,
     /// Kept between frames so that a tick allocates nothing.
@@ -554,6 +650,17 @@ pub(crate) struct MagicData {
 }
 
 impl MagicData {
+    /// Drops what is kept for the actor `id` (deleted; its effects have
+    /// ended).
+    pub(crate) fn forget_actor(&mut self, id: GlobalFormId) {
+        self.active.remove(&id);
+        self.abilities.remove(&id);
+        self.hands.remove(&id);
+        self.charges.retain(|&(h, _), _| h != id);
+        self.poisons.remove(&id);
+        self.regen_wait.remove(&id);
+    }
+
     /// Drops what was read of `ids` (forms made at play, read again from
     /// what crafting keeps).
     pub(crate) fn forget_items(&mut self, ids: &[GlobalFormId]) {
@@ -588,6 +695,17 @@ pub struct MagicSnapshot {
     pub poisons: Vec<(GlobalFormId, GlobalFormId)>,
 }
 
+impl MagicSnapshot {
+    /// Leaves out what is kept for the actors `gone`.
+    pub(crate) fn leave_out(&mut self, gone: &HashSet<GlobalFormId>) {
+        self.effects.retain(|(a, _)| !gone.contains(a));
+        self.abilities.retain(|a| !gone.contains(a));
+        self.hands.retain(|(a, _)| !gone.contains(a));
+        self.charges.retain(|(h, _, _)| !gone.contains(h));
+        self.poisons.retain(|(h, _)| !gone.contains(h));
+    }
+}
+
 impl MagicData {
     /// Every field is named: one added later fails to compile until it
     /// is saved or marked as not needing it.
@@ -611,6 +729,8 @@ impl MagicData {
             ended: _,
             // A fraction of a second.
             regen_wait: _,
+            // A ward restored counts as built up.
+            built: _,
             recheck_in: _,
             scratch: _,
             // Read from the load order; set by the game.
@@ -655,6 +775,7 @@ impl State {
         m.to_finish.clear();
         m.ended.clear();
         m.regen_wait.clear();
+        m.built.clear();
         m.events.clear();
         m.requests.clear();
         // Temporary modifiers come from the effects only.
@@ -783,6 +904,15 @@ impl State {
                 associated: res(d.associated),
                 projectile: res(d.projectile),
                 explosion: res(d.explosion),
+                casting_art: res(d.casting_art),
+                hit_art: res(d.hit_art),
+                hit_shader: res(d.hit_shader),
+                casting_light: res(d.casting_light),
+                sounds: m
+                    .sounds
+                    .iter()
+                    .filter_map(|&(kind, f)| Some((kind, res(f)?)))
+                    .collect(),
                 casting: d.casting,
                 delivery: d.delivery,
                 keywords: m.keywords.forms.iter().filter_map(|&k| res(k)).collect(),
@@ -1187,7 +1317,7 @@ impl State {
         if let Some(s) = spell
             && self
                 .magic_item(s)
-                .is_none_or(|i| i.kind != MagicKind::Spell)
+                .is_none_or(|i| !matches!(i.kind, MagicKind::Spell | MagicKind::Scroll))
         {
             return false;
         }
@@ -1544,7 +1674,9 @@ impl State {
             // target on a spell's strength and length.
             let (base_magnitude, base_duration) =
                 self.perked_effect(&c, e.magnitude, e.duration as f32, ability);
-            let magnitude = if no_magnitude {
+            let magnitude = if def.archetype == archetype::ACCUMULATE_MAGNITUDE {
+                self.accumulated(&c, index, base_magnitude)
+            } else if no_magnitude {
                 base_magnitude
             } else {
                 base_magnitude * factor
@@ -1597,7 +1729,12 @@ impl State {
                 },
                 def,
             );
-            changed |= fresh && def.recovers();
+            changed |=
+                (fresh && def.recovers()) || def.archetype == archetype::ACCUMULATE_MAGNITUDE;
+            if fresh && def.archetype == archetype::ACCUMULATE_MAGNITUDE {
+                // A new ward: what it built is what it has.
+                self.magic.built.insert(self.magic.next_id, magnitude);
+            }
             if fresh {
                 if def.hostile() && !hit_sent && def.flags & MGEF_NO_HIT_EVENT == 0 {
                     hit_sent = true;
@@ -1615,9 +1752,11 @@ impl State {
                     effect: def.id,
                 });
                 match def.archetype {
-                    archetype::STAGGER => {
-                        self.magic_event(MagicEvent::Stagger { target: c.target })
-                    }
+                    archetype::STAGGER => self.magic_event(MagicEvent::Stagger {
+                        target: c.target,
+                        caster: c.caster,
+                        magnitude,
+                    }),
                     archetype::SUMMON_CREATURE => {
                         if let (Some(caster), Some(creature)) = (c.caster, def.associated) {
                             self.magic_event(MagicEvent::Summon {
@@ -1635,6 +1774,17 @@ impl State {
                     c.seconds.unwrap_or(0.0)
                 } else {
                     1.0
+                };
+                // A ward takes a spell's damage first (not a weapon's
+                // enchantment or a poison's).
+                let amount = if def.detrimental()
+                    && def.actor_value == Some(HEALTH)
+                    && c.item.warded()
+                    && c.caster != Some(c.target)
+                {
+                    self.through_ward(c.target, amount)
+                } else {
+                    amount
                 };
                 let (dealt, outcome) = self.change_values(c.target, c.caster, def, amount);
                 if def.detrimental() && def.actor_value == Some(HEALTH) {
@@ -1657,6 +1807,92 @@ impl State {
             self.recompute_temporary(c.target);
         }
         out
+    }
+
+    /// The magnitude an accumulating effect (a ward) of `c.item`'s
+    /// effect `index` has now: it builds `full` over [`ACCUMULATE_TIME`],
+    /// once; what was taken from it stays taken.
+    fn accumulated(&mut self, c: &Cast<'_>, index: usize, full: f32) -> f32 {
+        let dt = c.seconds.unwrap_or(ACCUMULATE_TIME).max(0.0);
+        let step = full * dt / ACCUMULATE_TIME;
+        let existing = self
+            .active_effects(c.target)
+            .iter()
+            .find(|o| {
+                o.source == c.item.id && usize::from(o.index) == index && o.caster == c.caster
+            })
+            .map(|o| (o.id, o.magnitude));
+        match existing {
+            None => step.min(full),
+            Some((id, now)) => {
+                // Restored from a save: built up already.
+                let built = self.magic.built.get(&id).copied().unwrap_or(full);
+                let more = (built + step).min(full);
+                self.magic.built.insert(id, more);
+                now + (more - built).max(0.0)
+            }
+        }
+    }
+
+    /// What of `amount` of a spell's damage gets through `target`'s ward:
+    /// the ward takes what it has left; one that has nothing left breaks
+    /// and ends.
+    fn through_ward(&mut self, target: GlobalFormId, amount: f32) -> f32 {
+        if amount.is_nan() || amount <= 0.0 {
+            return amount;
+        }
+        let wards: Vec<(u32, f32)> = self
+            .active_effects(target)
+            .iter()
+            .filter(|e| {
+                self.magic
+                    .effects
+                    .get(&e.effect)
+                    .and_then(|d| d.as_ref())
+                    .is_some_and(|d| d.ward())
+            })
+            .map(|e| (e.id, e.magnitude))
+            .collect();
+        if wards.is_empty() {
+            return amount;
+        }
+        let ids: Vec<u32> = wards.iter().map(|w| w.0).collect();
+        let mut left = amount;
+        let mut broken = false;
+        for (id, power) in wards {
+            let took = left.min(power.max(0.0));
+            left -= took;
+            if let Some(list) = self.magic.active.get_mut(&target)
+                && let Some(e) = list.iter_mut().find(|e| e.id == id)
+            {
+                e.magnitude = power - took;
+            }
+            if left > 0.0 || power - took <= 0.0 {
+                broken = true;
+            }
+        }
+        let absorbed = amount - left;
+        if absorbed > 0.0 {
+            self.magic_event(MagicEvent::WardHit { target, absorbed });
+        }
+        if broken {
+            self.dispel_where(target, |e| ids.contains(&e.id));
+            self.magic_event(MagicEvent::WardBroken { target });
+        }
+        self.recompute_temporary(target);
+        left
+    }
+
+    /// `PushActorAway`: the game pushes `target` away from `source`
+    /// ([`MagicEvent::Push`]); nothing for a force that is not positive.
+    pub fn push_actor_away(&mut self, source: GlobalFormId, target: GlobalFormId, force: f32) {
+        if force.is_finite() && force > 0.0 {
+            self.magic_event(MagicEvent::Push {
+                source,
+                target,
+                force: force.min(1000.0),
+            });
+        }
     }
 
     fn magic_event(&mut self, e: MagicEvent) {
@@ -1714,6 +1950,8 @@ impl State {
 
     /// An effect left its actor: its script object is told.
     fn effect_ended(&mut self, e: &ActiveEffect) {
+        // A ward's build-up goes with it.
+        self.magic.built.remove(&e.id);
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);
@@ -1879,6 +2117,11 @@ impl State {
     /// ability's.
     pub fn dispel_all(&mut self, actor: GlobalFormId) -> usize {
         self.dispel_where(actor, |e| e.duration.is_some())
+    }
+
+    /// How many wards' build-ups are kept (one per ward up at most).
+    pub(crate) fn wards_building(&self) -> usize {
+        self.magic.built.len()
     }
 
     /// Ends the effect with this id (an `ActiveMagicEffect`'s `Dispel`).

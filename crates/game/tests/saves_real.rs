@@ -362,6 +362,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         next_sound_instance,
         sound_waiting,
         sound_plays,
+        anim_waiting,
         timers,
         clock_real,
         clock_game,
@@ -388,6 +389,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         inventories,
         items,
         magic,
+        shouts,
         crime,
         barter,
         lockpicking,
@@ -441,6 +443,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     );
     list("sound_waiting", sound_waiting, &b.sound_waiting, &mut o);
     list("sound_plays", sound_plays, &b.sound_plays, &mut o);
+    list("anim_waiting", anim_waiting, &b.anim_waiting, &mut o);
     list("timers", timers, &b.timers, &mut o);
     one("clock_real", clock_real, &b.clock_real, &mut o);
     one("clock_game", clock_game, &b.clock_game, &mut o);
@@ -477,6 +480,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("inventories", inventories, &b.inventories, &mut o);
     one("items", items, &b.items, &mut o);
     one("magic", magic, &b.magic, &mut o);
+    one("shouts", shouts, &b.shouts, &mut o);
     one("crime", crime, &b.crime, &mut o);
     one("barter", barter, &b.barter, &mut o);
     one("lockpicking", lockpicking, &b.lockpicking, &mut o);

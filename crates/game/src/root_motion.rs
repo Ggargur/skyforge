@@ -13,6 +13,7 @@
 
 use glam::{Quat, Vec3};
 use sky_hkx::animdata::Motion;
+use sky_hkx::graph::ClipSample;
 
 /// A root pose relative to another: offset in the other's frame (`y`
 /// forward) and turn (radians, counter-clockwise).
@@ -44,6 +45,73 @@ impl Offset {
             at: back * (self.at - from.at),
             turn: self.turn - from.turn,
         }
+    }
+}
+
+impl Offset {
+    /// `self` followed by `then` (given in the frame `self` ends in).
+    pub fn then(self, then: Offset) -> Offset {
+        Offset {
+            at: self.at + Quat::from_rotation_z(self.turn) * then.at,
+            turn: self.turn + then.turn,
+        }
+    }
+}
+
+/// Follows the root motion of the clips a graph plays, update by update:
+/// how far the root of the heaviest clip that moves it went since the
+/// last update (an attack's lunge).
+#[derive(Debug, Clone, Default)]
+pub struct Follower {
+    /// The animations with root motion at the last update, with their
+    /// times.
+    last: Vec<(u32, f32)>,
+}
+
+impl Follower {
+    /// The root's move since the last call (in the frame the actor faced
+    /// then), from the heaviest of `clips` whose motion moves the root,
+    /// scaled by its weight; a clip new since starts from its rest.
+    pub fn step<'m>(
+        &mut self,
+        clips: &[ClipSample],
+        motion: impl Fn(u32) -> Option<&'m Motion>,
+    ) -> Offset {
+        let moving: Vec<(&ClipSample, &Motion)> = clips
+            .iter()
+            .filter_map(|c| Some((c, motion(c.animation).filter(|m| moves(m))?)))
+            .collect();
+        let out = match moving.first() {
+            None => Offset::ZERO,
+            Some((c, m)) => {
+                let before = self
+                    .last
+                    .iter()
+                    .find(|(a, _)| *a == c.animation)
+                    .map_or(0.0, |(_, t)| *t);
+                let now = sample(m, c.time);
+                let step = if c.time >= before {
+                    now.relative_to(sample(m, before))
+                } else {
+                    // Looped: to the end, then from the start.
+                    total(m).relative_to(sample(m, before)).then(now)
+                };
+                let w = c.weight.clamp(0.0, 1.0);
+                Offset {
+                    at: step.at * w,
+                    turn: step.turn * w,
+                }
+            }
+        };
+        self.last.clear();
+        self.last
+            .extend(moving.iter().map(|(c, _)| (c.animation, c.time)));
+        out
+    }
+
+    /// Forgets the clips seen (the next one starts from its rest).
+    pub fn reset(&mut self) {
+        self.last.clear();
     }
 }
 
@@ -166,6 +234,74 @@ mod tests {
         };
         let (feet, _) = side.place(Vec3::ZERO, FRAC_PI_2);
         assert!(approx(feet, Vec3::new(5.0, 0.0, 0.0)), "{feet}");
+    }
+
+    fn playing(animation: u32, time: f32, weight: f32) -> ClipSample {
+        ClipSample {
+            animation,
+            time,
+            weight,
+            mask: None,
+        }
+    }
+
+    /// A lunge: 120 units forward over a second.
+    fn lunge() -> Motion {
+        Motion {
+            duration: 1.0,
+            translations: vec![(1.0, [0.0, 120.0, 0.0])],
+            rotations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_follower_adds_up_the_heaviest_moving_clip_s_steps() {
+        let (l, still) = (lunge(), Motion::default());
+        let motion = |a: u32| match a {
+            7 => Some(&l),
+            1 => Some(&still),
+            _ => None,
+        };
+        let mut f = Follower::default();
+        let mut total_y = 0.0;
+        // An idle without motion first: nothing.
+        assert_eq!(f.step(&[playing(1, 0.3, 1.0)], motion), Offset::ZERO);
+        // The lunge starts (from its rest) and plays out, an idle beside it.
+        for i in 1..=12 {
+            let t = (i as f32 * 0.1).min(1.0);
+            let s = f.step(&[playing(1, 0.5, 0.2), playing(7, t, 1.0)], motion);
+            total_y += s.at.y;
+        }
+        assert!((total_y - 120.0).abs() < 1e-3, "{total_y}");
+        // Half weight: half the step.
+        let mut f = Follower::default();
+        let s = f.step(&[playing(7, 0.5, 0.5)], motion);
+        assert!((s.at.y - 30.0).abs() < 1e-3, "{s:?}");
+        // Looping round: to the end and on from the start.
+        let s = f.step(&[playing(7, 0.25, 1.0)], motion);
+        assert!((s.at.y - 90.0).abs() < 1e-3, "{s:?}");
+        f.reset();
+        let s = f.step(&[playing(7, 0.5, 1.0)], motion);
+        assert!(
+            (s.at.y - 60.0).abs() < 1e-3,
+            "after a reset, from rest: {s:?}"
+        );
+    }
+
+    #[test]
+    fn offsets_chain() {
+        let a = Offset {
+            at: Vec3::new(0.0, 10.0, 0.0),
+            turn: FRAC_PI_2,
+        };
+        let b = Offset {
+            at: Vec3::new(0.0, 5.0, 0.0),
+            turn: 0.0,
+        };
+        // After a quarter turn left, forward is the old -x.
+        let c = a.then(b);
+        assert!(approx(c.at, Vec3::new(-5.0, 10.0, 0.0)), "{c:?}");
+        assert!((c.turn - FRAC_PI_2).abs() < 1e-6);
     }
 
     #[test]

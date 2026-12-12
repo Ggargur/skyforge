@@ -480,6 +480,16 @@ pub fn library() -> Vec<Script> {
             .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
             .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
             .func("", "RegisterForSleep", nat("None", &[]))
+            .func(
+                "",
+                "RegisterForAnimationEvent",
+                nat("Bool", &[("r", "ObjectReference"), ("e", "String")]),
+            )
+            .func(
+                "",
+                "UnregisterForAnimationEvent",
+                nat("None", &[("r", "ObjectReference"), ("e", "String")]),
+            )
             .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
         Script::new("Keyword").extends("Form").func(
             "",
@@ -558,6 +568,8 @@ pub fn library() -> Vec<Script> {
             ),
         ),
         Script::new("MagicEffect").extends("Form"),
+        Script::new("Shout").extends("Form"),
+        Script::new("WordOfPower").extends("Form"),
         Script::new("ActiveMagicEffect")
             .func("", "RegisterForUpdate", nat("None", &[f]))
             .func("", "RegisterForSingleUpdate", nat("None", &[f]))
@@ -566,6 +578,11 @@ pub fn library() -> Vec<Script> {
             .func("", "RegisterForSingleUpdateGameTime", nat("None", &[f]))
             .func("", "UnregisterForUpdateGameTime", nat("None", &[]))
             .func("", "Dispel", nat("None", &[]))
+            .func(
+                "",
+                "RegisterForAnimationEvent",
+                nat("Bool", &[("r", "ObjectReference"), ("e", "String")]),
+            )
             .func("", "GetBaseObject", nat("MagicEffect", &[]))
             .func("", "GetTargetActor", nat("Actor", &[]))
             .func("", "GetCasterActor", nat("Actor", &[])),
@@ -644,6 +661,12 @@ pub fn library() -> Vec<Script> {
                 nat("ObjectReference", &[("k", "Keyword")]),
             )
             .func("", "Activate", nat("Bool", &[("a", "ObjectReference"), b]))
+            .func("", "PlayAnimation", nat("Bool", &[("e", "String")]))
+            .func(
+                "",
+                "PlayAnimationAndWait",
+                nat("Bool", &[("e", "String"), ("w", "String")]),
+            )
             .func("", "Lock", nat("None", &[b, ("c", "Bool")]))
             .func("", "IsLocked", nat("Bool", &[]))
             .func("", "SetLockLevel", nat("None", &[i]))
@@ -674,6 +697,11 @@ pub fn library() -> Vec<Script> {
                 "",
                 "PlaceAtMe",
                 nat("ObjectReference", &[("a", "Form"), i, b, ("c", "Bool")]),
+            )
+            .func(
+                "",
+                "PushActorAway",
+                nat("None", &[("a", "Actor"), ("k", "Float")]),
             ),
         Script::new("ActorBase")
             .extends("Form")
@@ -682,8 +710,10 @@ pub fn library() -> Vec<Script> {
             .func("", "SetProtected", nat("None", &[b]))
             .func("", "IsEssential", nat("Bool", &[]))
             .func("", "IsProtected", nat("Bool", &[])),
+        Script::new("Idle").extends("Form"),
         Script::new("Actor")
             .extends("ObjectReference")
+            .func("", "PlayIdle", nat("Bool", &[("i", "Idle")]))
             .func(
                 "",
                 "EquipItem",
@@ -750,6 +780,13 @@ pub fn library() -> Vec<Script> {
             .func("", "IsArrested", nat("Bool", &[]))
             .func("", "IsArrestingTarget", nat("Bool", &[]))
             .func("", "AddSpell", nat("Bool", &[("a", "Spell"), b]))
+            .func("", "AddShout", nat("Bool", &[("a", "Shout")]))
+            .func("", "RemoveShout", nat("Bool", &[("a", "Shout")]))
+            .func("", "EquipShout", nat("None", &[("a", "Shout")]))
+            .func("", "UnequipShout", nat("None", &[("a", "Shout")]))
+            .func("", "GetEquippedShout", nat("Shout", &[]))
+            .func("", "GetVoiceRecoveryTime", nat("Float", &[]))
+            .func("", "SetVoiceRecoveryTime", nat("None", &[("t", "Float")]))
             .func("", "HasSpell", nat("Bool", &[("a", "Form")]))
             .func("", "RemoveSpell", nat("Bool", &[("a", "Spell")]))
             .func("", "DispelSpell", nat("Bool", &[("a", "Spell")]))
@@ -846,6 +883,21 @@ pub fn library() -> Vec<Script> {
             .func("", "SetValue", nat("None", &[f])),
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
+            .func(
+                "",
+                "TeachWord",
+                nat("None", &[("w", "WordOfPower")]).global(),
+            )
+            .func(
+                "",
+                "UnlockWord",
+                nat("None", &[("w", "WordOfPower")]).global(),
+            )
+            .func(
+                "",
+                "IsWordUnlocked",
+                nat("Bool", &[("w", "WordOfPower")]).global(),
+            )
             .func("", "GetForm", nat("Form", &[i]).global())
             .func("", "QueryStat", nat("Int", &[("s", "String")]).global())
             .func(
@@ -854,6 +906,11 @@ pub fn library() -> Vec<Script> {
                 nat("None", &[("s", "String"), i]).global(),
             ),
         Script::new("Debug")
+            .func(
+                "",
+                "SendAnimationEvent",
+                nat("None", &[("r", "ObjectReference"), ("e", "String")]).global(),
+            )
             .func("", "Trace", nat("None", &[("s", "String"), i]).global())
             .func("", "Notification", nat("None", &[("s", "String")]).global())
             .func("", "MessageBox", nat("None", &[("s", "String")]).global())
@@ -937,6 +994,17 @@ fn setter_script(name: &str, offset: i32) -> Script {
         )
 }
 
+/// An animation event handler tracing `<what> <source id> <event>`.
+fn anim_trace(what: &str) -> Func {
+    Func::new("None")
+        .params(&[("akSource", "ObjectReference"), ("asEventName", "String")])
+        .locals(&[("::NoneVar", "None"), ("id", "Int"), ("s", "String")])
+        .code(&format!(
+            "CallMethod GetFormID akSource id\nCast s id\nStrCat s \"{what} \" s\n\
+             StrCat s s \" \"\nStrCat s s asEventName\nCallStatic Debug Trace ::NoneVar s 0"
+        ))
+}
+
 /// The game's scripts for the fixture plugin.
 pub fn game_scripts() -> Vec<Script> {
     vec![
@@ -994,6 +1062,12 @@ pub fn game_scripts() -> Vec<Script> {
             .func("", "Fragment_5", event(&trace("later stage 5"))),
         Script::new("LeverScript")
             .extends("ObjectReference")
+            .func("", "OnAnimationEvent", anim_trace("anim"))
+            .func(
+                "",
+                "OnAnimationEventUnregistered",
+                anim_trace("unregistered"),
+            )
             .func("", "OnUpdate", event(&trace("lever update")))
             .func("", "OnUpdateGameTime", event(&trace("lever game time")))
             .var("::Power_var", "Int", "0")

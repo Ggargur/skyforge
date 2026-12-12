@@ -666,6 +666,14 @@ impl Rig {
         &self.player
     }
 
+    /// Pushes the walking player with `velocity` (game units per second;
+    /// a shout's push): see [`Player::knock`].
+    pub fn knock(&mut self, velocity: Vec3) {
+        if self.mode == Mode::Walk {
+            self.player.knock(velocity);
+        }
+    }
+
     /// Whether the player is waiting for collision after a spawn or a
     /// teleport.
     pub fn is_held(&self) -> bool {
@@ -683,6 +691,16 @@ impl Rig {
         self.held_since = Some(Instant::now());
         // A stall of the place left behind says nothing about this one.
         self.stalled_since = None;
+    }
+
+    /// Moves the walking player by `delta` (horizontal, game units)
+    /// through the collision world: an attack's root motion. Nothing
+    /// while flying or held for collision.
+    pub fn shove(&mut self, delta: Vec3) {
+        if self.mode != Mode::Walk || self.held_since.is_some() {
+            return;
+        }
+        self.player.shove(&mut self.world, delta, STEP);
     }
 
     /// Puts the feet at `feet` without waiting for collision (the player

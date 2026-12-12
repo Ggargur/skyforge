@@ -518,6 +518,7 @@ fn an_area_reaches_those_near_where_the_spell_lands_but_not_its_caster() {
 fn an_enchanted_weapon_burns_on_a_hit_while_it_has_charge() {
     let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
     let player = a.rt.player();
+    a.rt.set_actor_value(player, "Enchanting", 0.0);
     a.tick();
     a.give_and_equip(FIRE_SWORD);
     assert!(!a.driver.combat.player_casts(&a.rt), "a sword swings");
@@ -545,6 +546,17 @@ fn an_enchanted_weapon_burns_on_a_hit_while_it_has_charge() {
         a.run(2.0, |_, _| false);
         a.driver.combat.take_blows();
     }
+
+    // At Enchanting 50 a hit costs 1 − √(50 / 200), half.
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Enchanting", 50.0);
+    a.tick();
+    a.give_and_equip(FIRE_SWORD);
+    a.driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    close(a.rt.weapon_charge(player, id(FIRE_SWORD), 35.0), 30.0);
 
     // An NPC's enchanted weapon does not run out.
     let mut a = arena(
@@ -859,4 +871,350 @@ fn an_npc_casting_at_a_load_casts_again_after_it() {
     let blows = a.run(20.0, |_, b| !b.is_empty());
     let b = blows.first().expect("it casts again");
     assert_eq!((b.kind, b.attacker), (BlowKind::Spell, a.npc));
+}
+
+/// Unrelenting Force in the player's voice, its words learned and
+/// unlocked.
+fn give_unrelenting_force(a: &mut Arena) {
+    let player = a.rt.player();
+    for w in [mx::WORD_FUS, mx::WORD_RO, mx::WORD_DAH] {
+        assert!(a.rt.unlock_word(id(w)));
+    }
+    assert!(a.rt.equip_shout(player, id(mx::UNRELENTING_FORCE)));
+}
+
+/// Lets go of the shout key, aiming along +x.
+fn shout_release(
+    a: &mut Arena,
+) -> Result<sky_game::combat::shout::ShoutReport, sky_runtime::shouts::NoShout> {
+    a.driver.player_shout_release(
+        &mut a.rt,
+        None,
+        a.player,
+        a.player + Vec3::Z * 90.0,
+        Vec3::X,
+    )
+}
+
+#[test]
+fn a_tap_of_the_shout_key_shouts_one_word_and_the_voice_recovers() {
+    use sky_runtime::shouts::NoShout;
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    // It fights the player already, its fists up.
+    a.driver.combat.start(a.npc, player);
+    a.run(3.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.player_shout(&a.rt),
+        Err(NoShout::NoShout),
+        "nothing in the voice slot"
+    );
+    give_unrelenting_force(&mut a);
+    assert_eq!(
+        a.driver.combat.player_shout(&a.rt),
+        Ok(id(mx::UNRELENTING_FORCE))
+    );
+    a.run(0.1, |_, _| false);
+    let s = shout_release(&mut a).expect("shouts").shout;
+    assert_eq!((s.words, s.spell), (1, id(mx::PUSH_1)));
+    close(s.recovery, mx::RECOVERY[0]);
+    // Fus reached the innkeeper in its cone: staggered.
+    a.run(0.2, |_, _| false);
+    let f = a.driver.combat.fighter(a.npc).expect("fighter");
+    assert_eq!(f.phase, Phase::Staggered);
+    assert_eq!(f.target, Some(player), "it fights back");
+    // The voice recovers: nothing until then.
+    assert_eq!(
+        a.driver.combat.player_shout(&a.rt),
+        Err(NoShout::Recovering)
+    );
+    a.run(15.0, |_, _| false);
+    assert!(a.driver.combat.player_shout(&a.rt).is_ok());
+}
+
+#[test]
+fn a_held_shout_key_shouts_every_word_once_it_reaches_the_last() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    give_unrelenting_force(&mut a);
+    a.driver.combat.player_shout(&a.rt).expect("shout");
+    // fShoutTime2 (0.9 s): it goes by itself, with all three words.
+    let mut went = None;
+    a.run(1.5, |a, _| {
+        if went.is_none() && a.driver.combat.player_shouting().is_none() {
+            went = Some(a.rt.voice_recovery(player));
+        }
+        went.is_some()
+    });
+    let recovery = went.expect("the shout went at the last word");
+    assert!(
+        (mx::RECOVERY[2] - 1.0..=mx::RECOVERY[2]).contains(&recovery),
+        "{recovery}"
+    );
+    // Too late to let go now.
+    assert!(shout_release(&mut a).is_err());
+}
+
+#[test]
+fn a_shout_reaches_everyone_in_its_cone_and_nobody_behind() {
+    let mut a = arena(bare, Vec3::new(-600.0, 0.0, 0.0));
+    a.tick();
+    give_unrelenting_force(&mut a);
+    a.driver.combat.player_shout(&a.rt).expect("shout");
+    shout_release(&mut a).expect("shouts");
+    a.run(0.3, |_, _| false);
+    assert!(
+        a.driver
+            .combat
+            .fighter(a.npc)
+            .is_none_or(|f| f.phase != Phase::Staggered),
+        "behind the player"
+    );
+}
+
+#[test]
+fn a_push_slides_its_target_away_staggered() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    let before = a.driver.ai.actor(a.npc).expect("actor").feet();
+    a.rt.push_actor_away(player, a.npc, 15.0);
+    a.run(0.5, |_, _| false);
+    let after = a.driver.ai.actor(a.npc).expect("actor").feet();
+    assert!(after.x - before.x > 100.0, "{before} -> {after}");
+    assert!((after.y - before.y).abs() < 1.0);
+    assert_eq!(
+        a.driver.combat.fighter(a.npc).expect("fighter").phase,
+        Phase::Staggered
+    );
+    // The player is pushed by the host's body.
+    a.rt.push_actor_away(a.npc, player, 10.0);
+    a.tick();
+    let v = a.driver.combat.take_player_knock().expect("a push");
+    assert!(v.x < 0.0 && v.z > 0.0, "{v}");
+}
+
+#[test]
+fn an_npc_with_a_shout_shouts_it_at_its_foe_and_its_voice_recovers() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    assert!(a.rt.add_shout(a.npc, id(mx::UNRELENTING_FORCE)));
+    a.driver.combat.start(a.npc, player);
+    let mut aimed = false;
+    a.run(30.0, |a, _| {
+        aimed |= a.driver.combat.casting(a.npc) == Some(id(mx::PUSH_3));
+        a.rt.voice_recovery(a.npc) > 0.0
+    });
+    assert!(aimed, "it aimed its last word's spell");
+    let left = a.rt.voice_recovery(a.npc);
+    assert!(left > mx::RECOVERY[2] - 1.0, "{left}");
+    // Its voice recovers before it shouts again.
+    a.run(10.0, |_, _| false);
+    assert_ne!(a.driver.combat.casting(a.npc), Some(id(mx::PUSH_3)));
+}
+
+#[test]
+fn a_ward_held_in_the_left_hand_breaks_and_the_hand_lets_go() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_LEFT, mx::LESSER_WARD);
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("ward");
+    // Up and built.
+    a.run(1.5, |_, _| false);
+    assert_eq!(
+        a.driver.combat.player_casting(HAND_LEFT),
+        Some(id(mx::LESSER_WARD))
+    );
+    close(a.av(player, "WardPower"), mx::WARD_STRENGTH);
+    let bolt = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let health = a.av(player, "Health");
+    for _ in 0..2 {
+        a.rt.apply_magic(Cast {
+            item: &bolt,
+            target: player,
+            caster: Some(a.npc),
+            seconds: None,
+            splash: false,
+        });
+    }
+    a.tick();
+    // 50 against 40: 10 through, and the ward is gone from the hand.
+    close(a.av(player, "Health"), health - 10.0);
+    assert_eq!(a.driver.combat.player_casting(HAND_LEFT), None);
+}
+
+#[test]
+fn a_summon_comes_for_its_time_follows_and_goes() {
+    use sky_game::combat::summon::{FOLLOW_MAX, FOLLOW_MIN};
+    let mut a = arena(bare, Vec3::new(3000.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, mx::CONJURE_ATRONACH);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.6, |_, _| false);
+    a.release(HAND_RIGHT).expect("goes");
+    a.tick();
+    let s = a.driver.combat.take_summons();
+    let s = s.first().expect("a summon");
+    assert_eq!(
+        (s.caster, s.creature, s.seconds),
+        (player, id(mx::ATRONACH), mx::SUMMON_SECONDS as f32)
+    );
+    let at = s.at.expect("where it landed");
+    assert!(at.x > 0.0, "{at}");
+    // The host places it (here: off to the side).
+    let creature = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
+    a.driver.add_actor(
+        ActorSpec {
+            reference: creature,
+            packages: Vec::new(),
+            // Past the follow distance (and near enough to walk straight
+            // back without a navmesh).
+            feet: Vec3::new(0.0, 480.0, 0.0),
+            yaw: 0.0,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+        },
+        1.0,
+        None,
+        Gear::default(),
+    );
+    a.driver
+        .combat
+        .summoned(creature, player, mx::SUMMON_SECONDS as f32);
+    // Farther than it may be, it comes back to its caster.
+    a.run(10.0, |_, _| false);
+    let d = a
+        .driver
+        .ai
+        .actor(creature)
+        .expect("actor")
+        .feet()
+        .distance(a.player);
+    assert!((FOLLOW_MIN * 0.5..=FOLLOW_MAX).contains(&d), "{d}");
+    assert_eq!(a.driver.combat.summoner(creature), Some(player));
+    // A second one sends the first away.
+    let second = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
+    a.driver.combat.summoned(second, player, 5.0);
+    assert_eq!(a.driver.combat.take_dismissed(), vec![creature]);
+    // Its time up, it goes.
+    a.run(5.5, |_, _| false);
+    assert_eq!(a.driver.combat.take_dismissed(), vec![second]);
+    assert!(a.driver.combat.summons().is_empty());
+}
+
+#[test]
+fn summons_are_not_saved_and_a_load_dismisses_nothing_of_the_loaded_game() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let gone =
+        a.rt.place_temporary(id(mx::ATRONACH), player)
+            .expect("placed");
+    let here =
+        a.rt.place_temporary(id(mx::ATRONACH), player)
+            .expect("placed");
+    a.driver.combat.summoned(gone, player, 60.0);
+    a.driver.combat.summoned(here, player, 60.0);
+    // The first went and the host has not taken it yet; the second is
+    // at its caster's side: neither is in a save.
+    let snap = a.rt.snapshot();
+    assert!(snap.refs.iter().all(|r| r.id != gone && r.id != here));
+    // Before a load both leave the game left behind; the load itself
+    // dismisses nothing (an id of theirs may name a loaded reference).
+    let mut dropped = a.driver.combat.drop_summons();
+    dropped.sort_unstable();
+    assert_eq!(dropped, vec![gone, here]);
+    for id in dropped {
+        assert!(a.rt.delete_reference(id));
+        assert!(a.rt.base_of(id).is_none());
+    }
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.take_dismissed().is_empty());
+    assert!(a.driver.combat.summons().is_empty());
+}
+
+#[test]
+fn a_summon_fights_who_fights_its_caster_and_never_the_caster() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let creature = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
+    a.driver.add_actor(
+        ActorSpec {
+            reference: creature,
+            packages: Vec::new(),
+            feet: Vec3::new(0.0, 200.0, 0.0),
+            yaw: 0.0,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+        },
+        1.0,
+        None,
+        Gear::default(),
+    );
+    a.driver.combat.summoned(creature, player, 60.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(1.0, |_, _| false);
+    assert_eq!(
+        a.driver.combat.fighter(creature).and_then(|f| f.target),
+        Some(a.npc)
+    );
+    // Told to fight its caster, it does not.
+    a.driver.combat.start(creature, player);
+    a.tick();
+    assert_ne!(
+        a.driver.combat.fighter(creature).and_then(|f| f.target),
+        Some(player)
+    );
+}
+
+#[test]
+fn a_scroll_in_the_hand_is_read_like_a_spell_and_used_up() {
+    let mut a = arena(bare, Vec3::new(1200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    let scroll = id(mx::FIREBALL_SCROLL);
+    a.tick();
+    assert!(
+        !a.driver
+            .combat
+            .player_equip_spell(&mut a.rt, HAND_RIGHT, scroll),
+        "not carried"
+    );
+    assert_eq!(a.rt.add_item(player, scroll, 2), 2);
+    assert!(
+        a.driver
+            .combat
+            .player_equip_spell(&mut a.rt, HAND_RIGHT, scroll)
+    );
+    assert!(
+        !a.rt.actor_spells(player).contains(&scroll),
+        "a scroll is not learned"
+    );
+    assert!(a.driver.combat.player_casts(&a.rt));
+    let mut blows = Vec::new();
+    for left in [1, 0] {
+        a.driver
+            .combat
+            .player_cast(&a.rt, HAND_RIGHT)
+            .expect("reads");
+        blows.extend(a.run(1.0, |_, _| false));
+        let r = a.release(HAND_RIGHT).expect("goes");
+        assert_eq!((r.item, r.cost), (scroll, 0.0));
+        assert_eq!(a.rt.item_count(player, scroll), left);
+        close(a.av(player, "Magicka"), 200.0);
+    }
+    // The last one read, the hand is empty.
+    assert_eq!(a.rt.equipped_spell(player, HAND_RIGHT), None);
+    blows.extend(a.run(3.0, |_, _| false));
+    assert_eq!(spells(&blows).len(), 2, "both flew to the innkeeper");
 }

@@ -1330,6 +1330,36 @@ fn a_load_forgets_the_foe_of_an_npc_down() {
     assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
 }
 
+/// A save made while the NPC was down, loaded once it is up and fighting
+/// again: the first frame after the load must not keep the old game's
+/// foe for when it gets up.
+#[test]
+fn a_load_of_an_npc_down_does_not_keep_the_old_games_foe() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    put_down(&mut a);
+    assert_eq!(a.rt.combat_target(npc), None);
+    let snap = a.rt.snapshot();
+    get_up(&mut a);
+    assert_eq!(a.rt.combat_target(npc), Some(player), "fighting again");
+    assert_ne!(
+        a.driver.combat.fighter(npc).expect("fighter").phase,
+        Phase::Down
+    );
+    a.driver.combat.loaded();
+    let mut loaded = Runtime::new(
+        Arc::clone(&a.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&snap);
+    a.rt = loaded;
+    assert!(a.rt.is_bleeding_out(npc), "down in the save");
+    get_up(&mut a);
+    assert_eq!(a.rt.combat_target(npc), None);
+    assert_eq!(a.driver.combat.fighter(npc).expect("fighter").target, None);
+}
+
 /// A guard down when the player's bounty is settled does not fight the
 /// player again once up.
 #[test]

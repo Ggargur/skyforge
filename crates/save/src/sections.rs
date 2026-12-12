@@ -558,6 +558,8 @@ pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     });
     w.list(&s.loaded, |w, &id| w.form(id));
     w.list(&s.paused, |w, &h| w.handle(h));
+    // Appended: the `PlayAnimationAndWait` stacks.
+    w.list(&s.anim_waiting, |w, &st| w.u64(st));
 }
 
 pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<RuntimeSnapshot> {
@@ -768,6 +770,12 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
     })?;
     let loaded = r.list_some(|r| r.form())?;
     let paused = r.list_some(|r| r.handle())?;
+    // A save from before the waits were listed has none.
+    let anim_waiting = if r.at_end() {
+        Vec::new()
+    } else {
+        r.list(|r| r.u64())?
+    };
     Ok(RuntimeSnapshot {
         vm,
         attached,
@@ -787,6 +795,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         sound_waiting,
         // Section `SOND`.
         sound_plays: Vec::new(),
+        anim_waiting,
         timers,
         clock_real,
         clock_game,
@@ -819,6 +828,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         items: Default::default(),
         // In `MAGI` ([`read_magic`]).
         magic: Default::default(),
+        // In `SHOU` ([`read_shouts`]).
+        shouts: Default::default(),
         // In `CRIM` ([`read_crime`]).
         crime: Default::default(),
         // In `BRTR` ([`read_barter`]).
@@ -1052,6 +1063,24 @@ pub(crate) fn write_magic(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     });
 }
 
+// -------------------------------------------------------------- shouts
+
+/// The `SHOU` section: the words of power learned and unlocked, the
+/// shouts in voice slots and the voices recovering.
+pub(crate) fn write_shouts(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    let s = &s.shouts;
+    w.list(&s.known, |w, &x| w.form(x));
+    w.list(&s.unlocked, |w, &x| w.form(x));
+    w.records(&s.equipped, |w, &(actor, shout)| {
+        w.form(actor);
+        w.form(shout);
+    });
+    w.records(&s.recovery, |w, &(actor, t)| {
+        w.form(actor);
+        w.f32(t);
+    });
+}
+
 /// Reads `MAGI` into `s` (a save without it has no effects on anyone).
 /// An effect whose magic effect, source or target is of a plugin that is
 /// gone is dropped (a caster that is gone is forgotten). Numbers that are
@@ -1199,6 +1228,50 @@ pub(crate) fn read_magic(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<
         hands,
         charges,
         poisons,
+    };
+    Ok(())
+}
+
+/// Reads `SHOU` into `s` (a save without it: no words, no shouts in
+/// voice slots, every voice ready). More than there can be, an actor
+/// listed twice and a time that is not finite or negative are refused.
+pub(crate) fn read_shouts(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    use sky_runtime::shouts::MAX_SHOUT_ENTRIES;
+    let words = |r: &mut Reader<'_>, what: &str| {
+        let mut v = r.list_some(|r| r.form())?;
+        if v.len() > MAX_SHOUT_ENTRIES {
+            return Err(Error::Corrupt(format!("{} words {what}", v.len())));
+        }
+        v.sort_unstable();
+        v.dedup();
+        Ok(v)
+    };
+    let known = words(r, "learned")?;
+    let unlocked = words(r, "unlocked")?;
+    let mut equipped = r.records_some(|r| Ok(r.form()?.zip(r.form()?)))?;
+    let mut recovery = r.records_some(|r| {
+        let actor = r.form()?;
+        let t = r.f32()?;
+        if !(t.is_finite() && t >= 0.0) {
+            return Err(Error::Corrupt(format!("voice recovery {t}")));
+        }
+        Ok(actor.map(|a| (a, t)))
+    })?;
+    if equipped.len() > MAX_SHOUT_ENTRIES || recovery.len() > MAX_SHOUT_ENTRIES {
+        return Err(Error::Corrupt("too many voices".into()));
+    }
+    equipped.sort_by_key(|e| e.0);
+    recovery.sort_by_key(|e| e.0);
+    if equipped.windows(2).any(|w| w[0].0 == w[1].0)
+        || recovery.windows(2).any(|w| w[0].0 == w[1].0)
+    {
+        return Err(Error::Corrupt("an actor with two voices".into()));
+    }
+    s.shouts = sky_runtime::shouts::ShoutSnapshot {
+        known,
+        unlocked,
+        equipped,
+        recovery,
     };
     Ok(())
 }

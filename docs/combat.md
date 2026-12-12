@@ -21,7 +21,7 @@ files and the game settings in the load order (`GMST`).
 | G | With a weapon in each hand: swing both |
 | B | With a weapon in each hand: the dual power attack |
 | X | Change to the next weapon carried, then bare hands |
-| Z | Put the next spell known in the right hand. See [Magic](magic.md) |
+| P | Put the next spell known in the right hand. See [Magic](magic.md) |
 | Left Ctrl | Start or stop sneaking. See [Perks, stealth and crime](perks-and-crime.md) |
 | E on a body | Take back the arrows stuck in it |
 
