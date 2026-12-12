@@ -144,8 +144,9 @@ the mouse.
 | `--give <EDID[:N]>` | none | Put a weapon, armor, ammunition or other item in the inventory (repeatable), e.g. `--give IronArrow:40` or `--give Gold001:100` |
 | `--equip <EDID>` | none | Equip it at the start (repeatable). Given first when not carried |
 | `--equip-left <EDID>` | none | Equip this one-handed weapon in the left hand at the start. Given first when not carried |
-| `--spell <EDID>` | none | Put a spell in the right hand at the start, e.g. `--spell Firebolt`. Learned first when not known |
+| `--spell <EDID>` | none | Put a spell in the right hand at the start, e.g. `--spell Firebolt`. Learned first when not known. A scroll the player carries (`--give`) works too |
 | `--spell-left <EDID>` | none | The same for the left hand |
+| `--shout <EDID>` | none | Put a shout in the voice slot at the start with all its words learned and unlocked, e.g. `--shout UnrelentingForceShout` |
 | `--perk <EDID>` | none | Give the player a perk at the start (repeatable), e.g. `--perk Backstab` |
 | `--bounty <FACTION:GOLD>` | none | Start with a bounty (repeatable), e.g. `--bounty CrimeFactionWhiterun:40` |
 
@@ -176,7 +177,7 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--lockpick <FORM ID>` | Activate this locked door or container once scripts and menus are up: its key opens it, or the lockpicking menu (`--give Lockpick:5` gives picks) |
 | `--pickpocket <FORM ID>` | Pickpocket this actor reference once scripts and menus are up |
 | `--barter-with <FORM ID>` | Open the barter menu with this vendor (an actor reference, e.g. Belethor `0001a672`) once scripts and menus are up |
-| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
+| `--act <FRAME:ACT>` | Have the player act at a frame (repeatable): `attack`, `power`, `left`, `dual` and `dualpower` (with a weapon in each hand), `block`, `unblock`, `draw`, `loose`, `weapon`, `face` (turn to the nearest actor fighting the player), `provoke` (the nearest armed actor attacks the player), `meet` (the player is put `--meet-distance` units, 200 by default, from the nearest armed actor), `torch` (the L key), `cast` and `release` (the right hand's spell or the staff), `castleft` and `releaseleft`, `spell` (the next spell known), `shout` and `shoutrelease` (the V key), `sneak` (the left Ctrl key), or `behind` (the player is put `--meet-distance` units behind the nearest armed actor) |
 | `--meet-ref <FORM ID>` | Have `meet`, `provoke` and `behind` pick this actor reference (hex) instead of the nearest armed one; `meet` finds its corpse too |
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |

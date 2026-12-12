@@ -639,6 +639,14 @@ impl Rig {
         &self.player
     }
 
+    /// Pushes the walking player with `velocity` (game units per second;
+    /// a shout's push): see [`Player::knock`].
+    pub fn knock(&mut self, velocity: Vec3) {
+        if self.mode == Mode::Walk {
+            self.player.knock(velocity);
+        }
+    }
+
     /// Whether the player is waiting for collision after a spawn or a
     /// teleport.
     pub fn is_held(&self) -> bool {

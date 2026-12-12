@@ -558,6 +558,8 @@ pub fn library() -> Vec<Script> {
             ),
         ),
         Script::new("MagicEffect").extends("Form"),
+        Script::new("Shout").extends("Form"),
+        Script::new("WordOfPower").extends("Form"),
         Script::new("ActiveMagicEffect")
             .func("", "RegisterForUpdate", nat("None", &[f]))
             .func("", "RegisterForSingleUpdate", nat("None", &[f]))
@@ -674,6 +676,11 @@ pub fn library() -> Vec<Script> {
                 "",
                 "PlaceAtMe",
                 nat("ObjectReference", &[("a", "Form"), i, b, ("c", "Bool")]),
+            )
+            .func(
+                "",
+                "PushActorAway",
+                nat("None", &[("a", "Actor"), ("k", "Float")]),
             ),
         Script::new("ActorBase")
             .extends("Form")
@@ -747,6 +754,13 @@ pub fn library() -> Vec<Script> {
             .func("", "IsArrested", nat("Bool", &[]))
             .func("", "IsArrestingTarget", nat("Bool", &[]))
             .func("", "AddSpell", nat("Bool", &[("a", "Spell"), b]))
+            .func("", "AddShout", nat("Bool", &[("a", "Shout")]))
+            .func("", "RemoveShout", nat("Bool", &[("a", "Shout")]))
+            .func("", "EquipShout", nat("None", &[("a", "Shout")]))
+            .func("", "UnequipShout", nat("None", &[("a", "Shout")]))
+            .func("", "GetEquippedShout", nat("Shout", &[]))
+            .func("", "GetVoiceRecoveryTime", nat("Float", &[]))
+            .func("", "SetVoiceRecoveryTime", nat("None", &[("t", "Float")]))
             .func("", "HasSpell", nat("Bool", &[("a", "Form")]))
             .func("", "RemoveSpell", nat("Bool", &[("a", "Spell")]))
             .func("", "DispelSpell", nat("Bool", &[("a", "Spell")]))
@@ -840,6 +854,21 @@ pub fn library() -> Vec<Script> {
             .func("", "SetValue", nat("None", &[f])),
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
+            .func(
+                "",
+                "TeachWord",
+                nat("None", &[("w", "WordOfPower")]).global(),
+            )
+            .func(
+                "",
+                "UnlockWord",
+                nat("None", &[("w", "WordOfPower")]).global(),
+            )
+            .func(
+                "",
+                "IsWordUnlocked",
+                nat("Bool", &[("w", "WordOfPower")]).global(),
+            )
             .func("", "GetForm", nat("Form", &[i]).global()),
         Script::new("Debug")
             .func("", "Trace", nat("None", &[("s", "String"), i]).global())

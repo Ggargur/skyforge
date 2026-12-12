@@ -1078,3 +1078,46 @@ fn many_sound_waits_restore_in_linear_time() {
     assert!(rt.take_sound_requests().is_empty());
     assert!(took < Duration::from_secs(5), "restore took {took:?}");
 }
+
+/// Shouts (`SHOU`) round trip; a save without the section has none; an
+/// actor with two voice slots or two recoveries, or a recovery that is
+/// not a time, is refused.
+#[test]
+fn shouts_round_trip_and_a_hostile_shou_is_refused() {
+    let order = world();
+    let mut save = SaveGame::default();
+    save.runtime.shouts = sky_runtime::shouts::ShoutSnapshot {
+        known: vec![gid(MARKER_BASE), gid(LEVER_BASE)],
+        unlocked: vec![gid(MARKER_BASE)],
+        equipped: vec![(gid(BOSS), gid(KEYWORD))],
+        recovery: vec![(gid(BOSS), 4.5)],
+    };
+    let bytes = sky_save::write(&save, order.load_order());
+    let (back, _) = sky_save::read(&bytes, order.load_order()).expect("reads");
+    assert_eq!(back.runtime.shouts, save.runtime.shouts);
+
+    let old = sky_save::write_without(&save, &["Test.esm"], &[*b"SHOU"]);
+    let (back, report) = sky_save::read(&old, order.load_order()).expect("an older save");
+    assert_eq!(back.runtime.shouts, Default::default());
+    assert!(report.unknown_sections.is_empty());
+
+    let refused = |shouts: sky_runtime::shouts::ShoutSnapshot| {
+        let mut s = SaveGame::default();
+        s.runtime.shouts = shouts;
+        let bytes = sky_save::write(&s, order.load_order());
+        let r = sky_save::read(&bytes, order.load_order());
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    };
+    refused(sky_runtime::shouts::ShoutSnapshot {
+        equipped: vec![(gid(BOSS), gid(KEYWORD)), (gid(BOSS), gid(GLOB))],
+        ..Default::default()
+    });
+    refused(sky_runtime::shouts::ShoutSnapshot {
+        recovery: vec![(gid(BOSS), 1.0), (gid(BOSS), 2.0)],
+        ..Default::default()
+    });
+    refused(sky_runtime::shouts::ShoutSnapshot {
+        recovery: vec![(gid(BOSS), f32::NAN)],
+        ..Default::default()
+    });
+}

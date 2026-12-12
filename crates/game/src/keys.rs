@@ -42,6 +42,8 @@ pub enum KeyAction {
     NextWeapon,
     /// Z: put the next spell known in the right hand.
     NextSpell,
+    /// V held (true) or let go: the shout key.
+    Shout(bool),
     /// Left Ctrl, walking: start or stop sneaking.
     Sneak,
     /// I: open the inventory menu.
@@ -109,6 +111,8 @@ pub fn apply_key(
         KeyCode::KeyQ if !pressed => return KeyAction::Block(false),
         KeyCode::KeyX if once => return KeyAction::NextWeapon,
         KeyCode::KeyZ if once => return KeyAction::NextSpell,
+        KeyCode::KeyV if once => return KeyAction::Shout(true),
+        KeyCode::KeyV if !pressed => return KeyAction::Shout(false),
         KeyCode::KeyT if once => return KeyAction::Attack { power: true },
         KeyCode::KeyG if once => return KeyAction::DualAttack { power: false },
         KeyCode::KeyB if once => return KeyAction::DualAttack { power: true },
@@ -203,6 +207,16 @@ mod tests {
         );
         assert_eq!(press(&mut i, KeyCode::KeyX, true), KeyAction::NextWeapon);
         assert_eq!(press(&mut i, KeyCode::KeyZ, true), KeyAction::NextSpell);
+        assert_eq!(press(&mut i, KeyCode::KeyV, true), KeyAction::Shout(true));
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyV, true, true, true),
+            KeyAction::None,
+            "a held shout key does not start again"
+        );
+        assert_eq!(
+            apply_key(&mut i, KeyCode::KeyV, false, false, true),
+            KeyAction::Shout(false)
+        );
     }
 
     #[test]

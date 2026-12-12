@@ -140,7 +140,9 @@ pub mod attacks;
 pub mod detection;
 pub mod killmove;
 mod magic;
+pub mod shout;
 pub mod style;
+pub mod summon;
 pub use attacks::Swing;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, MAX_SPELL_RANGE,
@@ -701,8 +703,10 @@ pub struct Fighter {
     look_in: f32,
     /// Seconds without a target.
     calm: f32,
-    /// A stagger to send its graph ([`Combat::send_pending`]).
+    /// A stagger to send its graph ([`Combat::send_pending`]), and how
+    /// strong when a spell's (the graph's `staggerMagnitude`, 0..=1).
     stagger_owed: bool,
+    stagger_magnitude: Option<f32>,
     /// A block to end in its graph (a stagger broke it).
     block_stop_owed: bool,
     /// A bow's draw to end in its graph (it was broken off).
@@ -761,6 +765,7 @@ impl Fighter {
             look_in,
             calm: 0.0,
             stagger_owed: false,
+            stagger_magnitude: None,
             block_stop_owed: false,
             attack_stop_owed: false,
             synced: None,
@@ -794,11 +799,21 @@ impl Fighter {
         self.timer = 0.0;
     }
 
-    /// Staggered by a hit: a block it held ends.
+    /// Staggered by a hit: a block it held ends. The graph keeps its
+    /// own `staggerMagnitude`. TODO(unverified): the original sets it
+    /// from the weapon's stagger and the blow.
     fn stagger(&mut self) {
         self.block_stop_owed |= self.phase == Phase::Blocking;
         self.enter(Phase::Staggered);
         self.stagger_owed = true;
+        self.stagger_magnitude = None;
+    }
+
+    /// Staggered by a spell with `magnitude` (a stagger effect's, 0.75 to
+    /// 1.5 for Unrelenting Force's words; the graph takes 0..=1).
+    fn stagger_by(&mut self, magnitude: f32) {
+        self.stagger();
+        self.stagger_magnitude = magnitude.is_finite().then(|| magnitude.clamp(0.0, 1.0));
     }
 
     /// With nothing to fight: a block, stagger or flight ends (the weapon
@@ -1251,6 +1266,10 @@ pub struct Combat {
     tactics: HashMap<GlobalFormId, Tactics>,
     /// Each attacker's race's attacks, read once.
     race_attacks: HashMap<GlobalFormId, std::sync::Arc<[sky_world::actors::RaceAttack]>>,
+    /// Creatures summoned, at their casters' side ([`summon`]).
+    summoned: Vec<summon::Summoned>,
+    /// Summoned creatures that went, for the host.
+    dismissed: Vec<GlobalFormId>,
     /// Time the last think and resolve took.
     pub last_time: std::time::Duration,
 }
@@ -1293,6 +1312,8 @@ impl Combat {
             player_held: None,
             player_paired: Vec::new(),
             decapitated: Vec::new(),
+            summoned: Vec::new(),
+            dismissed: Vec::new(),
             last_time: std::time::Duration::ZERO,
         }
     }
@@ -1568,6 +1589,12 @@ impl Combat {
         self.arrests.clear();
         self.unreported.clear();
         self.spells.clear();
+        // Summons belong to the game left behind (they are not saved):
+        // the host took them out of it ([`Combat::drop_summons`]) before
+        // the load, and an id of theirs may name a reference of the
+        // loaded game.
+        self.summoned.clear();
+        self.dismissed.clear();
         // Whoever was casting starts over: its cast is not saved. What
         // anyone had detected is sensed again.
         for f in self.fighters.values_mut() {
@@ -1630,6 +1657,8 @@ impl Combat {
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
+        self.give_knocks(ai);
+        self.age_summons(rt, dt);
         rt.regenerate(dt);
         let player_dead = rt.is_dead(player_id);
         if player_dead {
@@ -1691,6 +1720,7 @@ impl Combat {
             rt.set_held(id, hands);
         }
         self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
+        self.aim_summons(ai, scales, rt, (player_id, player));
         // Who fought whom last frame, for those who help.
         let fights: Vec<(GlobalFormId, GlobalFormId)> = self
             .fighters
@@ -2124,7 +2154,8 @@ impl Combat {
                     continue;
                 }
                 Phase::Staggered => {
-                    if fighter.timer > STAGGER_TIME {
+                    // A pushed actor stays staggered while it slides.
+                    if fighter.timer > STAGGER_TIME && !ai.is_knocked(id) {
                         fighter.enter(Phase::Ready);
                     }
                     ai.set_combat(id, Some(Order::Stand));
@@ -2485,6 +2516,7 @@ impl Combat {
             .map(|f| detection::meter(set, f.level))
             .fold(0.0, f32::max);
         self.stealth.ray_start = starved.map_or(0, |k| start + k);
+        self.lead_summons(ai, scales, rt, (player_id, player));
         // Assaults nobody saw: reported once someone has the player
         // detected (the victim itself, once it turned to fight).
         if !self.unreported.is_empty() {
@@ -3898,7 +3930,15 @@ impl Combat {
                 a.send_event("attackStop");
             }
             if std::mem::take(&mut f.stagger_owed) {
+                if let Some(m) = f.stagger_magnitude.take() {
+                    a.set_variable("staggerMagnitude", m);
+                }
                 a.send_event("staggerStart");
+            }
+        }
+        for (id, event) in std::mem::take(&mut self.spells.shout_events) {
+            if let Some(a) = animators.get_mut(&id) {
+                a.send_event(event);
             }
         }
     }
