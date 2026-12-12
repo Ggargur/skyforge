@@ -4298,6 +4298,8 @@ impl App {
             m.close();
         }
         if let Some(ai) = self.ai.as_mut() {
+            // Out of the old runtime, before the new one comes.
+            ai.drop_summons(self.scripts.as_mut().map(|s| &mut s.host));
             ai.driver.combat.loaded();
         }
         // The AI reads its cells again over the new runtime, each actor

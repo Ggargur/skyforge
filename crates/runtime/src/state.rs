@@ -290,6 +290,8 @@ pub(crate) struct State {
     pub(crate) enable_flipped: HashSet<GlobalFormId>,
     /// References whose cell is loaded (see `Runtime::reference_loaded`).
     pub(crate) loaded_refs: HashSet<GlobalFormId>,
+    /// References made at play that saves leave out ([`crate::created`]).
+    pub(crate) temporary: HashSet<GlobalFormId>,
     /// Objects whose cell unloaded: their update registrations wait.
     pub(crate) paused: HashSet<Handle>,
     /// Loaded references that are enabled, so have a 3D (`OnLoad` was sent).
@@ -376,6 +378,7 @@ impl State {
             enable_flips: 0,
             enable_flipped: HashSet::new(),
             loaded_refs: HashSet::new(),
+            temporary: HashSet::new(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),

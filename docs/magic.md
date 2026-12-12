@@ -227,11 +227,11 @@ gets no more updates. See
 
 ## Saves
 
-Section `MAGI` (version 2): the effects on actors with their time left, the
-abilities applied, the spells in hands, the charge weapons have used and the
-poisons on weapons, and the words learned and unlocked, the shout in each
-voice slot and the time each voice still needs. A version 1 section reads
-with no shouts. `ActiveMagicEffect` script objects are saved with the VM and find
+Section `MAGI`: the effects on actors with their time left, the abilities
+applied, the spells in hands, the charge weapons have used and the poisons
+on weapons. Section `SHOU`: the words learned and unlocked, the shout in each
+voice slot and the time each voice still needs; a save without it has no
+words and every voice ready. `ActiveMagicEffect` script objects are saved with the VM and find
 their effect again. See [Saves](saves.md).
 
 ## Checked against real data

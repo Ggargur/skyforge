@@ -816,6 +816,7 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         items: Default::default(),
         // In `MAGI` ([`read_magic`]).
         magic: Default::default(),
+        // In `SHOU` ([`read_shouts`]).
         shouts: Default::default(),
         // In `CRIM` ([`read_crime`]).
         crime: Default::default(),
@@ -1048,7 +1049,13 @@ pub(crate) fn write_magic(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
         w.form(holder);
         w.form(poison);
     });
-    // Version 2: shouting.
+}
+
+// -------------------------------------------------------------- shouts
+
+/// The `SHOU` section: the words of power learned and unlocked, the
+/// shouts in voice slots and the voices recovering.
+pub(crate) fn write_shouts(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     let s = &s.shouts;
     w.list(&s.known, |w, &x| w.form(x));
     w.list(&s.unlocked, |w, &x| w.form(x));
@@ -1210,18 +1217,13 @@ pub(crate) fn read_magic(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<
         charges,
         poisons,
     };
-    // Version 2: shouting (none in a version 1 section).
-    if !r.at_end() {
-        s.shouts = read_shouts(r)?;
-    }
     Ok(())
 }
 
-/// The shouting part of `MAGI`: words learned and unlocked, the shouts
-/// in voice slots and the voices recovering. More than there can be, an
-/// actor listed twice and a time that is not finite or negative are
-/// refused.
-fn read_shouts(r: &mut Reader<'_>) -> Result<sky_runtime::shouts::ShoutSnapshot> {
+/// Reads `SHOU` into `s` (a save without it: no words, no shouts in
+/// voice slots, every voice ready). More than there can be, an actor
+/// listed twice and a time that is not finite or negative are refused.
+pub(crate) fn read_shouts(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
     use sky_runtime::shouts::MAX_SHOUT_ENTRIES;
     let words = |r: &mut Reader<'_>, what: &str| {
         let mut v = r.list_some(|r| r.form())?;
@@ -1253,12 +1255,13 @@ fn read_shouts(r: &mut Reader<'_>) -> Result<sky_runtime::shouts::ShoutSnapshot>
     {
         return Err(Error::Corrupt("an actor with two voices".into()));
     }
-    Ok(sky_runtime::shouts::ShoutSnapshot {
+    s.shouts = sky_runtime::shouts::ShoutSnapshot {
         known,
         unlocked,
         equipped,
         recovery,
-    })
+    };
+    Ok(())
 }
 
 // -------------------------------------------------------------- crime

@@ -66,6 +66,8 @@
 //!   ([`MagicEvent::WardBroken`]). Weapon enchantments and poisons go
 //!   around it (UESP "Skyrim:Ward": a novice ward stops about five
 //!   seconds of Flames, and breaks at 0).
+//!   TODO(unverified): a ward here takes spells from every direction;
+//!   UESP describes wards as frontal, and the arc is not documented.
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
@@ -648,6 +650,17 @@ pub(crate) struct MagicData {
 }
 
 impl MagicData {
+    /// Drops what is kept for the actor `id` (deleted; its effects have
+    /// ended).
+    pub(crate) fn forget_actor(&mut self, id: GlobalFormId) {
+        self.active.remove(&id);
+        self.abilities.remove(&id);
+        self.hands.remove(&id);
+        self.charges.retain(|&(h, _), _| h != id);
+        self.poisons.remove(&id);
+        self.regen_wait.remove(&id);
+    }
+
     /// Drops what was read of `ids` (forms made at play, read again from
     /// what crafting keeps).
     pub(crate) fn forget_items(&mut self, ids: &[GlobalFormId]) {
@@ -680,6 +693,17 @@ pub struct MagicSnapshot {
     pub charges: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// Poisoned weapons: holder, poison.
     pub poisons: Vec<(GlobalFormId, GlobalFormId)>,
+}
+
+impl MagicSnapshot {
+    /// Leaves out what is kept for the actors `gone`.
+    pub(crate) fn leave_out(&mut self, gone: &HashSet<GlobalFormId>) {
+        self.effects.retain(|(a, _)| !gone.contains(a));
+        self.abilities.retain(|a| !gone.contains(a));
+        self.hands.retain(|(a, _)| !gone.contains(a));
+        self.charges.retain(|(h, _, _)| !gone.contains(h));
+        self.poisons.retain(|(h, _)| !gone.contains(h));
+    }
 }
 
 impl MagicData {
@@ -1853,9 +1877,6 @@ impl State {
         }
         if broken {
             self.dispel_where(target, |e| ids.contains(&e.id));
-            for id in &ids {
-                self.magic.built.remove(id);
-            }
             self.magic_event(MagicEvent::WardBroken { target });
         }
         self.recompute_temporary(target);
@@ -1929,6 +1950,8 @@ impl State {
 
     /// An effect left its actor: its script object is told.
     fn effect_ended(&mut self, e: &ActiveEffect) {
+        // A ward's build-up goes with it.
+        self.magic.built.remove(&e.id);
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);
@@ -2094,6 +2117,11 @@ impl State {
     /// ability's.
     pub fn dispel_all(&mut self, actor: GlobalFormId) -> usize {
         self.dispel_where(actor, |e| e.duration.is_some())
+    }
+
+    /// How many wards' build-ups are kept (one per ward up at most).
+    pub(crate) fn wards_building(&self) -> usize {
+        self.magic.built.len()
     }
 
     /// Ends the effect with this id (an `ActiveMagicEffect`'s `Dispel`).

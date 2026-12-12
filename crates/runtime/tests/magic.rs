@@ -1145,9 +1145,10 @@ fn a_ward_builds_up_to_its_strength_in_a_second() {
         "{}",
         ward_power(&rt)
     );
-    // Let go: it fades with the stream.
+    // Let go: it fades with the stream, and what it built goes with it.
     rt.tick_magic(1.0);
     assert_eq!(ward_power(&rt), 0.0);
+    assert_eq!(rt.wards_building(), 0);
 }
 
 #[test]

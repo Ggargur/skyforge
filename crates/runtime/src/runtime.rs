@@ -1387,6 +1387,11 @@ impl Runtime {
         lock(&self.shared).active_effects(actor).to_vec()
     }
 
+    /// How many wards' build-ups are kept (one per ward up at most).
+    pub fn wards_building(&self) -> usize {
+        lock(&self.shared).wards_building()
+    }
+
     pub fn has_magic_effect(&self, actor: GlobalFormId, effect: GlobalFormId) -> bool {
         lock(&self.shared).has_magic_effect(actor, effect)
     }

@@ -84,6 +84,14 @@ impl Combat {
         std::mem::take(&mut self.dismissed)
     }
 
+    /// Every summoned creature, and those that went and the host has
+    /// not taken yet: all go now (a load, [`Combat::loaded`]).
+    pub fn drop_summons(&mut self) -> Vec<GlobalFormId> {
+        let mut gone = std::mem::take(&mut self.dismissed);
+        gone.extend(self.summoned.drain(..).map(|s| s.creature));
+        gone
+    }
+
     /// `creature` goes now.
     pub fn dismiss(&mut self, creature: GlobalFormId) {
         let before = self.summoned.len();

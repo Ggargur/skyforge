@@ -341,6 +341,7 @@ pub mod barter;
 pub mod books;
 mod conditions;
 pub mod crafting;
+mod created;
 pub mod crime;
 pub mod dialogue;
 pub mod enchanting;

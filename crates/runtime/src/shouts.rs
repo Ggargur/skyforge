@@ -412,6 +412,12 @@ impl State {
         words: usize,
     ) -> Result<Shouted, NoShout> {
         let def = self.shout_def(shout).ok_or(NoShout::NoShout)?;
+        let has = self
+            .actor_state(actor)
+            .is_some_and(|a| a.spells.contains(&shout));
+        if !has {
+            return Err(NoShout::NoShout);
+        }
         if self.voice_recovery(actor) > 0.0 {
             return Err(NoShout::Recovering);
         }

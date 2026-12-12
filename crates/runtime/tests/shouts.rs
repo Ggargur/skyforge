@@ -97,8 +97,10 @@ fn a_shout_reads_its_words_spells_and_recovery() {
 fn the_player_shouts_the_words_it_learned_and_unlocked_in_order() {
     let (mut rt, _) = booted();
     let (p, uf) = (rt.player(), mg(fx::UNRELENTING_FORCE));
-    assert_eq!(rt.shout(p, uf, 1), Err(NoShout::NoWords));
+    // Not its shout yet.
+    assert_eq!(rt.shout(p, uf, 1), Err(NoShout::NoShout));
     assert!(rt.equip_shout(p, uf));
+    assert_eq!(rt.shout(p, uf, 1), Err(NoShout::NoWords));
     assert_eq!(rt.equipped_shout(p), Some(uf));
     assert!(rt.actor_shouts(p).contains(&uf));
     // Learned but not unlocked: not usable.
@@ -145,6 +147,7 @@ fn a_shout_casts_its_words_spell_and_the_voice_recovers_for_its_time() {
 fn an_npc_shouts_every_word_of_its_shouts() {
     let (mut rt, _) = booted();
     let (npc, uf) = (gid(GUARD), mg(fx::UNRELENTING_FORCE));
+    assert_eq!(rt.shout(npc, uf, 3), Err(NoShout::NoShout));
     assert!(rt.add_shout(npc, uf));
     assert!(!rt.add_shout(npc, uf));
     assert!(!rt.add_shout(npc, mg(fx::PUSH_1)));

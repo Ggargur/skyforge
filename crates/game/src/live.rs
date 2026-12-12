@@ -694,7 +694,28 @@ impl LiveAi {
     /// What each running actor's AI is doing, for a save (see
     /// [`sky_ai::ActorMemory`]).
     pub fn memories(&self) -> Vec<sky_ai::ActorMemory> {
-        self.driver.ai.memories()
+        let mut m = self.driver.ai.memories();
+        // Summons are not saved.
+        m.retain(|a| self.driver.combat.summoner(a.reference).is_none());
+        m
+    }
+
+    /// Before a load: the summoned creatures, which are not saved, leave
+    /// the game left behind (the world and its runtime), so that nothing
+    /// of them reaches the loaded one, whose references made at play may
+    /// have the same ids.
+    pub fn drop_summons(&mut self, host: Option<&mut ScriptHost>) {
+        let gone = self.driver.combat.drop_summons();
+        let Some(h) = host else {
+            return;
+        };
+        for id in gone {
+            self.driver.remove_actor(id);
+            h.leave(id);
+            if let Some(rt) = h.runtime_mut() {
+                rt.delete_reference(id);
+            }
+        }
     }
 
     /// A save was loaded: everything the AI knew of the game left behind
@@ -1570,7 +1591,7 @@ impl LiveAi {
             self.driver.remove_actor(id);
             h.leave(id);
             if let Some(rt) = h.runtime_mut() {
-                rt.set_disabled(id, true);
+                rt.delete_reference(id);
             }
         }
         for s in summons {
@@ -1610,12 +1631,14 @@ impl LiveAi {
             let Some(rt) = h.runtime_mut() else {
                 return;
             };
-            let Some(id) = rt.place_at(s.creature, s.caster, 1) else {
+            // Not saved: a summon belongs to the moment
+            // ([`LiveAi::drop_summons`]).
+            let Some(id) = rt.place_temporary(s.creature, s.caster) else {
                 continue;
             };
             rt.set_reference_location(id, at.to_array(), angle_of_yaw(yaw), cell);
             let Ok(app) = world.actor_appearance(s.creature, id) else {
-                rt.set_disabled(id, true);
+                rt.delete_reference(id);
                 continue;
             };
             let scale = app.height;
@@ -1649,7 +1672,7 @@ impl LiveAi {
             };
             if !h.visit(key, r) {
                 if let Some(rt) = h.runtime_mut() {
-                    rt.set_disabled(id, true);
+                    rt.delete_reference(id);
                 }
                 continue;
             }

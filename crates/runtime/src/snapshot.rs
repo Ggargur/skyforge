@@ -329,6 +329,9 @@ fn changed_refs(st: &mut State) -> Vec<RefSnapshot> {
     let mut unknown = Vec::new();
     for (&id, r) in &st.refs {
         let Some(r) = r else { continue };
+        if st.temporary.contains(&id) {
+            continue;
+        }
         if id == st.player || id.plugin_index() == CREATED_PLUGIN {
             ids.push(id);
             continue;
@@ -439,6 +442,8 @@ impl Runtime {
             flipped: _,
             three_d: _,
             loaded_refs,
+            // Left out ([`crate::created`]).
+            temporary,
             paused,
             weather,
             inventories,
@@ -715,7 +720,8 @@ impl Runtime {
         let mut paused: Vec<_> = paused.iter().copied().collect();
         paused.sort_unstable();
 
-        RuntimeSnapshot {
+        let temporary = temporary.clone();
+        let mut snap = RuntimeSnapshot {
             vm,
             attached,
             fragments,
@@ -764,7 +770,9 @@ impl Runtime {
             pickpocket,
             crafting,
             books,
-        }
+        };
+        snap.leave_out(&temporary);
+        snap
     }
 
     /// Put a snapshot into this runtime, which should be fresh from

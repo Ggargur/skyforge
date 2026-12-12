@@ -1589,10 +1589,12 @@ impl Combat {
         self.arrests.clear();
         self.unreported.clear();
         self.spells.clear();
-        // Summons belong to the game left behind (they are not saved).
-        for s in std::mem::take(&mut self.summoned) {
-            self.dismissed.push(s.creature);
-        }
+        // Summons belong to the game left behind (they are not saved):
+        // the host took them out of it ([`Combat::drop_summons`]) before
+        // the load, and an id of theirs may name a reference of the
+        // loaded game.
+        self.summoned.clear();
+        self.dismissed.clear();
         // Whoever was casting starts over: its cast is not saved. What
         // anyone had detected is sensed again.
         for f in self.fighters.values_mut() {

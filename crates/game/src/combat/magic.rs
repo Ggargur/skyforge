@@ -184,14 +184,18 @@ pub struct SpellBook {
     heal: Option<Arc<MagicItem>>,
     /// Its combat style's weight for magic.
     magic: f32,
+    /// Its combat style's weight for shouts.
+    shout: f32,
     /// Its shouts ([`super::shout`]).
     shouts: Vec<super::shout::KnownShout>,
 }
 
 impl SpellBook {
     fn of(rt: &Runtime, actor: GlobalFormId) -> SpellBook {
+        let style = rt.combat_style(actor);
         let mut book = SpellBook {
-            magic: rt.combat_style(actor).map_or(1.0, |s| s.general.magic),
+            magic: style.as_ref().map_or(1.0, |s| s.general.magic),
+            shout: style.as_ref().map_or(1.0, |s| s.general.shout),
             ..SpellBook::default()
         };
         for id in rt.actor_spells(actor) {
@@ -383,11 +387,13 @@ impl Spells {
         health: f32,
     ) -> bool {
         let book = self.book(gear, rt, id);
-        if book.is_empty() || book.magic <= 0.0 {
+        if book.is_empty() {
             return false;
         }
-        // A shout, when its voice is ready and the foe within reach.
-        if rt.voice_recovery(id) <= 0.0
+        // A shout, when its style shouts (vanilla csSinding: magic 0,
+        // shout 1), its voice is ready and the foe within reach.
+        if book.shout > 0.0
+            && rt.voice_recovery(id) <= 0.0
             && let Some(s) = book
                 .shouts
                 .iter()
@@ -406,6 +412,9 @@ impl Spells {
             );
             self.owe(id, "shoutStart");
             return true;
+        }
+        if book.magic <= 0.0 {
+            return false;
         }
         let magicka = rt.actor_value(id, "magicka").unwrap_or(0.0);
         // A second of a stream, or the cast.

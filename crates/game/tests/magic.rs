@@ -1112,6 +1112,37 @@ fn a_summon_comes_for_its_time_follows_and_goes() {
 }
 
 #[test]
+fn summons_are_not_saved_and_a_load_dismisses_nothing_of_the_loaded_game() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let gone =
+        a.rt.place_temporary(id(mx::ATRONACH), player)
+            .expect("placed");
+    let here =
+        a.rt.place_temporary(id(mx::ATRONACH), player)
+            .expect("placed");
+    a.driver.combat.summoned(gone, player, 60.0);
+    a.driver.combat.summoned(here, player, 60.0);
+    // The first went and the host has not taken it yet; the second is
+    // at its caster's side: neither is in a save.
+    let snap = a.rt.snapshot();
+    assert!(snap.refs.iter().all(|r| r.id != gone && r.id != here));
+    // Before a load both leave the game left behind; the load itself
+    // dismisses nothing (an id of theirs may name a loaded reference).
+    let mut dropped = a.driver.combat.drop_summons();
+    dropped.sort_unstable();
+    assert_eq!(dropped, vec![gone, here]);
+    for id in dropped {
+        assert!(a.rt.delete_reference(id));
+        assert!(a.rt.base_of(id).is_none());
+    }
+    a.driver.combat.loaded();
+    assert!(a.driver.combat.take_dismissed().is_empty());
+    assert!(a.driver.combat.summons().is_empty());
+}
+
+#[test]
 fn a_summon_fights_who_fights_its_caster_and_never_the_caster() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
     let player = a.rt.player();
