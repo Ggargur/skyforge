@@ -178,7 +178,12 @@ impl Combat {
                 .entry(s.creature)
                 .or_insert_with(|| Fighter::new(0.0));
             let bad = f.target.is_some_and(|t| {
-                t == s.caster || rt.is_dead(t) || self.summoned.iter().any(|o| o.creature == t && o.caster == s.caster)
+                t == s.caster
+                    || rt.is_dead(t)
+                    || self
+                        .summoned
+                        .iter()
+                        .any(|o| o.creature == t && o.caster == s.caster)
             });
             if bad || (f.target.is_none() && foe.is_some()) {
                 f.target = foe;
@@ -198,7 +203,12 @@ impl Combat {
         player: (GlobalFormId, Vec3),
     ) {
         for s in &self.summoned {
-            if rt.is_dead(s.creature) || self.fighters.get(&s.creature).is_some_and(|f| f.target.is_some()) {
+            if rt.is_dead(s.creature)
+                || self
+                    .fighters
+                    .get(&s.creature)
+                    .is_some_and(|f| f.target.is_some())
+            {
                 continue;
             }
             let (Some(me), Some(lead)) = (

@@ -456,7 +456,10 @@ impl MagicItem {
         match self.kind {
             MagicKind::Spell => matches!(
                 self.spell_type,
-                spell_type::SPELL | spell_type::VOICE | spell_type::POWER | spell_type::LESSER_POWER
+                spell_type::SPELL
+                    | spell_type::VOICE
+                    | spell_type::POWER
+                    | spell_type::LESSER_POWER
             ),
             MagicKind::Scroll => true,
             MagicKind::Enchantment => self.staff,
@@ -1702,7 +1705,8 @@ impl State {
                 },
                 def,
             );
-            changed |= (fresh && def.recovers()) || def.archetype == archetype::ACCUMULATE_MAGNITUDE;
+            changed |=
+                (fresh && def.recovers()) || def.archetype == archetype::ACCUMULATE_MAGNITUDE;
             if fresh && def.archetype == archetype::ACCUMULATE_MAGNITUDE {
                 // A new ward: what it built is what it has.
                 self.magic.built.insert(self.magic.next_id, magnitude);
@@ -1724,13 +1728,11 @@ impl State {
                     effect: def.id,
                 });
                 match def.archetype {
-                    archetype::STAGGER => {
-                        self.magic_event(MagicEvent::Stagger {
-                            target: c.target,
-                            caster: c.caster,
-                            magnitude,
-                        })
-                    }
+                    archetype::STAGGER => self.magic_event(MagicEvent::Stagger {
+                        target: c.target,
+                        caster: c.caster,
+                        magnitude,
+                    }),
                     archetype::SUMMON_CREATURE => {
                         if let (Some(caster), Some(creature)) = (c.caster, def.associated) {
                             self.magic_event(MagicEvent::Summon {
@@ -1792,7 +1794,9 @@ impl State {
         let existing = self
             .active_effects(c.target)
             .iter()
-            .find(|o| o.source == c.item.id && usize::from(o.index) == index && o.caster == c.caster)
+            .find(|o| {
+                o.source == c.item.id && usize::from(o.index) == index && o.caster == c.caster
+            })
             .map(|o| (o.id, o.magnitude));
         match existing {
             None => step.min(full),
@@ -1810,7 +1814,7 @@ impl State {
     /// the ward takes what it has left; one that has nothing left breaks
     /// and ends.
     fn through_ward(&mut self, target: GlobalFormId, amount: f32) -> f32 {
-        if !(amount > 0.0) {
+        if amount.is_nan() || amount <= 0.0 {
             return amount;
         }
         let wards: Vec<(u32, f32)> = self

@@ -1491,9 +1491,15 @@ impl AiDriver {
         from: Vec3,
         dir: Vec3,
     ) -> Result<crate::combat::shout::ShoutReport, sky_runtime::shouts::NoShout> {
-        let r = self
-            .combat
-            .player_shout_release(&self.ai, &self.scales, rt, collision, feet, from, dir);
+        let r = self.combat.player_shout_release(
+            &self.ai,
+            &self.scales,
+            rt,
+            collision,
+            feet,
+            from,
+            dir,
+        );
         self.combat.send_pending(&mut self.animators);
         r
     }

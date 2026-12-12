@@ -497,7 +497,14 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
         mgef(&Effect {
             projectile: PUSH_PROJECTILE,
             delivery: 2,
-            ..plain(PUSH_EFFECT, "VoiceUnrelentingForceEffect", HOSTILE, 33, -1, -1)
+            ..plain(
+                PUSH_EFFECT,
+                "VoiceUnrelentingForceEffect",
+                HOSTILE,
+                33,
+                -1,
+                -1,
+            )
         }),
         mgef(&Effect {
             casting: 2,
@@ -513,7 +520,14 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
         mgef(&Effect {
             associated: ATRONACH,
             delivery: 4,
-            ..plain(SUMMON_EFFECT, "SummonFlameAtronach", 0, 18, -1, AV_CONJURATION)
+            ..plain(
+                SUMMON_EFFECT,
+                "SummonFlameAtronach",
+                0,
+                18,
+                -1,
+                AV_CONJURATION,
+            )
         }),
     ]
     .concat();

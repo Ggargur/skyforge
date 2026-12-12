@@ -200,12 +200,7 @@ impl State {
     /// is dropped.
     pub(crate) fn restore_shouts(&mut self, snap: &ShoutSnapshot) {
         let s = &mut self.shouts;
-        s.known = snap
-            .known
-            .iter()
-            .copied()
-            .take(MAX_SHOUT_ENTRIES)
-            .collect();
+        s.known = snap.known.iter().copied().take(MAX_SHOUT_ENTRIES).collect();
         s.unlocked = snap
             .unlocked
             .iter()

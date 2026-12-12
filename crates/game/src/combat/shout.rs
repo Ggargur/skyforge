@@ -1,7 +1,7 @@
 //! Shouts in a fight: the player's shout key and the NPCs' (dragons')
 //! shouts. Which words go and what the voice then needs is the runtime's
 //! ([`sky_runtime::shouts`]); the spell of the last word goes from the
-//! shouter's mouth along its aim like any other ([`super::magic`]), paid
+//! shouter's mouth along its aim like any other (the combat magic module), paid
 //! by nothing.
 //!
 //! The player holds the shout key: the longer it holds, the more words
@@ -121,7 +121,18 @@ impl Combat {
         let player = rt.player();
         let words = settings.words_held(s.held, s.words);
         let shouted = rt.shout(player, s.shout, words)?;
-        self.shout_goes(ai, scales, rt, (player, feet), collision, player, shouted, from, dir, None);
+        self.shout_goes(
+            ai,
+            scales,
+            rt,
+            (player, feet),
+            collision,
+            player,
+            shouted,
+            from,
+            dir,
+            None,
+        );
         Ok(ShoutReport { shout: shouted })
     }
 

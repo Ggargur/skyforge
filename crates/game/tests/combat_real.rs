@@ -1580,10 +1580,9 @@ fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
     eprintln!("Fus Ro Dah pushed the bandit {far:.0} units");
     assert!(far > 100.0, "Dah pushes: {far}");
 
-    let conjure = f
-        .rt
-        .find_magic_item("ConjureFlameAtronach")
-        .expect("Conjure Flame Atronach");
+    let conjure =
+        f.rt.find_magic_item("ConjureFlameAtronach")
+            .expect("Conjure Flame Atronach");
     f.rt.set_actor_value(me, "Magicka", 500.0);
     assert!(
         f.driver
@@ -1614,8 +1613,18 @@ fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
     let name = edid(&f.setup.world, s.creature);
     eprintln!("summoned {name} for {} s", s.seconds);
     assert_eq!(s.caster, me);
-    assert!(name.contains("Atronach") && name.contains("Flame"), "{name}");
+    assert!(
+        name.contains("Atronach") && name.contains("Flame"),
+        "{name}"
+    );
     assert_eq!(s.seconds, 60.0);
+
+    // Its scroll is a magic item too: cast for nothing.
+    let scroll =
+        f.rt.find_magic_item("ConjureFlameAtronachScroll")
+            .expect("SCRL");
+    assert_eq!(scroll.kind, sky_runtime::magic::MagicKind::Scroll);
+    assert_eq!(f.rt.spell_cost(me, &scroll), 0.0);
 }
 
 /// Sneaking behind the Embershard bandit with an iron dagger: it does not

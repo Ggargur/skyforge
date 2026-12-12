@@ -4433,11 +4433,9 @@ impl App {
             }
             KeyAction::NextWeapon => self.acts.push(Act::Weapon),
             KeyAction::NextSpell => self.acts.push(Act::Spell),
-            KeyAction::Shout(on) => self.acts.push(if on {
-                Act::Shout
-            } else {
-                Act::ShoutRelease
-            }),
+            KeyAction::Shout(on) => self
+                .acts
+                .push(if on { Act::Shout } else { Act::ShoutRelease }),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Exit => el.exit(),

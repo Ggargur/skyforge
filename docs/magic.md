@@ -22,7 +22,9 @@ give the shout key's timing, what a ward absorbs and how summons behave.
 | V | Shout the shout in the voice slot: tap for one word, hold for more |
 
 `--spell EDID` and `--spell-left EDID` put a spell in a hand at the start; the
-player learns it if it has to. `--shout EDID` puts a shout in the voice slot
+player learns it if it has to. A scroll given with `--give` goes in the hand
+the same way (`--give ConjureFlameAtronachScroll --spell
+ConjureFlameAtronachScroll`). `--shout EDID` puts a shout in the voice slot
 with its words learned and unlocked. For smoke runs `--act` takes `cast`,
 `release`, `castleft`, `releaseleft`, `spell`, `shout` and `shoutrelease`.
 The magicka bar is the HUD's. A scroll used from the inventory goes to the
@@ -258,9 +260,33 @@ cargo test -p sky-records --release --test magic_data -- --ignored --nocapture
 cargo test -p sky-records --release --test shout_data -- --ignored --nocapture
 cargo test -p sky-runtime --release --test magic_real -- --ignored --nocapture
 cargo test -p sky-game --release --test combat_real cast_firebolt -- --ignored --nocapture
+cargo test -p sky-game --release --test combat_real unrelenting_force -- --ignored --nocapture
 ```
 
-The last four need `SKYRIM_DATA`.
+The last five need `SKYRIM_DATA`.
+
+### In the viewer
+
+In the Drunken Huntsman, Unrelenting Force shouted with the key held pushes
+Jenassa out of her chair, staggering, into the corner behind it:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --meet-ref e1ba9 --meet-distance 250 --shout UnrelentingForceShout \
+  --act 200:meet --act 270:shout --screenshot uf.png --screenshot-at 345 370
+```
+
+A Flame Atronach read from its scroll appears where the spell met the floor:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunDrunkenHuntsman \
+  --give ConjureFlameAtronachScroll --spell ConjureFlameAtronachScroll \
+  --act 200:cast --act 250:release --screenshot atronach.png --screenshot-at 420
+```
+
+The casting art of Flames or Healing is in the hand while it is held, but it
+is effect-shader geometry, drawn only with `--draw-effects` (as untextured
+debug shapes) until effect shaders are rendered (#197).
 
 ## Not done
 

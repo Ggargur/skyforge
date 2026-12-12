@@ -67,9 +67,9 @@ mod quest_tests;
 #[cfg(test)]
 mod ranged_tests;
 #[cfg(test)]
-mod social_tests;
-#[cfg(test)]
 mod shout_tests;
+#[cfg(test)]
+mod social_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]

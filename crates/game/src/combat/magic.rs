@@ -545,8 +545,8 @@ impl Combat {
     }
 
     /// Puts `spell` in the player's hand (it learns the spell if it has
-    /// to); in the right hand, the weapons it holds go away. False for a
-    /// form that is not a spell.
+    /// to), or a scroll it carries; in the right hand, the weapons it
+    /// holds go away. False for a form that is neither.
     pub fn player_equip_spell(
         &mut self,
         rt: &mut Runtime,
@@ -554,13 +554,13 @@ impl Combat {
         spell: GlobalFormId,
     ) -> bool {
         let player = rt.player();
-        if rt
-            .magic_item(spell)
-            .is_none_or(|i| i.kind != MagicKind::Spell)
-        {
-            return false;
+        match rt.magic_item(spell).map(|i| i.kind) {
+            Some(MagicKind::Spell) => {
+                rt.add_spell(player, spell);
+            }
+            Some(MagicKind::Scroll) if rt.item_count(player, spell) > 0 => {}
+            _ => return false,
         }
-        rt.add_spell(player, spell);
         if hand == HAND_RIGHT
             && let Some(g) = self.gear.get(&player)
         {
@@ -842,7 +842,9 @@ impl Combat {
                     continue;
                 }
                 if let Ok(shouted) = rt.shout(id, shout, words) {
-                    self.shout_goes(ai, scales, rt, player, collision, id, shouted, from, dir, target);
+                    self.shout_goes(
+                        ai, scales, rt, player, collision, id, shouted, from, dir, target,
+                    );
                 }
                 self.end_cast(id);
                 continue;
@@ -1400,7 +1402,8 @@ impl Combat {
             // The wielder's Enchanting skill lowers what a hit costs:
             // × (1 − √(skill / 200)) (UESP "Skyrim:Enchanting Effects",
             // charges per use), worked out at each hit.
-            let cost = item.base_cost() * enchanting_discount(rt.actor_value(attacker, "enchanting").unwrap_or(0.0));
+            let cost = item.base_cost()
+                * enchanting_discount(rt.actor_value(attacker, "enchanting").unwrap_or(0.0));
             if attacker != player || rt.use_charge(attacker, w.form, charge, cost) {
                 self.touch(rt, attacker, target, &item, None, false);
             }
@@ -1436,7 +1439,11 @@ pub(super) fn spell_sound(rt: &mut Runtime, item: &MagicItem, kind: u32, source:
 /// What of an enchantment's charge a hit costs at Enchanting `skill`:
 /// `1 − √(skill / 200)`, at least a tenth (the formula reaches 0 at 200).
 pub fn enchanting_discount(skill: f32) -> f32 {
-    let skill = if skill.is_finite() { skill.clamp(0.0, 200.0) } else { 0.0 };
+    let skill = if skill.is_finite() {
+        skill.clamp(0.0, 200.0)
+    } else {
+        0.0
+    };
     (1.0 - (skill / 200.0).sqrt()).max(0.1)
 }
 

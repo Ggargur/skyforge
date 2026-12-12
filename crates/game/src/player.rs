@@ -158,11 +158,11 @@ pub fn parse_give(s: &str) -> Result<(String, u32), String> {
 }
 
 /// The weapon, armor, ammunition, other item (`MISC`), ingredient,
-/// soul gem or potion with this editor id (case-insensitive). Reads the
+/// soul gem, potion or scroll with this editor id (case-insensitive). Reads the
 /// records of those types: for the start of a run, not a frame.
 pub fn find_item(world: &World<'_>, edid: &str) -> Option<GlobalFormId> {
     [
-        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH",
+        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH", *b"SCRL",
     ]
     .into_iter()
     .find_map(|sig| {

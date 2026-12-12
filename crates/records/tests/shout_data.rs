@@ -26,8 +26,11 @@ type Key = (String, u32);
 /// The records of the masters, last override winning: signature and
 /// payload (decompressed), with the masters of the plugin it is in.
 struct Records {
-    forms: HashMap<Key, ([u8; 4], Vec<u8>, Vec<String>)>,
+    forms: HashMap<Key, Form>,
 }
+
+/// A record's signature, payload and the masters of its plugin.
+type Form = ([u8; 4], Vec<u8>, Vec<String>);
 
 fn key_of(f: u32, masters: &[String], plugin: &str) -> Key {
     let i = (f >> 24) as usize;
@@ -62,7 +65,7 @@ impl Records {
         self.forms.get(&key_of(f.raw(), masters, name)).map(|r| r.0)
     }
 
-    fn get(&self, f: FormRef, masters: &[String]) -> Option<&([u8; 4], Vec<u8>, Vec<String>)> {
+    fn get(&self, f: FormRef, masters: &[String]) -> Option<&Form> {
         let name = masters.last()?;
         self.forms.get(&key_of(f.raw(), masters, name))
     }
@@ -112,7 +115,7 @@ fn every_shout_and_magic_effect_resolves_what_it_names() {
                         _ if w.word.is_null() => {
                             *counts.entry("words without a word of power").or_default() += 1;
                         }
-                        Some((s2, d, _)) if s2 == b"WOOP" => {
+                        Some((sig, d, _)) if sig.as_slice() == b"WOOP" => {
                             Woop::decode(&body_of(*b"WOOP", 0, d), false).expect("WOOP");
                         }
                         _ => bad.push(format!("{} word {:08x}", s.edid, w.word.raw())),
@@ -121,7 +124,7 @@ fn every_shout_and_magic_effect_resolves_what_it_names() {
                         _ if w.spell.is_null() => {
                             *counts.entry("words without a spell").or_default() += 1;
                         }
-                        Some((s2, d, _)) if s2 == b"SPEL" => {
+                        Some((sig, d, _)) if sig.as_slice() == b"SPEL" => {
                             let sp_body = body_of(*b"SPEL", 0, d);
                             let sp = Spel::decode(&sp_body, false).expect("SPEL");
                             let t = sp.data.map_or(u32::MAX, |d| d.spell_type);
@@ -177,7 +180,8 @@ fn every_shout_and_magic_effect_resolves_what_it_names() {
                         let a = Arto::decode(&a_body, false).expect("ARTO");
                         assert!(a.model.is_some(), "{}", a.edid);
                         assert!(
-                            a.art_type.is_some_and(|t| t <= art_type::ENCHANTMENT_EFFECT),
+                            a.art_type
+                                .is_some_and(|t| t <= art_type::ENCHANTMENT_EFFECT),
                             "{}",
                             a.edid
                         );

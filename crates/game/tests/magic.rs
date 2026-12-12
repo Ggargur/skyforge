@@ -1070,10 +1070,7 @@ fn a_summon_comes_for_its_time_follows_and_goes() {
     let at = s.at.expect("where it landed");
     assert!(at.x > 0.0, "{at}");
     // The host places it (here: off to the side).
-    let creature = a
-        .rt
-        .place_at(id(mx::ATRONACH), player, 1)
-        .expect("placed");
+    let creature = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
     a.driver.add_actor(
         ActorSpec {
             reference: creature,
@@ -1102,13 +1099,10 @@ fn a_summon_comes_for_its_time_follows_and_goes() {
         .expect("actor")
         .feet()
         .distance(a.player);
-    assert!(d <= FOLLOW_MAX && d >= FOLLOW_MIN * 0.5, "{d}");
+    assert!((FOLLOW_MIN * 0.5..=FOLLOW_MAX).contains(&d), "{d}");
     assert_eq!(a.driver.combat.summoner(creature), Some(player));
     // A second one sends the first away.
-    let second = a
-        .rt
-        .place_at(id(mx::ATRONACH), player, 1)
-        .expect("placed");
+    let second = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
     a.driver.combat.summoned(second, player, 5.0);
     assert_eq!(a.driver.combat.take_dismissed(), vec![creature]);
     // Its time up, it goes.
@@ -1122,10 +1116,7 @@ fn a_summon_fights_who_fights_its_caster_and_never_the_caster() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
     let player = a.rt.player();
     a.tick();
-    let creature = a
-        .rt
-        .place_at(id(mx::ATRONACH), player, 1)
-        .expect("placed");
+    let creature = a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
     a.driver.add_actor(
         ActorSpec {
             reference: creature,
@@ -1162,8 +1153,22 @@ fn a_scroll_in_the_hand_is_read_like_a_spell_and_used_up() {
     let player = a.rt.player();
     let scroll = id(mx::FIREBALL_SCROLL);
     a.tick();
+    assert!(
+        !a.driver
+            .combat
+            .player_equip_spell(&mut a.rt, HAND_RIGHT, scroll),
+        "not carried"
+    );
     assert_eq!(a.rt.add_item(player, scroll, 2), 2);
-    assert!(a.rt.equip_spell(player, HAND_RIGHT, Some(scroll)));
+    assert!(
+        a.driver
+            .combat
+            .player_equip_spell(&mut a.rt, HAND_RIGHT, scroll)
+    );
+    assert!(
+        !a.rt.actor_spells(player).contains(&scroll),
+        "a scroll is not learned"
+    );
     assert!(a.driver.combat.player_casts(&a.rt));
     let mut blows = Vec::new();
     for left in [1, 0] {

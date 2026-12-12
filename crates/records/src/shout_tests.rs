@@ -139,7 +139,10 @@ fn an_effect_shader_reads_its_textures_and_colours() {
 #[test]
 fn a_magic_effect_lists_its_sounds() {
     let mut sndd = Vec::new();
-    for (t, s) in [(sound_type::SHEATHE_DRAW, 0x3c8f8u32), (sound_type::CAST_LOOP, 0x3e5e4)] {
+    for (t, s) in [
+        (sound_type::SHEATHE_DRAW, 0x3c8f8u32),
+        (sound_type::CAST_LOOP, 0x3e5e4),
+    ] {
         sndd.extend(t.to_le_bytes());
         sndd.extend(s.to_le_bytes());
     }

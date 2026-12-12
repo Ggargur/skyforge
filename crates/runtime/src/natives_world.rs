@@ -543,7 +543,9 @@ fn is_word_unlocked(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn add_shout(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_living(st, c)?;
-    Ok(Value::Bool(form_arg(c, 0).is_some_and(|s| st.add_shout(id, s))))
+    Ok(Value::Bool(
+        form_arg(c, 0).is_some_and(|s| st.add_shout(id, s)),
+    ))
 }
 
 fn remove_shout(st: &mut State, c: &NativeCall<'_>) -> Res {

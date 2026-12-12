@@ -854,8 +854,16 @@ pub fn library() -> Vec<Script> {
             .func("", "SetValue", nat("None", &[f])),
         Script::new("Game")
             .func("", "GetPlayer", nat("Actor", &[]).global())
-            .func("", "TeachWord", nat("None", &[("w", "WordOfPower")]).global())
-            .func("", "UnlockWord", nat("None", &[("w", "WordOfPower")]).global())
+            .func(
+                "",
+                "TeachWord",
+                nat("None", &[("w", "WordOfPower")]).global(),
+            )
+            .func(
+                "",
+                "UnlockWord",
+                nat("None", &[("w", "WordOfPower")]).global(),
+            )
             .func(
                 "",
                 "IsWordUnlocked",

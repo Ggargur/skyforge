@@ -1134,9 +1134,17 @@ fn ward_power(rt: &Runtime) -> f32 {
 fn a_ward_builds_up_to_its_strength_in_a_second() {
     let (mut rt, _) = booted();
     hold_ward(&mut rt, 0.5, 0.1);
-    assert!(near(ward_power(&rt), fx::WARD_STRENGTH / 2.0), "{}", ward_power(&rt));
+    assert!(
+        near(ward_power(&rt), fx::WARD_STRENGTH / 2.0),
+        "{}",
+        ward_power(&rt)
+    );
     hold_ward(&mut rt, 1.0, 0.1);
-    assert!(near(ward_power(&rt), fx::WARD_STRENGTH), "{}", ward_power(&rt));
+    assert!(
+        near(ward_power(&rt), fx::WARD_STRENGTH),
+        "{}",
+        ward_power(&rt)
+    );
     // Let go: it fades with the stream.
     rt.tick_magic(1.0);
     assert_eq!(ward_power(&rt), 0.0);
@@ -1158,7 +1166,11 @@ fn a_ward_takes_a_spells_damage_until_it_breaks() {
     rt.take_magic_events();
     // A second one: 15 on the ward, it breaks, 10 get through.
     apply(&mut rt, fx::FIREBOLT, player, npc);
-    assert!(near(health(&rt, player), before - 10.0), "{}", health(&rt, player));
+    assert!(
+        near(health(&rt, player), before - 10.0),
+        "{}",
+        health(&rt, player)
+    );
     assert_eq!(ward_power(&rt), 0.0);
     let events = rt.take_magic_events();
     assert!(
@@ -1178,7 +1190,9 @@ fn a_ward_does_not_stop_a_poison_or_a_weapons_enchantment() {
     let (player, npc) = (rt.player(), gid(GUARD));
     hold_ward(&mut rt, 1.0, 0.1);
     let before = health(&rt, player);
-    let fire = rt.magic_item(mg(fx::FIRE_ENCHANTMENT)).expect("enchantment");
+    let fire = rt
+        .magic_item(mg(fx::FIRE_ENCHANTMENT))
+        .expect("enchantment");
     rt.apply_magic(Cast {
         item: &fire,
         target: player,

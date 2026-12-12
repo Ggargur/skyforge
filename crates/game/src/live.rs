@@ -1511,19 +1511,21 @@ impl LiveAi {
         let mut drawn = HashSet::new();
         if let Some(rt) = rt {
             let mut hands: Vec<(u64, GlobalFormId, glam::Mat4)> = Vec::new();
-            let key = |id: GlobalFormId, hand: usize| {
-                HAND_ART_KEY | (u64::from(id.0) << 1) | hand as u64
-            };
+            let key = |id: GlobalFormId, hand: usize| HAND_ART_KEY | (id.0 << 1) | hand as u64;
             for (id, item) in self.driver.combat.npc_casts() {
                 let (Some(art), Some(a)) = (item.casting_art(), self.driver.ai.actor(id)) else {
                     continue;
                 };
-                let m = crate::spell_art::hand_transform(a.feet(), a.yaw(), a.capsule().height, true);
+                let m =
+                    crate::spell_art::hand_transform(a.feet(), a.yaw(), a.capsule().height, true);
                 hands.push((key(id, 1), art, m));
             }
             let p = &self.driver.combat.player;
             if let (Some(eye), Some(aim)) = (p.eye, p.aim) {
-                for hand in [sky_runtime::magic::HAND_LEFT, sky_runtime::magic::HAND_RIGHT] {
+                for hand in [
+                    sky_runtime::magic::HAND_LEFT,
+                    sky_runtime::magic::HAND_RIGHT,
+                ] {
                     let art = self
                         .driver
                         .combat
@@ -1586,10 +1588,9 @@ impl LiveAi {
                 continue;
             };
             let ahead = feet + Vec3::new(yaw.cos(), yaw.sin(), 0.0) * SUMMON_AHEAD;
-            let at = s
-                .at
-                .filter(|p| p.distance(feet) <= SUMMON_REACH)
-                .unwrap_or(ahead);
+            let at =
+                s.at.filter(|p| p.distance(feet) <= SUMMON_REACH)
+                    .unwrap_or(ahead);
             let Some(space) = here.or_else(|| space_now(world, rt, s.caster)) else {
                 continue;
             };
@@ -1636,6 +1637,7 @@ impl LiveAi {
                     },
                     actor: Some(Arc::clone(&recipe)),
                     emittance: None,
+                    alternate: None,
                 }),
                 light: None,
                 enable_parent: None,
