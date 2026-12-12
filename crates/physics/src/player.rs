@@ -288,6 +288,29 @@ impl Player {
         world.sense(PLAYER, &self.shape, c);
     }
 
+    /// Moves the capsule by `delta` (game units, horizontal) through
+    /// `world`, stopping at what it hits, without gravity or a jump: an
+    /// animation's root motion (a lunge) on top of the walk.
+    pub fn shove(&mut self, world: &mut CollisionWorld, delta: Vec3, dt: f32) {
+        let desired = Vector::new(to_havok(delta.x), to_havok(delta.y), 0.0);
+        if desired.length_squared() < 1e-12 {
+            return;
+        }
+        let mv = {
+            let queries = world.character_queries(self.capsule_key);
+            let pos = self.centre();
+            self.kcc
+                .move_shape(dt.max(1e-4), &queries, &*self.shape, &pos, desired, |_| {})
+        };
+        let before = self.feet;
+        self.feet = game_point(havok_point(self.feet) + mv.translation);
+        // Drawn interpolated between steps: the shove is not smeared.
+        self.prev_feet += self.feet - before;
+        if let Some(key) = self.capsule_key {
+            world.move_actor(key, self.feet);
+        }
+    }
+
     /// One fixed step of `dt` seconds through `world`: the player pushes
     /// the dynamic bodies it walks into.
     pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
@@ -555,6 +578,37 @@ mod tests {
         }
         assert_eq!(p.feet(), Vec3::new(0.0, 0.0, 50.0));
         assert_eq!(p.feet_at(0.5), p.feet());
+    }
+
+    #[test]
+    fn a_shove_moves_the_capsule_until_it_hits_a_wall() {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        // A wall 100 units ahead along +x.
+        w.insert_shape(
+            SharedShape::cuboid(0.5, 50.0, 50.0),
+            Vec3::new(100.0 + crate::units::to_game(0.5), 0.0, 0.0),
+        );
+        let mut w = settled(w);
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 1.0));
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        let start = p.feet();
+        let drawn = p.feet_at(0.0);
+        p.shove(&mut w, Vec3::new(40.0, 0.0, 0.0), STEP);
+        assert!(
+            ((p.feet() - start).truncate() - Vec2::new(40.0, 0.0)).length() < 1.0,
+            "{:?}",
+            p.feet() - start
+        );
+        assert!(
+            ((p.feet_at(0.0) - drawn) - (p.feet() - start)).length() < 1e-3,
+            "not smeared between steps"
+        );
+        for _ in 0..10 {
+            p.shove(&mut w, Vec3::new(40.0, 0.0, 0.0), STEP);
+        }
+        assert!(p.feet().x < 100.0, "through the wall: {:?}", p.feet());
+        assert!(p.feet().x > 60.0, "{:?}", p.feet());
     }
 
     /// Runs on a floor facing `facing`, wishing `wish`, for a second and
