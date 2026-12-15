@@ -145,6 +145,17 @@ impl ScriptedInput {
                 input.actions.push(KeyAction::Menu { key, down });
             }
         }
+        // In the order a frame's systems take them.
+        if let Some(speaker) = s.talk_to
+            && session.talk_to(speaker)
+        {
+            s.talk_to = None;
+        }
+        if let Some(topic) = s.talk_topic
+            && session.choose_topic(topic)
+        {
+            s.talk_topic = None;
+        }
         if let Some(c) = s.open_container
             && session.open_container(c)
         {
@@ -158,23 +169,13 @@ impl ScriptedInput {
         {
             s.barter_with = None;
         }
-        if !self.gifted {
-            self.gifted = session.give(&s.gifts);
-        }
         if let Some((level, xp)) = s.progression
             && session.set_progression(level, xp)
         {
             s.progression = None;
         }
-        if let Some(speaker) = s.talk_to
-            && session.talk_to(speaker)
-        {
-            s.talk_to = None;
-        }
-        if let Some(topic) = s.talk_topic
-            && session.choose_topic(topic)
-        {
-            s.talk_topic = None;
+        if !self.gifted {
+            self.gifted = session.give(&s.gifts);
         }
         if self.gifted {
             if let Some(t) = s.lockpick.take() {
