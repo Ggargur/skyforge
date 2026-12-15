@@ -1,0 +1,175 @@
+//! The menus over the frame: starting them, the HUD, the scripts'
+//! notifications and message boxes, and the display names.
+
+use std::time::{Duration, Instant};
+
+use sky_render::MoveInput;
+use sky_ui::{UiAssets, UiLayer};
+use sky_vfs::Vfs;
+use std::sync::Arc;
+
+use super::Session;
+use crate::audio::AudioOut;
+use crate::keys::apply_key;
+use crate::names::Names;
+use crate::physics::Mode;
+use crate::sink::UiTarget;
+use crate::ui::{hud_state, ui_messages};
+
+impl<A: AudioOut> Session<A> {
+    /// The menus, to render and to resize.
+    pub fn ui_mut(&mut self) -> Option<&mut sky_ui::UiLayer> {
+        self.ui.as_mut()
+    }
+
+    /// Reads the plugins' string tables on a worker, and the activation
+    /// reach (`fActivatePickLength`).
+    pub(super) fn start_names(&mut self) {
+        let reach = crate::pick::activate_reach(&self.world);
+        eprintln!("activate: reach {reach:.0} units (fActivatePickLength)");
+        if let Some(sc) = self.scripts.as_mut() {
+            sc.host.set_activate_reach(reach);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (world, vfs) = (Arc::clone(&self.world), Arc::clone(&self.vfs));
+        let language = self.ui_config.language.to_ascii_lowercase();
+        std::thread::spawn(move || {
+            let _ = tx.send(Names::load(&world, &vfs, &language));
+        });
+        self.pending_names = Some(rx);
+    }
+
+    pub(super) fn poll_names(&mut self) {
+        let Some(rx) = &self.pending_names else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((names, problems)) => {
+                eprintln!("names: string tables of {} plugins", names.plugins());
+                for p in problems {
+                    eprintln!("names: {p}");
+                }
+                self.crime_texts = crate::crime::CrimeTexts::read(&names, &self.world);
+                self.names = Some(names);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => eprintln!("names: the string table thread died"),
+        }
+        self.pending_names = None;
+    }
+
+    /// Whether the menus should be started: they run, and are not up.
+    pub fn wants_ui(&self) -> bool {
+        self.ui.is_none() && self.ui_config.on
+    }
+
+    /// Starts the menus once the window and the game's files are there
+    /// (the first step after the session is made). Does nothing when they
+    /// are up or off.
+    pub fn start_ui(&mut self, target: UiTarget) {
+        if !self.wants_ui() {
+            return;
+        }
+        let vfs = &self.vfs;
+        let UiTarget { gpu, format, size } = target;
+        let t = Instant::now();
+        // The base game's menus, for when a mod's are off or fail.
+        let vanilla = Vfs::builder()
+            .archive(self.ui_config.data_dir.join("Skyrim - Interface.bsa"))
+            .build();
+        let assets = match vanilla {
+            Ok(v) => UiAssets::from_vfs_with_vanilla(Arc::clone(vfs), Arc::new(v)),
+            Err(e) => {
+                eprintln!("ui: no base game menus to fall back to ({e})");
+                UiAssets::from_vfs(Arc::clone(vfs))
+            }
+        };
+        // The interface translations: the base game's file, then the
+        // plugins' and other mods' (theirs win), in the game's language.
+        let plugins: Vec<String> = self
+            .world
+            .load_order()
+            .plugins()
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
+        let files = sky_ui::translations::translation_files(
+            &self.ui_config.language,
+            &plugins,
+            vfs.list("interface/translations/"),
+        );
+        let translations =
+            sky_ui::Translations::load(|f| vfs.read(f).ok().map(|d| d.into_owned()), &files);
+        eprintln!(
+            "ui: {} interface translations ({}) from {} files",
+            translations.len(),
+            self.ui_config.language,
+            files.len()
+        );
+        if !assets.set_translations(translations) {
+            eprintln!("ui: interface translations were read already; the menus keep those");
+        }
+        let ui = UiLayer::new(assets, Some((gpu, format)), size, self.ui_config.options);
+        let (hud, message_box) = ui.origins();
+        eprintln!(
+            "ui: menus loaded in {:.2?} (HUD {hud:?}, message box {message_box:?})",
+            t.elapsed()
+        );
+        self.ui = Some(ui);
+    }
+
+    /// The scripts' notifications and message boxes, to the menus (or the
+    /// log without them).
+    pub(super) fn update_ui_messages(&mut self) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let m = ui_messages(rt.take_messages());
+        for text in &m.notifications {
+            match self.ui.as_mut() {
+                Some(ui) => ui.notify(text),
+                None => eprintln!("notification: {text}"),
+            }
+        }
+        for text in &m.message_boxes {
+            match self.ui.as_mut() {
+                Some(ui) => ui.message(text, &[]),
+                None => eprintln!("message box: {text}"),
+            }
+        }
+    }
+
+    /// The HUD follows the game; the menus run for `dt`.
+    pub(super) fn update_ui(&mut self, dt: f32) {
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
+        if let Some(text) = self.smoke.ui_message.take() {
+            ui.message(&text, &[]);
+        }
+        let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
+        ui.update(Duration::from_secs_f32(dt), &state);
+        for a in ui.take_answers() {
+            eprintln!(
+                "message box: {:?} answered {:?}",
+                a.request.text,
+                a.request.buttons[a.button.min(a.request.buttons.len() - 1)]
+            );
+        }
+        if ui.wants_input() {
+            // Movement keys and a mouse button held when the menu
+            // opened are let go.
+            self.input = MoveInput::default();
+            self.looking = false;
+        } else {
+            // Keys the menu did not use, still held as it closed, are
+            // the game's again (as held: no one-off action fires).
+            let walking = self.rig.mode() == Mode::Walk;
+            for code in self.keys.resume(false) {
+                let _ = apply_key(&mut self.input, code, true, true, walking);
+            }
+        }
+    }
+}

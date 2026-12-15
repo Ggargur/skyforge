@@ -1,0 +1,1044 @@
+//! The running game, without the window or the GPU.
+//!
+//! A [`Session`] owns the frame order and every game-state system: the
+//! runtime and its scripts, the world, physics, live AI, audio, the menus,
+//! travel, doors, the sky and weather state, and saves. It exists from the
+//! moment a world, a VFS and a script host are ready (a new game or a
+//! loaded save, see [`Session::interior`] and [`Session::exterior`]).
+//! Systems that arrive later or that a flag turns off (the scripts, the
+//! AI, audio, the menus, the names, the sky) are optional inside it.
+//!
+//! The viewer binary keeps the window, the GPU, the [`Scene`] and drawing.
+//! It lends the scene to the session each frame as a [`SceneSink`], with
+//! the renderer as a [`RenderSink`], and draws what [`Session::step`]
+//! returns as a [`FrameView`]. A test drives the same step with a
+//! [`RecordingScene`](crate::sink::RecordingScene) and the audio fake
+//! ([`crate::audio::fake::FakeAudio`]).
+//!
+//! # Frame order
+//!
+//! [`Session::step`] runs, in this order: the input; the workers' finished
+//! results (names, skies); the player moves; travel; LOD; scripts; the
+//! scripts' messages; dialogue; items; progression; lockpicking; crafting;
+//! books; the AI and the player's turn; the player's body; the reload
+//! after a death; audio; the load door asked for; saves; then the menus,
+//! the sky and weather, and the frame's [`FrameView`]. What one system
+//! asks of another for the next frame (the AI's `talk` request, read by
+//! dialogue the frame after) keeps that delay.
+//!
+//! Nothing here waits on IO: every read, decode and write goes to a worker
+//! and its result is taken on a later frame.
+
+mod ai;
+mod audio;
+mod books;
+mod crafting;
+mod input;
+mod items;
+mod saving;
+mod scripting;
+mod sky;
+mod smoke;
+mod talk;
+mod travelling;
+mod ui;
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
+use sky_render::{FlyCamera, LightSelector, Lighting, MoveInput, PointLight};
+use sky_runtime::{Runtime, Teleport};
+use sky_ui::{UiLayer, UiOptions};
+use sky_vfs::Vfs;
+use sky_world::World;
+
+use crate::adapt::EYE_HEIGHT;
+use crate::audio::{AudioOut, GameAudio};
+use crate::boot::GameLog;
+use crate::combat::Difficulty;
+use crate::combat::player_turn::PlayerTurn;
+use crate::exterior::{ExteriorSetup, ExteriorStream};
+use crate::live::LiveAi;
+use crate::names::Names;
+use crate::physics::{Mode, PhysicsData, PhysicsSink, Rig, vfs_source};
+use crate::player::Act;
+use crate::saves::Flow;
+use crate::scripts::{CellKey, HostConfig, ScriptHost};
+use crate::setup::CellSetup;
+use crate::sink::{LoadStats, RenderSink, SceneSink};
+use crate::sky::{Sky, SkyClock};
+use crate::stream::StreamConfig;
+use crate::travel::{SpaceKey, Travel, TravelConfig};
+use crate::ui::KeyRouter;
+use crate::water::WaterOptions;
+
+pub use input::{Input, Key, Pointer, PointerButton};
+pub use smoke::{Gifts, SmokeHooks};
+
+use ai::{AiPerf, PlayerBodyView};
+use sky::{SkySlot, WeatherView};
+use talk::Talk;
+use travelling::LodView;
+
+/// Black, as behind the original's interior shells; cells with fog clear to
+/// the far fog colour instead.
+pub const CLEAR: wgpu::Color = wgpu::Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 1.0,
+};
+/// Behind exteriors until the sky is drawn.
+pub const EXTERIOR_CLEAR: wgpu::Color = wgpu::Color {
+    r: 0.55,
+    g: 0.65,
+    b: 0.8,
+    a: 1.0,
+};
+
+/// The light of the player's torch (L) at `position`.
+pub fn torch_light(position: Vec3) -> PointLight {
+    PointLight {
+        position,
+        color: Vec3::new(1.0, 0.8, 0.55),
+        radius: 600.0,
+        falloff: 1.0,
+    }
+}
+
+/// Frames whose game-side time is kept for the exit report.
+const TICK_TIMES: usize = 8192;
+
+/// Starts the sound output once the VFS is known: the viewer's opens the
+/// engine, a test's is a fake.
+pub type AudioStart<A> = Box<dyn FnOnce(&Arc<Vfs>) -> A>;
+
+/// How the weather starts and where a debug run sends it.
+#[derive(Debug, Clone, Default)]
+pub struct WeatherConfig {
+    /// `--weather`, forced when the first sky shows.
+    pub start: Option<String>,
+    /// `--weather-to` and `--weather-at`.
+    pub to: Option<(String, u64)>,
+    /// `--weather-fast`.
+    pub fast: bool,
+}
+
+/// The menus' settings.
+#[derive(Debug, Clone)]
+pub struct UiConfig {
+    /// Whether the menus run (`--no-ui`: they are logged instead).
+    pub on: bool,
+    pub options: UiOptions,
+    /// The game's `Data` directory (the base game's menus are read from
+    /// its `Skyrim - Interface.bsa`).
+    pub data_dir: PathBuf,
+    /// The game's language (`sLanguage` of `--ini`): its strings and
+    /// interface translations are used.
+    pub language: String,
+}
+
+impl Default for UiConfig {
+    fn default() -> UiConfig {
+        UiConfig {
+            on: true,
+            options: UiOptions::default(),
+            data_dir: PathBuf::new(),
+            language: sky_ui::translations::DEFAULT_LANGUAGE.to_string(),
+        }
+    }
+}
+
+/// Where saves go and whether going through a door saves.
+#[derive(Debug, Clone)]
+pub struct SavesConfig {
+    pub dir: PathBuf,
+    pub autosave: bool,
+}
+
+/// Everything a session starts with besides the world it runs over.
+pub struct SessionConfig<A: AudioOut> {
+    /// Loader threads per asset kind.
+    pub threads: usize,
+    pub stream: StreamConfig,
+    pub water: WaterOptions,
+    /// Prefetch the destinations of nearby load doors.
+    pub prefetch: bool,
+    /// Whether NIF water meshes get their water styles (`--no-nif-water`).
+    pub nif_water: bool,
+    /// The script runtime's log; `None` runs without scripts (and so
+    /// without the AI).
+    pub scripts: Option<GameLog>,
+    /// Whether the actors' AI runs (with scripts).
+    pub ai: bool,
+    pub difficulty: Difficulty,
+    /// The game clock's start.
+    pub clock: SkyClock,
+    pub weather: WeatherConfig,
+    /// Camera yaw and pitch in degrees at the start.
+    pub look: Option<(f32, f32)>,
+    /// The camera's start position (the eye).
+    pub start_pos: Option<Vec3>,
+    /// Start flying instead of walking.
+    pub fly: bool,
+    pub third_person: bool,
+    /// Distant LOD (off with `--no-lod`).
+    pub lod: bool,
+    /// The sound output; `None` runs without sound.
+    pub audio: Option<AudioStart<A>>,
+    pub ui: UiConfig,
+    pub saves: SavesConfig,
+    /// When the run started, for the timing logs.
+    pub started: Instant,
+    /// The run shows one named cell (`--cell`): the log says when it is
+    /// all resident.
+    pub cell: bool,
+    /// What a smoke run asks of the game besides the player's input.
+    pub smoke: SmokeHooks,
+    /// The frame count the session starts at: the frames the window
+    /// presented while the session was loading. The frame-numbered smoke
+    /// hooks, `--screenshot-at` and `--max-frames` all read this one clock.
+    pub start_frame: u64,
+}
+
+impl<A: AudioOut> Default for SessionConfig<A> {
+    fn default() -> SessionConfig<A> {
+        SessionConfig {
+            threads: 4,
+            stream: StreamConfig::from_grids_to_load(5),
+            water: WaterOptions::default(),
+            prefetch: true,
+            nif_water: true,
+            scripts: None,
+            ai: true,
+            difficulty: Difficulty::default(),
+            clock: SkyClock::new(8.0, crate::sky::DEFAULT_TIME_SCALE),
+            weather: WeatherConfig::default(),
+            look: None,
+            start_pos: None,
+            fly: false,
+            third_person: false,
+            lod: true,
+            audio: None,
+            ui: UiConfig::default(),
+            saves: SavesConfig {
+                dir: PathBuf::from("saves"),
+                autosave: true,
+            },
+            started: Instant::now(),
+            cell: false,
+            smoke: SmokeHooks::default(),
+            start_frame: 0,
+        }
+    }
+}
+
+/// What a frame draws: everything [`Session::step`] decided that the
+/// binary's drawing needs. The menus are drawn from [`Session::ui_mut`].
+#[derive(Debug, Clone)]
+pub struct FrameView {
+    pub dt: f32,
+    /// How far the frame fades to black (a destination still loading).
+    pub fade: f32,
+    /// The view: the player's eye, or behind the body in third person.
+    pub camera: FlyCamera,
+    /// Where the player's eye is (what actors animate for).
+    pub eye: Vec3,
+    /// Seconds of frame time so far: drives actor animation.
+    pub anim_time: f64,
+    /// The lighting: the sky's or the cell's, the 16 lights picked, the
+    /// spells', torch's and book's, faded.
+    pub lighting: Lighting,
+    /// What the frame clears to (before fog and the fade).
+    pub clear: wgpu::Color,
+    /// The crosshair's activate prompt.
+    pub prompt: Option<String>,
+    /// Sway amplitude of the grass under the weather.
+    pub grass_wind: f32,
+    /// The player asked to quit.
+    pub quit: bool,
+}
+
+impl FrameView {
+    /// What is drawn before there is a session: an empty scene.
+    pub fn empty() -> FrameView {
+        FrameView {
+            dt: 0.0,
+            fade: 0.0,
+            camera: FlyCamera::default(),
+            eye: Vec3::ZERO,
+            anim_time: 0.0,
+            lighting: Lighting::default(),
+            clear: CLEAR,
+            prompt: None,
+            grass_wind: 1.0,
+            quit: false,
+        }
+    }
+}
+
+/// A trip through a load door, for the timing log.
+struct TripLog {
+    pressed: Instant,
+    /// When the destination swapped in, and whether it was prefetched.
+    swapped: Option<(Instant, bool)>,
+    first_frame: bool,
+}
+
+/// What a session shows in the scene when it is first lent one.
+struct FirstFrame {
+    /// Instances by the record flags (without scripts).
+    instances: Vec<sky_render::Instance>,
+    water_plane: Option<sky_render::WaterPlane>,
+    mesh_water: Option<Arc<sky_render::WaterStyle>>,
+    water_types: Vec<(u64, Arc<sky_render::WaterStyle>)>,
+}
+
+/// Saving and loading (see [`crate::saves`]).
+struct Saves {
+    dir: PathBuf,
+    autosave: bool,
+    /// A save being written on a worker.
+    writing: Option<Receiver<Result<crate::saves::Written, String>>>,
+    /// A save being loaded on a worker.
+    loading: Option<Receiver<Result<crate::saves::Loaded, String>>>,
+    /// What may run when (see [`crate::saves::Flow`]).
+    flow: Flow<saving::PendingSave, crate::saves::Loaded>,
+    /// Frames spent showing the references again after a load, and the
+    /// longest script frame among them (logged when done).
+    reshow: Option<(u32, Duration)>,
+}
+
+/// The running game (see the module docs).
+pub struct Session<A: AudioOut> {
+    world: Arc<World<'static>>,
+    vfs: Arc<Vfs>,
+    started: Instant,
+    threads: usize,
+    stream_config: StreamConfig,
+    /// `--cell`.
+    cell: bool,
+    /// NIF water meshes get their water styles.
+    nif_water: bool,
+    /// Shown in the scene on the first step.
+    first: Option<FirstFrame>,
+    /// Frames presented or ticked hidden so far.
+    frame: u64,
+    /// The game clock (the sky's while in a worldspace with one).
+    clock: SkyClock,
+    /// Seconds of frame time so far: drives actor animation.
+    anim_clock: f64,
+    /// The last [`TICK_TIMES`] frames' game-side time.
+    tick_times: VecDeque<Duration>,
+    quit: bool,
+
+    // The player and what it sees.
+    camera: FlyCamera,
+    /// The movement keys held.
+    input: MoveInput,
+    /// A mouse button is held to look around.
+    looking: bool,
+    /// Which keys the menus have, until released.
+    keys: KeyRouter,
+    /// The mouse cursor in window pixels.
+    cursor: (f64, f64),
+    /// Space pressed while walking, until the next physics frame.
+    jump: bool,
+    torch: bool,
+    /// The player sneaks (as the fight has it).
+    sneaking: bool,
+    /// Third person (F): the camera looks at the player's body.
+    third_person: bool,
+    /// Walking instead of running (Caps Lock).
+    walk_toggle: bool,
+    /// The collision world and the walking player.
+    rig: Rig,
+    /// The space the camera is in and the load doors out of it.
+    travel: Travel,
+    /// A load door to go through this frame.
+    teleport: Option<(Teleport, Instant)>,
+    trip: Option<TripLog>,
+    grid_logged: bool,
+    failures_logged_cells: usize,
+    /// [`Travel::failure_count`] already logged.
+    travel_failures_logged: usize,
+    /// All resident was logged (`--cell`).
+    all_resident: bool,
+    lighting: Lighting,
+    /// Stable choice of the 16 evaluated point lights.
+    selector: LightSelector,
+    clear: wgpu::Color,
+    /// Lights of spells this frame.
+    spell_lights: Vec<PointLight>,
+    /// Emittance sources of the placed references, resolved.
+    emitters: crate::emittance::Emitters,
+
+    // The scripts and the actors.
+    scripts: Option<ScriptState>,
+    /// Held actors shown on the host's timeout, so far.
+    held_timeouts: usize,
+    /// Whether the actors' AI runs (scripts on and no `--no-ai`).
+    ai_on: bool,
+    ai: Option<LiveAi>,
+    ai_perf: AiPerf,
+    /// The player's fight between frames: trespass, alarms and arrests,
+    /// its death, its weapons out ([`crate::combat::player_turn`]).
+    turn: PlayerTurn,
+    difficulty: Difficulty,
+    /// When the activate key was pressed, until handled.
+    activate: Option<Instant>,
+    /// What the fight keys (and `--act`) asked for, until handled.
+    acts: Vec<Act>,
+    /// The wait after the death is over: load the last save this frame.
+    reload_after_death: bool,
+    /// What the HUD says of bounties (the game settings' texts, read with
+    /// the string tables).
+    crime_texts: crate::crime::CrimeTexts,
+    /// Bounty notices raised before the string tables were read.
+    held_notices: crate::crime::HeldNotices,
+    /// The impacts blows resolve to, read on first use.
+    impacts: Option<crate::impacts::Impacts>,
+    /// The sprays and blood the blows left.
+    hit_effects: crate::hit_effects::HitEffects,
+    /// The player's body and its graph.
+    player_body: PlayerBodyView,
+
+    // Names, sky and weather.
+    names: Option<Names>,
+    pending_names: Option<Receiver<(Names, Vec<String>)>>,
+    /// The crosshair's activate prompt.
+    prompt: Option<String>,
+    /// The view the prompt was picked for, and when.
+    prompt_view: Option<(Vec3, f32, f32, Instant)>,
+    /// The current worldspace's climate and weather.
+    sky: Option<Sky>,
+    /// Its assets, uploaded on the first frame after it is set.
+    sky_assets: Option<sky::ReadSky>,
+    sky_loaded: bool,
+    /// Worldspace of `sky`.
+    sky_ws: Option<GlobalFormId>,
+    /// Weather: what is shown and where it is going.
+    weather_view: WeatherView,
+    /// Skies by worldspace.
+    skies: HashMap<GlobalFormId, SkySlot>,
+    /// Distant LOD (off with `--no-lod`).
+    lod: LodView,
+
+    // Sound.
+    audio: Option<GameAudio<A>>,
+    /// Opens the sound output once the session starts.
+    audio_start: Option<AudioStart<A>>,
+    /// The player's footfalls while it has no graph to raise them.
+    strides: crate::audio::strides::Strides,
+
+    saves: Saves,
+
+    // The menus.
+    /// The menus over the frame; none until they are started, or with
+    /// `--no-ui` or after they failed to load.
+    ui: Option<UiLayer>,
+    ui_config: UiConfig,
+    /// The conversation the player is in.
+    talk: Option<Talk>,
+    /// The actor the player activated this frame, to talk to.
+    talk_request: Option<GlobalFormId>,
+    /// The player's items: pickups, the item menus, carry weight.
+    items: crate::item_menus::ItemsView,
+    /// What the player activated this frame that is an item, a
+    /// container or a body.
+    item_activation: Option<(GlobalFormId, sky_runtime::DefaultAction)>,
+    /// I was pressed: the inventory menu opens.
+    inventory_request: bool,
+    /// The skills and level-up menus.
+    progression: crate::progression_menus::ProgressionMenus,
+    /// K was pressed: the skills menu opens.
+    skills_request: bool,
+    /// A locked door or container the player activated (or
+    /// `--lockpick`): its key opens it, or the lockpicking menu.
+    lock_activation: Option<GlobalFormId>,
+    /// The lock being picked ([`crate::lockpicking`]).
+    lockpicking: Option<crate::lockpicking::Lockpicking>,
+    /// A workbench the player activated (or `--craft`): its crafting
+    /// menu opens.
+    bench_activation: Option<GlobalFormId>,
+    /// The bench whose crafting menu is open ([`crate::crafting_menu`]).
+    crafting: Option<crate::crafting_menu::CraftingSession>,
+    /// The crafting menu's texts, read once.
+    craft_texts: Option<crate::crafting_menu::MenuTexts>,
+    /// `--craft`: the player is put at the bench when its menu opens.
+    craft_flag: bool,
+    /// Lockpicking's texts and the lock's and pick's models, read once.
+    lock_texts: Option<crate::lockpicking::LockTexts>,
+    lock_models: Option<(String, String)>,
+    /// The generator that places sweet spots.
+    lock_random: u64,
+    /// `--read`: a book to read once the menus are up.
+    read_request: Option<GlobalFormId>,
+    /// The book being read ([`crate::books`]).
+    reading: Option<crate::books::Reading>,
+    /// Reading's texts and the papers (a book's, a note's), read once.
+    book_texts: Option<crate::books::BookTexts>,
+    book_paper: [Option<Option<crate::books::Rgba>>; 2],
+    /// A living actor the player activated sneaking (or `--pickpocket`):
+    /// its pockets open.
+    pickpocket_request: Option<GlobalFormId>,
+
+    smoke: SmokeHooks,
+}
+
+/// The script runtime's side of a session.
+pub(crate) struct ScriptState {
+    pub(crate) host: ScriptHost,
+    pub(crate) log: GameLog,
+    /// The runtime starting on a worker thread.
+    boot: Option<Receiver<Result<crate::boot::Booted, String>>>,
+    started: Instant,
+}
+
+impl<A: AudioOut> Session<A> {
+    /// A session in an interior cell assembled on a worker (`--cell`).
+    pub fn interior(setup: CellSetup, config: SessionConfig<A>) -> Session<A> {
+        let CellSetup {
+            edid,
+            vfs,
+            instances,
+            refs,
+            world,
+            lighting,
+            water,
+            mesh_water,
+            water_types,
+            mut spawn,
+            problems,
+            interior,
+            physics,
+            elapsed,
+        } = setup;
+        eprintln!(
+            "cell {edid}: {} instances, {} point lights, {problems} problem refs, assembled in {elapsed:.2?}",
+            instances.len(),
+            lighting.points.len(),
+        );
+        // `--pos` puts the player elsewhere in the cell (for screenshots).
+        if let Some(p) = config.start_pos {
+            spawn.position = p;
+        }
+        let travel = Travel::in_interior(Arc::clone(&world), travel_config(&config), interior);
+        let mut s = Session::base(
+            Arc::clone(&world),
+            Arc::clone(&vfs),
+            physics,
+            spawn,
+            400.0,
+            travel,
+            lighting,
+            CLEAR,
+            config,
+        );
+        // Before the cell loads: the host holds its actors for the AI.
+        s.start_ai(physics);
+        let mut first = FirstFrame {
+            instances: Vec::new(),
+            water_plane: None,
+            mesh_water: None,
+            water_types: Vec::new(),
+        };
+        match s.scripts.as_mut() {
+            Some(sc) => {
+                // The host shows the references and the lights.
+                s.lighting.points.clear();
+                sc.start(world, vfs);
+                sc.host.cell_loaded(CellKey::Interior, refs);
+            }
+            None => first.instances = instances,
+        }
+        s.start_names();
+        s.start_audio();
+        first.water_plane = water;
+        first.mesh_water = mesh_water.filter(|_| s.nif_water);
+        if s.nif_water {
+            first.water_types = water_types;
+        }
+        s.first = Some(first);
+        s
+    }
+
+    /// A session in a worldspace opened on a worker (`--worldspace`).
+    pub fn exterior(mut setup: ExteriorSetup, config: SessionConfig<A>) -> Session<A> {
+        if let Some(p) = config.start_pos {
+            setup.spawn.position = p;
+        }
+        eprintln!(
+            "worldspace {}: opened in {:.2?}, camera at {:?}",
+            setup.edid, setup.elapsed, setup.spawn.position
+        );
+        let scripted = config.scripts.is_some();
+        let nif_water = config.nif_water;
+        let (threads, stream_config) = (config.threads, config.stream);
+        let weather = config.weather.start.clone();
+        let travel = Travel::in_exterior(
+            Arc::clone(&setup.world),
+            travel_config(&config),
+            setup.worldspace,
+            ExteriorStream::with_refs(
+                Arc::clone(&setup.world),
+                setup.worldspace,
+                stream_config,
+                threads,
+                scripted,
+            ),
+            setup.spawn.position,
+        );
+        let mut s = Session::base(
+            Arc::clone(&setup.world),
+            Arc::clone(&setup.vfs),
+            setup.physics,
+            setup.spawn,
+            800.0,
+            travel,
+            ExteriorStream::default_lighting(),
+            EXTERIOR_CLEAR,
+            config,
+        );
+        s.start_audio();
+        s.start_ai(setup.physics);
+        if let Some(sc) = s.scripts.as_mut() {
+            sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
+        }
+        // The sky is read on a worker and shows once ready.
+        s.want_sky(setup.worldspace, weather);
+        s.start_names();
+        s.first = Some(FirstFrame {
+            instances: Vec::new(),
+            water_plane: None,
+            mesh_water: setup.mesh_water.clone().filter(|_| nif_water),
+            water_types: if nif_water {
+                setup.water_types.clone()
+            } else {
+                Vec::new()
+            },
+        });
+        s
+    }
+
+    /// The session's state before its first space is started.
+    #[allow(clippy::too_many_arguments)]
+    fn base(
+        world: Arc<World<'static>>,
+        vfs: Arc<Vfs>,
+        physics: PhysicsData,
+        spawn: crate::adapt::Spawn,
+        camera_speed: f32,
+        travel: Travel,
+        lighting: Lighting,
+        clear: wgpu::Color,
+        config: SessionConfig<A>,
+    ) -> Session<A> {
+        let mut camera = FlyCamera {
+            position: spawn.position,
+            yaw: spawn.yaw,
+            speed: camera_speed,
+            ..FlyCamera::default()
+        };
+        if let Some((yaw, pitch)) = config.look {
+            camera.yaw = yaw.to_radians();
+            camera.pitch = pitch.to_radians();
+        }
+        // The walking player and its collision world.
+        let collision = CollisionWorld::with_layers(
+            vfs_source(Arc::clone(&vfs)),
+            config.threads.min(4),
+            physics.layers,
+        );
+        let mut rig = Rig::new(
+            collision,
+            physics.player(),
+            camera.position - Vec3::Z * EYE_HEIGHT,
+        );
+        if config.fly {
+            rig.set_mode(Mode::Fly, rig.player().feet());
+        }
+        eprintln!("player: {:?}; N toggles flying", physics.movement);
+        let scripted = config.scripts.is_some();
+        let started = config.started;
+        let mut smoke = config.smoke;
+        Session {
+            world,
+            vfs,
+            started,
+            threads: config.threads,
+            stream_config: config.stream,
+            cell: config.cell,
+            nif_water: config.nif_water,
+            first: None,
+            frame: config.start_frame,
+            clock: config.clock,
+            anim_clock: 0.0,
+            tick_times: VecDeque::with_capacity(TICK_TIMES),
+            quit: false,
+            camera,
+            input: MoveInput::default(),
+            looking: false,
+            keys: KeyRouter::default(),
+            cursor: (0.0, 0.0),
+            jump: false,
+            torch: false,
+            sneaking: false,
+            third_person: config.third_person,
+            walk_toggle: false,
+            rig,
+            travel,
+            teleport: None,
+            trip: None,
+            grid_logged: false,
+            failures_logged_cells: 0,
+            travel_failures_logged: 0,
+            all_resident: false,
+            lighting,
+            selector: LightSelector::new(64.0),
+            clear,
+            spell_lights: Vec::new(),
+            emitters: crate::emittance::Emitters::default(),
+            scripts: config.scripts.map(|log| ScriptState {
+                host: ScriptHost::new(HostConfig::default()),
+                log,
+                boot: None,
+                started,
+            }),
+            held_timeouts: 0,
+            ai_on: scripted && config.ai,
+            ai: None,
+            ai_perf: AiPerf::default(),
+            turn: PlayerTurn::default(),
+            difficulty: config.difficulty,
+            activate: None,
+            acts: Vec::new(),
+            reload_after_death: false,
+            crime_texts: crate::crime::CrimeTexts::default(),
+            held_notices: Default::default(),
+            impacts: None,
+            hit_effects: Default::default(),
+            player_body: PlayerBodyView::default(),
+            names: None,
+            pending_names: None,
+            prompt: None,
+            prompt_view: None,
+            sky: None,
+            sky_assets: None,
+            sky_loaded: false,
+            sky_ws: None,
+            weather_view: WeatherView {
+                to: config.weather.to,
+                fast: config.weather.fast,
+                forced: config.weather.start,
+                ..WeatherView::default()
+            },
+            skies: HashMap::new(),
+            lod: LodView {
+                on: config.lod,
+                stream: None,
+                space: None,
+                since: None,
+                failures_logged: 0,
+            },
+            audio: None,
+            audio_start: config.audio,
+            strides: Default::default(),
+            saves: Saves {
+                dir: config.saves.dir,
+                autosave: config.saves.autosave,
+                writing: None,
+                loading: None,
+                flow: Flow::default(),
+                reshow: None,
+            },
+            ui: None,
+            ui_config: config.ui,
+            talk: None,
+            talk_request: None,
+            items: Default::default(),
+            item_activation: None,
+            inventory_request: false,
+            progression: Default::default(),
+            skills_request: false,
+            lock_activation: smoke.lockpick.take(),
+            lockpicking: None,
+            craft_flag: smoke.craft.is_some(),
+            bench_activation: smoke.craft.take(),
+            crafting: None,
+            craft_texts: None,
+            lock_texts: None,
+            lock_models: None,
+            lock_random: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
+                | 1,
+            read_request: smoke.read.take(),
+            reading: None,
+            book_texts: None,
+            book_paper: [None, None],
+            pickpocket_request: smoke.pickpocket.take(),
+            smoke,
+        }
+    }
+}
+
+fn travel_config<A: AudioOut>(config: &SessionConfig<A>) -> TravelConfig {
+    TravelConfig {
+        threads: config.threads,
+        stream: config.stream,
+        water: config.water,
+        scripted: config.scripts.is_some(),
+        prefetch: config.prefetch,
+        ..TravelConfig::default()
+    }
+}
+
+impl<A: AudioOut> Session<A> {
+    /// One frame of the game: `input` is what the player did since the
+    /// last one, `dt` the seconds it took. The scene is lent for the frame
+    /// as a [`SceneSink`] and the renderer as a [`RenderSink`]. Returns
+    /// what the frame draws.
+    pub fn step(
+        &mut self,
+        dt: f32,
+        input: &Input,
+        scene: &mut dyn SceneSink,
+        render: &mut dyn RenderSink,
+    ) -> FrameView {
+        let fade = self.tick(dt, input, scene, render);
+        self.update_ui(dt);
+        self.update_sky(dt, fade, render);
+        self.update_emittance(scene);
+        self.frame_view(dt, fade)
+    }
+
+    /// A frame without presenting, for a window the compositor does not
+    /// ask to redraw (hidden or occluded): the game goes on and the sky's
+    /// clock runs, but the menus and the sky's drawing do not. Returns the
+    /// view the scene needs to keep loading.
+    pub fn step_hidden(
+        &mut self,
+        dt: f32,
+        input: &Input,
+        scene: &mut dyn SceneSink,
+        render: &mut dyn RenderSink,
+    ) -> FrameView {
+        let fade = self.tick(dt, input, scene, render);
+        if let Some(sky) = self.sky.as_mut() {
+            sky.clock.advance(dt);
+            self.clock = sky.clock;
+        }
+        self.frame += 1;
+        FrameView {
+            dt,
+            fade,
+            camera: self.camera,
+            eye: self.camera.position,
+            anim_time: self.anim_clock,
+            quit: self.quit,
+            ..FrameView::empty()
+        }
+    }
+
+    /// The frame was presented: its timing logs, then the next frame.
+    /// `load` is what the scene had loaded when it was drawn.
+    pub fn presented(&mut self, load: LoadStats) {
+        if let Some(t) = &mut self.trip
+            && let Some((swapped, prefetched)) = t.swapped
+        {
+            let kind = if prefetched { "prefetched" } else { "cold" };
+            if !t.first_frame {
+                t.first_frame = true;
+                eprintln!(
+                    "door timing ({kind}): E to swap {:.2?}, E to first destination frame {:.2?}",
+                    swapped - t.pressed,
+                    t.pressed.elapsed()
+                );
+            }
+            // What is drawn; the prefetch of the next doors loads after.
+            if load.drawn_pending == 0 {
+                eprintln!(
+                    "door timing ({kind}): E to destination fully resident {:.2?}",
+                    t.pressed.elapsed()
+                );
+                self.trip = None;
+            }
+        }
+        if self.cell && !self.all_resident && load.drawn_pending == 0 && load.models_resident > 0 {
+            self.all_resident = true;
+            eprintln!(
+                "time to all resident: {:.2?} ({} models, {} textures, {} failed)",
+                self.started.elapsed(),
+                load.models_resident,
+                load.textures_resident,
+                load.failed
+            );
+        }
+        self.frame += 1;
+    }
+
+    /// The game side of a frame (loading, streaming, travel, scripts, the
+    /// AI, saves); the fade level.
+    fn tick(
+        &mut self,
+        dt: f32,
+        input: &Input,
+        scene: &mut dyn SceneSink,
+        render: &mut dyn RenderSink,
+    ) -> f32 {
+        self.apply_input(input);
+        self.poll_names();
+        self.poll_skies();
+        if let Some(first) = self.first.take() {
+            // The player waits for collision from the first frame on, not
+            // from when the session was made (the menus start between).
+            let feet = self.rig.player().feet();
+            self.rig.teleport(feet);
+            PhysicsSink {
+                scene: &mut *scene,
+                world: Some(&mut self.rig.world),
+            }
+            .add_instances(first.instances);
+            if let Some(p) = first.water_plane {
+                scene.add_water(u64::MAX, p);
+            }
+            crate::water::set_mesh_water(scene, first.mesh_water, &first.water_types);
+        }
+        self.anim_clock += f64::from(dt);
+        let work = Instant::now();
+        self.move_player(dt);
+        self.update_travel(dt, scene);
+        self.update_lod(scene);
+        self.update_scripts(dt, scene);
+        self.update_ui_messages();
+        self.update_dialogue(dt);
+        self.update_items();
+        self.update_progression();
+        self.update_lockpicking(dt, scene);
+        self.update_crafting();
+        self.update_books(dt, scene, render);
+        self.update_ai(dt, scene);
+        self.update_player_body(dt, scene);
+        if self.turn.is_dead() {
+            // The dead neither talk nor start to.
+            self.end_talk();
+            self.talk_request = None;
+            self.activate = None;
+        }
+        if std::mem::take(&mut self.reload_after_death) {
+            self.load_last_save();
+        }
+        self.update_audio(dt);
+        self.go(scene);
+        self.poll_saves(scene);
+        if self.smoke.save_at.is_some_and(|n| self.frame >= n) {
+            self.smoke.save_at = None;
+            let path = crate::saves::quicksave_path(&self.saves.dir);
+            self.save(path, "quicksave");
+        }
+        if self.smoke.load_at.is_some_and(|n| self.frame >= n) {
+            self.smoke.load_at = None;
+            self.quickload();
+        }
+        if self.smoke.door_at.is_some_and(|n| self.frame >= n) {
+            self.smoke.door_at = None;
+            self.nearest_door(scene);
+        }
+        if self.tick_times.len() == TICK_TIMES {
+            self.tick_times.pop_front();
+        }
+        self.tick_times.push_back(work.elapsed());
+        self.travel.fade_level(Instant::now())
+    }
+
+    /// The frames so far, counting those the window presented before the
+    /// session started: the one clock of the frame-numbered hooks.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// The player's eye, yaw and pitch.
+    pub fn camera(&self) -> &FlyCamera {
+        &self.camera
+    }
+
+    /// The loaded world.
+    pub fn world(&self) -> &Arc<World<'static>> {
+        &self.world
+    }
+
+    /// The files the game reads.
+    pub fn vfs(&self) -> &Arc<Vfs> {
+        &self.vfs
+    }
+
+    /// The script runtime, once it has started.
+    pub fn runtime(&self) -> Option<&Runtime> {
+        self.scripts.as_ref().and_then(|s| s.host.runtime())
+    }
+
+    pub fn runtime_mut(&mut self) -> Option<&mut Runtime> {
+        self.scripts.as_mut().and_then(|s| s.host.runtime_mut())
+    }
+
+    /// The player is dead (the last save loads after a wait).
+    pub fn is_dead(&self) -> bool {
+        self.turn.is_dead()
+    }
+
+    /// The space the player is in.
+    pub fn space(&self) -> SpaceKey {
+        self.travel.current()
+    }
+
+    /// The game's audio, once it is open.
+    pub fn audio(&self) -> Option<&GameAudio<A>> {
+        self.audio.as_ref()
+    }
+
+    /// Prints what the run cost, at its end: collision, AI, audio, the
+    /// menus, the game side of the frame and the scripts' log.
+    pub fn exit_report(&mut self, audio_report: impl Fn(&GameAudio<A>) -> String) {
+        eprintln!("{}", self.rig.report());
+        if self.ai.is_some() {
+            eprintln!("{}", self.ai_perf.report());
+        }
+        if let Some(a) = &self.audio {
+            eprintln!("{}", audio_report(a));
+        }
+        if let Some(ui) = &self.ui {
+            let t = ui.timings();
+            eprintln!(
+                "ui: per frame (last {} frames) mean {:.3?}, max {:.3?}",
+                sky_ui::UiTimings::WINDOW,
+                t.mean,
+                t.max
+            );
+        }
+        if !self.tick_times.is_empty() {
+            let mut t: Vec<Duration> = std::mem::take(&mut self.tick_times).into();
+            t.sort_unstable();
+            let at = |q: f64| t[((t.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
+            eprintln!(
+                "game side per frame: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms ({} frames)",
+                at(0.5),
+                at(0.99),
+                at(1.0),
+                t.len()
+            );
+        }
+        if let Some(sc) = &self.scripts {
+            eprintln!("{}", crate::boot::report(&sc.host, &sc.log));
+            if let Some(e) = sc.log.flush() {
+                eprintln!("papyrus log: write failed: {e}");
+            }
+        }
+    }
+}

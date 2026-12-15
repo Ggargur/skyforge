@@ -5,10 +5,34 @@
 //! headless runs.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
-use sky_render::{Aabb, BonePose, ClipMix, GrassMesh, Instance, PickMesh, Scene, WaterPlane};
+use sky_render::{
+    Aabb, BonePose, ClipMix, GrassMesh, Instance, Model, PickMesh, PrecipitationFrame, Renderer,
+    Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
+};
+
+use sky_render::lod::{Grid, LodMesh};
+
+use crate::lod::LodSink;
+
+/// What the scene has loaded and how much is still on its way: the
+/// numbers the game logs and waits on (a grid is "resident" once nothing
+/// it draws is pending). All zeros, meaning nothing pending, for a sink
+/// that loads nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadStats {
+    /// Drawn models and textures not on the GPU yet.
+    pub drawn_pending: usize,
+    pub models_resident: usize,
+    pub textures_resident: usize,
+    /// Models and textures that failed to load.
+    pub failed: usize,
+    /// Landscape meshes still being uploaded.
+    pub terrain_pending: usize,
+}
 
 /// Instances, landscape and water of the world being shown.
 pub trait SceneSink {
@@ -90,6 +114,149 @@ pub trait SceneSink {
     /// its hand and its others in their sheaths; None sheathes them all.
     /// Nothing by default.
     fn set_actor_weapon_drawn(&mut self, _key: &str, _hand: Option<u8>) {}
+
+    /// Whether an actor is drawn under `key` (added and not removed).
+    /// `false` by default.
+    fn has_actor(&self, _key: &str) -> bool {
+        false
+    }
+
+    /// The emittance sources of the placed instances, each once (see
+    /// [`Instance::emittance`]). None by default.
+    fn emittance_sources(&self) -> Vec<u64> {
+        Vec::new()
+    }
+
+    /// Sets the colour of emittance source `source`; `None` forgets it.
+    /// Nothing by default.
+    fn set_emittance(&mut self, _source: u64, _color: Option<[f32; 3]>) {}
+
+    /// What is loaded and what is pending. Nothing pending by default.
+    fn load_stats(&self) -> LoadStats {
+        LoadStats::default()
+    }
+
+    /// The style of NIF water meshes without a water type of their own.
+    /// Nothing by default.
+    fn set_water_mesh_style(&mut self, _style: Arc<WaterStyle>) {}
+
+    /// The style of the water type `id`. Nothing by default.
+    fn set_water_type(&mut self, _id: u64, _style: Arc<WaterStyle>) {}
+
+    /// Distant LOD: uploads `mesh` under `key`, not drawn until shown.
+    /// Nothing by default.
+    fn add_lod(&mut self, _key: u64, _mesh: LodMesh) {}
+    fn remove_lod(&mut self, _key: u64) {}
+    fn show_lod(&mut self, _key: u64, _shown: bool) {}
+    /// Whether the LOD `key` is uploaded with its textures. Always, by
+    /// default.
+    fn lod_ready(&self, _key: u64) -> bool {
+        true
+    }
+    /// Cells drawn at full detail: LOD under them is hidden.
+    fn set_lod_hidden(&mut self, _cells: &HashSet<Grid>) {}
+    fn add_lod_water(&mut self, _key: u64, _plane: WaterPlane) {}
+    fn remove_lod_water(&mut self, _key: u64) {}
+}
+
+/// A [`SceneSink`] seen as the [`LodSink`] the LOD stream takes.
+pub struct LodVia<'a>(pub &'a mut dyn SceneSink);
+
+impl LodSink for LodVia<'_> {
+    fn add_lod(&mut self, key: u64, mesh: LodMesh) {
+        self.0.add_lod(key, mesh);
+    }
+    fn remove_lod(&mut self, key: u64) {
+        self.0.remove_lod(key);
+    }
+    fn show_lod(&mut self, key: u64, shown: bool) {
+        self.0.show_lod(key, shown);
+    }
+    fn lod_ready(&self, key: u64) -> bool {
+        self.0.lod_ready(key)
+    }
+    fn set_lod_hidden(&mut self, cells: &HashSet<Grid>) {
+        self.0.set_lod_hidden(cells);
+    }
+    fn add_lod_water(&mut self, key: u64, plane: WaterPlane) {
+        self.0.add_lod_water(key, plane);
+    }
+    fn remove_lod_water(&mut self, key: u64) {
+        self.0.remove_lod_water(key);
+    }
+}
+
+/// The menus' target on the GPU: what [`sky_ui::UiLayer`] draws into.
+pub struct UiTarget {
+    pub gpu: sky_ui::UiGpu,
+    pub format: wgpu::TextureFormat,
+    pub size: (u32, u32),
+}
+
+/// What the game asks of the renderer besides the scene: the sky and its
+/// textures, and textures it draws itself. A [`Renderer`] is one; the
+/// defaults do nothing, for a run without a GPU.
+pub trait RenderSink {
+    fn has_texture(&self, _path: &str) -> bool {
+        false
+    }
+    /// Uploads a texture under `path`.
+    fn upload_texture(&mut self, _path: &str, _up: &TextureUpload) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn clear_sky_models(&mut self) {}
+    fn add_sky_model(&mut self, _model: &Model) {}
+    fn set_sky(&mut self, _frame: Option<SkyFrame>) {}
+    fn set_precipitation(&mut self, _frames: Vec<PrecipitationFrame>) {}
+    /// Puts a `width` by `height` RGBA8 image under `path` (a book's
+    /// pages).
+    fn write_rgba_texture(
+        &mut self,
+        _path: &str,
+        _width: u32,
+        _height: u32,
+        _rgba: &[u8],
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+/// No renderer: every call does nothing.
+#[derive(Debug, Default)]
+pub struct NoRender;
+
+impl RenderSink for NoRender {}
+
+impl RenderSink for Renderer {
+    fn has_texture(&self, path: &str) -> bool {
+        Renderer::has_texture(self, path)
+    }
+    fn upload_texture(&mut self, path: &str, up: &TextureUpload) -> anyhow::Result<()> {
+        Renderer::upload_texture(self, path, up)?;
+        Ok(())
+    }
+    fn clear_sky_models(&mut self) {
+        Renderer::clear_sky_models(self);
+    }
+    fn add_sky_model(&mut self, model: &Model) {
+        Renderer::add_sky_model(self, model);
+    }
+    fn set_sky(&mut self, frame: Option<SkyFrame>) {
+        Renderer::set_sky(self, frame);
+    }
+    fn set_precipitation(&mut self, frames: Vec<PrecipitationFrame>) {
+        Renderer::set_precipitation(self, frames);
+    }
+    fn write_rgba_texture(
+        &mut self,
+        path: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> anyhow::Result<()> {
+        Renderer::write_rgba_texture(self, path, width, height, rgba)?;
+        Ok(())
+    }
 }
 
 /// Removes from `scene` one instance per entry of `refs` with that model
@@ -204,6 +371,65 @@ impl SceneSink for Scene {
 
     fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {
         Scene::set_actor_weapon_drawn(self, key, hand);
+    }
+
+    fn has_actor(&self, key: &str) -> bool {
+        Scene::has_actor(self, key)
+    }
+
+    fn emittance_sources(&self) -> Vec<u64> {
+        Scene::emittance_sources(self)
+    }
+
+    fn set_emittance(&mut self, source: u64, color: Option<[f32; 3]>) {
+        Scene::set_emittance(self, source, color);
+    }
+
+    fn load_stats(&self) -> LoadStats {
+        let s = self.stats();
+        LoadStats {
+            drawn_pending: s.drawn_pending,
+            models_resident: s.models_resident,
+            textures_resident: s.textures_resident,
+            failed: s.models_failed + s.textures_failed,
+            terrain_pending: self.terrain_pending(),
+        }
+    }
+
+    fn set_water_mesh_style(&mut self, style: Arc<WaterStyle>) {
+        Scene::set_water_mesh_style(self, style);
+    }
+
+    fn set_water_type(&mut self, id: u64, style: Arc<WaterStyle>) {
+        Scene::set_water_type(self, id, style);
+    }
+
+    fn add_lod(&mut self, key: u64, mesh: LodMesh) {
+        <Scene as LodSink>::add_lod(self, key, mesh);
+    }
+
+    fn remove_lod(&mut self, key: u64) {
+        <Scene as LodSink>::remove_lod(self, key);
+    }
+
+    fn show_lod(&mut self, key: u64, shown: bool) {
+        <Scene as LodSink>::show_lod(self, key, shown);
+    }
+
+    fn lod_ready(&self, key: u64) -> bool {
+        <Scene as LodSink>::lod_ready(self, key)
+    }
+
+    fn set_lod_hidden(&mut self, cells: &HashSet<Grid>) {
+        <Scene as LodSink>::set_lod_hidden(self, cells);
+    }
+
+    fn add_lod_water(&mut self, key: u64, plane: WaterPlane) {
+        <Scene as LodSink>::add_lod_water(self, key, plane);
+    }
+
+    fn remove_lod_water(&mut self, key: u64) {
+        <Scene as LodSink>::remove_lod_water(self, key);
     }
 }
 
@@ -345,6 +571,12 @@ impl SceneSink for RecordingScene {
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         self.motions.insert(key.to_owned(), (transform, pose));
+    }
+
+    fn has_actor(&self, key: &str) -> bool {
+        self.instances
+            .iter()
+            .any(|i| i.actor.is_some() && i.model == key)
     }
 
     fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {

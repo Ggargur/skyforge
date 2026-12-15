@@ -1,0 +1,110 @@
+//! Sound in the frame: opening the output, and one frame of ambience,
+//! music, footsteps and weather heard from the camera.
+
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_audio::Listener;
+use sky_loadorder::GlobalFormId;
+
+use super::Session;
+use super::ai::PLAYER_BASE;
+use crate::audio::{AudioFrame, AudioOut, GameAudio};
+use crate::physics::Mode;
+use crate::sky::Sky;
+use crate::travel::SpaceKey;
+
+/// What is under `feet` for a footstep's sound: the landscape, or a
+/// placed object's Havok material.
+fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> crate::audio::Ground {
+    use crate::audio::Ground;
+    match world.ground_hit_below(feet + Vec3::Z * 40.0, 120.0) {
+        Some(h) => match (h.surface, h.material) {
+            (sky_physics::HitSurface::Terrain(_), _) => Ground::Land,
+            (_, Some(m)) => Ground::Havok(m),
+            _ => Ground::Unknown,
+        },
+        None => Ground::Unknown,
+    }
+}
+
+impl<A: AudioOut> Session<A> {
+    /// Opens the sound output once, if the session was given one.
+    pub(super) fn start_audio(&mut self) {
+        if self.audio.is_some() {
+            return;
+        }
+        let Some(start) = self.audio_start.take() else {
+            return;
+        };
+        let out = start(&self.vfs);
+        self.audio = Some(GameAudio::new(out, Arc::clone(&self.world)));
+    }
+
+    /// One frame of sound, heard from the camera.
+    pub(super) fn update_audio(&mut self, dt: f32) {
+        let Some(audio) = self.audio.as_mut() else {
+            return;
+        };
+        let (world, travel) = (&self.world, &self.travel);
+        let (cells, here, worldspace) = match (travel.current(), travel.exterior()) {
+            (SpaceKey::Interior(c), _) => (vec![c], Some(c), None),
+            (SpaceKey::Exterior(ws), ext) => {
+                let cells = ext.map_or_else(Vec::new, |e| {
+                    e.loaded_grids()
+                        .into_iter()
+                        .filter_map(|(x, y)| world.exterior_id(ws, x, y))
+                        .collect()
+                });
+                let p = self.camera.position;
+                let grid = (
+                    (p.x / crate::stream::CELL_SIZE).floor() as i32,
+                    (p.y / crate::stream::CELL_SIZE).floor() as i32,
+                );
+                (cells, world.exterior_id(ws, grid.0, grid.1), Some(ws))
+            }
+        };
+        let mut footsteps = self
+            .ai
+            .as_mut()
+            .map(|a| a.driver.take_footsteps())
+            .unwrap_or_default();
+        let graph = self
+            .ai
+            .as_ref()
+            .is_some_and(|a| a.driver.player_graph().is_some());
+        let rig = &self.rig;
+        if rig.mode() == Mode::Walk && !graph {
+            let p = rig.player();
+            // The player's base: its footstep set comes from its skin and
+            // worn feet.
+            let me = GlobalFormId::new(0, PLAYER_BASE);
+            footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), dt));
+        }
+        // What each foot came down on: a ray into the collision.
+        for s in &mut footsteps {
+            s.ground = ground_under(&rig.world, s.feet);
+        }
+        let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
+        // The weather is heard outdoors only.
+        let weather = self
+            .sky
+            .as_mut()
+            .map(Sky::take_sounds)
+            .filter(|_| worldspace.is_some());
+        audio.update(AudioFrame {
+            listener: Listener {
+                position: self.camera.position.to_array(),
+                forward: self.camera.forward().to_array(),
+                up: [0.0, 0.0, 1.0],
+            },
+            dt,
+            cells: &cells,
+            here,
+            worldspace,
+            footsteps,
+            runtime,
+            weather,
+        });
+    }
+}
