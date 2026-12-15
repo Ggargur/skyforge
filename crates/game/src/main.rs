@@ -748,6 +748,20 @@ impl App {
     /// once the files it reads are known.
     fn prepare(&mut self) {
         self.poll_boot();
+        // The menus start with the session, before the frame's time step
+        // is taken (loading them takes a while).
+        if let (Some(gfx), Game::Playing(s)) = (&self.gfx, &mut self.game)
+            && s.wants_ui()
+        {
+            let g = &gfx.gpu;
+            let gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
+            let size = (gfx.config.width, gfx.config.height);
+            s.start_ui(UiTarget {
+                gpu,
+                format: gfx.view_format,
+                size,
+            });
+        }
         if self.scene.is_none()
             && let Some(vfs) = self.vfs()
         {
@@ -771,16 +785,6 @@ impl App {
         let mut quit = false;
         let view = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
-                if s.wants_ui() {
-                    let g = &gfx.gpu;
-                    let gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
-                    let size = (gfx.config.width, gfx.config.height);
-                    s.start_ui(UiTarget {
-                        gpu,
-                        format: gfx.view_format,
-                        size,
-                    });
-                }
                 let input = std::mem::take(&mut self.input);
                 s.step(dt, &input, scene, &mut gfx.renderer)
             }

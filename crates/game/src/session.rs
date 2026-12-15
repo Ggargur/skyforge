@@ -894,6 +894,10 @@ impl<A: AudioOut> Session<A> {
         self.poll_names();
         self.poll_skies();
         if let Some(first) = self.first.take() {
+            // The player waits for collision from the first frame on, not
+            // from when the session was made (the menus start between).
+            let feet = self.rig.player().feet();
+            self.rig.teleport(feet);
             PhysicsSink {
                 scene: &mut *scene,
                 world: Some(&mut self.rig.world),
