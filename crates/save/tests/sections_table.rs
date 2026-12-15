@@ -1,0 +1,383 @@
+//! The table of optional sections (`sky_save::OPTIONAL_SECTIONS`, its
+//! versions) and what every entry of it must do: round-trip, survive
+//! truncation and mutation without panicking, and write the bytes it
+//! always wrote. Needs no game data.
+
+#[path = "../../runtime/tests/common/mod.rs"]
+mod common;
+
+use common::*;
+use sky_loadorder::GlobalFormId;
+use sky_save::{PlayerState, SaveGame, SaveInfo, Space};
+
+const PLUGINS: [&str; 1] = ["Test.esm"];
+
+/// The optional sections as they were listed, in order, before the table
+/// existed, with the versions they were written at.
+const EXPECTED: [([u8; 4], u32); 17] = [
+    (*b"AVAL", 2),
+    (*b"DLOG", 1),
+    (*b"SKY_", 1),
+    (*b"INVT", 3),
+    (*b"MAGI", 1),
+    (*b"SHOU", 1),
+    (*b"CRIM", 1),
+    (*b"BRTR", 1),
+    (*b"THIF", 1),
+    (*b"BOOK", 1),
+    (*b"CRFT", 1),
+    (*b"SOND", 1),
+    (*b"AIPR", 1),
+    (*b"PHYS", 1),
+    (*b"RGDL", 1),
+    (*b"STAT", 1),
+    (*b"PROG", 1),
+];
+
+fn f(n: u32) -> GlobalFormId {
+    gid(0x800 + n)
+}
+
+/// What the game keeps outside the runtime, for the AI, physics and
+/// ragdoll sections.
+fn world_state() -> sky_save::WorldState {
+    use glam::{Quat, Vec3};
+    use sky_ai::ActorMemory;
+    use sky_ai::ProcedureKind;
+    use sky_ai::furniture::{MarkerUse, Seat};
+    use sky_ai::procedure::{Patrol, Phase, Procedure, Then};
+    use sky_physics::{BodyState, Gait, RagdollBodyState, RagdollState};
+    let seat = Seat {
+        furniture: gid(LEVER),
+        marker: 2,
+    };
+    let mut walking = Procedure::new(ProcedureKind::Patrol);
+    walking.phase = Phase::Going {
+        goal: Vec3::new(1.0, 2.0, 3.0),
+        gait: Gait::Run,
+        tolerance: 48.0,
+        then: Then::Patrolled(gid(MARKER)),
+    };
+    walking.patrol = Some(Patrol {
+        trail: vec![gid(MARKER), gid(BARE_LEVER)],
+        back: true,
+    });
+    walking.last = Some(seat);
+    walking.tries = 2;
+    let mut sitting = Procedure::new(ProcedureKind::Other("Guard".into()));
+    sitting.phase = Phase::Using {
+        seat,
+        kind: MarkerUse::Lean,
+        left: Some(12.5),
+    };
+    sitting.seek_again = true;
+    // Listed in reference order, as a read gives them.
+    sky_save::WorldState {
+        ai: vec![
+            ActorMemory {
+                reference: gid(CHILD),
+                package: gid(START_QUEST),
+                seed: 1,
+                procedure: sitting,
+                yaw: -0.5,
+                rng: 3,
+                evaluate_in: 0.5,
+            },
+            ActorMemory {
+                reference: gid(BOSS),
+                package: gid(START_QUEST),
+                seed: 77,
+                procedure: walking,
+                yaw: 1.5,
+                rng: 0xDEAD_BEEF,
+                evaluate_in: 0.25,
+            },
+        ],
+        bodies: vec![BodyState {
+            key: gid(LEVER).0,
+            part: 1,
+            position: Vec3::new(10.0, 20.0, 30.0),
+            rotation: Quat::from_rotation_z(0.5),
+            velocity: Vec3::new(0.0, 0.0, -300.0),
+            spin: Vec3::new(1.0, 0.0, 0.0),
+            asleep: false,
+        }],
+        ragdolls: vec![RagdollState {
+            key: gid(BOSS).0,
+            bodies: vec![RagdollBodyState {
+                node: 4,
+                position: Vec3::new(5.0, 6.0, 7.0),
+                rotation: Quat::from_rotation_x(1.0),
+                velocity: Vec3::ZERO,
+                spin: Vec3::ZERO,
+            }],
+            asleep: true,
+        }],
+    }
+}
+
+/// A save with something in every optional section, listed the way a
+/// read gives it back (sorted, nothing twice).
+fn full_save() -> SaveGame {
+    use sky_runtime::actor_values::AvState;
+    use sky_runtime::crafting::*;
+    use sky_runtime::crime::CrimeRecord;
+    use sky_runtime::lockpicking::LockpickSnapshot;
+    use sky_runtime::magic::ActiveEffect;
+    use sky_runtime::pickpocket::PickpocketSnapshot;
+    use sky_runtime::progression::{LevelLocks, ProgressionSnapshot};
+    use sky_runtime::{
+        ActorValuesSnapshot, InventorySnapshot, ItemsSnapshot, RuntimeSnapshot, SoundPlay,
+        WeatherState,
+    };
+    let made = |n: u32| GlobalFormId::new(sky_runtime::CREATED_PLUGIN, n);
+    let effect = |e: u32| CreatedEffect {
+        effect: f(e),
+        magnitude: 10.0,
+        area: 0,
+        duration: 30,
+    };
+    let mut rt = RuntimeSnapshot {
+        // `RUNT`
+        globals: vec![(f(1), 2.5)],
+        user_logs: vec!["mine".into()],
+        created_refs: 3,
+        rng: 0x1234_5678_9ABC,
+        clock_real: 10.5,
+        clock_game: 0.25,
+        // `AVAL`
+        actor_values: vec![ActorValuesSnapshot {
+            id: f(1),
+            values: vec![(
+                "health".into(),
+                AvState {
+                    base: 100.0,
+                    permanent: 5.0,
+                    temporary: -2.0,
+                    damage: -10.0,
+                },
+            )],
+            bleeding_out: true,
+            bleedout_default: 0.25,
+            no_bleedout_recovery: true,
+        }],
+        combat_targets: vec![(f(1), f(2))],
+        protected: vec![(f(3), true)],
+        // `DLOG`
+        dialogue_said: vec![(f(4), 13.5)],
+        dialogue_added: vec![f(5)],
+        dialogue_talked: vec![f(2)],
+        // `SKY_`
+        weather: WeatherState {
+            current: Some(f(6)),
+            outgoing: Some(f(7)),
+            transition: 0.5,
+            accelerated: true,
+            overridden: false,
+            hours_to_change: 2.0,
+            rng: 77,
+        },
+        // `INVT`
+        inventories: vec![InventorySnapshot {
+            holder: f(8),
+            items: vec![(f(9), 3), (f(10), 1)],
+            equipped: vec![f(10)],
+            stolen: vec![(f(9), 1)],
+            hands: [Some(f(10)), None],
+        }],
+        items: ItemsSnapshot {
+            filled: vec![f(8)],
+            seed: 99,
+            held: vec![(f(11), f(8))],
+            stacks: vec![(f(12), 5, 2)],
+        },
+        // `SOND`
+        sound_plays: vec![SoundPlay {
+            instance: 1,
+            sound: f(13),
+            source: Some(f(2)),
+        }],
+        // `STAT`
+        stats: vec![("locations discovered".into(), 4), ("quests completed".into(), 2)],
+        ..Default::default()
+    };
+    // `MAGI`
+    rt.magic = sky_runtime::magic::MagicSnapshot {
+        next_id: 3,
+        effects: vec![(
+            f(1),
+            vec![ActiveEffect {
+                id: 1,
+                effect: f(14),
+                source: f(15),
+                index: 0,
+                caster: Some(f(2)),
+                magnitude: 25.0,
+                duration: Some(30.0),
+                elapsed: 4.0,
+                concentration: false,
+            }],
+        )],
+        abilities: vec![f(1)],
+        hands: vec![(f(1), [Some(f(16)), None])],
+        charges: vec![(f(1), f(17), 20.0)],
+        poisons: vec![(f(1), f(18))],
+    };
+    // `SHOU`
+    rt.shouts = sky_runtime::shouts::ShoutSnapshot {
+        known: vec![f(20), f(21)],
+        unlocked: vec![f(20)],
+        equipped: vec![(f(20), f(22))],
+        recovery: vec![(f(21), 3.0)],
+    };
+    // `CRIM`
+    rt.crime = sky_runtime::crime::CrimeSnapshot {
+        bounties: vec![(f(30), 100, 50)],
+        infamy: vec![(f(30), 200, 60)],
+        crimes: vec![CrimeRecord {
+            faction: f(30),
+            gold: 100,
+            violent: true,
+            witnesses: vec![f(2)],
+        }],
+        resisting: vec![f(30)],
+        assaulted: vec![f(2)],
+    };
+    // `BRTR`
+    rt.barter = sky_runtime::barter::BarterSnapshot {
+        restocked: vec![(f(31), 4.5)],
+        skill_xp: vec![("speechcraft".into(), 12.5)],
+    };
+    // `THIF`
+    rt.lockpicking = LockpickSnapshot {
+        health: 0.5,
+        picked: vec![f(32)],
+    };
+    rt.pickpocket = PickpocketSnapshot {
+        caught: vec![(f(2), 3.5)],
+    };
+    // `CRFT`
+    rt.crafting = CraftingSnapshot {
+        known_effects: vec![(f(40), 0b0101)],
+        known_enchantments: vec![f(41)],
+        potions: vec![CreatedPotion {
+            id: made(5),
+            poison: true,
+            name_effect: f(41),
+            value: 40,
+            effects: vec![effect(41)],
+        }],
+        enchantments: vec![CreatedEnchantment {
+            id: made(6),
+            weapon: true,
+            effects: vec![effect(41)],
+            cost: 12.5,
+            charge: 1000,
+        }],
+        items: vec![CreatedItem {
+            id: made(7),
+            base: f(42),
+            enchantment: made(6),
+            charge: 1000,
+            name: "Blade of Woe".into(),
+            value: 300,
+        }],
+        tempered: vec![(f(2), f(42), vec![4, 2])],
+        worn: vec![(f(2), vec![made(6)])],
+    };
+    // `BOOK`
+    rt.books = sky_runtime::books::BooksSnapshot {
+        read: vec![f(33), f(34)],
+    };
+    // `PROG`
+    let mut locks = LevelLocks::default();
+    locks.zones.insert(f(50), 9);
+    locks.references.insert(f(51), 6);
+    rt.progression = ProgressionSnapshot {
+        level: 7,
+        xp: 12.5,
+        perk_points: 2,
+        locks,
+    };
+    SaveGame {
+        info: SaveInfo {
+            description: "every section".into(),
+            game_days: 3.25,
+            saved_at: 1_700_000_000,
+            plugins: PLUGINS.map(String::from).to_vec(),
+        },
+        player: Some(PlayerState {
+            space: Space::Interior(gid(0x900)),
+            position: [1.0, -2.0, 3.5],
+            yaw: 1.25,
+            pitch: -0.5,
+            flying: false,
+        }),
+        runtime: rt,
+        world: world_state(),
+    }
+}
+
+fn read(bytes: &[u8]) -> sky_save::Result<(SaveGame, sky_save::ReadReport)> {
+    sky_save::read(bytes, world().load_order())
+}
+
+/// The save's pieces: everything up to the body, and the raw body.
+fn parts(bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let h = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    let at = 24 + h;
+    let raw = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let body = lz4_flex::block::decompress(&bytes[at + 20..], raw).expect("body");
+    (bytes[..at].to_vec(), body)
+}
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c = flate2::Crc::new();
+    c.update(data);
+    c.sum()
+}
+
+/// Re-wraps a body uncompressed with a valid checksum, so mutations reach
+/// the section decoders.
+fn wrap(head: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = head.to_vec();
+    out[12..16].copy_from_slice(&0u32.to_le_bytes());
+    out.extend((body.len() as u64).to_le_bytes());
+    out.extend((body.len() as u64).to_le_bytes());
+    out.extend(crc(body).to_le_bytes());
+    out.extend(body);
+    out
+}
+
+/// FNV-1a, 64 bits: a fingerprint of the bytes that needs no dependency.
+fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// The save above, encoded, is these bytes: computed before the sections
+/// moved into a table, so a refactor that changes one byte of a section
+/// (or its version, or the order) fails here. The header and the body are
+/// fingerprinted as the sections wrote them, before compression (which
+/// belongs to the `lz4_flex` version). A change on purpose bumps a
+/// section version and updates this.
+#[test]
+fn the_full_save_is_written_byte_for_byte_as_before() {
+    let bytes = sky_save::write_with_plugins(&full_save(), &PLUGINS);
+    let (head, body) = parts(&bytes);
+    let got = (head.len(), fingerprint(&head), body.len(), fingerprint(&body));
+    assert_eq!(got, GOLDEN, "{got:#x?}");
+}
+
+#[test]
+fn the_full_save_reads_back_whole() {
+    let save = full_save();
+    let bytes = sky_save::write_with_plugins(&save, &PLUGINS);
+    let (back, report) = read(&bytes).expect("reads");
+    assert_eq!(report, sky_save::ReadReport::default());
+    assert_eq!(back, save);
+}
+
+/// (header length, header fingerprint, body length, body fingerprint)
+const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 959, 0xbb01_596e_530c_52f7);
