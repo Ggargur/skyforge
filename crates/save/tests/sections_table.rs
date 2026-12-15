@@ -389,3 +389,208 @@ fn the_full_save_reads_back_whole() {
 
 /// (header length, header fingerprint, body length, body fingerprint)
 const GOLDEN: (usize, u64, usize, u64) = (76, 0x8df3_55d0_7578_60a8, 959, 0xbb01_596e_530c_52f7);
+
+// --------------------------------------------------- the table itself
+
+#[test]
+fn the_table_lists_the_sections_as_they_were_listed_before_it_existed() {
+    let table: Vec<([u8; 4], u32)> = sky_save::section_versions().collect();
+    assert_eq!(
+        table, EXPECTED,
+        "tags, order and versions are the file format"
+    );
+    let tags: Vec<[u8; 4]> = EXPECTED.iter().map(|e| e.0).collect();
+    assert_eq!(sky_save::OPTIONAL_SECTIONS.to_vec(), tags);
+}
+
+#[test]
+fn table_tags_are_unique_and_four_ascii_characters() {
+    let mut seen: Vec<[u8; 4]> = Vec::new();
+    for (tag, version) in sky_save::section_versions() {
+        let name = String::from_utf8_lossy(&tag).into_owned();
+        assert!(
+            tag.iter().all(|b| b.is_ascii_uppercase() || *b == b'_'),
+            "{name}"
+        );
+        assert!(!seen.contains(&tag), "{name} twice");
+        assert!(version >= 1, "{name}");
+        // Never a tag a save has other uses for.
+        assert!(
+            !["INFO", "PLUG", "PLYR", "PVM_", "RUNT"].contains(&name.as_str()),
+            "{name}"
+        );
+        seen.push(tag);
+    }
+}
+
+/// Every section of the table but `tag`.
+fn all_but(tag: [u8; 4]) -> Vec<[u8; 4]> {
+    sky_save::section_versions()
+        .map(|(t, _)| t)
+        .filter(|t| *t != tag)
+        .collect()
+}
+
+/// `full_save()` written with only the optional section `tag`.
+fn only(tag: [u8; 4]) -> Vec<u8> {
+    sky_save::write_without(&full_save(), &PLUGINS, &all_but(tag))
+}
+
+/// Each section on its own writes something, reads back and writes the
+/// same again: what it writes is what it reads.
+#[test]
+fn every_section_round_trips_on_its_own() {
+    let bare = sky_save::write_without(
+        &full_save(),
+        &PLUGINS,
+        &sky_save::section_versions()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>(),
+    );
+    for (tag, _) in sky_save::section_versions() {
+        let name = String::from_utf8_lossy(&tag).into_owned();
+        let bytes = only(tag);
+        assert_ne!(
+            parts(&bytes).1,
+            parts(&bare).1,
+            "{name}: the fixture leaves it empty"
+        );
+        let (back, report) = read(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(report, sky_save::ReadReport::default(), "{name}");
+        let again = sky_save::write_without(&back, &PLUGINS, &all_but(tag));
+        assert_eq!(parts(&again), parts(&bytes), "{name}");
+    }
+}
+
+/// Without a section, a save reads as one that never had it, and each
+/// section's state differs from the one the others leave.
+#[test]
+fn every_section_left_out_reads_as_older_saves_did() {
+    let full = full_save();
+    let bytes = sky_save::write_with_plugins(&full, &PLUGINS);
+    let (whole, _) = read(&bytes).expect("whole");
+    for (tag, _) in sky_save::section_versions() {
+        let name = String::from_utf8_lossy(&tag).into_owned();
+        let old = sky_save::write_without(&full, &PLUGINS, &[tag]);
+        let (back, report) = read(&old).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(report.unknown_sections.is_empty(), "{name}");
+        assert_ne!(back, whole, "{name}: left out, nothing changes");
+    }
+}
+
+/// The byte range of the section `tag` in a raw body, from its tag to its
+/// last byte, and where its data starts.
+fn find_section(body: &[u8], tag: [u8; 4]) -> (usize, usize, usize) {
+    fn leb(b: &[u8], at: &mut usize) -> u64 {
+        let mut v = 0u64;
+        let mut shift = 0;
+        loop {
+            let x = b[*at];
+            *at += 1;
+            v |= u64::from(x & 0x7F) << shift;
+            if x & 0x80 == 0 {
+                return v;
+            }
+            shift += 7;
+        }
+    }
+    let mut at = 0;
+    for _ in 0..leb(body, &mut at) {
+        let n = leb(body, &mut at) as usize;
+        at += n;
+    }
+    while at < body.len() {
+        let start = at;
+        let t = [body[at], body[at + 1], body[at + 2], body[at + 3]];
+        at += 4;
+        leb(body, &mut at);
+        let len = leb(body, &mut at) as usize;
+        if t == tag {
+            return (start, at, at + len);
+        }
+        at += len;
+    }
+    panic!("no section {}", String::from_utf8_lossy(&tag));
+}
+
+fn leb(mut v: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let b = (v & 0x7F) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            return out;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+/// `body` with the data of the section found at `at` (`find_section`)
+/// replaced by `data`.
+fn with_data(body: &[u8], tag: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let (start, data_at, end) = find_section(body, tag);
+    // Tag and version stay; the length changes, so its bytes are rebuilt.
+    let len_at = body[start + 4..data_at]
+        .iter()
+        .position(|b| b & 0x80 == 0)
+        .map(|i| start + 4 + i + 1)
+        .expect("version");
+    let mut out = body[..len_at].to_vec();
+    out.extend(leb(data.len()));
+    out.extend(data);
+    out.extend(&body[end..]);
+    out
+}
+
+/// A section cut short at every length, and with each of its bytes
+/// changed, is read or refused, never a panic; what is read can be
+/// written again.
+#[test]
+fn every_section_survives_truncation_and_mutation() {
+    for (tag, _) in sky_save::section_versions() {
+        let name = String::from_utf8_lossy(&tag).into_owned();
+        let (head, body) = parts(&only(tag));
+        let (_, from, to) = find_section(&body, tag);
+        let data = body[from..to].to_vec();
+        assert!(!data.is_empty(), "{name}");
+        let mut cases: Vec<Vec<u8>> = (0..data.len()).map(|n| data[..n].to_vec()).collect();
+        for i in 0..data.len() {
+            for flip in [0xFF, 0x80, 0x01, 0x7F] {
+                let mut d = data.clone();
+                d[i] ^= flip;
+                cases.push(d);
+            }
+        }
+        // A count far past what the bytes hold, in front of the rest.
+        cases.push([&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F][..], &data].concat());
+        for d in cases {
+            let bytes = wrap(&head, &with_data(&body, tag, &d));
+            if let Ok((back, _)) = read(&bytes) {
+                let _ = sky_save::write_with_plugins(&back, &PLUGINS);
+            }
+        }
+        // The cut that leaves nothing is refused whenever the section
+        // has anything to say first (every section here does).
+        let bytes = wrap(&head, &with_data(&body, tag, &[]));
+        assert!(read(&bytes).is_err(), "{name}: an empty section");
+    }
+}
+
+/// A section written by a build that is ahead of this one is refused.
+#[test]
+fn every_section_of_a_newer_version_is_refused() {
+    for (tag, version) in sky_save::section_versions() {
+        let name = String::from_utf8_lossy(&tag).into_owned();
+        let (head, mut body) = parts(&only(tag));
+        let (start, ..) = find_section(&body, tag);
+        assert!(version < 0x7F, "{name}");
+        assert_eq!(body[start + 4], version as u8, "{name}");
+        body[start + 4] = version as u8 + 1;
+        let r = read(&wrap(&head, &body));
+        assert!(
+            matches!(&r, Err(sky_save::Error::SectionTooNew { section, .. }) if *section == name),
+            "{name}: {r:?}"
+        );
+    }
+}

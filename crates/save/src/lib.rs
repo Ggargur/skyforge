@@ -122,7 +122,6 @@
 
 mod codec;
 mod error;
-mod game;
 mod sections;
 
 use sky_loadorder::{GlobalFormId, LoadOrder};
@@ -132,7 +131,7 @@ use sky_runtime::RuntimeSnapshot;
 pub use codec::MAX_DECODED;
 use codec::{MAX_STRING, Reader, Slot, Strings, Writer};
 pub use error::{Error, Result};
-pub use game::MAX_RAGDOLL_BODIES;
+pub use sections::MAX_RAGDOLL_BODIES;
 
 /// Current file format.
 pub const FORMAT_VERSION: u32 = 1;
@@ -148,53 +147,19 @@ const PLUG_VERSION: u32 = 1;
 const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
 const RUNT_VERSION: u32 = 1;
-const AVAL_VERSION: u32 = 2;
-const DLOG_VERSION: u32 = 1;
-const SKY_VERSION: u32 = 1;
-const INVT_VERSION: u32 = 3;
-const MAGI_VERSION: u32 = 1;
-const SHOU_VERSION: u32 = 1;
-const CRIM_VERSION: u32 = 1;
-const BRTR_VERSION: u32 = 1;
-const THIF_VERSION: u32 = 1;
-const CRFT_VERSION: u32 = 1;
-const BOOK_VERSION: u32 = 1;
-const SOND_VERSION: u32 = 1;
-const AIPR_VERSION: u32 = 1;
-const PHYS_VERSION: u32 = 1;
-const RGDL_VERSION: u32 = 1;
-const STAT_VERSION: u32 = 1;
-const PROG_VERSION: u32 = 1;
 
 /// The optional body sections, in the order they are written and read
-/// (each after `RUNT`), with their versions. Older builds skip the ones
-/// they do not know; a save without one loads with that state empty.
-pub const OPTIONAL_SECTIONS: [[u8; 4]; 17] = [
-    *b"AVAL", *b"DLOG", *b"SKY_", *b"INVT", *b"MAGI", *b"SHOU", *b"CRIM", *b"BRTR", *b"THIF",
-    *b"BOOK", *b"CRFT", *b"SOND", *b"AIPR", *b"PHYS", *b"RGDL", *b"STAT", *b"PROG",
-];
+/// (each after `RUNT`). Older builds skip the ones they do not know; a
+/// save without one loads with that state empty. They are the tags of the
+/// table of optional sections (`sections::OPTIONAL`), where each has its
+/// version and the functions that write and read it.
+pub const OPTIONAL_SECTIONS: [[u8; 4]; sections::OPTIONAL.len()] = sections::optional_tags();
 
-fn optional_version(tag: &[u8; 4]) -> Option<u32> {
-    Some(match tag {
-        b"AVAL" => AVAL_VERSION,
-        b"DLOG" => DLOG_VERSION,
-        b"SKY_" => SKY_VERSION,
-        b"INVT" => INVT_VERSION,
-        b"MAGI" => MAGI_VERSION,
-        b"SHOU" => SHOU_VERSION,
-        b"CRIM" => CRIM_VERSION,
-        b"BRTR" => BRTR_VERSION,
-        b"THIF" => THIF_VERSION,
-        b"BOOK" => BOOK_VERSION,
-        b"CRFT" => CRFT_VERSION,
-        b"SOND" => SOND_VERSION,
-        b"AIPR" => AIPR_VERSION,
-        b"PHYS" => PHYS_VERSION,
-        b"RGDL" => RGDL_VERSION,
-        b"STAT" => STAT_VERSION,
-        b"PROG" => PROG_VERSION,
-        _ => return None,
-    })
+/// The optional sections and the version each is written at, in order:
+/// for tests of the table.
+#[doc(hidden)]
+pub fn section_versions() -> impl Iterator<Item = ([u8; 4], u32)> {
+    sections::OPTIONAL.iter().map(|s| (s.tag, s.version))
 }
 
 /// Which space the player is in.
@@ -348,12 +313,11 @@ fn write_inner(
             sections::write_runtime(&mut w, &save.runtime);
             section(out, b"RUNT", RUNT_VERSION, &w.buf);
         }
-        for tag in &OPTIONAL_SECTIONS {
-            for _ in 0..count(tag) {
+        for s in &sections::OPTIONAL {
+            for _ in 0..count(&s.tag) {
                 let mut w = Writer::new(strings);
-                write_optional(&mut w, tag, save);
-                let version = optional_version(tag).unwrap_or(1);
-                section(out, tag, version, &w.buf);
+                (s.write)(&mut w, save);
+                section(out, &s.tag, s.version, &w.buf);
             }
         }
     });
@@ -370,56 +334,6 @@ fn write_inner(
     out.extend(crc(&stored).to_le_bytes());
     out.extend(&stored);
     out
-}
-
-/// Writes the optional section `tag` of `save`.
-fn write_optional(w: &mut Writer<'_>, tag: &[u8; 4], save: &SaveGame) {
-    let rt = &save.runtime;
-    match tag {
-        b"AVAL" => sections::write_actor_values(w, rt),
-        b"DLOG" => sections::write_dialogue(w, rt),
-        b"SKY_" => sections::write_weather(w, rt),
-        b"INVT" => sections::write_inventories(w, rt),
-        b"MAGI" => sections::write_magic(w, rt),
-        b"SHOU" => sections::write_shouts(w, rt),
-        b"CRIM" => sections::write_crime(w, rt),
-        b"BRTR" => sections::write_barter(w, rt),
-        b"THIF" => sections::write_thievery(w, rt),
-        b"BOOK" => sections::write_books(w, rt),
-        b"STAT" => sections::write_stats(w, rt),
-        b"CRFT" => sections::write_crafting(w, rt),
-        b"SOND" => game::write_sounds(w, rt),
-        b"AIPR" => game::write_ai(w, &save.world),
-        b"PHYS" => game::write_bodies(w, &save.world),
-        b"RGDL" => game::write_ragdolls(w, &save.world),
-        b"PROG" => sections::write_progression(w, rt),
-        _ => {}
-    }
-}
-
-/// Reads the optional section `tag` into `save`.
-fn read_optional(r: &mut Reader<'_>, tag: &[u8; 4], save: &mut SaveGame) -> Result<()> {
-    let rt = &mut save.runtime;
-    match tag {
-        b"AVAL" => sections::read_actor_values(r, rt),
-        b"DLOG" => sections::read_dialogue(r, rt),
-        b"SKY_" => sections::read_weather(r, rt),
-        b"INVT" => sections::read_inventories(r, rt),
-        b"MAGI" => sections::read_magic(r, rt),
-        b"SHOU" => sections::read_shouts(r, rt),
-        b"CRIM" => sections::read_crime(r, rt),
-        b"BRTR" => sections::read_barter(r, rt),
-        b"THIF" => sections::read_thievery(r, rt),
-        b"BOOK" => sections::read_books(r, rt),
-        b"STAT" => sections::read_stats(r, rt),
-        b"CRFT" => sections::read_crafting(r, rt),
-        b"SOND" => game::read_sounds(r, rt),
-        b"AIPR" => game::read_ai(r, &mut save.world),
-        b"PHYS" => game::read_bodies(r, &mut save.world),
-        b"RGDL" => game::read_ragdolls(r, &mut save.world),
-        b"PROG" => sections::read_progression(r, rt),
-        _ => Ok(()),
-    }
 }
 
 /// Reads only the header: description, game time, plugins.
@@ -468,13 +382,13 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
             }
             continue;
         }
-        let Some(supported) = optional_version(&tag) else {
+        let Some(known) = sections::optional(&tag) else {
             report
                 .unknown_sections
                 .push(String::from_utf8_lossy(&tag).into_owned());
             continue;
         };
-        check_version(&tag, version, supported)?;
+        check_version(&tag, version, known.version)?;
         if optional.iter().any(|(t, _)| *t == tag) {
             return Err(twice(&tag));
         }
@@ -521,9 +435,9 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         runtime: runtime.ok_or(Error::Missing("RUNT"))?,
         world: WorldState::default(),
     };
-    for tag in &OPTIONAL_SECTIONS {
-        if let Some((_, data)) = optional.iter().find(|(t, _)| t == tag) {
-            decode(data, &mut report, &mut |r| read_optional(r, tag, &mut save))?;
+    for s in &sections::OPTIONAL {
+        if let Some((_, data)) = optional.iter().find(|(t, _)| *t == s.tag) {
+            decode(data, &mut report, &mut |r| (s.read)(r, &mut save))?;
         }
     }
     Ok((save, report))
