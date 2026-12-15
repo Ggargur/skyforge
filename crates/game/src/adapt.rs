@@ -86,6 +86,7 @@ pub fn instances(scene: &CellScene) -> Vec<Instance> {
             transform: model_matrix(&i.transform),
             emittance: i.emittance.map(|e| e.0),
             alternate: i.alternate.as_deref().map(alternate_textures),
+            water: i.water_type.map(|w| w.0),
         })
         .chain(
             scene
@@ -179,7 +180,37 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
         decapitated: false,
         beheaded: beheaded_parts(a),
         view_model: false,
+        placed_pose: None,
     }
+}
+
+/// A corpse's placed ragdoll pose (`XRGD`) as the physics takes it: each
+/// entry's offset and its Euler angles turned into a rotation with the
+/// references' convention (`Rx(-x)·Ry(-y)·Rz(-z)`, see
+/// [`sky_world::rotation_matrix`]). Of 18-body human corpses
+/// that convention lays the bodies flattest (17 units from the lowest
+/// to the highest, against 29 or more for the other orders and signs),
+/// around the reference (the root body 8 units above the floor). `None`
+/// without one.
+pub fn placed_pose(
+    bones: &[sky_records::world::RagdollBone],
+) -> Option<Arc<[(glam::Vec3, glam::Quat)]>> {
+    if bones.is_empty() {
+        return None;
+    }
+    Some(
+        bones
+            .iter()
+            .map(|b| {
+                let m = sky_world::rotation_matrix(b.rotation);
+                let rot = glam::Mat3::from_cols_array_2d(&m).transpose();
+                (
+                    glam::Vec3::from_array(b.position),
+                    glam::Quat::from_mat3(&rot).normalize(),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The blood caps a beheading adds ([`sky_world::actors::decapitation`]):
@@ -239,10 +270,12 @@ pub fn actor_transform(a: &ActorInstance) -> Transform {
 pub fn actor_instance(a: &ActorInstance) -> Instance {
     Instance {
         alternate: None,
+        water: None,
         model: actor_key(a.reference),
         transform: model_matrix(&actor_transform(a)),
         actor: Some(Arc::new(ActorRecipe {
             dead: a.flags.starts_dead,
+            placed_pose: placed_pose(&a.ragdoll).filter(|_| a.flags.starts_dead),
             ..actor_recipe(&a.appearance)
         })),
         emittance: None,
@@ -378,6 +411,9 @@ pub struct Draw {
     /// The base's alternate textures (see
     /// [`sky_render::Instance::alternate`]).
     pub alternate: Option<Arc<AlternateTextures>>,
+    /// A water activator's water type (`ACTI` `WNAM`, see
+    /// [`sky_render::Instance::water`]).
+    pub water: Option<GlobalFormId>,
 }
 
 /// A placed reference of a loaded cell, with what the script host needs to
@@ -453,6 +489,7 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
             actor: None,
             emittance: i.emittance,
             alternate: i.alternate.as_deref().map(alternate_textures),
+            water: i.water_type,
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
@@ -472,10 +509,12 @@ pub fn cell_refs(scene: &CellScene, extra: &[GlobalFormId]) -> Vec<CellRef> {
         let r = &mut out[r];
         r.draw = Some(Draw {
             alternate: None,
+            water: None,
             model: actor_key(a.reference),
             transform: actor_transform(a),
             actor: Some(Arc::new(ActorRecipe {
                 dead: a.flags.starts_dead,
+                placed_pose: placed_pose(&a.ragdoll).filter(|_| a.flags.starts_dead),
                 ..actor_recipe(&a.appearance)
             })),
             emittance: None,
@@ -869,6 +908,7 @@ mod tests {
             base_flags: 0,
             teleport: None,
             emittance: None,
+            water_type: None,
             transform: xf(pos, [0.0, 0.0, rot_z], 1.0),
             flags: RefFlags {
                 initially_disabled: disabled,

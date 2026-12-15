@@ -38,12 +38,14 @@ pub mod heap;
 pub mod hud;
 pub mod item_menu;
 pub mod layer;
+pub mod level_up_menu;
 pub mod lockpicking_menu;
 pub mod menu;
 pub mod message_box;
 pub mod patch;
 #[cfg(test)]
 mod runaway;
+pub mod stats_menu;
 pub mod translations;
 
 pub use assets::UiAssets;
@@ -59,8 +61,10 @@ pub use item_menu::{
     BarterInfo, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem, PlayerInfo,
 };
 pub use layer::{HUD_CRAFTING_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings};
+pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use lockpicking_menu::{LockInfo, LockpickingEvent, LockpickingMenu};
 pub use message_box::{MessageAnswer, MessageBox, MessageRequest};
+pub use stats_menu::{StatsEvent, StatsMenu, StatsPerk, StatsPlayer, StatsSkill};
 pub use translations::Translations;
 
 pub use gpu::{UiCompositor, UiGpu, UiTexture};

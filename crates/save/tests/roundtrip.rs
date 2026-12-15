@@ -315,6 +315,14 @@ fn actor_values_and_combat_round_trip() {
     );
     assert_eq!(snap.combat_targets, [(gid(GUARD), player)]);
     let hero_down = rt.is_bleeding_out(gid(HERO));
+    // A script holds it down; that is kept too.
+    call(
+        &mut rt,
+        obj(HERO, "Actor"),
+        "SetNoBleedoutRecovery",
+        vec![Value::Bool(true)],
+    );
+    assert!(rt.no_bleedout_recovery(gid(HERO)));
 
     let world = common::social::world();
     let save = save_of(&mut rt);
@@ -333,6 +341,7 @@ fn actor_values_and_combat_round_trip() {
     }
     assert_eq!(copy.combat_target(gid(GUARD)), Some(player));
     assert_eq!(copy.is_bleeding_out(gid(HERO)), hero_down);
+    assert!(copy.no_bleedout_recovery(gid(HERO)), "held down");
     assert!(
         copy.take_combat_requests().is_empty(),
         "requests are not saved"
@@ -1129,6 +1138,51 @@ fn barter_state_round_trips() {
     assert_eq!(back.runtime.barter, Default::default());
     assert!(report.unknown_sections.is_empty());
     let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"BRTR", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
+/// The player's level, experience, perk points and the levels kept
+/// survive a save; a save from before the section loads at level 1, one
+/// with two of it is refused.
+#[test]
+fn progression_round_trips() {
+    use sky_world::barter_fixture::*;
+    let world = world_of(vec![("Barter.esm", barter_plugin())]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        rt
+    };
+    let mut rt = fresh();
+    rt.set_player_level(8);
+    rt.add_player_xp(30.0);
+    rt.set_perk_points(4);
+    assert_eq!(world.reference_level(bid(MERCHANT_REF)), 8);
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+        world: Default::default(),
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.progression, save.runtime.progression);
+    let mut copy = fresh();
+    assert_eq!(copy.player_level(), 1);
+    copy.restore(&back.runtime);
+    assert_eq!((copy.player_level(), copy.perk_points()), (8, 4));
+    assert_eq!(world.leveling().kept(bid(MERCHANT_REF)), Some(8));
+
+    let names = ["Barter.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"PROG"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.progression, Default::default());
+    assert_eq!(back.runtime.progression.level, 1);
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"PROG", 2)]);
     assert!(matches!(
         sky_save::read(&twice, world.load_order()),
         Err(sky_save::Error::Corrupt(_))

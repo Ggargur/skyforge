@@ -1213,17 +1213,16 @@ impl Renderer {
             r.material(b.material)
                 .is_some_and(|m| m.material.shading == crate::material::Shading::Water)
         };
-        let water_meshes: Vec<(crate::batch::MeshId, std::ops::Range<u32>)> =
-            if self.water.has_mesh_style() {
-                plan.opaque
-                    .iter()
-                    .chain(&plan.blended)
-                    .filter(|b| is_water(self, b))
-                    .map(|b| (b.mesh, b.instances.clone()))
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        // Each with its water type's style, else the mesh style; without
+        // either they stay hidden.
+        let mesh_style = self.water.has_mesh_style();
+        let water_meshes: Vec<(crate::batch::MeshId, std::ops::Range<u32>, Option<u32>)> = plan
+            .opaque
+            .iter()
+            .chain(&plan.blended)
+            .filter(|b| (mesh_style || b.water.is_some()) && is_water(self, b))
+            .map(|b| (b.mesh, b.instances.clone(), b.water))
+            .collect();
         // Make sure every pipeline exists before the pass borrows `self`.
         let vm = &plan.view_model;
         for b in plan
@@ -1271,6 +1270,10 @@ impl Renderer {
             meshes: &water_meshes,
         };
         let water_on = self.prepare_water(&water_frame);
+        // With water the opaque scene goes to a texture the water pass
+        // samples (refraction, reflections) and copies into the target.
+        let scene_view = water_on.then(|| self.water_scene_view()).flatten();
+        let main_target = scene_view.as_ref().unwrap_or(target);
         let depth = self.depth_view(w, h);
         let mut enc = self
             .device
@@ -1281,7 +1284,7 @@ impl Renderer {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
+                    view: main_target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1307,17 +1310,20 @@ impl Renderer {
             self.lod.draw(&mut pass);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             // Opaque and alpha-tested first, then skinned actors, then
-            // blended far to near.
+            // blended far to near (after the water when it shows).
             self.draw_batches(&mut pass, &plan.opaque);
             self.draw_skinned(&mut pass, &plan.skinned);
             self.grass.draw(&mut pass);
-            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            self.draw_batches(&mut pass, &plan.blended);
-            self.precipitation.draw(&mut pass);
+            if scene_view.is_none() {
+                pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+                self.draw_batches(&mut pass, &plan.blended);
+                self.precipitation.draw(&mut pass);
+            }
         }
-        if water_on {
-            // A second pass so the depth buffer can be sampled: it is bound
-            // read-only (no depth writes) while water tests against it.
+        if scene_view.is_some() {
+            // A second pass so the depth buffer and the scene can be
+            // sampled: depth is bound read-only (no depth writes) while
+            // water tests against it.
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1340,6 +1346,40 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.frame_group, &[]);
             self.draw_water(&mut pass, &depth, &water_frame, &self.instance_buffer);
+        }
+        if scene_view.is_some() {
+            // Blended surfaces and precipitation after the water, so the
+            // water does not cover those in front of it (#115). The
+            // water's depth goes in first: the ones under it stay hidden
+            // (the refraction samples the opaque scene only).
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("blended"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            self.draw_water_depth(&mut pass, &water_frame, &self.instance_buffer);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            self.draw_batches(&mut pass, &plan.blended);
+            self.precipitation.draw(&mut pass);
         }
         if !vm.is_empty() {
             // The view model: its own projection, over a cleared depth
@@ -1573,6 +1613,7 @@ mod tests {
             ("ENV_MASK", f::ENV_MASK),
             ("PARALLAX", f::PARALLAX),
             ("PARALLAX_OCCLUSION", f::PARALLAX_OCCLUSION),
+            ("DECAL", f::DECAL),
         ] {
             let decl = format!("const {name}: u32 = {v}u;");
             assert!(SHADER.contains(&decl), "missing `{decl}`");

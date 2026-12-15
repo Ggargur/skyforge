@@ -306,6 +306,7 @@ fn drawn_actor() -> CellRef {
             actor: Some(Arc::new(ActorRecipe::default())),
             emittance: None,
             alternate: None,
+            water: None,
         }),
         light: None,
         enable_parent: None,
@@ -1054,6 +1055,7 @@ fn records_dead_innkeeper() -> CellReader {
                     starts_dead: true,
                     ..Default::default()
                 },
+                ragdoll: Arc::from([]),
             }];
             let read = CellAi::read(&w, cell, &placed, PlayerConfig::default());
             let corpse = read

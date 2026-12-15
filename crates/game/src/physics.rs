@@ -303,13 +303,19 @@ pub fn terrain_hidden(mesh: &TerrainMesh) -> [bool; 4] {
     std::array::from_fn(|q| mesh.quads.get(q).is_some_and(|quad| quad.hidden))
 }
 
-/// The capsule of an actor drawn at `transform` (its feet, uniform scale):
-/// the character controller's size at that scale.
-pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4) {
+/// The capsule of an actor with the skeleton `skeleton` drawn at
+/// `transform` (its feet, uniform scale: the reference's scale times the
+/// height its race and base give): sized from the skeleton's bound
+/// ([`sky_physics::capsule_of_bound`]), or the player's at that scale
+/// when the skeleton has none.
+pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4, skeleton: &str) {
     let (scale, _, feet) = transform.to_scale_rotation_translation();
-    let c = PlayerConfig::default();
     let s = scale.x.abs();
-    world.set_actor(key, feet, c.radius * s, c.height * s);
+    let (radius, height) = world.skeleton_capsule(skeleton, s).unwrap_or_else(|| {
+        let c = PlayerConfig::default();
+        (c.radius * s, c.height * s)
+    });
+    world.set_actor(key, feet, radius, height);
 }
 
 /// A [`SceneSink`] that also keeps a [`CollisionWorld`] in step with what
@@ -385,17 +391,38 @@ impl SceneSink for PhysicsSink<'_> {
                             let pose = self
                                 .scene
                                 .actor_pose(&crate::adapt::actor_key(GlobalFormId(*key)));
-                            let at = |name: &str| pose.as_ref().and_then(|p| p.get(name));
-                            w.add_actor_ragdoll(
-                                *key,
-                                &recipe.skeleton,
-                                i.transform,
-                                &at,
-                                Vec3::ZERO,
-                            );
+                            match (&recipe.placed_pose, &pose) {
+                                // A corpse placed dead, never drawn yet:
+                                // it lies as its `XRGD` says.
+                                (Some(placed), None) => {
+                                    let placed: Vec<sky_physics::PlacedBone> = placed
+                                        .iter()
+                                        .map(|&(position, rotation)| sky_physics::PlacedBone {
+                                            position,
+                                            rotation,
+                                        })
+                                        .collect();
+                                    w.add_placed_ragdoll(
+                                        *key,
+                                        &recipe.skeleton,
+                                        i.transform,
+                                        &placed,
+                                    );
+                                }
+                                _ => {
+                                    let at = |name: &str| pose.as_ref().and_then(|p| p.get(name));
+                                    w.add_actor_ragdoll(
+                                        *key,
+                                        &recipe.skeleton,
+                                        i.transform,
+                                        &at,
+                                        Vec3::ZERO,
+                                    );
+                                }
+                            }
                         } else {
                             w.remove_ragdoll(*key);
-                            add_actor_capsule(w, *key, &i.transform);
+                            add_actor_capsule(w, *key, &i.transform, &recipe.skeleton);
                         }
                     }
                     None => {
@@ -991,6 +1018,7 @@ mod tests {
         let xf = Mat4::from_translation(Vec3::X);
         let inst = Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/a.nif".into(),
             transform: xf,
@@ -1118,6 +1146,7 @@ mod tests {
             7,
             Instance {
                 alternate: None,
+                water: None,
                 actor: None,
                 model: "meshes/clutter.nif".into(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
@@ -1129,6 +1158,7 @@ mod tests {
     fn actor_at(dead: bool, x: f32) -> Instance {
         Instance {
             alternate: None,
+            water: None,
             model: format!("actors/{x}"),
             transform: Mat4::from_scale_rotation_translation(
                 Vec3::splat(1.5),
@@ -1332,6 +1362,7 @@ mod tests {
         let (_, inst) = crate_at(200.0);
         let other = Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
@@ -1369,6 +1400,7 @@ mod tests {
         let mut scene = RecordingScene::default();
         let inst = Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),

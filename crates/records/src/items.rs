@@ -166,6 +166,8 @@ pub struct Txst<'a> {
     /// TX00..TX07 texture paths.
     pub textures: [Option<Cow<'a, str>>; 8],
     pub flags: Option<u16>,
+    /// `DODT`: the decal's size and look, for a decal's texture set.
+    pub decal: Option<crate::sound::DecalData>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -179,6 +181,7 @@ impl<'a> RecordView<'a> for Txst<'a> {
                 b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
                 b"DNAM" => v.flags = Some(parse(d, |c| c.u16())?),
+                b"DODT" => v.decal = Some(parse(d, crate::sound::DecalData::read)?),
                 [b'T', b'X', b'0', n @ b'0'..=b'7'] => {
                     v.textures[usize::from(n - b'0')] = Some(text(d));
                 }
@@ -249,6 +252,13 @@ pub struct Weap<'a> {
     /// `CNAM`: the weapon it is made from (an enchanted variant's plain
     /// one), which smithing improves it as.
     pub template: Option<FormRef>,
+    /// `INAM`: what its blows (a bow's: its arrows') do to each material
+    /// (`IPDS`).
+    pub impacts: Option<FormRef>,
+    /// `BIDS`: what its bashes do to each material (`IPDS`).
+    pub bash_impacts: Option<FormRef>,
+    /// `BAMT`: the material a blow on it is, when it blocks (`MATT`).
+    pub block_material: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -270,6 +280,9 @@ impl<'a> RecordView<'a> for Weap<'a> {
                 b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
                 b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
                 b"CNAM" => v.template = Some(parse(d, |c| c.form())?),
+                b"INAM" => v.impacts = Some(parse(d, |c| c.form())?),
+                b"BIDS" => v.bash_impacts = Some(parse(d, |c| c.form())?),
+                b"BAMT" => v.block_material = Some(parse(d, |c| c.form())?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(WeaponData {
@@ -411,6 +424,11 @@ pub struct Armo<'a> {
     pub enchantment: Option<FormRef>,
     /// `EAMT`: enchantment amount (unused by apparel).
     pub enchantment_amount: Option<u16>,
+    /// `BIDS`: what a bash with it (a shield) does to each material
+    /// (`IPDS`).
+    pub bash_impacts: Option<FormRef>,
+    /// `BAMT`: the material a blow on it is, when it blocks (`MATT`).
+    pub block_material: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -445,6 +463,8 @@ impl<'a> RecordView<'a> for Armo<'a> {
                 b"TNAM" => v.template = Some(parse(d, |c| c.form())?),
                 b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
                 b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
+                b"BIDS" => v.bash_impacts = Some(parse(d, |c| c.form())?),
+                b"BAMT" => v.block_material = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)

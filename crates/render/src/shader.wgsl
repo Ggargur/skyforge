@@ -61,6 +61,7 @@ const ENV_MAP: u32 = 131072u;
 const ENV_MASK: u32 = 262144u;
 const PARALLAX: u32 = 524288u;
 const PARALLAX_OCCLUSION: u32 = 1048576u;
+const DECAL: u32 = 2097152u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -459,7 +460,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         base.a = base.a * in.color.a;
     }
     base.a = base.a * mat.params.y;
-    if !has(BLENDED) {
+    // Decals keep their mask's alpha: the raise is for foliage cards.
+    if !has(BLENDED) && !has(DECAL) {
         base.a = base.a * mip_alpha;
     }
     if !alpha_passes(mat.flags.y, base.a, mat.params.z) {

@@ -54,6 +54,7 @@ fn pine_path() -> String {
 fn barrel_at(x: f32) -> Instance {
     Instance {
         alternate: None,
+        water: None,
         actor: None,
         model: "Meshes\\Clutter\\Barrel01.nif".into(),
         transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
@@ -155,6 +156,7 @@ fn renders_vanilla_barrel() {
         &gpu,
         vec![Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
@@ -179,6 +181,7 @@ fn gamma_is_default_and_linear_is_opt_in() {
     let barrel = || {
         vec![Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
@@ -202,6 +205,7 @@ fn own_emit_without_a_glow_map_keeps_the_texture() {
         &gpu,
         vec![Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: "meshes/plants/nirnroot01.nif".into(),
             transform: Mat4::IDENTITY,
@@ -248,6 +252,7 @@ fn external_emittance_colours_the_glow_of_whiterun_windows() {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let house = |emittance: Option<u64>| Instance {
         alternate: None,
+        water: None,
         actor: None,
         model: "meshes/architecture/whiterun/wrbuildings/wrhouseblacksmith01.nif".into(),
         transform: Mat4::IDENTITY,
@@ -304,6 +309,7 @@ fn renders_instanced_and_alpha_tested_meshes() {
     let mut instances: Vec<Instance> = (0..5).map(|i| barrel_at(i as f32 * 60.0)).collect();
     instances.push(Instance {
         alternate: None,
+        water: None,
         actor: None,
         model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
@@ -330,6 +336,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
         barrel_at(0.0),
         Instance {
             alternate: None,
+            water: None,
             actor: None,
             model: pine.clone(),
             transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
@@ -358,6 +365,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
     scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
     scene.add_instances([Instance {
         alternate: None,
+        water: None,
         actor: None,
         model: pine,
         transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
@@ -465,6 +473,7 @@ fn steel_weapons_reflect_their_cube_map() {
     scene.add_instances(vec![Instance {
         actor: None,
         alternate: None,
+        water: None,
         model: "meshes/weapons/steel/steelgreatsword.nif".into(),
         transform: Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2),
         emittance: None,

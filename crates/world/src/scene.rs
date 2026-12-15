@@ -111,6 +111,10 @@ pub struct Instance {
     /// [`crate::alternate`]); `None` when it has none. Shared by the
     /// instances of one base.
     pub alternate: Option<Arc<[ShapeTextures]>>,
+    /// `ACTI` `WNAM`: the water type (`WATR`) of a water activator
+    /// (streams, pools: `BSWaterShaderProperty` meshes placed as
+    /// activators); `None` for every other base.
+    pub water_type: Option<GlobalFormId>,
 }
 
 /// A load door's `XTEL`, resolved: the door it leads to and where the
@@ -262,7 +266,15 @@ impl Transform {
 
 /// What a base record contributes, cached per scene.
 enum Base {
-    Model(Signature, Arc<str>, u32, Option<Arc<[ShapeTextures]>>),
+    /// Signature, model, record flags, alternate textures, water type
+    /// (`ACTI` `WNAM`).
+    Model(
+        Signature,
+        Arc<str>,
+        u32,
+        Option<Arc<[ShapeTextures]>>,
+        Option<GlobalFormId>,
+    ),
     Light {
         data: Option<LightData>,
         fade: f32,
@@ -511,18 +523,21 @@ impl World<'_> {
             .and_then(|e| self.order.resolve(plugin, e.raw()).ok());
 
         match base {
-            Base::Model(sig, model, base_flags, alternate) => scene.instances.push(Instance {
-                reference,
-                base: base_id,
-                base_type: *sig,
-                model: model.clone(),
-                base_flags: *base_flags,
-                transform,
-                flags,
-                teleport,
-                emittance,
-                alternate: alternate.clone(),
-            }),
+            Base::Model(sig, model, base_flags, alternate, water) => {
+                scene.instances.push(Instance {
+                    reference,
+                    base: base_id,
+                    base_type: *sig,
+                    model: model.clone(),
+                    base_flags: *base_flags,
+                    transform,
+                    flags,
+                    teleport,
+                    emittance,
+                    alternate: alternate.clone(),
+                    water_type: *water,
+                })
+            }
             Base::Light { data, fade, model } => {
                 if let Some(model) = model {
                     scene.instances.push(Instance {
@@ -536,6 +551,7 @@ impl World<'_> {
                         teleport,
                         emittance,
                         alternate: None,
+                        water_type: None,
                     });
                 }
                 match data {
@@ -565,6 +581,7 @@ impl World<'_> {
                     teleport,
                     emittance,
                     alternate: None,
+                    water_type: None,
                 }),
                 None => scene.skip(reference, Some(base_id), SkipReason::NoModel(*sig)),
             },
@@ -605,6 +622,7 @@ impl World<'_> {
                 appearance: Arc::new(a),
                 transform: placed_transform(placed),
                 flags,
+                ragdoll: placed.ragdoll.as_slice().into(),
             }),
             Err(e) => scene.skip(reference, Some(base_id), SkipReason::Actor(e)),
         }
@@ -672,9 +690,42 @@ impl World<'_> {
             };
         }
         match model {
-            Some(m) => Base::Model(sig, m, rec.flags(), self.instance_alternates(id)),
+            Some(m) => {
+                let water = if sig == Signature(*b"ACTI") {
+                    self.activator_water(loc, &body)
+                } else {
+                    None
+                };
+                Base::Model(sig, m, rec.flags(), self.instance_alternates(id), water)
+            }
             None => Base::NoModel(sig),
         }
+    }
+}
+
+impl World<'_> {
+    /// An activator's `WNAM` (water type), resolved from its record at
+    /// `loc`; `None` when absent or null.
+    fn activator_water(&self, loc: Loc, body: &RecordBody<'_>) -> Option<GlobalFormId> {
+        let raw = sky_esp::Subrecords::new(body.data())
+            .map_while(std::result::Result::ok)
+            .find(|s| s.signature == Signature(*b"WNAM"))
+            .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+            .map(u32::from_le_bytes)
+            .filter(|&r| r != 0)?;
+        self.order.resolve(loc.plugin as usize, raw).ok()
+    }
+
+    /// The water type (`WNAM`) of base `id` when it is a water activator
+    /// (see [`Instance::water_type`]).
+    pub fn water_type_of(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let loc = *self.records.get(&id)?;
+        let rec = self.record_at(loc).ok()?;
+        if rec.signature() != Signature(*b"ACTI") {
+            return None;
+        }
+        let body = RecordBody::new(&rec).ok()?;
+        self.activator_water(loc, &body)
     }
 }
 

@@ -369,6 +369,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         actors,
         actor_values,
         combat_targets,
+        protected,
+        stats,
         reactions,
         essential,
         packages,
@@ -390,6 +392,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         shouts,
         crime,
         barter,
+        progression,
         lockpicking,
         pickpocket,
         crafting,
@@ -450,6 +453,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("combat_targets", combat_targets, &b.combat_targets, &mut o);
     list("reactions", reactions, &b.reactions, &mut o);
     list("essential", essential, &b.essential, &mut o);
+    list("protected", protected, &b.protected, &mut o);
+    list("stats", stats, &b.stats, &mut o);
     list("packages", packages, &b.packages, &mut o);
     list("evaluate", evaluate, &b.evaluate, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);
@@ -479,6 +484,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("shouts", shouts, &b.shouts, &mut o);
     one("crime", crime, &b.crime, &mut o);
     one("barter", barter, &b.barter, &mut o);
+    one("progression", progression, &b.progression, &mut o);
     one("lockpicking", lockpicking, &b.lockpicking, &mut o);
     one("pickpocket", pickpocket, &b.pickpocket, &mut o);
     one("crafting", crafting, &b.crafting, &mut o);

@@ -803,6 +803,9 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         // In `AVAL` ([`read_actor_values`]).
         actor_values: Vec::new(),
         combat_targets: Vec::new(),
+        protected: Vec::new(),
+        // In `STAT` ([`read_stats`]).
+        stats: Vec::new(),
         reactions,
         essential,
         packages,
@@ -837,6 +840,8 @@ pub(crate) fn read_runtime(r: &mut Reader<'_>, vm: VmSnapshot) -> Result<Runtime
         pickpocket: Default::default(),
         // In `BOOK` ([`read_books`]).
         books: Default::default(),
+        // In `PROG` ([`read_progression`]).
+        progression: Default::default(),
     })
 }
 
@@ -1805,11 +1810,107 @@ pub(crate) fn read_books(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<
     Ok(())
 }
 
+// -------------------------------------------------------- progression
+
+/// The `PROG` section: the player's level, experience and perk points,
+/// then the encounter zones' and the leveled references' kept levels.
+pub(crate) fn write_progression(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    let p = &s.progression;
+    w.u32(u32::from(p.level));
+    w.f32(p.xp);
+    w.u32(p.perk_points);
+    let zones: Vec<_> = p.locks.zones.iter().collect();
+    w.records(&zones, |w, (z, l)| {
+        w.form(**z);
+        w.u32(u32::from(**l));
+    });
+    let refs: Vec<_> = p.locks.references.iter().collect();
+    w.records(&refs, |w, (r, l)| {
+        w.form(**r);
+        w.u32(u32::from(**l));
+    });
+}
+
+/// One kept level: the form (None when its plugin is gone) and level.
+fn kept_level(r: &mut Reader<'_>) -> Result<Option<(GlobalFormId, u16)>> {
+    let id = r.form()?;
+    let l = r.u32()?;
+    if l == 0 || l > u32::from(sky_runtime::progression::MAX_LEVEL) {
+        return Err(Error::Corrupt(format!("kept level {l}")));
+    }
+    Ok(id.map(|id| (id, l as u16)))
+}
+
+/// Reads `PROG` into `s` (a save without it is at level 1 with nothing
+/// leveled). Entries whose plugin is gone are dropped; a level of 0 or
+/// past [`MAX_LEVEL`](sky_runtime::progression::MAX_LEVEL), experience
+/// that is not a finite amount, and more kept levels than there can be
+/// are refused.
+pub(crate) fn read_progression(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    use sky_runtime::progression::{
+        LevelLocks, MAX_LEVEL, MAX_LOCKS, MAX_PERK_POINTS, ProgressionSnapshot,
+    };
+    let level = r.u32()?;
+    if level == 0 || level > u32::from(MAX_LEVEL) {
+        return Err(Error::Corrupt(format!("player level {level}")));
+    }
+    let xp = r.f32()?;
+    if !xp.is_finite() || xp < 0.0 {
+        return Err(Error::Corrupt(format!("level experience {xp}")));
+    }
+    let perk_points = r.u32()?;
+    if perk_points > MAX_PERK_POINTS {
+        return Err(Error::Corrupt(format!("{perk_points} perk points")));
+    }
+    let zones = r.records_some(kept_level)?;
+    let references = r.records_some(kept_level)?;
+    if zones.len() > MAX_LOCKS || references.len() > MAX_LOCKS {
+        return Err(Error::Corrupt("too many kept levels".into()));
+    }
+    s.progression = ProgressionSnapshot {
+        level: level as u16,
+        xp,
+        perk_points,
+        locks: LevelLocks {
+            zones: zones.into_iter().collect(),
+            references: references.into_iter().collect(),
+        },
+    };
+    Ok(())
+}
+
+// -------------------------------------------------------------- stats
+
+/// The `STAT` section: the misc stats counted (`Game.QueryStat`), by
+/// lowercase name.
+pub(crate) fn write_stats(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
+    w.list(&s.stats, |w, (name, v)| {
+        w.str(name);
+        w.i32(*v);
+    });
+}
+
+/// Reads `STAT` into `s` (a save without it has counted nothing). More
+/// than a game keeps, or a name twice, is refused.
+pub(crate) fn read_stats(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> Result<()> {
+    let mut stats = r.list(|r| Ok((r.string()?.to_ascii_lowercase(), r.i32()?)))?;
+    if stats.len() > sky_runtime::stats::MAX_STATS {
+        return Err(Error::Corrupt(format!("{} stats", stats.len())));
+    }
+    stats.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if stats.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::Corrupt("a stat twice".into()));
+    }
+    s.stats = stats;
+    Ok(())
+}
+
 // ------------------------------------------------------- actor values
 
 /// The `AVAL` section: every actor's values (base, permanent, temporary
 /// and damage modifiers by name), whether it bleeds out, and who fights
-/// whom.
+/// whom; version 2 adds the actors held down (`SetNoBleedoutRecovery`)
+/// and the bases whose protected flag scripts set.
 pub(crate) fn write_actor_values(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     w.records(&s.actor_values, |w, a| {
         w.form(a.id);
@@ -1826,6 +1927,17 @@ pub(crate) fn write_actor_values(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     w.list(&s.combat_targets, |w, &(a, t)| {
         w.form(a);
         w.form(t);
+    });
+    let held: Vec<GlobalFormId> = s
+        .actor_values
+        .iter()
+        .filter(|a| a.no_bleedout_recovery)
+        .map(|a| a.id)
+        .collect();
+    w.list(&held, |w, &id| w.form(id));
+    w.list(&s.protected, |w, &(b, p)| {
+        w.form(b);
+        w.bool(p);
     });
 }
 
@@ -1865,6 +1977,7 @@ pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> 
             values,
             bleeding_out,
             bleedout_default,
+            no_bleedout_recovery: false,
         }))
     })?;
     s.combat_targets = r.list_some(|r| {
@@ -1872,6 +1985,24 @@ pub(crate) fn read_actor_values(r: &mut Reader<'_>, s: &mut RuntimeSnapshot) -> 
         let t = r.form()?;
         Ok(both(a, t))
     })?;
+    // Version 2: the actors held down (none in a version 1 section).
+    if !r.at_end() {
+        let held: std::collections::HashSet<GlobalFormId> =
+            r.list_some(|r| r.form())?.into_iter().collect();
+        for a in &mut s.actor_values {
+            a.no_bleedout_recovery = held.contains(&a.id);
+        }
+        s.protected = r.list_some(|r| {
+            let b = r.form()?;
+            let p = r.bool()?;
+            Ok(b.map(|b| (b, p)))
+        })?;
+        let mut bases: Vec<GlobalFormId> = s.protected.iter().map(|p| p.0).collect();
+        bases.sort_unstable();
+        if let Some(w) = bases.windows(2).find(|w| w[0] == w[1]) {
+            return Err(Error::Corrupt(format!("{:?} protected twice", w[0])));
+        }
+    }
     Ok(())
 }
 
@@ -1989,5 +2120,33 @@ mod tests {
         assert!(inv.stolen.is_empty());
         assert_eq!(s.items.seed, 99, "no item state: left as it was");
         assert!(s.items.held.is_empty() && s.items.stacks.is_empty());
+    }
+
+    /// A base whose protected flag is saved twice is a corrupt `AVAL`.
+    #[test]
+    fn a_base_protected_twice_is_refused() {
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let section = |protected: Vec<(GlobalFormId, bool)>| {
+            let mut strings = Strings::default();
+            let mut w = Writer::new(&mut strings);
+            let s = RuntimeSnapshot {
+                protected,
+                ..RuntimeSnapshot::default()
+            };
+            write_actor_values(&mut w, &s);
+            w.buf
+        };
+        let a = GlobalFormId::new(0, 0x900);
+        let b = GlobalFormId::new(0, 0x901);
+        let ok = section(vec![(a, true), (b, false)]);
+        let mut s = RuntimeSnapshot::default();
+        read_actor_values(&mut Reader::new(&ok, &[], &plugins), &mut s).expect("distinct");
+        assert_eq!(s.protected, [(a, true), (b, false)]);
+        let twice = section(vec![(a, true), (b, false), (a, false)]);
+        let mut s = RuntimeSnapshot::default();
+        assert!(read_actor_values(&mut Reader::new(&twice, &[], &plugins), &mut s).is_err());
     }
 }

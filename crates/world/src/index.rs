@@ -132,6 +132,8 @@ pub struct World<'a> {
     /// Ids by signature, built on first use (see
     /// [`World::ids_with_signature`]).
     pub(crate) by_signature: std::sync::OnceLock<HashMap<[u8; 4], Vec<GlobalFormId>>>,
+    /// The player's level and the levels kept (see [`crate::leveling`]).
+    pub(crate) leveling: crate::leveling::Leveling,
 }
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
@@ -570,6 +572,7 @@ impl<'a> World<'a> {
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
             settings_reads: AtomicUsize::new(0),
+            leveling: Default::default(),
         })
     }
 

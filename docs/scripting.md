@@ -34,7 +34,8 @@ pass, and are counted by name.
 
 Bound natives cover quests, stages, objectives, aliases, references, locks and
 open state, factions, actors, actor values and combat state, kill and
-resurrect, form and leveled lists, locations, linked refs, globals, sound and
+resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
+`IncrementStat`), form and leveled lists, locations, linked refs, globals, sound and
 music, weather, `Debug`, and update registrations.
 
 Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's

@@ -104,6 +104,7 @@ impl State {
         self.shouts.recovery.remove(&id);
         self.crime.resisting.remove(&id);
         self.crime.assaulted.remove(&id);
+        self.world.leveling().forget(id);
     }
 }
 
@@ -139,5 +140,8 @@ impl RuntimeSnapshot {
         self.shouts.recovery.retain(|(a, _)| !out(a));
         self.crime.resisting.retain(|a| !out(a));
         self.crime.assaulted.retain(|a| !out(a));
+        // Only references: an encounter zone is a base record, never a
+        // temporary reference, so its kept level stays.
+        self.progression.locks.references.retain(|r, _| !out(r));
     }
 }

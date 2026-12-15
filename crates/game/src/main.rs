@@ -144,7 +144,7 @@ struct Args {
     at: Option<Vec<i32>>,
     /// Start camera position for `--worldspace` in game units (the eye),
     /// e.g. `--pos 19000 -10600 -4300`; its cell is the start cell unless
-    /// `--at` is given.
+    /// `--at` is given. With `--cell`, where in the cell the player starts.
     #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_negative_numbers = true)]
     pos: Option<Vec<f32>>,
     /// Cells loaded around the camera per side, as the original's
@@ -355,7 +355,7 @@ struct Args {
     /// for smoke runs of fights): attack, power, left, dual, dualpower
     /// (the left hand and both with a weapon in each), block, unblock, draw,
     /// loose, weapon (the next one carried), face (turn to the nearest
-    /// actor fighting the player), provoke (the nearest armed actor
+    /// actor fighting the player, else to `--meet-ref`), provoke (the nearest armed actor
     /// attacks the player), meet (the player is put `--meet-distance`
     /// from it), torch (the L key), cast and release (the right hand's
     /// spell or the staff), castleft and releaseleft, spell (the next
@@ -385,6 +385,18 @@ struct Args {
     /// (for smoke runs).
     #[arg(long)]
     inventory_at: Option<u64>,
+    /// Open the skills menu at this presented frame (for smoke runs; with
+    /// `--player-xp`, the level-up menu comes up over it).
+    #[arg(long)]
+    skills_at: Option<u64>,
+    /// Give the player this much experience at the start (a level-up
+    /// waits once it reaches the next level's cost; for smoke runs).
+    #[arg(long)]
+    player_xp: Option<f32>,
+    /// Debug: start the player at this level (leveled lists and encounter
+    /// zones follow it).
+    #[arg(long)]
+    player_level: Option<u16>,
     /// Open the container menu on this reference (a chest or a body) once
     /// the scripts and menus are up: its form id in hex, as `--talk-to`
     /// (for smoke runs).
@@ -723,6 +735,8 @@ struct App {
     /// and the style of NIF water meshes.
     water_plane: Option<sky_render::WaterPlane>,
     mesh_water: Option<Arc<sky_render::WaterStyle>>,
+    /// The water types water activators name.
+    water_types: Vec<(u64, Arc<sky_render::WaterStyle>)>,
     draw_nif_water: bool,
     /// Cell being assembled on a worker thread; the window opens first.
     pending: Option<Receiver<Result<CellSetup>>>,
@@ -766,6 +780,10 @@ struct App {
     spell_lights: Vec<PointLight>,
     /// Stream damage dealt and taken, not logged yet.
     stream_damage: [f32; 2],
+    /// The impacts blows resolve to, read on first use.
+    impacts: Option<sky_game::impacts::Impacts>,
+    /// The sprays and blood the blows left.
+    hit_effects: sky_game::hit_effects::HitEffects,
     /// `--difficulty`.
     difficulty: sky_game::combat::Difficulty,
     /// The player's death and the load after it.
@@ -903,6 +921,14 @@ struct App {
     item_activation: Option<(GlobalFormId, DefaultAction)>,
     /// I was pressed: the inventory menu opens.
     inventory_request: bool,
+    /// The skills and level-up menus.
+    progression: sky_game::progression_menus::ProgressionMenus,
+    /// K was pressed: the skills menu opens.
+    skills_request: bool,
+    /// `--skills-at`, until done.
+    skills_at: Option<u64>,
+    /// `--player-xp` and `--player-level`, until given.
+    start_progression: Option<(Option<u16>, Option<f32>)>,
     /// `--inventory-at` and `--open-container`, until done.
     inventory_at: Option<u64>,
     /// Keys the smoke run presses in the menus: frame, key, down.
@@ -1010,6 +1036,101 @@ const SIT_WAIT_FLAG: u32 = 3000;
 /// from (the head node's own position is not used yet).
 const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
 
+/// The sound, spray and blood of each blow that landed: its impact
+/// (`sky_game::impacts`) from what struck and what was struck, placed at
+/// the wound (`sky_game::hit_effects`). Blood lands on the ground past the
+/// target and on a wall behind it; none for a blocked blow or one on an
+/// actor that does not bleed.
+#[allow(clippy::too_many_arguments)]
+fn blow_effects(
+    blows: &[sky_game::combat::Blow],
+    at: &dyn Fn(GlobalFormId) -> Option<Vec3>,
+    rt: &Runtime,
+    impacts: &mut sky_game::impacts::Impacts,
+    fx: &mut sky_game::hit_effects::HitEffects,
+    vfs: Option<&Vfs>,
+    collision: Option<&CollisionWorld>,
+    mut audio: Option<&mut GameAudio<Engine>>,
+) {
+    use sky_game::combat::BlowKind;
+    use sky_game::hit_effects::{BLOOD_REACH, HitSpot, WALL_REACH, wound};
+    use sky_game::impacts::Striker;
+    for b in blows {
+        if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
+            continue;
+        }
+        let striker = match (b.kind, b.source) {
+            (BlowKind::Melee | BlowKind::Shot, Some(w)) => Striker::Weapon(w),
+            (BlowKind::Melee, None) => Striker::Unarmed,
+            (BlowKind::Bash, Some(w)) => Striker::Bash(w),
+            _ => continue,
+        };
+        let (Some(from), Some(to)) = (at(b.attacker), at(b.target)) else {
+            continue;
+        };
+        let Some(impact) = impacts.blow(
+            striker,
+            rt.actor_race(b.attacker),
+            rt.actor_race(b.target),
+            b.blocked_with,
+        ) else {
+            continue;
+        };
+        let (at_wound, out) = wound(from, to);
+        if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
+            a.play_at(sound, at_wound);
+        }
+        let spray = match (&impact.model, vfs) {
+            (Some(m), Some(v)) => {
+                let addons = impacts.addons();
+                fx.spray_of(m, &addons, |p| v.read(p).ok().map(|b| b.into_owned()))
+            }
+            _ => Arc::from([]),
+        };
+        let decal = impact
+            .decal
+            .as_ref()
+            .filter(|_| !b.blocked && rt.bleeds(b.target))
+            .map(|d| {
+                (
+                    Arc::<str>::from(sky_render::decal::decal_key(
+                        &d.diffuse,
+                        d.normal.as_deref(),
+                    )),
+                    d.data,
+                )
+            });
+        let mut surfaces = Vec::new();
+        if decal.is_some()
+            && let Some(c) = collision
+        {
+            // Through the target, the way the blow went.
+            let past = at_wound - out * (2.0 * sky_game::hit_effects::WOUND_DEPTH + BLOOD_REACH);
+            if let Some(g) = c.ground_hit_below(past, 2.0 * sky_game::hit_effects::WOUND_HEIGHT) {
+                surfaces.push((Vec3::new(past.x, past.y, g.z), Vec3::Z));
+            }
+            if let Some(t) = c.world_ray(past, -out, WALL_REACH) {
+                surfaces.push((past - out * t, out));
+            }
+        }
+        if b.attacker == rt.player() || b.target == rt.player() {
+            eprintln!(
+                "impact: {} ({} spray systems, {} blood decals)",
+                impact.edid,
+                spray.len(),
+                if decal.is_some() { surfaces.len() } else { 0 }
+            );
+        }
+        fx.spawn(&HitSpot {
+            at: at_wound,
+            normal: out,
+            spray,
+            decal,
+            surfaces,
+        });
+    }
+}
+
 /// `--global EDID=VALUE`.
 fn parse_global(s: &str) -> Result<(String, f32), String> {
     let (name, value) = s.split_once('=').ok_or("expected EDID=VALUE")?;
@@ -1100,7 +1221,7 @@ impl App {
     /// Takes a finished cell from the worker, if any, and starts streaming.
     fn poll_setup(&mut self) {
         let Some(rx) = &self.pending else { return };
-        let setup = match rx.try_recv() {
+        let mut setup = match rx.try_recv() {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
                 self.error = Some(e);
@@ -1125,6 +1246,10 @@ impl App {
         );
         self.lighting = setup.lighting;
         self.physics = Some(setup.physics);
+        // `--pos` puts the player elsewhere in the cell (for screenshots).
+        if let Some(p) = self.start_pos {
+            setup.spawn.position = p;
+        }
         self.camera.position = setup.spawn.position;
         self.camera.yaw = setup.spawn.yaw;
         if let Some((yaw, pitch)) = self.look {
@@ -1160,6 +1285,9 @@ impl App {
         self.ensure_ui();
         self.water_plane = setup.water;
         self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
+        if self.draw_nif_water {
+            self.water_types = setup.water_types;
+        }
     }
 
     fn travel_config(&self) -> TravelConfig {
@@ -1286,6 +1414,8 @@ impl App {
         {
             rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
         }
+        // The blood and sprays stay with the space left behind.
+        self.hit_effects.arrived(a.switched);
         if !a.switched {
             eprintln!("door: moved within {:?}", a.space);
             self.trip = None;
@@ -1426,6 +1556,9 @@ impl App {
         self.lighting = ExteriorStream::default_lighting();
         self.clear = EXTERIOR_CLEAR;
         self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
+        if self.draw_nif_water {
+            self.water_types = setup.water_types.clone();
+        }
         self.vfs = Some(Arc::clone(&setup.vfs));
         self.world = Some(Arc::clone(&setup.world));
         self.start_audio();
@@ -1875,6 +2008,7 @@ impl App {
                         actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
                         emittance: None,
                         alternate: None,
+                        water: None,
                     }]);
                 }
                 self.player_body.shown = Some(gear.clone());
@@ -1922,6 +2056,7 @@ impl App {
                         })),
                         emittance: None,
                         alternate: None,
+                        water: None,
                     }]);
                 }
                 self.player_body.view_shown = Some(gear.clone());
@@ -2188,7 +2323,30 @@ impl App {
         }
         // The blows: a killing one throws its corpse; those on the player
         // go to the log.
-        for b in ai.driver.combat.take_blows() {
+        let blows = ai.driver.combat.take_blows();
+        {
+            let at = |id| {
+                if id == me {
+                    Some(player)
+                } else {
+                    ai.driver.ai.actor(id).map(|a| a.feet())
+                }
+            };
+            let impacts = self
+                .impacts
+                .get_or_insert_with(|| sky_game::impacts::Impacts::new(Arc::clone(world)));
+            blow_effects(
+                &blows,
+                &at,
+                rt,
+                impacts,
+                &mut self.hit_effects,
+                self.vfs.as_deref(),
+                self.rig.as_ref().map(|r| &r.world),
+                self.audio.as_mut(),
+            );
+        }
+        for b in blows {
             // The killing blow throws the corpse (its ragdoll's push).
             if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Killed)
                 && let Some(rig) = self.rig.as_mut()
@@ -2252,6 +2410,16 @@ impl App {
                     b.outcome
                 );
             }
+        }
+        // The sprays fly and fall; the blood stays a while.
+        self.hit_effects.update(dt);
+        for key in self.hit_effects.take_gone() {
+            scene.remove_moving(key);
+        }
+        let right = self.camera.right();
+        let up = right.cross(self.camera.forward());
+        for (key, model, m) in self.hit_effects.draws(right, up) {
+            scene.set_moving(key, &model, m);
         }
         let reload = *self
             .death_reload
@@ -2342,7 +2510,28 @@ impl App {
                         ),
                         None => eprintln!("attack: nobody in reach"),
                     }
-                    ai.driver.combat.take_blows();
+                    // Logged above; their sprays and blood show now.
+                    let blows = ai.driver.combat.take_blows();
+                    let at = |id| {
+                        if id == me {
+                            Some(player)
+                        } else {
+                            ai.driver.ai.actor(id).map(|a| a.feet())
+                        }
+                    };
+                    let impacts = self
+                        .impacts
+                        .get_or_insert_with(|| sky_game::impacts::Impacts::new(Arc::clone(world)));
+                    blow_effects(
+                        &blows,
+                        &at,
+                        rt,
+                        impacts,
+                        &mut self.hit_effects,
+                        self.vfs.as_deref(),
+                        self.rig.as_ref().map(|r| &r.world),
+                        self.audio.as_mut(),
+                    );
                 }
                 Act::Block | Act::Unblock => {
                     let on = ai.driver.combat.player_block(rt, act == Act::Block);
@@ -2681,11 +2870,19 @@ impl App {
                         .combat
                         .attackers(me)
                         .into_iter()
-                        .filter_map(|id| Some(ai.driver.ai.actor(id)?.feet()))
-                        .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+                        .filter_map(|id| Some(ai.driver.ai.actor(id)?.feet() + Vec3::Z * 90.0))
+                        .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)))
+                        // Else `--meet-ref`: one down in bleedout fights
+                        // nobody, and kneels.
+                        .or_else(|| {
+                            let id = self.meet_ref?;
+                            let kneels = rt.is_bleeding_out(id);
+                            let chest = if kneels { 40.0 } else { 90.0 };
+                            Some(ai.driver.ai.actor(id)?.feet() + Vec3::Z * chest)
+                        });
                     match nearest {
-                        Some(feet) => {
-                            let to = feet + Vec3::Z * 90.0 - eye;
+                        Some(chest) => {
+                            let to = chest - eye;
                             self.camera.yaw = to.y.atan2(to.x);
                             self.camera.pitch = to.z.atan2(to.truncate().length());
                             eprintln!("face: {:.0} units away", to.length());
@@ -3006,9 +3203,11 @@ impl App {
             if let Some(p) = self.water_plane.take() {
                 scene.add_water(u64::MAX, p);
             }
-            if let Some(s) = self.mesh_water.take() {
-                scene.set_water_mesh_style(s);
-            }
+            sky_game::water::set_mesh_water(
+                &mut scene,
+                self.mesh_water.take(),
+                &std::mem::take(&mut self.water_types),
+            );
             self.scene = Some(scene);
         }
         self.gfx.as_ref()?;
@@ -3024,6 +3223,7 @@ impl App {
         self.update_ui_messages();
         self.update_dialogue(dt);
         self.update_items();
+        self.update_progression();
         self.update_lockpicking(dt);
         self.update_crafting();
         self.update_books(dt);
@@ -3113,6 +3313,7 @@ impl App {
         // Furniture: onto a marker when asked, held there until the
         // player moves, then until the exit clip ends.
         let moving = input.wish.length_squared() > 0.0;
+        let settled = self.furniture.seated.is_some();
         if let Some((target, wait)) = self.furniture.sit_request.take()
             && self.furniture.seated.is_none()
             && let Some(ai) = self.ai.as_mut()
@@ -3138,9 +3339,9 @@ impl App {
             }
         }
         // Seated: activating gets up (and activates nothing).
-        let activate = self.furniture.seated.is_some() && self.activate.take().is_some();
+        let activate = settled && self.activate.take().is_some();
         if self.furniture.seated.is_some()
-            && sky_game::player_furniture::wants_up(moving, jump, activate)
+            && sky_game::player_furniture::wants_up(settled, moving, jump, activate)
         {
             self.stand_up();
         }
@@ -3431,7 +3632,7 @@ impl App {
                 if (self.view.third_person || self.furniture.busy())
                     && rig.mode() == Mode::Walk =>
             {
-                let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.world_ray(from, dir, max);
+                let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.camera_ray(from, dir, max);
                 sky_game::view::third_person_camera(
                     &self.camera,
                     self.camera.position - Vec3::Z * EYE_HEIGHT,
@@ -3816,6 +4017,7 @@ impl App {
                         .instance_alternates(base)
                         .as_deref()
                         .map(sky_game::adapt::alternate_textures),
+                    water: world.water_type_of(base),
                 });
             shown.push((r, base, draw, p.position));
         }
@@ -4055,6 +4257,7 @@ impl App {
                 actor: Some(Arc::new(reading.recipe())),
                 emittance: None,
                 alternate: None,
+                water: None,
             }]);
         }
         self.reading = Some(reading);
@@ -4091,6 +4294,49 @@ impl App {
         if let Some(scene) = self.scene.as_mut() {
             scene.retain_instances(|key, _| key != sky_game::books::BOOK_KEY);
         }
+    }
+
+    /// The skills and level-up menus: K or `--skills-at` opens them.
+    fn update_progression(&mut self) {
+        let frame = self.total_frames;
+        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
+            return;
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        if let Some((level, xp)) = self.start_progression.take() {
+            if let Some(l) = level {
+                rt.set_player_level(l);
+            }
+            if let Some(xp) = xp {
+                rt.add_player_xp(xp);
+            }
+            eprintln!(
+                "progression: level {}, {:.0} xp ({:.0}% of the next level)",
+                rt.player_level(),
+                rt.player_xp(),
+                rt.level_meter() * 100.0
+            );
+        }
+        let Some(ui) = self.ui.as_mut() else {
+            return;
+        };
+        let mut cx = sky_game::progression_menus::ProgressionContext {
+            rt,
+            world: &world,
+            names: self.names.as_ref(),
+        };
+        let at_frame = self.skills_at.is_some_and(|n| frame >= n);
+        if std::mem::take(&mut self.skills_request) || at_frame {
+            self.skills_at = None;
+            let opened = !ui.wants_input() && self.progression.open(&mut cx, ui);
+            eprintln!(
+                "progression: skills menu {}",
+                if opened { "opened" } else { "not opened" }
+            );
+        }
+        self.progression.update(&mut cx, ui);
     }
 
     /// The crafting menu ([`sky_game::crafting_menu`]): opens it on a
@@ -4757,6 +5003,8 @@ impl App {
         self.talk_request = None;
         self.acts.clear();
         self.death.loaded();
+        // The blood and sprays of the game left behind go.
+        self.hit_effects.clear();
         // So do the item menus and the favourites (not saved yet).
         self.items = Default::default();
         self.item_activation = None;
@@ -4930,6 +5178,7 @@ impl App {
                 .push(if on { Act::Shout } else { Act::ShoutRelease }),
             KeyAction::Sneak => self.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
+            KeyAction::Skills => self.skills_request = true,
             KeyAction::Ready => self.acts.push(Act::Ready),
             KeyAction::ToggleWalk => self.acts.push(Act::Walk),
             KeyAction::TogglePov => self.acts.push(Act::View),
@@ -5197,6 +5446,7 @@ fn main() -> Result<()> {
         instances,
         water_plane: None,
         mesh_water: None,
+        water_types: Vec::new(),
         draw_nif_water: !args.no_nif_water,
         pending,
         lighting: Lighting::default(),
@@ -5237,6 +5487,8 @@ fn main() -> Result<()> {
         stealth_shown: None,
         spell_lights: Vec::new(),
         stream_damage: [0.0; 2],
+        impacts: None,
+        hit_effects: Default::default(),
         difficulty: args.difficulty,
         death: sky_game::player::Death::default(),
         death_reload: None,
@@ -5314,7 +5566,7 @@ fn main() -> Result<()> {
         strides: Default::default(),
         view: sky_game::view::View {
             third_person: args.third_person,
-            zoom: args.camera_zoom.clamp(0.0, 1.0),
+            zoom: sky_game::view::clamp_zoom(args.camera_zoom),
         },
         camera_settings: sky_game::view::CameraSettings::default(),
         player_drawn: false,
@@ -5353,6 +5605,11 @@ fn main() -> Result<()> {
         items: Default::default(),
         item_activation: None,
         inventory_request: false,
+        progression: Default::default(),
+        skills_request: false,
+        skills_at: args.skills_at,
+        start_progression: (args.player_level.is_some() || args.player_xp.is_some())
+            .then_some((args.player_level, args.player_xp)),
         inventory_at: args.inventory_at,
         ui_keys_at: sky_game::ui::ui_key_schedule(&args.ui_key_at),
         open_container: args

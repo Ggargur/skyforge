@@ -1,6 +1,9 @@
 //! GPU side of water: one pipeline drawn after the opaque pass with the
 //! depth buffer bound read-only, a unit quad instanced per plane, and one
-//! uniform buffer per water style. A child of `gpu`.
+//! uniform buffer per water style. When water shows, the opaque pass draws
+//! into a scene texture of the pass's own; the water pass copies it into
+//! the target (a full-screen triangle) and draws the water over it,
+//! sampling the copy to refract and reflect. A child of `gpu`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,9 +40,10 @@ pub(super) fn water_depth_bias() -> wgpu::DepthBiasState {
     }
 }
 
-/// Blend of the water pass: premultiplied colour (the shader writes what
-/// the water adds and the share of the scene it hides as alpha); the
-/// target's alpha is left as it was.
+/// Blend of the water pass: premultiplied colour. The shader writes the
+/// final colour times the vertex alpha of water meshes (1 on planes) and
+/// that alpha, so a mesh fades into the scene at its edges; the target's
+/// alpha is left as it was.
 pub(super) fn water_blend() -> wgpu::BlendState {
     wgpu::BlendState {
         color: wgpu::BlendComponent {
@@ -60,6 +64,12 @@ struct GpuStyle {
     uniform: wgpu::Buffer,
 }
 
+/// The copy of the opaque scene the water samples, at the frame's size.
+struct SceneCopy {
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
 struct GpuPlane {
     style: usize,
     model: InstanceRaw,
@@ -70,7 +80,15 @@ pub(super) struct WaterPass {
     pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     pipeline: Option<wgpu::RenderPipeline>,
+    /// Writes the water's depth (no colour) for the blended pass after it.
+    depth_layout: wgpu::PipelineLayout,
+    depth_pipeline: Option<wgpu::RenderPipeline>,
+    /// Copies the scene texture into the target.
+    blit: Option<wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
+    /// Clamped sampler of the scene copy.
+    scene_sampler: wgpu::Sampler,
+    scene: Option<SceneCopy>,
     quad_vertices: wgpu::Buffer,
     quad_indices: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -118,11 +136,25 @@ impl WaterPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                super::texture_entry(4),
+                super::texture_entry(5),
+                super::texture_entry(6),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("water"),
             bind_group_layouts: &[Some(frame_layout), Some(&layout)],
+            immediate_size: 0,
+        });
+        let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("water depth"),
+            bind_group_layouts: &[Some(frame_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -137,6 +169,12 @@ impl WaterPass {
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             anisotropy_clamp: 8,
+            ..wgpu::SamplerDescriptor::default()
+        });
+        let scene_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("water scene"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
         let verts = [
@@ -160,7 +198,12 @@ impl WaterPass {
             pipeline_layout,
             shader,
             pipeline: None,
+            depth_layout,
+            depth_pipeline: None,
+            blit: None,
             sampler,
+            scene_sampler,
+            scene: None,
             quad_vertices,
             quad_indices,
             instances: Renderer::instance_buffer(device, 64),
@@ -181,10 +224,78 @@ impl WaterPass {
         self.mesh_style.is_some()
     }
 
+    /// The scene texture the opaque pass draws into when water shows:
+    /// `color` format, `size`; made again when the size changes.
+    fn scene_view(
+        &mut self,
+        device: &wgpu::Device,
+        color: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) -> wgpu::TextureView {
+        if let Some(s) = &self.scene
+            && s.size == size
+        {
+            return s.view.clone();
+        }
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("water scene"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: color,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.scene = Some(SceneCopy {
+            view: view.clone(),
+            size,
+        });
+        view
+    }
+
     fn ensure_pipeline(&mut self, device: &wgpu::Device, color: wgpu::TextureFormat) {
         if self.pipeline.is_some() {
             return;
         }
+        self.blit = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("water scene copy"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_blit"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_blit"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            }),
+        );
         self.pipeline = Some(
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("water"),
@@ -201,13 +312,7 @@ impl WaterPass {
                     cull_mode: None,
                     ..wgpu::PrimitiveState::default()
                 },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: water_depth_bias(),
-                }),
+                depth_stencil: Some(water_depth_state(false)),
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &self.shader,
@@ -223,6 +328,60 @@ impl WaterPass {
                 cache: None,
             }),
         );
+        self.depth_pipeline = Some(device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("water depth"),
+                layout: Some(&self.depth_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_water"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: Some(water_depth_state(true)),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_water_depth"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: color,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::empty(),
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            },
+        ));
+    }
+}
+
+/// The style slot a water mesh is drawn with: its water type's (`slot`,
+/// when registered among `styles` slots), else the mesh style; `None`
+/// leaves it undrawn.
+fn mesh_style_of(slot: Option<u32>, mesh_style: Option<usize>, styles: usize) -> Option<usize> {
+    slot.map(|s| s as usize)
+        .filter(|&s| s < styles)
+        .or(mesh_style)
+}
+
+/// Depth state of the water: tested against the opaque scene (reverse-Z,
+/// biased toward the camera); `write` for the depth-only draw that hides
+/// the blended surfaces under the water (#115).
+pub(super) fn water_depth_state(write: bool) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(write),
+        depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+        stencil: wgpu::StencilState::default(),
+        bias: water_depth_bias(),
     }
 }
 
@@ -231,12 +390,19 @@ pub(super) struct WaterFrame<'a> {
     pub view_proj: Mat4,
     pub screen: (u32, u32),
     pub sky: Option<SkyColors>,
-    /// Water meshes from the frame plan: (mesh, instance range).
-    pub meshes: &'a [(crate::batch::MeshId, std::ops::Range<u32>)],
+    /// Water meshes from the frame plan: mesh, instance range, and the
+    /// style slot of their water type (`None`: the mesh style).
+    pub meshes: &'a [(crate::batch::MeshId, std::ops::Range<u32>, Option<u32>)],
 }
 
 impl Renderer {
-    /// Registers a water style (deduplicated by name) and returns its slot.
+    /// Registers a water style (deduplicated by name: registering one of
+    /// the same name again replaces it) and returns its slot, for
+    /// [`crate::batch::DrawItem::water`].
+    pub fn register_water_style(&mut self, style: &Arc<WaterStyle>) -> u32 {
+        self.water_style_slot(style) as u32
+    }
+
     fn water_style_slot(&mut self, style: &Arc<WaterStyle>) -> usize {
         if let Some(&i) = self.water.style_ids.get(&style.name) {
             self.water.styles[i].style = style.clone();
@@ -294,9 +460,10 @@ impl Renderer {
     /// Whether the noise texture of a style is on the GPU.
     pub fn water_style_ready(&self, style: &WaterStyle) -> bool {
         style
-            .noise_texture
-            .as_deref()
-            .is_none_or(|p| self.textures.contains_key(p))
+            .noise_textures
+            .iter()
+            .flatten()
+            .all(|p| self.textures.contains_key(p))
     }
 
     /// Prepares the pipeline and instance data; call before the pass.
@@ -305,6 +472,8 @@ impl Renderer {
             return false;
         }
         self.water.ensure_pipeline(&self.device, self.color_format);
+        self.water
+            .scene_view(&self.device, self.color_format, frame.screen);
         let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
         planes.sort_by_key(|p| p.style);
         let raw: Vec<InstanceRaw> = planes.iter().map(|p| p.model).collect();
@@ -329,14 +498,25 @@ impl Renderer {
         true
     }
 
+    /// The texture the opaque pass draws into when water shows (made by
+    /// [`prepare_water`](Self::prepare_water)).
+    pub(super) fn water_scene_view(&self) -> Option<wgpu::TextureView> {
+        self.water.scene.as_ref().map(|s| s.view.clone())
+    }
+
     fn water_bind_group(&self, style: usize, depth: &wgpu::TextureView) -> wgpu::BindGroup {
         let gs = &self.water.styles[style];
-        let noise = gs
-            .style
-            .noise_texture
-            .as_deref()
-            .and_then(|p| self.textures.get(p))
-            .map_or(&self.fallbacks.flat_normal, |t| &t.data);
+        let noise = |i: usize| {
+            gs.style.noise_textures[i]
+                .as_deref()
+                .and_then(|p| self.textures.get(p))
+                .map_or(&self.fallbacks.flat_normal, |t| &t.data)
+        };
+        let scene = self
+            .water
+            .scene
+            .as_ref()
+            .map_or(&self.fallbacks.white, |s| &s.view);
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("water"),
             layout: &self.water.layout,
@@ -351,11 +531,27 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(noise),
+                    resource: wgpu::BindingResource::TextureView(noise(0)),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&self.water.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(noise(1)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(noise(2)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(scene),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.water.scene_sampler),
                 },
             ],
         })
@@ -370,10 +566,56 @@ impl Renderer {
         frame: &WaterFrame<'_>,
         plan_instances: &wgpu::Buffer,
     ) {
-        let Some(pipe) = &self.water.pipeline else {
+        let (Some(pipe), Some(blit)) = (&self.water.pipeline, &self.water.blit) else {
+            return;
+        };
+        // The opaque scene first: any style's group carries the copy.
+        let Some(first) = self
+            .water
+            .planes
+            .iter()
+            .flatten()
+            .map(|p| p.style)
+            .next()
+            .or_else(|| frame.meshes.iter().find_map(|m| m.2.map(|s| s as usize)))
+            .or(self.water.mesh_style)
+        else {
+            return;
+        };
+        pass.set_pipeline(blit);
+        pass.set_bind_group(1, &self.water_bind_group(first, depth), &[]);
+        pass.draw(0..3, 0..1);
+        pass.set_pipeline(pipe);
+        self.draw_water_geometry(pass, frame, plan_instances, |pass, style| {
+            pass.set_bind_group(1, &self.water_bind_group(style, depth), &[]);
+        });
+    }
+
+    /// Records the water's depth into `pass` (frame group set; a pass
+    /// whose depth is writable), so the blended surfaces drawn after it
+    /// are hidden under the water.
+    pub(super) fn draw_water_depth(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &WaterFrame<'_>,
+        plan_instances: &wgpu::Buffer,
+    ) {
+        let Some(pipe) = &self.water.depth_pipeline else {
             return;
         };
         pass.set_pipeline(pipe);
+        self.draw_water_geometry(pass, frame, plan_instances, |_, _| {});
+    }
+
+    /// Draws the planes (grouped by style) and the water meshes,
+    /// `bind`ing each style before its draws.
+    fn draw_water_geometry(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &WaterFrame<'_>,
+        plan_instances: &wgpu::Buffer,
+        mut bind: impl FnMut(&mut wgpu::RenderPass<'_>, usize),
+    ) {
         // Planes, grouped by style (instances were sorted the same way).
         let mut planes: Vec<&GpuPlane> = self.water.planes.iter().flatten().collect();
         planes.sort_by_key(|p| p.style);
@@ -388,27 +630,32 @@ impl Renderer {
                 while j < planes.len() && planes[j].style == style {
                     j += 1;
                 }
-                let group = self.water_bind_group(style, depth);
-                pass.set_bind_group(1, &group, &[]);
+                bind(pass, style);
                 pass.draw_indexed(0..6, 0, i as u32..j as u32);
                 i = j;
             }
         }
-        // Water meshes from NIFs.
-        if let Some(style) = self.water.mesh_style
-            && !frame.meshes.is_empty()
-        {
-            let group = self.water_bind_group(style, depth);
-            pass.set_bind_group(1, &group, &[]);
+        // Water meshes from NIFs, each with its water type's style, else
+        // the mesh style.
+        if !frame.meshes.is_empty() {
             pass.set_vertex_buffer(1, plan_instances.slice(..));
-            for (mesh, range) in frame.meshes {
-                let Some(m) = self.meshes.get(mesh.0 as usize).and_then(Option::as_ref) else {
-                    continue;
-                };
-                pass.set_vertex_buffer(0, m.vertices.slice(..));
-                pass.set_index_buffer(m.indices.slice(..), m.format);
-                pass.draw_indexed(0..m.index_count, 0, range.clone());
+        }
+        let mut bound = None;
+        for (mesh, range, slot) in frame.meshes {
+            let Some(style) = mesh_style_of(*slot, self.water.mesh_style, self.water.styles.len())
+            else {
+                continue;
+            };
+            let Some(m) = self.meshes.get(mesh.0 as usize).and_then(Option::as_ref) else {
+                continue;
+            };
+            if bound != Some(style) {
+                bind(pass, style);
+                bound = Some(style);
             }
+            pass.set_vertex_buffer(0, m.vertices.slice(..));
+            pass.set_index_buffer(m.indices.slice(..), m.format);
+            pass.draw_indexed(0..m.index_count, 0, range.clone());
         }
     }
 }
@@ -416,6 +663,17 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #110: a water mesh takes its water type's style; without one, or
+    /// with an unknown slot, the mesh style; with neither it is not drawn.
+    #[test]
+    fn water_meshes_take_their_types_style_else_the_mesh_style() {
+        assert_eq!(mesh_style_of(Some(2), Some(0), 3), Some(2));
+        assert_eq!(mesh_style_of(None, Some(0), 3), Some(0));
+        assert_eq!(mesh_style_of(Some(7), Some(0), 3), Some(0));
+        assert_eq!(mesh_style_of(Some(1), None, 3), Some(1));
+        assert_eq!(mesh_style_of(None, None, 3), None);
+    }
 
     #[test]
     fn water_pipeline_biases_toward_the_camera() {
@@ -443,6 +701,18 @@ mod tests {
         )));
         assert!(src.contains("const NO_SCENE_PATH: f32 = 1.0e5;"));
         assert_eq!(crate::water::NO_SCENE_PATH, 1.0e5);
+    }
+
+    /// #116: from below is decided by the surface normal, not by the eye
+    /// height against the fragment's.
+    #[test]
+    fn from_below_uses_the_surface_normal() {
+        let src = water_shader_source();
+        assert!(src.contains(
+            "fn seen_from_below(normal: vec3<f32>, at: vec3<f32>, eye: vec3<f32>) -> bool"
+        ));
+        assert!(src.contains("seen_from_below(in.normal, in.world, frame.eye.xyz)"));
+        assert!(!src.contains("frame.eye.z < in.world.z"));
     }
 
     #[test]

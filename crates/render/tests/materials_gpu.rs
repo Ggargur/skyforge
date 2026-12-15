@@ -120,6 +120,7 @@ impl Rig {
                 mesh,
                 material,
                 instances: 0..1,
+                water: None,
             }],
             ..FramePlan::default()
         };

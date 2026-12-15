@@ -1165,6 +1165,42 @@ fn ward_power(rt: &Runtime) -> f32 {
 }
 
 #[test]
+fn wards_and_summons_teach_their_school_and_shouts_nothing() {
+    let (mut rt, _) = booted();
+    let me = rt.player();
+    let npc = gid(GUARD);
+    // A ward held with nothing hitting it teaches nothing.
+    hold_ward(&mut rt, 1.0, 0.1);
+    assert_eq!(rt.skill_xp("restoration"), 0.0);
+    // A firebolt on it: Restoration learns from the damage it took.
+    apply(&mut rt, fx::FIREBOLT, me, npc);
+    assert!(rt.skill_xp("restoration") > 0.0);
+    // Scrolls and staffs teach nothing, though their effect would.
+    for free in [fx::FIREBALL_SCROLL, fx::STAFF_ENCHANTMENT] {
+        assert!(apply(&mut rt, free, npc, me).effects > 0);
+        assert_eq!(rt.skill_xp("destruction"), 0.0);
+    }
+    // The same effect in a spell does.
+    apply(&mut rt, fx::FIREBOLT, npc, me);
+    assert!(rt.skill_xp("destruction") > 0.0);
+    // A summon: Conjuration learns its cost.
+    assert_eq!(rt.skill_xp("conjuration"), 0.0);
+    apply(&mut rt, fx::CONJURE_ATRONACH, me, me);
+    assert!(rt.skill_xp("conjuration") > 0.0);
+    // A shout's spell (a voice spell) teaches no skill.
+    let before: Vec<f32> = sky_runtime::progression::SKILLS
+        .iter()
+        .map(|k| rt.skill_xp(k.av))
+        .collect();
+    assert!(apply(&mut rt, fx::PUSH_1, npc, me).effects > 0);
+    let after: Vec<f32> = sky_runtime::progression::SKILLS
+        .iter()
+        .map(|k| rt.skill_xp(k.av))
+        .collect();
+    assert_eq!(before, after);
+}
+
+#[test]
 fn a_ward_builds_up_to_its_strength_in_a_second() {
     let (mut rt, _) = booted();
     hold_ward(&mut rt, 0.5, 0.1);

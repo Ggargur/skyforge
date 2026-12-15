@@ -95,10 +95,17 @@ pub const SETTING_NAMES: [&str; 9] = [
 
 impl CameraSettings {
     /// The settings from `values` ([`SETTING_NAMES`] in order), the
-    /// defaults for those missing.
+    /// defaults for those missing or not finite.
     pub fn from_values(values: &[Option<f32>]) -> CameraSettings {
         let d = CameraSettings::default();
-        let v = |i: usize, or: f32| values.get(i).copied().flatten().unwrap_or(or);
+        let v = |i: usize, or: f32| {
+            values
+                .get(i)
+                .copied()
+                .flatten()
+                .filter(|x| x.is_finite())
+                .unwrap_or(or)
+        };
         let min_distance = v(5, d.min_distance).max(0.0);
         CameraSettings {
             shoulder: (v(0, d.shoulder.0), v(1, d.shoulder.1)),
@@ -129,6 +136,16 @@ pub fn vertical_fov(degrees: f32) -> f32 {
     2.0 * (h.tan() * 0.75).atan()
 }
 
+/// A zoom given from outside (a command line option): clamped to
+/// 0..=1, the default when it is not a number.
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        zoom.clamp(0.0, 1.0)
+    } else {
+        View::default().zoom
+    }
+}
+
 /// First or third person, and the zoom (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
@@ -155,7 +172,7 @@ impl View {
 
     /// `notches` of the mouse wheel (positive: toward the player).
     pub fn wheel(&mut self, notches: f32, step: f32) {
-        if notches == 0.0 {
+        if notches == 0.0 || !notches.is_finite() || !step.is_finite() {
             return;
         }
         if !self.third_person {
@@ -313,5 +330,25 @@ mod tests {
         assert_eq!(s.distance(0.5), 100.0);
         // 90 horizontal at 4:3 is about 73.7 vertical.
         assert!((vertical_fov(90.0).to_degrees() - 73.74).abs() < 0.01);
+    }
+
+    #[test]
+    fn values_that_are_not_numbers_fall_back_too() {
+        let d = CameraSettings::default();
+        let bad = vec![Some(f32::NAN); SETTING_NAMES.len()];
+        assert_eq!(CameraSettings::from_values(&bad), d);
+        let inf = vec![Some(f32::INFINITY); SETTING_NAMES.len()];
+        assert_eq!(CameraSettings::from_values(&inf), d);
+        assert_eq!(clamp_zoom(f32::NAN), View::default().zoom);
+        assert_eq!(clamp_zoom(f32::INFINITY), View::default().zoom);
+        assert_eq!(clamp_zoom(3.0), 1.0);
+        assert_eq!(clamp_zoom(-1.0), 0.0);
+        let mut v = View {
+            third_person: true,
+            zoom: 0.5,
+        };
+        v.wheel(f32::NAN, 0.075);
+        v.wheel(1.0, f32::NAN);
+        assert_eq!(v.zoom, 0.5);
     }
 }

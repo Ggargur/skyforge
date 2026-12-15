@@ -90,6 +90,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             m.indices.len() / 3,
             m.shader_property.and_then(|i| nif.type_name(i))
         );
+        if let Some(s) = nif.get_ref::<sky_nif::BSLightingShaderProperty>(m.shader_property) {
+            let tex = nif
+                .get_ref::<sky_nif::BSShaderTextureSet>(s.texture_set)
+                .and_then(|t| t.textures.first().cloned())
+                .unwrap_or_default();
+            println!(
+                "  lit type {} f1 {:#010x} f2 {:#010x} alpha {} diffuse {tex}",
+                s.shader_type, s.shader_flags1, s.shader_flags2, s.alpha
+            );
+        }
+        if let Some(a) = nif.get_ref::<sky_nif::NiAlphaProperty>(m.alpha_property) {
+            println!(
+                "  NiAlphaProperty {:#06x} threshold {}",
+                a.flags, a.threshold
+            );
+        }
+        if !m.colors.is_empty() {
+            // Vertex alpha values and how many vertices carry each.
+            let mut hist = std::collections::BTreeMap::new();
+            for c in &m.colors {
+                *hist.entry(c[3]).or_insert(0u32) += 1;
+            }
+            let shown: Vec<String> = hist.iter().map(|(a, n)| format!("{a}:{n}")).collect();
+            println!("  vertex alpha {}", shown.join(" "));
+        }
     }
     Ok(())
 }

@@ -56,7 +56,9 @@ pub struct ParticleData {
     pub has_rotation_angles: bool,
     pub has_rotation_axes: bool,
     pub has_texture_indices: bool,
-    /// Sub-texture atlas cells: left, top, right, bottom in UV space.
+    /// Sub-texture atlas cells in UV space, as stored. The vanilla
+    /// atlases read as left, width, top, height (a 2x2 atlas is
+    /// `[0, .5, 0, .5]`, `[.5, .5, 0, .5]`, `[0, .5, .5, .5]`, ...).
     pub subtexture_offsets: Vec<[f32; 4]>,
     pub aspect_ratio: f32,
     pub aspect_flags: u16,

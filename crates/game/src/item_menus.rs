@@ -678,13 +678,12 @@ impl ItemsView {
         }
         for up in cx.rt.take_skill_ups() {
             let template = self.texts(cx).skill_increased.clone();
+            // The skill's record (Illusion's is `AVMysticism`).
+            let record = sky_runtime::progression::skill(&up.skill)
+                .map_or_else(|| format!("AV{}", up.skill), |k| k.record.to_string());
             let skill = cx
                 .names
-                .and_then(|n| {
-                    n.actor_value_names(cx.world, &[&format!("AV{}", up.skill)])
-                        .pop()
-                        .flatten()
-                })
+                .and_then(|n| n.actor_value_names(cx.world, &[&record]).pop().flatten())
                 .unwrap_or_else(|| up.skill.clone());
             // `%s Increased to %i`; without the setting, the name and level.
             let template = if template.is_empty() {
@@ -693,8 +692,9 @@ impl ItemsView {
                 &template
             };
             let text = sky_ui::item_menu::printf(template, &[skill, up.level.to_string()]);
+            // The top-of-screen notification with the level meter filling.
             match ui.as_deref_mut() {
-                Some(ui) => ui.notify(&text),
+                Some(ui) => ui.skill_increased(&text, up.player_level, up.meter.0, up.meter.1),
                 None => eprintln!("notification: {text}"),
             }
         }

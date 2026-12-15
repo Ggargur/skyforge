@@ -60,6 +60,7 @@ every flag and every key.
 | [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
 | [Combat](docs/combat.md) | Actor values, weapons, shields, bows, dual wielding, damage, combat styles, killmoves, ragdolls |
 | [Perks, stealth and crime](docs/perks-and-crime.md) | Perk entry points, detection, sneak attacks, bounties, guards and arrests |
+| [Progression](docs/progression.md) | Skill experience, levels and level-ups, perk trees and the skills menu, encounter zones and leveled things |
 | [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
 | [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
 | [Crafting](docs/crafting.md) | Smithing and improving, alchemy, enchanting, soul trap |

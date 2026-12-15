@@ -405,6 +405,7 @@ fn scan_interior(cell: &str, step: f32) -> ScanReport {
             transform: adapt::model_matrix(&d.transform),
             emittance: None,
             alternate: None,
+            water: None,
         })
         .collect();
     for i in setup

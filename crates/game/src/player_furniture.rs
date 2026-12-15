@@ -108,8 +108,11 @@ impl PlayerFurniture {
 }
 
 /// Whether the player gets up: it moves, jumps or activates again.
-pub fn wants_up(moving: bool, jump: bool, activate: bool) -> bool {
-    moving || jump || activate
+/// `settled`: it was already seated when the frame began; the frame that
+/// seats it (a key still held from the walk to the chair) does not get
+/// it up.
+pub fn wants_up(settled: bool, moving: bool, jump: bool, activate: bool) -> bool {
+    settled && (moving || jump || activate)
 }
 
 #[cfg(test)]
@@ -165,7 +168,11 @@ mod tests {
         assert_eq!(s.seat.furniture, GlobalFormId(0x500));
         assert_eq!(s.marker.at, Vec3::X);
         assert!(PlayerSeat::of(&f, 9).is_none());
-        assert!(wants_up(true, false, false) && !wants_up(false, false, false));
+        assert!(wants_up(true, true, false, false) && !wants_up(true, false, false, false));
+        assert!(
+            !wants_up(false, true, true, true),
+            "the frame that seats it does not get it up"
+        );
     }
 
     #[test]

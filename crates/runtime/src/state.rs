@@ -183,6 +183,9 @@ pub(crate) enum Command {
         actor: GlobalFormId,
         killer: Option<GlobalFormId>,
     },
+    /// An actor went down, bleeding out: `OnEnterBleedout` to its
+    /// scripts.
+    EnteredBleedout { actor: GlobalFormId },
     /// `Activate`: the default processing (ignoring `BlockActivation`
     /// when `default_only`), and unless `default_only` `OnActivate`
     /// to the target's scripts.
@@ -325,6 +328,8 @@ pub(crate) struct State {
     pub(crate) crafting: crate::crafting::CraftingData,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
+    /// The player's level, experience and perk points (`progression.rs`).
+    pub(crate) progression: crate::progression::ProgressionData,
 }
 
 /// An update registration (`RegisterForUpdate` and friends), owned by one
@@ -342,6 +347,9 @@ impl State {
     pub fn new(world: Arc<World<'static>>) -> State {
         let player = player_ref(world.load_order());
         let player_base = player_base(world.load_order());
+        // A new player: level 1, nothing leveled yet.
+        world.leveling().set_player_level(1);
+        world.leveling().restore(Default::default());
         State {
             world,
             defs: HashMap::new(),
@@ -396,6 +404,7 @@ impl State {
             pickpocket: Default::default(),
             crafting: Default::default(),
             books: Default::default(),
+            progression: Default::default(),
             weather: Default::default(),
         }
     }

@@ -34,10 +34,12 @@ dropped and reported.
 - globals and game time;
 - changed and created references: position, cell, flags, open state,
   lock state and level;
-- factions, spells, reactions, essential flags;
+- factions, spells, reactions, essential and protected flags;
 - perks: the changes against the actor's records (perks added and
   removed); the records' perks are read again on load;
-- actor values;
+- actor values (section `AVAL`, version 2: with the actors scripts hold
+  down in bleedout and the protected flags scripts set);
+- misc stats, the kill counters among them (section `STAT`);
 - items (section `INVT`, version 3): every inventory with its equipped and
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
@@ -53,6 +55,10 @@ dropped and reported.
   level (section `BRTR`); a save without it keeps what each vendor chest
   holds (section `INVT`) but restarts every restock clock, and has no
   experience; see [Items](items.md#barter);
+- progression: the player's level, experience and perk points, and the
+  levels kept by encounter zones and leveled references (section `PROG`);
+  a save without it loads at level 1 with nothing kept; see
+  [Progression](progression.md);
 - crafting: the effects known of each ingredient, the enchantments known,
   the potions, enchantments and items made, the improvements and trapped
   souls of each stack, and the enchantments worn apparel applied (section

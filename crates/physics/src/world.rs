@@ -104,7 +104,9 @@ use rapier3d::prelude::{
 
 mod ragdoll;
 mod saved;
-pub use ragdoll::{HEAD_NODE, RagdollBone, capsule_chain, head_key};
+pub use ragdoll::{
+    HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key, placed_pose,
+};
 pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
@@ -2480,6 +2482,30 @@ impl CollisionWorld {
         Some(to_game(toi))
     }
 
+    /// [`CollisionWorld::world_ray`] for a camera: the simulated bodies
+    /// (clutter: a bowl, a broom, a chair that can be pushed) do not stop
+    /// it, only what never moves (the landscape, walls, fixed props).
+    pub fn camera_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let is_fixed = |_: ColliderHandle, c: &Collider| {
+            c.is_enabled()
+                && !is_actor(c)
+                && !c
+                    .parent()
+                    .and_then(|h| self.physics.bodies.get(h).map(|b| (h, b)))
+                    .and_then(|(h, b)| Some((h, u64::try_from(b.user_data).ok()?)))
+                    .is_some_and(|(h, id)| self.bodies.get(&id).is_some_and(|d| d.handle == h))
+        };
+        let queries = self.physics.query_pipeline_with_filter(
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&is_fixed),
+        );
+        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
+        Some(to_game(toi))
+    }
+
     /// Height (game units) of the first surface straight below `from`
     /// within `max` units; `None` when nothing is there.
     pub fn ground_below(&self, from: Vec3, max: f32) -> Option<f32> {
@@ -3775,6 +3801,25 @@ mod tests {
         assert_eq!(w.world_ray(from, Vec3::Z, 1000.0), None);
         assert_eq!(w.world_ray(from, Vec3::ZERO, 1000.0), None);
         assert_eq!(w.world_ray(from, Vec3::NAN, 1000.0), None);
+    }
+
+    #[test]
+    fn a_camera_ray_passes_clutter_but_not_what_never_moves() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 300.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let from = Vec3::new(0.0, 0.0, 600.0);
+        let world = w.world_ray(from, -Vec3::Z, 1000.0).expect("the cube");
+        assert!(world < 600.0 - 250.0, "the cube's top stops it: {world}");
+        let cam = w.camera_ray(from, -Vec3::Z, 1000.0).expect("the floor");
+        assert!((cam - 600.0).abs() < 1.0, "clutter does not: {cam}");
+        // Also once it is awake.
+        wake_all(&mut w);
+        let cam = w.camera_ray(from, -Vec3::Z, 1000.0).expect("the floor");
+        assert!((cam - 600.0).abs() < 1.0, "{cam}");
+        assert_eq!(w.camera_ray(from, Vec3::Z, 1000.0), None);
+        assert_eq!(w.camera_ray(from, Vec3::NAN, 1000.0), None);
     }
 
     #[test]

@@ -346,14 +346,25 @@ fn the_camera_settings_are_read() {
 /// The vanilla first person idles hold the hands where the view model's
 /// frustum (`fDefault1stPersonFOV`, a 16:9 screen) shows them, looking
 /// level: the fists and the spell hands on screen, the one-handed idle's
-/// grip at the bottom edge. The camera node is not animated by them, and
+/// hands and grip just below the bottom edge (the forearm and the blade
+/// come up into view; the hand itself is not in it, as in the game, where
+/// the sword's hilt sits at the bottom of the screen). The camera node is not animated by them, and
 /// sits on the look node the graph's pitch twist turns
 /// (`LookNodeRotateModifierFixed`), so the arms keep these places at any
 /// pitch.
+///
+/// TODO(unverified): the 80 degrees of `fDefault1stPersonFOV` (read as
+/// the horizontal angle at 4:3) is the community's `Skyrim.ini` default,
+/// not a value in `Skyrim.esm` (the setting is in none of the load
+/// order's `GMST`s: the first test above prints `None`), and no public
+/// document consulted here states how the game reads it. What the
+/// vanilla idles show is that it is wide: at 65 degrees the spell hands
+/// (y -0.86 at 80) fall under the bottom edge (-1.13), and at 100 the
+/// sword's grip (-1.08 at 80) comes into view (-0.76); only fields of
+/// view near 80 give the layout the idles were authored for.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_vanilla_idles_hold_the_hands_in_view() {
-    use glam::{Mat4, Quat, Vec3};
     let Some(dir) = data() else { return };
     let v = vfs(&dir);
     let rig = v
@@ -373,7 +384,25 @@ fn the_vanilla_idles_hold_the_hands_in_view() {
     };
     let (look, camera) = (bone("NPC LookNode [Look]"), bone("Camera1st [Cam1]"));
     let (right, left) = (bone("NPC R Hand [RHnd]"), bone("NPC L Hand [LHnd]"));
-    let half = sky_game::view::vertical_fov(sky_game::view::DEFAULT_VIEW_MODEL_FOV) * 0.5;
+    hands_in_view(
+        &v,
+        &skeleton,
+        [look, camera, right, left],
+        bone("Weapon"),
+        sky_game::view::DEFAULT_VIEW_MODEL_FOV,
+    );
+}
+
+/// [`the_vanilla_idles_hold_the_hands_in_view`] at one field of view.
+fn hands_in_view(
+    v: &Vfs,
+    skeleton: &sky_hkx::Skeleton,
+    [look, camera, right, left]: [usize; 4],
+    weapon: usize,
+    degrees: f32,
+) {
+    use glam::{Mat4, Quat, Vec3};
+    let half = sky_game::view::vertical_fov(degrees) * 0.5;
     let (tan_v, tan_h) = (half.tan(), half.tan() * 16.0 / 9.0);
     // Where on the screen (-1..1 each way) a point in front of the camera
     // node lands, looking level along +y.
@@ -424,22 +453,29 @@ fn the_vanilla_idles_hold_the_hands_in_view() {
         let r = screen(at(right), cam);
         let l = screen(at(left), cam);
         println!(
-            "{clip}: right hand {} -> {r:.2?}, left hand {} -> {l:.2?}",
+            "{degrees} deg {clip}: right hand {} -> {r:.2?}, left hand {} -> {l:.2?}",
             at(right),
             at(left)
         );
         for (shown, (x, y, depth), what) in [(hands[0], r, "right"), (hands[1], l, "left")] {
             if shown {
+                // Well inside the screen, not on its edge.
                 assert!(
-                    depth > 0.0 && x.abs() < 1.0 && (-1.0..0.0).contains(&y),
+                    depth > 0.0 && x.abs() < 0.9 && (-0.95..0.0).contains(&y),
                     "{clip}: the {what} hand is off screen: {x} {y}"
                 );
+            } else if clip == "1hm_idle" {
+                // The hands under the bottom edge, the grip with them.
+                assert!(y < -1.0, "{clip}: the {what} hand is in view: {x} {y}");
             }
         }
         if clip == "1hm_idle" {
-            let grip = screen(at(bone("Weapon")), cam);
-            println!("{clip}: grip -> {grip:.2?}");
-            assert!((-1.2..-0.9).contains(&grip.1), "{clip}: grip {grip:?}");
+            let grip = screen(at(weapon), cam);
+            println!("{degrees} deg {clip}: grip -> {grip:.2?}");
+            assert!(
+                (-1.3..-1.0).contains(&grip.1) && grip.0.abs() < 0.9,
+                "{clip}: grip {grip:?}"
+            );
         }
     }
 }

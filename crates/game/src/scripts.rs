@@ -357,6 +357,7 @@ impl Table {
                             transform: m,
                             emittance: d.emittance.map(|e| e.0),
                             alternate: d.alternate.clone(),
+                            water: d.water.map(|w| w.0),
                         },
                     ));
                 }
@@ -1526,6 +1527,7 @@ mod tests {
             id: id(n),
             draw: Some(Draw {
                 alternate: None,
+                water: None,
                 actor: None,
                 model: model.to_owned(),
                 transform: at(x),

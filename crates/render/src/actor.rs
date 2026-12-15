@@ -393,6 +393,10 @@ pub struct ActorRecipe {
     /// ([`crate::Renderer::set_view_model_fov`]), so it never goes into a
     /// wall. One actor at a time is the view model.
     pub view_model: bool,
+    /// A corpse placed dead with a ragdoll pose (`XRGD`): each body's
+    /// offset (game units) and turn from its parent body, the first from
+    /// the placement. The physics starts the ragdoll from it.
+    pub placed_pose: Option<std::sync::Arc<[(glam::Vec3, glam::Quat)]>>,
 }
 
 /// Bones of an actor by name: world transforms (game units) of the
@@ -470,6 +474,7 @@ impl ActorRecipe {
             } else {
                 self.beheaded.clone()
             },
+            placed_pose: self.placed_pose.clone(),
         }
     }
 }
@@ -523,6 +528,7 @@ mod tests {
             decapitated: false,
             beheaded: Vec::new(),
             view_model: true,
+            placed_pose: None,
         };
         let n = r.normalized();
         let a = n.animation.as_ref().unwrap();
@@ -574,6 +580,7 @@ mod tests {
             decapitated: false,
             beheaded: Vec::new(),
             view_model: false,
+            placed_pose: None,
         }
     }
 

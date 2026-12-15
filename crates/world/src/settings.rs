@@ -95,6 +95,12 @@ pub fn actor_value_names(world: &World<'_>, names: &[&str]) -> Vec<Option<TextSe
     record_texts(world, *b"AVIF", *b"FULL", names)
 }
 
+/// The descriptions (`DESC`, a long-text table string when localized) of
+/// the actor values `names` (`AVOneHanded`), in order.
+pub fn actor_value_descriptions(world: &World<'_>, names: &[&str]) -> Vec<Option<TextSetting>> {
+    record_texts(world, *b"AVIF", *b"DESC", names)
+}
+
 /// The `field` of the `sig` records whose editor ids are `names`.
 fn record_texts(
     world: &World<'_>,
