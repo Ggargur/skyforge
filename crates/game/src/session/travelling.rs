@@ -80,8 +80,9 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// Activates the load door nearest the player (`--door-at`).
-    pub(super) fn nearest_door(&mut self, scene: &mut dyn SceneSink) {
+    /// The player goes through the load door nearest to it, as if it had
+    /// activated it: the trip starts in this frame's `go`.
+    pub fn use_nearest_door(&mut self) {
         let Some(sc) = self.scripts.as_ref() else {
             eprintln!("door: scripts are off; no doors known");
             return;
@@ -108,7 +109,6 @@ impl<A: AudioOut> Session<A> {
             rotation: link.rotation,
         };
         self.teleport = Some((t, Instant::now()));
-        self.go(scene);
     }
 
     /// Goes through the load door in `self.teleport`, if any.

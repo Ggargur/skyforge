@@ -19,8 +19,7 @@ impl<A: AudioOut> Session<A> {
     /// enchants what the player chooses in it.
     pub(super) fn update_crafting(&mut self) {
         use crate::crafting_menu::{CraftContext, CraftingSession, MenuTexts};
-        // Not before `--give` gave the materials.
-        let menus_up = (self.ui.is_some() || !self.ui_config.on) && self.smoke.gifts.is_none();
+        let menus_up = self.ui.is_some() || !self.ui_config.on;
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -59,7 +58,7 @@ impl<A: AudioOut> Session<A> {
                 .and_then(|b| crate::crafting::bench_of(&world, b));
             match (bench, self.ui.as_mut().and_then(|u| u.crafting())) {
                 (Some((bench, keywords)), Some(menu)) => {
-                    // `--craft`: stand at the bench, facing it.
+                    // A scripted run stands at the bench, facing it.
                     if std::mem::take(&mut self.craft_flag)
                         && let Some(at) = cx.rt.position(target).map(Vec3::from)
                     {
@@ -141,8 +140,7 @@ impl<A: AudioOut> Session<A> {
     /// drawn ([`crate::lockpicking`]).
     pub(super) fn update_lockpicking(&mut self, dt: f32, scene: &mut dyn SceneSink) {
         use crate::lockpicking::{Begin, LockInput, LockStep, LockTexts, Lockpicking};
-        // Not before `--give` gave the picks.
-        let menus_up = (self.ui.is_some() || !self.ui_config.on) && self.smoke.gifts.is_none();
+        let menus_up = self.ui.is_some() || !self.ui_config.on;
         let rand = [self.lock_random(), self.lock_random()];
         let Some(sc) = self.scripts.as_mut() else {
             return;

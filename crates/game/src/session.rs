@@ -37,8 +37,8 @@ mod input;
 mod items;
 mod saving;
 mod scripting;
+mod setup;
 mod sky;
-mod smoke;
 mod talk;
 mod travelling;
 mod ui;
@@ -79,7 +79,7 @@ use crate::ui::KeyRouter;
 use crate::water::WaterOptions;
 
 pub use input::{Input, Key, Pointer, PointerButton};
-pub use smoke::{Gifts, SmokeHooks};
+pub use setup::Gifts;
 
 use ai::{AiPerf, PlayerBodyView};
 use sky::{SkySlot, WeatherView};
@@ -119,14 +119,13 @@ const TICK_TIMES: usize = 8192;
 /// engine, a test's is a fake.
 pub type AudioStart<A> = Box<dyn FnOnce(&Arc<Vfs>) -> A>;
 
-/// How the weather starts and where a debug run sends it.
+/// How the weather starts and how a debug run sends it elsewhere.
 #[derive(Debug, Clone, Default)]
 pub struct WeatherConfig {
     /// `--weather`, forced when the first sky shows.
     pub start: Option<String>,
-    /// `--weather-to` and `--weather-at`.
-    pub to: Option<(String, u64)>,
-    /// `--weather-fast`.
+    /// `--weather-fast`: a weather asked for later ([`Session::set_weather`])
+    /// fades in accelerated.
     pub fast: bool,
 }
 
@@ -199,11 +198,13 @@ pub struct SessionConfig<A: AudioOut> {
     /// The run shows one named cell (`--cell`): the log says when it is
     /// all resident.
     pub cell: bool,
-    /// What a smoke run asks of the game besides the player's input.
-    pub smoke: SmokeHooks,
+    /// Who the player's debug acts are about (`--meet-ref`,
+    /// `--meet-distance`).
+    pub act_target: ActTarget,
     /// The frame count the session starts at: the frames the window
-    /// presented while the session was loading. The frame-numbered smoke
-    /// hooks, `--screenshot-at` and `--max-frames` all read this one clock.
+    /// presented while the session was loading. The scripted input's
+    /// frame numbers, `--screenshot-at` and `--max-frames` all read this
+    /// one clock ([`Session::frame`]).
     pub start_frame: u64,
 }
 
@@ -233,8 +234,29 @@ impl<A: AudioOut> Default for SessionConfig<A> {
             },
             started: Instant::now(),
             cell: false,
-            smoke: SmokeHooks::default(),
+            act_target: ActTarget::default(),
             start_frame: 0,
+        }
+    }
+}
+
+/// The actor the player's debug acts ([`Act::Meet`], [`Act::Behind`],
+/// [`Act::Face`], [`Act::Provoke`]) are about, and how far from it
+/// [`Act::Meet`] puts the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActTarget {
+    /// `--meet-ref`: this actor reference rather than the nearest armed
+    /// one.
+    pub actor: Option<GlobalFormId>,
+    /// `--meet-distance`.
+    pub distance: f32,
+}
+
+impl Default for ActTarget {
+    fn default() -> ActTarget {
+        ActTarget {
+            actor: None,
+            distance: 200.0,
         }
     }
 }
@@ -393,7 +415,8 @@ pub struct Session<A: AudioOut> {
     difficulty: Difficulty,
     /// When the activate key was pressed, until handled.
     activate: Option<Instant>,
-    /// What the fight keys (and `--act`) asked for, until handled.
+    /// What the fight keys (and a scripted run's acts) asked for, until
+    /// handled.
     acts: Vec<Act>,
     /// The wait after the death is over: load the last save this frame.
     reload_after_death: bool,
@@ -459,37 +482,36 @@ pub struct Session<A: AudioOut> {
     progression: crate::progression_menus::ProgressionMenus,
     /// K was pressed: the skills menu opens.
     skills_request: bool,
-    /// A locked door or container the player activated (or
-    /// `--lockpick`): its key opens it, or the lockpicking menu.
+    /// A locked door or container the player activated: its key opens
+    /// it, or the lockpicking menu.
     lock_activation: Option<GlobalFormId>,
     /// The lock being picked ([`crate::lockpicking`]).
     lockpicking: Option<crate::lockpicking::Lockpicking>,
-    /// A workbench the player activated (or `--craft`): its crafting
-    /// menu opens.
+    /// A workbench the player activated: its crafting menu opens.
     bench_activation: Option<GlobalFormId>,
     /// The bench whose crafting menu is open ([`crate::crafting_menu`]).
     crafting: Option<crate::crafting_menu::CraftingSession>,
     /// The crafting menu's texts, read once.
     craft_texts: Option<crate::crafting_menu::MenuTexts>,
-    /// `--craft`: the player is put at the bench when its menu opens.
+    /// The player is put at the bench when its menu opens
+    /// ([`Session::use_bench`]).
     craft_flag: bool,
     /// Lockpicking's texts and the lock's and pick's models, read once.
     lock_texts: Option<crate::lockpicking::LockTexts>,
     lock_models: Option<(String, String)>,
     /// The generator that places sweet spots.
     lock_random: u64,
-    /// `--read`: a book to read once the menus are up.
+    /// A book to read once the menus are up ([`Session::read_book`]).
     read_request: Option<GlobalFormId>,
     /// The book being read ([`crate::books`]).
     reading: Option<crate::books::Reading>,
     /// Reading's texts and the papers (a book's, a note's), read once.
     book_texts: Option<crate::books::BookTexts>,
     book_paper: [Option<Option<crate::books::Rgba>>; 2],
-    /// A living actor the player activated sneaking (or `--pickpocket`):
-    /// its pockets open.
+    /// A living actor the player activated sneaking: its pockets open.
     pickpocket_request: Option<GlobalFormId>,
-
-    smoke: SmokeHooks,
+    /// Who the debug acts are about.
+    act_target: ActTarget,
 }
 
 /// The script runtime's side of a session.
@@ -667,7 +689,6 @@ impl<A: AudioOut> Session<A> {
         eprintln!("player: {:?}; N toggles flying", physics.movement);
         let scripted = config.scripts.is_some();
         let started = config.started;
-        let mut smoke = config.smoke;
         Session {
             world,
             vfs,
@@ -734,7 +755,6 @@ impl<A: AudioOut> Session<A> {
             sky_loaded: false,
             sky_ws: None,
             weather_view: WeatherView {
-                to: config.weather.to,
                 fast: config.weather.fast,
                 forced: config.weather.start,
                 ..WeatherView::default()
@@ -767,10 +787,10 @@ impl<A: AudioOut> Session<A> {
             inventory_request: false,
             progression: Default::default(),
             skills_request: false,
-            lock_activation: smoke.lockpick.take(),
+            lock_activation: None,
             lockpicking: None,
-            craft_flag: smoke.craft.is_some(),
-            bench_activation: smoke.craft.take(),
+            craft_flag: false,
+            bench_activation: None,
             crafting: None,
             craft_texts: None,
             lock_texts: None,
@@ -779,12 +799,12 @@ impl<A: AudioOut> Session<A> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
                 | 1,
-            read_request: smoke.read.take(),
+            read_request: None,
             reading: None,
             book_texts: None,
             book_paper: [None, None],
-            pickpocket_request: smoke.pickpocket.take(),
-            smoke,
+            pickpocket_request: None,
+            act_target: config.act_target,
         }
     }
 }
@@ -938,19 +958,6 @@ impl<A: AudioOut> Session<A> {
         self.update_audio(dt);
         self.go(scene);
         self.poll_saves(scene);
-        if self.smoke.save_at.is_some_and(|n| self.frame >= n) {
-            self.smoke.save_at = None;
-            let path = crate::saves::quicksave_path(&self.saves.dir);
-            self.save(path, "quicksave");
-        }
-        if self.smoke.load_at.is_some_and(|n| self.frame >= n) {
-            self.smoke.load_at = None;
-            self.quickload();
-        }
-        if self.smoke.door_at.is_some_and(|n| self.frame >= n) {
-            self.smoke.door_at = None;
-            self.nearest_door(scene);
-        }
         if self.tick_times.len() == TICK_TIMES {
             self.tick_times.pop_front();
         }

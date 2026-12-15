@@ -3,89 +3,13 @@
 //! ([`sky_world::testutil::doors_world`]), a [`RecordingScene`], no
 //! renderer and the audio fake. No game data, no GPU.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+mod common;
 
-use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
-use sky_game::saves;
-use sky_game::session::{FrameView, Input, Session, SessionConfig};
-use sky_game::setup::{CellSetup, assemble_interior};
-use sky_game::sink::{NoRender, RecordingScene, SceneSink};
-use sky_game::water::WaterOptions;
-use sky_vfs::Vfs;
-use sky_world::testutil::{self as fx, doors_world, gid};
+use std::time::Duration;
+
+use common::{DT, boot, boot_from};
+use sky_game::session::Input;
 use winit::keyboard::KeyCode;
-
-const DT: f32 = 1.0 / 60.0;
-
-/// What a headless run owns besides the session.
-struct Headless {
-    session: Session<FakeAudio>,
-    scene: RecordingScene,
-    dir: tempfile::TempDir,
-}
-
-fn boot() -> Headless {
-    boot_from(0, |_| {})
-}
-
-/// A session whose frame clock starts at `start_frame` (the frames the
-/// window presented while it loaded), with `tune` applied to its config.
-fn boot_from(start_frame: u64, tune: impl FnOnce(&mut SessionConfig<FakeAudio>)) -> Headless {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let world = doors_world().expect("door fixture");
-    let vfs = Arc::new(Vfs::builder().build().expect("empty vfs"));
-    let interior = assemble_interior(&world, gid(fx::INN), WaterOptions::default()).expect("inn");
-    let setup = CellSetup::from_interior(world, vfs, interior, Duration::ZERO);
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = dir.path().to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
-    config.threads = 1;
-    config.start_frame = start_frame;
-    tune(&mut config);
-    Headless {
-        session: Session::interior(setup, config),
-        scene: RecordingScene::default(),
-        dir,
-    }
-}
-
-impl Headless {
-    /// One frame as the viewer runs it: the step, then its presenting.
-    fn step(&mut self, input: &Input) -> FrameView {
-        let view = self.session.step(DT, input, &mut self.scene, &mut NoRender);
-        self.session.presented(self.scene.load_stats());
-        view
-    }
-
-    /// Steps (letting the workers run) until `done`, or fails after
-    /// `seconds` of wall time.
-    fn until(
-        &mut self,
-        what: &str,
-        seconds: u64,
-        mut done: impl FnMut(&mut Session<FakeAudio>, &RecordingScene) -> bool,
-    ) {
-        let end = Instant::now() + Duration::from_secs(seconds);
-        while Instant::now() < end {
-            self.step(&Input::default());
-            if done(&mut self.session, &self.scene) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        panic!("timed out waiting for {what}");
-    }
-
-    fn save_path(&self) -> std::path::PathBuf {
-        saves::quicksave_path(self.dir.path())
-    }
-}
 
 fn key(code: KeyCode) -> Input {
     Input::press(code)
@@ -184,21 +108,11 @@ fn the_players_death_loads_the_last_save() {
 }
 
 #[test]
-fn a_session_started_at_a_frame_fires_the_frame_numbered_hooks_by_that_clock() {
-    // `--quicksave-at 2000` after 1000 frames were drawn while loading: the
-    // save is on window frame 2000, the same clock as `--screenshot-at`.
-    let mut r = boot_from(1000, |c| c.smoke.save_at = Some(2000));
-    assert_eq!(r.session.frame(), 1000, "the clock continues the window's");
-    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
-    assert!(r.session.frame() < 2000, "the scripts started in time");
-    while r.session.frame() < 2000 {
-        r.step(&Input::default());
-    }
-    assert_eq!(r.session.frame(), 2000);
-    std::thread::sleep(Duration::from_millis(300));
-    let path = r.save_path();
-    assert!(!path.exists(), "no quicksave before frame 2000");
+fn a_session_started_at_a_frame_counts_from_it() {
+    // The frames the window presented while the session loaded: its clock
+    // is the window's (what `--screenshot-at` and the scripted input read).
+    let mut r = boot_from(1000, |_| {});
+    assert_eq!(r.session.frame(), 1000);
     r.step(&Input::default());
-    assert_eq!(r.session.frame(), 2001);
-    r.until("the save to be written", 30, |_, _| path.exists());
+    assert_eq!(r.session.frame(), 1001);
 }

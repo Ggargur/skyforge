@@ -58,6 +58,12 @@ pub enum KeyAction {
     /// F: first or third person (the game's own key).
     TogglePov,
     Exit,
+    /// A key the menus take, pressed or let go, as a scripted run presses
+    /// them by name (`--ui-key-at`). With no menus up it does nothing.
+    Menu {
+        key: sky_ui::UiKey,
+        down: bool,
+    },
 }
 
 /// Applies a key event to the held-key flags and returns the one-shot

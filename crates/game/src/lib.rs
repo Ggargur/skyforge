@@ -38,6 +38,7 @@ pub mod progression_menus;
 pub mod root_motion;
 pub mod routes;
 pub mod saves;
+pub mod scripted;
 pub mod scripts;
 pub mod session;
 pub mod setup;

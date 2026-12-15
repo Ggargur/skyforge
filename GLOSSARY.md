@@ -28,6 +28,10 @@ section table (tag, version, write, read). _Avoid_: chunk, record (a record
 is a plugin record).
 
 **Scripted input**: what drives a Session in a smoke run from the command
-line. Key actions arrive at given frames, plus a few setup calls after boot
-such as `--give`. It reaches the Session through the same input a player
-uses. _Avoid_: test hooks, smoke flags.
+line (`sky_game::scripted::ScriptedInput`, built from the flags). Each frame,
+before the step, it returns the input a player would have given at that
+frame (F5, F9, I, K, the fight's acts, menu keys), merged with the window's.
+What no key does (`--give`, a menu opened on a given reference, a weather)
+it asks of the Session through public setup calls (`give`, `open_barter`,
+`set_weather`...). The Session holds no test flags and checks no smoke
+frame. _Avoid_: test hooks, smoke flags.

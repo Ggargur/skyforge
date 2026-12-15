@@ -62,6 +62,14 @@ one crate at a time.
 with a `RecordingScene` and the audio fake: input keys, a quicksave and
 quickload, the player's death and the reload.
 
+`crates/game/tests/scripted.rs` drives that session with a scripted input
+built from flag values (`sky_game::scripted::Script`): the same frame
+numbers as the `--quicksave-at`, `--act`, `--give` and `--door-at` flags, by
+the session's own frame clock. The viewer plays the flags the same way: the
+scripted input returns what a player would have pressed at each frame, and
+asks the session for what no key does (gifts, a menu opened on a reference)
+with its setup calls. The session itself knows no test flag.
+
 Tests that render save pictures. Look at them: a render test passing does not
 mean the picture is right.
 

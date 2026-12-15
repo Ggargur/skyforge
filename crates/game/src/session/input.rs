@@ -100,6 +100,23 @@ impl Input {
             ..Input::default()
         }
     }
+
+    /// What the player and a scripted run did, one after the other: the
+    /// window's input first, then `other`'s.
+    pub fn merge(&mut self, other: Input) {
+        self.pointer.extend(other.pointer);
+        self.keys.extend(other.keys);
+        self.actions.extend(other.actions);
+        self.acts.extend(other.acts);
+    }
+
+    /// Nothing was done.
+    pub fn is_empty(&self) -> bool {
+        self.pointer.is_empty()
+            && self.keys.is_empty()
+            && self.actions.is_empty()
+            && self.acts.is_empty()
+    }
 }
 
 impl<A: AudioOut> Session<A> {
@@ -211,6 +228,11 @@ impl<A: AudioOut> Session<A> {
             KeyAction::ToggleWalk => self.acts.push(Act::Walk),
             KeyAction::TogglePov => self.acts.push(Act::View),
             KeyAction::Exit => self.quit = true,
+            KeyAction::Menu { key, down } => {
+                if let Some(ui) = self.ui.as_mut() {
+                    ui.key(key, down);
+                }
+            }
         }
     }
 

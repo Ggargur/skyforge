@@ -145,9 +145,6 @@ impl<A: AudioOut> Session<A> {
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
-        if let Some(text) = self.smoke.ui_message.take() {
-            ui.message(&text, &[]);
-        }
         let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
         let state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
         ui.update(Duration::from_secs_f32(dt), &state);
