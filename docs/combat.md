@@ -30,6 +30,47 @@ There is no inventory menu yet. `--give EDID[:N]`, `--equip EDID` and
 sets the difficulty. See
 [Getting started](getting-started.md#fights).
 
+## The player's turn
+
+The viewer runs the fight in two steps each frame: the AI's tick
+(`LiveAi::update`), then the player's turn
+(`sky_game::combat::player_turn::player_turn`). The turn takes the frame's
+keys (`Act`) and a `CombatFrame` (the player's `PlayerTurn` state, the AI
+driver, the runtime, the world, the collision, where the player is and
+looks), and returns a `PlayerTurnOutcome`. It touches no scene, sound or
+body: the viewer shows what comes back.
+
+What the turn does, in this order:
+
+1. Takes a shout's push on the player, the lights of the spells in flight
+   and in the player's hands, and whether it is paralysed (no act then).
+2. Takes the blows that landed since the last frame: it works out the
+   corpse push of each killing blow and logs those on or by the player
+   (a stream's small blows by the ten points).
+3. Steps the player's death: dead for `fPlayerDeathReloadTime`, then the
+   reload is asked for once. A dead or paralysed player does no act.
+4. Does the acts, in order, each rewritten by what the player holds: with a
+   bow the attack key draws, with a weapon in each hand the block key swings
+   the left, with a spell in the hand (or a staff) the attack key casts.
+5. Reports the sneaking state and runs the law: trespass, alarms, arrests
+   and the jail.
+
+The outcome says: the blows of the AI (`landed`) and of the player's own
+swings (`swung`), each with where attacker and target stood; the corpse
+pushes; the lights; the smoke-run camera moves (`Meet`, `Behind`, `Face`);
+the acts that are the viewer's own (`Torch`, `Walk`, `Forward`, `Sprint`,
+`Stop`, `Jump`, `View`), in order; the bounty notices; the guard whose
+arrest dialogue is to start (`talk`); the teleport into jail (`jail`); and
+`reload_after_death`. Its diagnostics (hits, casts, crimes) the turn prints
+itself, where they happen.
+
+The viewer applies the outcome in this order: sprays, sounds and blood of
+`landed` and the corpse pushes, the sprays flying, those of `swung`, the
+viewer's acts, the camera moves. A guard's `talk` is read by the dialogue
+the next frame. `tests/player_turn.rs` runs the turn headlessly (no game data,
+no scene): the death sequence, a witnessed assault with its notice, a guard's
+arrest request, the bow tap.
+
 ## Base stats
 
 `sky-world` works out an actor's base stats from its `NPC_`, `RACE` and `CLAS`
@@ -501,10 +542,12 @@ its arrows 0.002 ms. Game settings are read once, never in a frame.
 
 ```sh
 cargo test -p sky-game --test combat
+cargo test -p sky-game --test player_turn
 cargo test -p sky-game --release --test combat_real -- --ignored --nocapture
 ```
 
-The first runs fights in a synthetic world. The second needs `SKYRIM_DATA`.
+The first two run fights and the player's turn in a synthetic world. The
+third needs `SKYRIM_DATA`.
 
 The damage of vanilla actors includes their perks: a bandit's blows are
 halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.

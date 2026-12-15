@@ -787,6 +787,63 @@ impl LiveAi {
         self.known.len()
     }
 
+    /// What `actor` fights with.
+    pub fn gear_of(&self, actor: GlobalFormId) -> Option<&crate::combat::Gear> {
+        self.driver.combat.gear(actor)
+    }
+
+    /// What `actor` wears and holds (pickpocketing keeps them on it).
+    pub fn worn(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        self.driver.combat.worn(actor)
+    }
+
+    /// The running actors that have detected the player, sorted.
+    pub fn witnesses(&self, rt: &Runtime) -> Vec<GlobalFormId> {
+        self.driver.combat.witnesses(rt)
+    }
+
+    /// The spell the player charges or keeps up in `hand`.
+    pub fn player_casting(&self, hand: usize) -> Option<GlobalFormId> {
+        self.driver.combat.player_casting(hand)
+    }
+
+    /// Where a killmove holds the player as its victim: feet and yaw.
+    pub fn player_held(&self) -> Option<(Vec3, f32)> {
+        self.driver.combat.player_held()
+    }
+
+    /// `actor` attacks `target`, as `StartCombat` would.
+    pub fn provoke(&mut self, actor: GlobalFormId, target: GlobalFormId) {
+        self.driver.combat.start(actor, target);
+    }
+
+    /// A save loaded: the fights, arrows and the player's stance of the
+    /// game left behind go.
+    pub fn forget_fights(&mut self) {
+        self.driver.combat.loaded();
+    }
+
+    /// The player's gear follows what it has equipped (see
+    /// [`crate::combat::Combat::sync_player`]).
+    pub fn sync_player_gear(
+        &mut self,
+        db: &impl sky_world::actors::ActorRecords,
+        rt: &mut Runtime,
+    ) {
+        self.driver.combat.sync_player(db, rt);
+    }
+
+    /// Puts `spell` in the player's `hand` (see
+    /// [`crate::combat::Combat::player_equip_spell`]).
+    pub fn equip_player_spell(
+        &mut self,
+        rt: &mut Runtime,
+        hand: usize,
+        spell: GlobalFormId,
+    ) -> bool {
+        self.driver.combat.player_equip_spell(rt, hand, spell)
+    }
+
     /// One frame (see the module docs). Never waits on a read.
     pub fn update(&mut self, f: LiveFrame<'_, '_>) -> LiveStats {
         let t0 = Instant::now();
