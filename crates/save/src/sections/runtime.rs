@@ -87,8 +87,6 @@ fn read_event_kind(r: &mut Reader<'_>) -> Result<EventKind> {
     })
 }
 
-/// Two forms that must both still exist.
-
 pub(crate) fn write_runtime(w: &mut Writer<'_>, s: &RuntimeSnapshot) {
     w.list(&s.attached, |w, (h, scripts)| {
         w.handle(*h);

@@ -6,7 +6,7 @@ use sky_loadorder::GlobalFormId;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
 
-/// Both forms, or none when either's plugin is gone.
+/// Two forms that must both still exist.
 pub(super) fn both(
     a: Option<GlobalFormId>,
     b: Option<GlobalFormId>,

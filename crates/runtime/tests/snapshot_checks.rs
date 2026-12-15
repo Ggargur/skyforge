@@ -38,9 +38,17 @@ fn progression_check_refuses_what_restore_would_clamp() {
     assert!(with(&|p| p.xp = -0.5).is_err());
     assert!(with(&|p| p.perk_points = MAX_PERK_POINTS + 1).is_err());
     assert!(with(&|p| p.perk_points = MAX_PERK_POINTS).is_ok());
-    assert!(with(&|p| drop(p.locks.zones.insert(id(3), 0))).is_err());
     assert!(
-        with(&|p| drop(p.locks.references.insert(id(3), MAX_LEVEL + 1))).is_err(),
+        with(&|p| {
+            p.locks.zones.insert(id(3), 0);
+        })
+        .is_err()
+    );
+    assert!(
+        with(&|p| {
+            p.locks.references.insert(id(3), MAX_LEVEL + 1);
+        })
+        .is_err(),
         "a kept level past the last"
     );
     let many = LevelLocks {
