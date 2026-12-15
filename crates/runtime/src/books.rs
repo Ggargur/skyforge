@@ -159,13 +159,10 @@ impl State {
             return None;
         }
         let level = (level.floor() + 1.0).min(MAX_SKILL);
-        self.av_set_base(actor, name, level);
-        let up = SkillUp {
-            skill: name.to_string(),
-            level: level as u32,
-        };
-        self.push_skill_up(up.clone());
-        Some(up)
+        if self.raise_skill_to(actor, name, level) == 0 {
+            return None;
+        }
+        self.barter.skill_ups.back().cloned()
     }
 }
 

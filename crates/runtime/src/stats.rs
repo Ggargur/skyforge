@@ -12,6 +12,10 @@
 //! Killed", "Daedra Killed", "Automatons Killed", "People Killed",
 //! "Animals Killed", "Creatures Killed".
 //!
+//! The player's progression counts too ([`crate::progression`]): each
+//! level a skill of the player's goes up adds one to
+//! [`SKILL_INCREASES`], each level-up one to [`LEVEL_INCREASES`].
+//!
 //! TODO(unverified): the order the keywords are tried in (a draugr is
 //! both `ActorTypeUndead` and `ActorTypeNPC`; here it is undead), and
 //! that kills by the player's followers or summons do not count.
@@ -32,6 +36,11 @@ pub const KILL_STATS: [(&str, &str); 6] = [
     ("ActorTypeAnimal", "Animals Killed"),
     ("ActorTypeCreature", "Creatures Killed"),
 ];
+
+/// The stat each skill level the player gains adds to.
+pub const SKILL_INCREASES: &str = "Skill Increases";
+/// The stat each level-up of the player's adds to.
+pub const LEVEL_INCREASES: &str = "Level Increases";
 
 /// Most stats kept: a script can name any.
 pub const MAX_STATS: usize = 512;

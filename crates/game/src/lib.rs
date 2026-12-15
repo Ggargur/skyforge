@@ -34,6 +34,7 @@ pub mod pick;
 pub mod player;
 pub mod player_body;
 pub mod player_graph;
+pub mod progression_menus;
 pub mod root_motion;
 pub mod routes;
 pub mod saves;

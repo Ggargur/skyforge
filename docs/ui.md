@@ -161,9 +161,27 @@ to the bench's frame or filled the lists. One shim was needed. The title
 text field, and the movie never sets its text (the original's engine
 does), so the host writes it to `MenuName.textField.text`.
 
+## Skills and level-up menus
+
+`statsmenu.swf` (`sky_ui::stats_menu`) and `levelupmenu.swf`
+(`sky_ui::level_up_menu`) run under Ruffle as they are. The game fills the
+skills menu through its `GameDelegate` callbacks (`SetStatsMode`,
+`SetPlayerInfo`, `UpdateSkillList` over the static `SkillStatsA`,
+`SetDirection`, `SetDescriptionCard`) and the perk names through
+`PerkNamesA` and `UpdatePerkText`, called each frame. The constellation is
+drawn into the movie with the drawing API. The level-up menu's buttons
+call `addHealth`, `addMagicka` or `addStamina`; the arrows move the focus
+and Enter presses the focused button. The rules are in
+[Progression](progression.md).
+
+The HUD's skill-increase notification goes through
+`QuestUpdateBaseInstance.ShowNotification` with the skill type and the
+level meter's start and end, as the game sends it.
+
 ## Input routing
 
-An open message box takes the keys it knows and the mouse, then an open book
+An open message box takes the keys it knows and the mouse, then the
+level-up menu, the skills menu, an open book
 (the keys only), the lockpicking menu, the crafting menu, an open item menu,
 then the dialogue menu. Other keys are dropped, and movement and look
 input are reset.

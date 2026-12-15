@@ -166,6 +166,9 @@ pub struct Effect<'a> {
     pub casting: u32,
     pub delivery: u32,
     pub second: (i32, f32),
+    /// The skill usage multiplier (0 in most: their spells teach
+    /// nothing).
+    pub skill_usage: f32,
     /// Subrecords put before `DATA` (a `VMAD`), and after it (`CTDA`s).
     pub before: Vec<u8>,
     pub after: Vec<u8>,
@@ -186,6 +189,7 @@ pub fn mgef(e: &Effect<'_>) -> Vec<u8> {
     put(80, e.casting.to_le_bytes());
     put(84, e.delivery.to_le_bytes());
     put(88, e.second.0.to_le_bytes());
+    put(104, e.skill_usage.to_le_bytes());
     let body = [
         sub(b"EDID", &zstr(e.edid)),
         e.before.clone(),
@@ -372,6 +376,9 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
         )),
         mgef(&Effect {
             base_cost: 1.2,
+            // Nonzero, so that the scroll and the staff (which carry it)
+            // teaching nothing is the item kind's doing.
+            skill_usage: 1.0,
             ..damage(
                 FIREBOLT_EFFECT,
                 "FireDamageFFAimed",
@@ -507,6 +514,7 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             )
         }),
         mgef(&Effect {
+            skill_usage: 1.0,
             casting: 2,
             ..plain(
                 WARD_EFFECT,
@@ -518,6 +526,7 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             )
         }),
         mgef(&Effect {
+            skill_usage: 1.0,
             associated: ATRONACH,
             delivery: 4,
             ..plain(

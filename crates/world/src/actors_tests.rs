@@ -375,19 +375,42 @@ fn leveled_pick_levels() {
     };
     // Nothing at or below the pick level: the lowest level is used.
     let high = list(0, vec![(10, id(1)), (5, id(2)), (20, id(3))]);
-    assert_eq!(pick_leveled(&high, 3), Some(id(2)));
+    assert_eq!(pick_leveled(&high, 3, 1), Some(id(2)));
     // Only the highest qualifying level, unless "from all levels".
     let mixed = list(0, vec![(0, id(1)), (1, id(2))]);
     for s in 0..16 {
-        assert_eq!(pick_leveled(&mixed, s), Some(id(2)));
+        assert_eq!(pick_leveled(&mixed, s, 1), Some(id(2)));
     }
     let all = list(
         sky_records::lists::LVL_FROM_ALL_LEVELS,
         vec![(0, id(1)), (1, id(2))],
     );
-    let picks: HashSet<_> = (0..32).filter_map(|s| pick_leveled(&all, s)).collect();
+    let picks: HashSet<_> = (0..32).filter_map(|s| pick_leveled(&all, s, 1)).collect();
     assert_eq!(picks.len(), 2);
-    assert_eq!(pick_leveled(&list(0, Vec::new()), 1), None);
+    assert_eq!(pick_leveled(&list(0, Vec::new()), 1, 1), None);
+}
+
+#[test]
+fn leveled_picks_follow_the_level() {
+    let list = |flags, entries: Vec<(u16, GlobalFormId)>| LeveledInfo {
+        flags,
+        chance_none: 0,
+        entries,
+    };
+    // A bandit list: level 1, 5 and 9 entries.
+    let bandits = list(0, vec![(1, id(1)), (5, id(2)), (9, id(3)), (14, id(4))]);
+    for s in 0..16 {
+        assert_eq!(pick_leveled(&bandits, s, 1), Some(id(1)));
+        assert_eq!(pick_leveled(&bandits, s, 7), Some(id(2)));
+        assert_eq!(pick_leveled(&bandits, s, 10), Some(id(3)));
+        assert_eq!(pick_leveled(&bandits, s, 50), Some(id(4)));
+    }
+    let all = list(
+        sky_records::lists::LVL_FROM_ALL_LEVELS,
+        bandits.entries.clone(),
+    );
+    let picks: HashSet<_> = (0..64).filter_map(|s| pick_leveled(&all, s, 10)).collect();
+    assert_eq!(picks, HashSet::from([id(1), id(2), id(3)]));
 }
 
 #[test]

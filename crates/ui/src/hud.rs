@@ -22,6 +22,8 @@ use std::time::Duration;
 use crate::menu::{Menu, Value};
 
 const ROOT: &str = "_root.HUDMovieBaseInstance";
+/// `QuestNotification.SKILL_LEVEL_UPDATE`.
+const SKILL_LEVEL_UPDATE: f64 = 1.0;
 
 /// How long the movie's opening animation runs.
 const STARTUP: Duration = Duration::from_millis(2500);
@@ -225,6 +227,30 @@ impl Hud {
     /// A `Debug.Notification` line (top left, fades out on its own).
     pub fn notify(&mut self, text: &str) {
         self.call("ShowMessage", &[Value::String(text.to_string())]);
+    }
+
+    /// The "Skill increased" notification at the top of the screen, as
+    /// the game shows it: `QuestUpdateBaseInstance.ShowNotification` with
+    /// the skill-level type (1), the player's `level` and the level
+    /// meter moving from `start` to `end` (fractions of the level; past 1
+    /// the movie shows "Level up" and the next level, and plays its
+    /// sound).
+    pub fn skill_increased(&mut self, text: &str, level: u16, start: f32, end: f32) {
+        let n = |v: f32| Value::Number(if v.is_finite() { f64::from(v) } else { 0.0 });
+        self.call(
+            "QuestUpdateBaseInstance.ShowNotification",
+            &[
+                Value::String(text.to_string()),
+                Value::String(String::new()),
+                Value::String(String::new()),
+                Value::Number(0.0),
+                Value::Number(SKILL_LEVEL_UPDATE),
+                Value::Number(f64::from(level)),
+                n(start),
+                n(end),
+                Value::String(String::new()),
+            ],
+        );
     }
 }
 

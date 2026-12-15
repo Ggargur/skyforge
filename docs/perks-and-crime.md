@@ -20,7 +20,8 @@ is marked `TODO(unverified)` in the code and listed at the end of this page.
 | `--act <FRAME>:sneak` | Press the sneak key at a frame |
 | `--act <FRAME>:behind` | Put the player `--meet-distance` behind the nearest armed actor |
 
-There is no perk menu and no stealth eye yet. The log says `stealth: hidden`
+Perks are taken in the skills menu ([Progression](progression.md)). There
+is no stealth eye yet. The log says `stealth: hidden`
 or `stealth: detected` while the player sneaks, and `crime:` lines for
 bounties, arrests and jail. A sneak attack shows "Sneak attack for 6.0X
 damage" on the HUD.
@@ -259,7 +260,6 @@ The first two run in a synthetic world. The others need `SKYRIM_DATA`.
 
 ## Not done
 
-- The perk menu and levelling up. `--perk` gives perks.
 - The stealth eye on the HUD. The engine has the value
   (`Combat::stealth_meter`).
 - Jail time, the loss of skill progress and the taking of the player's
