@@ -81,6 +81,8 @@ use crate::state::State;
 pub const MAX_REQUESTS: usize = 16;
 /// Chests whose fill time is kept, at most.
 pub const MAX_RESTOCKS: usize = 4096;
+/// Skills whose experience a save keeps, at most.
+pub const MAX_SKILLS: usize = 64;
 pub use crate::progression::{MAX_SKILL, MAX_SKILL_UPS, SkillUp};
 /// Speech's actor value name.
 pub const SPEECH: &str = "speechcraft";
@@ -199,6 +201,52 @@ pub struct BarterSnapshot {
     pub restocked: Vec<(GlobalFormId, f64)>,
     /// The player's experience towards each skill's next level, by name.
     pub skill_xp: Vec<(String, f32)>,
+}
+
+impl BarterSnapshot {
+    /// Whether a game day a chest was filled on may be saved: a finite,
+    /// non-negative number.
+    pub fn check_day(day: f64) -> Result<(), String> {
+        if !day.is_finite() || day < 0.0 {
+            return Err(format!("a chest restocked on day {day}"));
+        }
+        Ok(())
+    }
+
+    /// Whether experience towards a skill's next level may be saved.
+    pub fn check_xp(xp: f32) -> Result<(), String> {
+        if !xp.is_finite() || xp < 0.0 {
+            return Err(format!("{xp} experience"));
+        }
+        Ok(())
+    }
+
+    /// Whether a save may hold this: what a decoder refuses. Days and
+    /// experience that are not finite non-negative numbers, a chest or a
+    /// skill listed twice (both lists are by chest and by name, in
+    /// order) and more of them than [`MAX_RESTOCKS`] and [`MAX_SKILLS`].
+    /// [`crate::Runtime::restore`] drops what does not pass instead.
+    pub fn check(&self) -> Result<(), String> {
+        for &(_, day) in &self.restocked {
+            Self::check_day(day)?;
+        }
+        if self.restocked.len() > MAX_RESTOCKS {
+            return Err(format!("{} chests", self.restocked.len()));
+        }
+        if self.restocked.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("a chest restocked twice".into());
+        }
+        for (_, xp) in &self.skill_xp {
+            Self::check_xp(*xp)?;
+        }
+        if self.skill_xp.len() > MAX_SKILLS {
+            return Err(format!("{} skills", self.skill_xp.len()));
+        }
+        if self.skill_xp.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("a skill's experience twice".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -532,7 +580,7 @@ impl State {
         self.barter.skill_xp = s
             .skill_xp
             .iter()
-            .filter(|(_, v)| v.is_finite() && *v >= 0.0)
+            .filter(|(_, v)| BarterSnapshot::check_xp(*v).is_ok())
             .take(crate::actor_values::NAMES.len())
             .cloned()
             .collect();

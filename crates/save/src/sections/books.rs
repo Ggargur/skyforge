@@ -1,5 +1,7 @@
 //! The `BOOK` section: books read.
 
+use sky_runtime::books::BooksSnapshot;
+
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
@@ -11,20 +13,14 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     w.records(&s.books.read, |w, &b| w.form(b));
 }
 
-/// Reads `BOOK` into `s` (a save without it has read nothing). Books
-/// whose plugin is gone are dropped; one listed twice, and more than
-/// there can be, are refused.
+/// Reads `BOOK` into `save` (a save without it has read nothing). Books
+/// whose plugin is gone are dropped; what [`BooksSnapshot::check`]
+/// refuses (a book listed twice, more than there can be) is refused.
 pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
-    let s = &mut save.runtime;
-    use sky_runtime::books::{BooksSnapshot, MAX_READ};
     let mut read = r.records_some(|r| r.form())?;
-    if read.len() > MAX_READ {
-        return Err(Error::Corrupt(format!("{} books read", read.len())));
-    }
     read.sort_unstable();
-    if read.windows(2).any(|w| w[0] == w[1]) {
-        return Err(Error::Corrupt("a book read twice".into()));
-    }
-    s.books = BooksSnapshot { read };
+    let books = BooksSnapshot { read };
+    books.check().map_err(Error::Corrupt)?;
+    save.runtime.books = books;
     Ok(())
 }

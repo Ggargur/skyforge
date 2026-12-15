@@ -1,5 +1,8 @@
 //! The `THIF` section: thievery.
 
+use sky_runtime::lockpicking::LockpickSnapshot;
+use sky_runtime::pickpocket::PickpocketSnapshot;
+
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
 use crate::error::{Error, Result};
@@ -17,45 +20,28 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     });
 }
 
-/// Reads `THIF` into `s` (a save without it has a new pick, no lock
+/// Reads `THIF` into `save` (a save without it has a new pick, no lock
 /// picked and no one wary). References whose plugin is gone are
-/// dropped. A health outside 0..=1, a day that is not a finite number,
-/// an entry listed twice, and more than there can be are refused.
+/// dropped. What [`LockpickSnapshot::check`] and
+/// [`PickpocketSnapshot::check`] refuse is refused (a health outside
+/// 0..=1, a day that is not a finite number, an entry listed twice, more
+/// than there can be).
 pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
-    let s = &mut save.runtime;
-    use sky_runtime::lockpicking::{LockpickSnapshot, MAX_PICKED};
-    use sky_runtime::pickpocket::{MAX_CAUGHT, PickpocketSnapshot};
     let health = r.f32()?;
-    if !health.is_finite() || !(0.0..=1.0).contains(&health) {
-        return Err(Error::Corrupt(format!("a lockpick at {health}")));
-    }
     let mut picked = r.records_some(|r| r.form())?;
-    if picked.len() > MAX_PICKED {
-        return Err(Error::Corrupt(format!("{} locks picked", picked.len())));
-    }
     picked.sort_unstable();
-    if picked.windows(2).any(|w| w[0] == w[1]) {
-        return Err(Error::Corrupt("a lock picked twice".into()));
-    }
     let mut caught = r.records_some(|r| {
         let actor = r.form()?;
         let day = r.f64()?;
-        if !day.is_finite() {
-            return Err(Error::Corrupt(format!("caught on day {day}")));
-        }
+        PickpocketSnapshot::check_day(day).map_err(Error::Corrupt)?;
         Ok(actor.map(|a| (a, day)))
     })?;
-    if caught.len() > MAX_CAUGHT {
-        return Err(Error::Corrupt(format!(
-            "{} pickpocket victims",
-            caught.len()
-        )));
-    }
     caught.sort_by_key(|c| c.0);
-    if caught.windows(2).any(|w| w[0].0 == w[1].0) {
-        return Err(Error::Corrupt("a pickpocket victim twice".into()));
-    }
-    s.lockpicking = LockpickSnapshot { health, picked };
-    s.pickpocket = PickpocketSnapshot { caught };
+    let lockpicking = LockpickSnapshot { health, picked };
+    let pickpocket = PickpocketSnapshot { caught };
+    lockpicking.check().map_err(Error::Corrupt)?;
+    pickpocket.check().map_err(Error::Corrupt)?;
+    save.runtime.lockpicking = lockpicking;
+    save.runtime.pickpocket = pickpocket;
     Ok(())
 }
