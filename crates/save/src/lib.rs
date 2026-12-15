@@ -105,6 +105,15 @@
 //! fields at their defaults. State of a new kind goes in a new section
 //! (as actor values went in `AVAL`), so older builds still load the rest.
 //!
+//! # Adding a section
+//!
+//! Each optional section is a file in `sections/` and an entry in its
+//! table (`sections::OPTIONAL`: tag, version, `write` and `read`); the
+//! writer, the reader, [`OPTIONAL_SECTIONS`] and the version check all
+//! come from that table. The state's type, how it is taken and restored
+//! and what a decoder must refuse (`check`) are in `sky-runtime`, in the
+//! feature's own file. See `docs/saves.md`.
+//!
 //! # Untrusted files
 //!
 //! Reading never panics and its memory is bounded: the body is capped
