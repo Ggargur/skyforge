@@ -198,7 +198,10 @@ fn full_save() -> SaveGame {
             source: Some(f(2)),
         }],
         // `STAT`
-        stats: vec![("locations discovered".into(), 4), ("quests completed".into(), 2)],
+        stats: vec![
+            ("locations discovered".into(), 4),
+            ("quests completed".into(), 2),
+        ],
         ..Default::default()
     };
     // `MAGI`
@@ -366,7 +369,12 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 fn the_full_save_is_written_byte_for_byte_as_before() {
     let bytes = sky_save::write_with_plugins(&full_save(), &PLUGINS);
     let (head, body) = parts(&bytes);
-    let got = (head.len(), fingerprint(&head), body.len(), fingerprint(&body));
+    let got = (
+        head.len(),
+        fingerprint(&head),
+        body.len(),
+        fingerprint(&body),
+    );
     assert_eq!(got, GOLDEN, "{got:#x?}");
 }
 
