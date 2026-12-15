@@ -76,9 +76,23 @@ the renderer. `sky-game` is the only place they meet.
 
 | Crate | Role |
 |---|---|
-| `sky-game` | Glue between all of the above: the frame loop, the script host, live AI, combat, doors, saves. Builds `skyforge-viewer` |
+| `sky-game` | Glue between all of the above: the running game (`Session`: the frame order, the script host, live AI, combat, doors, saves), and `skyforge-viewer`, which keeps the window, the GPU and drawing |
 | `sky-optimise` | Offline texture recompression. Builds `skyforge-optimise` |
 | `sky-launcher` | Instances, profiles, mods layered over Data, conflicts, MO2 import. Builds `skyforge-launcher` |
+
+## The running game
+
+`sky_game::session::Session` is the game without the window or the GPU. It
+owns the frame order and every game-state system: the runtime and its
+scripts, the world, physics, live AI, audio, the menus, travel, doors, the
+sky and weather state, and saves. `Session::step(dt, &Input, &mut dyn
+SceneSink, &mut dyn RenderSink)` runs one frame and returns a `FrameView`
+(camera, lighting, fade, prompt) for the caller to draw. The viewer binary
+keeps the window, the `Scene`, the GPU and drawing, and lends the scene to
+the session each frame; a test lends a `RecordingScene` and drives the same
+step (`crates/game/tests/session.rs`). A session exists once a world, a VFS
+and a script host are ready; until then the viewer only waits for the setup
+worker.
 
 ## Rules every system follows
 

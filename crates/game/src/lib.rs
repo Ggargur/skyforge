@@ -39,6 +39,7 @@ pub mod root_motion;
 pub mod routes;
 pub mod saves;
 pub mod scripts;
+pub mod session;
 pub mod setup;
 pub mod sink;
 pub mod sky;

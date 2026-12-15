@@ -56,7 +56,7 @@
 #[global_allocator]
 static HEAP: sky_ui::CountingAlloc = sky_ui::CountingAlloc;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -65,42 +65,26 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use glam::{Mat4, Vec3};
-use sky_ai::GameTime;
-use sky_audio::{Backend, Engine, EngineConfig, Listener};
-use sky_game::adapt::{EYE_HEIGHT, Spawn};
-use sky_game::audio::{AudioFrame, GameAudio, vfs_reader};
-use sky_game::boot::{Booted, GameLog, spawn_boot};
-use sky_game::combat::player_turn::Landed;
-use sky_game::dialogue::{self, Conversation, Step};
-use sky_game::doors::faded;
-use sky_game::exterior::{ExteriorSetup, ExteriorStream, open_worldspace, open_worldspace_from};
+use sky_audio::{Backend, Engine, EngineConfig};
+use sky_game::audio::vfs_reader;
+use sky_game::boot::GameLog;
+use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::keys::{KeyAction, apply_key};
-use sky_game::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
-use sky_game::lod::{LodConfig, LodStream};
-use sky_game::names::Names;
-use sky_game::physics::{Mode, PhysicsData, PhysicsSink, Rig, move_input, vfs_source};
-use sky_game::pick::{CollisionRays, NoCollision};
-use sky_game::player::Act;
-use sky_game::saves::{self, Loaded, Written};
-use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
-use sky_game::setup::CellSetup;
-use sky_game::sink::SceneSink;
-use sky_game::sky::{
-    DEFAULT_TIME_SCALE, Sky, SkyAssets, SkyClock, SkyData, open_sky, read_sky_assets,
+use sky_game::session::{
+    FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig, SmokeHooks,
+    UiConfig, WeatherConfig, torch_light,
 };
+use sky_game::setup::CellSetup;
+use sky_game::sink::{SceneSink, UiTarget};
+use sky_game::sky::{DEFAULT_TIME_SCALE, SkyClock};
 use sky_game::stream::StreamConfig;
-use sky_game::travel::{Arrival, SpaceKey, Travel, TravelConfig, Trip};
-use sky_game::ui::{KeyRoute, KeyRouter, hud_state, ui_messages};
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
-use sky_physics::CollisionWorld;
 use sky_render::{
-    FlyCamera, Gpu, Instance, LightSelector, Lighting, ModelOptions, MoveInput, PointLight,
-    Renderer, Scene, ShadingSpace, parse_instances, plan_frame,
+    FlyCamera, Gpu, Instance, Lighting, ModelOptions, MoveInput, Renderer, Scene, ShadingSpace,
+    parse_instances, plan_frame,
 };
-use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
-use sky_runtime::{DefaultAction, Runtime, Teleport};
-use sky_ui::{DialogueEvent, UiAssets, UiGpu, UiLayer, UiMouse, UiOptions};
+use sky_ui::UiGpu;
 use sky_vfs::Vfs;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
@@ -427,210 +411,8 @@ struct Args {
     #[arg(long, value_parser = sky_game::ui::parse_ui_key_at)]
     ui_key_at: Vec<(u64, sky_ui::UiKey)>,
 }
-
-/// `--give`, `--equip`, `--spell`, `--spell-left`, `--perk` and
-/// `--bounty`.
-struct Gifts {
-    give: Vec<(String, u32)>,
-    equip: Vec<String>,
-    equip_left: Option<String>,
-    /// By hand ([`sky_runtime::magic::HAND_LEFT`] first).
-    spells: [Option<String>; 2],
-    shout: Option<String>,
-    perks: Vec<String>,
-    /// `--global`.
-    globals: Vec<(String, f32)>,
-    bounties: Vec<(String, u32)>,
-    /// `--craft-smoke`.
-    craft: bool,
-}
-
-/// How much of its walking pace the player keeps while sneaking.
-const SNEAK_SPEED: f32 = 0.8;
-
-/// The light of a spell in flight or held, and of a light spell.
-const SPELL_LIGHT: (Vec3, f32) = (Vec3::new(1.0, 0.6, 0.3), 350.0);
-const MAGELIGHT: (Vec3, f32) = (Vec3::new(0.8, 0.9, 1.0), 900.0);
-
 /// Frames whose times `--max-frames` runs report.
 const FRAME_TIMES: usize = 300;
-
-/// Saving and loading (see [`sky_game::saves`]).
-struct Saves {
-    dir: PathBuf,
-    autosave: bool,
-    /// A save being written on a worker.
-    writing: Option<Receiver<Result<Written, String>>>,
-    /// A save being loaded on a worker.
-    loading: Option<Receiver<Result<Loaded, String>>>,
-    /// What may run when (see [`saves::Flow`]).
-    flow: saves::Flow<PendingSave, Loaded>,
-    save_at: Option<u64>,
-    load_at: Option<u64>,
-    /// `--door-at`.
-    door_at: Option<u64>,
-    /// Frames spent showing the references again after a load, and the
-    /// longest script frame among them (logged when done).
-    reshow: Option<(u32, Duration)>,
-}
-
-/// A save captured while another was being written.
-struct PendingSave {
-    save: sky_save::SaveGame,
-    path: PathBuf,
-    snapshot: Duration,
-}
-
-/// The script runtime's side of the viewer.
-struct ScriptState {
-    host: ScriptHost,
-    log: GameLog,
-    /// The runtime starting on a worker thread.
-    boot: Option<Receiver<Result<Booted, String>>>,
-    started: Instant,
-}
-
-impl ScriptState {
-    fn start(&mut self, world: Arc<sky_world::World<'static>>, vfs: Arc<Vfs>) {
-        self.boot = Some(spawn_boot(world, vfs, self.log.clone()));
-    }
-
-    /// Takes the started runtime from the worker, if it is ready.
-    fn poll_boot(&mut self) {
-        let Some(rx) = &self.boot else { return };
-        match rx.try_recv() {
-            Ok(Ok(b)) => {
-                eprintln!(
-                    "scripts: new game started in {:.2?} ({:.2?} after launch): {:?}",
-                    b.elapsed,
-                    self.started.elapsed(),
-                    b.report
-                );
-                self.host.set_runtime(b.runtime);
-            }
-            Ok(Err(e)) => eprintln!("scripts disabled: {e}"),
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => eprintln!("scripts disabled: the startup thread died"),
-        }
-        self.boot = None;
-    }
-}
-
-/// Frames whose game-side time is kept for the exit report.
-const TICK_TIMES: usize = 8192;
-
-/// What the AI cost over the run, for the exit report.
-#[derive(Default)]
-struct AiPerf {
-    frames: u64,
-    total: Duration,
-    worst: Duration,
-    actors: usize,
-    most_actors: usize,
-    paths: usize,
-    moved: usize,
-    visits: usize,
-    away: usize,
-}
-
-impl AiPerf {
-    fn add(&mut self, s: &LiveStats) {
-        self.frames += 1;
-        self.total += s.time;
-        self.worst = self.worst.max(s.time);
-        self.actors = s.tick.actors;
-        self.most_actors = self.most_actors.max(s.tick.actors);
-        self.paths += s.tick.paths;
-        self.moved += s.moved;
-        self.visits += s.visits;
-        self.away = s.away;
-    }
-
-    fn report(&self) -> String {
-        let mean = self.total.as_secs_f64() * 1e3 / self.frames.max(1) as f64;
-        format!(
-            "ai: {} frames, {mean:.3} ms mean, {:.3} ms worst; {} actors at exit ({} most), \
-             {} paths, {} moved to another space, {} visits, {} away",
-            self.frames,
-            self.worst.as_secs_f64() * 1e3,
-            self.actors,
-            self.most_actors,
-            self.paths,
-            self.moved,
-            self.visits,
-            self.away
-        )
-    }
-}
-
-/// A worldspace's climate and weather with its dome models and textures.
-type ReadSky = Arc<(SkyData, SkyAssets)>;
-
-/// A worldspace's sky: its records and assets read on a worker, kept for
-/// every later visit.
-enum SkySlot {
-    Loading(Receiver<Result<Option<ReadSky>, String>>),
-    /// `None`: the worldspace has no climate.
-    Ready(Option<ReadSky>),
-    Failed,
-}
-
-/// The viewer's side of the weather: the state when no runtime keeps it,
-/// and what the place the camera is in allows.
-#[derive(Default)]
-struct WeatherView {
-    /// The weather state without a runtime (`--no-scripts`).
-    state: sky_world::weather_state::WeatherState,
-    /// Worldspace and cell the weather lists below are of.
-    place: Option<(GlobalFormId, i32, i32)>,
-    choices: Vec<sky_world::weather::ClimateWeather>,
-    /// Entered a worldspace: a weather it does not allow goes at once.
-    settle: bool,
-    /// The weather list changed since the last roll.
-    arrived: bool,
-    /// `--weather`, forced when the first sky shows.
-    forced: Option<String>,
-    /// `--weather-to` and `--weather-at`.
-    to: Option<(String, u64)>,
-    /// `--weather-fast`.
-    fast: bool,
-    /// `fWeatherTransAccel`, read once.
-    accel: Option<f32>,
-}
-
-/// Starts reading the sky of `ws` on a worker.
-fn spawn_sky(
-    world: Arc<sky_world::World<'static>>,
-    vfs: Arc<Vfs>,
-    ws: GlobalFormId,
-    weather: Option<String>,
-) -> SkySlot {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let r = open_sky(&world, ws, weather.as_deref())
-            .map(|d| {
-                d.map(|d| {
-                    let assets = read_sky_assets(&d, &vfs);
-                    Arc::new((d, assets))
-                })
-            })
-            .map_err(|e| format!("{e:#}"));
-        let _ = tx.send(r);
-    });
-    SkySlot::Loading(rx)
-}
-
-/// A trip through a load door, for the timing log.
-struct TripLog {
-    pressed: Instant,
-    /// When the destination swapped in, and whether it was prefetched.
-    swapped: Option<(Instant, bool)>,
-    first_frame: bool,
-}
-
-/// The crosshair prompt is picked again at least this often while the
-/// view stands still.
-const PROMPT_REFRESH: Duration = Duration::from_millis(250);
 
 /// How often the game ticks while the window gets no redraws (hidden or
 /// occluded); four of these without a redraw count as hidden.
@@ -638,41 +420,6 @@ const HIDDEN_TICK: Duration = Duration::from_millis(16);
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
-/// Black, as behind the original's interior shells; cells with fog clear to
-/// the far fog colour instead (see [`clear_color`]).
-const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.0,
-    g: 0.0,
-    b: 0.0,
-    a: 1.0,
-};
-/// Behind exteriors until the sky is drawn.
-const EXTERIOR_CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.55,
-    g: 0.65,
-    b: 0.8,
-    a: 1.0,
-};
-
-/// What the default processing of an activation did, for the log.
-fn describe(action: &DefaultAction) -> String {
-    match action {
-        DefaultAction::None => "nothing".into(),
-        DefaultAction::Blocked => "blocked by script".into(),
-        DefaultAction::Locked { level } => {
-            format!("locked ({})", sky_game::names::lock_level_name(*level))
-        }
-        DefaultAction::Opened => "opened".into(),
-        DefaultAction::Closed => "closed".into(),
-        DefaultAction::Teleport(t) => format!("load door to {:?}", t.destination),
-        DefaultAction::Container => "container".into(),
-        DefaultAction::Talk => "talk".into(),
-        DefaultAction::PickUp => "pick up".into(),
-        DefaultAction::Read => "read".into(),
-        DefaultAction::UseFurniture => "furniture (not used yet)".into(),
-        DefaultAction::Harvest => "harvest (not yet)".into(),
-    }
-}
 
 /// `c` darkened by fade level `level`.
 fn faded_color(c: wgpu::Color, level: f32) -> wgpu::Color {
@@ -697,389 +444,7 @@ fn clear_color(l: &Lighting, space: ShadingSpace) -> wgpu::Color {
                 a: 1.0,
             }
         }
-        None => CLEAR,
-    }
-}
-
-struct Gfx {
-    window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    view_format: wgpu::TextureFormat,
-    gpu: Gpu,
-    renderer: Renderer,
-}
-
-struct App {
-    vfs: Option<Arc<Vfs>>,
-    threads: usize,
-    model_options: ModelOptions,
-    space: ShadingSpace,
-    instances: Vec<Instance>,
-    /// Water to hand to the scene when it is created: the interior's plane
-    /// and the style of NIF water meshes.
-    water_plane: Option<sky_render::WaterPlane>,
-    mesh_water: Option<Arc<sky_render::WaterStyle>>,
-    /// The water types water activators name.
-    water_types: Vec<(u64, Arc<sky_render::WaterStyle>)>,
-    draw_nif_water: bool,
-    /// Cell being assembled on a worker thread; the window opens first.
-    pending: Option<Receiver<Result<CellSetup>>>,
-    lighting: Lighting,
-    /// Stable choice of the 16 evaluated point lights.
-    selector: LightSelector,
-    /// Set when `--cell` supplies a spawn point.
-    spawn: Option<Spawn>,
-    started: Instant,
-    scripts: Option<ScriptState>,
-    /// The game clock (the sky's while in a worldspace with one).
-    clock: SkyClock,
-    /// Emittance sources of the placed references, resolved.
-    emitters: sky_game::emittance::Emitters,
-    /// Seconds of frame time so far: drives actor animation.
-    anim_clock: f64,
-    /// When the activate key was pressed, until handled.
-    activate: Option<Instant>,
-    /// What the fight keys (and `--act`) asked for, until handled.
-    acts: Vec<Act>,
-    /// `--act`, by frame.
-    act_script: Vec<(u64, Act)>,
-    /// `--meet-distance`.
-    meet_distance: f32,
-    /// `--meet-ref`.
-    meet_ref: Option<GlobalFormId>,
-    /// `--give` and `--equip`, until the scripts run.
-    gifts: Option<Gifts>,
-    /// The player's fight between frames: trespass, alarms and arrests,
-    /// its death, its weapons out ([`sky_game::combat::player_turn`]).
-    turn: sky_game::combat::player_turn::PlayerTurn,
-    /// What the HUD says of bounties (the game settings' texts, read with
-    /// the string tables).
-    crime_texts: sky_game::crime::CrimeTexts,
-    /// Bounty notices raised before the string tables were read.
-    held_notices: sky_game::crime::HeldNotices,
-    /// The player sneaks (as the fight has it).
-    sneaking: bool,
-    /// Lights of spells this frame.
-    spell_lights: Vec<PointLight>,
-    /// The impacts blows resolve to, read on first use.
-    impacts: Option<sky_game::impacts::Impacts>,
-    /// The sprays and blood the blows left.
-    hit_effects: sky_game::hit_effects::HitEffects,
-    /// `--difficulty`.
-    difficulty: sky_game::combat::Difficulty,
-    /// The wait after the death is over: load the last save this frame.
-    reload_after_death: bool,
-    total_frames: u64,
-    max_frames: Option<u64>,
-    /// Milliseconds between the last redraws.
-    frame_times: VecDeque<f32>,
-    /// Milliseconds the last frames took to draw (`--no-vsync` only).
-    render_times: VecDeque<f32>,
-    /// `--no-vsync` off.
-    vsync: bool,
-    /// `--grass-fade-distance`.
-    grass_fade: f32,
-    /// `--look`, radians applied when the worldspace opens.
-    look: Option<(f32, f32)>,
-    /// `--pos`, the camera position applied when the worldspace opens.
-    start_pos: Option<Vec3>,
-    first_frame: bool,
-    all_resident: bool,
-    cell: Option<String>,
-    /// Worldspace being opened on a worker thread.
-    pending_exterior: Option<Receiver<Result<ExteriorSetup>>>,
-    /// The space the camera is in and the load doors out of it.
-    travel: Option<Travel>,
-    world: Option<Arc<sky_world::World<'static>>>,
-    stream_config: StreamConfig,
-    water_options: WaterOptions,
-    prefetch: bool,
-    /// `--weather` for the starting worldspace's sky.
-    weather: Option<String>,
-    /// The current worldspace's climate and weather.
-    sky: Option<Sky>,
-    /// Its assets, uploaded on the first frame after it is set.
-    sky_assets: Option<ReadSky>,
-    sky_loaded: bool,
-    /// Worldspace of `sky`.
-    sky_ws: Option<GlobalFormId>,
-    /// Weather: what is shown and where it is going.
-    weather_view: WeatherView,
-    /// Skies by worldspace.
-    skies: HashMap<GlobalFormId, SkySlot>,
-    /// Display names, read on a worker.
-    names: Option<Names>,
-    pending_names: Option<Receiver<(Names, Vec<String>)>>,
-    /// The crosshair's activate prompt.
-    prompt: Option<String>,
-    /// The view the prompt was picked for, and when.
-    prompt_view: Option<(Vec3, f32, f32, Instant)>,
-    /// A load door to go through this frame.
-    teleport: Option<(Teleport, Instant)>,
-    trip: Option<TripLog>,
-    grid_logged: bool,
-    clear: wgpu::Color,
-    gfx: Option<Gfx>,
-    scene: Option<Scene>,
-    placeholder: Scene,
-    camera: FlyCamera,
-    /// Collision layers and movement values, from the setup.
-    physics: Option<PhysicsData>,
-    /// Whether the actors' AI runs (scripts on and no `--no-ai`).
-    ai_on: bool,
-    ai: Option<LiveAi>,
-    ai_perf: AiPerf,
-    /// Wall time of each frame's game side (player, travel, scripts, AI).
-    /// The last [`TICK_TIMES`] frames' game-side time.
-    tick_times: VecDeque<Duration>,
-    /// Held actors shown on the host's timeout, so far.
-    held_timeouts: usize,
-    /// The collision world and the walking player (cells and worldspaces).
-    rig: Option<Rig>,
-    /// Start flying (`--fly`).
-    start_flying: bool,
-    /// Space pressed while walking, until the next physics frame.
-    jump: bool,
-    framed: bool,
-    input: MoveInput,
-    looking: bool,
-    /// Which keys the menus have, until released.
-    keys: KeyRouter,
-    torch: bool,
-    last: Instant,
-    /// When the window last got a `RedrawRequested`.
-    last_redraw: Instant,
-    title_at: Instant,
-    frames: u32,
-    failures_logged: usize,
-    failures_logged_cells: usize,
-    /// [`Travel::failure_count`] already logged.
-    travel_failures_logged: usize,
-    /// Distant LOD (off with `--no-lod`).
-    lod: LodView,
-    /// Sound: ambience, music, footsteps and the scripts' sounds.
-    audio: Option<GameAudio<Engine>>,
-    audio_backend: Backend,
-    /// The player's footfalls while it has no graph to raise them.
-    strides: sky_game::audio::strides::Strides,
-    /// Third person (F): the camera looks at the player's body.
-    third_person: bool,
-    /// Walking instead of running (Caps Lock).
-    walk_toggle: bool,
-    /// The player's body and its graph.
-    player_body: PlayerBodyView,
-    saves: Saves,
-    /// The menus over the frame; none until the VFS is known, or with
-    /// `--no-ui` or after they failed to load.
-    ui: Option<UiLayer>,
-    ui_on: bool,
-    ui_options: UiOptions,
-    /// The game's `Data` directory (the base game's menus are read from
-    /// its `Skyrim - Interface.bsa`).
-    data_dir: PathBuf,
-    /// `--ui-message`, shown once the menus are up.
-    ui_message: Option<String>,
-    /// The conversation the player is in.
-    talk: Option<Talk>,
-    /// `--talk-to` and `--talk-topic`, until done.
-    talk_to: Option<GlobalFormId>,
-    talk_topic: Option<usize>,
-    /// The actor the player activated this frame, to talk to.
-    talk_request: Option<GlobalFormId>,
-    /// The player's items: pickups, the item menus, carry weight.
-    items: sky_game::item_menus::ItemsView,
-    /// What the player activated this frame that is an item, a
-    /// container or a body.
-    item_activation: Option<(GlobalFormId, DefaultAction)>,
-    /// I was pressed: the inventory menu opens.
-    inventory_request: bool,
-    /// The skills and level-up menus.
-    progression: sky_game::progression_menus::ProgressionMenus,
-    /// K was pressed: the skills menu opens.
-    skills_request: bool,
-    /// `--skills-at`, until done.
-    skills_at: Option<u64>,
-    /// `--player-xp` and `--player-level`, until given.
-    start_progression: Option<(Option<u16>, Option<f32>)>,
-    /// `--inventory-at` and `--open-container`, until done.
-    inventory_at: Option<u64>,
-    /// Keys the smoke run presses in the menus: frame, key, down.
-    ui_keys_at: Vec<(u64, sky_ui::UiKey, bool)>,
-    open_container: Option<GlobalFormId>,
-    /// `--barter-with`, until done.
-    barter_with: Option<GlobalFormId>,
-    /// A locked door or container the player activated (or
-    /// `--lockpick`): its key opens it, or the lockpicking menu.
-    lock_activation: Option<GlobalFormId>,
-    /// The lock being picked ([`sky_game::lockpicking`]).
-    lockpicking: Option<sky_game::lockpicking::Lockpicking>,
-    /// A workbench the player activated (or `--craft`): its crafting
-    /// menu opens.
-    bench_activation: Option<GlobalFormId>,
-    /// The bench whose crafting menu is open
-    /// ([`sky_game::crafting_menu`]).
-    crafting: Option<sky_game::crafting_menu::CraftingSession>,
-    /// The crafting menu's texts, read once.
-    craft_texts: Option<sky_game::crafting_menu::MenuTexts>,
-    /// `--craft`: the player is put at the bench when its menu opens.
-    craft_flag: bool,
-    /// Lockpicking's texts and the lock's and pick's models, read once.
-    lock_texts: Option<sky_game::lockpicking::LockTexts>,
-    lock_models: Option<(String, String)>,
-    /// `--read`: a book to read once the menus are up.
-    read_request: Option<GlobalFormId>,
-    /// The book being read ([`sky_game::books`]).
-    reading: Option<sky_game::books::Reading>,
-    /// Reading's texts and the papers (a book's, a note's), read once.
-    book_texts: Option<sky_game::books::BookTexts>,
-    book_paper: [Option<Option<sky_game::books::Rgba>>; 2],
-    /// A living actor the player activated sneaking (or `--pickpocket`):
-    /// its pockets open.
-    pickpocket_request: Option<GlobalFormId>,
-    /// The generator that places sweet spots.
-    lock_random: u64,
-    /// The game's language (`sLanguage` of `--ini`; `ENGLISH` without):
-    /// its strings and interface translations are used.
-    language: String,
-    /// The mouse cursor in window pixels.
-    cursor: (f64, f64),
-    /// `--screenshot-at` and `--screenshot`.
-    screenshot: Option<(Vec<u64>, PathBuf)>,
-    error: Option<anyhow::Error>,
-}
-
-/// A conversation and what the menu shows of it.
-struct Talk {
-    conversation: Conversation,
-    /// The topics listed, in the menu's order.
-    choices: Vec<sky_runtime::TopicChoice>,
-    /// The voice of the line being said.
-    voice: Option<sky_audio::VoiceId>,
-}
-
-/// The player's actor base (`Player`, `NPC_`).
-const PLAYER_BASE: u32 = sky_game::player_body::PLAYER_BASE;
-
-/// The player's body ([`sky_game::player_body`]): its graph's project
-/// being read, and the gear the body in the scene was made with.
-#[derive(Default)]
-struct PlayerBodyView {
-    loading: Option<Receiver<Option<Arc<sky_hkx::graph::Project>>>>,
-    tried: bool,
-    shown: Option<Option<sky_game::combat::Gear>>,
-    scale: f32,
-    last_feet: Option<Vec3>,
-}
-
-/// What is under `feet` for a footstep's sound: the landscape, or a
-/// placed object's Havok material.
-fn ground_under(world: &sky_physics::CollisionWorld, feet: Vec3) -> sky_game::audio::Ground {
-    use sky_game::audio::Ground;
-    match world.ground_hit_below(feet + Vec3::Z * 40.0, 120.0) {
-        Some(h) => match (h.surface, h.material) {
-            (sky_physics::HitSurface::Terrain(_), _) => Ground::Land,
-            (_, Some(m)) => Ground::Havok(m),
-            _ => Ground::Unknown,
-        },
-        None => Ground::Unknown,
-    }
-}
-
-/// Height of a speaker's mouth over its feet, for where its voice comes
-/// from (the head node's own position is not used yet).
-const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
-
-/// The sound, spray and blood of each blow that landed: its impact
-/// (`sky_game::impacts`) from what struck and what was struck, placed at
-/// the wound (`sky_game::hit_effects`). Blood lands on the ground past the
-/// target and on a wall behind it; none for a blocked blow or one on an
-/// actor that does not bleed.
-fn blow_effects(
-    blows: &[Landed],
-    rt: &Runtime,
-    impacts: &mut sky_game::impacts::Impacts,
-    fx: &mut sky_game::hit_effects::HitEffects,
-    vfs: Option<&Vfs>,
-    collision: Option<&CollisionWorld>,
-    mut audio: Option<&mut GameAudio<Engine>>,
-) {
-    use sky_game::combat::BlowKind;
-    use sky_game::hit_effects::{BLOOD_REACH, HitSpot, WALL_REACH, wound};
-    use sky_game::impacts::Striker;
-    for &Landed { blow: b, from, to } in blows {
-        if matches!(b.outcome, sky_runtime::actor_values::HitOutcome::Ignored) {
-            continue;
-        }
-        let striker = match (b.kind, b.source) {
-            (BlowKind::Melee | BlowKind::Shot, Some(w)) => Striker::Weapon(w),
-            (BlowKind::Melee, None) => Striker::Unarmed,
-            (BlowKind::Bash, Some(w)) => Striker::Bash(w),
-            _ => continue,
-        };
-        let (Some(from), Some(to)) = (from, to) else {
-            continue;
-        };
-        let Some(impact) = impacts.blow(
-            striker,
-            rt.actor_race(b.attacker),
-            rt.actor_race(b.target),
-            b.blocked_with,
-        ) else {
-            continue;
-        };
-        let (at_wound, out) = wound(from, to);
-        if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
-            a.play_at(sound, at_wound);
-        }
-        let spray = match (&impact.model, vfs) {
-            (Some(m), Some(v)) => {
-                let addons = impacts.addons();
-                fx.spray_of(m, &addons, |p| v.read(p).ok().map(|b| b.into_owned()))
-            }
-            _ => Arc::from([]),
-        };
-        let decal = impact
-            .decal
-            .as_ref()
-            .filter(|_| !b.blocked && rt.bleeds(b.target))
-            .map(|d| {
-                (
-                    Arc::<str>::from(sky_render::decal::decal_key(
-                        &d.diffuse,
-                        d.normal.as_deref(),
-                    )),
-                    d.data,
-                )
-            });
-        let mut surfaces = Vec::new();
-        if decal.is_some()
-            && let Some(c) = collision
-        {
-            // Through the target, the way the blow went.
-            let past = at_wound - out * (2.0 * sky_game::hit_effects::WOUND_DEPTH + BLOOD_REACH);
-            if let Some(g) = c.ground_hit_below(past, 2.0 * sky_game::hit_effects::WOUND_HEIGHT) {
-                surfaces.push((Vec3::new(past.x, past.y, g.z), Vec3::Z));
-            }
-            if let Some(t) = c.world_ray(past, -out, WALL_REACH) {
-                surfaces.push((past - out * t, out));
-            }
-        }
-        if b.attacker == rt.player() || b.target == rt.player() {
-            eprintln!(
-                "impact: {} ({} spray systems, {} blood decals)",
-                impact.edid,
-                spray.len(),
-                if decal.is_some() { surfaces.len() } else { 0 }
-            );
-        }
-        fx.spawn(&HitSpot {
-            at: at_wound,
-            normal: out,
-            spray,
-            decal,
-            surfaces,
-        });
+        None => sky_game::session::CLEAR,
     }
 }
 
@@ -1094,17 +459,144 @@ fn parse_hex(s: &str) -> Result<u32, String> {
     u32::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
 }
 
-/// The viewer's distant LOD: the stream of the worldspace the camera is
-/// in (kept across worldspaces drawing the same LOD, e.g. `Tamriel` and
-/// `WhiterunWorld`), none in interiors.
-struct LodView {
-    on: bool,
-    stream: Option<LodStream>,
-    /// The worldspace the stream was picked for.
-    space: Option<GlobalFormId>,
-    /// When the stream was opened or last moved, until it settled.
-    since: Option<Instant>,
+/// A reference given on the command line: load-order byte first.
+fn form_id(id: u32) -> GlobalFormId {
+    GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    view_format: wgpu::TextureFormat,
+    gpu: Gpu,
+    renderer: Renderer,
+}
+
+/// A cell or worldspace being assembled on a worker thread, and what its
+/// session starts with; the window opens first.
+struct Booting {
+    cell: Option<Receiver<Result<CellSetup>>>,
+    exterior: Option<Receiver<Result<ExteriorSetup>>>,
+    config: Option<Box<SessionConfig<Engine>>>,
+}
+
+impl Booting {
+    /// Takes the finished setup from its worker, if any, and starts the
+    /// session over it.
+    fn poll(&mut self) -> Result<Option<Session<Engine>>> {
+        let config = &mut self.config;
+        if let Some(rx) = &self.cell {
+            let setup = match rx.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(_) => Err(anyhow::anyhow!("cell loader thread died")),
+            };
+            self.cell = None;
+            let config = config.take().context("session already started")?;
+            return Ok(Some(Session::interior(setup?, *config)));
+        }
+        if let Some(rx) = &self.exterior {
+            let setup = match rx.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(_) => Err(anyhow::anyhow!("worldspace loader thread died")),
+            };
+            self.exterior = None;
+            let config = config.take().context("session already started")?;
+            return Ok(Some(Session::exterior(setup?, *config)));
+        }
+        Ok(None)
+    }
+}
+
+/// `--mesh` and `--instances`: meshes shown with a fly camera, no world,
+/// no scripts.
+struct MeshView {
+    vfs: Arc<Vfs>,
+    instances: Vec<Instance>,
+    camera: FlyCamera,
+    input: MoveInput,
+    looking: bool,
+    torch: bool,
+    framed: bool,
+}
+
+impl MeshView {
+    fn step(&mut self, dt: f32, input: &Input, quit: &mut bool) {
+        for p in &input.pointer {
+            match *p {
+                Pointer::Button {
+                    button: PointerButton::Left | PointerButton::Right,
+                    pressed,
+                } => self.looking = pressed,
+                Pointer::Motion { dx, dy } if self.looking => {
+                    self.camera.rotate(dx, dy, 0.003);
+                }
+                _ => {}
+            }
+        }
+        for k in &input.keys {
+            match apply_key(&mut self.input, k.code, k.pressed, k.repeat, false) {
+                KeyAction::ToggleTorch => self.torch = !self.torch,
+                KeyAction::Exit => *quit = true,
+                _ => {}
+            }
+        }
+        self.camera.update(&self.input, dt);
+    }
+
+    fn view(&self, dt: f32, quit: bool) -> FrameView {
+        let mut v = FrameView::empty();
+        v.dt = dt;
+        v.camera = self.camera;
+        v.eye = self.camera.position;
+        if self.torch {
+            v.lighting.points.push(torch_light(self.camera.position));
+        }
+        v.quit = quit;
+        v
+    }
+}
+
+/// What the viewer shows.
+enum Game {
+    Booting(Booting),
+    Playing(Box<Session<Engine>>),
+    Meshes(MeshView),
+}
+
+struct App {
+    game: Game,
+    threads: usize,
+    model_options: ModelOptions,
+    space: ShadingSpace,
+    started: Instant,
+    gfx: Option<Gfx>,
+    scene: Option<Scene>,
+    placeholder: Scene,
+    /// What the player did since the last frame.
+    input: Input,
+    total_frames: u64,
+    max_frames: Option<u64>,
+    /// Milliseconds between the last redraws.
+    frame_times: VecDeque<f32>,
+    /// Milliseconds the last frames took to draw (`--no-vsync` only).
+    render_times: VecDeque<f32>,
+    /// `--no-vsync` off.
+    vsync: bool,
+    /// `--grass-fade-distance`.
+    grass_fade: f32,
+    first_frame: bool,
+    last: Instant,
+    /// When the window last got a `RedrawRequested`.
+    last_redraw: Instant,
+    title_at: Instant,
+    frames: u32,
     failures_logged: usize,
+    /// `--screenshot-at` and `--screenshot`.
+    screenshot: Option<(Vec<u64>, PathBuf)>,
+    error: Option<anyhow::Error>,
 }
 
 impl App {
@@ -1170,1267 +662,24 @@ impl App {
         Ok(())
     }
 
-    /// Takes a finished cell from the worker, if any, and starts streaming.
-    fn poll_setup(&mut self) {
-        let Some(rx) = &self.pending else { return };
-        let mut setup = match rx.try_recv() {
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => {
-                self.error = Some(e);
-                self.pending = None;
-                return;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => {
-                self.error = Some(anyhow::anyhow!("cell loader thread died"));
-                self.pending = None;
-                return;
-            }
-        };
-        self.pending = None;
-        eprintln!(
-            "cell {}: {} instances, {} point lights, {} problem refs, assembled in {:.2?}",
-            setup.edid,
-            setup.instances.len(),
-            setup.lighting.points.len(),
-            setup.problems,
-            setup.elapsed
-        );
-        self.lighting = setup.lighting;
-        self.physics = Some(setup.physics);
-        // `--pos` puts the player elsewhere in the cell (for screenshots).
-        if let Some(p) = self.start_pos {
-            setup.spawn.position = p;
-        }
-        self.camera.position = setup.spawn.position;
-        self.camera.yaw = setup.spawn.yaw;
-        if let Some((yaw, pitch)) = self.look {
-            self.camera.yaw = yaw.to_radians();
-            self.camera.pitch = pitch.to_radians();
-        }
-        self.camera.speed = 400.0;
-        self.spawn = Some(setup.spawn);
-        // The AI reads the actors' behavior graphs through it.
-        self.vfs = Some(Arc::clone(&setup.vfs));
-        // Before the cell loads: the host holds its actors for the AI.
-        self.start_ai(&setup.world, setup.physics);
-        match self.scripts.as_mut() {
-            Some(sc) => {
-                // The host shows the references and the lights.
-                self.lighting.points.clear();
-                sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
-                sc.host.cell_loaded(CellKey::Interior, setup.refs);
-            }
-            None => self.instances = setup.instances,
-        }
-        // The cell is shown above (by the host, or as instances when the
-        // scene is created); travel takes it from here.
-        self.travel = Some(Travel::in_interior(
-            Arc::clone(&setup.world),
-            self.travel_config(),
-            setup.interior,
-        ));
-        self.start_names(&setup.world, &setup.vfs);
-        self.world = Some(setup.world);
-        self.vfs = Some(setup.vfs);
-        self.start_audio();
-        self.ensure_ui();
-        self.water_plane = setup.water;
-        self.mesh_water = setup.mesh_water.filter(|_| self.draw_nif_water);
-        if self.draw_nif_water {
-            self.water_types = setup.water_types;
-        }
-    }
-
-    fn travel_config(&self) -> TravelConfig {
-        TravelConfig {
-            threads: self.threads,
-            stream: self.stream_config,
-            water: self.water_options,
-            scripted: self.scripts.is_some(),
-            prefetch: self.prefetch,
-            ..TravelConfig::default()
-        }
-    }
-
-    /// Reads the plugins' string tables on a worker, and the activation
-    /// reach (`fActivatePickLength`).
-    fn start_names(&mut self, world: &Arc<sky_world::World<'static>>, vfs: &Arc<Vfs>) {
-        let reach = sky_game::pick::activate_reach(world);
-        eprintln!("activate: reach {reach:.0} units (fActivatePickLength)");
-        if let Some(sc) = self.scripts.as_mut() {
-            sc.host.set_activate_reach(reach);
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (world, vfs) = (Arc::clone(world), Arc::clone(vfs));
-        let language = self.language.to_ascii_lowercase();
-        std::thread::spawn(move || {
-            let _ = tx.send(Names::load(&world, &vfs, &language));
-        });
-        self.pending_names = Some(rx);
-    }
-
-    fn poll_names(&mut self) {
-        let Some(rx) = &self.pending_names else {
-            return;
-        };
-        match rx.try_recv() {
-            Ok((names, problems)) => {
-                eprintln!("names: string tables of {} plugins", names.plugins());
-                for p in problems {
-                    eprintln!("names: {p}");
-                }
-                if let Some(world) = &self.world {
-                    self.crime_texts = sky_game::crime::CrimeTexts::read(&names, world);
-                }
-                self.names = Some(names);
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => eprintln!("names: the string table thread died"),
-        }
-        self.pending_names = None;
-    }
-
-    /// Takes finished skies from their workers; the current worldspace's
-    /// becomes the sky once ready.
-    fn poll_skies(&mut self) {
-        for (ws, slot) in &mut self.skies {
-            let SkySlot::Loading(rx) = slot else { continue };
-            *slot = match rx.try_recv() {
-                Ok(Ok(r)) => SkySlot::Ready(r),
-                Ok(Err(e)) => {
-                    eprintln!("sky of {ws:?}: {e}");
-                    SkySlot::Failed
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
-                Err(_) => SkySlot::Failed,
-            };
-        }
-        if self.sky.is_none()
-            && let Some(SpaceKey::Exterior(ws)) = self.travel.as_ref().map(Travel::current)
-        {
-            self.enter_sky(ws);
-        }
-    }
-
-    /// Starts reading the sky of `ws` unless known.
-    fn want_sky(&mut self, ws: GlobalFormId, weather: Option<String>) {
-        if self.skies.contains_key(&ws) {
-            return;
-        }
-        let (Some(world), Some(vfs)) = (&self.world, &self.vfs) else {
-            return;
-        };
-        let slot = spawn_sky(Arc::clone(world), Arc::clone(vfs), ws, weather);
-        self.skies.insert(ws, slot);
-    }
-
-    /// Makes the sky of worldspace `ws` current when it is read; the clock
-    /// carries over.
-    fn enter_sky(&mut self, ws: GlobalFormId) {
-        self.want_sky(ws, None);
-        let Some(SkySlot::Ready(Some(read))) = self.skies.get(&ws) else {
-            return;
-        };
-        let data = &read.0;
-        eprintln!(
-            "sky: climate {}, weather {}, hour {:.2}",
-            data.climate.edid, data.weather.edid, self.clock.hour
-        );
-        self.sky = Some(Sky::new(data.clone(), self.clock));
-        self.sky_assets = Some(Arc::clone(read));
-        self.sky_loaded = false;
-        self.sky_ws = Some(ws);
-        self.weather_view.settle = true;
-    }
-
-    /// Leaves the current sky; the clock goes on without it.
-    fn leave_sky(&mut self) {
-        if let Some(sky) = self.sky.take() {
-            self.clock = sky.clock;
-        }
-        self.sky_assets = None;
-        self.sky_ws = None;
-    }
-
-    /// The camera arrived through a load door: lighting, sky and clear
-    /// colour switch to the destination's (a door within the space only
-    /// moves the camera).
-    fn arrive(&mut self, a: Arrival) {
-        let autosave = self.saves.flow.arrived();
-        self.camera.position = a.spawn.position;
-        self.camera.yaw = a.spawn.yaw;
-        if let Some(rig) = self.rig.as_mut()
-            && rig.mode() == Mode::Walk
-        {
-            rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
-        }
-        // The blood and sprays stay with the space left behind.
-        self.hit_effects.arrived(a.switched);
-        if !a.switched {
-            eprintln!("door: moved within {:?}", a.space);
-            self.trip = None;
-            return;
-        }
-        self.leave_sky();
-        match a.space {
-            SpaceKey::Interior(_) => {
-                self.lighting = a.lighting.unwrap_or_default();
-                self.lighting.points = a.lights;
-                self.clear = CLEAR;
-                self.camera.speed = 400.0;
-            }
-            SpaceKey::Exterior(ws) => {
-                self.lighting = ExteriorStream::default_lighting();
-                self.clear = EXTERIOR_CLEAR;
-                self.camera.speed = 800.0;
-                self.enter_sky(ws);
-            }
-        }
-        self.grid_logged = false;
-        self.failures_logged_cells = 0;
-        eprintln!(
-            "door: arrived in {:?} {:.2?} after E ({})",
-            a.space,
-            a.elapsed,
-            if a.prefetched { "prefetched" } else { "cold" }
-        );
-        if let Some(t) = &mut self.trip {
-            t.swapped = Some((Instant::now(), a.prefetched));
-        }
-        if autosave && self.saves.autosave {
-            let path = saves::autosave_path(&self.saves.dir);
-            self.save(path, "autosave");
-        }
-    }
-
-    /// Activates the load door nearest the player (`--door-at`).
-    fn nearest_door(&mut self) {
-        let Some(sc) = self.scripts.as_ref() else {
-            eprintln!("door: scripts are off; no doors known");
-            return;
-        };
-        let at = self.camera.position;
-        let Some((id, pos, link)) = sc
-            .host
-            .load_doors()
-            .into_iter()
-            .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
-        else {
-            eprintln!("door: no load door shown");
-            return;
-        };
-        eprintln!(
-            "door: going through {:08x}, {:.0} units away",
-            id.0,
-            pos.distance(at)
-        );
-        let t = sky_runtime::Teleport {
-            door: id,
-            destination: link.door,
-            position: link.position,
-            rotation: link.rotation,
-        };
-        self.teleport = Some((t, Instant::now()));
-        self.go();
-    }
-
-    /// Goes through the load door in `self.teleport`, if any.
-    fn go(&mut self) {
-        let Some((t, pressed)) = self.teleport.take() else {
-            return;
-        };
-        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
-            return;
-        };
-        if travel.is_waiting() {
-            eprintln!("door: still going through another door");
-            return;
-        }
-        let now = Instant::now();
-        // Whether the cell it leads to is a trespass: the door's lock.
-        self.turn.law.entered_by(t.door);
-        self.trip = Some(TripLog {
-            pressed,
-            swapped: None,
-            first_frame: false,
-        });
-        let host = self.scripts.as_mut().map(|s| &mut s.host);
-        let mut sink = PhysicsSink {
-            scene,
-            world: self.rig.as_mut().map(|r| &mut r.world),
-        };
-        match travel.teleport(t, &mut sink, host, now) {
-            Trip::Arrived(a) => self.arrive(*a),
-            Trip::Waiting => eprintln!("door: destination not resident, fading out"),
-            Trip::Nowhere => eprintln!("door: the linked door is in no cell"),
-            Trip::Busy => eprintln!("door: still going through another door"),
-        }
-    }
-
-    /// Takes the opened worldspace from the worker, if any.
-    fn poll_exterior(&mut self) {
-        let Some(rx) = &self.pending_exterior else {
-            return;
-        };
-        let mut setup = match rx.try_recv() {
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => {
-                self.error = Some(e);
-                self.pending_exterior = None;
-                return;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => {
-                self.error = Some(anyhow::anyhow!("worldspace loader thread died"));
-                self.pending_exterior = None;
-                return;
-            }
-        };
-        self.pending_exterior = None;
-        if let Some(p) = self.start_pos {
-            setup.spawn.position = p;
-        }
-        eprintln!(
-            "worldspace {}: opened in {:.2?}, camera at {:?}",
-            setup.edid, setup.elapsed, setup.spawn.position
-        );
-        self.camera.position = setup.spawn.position;
-        self.camera.yaw = setup.spawn.yaw;
-        if let Some((yaw, pitch)) = self.look {
-            self.camera.yaw = yaw.to_radians();
-            self.camera.pitch = pitch.to_radians();
-        }
-        self.camera.speed = 800.0;
-        self.spawn = Some(setup.spawn);
-        self.physics = Some(setup.physics);
-        self.lighting = ExteriorStream::default_lighting();
-        self.clear = EXTERIOR_CLEAR;
-        self.mesh_water = setup.mesh_water.clone().filter(|_| self.draw_nif_water);
-        if self.draw_nif_water {
-            self.water_types = setup.water_types.clone();
-        }
-        self.vfs = Some(Arc::clone(&setup.vfs));
-        self.world = Some(Arc::clone(&setup.world));
-        self.start_audio();
-        self.ensure_ui();
-        self.start_ai(&setup.world, setup.physics);
-        let scripted = self.scripts.is_some();
-        if let Some(sc) = self.scripts.as_mut() {
-            sc.start(Arc::clone(&setup.world), Arc::clone(&setup.vfs));
-        }
-        // The sky is read on a worker and shows once ready.
-        let weather = self.weather.clone();
-        self.want_sky(setup.worldspace, weather);
-        let stream = ExteriorStream::with_refs(
-            Arc::clone(&setup.world),
-            setup.worldspace,
-            self.stream_config,
-            self.threads,
-            scripted,
-        );
-        self.travel = Some(Travel::in_exterior(
-            Arc::clone(&setup.world),
-            self.travel_config(),
-            setup.worldspace,
-            stream,
-            setup.spawn.position,
-        ));
-        self.start_names(&setup.world, &setup.vfs);
-    }
-
-    /// Streams exterior cells around the camera and logs when the grid
-    /// around the start point is fully resident.
-    fn update_travel(&mut self, dt: f32) {
-        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
-            return;
-        };
-        let host = self.scripts.as_mut().map(|s| &mut s.host);
-        let mut sink = PhysicsSink {
-            scene,
-            world: self.rig.as_mut().map(|r| &mut r.world),
-        };
-        let arrival = travel.update(
-            &mut sink,
-            host,
-            self.camera.position,
-            self.camera.forward(),
-            dt,
-            Instant::now(),
-        );
-        let staged: Vec<GlobalFormId> = travel
-            .staged()
-            .into_iter()
-            .filter_map(|(k, _)| match k {
-                SpaceKey::Exterior(ws) => Some(ws),
-                SpaceKey::Interior(_) => None,
-            })
-            .collect();
-        if let Some(a) = arrival {
-            self.arrive(a);
-        }
-        // A worldspace behind a nearby door gets its sky read too.
-        for ws in staged {
-            self.want_sky(ws, None);
-        }
-        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
-            return;
-        };
-        // Spaces that failed to assemble and trips given up.
-        let count = travel.failure_count();
-        if count > self.travel_failures_logged {
-            let failures = travel.failures();
-            let new = (count - self.travel_failures_logged).min(failures.len());
-            for f in &failures[failures.len() - new..] {
-                eprintln!("door: {f}");
-            }
-            self.travel_failures_logged = count;
-        }
-        let Some(ext) = travel.exterior_mut() else {
-            return;
-        };
-        for (g, e) in ext.failures().iter().skip(self.failures_logged_cells) {
-            eprintln!("failed to load cell {g:?}: {e}");
-        }
-        self.failures_logged_cells = ext.failures().len();
-        if let Some(points) = ext.take_lights() {
-            self.lighting.points = points;
-        }
-        let s = scene.stats();
-        if !self.grid_logged
-            && ext.grid_resident(self.camera.position)
-            && scene.terrain_pending() == 0
-            && s.drawn_pending == 0
-        {
-            self.grid_logged = true;
-            let k = self.stream_config.radius * 2 + 1;
-            eprintln!(
-                "time to {k}x{k} grid resident: {:.2?} ({} cells, {} models, {} textures, {} failed)",
-                self.started.elapsed(),
-                ext.cells_loaded(),
-                s.models_resident,
-                s.textures_resident,
-                s.models_failed + s.textures_failed
-            );
-        }
-    }
-
-    /// Streams the distant LOD of the worldspace the camera is in (blocks
-    /// load on workers and swap in whole groups, so nothing pops open),
-    /// hidden under the cells drawn at full detail.
-    fn update_lod(&mut self) {
-        let (Some(travel), Some(scene), Some(world), Some(vfs)) = (
-            self.travel.as_ref(),
-            self.scene.as_mut(),
-            self.world.as_ref(),
-            self.vfs.as_ref(),
-        ) else {
-            return;
-        };
-        let lod = &mut self.lod;
-        let here = match travel.current() {
-            SpaceKey::Exterior(ws) if lod.on => Some(ws),
+    /// The menus, once a session has them.
+    fn ui(&mut self) -> Option<&mut sky_ui::UiLayer> {
+        match &mut self.game {
+            Game::Playing(s) => s.ui_mut(),
             _ => None,
-        };
-        if here != lod.space {
-            lod.space = here;
-            // The same LOD (a child worldspace inheriting its parent's)
-            // keeps the stream and its blocks.
-            let source = here.and_then(|ws| sky_game::lod::source(world, vfs, ws));
-            let same = matches!((&source, &lod.stream), (Some(s), Some(l)) if s.world.eq_ignore_ascii_case(l.world()));
-            if !same {
-                if let Some(mut old) = lod.stream.take() {
-                    old.clear(scene);
-                }
-                if let Some(s) = source {
-                    let cfg = LodConfig {
-                        distances: LodConfig::default()
-                            .distances
-                            .covering(self.stream_config.unload_distance),
-                        ..LodConfig::default()
-                    };
-                    eprintln!("lod: drawing {}'s distant LOD", s.world);
-                    lod.stream = Some(LodStream::new(
-                        Arc::clone(vfs),
-                        &s.world,
-                        s.settings,
-                        s.water,
-                        cfg,
-                        self.threads.clamp(1, 2),
-                    ));
-                    lod.failures_logged = 0;
-                }
-            }
-        }
-        let Some(stream) = lod.stream.as_mut() else {
-            return;
-        };
-        let hidden = travel
-            .exterior()
-            .map(|e| e.lod_hidden_cells())
-            .unwrap_or_default();
-        let before = Instant::now();
-        stream.update(scene, self.camera.position, &hidden);
-        if !stream.settled() {
-            lod.since.get_or_insert(before);
-        } else if let Some(t) = lod.since {
-            lod.since = None;
-            eprintln!(
-                "lod: {} blocks shown, settled in {:.2?}",
-                stream.shown().len(),
-                t.elapsed()
-            );
-        }
-        for (b, e) in stream.failures().iter().skip(lod.failures_logged) {
-            eprintln!("lod: block {b:?}: {e}");
-        }
-        lod.failures_logged = stream.failures().len();
-    }
-
-    fn start_ai(&mut self, world: &Arc<sky_world::World<'static>>, physics: PhysicsData) {
-        if !self.ai_on {
-            return;
-        }
-        let cfg = LiveConfig {
-            capsule: physics.player(),
-            ..LiveConfig::default()
-        };
-        let assets = self
-            .vfs
-            .as_ref()
-            .map(|v| sky_game::live::AiAssets::from_vfs(Arc::clone(v)));
-        match LiveAi::for_world(Arc::clone(world), assets, cfg) {
-            Ok(ai) => {
-                if let Some(sc) = self.scripts.as_mut() {
-                    ai.attach(&mut sc.host);
-                }
-                self.ai = Some(ai);
-            }
-            Err(e) => {
-                eprintln!("ai: worker failed to start ({e}); running without the AI");
-                self.ai_on = false;
-            }
         }
     }
 
-    /// Opens the sound engine once the world is known.
-    fn start_audio(&mut self) {
-        let (None, Some(world), Some(vfs)) = (&self.audio, &self.world, &self.vfs) else {
-            return;
-        };
-        let engine = Engine::new(
-            EngineConfig {
-                backend: self.audio_backend,
-                ..EngineConfig::default()
-            },
-            vfs_reader(Arc::clone(vfs)),
-        );
-        eprintln!(
-            "audio: {:?} backend at {} Hz",
-            engine.backend(),
-            engine.sample_rate()
-        );
-        self.audio = Some(GameAudio::new(engine, Arc::clone(world)));
-    }
-
-    /// One frame of sound, heard from the camera.
-    fn update_audio(&mut self, dt: f32) {
-        let (Some(audio), Some(world), Some(travel)) = (
-            self.audio.as_mut(),
-            self.world.as_ref(),
-            self.travel.as_ref(),
-        ) else {
-            return;
-        };
-        let (cells, here, worldspace) = match (travel.current(), travel.exterior()) {
-            (SpaceKey::Interior(c), _) => (vec![c], Some(c), None),
-            (SpaceKey::Exterior(ws), ext) => {
-                let cells = ext.map_or_else(Vec::new, |e| {
-                    e.loaded_grids()
-                        .into_iter()
-                        .filter_map(|(x, y)| world.exterior_id(ws, x, y))
-                        .collect()
-                });
-                let p = self.camera.position;
-                let grid = (
-                    (p.x / sky_game::stream::CELL_SIZE).floor() as i32,
-                    (p.y / sky_game::stream::CELL_SIZE).floor() as i32,
-                );
-                (cells, world.exterior_id(ws, grid.0, grid.1), Some(ws))
-            }
-        };
-        let mut footsteps = self
-            .ai
-            .as_mut()
-            .map(|a| a.driver.take_footsteps())
-            .unwrap_or_default();
-        let graph = self
-            .ai
-            .as_ref()
-            .is_some_and(|a| a.driver.player_graph().is_some());
-        if let Some(rig) = self.rig.as_ref()
-            && rig.mode() == Mode::Walk
-            && !graph
-        {
-            let p = rig.player();
-            // The player's base: its footstep set comes from its skin and
-            // worn feet.
-            let me = GlobalFormId::new(0, PLAYER_BASE);
-            footsteps.extend(self.strides.update(me, p.feet(), p.grounded(), dt));
-        }
-        // What each foot came down on: a ray into the collision.
-        if let Some(rig) = self.rig.as_ref() {
-            for s in &mut footsteps {
-                s.ground = ground_under(&rig.world, s.feet);
-            }
-        }
-        let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
-        // The weather is heard outdoors only.
-        let weather = self
-            .sky
-            .as_mut()
-            .map(Sky::take_sounds)
-            .filter(|_| worldspace.is_some());
-        audio.update(AudioFrame {
-            listener: Listener {
-                position: self.camera.position.to_array(),
-                forward: self.camera.forward().to_array(),
-                up: [0.0, 0.0, 1.0],
-            },
-            dt,
-            cells: &cells,
-            here,
-            worldspace,
-            footsteps,
-            runtime,
-            weather,
-        });
-    }
-
-    /// The player's own graph and body ([`sky_game::player_graph`],
-    /// [`sky_game::player_body`]): the graph's project is read on a
-    /// worker; once it plays, it follows the player each frame, an
-    /// attack's root motion moves the player, and in third person its
-    /// body is drawn where the player stands.
-    fn update_player_body(&mut self, dt: f32) {
-        use sky_game::player_body::{PLAYER_KEY, PLAYER_REF, hands, player_appearance};
-        use sky_game::player_graph::{PlayerFrame, PlayerGraph};
-        let (Some(ai), Some(world), Some(vfs), Some(rig)) = (
-            self.ai.as_mut(),
-            self.world.as_ref(),
-            self.vfs.as_ref(),
-            self.rig.as_mut(),
-        ) else {
-            return;
-        };
-        let me = GlobalFormId::new(0, PLAYER_REF);
-        let gear = ai.gear_of(me).cloned();
-        if ai.driver.player_graph().is_none() {
-            let body = &mut self.player_body;
-            match body.loading.as_ref().map(Receiver::try_recv) {
-                Some(Ok(Some(project))) => {
-                    eprintln!(
-                        "player: plays {} ({} animations)",
-                        project.character.behavior,
-                        project.character.animations.len()
-                    );
-                    ai.driver.set_player_graph(Some(PlayerGraph::new(project)));
-                    body.loading = None;
-                }
-                Some(Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
-                    eprintln!("player: its behavior project could not be read");
-                    body.loading = None;
-                }
-                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
-                None if !body.tried => {
-                    body.tried = true;
-                    match player_appearance(world, gear.as_ref()).and_then(|a| a.behavior) {
-                        Some(path) => {
-                            let source = sky_game::animation::vfs_projects(Arc::clone(vfs));
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(source(&path));
-                            });
-                            body.loading = Some(rx);
-                        }
-                        None => eprintln!("player: no behavior project in its race"),
-                    }
-                }
-                None => {}
-            }
-        }
-        let walking = rig.mode() == Mode::Walk;
-        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        let yaw = self.camera.yaw;
-        let speed = match self.player_body.last_feet.replace(feet) {
-            Some(l) if dt > 0.0 && walking => (feet - l).truncate().length() / dt,
-            _ => 0.0,
-        };
-        let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
-        let spells = [HAND_RIGHT, HAND_LEFT].map(|h| ai.player_casting(h).is_some());
-        let frame = PlayerFrame {
-            feet,
-            yaw,
-            speed,
-            grounded: rig.player().grounded() || !walking,
-            sprinting: self.input.fast,
-            sneaking: self.sneaking,
-            drawn: self
-                .turn
-                .drawn()
-                .then(|| hands(gear.as_ref(), ranged, spells)),
-            pose: None,
-        };
-        let step = ai
-            .driver
-            .animate_player(&frame, dt, GlobalFormId::new(0, PLAYER_BASE));
-        if step.at.truncate().length_squared() > 1e-6 {
-            let to_world = glam::Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
-            rig.shove(to_world * step.at);
-        }
-        let Some(scene) = self.scene.as_mut() else {
-            return;
-        };
-        let show = self.third_person && walking && ai.driver.player_graph().is_some();
-        if !show {
-            if self.player_body.shown.take().is_some() {
-                scene.retain_instances(|k, _| k != PLAYER_KEY);
-            }
-            return;
-        }
-        let place = |scale: f32| sky_game::ai::actor_matrix(feet, yaw, scale);
-        if self.player_body.shown.as_ref() != Some(&gear) || !scene.has_actor(PLAYER_KEY) {
-            scene.retain_instances(|k, _| k != PLAYER_KEY);
-            if let Some(a) = player_appearance(world, gear.as_ref()) {
-                self.player_body.scale = a.height;
-                scene.add_instances([Instance {
-                    model: PLAYER_KEY.to_owned(),
-                    transform: place(a.height),
-                    actor: Some(Arc::new(sky_game::adapt::actor_recipe(&a))),
-                    emittance: None,
-                    alternate: None,
-                    water: None,
-                }]);
-            }
-            self.player_body.shown = Some(gear.clone());
-        }
-        let mix = ai.driver.player_graph().map(PlayerGraph::mix);
-        scene.set_actor_motion(PLAYER_KEY, place(self.player_body.scale), mix);
-        scene.set_actor_weapon_drawn(PLAYER_KEY, self.turn.drawn().then_some(u8::from(ranged)));
-    }
-
-    /// One frame of the actors' AI: the shown cells' actors move in the
-    /// scene, the runtime follows them.
-    fn update_ai(&mut self, dt: f32) {
-        let (Some(ai), Some(world), Some(travel), Some(scene), Some(sc)) = (
-            self.ai.as_mut(),
-            self.world.as_ref(),
-            self.travel.as_ref(),
-            self.scene.as_mut(),
-            self.scripts.as_mut(),
-        ) else {
-            return;
-        };
-        let here = travel.current();
-        let cells: Vec<(GlobalFormId, CellKey)> = match (here, travel.exterior()) {
-            (SpaceKey::Interior(c), _) => vec![(c, CellKey::Interior)],
-            (SpaceKey::Exterior(ws), Some(ext)) => ext
-                .loaded_grids()
-                .into_iter()
-                .filter_map(|(x, y)| Some((world.exterior_id(ws, x, y)?, CellKey::Grid((x, y)))))
-                .collect(),
-            (SpaceKey::Exterior(_), None) => Vec::new(),
-        };
-        let days = sc.host.game_days().unwrap_or_else(|| {
-            (f64::from(self.clock.hour) + self.clock.game_seconds / 3600.0) / 24.0
-        });
-        let ext = travel.exterior();
-        let ready = |p: Vec3| ext.is_none_or(|e| e.ready_around(p, 0));
-        let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        let forward = self.camera.forward();
-        sky_game::combat::player_turn::aim(
-            &mut ai.driver,
-            self.difficulty,
-            self.camera.position,
-            forward,
-            matches!(here, SpaceKey::Exterior(_)),
-            (days.fract() * 24.0) as f32,
-            self.torch,
-        );
-        let stats = ai.update(LiveFrame {
-            world,
-            host: Some(&mut sc.host),
-            scene,
-            collision: self.rig.as_mut().map(|r| &mut r.world),
-            here: Some(here),
-            cells: &cells,
-            player,
-            view: self.camera.forward(),
-            dt,
-            time: GameTime::from_days_since_start(days),
-            ground_ready: &ready,
-        });
-        self.ai_perf.add(&stats);
-        let script = &mut self.act_script;
-        let frame = self.total_frames;
-        script.retain(|&(at, act)| {
-            if at <= frame {
-                self.acts.push(act);
-            }
-            at > frame
-        });
-        let Some(rt) = sc.host.runtime_mut() else {
-            self.acts.clear();
-            return;
-        };
-        let me = rt.player();
-        if let Some(Gifts {
-            give,
-            equip,
-            equip_left,
-            spells,
-            shout,
-            perks,
-            globals,
-            bounties,
-            craft,
-        }) = self.gifts.take()
-        {
-            for (name, value) in globals {
-                let id = world.ids_with_signature(*b"GLOB").into_iter().find(|&g| {
-                    world
-                        .edid_of(g)
-                        .is_some_and(|e| e.eq_ignore_ascii_case(&name))
-                });
-                match id {
-                    Some(g) if rt.set_global(g, value) => eprintln!("global: {name} = {value}"),
-                    _ => eprintln!("global: no global named {name}"),
-                }
-            }
-            for name in perks {
-                match rt.find_perk(&name) {
-                    Some(perk) => {
-                        let new = rt.add_perk(me, perk);
-                        eprintln!(
-                            "perk: {name} ({:08x}){}",
-                            perk.local_id(),
-                            if new { "" } else { ", had already" }
-                        );
-                    }
-                    None => eprintln!("perk: no perk named {name}"),
-                }
-            }
-            for (name, gold) in bounties {
-                match rt.find_faction(&name) {
-                    Some(f) if rt.mod_crime_gold(f, gold.min(i32::MAX as u32) as i32, true) => {
-                        eprintln!("bounty: {gold} with {name} ({:08x})", f.local_id());
-                    }
-                    _ => eprintln!("bounty: no faction named {name}"),
-                }
-            }
-            for (name, count) in give {
-                match sky_game::player::find_item(world, &name) {
-                    Some(item) => {
-                        let n = rt.add_item(me, item, count);
-                        eprintln!("give: {n} {name} ({:08x})", item.local_id());
-                    }
-                    None => eprintln!("give: no item named {name}"),
-                }
-            }
-            if craft {
-                for line in sky_game::crafting::smoke(world, rt) {
-                    eprintln!("craft: {line}");
-                }
-            }
-            for name in equip {
-                let Some(item) = sky_game::player::find_item(world, &name) else {
-                    eprintln!("equip: no weapon, armor or ammunition named {name}");
-                    continue;
-                };
-                if rt.item_count(me, item) == 0 {
-                    rt.add_item(me, item, 1);
-                }
-                match sky_game::inventory::equip(&**world, rt, me, item) {
-                    Ok(off) => eprintln!("equip: {name} (took off {} other)", off.len()),
-                    Err(e) => eprintln!("equip: {name}: {e}"),
-                }
-            }
-            if let Some(name) = equip_left {
-                match sky_game::player::find_item(world, &name) {
-                    Some(item) => {
-                        let right = rt.hands_of(me)[sky_runtime::magic::HAND_RIGHT];
-                        let need = if right == Some(item) { 2 } else { 1 };
-                        let have = rt.item_count(me, item);
-                        if have < need {
-                            rt.add_item(me, item, need - have);
-                        }
-                        match sky_game::inventory::equip_left(&**world, rt, me, item) {
-                            Ok(off) => {
-                                eprintln!("equip left: {name} (took off {} other)", off.len())
-                            }
-                            Err(e) => eprintln!("equip left: {name}: {e}"),
-                        }
-                    }
-                    None => eprintln!("equip left: no weapon named {name}"),
-                }
-            }
-            ai.sync_player_gear(&**world, rt);
-            for (hand, name) in spells.into_iter().enumerate() {
-                let Some(name) = name else { continue };
-                match rt.find_magic_item(&name) {
-                    Some(item) if ai.equip_player_spell(rt, hand, item.id) => {
-                        eprintln!(
-                            "spell: {name} ({:08x}) in the {} hand, {:.1} magicka{}",
-                            item.id.local_id(),
-                            if hand == HAND_RIGHT { "right" } else { "left" },
-                            rt.spell_cost(me, &item),
-                            if item.concentration() {
-                                " a second"
-                            } else {
-                                ""
-                            },
-                        );
-                    }
-                    _ => eprintln!("spell: no spell named {name}"),
-                }
-            }
-            if let Some(name) = shout {
-                match rt.find_shout(&name) {
-                    Some(def) => {
-                        for w in def.words.iter().filter_map(|w| w.word) {
-                            rt.unlock_word(w);
-                        }
-                        rt.equip_shout(me, def.id);
-                        eprintln!(
-                            "shout: {name} ({:08x}), {} words",
-                            def.id.local_id(),
-                            rt.shout_words(me, def.id)
-                        );
-                    }
-                    None => eprintln!("shout: no shout named {name}"),
-                }
-            }
-        }
-        // The player's turn: its acts, the blows that landed, its death
-        // and the law. What came of it is shown below.
-        let o = {
-            let rig = self.rig.as_ref();
-            let corpses = |id| rig.and_then(|r| r.corpse_at(id));
-            sky_game::combat::player_turn::player_turn(
-                std::mem::take(&mut self.acts),
-                &mut sky_game::combat::player_turn::CombatFrame {
-                    turn: &mut self.turn,
-                    driver: &mut ai.driver,
-                    rt: &mut *rt,
-                    world,
-                    collision: rig.map(|r| &r.world),
-                    corpse_at: &corpses,
-                    dt,
-                    feet: player,
-                    eye: self.camera.position,
-                    forward,
-                    cell: match here {
-                        SpaceKey::Interior(c) => Some(c),
-                        SpaceKey::Exterior(_) => None,
-                    },
-                    meet_ref: self.meet_ref,
-                    meet_distance: self.meet_distance,
-                },
-            )
-        };
-        let rt = &*rt;
-        if let Some(v) = o.knock
-            && let Some(rig) = self.rig.as_mut()
-        {
-            rig.knock(v);
-        }
-        // The lights of spells.
-        self.spell_lights.clear();
-        let light = |position: Vec3, (color, radius): (Vec3, f32)| PointLight {
-            position,
-            color,
-            radius,
-            falloff: 1.0,
-        };
-        for l in &o.spell_lights {
-            let lit = l.light.and_then(|id| ai.spell_art.light(world, id));
-            self.spell_lights
-                .push(light(l.position, lit.unwrap_or(SPELL_LIGHT)));
-        }
-        if o.magelight {
-            self.spell_lights
-                .push(light(self.camera.position + Vec3::Z * 40.0, MAGELIGHT));
-        }
-        if o.halts_input() {
-            self.input = MoveInput::default();
-        }
-        // The blows: their sprays and blood, and the push a killing one
-        // gives its corpse.
-        {
-            let impacts = self
-                .impacts
-                .get_or_insert_with(|| sky_game::impacts::Impacts::new(Arc::clone(world)));
-            blow_effects(
-                &o.landed,
-                rt,
-                impacts,
-                &mut self.hit_effects,
-                self.vfs.as_deref(),
-                self.rig.as_ref().map(|r| &r.world),
-                self.audio.as_mut(),
-            );
-        }
-        if let Some(rig) = self.rig.as_mut() {
-            for &(victim, push) in &o.kill_pushes {
-                rig.push_corpse(victim, push);
-            }
-        }
-        // The sprays fly and fall; the blood stays a while.
-        self.hit_effects.update(dt);
-        for key in self.hit_effects.take_gone() {
-            scene.remove_moving(key);
-        }
-        let right = self.camera.right();
-        let up = right.cross(self.camera.forward());
-        for (key, model, m) in self.hit_effects.draws(right, up) {
-            scene.set_moving(key, &model, m);
-        }
-        // The player's own swings, whose blows landed after those.
-        {
-            let impacts = self
-                .impacts
-                .get_or_insert_with(|| sky_game::impacts::Impacts::new(Arc::clone(world)));
-            blow_effects(
-                &o.swung,
-                rt,
-                impacts,
-                &mut self.hit_effects,
-                self.vfs.as_deref(),
-                self.rig.as_ref().map(|r| &r.world),
-                self.audio.as_mut(),
-            );
-        }
-        self.reload_after_death |= o.reload_after_death;
-        // The acts that are the viewer's own.
-        for act in o.viewer_acts {
-            match act {
-                Act::Torch => self.torch = !self.torch,
-                Act::Walk => {
-                    self.walk_toggle = !self.walk_toggle;
-                    eprintln!("gait: {}", if self.walk_toggle { "walk" } else { "run" });
-                }
-                Act::Forward | Act::Sprint => {
-                    self.input.forward = true;
-                    self.input.fast = act == Act::Sprint;
-                }
-                Act::Stop => {
-                    self.input.forward = false;
-                    self.input.back = false;
-                    self.input.left = false;
-                    self.input.right = false;
-                    self.input.fast = false;
-                }
-                Act::Jump => self.jump = true,
-                Act::View => {
-                    self.third_person = !self.third_person;
-                    eprintln!(
-                        "view: {} person",
-                        if self.third_person { "third" } else { "first" }
-                    );
-                }
-                _ => {}
-            }
-        }
-        // The smoke-run acts that put the player somewhere.
-        for m in o.camera {
-            if let Some(feet) = m.teleport
-                && let Some(rig) = self.rig.as_mut()
-            {
-                rig.teleport(feet);
-            }
-            if let Some(eye) = m.eye {
-                self.camera.position = eye;
-            }
-            self.camera.yaw = m.yaw;
-            self.camera.pitch = m.pitch;
-        }
-        self.sneaking = o.sneaking;
-        // The law: a guard asks for the arrest, the jail, the bounty
-        // notices.
-        self.talk_request = self.talk_request.or(o.talk);
-        if let Some(t) = o.jail {
-            self.teleport = Some((t, Instant::now()));
-        }
-        let fresh = o.notices;
-        // "5 bounty added to Whiterun": the faction's name, not its editor
-        // id (#142), so not before the string tables are read (#145).
-        let loading = self.pending_names.is_some();
-        let mut ready = Vec::new();
-        for n in fresh.into_iter().map(Some).chain([None]) {
-            ready.extend(self.held_notices.offer(n, loading));
-        }
-        for n in ready {
-            let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));
-            let text = self.crime_texts.text(&n, faction.as_deref());
-            match self.ui.as_mut() {
-                Some(ui) => ui.notify(&text),
-                None => eprintln!("notification: {text}"),
-            }
+    /// The files the scene reads, once they are known.
+    fn vfs(&self) -> Option<Arc<Vfs>> {
+        match &self.game {
+            Game::Playing(s) => Some(Arc::clone(s.vfs())),
+            Game::Meshes(m) => Some(Arc::clone(&m.vfs)),
+            Game::Booting(_) => None,
         }
     }
 
-    /// One frame of scripts, within its budget: game clock, cell work, the
-    /// VM, what scripts changed in the scene, and the activate key.
-    fn update_scripts(&mut self, dt: f32) {
-        let Some(sc) = self.scripts.as_mut() else {
-            return;
-        };
-        sc.poll_boot();
-        let Some(scene) = self.scene.as_mut() else {
-            return;
-        };
-        let clock = match &self.sky {
-            Some(sky) => sky.clock,
-            None => {
-                self.clock.advance(dt);
-                self.clock
-            }
-        };
-        let input = FrameInput {
-            dt: Duration::from_secs_f32(dt),
-            clock,
-            player: self.camera.position,
-            yaw: self.camera.yaw,
-        };
-        let reshowing = sc.host.reshow_pending() > 0;
-        let t = Instant::now();
-        sc.host.frame(
-            &mut PhysicsSink {
-                scene,
-                world: self.rig.as_mut().map(|r| &mut r.world),
-            },
-            &input,
-        );
-        if reshowing {
-            let (frames, longest) = self.saves.reshow.get_or_insert_default();
-            *frames += 1;
-            *longest = (*longest).max(t.elapsed());
-            if sc.host.reshow_pending() == 0
-                && let Some((frames, longest)) = self.saves.reshow.take()
-            {
-                eprintln!(
-                    "load: references shown again over {frames} frames, longest script frame {longest:.2?}"
-                );
-            }
-        }
-        let timeouts = sc.host.stats().held_timeouts;
-        if timeouts > self.held_timeouts {
-            eprintln!(
-                "warning: {} actors held for the AI past the timeout were shown unplaced",
-                timeouts - self.held_timeouts
-            );
-            self.held_timeouts = timeouts;
-        }
-        // Simulated clutter and triggers report to the scene and scripts.
-        if let Some(rig) = self.rig.as_mut() {
-            let poses = rig.sync(scene);
-            sc.host.bodies_moved(&poses);
-            let events = rig.take_trigger_events();
-            sc.host.trigger_events(&events);
-        }
-        if let Some(points) = sc.host.take_lights() {
-            self.lighting.points = points;
-        }
-        let no_collision = NoCollision;
-        let collision: &dyn CollisionRays = match &self.rig {
-            Some(r) => &r.world,
-            None => &no_collision,
-        };
-        let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
-        let mut talk_to = None;
-        if let Some(pressed) = self.activate.take()
-            && !waiting
-            && !self.turn.is_dead()
-        {
-            match sc.host.activate_with(
-                self.camera.position,
-                self.camera.forward(),
-                scene,
-                collision,
-            ) {
-                Some(a) => {
-                    eprintln!(
-                        "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
-                        a.target.local_id(),
-                        a.distance,
-                        a.handlers,
-                        describe(&a.action)
-                    );
-                    // A body is searched like a container; a living actor
-                    // the player sneaks up on is pickpocketed.
-                    let rt = sc.host.runtime();
-                    let body = rt.is_some_and(|rt| rt.is_dead(a.target));
-                    let pickpocket = rt.is_some_and(|rt| {
-                        let me = rt.player();
-                        rt.is_sneaking(me) && rt.combat_target(a.target) != Some(me)
-                    });
-                    match a.action {
-                        _ if body => self.item_activation = Some((a.target, a.action)),
-                        DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
-                        DefaultAction::Talk if pickpocket => {
-                            self.pickpocket_request = Some(a.target);
-                        }
-                        DefaultAction::Talk => talk_to = Some(a.target),
-                        DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
-                            self.item_activation = Some((a.target, a.action));
-                        }
-                        DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
-                        // A workbench: its crafting menu (its type and
-                        // keywords pick the recipes).
-                        DefaultAction::UseFurniture => self.bench_activation = Some(a.target),
-                        _ => {}
-                    }
-                }
-                None => eprintln!("activate: nothing in reach"),
-            }
-        }
-        // A script activated a load door for the player.
-        if let Some(t) = sc.host.take_player_teleport() {
-            self.teleport = Some((t, Instant::now()));
-        }
-        self.talk_request = self.talk_request.or(talk_to);
-        // The crosshair's prompt: picked again only when the view changed
-        // (or every PROMPT_REFRESH, for state such as a lock changing).
-        let view = (self.camera.position, self.camera.yaw, self.camera.pitch);
-        let stale = self.prompt_view.is_none_or(|(p, y, pi, at)| {
-            p.distance_squared(view.0) > 1.0
-                || (y - view.1).abs() > 1e-3
-                || (pi - view.2).abs() > 1e-3
-                || at.elapsed() >= PROMPT_REFRESH
-        });
-        if stale && let (Some(world), Some(names)) = (&self.world, &self.names) {
-            self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
-            let prompt = sc
-                .host
-                .prompt_with(
-                    self.camera.position,
-                    self.camera.forward(),
-                    scene,
-                    collision,
-                    world,
-                    names,
-                )
-                .map(|p| p.1);
-            if prompt != self.prompt {
-                if let Some(p) = &prompt {
-                    eprintln!("crosshair: {p}");
-                }
-                self.prompt = prompt;
-            }
-        }
-    }
-
-    fn redraw(&mut self) {
+    fn redraw(&mut self) -> bool {
         let now = Instant::now();
         if self.frame_times.len() == FRAME_TIMES {
             self.frame_times.pop_front();
@@ -2438,8 +687,13 @@ impl App {
         self.frame_times
             .push_back((now - self.last_redraw).as_secs_f32() * 1000.0);
         self.last_redraw = now;
-        if let Some((dt, fade)) = self.tick() {
-            self.draw(dt, fade);
+        match self.tick() {
+            Some(view) => {
+                let quit = view.quit;
+                self.draw(view);
+                quit
+            }
+            None => false,
         }
     }
 
@@ -2478,300 +732,125 @@ impl App {
         }
     }
 
-    /// The game side of a frame (loading, streaming, travel, scripts):
-    /// the time step and fade level, or `None` before the window exists.
-    fn tick(&mut self) -> Option<(f32, f32)> {
-        self.poll_setup();
-        self.poll_exterior();
-        self.poll_names();
-        self.poll_skies();
+    /// Takes a finished setup from its worker and starts the session.
+    fn poll_boot(&mut self) {
+        let Game::Booting(b) = &mut self.game else {
+            return;
+        };
+        match b.poll() {
+            Ok(Some(session)) => self.game = Game::Playing(Box::new(session)),
+            Ok(None) => {}
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The session starts once its setup is ready, and the scene exists
+    /// once the files it reads are known.
+    fn prepare(&mut self) {
+        self.poll_boot();
         if self.scene.is_none()
-            && let Some(vfs) = &self.vfs
+            && let Some(vfs) = self.vfs()
         {
-            let mut scene = Scene::with_options(Arc::clone(vfs), self.threads, self.model_options);
-            if let (Some(p), Some(_)) = (self.physics, self.spawn) {
-                let world = CollisionWorld::with_layers(
-                    vfs_source(Arc::clone(vfs)),
-                    self.threads.min(4),
-                    p.layers,
-                );
-                let mut rig = Rig::new(
-                    world,
-                    p.player(),
-                    self.camera.position - Vec3::Z * EYE_HEIGHT,
-                );
-                if self.start_flying {
-                    rig.set_mode(Mode::Fly, rig.player().feet());
-                }
-                eprintln!("player: {:?}; N toggles flying", p.movement);
-                self.rig = Some(rig);
+            let mut scene = Scene::with_options(vfs, self.threads, self.model_options);
+            if let Game::Meshes(m) = &mut self.game {
+                scene.add_instances(std::mem::take(&mut m.instances));
             }
-            PhysicsSink {
-                scene: &mut scene,
-                world: self.rig.as_mut().map(|r| &mut r.world),
-            }
-            .add_instances(std::mem::take(&mut self.instances));
-            if let Some(p) = self.water_plane.take() {
-                scene.add_water(u64::MAX, p);
-            }
-            sky_game::water::set_mesh_water(
-                &mut scene,
-                self.mesh_water.take(),
-                &std::mem::take(&mut self.water_types),
-            );
             self.scene = Some(scene);
         }
-        self.gfx.as_ref()?;
+    }
+
+    /// The window's side of a frame: the session starts, the scene exists,
+    /// the menus have their GPU; then the game steps. `None` before the
+    /// window exists.
+    fn tick(&mut self) -> Option<FrameView> {
+        self.prepare();
+        let gfx = self.gfx.as_mut()?;
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
-        self.anim_clock += f64::from(dt);
-        let work = Instant::now();
-        self.move_player(dt);
-        self.update_travel(dt);
-        self.update_lod();
-        self.update_scripts(dt);
-        self.update_ui_messages();
-        self.update_dialogue(dt);
-        self.update_items();
-        self.update_progression();
-        self.update_lockpicking(dt);
-        self.update_crafting();
-        self.update_books(dt);
-        self.update_ai(dt);
-        self.update_player_body(dt);
-        if self.turn.is_dead() {
-            // The dead neither talk nor start to.
-            self.end_talk();
-            self.talk_request = None;
-            self.activate = None;
-        }
-        if std::mem::take(&mut self.reload_after_death) {
-            self.load_last_save();
-        }
-        self.update_audio(dt);
-        self.go();
-        self.poll_saves();
-        if self.saves.save_at.is_some_and(|n| self.total_frames >= n) {
-            self.saves.save_at = None;
-            let path = saves::quicksave_path(&self.saves.dir);
-            self.save(path, "quicksave");
-        }
-        if self.saves.load_at.is_some_and(|n| self.total_frames >= n) {
-            self.saves.load_at = None;
-            self.quickload();
-        }
-        if self.saves.door_at.is_some_and(|n| self.total_frames >= n) {
-            self.saves.door_at = None;
-            self.nearest_door();
-        }
-        if self.tick_times.len() == TICK_TIMES {
-            self.tick_times.pop_front();
-        }
-        self.tick_times.push_back(work.elapsed());
-        let fade = self
-            .travel
-            .as_ref()
-            .map_or(0.0, |t| t.fade_level(Instant::now()));
-        Some((dt, fade))
-    }
-
-    /// Moves the camera: the walking player through the collision world,
-    /// or the free camera while flying (the world still steps).
-    fn move_player(&mut self, dt: f32) {
-        let Some(rig) = self.rig.as_mut() else {
-            self.camera.update(&self.input, dt);
-            return;
-        };
-        if rig.mode() == Mode::Fly {
-            self.camera.update(&self.input, dt);
-            rig.frame(&sky_physics::MoveInput::default(), dt, true);
-            return;
-        }
-        let feet = rig.player().feet();
-        let waiting = self.travel.as_ref().is_some_and(Travel::is_waiting);
-        let ready = !waiting
-            && self
-                .travel
-                .as_ref()
-                .and_then(Travel::exterior)
-                .is_none_or(|e| e.ready_around(feet, 0));
-        let jump = std::mem::take(&mut self.jump);
-        let mut input = move_input(&self.input, self.camera.yaw, jump);
-        if self.walk_toggle && !self.input.fast {
-            input.gait = sky_physics::Gait::Walk;
-        }
-        if jump
-            && rig.player().grounded()
-            && let Some(ai) = self.ai.as_mut()
-        {
-            ai.driver
-                .player_act(sky_game::player_graph::PlayerAct::Jump);
-        }
-        if self.sneaking {
-            // TODO(unverified): the sneaking movement type's own speeds.
-            input.wish *= SNEAK_SPEED;
-            input.gait = sky_physics::Gait::Walk;
-        }
-        if self.items.over_encumbered() {
-            // Carrying too much: no running (UESP "Skyrim:Carry Weight").
-            input.gait = sky_physics::Gait::Walk;
-        }
-        if self.turn.is_dead() {
-            // A body does not walk.
-            input = sky_physics::MoveInput::default();
-        }
-        // A killmove's victim stands where the pair puts it, facing its
-        // killer, and does not move.
-        let held = self.ai.as_ref().and_then(|a| a.player_held());
-        if let Some((feet, yaw)) = held {
-            input = sky_physics::MoveInput::default();
-            if rig.player().feet().distance(feet) > 1.0 {
-                rig.hold_at(feet);
+        let mut quit = false;
+        let view = match (&mut self.game, self.scene.as_mut()) {
+            (Game::Playing(s), Some(scene)) => {
+                if s.wants_ui() {
+                    let g = &gfx.gpu;
+                    let gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
+                    let size = (gfx.config.width, gfx.config.height);
+                    s.start_ui(UiTarget {
+                        gpu,
+                        format: gfx.view_format,
+                        size,
+                    });
+                }
+                let input = std::mem::take(&mut self.input);
+                s.step(dt, &input, scene, &mut gfx.renderer)
             }
-            self.camera.yaw = yaw;
-        }
-        let at = rig.frame(&input, dt, ready);
-        self.camera.position = at + Vec3::Z * EYE_HEIGHT;
-    }
-
-    /// Switches between walking and flying.
-    fn toggle_fly(&mut self) {
-        let Some(rig) = self.rig.as_mut() else {
-            return;
+            (Game::Meshes(m), _) => {
+                let input = std::mem::take(&mut self.input);
+                m.step(dt, &input, &mut quit);
+                m.view(dt, quit)
+            }
+            (Game::Booting(_), _) => {
+                // Only an Escape is looked for; the rest waits for the
+                // session.
+                if self
+                    .input
+                    .keys
+                    .iter()
+                    .any(|k| k.pressed && k.code == KeyCode::Escape)
+                {
+                    quit = true;
+                }
+                let mut v = FrameView::empty();
+                v.dt = dt;
+                v.quit = quit;
+                v
+            }
+            (Game::Playing(_), None) => FrameView::empty(),
         };
-        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        let mode = match rig.mode() {
-            Mode::Walk => Mode::Fly,
-            Mode::Fly => Mode::Walk,
-        };
-        rig.set_mode(mode, feet);
-        eprintln!("player: {mode:?}");
+        Some(view)
     }
 
     /// A frame without presenting, for a window the compositor does not
     /// ask to redraw (hidden or occluded; Wayland sends no frame
     /// callbacks then): the game goes on, assets still upload, and it
     /// counts toward `--max-frames`.
-    fn tick_hidden(&mut self) {
-        let Some((dt, _)) = self.tick() else {
-            return;
+    fn tick_hidden(&mut self) -> bool {
+        self.prepare();
+        let Some(gfx) = self.gfx.as_mut() else {
+            return false;
         };
-        if let Some(sky) = self.sky.as_mut() {
-            sky.clock.advance(dt);
-            self.clock = sky.clock;
-        }
-        if let (Some(gfx), Some(scene)) = (self.gfx.as_mut(), self.scene.as_mut()) {
-            scene.set_animation_view(Some(self.camera.position));
-            scene.set_animation_time(self.anim_clock);
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(0.1);
+        self.last = now;
+        let mut quit = false;
+        let (eye, anim) = match (&mut self.game, self.scene.as_mut()) {
+            (Game::Playing(s), Some(scene)) => {
+                let input = std::mem::take(&mut self.input);
+                let v = s.step_hidden(dt, &input, scene, &mut gfx.renderer);
+                (v.eye, v.anim_time)
+            }
+            (Game::Meshes(m), _) => {
+                let input = std::mem::take(&mut self.input);
+                m.step(dt, &input, &mut quit);
+                (m.camera.position, 0.0)
+            }
+            _ => (Vec3::ZERO, 0.0),
+        };
+        if let Some(scene) = self.scene.as_mut() {
+            scene.set_animation_view(Some(eye));
+            scene.set_animation_time(anim);
             scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         }
         self.total_frames += 1;
+        quit
     }
 
     /// Renders and presents the frame `tick` prepared.
-    fn draw(&mut self, dt: f32, fade: f32) {
-        self.update_ui(dt);
+    fn draw(&mut self, mut view: FrameView) {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
-        let mut runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
-        match self.sky.as_mut() {
-            Some(sky) => {
-                if !self.sky_loaded {
-                    self.sky_loaded = true;
-                    if let Some(assets) = &self.sky_assets {
-                        sky.install(&mut gfx.renderer, &assets.1);
-                    }
-                }
-                if let (Some(world), Some(vfs), Some(ws)) = (&self.world, &self.vfs, self.sky_ws) {
-                    let view = &mut self.weather_view;
-                    // A runtime without a weather (just booted, or a save
-                    // from before weathers were saved) takes the one shown.
-                    let mut state = runtime
-                        .as_ref()
-                        .map(|rt| rt.weather_state())
-                        .filter(|s| s.current.is_some())
-                        .unwrap_or(view.state);
-                    let cell = |v: f32| (v / sky_game::stream::CELL_SIZE).floor() as i32;
-                    let place = (
-                        ws,
-                        cell(self.camera.position.x),
-                        cell(self.camera.position.y),
-                    );
-                    if view.place != Some(place) {
-                        view.place = Some(place);
-                        let choices = world.weather_choices(place.0, place.1, place.2);
-                        // Only a place with another list may replace a
-                        // weather a script set.
-                        view.arrived |= choices != view.choices;
-                        view.choices = choices;
-                        if let Some(rt) = runtime.as_mut() {
-                            let ids: Vec<GlobalFormId> = view
-                                .choices
-                                .iter()
-                                .filter(|c| c.chance > 0)
-                                .map(|c| c.weather)
-                                .collect();
-                            rt.set_sky_place(sky_runtime::SKY_MODE_FULL, &ids);
-                        }
-                    }
-                    if std::mem::take(&mut view.settle) {
-                        match view.forced.take().and_then(|e| world.weather_id(&e)) {
-                            Some(id) => state.force_active(id, true),
-                            None => state.settle(&view.choices),
-                        }
-                    }
-                    if let Some((edid, _)) = view.to.take_if(|(_, at)| self.total_frames >= *at) {
-                        match world.weather_id(&edid) {
-                            Some(id) => state.set_active(id, true, view.fast),
-                            None => eprintln!("--weather-to: no weather {edid}"),
-                        }
-                    }
-                    let accel = *view.accel.get_or_insert_with(|| {
-                        sky_world::settings::float_settings(world, &["fWeatherTransAccel"])[0]
-                            .unwrap_or(sky_world::weather_state::DEFAULT_TRANS_ACCEL)
-                    });
-                    // A weather still being read holds its transition.
-                    if sky.follow(&mut gfx.renderer, world, vfs, &state) {
-                        state.advance_transition(dt, sky.trans_delta(), accel);
-                    }
-                    let hours = dt * sky.clock.time_scale / 3600.0;
-                    let arrived = view.arrived;
-                    if !state.overridden && !state.in_transition() {
-                        view.arrived = false;
-                    }
-                    state.advance_change(hours, &view.choices, arrived);
-                    view.state = state;
-                    if let Some(rt) = runtime.as_mut() {
-                        rt.set_weather_state(state);
-                    }
-                }
-                let points = std::mem::take(&mut self.lighting.points);
-                self.lighting = sky.update(&mut gfx.renderer, dt, points);
-                // One game clock: indoors it runs on without the sky.
-                self.clock = sky.clock;
-            }
-            None => {
-                gfx.renderer.set_sky(None);
-                gfx.renderer.set_precipitation(Vec::new());
-                self.weather_view.place = None;
-                // Also when the run or a loaded save starts inside.
-                let inside = matches!(
-                    self.travel.as_ref().map(Travel::current),
-                    Some(SpaceKey::Interior(_))
-                );
-                if let Some(rt) = runtime.as_mut() {
-                    let mode = if inside {
-                        sky_runtime::SKY_MODE_INTERIOR
-                    } else {
-                        sky_runtime::SKY_MODE_NONE
-                    };
-                    rt.set_sky_place(mode, &[]);
-                }
-            }
-        }
-        if fade >= 1.0 {
+        if !matches!(self.game, Game::Playing(_)) {
             gfx.renderer.set_sky(None);
             gfx.renderer.set_precipitation(Vec::new());
         }
@@ -2780,87 +859,35 @@ impl App {
             Some(s) => s,
             None => &mut self.placeholder,
         };
-        // External emittance follows the clock under the climate's timing
-        // (Tamriel's indoors and without a sky).
-        if let Some(world) = &self.world {
-            let timing = self
-                .sky
-                .as_ref()
-                .map_or_else(Default::default, |s| s.data().timing);
-            let weights = timing.weights(self.clock.hour);
-            let sources = scene.emittance_sources();
-            for (source, color) in
-                self.emitters
-                    .colors(&sources, |id| world.emittance(id), &weights)
-            {
-                scene.set_emittance(source, color);
-            }
-        }
-
         gfx.renderer
             .set_water_time(self.started.elapsed().as_secs_f32());
         gfx.renderer.set_grass_frame(sky_render::GrassFrame {
             time: self.started.elapsed().as_secs_f32(),
             fade_start: self.grass_fade,
-            wind: self.sky.as_ref().map_or(1.0, Sky::grass_wind),
+            wind: view.grass_wind,
             ..Default::default()
         });
         // Never blocks: uploads whatever finished loading since last frame.
-        scene.set_animation_view(Some(self.camera.position));
-        scene.set_animation_time(self.anim_clock);
+        scene.set_animation_view(Some(view.eye));
+        scene.set_animation_time(view.anim_time);
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         for (path, err) in scene.failures().iter().skip(self.failures_logged) {
             eprintln!("failed to load {path}: {err}");
         }
         self.failures_logged = scene.failures().len();
-        if !self.framed
-            && self.spawn.is_none()
+        if let Game::Meshes(m) = &mut self.game
+            && !m.framed
             && let Some(b) = scene.bounds()
         {
-            self.camera.frame(&b);
-            self.framed = true;
+            m.camera.frame(&b);
+            m.framed = true;
+            view.camera = m.camera;
         }
-
-        let mut lighting = self.lighting.clone();
-        lighting.points = self
-            .selector
-            .select(&self.lighting.points, self.camera.position);
-        lighting.points.extend(self.spell_lights.iter().cloned());
-        if self.reading.is_some() {
-            lighting
-                .points
-                .push(sky_game::books::reading_light(self.camera.position));
-        }
-        if self.torch {
-            lighting.points.push(PointLight {
-                position: self.camera.position,
-                color: Vec3::new(1.0, 0.8, 0.55),
-                radius: 600.0,
-                falloff: 1.0,
-            });
-        }
-        // A destination still loading: the frame fades to black, and at
-        // full black nothing is drawn.
-        let lighting = if fade > 0.0 {
-            faded(&lighting, fade)
-        } else {
-            lighting
-        };
-        // Third person: the view from behind the body; the player's eye
-        // (what it aims, hears and activates from) stays where it is.
-        let view_camera = match self.rig.as_ref() {
-            Some(rig) if self.third_person && rig.mode() == Mode::Walk => {
-                sky_game::player_body::third_person_camera(
-                    &self.camera,
-                    self.camera.position - Vec3::Z * EYE_HEIGHT,
-                )
-            }
-            _ => self.camera,
-        };
+        let fade = view.fade;
         let plan = if fade >= 1.0 {
-            plan_frame(&[], view_camera.position)
+            plan_frame(&[], view.camera.position)
         } else {
-            scene.frame_plan(view_camera.position)
+            scene.frame_plan(view.camera.position)
         };
 
         let frame = match gfx.surface.get_current_texture() {
@@ -2872,21 +899,21 @@ impl App {
             }
             _ => return,
         };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+        let texture = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(gfx.view_format),
             ..wgpu::TextureViewDescriptor::default()
         });
         let render_started = Instant::now();
         gfx.renderer.render(
-            &view,
+            &texture,
             (gfx.config.width, gfx.config.height),
-            &view_camera,
-            &lighting,
+            &view.camera,
+            &view.lighting,
             &plan,
-            if lighting.fog.is_some() {
-                clear_color(&lighting, self.space)
+            if view.lighting.fog.is_some() {
+                clear_color(&view.lighting, self.space)
             } else {
-                faded_color(self.clear, fade)
+                faded_color(view.clear, fade)
             },
         );
         if !self.vsync {
@@ -2899,8 +926,10 @@ impl App {
             self.render_times
                 .push_back(render_started.elapsed().as_secs_f32() * 1000.0);
         }
-        if let Some(ui) = self.ui.as_mut() {
-            ui.render(&view);
+        if let Game::Playing(s) = &mut self.game
+            && let Some(ui) = s.ui_mut()
+        {
+            ui.render(&texture);
         }
         if let Some((at, path)) = &self.screenshot
             && at.contains(&self.total_frames)
@@ -2924,42 +953,9 @@ impl App {
             self.first_frame = true;
             eprintln!("time to first frame: {:.2?}", self.started.elapsed());
         }
-        let s = scene.stats();
-        if let Some(t) = &mut self.trip
-            && let Some((swapped, prefetched)) = t.swapped
-        {
-            let kind = if prefetched { "prefetched" } else { "cold" };
-            if !t.first_frame {
-                t.first_frame = true;
-                eprintln!(
-                    "door timing ({kind}): E to swap {:.2?}, E to first destination frame {:.2?}",
-                    swapped - t.pressed,
-                    t.pressed.elapsed()
-                );
-            }
-            // What is drawn; the prefetch of the next doors loads after.
-            if s.drawn_pending == 0 {
-                eprintln!(
-                    "door timing ({kind}): E to destination fully resident {:.2?}",
-                    t.pressed.elapsed()
-                );
-                self.trip = None;
-            }
-        }
-        if self.cell.is_some()
-            && !self.all_resident
-            && self.pending.is_none()
-            && s.drawn_pending == 0
-            && s.models_resident > 0
-        {
-            self.all_resident = true;
-            eprintln!(
-                "time to all resident: {:.2?} ({} models, {} textures, {} failed)",
-                self.started.elapsed(),
-                s.models_resident,
-                s.textures_resident,
-                s.models_failed + s.textures_failed
-            );
+        let load = scene.load_stats();
+        if let Game::Playing(s) = &mut self.game {
+            s.presented(load);
         }
 
         self.frames += 1;
@@ -2970,7 +966,7 @@ impl App {
             let s = scene.stats();
             gfx.window.set_title(&format!(
                 "skyforge-viewer | {}{:.0} fps | {} draws | models {}/{} (+{} failed) | textures {} (+{} pending)",
-                self.prompt
+                view.prompt
                     .as_ref()
                     .map_or(String::new(), |p| format!("[E] {p} | ")),
                 self.frames as f32 / since.as_secs_f32(),
@@ -2983,1406 +979,6 @@ impl App {
             ));
             self.frames = 0;
             self.title_at = now;
-        }
-    }
-
-    /// Starts the menus once the window and the game's files are there:
-    /// as the first cell is set up (its loading hitch covers theirs), or
-    /// on the first frame after that.
-    fn ensure_ui(&mut self) {
-        if self.ui.is_some() || !self.ui_on {
-            return;
-        }
-        let (Some(gfx), Some(vfs)) = (&self.gfx, &self.vfs) else {
-            return;
-        };
-        let g = &gfx.gpu;
-        let ui_gpu = UiGpu::new(&g.instance, &g.adapter, &g.device, &g.queue);
-        let size = (gfx.config.width, gfx.config.height);
-        let t = Instant::now();
-        // The base game's menus, for when a mod's are off or fail.
-        let vanilla = Vfs::builder()
-            .archive(self.data_dir.join("Skyrim - Interface.bsa"))
-            .build();
-        let assets = match vanilla {
-            Ok(v) => UiAssets::from_vfs_with_vanilla(Arc::clone(vfs), Arc::new(v)),
-            Err(e) => {
-                eprintln!("ui: no base game menus to fall back to ({e})");
-                UiAssets::from_vfs(Arc::clone(vfs))
-            }
-        };
-        // The interface translations: the base game's file, then the
-        // plugins' and other mods' (theirs win), in the game's language.
-        let plugins: Vec<String> = self
-            .world
-            .as_ref()
-            .map(|w| {
-                w.load_order()
-                    .plugins()
-                    .iter()
-                    .map(|p| p.name.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
-        let files = sky_ui::translations::translation_files(
-            &self.language,
-            &plugins,
-            vfs.list("interface/translations/"),
-        );
-        let translations =
-            sky_ui::Translations::load(|f| vfs.read(f).ok().map(|d| d.into_owned()), &files);
-        eprintln!(
-            "ui: {} interface translations ({}) from {} files",
-            translations.len(),
-            self.language,
-            files.len()
-        );
-        if !assets.set_translations(translations) {
-            eprintln!("ui: interface translations were read already; the menus keep those");
-        }
-        let ui = UiLayer::new(
-            assets,
-            Some((ui_gpu, gfx.view_format)),
-            size,
-            self.ui_options,
-        );
-        let (hud, message_box) = ui.origins();
-        eprintln!(
-            "ui: menus loaded in {:.2?} (HUD {hud:?}, message box {message_box:?})",
-            t.elapsed()
-        );
-        self.ui = Some(ui);
-    }
-
-    /// The scripts' notifications and message boxes, to the menus (or the
-    /// log without them).
-    fn update_ui_messages(&mut self) {
-        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
-            return;
-        };
-        let m = ui_messages(rt.take_messages());
-        for text in &m.notifications {
-            match self.ui.as_mut() {
-                Some(ui) => ui.notify(text),
-                None => eprintln!("notification: {text}"),
-            }
-        }
-        for text in &m.message_boxes {
-            match self.ui.as_mut() {
-                Some(ui) => ui.message(text, &[]),
-                None => eprintln!("message box: {text}"),
-            }
-        }
-    }
-
-    /// The player starts talking to `speaker`: its greeting, then the
-    /// topics. Without the dialogue menu there is no conversation.
-    fn start_dialogue(&mut self, speaker: GlobalFormId) {
-        let (Some(sc), Some(ui)) = (self.scripts.as_mut(), self.ui.as_mut()) else {
-            return;
-        };
-        if self.talk.is_some() {
-            return;
-        }
-        let name = match (&self.world, &self.names, sc.host.base_of(speaker)) {
-            (Some(w), Some(n), Some(base)) => n.full(w, base),
-            _ => None,
-        }
-        .unwrap_or_default();
-        let (Some(rt), Some(menu)) = (sc.host.runtime_mut(), ui.dialogue()) else {
-            eprintln!("dialogue: no dialogue menu; {name:?} stays silent");
-            return;
-        };
-        let lines = rt.dialogue_start(speaker);
-        let lines = dialogue::spoken(rt, self.names.as_ref(), lines);
-        eprintln!(
-            "dialogue: talking to {name:?} ({:08x}), {} greeting responses",
-            speaker.local_id(),
-            lines.len()
-        );
-        menu.open(&name);
-        self.talk = Some(Talk {
-            conversation: Conversation::new(speaker, lines),
-            choices: Vec::new(),
-            voice: None,
-        });
-    }
-
-    /// Pickups, the item menus and their events, scripts' item notes
-    /// and equips, carry weight ([`sky_game::item_menus`]); dropped
-    /// references are shown.
-    fn update_items(&mut self) {
-        let frame = self.total_frames;
-        let menus_up = self.ui.is_some() || !self.ui_on;
-        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
-            return;
-        };
-        let Some(rt) = sc.host.runtime_mut() else {
-            return;
-        };
-        let ai = self.ai.as_ref();
-        let witnesses = |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.witnesses(rt));
-        let mut cx = sky_game::item_menus::ItemsContext {
-            rt,
-            world: &world,
-            names: self.names.as_ref(),
-            witnesses: &witnesses,
-        };
-        let items = &mut self.items;
-        if let Some((target, action)) = self.item_activation.take() {
-            let done = items.activate(&mut cx, self.ui.as_mut(), target, &action);
-            eprintln!("items: {:08x}: {done:?}", target.local_id());
-        }
-        if menus_up && let Some(c) = self.open_container.take() {
-            items.open_container(&mut cx, self.ui.as_mut(), c);
-            if let Some(t) = items.last_open {
-                eprintln!("items: container menu opened in {t:.2?}");
-            }
-        }
-        // What the victim wears comes from the AI, which may not run it
-        // yet in the first frames (`--pickpocket`): wait for it a while.
-        let victim_unknown = |v: GlobalFormId| {
-            frame < PICKPOCKET_WAIT_FRAMES && ai.is_some_and(|ai| ai.gear_of(v).is_none())
-        };
-        if menus_up
-            && let Some(victim) = self.pickpocket_request.take_if(|&mut v| !victim_unknown(v))
-        {
-            let worn = ai.map_or_else(Vec::new, |ai| ai.worn(victim));
-            let opened = items.open_pickpocket(&mut cx, self.ui.as_mut(), victim, &worn);
-            eprintln!(
-                "items: pickpocket {:08x}: {} ({} worn)",
-                victim.0,
-                if opened { "opened" } else { "refused" },
-                worn.len(),
-            );
-        }
-        // `ShowBarterMenu` (a vendor's barter line), and `--barter-with`.
-        let mut barter = cx.rt.take_barter_requests();
-        if menus_up && let Some(v) = self.barter_with.take() {
-            barter.push(v);
-        }
-        for vendor in barter {
-            let opened = items.open_barter(&mut cx, self.ui.as_mut(), vendor);
-            eprintln!(
-                "items: barter with {:08x}: {}",
-                vendor.0,
-                if opened { "opened" } else { "no trade" }
-            );
-        }
-        let at_frame = self.inventory_at.is_some_and(|n| frame >= n);
-        if (std::mem::take(&mut self.inventory_request) || at_frame)
-            && let Some(ui) = self.ui.as_mut()
-        {
-            items.open_inventory(&mut cx, ui);
-            if at_frame {
-                // The smoke run goes on into the item list once the menu
-                // has come up:
-                self.inventory_at = None;
-                // "All", then into its list (as the player would), a
-                // few frames apart for the movie to follow.
-                self.ui_keys_at.extend([
-                    (frame + 30, sky_ui::UiKey::Down, true),
-                    (frame + 32, sky_ui::UiKey::Down, false),
-                    (frame + 40, sky_ui::UiKey::Right, true),
-                    (frame + 42, sky_ui::UiKey::Right, false),
-                ]);
-                self.ui_keys_at.sort_by_key(|k| k.0);
-            }
-            if let Some(t) = items.last_open {
-                eprintln!("items: inventory menu opened in {t:.2?}");
-            }
-        }
-        if let Some(ui) = self.ui.as_mut() {
-            while self.ui_keys_at.first().is_some_and(|k| frame >= k.0) {
-                let (_, k, down) = self.ui_keys_at.remove(0);
-                ui.key(k, down);
-            }
-        }
-        let step = items.update(&mut cx, self.ui.as_mut());
-        let caught = step.caught;
-        // Dropped references the cell does not list are shown as visitors
-        // where they lie. TODO: they are not shown again when the player
-        // comes back after the cell unloaded.
-        let mut shown = Vec::new();
-        for r in step.dropped {
-            let (Some(base), Some(p)) = (cx.rt.base_of(r), cx.rt.placement(r)) else {
-                continue;
-            };
-            let draw = world
-                .world_model_of(base)
-                .map(|model| sky_game::adapt::Draw {
-                    model,
-                    transform: sky_world::Transform {
-                        position: p.position,
-                        rotation: p.angle,
-                        scale: 1.0,
-                    },
-                    actor: None,
-                    emittance: None,
-                    alternate: world
-                        .instance_alternates(base)
-                        .as_deref()
-                        .map(sky_game::adapt::alternate_textures),
-                    water: world.water_type_of(base),
-                });
-            shown.push((r, base, draw, p.position));
-        }
-        let exterior = self.travel.as_ref().and_then(Travel::exterior).is_some();
-        for (r, base, draw, at) in shown {
-            let cell = if exterior {
-                CellKey::Grid(sky_game::stream::grid_of(glam::Vec2::new(at[0], at[1])))
-            } else {
-                CellKey::Interior
-            };
-            let shown = sc.host.visit(
-                cell,
-                sky_game::adapt::CellRef {
-                    id: r,
-                    draw,
-                    light: None,
-                    enable_parent: None,
-                    initially_disabled: false,
-                    pick: sky_game::pick::PickRole::Activate,
-                    base: Some(base),
-                    teleport: None,
-                    door: false,
-                },
-            );
-            eprintln!("items: dropped {:08x} (shown: {shown})", r.local_id());
-        }
-        // Caught pickpocketing where no crime faction answers: the
-        // victim fights.
-        if let Some((victim, crime)) = caught {
-            eprintln!("pickpocket: caught by {:08x}: {crime:?}", victim.0);
-            if crime.is_none()
-                && let Some(ai) = self.ai.as_mut()
-            {
-                let me = sc.host.runtime().map(Runtime::player);
-                if let Some(me) = me {
-                    ai.provoke(victim, me);
-                }
-            }
-        }
-    }
-
-    /// Reading ([`sky_game::books`]): opens the book menu on a book asked
-    /// for, turns its pages, takes or closes it, and draws the book with
-    /// its pages before the eye.
-    fn update_books(&mut self, dt: f32) {
-        use sky_game::books::{BOOK_KEY, BookMotion, book_transform};
-        use sky_ui::BookEvent;
-        let menus_up = (self.ui.is_some() || !self.ui_on) && self.gifts.is_none();
-        let mut requests = self.items.take_book_requests();
-        if menus_up && let Some(book) = self.read_request.take() {
-            if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
-                let me = rt.player();
-                if rt.item_count(me, book) == 0 {
-                    rt.add_item(me, book, 1);
-                }
-            }
-            requests.push(sky_game::item_menus::BookRequest {
-                book,
-                from: sky_runtime::books::ReadFrom::Inventory,
-            });
-        }
-        for request in requests {
-            if self.reading.is_none() {
-                self.open_book(request);
-            }
-        }
-        let Some(r) = self.reading.as_mut() else {
-            return;
-        };
-        let events = self
-            .ui
-            .as_mut()
-            .map(sky_ui::UiLayer::take_book_events)
-            .unwrap_or_default();
-        let mut take = false;
-        for e in events {
-            match e {
-                BookEvent::Turn(d) if !r.closing && !r.view.note => {
-                    let turned = self
-                        .ui
-                        .as_mut()
-                        .and_then(|u| u.book_pages())
-                        .is_some_and(|p| p.turn(2 * d));
-                    if turned {
-                        r.play(if d > 0 {
-                            BookMotion::PageForward
-                        } else {
-                            BookMotion::PageBack
-                        });
-                        r.pages_dirty = true;
-                    }
-                }
-                BookEvent::Take if !r.closing => take = true,
-                BookEvent::Close if !r.closing => {
-                    r.play(BookMotion::Close);
-                    r.closing = true;
-                }
-                _ => {}
-            }
-        }
-        r.pose.advance(dt);
-        let request = r.request;
-        if take {
-            let taken = self.take_book(request);
-            eprintln!("book {:08x}: taken: {taken}", request.book.0);
-            if let (true, Some(r)) = (taken, self.reading.as_mut()) {
-                r.play(BookMotion::Close);
-                r.closing = true;
-            }
-        }
-        let Some(r) = self.reading.as_mut() else {
-            return;
-        };
-        if r.closing && r.pose.done() {
-            self.close_book();
-            return;
-        }
-        if r.pages_dirty {
-            r.pages_dirty = false;
-            let note = r.view.note;
-            let vfs = &self.vfs;
-            let paper: &Option<sky_game::books::Rgba> = self.book_paper[usize::from(note)]
-                .get_or_insert_with(|| {
-                    vfs.as_ref().and_then(|v| {
-                        sky_game::books::load_rgba(v, sky_game::books::paper_texture(note))
-                    })
-                });
-            let shown = if note { 1 } else { 2 };
-            for k in 0..shown {
-                let Some(px) = self.ui.as_mut().and_then(|u| u.book_page_rgba(k)) else {
-                    continue;
-                };
-                let n = sky_game::books::PAGE_PIXELS;
-                let text = sky_game::books::Rgba {
-                    width: n,
-                    height: n,
-                    pixels: px,
-                };
-                let page = sky_game::books::compose_page(
-                    paper.as_ref(),
-                    &text,
-                    sky_game::books::page_left(note),
-                );
-                if let Some(gfx) = self.gfx.as_mut()
-                    && let Err(e) = gfx.renderer.write_rgba_texture(
-                        sky_game::books::PAGE_TEXTURES[k],
-                        page.width,
-                        page.height,
-                        &page.pixels,
-                    )
-                {
-                    eprintln!("book page {k}: {e}");
-                }
-            }
-        }
-        let Some(r) = self.reading.as_ref() else {
-            return;
-        };
-        let pose = r.clip().map(|c| sky_render::ClipMix::new(&[c]));
-        let at = book_transform(self.camera.position, self.camera.forward(), r.view.note);
-        if let Some(scene) = self.scene.as_mut() {
-            scene.set_actor_motion(BOOK_KEY, at, pose);
-        }
-    }
-
-    /// Opens the book menu on `request` (see [`Self::update_books`]):
-    /// reading it does what it does first (a tome it teaches from the
-    /// inventory is used up and opens nothing).
-    fn open_book(&mut self, request: sky_game::item_menus::BookRequest) {
-        use sky_game::books::{BOOK_KEY, BookClips, BookTexts, Reading, book_transform, book_view};
-        use sky_runtime::books::ReadFrom;
-        let (Some(world), Some(vfs)) = (self.world.clone(), self.vfs.clone()) else {
-            return;
-        };
-        let Some(view) = book_view(&world, self.names.as_ref(), request.book) else {
-            return;
-        };
-        let texts = match (&self.book_texts, &self.names) {
-            (Some(t), _) => t.clone(),
-            (None, Some(n)) => BookTexts::load(&world, n),
-            (None, None) => BookTexts::default(),
-        };
-        self.book_texts = Some(texts.clone());
-        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
-            return;
-        };
-        let me = rt.player();
-        if rt.combat_target(me).is_some() {
-            if let Some(ui) = self.ui.as_mut() {
-                ui.notify(&texts.in_combat);
-            }
-            return;
-        }
-        let read = rt.read_book(me, request.book, request.from);
-        let take = match request.from {
-            _ if view.cant_be_taken => None,
-            ReadFrom::Inventory => None,
-            ReadFrom::World(r) => Some(rt.stolen_from(r, me).is_some()),
-            ReadFrom::Container(c) => Some(!rt.is_dead(c) && rt.stolen_from(c, me).is_some()),
-        };
-        let names = self.names.as_ref();
-        let notes = texts.notes(&read, |s| {
-            names.and_then(|n| n.full(&world, s)).unwrap_or_default()
-        });
-        eprintln!(
-            "book {:08x} {:?}: {} ({:?}): {read:?}",
-            request.book.0, view.name, view.model, request.from
-        );
-        if let Some(ui) = self.ui.as_mut() {
-            for n in &notes {
-                ui.notify(n);
-            }
-        }
-        if read.consumed {
-            return;
-        }
-        let Some(pages) = self
-            .ui
-            .as_mut()
-            .and_then(|u| u.open_book(&view.text, view.note, take))
-        else {
-            eprintln!("book {:08x}: no book menu", request.book.0);
-            return;
-        };
-        eprintln!("book {:08x}: {pages} pages", request.book.0);
-        let clips = BookClips::load(&vfs, sky_game::books::book_project(view.note), view.note);
-        let reading = Reading::new(request, view, clips);
-        let at = book_transform(
-            self.camera.position,
-            self.camera.forward(),
-            reading.view.note,
-        );
-        if let Some(scene) = self.scene.as_mut() {
-            scene.add_instances([sky_render::Instance {
-                model: BOOK_KEY.to_owned(),
-                transform: at,
-                actor: Some(Arc::new(reading.recipe())),
-                emittance: None,
-                alternate: None,
-                water: None,
-            }]);
-        }
-        self.reading = Some(reading);
-    }
-
-    /// The book menu's Take.
-    fn take_book(&mut self, request: sky_game::item_menus::BookRequest) -> bool {
-        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
-            return false;
-        };
-        let Some(rt) = sc.host.runtime_mut() else {
-            return false;
-        };
-        let ai = self.ai.as_ref();
-        let witnesses = |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.witnesses(rt));
-        let mut cx = sky_game::item_menus::ItemsContext {
-            rt,
-            world: &world,
-            names: self.names.as_ref(),
-            witnesses: &witnesses,
-        };
-        self.items.take_book(&mut cx, self.ui.as_mut(), request)
-    }
-
-    /// Takes the book menu and the book down.
-    fn close_book(&mut self) {
-        if self.reading.take().is_none() {
-            return;
-        }
-        if let Some(ui) = self.ui.as_mut() {
-            ui.close_book();
-        }
-        if let Some(scene) = self.scene.as_mut() {
-            scene.retain_instances(|key, _| key != sky_game::books::BOOK_KEY);
-        }
-    }
-
-    /// The skills and level-up menus: K or `--skills-at` opens them.
-    fn update_progression(&mut self) {
-        let frame = self.total_frames;
-        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
-            return;
-        };
-        let Some(rt) = sc.host.runtime_mut() else {
-            return;
-        };
-        if let Some((level, xp)) = self.start_progression.take() {
-            if let Some(l) = level {
-                rt.set_player_level(l);
-            }
-            if let Some(xp) = xp {
-                rt.add_player_xp(xp);
-            }
-            eprintln!(
-                "progression: level {}, {:.0} xp ({:.0}% of the next level)",
-                rt.player_level(),
-                rt.player_xp(),
-                rt.level_meter() * 100.0
-            );
-        }
-        let Some(ui) = self.ui.as_mut() else {
-            return;
-        };
-        let mut cx = sky_game::progression_menus::ProgressionContext {
-            rt,
-            world: &world,
-            names: self.names.as_ref(),
-        };
-        let at_frame = self.skills_at.is_some_and(|n| frame >= n);
-        if std::mem::take(&mut self.skills_request) || at_frame {
-            self.skills_at = None;
-            let opened = !ui.wants_input() && self.progression.open(&mut cx, ui);
-            eprintln!(
-                "progression: skills menu {}",
-                if opened { "opened" } else { "not opened" }
-            );
-        }
-        self.progression.update(&mut cx, ui);
-    }
-
-    /// The crafting menu ([`sky_game::crafting_menu`]): opens it on a
-    /// workbench the player used, and makes, improves, mixes and
-    /// enchants what the player chooses in it.
-    fn update_crafting(&mut self) {
-        use sky_game::crafting_menu::{CraftContext, CraftingSession, MenuTexts};
-        // Not before `--give` gave the materials.
-        let menus_up = (self.ui.is_some() || !self.ui_on) && self.gifts.is_none();
-        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
-            return;
-        };
-        let names = self.names.as_ref();
-        // Read once the string tables are in (until then, the English
-        // defaults).
-        if self.craft_texts.is_none() && names.is_some() {
-            self.craft_texts = Some(MenuTexts::read(&world, names));
-        }
-        let english;
-        let texts = match &self.craft_texts {
-            Some(t) => t,
-            None => {
-                english = MenuTexts::default();
-                &english
-            }
-        };
-        let Some(rt) = sc.host.runtime_mut() else {
-            return;
-        };
-        let mut cx = CraftContext {
-            rt,
-            world: &world,
-            names,
-            catalog: &mut self.items.catalog,
-            texts,
-        };
-        if menus_up
-            && self.crafting.is_none()
-            && let Some(target) = self.bench_activation.take()
-        {
-            let bench = cx
-                .rt
-                .base_of(target)
-                .and_then(|b| sky_game::crafting::bench_of(&world, b));
-            match (bench, self.ui.as_mut().and_then(|u| u.crafting())) {
-                (Some((bench, keywords)), Some(menu)) => {
-                    // `--craft`: stand at the bench, facing it.
-                    if std::mem::take(&mut self.craft_flag)
-                        && let Some(at) = cx.rt.position(target).map(Vec3::from)
-                    {
-                        let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
-                        let away = (player - at).truncate().normalize_or(glam::Vec2::X);
-                        let feet = at + away.extend(0.0) * 150.0;
-                        if let Some(rig) = self.rig.as_mut() {
-                            rig.teleport(feet + Vec3::Z * 8.0);
-                        }
-                        self.camera.position = feet + Vec3::Z * (EYE_HEIGHT + 8.0);
-                        self.camera.yaw = (-away.y).atan2(-away.x);
-                        self.camera.pitch = -0.3;
-                    }
-                    let mut session = CraftingSession::new(bench, keywords);
-                    let t = Instant::now();
-                    let view = session.view(&mut cx);
-                    let lines = view.items.len();
-                    menu.open(session.kind(), view);
-                    eprintln!(
-                        "crafting: {bench:?} at {:08x}: {lines} lines, opened in {:.2?}",
-                        target.0,
-                        t.elapsed()
-                    );
-                    self.crafting = Some(session);
-                }
-                (Some((bench, _)), None) => eprintln!("crafting: {bench:?}: no crafting menu"),
-                (None, _) => {}
-            }
-        }
-        let Some(session) = self.crafting.as_mut() else {
-            return;
-        };
-        let Some(ui) = self.ui.as_mut() else {
-            self.crafting = None;
-            return;
-        };
-        let mut changed = false;
-        let mut notes = Vec::new();
-        let mut closed = false;
-        for e in ui.take_crafting_events() {
-            match e {
-                sky_ui::CraftingEvent::Closed => closed = true,
-                sky_ui::CraftingEvent::Highlight { .. } => {}
-                e => {
-                    notes.extend(session.handle(e, &mut cx));
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            let view = session.view(&mut cx);
-            let result = session.result(&mut cx);
-            if let Some(menu) = ui.crafting() {
-                menu.update_view(view);
-                menu.show_result(result);
-            }
-        }
-        for n in notes {
-            ui.notify(&n);
-        }
-        // What crafting taught (effects, enchantments) the items' step
-        // tells.
-        if closed {
-            eprintln!("crafting: closed");
-            self.crafting = None;
-        }
-    }
-
-    /// A number in 0..1 for the lockpicking game (xorshift).
-    fn lock_random(&mut self) -> f32 {
-        let mut x = self.lock_random;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.lock_random = x;
-        (x >> 40) as f32 / (1u64 << 24) as f32
-    }
-
-    /// A locked door or container activated, and the lock being picked:
-    /// the menu's input, the runtime's answer, the lock and the pick
-    /// drawn ([`sky_game::lockpicking`]).
-    fn update_lockpicking(&mut self, dt: f32) {
-        use sky_game::lockpicking::{Begin, LockInput, LockStep, LockTexts, Lockpicking};
-        // Not before `--give` gave the picks.
-        let menus_up = (self.ui.is_some() || !self.ui_on) && self.gifts.is_none();
-        let rand = [self.lock_random(), self.lock_random()];
-        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
-            return;
-        };
-        let names = self.names.as_ref();
-        let texts = self
-            .lock_texts
-            .get_or_insert_with(|| LockTexts::read(&world, names))
-            .clone();
-        let Some(rt) = sc.host.runtime_mut() else {
-            return;
-        };
-        let mut reactivate = None;
-        if menus_up
-            && self.lockpicking.is_none()
-            && let Some(target) = self.lock_activation.take()
-        {
-            match Lockpicking::begin(rt, target, &texts, rand) {
-                Begin::Unlocked => reactivate = Some(target),
-                Begin::OpenedWithKey(key) => {
-                    eprintln!("lock {:08x}: opened with {:08x}", target.0, key.0);
-                    reactivate = Some(target);
-                }
-                Begin::Refused(text) => match self.ui.as_mut() {
-                    Some(ui) => ui.notify(&text),
-                    None => eprintln!("notification: {text}"),
-                },
-                Begin::Picking(l) => match self.ui.as_mut().and_then(|u| u.lockpicking()) {
-                    Some(menu) => {
-                        eprintln!(
-                            "lock {:08x}: picking, sweet spot {:.1}° at {:.1}°",
-                            target.0, l.game.geometry.sweet, l.game.center
-                        );
-                        menu.open(&l.info(rt));
-                        self.lockpicking = Some(l);
-                    }
-                    None => eprintln!("lock {:08x}: no lockpicking menu", target.0),
-                },
-            }
-        }
-        let mut done = false;
-        if let Some(l) = self.lockpicking.as_mut() {
-            let ai = self.ai.as_ref();
-            let witnesses = |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.witnesses(rt));
-            let mut input = LockInput::default();
-            if let Some(ui) = self.ui.as_mut() {
-                input.exit = ui
-                    .take_lockpicking_events()
-                    .contains(&sky_ui::LockpickingEvent::Exit);
-                if let Some(menu) = ui.lockpicking() {
-                    input.mouse_dx = menu.take_mouse();
-                    input.arrows = menu.arrow_turn();
-                    input.turning = menu.turning();
-                }
-            }
-            let step = l.step(rt, input, dt, &texts, &witnesses);
-            let mut message = None;
-            match &step {
-                LockStep::Picking => {}
-                LockStep::Broke { picks_left } => {
-                    eprintln!("lock {:08x}: a pick broke, {picks_left} left", l.target.0);
-                    if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
-                        menu.set_info(&l.info(rt));
-                    }
-                }
-                LockStep::Opened { key, crime } => {
-                    eprintln!(
-                        "lock {:08x}: opened (key {key:?}, crime {crime:?})",
-                        l.target.0
-                    );
-                    done = true;
-                    // A container opens; a door stays as it is, unlocked.
-                    let container = sc
-                        .host
-                        .base_of(l.target)
-                        .and_then(|b| world.with_record(b, |info, _| info.signature.0))
-                        .and_then(Result::ok)
-                        .is_some_and(|sig| &sig == b"CONT");
-                    if container {
-                        reactivate = Some(l.target);
-                    }
-                }
-                LockStep::Left { message: m, crime } => {
-                    eprintln!("lock {:08x}: left (crime {crime:?})", l.target.0);
-                    message = m.clone();
-                    done = true;
-                }
-            }
-            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
-                if done {
-                    menu.close();
-                } else {
-                    menu.set_state(l.game.pick, l.game.lock, l.game.health);
-                }
-            }
-            if let (Some(text), Some(ui)) = (message, self.ui.as_mut()) {
-                ui.notify(&text);
-            }
-            if let Some(scene) = self.scene.as_mut() {
-                use sky_game::lockpicking::{LOCK_DRAW_KEY, PICK_DRAW_KEY};
-                if done {
-                    scene.remove_moving(LOCK_DRAW_KEY);
-                    scene.remove_moving(PICK_DRAW_KEY);
-                } else {
-                    let (lock_model, pick_model) = self
-                        .lock_models
-                        .get_or_insert_with(|| sky_game::lockpicking::models(&world));
-                    let (lock, pick) = l.transforms(self.camera.position, self.camera.forward());
-                    scene.set_moving(LOCK_DRAW_KEY, lock_model, lock);
-                    scene.set_moving(PICK_DRAW_KEY, pick_model, pick);
-                }
-            }
-        }
-        if done {
-            self.lockpicking = None;
-        }
-        if let Some(target) = reactivate {
-            self.activate_again(target);
-        }
-    }
-
-    /// Activates `target` again for the player (a lock its key or a pick
-    /// opened): the container menu opens, a door opens or leads on.
-    fn activate_again(&mut self, target: GlobalFormId) {
-        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
-            return;
-        };
-        let me = rt.player();
-        let action = rt.activate(target, Some(me)).action;
-        eprintln!(
-            "activate {:08x} again: {}",
-            target.local_id(),
-            describe(&action)
-        );
-        match action {
-            DefaultAction::Teleport(t) => self.teleport = Some((t, Instant::now())),
-            DefaultAction::Container => self.item_activation = Some((target, action)),
-            _ => {}
-        }
-    }
-
-    /// The conversation goes on: the speaker's lines are shown and
-    /// voiced, the player's choices answered. Lines scripts make actors
-    /// say (`Say`) are voiced where they stand.
-    fn update_dialogue(&mut self, dt: f32) {
-        if let Some(speaker) = self.talk_to
-            && self.names.is_some()
-            && self.ui.as_mut().is_some_and(|u| u.dialogue().is_some())
-            && self
-                .scripts
-                .as_ref()
-                .is_some_and(|s| s.host.runtime().is_some() && s.host.base_of(speaker).is_some())
-        {
-            self.talk_to = None;
-            self.start_dialogue(speaker);
-        }
-        if let Some(speaker) = self.talk_request.take() {
-            self.start_dialogue(speaker);
-        }
-        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
-            return;
-        };
-        let names = self.names.as_ref();
-        let mouth = |rt: &Runtime, speaker| {
-            rt.position(speaker)
-                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT])
-        };
-        // Lines said outside a conversation: voiced, their fragments run
-        // at once (nothing waits on them yet), subtitles to the log.
-        for line in rt.take_say_requests() {
-            let said = dialogue::spoken(rt, names, vec![line]);
-            for s in said {
-                for l in &s.said {
-                    eprintln!("say {:08x}: {:?}", s.line.speaker.local_id(), l.text);
-                }
-                if let (Some(audio), Some(at), Some(l)) = (
-                    self.audio.as_mut(),
-                    mouth(rt, s.line.speaker),
-                    s.said.first(),
-                ) && let Some(v) = &l.voice
-                {
-                    audio.speak(v, at);
-                }
-                rt.dialogue_line_ended(&s.line);
-            }
-        }
-        let Some(talk) = self.talk.as_mut() else {
-            return;
-        };
-        let speaker = talk.conversation.speaker();
-        let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) else {
-            // The menus went away under the conversation.
-            rt.dialogue_close(speaker);
-            self.talk = None;
-            return;
-        };
-        for e in menu.take_events() {
-            match e {
-                DialogueEvent::Topic(_) if talk.conversation.is_leaving() => {}
-                DialogueEvent::Topic(i) => {
-                    let Some(choice) = talk.choices.get(i) else {
-                        continue;
-                    };
-                    let lines = rt.dialogue_choose(speaker, choice.topic);
-                    eprintln!(
-                        "dialogue: topic {i} ({:08x}), {} responses",
-                        choice.topic.local_id(),
-                        lines.len()
-                    );
-                    talk.choices.clear();
-                    menu.set_topics(&[]);
-                    talk.conversation.say(dialogue::spoken(rt, names, lines));
-                }
-                // Leaving again does not pick another goodbye.
-                DialogueEvent::Leave if talk.conversation.is_leaving() => {}
-                DialogueEvent::Leave => {
-                    let lines = rt.dialogue_end(speaker);
-                    talk.choices.clear();
-                    menu.set_topics(&[]);
-                    talk.conversation.leave(dialogue::spoken(rt, names, lines));
-                }
-                DialogueEvent::Skip => talk.conversation.skip(),
-            }
-        }
-        if let Some(audio) = self.audio.as_mut() {
-            for (id, played) in audio.take_speech_ended() {
-                if talk.voice == Some(id) {
-                    talk.voice = None;
-                    if played {
-                        talk.conversation.voice_ended();
-                    } else {
-                        talk.conversation.voice_failed();
-                    }
-                }
-            }
-        }
-        for step in talk.conversation.update(dt) {
-            match step {
-                Step::Say {
-                    speaker,
-                    text,
-                    voice,
-                } => {
-                    eprintln!(
-                        "dialogue: {text:?} ({})",
-                        voice.as_deref().unwrap_or("no voice")
-                    );
-                    menu.subtitle(&text);
-                    talk.voice = match (self.audio.as_mut(), voice, mouth(rt, speaker)) {
-                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(&v, at)),
-                        _ => None,
-                    };
-                    if talk.voice.is_none() {
-                        talk.conversation.voice_failed();
-                    }
-                }
-                Step::Silence => {
-                    menu.subtitle("");
-                    if let (Some(audio), Some(v)) = (self.audio.as_mut(), talk.voice.take()) {
-                        audio.stop_speech(v);
-                    }
-                }
-                Step::Ended(line) => rt.dialogue_line_ended(&line),
-                Step::Topics => {
-                    talk.choices = rt.dialogue_topics(speaker);
-                    let topics = dialogue::menu_topics(rt, names, &talk.choices);
-                    eprintln!(
-                        "dialogue: topics {:?}",
-                        topics.iter().map(|t| t.text.as_str()).collect::<Vec<_>>()
-                    );
-                    if topics.is_empty() {
-                        // Nothing to ask: the conversation is over.
-                        let lines = rt.dialogue_end(speaker);
-                        talk.conversation.leave(dialogue::spoken(rt, names, lines));
-                    } else {
-                        menu.set_topics(&topics);
-                        if let Some(i) = self.talk_topic.take() {
-                            menu.choose(i.min(topics.len() - 1));
-                        }
-                    }
-                }
-                Step::Close => {
-                    // After a response flagged goodbye the conversation
-                    // is still on in the runtime; no goodbye is picked.
-                    rt.dialogue_close(speaker);
-                    menu.close();
-                    eprintln!("dialogue: over");
-                }
-            }
-        }
-        if talk.conversation.is_closed() {
-            self.talk = None;
-        }
-    }
-
-    /// The HUD follows the game; the menus run for `dt`.
-    fn update_ui(&mut self, dt: f32) {
-        self.ensure_ui();
-        let Some(ui) = self.ui.as_mut() else {
-            return;
-        };
-        if let Some(text) = self.ui_message.take() {
-            ui.message(&text, &[]);
-        }
-        let runtime = self.scripts.as_ref().and_then(|s| s.host.runtime());
-        let state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
-        ui.update(Duration::from_secs_f32(dt), &state);
-        for a in ui.take_answers() {
-            eprintln!(
-                "message box: {:?} answered {:?}",
-                a.request.text,
-                a.request.buttons[a.button.min(a.request.buttons.len() - 1)]
-            );
-        }
-        if ui.wants_input() {
-            // Movement keys and a mouse button held when the menu
-            // opened are let go.
-            self.input = MoveInput::default();
-            self.looking = false;
-        } else {
-            // Keys the menu did not use, still held as it closed, are
-            // the game's again (as held: no one-off action fires).
-            let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
-            for code in self.keys.resume(false) {
-                let _ = apply_key(&mut self.input, code, true, true, walking);
-            }
-        }
-    }
-
-    /// Where the player is, for a save.
-    fn player_state(&self) -> Option<sky_save::PlayerState> {
-        let space = match self.travel.as_ref()?.current() {
-            SpaceKey::Interior(c) => sky_save::Space::Interior(c),
-            SpaceKey::Exterior(ws) => sky_save::Space::Exterior(ws),
-        };
-        let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        Some(sky_save::PlayerState {
-            space,
-            position: feet.to_array(),
-            yaw: self.camera.yaw,
-            pitch: self.camera.pitch,
-            flying: self.rig.as_ref().is_none_or(|r| r.mode() == Mode::Fly),
-        })
-    }
-
-    /// Snapshots the game now and writes it to `path` on a worker.
-    fn save(&mut self, path: PathBuf, what: &str) {
-        if self.turn.is_dead() {
-            eprintln!("save: no {what}: the player is dead");
-            return;
-        }
-        let check = self.saves.flow.check_save();
-        if let saves::SaveCheck::Refuse(why) = check {
-            eprintln!("save: no {what}: {why}");
-            return;
-        }
-        let player = self.player_state();
-        let t = Instant::now();
-        let state = saves::world_state(self.ai.as_ref(), self.rig.as_ref().map(|r| &r.world));
-        let game_state = t.elapsed();
-        let (Some(sc), Some(world)) = (self.scripts.as_mut(), self.world.clone()) else {
-            eprintln!("save: scripts are off; nothing to save");
-            return;
-        };
-        let Some((save, snapshot)) = saves::capture(&mut sc.host, player, state, what) else {
-            eprintln!("save: the scripts are still starting");
-            return;
-        };
-        let pending = PendingSave {
-            save,
-            path,
-            snapshot: snapshot + game_state,
-        };
-        if check == saves::SaveCheck::Queue {
-            eprintln!("save: {what} waits for the save being written");
-            self.saves.flow.queue(pending);
-            return;
-        }
-        self.write_save(pending, world);
-    }
-
-    fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
-        self.saves.writing = Some(saves::spawn_write(p.save, world, p.path, p.snapshot));
-        self.saves.flow.writing_started();
-    }
-
-    /// Starts loading the quicksave on a worker.
-    fn quickload(&mut self) {
-        let path = saves::quicksave_path(&self.saves.dir);
-        if !path.exists() {
-            eprintln!("load: no quicksave at {}", path.display());
-            return;
-        }
-        self.load_save(path);
-    }
-
-    /// After the player's death: its newest save (the quicksave or the
-    /// autosave) loads; without one it stays dead.
-    fn load_last_save(&mut self) {
-        let saves = [
-            saves::quicksave_path(&self.saves.dir),
-            saves::autosave_path(&self.saves.dir),
-        ];
-        match sky_game::player::newest_save(&saves) {
-            Some(path) => {
-                eprintln!("death: loading {}", path.display());
-                self.load_save(path.to_path_buf());
-            }
-            None => eprintln!(
-                "death: no save in {} to load; the player stays dead",
-                self.saves.dir.display()
-            ),
-        }
-    }
-
-    /// Starts loading the save at `path` on a worker.
-    fn load_save(&mut self, path: PathBuf) {
-        if self.saves.flow.is_loading() {
-            eprintln!("load: already loading");
-            return;
-        }
-        let (Some(sc), Some(world), Some(vfs)) =
-            (self.scripts.as_ref(), self.world.clone(), self.vfs.clone())
-        else {
-            eprintln!("load: scripts are off; nothing to load into");
-            return;
-        };
-        if !self.saves.flow.start_load() {
-            return;
-        }
-        let warm = sc.host.reference_ids();
-        self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
-    }
-
-    /// Takes finished saves and loads from their workers.
-    fn poll_saves(&mut self) {
-        if let Some(rx) = &self.saves.writing {
-            match rx.try_recv() {
-                Ok(Ok(w)) => {
-                    let t = w.times;
-                    eprintln!(
-                        "save: {} ({:.1} KiB): snapshot {:.2?} (frame), encode {:.2?}, write {:.2?}",
-                        w.path.display(),
-                        t.bytes as f64 / 1024.0,
-                        t.snapshot,
-                        t.encode,
-                        t.write
-                    );
-                    self.saves.writing = None;
-                }
-                Ok(Err(e)) => {
-                    eprintln!("save failed: {e}");
-                    self.saves.writing = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(_) => {
-                    eprintln!("save failed: the writer thread died");
-                    self.saves.writing = None;
-                }
-            }
-            if self.saves.writing.is_none()
-                && let Some(next) = self.saves.flow.writing_done()
-            {
-                match self.world.clone() {
-                    Some(world) => self.write_save(next, world),
-                    None => while self.saves.flow.writing_done().is_some() {},
-                }
-            }
-        }
-        let travelling = self.travel.as_ref().is_some_and(Travel::is_waiting);
-        if let Some(l) = self.saves.flow.ready(travelling) {
-            self.apply_load(l);
-            return;
-        }
-        let Some(rx) = &self.saves.loading else {
-            return;
-        };
-        let loaded = match rx.try_recv() {
-            Ok(Ok(l)) => Some(l),
-            Ok(Err(e)) => {
-                eprintln!("load failed: {e}");
-                None
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => {
-                eprintln!("load failed: the loader thread died");
-                None
-            }
-        };
-        self.saves.loading = None;
-        let ok = loaded.is_some();
-        match self.saves.flow.load_done(loaded, travelling) {
-            Some(l) => self.apply_load(l),
-            None if ok => eprintln!("load: ready; swapping in when the door trip ends"),
-            None => {}
-        }
-    }
-
-    /// Swaps in a loaded save: the runtime, the clock and the player.
-    /// Ends the conversation the player is in, if any: closed in the
-    /// runtime and in the menu (the player died, or a save loads).
-    fn end_talk(&mut self) {
-        let Some(talk) = self.talk.take() else {
-            return;
-        };
-        let speaker = talk.conversation.speaker();
-        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
-            rt.dialogue_close(speaker);
-        }
-        if let Some(menu) = self.ui.as_mut().and_then(UiLayer::dialogue) {
-            menu.close();
-        }
-        eprintln!("dialogue: over");
-    }
-
-    fn apply_load(&mut self, mut l: Loaded) {
-        let t = Instant::now();
-        // A save of another space: the cells shown now are left behind,
-        // so they must not load into the restored game.
-        let here = self.player_state().map(|p| p.space);
-        let same_space = match (l.player.map(|p| p.space), here) {
-            (Some(saved), Some(now)) => saved == now,
-            _ => true,
-        };
-        // The conversation, the arrows in the air and the player's block
-        // and draw belong to the game left behind.
-        self.end_talk();
-        self.talk_request = None;
-        self.acts.clear();
-        self.turn.save_loading();
-        // The blood and sprays of the game left behind go.
-        self.hit_effects.clear();
-        // So do the item menus and the favourites (not saved yet).
-        self.items = Default::default();
-        self.item_activation = None;
-        self.pickpocket_request = None;
-        self.read_request = None;
-        self.close_book();
-        self.lock_activation = None;
-        self.bench_activation = None;
-        if self.crafting.take().is_some()
-            && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
-        {
-            menu.close();
-        }
-        if self.lockpicking.take().is_some() {
-            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
-                menu.close();
-            }
-            if let Some(scene) = self.scene.as_mut() {
-                scene.remove_moving(sky_game::lockpicking::LOCK_DRAW_KEY);
-                scene.remove_moving(sky_game::lockpicking::PICK_DRAW_KEY);
-            }
-        }
-        if let Some(ui) = self.ui.as_mut()
-            && let Some(kind) = ui.open_item_menu()
-            && let Some(m) = ui.item_menu(kind)
-        {
-            m.close();
-        }
-        if let Some(ai) = self.ai.as_mut() {
-            // Out of the old runtime, before the new one comes.
-            ai.drop_summons(self.scripts.as_mut().map(|s| &mut s.host));
-            ai.forget_fights();
-        }
-        // The AI reads its cells again over the new runtime, each actor
-        // resuming what it did; moved clutter and corpses take their
-        // saved state as they come into the world.
-        saves::apply_world(
-            std::mem::take(&mut l.world),
-            self.ai.as_mut(),
-            self.rig.as_mut().map(|r| &mut r.world),
-        );
-        let Some(sc) = self.scripts.as_mut() else {
-            return;
-        };
-        let old = sc
-            .host
-            .load_runtime(l.runtime, Some(l.info.game_days), same_space);
-        // The game left behind is large (its record caches): it is
-        // dropped on a worker, not in this frame.
-        if let Some(old) = old {
-            std::thread::spawn(move || drop(old));
-        }
-        // An arrest or a trespass under way belongs to the game left
-        // behind.
-        if let Some(rt) = sc.host.runtime_mut() {
-            self.turn.save_loaded(rt);
-        }
-        // The new runtime is told the sky's place again.
-        self.weather_view.place = None;
-        let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;
-        self.clock.hour = hour;
-        if let Some(sky) = self.sky.as_mut() {
-            sky.clock.hour = hour;
-        }
-        let swap = t.elapsed();
-        let lt = l.times;
-        eprintln!(
-            "load: {} ({:.1} KiB, {}): read {:.2?}, decode {:.2?}, restore {:.2?} (worker), swap {:.2?} (frame)",
-            l.path.display(),
-            lt.bytes as f64 / 1024.0,
-            l.info.description,
-            lt.read,
-            lt.decode,
-            lt.restore,
-            swap
-        );
-        if !l.report.missing_plugins.is_empty() || l.report.dropped_forms > 0 {
-            eprintln!(
-                "load: plugins missing {:?}, {} form references dropped",
-                l.report.missing_plugins, l.report.dropped_forms
-            );
-        }
-        let r = &l.restore;
-        if r.vm.stacks_dropped + r.vm.instances_dropped + r.refs_dropped > 0 {
-            eprintln!(
-                "load: {} stacks and {} script instances could not be restored, {} references dropped: {:?}",
-                r.vm.stacks_dropped, r.vm.instances_dropped, r.refs_dropped, r.vm.notes
-            );
-        }
-        if let Some(p) = l.player {
-            self.place_player(p);
-        }
-    }
-
-    /// Moves the player to a saved place, through a trip when it is in
-    /// another space.
-    fn place_player(&mut self, p: sky_save::PlayerState) {
-        use sky_game::doors::Destination;
-        let dest = match p.space {
-            sky_save::Space::Interior(cell) => Destination::Interior { cell },
-            sky_save::Space::Exterior(world) => Destination::Exterior {
-                world,
-                at: Vec3::from(p.position),
-            },
-        };
-        let rotation = [0.0, 0.0, std::f32::consts::FRAC_PI_2 - p.yaw];
-        let (Some(travel), Some(scene)) = (self.travel.as_mut(), self.scene.as_mut()) else {
-            return;
-        };
-        let host = self.scripts.as_mut().map(|s| &mut s.host);
-        let mut sink = PhysicsSink {
-            scene,
-            world: self.rig.as_mut().map(|r| &mut r.world),
-        };
-        let trip = travel.travel_to(dest, p.position, rotation, &mut sink, host, Instant::now());
-        match trip {
-            Trip::Arrived(a) => {
-                self.saves.flow.load_trip_started();
-                self.arrive(*a);
-                self.camera.pitch = p.pitch;
-            }
-            Trip::Waiting => {
-                self.saves.flow.load_trip_started();
-                eprintln!("load: going to {:?}, fading out", p.space);
-            }
-            Trip::Nowhere => eprintln!("load: the saved space {:?} cannot be shown", p.space),
-            // Loads wait for trips to end (`Flow`), so this is not expected.
-            Trip::Busy => eprintln!("load: busy going through a door; the player stays"),
-        }
-    }
-
-    fn key(&mut self, code: KeyCode, pressed: bool, repeat: bool, el: &ActiveEventLoop) {
-        let menu_open = self.ui.as_ref().is_some_and(UiLayer::wants_input);
-        match self.keys.route(menu_open, code, pressed, repeat) {
-            KeyRoute::Game => {}
-            KeyRoute::Menu(k) => {
-                if let Some(ui) = self.ui.as_mut() {
-                    ui.key(k, pressed);
-                }
-                return;
-            }
-            KeyRoute::Dropped => return,
-        }
-        let walking = self.rig.as_ref().is_some_and(|r| r.mode() == Mode::Walk);
-        match apply_key(&mut self.input, code, pressed, repeat, walking) {
-            KeyAction::None => {}
-            KeyAction::Jump => self.jump = true,
-            KeyAction::ToggleFly => self.toggle_fly(),
-            KeyAction::ToggleTorch => self.torch = !self.torch,
-            KeyAction::Activate => self.activate = Some(Instant::now()),
-            KeyAction::QuickSave => {
-                let path = saves::quicksave_path(&self.saves.dir);
-                self.save(path, "quicksave");
-            }
-            KeyAction::QuickLoad => self.quickload(),
-            KeyAction::Attack { power } => {
-                self.acts.push(if power { Act::Power } else { Act::Attack });
-            }
-            KeyAction::AttackRelease => self.acts.push(Act::Loose),
-            KeyAction::Block(on) => self.acts.push(if on { Act::Block } else { Act::Unblock }),
-            KeyAction::DualAttack { power } => {
-                self.acts
-                    .push(if power { Act::DualPower } else { Act::Dual });
-            }
-            KeyAction::NextWeapon => self.acts.push(Act::Weapon),
-            KeyAction::NextSpell => self.acts.push(Act::Spell),
-            KeyAction::Shout(on) => self
-                .acts
-                .push(if on { Act::Shout } else { Act::ShoutRelease }),
-            KeyAction::Sneak => self.acts.push(Act::Sneak),
-            KeyAction::Inventory => self.inventory_request = true,
-            KeyAction::Skills => self.skills_request = true,
-            KeyAction::Ready => self.acts.push(Act::Ready),
-            KeyAction::ToggleWalk => self.acts.push(Act::Walk),
-            KeyAction::TogglePov => self.acts.push(Act::View),
-            KeyAction::Exit => el.exit(),
         }
     }
 }
@@ -4408,45 +1004,42 @@ impl ApplicationHandler for App {
                     g.config.width = size.width;
                     g.config.height = size.height;
                     g.surface.configure(&g.gpu.device, &g.config);
-                    if let Some(ui) = self.ui.as_mut() {
+                    if let Some(ui) = self.ui() {
                         ui.resize(size.width, size.height);
                     }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.key(code, event.state == ElementState::Pressed, event.repeat, el);
-                }
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = (position.x, position.y);
-                if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
-                    ui.mouse(UiMouse::Move {
-                        x: position.x,
-                        y: position.y,
+                    self.input.keys.push(Key {
+                        code,
+                        pressed: event.state == ElementState::Pressed,
+                        repeat: event.repeat,
                     });
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.input.pointer.push(Pointer::Cursor {
+                    x: position.x,
+                    y: position.y,
+                });
+            }
             WindowEvent::MouseInput { state, button, .. } => {
-                let (x, y) = self.cursor;
-                if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
-                    // A menu takes the mouse: no looking around.
-                    self.looking = false;
-                    if button == MouseButton::Left {
-                        ui.mouse(if state == ElementState::Pressed {
-                            UiMouse::Down { x, y }
-                        } else {
-                            UiMouse::Up { x, y }
-                        });
-                    }
-                } else if matches!(button, MouseButton::Left | MouseButton::Right) {
-                    self.looking = state == ElementState::Pressed;
-                }
+                self.input.pointer.push(Pointer::Button {
+                    button: match button {
+                        MouseButton::Left => PointerButton::Left,
+                        MouseButton::Right => PointerButton::Right,
+                        _ => PointerButton::Other,
+                    },
+                    pressed: state == ElementState::Pressed,
+                });
             }
             WindowEvent::RedrawRequested => {
-                self.redraw();
-                if self.max_frames.is_some_and(|n| self.total_frames >= n) {
-                    self.log_frame_times();
+                let quit = self.redraw();
+                if quit || self.max_frames.is_some_and(|n| self.total_frames >= n) {
+                    if !quit {
+                        self.log_frame_times();
+                    }
                     el.exit();
                 }
             }
@@ -4456,17 +1049,10 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = event {
-            // The lockpicking menu turns the pick with the mouse.
-            if let Some(menu) = self
-                .ui
-                .as_mut()
-                .filter(|u| u.lockpicking_open())
-                .and_then(|u| u.lockpicking())
-            {
-                menu.mouse_moved(delta.0 as f32);
-            } else if self.looking {
-                self.camera.rotate(delta.0 as f32, delta.1 as f32, 0.003);
-            }
+            self.input.pointer.push(Pointer::Motion {
+                dx: delta.0 as f32,
+                dy: delta.1 as f32,
+            });
         }
     }
 
@@ -4478,15 +1064,14 @@ impl ApplicationHandler for App {
         // hidden or occluded: keep the game ticking without presenting
         // then, and wake up at least that often to check.
         if self.gfx.is_some() && self.last_redraw.elapsed() >= HIDDEN_TICK * 4 {
-            self.tick_hidden();
-            if self.max_frames.is_some_and(|n| self.total_frames >= n) {
+            let quit = self.tick_hidden();
+            if quit || self.max_frames.is_some_and(|n| self.total_frames >= n) {
                 el.exit();
             }
         }
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + HIDDEN_TICK));
     }
 }
-
 fn main() -> Result<()> {
     let args = Args::parse();
     let started = Instant::now();
@@ -4605,13 +1190,128 @@ fn main() -> Result<()> {
         }
         (Some(vfs), None)
     };
-
     let event_loop = EventLoop::new()?;
     let now = Instant::now();
     let scripts_on = !args.no_scripts && (args.cell.is_some() || args.worldspace.is_some());
     let log = GameLog::new(args.papyrus_log.as_deref()).context("opening --papyrus-log")?;
+    let backend = if args.no_audio || !cfg!(feature = "audio-device") {
+        Backend::Null
+    } else {
+        Backend::Device
+    };
+    let config = SessionConfig::<Engine> {
+        threads: args.threads,
+        stream: stream_config,
+        water: water_options,
+        prefetch: !args.no_prefetch,
+        nif_water: !args.no_nif_water,
+        scripts: scripts_on.then_some(log),
+        ai: !args.no_ai,
+        difficulty: args.difficulty,
+        clock: SkyClock::new(args.hour, args.time_scale),
+        weather: WeatherConfig {
+            start: args.weather.clone(),
+            to: args.weather_to.zip(args.weather_at),
+            fast: args.weather_fast,
+        },
+        look: args
+            .look
+            .as_deref()
+            .and_then(|l| Some((*l.first()?, *l.get(1)?))),
+        start_pos: args
+            .pos
+            .as_deref()
+            .and_then(|p| Some(Vec3::new(*p.first()?, *p.get(1)?, *p.get(2)?))),
+        fly: args.fly,
+        third_person: args.third_person,
+        lod: !args.no_lod,
+        audio: Some(Box::new(move |vfs: &Arc<Vfs>| {
+            let engine = Engine::new(
+                EngineConfig {
+                    backend,
+                    ..EngineConfig::default()
+                },
+                vfs_reader(Arc::clone(vfs)),
+            );
+            eprintln!(
+                "audio: {:?} backend at {} Hz",
+                engine.backend(),
+                engine.sample_rate()
+            );
+            engine
+        })),
+        ui: UiConfig {
+            on: !args.no_ui,
+            options: sky_ui::UiOptions {
+                modded_menus: !args.no_modded_menus,
+                ..sky_ui::UiOptions::default()
+            },
+            data_dir,
+            language: args
+                .ini
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| sky_ui::translations::language_from_ini(&t))
+                .unwrap_or_else(|| sky_ui::translations::DEFAULT_LANGUAGE.to_string()),
+        },
+        saves: SavesConfig {
+            dir: save_dir,
+            autosave: !args.no_autosave,
+        },
+        started,
+        cell: args.cell.is_some(),
+        smoke: SmokeHooks {
+            gifts: Some(sky_game::session::Gifts {
+                give: args.give,
+                equip: args.equip,
+                equip_left: args.equip_left,
+                spells: [args.spell_left, args.spell],
+                shout: args.shout,
+                perks: args.perk,
+                globals: args.global,
+                bounties: args.bounty,
+                craft: args.craft_smoke,
+            }),
+            acts: args.act,
+            meet_distance: args.meet_distance,
+            meet_ref: args.meet_ref.map(form_id),
+            save_at: args.quicksave_at,
+            load_at: args.quickload_at,
+            door_at: args.door_at,
+            skills_at: args.skills_at,
+            inventory_at: args.inventory_at,
+            ui_keys_at: sky_game::ui::ui_key_schedule(&args.ui_key_at),
+            ui_message: args.ui_message,
+            talk_to: args.talk_to.map(form_id),
+            talk_topic: args.talk_topic,
+            progression: (args.player_level.is_some() || args.player_xp.is_some())
+                .then_some((args.player_level, args.player_xp)),
+            open_container: args.open_container.map(form_id),
+            barter_with: args.barter_with.map(form_id),
+            lockpick: args.lockpick.map(form_id),
+            craft: args.craft.map(form_id),
+            read: args.read.map(form_id),
+            pickpocket: args.pickpocket.map(form_id),
+        },
+    };
+    let game = match vfs {
+        Some(vfs) => Game::Meshes(MeshView {
+            vfs,
+            instances,
+            camera: FlyCamera::default(),
+            input: MoveInput::default(),
+            looking: false,
+            torch: false,
+            framed: false,
+        }),
+        None => Game::Booting(Booting {
+            cell: pending,
+            exterior: pending_exterior,
+            config: Some(Box::new(config)),
+        }),
+    };
     let mut app = App {
-        vfs,
+        game,
         threads: args.threads,
         model_options: ModelOptions {
             draw_effects: args.draw_effects,
@@ -4622,252 +1322,32 @@ fn main() -> Result<()> {
         } else {
             ShadingSpace::Gamma
         },
-        instances,
-        water_plane: None,
-        mesh_water: None,
-        water_types: Vec::new(),
-        draw_nif_water: !args.no_nif_water,
-        pending,
-        lighting: Lighting::default(),
-        selector: LightSelector::new(64.0),
-        spawn: None,
         started,
-        scripts: scripts_on.then(|| ScriptState {
-            host: ScriptHost::new(HostConfig::default()),
-            log,
-            boot: None,
-            started,
-        }),
-        clock: SkyClock::new(args.hour, args.time_scale),
-        emitters: sky_game::emittance::Emitters::default(),
-        anim_clock: 0.0,
-        activate: None,
-        acts: Vec::new(),
-        act_script: args.act,
-        meet_distance: args.meet_distance,
-        meet_ref: args
-            .meet_ref
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        gifts: Some(Gifts {
-            give: args.give,
-            equip: args.equip,
-            equip_left: args.equip_left,
-            spells: [args.spell_left, args.spell],
-            shout: args.shout,
-            perks: args.perk,
-            globals: args.global,
-            bounties: args.bounty,
-            craft: args.craft_smoke,
-        }),
-        turn: Default::default(),
-        crime_texts: sky_game::crime::CrimeTexts::default(),
-        held_notices: Default::default(),
-        sneaking: false,
-        spell_lights: Vec::new(),
-        impacts: None,
-        hit_effects: Default::default(),
-        difficulty: args.difficulty,
-        reload_after_death: false,
+        gfx: None,
+        scene: None,
+        placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
+        input: Input::default(),
         total_frames: 0,
         max_frames: args.max_frames,
         frame_times: VecDeque::new(),
         render_times: VecDeque::new(),
         vsync: !args.no_vsync,
         grass_fade: args.grass_fade_distance,
-        look: args
-            .look
-            .as_deref()
-            .and_then(|l| Some((*l.first()?, *l.get(1)?))),
-        start_pos: args
-            .pos
-            .as_deref()
-            .and_then(|p| Some(Vec3::new(*p.first()?, *p.get(1)?, *p.get(2)?))),
         first_frame: false,
-        all_resident: false,
-        cell: args.cell,
-        pending_exterior,
-        travel: None,
-        world: None,
-        stream_config,
-        water_options,
-        prefetch: !args.no_prefetch,
-        weather: args.weather.clone(),
-        sky: None,
-        sky_assets: None,
-        sky_loaded: false,
-        sky_ws: None,
-        skies: HashMap::new(),
-        names: None,
-        pending_names: None,
-        prompt: None,
-        prompt_view: None,
-        teleport: None,
-        trip: None,
-        grid_logged: false,
-        clear: CLEAR,
-        gfx: None,
-        scene: None,
-        placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
-        camera: FlyCamera::default(),
-        physics: None,
-        ai_on: scripts_on && !args.no_ai,
-        ai: None,
-        ai_perf: AiPerf::default(),
-        tick_times: VecDeque::with_capacity(TICK_TIMES),
-        held_timeouts: 0,
-        rig: None,
-        start_flying: args.fly,
-        jump: false,
-        framed: false,
-        input: MoveInput::default(),
-        looking: false,
-        keys: KeyRouter::default(),
-        torch: false,
         last: now,
         last_redraw: now,
         title_at: now,
         frames: 0,
         failures_logged: 0,
-        failures_logged_cells: 0,
-        travel_failures_logged: 0,
-        lod: LodView {
-            on: !args.no_lod,
-            stream: None,
-            space: None,
-            since: None,
-            failures_logged: 0,
-        },
-        audio: None,
-        strides: Default::default(),
-        third_person: args.third_person,
-        walk_toggle: false,
-        player_body: PlayerBodyView::default(),
-        audio_backend: if args.no_audio || !cfg!(feature = "audio-device") {
-            Backend::Null
-        } else {
-            Backend::Device
-        },
-        saves: Saves {
-            dir: save_dir,
-            autosave: !args.no_autosave,
-            writing: None,
-            loading: None,
-            flow: saves::Flow::default(),
-            save_at: args.quicksave_at,
-            load_at: args.quickload_at,
-            door_at: args.door_at,
-            reshow: None,
-        },
-        ui: None,
-        ui_on: !args.no_ui,
-        ui_options: UiOptions {
-            modded_menus: !args.no_modded_menus,
-            ..UiOptions::default()
-        },
-        data_dir,
-        ui_message: args.ui_message,
-        talk: None,
-        talk_to: args
-            .talk_to
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        talk_topic: args.talk_topic,
-        talk_request: None,
-        items: Default::default(),
-        item_activation: None,
-        inventory_request: false,
-        progression: Default::default(),
-        skills_request: false,
-        skills_at: args.skills_at,
-        start_progression: (args.player_level.is_some() || args.player_xp.is_some())
-            .then_some((args.player_level, args.player_xp)),
-        inventory_at: args.inventory_at,
-        ui_keys_at: sky_game::ui::ui_key_schedule(&args.ui_key_at),
-        open_container: args
-            .open_container
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        barter_with: args
-            .barter_with
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        lock_activation: args
-            .lockpick
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        lockpicking: None,
-        bench_activation: args
-            .craft
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        crafting: None,
-        craft_texts: None,
-        craft_flag: args.craft.is_some(),
-        lock_texts: None,
-        lock_models: None,
-        read_request: args
-            .read
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        reading: None,
-        book_texts: None,
-        book_paper: [None, None],
-        pickpocket_request: args
-            .pickpocket
-            .map(|id| GlobalFormId::new(id >> 24, id & 0x00FF_FFFF)),
-        lock_random: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
-            | 1,
-        language: args
-            .ini
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|t| sky_ui::translations::language_from_ini(&t))
-            .unwrap_or_else(|| sky_ui::translations::DEFAULT_LANGUAGE.to_string()),
-        cursor: (0.0, 0.0),
         screenshot: args
             .screenshot
             .filter(|_| !args.screenshot_at.is_empty())
             .map(|p| (args.screenshot_at.clone(), p)),
-        weather_view: WeatherView {
-            to: args.weather_to.zip(args.weather_at),
-            fast: args.weather_fast,
-            forced: args.weather,
-            ..WeatherView::default()
-        },
         error: None,
     };
     event_loop.run_app(&mut app)?;
-    if let Some(rig) = &app.rig {
-        eprintln!("{}", rig.report());
-    }
-    if app.ai.is_some() {
-        eprintln!("{}", app.ai_perf.report());
-    }
-    if let Some(a) = &app.audio {
-        eprintln!("{}", a.report());
-    }
-    if let Some(ui) = &app.ui {
-        let t = ui.timings();
-        eprintln!(
-            "ui: per frame (last {} frames) mean {:.3?}, max {:.3?}",
-            sky_ui::UiTimings::WINDOW,
-            t.mean,
-            t.max
-        );
-    }
-    if !app.tick_times.is_empty() {
-        let mut t: Vec<Duration> = std::mem::take(&mut app.tick_times).into();
-        t.sort_unstable();
-        let at = |q: f64| t[((t.len() - 1) as f64 * q) as usize].as_secs_f64() * 1e3;
-        eprintln!(
-            "game side per frame: p50 {:.3} ms, p99 {:.3} ms, max {:.3} ms ({} frames)",
-            at(0.5),
-            at(0.99),
-            at(1.0),
-            t.len()
-        );
-    }
-    if let Some(sc) = &app.scripts {
-        eprintln!("{}", sky_game::boot::report(&sc.host, &sc.log));
-        if let Some(e) = sc.log.flush() {
-            eprintln!("papyrus log: write failed: {e}");
-        }
+    if let Game::Playing(s) = &mut app.game {
+        s.exit_report(|a| a.report());
     }
     match app.error {
         Some(e) => Err(e),
@@ -4902,6 +1382,3 @@ fn screenshot(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) -> Res
     e.write_header()?.write_image_data(&rgba)?;
     Ok(())
 }
-
-/// Frames a pickpocket request waits for the AI to run its victim.
-const PICKPOCKET_WAIT_FRAMES: u64 = 1200;

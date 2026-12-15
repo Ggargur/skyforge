@@ -58,6 +58,10 @@ one crate at a time.
 | UI | `-p sky-ui --test real_data` |
 | Optimiser | `-p sky-optimise --test real_data` |
 
+`crates/game/tests/session.rs` steps a whole `Session` over a synthetic cell
+with a `RecordingScene` and the audio fake: input keys, a quicksave and
+quickload, the player's death and the reload.
+
 Tests that render save pictures. Look at them: a render test passing does not
 mean the picture is right.
 

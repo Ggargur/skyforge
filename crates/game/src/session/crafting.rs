@@ -1,0 +1,287 @@
+//! The crafting menu ([`crate::crafting_menu`]) and the lockpicking game
+//! ([`crate::lockpicking`]) in the frame.
+
+use std::time::Instant;
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+use sky_runtime::{DefaultAction, Runtime};
+
+use super::Session;
+use super::scripting::describe;
+use crate::adapt::EYE_HEIGHT;
+use crate::audio::AudioOut;
+use crate::sink::SceneSink;
+
+impl<A: AudioOut> Session<A> {
+    /// The crafting menu ([`crate::crafting_menu`]): opens it on a
+    /// workbench the player used, and makes, improves, mixes and
+    /// enchants what the player chooses in it.
+    pub(super) fn update_crafting(&mut self) {
+        use crate::crafting_menu::{CraftContext, CraftingSession, MenuTexts};
+        // Not before `--give` gave the materials.
+        let menus_up = (self.ui.is_some() || !self.ui_config.on) && self.smoke.gifts.is_none();
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        let world = self.world.clone();
+        let names = self.names.as_ref();
+        // Read once the string tables are in (until then, the English
+        // defaults).
+        if self.craft_texts.is_none() && names.is_some() {
+            self.craft_texts = Some(MenuTexts::read(&world, names));
+        }
+        let english;
+        let texts = match &self.craft_texts {
+            Some(t) => t,
+            None => {
+                english = MenuTexts::default();
+                &english
+            }
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let mut cx = CraftContext {
+            rt,
+            world: &world,
+            names,
+            catalog: &mut self.items.catalog,
+            texts,
+        };
+        if menus_up
+            && self.crafting.is_none()
+            && let Some(target) = self.bench_activation.take()
+        {
+            let bench = cx
+                .rt
+                .base_of(target)
+                .and_then(|b| crate::crafting::bench_of(&world, b));
+            match (bench, self.ui.as_mut().and_then(|u| u.crafting())) {
+                (Some((bench, keywords)), Some(menu)) => {
+                    // `--craft`: stand at the bench, facing it.
+                    if std::mem::take(&mut self.craft_flag)
+                        && let Some(at) = cx.rt.position(target).map(Vec3::from)
+                    {
+                        let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
+                        let away = (player - at).truncate().normalize_or(glam::Vec2::X);
+                        let feet = at + away.extend(0.0) * 150.0;
+                        self.rig.teleport(feet + Vec3::Z * 8.0);
+                        self.camera.position = feet + Vec3::Z * (EYE_HEIGHT + 8.0);
+                        self.camera.yaw = (-away.y).atan2(-away.x);
+                        self.camera.pitch = -0.3;
+                    }
+                    let mut session = CraftingSession::new(bench, keywords);
+                    let t = Instant::now();
+                    let view = session.view(&mut cx);
+                    let lines = view.items.len();
+                    menu.open(session.kind(), view);
+                    eprintln!(
+                        "crafting: {bench:?} at {:08x}: {lines} lines, opened in {:.2?}",
+                        target.0,
+                        t.elapsed()
+                    );
+                    self.crafting = Some(session);
+                }
+                (Some((bench, _)), None) => eprintln!("crafting: {bench:?}: no crafting menu"),
+                (None, _) => {}
+            }
+        }
+        let Some(session) = self.crafting.as_mut() else {
+            return;
+        };
+        let Some(ui) = self.ui.as_mut() else {
+            self.crafting = None;
+            return;
+        };
+        let mut changed = false;
+        let mut notes = Vec::new();
+        let mut closed = false;
+        for e in ui.take_crafting_events() {
+            match e {
+                sky_ui::CraftingEvent::Closed => closed = true,
+                sky_ui::CraftingEvent::Highlight { .. } => {}
+                e => {
+                    notes.extend(session.handle(e, &mut cx));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let view = session.view(&mut cx);
+            let result = session.result(&mut cx);
+            if let Some(menu) = ui.crafting() {
+                menu.update_view(view);
+                menu.show_result(result);
+            }
+        }
+        for n in notes {
+            ui.notify(&n);
+        }
+        // What crafting taught (effects, enchantments) the items' step
+        // tells.
+        if closed {
+            eprintln!("crafting: closed");
+            self.crafting = None;
+        }
+    }
+
+    /// A number in 0..1 for the lockpicking game (xorshift).
+    fn lock_random(&mut self) -> f32 {
+        let mut x = self.lock_random;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.lock_random = x;
+        (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// A locked door or container activated, and the lock being picked:
+    /// the menu's input, the runtime's answer, the lock and the pick
+    /// drawn ([`crate::lockpicking`]).
+    pub(super) fn update_lockpicking(&mut self, dt: f32, scene: &mut dyn SceneSink) {
+        use crate::lockpicking::{Begin, LockInput, LockStep, LockTexts, Lockpicking};
+        // Not before `--give` gave the picks.
+        let menus_up = (self.ui.is_some() || !self.ui_config.on) && self.smoke.gifts.is_none();
+        let rand = [self.lock_random(), self.lock_random()];
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        let world = self.world.clone();
+        let names = self.names.as_ref();
+        let texts = self
+            .lock_texts
+            .get_or_insert_with(|| LockTexts::read(&world, names))
+            .clone();
+        let Some(rt) = sc.host.runtime_mut() else {
+            return;
+        };
+        let mut reactivate = None;
+        if menus_up
+            && self.lockpicking.is_none()
+            && let Some(target) = self.lock_activation.take()
+        {
+            match Lockpicking::begin(rt, target, &texts, rand) {
+                Begin::Unlocked => reactivate = Some(target),
+                Begin::OpenedWithKey(key) => {
+                    eprintln!("lock {:08x}: opened with {:08x}", target.0, key.0);
+                    reactivate = Some(target);
+                }
+                Begin::Refused(text) => match self.ui.as_mut() {
+                    Some(ui) => ui.notify(&text),
+                    None => eprintln!("notification: {text}"),
+                },
+                Begin::Picking(l) => match self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                    Some(menu) => {
+                        eprintln!(
+                            "lock {:08x}: picking, sweet spot {:.1}° at {:.1}°",
+                            target.0, l.game.geometry.sweet, l.game.center
+                        );
+                        menu.open(&l.info(rt));
+                        self.lockpicking = Some(l);
+                    }
+                    None => eprintln!("lock {:08x}: no lockpicking menu", target.0),
+                },
+            }
+        }
+        let mut done = false;
+        if let Some(l) = self.lockpicking.as_mut() {
+            let ai = self.ai.as_ref();
+            let witnesses = |rt: &Runtime| ai.map_or_else(Vec::new, |ai| ai.witnesses(rt));
+            let mut input = LockInput::default();
+            if let Some(ui) = self.ui.as_mut() {
+                input.exit = ui
+                    .take_lockpicking_events()
+                    .contains(&sky_ui::LockpickingEvent::Exit);
+                if let Some(menu) = ui.lockpicking() {
+                    input.mouse_dx = menu.take_mouse();
+                    input.arrows = menu.arrow_turn();
+                    input.turning = menu.turning();
+                }
+            }
+            let step = l.step(rt, input, dt, &texts, &witnesses);
+            let mut message = None;
+            match &step {
+                LockStep::Picking => {}
+                LockStep::Broke { picks_left } => {
+                    eprintln!("lock {:08x}: a pick broke, {picks_left} left", l.target.0);
+                    if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                        menu.set_info(&l.info(rt));
+                    }
+                }
+                LockStep::Opened { key, crime } => {
+                    eprintln!(
+                        "lock {:08x}: opened (key {key:?}, crime {crime:?})",
+                        l.target.0
+                    );
+                    done = true;
+                    // A container opens; a door stays as it is, unlocked.
+                    let container = sc
+                        .host
+                        .base_of(l.target)
+                        .and_then(|b| world.with_record(b, |info, _| info.signature.0))
+                        .and_then(Result::ok)
+                        .is_some_and(|sig| &sig == b"CONT");
+                    if container {
+                        reactivate = Some(l.target);
+                    }
+                }
+                LockStep::Left { message: m, crime } => {
+                    eprintln!("lock {:08x}: left (crime {crime:?})", l.target.0);
+                    message = m.clone();
+                    done = true;
+                }
+            }
+            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                if done {
+                    menu.close();
+                } else {
+                    menu.set_state(l.game.pick, l.game.lock, l.game.health);
+                }
+            }
+            if let (Some(text), Some(ui)) = (message, self.ui.as_mut()) {
+                ui.notify(&text);
+            }
+            {
+                use crate::lockpicking::{LOCK_DRAW_KEY, PICK_DRAW_KEY};
+                if done {
+                    scene.remove_moving(LOCK_DRAW_KEY);
+                    scene.remove_moving(PICK_DRAW_KEY);
+                } else {
+                    let (lock_model, pick_model) = self
+                        .lock_models
+                        .get_or_insert_with(|| crate::lockpicking::models(&world));
+                    let (lock, pick) = l.transforms(self.camera.position, self.camera.forward());
+                    scene.set_moving(LOCK_DRAW_KEY, lock_model, lock);
+                    scene.set_moving(PICK_DRAW_KEY, pick_model, pick);
+                }
+            }
+        }
+        if done {
+            self.lockpicking = None;
+        }
+        if let Some(target) = reactivate {
+            self.activate_again(target);
+        }
+    }
+
+    /// Activates `target` again for the player (a lock its key or a pick
+    /// opened): the container menu opens, a door opens or leads on.
+    fn activate_again(&mut self, target: GlobalFormId) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let me = rt.player();
+        let action = rt.activate(target, Some(me)).action;
+        eprintln!(
+            "activate {:08x} again: {}",
+            target.local_id(),
+            describe(&action)
+        );
+        match action {
+            DefaultAction::Teleport(t) => self.teleport = Some((t, Instant::now())),
+            DefaultAction::Container => self.item_activation = Some((target, action)),
+            _ => {}
+        }
+    }
+}
