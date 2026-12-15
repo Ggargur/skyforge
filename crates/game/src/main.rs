@@ -70,8 +70,9 @@ use sky_game::audio::vfs_reader;
 use sky_game::boot::GameLog;
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::keys::{KeyAction, apply_key};
+use sky_game::scripted::{Script, ScriptedInput};
 use sky_game::session::{
-    FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig, SmokeHooks,
+    ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
     UiConfig, WeatherConfig, torch_light,
 };
 use sky_game::setup::CellSetup;
@@ -582,6 +583,8 @@ struct App {
     placeholder: Scene,
     /// What the player did since the last frame.
     input: Input,
+    /// The test flags, playing the player into the session.
+    scripted: ScriptedInput,
     /// Frames counted here while there is no session (booting, `--mesh`);
     /// the session continues the count from it, and then owns it.
     window_frames: u64,
@@ -751,7 +754,7 @@ impl App {
         }
     }
 
-    /// The frames so far: the one clock of the smoke hooks,
+    /// The frames so far: the one clock of the scripted input,
     /// `--screenshot-at` and `--max-frames`.
     fn frame(&self) -> u64 {
         match &self.game {
@@ -808,7 +811,8 @@ impl App {
         let mut quit = false;
         let view = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
-                let input = std::mem::take(&mut self.input);
+                let mut input = std::mem::take(&mut self.input);
+                input.merge(self.scripted.drive(s));
                 s.step(dt, &input, scene, &mut gfx.renderer)
             }
             (Game::Meshes(m), _) => {
@@ -852,7 +856,8 @@ impl App {
         let mut quit = false;
         let (eye, anim) = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
-                let input = std::mem::take(&mut self.input);
+                let mut input = std::mem::take(&mut self.input);
+                input.merge(self.scripted.drive(s));
                 let v = s.step_hidden(dt, &input, scene, &mut gfx.renderer);
                 quit = v.quit;
                 (v.eye, v.anim_time)
@@ -1247,7 +1252,6 @@ fn main() -> Result<()> {
         clock: SkyClock::new(args.hour, args.time_scale),
         weather: WeatherConfig {
             start: args.weather.clone(),
-            to: args.weather_to.zip(args.weather_at),
             fast: args.weather_fast,
         },
         look: args
@@ -1298,39 +1302,42 @@ fn main() -> Result<()> {
         cell: args.cell.is_some(),
         // Set when the session starts, from the frames drawn until then.
         start_frame: 0,
-        smoke: SmokeHooks {
-            gifts: Some(sky_game::session::Gifts {
-                give: args.give,
-                equip: args.equip,
-                equip_left: args.equip_left,
-                spells: [args.spell_left, args.spell],
-                shout: args.shout,
-                perks: args.perk,
-                globals: args.global,
-                bounties: args.bounty,
-                craft: args.craft_smoke,
-            }),
-            acts: args.act,
-            meet_distance: args.meet_distance,
-            meet_ref: args.meet_ref.map(form_id),
-            save_at: args.quicksave_at,
-            load_at: args.quickload_at,
-            door_at: args.door_at,
-            skills_at: args.skills_at,
-            inventory_at: args.inventory_at,
-            ui_keys_at: sky_game::ui::ui_key_schedule(&args.ui_key_at),
-            ui_message: args.ui_message,
-            talk_to: args.talk_to.map(form_id),
-            talk_topic: args.talk_topic,
-            progression: (args.player_level.is_some() || args.player_xp.is_some())
-                .then_some((args.player_level, args.player_xp)),
-            open_container: args.open_container.map(form_id),
-            barter_with: args.barter_with.map(form_id),
-            lockpick: args.lockpick.map(form_id),
-            craft: args.craft.map(form_id),
-            read: args.read.map(form_id),
-            pickpocket: args.pickpocket.map(form_id),
+        act_target: ActTarget {
+            actor: args.meet_ref.map(form_id),
+            distance: args.meet_distance,
         },
+    };
+    let script = Script {
+        acts: args.act,
+        gifts: sky_game::session::Gifts {
+            give: args.give,
+            equip: args.equip,
+            equip_left: args.equip_left,
+            spells: [args.spell_left, args.spell],
+            shout: args.shout,
+            perks: args.perk,
+            globals: args.global,
+            bounties: args.bounty,
+            craft: args.craft_smoke,
+        },
+        quicksave_at: args.quicksave_at,
+        quickload_at: args.quickload_at,
+        door_at: args.door_at,
+        inventory_at: args.inventory_at,
+        skills_at: args.skills_at,
+        ui_keys: sky_game::ui::ui_key_schedule(&args.ui_key_at),
+        weather_to: args.weather_to.zip(args.weather_at),
+        ui_message: args.ui_message,
+        talk_to: args.talk_to.map(form_id),
+        talk_topic: args.talk_topic,
+        progression: (args.player_level.is_some() || args.player_xp.is_some())
+            .then_some((args.player_level, args.player_xp)),
+        open_container: args.open_container.map(form_id),
+        barter_with: args.barter_with.map(form_id),
+        pickpocket: args.pickpocket.map(form_id),
+        lockpick: args.lockpick.map(form_id),
+        craft: args.craft.map(form_id),
+        read: args.read.map(form_id),
     };
     let game = match vfs {
         Some(vfs) => Game::Meshes(MeshView {
@@ -1365,6 +1372,7 @@ fn main() -> Result<()> {
         scene: None,
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
         input: Input::default(),
+        scripted: ScriptedInput::new(script),
         window_frames: 0,
         max_frames: args.max_frames,
         frame_times: VecDeque::new(),

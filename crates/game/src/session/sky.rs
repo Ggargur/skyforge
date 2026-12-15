@@ -46,8 +46,9 @@ pub(super) struct WeatherView {
     pub(super) arrived: bool,
     /// `--weather`, forced when the first sky shows.
     pub(super) forced: Option<String>,
-    /// `--weather-to` and `--weather-at`.
-    pub(super) to: Option<(String, u64)>,
+    /// The weather asked for ([`Session::set_weather`]), taken at the
+    /// next sky update.
+    pub(super) requested: Option<String>,
     /// `--weather-fast`.
     pub(super) fast: bool,
     /// `fWeatherTransAccel`, read once.
@@ -188,7 +189,7 @@ impl<A: AudioOut> Session<A> {
                             None => state.settle(&view.choices),
                         }
                     }
-                    if let Some((edid, _)) = view.to.take_if(|(_, at)| self.frame >= *at) {
+                    if let Some(edid) = view.requested.take() {
                         match world.weather_id(&edid) {
                             Some(id) => state.set_active(id, true, view.fast),
                             None => eprintln!("--weather-to: no weather {edid}"),

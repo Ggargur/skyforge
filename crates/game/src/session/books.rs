@@ -21,7 +21,7 @@ impl<A: AudioOut> Session<A> {
     ) {
         use crate::books::{BOOK_KEY, BookMotion, book_transform};
         use sky_ui::BookEvent;
-        let menus_up = (self.ui.is_some() || !self.ui_config.on) && self.smoke.gifts.is_none();
+        let menus_up = self.ui.is_some() || !self.ui_config.on;
         let mut requests = self.items.take_book_requests();
         if menus_up && let Some(book) = self.read_request.take() {
             if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {

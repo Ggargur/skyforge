@@ -182,8 +182,18 @@ impl DialogueMenu {
         }
     }
 
+    /// How many topics the list on show has (none: no list is shown, or
+    /// one was chosen from).
+    pub fn topic_count(&self) -> usize {
+        if self.open && !self.closing && self.list_shown {
+            self.topics.len()
+        } else {
+            0
+        }
+    }
+
     /// Chooses topic `index` of the list shown, as if the player had
-    /// (smoke runs).
+    /// (scripted runs).
     pub fn choose(&mut self, index: usize) {
         if self.open && !self.closing && self.list_shown && index < self.topics.len() {
             self.list_shown = false;

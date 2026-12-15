@@ -353,21 +353,10 @@ impl<A: AudioOut> Session<A> {
             ground_ready: &ready,
         });
         self.ai_perf.add(&stats);
-        let script = &mut self.smoke.acts;
-        let frame = self.frame;
-        script.retain(|&(at, act)| {
-            if at <= frame {
-                self.acts.push(act);
-            }
-            at > frame
-        });
         let Some(rt) = sc.host.runtime_mut() else {
             self.acts.clear();
             return;
         };
-        if let Some(gifts) = self.smoke.gifts.take() {
-            gifts.give(world, rt, ai);
-        }
         // The player's turn: its acts, the blows that landed, its death
         // and the law. What came of it is shown below.
         let o = {
@@ -390,8 +379,8 @@ impl<A: AudioOut> Session<A> {
                         SpaceKey::Interior(c) => Some(c),
                         SpaceKey::Exterior(_) => None,
                     },
-                    meet_ref: self.smoke.meet_ref,
-                    meet_distance: self.smoke.meet_distance,
+                    meet_ref: self.act_target.actor,
+                    meet_distance: self.act_target.distance,
                 },
             )
         };
@@ -494,7 +483,7 @@ impl<A: AudioOut> Session<A> {
                 _ => {}
             }
         }
-        // The smoke-run acts that put the player somewhere.
+        // The acts that put the player somewhere.
         for m in o.camera {
             if let Some(feet) = m.teleport {
                 self.rig.teleport(feet);

@@ -191,6 +191,13 @@ sneaks. See [Perks, stealth and crime](perks-and-crime.md). E on a body takes ba
 | `--screenshot-at <N>` | Write frame N to `--screenshot` |
 | `--screenshot <FILE>` | PNG file for `--screenshot-at` |
 
+These flags play the player: a scripted input presses the keys (F5, F9, I, K,
+the acts, menu keys) at the frame numbers, counted as `--screenshot-at` and
+`--max-frames` count them, and does the rest (`--give`, `--open-container`,
+`--talk-to`) once the scripts and the menus it needs are up. A flag that needs
+them waits for them; a frame number reached earlier fires on the first frame
+that can.
+
 On exit the viewer prints a summary: script time per frame, cells and
 references handled, Papyrus errors, unbound natives that scripts called, and
 the audio, AI and UI cost.

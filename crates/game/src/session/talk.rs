@@ -77,17 +77,6 @@ impl<A: AudioOut> Session<A> {
     /// voiced, the player's choices answered. Lines scripts make actors
     /// say (`Say`) are voiced where they stand.
     pub(super) fn update_dialogue(&mut self, dt: f32) {
-        if let Some(speaker) = self.smoke.talk_to
-            && self.names.is_some()
-            && self.ui.as_mut().is_some_and(|u| u.dialogue().is_some())
-            && self
-                .scripts
-                .as_ref()
-                .is_some_and(|s| s.host.runtime().is_some() && s.host.base_of(speaker).is_some())
-        {
-            self.smoke.talk_to = None;
-            self.start_dialogue(speaker);
-        }
         if let Some(speaker) = self.talk_request.take() {
             self.start_dialogue(speaker);
         }
@@ -208,9 +197,6 @@ impl<A: AudioOut> Session<A> {
                         talk.conversation.leave(dialogue::spoken(rt, names, lines));
                     } else {
                         menu.set_topics(&topics);
-                        if let Some(i) = self.smoke.talk_topic.take() {
-                            menu.choose(i.min(topics.len() - 1));
-                        }
                     }
                 }
                 Step::Close => {
