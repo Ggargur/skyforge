@@ -57,6 +57,7 @@ use crate::actors::ActorState;
 use crate::conditions::CREATED_PLUGIN;
 use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::form_handle;
+pub use crate::inventory::{InventorySnapshot, ItemsSnapshot};
 use crate::natives::lock;
 use crate::quest::QuestState;
 use crate::runtime::Runtime;
@@ -122,34 +123,6 @@ pub struct ActorValuesSnapshot {
     pub bleedout_default: f32,
     /// `SetNoBleedoutRecovery`: held down.
     pub no_bleedout_recovery: bool,
-}
-
-/// One holder's items ([`crate::inventory`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InventorySnapshot {
-    pub holder: GlobalFormId,
-    /// Item and count, by item.
-    pub items: Vec<(GlobalFormId, u32)>,
-    /// Equipped items, sorted.
-    pub equipped: Vec<GlobalFormId>,
-    /// How many of an item are stolen, by item.
-    pub stolen: Vec<(GlobalFormId, u32)>,
-    /// What each hand holds (left, right).
-    pub hands: [Option<GlobalFormId>; 2],
-}
-
-/// Items in the world ([`crate::items`]).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ItemsSnapshot {
-    /// Holders whose records' contents were moved in, sorted.
-    pub filled: Vec<GlobalFormId>,
-    /// What containers roll their leveled lists with.
-    pub seed: u64,
-    /// Picked-up references and their holders, by reference.
-    pub held: Vec<(GlobalFormId, GlobalFormId)>,
-    /// References standing for a stack: count and stolen count, by
-    /// reference.
-    pub stacks: Vec<(GlobalFormId, u32, u32)>,
 }
 
 /// An update registration.
@@ -486,51 +459,7 @@ impl Runtime {
         let magic = magic.snapshot();
         let shouts = shouts.snapshot();
         let crime = crime.snapshot();
-        let crate::inventory::Inventories {
-            by_holder,
-            // A counter for the host, not game state.
-            revision: _,
-            filled,
-            seed,
-            held,
-            stacks,
-            // Sent at the next update, or for the game to take; a load
-            // starts without them.
-            events: _,
-            notes: _,
-            equip_requests: _,
-            // Read from the records again.
-            cell_owners: _,
-            // The game says it again.
-            gear_hands: _,
-        } = inventories;
-        let items = ItemsSnapshot {
-            filled: filled.iter().copied().collect(),
-            seed: *seed,
-            held: held.iter().map(|(&r, &h)| (r, h)).collect(),
-            stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
-        };
-        let mut inventories: Vec<_> = by_holder
-            .iter()
-            .map(|(&holder, inv)| {
-                let crate::inventory::Inventory {
-                    items,
-                    equipped,
-                    stolen,
-                    // Saved with crafting.
-                    tempered: _,
-                    hands,
-                } = inv;
-                InventorySnapshot {
-                    holder,
-                    items: items.iter().map(|(&f, &c)| (f, c)).collect(),
-                    equipped: equipped.iter().copied().collect(),
-                    stolen: stolen.iter().map(|(&f, &c)| (f, c)).collect(),
-                    hands: *hands,
-                }
-            })
-            .collect();
-        inventories.sort_unstable_by_key(|i| i.holder);
+        let (inventories, items) = inventories.snapshot();
         let crate::weather::WeatherData {
             state: weather,
             // The host reports where the player is every frame.
@@ -1066,44 +995,7 @@ impl Runtime {
             .map(|(h, s, v)| ((*h, s.clone()), v.clone()))
             .collect();
 
-        // A save is untrusted: counts and stacks within the bounds,
-        // nothing equipped that is not carried.
-        st.inventories.by_holder = snap
-            .inventories
-            .iter()
-            .take(crate::inventory::MAX_HOLDERS)
-            .map(|i| {
-                (
-                    i.holder,
-                    crate::inventory::Inventory::sanitized(
-                        i.items.iter().copied(),
-                        i.equipped.iter().copied(),
-                        i.stolen.iter().copied(),
-                        i.hands,
-                    ),
-                )
-            })
-            .filter(|(_, inv)| !inv.items.is_empty())
-            .collect();
-        st.inventories.revision = crate::inventory::next_revision();
-        let max = crate::inventory::MAX_HELD;
-        st.inventories.filled = snap
-            .items
-            .filled
-            .iter()
-            .copied()
-            .take(crate::inventory::MAX_HOLDERS)
-            .collect();
-        st.inventories.seed = snap.items.seed;
-        st.inventories.held = snap.items.held.iter().copied().take(max).collect();
-        st.inventories.stacks = snap
-            .items
-            .stacks
-            .iter()
-            .filter(|s| s.1 > 0)
-            .map(|&(r, n, s)| (r, (n.min(crate::inventory::MAX_COUNT), s.min(n))))
-            .take(max)
-            .collect();
+        st.inventories.restore(&snap.inventories, &snap.items);
 
         st.restore_magic(&snap.magic);
         st.restore_shouts(&snap.shouts);
