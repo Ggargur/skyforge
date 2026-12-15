@@ -561,6 +561,25 @@ impl Default for LockpickData {
     }
 }
 
+impl LockpickSnapshot {
+    /// Whether a save may hold this: what a decoder refuses. A health
+    /// that is not a number from 0 to 1, a lock picked twice (the list is
+    /// sorted) and more than [`MAX_PICKED`]. [`crate::Runtime::restore`]
+    /// puts a health right instead (a broken pick is a new one).
+    pub fn check(&self) -> Result<(), String> {
+        if !self.health.is_finite() || !(0.0..=1.0).contains(&self.health) {
+            return Err(format!("a lockpick at {}", self.health));
+        }
+        if self.picked.len() > MAX_PICKED {
+            return Err(format!("{} locks picked", self.picked.len()));
+        }
+        if self.picked.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("a lock picked twice".into());
+        }
+        Ok(())
+    }
+}
+
 impl LockpickData {
     pub(crate) fn snapshot(&self) -> LockpickSnapshot {
         LockpickSnapshot {

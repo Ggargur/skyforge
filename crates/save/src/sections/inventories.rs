@@ -1,0 +1,229 @@
+//! The `INVT` section: inventories.
+
+use sky_loadorder::GlobalFormId;
+
+use crate::SaveGame;
+use crate::codec::{Reader, Writer};
+use crate::error::{Error, Result};
+
+/// The `INVT` section: per holder (the player, or a reference the game
+/// gave items), the items with their counts, the equipped items,
+/// (version 2) how many of each are stolen and (version 3) what each
+/// hand holds; then (version 2) the holders
+/// filled from their records, the item seed, the picked-up references
+/// with their holders and the references standing for stacks.
+pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
+    let s = &save.runtime;
+    w.records(&s.inventories, |w, inv| {
+        w.form(inv.holder);
+        w.list(&inv.items, |w, &(item, count)| {
+            w.form(item);
+            w.u32(count);
+        });
+        w.list(&inv.equipped, |w, &item| w.form(item));
+        w.list(&inv.stolen, |w, &(item, count)| {
+            w.form(item);
+            w.u32(count);
+        });
+        for h in inv.hands {
+            w.opt_form(h);
+        }
+    });
+    let items = &s.items;
+    w.list(&items.filled, |w, &h| w.form(h));
+    w.u64(items.seed);
+    w.list(&items.held, |w, &(r, h)| {
+        w.form(r);
+        w.form(h);
+    });
+    w.list(&items.stacks, |w, &(r, n, stolen)| {
+        w.form(r);
+        w.u32(n);
+        w.u32(stolen);
+    });
+}
+
+/// Reads `INVT` into `s` (a save without it leaves every inventory
+/// empty). An item whose plugin is gone is dropped, with its holder when
+/// that leaves it nothing; more items than an inventory holds, a count
+/// of none or above the most there can be, an item listed twice, and an
+/// equipped item the holder does not carry are refused.
+pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
+    let s = &mut save.runtime;
+    use sky_runtime::inventory::{MAX_COUNT, MAX_HOLDERS, MAX_STACKS};
+    let all = r.records_some(|r| {
+        let holder = r.form()?;
+        let listed = r.list(|r| {
+            let item = r.form()?;
+            let count = r.u32()?;
+            if count == 0 || count > MAX_COUNT {
+                return Err(Error::Corrupt(format!("item count {count}")));
+            }
+            Ok(item.map(|i| (i, count)))
+        })?;
+        if listed.len() > MAX_STACKS {
+            return Err(Error::Corrupt(format!("{} item stacks", listed.len())));
+        }
+        let mut items: Vec<(GlobalFormId, u32)> = listed.into_iter().flatten().collect();
+        items.sort_unstable();
+        if items.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(Error::Corrupt("an item listed twice".into()));
+        }
+        let worn = r.list(|r| r.form())?;
+        if worn.len() > MAX_STACKS {
+            return Err(Error::Corrupt(format!("{} equipped items", worn.len())));
+        }
+        let mut equipped: Vec<GlobalFormId> = worn.into_iter().flatten().collect();
+        equipped.sort_unstable();
+        equipped.dedup();
+        if let Some(e) = equipped
+            .iter()
+            .find(|e| items.binary_search_by_key(e, |i| &i.0).is_err())
+        {
+            return Err(Error::Corrupt(format!("{e:?} equipped but not carried")));
+        }
+        // Version 2: the stolen counts (none in a version 1 record).
+        let stolen = if r.at_end() {
+            Vec::new()
+        } else {
+            let listed = r.list(|r| Ok((r.form()?, r.u32()?)))?;
+            if listed.len() > MAX_STACKS {
+                return Err(Error::Corrupt(format!("{} stolen stacks", listed.len())));
+            }
+            let mut stolen: Vec<(GlobalFormId, u32)> = listed
+                .into_iter()
+                .filter_map(|(f, n)| Some((f?, n)))
+                .collect();
+            stolen.sort_unstable();
+            if stolen.windows(2).any(|w| w[0].0 == w[1].0) {
+                return Err(Error::Corrupt("a stolen item listed twice".into()));
+            }
+            if let Some(&(f, n)) = stolen.iter().find(|&&(f, n)| {
+                n == 0
+                    || items
+                        .binary_search_by_key(&f, |i| i.0)
+                        .map_or(true, |i| items[i].1 < n)
+            }) {
+                return Err(Error::Corrupt(format!("{n} of {f:?} stolen")));
+            }
+            stolen
+        };
+        // Version 3: the hands (empty in an older record). What a hand
+        // may hold is the runtime's to put right.
+        let hands = if r.at_end() {
+            [None; 2]
+        } else {
+            [r.opt_form()?, r.opt_form()?]
+        };
+        Ok(holder
+            .filter(|_| !items.is_empty())
+            .map(|holder| sky_runtime::InventorySnapshot {
+                holder,
+                items,
+                equipped,
+                stolen,
+                hands,
+            }))
+    })?;
+    if all.len() > MAX_HOLDERS {
+        return Err(Error::Corrupt(format!("{} inventories", all.len())));
+    }
+    let mut all = all;
+    all.sort_unstable_by_key(|i| i.holder);
+    if all.windows(2).any(|w| w[0].holder == w[1].holder) {
+        return Err(Error::Corrupt("a holder with two inventories".into()));
+    }
+    s.inventories = all;
+    if r.at_end() {
+        // Version 1: nothing filled, no references held.
+        return Ok(());
+    }
+    use sky_runtime::inventory::MAX_HELD;
+    let mut filled: Vec<GlobalFormId> = r.list(|r| r.form())?.into_iter().flatten().collect();
+    if filled.len() > MAX_HOLDERS {
+        return Err(Error::Corrupt(format!("{} filled holders", filled.len())));
+    }
+    filled.sort_unstable();
+    filled.dedup();
+    let seed = r.u64()?;
+    let held = r.list(|r| Ok((r.form()?, r.form()?)))?;
+    if held.len() > MAX_HELD {
+        return Err(Error::Corrupt(format!("{} held references", held.len())));
+    }
+    // A reference whose plugin is gone goes; one whose holder is gone is
+    // given to nobody and so stays hidden, as its items went with it.
+    let mut held: Vec<(GlobalFormId, GlobalFormId)> = held
+        .into_iter()
+        .filter_map(|(r, h)| Some((r?, h.unwrap_or(GlobalFormId::NULL))))
+        .collect();
+    held.sort_unstable();
+    if held.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::Corrupt("a reference held twice".into()));
+    }
+    let stacks = r.list(|r| Ok((r.form()?, r.u32()?, r.u32()?)))?;
+    if stacks.len() > MAX_HELD {
+        return Err(Error::Corrupt(format!("{} stacks", stacks.len())));
+    }
+    let mut stacks: Vec<(GlobalFormId, u32, u32)> = stacks
+        .into_iter()
+        .filter_map(|(r, n, st)| Some((r?, n, st)))
+        .collect();
+    if let Some(&(_, n, st)) = stacks
+        .iter()
+        .find(|&&(_, n, st)| n == 0 || n > MAX_COUNT || st > n)
+    {
+        return Err(Error::Corrupt(format!("a stack of {n}, {st} stolen")));
+    }
+    stacks.sort_unstable();
+    if stacks.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(Error::Corrupt("a stack listed twice".into()));
+    }
+    s.items = sky_runtime::ItemsSnapshot {
+        filled,
+        seed,
+        held,
+        stacks,
+    };
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{Slot, Strings};
+
+    /// A version 1 `INVT` (records without stolen counts, no item state
+    /// after them) reads with nothing stolen, filled or held.
+    #[test]
+    fn a_version_1_inventory_section_reads() {
+        let form = |w: &mut Writer<'_>, local: u32| w.form(GlobalFormId::new(0, local));
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        w.records(&[(0x14u32, 0x900u32, 3u32)], |w, &(holder, item, n)| {
+            form(w, holder);
+            w.list(&[(item, n)], |w, &(i, n)| {
+                form(w, i);
+                w.u32(n);
+            });
+            w.list(&[item], |w, &i| form(w, i));
+        });
+        let buf = w.buf;
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let mut r = Reader::new(&buf, &[], &plugins);
+        let mut save = SaveGame::default();
+        save.runtime.items.seed = 99;
+        read(&mut r, &mut save).expect("v1");
+        let s = &save.runtime;
+        assert_eq!(s.inventories.len(), 1);
+        let inv = &s.inventories[0];
+        assert_eq!(inv.holder, GlobalFormId::new(0, 0x14));
+        assert_eq!(inv.items, [(GlobalFormId::new(0, 0x900), 3)]);
+        assert_eq!(inv.equipped, [GlobalFormId::new(0, 0x900)]);
+        assert!(inv.stolen.is_empty());
+        assert_eq!(s.items.seed, 99, "no item state: left as it was");
+        assert!(s.items.held.is_empty() && s.items.stacks.is_empty());
+    }
+}

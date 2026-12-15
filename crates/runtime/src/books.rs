@@ -92,6 +92,21 @@ pub(crate) struct BooksData {
     pub(crate) read: BTreeSet<GlobalFormId>,
 }
 
+impl BooksSnapshot {
+    /// Whether a save may hold this: what a decoder refuses. More than
+    /// [`MAX_READ`] books and a book twice (the list is sorted).
+    /// [`crate::Runtime::restore`] keeps the first [`MAX_READ`] instead.
+    pub fn check(&self) -> Result<(), String> {
+        if self.read.len() > MAX_READ {
+            return Err(format!("{} books read", self.read.len()));
+        }
+        if self.read.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("a book read twice".into());
+        }
+        Ok(())
+    }
+}
+
 impl BooksData {
     pub(crate) fn snapshot(&self) -> BooksSnapshot {
         BooksSnapshot {

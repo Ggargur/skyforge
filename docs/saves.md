@@ -127,6 +127,38 @@ in new sections.
 - the body is capped at 128 MiB;
 - the reader returns errors and never panics.
 
+## Adding a saved feature
+
+Each optional section is one file in `crates/save/src/sections/` and one entry
+in the table there (`sections::OPTIONAL`): its tag, its version, and the
+`write` and `read` functions. Writing, reading, the list of tags
+(`OPTIONAL_SECTIONS`) and the section version check all come from the table, so
+a new saved feature is:
+
+1. **In `sky-runtime`, the feature's own file.** A `*Snapshot` type, how the
+   feature takes and restores it (`snapshot`, `restore`), and, where a decoder
+   must refuse some values, `check(&self) -> Result<(), String>` on the
+   snapshot (`ProgressionSnapshot::check`, `BarterSnapshot::check`, ...). The
+   limits are constants in that file. `restore` clamps what it is given using
+   the same constants; the decoder calls `check`, so the rule is written once.
+2. **In `runtime/src/snapshot.rs`,** a field on `RuntimeSnapshot` and one line
+   each in `Runtime::snapshot` and `Runtime::restore`. Both destructure `State`
+   exhaustively: a new `State` field does not compile until someone decides
+   whether it is saved.
+3. **In `sky-save`,** `sections/<feature>.rs` with
+   `write(&mut Writer, &SaveGame)` and
+   `read(&mut Reader, &mut SaveGame) -> Result<()>` (drop entries whose form is
+   gone, then `check()` the snapshot and map its error to `Error::Corrupt`),
+   and one entry at the end of `OPTIONAL`.
+4. **In `crates/save/tests/sections_table.rs`,** something in the section in
+   `full_save()`, and the new golden numbers for that save. The tests there run
+   every table entry through round-trips, truncation, mutation and the
+   newer-version refusal.
+
+State of the same feature that an existing section already holds stays there
+(skill experience travels in `BRTR`, the tempered flag in `CRFT`): a layout
+change bumps that section's version instead.
+
 ## How saving and loading run
 
 **Saving.** The snapshot is taken on the main thread, with what the AI and
@@ -221,4 +253,7 @@ systemd-run --user --scope -p MemoryMax=6G \
 
 A save written by main at 958d63f (`sky-save/tests/fixtures`) must keep
 loading (`old_saves`). Hostile and duplicated sections are refused
-(`hostile`).
+(`hostile`). `sections_table` needs no game data: a save with something in every
+section is written byte for byte as it always was (a golden fingerprint, so a
+section's layout cannot change by accident), and each entry of the table
+round-trips on its own and survives being cut short or mutated at every byte.

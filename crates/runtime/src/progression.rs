@@ -322,6 +322,52 @@ impl Default for ProgressionSnapshot {
     }
 }
 
+impl ProgressionSnapshot {
+    /// A level as a save holds it, `what` naming whose (the player's, or
+    /// a zone's or reference's kept one): 1 to [`MAX_LEVEL`].
+    pub fn saved_level(what: &str, level: u32) -> Result<u16, String> {
+        match u16::try_from(level) {
+            Ok(l) if (1..=MAX_LEVEL).contains(&l) => Ok(l),
+            _ => Err(format!("{what} {level}")),
+        }
+    }
+
+    /// How many kept levels a save may hold of each kind (`zones` and
+    /// `references`).
+    pub fn check_counts(zones: usize, references: usize) -> Result<(), String> {
+        if zones > MAX_LOCKS || references > MAX_LOCKS {
+            return Err("too many kept levels".into());
+        }
+        Ok(())
+    }
+
+    /// Whether a save may hold this: what a decoder refuses. A level of 0
+    /// or past [`MAX_LEVEL`], experience that is not a finite amount (or
+    /// is negative), more perk points than [`MAX_PERK_POINTS`] and more
+    /// kept levels than there can be. [`Runtime::restore`] puts the same
+    /// limits right instead (clamping) for a snapshot that did not come
+    /// through a decoder.
+    pub fn check(&self) -> Result<(), String> {
+        Self::saved_level("player level", u32::from(self.level))?;
+        if !self.xp.is_finite() || self.xp < 0.0 {
+            return Err(format!("level experience {}", self.xp));
+        }
+        if self.perk_points > MAX_PERK_POINTS {
+            return Err(format!("{} perk points", self.perk_points));
+        }
+        Self::check_counts(self.locks.zones.len(), self.locks.references.len())?;
+        for &l in self
+            .locks
+            .zones
+            .values()
+            .chain(self.locks.references.values())
+        {
+            Self::saved_level("kept level", u32::from(l))?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ProgressionData {
     settings: Option<ProgressionSettings>,
