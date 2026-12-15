@@ -123,10 +123,6 @@ impl ScriptedInput {
         if let Some((edid, _)) = s.weather_to.take_if(|(_, at)| frame >= *at) {
             session.set_weather(&edid);
         }
-        if due(s.skills_at) {
-            s.skills_at = None;
-            input.actions.push(KeyAction::Skills);
-        }
         // The rest needs the menus, the scripts or both.
         let menus = session.has_menus();
         if menus && let Some(text) = s.ui_message.take() {
@@ -173,6 +169,12 @@ impl ScriptedInput {
             && session.set_progression(level, xp)
         {
             s.progression = None;
+        }
+        // The skills menu shows the level and experience set above, as the
+        // old order (progression, then skills) did.
+        if s.progression.is_none() && due(s.skills_at) {
+            s.skills_at = None;
+            input.actions.push(KeyAction::Skills);
         }
         if !self.gifted {
             self.gifted = session.give(&s.gifts);
