@@ -484,7 +484,10 @@ struct Booting {
 impl Booting {
     /// Takes the finished setup from its worker, if any, and starts the
     /// session over it.
-    fn poll(&mut self) -> Result<Option<Session<Engine>>> {
+    ///
+    /// `frame` is the frames the window has counted so far: the session's
+    /// frame clock continues from it.
+    fn poll(&mut self, frame: u64) -> Result<Option<Session<Engine>>> {
         let config = &mut self.config;
         if let Some(rx) = &self.cell {
             let setup = match rx.try_recv() {
@@ -493,7 +496,8 @@ impl Booting {
                 Err(_) => Err(anyhow::anyhow!("cell loader thread died")),
             };
             self.cell = None;
-            let config = config.take().context("session already started")?;
+            let mut config = config.take().context("session already started")?;
+            config.start_frame = frame;
             return Ok(Some(Session::interior(setup?, *config)));
         }
         if let Some(rx) = &self.exterior {
@@ -503,7 +507,8 @@ impl Booting {
                 Err(_) => Err(anyhow::anyhow!("worldspace loader thread died")),
             };
             self.exterior = None;
-            let config = config.take().context("session already started")?;
+            let mut config = config.take().context("session already started")?;
+            config.start_frame = frame;
             return Ok(Some(Session::exterior(setup?, *config)));
         }
         Ok(None)
@@ -577,7 +582,9 @@ struct App {
     placeholder: Scene,
     /// What the player did since the last frame.
     input: Input,
-    total_frames: u64,
+    /// Frames counted here while there is no session (booting, `--mesh`);
+    /// the session continues the count from it, and then owns it.
+    window_frames: u64,
     max_frames: Option<u64>,
     /// Milliseconds between the last redraws.
     frame_times: VecDeque<f32>,
@@ -737,10 +744,26 @@ impl App {
         let Game::Booting(b) = &mut self.game else {
             return;
         };
-        match b.poll() {
+        match b.poll(self.window_frames) {
             Ok(Some(session)) => self.game = Game::Playing(Box::new(session)),
             Ok(None) => {}
             Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The frames so far: the one clock of the smoke hooks,
+    /// `--screenshot-at` and `--max-frames`.
+    fn frame(&self) -> u64 {
+        match &self.game {
+            Game::Playing(s) => s.frame(),
+            _ => self.window_frames,
+        }
+    }
+
+    /// A frame ended; a session counts its own.
+    fn count_frame(&mut self) {
+        if !matches!(self.game, Game::Playing(_)) {
+            self.window_frames += 1;
         }
     }
 
@@ -831,6 +854,7 @@ impl App {
             (Game::Playing(s), Some(scene)) => {
                 let input = std::mem::take(&mut self.input);
                 let v = s.step_hidden(dt, &input, scene, &mut gfx.renderer);
+                quit = v.quit;
                 (v.eye, v.anim_time)
             }
             (Game::Meshes(m), _) => {
@@ -845,7 +869,8 @@ impl App {
             scene.set_animation_time(anim);
             scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         }
-        self.total_frames += 1;
+        // A session counted the hidden frame in `step_hidden`.
+        self.count_frame();
         quit
     }
 
@@ -935,13 +960,17 @@ impl App {
         {
             ui.render(&texture);
         }
+        let frame_no = match &self.game {
+            Game::Playing(s) => s.frame(),
+            _ => self.window_frames,
+        };
         if let Some((at, path)) = &self.screenshot
-            && at.contains(&self.total_frames)
+            && at.contains(&frame_no)
         {
             let numbered;
             let path = if at.len() > 1 {
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-                numbered = path.with_file_name(format!("{stem}_{:05}.png", self.total_frames));
+                numbered = path.with_file_name(format!("{stem}_{:05}.png", frame_no));
                 &numbered
             } else {
                 path
@@ -963,7 +992,10 @@ impl App {
         }
 
         self.frames += 1;
-        self.total_frames += 1;
+        if !matches!(self.game, Game::Playing(_)) {
+            // A session counts its own frames, in `presented`.
+            self.window_frames += 1;
+        }
         let now = Instant::now();
         let since = now - self.title_at;
         if since.as_secs_f32() >= 0.5 {
@@ -1040,7 +1072,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let quit = self.redraw();
-                if quit || self.max_frames.is_some_and(|n| self.total_frames >= n) {
+                if quit || self.max_frames.is_some_and(|n| self.frame() >= n) {
                     if !quit {
                         self.log_frame_times();
                     }
@@ -1069,7 +1101,7 @@ impl ApplicationHandler for App {
         // then, and wake up at least that often to check.
         if self.gfx.is_some() && self.last_redraw.elapsed() >= HIDDEN_TICK * 4 {
             let quit = self.tick_hidden();
-            if quit || self.max_frames.is_some_and(|n| self.total_frames >= n) {
+            if quit || self.max_frames.is_some_and(|n| self.frame() >= n) {
                 el.exit();
             }
         }
@@ -1264,6 +1296,8 @@ fn main() -> Result<()> {
         },
         started,
         cell: args.cell.is_some(),
+        // Set when the session starts, from the frames drawn until then.
+        start_frame: 0,
         smoke: SmokeHooks {
             gifts: Some(sky_game::session::Gifts {
                 give: args.give,
@@ -1331,7 +1365,7 @@ fn main() -> Result<()> {
         scene: None,
         placeholder: Scene::new(Arc::new(Vfs::builder().build()?), 1),
         input: Input::default(),
-        total_frames: 0,
+        window_frames: 0,
         max_frames: args.max_frames,
         frame_times: VecDeque::new(),
         render_times: VecDeque::new(),

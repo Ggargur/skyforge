@@ -8,7 +8,6 @@ use std::sync::mpsc::Receiver;
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_render::FlyCamera;
-use sky_ui::UiLayer;
 use sky_vfs::Vfs;
 
 use super::{FrameView, Session};
@@ -292,7 +291,6 @@ impl<A: AudioOut> Session<A> {
             lighting,
             clear: self.clear,
             prompt: self.prompt.clone(),
-            ui_wants_input: self.ui.as_ref().is_some_and(UiLayer::wants_input),
             grass_wind: self.sky.as_ref().map_or(1.0, Sky::grass_wind),
             quit: self.quit,
         }

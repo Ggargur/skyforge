@@ -201,6 +201,10 @@ pub struct SessionConfig<A: AudioOut> {
     pub cell: bool,
     /// What a smoke run asks of the game besides the player's input.
     pub smoke: SmokeHooks,
+    /// The frame count the session starts at: the frames the window
+    /// presented while the session was loading. The frame-numbered smoke
+    /// hooks, `--screenshot-at` and `--max-frames` all read this one clock.
+    pub start_frame: u64,
 }
 
 impl<A: AudioOut> Default for SessionConfig<A> {
@@ -230,6 +234,7 @@ impl<A: AudioOut> Default for SessionConfig<A> {
             started: Instant::now(),
             cell: false,
             smoke: SmokeHooks::default(),
+            start_frame: 0,
         }
     }
 }
@@ -254,8 +259,6 @@ pub struct FrameView {
     pub clear: wgpu::Color,
     /// The crosshair's activate prompt.
     pub prompt: Option<String>,
-    /// A menu has the input.
-    pub ui_wants_input: bool,
     /// Sway amplitude of the grass under the weather.
     pub grass_wind: f32,
     /// The player asked to quit.
@@ -274,7 +277,6 @@ impl FrameView {
             lighting: Lighting::default(),
             clear: CLEAR,
             prompt: None,
-            ui_wants_input: false,
             grass_wind: 1.0,
             quit: false,
         }
@@ -675,7 +677,7 @@ impl<A: AudioOut> Session<A> {
             cell: config.cell,
             nif_water: config.nif_water,
             first: None,
-            frame: 0,
+            frame: config.start_frame,
             clock: config.clock,
             anim_clock: 0.0,
             tick_times: VecDeque::with_capacity(TICK_TIMES),
@@ -840,6 +842,7 @@ impl<A: AudioOut> Session<A> {
             camera: self.camera,
             eye: self.camera.position,
             anim_time: self.anim_clock,
+            quit: self.quit,
             ..FrameView::empty()
         }
     }
@@ -955,7 +958,8 @@ impl<A: AudioOut> Session<A> {
         self.travel.fade_level(Instant::now())
     }
 
-    /// The frames stepped so far.
+    /// The frames so far, counting those the window presented before the
+    /// session started: the one clock of the frame-numbered hooks.
     pub fn frame(&self) -> u64 {
         self.frame
     }

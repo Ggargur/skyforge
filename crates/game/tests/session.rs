@@ -27,6 +27,12 @@ struct Headless {
 }
 
 fn boot() -> Headless {
+    boot_from(0, |_| {})
+}
+
+/// A session whose frame clock starts at `start_frame` (the frames the
+/// window presented while it loaded), with `tune` applied to its config.
+fn boot_from(start_frame: u64, tune: impl FnOnce(&mut SessionConfig<FakeAudio>)) -> Headless {
     let dir = tempfile::tempdir().expect("temp dir");
     let world = doors_world().expect("door fixture");
     let vfs = Arc::new(Vfs::builder().build().expect("empty vfs"));
@@ -40,6 +46,8 @@ fn boot() -> Headless {
     config.ui.on = false;
     config.lod = false;
     config.threads = 1;
+    config.start_frame = start_frame;
+    tune(&mut config);
     Headless {
         session: Session::interior(setup, config),
         scene: RecordingScene::default(),
@@ -173,4 +181,24 @@ fn the_players_death_loads_the_last_save() {
     }
     assert!(dead_for >= sky_game::player::DEATH_RELOAD_TIME - 0.1);
     assert!(!r.session.runtime().expect("runtime").is_dead(me));
+}
+
+#[test]
+fn a_session_started_at_a_frame_fires_the_frame_numbered_hooks_by_that_clock() {
+    // `--quicksave-at 2000` after 1000 frames were drawn while loading: the
+    // save is on window frame 2000, the same clock as `--screenshot-at`.
+    let mut r = boot_from(1000, |c| c.smoke.save_at = Some(2000));
+    assert_eq!(r.session.frame(), 1000, "the clock continues the window's");
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    assert!(r.session.frame() < 2000, "the scripts started in time");
+    while r.session.frame() < 2000 {
+        r.step(&Input::default());
+    }
+    assert_eq!(r.session.frame(), 2000);
+    std::thread::sleep(Duration::from_millis(300));
+    let path = r.save_path();
+    assert!(!path.exists(), "no quicksave before frame 2000");
+    r.step(&Input::default());
+    assert_eq!(r.session.frame(), 2001);
+    r.until("the save to be written", 30, |_, _| path.exists());
 }
