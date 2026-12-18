@@ -1856,6 +1856,12 @@ impl Runtime {
         lock(&self.shared).is_essential(actor).unwrap_or(false)
     }
 
+    /// Whether `actor`, once dead, comes back when its cell resets (see
+    /// [`crate::cell_resets`]).
+    pub fn actor_respawns(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).respawns(actor)
+    }
+
     /// Whether an actor is protected: only the player can kill it.
     pub fn is_protected(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).is_protected(actor).unwrap_or(false)

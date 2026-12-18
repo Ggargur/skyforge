@@ -1400,3 +1400,57 @@ fn a_say_waiting_for_its_line_goes_on_after_a_load() {
     copy.run_ops(1000);
     assert!(matches!(copy.vm_mut().take_result(id), Some(Value::None)));
 }
+
+/// A cleared lair saved dead and emptied, with its timer, comes back
+/// after the load when the timer runs out: the dead actor that respawns
+/// stands again and the respawning chest rolls its loot anew. The same
+/// save from before this existed (no new section) loads as it did.
+#[test]
+fn a_respawn_follows_a_save_and_a_load() {
+    use sky_runtime::Runtime;
+    use sky_world::leveling_fixture::*;
+    let world = world_of(vec![("Leveling.esm", leveling_plugin())]);
+    let fresh = || {
+        let (mut rt, _) = runtime_over(Arc::clone(&world));
+        rt.start_new_game().expect("startup");
+        rt
+    };
+    let refs: Vec<_> = [LAIR_BANDIT, LAIR_BOSS, LAIR_CHEST, LAIR_BOX]
+        .iter()
+        .map(|&r| lid(r))
+        .collect();
+    let mut rt = fresh();
+    rt.set_player_level(10);
+    rt.advance_time(Duration::from_millis(16), false, 20.0);
+    rt.cell_shown(lid(LAIR));
+    for &r in &refs {
+        rt.reference_loaded(r);
+    }
+    rt.fill_inventory(lid(LAIR_CHEST));
+    rt.remove_item(lid(LAIR_CHEST), lid(LOOT_LOW), 1);
+    assert!(rt.kill(lid(LAIR_BANDIT), None));
+    rt.cell_hidden(lid(LAIR), &refs);
+    let save = SaveGame {
+        info: SaveInfo::default(),
+        player: None,
+        runtime: rt.snapshot(),
+        world: Default::default(),
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(report.dropped_forms, 0);
+    assert!(back.runtime == save.runtime, "the runtime differs");
+
+    let mut copy: Runtime = fresh();
+    copy.restore(&back.runtime);
+    copy.attach_leveling();
+    assert!(copy.is_dead(lid(LAIR_BANDIT)));
+    assert_eq!(copy.item_count(lid(LAIR_CHEST), lid(LOOT_LOW)), 0);
+    world.leveling().set_player_level(25);
+    // Left at hour 20; the lair was not cleared (the boss lives): 100.
+    copy.advance_time(Duration::from_millis(16), false, 100.0);
+    world.cell_assembled(lid(LAIR));
+    copy.advance_time(Duration::from_millis(16), false, 0.0);
+    assert!(!copy.is_dead(lid(LAIR_BANDIT)));
+    assert_eq!(copy.item_count(lid(LAIR_CHEST), lid(LOOT_HIGH)), 1);
+}
