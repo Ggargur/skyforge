@@ -43,6 +43,7 @@ pub mod emittance;
 mod error;
 mod exterior;
 pub mod grass;
+pub mod image_space;
 mod index;
 #[cfg(any(test, feature = "testutil"))]
 pub mod item_fixture;
@@ -79,4 +80,5 @@ pub use scene::{
     RECORD_IS_MARKER, RefFlags, SkipReason, Skipped, Transform, is_primitive_model,
     normalize_model_path, rotation_matrix,
 };
-pub use water::{CellWater, WaterType, water_height};
+pub use image_space::ImageSpace;
+pub use water::{CellWater, Related, WaterType, water_height};

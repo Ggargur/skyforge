@@ -14,6 +14,8 @@ use crate::mesh::{PackedMesh, Vertex};
 use crate::skin::SkinVertex;
 use crate::texture::TextureUpload;
 
+#[path = "grade_gpu.rs"]
+mod grade_pass;
 #[path = "grass_gpu.rs"]
 mod grass_pass;
 #[path = "lod_gpu.rs"]
