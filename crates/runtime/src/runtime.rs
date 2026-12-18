@@ -1256,7 +1256,7 @@ impl Runtime {
     }
 
     /// `item` as a dual cast by `caster` (both hands at once), when its
-    /// perks allow it ([`crate::magic::State::dual_cast_item`]).
+    /// perks allow it (`State::dual_cast_item`).
     pub fn dual_cast_item(
         &self,
         caster: GlobalFormId,
@@ -1266,7 +1266,7 @@ impl Runtime {
     }
 
     /// How many creatures `caster` keeps summoned with `spell` at once
-    /// ([`crate::magic::State::summon_limit`]).
+    /// (`State::summon_limit`).
     pub fn summon_limit(&self, caster: GlobalFormId, spell: GlobalFormId) -> usize {
         lock(&self.shared).summon_limit(caster, spell)
     }

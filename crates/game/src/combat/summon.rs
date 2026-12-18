@@ -16,7 +16,7 @@
 //!   ([`Combat::take_dismissed`]: the host takes it out of the world).
 //! - A caster has one summon at a time (UESP "Skyrim:Conjuration"), or
 //!   what its perks make of that: two with Twin Souls (the "Mod
-//!   Commanded Actor Limit" entry point, [`Summon::limit`]). A new one
+//!   Commanded Actor Limit" entry point, `limit`). A new one
 //!   beyond the limit sends the oldest away.
 //!
 //! TODO(unverified): the follow distances are the game settings'
@@ -55,7 +55,7 @@ impl Combat {
     }
 
     /// [`Combat::summoned`] for a caster that keeps `limit` summons at
-    /// once (what the perks of [`Summon::limit`] make of
+    /// once (what the perks of `limit` make of
     /// [`SUMMONS_PER_CASTER`]; a load puts back what the save kept).
     pub fn summoned_up_to(
         &mut self,

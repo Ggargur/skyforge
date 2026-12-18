@@ -429,7 +429,7 @@ pub struct MagicItem {
     /// `SPIT`: the perk that halves its cost (Novice Destruction...).
     pub casting_perk: Option<GlobalFormId>,
     pub effects: Vec<ItemEffect>,
-    /// This is the spell as a dual cast ([`State::dual_cast_item`]): it
+    /// This is the spell as a dual cast (`State::dual_cast_item`): it
     /// costs [`MagicSettings::dual_cost_mult`] times as much.
     pub dual_cast: bool,
 }
@@ -596,7 +596,7 @@ pub enum MagicEvent {
     },
     /// A summon effect started: `creature` (an `NPC_`) for `seconds`;
     /// the caster keeps `limit` summons at most
-    /// ([`State::summon_limit`]).
+    /// (`State::summon_limit`).
     Summon {
         caster: GlobalFormId,
         creature: GlobalFormId,
@@ -687,7 +687,7 @@ pub(crate) struct EffectObject {
 pub(crate) struct MagicData {
     effects: HashMap<GlobalFormId, Option<Arc<EffectDef>>>,
     items: HashMap<GlobalFormId, Option<Arc<MagicItem>>>,
-    /// Spells as dual casts ([`State::dual_cast_item`]), by spell.
+    /// Spells as dual casts (`State::dual_cast_item`), by spell.
     duals: HashMap<GlobalFormId, Option<Arc<MagicItem>>>,
     /// The projectiles spells fly as (`PROJ`).
     projectiles: HashMap<GlobalFormId, Option<Arc<sky_world::actors::ProjectileInfo>>>,

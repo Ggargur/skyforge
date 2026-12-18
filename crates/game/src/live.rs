@@ -728,7 +728,7 @@ impl LiveAi {
     }
 
     /// A save was loaded with these summons: each comes back at its
-    /// caster's side (see [`LiveAi::restore_summons_step`]) once its cell
+    /// caster's side (see `LiveAi::restore_summons_step`) once its cell
     /// is shown. Call after [`LiveAi::loaded`].
     pub fn restore_summons(&mut self, summons: Vec<sky_save::SummonState>) {
         self.restoring = summons
