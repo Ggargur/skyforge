@@ -1429,3 +1429,34 @@ fn a_load_drops_the_summons_still_waiting_for_their_cell() {
     assert_eq!(a.ai.summons_restoring(), 0);
     assert!(a.host.runtime().expect("runtime").base_of(id).is_none());
 }
+
+#[test]
+fn a_save_with_two_summons_of_a_caster_brings_back_both() {
+    // (Twin Souls: the save kept what the limit allowed.)
+    let mut a = summoning_game();
+    a.until(|g| g.running());
+    let player = a.host.runtime().expect("runtime").player();
+    let rt = a.host.runtime_mut().expect("runtime");
+    let ids: Vec<GlobalFormId> = (0..2)
+        .map(|i| {
+            let id = rt
+                .place_at(GlobalFormId::new(1, SUMMONED), player, 1)
+                .expect("placed");
+            rt.set_reference_location(
+                id,
+                [100.0 + 60.0 * i as f32, 0.0, 0.0],
+                [0.0; 3],
+                gid(fx::INN),
+            );
+            id
+        })
+        .collect();
+    a.ai.restore_summons(
+        ids.iter()
+            .map(|&id| summon_state(id, player, 30.0))
+            .collect(),
+    );
+    a.until(|g| ids.iter().all(|&id| g.summoner(id) == Some(player)));
+    assert_eq!(a.ai.driver.combat.summons().len(), 2);
+    assert!(a.ai.driver.combat.take_dismissed().is_empty());
+}

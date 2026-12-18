@@ -1265,6 +1265,12 @@ impl Runtime {
         lock(&self.shared).dual_cast_item(caster, item)
     }
 
+    /// How many creatures `caster` keeps summoned with `spell` at once
+    /// ([`crate::magic::State::summon_limit`]).
+    pub fn summon_limit(&self, caster: GlobalFormId, spell: GlobalFormId) -> usize {
+        lock(&self.shared).summon_limit(caster, spell)
+    }
+
     /// A magic effect (`MGEF`).
     pub fn magic_effect(&self, id: GlobalFormId) -> Option<Arc<crate::magic::EffectDef>> {
         lock(&self.shared).magic_effect(id)

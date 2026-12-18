@@ -285,6 +285,8 @@ pub struct Summon {
     pub creature: GlobalFormId,
     /// Seconds it stays.
     pub seconds: f32,
+    /// How many summons the caster keeps at once with it.
+    pub limit: usize,
     /// Where the spell landed: it appears there.
     pub at: Option<Vec3>,
 }
@@ -1007,6 +1009,7 @@ impl Combat {
                     caster,
                     creature,
                     seconds,
+                    limit,
                 } => {
                     if self.spells.summons.len() < MAX_PENDING {
                         let at = self.spells.landed.remove(&caster);
@@ -1014,6 +1017,7 @@ impl Combat {
                             caster,
                             creature,
                             seconds,
+                            limit,
                             at,
                         });
                     }

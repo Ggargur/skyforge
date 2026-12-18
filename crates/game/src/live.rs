@@ -1722,7 +1722,7 @@ impl LiveAi {
                 (cell, key),
                 at,
                 yaw,
-                s.seconds,
+                (s.seconds, s.limit),
             );
         }
         self.restore_summons_step(world, h, dt);
@@ -1735,12 +1735,13 @@ impl LiveAi {
     /// is gone, or whose cell is not shown within
     /// [`SUMMON_RESTORE_WAIT`] seconds is taken out of the game.
     fn restore_summons_step(&mut self, world: &World<'_>, h: &mut ScriptHost, dt: f32) {
-        if self.restoring.is_empty() {
+        if self.restoring.is_empty() || h.runtime().is_none() {
             return;
         }
         for (s, waited) in std::mem::take(&mut self.restoring) {
             let Some(rt) = h.runtime() else {
-                return;
+                self.restoring.push((s, waited));
+                continue;
             };
             let spot = rt.placement(s.creature).zip(rt.parent_cell(s.creature));
             let alive = rt.base_of(s.creature).is_some()
@@ -1773,7 +1774,8 @@ impl LiveAi {
                 (cell, key),
                 at,
                 yaw,
-                s.left,
+                // The save kept what the limit allowed.
+                (s.left, usize::MAX),
             );
         }
     }
@@ -1786,8 +1788,9 @@ impl LiveAi {
     }
 
     /// Draws the summoned `id` (a reference to the `NPC_` `creature`, of
-    /// `caster`) at `at` in `cell`, with the AI and for `seconds`; the
-    /// reference goes when it cannot be shown.
+    /// `caster`) at `at` in `cell`, with the AI and for `seconds`, one of
+    /// the `limit` its caster keeps; the reference goes when it cannot be
+    /// shown.
     #[allow(clippy::too_many_arguments)]
     fn show_summon(
         &mut self,
@@ -1798,7 +1801,7 @@ impl LiveAi {
         (cell, key): (GlobalFormId, CellKey),
         at: Vec3,
         yaw: f32,
-        seconds: f32,
+        (seconds, limit): (f32, usize),
     ) -> bool {
         let Ok(app) = world.actor_appearance(creature, id) else {
             if let Some(rt) = h.runtime_mut() {
@@ -1852,7 +1855,9 @@ impl LiveAi {
             capsule: crate::ai::scaled_capsule(self.cfg.capsule, scale),
         };
         self.driver.add_actor(spec, scale, project, gear);
-        self.driver.combat.summoned(id, caster, seconds);
+        self.driver
+            .combat
+            .summoned_up_to(id, caster, seconds, limit);
         true
     }
 

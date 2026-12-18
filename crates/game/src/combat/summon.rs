@@ -14,12 +14,15 @@
 //! - It goes when its time is up, when its caster dies, or
 //!   `fSummonedCreatureFadeOutSeconds` (1.5) after it dies
 //!   ([`Combat::take_dismissed`]: the host takes it out of the world).
-//! - A caster has one summon at a time (UESP "Skyrim:Conjuration"; two
-//!   with the Twin Souls perk, which this does not read): a new one
-//!   sends the oldest away.
+//! - A caster has one summon at a time (UESP "Skyrim:Conjuration"), or
+//!   what its perks make of that: two with Twin Souls (the "Mod
+//!   Commanded Actor Limit" entry point, [`Summon::limit`]). A new one
+//!   beyond the limit sends the oldest away.
 //!
 //! TODO(unverified): the follow distances are the game settings'
-//! names; how the original picks the creature's foe is not documented.
+//! names; how the original picks the creature's foe is not documented;
+//! that Twin Souls' limit counts creatures of any spell (it is checked
+//! per caster, not per spell).
 
 use super::*;
 
@@ -48,13 +51,26 @@ impl Combat {
     /// caster's from now on (the caster's oldest beyond
     /// [`SUMMONS_PER_CASTER`] goes).
     pub fn summoned(&mut self, creature: GlobalFormId, caster: GlobalFormId, seconds: f32) {
+        self.summoned_up_to(creature, caster, seconds, SUMMONS_PER_CASTER);
+    }
+
+    /// [`Combat::summoned`] for a caster that keeps `limit` summons at
+    /// once (what the perks of [`Summon::limit`] make of
+    /// [`SUMMONS_PER_CASTER`]; a load puts back what the save kept).
+    pub fn summoned_up_to(
+        &mut self,
+        creature: GlobalFormId,
+        caster: GlobalFormId,
+        seconds: f32,
+        limit: usize,
+    ) {
         let mine: Vec<GlobalFormId> = self
             .summoned
             .iter()
             .filter(|s| s.caster == caster)
             .map(|s| s.creature)
             .collect();
-        let over = (mine.len() + 1).saturating_sub(SUMMONS_PER_CASTER);
+        let over = (mine.len() + 1).saturating_sub(limit.max(1));
         for old in mine.into_iter().take(over) {
             self.dismiss(old);
         }

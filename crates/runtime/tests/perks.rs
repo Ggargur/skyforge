@@ -260,6 +260,20 @@ fn a_dual_cast_deals_the_stronger_magnitude() {
 }
 
 #[test]
+fn twin_souls_lets_a_conjurer_keep_a_second_summon() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let (conjure, bolt) = (pk(mx::CONJURE_ATRONACH), pk(mx::FIREBOLT));
+    assert_eq!(rt.summon_limit(player, conjure), 1);
+    rt.add_perk(player, pk(px::TWIN_SOULS));
+    assert_eq!(rt.summon_limit(player, conjure), 2);
+    assert_eq!(rt.summon_limit(player, bolt), 1, "not a conjuration spell");
+    assert_eq!(rt.summon_limit(gid(GUARD), conjure), 1, "not its perk");
+    rt.remove_perk(player, pk(px::TWIN_SOULS));
+    assert_eq!(rt.summon_limit(player, conjure), 1);
+}
+
+#[test]
 fn an_ability_perk_gives_and_takes_its_spell() {
     let (mut rt, _) = booted();
     let npc = gid(GUARD);

@@ -17,6 +17,7 @@ pub const EP_MOD_PERCENT_BLOCKED: u8 = 39;
 pub const EP_MOD_DETECTION_SNEAK_SKILL: u8 = 57;
 pub const EP_MOD_ARMOR_RATING: u8 = 85;
 pub const EP_CAN_DUAL_CAST_SPELL: u8 = 75;
+pub const EP_MOD_COMMANDED_ACTOR_LIMIT: u8 = 68;
 pub const FN_SET: u8 = 1;
 pub const FN_ADD: u8 = 2;
 pub const FN_MULTIPLY: u8 = 3;
@@ -68,6 +69,10 @@ pub const ODD: u32 = 0x1A1B;
 /// dual cast" for the spells of the school.
 pub const DESTRUCTION_DUAL_CASTING: u32 = 0x1A1C;
 
+/// Twin Souls as the masters have it (`Update.esm`): one more summon
+/// for conjuration spells.
+pub const TWIN_SOULS: u32 = 0x1A1D;
+
 /// [`mx::FLAMES`]' effect, with [`NOVICE`] as its casting perk.
 pub const NOVICE_FLAMES: u32 = 0x1A20;
 
@@ -81,9 +86,32 @@ pub const GUARD_FACTION: u32 = 0x1A31;
 /// (flags 0x80 and 0x100).
 pub const LAWLESS_FACTION: u32 = 0x1A32;
 
-/// The `PERK` group of [`DESTRUCTION_DUAL_CASTING`] alone.
+/// The `PERK` group of [`DESTRUCTION_DUAL_CASTING`] and [`TWIN_SOULS`]
+/// alone.
 pub fn dual_casting_group() -> Vec<u8> {
-    group(*b"PERK", 0, &destruction_dual_casting())
+    group(
+        *b"PERK",
+        0,
+        &[destruction_dual_casting(), twin_souls()].concat(),
+    )
+}
+
+fn twin_souls() -> Vec<u8> {
+    perk(
+        TWIN_SOULS,
+        "TwinSouls",
+        true,
+        &[entry(
+            EP_MOD_COMMANDED_ACTOR_LIMIT,
+            FN_ADD,
+            0,
+            1.0,
+            &[(
+                1,
+                ctda(false, 1.0, F_SPELL_HAS_SKILL, mx::AV_CONJURATION as u32),
+            )],
+        )],
+    )
 }
 
 fn destruction_dual_casting() -> Vec<u8> {
@@ -333,6 +361,7 @@ pub fn perk_groups(jail: Option<u32>) -> Vec<u8> {
             ),
             perk(FROSTY, "Frosty", true, &[ability(mx::FROST_ABILITY)]),
             destruction_dual_casting(),
+            twin_souls(),
             perk(
                 ODD,
                 "Odd",

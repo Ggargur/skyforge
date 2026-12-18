@@ -129,6 +129,8 @@ pub const MAX_EFFECTS: usize = 256;
 pub const MAX_AFFECTED: usize = 65_536;
 /// Weapon charges remembered at most.
 pub const MAX_CHARGES: usize = 65_536;
+/// Summons one caster keeps at once, at most, whatever its perks say.
+pub const MAX_SUMMONS_PER_CASTER: usize = 16;
 /// Dual cast variants kept at most.
 const MAX_DUAL_ITEMS: usize = 4096;
 /// Events and cast requests kept until the game takes them.
@@ -592,11 +594,14 @@ pub enum MagicEvent {
         caster: Option<GlobalFormId>,
         magnitude: f32,
     },
-    /// A summon effect started: `creature` (an `NPC_`) for `seconds`.
+    /// A summon effect started: `creature` (an `NPC_`) for `seconds`;
+    /// the caster keeps `limit` summons at most
+    /// ([`State::summon_limit`]).
     Summon {
         caster: GlobalFormId,
         creature: GlobalFormId,
         seconds: f32,
+        limit: usize,
     },
     /// `target`'s ward took more than it had left and broke.
     WardBroken { target: GlobalFormId },
@@ -1335,6 +1340,25 @@ impl State {
         }
     }
 
+    /// How many creatures `caster` keeps summoned with the spell `spell`:
+    /// one, and what the "Mod Commanded Actor Limit" entry points of its
+    /// perks make of that (Twin Souls adds one for conjuration spells;
+    /// Durnehviir's perk sets 5). At least one, at most
+    /// [`MAX_SUMMONS_PER_CASTER`].
+    pub fn summon_limit(&mut self, caster: GlobalFormId, spell: GlobalFormId) -> usize {
+        let n = self.perk_value(
+            caster,
+            sky_records::perk::entry_point::MOD_COMMANDED_ACTOR_LIMIT,
+            1.0,
+            [Some(spell), None],
+        );
+        if n.is_finite() {
+            (n.round() as usize).clamp(1, MAX_SUMMONS_PER_CASTER)
+        } else {
+            1
+        }
+    }
+
     /// Whether `caster` may cast `item` with both hands at once: a spell
     /// of the player's kind (not a power, a scroll or a staff) that is not
     /// marked "no dual cast", and the caster has a perk that allows it
@@ -1942,10 +1966,12 @@ impl State {
                     }),
                     archetype::SUMMON_CREATURE => {
                         if let (Some(caster), Some(creature)) = (c.caster, def.associated) {
+                            let limit = self.summon_limit(caster, c.item.id);
                             self.magic_event(MagicEvent::Summon {
                                 caster,
                                 creature,
                                 seconds,
+                                limit,
                             });
                         }
                     }

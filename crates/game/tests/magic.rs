@@ -1114,6 +1114,41 @@ fn a_summon_comes_for_its_time_follows_and_goes() {
 }
 
 #[test]
+fn twin_souls_lets_a_caster_keep_two_summons_and_a_third_sends_the_oldest_away() {
+    let mut a = arena(bare, Vec3::new(3000.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.rt.add_perk(player, GlobalFormId::new(1, px::TWIN_SOULS));
+    a.spell(HAND_RIGHT, mx::CONJURE_ATRONACH);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(0.6, |_, _| false);
+    a.release(HAND_RIGHT).expect("goes");
+    a.tick();
+    let s = a.driver.combat.take_summons();
+    assert_eq!(s.first().map(|s| s.limit), Some(2), "{s:?}");
+    let place = |a: &mut Arena| a.rt.place_at(id(mx::ATRONACH), player, 1).expect("placed");
+    let ids = [place(&mut a), place(&mut a), place(&mut a)];
+    for &c in &ids[..2] {
+        a.driver.combat.summoned_up_to(c, player, 60.0, 2);
+    }
+    assert_eq!(a.driver.combat.summons().len(), 2);
+    assert!(a.driver.combat.take_dismissed().is_empty());
+    a.driver.combat.summoned_up_to(ids[2], player, 60.0, 2);
+    assert_eq!(a.driver.combat.take_dismissed(), vec![ids[0]]);
+    let mine: Vec<_> = a
+        .driver
+        .combat
+        .summons()
+        .iter()
+        .map(|s| s.creature)
+        .collect();
+    assert_eq!(mine, vec![ids[1], ids[2]]);
+}
+
+#[test]
 fn a_load_takes_the_summons_of_the_game_left_behind_and_dismisses_nothing_of_the_loaded_one() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
     let player = a.rt.player();
