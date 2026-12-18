@@ -18,6 +18,20 @@
 //! actor in several vendor factions trades through the first that has
 //! a chest.
 //!
+//! # Services
+//!
+//! `GetOffersServicesNow` (the condition that decides whether the
+//! barter, training, repair and other service topics are offered) is
+//! true for an actor in a vendor faction that is open: the game hour is
+//! within the faction's `VENV` hours (UESP "Mod File Format/FACT",
+//! xEdit) and the actor is where its `PLVD` vendor location says
+//! (in a cell, or within the `VENV` radius of a reference; the other
+//! location kinds are not checked). A dead actor offers nothing.
+//! TODO(unverified): the Creation Kit wiki page of the function could
+//! not be read; that the hours' end is exclusive, that equal hours mean
+//! all day (vanilla's Bannered Mare faction has 0 and 0 and no cell) and
+//! that the current package plays no part are readings of the data.
+//!
 //! # Prices
 //!
 //! ```text
@@ -102,6 +116,39 @@ pub struct VendorFaction {
     pub buys_stolen: bool,
     /// The list names what it does not trade in.
     pub not_in_list: bool,
+    /// `VENV`: the hours its vendors serve, from the start to the end
+    /// hour (equal: all day; the start after the end: through midnight).
+    pub hours: (u16, u16),
+    /// Where its vendors serve (see the module docs).
+    pub place: VendorPlace,
+}
+
+/// Where a vendor faction's members serve (`PLVD`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VendorPlace {
+    /// Anywhere (no place, or one kind this crate does not check).
+    Anywhere,
+    /// Within `radius` units of a reference (0: no limit).
+    Near {
+        reference: GlobalFormId,
+        radius: u32,
+    },
+    /// In a cell.
+    InCell(GlobalFormId),
+}
+
+impl VendorFaction {
+    /// Whether the faction's vendors serve at game hour `hour`.
+    pub fn open_at(&self, hour: f32) -> bool {
+        let (start, end) = (f32::from(self.hours.0), f32::from(self.hours.1));
+        if self.hours.0 == self.hours.1 {
+            true
+        } else if start < end {
+            hour >= start && hour < end
+        } else {
+            hour >= start || hour < end
+        }
+    }
 }
 
 /// An actor that trades, through its vendor faction.
@@ -318,12 +365,32 @@ impl State {
                         .filter(|g| *g != GlobalFormId::NULL)
                 };
                 let v = f.vendor.unwrap_or_default();
+                let place = match f.vendor_location {
+                    Some(l) if l.kind == sky_records::social::VENDOR_IN_CELL => {
+                        res(Some(l.value)).map_or(VendorPlace::Anywhere, VendorPlace::InCell)
+                    }
+                    Some(l) if l.kind == sky_records::social::VENDOR_NEAR_REFERENCE => {
+                        res(Some(l.value)).map_or(VendorPlace::Anywhere, |reference| {
+                            VendorPlace::Near {
+                                reference,
+                                radius: if v.radius > 0 {
+                                    u32::from(v.radius)
+                                } else {
+                                    l.radius
+                                },
+                            }
+                        })
+                    }
+                    _ => VendorPlace::Anywhere,
+                };
                 Some(Arc::new(VendorFaction {
                     faction: id,
                     chest: res(f.vendor_chest),
                     list: res(f.vendor_list),
                     buys_stolen: v.buys_stolen,
                     not_in_list: v.not_in_list,
+                    hours: (v.start_hour, v.end_hour),
+                    place,
                 }))
             })
             .and_then(Result::ok)
@@ -354,6 +421,65 @@ impl State {
             first.get_or_insert(def);
         }
         first.map(|faction| Vendor { actor, faction })
+    }
+
+    /// `GetOffersServicesNow`: whether `actor` is in a vendor faction
+    /// whose hours include the game hour and is at its place (see the
+    /// module docs). None while there is no clock.
+    pub fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let hour = self.game_hour()?;
+        if self.is_dead(actor).unwrap_or(false) {
+            return Some(false);
+        }
+        for (faction, _) in self.actor_factions(actor) {
+            let Some(def) = self.vendor_faction(faction) else {
+                continue;
+            };
+            if def.open_at(hour) && self.at_vendor_place(actor, def.place) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether `actor` stands where a vendor faction serves.
+    fn at_vendor_place(&mut self, actor: GlobalFormId, place: VendorPlace) -> bool {
+        match place {
+            VendorPlace::Anywhere => true,
+            VendorPlace::InCell(cell) => self.parent_cell(actor) == Some(cell),
+            VendorPlace::Near { reference, radius } => {
+                let (Some(a), Some(r)) = (
+                    self.reference(actor).map(|r| r.position),
+                    self.reference(reference).map(|r| r.position),
+                ) else {
+                    return false;
+                };
+                // Interiors are separate spaces: a reference in another
+                // interior is far away whatever its coordinates say.
+                let (ca, cr) = (self.parent_cell(actor), self.parent_cell(reference));
+                if ca != cr {
+                    let interior = |st: &mut State, c: Option<GlobalFormId>| {
+                        c.is_some_and(|c| {
+                            matches!(st.world.cell_space(c), Some(sky_world::CellSpace::Interior))
+                        })
+                    };
+                    if interior(self, ca) || interior(self, cr) {
+                        return false;
+                    }
+                }
+                if radius == 0 {
+                    return true;
+                }
+                let d = [a[0] - r[0], a[1] - r[1], a[2] - r[2]];
+                d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= (radius as f32) * (radius as f32)
+            }
+        }
+    }
+
+    /// The game hour (the global the host keeps), None without it.
+    pub(crate) fn game_hour(&mut self) -> Option<f32> {
+        let hour = GlobalFormId::new(self.player.plugin_index(), crate::conditions::GAME_HOUR);
+        self.global(hour)
     }
 
     /// Whether `vendor` buys `form`, stolen or not.

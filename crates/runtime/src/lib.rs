@@ -374,6 +374,7 @@ pub mod shouts;
 pub mod smithing;
 mod snapshot;
 mod sound;
+pub mod speech;
 mod state;
 pub mod stats;
 mod summary;

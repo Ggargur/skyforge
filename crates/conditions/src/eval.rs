@@ -359,6 +359,59 @@ pub trait Queries {
     fn form_has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
         false
     }
+    /// `GetGold`: the gold the actor carries. None: unknown.
+    fn gold(&mut self, actor: GlobalFormId) -> Option<f32> {
+        None
+    }
+    /// `GetEquipped`: whether the actor has `item` (or an item of the
+    /// form list `item`) equipped. None: unknown.
+    fn is_equipped(&mut self, actor: GlobalFormId, item: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `GetEquippedShout`: whether `shout` is the actor's equipped shout.
+    /// None: unknown.
+    fn shout_equipped(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `GetOffersServicesNow`: whether the actor trades and serves at
+    /// this hour and place. None: unknown.
+    fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `IsActorAVictim`. None: unknown.
+    fn is_victim(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `IsInFriendStateWithPlayer`. None: unknown.
+    fn in_friend_state_with_player(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `GetVMScriptVariable`: a variable (as stored, e.g. `::Done_var`)
+    /// of a script attached to `reference`, as a number. None: no such
+    /// variable or no VM.
+    fn script_variable(&mut self, reference: GlobalFormId, name: &str) -> Option<f32> {
+        None
+    }
+    /// `GetBribeSuccess`, `GetIntimidateSuccess`: whether the attempt on
+    /// `actor` would succeed now. None: unknown.
+    fn speech_would_succeed(&mut self, actor: GlobalFormId, how: Persuasion) -> Option<bool> {
+        None
+    }
+    /// `IsBribedbyPlayer`, `IsIntimidatedbyPlayer`: whether the player
+    /// has done it to `actor` (`SetBribed`, `SetIntimidated`). None:
+    /// unknown.
+    fn speech_done(&mut self, actor: GlobalFormId, how: Persuasion) -> Option<bool> {
+        None
+    }
+}
+
+/// The two speech attempts the engine decides
+/// ([`Queries::speech_would_succeed`]). Persuasion is not one: its
+/// checks are conditions on the Speech skill in the dialogue's data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Persuasion {
+    Bribe,
+    Intimidate,
 }
 
 /// What a crafting entry point is asked about ([`Queries::crafting`]).
@@ -405,11 +458,12 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 14, 18, 32, 35, 45, 46, 47, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77, 80,
-    84, 101, 109, 125, 130, 131, 136, 145, 149, 152, 159, 161, 214, 249, 263, 264, 277, 286, 289,
-    300, 310, 313, 354, 359, 360, 365, 372, 375, 376, 403, 426, 448, 453, 459, 497, 500, 501, 543,
-    560, 561, 562, 563, 565, 566, 567, 569, 574, 580, 584, 590, 597, 605, 606, 610, 613, 614, 629,
-    631, 640, 641, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721,
+    1, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 65, 67, 69, 70, 71, 72, 73, 74, 77,
+    80, 84, 101, 109, 116, 125, 130, 131, 136, 145, 149, 152, 159, 161, 182, 214, 249, 255, 263,
+    264, 277, 286, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375, 376, 402, 403, 426, 448,
+    453, 459, 497, 500, 501, 543, 560, 561, 562, 563, 565, 566, 567, 569, 574, 579, 580, 584, 590,
+    597, 605, 606, 610, 613, 614, 629, 630, 631, 638, 640, 641, 654, 655, 659, 660, 674, 675, 678,
+    682, 693, 696, 697, 700, 701, 703, 707, 713, 720, 721,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -907,6 +961,76 @@ fn function(
         720 => match (on, reference(p1, q).or(other)) {
             (Some(s), Some(r)) => q.position(r)?[2] - q.position(s)?[2],
             _ => 0.0,
+        },
+        // The functions below answer None when the host cannot tell:
+        // the condition is then unknown, as before.
+        48 => match on {
+            Some(s) => q.gold(s)?,
+            None => 0.0,
+        },
+        // GetEquipped / GetEquippedShout take the form itself or a form
+        // list holding it (GetIsVoiceType does the same).
+        // TODO(unverified): the CK wiki page for GetEquipped could not
+        // be fetched; the list form is a reading of how vanilla uses it.
+        182 => match (on, form(p1)) {
+            (Some(s), Some(item)) => {
+                let mut any = q.is_equipped(s, item)?;
+                if !any && let Some(list) = q.form_list(item) {
+                    for i in list {
+                        if q.is_equipped(s, i)? {
+                            any = true;
+                            break;
+                        }
+                    }
+                }
+                b(any)
+            }
+            _ => 0.0,
+        },
+        579 => match (on, form(p1)) {
+            (Some(s), Some(shout)) => b(q.shout_equipped(s, shout)?),
+            _ => 0.0,
+        },
+        255 => match on {
+            Some(s) => b(q.offers_services_now(s)?),
+            None => 0.0,
+        },
+        314 => match on {
+            Some(s) => b(q.is_victim(s)?),
+            None => 0.0,
+        },
+        638 => match on {
+            Some(s) => b(q.in_friend_state_with_player(s)?),
+            None => 0.0,
+        },
+        // GetVMScriptVariable: parameter 1 is the reference whose
+        // script is read (the subject when empty).
+        // TODO(unverified): the parameter order is the function table's.
+        630 => match (reference(p1, q).or(on), p2) {
+            (Some(r), Param::String(name)) => q.script_variable(r, name)?,
+            _ => 0.0,
+        },
+        654 | 655 => match on {
+            Some(s) => b(q.speech_would_succeed(
+                s,
+                if c.function == 654 {
+                    Persuasion::Bribe
+                } else {
+                    Persuasion::Intimidate
+                },
+            )?),
+            None => 0.0,
+        },
+        402 | 116 => match on {
+            Some(s) => b(q.speech_done(
+                s,
+                if c.function == 402 {
+                    Persuasion::Bribe
+                } else {
+                    Persuasion::Intimidate
+                },
+            )?),
+            None => 0.0,
         },
         _ => return None,
     })

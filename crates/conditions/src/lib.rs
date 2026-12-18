@@ -54,6 +54,13 @@
 //!   counts deaths since startup (0 until actors can die).
 //!   `GetActorValue` is a stub: while [`Queries::actor_value`] gives None
 //!   (its default) the condition passes and is counted as unknown.
+//! - `GetGold`, `GetEquipped`, `GetEquippedShout`, `GetOffersServicesNow`,
+//!   `IsActorAVictim`, `IsInFriendStateWithPlayer`, `GetVMScriptVariable`,
+//!   `GetBribeSuccess`, `GetIntimidateSuccess`, `IsBribedbyPlayer` and
+//!   `IsIntimidatedbyPlayer` are answered by the host
+//!   ([`Queries::gold`] and the like); a host that cannot tell leaves
+//!   them unknown (counted, passing or failing as above).
+//!   `GetEquipped` takes the item or a form list holding it.
 //! - `GetPlayerTeammate`, `GetCrimeGold`, `IsInScene` and
 //!   `IsCommandedActor` are 0: nothing follows the player, owes a
 //!   bounty, plays a scene or is summoned yet.
@@ -81,4 +88,4 @@ mod eval;
 mod tests;
 
 pub use cond::{Against, Cond, Param};
-pub use eval::{Crafting, Evaluator, FurnitureUse, IMPLEMENTED, Queries, Subjects};
+pub use eval::{Crafting, Evaluator, FurnitureUse, IMPLEMENTED, Persuasion, Queries, Subjects};

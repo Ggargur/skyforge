@@ -534,6 +534,22 @@ impl Vm {
         self.instances[i].blocks.get(depth)?.get(slot).cloned()
     }
 
+    /// Read variable `var` from the first script attached to `handle`
+    /// that has it (own or inherited): what a condition that names no
+    /// script does (`GetVMScriptVariable`). Scripts are tried in attach
+    /// order.
+    pub fn get_variable_on(&self, handle: Handle, var: &str) -> Option<Value> {
+        let key = lower(var);
+        let e = self.objects.get(&handle)?;
+        e.instances.iter().find_map(|&i| {
+            let inst = &self.instances[i];
+            inst.chain.iter().enumerate().find_map(|(depth, &c)| {
+                let slot = *self.classes[c].var_index.get(&key)? as usize;
+                inst.blocks.get(depth)?.get(slot).cloned()
+            })
+        })
+    }
+
     /// Write an object variable directly (own or inherited); does not run
     /// setters. Returns false when there is no such variable.
     pub fn set_variable(&mut self, handle: Handle, script: &str, var: &str, v: Value) -> bool {

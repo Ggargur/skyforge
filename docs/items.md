@@ -270,6 +270,17 @@ too); a merchant is not offered the player's stolen items. An item bought
 from a fence stays stolen here; whether it does in the original is not
 verified.
 
+**Hours and place** (`GetOffersServicesNow`). The service topics (barter,
+training, repair, rent a room...) are behind this condition, which is true
+for an actor in a vendor faction that is open: the game hour is within the
+`VENV` start and end hour (the end excluded; start after end runs through
+midnight; equal hours mean all day), and the actor is where the faction's
+`PLVD` says: in the cell it names, or within the `VENV` radius of the
+reference it names. Other location kinds are not checked, and a dead actor
+serves no one. Not verified against a public source (the Creation Kit wiki
+page could not be read): the open end, equal hours as all day, and the
+package playing no part.
+
 **Prices** (UESP "Skyrim:Speech"). With the player's Speech `s` (capped at
 100) the factor is `fBarterMax − (fBarterMax − fBarterMin) × s / 100`
 (3.3 and 2.0 in vanilla). An item costs `value × factor × Mod Buy Prices`,
@@ -356,8 +367,7 @@ Section `BOOK` (version 1) holds the books the player has read.
 
 ## Not done
 
-- Barter follow-ups (#137): Fortify Barter effects, vendor hours and
-  radius (`VENV`), the Merchant perk (sell anything to anyone), and a
+- Barter follow-ups (#137): Fortify Barter effects, the Merchant perk (sell anything to anyone), and a
   message when the player cannot afford an item. Skill experience and the
   player's level are in [Progression](progression.md).
 - Lockpicking and pickpocketing follow-ups (#150): the shiv and the lock

@@ -1401,6 +1401,37 @@ fn a_say_waiting_for_its_line_goes_on_after_a_load() {
     assert!(matches!(copy.vm_mut().take_result(id), Some(Value::None)));
 }
 
+/// Who the player bribed and intimidated survives a save; a save from
+/// before the section loads with no one marked, one with two of it is
+/// refused.
+#[test]
+fn speech_marks_round_trip() {
+    use sky_runtime::speech::SpeechSnapshot;
+    use sky_world::item_fixture::*;
+    let world = world_of(vec![("Items.esm", items_plugin())]);
+    let mut save = SaveGame::default();
+    let (a, b) = (iid(ROOM_NPC), iid(ROOM_CHEST));
+    save.runtime.speech = SpeechSnapshot {
+        bribed: vec![a.min(b), a.max(b)],
+        intimidated: vec![a],
+    };
+    let bytes = sky_save::write(&save, world.load_order());
+    let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
+    assert_eq!(back.runtime.speech, save.runtime.speech);
+    assert_eq!(report.dropped_forms, 0);
+
+    let names = ["Items.esm"];
+    let old = sky_save::write_without(&save, &names, &[*b"SPCH"]);
+    let (back, report) = sky_save::read(&old, world.load_order()).expect("an older save");
+    assert_eq!(back.runtime.speech, SpeechSnapshot::default());
+    assert!(report.unknown_sections.is_empty());
+    let twice = sky_save::write_with_section_copies(&save, &names, &[(*b"SPCH", 2)]);
+    assert!(matches!(
+        sky_save::read(&twice, world.load_order()),
+        Err(sky_save::Error::Corrupt(_))
+    ));
+}
+
 /// A cleared lair saved dead and emptied, with its timer, comes back
 /// after the load when the timer runs out: the dead actor that respawns
 /// stands again and the respawning chest rolls its loot anew. The same

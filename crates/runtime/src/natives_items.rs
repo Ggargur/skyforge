@@ -326,6 +326,6 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetEquippedArmorInSlot") => get_equipped_armor_in_slot,
         ("Actor", "GetEquippedShield") => get_equipped_shield,
         ("Actor", "ShowBarterMenu") => show_barter_menu,
-        _ => return None,
+        _ => return crate::speech::function(class, name),
     })
 }

@@ -72,6 +72,9 @@ dropped and reported.
   gives its experience once) and the victims that caught the player
   pickpocketing, with the day (section `THIF`); a save without it has a
   new pick; see [Items](items.md#lockpicking);
+- speech: the actors the player bribed and the ones it intimidated
+  (section `SPCH`); a save without it has marked no one; see
+  [Dialogue](dialogue.md#speech-attempts);
 - books: the books the player has read (section `BOOK`); a save without
   it has none read; see [Items](items.md#books);
 - AI packages;

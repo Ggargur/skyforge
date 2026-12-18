@@ -545,6 +545,14 @@ impl State {
             .unwrap_or(0)
     }
 
+    /// Whether `holder` has `form` equipped.
+    pub fn is_item_equipped(&self, holder: GlobalFormId, form: GlobalFormId) -> bool {
+        self.inventories
+            .by_holder
+            .get(&holder)
+            .is_some_and(|i| i.equipped.contains(&form))
+    }
+
     /// Equips (or takes off) `form`; false when `holder` has none of it.
     /// Scripts are told of a change.
     pub fn set_equipped(&mut self, holder: GlobalFormId, form: GlobalFormId, on: bool) -> bool {

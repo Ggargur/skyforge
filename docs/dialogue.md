@@ -62,5 +62,59 @@ Choices not confirmed by a public source (`TODO(unverified)` in the code): the t
 the head limits and the signs of the lip file's head angles, and how the emotion value
 scales the morph.
 
-Not done: ambient hellos and idle chatter, the other service topics, scenes, persuade,
-bribe and intimidate, text tags (#219).
+## Service topics
+
+A vendor's barter line, a trainer's, a smith's: each is a topic whose response is behind
+`GetOffersServicesNow`, which is true while the speaker is in a vendor faction that is open
+(its hours and its place; [Items](items.md#barter)). The barter line's fragment runs
+`ShowBarterMenu`, which opens the barter menu with the vendor's merchant chest. Outside the
+hours, or away from the shop, the topic is not in the list. The training, repair and recharge
+topics are the same condition; the menus they open are not done (a trainer's topic is listed
+and its fragment runs, nothing opens).
+
+## Speech attempts
+
+Persuading is data, not an engine function (UESP "Skyrim:Speech"): the persuade responses are
+behind `GetActorValue Speechcraft >= <global>` with the globals `SpeechVeryEasy` ...
+`SpeechVeryHard` (10, 25, 50, 75, 100), the Persuasion perk's quest stage lowers them (10, 18,
+35, 53, 70) and the Amulet of Articulation passes any (`GetEquipped`). They are evaluated like
+every condition. A check that vanilla runs on the speaker instead of the player (the Nelacar
+bug on the UESP page) fails here as it does there.
+
+Bribing and intimidating are decided by the engine and read by the response conditions
+`GetBribeSuccess` and `GetIntimidateSuccess` (and `IsBribedbyPlayer`, `IsIntimidatedbyPlayer`) and
+by the favor scripts, through the `Actor` natives `GetBribeAmount`, `WillIntimidateSucceed`,
+`SetBribed`, `SetIntimidated`, `IsBribed` and `IsIntimidated`. The skill experience of a passed
+check is the script's (`Game.AdvanceSkill`).
+
+```text
+bribe = (NPC level × fBribeNPCLevelMult + player level
+         − (player Speech − NPC Speech − 100) × fBribeSpeechcraftMult) ^ fBribeCostCurve
+        × fBribeScale × (Morality × fBribeMoralityMult + 1)
+player's scariness = player level × (1 + max(−1, (player Speech − NPC Speech) / 100)) ^ fIntimidateSpeechcraftCurve
+NPC's scariness    = NPC level × fIntimidateConfidenceMult<Cowardly .. Foolhardy>
+```
+
+The bribe goes through the "Mod Bribe Amount" perk entry point and is rounded to whole gold; it
+succeeds when the player carries it. Intimidating goes through "Mod Player Intimidation" (the
+Intimidation perk doubles it in the data) and succeeds when the NPC is not the scarier. The
+marks `SetBribed` and `SetIntimidated` leave are saved (section `SPCH`, see [Saves](saves.md))
+and go with the actor. Sources: the UESP page and its talk page (the intimidate check as read
+from the executable by a contributor). Not verified: the values of `fBribeMoralityMult`,
+`fBribeNPCLevelMult`, `fIntimidateSpeechcraftCurve` and the five confidence multipliers (no
+master sets them; the load order's records win when a mod does), the rounding, the place of
+the entry points, and when the original clears the marks.
+
+## Condition functions
+
+Strict dialogue conditions now know `GetGold`, `GetEquipped`, `GetEquippedShout`,
+`GetOffersServicesNow`, `IsActorAVictim` (an actor the player attacked first),
+`IsInFriendStateWithPlayer` (always false: nothing befriends the player yet),
+`GetVMScriptVariable` (a variable of the scripts on the reference), the speech functions above
+and `GetItemCount` (read from the inventories, which it was not). `IsGuard`, `IsTrespassing`
+and `GetCurrentTime` were already evaluated. Still unknown to the evaluator (a response behind
+them is not said): `GetMapMarkerVisible` (no map markers are modelled), `IsWeaponOut` and
+`IsSneaking` as the draw and the sneak state of an actor, `GetTrespassWarningLevel` and the
+others the real-data test prints.
+
+Not done: ambient hellos and idle chatter, scenes, the training menu, text tags (#219).

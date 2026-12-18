@@ -42,15 +42,37 @@ pub const HAGGLING: u32 = 0x960;
 /// Buy prices × 0.5 from a vendor (the entry point's second tab) in
 /// [`OTHER_FACTION`], like Allure's conditions on the vendor's sex.
 pub const CHARMER: u32 = 0x961;
+/// A vendor faction serving from 8 to 20 in [`ROOM`] (`PLVD` in a cell).
+pub const SHOP_FACTION: u32 = 0x943;
+/// A vendor faction serving through midnight, 22 to 6, within 100 units
+/// of [`FENCE_REF`] (`PLVD` near a reference, the radius in `VENV`).
+pub const NIGHT_FACTION: u32 = 0x944;
+/// A vendor faction serving all day, in a cell that does not exist.
+pub const ELSEWHERE_FACTION: u32 = 0x945;
+/// Serves anywhere, 8 to 20 (no vendor location).
+pub const ROAMING_FACTION: u32 = 0x946;
+/// Doubles what the player's scariness is when it intimidates
+/// ("Mod Player Intimidation", like the Intimidation perk).
+pub const INTIMIDATOR: u32 = 0x962;
+/// Halves what a bribe costs ("Mod Bribe Amount").
+pub const BRIBER: u32 = 0x963;
+/// The game hour global's id in the player's plugin, 0 to 24.
+pub const GAME_HOUR: u32 = 0x38;
 pub const ROOM: u32 = 0xB00;
 pub const MERCHANT_CHEST: u32 = 0xA10;
 pub const FENCE_CHEST: u32 = 0xA11;
 pub const MERCHANT_REF: u32 = 0xA20;
 pub const FENCE_REF: u32 = 0xA21;
+/// 50 units from [`FENCE_REF`].
+pub const NEARBY_REF: u32 = 0xA22;
+/// 500 units from [`FENCE_REF`].
+pub const FAR_REF: u32 = 0xA23;
 
 /// Entry points (xEdit's enumeration) and the multiply function.
 const EP_MOD_BUY_PRICES: u8 = 8;
 const EP_MOD_SELL_PRICES: u8 = 60;
+const EP_MOD_PLAYER_INTIMIDATION: u8 = 43;
+const EP_MOD_BRIBE_AMOUNT: u8 = 46;
 const FN_MULTIPLY: u8 = 3;
 /// `GetInFaction`.
 const GET_IN_FACTION: u16 = 71;
@@ -104,9 +126,37 @@ fn vendor_faction(id: u32, edid: &str, chest: u32, stolen: bool, invert: bool) -
 }
 
 fn placed(id: u32, base: u32, actor: bool) -> Vec<u8> {
+    placed_at(id, base, actor, 0.0)
+}
+
+/// [`placed`] `x` units along the X axis.
+fn placed_at(id: u32, base: u32, actor: bool, x: f32) -> Vec<u8> {
     let mut b = sub(b"NAME", &base.to_le_bytes());
-    b.extend(sub(b"DATA", &[0u8; 24]));
+    let mut data = x.to_le_bytes().to_vec();
+    data.extend([0u8; 20]);
+    b.extend(sub(b"DATA", &data));
     record(if actor { b"ACHR" } else { b"REFR" }, 0, id, &b)
+}
+
+/// A vendor faction with hours and a vendor location (`PLVD`: a type, a
+/// form and a radius), no chest.
+fn serving_faction(
+    id: u32,
+    edid: &str,
+    hours: (u16, u16),
+    radius: u16,
+    place: Option<(u32, u32)>,
+) -> Vec<u8> {
+    let mut venv = Vec::new();
+    for v in [hours.0, hours.1, radius, 0] {
+        venv.extend(v.to_le_bytes());
+    }
+    venv.extend([0u8; 4]);
+    let mut rest = vec![sub(b"DATA", &0x4000u32.to_le_bytes()), sub(b"VENV", &venv)];
+    if let Some((kind, value)) = place {
+        rest.push(sub(b"PLVD", &le(&[kind, value, 0])));
+    }
+    rec(b"FACT", id, edid, &rest)
 }
 
 /// `Barter.esm`'s bytes.
@@ -120,9 +170,45 @@ pub fn barter_plugin() -> Vec<u8> {
             setting(0x701, "fBarterMax", 3.3f32.to_le_bytes()),
             setting(0x702, "iDaysToRespawnVendor", 2i32.to_le_bytes()),
             setting(0x703, "fSkillUseCurve", 1.95f32.to_le_bytes()),
+            // Speech attempts: round numbers the tests can work out.
+            setting(0x704, "fBribeCostCurve", 1.0f32.to_le_bytes()),
+            setting(0x705, "fBribeScale", 1.0f32.to_le_bytes()),
+            setting(0x706, "fBribeSpeechcraftMult", 0.1f32.to_le_bytes()),
+            setting(0x707, "fBribeMoralityMult", 1.0f32.to_le_bytes()),
+            setting(0x708, "fBribeNPCLevelMult", 2.0f32.to_le_bytes()),
+            setting(0x709, "fIntimidateSpeechcraftCurve", 1.0f32.to_le_bytes()),
+            setting(
+                0x70A,
+                "fIntimidateConfidenceMultCowardly",
+                1.0f32.to_le_bytes(),
+            ),
+            setting(
+                0x70B,
+                "fIntimidateConfidenceMultCautious",
+                2.0f32.to_le_bytes(),
+            ),
+            setting(
+                0x70C,
+                "fIntimidateConfidenceMultAverage",
+                3.0f32.to_le_bytes(),
+            ),
+            setting(
+                0x70D,
+                "fIntimidateConfidenceMultBrave",
+                4.0f32.to_le_bytes(),
+            ),
+            setting(
+                0x70E,
+                "fIntimidateConfidenceMultFoolhardy",
+                5.0f32.to_le_bytes(),
+            ),
         ]
         .concat(),
     ));
+    let mut hour = sub(b"EDID", &zstr("GameHour"));
+    hour.extend(sub(b"FNAM", b"f"));
+    hour.extend(sub(b"FLTV", &12.0f32.to_le_bytes()));
+    f.extend(group(*b"GLOB", 0, &record(b"GLOB", 0, GAME_HOUR, &hour)));
     let kw = |id: u32, name: &str| record(b"KYWD", 0, id, &sub(b"EDID", &zstr(name)));
     f.extend(group(
         *b"KYWD",
@@ -235,6 +321,22 @@ pub fn barter_plugin() -> Vec<u8> {
                 false,
             ),
             vendor_faction(FENCE_FACTION, "ServicesFence", FENCE_CHEST, true, true),
+            serving_faction(SHOP_FACTION, "ServicesShop", (8, 20), 0, Some((1, ROOM))),
+            serving_faction(
+                NIGHT_FACTION,
+                "ServicesNight",
+                (22, 6),
+                100,
+                Some((0, FENCE_REF)),
+            ),
+            serving_faction(
+                ELSEWHERE_FACTION,
+                "ServicesElsewhere",
+                (0, 24),
+                0,
+                Some((1, 0xB01)),
+            ),
+            serving_faction(ROAMING_FACTION, "ServicesRoaming", (8, 20), 0, None),
             rec(
                 b"FACT",
                 OTHER_FACTION,
@@ -267,6 +369,18 @@ pub fn barter_plugin() -> Vec<u8> {
                 ],
             ),
             perk(
+                INTIMIDATOR,
+                "Intimidator",
+                true,
+                &[entry(EP_MOD_PLAYER_INTIMIDATION, FN_MULTIPLY, 0, 2.0, &[])],
+            ),
+            perk(
+                BRIBER,
+                "Briber",
+                true,
+                &[entry(EP_MOD_BRIBE_AMOUNT, FN_MULTIPLY, 0, 0.5, &[])],
+            ),
+            perk(
                 CHARMER,
                 "Charmer",
                 true,
@@ -286,6 +400,8 @@ pub fn barter_plugin() -> Vec<u8> {
         placed(FENCE_CHEST, CHEST, false),
         placed(MERCHANT_REF, MERCHANT, true),
         placed(FENCE_REF, FENCE, true),
+        placed_at(NEARBY_REF, MERCHANT, true, 50.0),
+        placed_at(FAR_REF, MERCHANT, true, 500.0),
     ]
     .concat();
     let body = [

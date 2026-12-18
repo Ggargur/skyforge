@@ -1246,3 +1246,42 @@ fn shouts_round_trip_and_a_hostile_shou_is_refused() {
         ..Default::default()
     });
 }
+
+/// A hostile `SPCH`: an actor twice in a list is refused (a list is
+/// read in any order, so the duplicate is what shows).
+#[test]
+fn hostile_speech_marks_are_refused() {
+    use sky_runtime::speech::SpeechSnapshot;
+    let order = world();
+    let with = |s: SpeechSnapshot| {
+        let mut save = SaveGame::default();
+        save.runtime.speech = s;
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    let fine = SpeechSnapshot {
+        bribed: vec![gid(LEVER)],
+        intimidated: vec![gid(LEVER)],
+    };
+    let back = with(fine.clone()).expect("fine").0.runtime;
+    assert_eq!(back.speech, fine);
+    for (what, s) in [
+        (
+            "a bribed actor twice",
+            SpeechSnapshot {
+                bribed: vec![gid(LEVER), gid(LEVER)],
+                intimidated: vec![],
+            },
+        ),
+        (
+            "an intimidated actor twice",
+            SpeechSnapshot {
+                bribed: vec![],
+                intimidated: vec![gid(LEVER), gid(LEVER)],
+            },
+        ),
+    ] {
+        assert!(s.check().is_err(), "{what}");
+        assert!(matches!(with(s), Err(Error::Corrupt(_))), "{what}");
+    }
+}
