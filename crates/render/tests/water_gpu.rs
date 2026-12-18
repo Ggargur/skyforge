@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec2};
+use glam::{Mat4, Vec2, Vec3};
 use sky_render::batch::{Batch, FramePlan, InstanceRaw};
 use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
 use sky_render::{
-    FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, Renderer, ShadingSpace, Vertex,
-    WaterPlane, WaterStyle,
+    ColorGrade, FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, RelatedWaters, Renderer,
+    ShadingSpace, SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
 };
 
 const SIZE: u32 = 64;
@@ -146,4 +146,194 @@ fn a_blended_surface_under_water_stays_under_it() {
     let dry = centre(false, Some(-200.0));
     eprintln!("glass under water {wet:?}, water {water_only:?}, glass {dry:?}");
     assert!(!close(wet, dry), "the glass drew over the water: {wet:?}");
+}
+
+/// A water of body colour `color` (shallow and deep alike) that fogs
+/// fully by 100 units from above and by 500 under it.
+fn water(name: &str, color: Vec3) -> WaterStyle {
+    WaterStyle {
+        name: name.into(),
+        shallow: color,
+        deep: color,
+        fog_near: 0.0,
+        fog_far: 100.0,
+        fog_amount: 1.0,
+        fresnel_amount: 0.0,
+        reflectivity: 0.0,
+        under_fog: UnderFog {
+            amount: 1.0,
+            near: 0.0,
+            far: 500.0,
+        },
+        ..WaterStyle::default()
+    }
+}
+
+/// A grey floor at z -400 under a plane of `style` at z 0, seen from
+/// `eye` straight down; `sky` (a sky frame without a sun is night) and
+/// white lighting. Every pixel.
+fn view(style: WaterStyle, eye: f32, sky: Option<SkyFrame>) -> Vec<[u8; 4]> {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let ground = r.upload_mesh(&floor(-400.0, 4000.0, [128, 128, 128, 255]));
+    let ground_mat = r.add_material(&plain(true));
+    let plan = FramePlan {
+        instances: vec![InstanceRaw::new(Mat4::IDENTITY)],
+        opaque: vec![Batch {
+            mesh: ground,
+            material: ground_mat,
+            instances: 0..1,
+            water: None,
+        }],
+        ..FramePlan::default()
+    };
+    r.add_water_plane(&WaterPlane {
+        min: Vec2::splat(-4000.0),
+        max: Vec2::splat(4000.0),
+        height: 0.0,
+        style: Arc::new(style),
+    });
+    r.set_sky(sky);
+    let camera = FlyCamera {
+        position: Vec3::new(0.0, 0.0, eye),
+        pitch: -89f32.to_radians(),
+        ..FlyCamera::default()
+    };
+    let lighting = Lighting {
+        ambient: Vec3::splat(1.0),
+        sun_color: Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let target = Offscreen::new(&gpu.device, SIZE, SIZE, r.color_format());
+    r.render(&target.view, (SIZE, SIZE), &camera, &lighting, &plan, CLEAR);
+    let px = target
+        .read_rgba8(&gpu.device, &gpu.queue)
+        .expect("readback");
+    px.as_chunks::<4>().0.to_vec()
+}
+
+fn middle(px: &[[u8; 4]]) -> [u8; 4] {
+    px[(SIZE / 2 * SIZE + SIZE / 2) as usize]
+}
+
+const BLUE: Vec3 = Vec3::new(0.0, 0.2, 1.0);
+const GREEN: Vec3 = Vec3::new(0.1, 1.0, 0.2);
+
+/// #204: with the eye under the water, the floor 300 units away is fogged
+/// toward the water's colour (a floor 400 under a plane the eye is over
+/// is not, at the same distance below the camera).
+#[test]
+#[ignore = "needs a GPU"]
+fn under_water_the_view_is_fogged_toward_the_water_colour() {
+    let under = middle(&view(water("Blue", BLUE), -100.0, None));
+    eprintln!("under water {under:?}");
+    // The grey floor (0.5) 300 units on of a 500-unit fog: 60% blue.
+    assert!(
+        i32::from(under[2]) > i32::from(under[0]) + 60,
+        "not fogged blue: {under:?}"
+    );
+}
+
+/// The frame clears to the water's fog colour under water (the sky of a
+/// level view beyond the floor).
+#[test]
+#[ignore = "needs a GPU"]
+fn under_water_the_frame_clears_to_the_fog_colour() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut r = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    r.add_water_plane(&WaterPlane {
+        min: Vec2::splat(-4000.0),
+        max: Vec2::splat(4000.0),
+        height: 0.0,
+        style: Arc::new(water("Blue", BLUE)),
+    });
+    let camera = FlyCamera {
+        position: Vec3::new(0.0, 0.0, -100.0),
+        pitch: -89f32.to_radians(),
+        ..FlyCamera::default()
+    };
+    let lighting = Lighting {
+        ambient: Vec3::splat(1.0),
+        sun_color: Vec3::ZERO,
+        ..Lighting::default()
+    };
+    let target = Offscreen::new(&gpu.device, SIZE, SIZE, r.color_format());
+    // Looking down at nothing: the clear colour shows (red here).
+    r.render(
+        &target.view,
+        (SIZE, SIZE),
+        &camera,
+        &lighting,
+        &FramePlan::default(),
+        wgpu::Color::RED,
+    );
+    let px = target
+        .read_rgba8(&gpu.device, &gpu.queue)
+        .expect("readback");
+    let p = middle(px.as_chunks::<4>().0);
+    eprintln!("cleared under water: {p:?}");
+    assert!(p[2] > 200 && p[0] < 30, "not the fog colour: {p:?}");
+}
+
+/// The water's image space grades the frame: saturation 0 makes every
+/// pixel grey; without it the blue fog stays blue.
+#[test]
+#[ignore = "needs a GPU"]
+fn the_under_water_image_space_grades_the_frame() {
+    let plain = view(water("Blue", BLUE), -100.0, None);
+    assert!(
+        plain.iter().any(|p| p[2] > p[0].saturating_add(40)),
+        "the ungraded frame is not coloured"
+    );
+    let mut grey = water("Blue", BLUE);
+    grey.image_space = Some(ColorGrade {
+        saturation: 0.0,
+        ..ColorGrade::default()
+    });
+    let graded = view(grey, -100.0, None);
+    assert!(
+        graded
+            .iter()
+            .all(|p| p[0].abs_diff(p[1]) <= 2 && p[1].abs_diff(p[2]) <= 2),
+        "the graded frame still has colour, e.g. {:?}",
+        middle(&graded)
+    );
+}
+
+/// Above the water the grade and the under-water fog stay off.
+#[test]
+#[ignore = "needs a GPU"]
+fn above_the_water_nothing_changes() {
+    let mut grey = water("Blue", BLUE);
+    grey.image_space = Some(ColorGrade {
+        saturation: 0.0,
+        ..ColorGrade::default()
+    });
+    let above = view(grey, 600.0, None);
+    // The water's body colour shows from above: blue, not grey.
+    let c = middle(&above);
+    assert!(c[2] > c[0].saturating_add(40), "graded from above: {c:?}");
+}
+
+/// `GNAM`: when submerged the underwater water's fog colour is used; the
+/// nighttime one is drawn at night.
+#[test]
+#[ignore = "needs a GPU"]
+fn related_waters_swap_by_depth_and_hour() {
+    let mut base = water("Blue", BLUE);
+    let green = Arc::new(water("Green", GREEN));
+    base.related = RelatedWaters {
+        underwater: Some(green.clone()),
+        nighttime: Some(green),
+        ..RelatedWaters::default()
+    };
+    // Submerged: the underwater water's fog, which is green.
+    let under = middle(&view(base.clone(), -100.0, None));
+    assert!(under[1] > under[2], "not the underwater water: {under:?}");
+    // From above by day: the water itself.
+    let day = middle(&view(base.clone(), 600.0, None));
+    assert!(day[2] > day[1], "not the day water: {day:?}");
+    // From above at night (a sky without a sun): the nighttime water.
+    let night = middle(&view(base, 600.0, Some(SkyFrame::default())));
+    assert!(night[1] > night[2], "not the night water: {night:?}");
 }

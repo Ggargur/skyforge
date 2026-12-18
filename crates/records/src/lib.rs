@@ -17,6 +17,7 @@ pub mod error;
 pub mod field;
 pub mod grass;
 pub mod idle;
+pub mod imagespace;
 pub mod items;
 pub mod land;
 pub mod lists;
@@ -94,6 +95,7 @@ pub use error::{DecodeError, ErrorKind, Result, StringsError};
 pub use field::{Bounds, Cursor, Effect, FormRef, Keywords, RecordBody, Unknown, emit_subrecords};
 pub use grass::Gras;
 pub use idle::{Furn, Idle};
+pub use imagespace::Imgs;
 pub use items::{
     Alch, Armo, Book, BookData, BookTeaches, Cont, Glob, Gmst, Ingr, Keym, Kywd, Ligh, Misc,
     RecordView, Slgm, Stat, Txst, Weap,
@@ -227,4 +229,5 @@ typed! {
     Woop(Woop) = b"WOOP",
     Arto(Arto) = b"ARTO",
     Efsh(Efsh) = b"EFSH",
+    Imgs(Imgs) = b"IMGS",
 }

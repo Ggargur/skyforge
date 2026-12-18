@@ -46,6 +46,10 @@ const SSR_REFINE: i32 = 5;
 struct WaterIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    // Alpha fades a water mesh out toward its edges; red 0 marks a shape
+    // whose noise flows along its UVs (`WATER_FLOW_RED` in model.rs, 255
+    // otherwise and on planes).
     @location(4) color: vec4<f32>,
     @location(5) m0: vec4<f32>,
     @location(6) m1: vec4<f32>,
@@ -61,6 +65,10 @@ struct WaterOut {
     @location(1) fade: f32,
     // World-space surface normal (+z on planes).
     @location(2) normal: vec3<f32>,
+    // Mesh UV in world units (a stream's flow) and 1 when the noise
+    // follows it instead of world XY.
+    @location(3) flow_uv: vec2<f32>,
+    @location(4) flowing: f32,
 };
 
 @vertex
@@ -71,6 +79,8 @@ fn vs_water(v: WaterIn) -> WaterOut {
     o.clip = frame.view_proj * world;
     o.world = world.xyz;
     o.fade = v.color.a;
+    o.flow_uv = v.uv;
+    o.flowing = select(0.0, 1.0, v.color.r < 0.5);
     o.normal = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz) * v.normal;
     return o;
 }
@@ -87,6 +97,23 @@ fn seen_from_below(normal: vec3<f32>, at: vec3<f32>, eye: vec3<f32>) -> bool {
         n = -n;
     }
     return dot(n, eye - at) < 0.0;
+}
+
+// `WATER_INDEX` and `AIR_WATER_F0` in water.rs.
+const WATER_INDEX: f32 = 1.33;
+const AIR_WATER_F0: f32 = 0.02;
+
+// The share of the surface seen from below that mirrors the water's own
+// depths (`from_below` in water.rs): 1 past the critical angle (total
+// internal reflection), Schlick's approximation before it.
+fn from_below(cos_water: f32) -> f32 {
+    let c = clamp(cos_water, 0.0, 1.0);
+    let sin2_air = (1.0 - c * c) * WATER_INDEX * WATER_INDEX;
+    if sin2_air >= 1.0 {
+        return 1.0;
+    }
+    let cos_air = sqrt(1.0 - sin2_air);
+    return AIR_WATER_F0 + (1.0 - AIR_WATER_F0) * pow(1.0 - cos_air, 5.0);
 }
 
 // World position of the opaque scene behind pixel `px` at depth `depth`.
@@ -119,15 +146,27 @@ fn to_pixel(p: vec3<f32>) -> vec3<f32> {
     );
 }
 
-fn layer_normal(t: texture_2d<f32>, l: vec4<f32>, xy: vec2<f32>) -> vec2<f32> {
-    let uv = xy * l.z + l.xy * water.params.w;
+// One noise layer. Over world XY it scrolls along the layer's wind
+// heading; on a stream mesh (`flowing`) it follows the mesh's UVs, in
+// world units, and scrolls along V at the layer's speed (TODO(unverified):
+// the direction along V; the noise slope is not turned to the flow).
+fn layer_normal(
+    t: texture_2d<f32>,
+    l: vec4<f32>,
+    xy: vec2<f32>,
+    flow_uv: vec2<f32>,
+    flowing: f32,
+) -> vec2<f32> {
+    let planar = xy * l.z + l.xy * water.params.w;
+    let along = flow_uv * l.z + vec2<f32>(0.0, length(l.xy)) * water.params.w;
+    let uv = select(planar, along, flowing > 0.5);
     return (textureSample(t, s_noise, uv).xy * 2.0 - 1.0) * l.w;
 }
 
-fn noise_slope(world: vec3<f32>) -> vec2<f32> {
-    return layer_normal(t_noise0, water.layers[0], world.xy)
-        + layer_normal(t_noise1, water.layers[1], world.xy)
-        + layer_normal(t_noise2, water.layers[2], world.xy);
+fn noise_slope(world: vec3<f32>, flow_uv: vec2<f32>, flowing: f32) -> vec2<f32> {
+    return layer_normal(t_noise0, water.layers[0], world.xy, flow_uv, flowing)
+        + layer_normal(t_noise1, water.layers[1], world.xy, flow_uv, flowing)
+        + layer_normal(t_noise2, water.layers[2], world.xy, flow_uv, flowing);
 }
 
 // Share of an effect at vertical depth `depth` (`WaterStyle::at_depth`).
@@ -204,7 +243,7 @@ fn trace_reflection(origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
 @fragment
 fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // Sample the noise first (uniform control flow).
-    let slope = noise_slope(in.world);
+    let slope = noise_slope(in.world, in.flow_uv, in.flowing);
 
     let to_eye = frame.eye.xyz - in.world;
     let dist = length(to_eye);
@@ -236,6 +275,22 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let reference = water.distortion.z;
     let refr_scale = water.distortion.y * water.screen.x * at_depth(water.depth.y, depth)
         * min(1.0, reference / max(dist, 1.0));
+    // The eye under water (`FrameUniform::under_water`) looking up at the
+    // surface: what lies above it seen through the circle of refraction,
+    // the fogged depths mirrored outside it. The frame's fog is the
+    // under-water fog, counted along the way to the surface; the sky
+    // (which is not fogged) gets it here.
+    if below && frame.counts.w != 0u {
+        let cos_water = clamp(-dot(n, v), 0.0, 1.0);
+        let wpx = px + slope * strength * refr_scale;
+        var window = textureSampleLevel(t_scene, s_scene, wpx / water.screen.xy, 0.0).rgb;
+        if scene_depth(wpx) <= 0.0 {
+            window = apply_fog(window, in.world);
+        }
+        let seen = mix(window, frame.fog_far.rgb, from_below(cos_water));
+        let edge = clamp(in.fade, 0.0, 1.0);
+        return vec4<f32>(seen * edge, edge);
+    }
     var spx = px + slope * strength * refr_scale;
     let ds = scene_depth(spx);
     if ds > 0.0 && scene_position(spx, ds).z > in.world.z {
@@ -255,10 +310,10 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let fog_far = water.deep.w;
     let fog_amount = water.reflection.w;
     var fog = clamp((path - fog_near) / max(fog_far - fog_near, 1.0), 0.0, 1.0) * fog_amount;
-    // From below the surface the above-water fog does not apply (the
-    // under-water view is not modelled yet): leave the surface clear rather
-    // than fogging what lies above it. Reflections are off there already,
-    // as the depth below the surface is 0.
+    // From below a surface that does not submerge the eye (a pond mesh
+    // seen from under it) the above-water fog does not apply: leave the
+    // surface clear rather than fogging what lies above it. Reflections
+    // are off there already, as the depth below the surface is 0.
     if below {
         fog = 0.0;
         under_depth = 0.0;
@@ -317,6 +372,11 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_water_depth(in: WaterOut) -> @location(0) vec4<f32> {
     if in.fade < 0.5 {
+        discard;
+    }
+    // Seen from below the surface hides nothing: what lies above it
+    // (fire, rain, glass) stays visible through the circle of refraction.
+    if seen_from_below(in.normal, in.world, frame.eye.xyz) {
         discard;
     }
     return vec4<f32>(0.0);

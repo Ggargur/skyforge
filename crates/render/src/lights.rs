@@ -188,18 +188,57 @@ pub struct FrameUniform {
     pub fog_near: [f32; 4],
     /// rgb far colour, w far distance.
     pub fog_far: [f32; 4],
-    /// x power, y max, z 1 when fog is on.
+    /// x power, y max, z 1 when fog is on, w the height of the water
+    /// surface over the eye when `counts.w` is 1.
     pub fog_params: [f32; 4],
     /// x: number of valid point lights; y: 1 when shading is linear
     /// (vertex colours are then linearised in the shader); z: 1 when
-    /// `ambient_cube` is valid.
+    /// `ambient_cube` is valid; w: 1 when the eye is under water (see
+    /// [`FrameUniform::under_water`]).
     pub counts: [u32; 4],
     /// Directional ambient, +X, -X, +Y, -Y, +Z, -Z (rgb, w unused).
     pub ambient_cube: [[f32; 4]; 6],
     pub points: [PointLightRaw; MAX_POINT_LIGHTS],
 }
 
+impl FrameUniform {
+    /// The uniform for an eye under the water surface at height
+    /// `surface`: the fog counts only the part of each view ray below the
+    /// surface (`apply_fog` in `shader.wgsl`), so what lies above the
+    /// water is fogged by its way through the water alone.
+    pub fn under_water(mut self, surface: f32) -> FrameUniform {
+        self.counts[3] = 1;
+        self.fog_params[3] = surface;
+        self
+    }
+}
+
+/// The part of the straight line from `eye` to `point` below the water
+/// surface at height `surface`, for an eye under it: the whole distance
+/// for a point under the surface too, else the distance to where the
+/// line crosses it. CPU twin of the fog distance of `apply_fog`.
+pub fn distance_under_water(eye: Vec3, point: Vec3, surface: f32) -> f32 {
+    let d = eye.distance(point);
+    if point.z <= surface || point.z <= eye.z {
+        return d;
+    }
+    d * ((surface - eye.z) / (point.z - eye.z)).clamp(0.0, 1.0)
+}
+
 impl Lighting {
+    /// The light on an upward face: the ambient cube's +Z face, else the
+    /// flat ambient.
+    pub fn ambient_up(&self) -> Vec3 {
+        self.ambient_cube.map_or(self.ambient, |c| c[4])
+    }
+
+    /// The light the water's body colour is lit with: the ambient on an
+    /// upward face plus half the sun (`fs_water` in `water.wgsl`), at most
+    /// white.
+    pub fn water_light(&self) -> Vec3 {
+        (self.ambient_up() + self.sun_color * 0.5).min(Vec3::ONE)
+    }
+
     /// Builds the uniform; when there are too many point lights the ones
     /// nearest to `eye` win.
     pub fn uniform(&self, view_proj: Mat4, eye: Vec3, space: ShadingSpace) -> FrameUniform {
@@ -298,6 +337,61 @@ mod tests {
             ..f
         };
         assert_eq!((g.at(49.0).1, g.at(50.0).1), (0.0, 1.0));
+    }
+
+    #[test]
+    fn the_water_is_lit_by_the_ambient_from_above_and_half_the_sun() {
+        let mut l = Lighting {
+            ambient: Vec3::splat(0.2),
+            sun_color: Vec3::new(0.8, 0.4, 0.0),
+            ..Lighting::default()
+        };
+        assert!(
+            (l.water_light() - Vec3::new(0.6, 0.4, 0.2))
+                .abs()
+                .max_element()
+                < 1e-6
+        );
+        // The ambient cube's +Z face wins when there is one.
+        let mut cube = [Vec3::ZERO; 6];
+        cube[4] = Vec3::splat(0.5);
+        l.ambient_cube = Some(cube);
+        assert_eq!(l.ambient_up(), Vec3::splat(0.5));
+        // Never brighter than white.
+        l.sun_color = Vec3::splat(3.0);
+        assert_eq!(l.water_light(), Vec3::ONE);
+    }
+
+    #[test]
+    fn under_water_marks_the_uniform_with_the_surface_height() {
+        let l = Lighting::default();
+        let dry = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!((dry.counts[3], dry.fog_params[3]), (0, 0.0));
+        let wet = dry.under_water(-12.5);
+        assert_eq!((wet.counts[3], wet.fog_params[3]), (1, -12.5));
+        // Nothing else changes.
+        assert_eq!(wet.fog_params[..3], dry.fog_params[..3]);
+        assert_eq!(wet.counts[..3], dry.counts[..3]);
+    }
+
+    #[test]
+    fn fog_counts_only_the_way_through_the_water() {
+        let eye = Vec3::new(0.0, 0.0, -100.0);
+        // A point under the surface: the whole way.
+        assert_eq!(
+            distance_under_water(eye, Vec3::new(300.0, 0.0, -500.0), 0.0),
+            { eye.distance(Vec3::new(300.0, 0.0, -500.0)) }
+        );
+        // Straight up through the surface 100 above the eye: only that.
+        let up = distance_under_water(eye, Vec3::new(0.0, 0.0, 5000.0), 0.0);
+        assert!((up - 100.0).abs() < 1e-3);
+        // A slanted ray crosses the surface part of the way along.
+        let p = Vec3::new(400.0, 0.0, 200.0);
+        let d = distance_under_water(eye, p, 0.0);
+        assert!((d - eye.distance(p) / 3.0).abs() < 1e-3);
+        // Level with the eye or below it never leaves the water.
+        let level = Vec3::new(900.0, 0.0, -100.0);
+        assert_eq!(distance_under_water(eye, level, 0.0), 900.0);
     }
 
     #[test]

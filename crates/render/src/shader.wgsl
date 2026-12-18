@@ -295,7 +295,16 @@ fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     }
     let near = frame.fog_near.w;
     let far = frame.fog_far.w;
-    let d = distance(frame.eye.xyz, world);
+    var d = distance(frame.eye.xyz, world);
+    // The eye under water (`FrameUniform::under_water`): only the part of
+    // the view ray below the surface counts (`distance_under_water` in
+    // lights.rs).
+    if frame.counts.w != 0u {
+        let dz = world.z - frame.eye.z;
+        if world.z > frame.fog_params.w && dz > 0.0 {
+            d = d * clamp((frame.fog_params.w - frame.eye.z) / dz, 0.0, 1.0);
+        }
+    }
     var t = select(0.0, 1.0, d >= far);
     if far > near {
         t = clamp((d - near) / (far - near), 0.0, 1.0);

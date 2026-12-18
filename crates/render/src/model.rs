@@ -66,6 +66,88 @@ fn water_vertex_alpha(mesh: &mut sky_nif::Mesh, shader: &BSWaterShaderProperty) 
     }
 }
 
+/// Vertex colour red of a water shape whose noise flows along its UVs
+/// (0; planes and other water shapes keep 255). The water shader reads it
+/// (`flowing` in `water.wgsl`); a water shape's vertex colour has no other
+/// use than its alpha.
+pub const WATER_FLOW_RED: u8 = 0;
+
+/// Whether the noise of a water shape follows its mesh UVs (the flow of a
+/// stream) rather than world XY: the shape has a water direction
+/// (`BSWaterShaderProperty` "Water Direction": 1 or 3 on every vanilla
+/// stream, creek and waterfall pool mesh, 0 on the flat sheets).
+/// TODO(unverified): that field is not documented beyond its name, and
+/// #209 named bit 8 of the water shader flags ("Vertex_UV"), which no
+/// vanilla water shape sets (checked over every `BSWaterShaderProperty`
+/// of the five masters).
+pub fn water_flows_along_uvs(shader: &BSWaterShaderProperty) -> bool {
+    shader.water_direction != 0
+}
+
+/// World units one UV unit spans on average over the triangles of a mesh
+/// (total edge length over total UV edge length), `None` without UVs or
+/// when no edge has a UV extent. Hostile meshes (indices out of range,
+/// NaN) are skipped, not trusted.
+pub fn world_units_per_uv(
+    positions: &[sky_nif::Vec3],
+    uvs: &[[f32; 2]],
+    indices: &[u16],
+) -> Option<f32> {
+    if uvs.len() != positions.len() {
+        return None;
+    }
+    let (mut world, mut uv_len) = (0.0f64, 0.0f64);
+    for t in indices.as_chunks::<3>().0 {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let (a, b) = (usize::from(a), usize::from(b));
+            let (Some(pa), Some(pb)) = (positions.get(a), positions.get(b)) else {
+                continue;
+            };
+            let du = f64::from(uvs[b][0] - uvs[a][0]).hypot(f64::from(uvs[b][1] - uvs[a][1]));
+            let dw = f64::from(glam::Vec3::from(*pb).distance(glam::Vec3::from(*pa)));
+            if du.is_finite() && dw.is_finite() && du > 1e-6 {
+                world += dw;
+                uv_len += du;
+            }
+        }
+    }
+    (uv_len > 0.0).then(|| (world / uv_len) as f32)
+}
+
+/// Prepares a water shape whose noise flows along its UVs: the UVs are
+/// scaled to world units (so a noise texture's repeat is as long on the
+/// stream as on a plane) and the shape is marked with
+/// [`WATER_FLOW_RED`]. Shapes without usable UVs keep flowing along
+/// world XY.
+fn water_flow_uvs(mesh: &mut sky_nif::Mesh, shader: &BSWaterShaderProperty) {
+    // Authored red means nothing to the water pass (two vanilla shapes,
+    // `apocontrolring01water` and `apofakewater`, author it below half):
+    // only the mark below may set it low.
+    for c in &mut mesh.colors {
+        c[0] = 255;
+    }
+    if !water_flows_along_uvs(shader) {
+        return;
+    }
+    let Some(units) = world_units_per_uv(&mesh.positions, &mesh.uvs, &mesh.indices)
+        .filter(|u| u.is_finite() && *u > 0.0)
+    else {
+        return;
+    };
+    // Not past the range the vertex format and the noise can hold.
+    let units = units.min(1.0e5);
+    for uv in &mut mesh.uvs {
+        uv[0] *= units;
+        uv[1] *= units;
+    }
+    if mesh.colors.is_empty() {
+        mesh.colors = vec![[255; 4]; mesh.positions.len()];
+    }
+    for c in &mut mesh.colors {
+        c[0] = WATER_FLOW_RED;
+    }
+}
+
 /// Whether a shape is drawn: never under an `EditorMarker`; effect-shaded
 /// or particle shapes only with [`ModelOptions::draw_effects`].
 pub fn keep_shape(
@@ -358,6 +440,7 @@ impl Model {
                 // when the renderer has a style for them, else hidden.
                 if !marker {
                     water_vertex_alpha(&mut mesh, w);
+                    water_flow_uvs(&mut mesh, w);
                     parts.push((mesh, Material::water(), None));
                 }
                 continue;
@@ -764,6 +847,121 @@ mod tests {
         let mut m = mesh();
         water_vertex_alpha(&mut m, &water(0x8000_0000));
         assert!(m.colors.iter().all(|c| c[3] == 255));
+    }
+
+    fn stream_shader(direction: u8) -> BSWaterShaderProperty {
+        BSWaterShaderProperty {
+            net: Default::default(),
+            shader_flags1: 0x8000_0008,
+            shader_flags2: 0x21,
+            uv_offset: [0.0; 2],
+            uv_scale: [1.0; 2],
+            water_flags: 0xc4,
+            water_direction: direction,
+            unknown: 0,
+        }
+    }
+
+    /// A 500-unit-long strip whose V runs 0..2 along it (250 units per
+    /// UV unit) and whose U runs 0..1 across 250 units.
+    fn strip() -> sky_nif::Mesh {
+        sky_nif::Mesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [250.0, 0.0, 0.0],
+                [0.0, 500.0, 0.0],
+                [250.0, 500.0, 0.0],
+            ],
+            uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 2.0], [1.0, 2.0]],
+            colors: vec![[255, 255, 255, 0]; 4],
+            indices: vec![0, 1, 2, 1, 3, 2],
+            ..Default::default()
+        }
+    }
+
+    /// #209: stream meshes scroll their noise along the mesh UVs.
+    #[test]
+    fn stream_shapes_get_world_scaled_uvs_and_the_flow_mark() {
+        let mut m = strip();
+        water_flow_uvs(&mut m, &stream_shader(1));
+        // 250 units per UV unit on both axes: the UVs are now in units.
+        for (uv, want) in m.uvs.iter().zip([[0.0, 0.0], [250.0, 0.0], [0.0, 500.0]]) {
+            assert!(
+                (uv[0] - want[0]).abs() < 1.0 && (uv[1] - want[1]).abs() < 1.0,
+                "{uv:?}"
+            );
+        }
+        assert!(m.colors.iter().all(|c| c[0] == WATER_FLOW_RED));
+        // The vertex alpha (the bank fade) is untouched.
+        assert_eq!(m.colors[0][3], 0);
+    }
+
+    #[test]
+    fn shapes_without_a_water_direction_keep_their_uvs_and_colours() {
+        let mut m = strip();
+        water_flow_uvs(&mut m, &stream_shader(0));
+        assert_eq!(m.uvs, strip().uvs);
+        assert!(m.colors.iter().all(|c| c[0] == 255));
+    }
+
+    /// Vanilla `apocontrolring01water` and `apofakewater` have no water
+    /// direction and authored vertex red below 128: they must not read as
+    /// flowing.
+    #[test]
+    fn authored_vertex_red_never_marks_a_shape_as_flowing() {
+        for direction in [0, 1] {
+            // Direction 1 with no UVs cannot flow either.
+            let mut m = strip();
+            if direction == 1 {
+                m.uvs.clear();
+            }
+            m.colors = vec![[10, 255, 255, 255]; 4];
+            water_flow_uvs(&mut m, &stream_shader(direction));
+            assert!(m.colors.iter().all(|c| c[0] == 255), "{direction}");
+            assert_eq!(m.colors[0][1..], [255, 255, 255]);
+        }
+    }
+
+    #[test]
+    fn a_stream_without_colours_gets_them_for_the_mark() {
+        let mut m = strip();
+        m.colors.clear();
+        water_flow_uvs(&mut m, &stream_shader(3));
+        assert_eq!(m.colors, vec![[WATER_FLOW_RED, 255, 255, 255]; 4]);
+    }
+
+    #[test]
+    fn hostile_water_uvs_are_left_alone() {
+        // Missing UVs, mismatched UVs, indices out of range, NaN, and a
+        // mesh whose UVs are all one point: none can scale anything.
+        let mut none = strip();
+        none.uvs.clear();
+        water_flow_uvs(&mut none, &stream_shader(1));
+        assert!(none.uvs.is_empty() && none.colors.iter().all(|c| c[0] == 255));
+        let mut short = strip();
+        short.uvs.pop();
+        let before = short.uvs.clone();
+        water_flow_uvs(&mut short, &stream_shader(1));
+        assert_eq!(short.uvs, before);
+        let wild = [0u16, 9, 60000, 1, 2, 3];
+        assert_eq!(
+            world_units_per_uv(&strip().positions, &strip().uvs, &wild),
+            Some(250.0)
+        );
+        let nan = vec![[f32::NAN, 0.0, 0.0]; 4];
+        assert_eq!(
+            world_units_per_uv(&nan, &strip().uvs, &strip().indices),
+            None
+        );
+        let flat = vec![[0.5, 0.5]; 4];
+        assert_eq!(
+            world_units_per_uv(&strip().positions, &flat, &strip().indices),
+            None
+        );
+        let mut m = strip();
+        m.uvs = flat;
+        water_flow_uvs(&mut m, &stream_shader(1));
+        assert!(m.colors.iter().all(|c| c[0] == 255));
     }
 
     #[test]
